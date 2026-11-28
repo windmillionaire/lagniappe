@@ -132,7 +132,7 @@ def test_site_settings_sections_expand_help_and_configuration(get_user):
     _open_help_and_expect(
         owner,
         providers.locator("button[lp-help='site_service_providers']"),
-        "outside dashboards",
+        "provider dashboards",
     )
 
     open_site_settings_section(settings_panel, "site-image")
@@ -146,7 +146,7 @@ def test_site_settings_sections_expand_help_and_configuration(get_user):
     modal = Modal(owner.page).open(
         settings_panel.locator("[data-role='configuration']")
     )
-    expect(modal.element).to_contain_text("credentials and other secrets")
+    expect(modal.element).to_contain_text("runtime credentials and API keys")
     expect(modal.element).to_contain_text("APP_NAME")
     expect(
         modal.element.get_by_role("link", name="Download Settings File")

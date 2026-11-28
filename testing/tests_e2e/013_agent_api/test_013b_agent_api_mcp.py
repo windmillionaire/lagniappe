@@ -40,6 +40,7 @@ LIFECYCLE_TOOLS = (
     "get_plan",
     "get_plan_contract",
     "upload_local_files",
+    "create_artifact",
     "submit_plan",
 )
 # Reviewed lifecycle input and output schemas for the ordinary API credential.
@@ -56,6 +57,8 @@ LIFECYCLE_SCHEMA_SHA256 = {'answer_question': ('99334726611ccf58a148b0814696bfa6
                        '32b4ccad3e3f2d0f31f1d7dcf40f2778837c649772f3d9b909f5582fb1569a5b'),
  'upload_local_files': ('716aba2ac6b72fd22813194dcf1ea9c0b492c95d02857d691d62d5309c8db259',
                         'f6643ceccefca40fedd575101f9f65752bf0947f8670d17c27b8ded94922fca8'),
+ 'create_artifact': ('3b25fd58d0fe6d758a82a6c725f8ed4ba24287367ce98a65b8cbf53b4311268c',
+                     '4631403814453ae8aa2700748c0990e0d1fe3bded68c6de97e90877b5e1a90e5'),
  'submit_plan': ('dd9ee98735d6b733ab37289d24e6bb18e7cbd584610223b99d6bfe983ee42ec9',
                  '4631403814453ae8aa2700748c0990e0d1fe3bded68c6de97e90877b5e1a90e5')}
 PLAN_KEYS = {

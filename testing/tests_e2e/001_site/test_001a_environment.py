@@ -456,11 +456,15 @@ def test_update_session_rejects_invalid_timezone_and_location_atomically(
             }
         ),
     ]
+    # Service-worker-controlled fetches do not always emit page-level
+    # Chromium console diagnostics for 422 responses; line 467 asserts all
+    # 6 HTTP 422 responses directly.
     with browser_failures.expect_http_error(
         user,
         status=422,
         path="/l/update-session",
-        count=len(invalid_payloads),
+        count=0,
+        max_count=len(invalid_payloads),
     ):
         results = [update_session(payload) for payload in invalid_payloads]
 

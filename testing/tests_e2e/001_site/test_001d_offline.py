@@ -15,6 +15,8 @@ Related Files:
         - testing/resources/project.py: Project resource with editor property
 """
 
+from contextlib import ExitStack, contextmanager
+
 import pytest
 
 from testing.definitions import Projects, SitePages
@@ -28,6 +30,28 @@ from playwright.sync_api import expect
 pytestmark = pytest.mark.e2e
 
 OFFLINE_INDICATOR = "[data-role='offline']"
+OFFLINE_SW_BODY = '{"ok":false,"error":"You are offline"}'
+
+
+@contextmanager
+def _allow_home_offline_background_requests(browser_failures, user):
+    """Allow in-flight Home poll/analytics POSTs to receive the SW offline 503."""
+    with ExitStack() as stack:
+        for path in ("/l/poll", "/analytics/track"):
+            stack.enter_context(
+                browser_failures.expect_http_error(
+                    user,
+                    status=503,
+                    path=path,
+                    method="POST",
+                    body=OFFLINE_SW_BODY,
+                    count=0,
+                    max_count=1,
+                )
+            )
+        yield
+
+
 def test_offline_indicator_toggles(get_admin, browser_failures):
     """
     Test that the offline indicator responds to offline state changes.
@@ -48,12 +72,9 @@ def test_offline_indicator_toggles(get_admin, browser_failures):
     indicator = user.locate(OFFLINE_INDICATOR)
     expect(indicator).to_be_hidden()
 
-    # A dashboard poll already in flight can receive the service worker's
-    # synthetic offline response while Chromium switches network state.
-    with browser_failures.expect_http_error(
-        user, status=503, path="/l/poll", method="POST",
-        body='{"ok":false,"error":"You are offline"}', count=0, max_count=1,
-    ):
+    # Dashboard poll or initial analytics requests already in flight can receive
+    # the service worker's synthetic offline response while Chromium switches network state.
+    with _allow_home_offline_background_requests(browser_failures, user):
         with browser_failures.expect_offline(user):
             user.offline = True
             expect(indicator).to_be_visible()
@@ -145,51 +166,52 @@ def test_offline_poll_recovers_without_online_event(get_admin, browser_failures)
     user.go(SitePages.HOME)
 
     indicator = user.locate(OFFLINE_INDICATOR)
-    with browser_failures.expect_offline(user, max_ping_count=3):
-        user.offline = True
-        expect(indicator).to_be_visible()
+    with _allow_home_offline_background_requests(browser_failures, user):
+        with browser_failures.expect_offline(user, max_ping_count=3):
+            user.offline = True
+            expect(indicator).to_be_visible()
 
-    failed_pings = []
+        failed_pings = []
 
-    def fail_ping(route):
-        assert route.request.method == "HEAD"
-        failed_pings.append(route.request)
-        route.abort("connectionfailed")
+        def fail_ping(route):
+            assert route.request.method == "HEAD"
+            failed_pings.append(route.request)
+            route.abort("connectionfailed")
 
-    with (
-        expect_successful_response(
-            user.page,
-            method="HEAD",
-            path="/l/ping",
-            timeout=8000,
-        ),
-        scoped_browser_route(user.page.context, "**/l/ping", fail_ping),
-        browser_failures.expect(
-            user,
-            kind="requestfailed",
-            method="HEAD",
-            path="/l/ping",
-            failure="net::ERR_CONNECTION_FAILED",
-        ),
-        browser_failures.expect(
-            user,
-            kind="console",
-            console_type="error",
-            text="Failed to load resource: net::ERR_CONNECTION_FAILED",
-            source_path="/l/ping",
-        ),
-    ):
-        with user.page.expect_event(
-            "requestfailed",
-            predicate=lambda request: request.method == "HEAD"
-            and request.url.endswith("/l/ping"),
+        with (
+            expect_successful_response(
+                user.page,
+                method="HEAD",
+                path="/l/ping",
+                timeout=8000,
+            ),
+            scoped_browser_route(user.page.context, "**/l/ping", fail_ping),
+            browser_failures.expect(
+                user,
+                kind="requestfailed",
+                method="HEAD",
+                path="/l/ping",
+                failure="net::ERR_CONNECTION_FAILED",
+            ),
+            browser_failures.expect(
+                user,
+                kind="console",
+                console_type="error",
+                text="Failed to load resource: net::ERR_CONNECTION_FAILED",
+                source_path="/l/ping",
+            ),
         ):
-            user.offline = False
-        expect(indicator).to_be_visible()
-        assert user.page.evaluate("navigator.onLine") is True
+            with user.page.expect_event(
+                "requestfailed",
+                predicate=lambda request: request.method == "HEAD"
+                and request.url.endswith("/l/ping"),
+            ):
+                user.offline = False
+            expect(indicator).to_be_visible()
+            assert user.page.evaluate("navigator.onLine") is True
 
-    assert len(failed_pings) == 1
-    expect(indicator).to_be_hidden()
+        assert len(failed_pings) == 1
+        expect(indicator).to_be_hidden()
 
 
 def test_offline_prevents_sync_requests(get_admin, browser_failures):
@@ -253,7 +275,10 @@ def test_testing_mode_navigation_resets_offline_state(get_admin, browser_failure
     user = get_admin()
     user.go(SitePages.HOME)
 
-    with browser_failures.expect_offline(user, max_ping_count=3):
+    with (
+        _allow_home_offline_background_requests(browser_failures, user),
+        browser_failures.expect_offline(user, max_ping_count=3),
+    ):
         user.offline = True
         indicator = user.locate(OFFLINE_INDICATOR)
         expect(indicator).to_be_visible()

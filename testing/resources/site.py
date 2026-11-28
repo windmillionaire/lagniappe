@@ -125,11 +125,8 @@ class AdminPage(SiteResource):
         form = self.user.locate(self.INGRESS_UPLOAD_FORM)
         if not form.is_visible():
             header_toggle = self.user.locate(self.IMPORT_UPLOAD_TOGGLE)
-            toggle = (
-                header_toggle
-                if header_toggle.is_visible()
-                else self.user.locate(self.IMPORT_EMPTY_UPLOAD_TOGGLE)
-            )
+            empty_toggle = self.user.locate(self.IMPORT_EMPTY_UPLOAD_TOGGLE)
+            toggle = header_toggle.or_(empty_toggle).filter(visible=True)
             expect(toggle).to_be_visible()
             toggle.click()
         expect(form).to_be_visible()
