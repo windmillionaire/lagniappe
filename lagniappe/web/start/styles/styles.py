@@ -520,7 +520,7 @@ STYLES = {
 			"drawer": "mx-4 mb-4 flex flex-col gap-3 rounded-md bg-base-bg p-3.5 ring-1 ring-inset ring-base-light/30 sm:mx-6 sm:p-4"
 		},
 		"meta": {
-			"list": "task-meta-list basis-full flex flex-row flex-wrap items-center gap-x-1.5 gap-y-1 border-t border-base-light/40 pt-1.5 mt-0.5 text-xs text-base-medium",
+			"list": "basis-full flex flex-row flex-wrap items-center gap-x-3 gap-y-1 border-t border-base-light/40 pt-1.5 mt-0.5 text-xs text-base-medium",
 			"item": "lp-badge task-meta-item inline-flex min-w-0 max-w-full items-center gap-1 rounded-sm px-1 py-0.5 text-xs/5 font-medium text-base-default transition-colors hover:bg-kind-bg hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default"
 		},
 		"rename": {

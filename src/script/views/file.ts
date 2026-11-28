@@ -10,14 +10,14 @@ export default class File extends Entity {
 		super(node);
 		this._defaultTabId = node.dataset.defaultTab || "info";
 		this._previewExpanded = false;
-		this._handleClick = this._handleClick.bind(this);
+		this._handleFileClick = this._handleFileClick.bind(this);
 		this._handleKeydown = this._handleKeydown.bind(this);
 		this._syncPreviewExpand = this._syncPreviewExpand.bind(this);
 	}
 
 	async init() {
 		await super.init();
-		this.elt.addEventListener("click", this._handleClick);
+		this.elt.addEventListener("click", this._handleFileClick);
 		this.elt.addEventListener("mobile-resize", this._syncPreviewExpand);
 		document.addEventListener("keydown", this._handleKeydown);
 		this._syncPreviewExpand();
@@ -125,7 +125,7 @@ export default class File extends Entity {
 		this.addFlash(notice);
 	}
 
-	_handleClick(event: MouseEvent) {
+	_handleFileClick(event: MouseEvent) {
 		const target = event.target as Element | null;
 		const expandButton = target?.closest?.(
 			"button[data-role='preview-expand']",
@@ -170,7 +170,7 @@ export default class File extends Entity {
 
 	destroy() {
 		document.body.classList.remove("editor-focus-mode");
-		this.elt.removeEventListener("click", this._handleClick);
+		this.elt.removeEventListener("click", this._handleFileClick);
 		this.elt.removeEventListener("mobile-resize", this._syncPreviewExpand);
 		document.removeEventListener("keydown", this._handleKeydown);
 		super.destroy();

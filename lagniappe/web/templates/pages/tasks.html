@@ -212,7 +212,7 @@
        data-close="{{ t.hash }}"
        {% if show_form %}data-form="{{ t.hash }}:TaskForm"{% endif %}
        data-route="{{ url_for('tasks.history', key=t.urlsafe_key) }}"
-       class="min-w-0 max-w-full mx-4 mb-4 sm:mx-2">
+       class="min-w-0 max-w-full {{ styles.task.chip.drawer }}">
     <div data-role="table"></div>
   </div>
 {% endmacro %}

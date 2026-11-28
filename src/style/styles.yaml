@@ -1706,11 +1706,9 @@ task:
       surfaces: [server]
   meta:
     list:
-      classes: task-meta-list basis-full flex flex-row flex-wrap items-center gap-x-1.5 gap-y-1 border-t border-base-light/40 pt-1.5 mt-0.5 text-xs text-base-medium
-      intent: quiet bullet-separated reference metadata footer at the bottom of a task row
+      classes: basis-full flex flex-row flex-wrap items-center gap-x-3 gap-y-1 border-t border-base-light/40 pt-1.5 mt-0.5 text-xs text-base-medium
+      intent: quiet inline reference metadata footer at the bottom of a task row
       surfaces: [server]
-      hooks: [task-meta-list]
-      css: [src/style/content.css]
     item:
       classes: lp-badge task-meta-item inline-flex min-w-0 max-w-full items-center gap-1 rounded-sm px-1 py-0.5 text-xs/5 font-medium text-base-default transition-colors hover:bg-kind-bg hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default
       intent: borderless inline reference link or editable metadata button in the task footer
