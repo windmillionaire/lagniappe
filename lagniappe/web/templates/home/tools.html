@@ -21,22 +21,6 @@
       </div>
     </div>
     <p class="-mt-2 text-sm text-base-medium">{{ "Organize files, create structure, or ask a question." if can_create_plan else "Ask a question about your workspace." }}</p>
-    {% if CONFIG.AI_EMAIL_PUBLIC.enabled %}
-      {% set addresses = CONFIG.AI_EMAIL_PUBLIC.addresses %}
-      <div data-role="email-submissions"
-           data-address-ai="{{ addresses.ai }}"
-           class="flex flex-col gap-1 rounded-md bg-base-bg p-3 text-sm">
-        <span class="font-semibold text-base-dark">Email submissions</span>
-        <div class="flex min-w-0 items-center gap-2">
-          <code data-role="email-address" class="min-w-0 flex-1 truncate">{{ addresses.ai }}</code>
-          <button type="button"
-                  data-role="email-copy"
-                  class="shrink-0 min-h-9 rounded-md bg-kind-default px-3 py-1.5 text-sm font-semibold text-white shadow-sm sm:min-h-0"
-                  aria-label="Copy AI email address">Copy</button>
-        </div>
-        <p class="text-xs text-base-medium">Send questions, requests, or files here. Proposed changes require review.</p>
-      </div>
-    {% endif %}
     {% if CONFIG.AI_ENABLED and current_user.access(AI.CREATE) and auto_execute_site_enabled() %}
       <label data-role="auto-execute-control"
              class="{{ styles.checkbox.label }} -mt-2 cursor-pointer">

@@ -17,7 +17,7 @@ related:
 ---
 Send a question or file attachments by email to Lagniappe's unified AI address to start a Plan from your inbox.
 
-Your message must come from the email address registered on your Lagniappe account, and AI email must be enabled on the installation. When configured, Home's **Plans & Reports** card shows an **Email submissions** copy control, and this site's receiving address is displayed to signed-in readers below this article.
+Your message must come from the email address registered on your Lagniappe account, and AI email must be enabled on the installation. When configured, this site's receiving address is displayed to signed-in readers below this article.
 
 ## Sending a request
 
