@@ -5,10 +5,26 @@
        data-title="Preview"
        data-visible="false"
        data-tab="true"
+       data-fullscreen="false"
        {% if not file.is_artifact %}
          data-default="{{ 'PDFPreview' if file.mimetype == 'application/pdf' else 'FilePreview' }}"
        {% endif %}
        data-kind="file">
+    <div data-role="preview-fullscreen-bar"
+         class="hidden shrink-0 items-center justify-between gap-3 border-b border-base-light/50 bg-white px-4 py-2.5 sm:px-6">
+      <span class="min-w-0 truncate text-sm font-semibold text-base-dark">{{ file.name }}</span>
+      <button type="button"
+              data-role="preview-expand"
+              data-kind="file"
+              data-active="true"
+              aria-pressed="true"
+              aria-label="Exit fullscreen preview"
+              title="Exit fullscreen preview"
+              class="{{ styles.toggle.tabAction }}">
+        {{ render_icon("minimize") }}
+        <span>Exit</span>
+      </button>
+    </div>
     {% if file.is_artifact %}
       <iframe src="{{ url_for('files.artifact_preview', key=file.urlsafe_key) }}"
               sandbox="allow-scripts"

@@ -116,7 +116,7 @@ export class PDFPreview {
 		this._onToolbarClick = this._onToolbarClick.bind(this);
 		this._onToolbarChange = this._onToolbarChange.bind(this);
 		this._onToolbarKeydown = this._onToolbarKeydown.bind(this);
-		this._onDocumentKeydown = this._onDocumentKeydown.bind(this);
+		this._onFullscreenChange = this._onFullscreenChange.bind(this);
 	}
 
 	get url() {
@@ -177,20 +177,19 @@ export class PDFPreview {
 		);
 	}
 
-	get fullscreenButton() {
-		return this.target.querySelector<HTMLButtonElement>(
-			"[data-action='toggle-fullscreen']",
-		);
+	get previewContainer() {
+		return this.target.closest<HTMLElement>("#preview") ?? this.target;
 	}
 
 	init() {
-		if (!this.target.dataset.fullscreen)
-			this.target.dataset.fullscreen = "false";
 		this._createToolbar();
 		this.target.addEventListener("click", this._onToolbarClick);
 		this.target.addEventListener("change", this._onToolbarChange);
 		this.target.addEventListener("keydown", this._onToolbarKeydown);
-		document.addEventListener("keydown", this._onDocumentKeydown);
+		this.previewContainer.addEventListener(
+			"preview-fullscreen-change",
+			this._onFullscreenChange,
+		);
 	}
 
 	postreconcile() {
@@ -249,15 +248,7 @@ export class PDFPreview {
 			this._toolbarButton("next-page", "next", "Next Page"),
 		);
 
-		const viewTools = document.createElement("div");
-		viewTools.className = `${STYLES.editor.toolbar.section} ml-auto`;
-		viewTools.append(
-			this._toolbarButton("toggle-fullscreen", "maximize", "Toggle Focus", {
-				pressed: false,
-			}),
-		);
-
-		tools.append(pageTools, viewTools);
+		tools.append(pageTools);
 		toolbar.append(tools);
 		this.target.prepend(toolbar);
 	}
@@ -557,8 +548,6 @@ export class PDFPreview {
 			this._goToPage(this._currentPage - 1);
 		} else if (action === "next-page") {
 			this._goToPage(this._currentPage + 1);
-		} else if (action === "toggle-fullscreen") {
-			this._toggleFullscreen();
 		}
 	}
 
@@ -588,23 +577,11 @@ export class PDFPreview {
 		}
 	}
 
-	_onDocumentKeydown(event: KeyboardEvent) {
-		if (
-			event.defaultPrevented ||
-			event.key !== "Escape" ||
-			this.target.dataset.fullscreen !== "true"
-		) {
-			return;
-		}
-		if (
-			event.target instanceof Element &&
-			event.target.matches("[data-role='pdf-page-input']")
-		) {
-			return;
-		}
-		event.preventDefault();
-		this._toggleFullscreen();
-		this.fullscreenButton?.focus({ preventScroll: true });
+	_onFullscreenChange() {
+		if (!this._started || !this._numPages) return;
+		requestAnimationFrame(() => {
+			void this._renderPage(this._currentPage, { force: true });
+		});
 	}
 
 	async _goToPage(value: string | number) {
@@ -666,32 +643,6 @@ export class PDFPreview {
 		if (this.nextButton) {
 			this.nextButton.disabled = !ready || this._currentPage >= this._numPages;
 		}
-		if (this.fullscreenButton) {
-			this.fullscreenButton.disabled = !ready;
-		}
-	}
-
-	_toggleFullscreen() {
-		const active = this.target.dataset.fullscreen === "true";
-		const next = !active;
-		this.target.dataset.fullscreen = String(next);
-		document.body.classList.toggle("editor-focus-mode", next);
-		if (next && this.toolbar) this.toolbar.dataset.visible = "true";
-		this._updateFullscreenButton();
-		requestAnimationFrame(() => {
-			this._renderPage(this._currentPage, { force: true });
-		});
-	}
-
-	_updateFullscreenButton() {
-		const button = this.fullscreenButton;
-		if (!button) return;
-
-		const active = this.target.dataset.fullscreen === "true";
-		button.setAttribute("aria-pressed", String(active));
-		button.title = active ? "Exit Focus" : "Toggle Focus";
-		button.setAttribute("aria-label", button.title);
-		this._setButtonIcon(button, active ? "minimize" : "maximize");
 	}
 
 	async _renderPage(
@@ -784,7 +735,6 @@ export class PDFPreview {
 
 	destroy() {
 		this._destroyed = true;
-		document.body.classList.remove("editor-focus-mode");
 		if (this._resizeTimer !== null) clearTimeout(this._resizeTimer);
 		if (this._loadRetryTimer !== null) clearTimeout(this._loadRetryTimer);
 		this._loadRetryResolve?.();
@@ -793,7 +743,10 @@ export class PDFPreview {
 		this.target.removeEventListener("click", this._onToolbarClick);
 		this.target.removeEventListener("change", this._onToolbarChange);
 		this.target.removeEventListener("keydown", this._onToolbarKeydown);
-		document.removeEventListener("keydown", this._onDocumentKeydown);
+		this.previewContainer.removeEventListener(
+			"preview-fullscreen-change",
+			this._onFullscreenChange,
+		);
 		this._renderObserver?.disconnect();
 		this._activeObserver?.disconnect();
 		this._resizeObserver?.disconnect();

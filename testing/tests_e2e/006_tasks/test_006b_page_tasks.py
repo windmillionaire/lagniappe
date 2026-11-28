@@ -247,7 +247,7 @@ def test_create_page_task_with_model_task(get_admin, get_user):
         panel.locator(f"[role='option'][data-id='{model_beta.key}']").click()
 
     Badges.PROJECT.visible(task.element, project)
-    Badges.MODEL_TASK.visible(task.element, model_beta)
+    expect(task.element.locator(Badges.MODEL_TASK.value)).to_have_count(0)
     Badges.FORM.visible(task.element, form)
     expect(task.element.locator(task.TASK_FORM)).to_be_visible()
 
@@ -257,7 +257,7 @@ def test_create_page_task_with_model_task(get_admin, get_user):
     page.reload()
     task.wait_for_load()
     Badges.PROJECT.visible(task.element, project)
-    Badges.MODEL_TASK.visible(task.element, model_beta)
+    expect(task.element.locator(Badges.MODEL_TASK.value)).to_have_count(0)
     Badges.FORM.visible(task.element, form)
 
     drawer = task.open_chip("project")

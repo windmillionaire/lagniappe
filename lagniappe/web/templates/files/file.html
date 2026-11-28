@@ -124,6 +124,26 @@
   {% endif %}
 {% endmacro %}
 
+{% macro sub_toggles(file) %}
+  {% if has_preview_tab %}
+    <button type="button"
+            data-role="preview-expand"
+            data-kind="file"
+            data-visible="false"
+            data-active="false"
+            aria-pressed="false"
+            aria-label="Expand preview"
+            title="Expand preview"
+            class="{{ styles.toggle.tabAction }}">
+      <span class="grid shrink-0">
+        {{ render_icon("maximize", "[grid-area:1/1] group-data-[active=true]/toggle:invisible") }}
+        {{ render_icon("minimize", "[grid-area:1/1] invisible group-data-[active=true]/toggle:visible") }}
+      </span>
+      <span class="hidden sm:inline" data-role="preview-expand-label">Expand</span>
+    </button>
+  {% endif %}
+{% endmacro %}
+
 {% macro mobile_nav(file) %}
   <div lp-nav
        class="{{ styles.layout.nav.mobile }} mt-4"
@@ -131,6 +151,7 @@
        data-nav="mobile">
     <div class="{{ styles.layout.nav.title }}" data-role="header">
       <span class="text-kind-dark" data-kind="file" data-role="title"></span>
+      {{ sub_toggles(file) }}
       {{ controls.page_controls() }}
     </div>
     <div class="{{ styles.layout.nav.group }}" data-flipped="false">
@@ -176,6 +197,7 @@
         <div lp-nav class="{{ styles.layout.nav.title }}" data-nav="tabs">
           <div data-role="header" class="{{ styles.layout.nav.header }}">
             <span class="text-kind-dark" data-kind="file" data-role="title"></span>
+            {{ sub_toggles(file) }}
             {{ controls.page_controls() }}
           </div>
           {{ toggles('tabs') }}

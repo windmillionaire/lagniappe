@@ -507,17 +507,21 @@ STYLES = {
 		"buttons": "flex flex-col gap-3",
 		"title": "min-w-0 flex-1 leading-relaxed",
 		"complete": "order-first mt-0.5 grid size-5 shrink-0 place-items-center self-start",
-		"description": "task-description text-sm whitespace-pre-wrap [overflow-wrap:anywhere] italic px-3 py-2 ring ring-inset font-semibold min-w-0 w-fit max-w-full rounded-md text-base-default ring-task-default/20 bg-base-bg",
+		"description": "task-description text-sm leading-snug whitespace-pre-wrap [overflow-wrap:anywhere] italic font-normal pl-2.5 pr-1.5 py-0.5 border-l-2 border-base-light min-w-0 w-fit max-w-full rounded-r-sm text-base-medium",
 		"quickAdd": {
 			"form": "mx-4 mt-4 mb-2 flex flex-row items-center gap-2 rounded-md bg-task-bg p-3 sm:mx-2 sm:mt-0",
 			"input": "form-input h-10 min-w-0 flex-1 rounded-md px-3 py-1.25 text-base sm:text-sm font-normal",
 			"submit": "h-10 shrink-0 rounded-md bg-task-default px-4 text-sm font-semibold text-white transition-colors hover:bg-task-dark disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-task-default"
 		},
 		"chip": {
-			"editable": "lp-badge task-chip-editable ring-kind-light inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 overflow-hidden rounded-md bg-white py-1 pl-2 pr-2.5 text-sm/6 font-medium whitespace-nowrap text-kind-default ring ring-inset transition-colors hover:bg-kind-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default",
-			"form": "lp-badge task-chip-form ring-kind-light inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 overflow-hidden rounded-md bg-kind-bg py-1 pl-2 pr-2.5 text-sm/6 font-semibold whitespace-nowrap text-kind-default ring ring-inset transition-colors hover:bg-kind-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default",
-			"add": "task-chip-add inline-flex cursor-pointer items-center gap-1 rounded-md border border-dashed border-kind-light bg-base-bg/60 py-[3px] pl-2 pr-2.5 text-sm/6 font-medium whitespace-nowrap text-kind-default opacity-75 transition-all hover:border-solid hover:bg-kind-bg hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default",
+			"editable": "lp-badge task-chip-editable ring-kind-light inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 overflow-hidden rounded-md bg-white py-0.5 pl-1.5 pr-2 text-xs/5 font-medium whitespace-nowrap text-kind-default ring ring-inset transition-colors hover:bg-kind-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default",
+			"form": "lp-badge task-chip-form ring-kind-light inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 overflow-hidden rounded-md bg-kind-bg py-0.5 pl-1.5 pr-2 text-xs/5 font-semibold whitespace-nowrap text-kind-default ring ring-inset transition-colors hover:bg-kind-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default",
+			"add": "task-chip-add inline-flex cursor-pointer items-center gap-1 rounded-md border border-dashed border-kind-light bg-base-bg/60 py-px pl-1.5 pr-2 text-xs/5 font-medium whitespace-nowrap text-kind-default opacity-75 transition-all hover:border-solid hover:bg-kind-bg hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default",
 			"drawer": "mx-4 mb-4 pt-3.5 border-t border-base-light/50 flex flex-col gap-3 sm:mx-6"
+		},
+		"meta": {
+			"list": "task-meta-list basis-full flex flex-row flex-wrap items-center gap-x-1.5 gap-y-1 border-t border-base-light/40 pt-1.5 mt-0.5 text-xs text-base-medium",
+			"item": "lp-badge task-meta-item inline-flex min-w-0 max-w-full items-center gap-1 rounded-sm px-1 py-0.5 text-xs/5 font-medium text-base-default transition-colors hover:bg-kind-bg hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default"
 		},
 		"rename": {
 			"form": "flex min-w-0 max-w-full flex-row items-center",
@@ -527,13 +531,13 @@ STYLES = {
 			"root": "lp-schedule flex flex-col gap-4"
 		},
 		"home": {
-			"complete": "float-left mt-0.5 mr-2 grid size-5 place-items-center",
+			"complete": "mt-0.5 grid size-5 shrink-0 place-items-center",
 			"group": "text-sm font-semibold italic px-3 py-2 due-date",
 			"skipped": "text-sm italic text-delete-default",
 			"item": "flex flex-col my-2 pt-1",
 			"header": "flex flex-col px-3 text-sm font-semibold",
 			"details": "grid grid-cols-[minmax(0,1fr)_auto] items-start w-full",
-			"title": "min-w-0 font-semibold text-base leading-relaxed",
+			"title": "flex min-w-0 items-start gap-2 font-semibold text-base leading-relaxed",
 			"snooze": "home-task-snooze grid size-8 place-items-center rounded-sm text-xl text-kind-default",
 			"notification": "text-sm italic border rounded-md w-fit px-3 py-2 mx-3 mt-3 empty:hidden text-delete-default border-delete-default"
 		}

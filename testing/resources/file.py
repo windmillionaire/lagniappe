@@ -39,9 +39,14 @@ class File(SiteResource):
     PREVIEW_PDF_PREVIOUS_PAGE = (
         "#preview [data-widget='PDFPreview'] [data-action='previous-page']"
     )
-    PREVIEW_PDF_FOCUS = (
-        "#preview [data-widget='PDFPreview'] [data-action='toggle-fullscreen']"
+    PREVIEW_EXPAND = "#tabs [data-nav='tabs'] button[data-role='preview-expand']"
+    PREVIEW_EXPAND_MOBILE = (
+        "[lp-nav][data-nav='mobile'] button[data-role='preview-expand']"
     )
+    PREVIEW_FULLSCREEN_EXIT = (
+        "#preview [data-role='preview-fullscreen-bar'] button[data-role='preview-expand']"
+    )
+    PREVIEW_PDF_FOCUS = PREVIEW_EXPAND
     PREVIEW_MEDIA = "#preview [data-widget='FilePreview']"
     EXTRACT_RELOAD_NOTICE = "[data-role='extract-reload']"
     EXTRACT_RELOAD_BUTTON = "[data-role='extract-reload-button']"

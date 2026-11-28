@@ -1,4 +1,4 @@
-{% from 'common.html' import autofill %}
+{% from 'common.html' import autofill, format_name %}
 {% import 'controls.html' as controls %}
 {% import 'badge.html' as badges %}
 {% import 'menus.html' as menus %}
@@ -45,7 +45,7 @@
 
 {% macro task_list(page) %}
   <ul data-role="active-tasks"
-      class="divide-y divide-base-light/50"
+      class="divide-y divide-base-light/50 max-sm:divide-y-0 max-sm:space-y-3 max-sm:bg-base-bg/70 max-sm:p-3"
       data-visible="false">
     {%- for t in page.tasks %}
       {{ task(t, page) }}
@@ -59,7 +59,7 @@
     {{ controls.expand() }}
   </div>
   <ul data-role="completed-tasks"
-      class="divide-y divide-base-light/50"
+      class="divide-y divide-base-light/50 max-sm:divide-y-0 max-sm:space-y-3 max-sm:bg-base-bg/70 max-sm:p-3"
       data-visible="false">
     {% for t in page.completed_tasks %}{{ task(t, page) }}{% endfor %}
   </ul>
@@ -97,7 +97,7 @@
       data-description="{{ t.description or '' }}"
       data-route="{{ url_for('tasks.update', key=t.urlsafe_key) }}"
       data-open="false"
-      class="group scroll-mt-20">
+      class="group scroll-mt-20 max-sm:rounded-md max-sm:border max-sm:border-task-light max-sm:bg-white max-sm:shadow-xs">
     {{ task_nav(t, page, can_edit_chips, show_form, can_move, can_combine) }}
     {% if can_edit_chips %}
       <div data-role="chip-drawer"
@@ -116,7 +116,7 @@
        {% if show_form %}lp-show="{{ t.hash }}:active"{% endif %}
        data-toggle="{{ (show_form or can_edit_chips)|yesno }}"
        data-nav="{{ t.hash }}"
-       class="flex flex-col gap-3 p-4 text-base font-medium sm:px-6">
+       class="flex flex-col gap-2 p-3.5 text-base font-medium sm:gap-2.5 sm:px-6 sm:py-4">
     {{ task_title(t, can_edit_chips, show_form, can_move, can_combine) }}
     <p class="{{ styles.message }} opacity-100"
        data-kind="error"
@@ -145,7 +145,7 @@
         {{ render_icon("check", (styles.checkbox.icon)) }}
       </div>
       <div data-menu-anchor class="{{ styles.task.title }}">
-        <span class="text-base-dark" data-role="title">{{ t.name }}</span>{%- if can_edit_chips or can_move or can_combine or t.allowed(Action.DELETE) -%}{%- call menus.title("Task actions", "ml-1") -%}
+        <span class="font-semibold text-base-dark" data-role="title">{{ t.name }}</span>{%- if can_edit_chips or can_move or can_combine or t.allowed(Action.DELETE) -%}{%- call menus.title("Task actions", "ml-1") -%}
             {% if can_edit_chips %}
               {{ menus.action("Rename", "edit", "rename", "task") }}
             {% endif %}
@@ -448,6 +448,21 @@
   {%- endif -%}
 {% endmacro %}
 
+{% macro task_meta_ref(details, icon=details.kind, label=None) %}
+  <span class="inline-flex min-w-0 max-w-full items-center gap-1.5">
+    <span class="{{ styles.task.meta.item }}"
+          data-kind="{{ details.kind }}"
+          {% if label %}
+            role="group"
+            aria-label="{{ label }} {{ details.name }}"
+            title="{{ label }}: {{ details.name }}"
+          {% endif %}>
+      {{ render_icon((icon), (styles.badge.icon)) }}
+      {{- format_name(details, parent=False) -}}
+    </span>
+  </span>
+{% endmacro %}
+
 {% macro task_details(t, page, can_edit_chips=False) %}
   {% set can_assign = current_user.properties.restrictions.user_assign_restrictions %}
   {% set can_assign_owner = owner_allows_assignments() %}
@@ -458,6 +473,14 @@
   {% set project_preload = t.properties.model.column_value if t.model else (t.properties.project.column_value if t.project else none) %}
   {% set form_preload = t.properties.form.column_value if t.form else none %}
   {% set assigned_to_preload = t.properties.assigned_to.column_value if t.assigned_to else none %}
+  {% set project_ref = t.properties.project.column_value if t.project else none %}
+  {% set model_ref = t.properties.model.column_value if t.model else none %}
+  {% set assigned_to_ref = t.properties.assigned_to.column_value if (not t.completed and t.assigned_to) else none %}
+  {% set assigned_by_ref = t.properties.assigned_by.column_value if (not t.completed and t.assigned_by) else none %}
+  {% set completed_by_ref = t.properties.completed_by.column_value if (t.completed and t.completed_by) else none %}
+  {% set task_page_ref = t.properties.page.column_value if (t.page and page.key != t.page.key) else none %}
+  {% set file_refs = t.properties.files.column_value %}
+  {% set has_meta_refs = project_ref or model_ref or assigned_to_ref or assigned_by_ref or completed_by_ref or task_page_ref or file_refs %}
   <div data-role="task-chips"
        data-tray-open="false"
        {% if can_edit_chips %}
@@ -473,7 +496,7 @@
          {% if t.due_date %}data-due-date='{{ t.properties.due_date.form_value }}'{% endif %}
          data-files-preload='{{ t.properties.files.preload|tojson }}'
        {% endif %}
-       class="flex flex-row items-center gap-2 flex-wrap empty:hidden">
+       class="flex flex-row items-center gap-1.5 flex-wrap empty:hidden">
     {%- if t.due_date -%}
       {%- if can_edit_chips -%}
         {{ editable_due_date_chip(t) }}
@@ -519,75 +542,6 @@
         <span>History</span>
       </button>
     {%- endif -%}
-    {%- if t.project -%}
-      {% set project = t.properties.project.column_value %}
-      {%- if project -%}
-        {%- if can_edit_chips and can_project -%}
-          <button type="button"
-                  data-chip="project"
-                  data-kind="{{ project.kind }}"
-                  aria-label="Tracked by project {{ project.name }}"
-                  title="Edit project tracking: {{ project.name }}"
-                  class="{{ styles.task.chip.editable }}">
-            {{ render_icon((project.kind), (styles.badge.icon)) }}
-            <span>{{ project.name }}</span>
-          </button>
-        {%- else -%}
-          {{- badges.entity_badge(project, label="Tracked by project") -}}
-        {%- endif -%}
-      {%- endif -%}
-    {%- endif -%}
-    {%- if t.model -%}
-      {% set model = t.properties.model.column_value %}
-      {%- if model -%}
-        {%- if can_edit_chips and can_project -%}
-          <button type="button"
-                  data-chip="project"
-                  data-kind="{{ model.kind }}"
-                  aria-label="Tracked by model task {{ model.name }}"
-                  title="Edit project tracking: {{ model.name }}"
-                  class="{{ styles.task.chip.editable }}">
-            {{ render_icon((model.kind), (styles.badge.icon)) }}
-            <span>{{ model.name }}</span>
-          </button>
-        {%- else -%}
-          {{- badges.entity_badge(model, label="Tracked by model task") -}}
-        {%- endif -%}
-      {%- endif -%}
-    {%- endif -%}
-    {%- if not t.completed and t.assigned_to -%}
-      {% set assigned_to = t.properties.assigned_to.column_value %}
-      {%- if assigned_to -%}
-        {%- if can_edit_chips and can_assign_any -%}
-          <button type="button"
-                  data-chip="assigned_to"
-                  data-kind="{{ assigned_to.kind }}"
-                  aria-label="Assigned to {{ assigned_to.name }}"
-                  title="Edit assignee: {{ assigned_to.name }}"
-                  class="{{ styles.task.chip.editable }}">
-            {{ render_icon("assignedTo", (styles.badge.icon)) }}
-            <span>{{ assigned_to.name }}</span>
-          </button>
-        {%- else -%}
-          {{- badges.entity_badge(assigned_to, icon="assignedTo", label="Assigned to") -}}
-        {%- endif -%}
-      {%- endif -%}
-    {%- endif -%}
-    {%- if not t.completed and t.assigned_by -%}
-      {% set assigned_by = t.properties.assigned_by.column_value %}
-      {{- badges.entity_badge(assigned_by, icon="assignedBy", label="Assigned by") if assigned_by else '' -}}
-    {%- endif -%}
-    {%- if t.completed and t.completed_by -%}
-      {% set completed_by = t.properties.completed_by.column_value %}
-      {{- badges.entity_badge(completed_by, icon="completedBy", label="Completed by") if completed_by else '' -}}
-    {%- endif -%}
-    {%- if t.page and page.key != t.page.key -%}
-      {% set task_page = t.properties.page.column_value %}
-      {{- badges.entity_badge(task_page, label="Linked to page") if task_page else '' -}}
-    {%- endif -%}
-    {%- for file in t.properties.files.column_value -%}
-      {{ badges.entity_badge(file, label="File attached") }}
-    {%- endfor -%}
     {%- if can_edit_chips -%}
       {%- if not t.description -%}
         <button type="button"
@@ -643,6 +597,72 @@
           <span>File</span>
         </button>
       {%- endif -%}
+    {%- endif -%}
+    {%- if has_meta_refs -%}
+      <div data-role="task-meta" class="{{ styles.task.meta.list }}">
+        {%- if project_ref -%}
+          {%- if can_edit_chips and can_project -%}
+            <span class="inline-flex min-w-0 max-w-full items-center gap-1.5">
+              <button type="button"
+                      data-chip="project"
+                      data-kind="{{ project_ref.kind }}"
+                      aria-label="Tracked by project {{ project_ref.name }}{% if model_ref %} ({{ model_ref.name }}){% endif %}"
+                      title="Edit project tracking: {{ project_ref.name }}{% if model_ref %} — {{ model_ref.name }}{% endif %}"
+                      class="{{ styles.task.meta.item }} cursor-pointer">
+                {{ render_icon((project_ref.kind), (styles.badge.icon)) }}
+                <span>{{ project_ref.name }}</span>
+              </button>
+            </span>
+          {%- else -%}
+            {{- task_meta_ref(project_ref, label="Tracked by project") -}}
+          {%- endif -%}
+        {%- elif model_ref -%}
+          {%- if can_edit_chips and can_project -%}
+            <span class="inline-flex min-w-0 max-w-full items-center gap-1.5">
+              <button type="button"
+                      data-chip="project"
+                      data-kind="{{ model_ref.kind }}"
+                      aria-label="Tracked by model task {{ model_ref.name }}"
+                      title="Edit project tracking: {{ model_ref.name }}"
+                      class="{{ styles.task.meta.item }} cursor-pointer">
+                {{ render_icon((model_ref.kind), (styles.badge.icon)) }}
+                <span>{{ model_ref.name }}</span>
+              </button>
+            </span>
+          {%- else -%}
+            {{- task_meta_ref(model_ref, label="Tracked by model task") -}}
+          {%- endif -%}
+        {%- endif -%}
+        {%- if assigned_to_ref -%}
+          {%- if can_edit_chips and can_assign_any -%}
+            <span class="inline-flex min-w-0 max-w-full items-center gap-1.5">
+              <button type="button"
+                      data-chip="assigned_to"
+                      data-kind="{{ assigned_to_ref.kind }}"
+                      aria-label="Assigned to {{ assigned_to_ref.name }}"
+                      title="Edit assignee: {{ assigned_to_ref.name }}"
+                      class="{{ styles.task.meta.item }} cursor-pointer">
+                {{ render_icon("assignedTo", (styles.badge.icon)) }}
+                <span>{{ assigned_to_ref.name }}</span>
+              </button>
+            </span>
+          {%- else -%}
+            {{- task_meta_ref(assigned_to_ref, icon="assignedTo", label="Assigned to") -}}
+          {%- endif -%}
+        {%- endif -%}
+        {%- if assigned_by_ref -%}
+          {{- task_meta_ref(assigned_by_ref, icon="assignedBy", label="Assigned by") -}}
+        {%- endif -%}
+        {%- if completed_by_ref -%}
+          {{- task_meta_ref(completed_by_ref, icon="completedBy", label="Completed by") -}}
+        {%- endif -%}
+        {%- if task_page_ref -%}
+          {{- task_meta_ref(task_page_ref, label="Linked to page") -}}
+        {%- endif -%}
+        {%- for file in file_refs -%}
+          {{- task_meta_ref(file, label="File attached") -}}
+        {%- endfor -%}
+      </div>
     {%- endif -%}
   </div>
 {% endmacro %}

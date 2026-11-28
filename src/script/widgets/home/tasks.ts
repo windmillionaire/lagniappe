@@ -633,7 +633,10 @@ export class HomeTaskList extends BaseList {
 		setIcon(checkIcon, "check", STYLES.checkbox.icon);
 		complete.append(checkIcon);
 
-		title.append(document.createTextNode(name));
+		const nameSpan = document.createElement("span");
+		nameSpan.className = "min-w-0 flex-1";
+		nameSpan.textContent = name;
+		title.append(nameSpan);
 
 		const snooze = document.createElement("button");
 		snooze.type = "button";

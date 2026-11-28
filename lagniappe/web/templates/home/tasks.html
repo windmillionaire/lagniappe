@@ -77,7 +77,7 @@
               {{ render_icon("check", (styles.checkbox.icon)) }}
             </div>
           {% endif %}
-          {{- format_name(t.details) -}}
+          <span class="min-w-0 flex-1">{{- format_name(t.details) -}}</span>
         </div>
         {% if can_edit %}
         <button type="button"
