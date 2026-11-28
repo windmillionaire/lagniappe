@@ -237,9 +237,10 @@ application modules should remain visible.
 
 The **Frontend bundle** workflow builds a production ZIP when frontend inputs
 change on `next/*` or `hotfix/*`. It publishes the ZIP as an asset on the
-`frontend-<full source SHA-256>` GitHub prerelease. The build ID, archive
-members and timestamps are deterministic, so a retry can verify the existing
-asset. Pull requests run the build and retain a downloadable Actions artifact.
+rolling `frontend-staging` GitHub prerelease (retaining recent branch bundles).
+The build ID, archive members and timestamps are deterministic, so a retry can
+verify the existing asset. Pull requests run the build and retain a downloadable
+Actions artifact.
 
 A clean owner installation retrieves the ZIP using Python. The installer checks
 its SHA-256, source identity, version and every file in `build.json` before

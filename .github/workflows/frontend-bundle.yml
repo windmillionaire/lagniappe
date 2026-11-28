@@ -90,26 +90,37 @@ jobs:
     permissions:
       contents: write
     concurrency:
-      group: frontend-publish-${{ needs.build.outputs.source }}
+      group: frontend-publish
       cancel-in-progress: false
     steps:
       - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         with:
           name: production-frontend
-      - name: Publish or verify the immutable branch bundle
+      - name: Publish or verify the rolling staging bundle
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE: ${{ needs.build.outputs.source }}
         run: |
           [[ "$SOURCE" =~ ^[0-9a-f]{64}$ ]]
-          tag="frontend-$SOURCE"
+          tag="frontend-staging"
           export ASSET="lagniappe-frontend-$SOURCE.zip"
           if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release create "$tag" "$ASSET" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --prerelease --latest=false --title "Frontend bundle ${SOURCE:0:12}" \
-              --notes "Production web assets for frontend source $SOURCE."
+              --prerelease --latest=false --title "Frontend staging bundles" \
+              --notes "Rolling pre-release frontend asset bundles for next/* and hotfix/* branches."
+          else
+            existing=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets \
+              --jq '.assets[] | select(.name == env.ASSET) | .name')
+            if [ -z "$existing" ]; then
+              gh release upload "$tag" "$ASSET" --repo "$GITHUB_REPOSITORY"
+            fi
           fi
           remote=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets \
             --jq '.assets[] | select(.name == env.ASSET) | .digest')
           digest=$(sha256sum "$ASSET")
           test "$remote" = "sha256:${digest%% *}"
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets \
+            --jq '.assets | sort_by(.updatedAt) | reverse | .[10:][] | select(.name != env.ASSET) | .name' \
+            | while IFS= read -r old_asset; do
+                [ -n "$old_asset" ] && gh release delete-asset "$tag" "$old_asset" --repo "$GITHUB_REPOSITORY" --yes
+              done

@@ -255,6 +255,7 @@ def test_frontend_archive_branch_install_then_pinned_offline_repair(tmp_path, mo
 
     monkeypatch.setattr(bundle, "_read_url", github)
     bundle.sync(tmp_path, repo="owner/repo")
+    assert target.tag == bundle.STAGING_TAG == "frontend-staging"
     assert len(requests) == 2 and all(target.tag in url for url in requests)
     assert json.loads(marker.read_bytes()) == metadata
     assert not old_chunk.exists()

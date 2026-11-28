@@ -32,6 +32,7 @@ from runner.frontend_build import (
 )
 
 PIN_PATH = "config/frontend-release.json"
+STAGING_TAG = "frontend-staging"
 STATIC = "lagniappe/web/static/"
 CACHE = "reports/frontend-bundles"
 MAX_SIZE = 64 * 1024 * 1024
@@ -66,7 +67,7 @@ class BundleTarget:
 
     @property
     def tag(self) -> str:
-        return f"frontend-{self.source}"
+        return STAGING_TAG
 
     @property
     def build_id(self) -> str:
