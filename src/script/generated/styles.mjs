@@ -402,8 +402,8 @@ const STYLES = {
     "actions": "flex flex-row gap-3"
   },
   "nav": {
-    "button": "action-icon-button min-w-9 min-h-9 sm:min-w-0 sm:min-h-0 transition-colors duration-100",
-    "mobileButton": "action-icon-button min-w-9 min-h-9 transition-colors duration-100 mobile",
+    "button": "action-icon-button size-7 transition-colors duration-100",
+    "mobileButton": "action-icon-button size-7 transition-colors duration-100 mobile",
     "bar": {
       "wrapper": "fixed top-0 z-50 w-full bg-page-default",
       "contents": "mx-auto px-4 sm:px-6 lg:px-8 flex h-16 items-center justify-between w-full"
@@ -484,6 +484,9 @@ const STYLES = {
         "default": "w-36 min-w-32 max-w-44 py-3.5 px-3 text-left font-medium whitespace-nowrap"
       }
     },
+    "visibility": {
+      "popover": "table-visibility-popover"
+    },
     "filters": {
       "title": "font-semibold align-middle group-data-[sorting=true]/header:text-kind-dark",
       "bar": "p-3 border-t border-base-light/50 bg-kind-bg",
@@ -517,11 +520,11 @@ const STYLES = {
       "editable": "lp-badge task-chip-editable ring-kind-light inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 overflow-hidden rounded-md bg-white py-0.5 pl-1.5 pr-2 text-xs/5 font-medium whitespace-nowrap text-kind-default ring ring-inset transition-colors hover:bg-kind-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default",
       "form": "lp-badge task-chip-form ring-kind-light inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 overflow-hidden rounded-md bg-kind-bg py-0.5 pl-1.5 pr-2 text-xs/5 font-semibold whitespace-nowrap text-kind-default ring ring-inset transition-colors hover:bg-kind-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default",
       "add": "task-chip-add inline-flex cursor-pointer items-center gap-1 rounded-md border border-dashed border-kind-light bg-base-bg/60 py-px pl-1.5 pr-2 text-xs/5 font-medium whitespace-nowrap text-kind-default opacity-75 transition-all hover:border-solid hover:bg-kind-bg hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default",
-      "drawer": "mx-4 mb-4 flex flex-col gap-3 rounded-md bg-base-bg p-3.5 ring-1 ring-inset ring-base-light/30 sm:mx-6 sm:p-4"
+      "drawer": "mx-4 mb-4 flex flex-col gap-3 rounded-md bg-base-bg p-3.5 ring-1 ring-inset ring-base-light/30 sm:mx-2 sm:mb-2 sm:p-4"
     },
     "meta": {
-      "list": "basis-full flex flex-row flex-wrap items-center gap-x-3 gap-y-1 border-t border-base-light/40 pt-1.5 mt-0.5 text-xs text-base-medium",
-      "item": "lp-badge task-meta-item inline-flex min-w-0 max-w-full items-center gap-1 rounded-sm px-1 py-0.5 text-xs/5 font-medium text-base-default transition-colors hover:bg-kind-bg hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default"
+      "list": "task-meta-list basis-full flex flex-row flex-wrap items-center gap-x-4 gap-y-1 border-t border-base-light/40 pt-2.5 mt-1 text-sm text-base-medium",
+      "item": "lp-badge task-meta-item inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-xs py-0.5 text-sm leading-5 font-medium text-base-default transition-colors hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default"
     },
     "rename": {
       "form": "flex min-w-0 max-w-full flex-row items-center",
@@ -599,8 +602,8 @@ const STYLES = {
     "row": "flex flex-col gap-2",
     "chipsGroup": "flex min-w-0 flex-row flex-wrap items-center gap-2",
     "chips": "contents",
-    "savedButton": "inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-base-light/80 bg-white px-2.5 py-1 text-sm font-medium text-base-dark transition-colors hover:border-base-medium hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default max-sm:min-h-9",
-    "addButton": "inline-flex cursor-pointer items-center gap-1 rounded-md border border-dashed border-base-medium/70 bg-white px-2.5 py-1 text-sm font-medium text-base-medium transition-colors hover:border-kind-default hover:bg-kind-bg hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default max-sm:min-h-9",
+    "savedButton": "inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md border border-base-light/80 bg-white px-2.5 py-1 text-sm font-medium text-base-dark transition-colors hover:border-base-medium hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default max-sm:min-h-9",
+    "addButton": "inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md border border-dashed border-base-medium/70 bg-white px-2.5 py-1 text-sm font-medium text-base-medium transition-colors hover:border-kind-default hover:bg-kind-bg hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default max-sm:min-h-9",
     "icon": "icon-sm text-base-medium",
     "chevron": "icon-xs text-base-medium",
     "actions": "flex w-fit max-w-full flex-row flex-wrap items-center gap-3 rounded-md bg-white/80 px-3 py-1.5",

@@ -1,6 +1,7 @@
 import { primitives } from "../../elements/primitives.ts";
 import type { LoadedWidget } from "../../types/widgets.d.ts";
 import type ViewComponent from "../../views/base/component.ts";
+import { attachPopoverPositioning } from "./columnPopover.ts";
 import type { TableEditor } from "./editor.ts";
 import { type TableColumn, TableVisibilityState } from "./visibilityState.ts";
 
@@ -32,6 +33,10 @@ export class TableVisibility {
 	declare state: TableVisibilityState;
 	declare _ownsState: boolean;
 	declare _preservedEditor: TableEditor | null;
+	declare _popover: HTMLDivElement | null;
+	declare _cleanupPopover: (() => void) | null;
+	declare _lastTrigger: HTMLElement | null;
+	declare _onTriggerClick: (event: MouseEvent) => void;
 
 	constructor(attributes: VisibilityAttributes) {
 		Object.assign(this, attributes);
@@ -58,10 +63,21 @@ export class TableVisibility {
 			});
 		this._ownsState = !this.view.TableVisibilityState;
 		this._preservedEditor = null;
+		this._popover = null;
+		this._cleanupPopover = null;
+		this._lastTrigger = null;
+		this._onTriggerClick = (event: MouseEvent) => {
+			if (!(event.target instanceof Element)) return;
+			const trigger = event.target.closest<HTMLElement>(
+				`button[lp-show='${this.component.name}:TableVisibility']`,
+			);
+			if (trigger) this._lastTrigger = trigger;
+		};
 	}
 
 	init() {
 		this.state.init();
+		this.view?.elt?.addEventListener("click", this._onTriggerClick, true);
 		this._createController();
 	}
 
@@ -90,7 +106,38 @@ export class TableVisibility {
 		this._preservedEditor = editor;
 	}
 
+	_resolveAnchor(): HTMLElement | null {
+		const selector = `button[lp-show='${this.component.name}:TableVisibility']`;
+		const isVisible = (el: HTMLElement | null) => {
+			if (!el?.isConnected) return false;
+			if (el.offsetParent !== null) return true;
+			const rect = el.getBoundingClientRect?.();
+			return Boolean(rect && (rect.width > 0 || rect.height > 0));
+		};
+		if (isVisible(this._lastTrigger)) return this._lastTrigger;
+		const active =
+			document.activeElement instanceof HTMLElement
+				? document.activeElement.closest<HTMLElement>(selector)
+				: null;
+		if (isVisible(active)) return active;
+		const candidates = Array.from(
+			this.view?.elt?.querySelectorAll<HTMLElement>(selector) ?? [],
+		);
+		return candidates.find((el) => isVisible(el)) ?? candidates[0] ?? null;
+	}
+
 	postreconcile() {
+		this._cleanupPopover?.();
+		this._cleanupPopover = null;
+
+		if (this.visible && this._popover) {
+			const anchor = this._resolveAnchor();
+			if (anchor) {
+				this._cleanupPopover = attachPopoverPositioning(anchor, this._popover);
+			}
+			return;
+		}
+
 		if (this.visible || !this._preservedEditor) return;
 
 		const editor = this._preservedEditor;
@@ -104,11 +151,24 @@ export class TableVisibility {
 
 	_createController() {
 		const cell = this.target.appendChild(document.createElement("td"));
-		cell.colSpan = this.component.elt.querySelectorAll("th").length;
-		cell.className = `p-3 border-t bg-kind-bg border-slate-300 group`;
+		cell.colSpan = Math.max(
+			1,
+			this.component.elt.querySelectorAll("th").length,
+		);
+		cell.className = "p-0 border-0";
 
-		const container = cell.appendChild(document.createElement("div"));
-		container.className = "flex flex-wrap gap-3";
+		const popover = cell.appendChild(document.createElement("div"));
+		popover.className = "table-visibility-popover";
+		popover.dataset.role = "columns-popover";
+		this._popover = popover;
+
+		const heading = popover.appendChild(document.createElement("div"));
+		heading.className =
+			"mb-2 text-xs font-semibold uppercase tracking-wide text-base-medium";
+		heading.textContent = "Columns";
+
+		const container = popover.appendChild(document.createElement("div"));
+		container.dataset.role = "columns-list";
 
 		const visibleColumns = this.visibleColumns;
 
@@ -125,7 +185,7 @@ export class TableVisibility {
 			checkbox.dataset.role = "selector";
 		}
 
-		cell.addEventListener("change", (e) => {
+		popover.addEventListener("change", (e) => {
 			if (
 				!(e.target instanceof HTMLInputElement) ||
 				e.target.type !== "checkbox"
@@ -136,6 +196,9 @@ export class TableVisibility {
 	}
 
 	destroy() {
+		this._cleanupPopover?.();
+		this._cleanupPopover = null;
+		this.view?.elt?.removeEventListener("click", this._onTriggerClick, true);
 		if (this._ownsState) this.state.destroy();
 	}
 }

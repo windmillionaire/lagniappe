@@ -66,15 +66,17 @@
           <th scope="col"
               class="{{ styles.table.cell.action }}"
               data-column="selector">
-            <button type="button"
-                    class="{{ styles.toggle.container }} inline-grid"
-                    lp-show="{{ resolved_id }}:TableVisibility"
-                    data-toggle="true"
-                    data-kind="default"
-                    aria-label="Choose visible columns"
-                    title="Choose visible columns">
-              {{ render_icon("column") }}
-            </button>
+            {% if not card %}
+              <button type="button"
+                      class="{{ styles.toggle.container }} inline-grid"
+                      lp-show="{{ resolved_id }}:TableVisibility"
+                      data-toggle="true"
+                      data-kind="default"
+                      aria-label="Choose visible columns"
+                      title="Choose visible columns">
+                {{ render_icon("column") }}
+              </button>
+            {% endif %}
           </th>
         {% endif %}
       </tr>

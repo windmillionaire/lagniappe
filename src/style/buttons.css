@@ -149,7 +149,12 @@
 		&[lp-control="delete"],
 		&[data-role="saved-delete"],
 		&[data-role="delete"],
+		&[data-action="delete-notification"],
 		&[data-role="skip-action"],
+		&[data-role="menu-trigger"],
+		&[data-action="compose-message"],
+		&[lp-show],
+		&.mobile,
 		&:is(a) {
 			position: relative;
 			min-width: 1.75rem;
@@ -160,11 +165,8 @@
 				inset: -0.25rem;
 			}
 		}
-		&[data-role="menu-trigger"],
-		&[data-action="compose-message"],
 		&[data-toggle="visibility"],
-		&[data-toggle="filter"],
-		&.mobile {
+		&[data-toggle="filter"] {
 			min-width: 2.25rem;
 			min-height: 2.25rem;
 		}
@@ -175,6 +177,7 @@
 .action-icon-button[lp-control="delete"],
 .action-icon-button[data-role="saved-delete"],
 .action-icon-button[data-role="delete"],
+.action-icon-button[data-action="delete-notification"],
 .action-icon-button[data-role="remove"][data-kind="delete"] {
 	color: var(--color-base-default);
 	opacity: 0.72;
@@ -225,7 +228,7 @@
 
 /* @style nav.button */
 .action-icon-button[data-role="menu-trigger"] {
-	--action-offset-y: -0.125rem;
+	--action-offset-y: 0;
 }
 
 /* @style nav.button nav.mobileButton toggle.container toggle.plain */
@@ -234,7 +237,8 @@
 }
 
 /* @style form.header.controls */
-.header-controls:not(.task-control-group) > .action-icon-button {
+.header-controls:not(.task-control-group) > .action-icon-button,
+[lp-nav] [data-role="header"] > .action-icon-button {
 	position: relative;
 	block-size: 1.75rem;
 	inline-size: 1.75rem;

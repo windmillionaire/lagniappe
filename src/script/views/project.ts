@@ -29,6 +29,8 @@ function isTableColumn(value: unknown): value is TableColumn {
 
 type LoadedIndexTable = IndexTable & LoadedWidget;
 
+const COMPACT_PROJECT_QUERY = "(max-width: 1023.98px)";
+
 class Project extends Entity {
 	declare TableVisibilityState?: TableVisibilityState | null;
 	declare _tasksReadyPromise?: Promise<{
@@ -37,6 +39,9 @@ class Project extends Entity {
 	}> | null;
 	declare _suppressNextTasksLoad: boolean;
 	declare _tasksExpanded: boolean;
+	declare _compactLayout: boolean;
+	declare _compactLayoutQuery: MediaQueryList | null;
+	declare _onCompactLayoutChange: (event: MediaQueryListEvent) => void;
 	declare _onProjectClick: (event: MouseEvent) => void;
 
 	constructor(node: ViewRoot) {
@@ -46,6 +51,16 @@ class Project extends Entity {
 		this._tasksExpanded = false;
 		this._tasksReadyPromise = null;
 		this.TableVisibilityState = null;
+		this._compactLayoutQuery =
+			typeof window.matchMedia === "function"
+				? window.matchMedia(COMPACT_PROJECT_QUERY)
+				: null;
+		this._compactLayout = this._compactLayoutQuery?.matches ?? false;
+		this._onCompactLayoutChange = (event) => {
+			if (this._compactLayout === event.matches) return;
+			this._compactLayout = event.matches;
+			void this._renderLayout().catch(captureError);
+		};
 		this._onProjectClick = (event) => {
 			if (this._handleTasksExpandClick(event)) return;
 			if (this._handleHeaderClick(event)) return;
@@ -57,7 +72,35 @@ class Project extends Entity {
 		return this.elt.querySelector<HTMLElement>("#model-tasks");
 	}
 
+	get secondaryInTabs(): boolean {
+		return this.mobile || this._compactLayout;
+	}
+
+	_initialFilterRoute(): string | null {
+		const params = new URLSearchParams(window.location.search);
+		const model = params.get("model");
+		if (model && this.key) {
+			const url = new URL(
+				`/projects/${this.key}/status/${model}`,
+				window.location.origin,
+			);
+			url.searchParams.set("format", "bar");
+			const completed = params.get("completed");
+			if (completed === "true" || completed === "false") {
+				url.searchParams.set("completed", completed);
+			}
+			return `${url.pathname}${url.search}`;
+		}
+		const filter = params.get("filter");
+		if (filter) {
+			return `/filters/${encodeURIComponent(filter)}?format=bar`;
+		}
+		return null;
+	}
+
 	_initialTabId() {
+		const params = new URLSearchParams(window.location.search);
+		if (params.get("model") || params.get("filter")) return "tasks";
 		const raw = super._initialTabId();
 		if (raw === "filters") return "tasks";
 		if (raw === "info") return this._defaultTabId;
@@ -66,7 +109,22 @@ class Project extends Entity {
 
 	async init() {
 		this.elt.addEventListener("click", this._onProjectClick);
-		await super.init();
+		this._compactLayoutQuery?.addEventListener(
+			"change",
+			this._onCompactLayoutChange,
+		);
+		const initialFilterRoute = this._initialFilterRoute();
+		if (initialFilterRoute) this._suppressNextTasksLoad = true;
+		try {
+			await super.init();
+		} finally {
+			this._suppressNextTasksLoad = false;
+		}
+
+		if (initialFilterRoute) {
+			void this._applyModelTaskFilter(initialFilterRoute).catch(captureError);
+			return;
+		}
 
 		const tasksTab = this._tabElement("tasks");
 		if (tasksTab?.dataset.visible === "true") {
@@ -100,15 +158,19 @@ class Project extends Entity {
 			activeTabId ??
 			(this._tabElement("tasks")?.dataset.visible === "true"
 				? "tasks"
-				: "document");
-		const expanded = tabId === "tasks" && this._tasksExpanded && !this.mobile;
+				: this._tabElement("model-tasks")?.dataset.visible === "true"
+					? "model-tasks"
+					: "document");
+		const expanded =
+			tabId === "tasks" && this._tasksExpanded && !this.secondaryInTabs;
 		this.elt.dataset.tasksExpanded = expanded ? "true" : "false";
 
 		const button = this.elt.querySelector<HTMLButtonElement>(
 			"button[data-role='tasks-expand']",
 		);
 		if (!button) return;
-		button.dataset.visible = tabId === "tasks" ? "true" : "false";
+		button.dataset.visible =
+			tabId === "tasks" && !this.secondaryInTabs ? "true" : "false";
 		button.dataset.active = expanded ? "true" : "false";
 		button.setAttribute("aria-pressed", expanded ? "true" : "false");
 		const label = expanded ? "Collapse" : "Expand";
@@ -280,7 +342,9 @@ class Project extends Entity {
 
 		if (!tasksVisible) {
 			const tabButton = this.elt.querySelector<HTMLElement>(
-				"button[lp-show='tasks:active']",
+				this.mobile
+					? "[data-nav='mobile'] button[lp-show='tasks:active']"
+					: "[data-nav='tabs'] button[lp-show='tasks:active']",
 			);
 			this._suppressNextTasksLoad = true;
 			try {
@@ -310,6 +374,10 @@ class Project extends Entity {
 	}
 
 	destroy() {
+		this._compactLayoutQuery?.removeEventListener(
+			"change",
+			this._onCompactLayoutChange,
+		);
 		this.elt.removeEventListener("click", this._onProjectClick);
 		this.TableVisibilityState?.destroy?.();
 		this.TableVisibilityState = null;

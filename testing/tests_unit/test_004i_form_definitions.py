@@ -137,6 +137,43 @@ def test_history_orders_same_day_completions_by_archive_time():
     assert groups[0]["records"] == [records[2], records[0]]
 
 
+@pytest.mark.unit
+def test_history_page_hydrates_only_requested_slice_and_clamps_bounds():
+    day = datetime(2026, 9, 12, tzinfo=UTC)
+    rows = [
+        {
+            "id": index,
+            "completed_on": day + timedelta(days=index // 2),
+            "created": day + timedelta(days=index // 2, hours=index % 2),
+        }
+        for index in range(5)
+    ]
+    hydrated_calls: list[list[int]] = []
+
+    def _load_history(*slice_rows):
+        hydrated_calls.append([row["id"] for row in slice_rows])
+        return [
+            SimpleNamespace(
+                id=row["id"],
+                completed_on=row["completed_on"],
+                created=row["created"],
+            )
+            for row in slice_rows
+        ]
+
+    task = SimpleNamespace(load_history=_load_history)
+    with patch("lagniappe.core.entities.task.database_get.task_history", return_value=rows):
+        page_two, total, current_page, total_pages = Task.history_page(task, page=2, page_size=2)
+        clamped_high, _, high_page, _ = Task.history_page(task, page=99, page_size=2)
+        clamped_low, _, low_page, _ = Task.history_page(task, page=0, page_size=2)
+
+    assert (total, current_page, total_pages) == (5, 2, 3)
+    assert [record.id for record in page_two] == [2, 1]
+    assert (high_page, [record.id for record in clamped_high]) == (3, [0])
+    assert (low_page, [record.id for record in clamped_low]) == (1, [4, 3])
+    assert hydrated_calls == [[2, 1], [0], [4, 3]]
+
+
 def _task():
     task = TestEntities.get("TASK", {
         "name": "Completion", "hash": "completed-definition",

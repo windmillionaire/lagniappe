@@ -1310,13 +1310,13 @@ modal:
 
 nav:
   button:
-    classes: action-icon-button min-w-9 min-h-9 sm:min-w-0 sm:min-h-0 transition-colors duration-100
+    classes: action-icon-button size-7 transition-colors duration-100
     intent: button presentation within nav
     surfaces: [server]
     hooks: [action-icon-button]
     css: [src/style/buttons.css, src/style/navigation.css]
   mobileButton:
-    classes: action-icon-button min-w-9 min-h-9 transition-colors duration-100 mobile
+    classes: action-icon-button size-7 transition-colors duration-100 mobile
     intent: navigation action shown only in the mobile layout
     surfaces: [server]
     hooks: [action-icon-button, mobile]
@@ -1499,8 +1499,8 @@ signature:
 table:
   container:
     classes: min-w-0 overflow-hidden max-w-full rounded-md border border-kind-default bg-white
-    intent: thin bordered container for embedded history and filter result tables
-    surfaces: [server, frontend]
+    intent: thin bordered container for embedded filter result tables
+    surfaces: [frontend]
   scrollWrapper:
     classes: table-scroll-wrapper w-full
     intent: local horizontal scroll wrapper for wide index tables without viewport overflow
@@ -1584,6 +1584,13 @@ table:
         classes: w-36 min-w-32 max-w-44 py-3.5 px-3 text-left font-medium whitespace-nowrap
         intent: default presentation within table cell compact
         surfaces: [server]
+  visibility:
+    popover:
+      classes: table-visibility-popover
+      intent: floating popover dropdown listing column visibility checkboxes without pushing table rows
+      surfaces: [server]
+      hooks: [table-visibility-popover]
+      css: [src/style/tables.css]
   filters:
     title:
       classes: font-semibold align-middle group-data-[sorting=true]/header:text-kind-dark
@@ -1701,17 +1708,19 @@ task:
       hooks: [task-chip-add]
       css: [src/style/content.css]
     drawer:
-      classes: mx-4 mb-4 flex flex-col gap-3 rounded-md bg-base-bg p-3.5 ring-1 ring-inset ring-base-light/30 sm:mx-6 sm:p-4
+      classes: mx-4 mb-4 flex flex-col gap-3 rounded-md bg-base-bg p-3.5 ring-1 ring-inset ring-base-light/30 sm:mx-2 sm:mb-2 sm:p-4
       intent: neutral inset surface for inline task chip editors matching TaskForm geometry
       surfaces: [server]
   meta:
     list:
-      classes: basis-full flex flex-row flex-wrap items-center gap-x-3 gap-y-1 border-t border-base-light/40 pt-1.5 mt-0.5 text-xs text-base-medium
-      intent: quiet inline reference metadata footer at the bottom of a task row
+      classes: task-meta-list basis-full flex flex-row flex-wrap items-center gap-x-4 gap-y-1 border-t border-base-light/40 pt-2.5 mt-1 text-sm text-base-medium
+      intent: quiet reference link footer shown below task chips when no inline panel is open
       surfaces: [server]
+      hooks: [task-meta-list]
+      css: [src/style/content.css]
     item:
-      classes: lp-badge task-meta-item inline-flex min-w-0 max-w-full items-center gap-1 rounded-sm px-1 py-0.5 text-xs/5 font-medium text-base-default transition-colors hover:bg-kind-bg hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default
-      intent: borderless inline reference link or editable metadata button in the task footer
+      classes: lp-badge task-meta-item inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-xs py-0.5 text-sm leading-5 font-medium text-base-default transition-colors hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default
+      intent: borderless inline reference link in the task footer
       surfaces: [server]
       hooks: [task-meta-item]
       css: [src/style/content.css]
@@ -1949,11 +1958,11 @@ filterBar:
     intent: flow-transparent container placing active condition badges directly inline within the chips group
     surfaces: [server]
   savedButton:
-    classes: inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-base-light/80 bg-white px-2.5 py-1 text-sm font-medium text-base-dark transition-colors hover:border-base-medium hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default max-sm:min-h-9
+    classes: inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md border border-base-light/80 bg-white px-2.5 py-1 text-sm font-medium text-base-dark transition-colors hover:border-base-medium hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default max-sm:min-h-9
     intent: compact saved-filters dropdown trigger in the inline filter bar
     surfaces: [server]
   addButton:
-    classes: inline-flex cursor-pointer items-center gap-1 rounded-md border border-dashed border-base-medium/70 bg-white px-2.5 py-1 text-sm font-medium text-base-medium transition-colors hover:border-kind-default hover:bg-kind-bg hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default max-sm:min-h-9
+    classes: inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md border border-dashed border-base-medium/70 bg-white px-2.5 py-1 text-sm font-medium text-base-medium transition-colors hover:border-kind-default hover:bg-kind-bg hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default max-sm:min-h-9
     intent: dashed add-filter chip trigger opening the two-step field and condition popover
     surfaces: [server]
   icon:

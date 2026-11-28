@@ -2,44 +2,37 @@
 {% set view_entry = "index" %}
 {% import 'controls.html' as controls %}
 {% import 'menus.html' as menus %}
-{% from 'filters.html' import filter_bar, filtered_conditions %}
+{% from 'filters.html' import filter_bar %}
 {% from 'table.html' import table, mobile_toggles %}
 {% import 'categories/tools.html' as tools %}
 
 {% macro view_header(category, can_edit, can_view_forms) %}
   <nav class="{{ styles.layout.view.title }} {{ styles.index.header.iconContext }}" data-nav="view">
     <div>
-      {% if filtered %}
-        <a href="{{ filtered.parent_filters_url }}"
-           data-role="title"
-           class="text-kind-default {{ styles.link.title }}"
-           data-kind="category">{{ category.name }}</a>
-      {% else %}
-        <span data-menu-anchor class="{{ styles.entity.name.anchor }}">
-          <span data-role="title" class="text-kind-default" data-kind="category">{{ category.name }}</span>{%- call menus.title("Category actions") -%}
-            {% if can_edit %}
-              {{ menus.category_action("Rename", "edit", "rename", "category") }}
-              {{ menus.category_action("Edit description" if category.description else "Add description", "textarea", "description", "category", "description-action-label") }}
-              {% if can_view_forms %}
-                {{ menus.category_action("Change default form" if category.form else "Set default form", "form", "default-form", "form", "default-form-action-label") }}
-              {% endif %}
-              <button type="button"
-                      data-menu-item
-                      data-kind="category"
-                      data-desktop-only="true"
-                      lp-control="menu"
-                      lp-show="table:TableEditor"
-                      data-toggle="true"
-                      class="{{ styles.dropdown.option.action }}">
-                {{ render_icon("tableEdit", (styles.dropdown.icon ~ " text-kind-default")) }}
-                <span data-role="table-edit-label">Edit table inline</span>
-              </button>
+      <span data-menu-anchor class="{{ styles.entity.name.anchor }}">
+        <span data-role="title" class="text-kind-default" data-kind="category">{{ category.name }}</span>{%- call menus.title("Category actions") -%}
+          {% if can_edit %}
+            {{ menus.category_action("Rename", "edit", "rename", "category") }}
+            {{ menus.category_action("Edit description" if category.description else "Add description", "textarea", "description", "category", "description-action-label") }}
+            {% if can_view_forms %}
+              {{ menus.category_action("Change default form" if category.form else "Set default form", "form", "default-form", "form", "default-form-action-label") }}
             {% endif %}
-            {{ menus.star(is_starred(category)) }}
-            {% if category.allowed(Action.DELETE) %}{{ menus.delete("/") }}{% endif %}
-          {% endcall %}
-        </span>
-      {% endif %}
+            <button type="button"
+                    data-menu-item
+                    data-kind="category"
+                    data-desktop-only="true"
+                    lp-control="menu"
+                    lp-show="table:TableEditor"
+                    data-toggle="true"
+                    class="{{ styles.dropdown.option.action }}">
+              {{ render_icon("tableEdit", (styles.dropdown.icon ~ " text-kind-default")) }}
+              <span data-role="table-edit-label">Edit table inline</span>
+            </button>
+          {% endif %}
+          {{ menus.star(is_starred(category)) }}
+          {% if category.allowed(Action.DELETE) %}{{ menus.delete("/") }}{% endif %}
+        {% endcall %}
+      </span>
     </div>
     <div data-role="actions">
       <button type="button"
@@ -49,7 +42,7 @@
               data-toggle="true"
               aria-label="Table controls"
               title="Table controls">{{ render_icon("column") }}</button>
-      {% if not filtered and can_edit %}
+      {% if can_edit %}
         <button type="button"
                 class="{{ styles.nav.button }}"
                 lp-show="tools:CreatePage"
@@ -80,7 +73,7 @@
 {% endmacro %}
 
 {% macro view() %}
-  {% set category = index.entity if index else filtered.parent %}
+  {% set category = index.entity %}
   {% set can_edit = category.allowed(Action.EDIT) %}
   {% set can_view_forms = Resource.FORMS.allowed(Action.VIEW) %}
   {% set form_preload = category.properties.form.column_value if category.form else none %}
@@ -89,45 +82,39 @@
        lp-entity
        data-kind="category"
        data-index="category"
-       data-key="{{ filtered.urlsafe_key if filtered and not filtered.temporary else category.urlsafe_key }}"
-       data-fingerprint="{{ fingerprint if filtered and not filtered.temporary else category.fingerprint }}"
+       data-key="{{ category.urlsafe_key }}"
+       data-fingerprint="{{ category.fingerprint }}"
        {% if poll_channel %}
          data-poll-channel="{{ poll_channel }}"
          data-poll-revision="{{ poll_revision }}"
        {% endif %}
-       data-hash="{{ filtered.hash if filtered else category.hash }}"
+       data-hash="{{ category.hash }}"
        data-can-edit="{{ can_edit|yesno }}"
        data-can-view-forms="{{ can_view_forms|yesno }}"
        class="group/view">
     <div class="{{ styles.layout.view.header }}">
       {{ view_header(category, can_edit, can_view_forms) }}
-      {% if not filtered %}
-        <div data-role="description"
+      <div data-role="description"
+           data-editable="{{ can_edit|yesno }}"
+           {% if can_edit %}title="Click to edit description"{% endif %}
+           class="{{ styles.entity.description }}">{%- if category.description -%}<span>{{- category.description -}}</span>{%- endif -%}</div>
+      {% if can_view_forms %}
+        <div data-role="default-form"
              data-editable="{{ can_edit|yesno }}"
-             {% if can_edit %}title="Click to edit description"{% endif %}
-             class="{{ styles.entity.description }}">{%- if category.description -%}<span>{{- category.description -}}</span>{%- endif -%}</div>
-        {% if can_view_forms %}
-          <div data-role="default-form"
-               data-editable="{{ can_edit|yesno }}"
-               data-kind="form"
-               {% if form_preload %}data-preload='{{ form_preload|tojson }}'{% endif %}
-               hidden></div>
-        {% endif %}
+             data-kind="form"
+             {% if form_preload %}data-preload='{{ form_preload|tojson }}'{% endif %}
+             hidden></div>
       {% endif %}
-      {{ mobile_toggles((index or filtered).table.columns, kind=(index or filtered).table.kind) }}
+      {{ mobile_toggles(index.table.columns, kind=index.table.kind) }}
     </div>
-    {% if not filtered and can_edit %}{{ tools_section(category) }}{% endif %}
-    {% if filtered %}
-      {{ filtered_conditions(filtered) }}
-    {% else %}
-      {{ filter_bar(category) }}
-    {% endif %}
-    {{ table(pages, index or filtered) }}
+    {% if can_edit %}{{ tools_section(category) }}{% endif %}
+    {{ filter_bar(category) }}
+    {{ table(pages, index) }}
   </div>
 {% endmacro %}
 
 {% block title %}
-  {{ index.entity.name if index else filtered.parent.name }}
+  {{ index.entity.name }}
 {% endblock title %}
 
 {% block content %}

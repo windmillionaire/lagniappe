@@ -252,7 +252,7 @@ def test_create_page_task_with_model_task(get_admin, get_user):
     expect(task.element.locator(task.TASK_FORM)).to_be_visible()
 
     project_path = f"/projects/{project.key}"
-    model_path = f"{project_path}/status/{model_beta.key}?completed=false"
+    model_path = f"{project_path}?tab=tasks&model={model_beta.key}"
 
     page.reload()
     task.wait_for_load()

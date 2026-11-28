@@ -3,6 +3,7 @@ import { ENDPOINTS } from "../shared/endpoints.ts";
 import { setIcon } from "../shared/icons.ts";
 import { request } from "../shared/request.ts";
 import { withTransition } from "../shared/transitions.ts";
+import { attachPopoverPositioning } from "../widgets/tables/columnPopover.ts";
 import type { ElementSchema } from "./base/baseElement.ts";
 import { primitives } from "./primitives.ts";
 import { TableElement } from "./table.ts";
@@ -29,10 +30,14 @@ export class EmbeddedTableVisibility {
 	declare columns: EmbeddedTableColumn[];
 	declare storageKey: string | null;
 	declare selected: string[];
-	declare visibilityRow: HTMLTableRowElement | null;
+	declare visibilityRow: HTMLElement | null;
+	declare popover: HTMLElement | null;
 	declare header: HTMLTableRowElement | null;
 	declare actions: HTMLDivElement | null;
 	declare toggle: HTMLButtonElement | null;
+	declare _usesExternalBar: boolean;
+	declare _cleanupPopover: (() => void) | null;
+	declare _onToggleClick: (e: MouseEvent) => void;
 
 	constructor(tableElt: HTMLTableElement, storageKey: string | null = null) {
 		const preload: unknown = JSON.parse(tableElt.dataset.preload ?? "{}");
@@ -46,18 +51,37 @@ export class EmbeddedTableVisibility {
 				: [];
 		this.storageKey = storageKey;
 		this.selected = this._loadSelected();
-		this.visibilityRow = this.tableElt.querySelector(
-			"[data-widget='TableVisibility']",
-		);
+		const group = tableElt.closest("[data-role='history-group']");
+		const externalToggle =
+			group?.querySelector<HTMLButtonElement>(
+				"[data-role='embedded-table-visibility']",
+			) ?? null;
+		const externalContainer =
+			group?.querySelector<HTMLElement>(
+				"[data-role='visibility-anchor'] > [data-widget='TableVisibility']",
+			) ?? null;
+		this._usesExternalBar = Boolean(externalToggle && externalContainer);
+		this.visibilityRow = this._usesExternalBar
+			? externalContainer
+			: this.tableElt.querySelector<HTMLElement>(
+					"[data-widget='TableVisibility']",
+				);
+		this.popover = null;
 		this.header = this.tableElt.querySelector("[data-role='column-header']");
 		this.actions = null;
-		this.toggle = null;
+		this.toggle = this._usesExternalBar ? externalToggle : null;
+		this._cleanupPopover = null;
 		this._headerClick = this._headerClick.bind(this);
+		this._onToggleClick = this._toggleClick.bind(this);
 	}
 
 	init() {
-		this._createHeaderAction();
-		this.header?.addEventListener("click", this._headerClick);
+		if (this._usesExternalBar) {
+			this.toggle?.addEventListener("click", this._onToggleClick);
+		} else {
+			this._createHeaderAction();
+			this.header?.addEventListener("click", this._headerClick);
+		}
 
 		this.columns.forEach((column) => {
 			this._setColumnVisibility(
@@ -67,6 +91,22 @@ export class EmbeddedTableVisibility {
 		});
 		this._saveSelected();
 		this._createController();
+	}
+
+	destroy() {
+		this._cleanupPopover?.();
+		this._cleanupPopover = null;
+		if (this._usesExternalBar) {
+			this.toggle?.removeEventListener("click", this._onToggleClick);
+		} else {
+			this.header?.removeEventListener("click", this._headerClick);
+		}
+	}
+
+	_toggleClick(e: MouseEvent) {
+		e.preventDefault();
+		e.stopPropagation();
+		this._toggleController();
 	}
 
 	_loadSelected() {
@@ -140,20 +180,58 @@ export class EmbeddedTableVisibility {
 	}
 
 	_setControllerVisible(visible: boolean) {
-		if (this.visibilityRow)
+		this._cleanupPopover?.();
+		this._cleanupPopover = null;
+		if (this.visibilityRow) {
 			this.visibilityRow.dataset.visible = visible ? "true" : "false";
+		}
+		if (this.popover && this.popover !== this.visibilityRow) {
+			this.popover.dataset.visible = visible ? "true" : "false";
+		}
 		this.toggle?.setAttribute("aria-expanded", visible ? "true" : "false");
+		if (visible && this.toggle && this.popover) {
+			this._cleanupPopover = attachPopoverPositioning(
+				this.toggle,
+				this.popover,
+				{
+					onDismiss: () => {
+						this._setControllerVisible(false);
+					},
+				},
+			);
+		}
 		return visible;
 	}
 
 	_createController() {
-		if (!this.visibilityRow || !this.header) return;
-		const cell = this.visibilityRow.appendChild(document.createElement("td"));
-		cell.colSpan = this.header.querySelectorAll("th").length;
-		cell.className = `p-3 border-t bg-kind-bg border-slate-300 group`;
+		if (!this.visibilityRow) return;
+		this.visibilityRow.replaceChildren();
 
-		const container = cell.appendChild(document.createElement("div"));
-		container.className = "flex flex-col gap-3";
+		let popoverHost: HTMLElement;
+		if (this.visibilityRow.tagName === "TR") {
+			const cell = this.visibilityRow.appendChild(document.createElement("td"));
+			cell.colSpan = Math.max(
+				1,
+				this.header?.querySelectorAll("th").length ?? 1,
+			);
+			cell.className = "p-0 border-0";
+			popoverHost = cell.appendChild(document.createElement("div"));
+			popoverHost.className = "table-visibility-popover";
+			popoverHost.dataset.role = "columns-popover";
+			popoverHost.dataset.visible = "false";
+		} else {
+			popoverHost = this.visibilityRow;
+			popoverHost.dataset.role = "columns-popover";
+		}
+		this.popover = popoverHost;
+
+		const heading = popoverHost.appendChild(document.createElement("div"));
+		heading.className =
+			"mb-2 text-xs font-semibold uppercase tracking-wide text-base-medium";
+		heading.textContent = "Columns";
+
+		const container = popoverHost.appendChild(document.createElement("div"));
+		container.dataset.role = "columns-list";
 
 		for (const column of this.columns) {
 			const checkbox = container.appendChild(
@@ -168,7 +246,7 @@ export class EmbeddedTableVisibility {
 			checkbox.dataset.role = "selector";
 		}
 
-		cell.addEventListener("change", (e) => {
+		popoverHost.addEventListener("change", (e) => {
 			if (
 				!(e.target instanceof HTMLInputElement) ||
 				e.target.type !== "checkbox"
@@ -187,12 +265,11 @@ export class EmbeddedTableVisibility {
 	}
 
 	_setColumnVisibility(column: string, visible: boolean) {
-		const display = visible ? "table-cell" : "none";
-
 		this.tableElt
 			.querySelectorAll<HTMLElement>(`[data-column="${column}"]`)
 			.forEach((col) => {
-				col.style.display = display;
+				col.hidden = !visible;
+				col.style.removeProperty("display");
 			});
 	}
 }

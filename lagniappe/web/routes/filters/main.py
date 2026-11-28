@@ -10,7 +10,7 @@ if TYPE_CHECKING:
     from typing import Unpack
 
 from types import SimpleNamespace
-from flask import request, url_for
+from flask import redirect, request, url_for
 from flask_login import current_user
 
 from lagniappe.core import exceptions
@@ -203,21 +203,32 @@ def run(
         request=Fetch.direct(),
     )
     try:
-        compiled = filter.compile(current_user)
+        filter.compile(current_user)
     except exceptions.ValidationError:
         return responses.error("This saved filter is no longer available")
 
     if filter.parent is None:
         return responses.not_found("Filter parent not found")
-    cache = FilterCache(filter.parent)
 
-    cache.update(queue=False)
-    results = cache.query(compiled)
+    if request.args.get("format") == "bar":
+        return responses.filter_bar_conditions(filter)
 
     if isinstance(filter.parent, Entities.PROJECT):
-        tasks = sort_tasks([item for item in results if isinstance(item, Entities.TASK)])
-        return responses.filtered_task_index(tasks, filter)
-    return responses.filtered_page_index([item for item in results if isinstance(item, Entities.PAGE)], filter)
+        return redirect(
+            url_for(
+                "projects.view",
+                key=filter.parent.urlsafe_key,
+                tab="tasks",
+                filter=filter.urlsafe_key,
+            )
+        )
+    return redirect(
+        url_for(
+            "categories.index",
+            key=filter.parent.urlsafe_key,
+            filter=filter.urlsafe_key,
+        )
+    )
 
 
 def _condition_options_response(updates, condition):

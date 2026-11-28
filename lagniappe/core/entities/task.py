@@ -1,7 +1,7 @@
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Self, TypedDict, cast
 
-from datetime import datetime, UTC
+from datetime import date, datetime, UTC
 from uuid import uuid4
 import json
 
@@ -64,6 +64,17 @@ class TaskData(TypedDict, total=False):
     assigned_to: Page | User | None
     asset_files: list[File] | None
     submission: object
+
+
+def _history_sort_key(completed_on: object, created: object) -> tuple[datetime, datetime]:
+    def _normalize(value: object) -> datetime:
+        if isinstance(value, datetime):
+            return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+        if isinstance(value, date):
+            return datetime(value.year, value.month, value.day, tzinfo=UTC)
+        return datetime.min.replace(tzinfo=UTC)
+
+    return (_normalize(completed_on), _normalize(created))
 
 
 class Task(AssetMixin, SubmitterMixin, Entity):
@@ -287,12 +298,31 @@ class Task(AssetMixin, SubmitterMixin, Entity):
     def history(self) -> list[TaskHistory]:
         return sorted(
             self.load_history(*database_get.task_history(self)),
-            key=lambda h: (
-                h.completed_on or datetime.min.replace(tzinfo=UTC),
-                h.created or datetime.min.replace(tzinfo=UTC),
+            key=lambda h: _history_sort_key(h.completed_on, h.created),
+            reverse=True,
+        )
+
+    def history_page(
+        self, *, page: int = 1, page_size: int = 10
+    ) -> tuple[list[TaskHistory], int, int, int]:
+        """Load one newest-first page of history snapshots without hydrating older pages."""
+        rows = sorted(
+            database_get.task_history(self),
+            key=lambda row: _history_sort_key(
+                row.get("completed_on"), row.get("created")
             ),
             reverse=True,
         )
+        total = len(rows)
+        total_pages = max(1, (total + page_size - 1) // page_size)
+        current_page = max(1, min(page, total_pages))
+        start = (current_page - 1) * page_size
+        hydrated = sorted(
+            self.load_history(*rows[start : start + page_size]),
+            key=lambda h: _history_sort_key(h.completed_on, h.created),
+            reverse=True,
+        )
+        return hydrated, total, current_page, total_pages
 
     def load_history(self, *records: Row | None) -> list[TaskHistory]:
         """Load snapshots with their live Task and current attachment owners."""

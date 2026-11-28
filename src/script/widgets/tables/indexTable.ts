@@ -230,6 +230,34 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		this.view.clearTableLoading?.();
 	}
 
+	_syncRowCount() {
+		const tableElt = this.component?.elt;
+		const id = tableElt?.id;
+		if (!id) return;
+		const countEl = this.view?.elt?.querySelector<HTMLElement>(
+			`[data-role='table-row-count'][data-for='${id}']`,
+		);
+		if (!countEl) return;
+		if (
+			this.target.getAttribute("aria-busy") === "true" ||
+			this.target.querySelector("tr[data-role='loading']")
+		) {
+			countEl.textContent = "";
+			return;
+		}
+		const count = this.target.querySelectorAll("tr[lp-entity]").length;
+		const hasMore = Boolean(this.target.querySelector("tr[lp-load]"));
+		const kind = tableElt.dataset.kind || "item";
+		const noun = count === 1 ? kind : `${kind}s`;
+		if (this._filtered) {
+			countEl.textContent = `${count} matching ${noun}`;
+		} else if (hasMore) {
+			countEl.textContent = `${count}+ ${noun}`;
+		} else {
+			countEl.textContent = `${count} ${noun}`;
+		}
+	}
+
 	setEmptyRowVisibility() {
 		this._clearLoadingState();
 		const emptyRow = this.target.querySelector<HTMLTableRowElement>(
@@ -247,6 +275,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 			this.loaded = true;
 			this.target.setAttribute("loaded", "");
 		}
+		this._syncRowCount();
 	}
 
 	get prefetched() {

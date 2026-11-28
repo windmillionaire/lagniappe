@@ -177,9 +177,31 @@ export default class EntityIndex extends Core {
 			await this._renderDefaultTool(tools);
 		}
 
-		if (filterBar && this._defaultToolSlug() === "filters") {
-			const bar = await this._ensureFilterBar(filterBar);
-			bar?.openAddPopover?.();
+		if (filterBar) {
+			const filterKey = new URLSearchParams(window.location.search).get(
+				"filter",
+			);
+			if (filterKey) {
+				const [bar, { request }] = await Promise.all([
+					this._ensureFilterBar(filterBar),
+					import("../../shared/request.ts"),
+				]);
+				if (!this._destroyed && bar?.applyConditions) {
+					const response = await request.get<{ conditions?: unknown[] }>(
+						`/filters/${encodeURIComponent(filterKey)}?format=bar`,
+					);
+					if (
+						!this._destroyed &&
+						response?.ok &&
+						Array.isArray(response.conditions)
+					) {
+						await bar.applyConditions(response.conditions);
+					}
+				}
+			} else if (this._defaultToolSlug() === "filters") {
+				const bar = await this._ensureFilterBar(filterBar);
+				bar?.openAddPopover?.();
+			}
 		}
 	}
 
@@ -191,6 +213,7 @@ export default class EntityIndex extends Core {
 					openAddPopover?: () => void;
 					toggleAddPopover?: () => void;
 					toggleSavedPopover?: () => Promise<void>;
+					applyConditions?: (conditions: unknown[]) => Promise<void>;
 			  }
 			| undefined;
 		if (existing) return existing;
@@ -198,6 +221,7 @@ export default class EntityIndex extends Core {
 			openAddPopover?: () => void;
 			toggleAddPopover?: () => void;
 			toggleSavedPopover?: () => Promise<void>;
+			applyConditions?: (conditions: unknown[]) => Promise<void>;
 		} | null;
 	}
 

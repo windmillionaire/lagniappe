@@ -212,7 +212,7 @@
        data-close="{{ t.hash }}"
        {% if show_form %}data-form="{{ t.hash }}:TaskForm"{% endif %}
        data-route="{{ url_for('tasks.history', key=t.urlsafe_key) }}"
-       class="min-w-0 max-w-full {{ styles.task.chip.drawer }}">
+       class="min-w-0 max-w-full px-4 pb-3 sm:px-6 sm:pb-4">
     <div data-role="table"></div>
   </div>
 {% endmacro %}
@@ -480,7 +480,11 @@
   {% set completed_by_ref = t.properties.completed_by.column_value if (t.completed and t.completed_by) else none %}
   {% set task_page_ref = t.properties.page.column_value if (t.page and page.key != t.page.key) else none %}
   {% set file_refs = t.properties.files.column_value %}
-  {% set has_meta_refs = project_ref or model_ref or assigned_to_ref or assigned_by_ref or completed_by_ref or task_page_ref or file_refs %}
+  {% set project_editable = can_edit_chips and can_project and (project_ref or model_ref) %}
+  {% set assignee_editable = can_edit_chips and can_assign_any and assigned_to_ref %}
+  {% set project_link_ref = none if project_editable else (project_ref or model_ref) %}
+  {% set assigned_to_link_ref = none if assignee_editable else assigned_to_ref %}
+  {% set has_meta_refs = project_link_ref or assigned_to_link_ref or assigned_by_ref or completed_by_ref or task_page_ref or file_refs %}
   <div data-role="task-chips"
        data-tray-open="false"
        {% if can_edit_chips %}
@@ -542,6 +546,29 @@
         <span>History</span>
       </button>
     {%- endif -%}
+    {%- if project_editable -%}
+      {% set chip_ref = project_ref or model_ref %}
+      <button type="button"
+              data-chip="project"
+              data-kind="{{ chip_ref.kind }}"
+              aria-label="{% if project_ref %}Tracked by project {{ project_ref.name }}{% if model_ref %} ({{ model_ref.name }}){% endif %}{% else %}Tracked by model task {{ model_ref.name }}{% endif %}"
+              title="Edit project tracking: {{ chip_ref.name }}{% if project_ref and model_ref %} — {{ model_ref.name }}{% endif %}"
+              class="{{ styles.task.chip.editable }}">
+        {{ render_icon((chip_ref.kind), (styles.badge.icon)) }}
+        <span>{{ chip_ref.name }}</span>
+      </button>
+    {%- endif -%}
+    {%- if assignee_editable -%}
+      <button type="button"
+              data-chip="assigned_to"
+              data-kind="{{ assigned_to_ref.kind }}"
+              aria-label="Assigned to {{ assigned_to_ref.name }}"
+              title="Edit assignee: {{ assigned_to_ref.name }}"
+              class="{{ styles.task.chip.editable }}">
+        {{ render_icon("assignedTo", (styles.badge.icon)) }}
+        <span>{{ assigned_to_ref.name }}</span>
+      </button>
+    {%- endif -%}
     {%- if can_edit_chips -%}
       {%- if not t.description -%}
         <button type="button"
@@ -600,55 +627,11 @@
     {%- endif -%}
     {%- if has_meta_refs -%}
       <div data-role="task-meta" class="{{ styles.task.meta.list }}">
-        {%- if project_ref -%}
-          {%- if can_edit_chips and can_project -%}
-            <span class="inline-flex min-w-0 max-w-full items-center gap-1.5">
-              <button type="button"
-                      data-chip="project"
-                      data-kind="{{ project_ref.kind }}"
-                      aria-label="Tracked by project {{ project_ref.name }}{% if model_ref %} ({{ model_ref.name }}){% endif %}"
-                      title="Edit project tracking: {{ project_ref.name }}{% if model_ref %} — {{ model_ref.name }}{% endif %}"
-                      class="{{ styles.task.meta.item }} cursor-pointer">
-                {{ render_icon((project_ref.kind), (styles.badge.icon)) }}
-                <span>{{ project_ref.name }}</span>
-              </button>
-            </span>
-          {%- else -%}
-            {{- task_meta_ref(project_ref, label="Tracked by project") -}}
-          {%- endif -%}
-        {%- elif model_ref -%}
-          {%- if can_edit_chips and can_project -%}
-            <span class="inline-flex min-w-0 max-w-full items-center gap-1.5">
-              <button type="button"
-                      data-chip="project"
-                      data-kind="{{ model_ref.kind }}"
-                      aria-label="Tracked by model task {{ model_ref.name }}"
-                      title="Edit project tracking: {{ model_ref.name }}"
-                      class="{{ styles.task.meta.item }} cursor-pointer">
-                {{ render_icon((model_ref.kind), (styles.badge.icon)) }}
-                <span>{{ model_ref.name }}</span>
-              </button>
-            </span>
-          {%- else -%}
-            {{- task_meta_ref(model_ref, label="Tracked by model task") -}}
-          {%- endif -%}
+        {%- if project_link_ref -%}
+          {{- task_meta_ref(project_link_ref, label="Tracked by project" if project_ref else "Tracked by model task") -}}
         {%- endif -%}
-        {%- if assigned_to_ref -%}
-          {%- if can_edit_chips and can_assign_any -%}
-            <span class="inline-flex min-w-0 max-w-full items-center gap-1.5">
-              <button type="button"
-                      data-chip="assigned_to"
-                      data-kind="{{ assigned_to_ref.kind }}"
-                      aria-label="Assigned to {{ assigned_to_ref.name }}"
-                      title="Edit assignee: {{ assigned_to_ref.name }}"
-                      class="{{ styles.task.meta.item }} cursor-pointer">
-                {{ render_icon("assignedTo", (styles.badge.icon)) }}
-                <span>{{ assigned_to_ref.name }}</span>
-              </button>
-            </span>
-          {%- else -%}
-            {{- task_meta_ref(assigned_to_ref, icon="assignedTo", label="Assigned to") -}}
-          {%- endif -%}
+        {%- if assigned_to_link_ref -%}
+          {{- task_meta_ref(assigned_to_link_ref, icon="assignedTo", label="Assigned to") -}}
         {%- endif -%}
         {%- if assigned_by_ref -%}
           {{- task_meta_ref(assigned_by_ref, icon="assignedBy", label="Assigned by") -}}

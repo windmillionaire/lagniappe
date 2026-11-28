@@ -92,13 +92,13 @@ test("test_group_name_uses_canonical_user_index_url", async (t) => {
 	);
 });
 
-test("test_model_task_link_opens_in_progress_filter", async (t) => {
+test("test_model_task_link_opens_project_tasks_filter", async (t) => {
 	const { formatting } = await setup(t);
 	const project = { id: "project-1", kind: "project", name: "Project" };
 	const model = { id: "model-1", kind: "model", parent: project };
 	assert.equal(
 		String(formatting.url(model)),
-		"https://example.test/projects/project-1/status/model-1?completed=false",
+		"https://example.test/projects/project-1?tab=tasks&model=model-1",
 		`Wrong model task URL: ${formatting.url(model)}`,
 	);
 	assert.equal(

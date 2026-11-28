@@ -139,7 +139,7 @@
            data-kind="project">
         <a class="rounded-sm text-kind-default group-hover/item:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-kind-default focus-visible:underline"
            data-role="title"
-           href="{{ url_for('projects.status', key=project_key, task_key=task_key, completed='true') }}">Completed</a>
+           href="{{ url_for('projects.view', key=project_key, tab='tasks', model=task_key, completed='true') }}">Completed</a>
         {{ render_icon("next", "text-project-default") }}
       </div>
       <div data-project-task-filter
@@ -148,7 +148,7 @@
            data-kind="task">
         <a class="rounded-sm text-kind-default group-hover/item:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-kind-default focus-visible:underline"
            data-role="title"
-           href="{{ url_for('projects.status', key=project_key, task_key=task_key, completed='false') }}">In Progress</a>
+           href="{{ url_for('projects.view', key=project_key, tab='tasks', model=task_key, completed='false') }}">In Progress</a>
         {{ render_icon("next", "text-task-default") }}
       </div>
     </div>

@@ -76,9 +76,7 @@
 }
 
 .icon[data-icon="close"] {
-	--icon-offset-x: 0.5px;
-	--icon-offset-y: 0.5px;
-	--icon-size: var(--icon-lg-glyph-size);
+	--icon-size: var(--icon-base-glyph-size);
 }
 
 .icon[data-icon="addRow"],
@@ -170,7 +168,7 @@ button[type="submit"] .icon[data-icon="generate"] {
 
 [lp-menu="title"] .icon[data-icon="menu"] {
 	--icon-box-size: var(--icon-base-box-size);
-	--icon-offset-y: 0.125rem;
+	--icon-offset-y: 0;
 }
 
 .icon[data-icon="document"],
@@ -255,8 +253,10 @@ button.tab-icon .icon {
 
 /* @style task.controlGroup */
 .task-control-group .icon[data-icon="plus"],
-.task-control-group .icon[data-icon="minus"] {
+.task-control-group .icon[data-icon="minus"],
+.task-control-group .icon[data-icon="close"] {
 	--icon-size: var(--icon-xs-glyph-size);
+	font-weight: 600;
 }
 
 /* @style layout.nav.title */
@@ -275,6 +275,7 @@ button.tab-icon .icon {
 
 /* @style form.header.controls */
 .layout-nav-title .header-controls .icon,
+[lp-nav] [data-role="header"] > .action-icon-button .icon,
 .header-controls:not(.task-control-group) .icon {
 	--icon-box-size: var(--icon-sm-box-size);
 	--icon-size: var(--icon-sm-glyph-size);
@@ -297,8 +298,8 @@ button.tab-icon .icon {
 
 /* @style index.header.iconContext */
 .index-header-icon-context .icon {
-	--icon-box-size: var(--icon-lg-box-size);
-	--icon-default-size: var(--icon-lg-glyph-size);
+	--icon-box-size: var(--icon-base-box-size);
+	--icon-default-size: var(--icon-base-glyph-size);
 }
 
 /* @style table.thead.actionIcon */

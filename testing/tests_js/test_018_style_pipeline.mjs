@@ -352,13 +352,12 @@ test("test_material_symbol_size_exceptions_use_semantic_css", () => {
 		/\.icon-glyph\s*\{[\s\S]*?font-size: var\(--icon-size, var\(--icon-default-size\)\);[\s\S]*?inset-block-start: var\(--icon-offset-y, 0\);[\s\S]*?inset-inline-start: var\(--icon-offset-x, 0\);[\s\S]*?position: relative;/,
 		/\.icon\[data-icon="document"\],\s*\.icon\[data-icon="info"\]\s*\{\s*--icon-size: var\(--icon-lg-glyph-size\);/,
 		/button\.tab-icon \.icon\s*\{[\s\S]*?--icon-box-size: var\(--icon-xl-box-size\);[\s\S]*?--icon-size: var\(--icon-xl-glyph-size\);/,
-		/\.icon\[data-icon="close"\]\s*\{[\s\S]*?--icon-offset-x: 0\.5px;[\s\S]*?--icon-offset-y: 0\.5px;/,
 		/\.editor-toolbar-icon-context \.icon\s*\{[\s\S]*?--icon-box-size: var\(--icon-base-box-size\);[\s\S]*?--icon-default-size: var\(--icon-lg-glyph-size\);[\s\S]*?--icon-size: var\(--icon-lg-glyph-size\);/,
 		/\.editor-toolbar-icon-context \.editor-toolbar-menu-icon\s*\{\s*--icon-offset-y: 1px;/,
 		/\.editor-toolbar-portal-icon-context \.icon\s*\{[\s\S]*?--icon-box-size: var\(--icon-base-box-size\);[\s\S]*?--icon-default-size: var\(--icon-base-glyph-size\);[\s\S]*?--icon-size: var\(--icon-base-glyph-size\);/,
 		/\.editor-toolbar-icon-context \.editor-toolbar-caret\s*\{[\s\S]*?--icon-box-size: var\(--icon-sm-box-size\);[\s\S]*?--icon-size: var\(--icon-sm-glyph-size\);[\s\S]*?--icon-offset-y: 1px;/,
 		/\.icon\[data-icon="menu"\]\s*\{[\s\S]*?--icon-box-size: var\(--icon-sm-box-size\);[\s\S]*?--icon-size: var\(--icon-base-glyph-size\);/,
-		/\[lp-menu="title"\] \.icon\[data-icon="menu"\]\s*\{[\s\S]*?--icon-box-size: var\(--icon-base-box-size\);[\s\S]*?--icon-offset-y: 0\.125rem;/,
+		/\[lp-menu="title"\] \.icon\[data-icon="menu"\]\s*\{[\s\S]*?--icon-box-size: var\(--icon-base-box-size\);[\s\S]*?--icon-offset-y: 0;/,
 		/\.icon\[data-icon="spinner"\]\s*\{\s*--icon-size: var\(--icon-sm-glyph-size\);/,
 		/\.icon\[data-icon="spinner"\] \.icon-glyph\s*\{\s*display: none;/,
 		/\.icon\[data-icon="spinner"\]::before\s*\{[\s\S]*?box-shadow:[\s\S]*?color-mix\([\s\S]*?content: "";/,
@@ -368,7 +367,7 @@ test("test_material_symbol_size_exceptions_use_semantic_css", () => {
 		/\.icon\[data-icon="addRow"\],\s*\.icon\[data-icon="reset"\]\s*\{\s*--icon-offset-y: -1px;/,
 		/button\[data-role="history-fill"\] \.icon\[data-icon="historyFill"\]\s*\{\s*--icon-offset-y: -1px;/,
 		/\.layout-nav-title \.icon\s*\{[\s\S]*?--icon-box-size: var\(--icon-lg-box-size\);[\s\S]*?--icon-default-size: var\(--icon-lg-glyph-size\);/,
-		/\.index-header-icon-context \.icon\s*\{[\s\S]*?--icon-box-size: var\(--icon-lg-box-size\);[\s\S]*?--icon-default-size: var\(--icon-lg-glyph-size\);/,
+		/\.index-header-icon-context \.icon\s*\{[\s\S]*?--icon-box-size: var\(--icon-base-box-size\);[\s\S]*?--icon-default-size: var\(--icon-base-glyph-size\);/,
 		/\.checkbox-icon\s*\{[\s\S]*?--icon-box-size: 1rem;[\s\S]*?--icon-size: 1rem;[\s\S]*?font-size: 1rem;/,
 		/\.nav-search-icon\s*\{[\s\S]*?--icon-offset-y: 1px;[\s\S]*?font-size: 1rem;/,
 		/\.task-control-group \.icon\s*\{[\s\S]*?--icon-box-size: var\(--icon-base-box-size\);[\s\S]*?--icon-default-size: var\(--icon-base-glyph-size\);/,
@@ -376,7 +375,7 @@ test("test_material_symbol_size_exceptions_use_semantic_css", () => {
 	]) {
 		assert.match(css, pattern);
 	}
-	for (const name of ["plus", "page", "help"]) {
+	for (const name of ["plus", "page", "help", "close"]) {
 		assert.match(
 			css,
 			new RegExp(
@@ -431,7 +430,7 @@ test("test_material_symbol_size_exceptions_use_semantic_css", () => {
 		/\.action-icon-button \.icon\s*\{\s*grid-area: 1 \/ 1;\s*\}/,
 		/\.action-icon-button\s*\{[\s\S]*?translate: var\(--action-offset-x, 0\) var\(--action-offset-y, 0\);/,
 		/\.action-icon-button\s*\{[\s\S]*?vertical-align: middle;/,
-		/\.action-icon-button\[data-role="menu-trigger"\]\s*\{\s*--action-offset-y: -0\.125rem;/,
+		/\.action-icon-button\[data-role="menu-trigger"\]\s*\{\s*--action-offset-y: 0;/,
 	]) {
 		assert.match(buttonsCss, pattern);
 	}

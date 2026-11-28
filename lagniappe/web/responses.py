@@ -58,8 +58,6 @@ from lagniappe.core.tools import cache
 from lagniappe.core.tools.polling.projections import (
     channel_revision,
     channel_revisions,
-    filter_revision,
-    filter_result_revision,
     render_operation_statuses,
 )
 from lagniappe.core.tools.tasks.ordering import page_task_roots
@@ -834,23 +832,6 @@ def home_task_removed(task: models.Task | None = None) -> tuple[Response, int]:
 # --- Filter Responses ---
 
 
-def _filtered_index_poll_context(entity):
-    if not entity.temporary:
-        context = {"fingerprint": filter_result_revision(entity, auth.authenticated_user())}
-        if entity.parent.kind == "project":
-            context.update(
-                entity_revision=filter_revision(entity, auth.authenticated_user()),
-                poll_channel="tasks",
-                poll_revision=channel_revisions(("tasks",), auth.authenticated_user())["tasks"],
-            )
-        return context
-    channel = "tasks" if entity.parent.kind == "project" else "categories"
-    return {
-        "poll_channel": channel,
-        "poll_revision": channel_revisions((channel,), auth.authenticated_user())[channel],
-    }
-
-
 def new_filter(filter: models.Filter) -> tuple[str, int]:
     template = get_template_attribute("filters.html", "filter_item")
     return template(filter), 200
@@ -928,34 +909,6 @@ def saved_filters(
     else:
         template = get_template_attribute("categories/tools.html", "saved_filters")
         return template(entity, filters), 200
-
-
-def filtered_task_index(
-    tasks: Iterable[models.Task], filter: models.Filter
-) -> tuple[str, int]:
-    return (
-        render_template(
-            "tasks/index.html",
-            tasks=tasks,
-            filtered=filter,
-            **_filtered_index_poll_context(filter),
-        ),
-        200,
-    )
-
-
-def filtered_page_index(
-    pages: Iterable[models.Page], filter: models.Filter
-) -> tuple[str, int]:
-    return (
-        render_template(
-            "categories/index.html",
-            pages=pages,
-            filtered=filter,
-            **_filtered_index_poll_context(filter),
-        ),
-        200,
-    )
 
 
 def filter_condition(

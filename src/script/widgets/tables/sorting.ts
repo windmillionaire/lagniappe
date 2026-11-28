@@ -293,6 +293,10 @@ export class TableSorting {
 		return title || column;
 	}
 
+	_mobileControlsRoot() {
+		return document.getElementById("mobile-controls");
+	}
+
 	_clearSortIndicator(column: string) {
 		const header = this.headers.get(column);
 		if (header) header.dataset.sorting = "false";
@@ -314,11 +318,9 @@ export class TableSorting {
 				toggle.dataset.expanded = "false";
 				toggle.setAttribute("aria-expanded", "false");
 			}
-			const status = document
-				.getElementById("mobile-controls")
-				?.querySelector<HTMLElement>(
-					`[data-column="${column}"] [data-role="sort-status"]`,
-				);
+			const status = this._mobileControlsRoot()?.querySelector<HTMLElement>(
+				`[data-column="${column}"] [data-role="sort-status"]`,
+			);
 			if (status) {
 				status.textContent = "";
 				status.dataset.visible = "false";
@@ -347,11 +349,9 @@ export class TableSorting {
 
 		const toggle = this.toggles.get(sort.column);
 		if (toggle) toggle.dataset.active = "true";
-		const status = document
-			.getElementById("mobile-controls")
-			?.querySelector<HTMLElement>(
-				`[data-column="${sort.column}"] [data-role="sort-status"]`,
-			);
+		const status = this._mobileControlsRoot()?.querySelector<HTMLElement>(
+			`[data-column="${sort.column}"] [data-role="sort-status"]`,
+		);
 		if (status) {
 			status.textContent = summary ?? "";
 			status.dataset.visible = summary ? "true" : "false";
@@ -360,7 +360,7 @@ export class TableSorting {
 
 	_setSortingToggles() {
 		const container = this.view.mobile
-			? document.getElementById("mobile-controls")
+			? this._mobileControlsRoot()
 			: this.header;
 
 		container
@@ -519,7 +519,7 @@ export class TableSorting {
 		section.className = STYLES.table.filters.panel;
 		section.dataset.sorts = column;
 		section.dataset.visible = "false";
-		const controls = document.getElementById("mobile-controls");
+		const controls = this._mobileControlsRoot();
 		controls?.querySelector(`[data-column="${column}"]`)?.after(section);
 		return section;
 	}

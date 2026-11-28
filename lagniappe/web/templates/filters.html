@@ -26,13 +26,6 @@
   {%- endif -%}
 {% endmacro %}
 
-{% macro filtered_conditions(filter) %}
-  <div class="flex flex-row items-center flex-wrap gap-2 mt-4 px-4 sm:px-0"
-       data-role="filtered-conditions">
-    {% for condition in filter.conditions %}{{ filter_badge(condition.details) }}{% endfor %}
-  </div>
-{% endmacro %}
-
 {% macro select_condition(field) %}
   <div class="grid grid-cols-1" data-type="select" lp-select>
     <select data-kind='{{ field.kind }}'
@@ -261,7 +254,6 @@
                data-visible="false"
                class="{{ styles.filterBar.addPopover }}"></div>
         </div>
-        <span class="ml-auto inline-flex shrink-0">{{ controls.help("filters") }}</span>
       </div>
       <div data-role="bar-actions"
            data-visible="false"

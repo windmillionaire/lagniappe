@@ -10,7 +10,7 @@ if TYPE_CHECKING:
     from lagniappe.web.auth import EntityContext
     from typing import Unpack
 
-from flask import abort, request, get_template_attribute
+from flask import abort, request, get_template_attribute, url_for
 from flask_login import current_user
 
 from lagniappe.core import exceptions
@@ -701,18 +701,45 @@ def personal_direct(key: str, **kwargs: object) -> ResponseReturnValue:
     return direct_uploads.direct_upload_response()
 
 
+HISTORY_PAGE_SIZE = 10
+
+
 @tasks.route("<key>/history", methods=["GET"])
 @permission(Resource.TASK, Action.VIEW, no_store=True)
 def history(
     key: str, **kwargs: Unpack[EntityContext[models.Task]]
 ) -> ResponseReturnValue:
     task = kwargs["entity"]
+    requested_page = request.args.get("page", 1, type=int) or 1
+    records, total, page, total_pages = task.history_page(
+        page=requested_page, page_size=HISTORY_PAGE_SIZE
+    )
     groups = [
         {**group, "index": index.TaskHistoryIndex(entity=group["records"][0])}
-        for group in history_groups(task.history)
+        for group in history_groups(records)
     ]
+    start = (page - 1) * HISTORY_PAGE_SIZE + 1 if total else 0
+    end = min(page * HISTORY_PAGE_SIZE, total)
+    pagination = {
+        "page": page,
+        "page_size": HISTORY_PAGE_SIZE,
+        "total": total,
+        "total_pages": total_pages,
+        "start": start,
+        "end": end,
+        "prev_url": (
+            url_for("tasks.history", key=task.urlsafe_key, page=page - 1)
+            if page > 1
+            else None
+        ),
+        "next_url": (
+            url_for("tasks.history", key=task.urlsafe_key, page=page + 1)
+            if page < total_pages
+            else None
+        ),
+    }
     template = get_template_attribute("tasks/history.html", "completion_history")
-    return template(groups), 200
+    return template(groups, pagination=pagination), 200
 
 
 @tasks.route("<key>/completion-details", methods=["GET"])

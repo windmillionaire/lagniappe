@@ -35,7 +35,7 @@
               data-kind="model-task"
               aria-label="Model Tasks"
               title="Model Tasks"
-              class="{{ styles.entity.tabIcon }} sm:hidden">{{ render_icon("model") }}</button>
+              class="{{ styles.entity.tabIcon }} lg:hidden">{{ render_icon("model") }}</button>
     {% endif %}
     {% if render_document %}
       <button type="button"
@@ -92,7 +92,7 @@
        data-tab="true"
        data-default="ModelTaskList"
        data-kind="model-task"
-       class="{{ styles.card.secondary }} max-sm:mx-3 max-sm:my-3 max-sm:w-[calc(100%-1.5rem)] max-sm:rounded-lg max-sm:border max-sm:border-base-light/50 max-sm:overflow-hidden sm:group-data-[tasks-expanded=true]/view:hidden">
+       class="{{ styles.card.secondary }} max-sm:mx-3 max-sm:my-3 max-sm:w-[calc(100%-1.5rem)] max-sm:rounded-lg max-sm:border max-sm:border-base-light/50 max-sm:overflow-hidden sm:max-lg:border-0 sm:max-lg:shadow-none sm:max-lg:rounded-none sm:max-lg:basis-auto lg:group-data-[tasks-expanded=true]/view:hidden">
     <div lp-nav class="{{ styles.layout.nav.title }}" data-nav="model-tasks">
       <div data-role="header" class="{{ styles.layout.nav.header }}">
         <span class="text-default-dark" data-role="title">Model Tasks</span>
@@ -157,16 +157,26 @@
                     aria-pressed="false"
                     aria-label="Expand tasks"
                     title="Expand tasks"
-                    class="{{ styles.toggle.tabAction }} max-sm:hidden">
+                    class="{{ styles.toggle.tabAction }} max-lg:hidden">
               <span class="grid shrink-0">
                 {{ render_icon("maximize", "[grid-area:1/1] group-data-[active=true]/toggle:invisible") }}
                 {{ render_icon("minimize", "[grid-area:1/1] invisible group-data-[active=true]/toggle:visible") }}
               </span>
               <span data-role="tasks-expand-label">Expand</span>
             </button>
+            {% if project.allowed(Action.EDIT) %}
+              <button type="button"
+                      lp-show="model-tasks:CreateModelTask"
+                      data-kind="model-task"
+                      data-visible="false"
+                      data-role="model-tasks-add"
+                      aria-label="Add model task"
+                      title="Add model task"
+                      class="{{ styles.toggle.container }} lg:hidden">{{ render_icon("add") }}</button>
+            {% endif %}
             {{ controls.page_controls() }}
           </div>
-          {{ toggles('tabs') }}
+          {{ toggles('tabs', true) }}
         </div>
         {% if render_document %}{{ document_tab(project) }}{% endif %}
         {{ project_tasks_tab(project, tasks_index) }}

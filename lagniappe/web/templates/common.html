@@ -14,7 +14,7 @@
   {%- elif details.kind == 'task' -%}
     {{ url_for('tasks.view', key=details.id) }}
   {%- elif details.parent and details.kind == 'model' -%}
-    {{ url_for('projects.status', key=details.parent.id, task_key=details.id, completed="false") }}
+    {{ url_for('projects.view', key=details.parent.id, tab='tasks', model=details.id) }}
   {%- elif details.kind in ['page', 'user'] -%}
     {{ url_for('pages.view', key=details.id) }}
   {%- elif details.kind == 'group' -%}

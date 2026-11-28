@@ -103,6 +103,8 @@ export class EmbeddedTable<
 	}
 
 	destroy() {
+		this._visibility?.destroy();
+		this._visibility = null;
 		document.removeEventListener("click", this.click);
 	}
 }
@@ -144,7 +146,14 @@ export class BaseTable<
 		const sorting = this.sortingWidget;
 		const open = visibility?.visible || sorting?.visible;
 
-		if (!target.closest("thead")) {
+		if (target.closest("button[lp-show$=':TableVisibility']")) {
+			return;
+		}
+
+		if (
+			!target.closest("thead") &&
+			!target.closest("[data-role='columns-popover']")
+		) {
 			open &&
 				withTransition(() => {
 					[visibility, sorting].forEach((widget) => {
@@ -162,9 +171,7 @@ export class BaseTable<
 			return;
 		}
 
-		if (target.closest("button[lp-show$=':TableVisibility']")) {
-			return;
-		} else if (this.header?.contains(target)) {
+		if (this.header?.contains(target)) {
 			const header = target.closest<HTMLTableCellElement>("th[data-ordering]");
 			if (!header) return;
 

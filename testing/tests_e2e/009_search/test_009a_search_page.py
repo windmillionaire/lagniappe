@@ -331,10 +331,7 @@ def test_task_facet_includes_task_and_model_results_with_links(get_admin, get_us
     expect(model_link).to_have_attribute("data-kind", "model")
     expect(model_link).to_have_attribute(
         "href",
-        (
-            f"/projects/{project.urlsafe_key}/status/{model.urlsafe_key}"
-            "?completed=false"
-        ),
+        f"/projects/{project.urlsafe_key}?tab=tasks&model={model.urlsafe_key}",
     )
 
     task_link = _result_titles(user).filter(has_text=task.name)
