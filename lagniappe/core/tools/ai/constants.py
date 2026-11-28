@@ -61,8 +61,10 @@ GEMINI_MIMETYPES = {
     "audio/wav",
     "audio/mp3",
     "audio/mpeg",
+    "audio/mp4",
     "audio/aac",
     "audio/ogg",
+    "audio/webm",
     "audio/flac",
     # Video
     "video/mp4",

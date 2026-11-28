@@ -61,6 +61,7 @@ class EntityRegistry:
     FORM_HISTORY: type[registered.FormHistory]
     DOCUMENT_HISTORY: type[registered.DocumentHistory]
     REPORT: type[registered.AIReport]
+    AUTOMATION: type[registered.Automation]
     MESSAGE_CONVERSATION: type[registered.MessageConversation]
     MESSAGE: type[registered.Message]
     MENTION_MARKER: type[registered.MentionMarker]

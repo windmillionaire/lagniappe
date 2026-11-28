@@ -788,6 +788,8 @@ def home_section(section: HomeProperty) -> tuple[str, int] | None:
         return get_template_attribute("home/ingress.html", "import_list")(section), 200
     elif section.id == "tools":
         return get_template_attribute("home/tools.html", "report_list")(section), 200
+    elif section.id == "automations":
+        return get_template_attribute("home/automations.html", "automation_list")(section), 200
     elif section.id == "starred":
         return get_template_attribute("home/starred.html", "list")(section), 200
     elif section.id == "tasks":

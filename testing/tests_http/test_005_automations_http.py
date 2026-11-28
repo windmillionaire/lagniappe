@@ -1,0 +1,92 @@
+"""HTTP contract tests for Automations routes and /process/automation-run OIDC wakeup."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+from lagniappe.web import app
+from lagniappe.web.routes.process import main as process_routes
+
+
+pytestmark = pytest.mark.http
+
+
+@pytest.mark.parametrize(
+    "case,expected_status",
+    [
+        ("unauthenticated", 401),
+        ("wrong-issuer", 401),
+        ("wrong-caller", 401),
+        ("invalid-payload", 400),
+        ("valid", 200),
+    ],
+)
+def test_process_automation_run_oidc_and_payload_contract(
+    monkeypatch, case, expected_status
+):
+    monkeypatch.setattr(
+        process_routes,
+        "CONFIG",
+        SimpleNamespace(INTERNAL_CALLER_SERVICE_ACCOUNT_EMAIL="tasks@example.test"),
+    )
+    verifier = Mock(
+        return_value={
+            "iss": (
+                "https://evil.example"
+                if case == "wrong-issuer"
+                else "https://accounts.google.com"
+            ),
+            "email": (
+                "other@example.test"
+                if case == "wrong-caller"
+                else "tasks@example.test"
+            ),
+        }
+    )
+    monkeypatch.setattr(process_routes.id_token, "verify_oauth2_token", verifier)
+
+    wakeup_mock = Mock(return_value={"status": "started", "report_key": "rep-1"})
+    monkeypatch.setattr(
+        "lagniappe.core.tools.automations.runner.handle_scheduled_wakeup",
+        wakeup_mock,
+    )
+
+    headers = {} if case == "unauthenticated" else {"Authorization": "Bearer test-oidc"}
+    payload = (
+        {"automation_key": "", "generation": "bad"}
+        if case == "invalid-payload"
+        else {"automation_key": "auto-key-1", "generation": 2, "is_hop": False}
+    )
+
+    with app.test_client() as client:
+        response = client.post(
+            "/process/automation-run",
+            json=payload,
+            headers=headers,
+        )
+
+    assert response.status_code == expected_status
+    if case == "valid":
+        body = response.get_json()
+        assert body["success"] is True
+        assert body["status"] == "started"
+        wakeup_mock.assert_called_once_with("auto-key-1", 2, is_hop=False)
+    else:
+        wakeup_mock.assert_not_called()
+
+
+def test_automations_routes_require_authenticated_user():
+    with app.test_client() as client:
+        for method, path in (
+            ("GET", "/automations/some-key"),
+            ("POST", "/automations/draft"),
+            ("POST", "/automations"),
+            ("POST", "/automations/nearby-places"),
+            ("POST", "/automations/some-key/run"),
+            ("DELETE", "/automations/some-key"),
+        ):
+            resp = client.open(path, method=method)
+            assert resp.status_code in {302, 400, 401, 403}

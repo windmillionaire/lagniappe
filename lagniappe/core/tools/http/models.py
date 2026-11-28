@@ -194,6 +194,16 @@ PLACES_DETAILS_POLICY = TrustedProviderPolicy(
     deadline=10.0,
 )
 
+PLACES_NEARBY_POLICY = TrustedProviderPolicy(
+    name="places_nearby",
+    host="places.googleapis.com",
+    accepted_media_types=frozenset({"application/json", "application/*+json"}),
+    max_bytes=1024 * 1024,
+    connect_timeout=3.0,
+    read_timeout=7.0,
+    deadline=10.0,
+)
+
 
 def outbound_diagnostic(result: OutboundResult) -> dict[str, object]:
     """Return a bounded diagnostic projection without URL values or content."""

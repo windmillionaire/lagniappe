@@ -32,7 +32,13 @@ from . import home, internal
 def _home_poll_channels(kind: str | None) -> tuple[str, ...]:
     if kind is None:
         return ("home-notes", "tasks")
-    return ({"notes": "home-notes", "tools": "tool-reports"}.get(kind, kind),)
+    return (
+        {
+            "notes": "home-notes",
+            "tools": "tool-reports",
+            "automations": "tool-reports",
+        }.get(kind, kind),
+    )
 
 
 @home.route("/")
@@ -50,6 +56,16 @@ def home_page(*, poll_revisions: dict[str, str]) -> ResponseReturnValue:
 def get(kind: str, *, poll_revisions: dict[str, str]) -> ResponseReturnValue:
     if kind == "tools" and getattr(current_user, "is_public", False):
         abort(403)
+    if kind == "automations":
+        from lagniappe import CONFIG
+        from lagniappe.core.definitions import AI
+
+        if (
+            not getattr(CONFIG, "AI_ENABLED", False)
+            or getattr(current_user, "is_public", False)
+            or not current_user.access(AI.ASK)
+        ):
+            abort(403)
     if kind == "ingress" and not Resource.SITE.allowed(Action.EDIT):
         abort(403)
     home = Entities.HOME(user=authenticated_user())

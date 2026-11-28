@@ -169,33 +169,55 @@ class ReportAdapter(DeferredJobAdapter):
         outcome = external_operations.save_plan_if_idle(report, snapshot)
         if outcome != agent_api_store.PLAN_OPERATION_COMMITTED:
             raise DeferredJobDriftError("Report changed during generation cleanup.")
+        origin = getattr(report, "origin", "web")
+        chained_execution = False
         if (
             context.job.status == DeferredJobStatus.SUCCEEDED.value
             and context.parameters.get("auto_execute")
             and report.status == "ready"
             and (report.proposal or {}).get("actions")
-            and getattr(report, "origin", "web") == "web"
+            and origin in {"web", "automation"}
         ):
             context.parameters.pop("auto_execute", None)
-            self._chain_auto_execution(context, report)
+            chained_execution = self._chain_auto_execution(context, report)
+        if (
+            origin == "automation"
+            and context.job.status == DeferredJobStatus.SUCCEEDED.value
+            and not chained_execution
+        ):
+            from lagniappe.core.tools.automations import (
+                completion as automation_completion,
+            )
 
-    def _chain_auto_execution(self, context, report):
+            automation_completion.on_report_settled(report)
+
+    def _chain_auto_execution(self, context, report) -> bool:
         from lagniappe.core.tools.ai.auto_execute import (
             can_auto_execute_onsite_plan,
             plan_requires_review,
+            user_auto_execute_enabled,
         )
         from lagniappe.core.tools.ai.reporting.execution.request import (
             request_execution,
         )
 
         actor = Entities.fetch_one(context.actor.key, request=Fetch.direct())
-        if not can_auto_execute_onsite_plan(actor):
-            return
+        trigger_source = str(context.parameters.get("trigger_source") or "")
+        if getattr(report, "origin", "web") == "automation" and trigger_source == "scheduled":
+            allowed = bool(
+                user_auto_execute_enabled(actor)
+                and actor
+                and actor.access(AI.CREATE)
+            )
+        else:
+            allowed = can_auto_execute_onsite_plan(actor)
+        if not allowed:
+            return False
         pause_reason = plan_requires_review(report)
         if pause_reason:
             report.db["auto_execute_pause_reason"] = pause_reason
             Entities.save_root(report, property_mask=("auto_execute_pause_reason",))
-            return
+            return False
         identity = hashlib.sha256(
             str(context.job.idempotency_key or context.job.urlsafe_key).encode("utf-8")
         ).hexdigest()[:48]
@@ -207,9 +229,11 @@ class ReportAdapter(DeferredJobAdapter):
                 expected_fingerprint=proposal_fingerprint(report.proposal),
                 auto_execute=True,
             )
+            return True
         except exceptions.ValidationError as error:
             report.db["auto_execute_pause_reason"] = str(error)
             Entities.save_root(report, property_mask=("auto_execute_pause_reason",))
+            return False
 
     def failure(self, context: DeferredJobContext, error: BaseException | str) -> None:
         report = context.input("report")
@@ -232,6 +256,12 @@ class ReportAdapter(DeferredJobAdapter):
             )
             report.properties.process.fail(str(error), result=result)
         external_operations.save_plan_if_idle(report, snapshot)
+        if getattr(report, "origin", "web") == "automation":
+            from lagniappe.core.tools.automations import (
+                completion as automation_completion,
+            )
+
+            automation_completion.on_report_failed(report, str(error))
 
     def terminal_message(self, context: DeferredJobContext, *, succeeded: bool, error: BaseException | str | None = None) -> str:
         label = "AI"
@@ -552,6 +582,12 @@ class ReportExecutionAdapter(DeferredJobAdapter):
             external_operations.save_plan_if_idle(report, external_snapshot)
         else:
             Entities.save(report, context.actor)
+        if getattr(report, "origin", "web") == "automation":
+            from lagniappe.core.tools.automations import (
+                completion as automation_completion,
+            )
+
+            automation_completion.on_report_failed(report, str(error))
 
     def cleanup(self, context: DeferredJobContext, *, terminal: bool) -> None:
         if not terminal:
@@ -583,6 +619,15 @@ class ReportExecutionAdapter(DeferredJobAdapter):
                 external_operations.save_plan_if_idle(report, external_snapshot)
             else:
                 Entities.save(report, context.actor)
+        if (
+            getattr(report, "origin", "web") == "automation"
+            and context.job.status == DeferredJobStatus.SUCCEEDED.value
+        ):
+            from lagniappe.core.tools.automations import (
+                completion as automation_completion,
+            )
+
+            automation_completion.on_report_settled(report)
 
     def terminal_message(self, context: DeferredJobContext, *, succeeded: bool, error: BaseException | str | None = None) -> str:
         if succeeded:

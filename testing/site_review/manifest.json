@@ -133,10 +133,12 @@
         "home/tasks.html",
         "home/notes.html",
         "home/directory.html",
-        "home/tools.html"
+        "home/tools.html",
+        "home/automations.html"
       ],
       "scripts": [
         "src/script/views/home.ts",
+        "src/script/widgets/automations.ts",
         "src/script/widgets/home/activity.ts",
         "src/script/widgets/home/lists.ts",
         "src/script/widgets/home/tasks.ts"
@@ -501,16 +503,20 @@
       "include_public": false,
       "routes": [
         "/tools/...",
+        "/automations/...",
         "lagniappe/web/routes/tools/main.py",
-        "lagniappe/web/routes/tools/preview.py"
+        "lagniappe/web/routes/tools/preview.py",
+        "lagniappe/web/routes/automations/main.py"
       ],
       "templates": [
         "tools/report.html",
+        "automations/detail.html",
         "delete/report.html",
         "delete/executed_reports.html"
       ],
       "scripts": [
-        "src/script/views/report.ts"
+        "src/script/views/report.ts",
+        "src/script/views/automation.ts"
       ],
       "fixtures": [
         "ai_prompts",

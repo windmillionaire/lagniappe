@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING, TypedDict, cast
 
 if TYPE_CHECKING:
     from . import property_types
@@ -30,7 +30,7 @@ UNAVAILABLE_PLAN_MESSAGE = "this plan is no longer available"
 
 
 class ReportCreation(TypedDict, total=False):
-    parent: models.User | None
+    parent: Entity | None
     user: models.User | None
     input_files: list[models.File]
     format_version: int
@@ -40,6 +40,7 @@ class ReportCreation(TypedDict, total=False):
     result: ReportLedger | dict[str, object] | None
     agent_manifest: dict[str, object] | None
     inbound_manifest: dict[str, object] | None
+    automation_manifest: dict[str, object] | None
     deferred_job: dict[str, object] | None
     name: str | None
     instructions: str | None
@@ -59,6 +60,7 @@ class AIReport(Entity):
         file_usage: list[dict[str, object]] | None
         upload_manifest: list[dict[str, object]] | None
         inbound_manifest: dict[str, object] | None
+        automation_manifest: dict[str, object] | None
         origin: str
         instructions: str | None
         summary: str | None
@@ -93,6 +95,7 @@ class AIReport(Entity):
                 "upload_manifest",
                 "agent_manifest",
                 "inbound_manifest",
+                "automation_manifest",
                 "file_usage",
                 "process",
                 "proposal",
@@ -119,6 +122,7 @@ class AIReport(Entity):
                 "agent_manifest": ai_report_input.AgentManifest,
                 "origin": ai_report_input.Origin,
                 "inbound_manifest": ai_report_input.InboundManifest,
+                "automation_manifest": ai_report_input.AutomationManifest,
                 "process": ai_report_process.ReportProcess,
                 "status": ai_report_process.Status,
                 "deferred_job": ai_report_process.DeferredJob,
@@ -198,12 +202,14 @@ class AIReport(Entity):
     @classmethod
     def create(cls, data: ReportCreation, *, key: Key | None = None) -> Self:
         parent = data.get("parent") or data.get("user")
-        user = data.get("user") or parent
+        user = data.get("user") or (
+            parent if getattr(parent, "entity_kind", None) == "user" else None
+        )
 
         report = cls(key) if key is not None else cls(parent=parent)
         report.kind = cls.entity_kind
         report.parent = parent
-        report.user = user
+        report.user = cast("models.User | None", user)
         report.name = data.get("name") or "AI report"
         report.format_version = REPORT_FORMAT_VERSION
         report.file_usage = data.get("file_usage")
@@ -213,6 +219,7 @@ class AIReport(Entity):
         report.agent_manifest = data.get("agent_manifest")
         report.origin = data.get("origin") or "web"
         report.inbound_manifest = data.get("inbound_manifest")
+        report.automation_manifest = data.get("automation_manifest")
         report.status = data.get("status") or "pending"
         report.summary = data.get("summary")
         report.proposal = data.get("proposal")

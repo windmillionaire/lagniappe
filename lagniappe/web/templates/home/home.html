@@ -8,6 +8,7 @@
 {% import 'home/projects.html' as project %}
 {% import 'home/categories.html' as category %}
 {% import 'home/tools.html' as tools %}
+{% import 'home/automations.html' as automations %}
 {% import 'home/tasks.html' as tasks %}
 {% import 'home/starred.html' as starred %}
 {% import 'home/notes.html' as notes %}
@@ -111,6 +112,48 @@
             data-visible="false">
         </div>
       </div>
+      {% if current_user.access(AI.ASK) %}
+        <div id="automations"
+             lp-component
+             data-open="false"
+             data-kind="default"
+             data-persistent="true"
+             class="{{ styles.home.component }}">
+          <div class="flex flex-row gap-4">
+            <button type="button"
+                    lp-show="automations:AutomationList"
+                    data-toggle="true"
+                    aria-expanded="false"
+                    class="{{ styles.home.listToggle }}">
+              <span class="{{ styles.home.toggleLabel }}">
+                {{ render_icon("recurring", styles.icon.default) }}
+                <span>{{ home.automations.label }}</span>
+              </span>
+              <span class="{{ styles.home.loading }}"
+                    aria-live="polite"
+                    data-role="list-loading"
+                    data-indicator="AutomationList">
+                {{ render_icon("spinner") }}
+                <span class="sr-only">Loading</span>
+              </span>
+              {{ render_icon("down", styles.home.expandIndicator) }}
+            </button>
+            <button type="button"
+                    lp-show="automations:CreateAutomation"
+                    data-toggle="true"
+                    aria-label="Create automation"
+                    title="Create automation"
+                    class="{{ styles.home.create }}">{{ render_icon("plus", styles.icon.default) }}</button>
+          </div>
+          {{ automations.create_automation() }}
+          <div lp-load
+               data-widget="AutomationList"
+               data-route='{{ url_for("internal.get", kind="automations") }}'
+               data-if-empty="CreateAutomation"
+               data-visible="false">
+          </div>
+        </div>
+      {% endif %}
     {% endif %}
   </div>
 {% endmacro %}

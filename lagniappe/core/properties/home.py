@@ -264,3 +264,19 @@ class ToolsList(HomeProperty):
         self._list = Entities.fetch(*db.results, request=Fetch.direct())
         self.cursor = db.next_cursor
         return self._list
+
+
+class AutomationsList(HomeProperty):
+    _id = "automations"
+    _label = "Automations"
+
+    @property
+    def list(self) -> list[Entity]:
+        if super().list is not UNSET:
+            return self._list
+
+        from ..tools.database import automations as database_automations
+
+        rows = database_automations.user_automations(self._user)
+        self._list = Entities.fetch(*rows, request=Fetch.direct())
+        return self._list

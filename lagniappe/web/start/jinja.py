@@ -160,6 +160,7 @@ def initialize(app: Flask) -> None:
         auto_execute_site_enabled,
         oauth_connection_available,
     )
+    from lagniappe.core.tools.email.automations import automation_email_available
     from lagniappe.web.deferred_autofill import form_state
 
     app.jinja_env.globals.update(
@@ -182,5 +183,6 @@ def initialize(app: Flask) -> None:
             "owner_allows_assignments": owner_allows_assignments,
             "auto_execute_site_enabled": auto_execute_site_enabled,
             "oauth_connection_available": oauth_connection_available,
+            "automation_email_available": automation_email_available,
         }
     )

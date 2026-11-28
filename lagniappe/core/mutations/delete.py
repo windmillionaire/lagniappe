@@ -437,6 +437,7 @@ DELETE_PLANNERS = {
     "job": STANDARD_DELETE,
     "job_lock": STANDARD_DELETE,
     "report": STANDARD_DELETE,
+    "automation": STANDARD_DELETE,
     "message_conversation": STANDARD_DELETE,
     "message": STANDARD_DELETE,
     "mention_marker": STANDARD_DELETE,

@@ -517,6 +517,21 @@ INDEX_YAML = {
                 {"name": "modified", "direction": "asc"},
             ],
         },
+        # Personal AI Automations
+        {
+            "kind": "automations",
+            "properties": [
+                {"name": "user"},
+                {"name": "created", "direction": "desc"},
+            ],
+        },
+        {
+            "kind": "automations",
+            "properties": [
+                {"name": "user"},
+                {"name": "enabled"},
+            ],
+        },
     ]
 }
 
@@ -700,6 +715,7 @@ APP_BLUEPRINT_ROUTE_PREFIXES = (
     "analytics",
     "api",
     "assets",
+    "automations",
     "categories",
     "files",
     "filters",

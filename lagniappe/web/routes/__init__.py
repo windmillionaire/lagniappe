@@ -1,4 +1,5 @@
 from .categories import categories
+from .automations import automations
 from .files import files
 from .home import home, internal
 from .projects import projects
@@ -18,6 +19,7 @@ from .analytics import analytics
 from .messages import message_internal, messages
 
 __all__ = [
+    "automations",
     "categories",
     "files",
     "home",

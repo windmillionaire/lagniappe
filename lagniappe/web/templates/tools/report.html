@@ -290,6 +290,13 @@
         <div class="flex min-w-0 items-start gap-2.5">
           {{ render_icon(report_icon, "icon-xl mt-0.5 shrink-0 text-kind-default") }}
           <div class="flex min-w-0 flex-col gap-1.5">
+            {% if report.origin == "automation" and report.automation_manifest and report.automation_manifest.get("automation_key") %}
+              <a href="{{ url_for('automations.view', key=report.automation_manifest.get('automation_key')) }}"
+                 data-role="report-automation-link"
+                 class="text-xs font-semibold text-page-default hover:underline">
+                ← Back to {{ report.automation_manifest.get("automation_name") or "Automation" }}
+              </a>
+            {% endif %}
             <h1 data-role="title">{{ report_title }}</h1>
             {% if stage_label %}
               <span data-role="report-stage"
@@ -301,7 +308,7 @@
           {% if report.allowed(Action.DELETE) %}
             {{ controls.delete(label='Delete ' ~ report.name) }}
           {% endif %}
-          <a href="{{ url_for('home.home_page') }}"
+          <a href="{{ url_for('automations.view', key=report.automation_manifest.get('automation_key')) if (report.origin == 'automation' and report.automation_manifest and report.automation_manifest.get('automation_key')) else url_for('home.home_page') }}"
              class="{{ styles.toggle.container }}"
              aria-label="Close"
              title="Close">

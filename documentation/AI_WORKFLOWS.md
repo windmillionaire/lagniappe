@@ -419,3 +419,37 @@ For a report completed with skipped updates, use Create corrective plan to propo
 only the remaining changes against the current workspace. The post-execution control
 explains that this creates a separate linked report requiring review and approval;
 unexecuted proposals retain the Revise Plan control.
+
+## Personal Automations
+
+The homepage **Automations** panel lets non-public users with `AI.ASK` (or
+`AI.CREATE` for workspace mutations) save reusable prompts that run either on
+demand (Play button) or on a recurring local-time schedule (Daily, Weekly, or
+Monthly).
+
+- **Authoring & revision:** `POST /automations/draft` compiles a plain-English
+  description (or revision of an existing automation) into an editable preview
+  using the utility model, grounded against the user's workspace inventory and
+  live site capabilities, explicitly flagging unsupported requests before saving.
+- **Live manual inputs:** Manual Play runs can capture high-accuracy browser GPS
+  (resolved via `places.search_nearby_places` with an inline 1-tap disambiguation
+  picker when multiple nearby spots match), inline `MediaRecorder` voice notes
+  (`audio/webm` / `audio/mp4`, treated as temporary `evidence` by default), and/or
+  a quick 1-line text note.
+- **Isolation & history:** `Automation` records live in the `automations`
+  Datastore kind; each run creates a normal `AIReport` parented under the
+  `Automation` (`origin="automation"`), keeping runs out of **Plans & Reports**
+  while reusing `REPORT_AI`, `REPORT_EXECUTION`, and `/tools/reports/<key>` review
+  pages. Each automation retains its last 20 completed runs (never auto-pruning
+  `ready` / Needs review runs) and exposes a dedicated `/automations/<key>` detail
+  page.
+- **Scheduling & delivery:** Recurring schedules self-chain via OIDC-authenticated
+  Cloud Tasks to `/process/automation-run` (hopping at 25 days when the next run
+  exceeds Cloud Tasks' 30-day window) with a monotonic `schedule_generation`
+  token and zero idle server polling. Active schedules are capped at 10 per user,
+  overlapping runs are skipped, and scheduled automations auto-pause after 3
+  consecutive failures with an in-app Notification. Creator-only email delivery
+  uses operator SMTP with an optional `skip_if_empty` toggle.
+- **Cross-workspace tasks tool:** `get_my_tasks` gives both regular Ask AI and
+  automations a single permission-filtered lookup for overdue, due-today,
+  due-soon, or open tasks across Projects and the user's personal Page.

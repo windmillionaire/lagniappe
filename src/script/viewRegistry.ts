@@ -34,6 +34,7 @@ export const VIEW_REGISTRY = Object.freeze({
 	results: { entry: "results", source: "./views/results.ts" },
 	file: { entry: "file", source: "./views/file.ts" },
 	report: { entry: "report", source: "./views/report.ts" },
+	automation: { entry: "automation", source: "./views/automation.ts" },
 	analytics: { entry: "analytics", source: "./views/analytics.ts" },
 	admin: { entry: "admin", source: "./views/admin.ts" },
 	messages: { entry: "messages", source: "./views/messages.ts" },

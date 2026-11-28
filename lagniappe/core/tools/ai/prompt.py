@@ -40,6 +40,7 @@ PROMPT_OBSERVABILITY_CONTRACTS = {
     "document text": ("documents", "generation", "document-text", 1),
     "project generation": ("projects", "generation", "project-generation", 1),
     "form generation": ("forms", "generation", "form-generation", 1),
+    "automation draft": ("automations", "draft", "automation-draft", 1),
 }
 
 TOOL_CALL_PLANNING = """

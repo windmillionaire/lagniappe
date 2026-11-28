@@ -303,6 +303,25 @@ OUTPUT_SCHEMAS = {
             },
         },
     ),
+    "get_my_tasks": _object(
+        "scope",
+        "today",
+        "total_count",
+        "returned_count",
+        "truncated",
+        "tasks",
+        properties={
+            "scope": {"type": "string"},
+            "today": {"type": "string"},
+            "timezone": {"type": "string"},
+            "assigned_only": {"type": "boolean"},
+            "total_count": {"type": "integer"},
+            "returned_count": {"type": "integer"},
+            "overdue_count": {"type": "integer"},
+            "truncated": {"type": "boolean"},
+            "tasks": ENTITY_LIST,
+        },
+    ),
 }
 
 
@@ -367,6 +386,14 @@ RESULT_PATHS = {
             "truncated": "$.truncated",
             "returned": "$.returned",
             "total": "$.matched",
+        },
+    },
+    "get_my_tasks": {
+        "primary_collection": "$.tasks",
+        "pagination": {
+            "truncated": "$.truncated",
+            "returned": "$.returned_count",
+            "total": "$.total_count",
         },
     },
 }

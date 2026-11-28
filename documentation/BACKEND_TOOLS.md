@@ -13,6 +13,7 @@ authorization and transport adapters.
 | `cache/` | Redis search, details, notification, operation, and document projections. | [BACKEND_CACHE.md](BACKEND_CACHE.md) |
 | `deferred_jobs/` | Durable job start, dispatch, execution, locks, retry, and recovery. | [BACKEND_JOBS.md](BACKEND_JOBS.md) |
 | `ai/` | Prompt construction, Gemini calls, read tools, reports, and deterministic execution. | [AI_PIPELINE.md](AI_PIPELINE.md) |
+| `automations/` | Personal Automation scheduling (self-chaining Cloud Tasks), run orchestration, settlement, and history pruning. | [AI_WORKFLOWS.md](AI_WORKFLOWS.md) |
 | `messaging/`, `mentions/`, `notifications/`, `email/notifications/` | User communication and supplementary email. | [BACKEND_COMMUNICATIONS.md](BACKEND_COMMUNICATIONS.md) |
 | `polling/` | Versioned poll descriptors, projections, form state, and refresh deltas. | [SYNC_ARCHITECTURE.md](SYNC_ARCHITECTURE.md) |
 | `files/` | File inspection, extraction, download, and HTML conversion. | This guide |

@@ -44,6 +44,7 @@ BLUEPRINT_REGISTRATIONS = (
     BlueprintRegistration("pages", "/pages"),
     BlueprintRegistration("tasks", "/tasks"),
     BlueprintRegistration("tools", "/tools"),
+    BlueprintRegistration("automations", "/automations"),
     BlueprintRegistration("process", "/process"),
     BlueprintRegistration("manual", "/manual"),
     BlueprintRegistration("reference", "/reference"),
@@ -107,7 +108,7 @@ def _resolve_bindings(runtime_config):
     from lagniappe.web.routes import home, internal, manual, message_internal
     from lagniappe.web.routes import help_pages
     from lagniappe.web.routes import messages, pages, process, projects, reference
-    from lagniappe.web.routes import tasks, testing, tools, users
+    from lagniappe.web.routes import tasks, testing, tools, users, automations
     from lagniappe.web.routes.api import api, api_family
     from lagniappe.web.routes.users.login import login_google
     from lagniappe.web.routes.oauth import oauth, oauth_metadata
@@ -125,6 +126,7 @@ def _resolve_bindings(runtime_config):
         "pages": pages,
         "tasks": tasks,
         "tools": tools,
+        "automations": automations,
         "process": process,
         "manual": manual,
         "reference": reference,

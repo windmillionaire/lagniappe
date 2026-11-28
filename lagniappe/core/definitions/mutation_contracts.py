@@ -43,6 +43,7 @@ def relation(
 
 
 ALL_ACTIVITY_TARGETS = (
+    "automation",
     "category",
     "file",
     "form",
@@ -315,6 +316,10 @@ ENTITY_MUTATION_CONTRACTS = {
                 relation("user", "user"),
                 relation("input_files", "file", cardinality="many"),
             ),
+        ),
+        EntityMutationContract(
+            "automation",
+            (relation("user", "user"),),
         ),
         EntityMutationContract("message_conversation"),
         EntityMutationContract("message"),

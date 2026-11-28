@@ -68,6 +68,7 @@ test("test_frontend_entries_and_startup_budget_contract", () => {
 	assert.deepEqual(Object.keys(VIEW_ENTRIES).sort(), [
 		"admin",
 		"analytics",
+		"automation",
 		"builder",
 		"file",
 		"help",

@@ -10,6 +10,7 @@ from ..properties import (
     ai_report_process,
     ai_report_proposal,
     ai_report_result,
+    automation,
     category,
     common_assets,
     common_entity,
@@ -72,6 +73,7 @@ class AIReportProperties(StandardProperties):
     agent_manifest: ai_report_input.AgentManifest
     origin: ai_report_input.Origin
     inbound_manifest: ai_report_input.InboundManifest
+    automation_manifest: ai_report_input.AutomationManifest
     process: ai_report_process.ReportProcess
     status: ai_report_process.Status
     deferred_job: ai_report_process.DeferredJob
@@ -81,6 +83,26 @@ class AIReportProperties(StandardProperties):
     error: ai_report_process.Error
     pending: ai_report_process.Pending
     note: ai_report_process.Note
+
+
+class AutomationProperties(StandardProperties):
+    user: activity.AttachedUser
+    prompt: automation.Prompt
+    enabled: automation.Enabled
+    trigger: automation.Trigger
+    schedule: automation.Schedule
+    inputs: automation.Inputs
+    execution_mode: automation.ExecutionMode
+    delivery: automation.Delivery
+    schedule_generation: automation.ScheduleGeneration
+    next_run_at: automation.NextRunAt
+    scheduled_task_name: automation.ScheduledTaskName
+    active_report_key: automation.ActiveReportKey
+    last_run_at: automation.LastRunAt
+    last_status: automation.LastStatus
+    last_report_key: automation.LastReportKey
+    last_summary: automation.LastSummary
+    consecutive_failures: automation.ConsecutiveFailures
 
 
 class CategoryProperties(StandardProperties):

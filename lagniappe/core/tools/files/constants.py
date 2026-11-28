@@ -80,6 +80,8 @@ PREVIEW_MIMETYPES = {
     "video/ogg",
     "audio/mp3",
     "audio/mpeg",
+    "audio/mp4",
     "audio/wav",
+    "audio/webm",
     "audio/ogg",
 }

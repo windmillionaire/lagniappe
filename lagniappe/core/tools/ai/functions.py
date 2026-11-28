@@ -50,6 +50,7 @@ from .function_definitions import (
     get_form_instances,
     preview_form_schema_update,
     list_resources,
+    my_tasks,
     workspace_filter,
 )
 from .debug import ai_debug, debug_log
@@ -109,6 +110,7 @@ DECLARATIONS = {
     "get_form_instances": get_form_instances.GET_FORM_INSTANCES,
     "preview_form_schema_update": preview_form_schema_update.PREVIEW_FORM_SCHEMA_UPDATE,
     "list_workspace_resources": list_resources.LIST_WORKSPACE_RESOURCES,
+    "get_my_tasks": my_tasks.GET_MY_TASKS,
     "get_filter_schema": workspace_filter.GET_FILTER_SCHEMA,
     "query_workspace_filter": workspace_filter.QUERY_WORKSPACE_FILTER,
 }
@@ -145,6 +147,7 @@ HANDLERS: dict[str, Callable[[Mapping[str, object], User], ToolResult | ToolResp
     "get_form_instances": get_form_instances.execute_get_form_instances,
     "preview_form_schema_update": preview_form_schema_update.execute_preview_form_schema_update,
     "list_workspace_resources": list_resources.execute_list_workspace_resources,
+    "get_my_tasks": my_tasks.execute_get_my_tasks,
     "get_filter_schema": workspace_filter.execute_get_filter_schema,
     "query_workspace_filter": workspace_filter.execute_query_workspace_filter,
 }

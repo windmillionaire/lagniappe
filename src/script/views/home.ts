@@ -24,6 +24,7 @@ const HOME_SECTIONS = Object.freeze({
 	starred: "StarredList",
 	directory: "DirectoryList",
 	tools: "ToolReportList",
+	automations: "AutomationList",
 } as const);
 
 type HomeSectionId = keyof typeof HOME_SECTIONS;
@@ -116,7 +117,7 @@ export default class Home extends Core {
 	}
 
 	_canRestoreWidget(sectionId: HomeSectionId, widget: LoadedWidget) {
-		if (sectionId === "tools") return true;
+		if (sectionId === "tools" || sectionId === "automations") return true;
 		const list = widget as LoadedWidget & { itemCount?: number };
 		if (typeof list.itemCount === "number") return list.itemCount > 0;
 		return Boolean(widget.target?.querySelector?.("li"));

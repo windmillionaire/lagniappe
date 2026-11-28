@@ -60,6 +60,7 @@ class ReportResponseSchema(TypedDict):
 REPORT_MAX_TOOL_ITERATIONS = 50
 REPORT_READ_TOOLS = (
     *READ_ONLY_CONTEXT_TOOLS,
+    "get_my_tasks",
     "get_task_history",
     "get_filter_schema",
     "query_workspace_filter",

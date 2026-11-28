@@ -345,3 +345,40 @@ def reconcile_restrictions() -> ResponseReturnValue:
         exceptions.capture(error, context={"operation": "reconcile-restrictions"})
         return jsonify({"success": False, "retry": True}), 503
     return jsonify({"success": True})
+
+
+@process.route("/automation-run", methods=["POST"])
+def automation_run() -> ResponseReturnValue:
+    """Handle one self-chaining Cloud Task scheduled wakeup for an Automation."""
+    from lagniappe.core.tools.automations.runner import handle_scheduled_wakeup
+
+    payload = authenticate_task(request)
+    if payload is None:
+        return make_response("Unauthorized", 401)
+    automation_key = payload.get("automation_key")
+    generation = payload.get("generation")
+    is_hop = bool(payload.get("is_hop", False))
+    if (
+        not isinstance(automation_key, str)
+        or not automation_key
+        or isinstance(generation, bool)
+        or not isinstance(generation, int)
+        or not set(payload) <= {"automation_key", "generation", "target_run_at", "is_hop"}
+    ):
+        return jsonify({"success": False, "error": "Invalid automation payload."}), 400
+    try:
+        outcome = handle_scheduled_wakeup(
+            automation_key,
+            generation,
+            is_hop=is_hop,
+        )
+        return jsonify({"success": True, **outcome}), 200
+    except Exception as error:
+        exceptions.capture(
+            error,
+            context={
+                "operation": "automation-run",
+                "automation_key": automation_key,
+            },
+        )
+        return jsonify({"success": False, "retry": True}), 503
