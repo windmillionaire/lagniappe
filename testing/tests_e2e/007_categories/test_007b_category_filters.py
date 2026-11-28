@@ -320,7 +320,6 @@ def test_category_saved_filter_save_and_run(get_admin, browser_failures):
     filters.name_contains("Urgent").add_filter()
 
     saved_filter = filters.save_filter()
-    filter_key = saved_filter["key"]
     filter_url = saved_filter["url"]
 
     user.reload(category)
@@ -339,12 +338,13 @@ def test_category_saved_filter_save_and_run(get_admin, browser_failures):
     )
 
     base_url = category.url.rsplit("/categories/", 1)[0]
-    user.navigate(f"{base_url}{filter_url}")
-    user.page.wait_for_selector("[lp-view][initialized]")
+    with user.page.expect_response("**/filters/*/test?**"):
+        user.navigate(f"{base_url}{filter_url}")
+        user.page.wait_for_selector("[lp-view][initialized]")
 
     root = user.locate("[lp-view]")
-    expect(root).to_have_attribute("data-key", filter_key)
-    expect(root).not_to_have_attribute("data-poll-channel", re.compile(r".+"))
+    expect(root).to_have_attribute("data-key", category.key)
+    expect(root).to_have_attribute("data-poll-channel", "categories")
     expect(root).to_have_attribute("data-fingerprint", re.compile(r".+"))
 
     table = user.locate("#table")
@@ -369,7 +369,7 @@ def test_category_saved_filter_save_and_run(get_admin, browser_failures):
 
     with expect_poll_result(
         user.page,
-        subscription_id=f"view:entity:{filter_key}",
+        subscription_id="view:channel:categories",
     ), expect_reconnect_refresh(user, browser_failures):
         refreshed_page.create()
         user.offline = False

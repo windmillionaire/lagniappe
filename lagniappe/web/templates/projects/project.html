@@ -119,6 +119,11 @@
        lp-entity
        data-key="{{ project.urlsafe_key }}"
        data-fingerprint="{{ project.fingerprint }}"
+       {% if poll_channel %}
+         data-poll-channel="{{ poll_channel }}"
+         data-poll-revision="{{ poll_revision }}"
+         data-poll-entity-revision="{{ entity_revision }}"
+       {% endif %}
        data-hash="{{ project.hash }}"
        data-kind="project"
        data-secondary="true"

@@ -545,6 +545,9 @@ def project_view(project: models.Project) -> tuple[str, int]:
             "projects/project.html",
             project=project,
             tasks_index=tasks_index,
+            poll_channel="tasks",
+            poll_revision=channel_revisions(("tasks",), auth.authenticated_user())["tasks"],
+            entity_revision=project.fingerprint,
         ),
         200,
     )

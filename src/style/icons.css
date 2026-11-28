@@ -90,7 +90,7 @@
 }
 
 /* @style form.table.actionButton */
-button[lp-show="table:TableEditor"][data-editing="true"] .icon {
+button[lp-show$=":TableEditor"][data-editing="true"] .icon {
 	--icon-box-size: var(--icon-xs-box-size);
 	--icon-size: var(--icon-xs-glyph-size);
 	--icon-offset-y: 0;

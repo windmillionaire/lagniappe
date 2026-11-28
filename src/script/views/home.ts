@@ -418,6 +418,10 @@ export default class Home extends Core {
 		if (!starredComponent) return;
 
 		const existingWidget = starredComponent.widgets.StarredList;
+		if (existingWidget?.loaded) {
+			this._syncHomePollingSubscriptions();
+			return;
+		}
 		const widget =
 			existingWidget || (await starredComponent.loadWidget("StarredList"));
 		if (!widget) return;

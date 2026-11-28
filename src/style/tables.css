@@ -137,7 +137,7 @@ button[data-toggle="filter"] {
 }
 
 /* @style form.table.actionButton */
-button[lp-show="table:TableEditor"][data-editing="true"] {
+button[lp-show$=":TableEditor"][data-editing="true"] {
 	display: inline-flex;
 	align-items: center;
 	gap: 0.25rem;

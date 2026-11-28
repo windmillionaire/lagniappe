@@ -39,7 +39,6 @@ See Also:
 
 from dataclasses import replace
 import re
-from urllib.parse import urlsplit
 from uuid import uuid4
 
 from playwright.sync_api import expect
@@ -179,28 +178,33 @@ def test_completed_button(get_admin, get_user, browser_failures):
     ).not_to_be_visible()
 
     base_url = model_task.project.url.rsplit("/projects/", 1)[0]
-    user.navigate(f"{base_url}{status_href}")
-    user.page.wait_for_selector("[lp-view][initialized]")
+    with expect_successful_response(
+        user.page,
+        method="GET",
+        path=f"/filters/{model_task.project.key}/test",
+        query={"mode": "rows"},
+    ):
+        user.navigate(f"{base_url}{status_href}")
+        user.page.wait_for_selector("[lp-view][initialized]")
 
-    standalone_results = user.locate("#table")
-    expect(standalone_results).to_be_visible()
+    redirected_results = user.locate("#project-tasks-table")
+    expect(redirected_results).to_be_visible()
 
     root = user.locate("[lp-view]")
+    expect(root).to_have_attribute("data-kind", "project")
+    expect(root).to_have_attribute("data-key", model_task.project.key)
     expect(root).to_have_attribute("data-poll-channel", "tasks")
     expect(root).to_have_attribute("data-poll-revision", re.compile(r".+"))
-    expect(root).not_to_have_attribute("data-key", re.compile(r".*"))
-    expect(root).not_to_have_attribute("data-index", re.compile(r".*"))
+    expect(root).to_have_attribute("data-poll-entity-revision", re.compile(r".+"))
 
-    expect(standalone_results.locator("tbody")).to_have_attribute(
-        "data-route",
-        re.compile(r"[?&]completed=true(?:&|$)"),
-    )
+    expect(chips).to_contain_text(model_task.definition.name)
+    expect(chips).to_contain_text("Completed: True")
 
     expect(
-        standalone_results.locator(f"tr[data-key='{completed_task.key}']")
+        redirected_results.locator(f"tr[data-key='{completed_task.key}']")
     ).to_be_visible()
     expect(
-        standalone_results.locator(f"tr[data-key='{in_progress_task.key}']")
+        redirected_results.locator(f"tr[data-key='{in_progress_task.key}']")
     ).not_to_be_visible()
 
     offline_indicator = user.locate("[data-role='offline']")
@@ -215,7 +219,6 @@ def test_completed_button(get_admin, get_user, browser_failures):
             name=f"Status Filter Reconnect Task {uuid4().hex}",
         ),
     ).create()
-    status_path = urlsplit(user.page.url).path
     try:
         with expect_poll_result(
             user.page,
@@ -223,8 +226,8 @@ def test_completed_button(get_admin, get_user, browser_failures):
         ), expect_successful_response(
             user.page,
             method="GET",
-            path=status_path,
-            query={"completed": "true"},
+            path=f"/filters/{model_task.project.key}/test",
+            query={"mode": "rows"},
         ):
             user.offline = False
     finally:
@@ -233,10 +236,10 @@ def test_completed_button(get_admin, get_user, browser_failures):
 
     expect(offline_indicator).to_be_hidden()
     expect(
-        standalone_results.locator(f"tr[data-key='{completed_task.key}']")
+        redirected_results.locator(f"tr[data-key='{completed_task.key}']")
     ).to_be_visible()
     expect(
-        standalone_results.locator(f"tr[data-key='{in_progress_task.key}']")
+        redirected_results.locator(f"tr[data-key='{in_progress_task.key}']")
     ).not_to_be_visible()
 
 

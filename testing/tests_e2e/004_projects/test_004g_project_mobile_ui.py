@@ -55,7 +55,7 @@ def test_mobile_nav_visibility_changes_with_viewport(get_admin, get_user):
     mobile_nav = MobileNav(user)
     expect(mobile_nav.nav).to_be_visible()
     expect(user.locate(project.DESKTOP_TAB_NAV)).to_be_hidden()
-    model_symbol = user.page.locator(
+    model_symbol = mobile_nav.nav.locator(
         "button[lp-show='model-tasks:ModelTaskList'] span.icon[data-icon='model']"
     )
     expect(model_symbol).to_have_text("automation")

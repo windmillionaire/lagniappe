@@ -88,7 +88,9 @@ def _open_history(task):
 
     history = task.element.locator(Task.TASK_HISTORY)
     expect(history).to_be_visible()
-    expect(history.locator("[data-role='history-group'] > .table-container > table").first).to_be_visible()
+    expect(
+        history.locator("[data-role='history-group'] table[data-card-table='true']").first
+    ).to_be_visible()
     return history
 
 
@@ -336,7 +338,9 @@ def test_completion_views_follow_generation_and_archive_original_answers(get_adm
         expect(groups).to_have_count(2)
         expect(groups.nth(0)).to_have_attribute("data-generation", "0")
         expect(groups.nth(1)).to_have_attribute("data-generation", "1")
-        expect(history.locator("[data-role='history-group'] > .table-container > table")).to_have_count(2)
+        expect(
+            history.locator("[data-role='history-group'] table[data-card-table='true']")
+        ).to_have_count(2)
         expect(history.locator("[data-role='completion-entry'], [data-role='completion-detail']")).to_have_count(0)
         for generation, title, keys, answers in (
             (0, "Updated question", [later_histories[1].urlsafe_key, original_history_key], ["Latest original answer", "Original answer"]),
@@ -345,7 +349,7 @@ def test_completion_views_follow_generation_and_archive_original_answers(get_adm
             group = history.locator(f"[data-role='history-group'][data-generation='{generation}']")
             controller = _open_history_visibility(group)
             controller.locator("input[type='checkbox'][name='note']").check()
-            expect(group.locator("th[data-column='note']")).to_have_accessible_name(title)
+            expect(group.locator("td[data-column='note']").first).to_have_attribute("data-label", title)
             rows = group.locator("tbody > tr[lp-entity]")
             expect(rows).to_have_count(len(keys))
             for position, key in enumerate(keys):
@@ -447,31 +451,21 @@ def test_task_history_appears_after_completion_cycle(get_admin, get_user):
 
     expect(history).to_have_css("outline-style", "none")
     group = history.locator("[data-role='history-group']")
-    expect(group).to_have_css("border-top-width", "1px")
-    expect(group).to_have_css("border-top-style", "solid")
-    expect(group).to_have_css("border-top-left-radius", "6px")
-    expect(group).to_have_css("background-color", "rgb(255, 255, 255)")
+    expect(group).to_have_css("border-top-width", "0px")
     expect(group).to_have_css("outline-style", "none")
-    expect(group).to_have_css("padding-top", "0px")
-    expect(group).to_have_css("padding-bottom", "0px")
-    table_container = group.locator(".table-container")
-    expect(table_container).to_have_css("border-top-width", "0px")
-    expect(table_container).to_have_css("outline-style", "none")
-    expect(table_container).to_have_css("padding-top", "0px")
-    expect(table_container).to_have_css("padding-bottom", "0px")
-    expect(table_container.locator("table")).to_have_css("margin-top", "0px")
-    expect(table_container.locator("table")).to_have_css("margin-bottom", "0px")
-    completed_header = history.locator("th[data-column='completed_on']")
-    expect(completed_header).to_have_css("padding-top", "10px")
-    expect(completed_header).to_have_css("padding-bottom", "10px")
+    card = group.locator("tbody > tr[data-key]").first
+    expect(card).to_have_css("border-top-width", "2px")
+    expect(card).to_have_css("border-top-style", "solid")
+    expect(card).to_have_css("border-top-left-radius", "6px")
+    expect(card).to_have_css("background-color", "rgb(255, 255, 255)")
     expect(history.get_by_role("button", name=re.compile("View completion"))).to_have_count(0)
     expect(history.locator("[data-role='completion-detail']")).to_have_count(0)
 
-    expect(history.locator("th[data-column='completed_on']")).to_be_visible()
-    expect(history.locator("th[data-column='name']")).to_be_visible()
-    expect(history.locator("th[data-column='description']")).to_be_visible()
-    expect(history.locator("th[data-column='completed_by']")).to_be_hidden()
-    expect(history.locator("th[data-column='files']")).to_be_hidden()
+    expect(history.locator("td[data-column='completed_on']")).to_be_visible()
+    expect(history.locator("td[data-column='name']")).to_be_visible()
+    expect(history.locator("td[data-column='description']")).to_be_visible()
+    expect(history.locator("td[data-column='completed_by']")).to_be_hidden()
+    expect(history.locator("td[data-column='files']")).to_be_hidden()
     expect(history.locator("tbody tr")).not_to_have_count(0)
     expect(history.locator("tbody")).to_contain_text(task_name)
     expect(history.locator("tbody")).to_contain_text(
@@ -660,7 +654,7 @@ def test_task_history_visibility_persists_after_reload(get_admin, get_user):
         _complete_then_uncomplete(task)
 
         history = _open_history(task)
-        form_column = history.locator("th[data-column='input-textab12']")
+        form_column = history.locator("td[data-column='input-textab12']")
         expect(form_column).to_be_hidden()
 
         controller = _open_history_visibility(history)
@@ -675,8 +669,8 @@ def test_task_history_visibility_persists_after_reload(get_admin, get_user):
         task.wait_for_load()
 
         history = _open_history(task)
-        expect(history.locator("th[data-column='completed_on']")).to_be_visible()
-        expect(history.locator("th[data-column='input-textab12']")).to_be_visible()
+        expect(history.locator("td[data-column='completed_on']")).to_be_visible()
+        expect(history.locator("td[data-column='input-textab12']")).to_be_visible()
         expect(history.locator("tbody tr")).not_to_have_count(0)
 
         controller = _open_history_visibility(history)
@@ -1037,6 +1031,7 @@ def test_task_history_expands_table_submission_cell(get_admin, get_user):
     expect(cell).to_be_hidden()
     controller = _open_history_visibility(history)
     controller.locator("input[type='checkbox'][name='items']").set_checked(True)
+    history.locator("[data-role='embedded-table-visibility']").click()
     expect(cell).to_be_visible()
     expect(cell).to_contain_text("1 row")
 
@@ -1047,7 +1042,7 @@ def test_task_history_expands_table_submission_cell(get_admin, get_user):
 
     expect(expand).to_have_attribute("data-open", "true")
     embedded = history.locator(
-        "[data-role='history-group'] > .table-container > table > tbody > tr[data-embedded='true']"
+        "[data-role='history-group'] table > tbody > tr[data-embedded='true']"
     )
     expect(embedded).to_be_visible()
     expect(embedded).to_contain_text("Note")

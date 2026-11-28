@@ -837,8 +837,9 @@ export class TableEditor {
 	}
 
 	_syncEditStatus(editing: boolean) {
+		const showTarget = `${this.component.name || "table"}:TableEditor`;
 		const headerButtons = this.view.elt.querySelectorAll<HTMLButtonElement>(
-			'button[lp-show="table:TableEditor"]:not([data-menu-item]):not([data-role="table-edit-close"])',
+			`button[lp-show="${showTarget}"]:not([data-menu-item]):not([data-role="table-edit-close"])`,
 		);
 		for (const button of headerButtons) {
 			button.dataset.editing = editing ? "true" : "false";
@@ -866,7 +867,7 @@ export class TableEditor {
 		}
 
 		const menuButtons = this.view.elt.querySelectorAll<HTMLButtonElement>(
-			'button[lp-show="table:TableEditor"][data-menu-item]',
+			`button[lp-show="${showTarget}"][data-menu-item]`,
 		);
 		for (const button of menuButtons) {
 			button.dataset.editing = editing ? "true" : "false";
@@ -912,7 +913,7 @@ export class TableEditor {
 		closeBtn.dataset.role = "table-edit-close";
 		closeBtn.dataset.toggle = "true";
 		closeBtn.dataset.editing = "true";
-		closeBtn.setAttribute("lp-show", "table:TableEditor");
+		closeBtn.setAttribute("lp-show", showTarget);
 		closeBtn.setAttribute("aria-label", "Done editing table");
 		closeBtn.title = "Done editing table";
 		const icon = document.createElement("span");

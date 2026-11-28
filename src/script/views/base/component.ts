@@ -187,6 +187,7 @@ export default class ViewComponent {
 			widgets.map(async (widget) => {
 				if (skip.has(widget)) return null;
 				if (widget.refreshScope !== "collection") return null;
+				if ("_filtered" in widget && widget._filtered === true) return null;
 				if (!widget.refresh) return null;
 				if (
 					widget.unsavedState === true ||

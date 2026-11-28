@@ -116,6 +116,7 @@ export class FilterBar {
 	declare view: FilterBarView;
 	declare key: string;
 	declare kind?: string;
+	declare refreshScope: "collection";
 	declare conditions: FilterConditionOption[];
 	declare endpoints: ReturnType<typeof ENDPOINTS.Filters>;
 
@@ -140,6 +141,7 @@ export class FilterBar {
 	declare _openPopover: "saved" | "add" | null;
 	declare _optionSelect: FacetsBox | SelectBox | null;
 	declare _runToken: number;
+	declare _refreshContract: string | null;
 	declare _saveFeedbackTimer: ReturnType<typeof setTimeout> | null;
 	declare _onDocClick: (event: MouseEvent) => void;
 	declare _onDocKeydown: (event: KeyboardEvent) => void;
@@ -147,6 +149,7 @@ export class FilterBar {
 
 	constructor(attributes: FilterBarSettings) {
 		Object.assign(this, attributes);
+		this.refreshScope = "collection";
 		this.conditions = this.conditions ?? [];
 		this.endpoints = ENDPOINTS.Filters({ key: this.key });
 
@@ -180,6 +183,7 @@ export class FilterBar {
 		this._openPopover = null;
 		this._optionSelect = null;
 		this._runToken = 0;
+		this._refreshContract = null;
 		this._saveFeedbackTimer = null;
 
 		this._onDocClick = this._handleDocumentClick.bind(this);
@@ -1008,6 +1012,32 @@ export class FilterBar {
 				(chip) => JSON.parse(chip.definition) as unknown,
 			),
 		});
+	}
+
+	get route(): string | null {
+		if (!this._chips.length) return null;
+		const contract = this.contract;
+		this._refreshContract = contract;
+		const params = new URLSearchParams({
+			mode: "rows",
+			contract,
+		});
+		return `${this.endpoints.test}?${params.toString()}`;
+	}
+
+	refresh(response?: RequestResult) {
+		if (
+			!this._chips.length ||
+			this.contract !== this._refreshContract ||
+			!response?.ok ||
+			!response.html
+		) {
+			return;
+		}
+		const indexTable = this._indexTable();
+		if (!indexTable) return;
+		const count = indexTable.applyFilteredRows(response.html);
+		this.matchStatus.textContent = count === 1 ? "1 match" : `${count} matches`;
 	}
 
 	async _runFilter() {

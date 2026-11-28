@@ -3,6 +3,8 @@ from typing import TYPE_CHECKING, cast
 if TYPE_CHECKING:
     from ..entities.category import Category
 
+from ..definitions import Action
+from ..tools.auth.context import current_context_user
 from .base_property import build_field
 from .base_columns import Columns
 from .base_filters import Filters
@@ -37,14 +39,19 @@ class CategoryTable(Columns["Category"]):
             field = build_field(f, self.entity)
             fields[field.id] = field
 
-        if self.entity.form and not self.entity.form.db.get("pending_form_change"):
-            fields.update(
-                {
-                    f.id: f
-                    for f in self.entity.form.fields.values()
-                    if isinstance(f, ColumnMixin)
-                }
-            )
+        viewer = current_context_user(None)
+        forms = [
+            form
+            for form in (self.entity.form, *self.entity.forms)
+            if form
+            and not form.db.get("pending_form_change")
+            and form.allowed(Action.VIEW, user=viewer)
+        ]
+        for form in forms:
+            for field_id, field in form.fields.items():
+                if field_id not in fields and isinstance(field, ColumnMixin):
+                    field.selected = False
+                    fields[field_id] = field
 
         name_field = cast(Name, fields["name"])
         name_field.selected = True

@@ -322,9 +322,13 @@ def test_project_filter_results_respect_task_permissions(get_user, mode, permiss
         initial_response = response_info.value
     else:
         base_url = project.url.rsplit("/projects/", 1)[0]
-        initial_response = viewer.navigate(f"{base_url}{saved_url}")
-        viewer.page.wait_for_selector("[lp-view][initialized]")
-        results = viewer.locate("[lp-view][data-kind='task'] #table")
+        with expect_successful_response(
+            viewer.page, method="GET", path=f"/filters/{project.key}/test"
+        ) as response_info:
+            viewer.navigate(f"{base_url}{saved_url}")
+            viewer.page.wait_for_selector("[lp-view][initialized]")
+        results = viewer.locate("#project-tasks-table")
+        initial_response = response_info.value
 
     etag = initial_response.headers["etag"]
     assert "no-store" not in initial_response.headers["cache-control"]
@@ -405,9 +409,13 @@ def test_unchanged_project_filter_returns_304(get_admin, mode):
         filters.name_contains(task.definition.name).add_filter()
         saved = filters.save_filter()
         base_url = project.url.rsplit("/projects/", 1)[0]
-        response = user.navigate(f"{base_url}{saved['url']}")
-        user.page.wait_for_selector("[lp-view][initialized]")
-        results = user.locate("[lp-view][data-kind='task'] #table")
+        with expect_successful_response(
+            user.page, method="GET", path=f"/filters/{project.key}/test"
+        ) as result:
+            user.navigate(f"{base_url}{saved['url']}")
+            user.page.wait_for_selector("[lp-view][initialized]")
+        results = user.locate("#project-tasks-table")
+        response = result.value
     expect(results.locator(f"tr[data-key='{task.key}']")).to_be_visible()
     assert response.status == 200
     unchanged = requests.get(
@@ -545,14 +553,17 @@ def test_saved_filter_quick_edit_persists_attached_form_checkbox(get_admin, get_
 
     saved_filter = filters.save_filter()
     base_url = task.project.url.rsplit("/projects/", 1)[0]
-    user.navigate(f"{base_url}{saved_filter['url']}")
+    with expect_successful_response(
+        user.page, method="GET", path=f"/filters/{task.project.key}/test"
+    ):
+        user.navigate(f"{base_url}{saved_filter['url']}")
 
-    view = user.locate("[lp-view][data-kind='task']")
+    view = user.locate("[lp-view][data-kind='project']")
     expect(view).to_have_attribute("initialized", "")
-    table = view.locator("#table")
+    table = view.locator("#project-tasks-table")
 
-    visibility_toggle = table.locator(
-        "button[lp-show='table:TableVisibility'][aria-label='Choose visible columns']"
+    visibility_toggle = view.locator(
+        "button[lp-show='project-tasks-table:TableVisibility'][aria-label='Choose visible columns']"
     )
     visibility_toggle.click()
     visibility = table.locator("tr[data-widget='TableVisibility']")
@@ -570,7 +581,7 @@ def test_saved_filter_quick_edit_persists_attached_form_checkbox(get_admin, get_
     expect(cell).to_be_visible()
     expect(cell).to_have_attribute("data-edit-value", "false")
 
-    edit_toggle = view.locator("button[lp-show='table:TableEditor']")
+    edit_toggle = view.locator("button[lp-show='project-tasks-table:TableEditor']")
     edit_toggle.click()
     checkbox = cell.locator(f"input[type='checkbox'][name='{field}']")
     expect(checkbox).to_be_visible()
@@ -582,7 +593,10 @@ def test_saved_filter_quick_edit_persists_attached_form_checkbox(get_admin, get_
     expect(checkbox).to_be_checked()
     expect(cell).to_have_attribute("data-edit-value", "true")
 
-    user.reload()
+    with expect_successful_response(
+        user.page, method="GET", path=f"/filters/{task.project.key}/test"
+    ):
+        user.reload()
     expect(view).to_have_attribute("initialized", "")
 
     row = table.locator(f"tbody tr[data-key='{task.key}']")
@@ -623,21 +637,27 @@ def test_filter_results_expands_table_submission_cell(get_admin, get_user):
 
     saved_filter = filters.save_filter()
     base_url = matching_task.project.url.rsplit("/projects/", 1)[0]
-    user.navigate(f"{base_url}{saved_filter['url']}")
-    user.page.wait_for_selector("[lp-view][initialized]")
+    with expect_successful_response(
+        user.page, method="GET", path=f"/filters/{matching_task.project.key}/test"
+    ):
+        user.navigate(f"{base_url}{saved_filter['url']}")
+        user.page.wait_for_selector("[lp-view][initialized]")
 
-    results = user.locate("#table")
+    results = user.locate("#project-tasks-table")
     expect(results).to_be_visible()
     _expect_only_matching_task(results, matching_task, excluded_task)
 
-    header = results.locator("tr[data-role='column-header']")
-    header.get_by_role("button", name="Choose visible columns").click()
+    visibility_toggle = user.locate(
+        "button[lp-show='project-tasks-table:TableVisibility'][aria-label='Choose visible columns']"
+    )
+    visibility_toggle.click()
     visibility = results.locator("tr[data-widget='TableVisibility']")
     expect(visibility).to_have_attribute("data-visible", "true")
 
     items_toggle = visibility.locator("input[type='checkbox'][name='filter-items']")
     expect(items_toggle).to_be_visible()
     items_toggle.set_checked(True)
+    visibility_toggle.click()
 
     row = results.locator("tr").filter(has_text=matching_task.definition.name)
     cell = row.locator("td[data-column='filter-items']")
@@ -673,21 +693,27 @@ def test_filter_by_has_status_renders_status_column(get_admin, get_user):
 
     saved_filter = filters.save_filter()
     base_url = project.url.rsplit("/projects/", 1)[0]
-    user.navigate(f"{base_url}{saved_filter['url']}")
-    user.page.wait_for_selector("[lp-view][initialized]")
+    with expect_successful_response(
+        user.page, method="GET", path=f"/filters/{project.key}/test"
+    ):
+        user.navigate(f"{base_url}{saved_filter['url']}")
+        user.page.wait_for_selector("[lp-view][initialized]")
 
-    results = user.locate("#table")
+    results = user.locate("#project-tasks-table")
     expect(results).to_be_visible()
     _expect_only_matching_task(results, matching_task, excluded_task)
 
-    header = results.locator("tr[data-role='column-header']")
-    header.get_by_role("button", name="Choose visible columns").click()
+    visibility_toggle = user.locate(
+        "button[lp-show='project-tasks-table:TableVisibility'][aria-label='Choose visible columns']"
+    )
+    visibility_toggle.click()
     visibility = results.locator("tr[data-widget='TableVisibility']")
     expect(visibility).to_have_attribute("data-visible", "true")
 
     status_toggle = visibility.locator("input[type='checkbox'][name='status-field']")
     expect(status_toggle).to_be_visible()
     status_toggle.set_checked(True)
+    visibility_toggle.click()
 
     row = results.locator("tr").filter(has_text=matching_task.definition.name)
     cell = row.locator("td[data-column='status-field']")
@@ -814,10 +840,13 @@ def test_saved_in_progress_filter_removes_completed_task_after_back_navigation(
 
     saved_filter = filters.save_filter()
     base_url = project.url.rsplit("/projects/", 1)[0]
-    user.navigate(f"{base_url}{saved_filter['url']}")
-    user.page.wait_for_selector("[lp-view][initialized]")
+    with expect_successful_response(
+        user.page, method="GET", path=f"/filters/{project.key}/test"
+    ):
+        user.navigate(f"{base_url}{saved_filter['url']}")
+        user.page.wait_for_selector("[lp-view][initialized]")
 
-    filtered_row = user.locate("#table tbody tr[lp-entity]").filter(
+    filtered_row = user.locate("#project-tasks-table tbody tr[lp-entity]").filter(
         has_text=task.definition.name
     )
     expect(filtered_row).to_be_visible()
@@ -829,10 +858,10 @@ def test_saved_in_progress_filter_removes_completed_task_after_back_navigation(
     user.page.go_back()
     user.page.wait_for_selector("[lp-view][initialized]")
     expect(filtered_row).not_to_be_attached(timeout=15000)
-    expect(user.locate("#table tbody")).to_have_attribute("loaded", "")
+    expect(user.locate("#project-tasks-table tbody")).to_have_attribute("loaded", "")
 
 
-# @template tasks/index.html::view
+# @template projects/project.html::main
 # @template table.html::row
 def test_saved_in_progress_filter_refreshes_after_reconnect(
     get_admin, get_user,
@@ -852,27 +881,29 @@ def test_saved_in_progress_filter_refreshes_after_reconnect(
     filters.set_condition(ProjectFilterConditions.COMPLETED)
     filters.boolean("in progress").add_filter()
     saved_filter = filters.save_filter()
-    filter_key = saved_filter["key"]
 
     base_url = project.url.rsplit("/projects/", 1)[0]
-    user.navigate(f"{base_url}{saved_filter['url']}")
-    user.page.wait_for_selector("[lp-view][initialized]")
+    with expect_successful_response(
+        user.page, method="GET", path=f"/filters/{project.key}/test"
+    ):
+        user.navigate(f"{base_url}{saved_filter['url']}")
+        user.page.wait_for_selector("[lp-view][initialized]")
 
     root = user.locate("[lp-view]")
-    expect(root).to_have_attribute("data-key", filter_key)
+    expect(root).to_have_attribute("data-key", project.key)
     expect(root).to_have_attribute("data-poll-channel", "tasks")
     expect(root).to_have_attribute("data-poll-entity-revision", re.compile(r".+"))
     expect(root).to_have_attribute("data-fingerprint", re.compile(r".+"))
 
-    filtered_row = user.locate(f"#table tbody tr[data-key='{task.key}']")
+    filtered_row = user.locate(f"#project-tasks-table tbody tr[data-key='{task.key}']")
     expect(filtered_row).to_be_visible()
 
     with expect_poll_result(
         user.page,
-        subscription_id=f"view:entity:{filter_key}",
+        subscription_id="view:channel:tasks",
     ), expect_reconnect_refresh(user, browser_failures):
         task.mark_completed()
         user.offline = False
 
     expect(filtered_row).not_to_be_attached()
-    expect(user.locate("#table tbody")).to_have_attribute("loaded", "")
+    expect(user.locate("#project-tasks-table tbody")).to_have_attribute("loaded", "")
