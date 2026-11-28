@@ -343,14 +343,24 @@ li[data-open="false"]
 	display: none;
 }
 
-/* @style task.chip.editable task.chip.add task.meta.item */
+/* @style task.chip.editable task.chip.add */
 .task-chip-editable[data-editing="true"],
-.task-chip-add[data-editing="true"],
-.task-meta-item[data-editing="true"] {
+.task-chip-add[data-editing="true"] {
 	background-color: var(--kind-bg);
-	border-style: solid;
 	box-shadow: 0 0 0 2px var(--kind-light);
 	opacity: 1;
+}
+
+/* @style task.chip.add */
+.task-chip-add[data-editing="true"] {
+	border-style: solid;
+}
+
+/* @style task.meta.item */
+.task-meta-item[data-editing="true"] {
+	background-color: var(--kind-bg);
+	color: var(--kind-dark);
+	box-shadow: inset 0 0 0 1px var(--kind-light);
 }
 
 /* @style task.meta.list */

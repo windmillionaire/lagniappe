@@ -116,7 +116,7 @@
        {% if show_form %}lp-show="{{ t.hash }}:active"{% endif %}
        data-toggle="{{ (show_form or can_edit_chips)|yesno }}"
        data-nav="{{ t.hash }}"
-       class="flex flex-col gap-2 p-3.5 text-base font-medium sm:gap-2.5 sm:px-6 sm:py-4">
+       class="flex flex-col gap-2 px-4 py-3.5 text-base font-medium sm:gap-2.5 sm:px-6 sm:py-4">
     {{ task_title(t, can_edit_chips, show_form, can_move, can_combine) }}
     <p class="{{ styles.message }} opacity-100"
        data-kind="error"

@@ -517,7 +517,7 @@ const STYLES = {
       "editable": "lp-badge task-chip-editable ring-kind-light inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 overflow-hidden rounded-md bg-white py-0.5 pl-1.5 pr-2 text-xs/5 font-medium whitespace-nowrap text-kind-default ring ring-inset transition-colors hover:bg-kind-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default",
       "form": "lp-badge task-chip-form ring-kind-light inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 overflow-hidden rounded-md bg-kind-bg py-0.5 pl-1.5 pr-2 text-xs/5 font-semibold whitespace-nowrap text-kind-default ring ring-inset transition-colors hover:bg-kind-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default",
       "add": "task-chip-add inline-flex cursor-pointer items-center gap-1 rounded-md border border-dashed border-kind-light bg-base-bg/60 py-px pl-1.5 pr-2 text-xs/5 font-medium whitespace-nowrap text-kind-default opacity-75 transition-all hover:border-solid hover:bg-kind-bg hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default",
-      "drawer": "mx-4 mb-4 pt-3.5 border-t border-base-light/50 flex flex-col gap-3 sm:mx-6"
+      "drawer": "mx-4 mb-4 flex flex-col gap-3 rounded-md bg-base-bg p-3.5 ring-1 ring-inset ring-base-light/30 sm:mx-6 sm:p-4"
     },
     "meta": {
       "list": "task-meta-list basis-full flex flex-row flex-wrap items-center gap-x-1.5 gap-y-1 border-t border-base-light/40 pt-1.5 mt-0.5 text-xs text-base-medium",

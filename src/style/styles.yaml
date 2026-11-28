@@ -1701,8 +1701,8 @@ task:
       hooks: [task-chip-add]
       css: [src/style/content.css]
     drawer:
-      classes: mx-4 mb-4 pt-3.5 border-t border-base-light/50 flex flex-col gap-3 sm:mx-6
-      intent: borderless inline editor area separated from the task chip row by a subtle top hairline
+      classes: mx-4 mb-4 flex flex-col gap-3 rounded-md bg-base-bg p-3.5 ring-1 ring-inset ring-base-light/30 sm:mx-6 sm:p-4
+      intent: neutral inset surface for inline task chip editors matching TaskForm geometry
       surfaces: [server]
   meta:
     list:
