@@ -1,0 +1,739 @@
+{
+  "version": 1,
+  "app_root": "../..",
+  "shared_chrome": {
+    "description": "Shared layouts, navigation chrome, form element renderers, and JS UI primitives exercised across pages and checked against REVIEW_GUIDE.md.",
+    "templates": [
+      "layouts/base.html",
+      "layouts/delete.html",
+      "layouts/error.html",
+      "layouts/login.html",
+      "layouts/stripped.html",
+      "nav.html",
+      "notifications.html",
+      "menus.html",
+      "controls.html",
+      "common.html",
+      "badge.html",
+      "cell.html",
+      "table.html",
+      "filters.html",
+      "notes.html"
+    ],
+    "scripts": [
+      "src/script/main.ts",
+      "src/script/viewRegistry.ts",
+      "src/script/sentry.ts",
+      "src/script/elements/autofill.ts",
+      "src/script/elements/base/baseElement.ts",
+      "src/script/elements/base/baseList.ts",
+      "src/script/elements/base/baseTable.ts",
+      "src/script/elements/base/baseUpload.ts",
+      "src/script/elements/bookmark.ts",
+      "src/script/elements/buttons.ts",
+      "src/script/elements/checkbox.ts",
+      "src/script/elements/combobox/combobox.ts",
+      "src/script/elements/combobox/dropdown.ts",
+      "src/script/elements/combobox/facets.ts",
+      "src/script/elements/combobox/index.ts",
+      "src/script/elements/combobox/location.ts",
+      "src/script/elements/combobox/remote.ts",
+      "src/script/elements/combobox/results.ts",
+      "src/script/elements/combobox/search.ts",
+      "src/script/elements/combobox/select.ts",
+      "src/script/elements/combobox/submitter.ts",
+      "src/script/elements/datePicker.ts",
+      "src/script/elements/dueDate.ts",
+      "src/script/elements/embeddedTable.ts",
+      "src/script/elements/entityMenu.ts",
+      "src/script/elements/formatting.ts",
+      "src/script/elements/html.ts",
+      "src/script/elements/input.ts",
+      "src/script/elements/link.ts",
+      "src/script/elements/loader.ts",
+      "src/script/elements/location.ts",
+      "src/script/elements/nav.ts",
+      "src/script/elements/notifications.ts",
+      "src/script/elements/primitives.ts",
+      "src/script/elements/radio.ts",
+      "src/script/elements/sections.ts",
+      "src/script/elements/sectionToggle.ts",
+      "src/script/elements/select.ts",
+      "src/script/elements/signature.ts",
+      "src/script/elements/status.ts",
+      "src/script/elements/table.ts",
+      "src/script/elements/taskUpload.ts",
+      "src/script/elements/textarea.ts",
+      "src/script/elements/todo.ts",
+      "src/script/elements/upload.ts",
+      "src/script/forms/controller.ts",
+      "src/script/forms/controls/loader.ts",
+      "src/script/forms/migrationNotice.ts",
+      "src/script/forms/renderer.ts",
+      "src/script/forms/representation.ts",
+      "src/script/forms/reviewBar.ts",
+      "src/script/forms/revisions/modals.ts",
+      "src/script/forms/revisions/preview.ts",
+      "src/script/forms/revisions/reconciler.ts",
+      "src/script/forms/revisions/watcher.ts",
+      "src/script/views/base/component.ts",
+      "src/script/views/base/core.ts",
+      "src/script/views/base/entity.ts",
+      "src/script/views/base/index.ts",
+      "src/script/views/base/offlineReplay.ts",
+      "src/script/views/base/reconciliation.ts",
+      "src/script/views/base/services.ts",
+      "src/script/views/base/shell.ts",
+      "src/script/views/base/submission.ts",
+      "src/script/views/base/task.ts",
+      "src/script/widgets/base/formWidget.ts",
+      "src/script/widgets/loader.ts",
+      "src/script/widgets/tools.ts",
+      "src/script/widgets/tables/editor.ts",
+      "src/script/widgets/tables/indexTable.ts",
+      "src/script/widgets/tables/mobileControls.ts",
+      "src/script/widgets/tables/sorting.ts",
+      "src/script/widgets/tables/visibility.ts",
+      "src/script/widgets/tables/visibilityState.ts"
+    ]
+  },
+  "excluded_non_ui": {
+    "templates": [
+      "testing/main.html"
+    ],
+    "script_prefixes": [
+      "src/script/generated/",
+      "src/script/shared/",
+      "src/script/types/",
+      "src/script/sw.template.ts"
+    ],
+    "script_suffixes": [
+      ".d.ts"
+    ]
+  },
+  "pages": [
+    {
+      "slug": "home",
+      "title": "Home",
+      "group": "Core",
+      "status": "pending",
+      "last_inspected": null,
+      "include_public": false,
+      "routes": [
+        "/",
+        "lagniappe/web/routes/home/main.py"
+      ],
+      "templates": [
+        "home/home.html",
+        "home/starred.html",
+        "home/categories.html",
+        "home/projects.html",
+        "home/pages.html",
+        "home/tasks.html",
+        "home/notes.html",
+        "home/directory.html",
+        "home/tools.html"
+      ],
+      "scripts": [
+        "src/script/views/home.ts",
+        "src/script/widgets/home/activity.ts",
+        "src/script/widgets/home/lists.ts",
+        "src/script/widgets/home/tasks.ts"
+      ],
+      "fixtures": [
+        "home",
+        "category_all_fields",
+        "project_review",
+        "tasks_states"
+      ],
+      "notes": "Includes navbar, notifications popover, starred/directory/projects/categories/pages/tasks/notes/activity sections, quick-create tools, and personal task creation."
+    },
+    {
+      "slug": "project",
+      "title": "Project",
+      "group": "Core",
+      "status": "pending",
+      "last_inspected": null,
+      "include_public": false,
+      "routes": [
+        "/projects/<key>",
+        "lagniappe/web/routes/projects/main.py",
+        "lagniappe/web/routes/projects/tasks.py"
+      ],
+      "templates": [
+        "projects/project.html",
+        "projects/info.html",
+        "projects/document.html",
+        "projects/model_tasks.html",
+        "projects/filters.html",
+        "delete/project.html",
+        "delete/model.html"
+      ],
+      "scripts": [
+        "src/script/views/project.ts",
+        "src/script/widgets/projectHeader.ts",
+        "src/script/widgets/projectInfo.ts",
+        "src/script/widgets/modelTasks.ts",
+        "src/script/widgets/filters.ts",
+        "src/script/widgets/filterBar.ts",
+        "src/script/widgets/filterResults.ts"
+      ],
+      "fixtures": [
+        "project_review",
+        "model_task_with_form",
+        "tasks_states"
+      ],
+      "notes": "Covers model tasks card, info/document/filters tabs, mobile tab nav + flipper, task filter states, and delete project/model-task modals."
+    },
+    {
+      "slug": "category-index",
+      "title": "Category Index",
+      "group": "Core",
+      "status": "pending",
+      "last_inspected": null,
+      "include_public": false,
+      "routes": [
+        "/categories/<key>",
+        "lagniappe/web/routes/categories/main.py",
+        "lagniappe/web/routes/filters/main.py"
+      ],
+      "templates": [
+        "categories/index.html",
+        "categories/tools.html",
+        "delete/category.html",
+        "delete/filter.html"
+      ],
+      "scripts": [
+        "src/script/widgets/category.ts",
+        "src/script/widgets/categoryHeader.ts",
+        "src/script/widgets/filters.ts",
+        "src/script/widgets/filterBar.ts",
+        "src/script/widgets/filterResults.ts"
+      ],
+      "fixtures": [
+        "category_all_fields",
+        "page_all_fields_populated",
+        "page_all_fields_empty"
+      ],
+      "notes": "Covers category header dropdown, data table inline editing, desktop TableSorting/TableVisibility, mobile #mobile-controls, filters + saved filters, CreatePage, CategoryInfo, and delete category/filter modals."
+    },
+    {
+      "slug": "page",
+      "title": "Page (incl. User Pages)",
+      "group": "Core",
+      "status": "pending",
+      "last_inspected": null,
+      "include_public": false,
+      "routes": [
+        "/pages/<key>",
+        "lagniappe/web/routes/pages/main.py",
+        "lagniappe/web/routes/pages/notes.py",
+        "lagniappe/web/routes/assets/editor.py",
+        "lagniappe/web/routes/assets/page.py",
+        "lagniappe/web/routes/users/api_key.py"
+      ],
+      "templates": [
+        "pages/page.html",
+        "pages/info.html",
+        "pages/document.html",
+        "pages/tasks.html",
+        "pages/files.html",
+        "pages/notes.html",
+        "pages/photo.html",
+        "pages/restrictions.html",
+        "users/permissions.html",
+        "delete/page.html",
+        "delete/note.html",
+        "delete/document_history.html"
+      ],
+      "scripts": [
+        "src/script/views/page.ts",
+        "src/script/widgets/pageInfo.ts",
+        "src/script/widgets/pagePermissions.ts",
+        "src/script/widgets/pagePhoto.ts",
+        "src/script/widgets/pageTaskList.ts",
+        "src/script/widgets/documentSettings.ts",
+        "src/script/widgets/uploadFile.ts",
+        "src/script/widgets/note.ts",
+        "src/script/widgets/taskChips.ts",
+        "src/script/widgets/taskForm.ts",
+        "src/script/widgets/taskHistory.ts",
+        "src/script/widgets/taskSettings.ts",
+        "src/script/widgets/user.ts",
+        "src/script/widgets/userSettings.ts",
+        "src/script/widgets/userPermissions.ts",
+        "src/script/forms/controls/permissionSections.ts",
+        "src/script/elements/editor/collaborative.ts",
+        "src/script/elements/editor/config.ts",
+        "src/script/elements/editor/dropdowns.ts",
+        "src/script/elements/editor/editor.ts",
+        "src/script/elements/editor/headless.ts",
+        "src/script/elements/editor/independent.ts",
+        "src/script/elements/editor/readCache.ts",
+        "src/script/elements/editor/toolbar.ts",
+        "src/script/elements/editor/users.ts",
+        "src/script/elements/editor/versions.ts",
+        "src/script/elements/editor/extensions/highlight.ts",
+        "src/script/elements/editor/extensions/image.ts",
+        "src/script/elements/editor/extensions/index.ts",
+        "src/script/elements/editor/extensions/link.ts",
+        "src/script/elements/editor/extensions/linkAttributes.ts",
+        "src/script/elements/editor/extensions/markdownSource.ts",
+        "src/script/elements/editor/extensions/mention.ts",
+        "src/script/elements/editor/extensions/paste.ts",
+        "src/script/elements/editor/extensions/remote.ts",
+        "src/script/elements/editor/extensions/tab.ts",
+        "src/script/elements/editor/extensions/trackedRanges.ts",
+        "src/script/elements/editor/options/addImage.ts",
+        "src/script/elements/editor/options/addLink.ts",
+        "src/script/elements/editor/options/addYouTube.ts",
+        "src/script/elements/editor/options/documentHistory.ts",
+        "src/script/elements/editor/options/generateText.ts",
+        "src/script/elements/editor/options/markdownPaste.ts",
+        "src/script/elements/editor/options/menuItems.ts",
+        "src/script/elements/editor/options/pinVersion.ts",
+        "src/script/elements/editor/options/registry.ts",
+        "src/script/elements/editor/options/setColor.ts",
+        "src/script/elements/editor/options/setFontFamily.ts",
+        "src/script/elements/editor/options/setImage.ts",
+        "src/script/elements/editor/options/toolbarButtons.ts"
+      ],
+      "fixtures": [
+        "page_all_fields_populated",
+        "page_all_fields_empty",
+        "page_public",
+        "user_pages"
+      ],
+      "notes": "Exercises every Page Form field type (populated & empty), TipTap document editor + toolbar + versions + DocumentSettings, Page Tasks (quick-add, TaskForm all-field-types, TaskHistory, TaskSettings), Files tab + upload, Notes tab, Photo tab, PagePermissions, AND the User Page settings/permissions matrix (viewer/editor/creator/admin/owner viewing own profile vs. other user tiers)."
+    },
+    {
+      "slug": "file",
+      "title": "File",
+      "group": "Core",
+      "status": "pending",
+      "last_inspected": null,
+      "include_public": false,
+      "routes": [
+        "/files/<key>",
+        "/files/<key>/html",
+        "lagniappe/web/routes/files/main.py"
+      ],
+      "templates": [
+        "files/file.html",
+        "files/info.html",
+        "files/preview.html",
+        "files/text.html",
+        "delete/file.html"
+      ],
+      "scripts": [
+        "src/script/views/file.ts",
+        "src/script/widgets/fileInfo.ts",
+        "src/script/widgets/filePdfPreview.ts"
+      ],
+      "fixtures": [
+        "file_text",
+        "file_image"
+      ],
+      "notes": "Covers FileInfo metadata/edit/download, image preview, PDF preview, text/markdown full-page viewer (no h-screen double scrollbar), and delete file modal."
+    },
+    {
+      "slug": "form",
+      "title": "Form Builder",
+      "group": "Forms",
+      "status": "pending",
+      "last_inspected": null,
+      "include_public": false,
+      "routes": [
+        "/forms/<key>",
+        "lagniappe/web/routes/forms/main.py"
+      ],
+      "templates": [
+        "forms/builder.html",
+        "forms/restrictions.html",
+        "forms/access_restrictions.html",
+        "delete/form.html"
+      ],
+      "scripts": [
+        "src/script/views/builder/builder.ts",
+        "src/script/views/builder/changeStatus.ts",
+        "src/script/views/builder/config.ts",
+        "src/script/views/builder/controls.ts",
+        "src/script/views/builder/draft.ts",
+        "src/script/views/builder/draftDocument.ts",
+        "src/script/views/builder/migrations.ts",
+        "src/script/views/builder/types.ts",
+        "src/script/views/builder/panels/components.ts",
+        "src/script/views/builder/panels/condition.ts",
+        "src/script/views/builder/panels/elementSettings.ts",
+        "src/script/views/builder/panels/formSettings.ts",
+        "src/script/views/builder/panels/header.ts",
+        "src/script/views/builder/panels/model.ts",
+        "src/script/views/builder/conditions/base.ts",
+        "src/script/views/builder/conditions/columns.ts",
+        "src/script/views/builder/conditions/html.ts",
+        "src/script/views/builder/conditions/loader.ts",
+        "src/script/views/builder/conditions/modify.ts",
+        "src/script/views/builder/conditions/options.ts",
+        "src/script/views/builder/conditions/status.ts",
+        "src/script/views/builder/conditions/visibility.ts",
+        "src/script/forms/controls/accessRestrictions.ts"
+      ],
+      "fixtures": [
+        "form_page_all_fields",
+        "form_task_all_fields"
+      ],
+      "notes": "Inspect both Page Form and Task Form in Builder: desktop 3-column layout, component palette, element settings, every condition editor (visibility/status/columns/options/html/modify), preview toggle, save states, restrictions, delete form modal, and mobile read-only inert preview."
+    },
+    {
+      "slug": "form-index",
+      "title": "Form Index",
+      "group": "Forms",
+      "status": "pending",
+      "last_inspected": null,
+      "include_public": false,
+      "routes": [
+        "/forms/index",
+        "lagniappe/web/routes/forms/main.py"
+      ],
+      "templates": [
+        "forms/index.html",
+        "forms/tools.html"
+      ],
+      "scripts": [
+        "src/script/widgets/form.ts"
+      ],
+      "fixtures": [
+        "form_index",
+        "form_page_all_fields",
+        "form_task_all_fields"
+      ],
+      "notes": "Covers forms index table, desktop/mobile sorting & column visibility, Create Form drawer (page & task types), and permission gating."
+    },
+    {
+      "slug": "task-index",
+      "title": "Task Index",
+      "group": "Core",
+      "status": "pending",
+      "last_inspected": null,
+      "include_public": false,
+      "routes": [
+        "/tasks/index",
+        "lagniappe/web/routes/tasks/main.py",
+        "lagniappe/web/routes/tasks/attachments.py"
+      ],
+      "templates": [
+        "tasks/index.html",
+        "tasks/history.html",
+        "delete/task.html"
+      ],
+      "scripts": [
+        "src/script/widgets/taskHistory.ts",
+        "src/script/widgets/taskForm.ts",
+        "src/script/widgets/taskSettings.ts",
+        "src/script/widgets/taskChips.ts"
+      ],
+      "fixtures": [
+        "task_index",
+        "tasks_states"
+      ],
+      "notes": "Covers Active Tasks index table across every task state (overdue, today, future, undated, recurring with history, assigned, project/model/form-linked), inline editing, long-name wrapping, mobile controls, task history, and delete task modal."
+    },
+    {
+      "slug": "user-index",
+      "title": "User Index & Groups",
+      "group": "People",
+      "status": "pending",
+      "last_inspected": null,
+      "include_public": false,
+      "routes": [
+        "/users/index",
+        "lagniappe/web/routes/users/main.py",
+        "lagniappe/web/routes/users/groups.py"
+      ],
+      "templates": [
+        "users/index.html",
+        "users/tools.html",
+        "delete/user.html",
+        "delete/group.html"
+      ],
+      "scripts": [
+        "src/script/views/user.ts",
+        "src/script/widgets/user.ts",
+        "src/script/widgets/userPermissions.ts"
+      ],
+      "fixtures": [
+        "user_index",
+        "review_users"
+      ],
+      "notes": "Covers Users table, Create User drawer, User Groups list/creation/permissions (Admin/Owner), and delete user/group confirmation modals."
+    },
+    {
+      "slug": "messages",
+      "title": "Messages",
+      "group": "Collaboration",
+      "status": "pending",
+      "last_inspected": null,
+      "include_public": false,
+      "routes": [
+        "/messages",
+        "lagniappe/web/routes/messages/main.py"
+      ],
+      "templates": [
+        "messages/index.html",
+        "delete/conversation.html"
+      ],
+      "scripts": [
+        "src/script/views/messages.ts",
+        "src/script/elements/messageComposer.ts"
+      ],
+      "fixtures": [
+        "messages_index"
+      ],
+      "notes": "Covers conversation list, thread pane, MessageComposer (mentions, send, mobile back-nav), unread badges, and delete conversation modal."
+    },
+    {
+      "slug": "ai",
+      "title": "AI Assistant & Plans",
+      "group": "Intelligence",
+      "status": "pending",
+      "last_inspected": null,
+      "include_public": false,
+      "routes": [
+        "/tools/...",
+        "lagniappe/web/routes/tools/main.py",
+        "lagniappe/web/routes/tools/preview.py"
+      ],
+      "templates": [
+        "tools/report.html",
+        "delete/report.html",
+        "delete/executed_reports.html"
+      ],
+      "scripts": [
+        "src/script/views/report.ts"
+      ],
+      "fixtures": [
+        "ai_prompts",
+        "home"
+      ],
+      "notes": "Verifies AI hidden for viewer (AI=NONE), live AI Ask responses for editor (AI=ASK), live AI Create/Plan responses + /tools/report plan execution UI for creator/admin/owner (AI=CREATE), and delete report/executed_reports modals."
+    },
+    {
+      "slug": "analytics",
+      "title": "Analytics",
+      "group": "Admin",
+      "status": "pending",
+      "last_inspected": null,
+      "include_public": false,
+      "routes": [
+        "/analytics",
+        "/analytics/events",
+        "lagniappe/web/routes/analytics/main.py"
+      ],
+      "templates": [
+        "analytics/index.html",
+        "analytics/events.html"
+      ],
+      "scripts": [
+        "src/script/views/analytics.ts"
+      ],
+      "fixtures": [
+        "analytics_index"
+      ],
+      "notes": "Verifies 403/hidden for non-admins, period switcher active state, comma-formatted counts, event tables, and mobile layout for Admin & Owner."
+    },
+    {
+      "slug": "ingress",
+      "title": "Ingress & Import Data",
+      "group": "Admin",
+      "status": "pending",
+      "last_inspected": null,
+      "include_public": false,
+      "routes": [
+        "/admin",
+        "/files/ingress/<key>",
+        "lagniappe/web/routes/files/ingress.py",
+        "lagniappe/web/routes/home/admin.py"
+      ],
+      "templates": [
+        "home/ingress.html",
+        "files/ingress.html",
+        "files/stages.html",
+        "files/status.html",
+        "files/status/assign.html",
+        "files/status/form.html",
+        "files/status/parent.html",
+        "files/status/results.html",
+        "files/status/verify.html",
+        "delete/ingress.html",
+        "delete/ingress_imported.html"
+      ],
+      "scripts": [
+        "src/script/widgets/ingress.ts",
+        "src/script/widgets/ingressUpload.ts"
+      ],
+      "fixtures": [
+        "admin_index"
+      ],
+      "notes": "Covers Admin Import Data tab (empty state, upload, active/imported lists), full multi-stage file ingress wizard (stages/parent/form/assign/verify/results), delete ingress modals, plus deployed-only inbound email/GCS webhook notes."
+    },
+    {
+      "slug": "admin",
+      "title": "Admin Settings & Backups",
+      "group": "Admin",
+      "status": "pending",
+      "last_inspected": null,
+      "include_public": false,
+      "routes": [
+        "/admin",
+        "lagniappe/web/routes/home/admin.py",
+        "lagniappe/web/routes/home/site.py"
+      ],
+      "templates": [
+        "home/admin.html",
+        "home/site_settings.html",
+        "delete/site_administrator.html"
+      ],
+      "scripts": [
+        "src/script/views/admin.ts",
+        "src/script/widgets/siteSettings.ts",
+        "src/script/widgets/siteSettings/base.ts",
+        "src/script/widgets/siteSettings/administrators.ts",
+        "src/script/widgets/siteSettings/aiModels.ts",
+        "src/script/widgets/siteSettings/deployment.ts",
+        "src/script/widgets/siteSettings/image.ts",
+        "src/script/widgets/siteSettings/installationAccess.ts",
+        "src/script/widgets/siteSettings/maintenance.ts",
+        "src/script/widgets/siteSettings/providers.ts",
+        "src/script/widgets/siteSettings/publicPages.ts"
+      ],
+      "fixtures": [
+        "admin_index"
+      ],
+      "notes": "Verifies 403/hidden for non-admins; compares Admin vs. Owner across all Site Settings panels (Administrators, AI Models, Providers, Deployment, Site Image, Installation Access, Maintenance/Backups, Public Pages) and delete site_administrator modal."
+    },
+    {
+      "slug": "search",
+      "title": "Search & Facets",
+      "group": "Discovery",
+      "status": "pending",
+      "last_inspected": null,
+      "include_public": false,
+      "routes": [
+        "/l/search-page",
+        "lagniappe/web/routes/home/search.py"
+      ],
+      "templates": [
+        "search/search.html",
+        "search/results.html"
+      ],
+      "scripts": [
+        "src/script/views/results.ts",
+        "src/script/elements/facetedSearch.ts"
+      ],
+      "fixtures": [
+        "search_page"
+      ],
+      "notes": "Covers navbar Search combobox dropdown, full Search Results page, faceted filtering, empty results state, and permission-filtered result sets."
+    },
+    {
+      "slug": "public-auth",
+      "title": "Public, Auth, OAuth & Errors",
+      "group": "Public & System",
+      "status": "pending",
+      "last_inspected": null,
+      "include_public": true,
+      "routes": [
+        "/public",
+        "/public/<key>",
+        "/users/login",
+        "/users/logged_in",
+        "/users/agent_login",
+        "/oauth/...",
+        "/offline",
+        "lagniappe/web/routes/home/public.py",
+        "lagniappe/web/routes/users/login.py",
+        "lagniappe/web/routes/oauth/main.py"
+      ],
+      "templates": [
+        "public/index.html",
+        "public/nav.html",
+        "public/public.html",
+        "users/login.html",
+        "users/logged_in.html",
+        "users/agent_login.html",
+        "oauth/connection.html",
+        "home/offline.html",
+        "errors/400.html",
+        "errors/403.html",
+        "errors/404.html",
+        "errors/418.html",
+        "errors/500.html",
+        "delete/dne.html"
+      ],
+      "scripts": [
+        "src/script/public.ts",
+        "src/script/login.ts",
+        "src/script/login/error.ts",
+        "src/script/login/forms.ts",
+        "src/script/login/identity.ts",
+        "src/script/login/tools.ts"
+      ],
+      "fixtures": [
+        "public_index",
+        "page_public"
+      ],
+      "notes": "Includes signed-out Public tier alongside authenticated tiers (e.g. Public nav Home link when signed in, Logged-In screen Sign out copy, 403/404 error screens, Offline page, OAuth consent/connection, Agent Login)."
+    },
+    {
+      "slug": "docs-help",
+      "title": "Manual, Reference, Help & Privacy",
+      "group": "Public & System",
+      "status": "pending",
+      "last_inspected": null,
+      "include_public": true,
+      "routes": [
+        "/manual",
+        "/manual/<topic>",
+        "/reference/...",
+        "/help/...",
+        "/privacy-policy",
+        "/reporting_privacy",
+        "lagniappe/web/routes/manual/main.py",
+        "lagniappe/web/routes/reference/main.py",
+        "lagniappe/web/routes/help.py"
+      ],
+      "templates": [
+        "manual/index.html",
+        "manual/macros.html",
+        "manual/content/ai.html",
+        "manual/content/collaboration.html",
+        "manual/content/forms.html",
+        "manual/content/installation.html",
+        "manual/content/overview.html",
+        "manual/content/permissions.html",
+        "manual/content/personalization.html",
+        "manual/content/quickstart.html",
+        "manual/content/search.html",
+        "manual/content/security.html",
+        "manual/content/tasks.html",
+        "manual/content/under-the-hood.html",
+        "reference/topic.html",
+        "reference/macros.html",
+        "reference/env_variables.html",
+        "reference/site_configuration.html",
+        "help/index.html",
+        "help/page.html",
+        "help/macros.html",
+        "home/privacy_policy.html",
+        "home/reporting_privacy.html"
+      ],
+      "scripts": [
+        "src/script/views/manual.ts"
+      ],
+      "fixtures": [
+        "manual_index"
+      ],
+      "notes": "Covers User Manual sidebar navigation (active topic highlight, mobile drawer, list-disc bullets), Reference pages, Help pages/popovers, and Privacy / Error Reporting Privacy pages."
+    }
+  ]
+}

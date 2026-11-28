@@ -61,15 +61,15 @@ it on retry, and passes the collected summaries to the planner. A provider
 rejection of an unreadable original can also switch the job to this path.
 The file preparation choice and validated proposal are checkpointed separately.
 
-On an Experiments installation, compare the two paths with fresh copies of the
-five files in [case 08](../testing/ai_test_cases/cases/08-organize-mixed-files/).
+On an Experiments installation, you can compare the two paths with a mixed
+bundle of fresh files (such as notes, receipts, and structured JSON/text).
 Submit identical instructions through **Create a Plan** twice with automatic
 execution off. Use the default submission on one run. On the other, send the
 `X-Lagniappe-Experiments-Report-Files: summaries` header on `POST /tools/ai`.
 AI Analytics records the primary planner's attachment count and each utility
 generation. Compare time to a reviewable proposal, total cost across both
-tiers including cached input, and whether both proposals file the receipt and
-ledger against one service visit and use the final rain-garden decision in the log.
+tiers including cached input, and whether both proposals preserve grounded
+details across all uploaded files.
 
 A proposal contains summary, optional answer_markdown, confidence, issues, and
 actions. Markdown is sanitized by the server. `output_kind` is derived from

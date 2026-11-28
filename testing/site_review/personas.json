@@ -1,0 +1,110 @@
+{
+  "base_url_local": "http://127.0.0.1:5050",
+  "login_switch_template": "{base_url}/users/login?test_user={email}",
+  "logout_url": "{base_url}/users/logout",
+  "viewports": {
+    "desktop": { "width": 1280, "height": 800 },
+    "mobile": { "width": 390, "height": 844 }
+  },
+  "personas": [
+    {
+      "id": "viewer",
+      "order": 1,
+      "label": "View Only",
+      "name": "[Review] Viewer",
+      "email": "review-viewer@example.com",
+      "managed_by_seeder": true,
+      "permissions": {
+        "models": "VIEW",
+        "forms": "VIEW",
+        "users": "VIEW"
+      },
+      "ai_access": "NONE",
+      "is_admin": false,
+      "is_owner": false,
+      "summary": "Read-only across models, forms, and users; AI disabled. Verify zero edit, create, delete, publish, or AI surfaces leak."
+    },
+    {
+      "id": "editor",
+      "order": 2,
+      "label": "Edit",
+      "name": "[Review] Editor",
+      "email": "review-editor@example.com",
+      "managed_by_seeder": true,
+      "permissions": {
+        "models": "EDIT",
+        "forms": "EDIT",
+        "users": "ASSIGN"
+      },
+      "ai_access": "ASK",
+      "is_admin": false,
+      "is_owner": false,
+      "summary": "Can edit existing pages/forms/tasks, assign users, and use AI Ask. Cannot create, delete, publish, or access Admin."
+    },
+    {
+      "id": "creator",
+      "order": 3,
+      "label": "Create",
+      "name": "[Review] Creator",
+      "email": "review-creator@example.com",
+      "managed_by_seeder": true,
+      "permissions": {
+        "models": "CREATE",
+        "forms": "CREATE",
+        "users": "CREATE"
+      },
+      "ai_access": "CREATE",
+      "is_admin": false,
+      "is_owner": false,
+      "summary": "Can create, publish, and delete models/forms/users and run AI Create/Plans. Cannot access Admin, Analytics, or User Groups."
+    },
+    {
+      "id": "admin",
+      "order": 4,
+      "label": "Admin",
+      "name": "[Review] Admin",
+      "email": "review-admin@example.com",
+      "managed_by_seeder": true,
+      "permissions": {
+        "models": "ALL",
+        "forms": "ALL",
+        "users": "ALL"
+      },
+      "ai_access": "CREATE",
+      "is_admin": true,
+      "is_owner": false,
+      "summary": "Full site Admin (Site Settings, Ingress, Backups, Analytics, User Groups, managing non-admins) without Owner-only controls."
+    },
+    {
+      "id": "owner",
+      "order": 5,
+      "label": "Owner",
+      "name": "Existing Site Owner",
+      "email": null,
+      "managed_by_seeder": false,
+      "permissions": {
+        "models": "ALL",
+        "forms": "ALL",
+        "users": "ALL"
+      },
+      "ai_access": "CREATE",
+      "is_admin": true,
+      "is_owner": true,
+      "summary": "Existing site Owner account (resolved from CONFIG.ADMIN_EMAIL into fixtures.json). Full site + Owner-only controls."
+    },
+    {
+      "id": "public",
+      "order": 0,
+      "label": "Public / Signed Out",
+      "name": "Anonymous Visitor",
+      "email": null,
+      "managed_by_seeder": false,
+      "permissions": {},
+      "ai_access": "NONE",
+      "is_admin": false,
+      "is_owner": false,
+      "optional": true,
+      "summary": "Signed-out visitor for public-auth and docs-help folders (Public Directory, Public Page, Login, Manual, Reference, Errors)."
+    }
+  ]
+}

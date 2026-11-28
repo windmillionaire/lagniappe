@@ -97,62 +97,30 @@ the prompt explicitly calls for that interaction.
 
 ## Evaluation folders
 
-The tracked reusable library is
-[`testing/ai_test_cases/`](../testing/ai_test_cases/README.md). Keep one shared
-prompt/fixture set per case, a concise rubric, and local-only raw captures:
+Keep ad-hoc live-model evaluation captures local and ignored under `reports/`
+(never committed or deployed) so raw chats, credentials, signed URLs, or private
+screenshots stay out of the repository and Cloud Build contexts.
 
-```text
-testing/ai_test_cases/
-  latest_results.json
-  comparisons/
-  cases/
-    01-case-name/
-      PROMPT.md
-      RUBRIC.md
-      fixtures/
-      artifacts/              # ignored, not deployed
-        baseline/
-        current/
-```
+When running paired before/after comparisons:
 
-Track inspected/synthetic fixtures and reviewed result summaries, not raw chats,
-credentials, signed URLs or private screenshots. Preserve evidence needed for
-the comparison and keep prompts/fixtures unchanged between paired runs.
-Historical cases with a revised natural prompt are reference evidence until
-they get a current matching baseline.
+- Keep one shared natural prompt and synthetic fixture set unchanged between
+  paired runs, launched from a neutral working directory outside the code
+  checkout so repo-level coding instructions do not confound the task.
+- Keep baseline and current captures separate per transport/client arm (MCP,
+  on-site, REST, or email) and record failures alongside successes rather than
+  silently overwriting failed attempts with retries.
+- Give the model only the natural user request, not the operator's rubric or
+  change-observation notes.
+- Prepare a real working copy of any fixtures in a neutral directory rather than
+  symlinks resolving into the checkout (so repository `AGENTS.md` instructions
+  do not confound the run).
 
-The library also tracks the existing Codex
-[Export Chat skill and helper](../testing/ai_test_cases/skills/export-chat/SKILL.md).
-It preserves the native JSONL/session-summary format; existing installations
-need no update. Load it only for the post-task export, not as part of the measured
-request. Pi sessions continue to use their own archive skill.
-
-Keep exactly one baseline and one current run per case, with files directly
-inside those folders. Identify MCP, Pi/REST, native and email arms in the result
-index and comparison notes. After comparison and requested rollover, update the
-selected case/arm summaries (including failures), establish retention or disposal
-of the older evidence, and replace the baseline with the reviewed current run.
-Leave current empty for the next run; do not add arm or archive subfolders.
-Never silently replace an unreviewed failure with a retry or require ignored
-local transcripts to exist in a fresh checkout/CI.
-
-Give the model only the natural request from `PROMPT.md`, not the rubric or
-change-observation notes. Launch in a neutral working copy of `fixtures/`
-outside the application checkout: repository `AGENTS.md` would introduce coding
-instructions and a comparison confound. Prepare a new neutral fixture copy for
-each trial; export back to the library only after the task finishes. Use real
-copies rather than symlinks resolving into the checkout.
-Current MCP prompts prefix requests with `mcp:` to make transport selection
-explicit. Preserve that cue in the transcript and comparison controls; omit it
-for non-MCP arms and record the difference. A connected server does not guarantee
-that a model chooses its tools. Check the actual calls, and record steering or
-an unintended connector route instead of silently calling the run direct MCP.
-Case 02 specifies ratings 4 or 5 directly instead of asking about a saved view
-unavailable through MCP; the September 5 capture predates that prompt correction.
-Targeted notes should name a hoped-for improvement,
-a plausible regression, and an inconclusive/control-limited outcome. When
-several changes ship together, these observations help attribute results but
-do not establish single-change causality.
+A connected MCP server does not guarantee that a model chooses its tools. Check
+the actual calls, and record steering or an unintended connector route instead
+of silently calling the run direct MCP. Targeted notes should name a hoped-for
+improvement, a plausible regression, and an inconclusive/control-limited
+outcome. When several changes ship together, these observations help attribute
+results but do not establish single-change causality.
 
 ### Required evidence
 

@@ -88,7 +88,7 @@ cannot publish release attestation. See
 ## App Engine upload boundary
 
 `.gcloudignore` root-anchors local directories such as `/testing/`,
-`/installer/`, `/runner/`, `/testing/ai_test_cases/`, and the MCP `/mcp/` source tree. Keep
+`/installer/`, `/runner/`, and the MCP `/mcp/` source tree. Keep
 those patterns root-anchored so nested runtime packages are not excluded.
 `config/files/` is
 excluded, then only `lagniappe_settings.yaml` and optional `redis_ca.pem` are
@@ -285,9 +285,7 @@ force the model to choose MCP tools. Restart a client after changing its tool
 catalog. See the [official MCP guide](https://learn.chatgpt.com/docs/extend/mcp?surface=cli).
 
 The [implementation overview](EXTERNAL_AI_IMPLEMENTATION.md) records the
-development history and remaining verification boundary; the
-[remote comparison](../testing/ai_test_cases/comparisons/remote-mcp-pilot-20260905.md)
-preserves reviewed trial outcomes and measurements.
+development history and remaining verification boundary.
 
 ## Scaling and runtime settings
 
