@@ -259,7 +259,7 @@ test("test_help_modal_navigates_topic_links_in_place_and_supports_back", async (
 		"/reference/section/external_ai",
 	]);
 
-	// Back returns to the prior topic and hides Back once the stack is empty.
+	// Back returns to the prior topic from the in-memory cache without re-fetching.
 	const backClick = new MouseEvent("click", {
 		bubbles: true,
 		cancelable: true,
@@ -272,7 +272,6 @@ test("test_help_modal_navigates_topic_links_in_place_and_supports_back", async (
 	assert.deepEqual(calls, [
 		"/reference/section/analytics",
 		"/reference/section/external_ai",
-		"/reference/section/analytics",
 	]);
 	assert.equal(
 		document.querySelector("#modal-title").textContent,
@@ -285,6 +284,19 @@ test("test_help_modal_navigates_topic_links_in_place_and_supports_back", async (
 	);
 
 	await modal.remove();
+
+	// Reopening the same topic reuses the cached modal DOM without another fetch.
+	const reopened = new HelpModal({}, trigger);
+	await reopened.init();
+	assert.deepEqual(calls, [
+		"/reference/section/analytics",
+		"/reference/section/external_ai",
+	]);
+	assert.equal(
+		document.querySelector("#modal-title").textContent,
+		"Analytics & AI Observability",
+	);
+	await reopened.remove();
 });
 
 test("test_manual_mobile_dropdown_marks_active_and_restores_from_popstate", async (t) => {

@@ -227,7 +227,7 @@ const STYLES = {
     "linkIndicator": "shrink-0 text-base-medium",
     "taskFeedback": "flex flex-wrap sm:flex-nowrap items-center gap-2 rounded-md border border-kind-light bg-kind-bg px-3 py-2 text-sm text-base-dark",
     "taskFeedbackLink": "shrink-0 font-semibold text-kind-dark hover:underline focus-visible:underline",
-    "taskFeedbackDismiss": "grid size-9 shrink-0 cursor-pointer place-items-center rounded-md text-delete-default transition-colors duration-100 hover:bg-delete-bg hover:outline-2 hover:outline-delete-default focus-visible:bg-delete-bg focus-visible:outline-2 focus-visible:outline-delete-default sm:size-6",
+    "taskFeedbackDismiss": "relative grid size-7 shrink-0 cursor-pointer place-items-center rounded-md text-delete-default transition-colors duration-100 hover:bg-delete-bg hover:outline-2 hover:outline-delete-default focus-visible:bg-delete-bg focus-visible:outline-2 focus-visible:outline-delete-default sm:size-6 max-sm:after:content-[''] max-sm:after:absolute max-sm:after:-inset-1",
     "view": "grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6 lg:gap-8 w-full p-4 sm:pb-0 sm:pt-6 lg:pt-8 sm:px-6 lg:px-8 mx-auto max-w-7xl"
   },
   "note": {
@@ -509,7 +509,7 @@ const STYLES = {
     "complete": "order-first mt-0.5 grid size-5 shrink-0 place-items-center self-start",
     "description": "task-description text-sm leading-snug whitespace-pre-wrap [overflow-wrap:anywhere] italic font-normal pl-2.5 pr-1.5 py-0.5 border-l-2 border-base-light min-w-0 w-fit max-w-full rounded-r-sm text-base-medium",
     "quickAdd": {
-      "form": "mx-4 mt-4 mb-2 flex flex-row items-center gap-2 rounded-md bg-task-bg p-3 sm:mx-2 sm:mt-0",
+      "form": "mx-4 mt-4 mb-4 flex flex-row items-center gap-2 rounded-md bg-task-bg p-3 sm:mx-2 sm:mt-0 sm:mb-3",
       "input": "form-input h-10 min-w-0 flex-1 rounded-md px-3 py-1.25 text-base sm:text-sm font-normal",
       "submit": "h-10 shrink-0 rounded-md bg-task-default px-4 text-sm font-semibold text-white transition-colors hover:bg-task-dark disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-task-default"
     },
@@ -545,7 +545,7 @@ const STYLES = {
   "textarea": "form-input block w-full rounded-md px-3 py-2 text-base font-normal placeholder:text-base-medium sm:text-sm",
   "toggle": {
     "container": "group/toggle action-icon-button transition-colors duration-100 group-data-[visible=true]/form:shadow-sm group-data-[visible=true]/form:bg-white hover:bg-white shrink-0",
-    "tabAction": "tab-subtoggle group/toggle inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-1.5 text-sm font-medium text-kind-default transition-colors duration-100 hover:bg-black/5 hover:text-kind-dark focus-visible:bg-white focus-visible:outline-2 focus-visible:outline-kind-default sm:pr-2 cursor-pointer",
+    "tabAction": "tab-subtoggle group/toggle inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-md px-1 text-sm font-medium text-kind-default transition-colors duration-100 hover:bg-black/5 hover:text-kind-dark focus-visible:bg-white focus-visible:outline-2 focus-visible:outline-kind-default sm:px-1.5 sm:pr-2 cursor-pointer",
     "plain": "group/toggle action-icon-button transition-colors duration-100 hover:bg-white",
     "icon": {
       "documentSettings": "page-document-settings-icon",

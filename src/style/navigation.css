@@ -184,6 +184,18 @@ nav[data-role="page-header"] [data-role="title"] {
 }
 
 /* @style toggle.tabAction */
+.tab-subtoggle {
+	@media (max-width: 639px) {
+		position: relative;
+		&::after {
+			content: "";
+			position: absolute;
+			inset: -0.25rem;
+		}
+	}
+}
+
+/* @style toggle.tabAction */
 .tab-subtoggle > span:not(.icon) {
 	line-height: 1;
 	transform: translateY(1px);

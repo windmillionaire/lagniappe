@@ -780,7 +780,7 @@ home:
     intent: action link inside the Home task confirmation banner pointing to My Page tasks
     surfaces: [server]
   taskFeedbackDismiss:
-    classes: grid size-9 shrink-0 cursor-pointer place-items-center rounded-md text-delete-default transition-colors duration-100 hover:bg-delete-bg hover:outline-2 hover:outline-delete-default focus-visible:bg-delete-bg focus-visible:outline-2 focus-visible:outline-delete-default sm:size-6
+    classes: relative grid size-7 shrink-0 cursor-pointer place-items-center rounded-md text-delete-default transition-colors duration-100 hover:bg-delete-bg hover:outline-2 hover:outline-delete-default focus-visible:bg-delete-bg focus-visible:outline-2 focus-visible:outline-delete-default sm:size-6 max-sm:after:content-[''] max-sm:after:absolute max-sm:after:-inset-1
     intent: dismiss control for the Home task confirmation banner
     surfaces: [server]
   view:
@@ -1668,7 +1668,7 @@ task:
     css: [src/style/content.css]
   quickAdd:
     form:
-      classes: mx-4 mt-4 mb-2 flex flex-row items-center gap-2 rounded-md bg-task-bg p-3 sm:mx-2 sm:mt-0
+      classes: mx-4 mt-4 mb-4 flex flex-row items-center gap-2 rounded-md bg-task-bg p-3 sm:mx-2 sm:mt-0 sm:mb-3
       intent: inline quick-add bar at the top of the page tasks tab matching standard tab form margins
       surfaces: [server]
     input:
@@ -1789,7 +1789,7 @@ toggle:
     hooks: [action-icon-button]
     css: [src/style/buttons.css]
   tabAction:
-    classes: tab-subtoggle group/toggle inline-flex h-8 shrink-0 items-center gap-1 rounded-md px-1.5 text-sm font-medium text-kind-default transition-colors duration-100 hover:bg-black/5 hover:text-kind-dark focus-visible:bg-white focus-visible:outline-2 focus-visible:outline-kind-default sm:pr-2 cursor-pointer
+    classes: tab-subtoggle group/toggle inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-md px-1 text-sm font-medium text-kind-default transition-colors duration-100 hover:bg-black/5 hover:text-kind-dark focus-visible:bg-white focus-visible:outline-2 focus-visible:outline-kind-default sm:px-1.5 sm:pr-2 cursor-pointer
     intent: borderless tab-scoped action button paired beside the tab title with a vertical divider
     surfaces: [server]
     hooks: [tab-subtoggle]

@@ -5,6 +5,36 @@ import { request } from "./request.ts";
 import { withTransition } from "./transitions.ts";
 
 const HELP_TOPIC_PATH_RE = /^\/help\/([a-z][a-z0-9]*(?:_[a-z0-9]+)*)$/;
+const HELP_TOPIC_CACHE_LIMIT = 64;
+const helpTopicCache = new Map<string, HTMLElement>();
+
+const getHelpCacheKey = (topicId: string) => {
+	const auth =
+		document.querySelector("[lp-view]")?.getAttribute("data-authorization") ||
+		"";
+	return `${auth}:${topicId}`;
+};
+
+const readCachedHelpTopic = (topicId: string): HTMLElement | null => {
+	const key = getHelpCacheKey(topicId);
+	const cached = helpTopicCache.get(key);
+	if (!cached) return null;
+	// Refresh insertion order for simple LRU eviction.
+	helpTopicCache.delete(key);
+	helpTopicCache.set(key, cached);
+	return cached.cloneNode(true) as HTMLElement;
+};
+
+const writeCachedHelpTopic = (topicId: string, modal: HTMLElement) => {
+	if (!modal.querySelector("[data-role='help-modal-body']")) return;
+	const key = getHelpCacheKey(topicId);
+	if (helpTopicCache.has(key)) helpTopicCache.delete(key);
+	helpTopicCache.set(key, modal.cloneNode(true) as HTMLElement);
+	if (helpTopicCache.size > HELP_TOPIC_CACHE_LIMIT) {
+		const oldest = helpTopicCache.keys().next().value;
+		if (oldest !== undefined) helpTopicCache.delete(oldest);
+	}
+};
 
 interface ModalView {
 	_destroyed?: boolean;
@@ -441,7 +471,14 @@ export class HelpModal extends Modal {
 
 		this._topicHistory = [];
 		this._navigating = false;
-		await this.load(ENDPOINTS.help(section));
+		const cached = readCachedHelpTopic(section);
+		if (cached) {
+			await this.attach(cached);
+		} else {
+			await this.load(ENDPOINTS.help(section), (modal) => {
+				writeCachedHelpTopic(section, modal);
+			});
+		}
 		if (this.modal) this._currentTopic = section;
 	}
 
@@ -512,12 +549,17 @@ export class HelpModal extends Modal {
 		}
 		this._navigating = true;
 		try {
-			const response = await request.get(ENDPOINTS.help(topicId));
-			if (this._destroyed || this.view?._destroyed || !this.modal) return;
-			const html =
-				response?.html && typeof response.html !== "string"
-					? response.html
-					: null;
+			let html: Document | HTMLElement | null = readCachedHelpTopic(topicId);
+			if (!html) {
+				const response = await request.get(ENDPOINTS.help(topicId));
+				if (this._destroyed || this.view?._destroyed || !this.modal) return;
+				html =
+					response?.html && typeof response.html !== "string"
+						? response.html
+						: null;
+				const fetchedModal = html?.querySelector<HTMLElement>("#modal");
+				if (fetchedModal) writeCachedHelpTopic(topicId, fetchedModal);
+			}
 			const nextTitle = html
 				?.querySelector("#modal-title")
 				?.textContent?.trim();
