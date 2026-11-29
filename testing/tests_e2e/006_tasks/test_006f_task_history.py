@@ -651,6 +651,10 @@ def test_completion_waits_for_acceptance_and_moves_closed_task(get_admin, get_us
 def test_task_history_visibility_persists_after_reload(get_admin, get_user):
     user = get_admin()
     task = Tasks.test_history_form_task.get(user)
+    task.entity = Entities.fetch_one(
+        task.key,
+        request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
+    )
     task.entity.submission = {"input-textab12": "Persisted history text"}
     task.entity.save()
     with _add_task_row_pressure(task):
