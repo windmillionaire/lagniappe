@@ -207,8 +207,18 @@ def create() -> ResponseReturnValue:
     try:
         fields = _validate_automation_fields(payload)
         automation = Entities.AUTOMATION.create(user=user, **fields)
-        automation_scheduler.sync_automation_schedule(automation, user)
-        Entities.save(automation, user)
+        Entities.save(automation)
+        if automation.is_scheduled:
+            automation_scheduler.sync_automation_schedule(automation, user)
+            Entities.save_root(
+                automation,
+                property_mask=(
+                    "scheduled_task_name",
+                    "next_run_at",
+                    "schedule_generation",
+                    "modified",
+                ),
+            )
         return jsonify({"ok": True, "automation": automation.to_payload()}), 201
     except PermissionError as error:
         return jsonify({"ok": False, "error": str(error)}), 403
@@ -240,7 +250,7 @@ def update(key: str) -> ResponseReturnValue:
             if automation.last_status == "failed":
                 automation.last_status = "idle"
         automation_scheduler.sync_automation_schedule(automation, user)
-        Entities.save(automation, user)
+        Entities.save(automation)
         return jsonify({"ok": True, "automation": automation.to_payload()}), 200
     except PermissionError as error:
         return jsonify({"ok": False, "error": str(error)}), 403

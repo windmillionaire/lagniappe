@@ -410,3 +410,15 @@ def test_draft_automation_requests_uppercase_json_for_genai_cleanup(monkeypatch)
     assert captured_prompts[0].output_format["type"] == "JSON"
     assert draft["name"] == "Log current place"
     assert draft["inputs"]["types"] == ["location"]
+
+
+def test_automation_required_uses_owner_hash():
+    automation = _make_automation()
+    owner = SimpleNamespace(
+        key=Key("users", 99, project="test-project"),
+        hash="owner-hash-99",
+    )
+    automation.user = owner
+    assert automation.required == ["owner-hash-99"]
+    automation.properties["requires"].update()
+    assert automation.db["requires"] == ["owner-hash-99"]

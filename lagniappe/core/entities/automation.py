@@ -131,6 +131,13 @@ class Automation(Entity):
     def url(self) -> str:
         return url_for("automations.view", key=self.urlsafe_key)
 
+    @property
+    def required(self) -> list[str]:
+        user = self.user
+        if user is None:
+            raise AttributeError(f"{type(self).__name__} requires an attached user")
+        return [user.hash]
+
     def allowed(self, action: Action, user: FieldUser = None) -> bool:
         actor = current_context_user(user)
         if not actor or not getattr(actor, "is_authenticated", False):

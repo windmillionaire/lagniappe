@@ -58,7 +58,7 @@
   email_val=False,
   skip_val=False,
   prompt_val="",
-  prompt_rows=3
+  prompt_rows=8
 ) %}
   {% set is_scheduled = trigger_val != "manual" %}
   <label class="{{ styles.label.column }}">
@@ -242,7 +242,7 @@
       <textarea name="description"
                 data-role="automation-description"
                 rows="4"
-                placeholder="e.g. Grab where I am now and add a page to Locations with interesting details"
+                placeholder="Based on the movies I like, send me three recommendations every Friday"
                 class="{{ styles.textarea }}"></textarea>
       <p data-role="automation-draft-error"
          class="text-sm text-delete-default"
@@ -273,7 +273,7 @@
         can_auto_manual=can_auto_manual,
         email_ready=email_ready,
         mode_val="auto_execute" if can_auto_manual else ("review" if can_create_plan else "answer_only"),
-        prompt_rows=4
+        prompt_rows=8
       ) }}
 
       <p data-role="automation-save-error"

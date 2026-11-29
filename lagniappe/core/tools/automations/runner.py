@@ -194,7 +194,7 @@ def start_automation_run(
     )
     if downgrade_reason:
         report.db["auto_execute_pause_reason"] = downgrade_reason
-    Entities.save(report, user)
+    Entities.save(report)
 
     automation.active_report_key = report.urlsafe_key
     automation.last_status = "running"
