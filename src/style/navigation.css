@@ -291,3 +291,15 @@ nav:has(> [data-role="actions"]) > [data-role="actions"] {
 		border-bottom-right-radius: var(--radius-md);
 	}
 }
+
+/* @style nav.menu.panel nav.menu.item */
+[data-role="nav-menu-panel"][data-navigating="true"]
+	[role="menuitem"]:not([data-navigating="true"]) {
+	opacity: 0.5;
+	pointer-events: none;
+}
+
+/* @style nav.menu.item */
+[data-role="nav-menu-panel"] [role="menuitem"][data-navigating="true"] {
+	background-color: var(--kind-bg);
+}

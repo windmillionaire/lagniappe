@@ -1378,10 +1378,12 @@ nav:
       classes: absolute left-0 top-full z-50 mt-2 w-60 rounded-lg border border-base-light bg-white p-1.5 shadow-lg
       intent: dropdown panel for the global workspace navigation menu
       surfaces: [server]
+      css: [src/style/navigation.css]
     item:
       classes: flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm font-semibold text-base-dark transition-colors hover:bg-kind-bg hover:text-kind-dark focus-visible:bg-kind-bg focus-visible:text-kind-dark focus-visible:outline-none
       intent: link or action item inside the global workspace navigation menu
       surfaces: [server]
+      css: [src/style/navigation.css]
     divider:
       classes: my-1.5 border-t border-base-light/60
       intent: horizontal separator grouping sections inside the global navigation menu
