@@ -32,6 +32,9 @@ attribute:
   remove:
     glyph: do_not_disturb_on
     fill: 1
+automations:
+  glyph: cycle
+  fill: 1
 back:
   glyph: arrow_back
   fill: 1

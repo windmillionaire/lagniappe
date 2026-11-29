@@ -247,7 +247,7 @@ def draft_automation(
             user=user,
             type="automation draft",
         )
-        .set_output_format("json")
+        .set_output_format("JSON")
         .set_response_schema(AUTOMATION_DRAFT_SCHEMA)
         .set_model_tier("utility")
         .set_thinking_level("LOW")

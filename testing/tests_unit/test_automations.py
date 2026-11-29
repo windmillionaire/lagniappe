@@ -18,7 +18,9 @@ from lagniappe.core.properties.automation import (
     normalize_inputs,
     normalize_schedule,
 )
-from lagniappe.core.tools.ai.automations import _normalize_draft
+from lagniappe.core.tools.ai import automations as ai_automations
+from lagniappe.core.tools.ai.automations import _normalize_draft, draft_automation
+from lagniappe.core.tools.ai.core import GenAI
 from lagniappe.core.tools.automations import completion as automation_completion
 from lagniappe.core.tools.automations import scheduler as automation_scheduler
 from lagniappe.core.tools.email.automations import build_automation_email
@@ -372,3 +374,39 @@ def test_build_automation_email_renders_links_and_summary():
     assert "Replace HVAC filter" in text_body
     assert "https://lagniappe.example/tasks/t-1" in text_body
     assert "https://lagniappe.example/tools/reports/rep-email" in html_body
+
+
+def test_draft_automation_requests_uppercase_json_for_genai_cleanup(monkeypatch):
+    user = SimpleNamespace(
+        access=lambda perm: perm in (AI.ASK, AI.CREATE),
+        allow_auto_execute=True,
+    )
+    monkeypatch.setattr(ai_automations, "_compact_inventory", lambda _u: "{}")
+    monkeypatch.setattr(ai_automations, "can_auto_execute_onsite_plan", lambda _u: True)
+    monkeypatch.setattr(ai_automations, "user_auto_execute_enabled", lambda _u: True)
+    monkeypatch.setattr(ai_automations, "automation_email_available", lambda: False)
+
+    captured_prompts = []
+
+    def fake_generate(prompt):
+        captured_prompts.append(prompt)
+        output_type = prompt.output_format["type"] if prompt.output_format else None
+        raw_json = (
+            '{"title": "Log current place", '
+            '"prompt": "Add a page about where I am now.", '
+            '"trigger": "manual", '
+            '"schedule": {}, '
+            '"inputs": {"types": ["location"]}, '
+            '"execution_mode": "auto_execute", '
+            '"delivery": {"notify": true, "email_self": false, "skip_if_empty": false}, '
+            '"unsupported_requests": []}'
+        )
+        return GenAI.cleanup(raw_json, output_type)
+
+    monkeypatch.setattr(ai_automations.ai_model, "generate_content", fake_generate)
+
+    draft = draft_automation("using my location, add a page about where I am now", user)
+    assert len(captured_prompts) == 1
+    assert captured_prompts[0].output_format["type"] == "JSON"
+    assert draft["name"] == "Log current place"
+    assert draft["inputs"]["types"] == ["location"]

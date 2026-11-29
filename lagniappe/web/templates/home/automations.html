@@ -34,11 +34,14 @@
          class="text-sm text-delete-default"
          role="alert"
          hidden></p>
-      <div class="{{ styles.form.submit.group }} flex flex-row justify-end gap-2">
+      <div class="{{ styles.form.submit.group }}">
         <button type="button"
                 data-role="automation-draft-submit"
                 data-kind="default"
-                class="{{ styles.button.submit }}">Draft Automation</button>
+                class="{{ styles.button.submit }}">
+          <span data-role="icon" data-visible="true" aria-hidden="true">{{ render_icon("generate") }}</span>
+          <span data-role="text">Draft Automation</span>
+        </button>
       </div>
     </div>
 
@@ -291,14 +294,15 @@
        data-direct-upload-route='{{ url_for("automations.direct_upload") }}'
        data-visible="false"
        class="flex flex-col gap-2">
-    <div class="{{ styles.home.reportList }}">
-      {% if not automations.list %}
-        <p data-role="automation-empty" class="p-3 text-sm text-base-medium">No automations yet. Click + to create a saved prompt, voice/location shortcut, or scheduled digest.</p>
-      {% else %}
+    {% if not automations.list %}
+      <p data-role="automation-empty"
+         class="rounded-sm border border-dashed border-base-light/80 bg-base-bg/40 px-4 py-3 text-sm italic text-base-medium">No automations yet — use + to create one.</p>
+    {% else %}
+      <div class="{{ styles.home.reportList }}">
         <ul data-role="automation-items" class="divide-y divide-base-light/50">
           {% for automation in automations.list %}{{ automation_item(automation) }}{% endfor %}
         </ul>
-      {% endif %}
-    </div>
+      </div>
+    {% endif %}
   </div>
 {% endmacro %}

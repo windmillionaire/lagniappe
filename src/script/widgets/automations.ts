@@ -4,6 +4,7 @@ import {
 	type InlineCaptureHandle,
 	openInlineCapture,
 } from "../shared/automationCapture.ts";
+import { createIcon } from "../shared/icons.ts";
 import { request } from "../shared/request.ts";
 import { withTransition } from "../shared/transitions.ts";
 import type { WidgetSettings } from "../types/widgets.d.ts";
@@ -231,10 +232,16 @@ export class CreateAutomation {
 		const draftBtn = this.target.querySelector<HTMLButtonElement>(
 			"[data-role='automation-draft-submit']",
 		);
+		const draftText =
+			draftBtn?.querySelector<HTMLElement>("[data-role='text']");
+		const draftIcon =
+			draftBtn?.querySelector<HTMLElement>("[data-role='icon']");
 		const route = this.target.dataset.draftRoute || "/automations/draft";
 		if (draftBtn) {
 			draftBtn.disabled = true;
-			draftBtn.textContent = "Drafting…";
+			if (draftText) draftText.textContent = "Drafting…";
+			else draftBtn.textContent = "Drafting…";
+			if (draftIcon) draftIcon.replaceChildren(createIcon("spinner"));
 		}
 
 		try {
@@ -258,7 +265,9 @@ export class CreateAutomation {
 		} finally {
 			if (draftBtn) {
 				draftBtn.disabled = false;
-				draftBtn.textContent = "Draft Automation";
+				if (draftText) draftText.textContent = "Draft Automation";
+				else draftBtn.textContent = "Draft Automation";
+				if (draftIcon) draftIcon.replaceChildren(createIcon("generate"));
 			}
 		}
 	}

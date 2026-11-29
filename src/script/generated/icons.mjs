@@ -46,6 +46,10 @@ const ICONS = {
       "fill": 1
     }
   },
+  "automations": {
+    "glyph": "cycle",
+    "fill": 1
+  },
   "back": {
     "glyph": "arrow_back",
     "fill": 1

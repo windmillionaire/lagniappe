@@ -3,6 +3,7 @@ import {
 	type InlineCaptureHandle,
 	openInlineCapture,
 } from "../shared/automationCapture.ts";
+import { createIcon } from "../shared/icons.ts";
 import { request } from "../shared/request.ts";
 import Core from "./base/core.ts";
 
@@ -168,12 +169,16 @@ export default class AutomationView extends Core {
 		const btn = root.querySelector<HTMLButtonElement>(
 			"[data-role='detail-revise-apply']",
 		);
+		const btnText = btn?.querySelector<HTMLElement>("[data-role='text']");
+		const btnIcon = btn?.querySelector<HTMLElement>("[data-role='icon']");
 		const route = root.dataset.draftRoute || "/automations/draft";
 		const key = root.dataset.automationKey || "";
 		this._showBanner("error", null);
 		if (btn) {
 			btn.disabled = true;
-			btn.textContent = "Revising…";
+			if (btnText) btnText.textContent = "Revising…";
+			else btn.textContent = "Revising…";
+			if (btnIcon) btnIcon.replaceChildren(createIcon("spinner"));
 		}
 
 		try {
@@ -203,7 +208,9 @@ export default class AutomationView extends Core {
 		} finally {
 			if (btn) {
 				btn.disabled = false;
-				btn.textContent = "Apply";
+				if (btnText) btnText.textContent = "Apply";
+				else btn.textContent = "Apply";
+				if (btnIcon) btnIcon.replaceChildren(createIcon("generate"));
 			}
 		}
 	}

@@ -126,7 +126,7 @@
                     aria-expanded="false"
                     class="{{ styles.home.listToggle }}">
               <span class="{{ styles.home.toggleLabel }}">
-                {{ render_icon("recurring", styles.icon.default) }}
+                {{ render_icon("automations", styles.icon.default) }}
                 <span>{{ home.automations.label }}</span>
               </span>
               <span class="{{ styles.home.loading }}"
@@ -149,7 +149,6 @@
           <div lp-load
                data-widget="AutomationList"
                data-route='{{ url_for("internal.get", kind="automations") }}'
-               data-if-empty="CreateAutomation"
                data-visible="false">
           </div>
         </div>

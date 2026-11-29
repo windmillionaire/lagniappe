@@ -23,7 +23,7 @@
     <div class="{{ styles.layout.view.header }}" data-flipped="false">
       <nav class="{{ styles.layout.view.title }}" data-nav="view">
         <div class="flex min-w-0 items-start gap-2.5">
-          {{ render_icon("recurring", "icon-xl mt-0.5 shrink-0 text-kind-default") }}
+          {{ render_icon("automations", "icon-xl mt-0.5 shrink-0 text-kind-default") }}
           <div class="flex min-w-0 flex-col gap-1">
             <h1 data-role="title">{{ automation.name }}</h1>
             <div class="flex flex-wrap items-center gap-2 text-xs text-base-medium">
@@ -39,9 +39,10 @@
           {% if can_ask_ai %}
             <button type="button"
                     data-role="detail-run"
-                    class="{{ styles.button.submit }} inline-flex items-center gap-1.5 text-xs">
-              {{ render_icon("run.active", "icon-sm") }}
-              <span>Run now</span>
+                    data-kind="default"
+                    class="{{ styles.button.submit }} text-xs">
+              <span data-role="icon" data-visible="true" aria-hidden="true">{{ render_icon("generate") }}</span>
+              <span data-role="text">Run now</span>
             </button>
           {% endif %}
           {% if automation.is_scheduled %}
@@ -135,7 +136,11 @@
                        class="{{ styles.input }} flex-1" />
                 <button type="button"
                         data-role="detail-revise-apply"
-                        class="rounded-lg border border-base-light/60 bg-white px-3 py-1.5 text-xs font-semibold text-base-dark hover:border-base-dark cursor-pointer">Apply</button>
+                        data-kind="default"
+                        class="{{ styles.button.submit }} w-auto grow-0 shrink-0 text-xs">
+                  <span data-role="icon" data-visible="true" aria-hidden="true">{{ render_icon("generate") }}</span>
+                  <span data-role="text">Apply</span>
+                </button>
               </div>
               <ul data-role="detail-revise-warnings"
                   class="list-disc pl-4 text-xs text-task-dark space-y-0.5"
