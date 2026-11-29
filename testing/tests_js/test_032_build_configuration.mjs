@@ -223,7 +223,7 @@ test("test_templates_preload_registered_view_and_interaction_foundations", () =>
 	);
 	assert.match(
 		base,
-		/view_entry in \['project', 'page', 'file', 'admin'\][\s\S]*\/chunks\/entity-foundation\.js\?v=\{\{ CONFIG\.BUILD_ID \}\}/,
+		/view_entry in \['project', 'page', 'file', 'admin', 'automation'\][\s\S]*\/chunks\/entity-foundation\.js\?v=\{\{ CONFIG\.BUILD_ID \}\}/,
 	);
 	assert.match(
 		base,

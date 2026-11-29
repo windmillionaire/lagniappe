@@ -619,6 +619,8 @@ test("test_public_page_skips_authenticated_lifecycle", async (t) => {
 	]);
 	assert.deepEqual([...context.windowListeners.keys()].sort(), [
 		"error",
+		"pagehide",
+		"pageshow",
 		"unhandledrejection",
 	]);
 });
