@@ -36,7 +36,7 @@ def test_topics_are_canonical_and_portable():
     assert 'form_creation' not in corpus
     assert {'navigation', 'search', 'filters', 'documents', 'offline',
             'messages_notifications', 'task_scheduling', 'task_history',
-            'ai_email', 'external_ai', 'account_security', 'analytics',
+            'ai_email', 'automations', 'external_ai', 'account_security', 'analytics',
             'backups_archives', 'notes', 'tables'} <= corpus.keys()
     for topic in corpus.values():
         assert topic.id not in topic.related

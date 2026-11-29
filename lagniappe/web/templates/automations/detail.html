@@ -57,6 +57,7 @@
                   class="rounded-lg border border-delete-light bg-delete-bg px-3 py-1.5 text-xs font-semibold text-delete-dark hover:opacity-90 cursor-pointer">
             Delete
           </button>
+          {{ controls.help("automations") }}
           <a href="{{ url_for('home.home_page') }}"
              class="{{ styles.toggle.container }}"
              aria-label="Back to Home"

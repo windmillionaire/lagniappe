@@ -15,6 +15,7 @@ keywords:
   - answers
   - cancel retry
 related:
+  - automations
   - ai_email
   - external_ai
   - upload_file
