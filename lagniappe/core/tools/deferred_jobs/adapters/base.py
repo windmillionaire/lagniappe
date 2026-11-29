@@ -48,6 +48,10 @@ class DeferredJobAdapter:
     resume_preparation = True
     cancellable_provider = False
 
+    def notification_policy_for(self, spec: DeferredJobSpec) -> str:
+        """Return the notification policy for one specific job spec."""
+        return self.notification_policy
+
     def authorization(self, spec: DeferredJobSpec) -> dict[str, object]:
         assert self.job_type is not None
         authorization: dict[str, object] = {

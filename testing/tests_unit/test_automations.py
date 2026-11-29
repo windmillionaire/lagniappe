@@ -648,3 +648,110 @@ def test_delete_automation_run_commits_and_recalculates_last_status(monkeypatch)
     assert automation_runner.delete_automation_run(automation, report_key) is True
     assert automation.last_status == "idle"
     assert automation.last_report_key is None
+
+
+def test_skip_if_empty_serializes_stripped_answer_html_into_db_process(monkeypatch):
+    import json
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from lagniappe.core.entities import Entities
+
+    automation = _make_automation(
+        trigger="manual",
+        execution_mode="answer_only",
+        delivery={"notify": True, "email_self": True, "skip_if_empty": True},
+    )
+    user = SimpleNamespace(key="user-key", email="me@example.test")
+    report_ds_key = Key("automation", 1, "activity", 99, project="test-project")
+    raw = DatastoreEntity(key=report_ds_key)
+    raw.update(
+        {
+            "type": "report",
+            "name": "Check Tasks",
+            "origin": "automation",
+            "parent": automation.key,
+            "process": json.dumps(
+                {
+                    "report": {
+                        "status": "complete",
+                        "summary": "[NOTHING_TO_REPORT] No tasks found.",
+                        "proposal": {
+                            "summary": "[NOTHING_TO_REPORT] No tasks found.",
+                            "answer_html": "<p>[NOTHING_TO_REPORT] No open tasks found.</p>",
+                            "actions": [],
+                        },
+                    }
+                }
+            ),
+        }
+    )
+    report = Entities.REPORT(raw)
+
+    monkeypatch.setattr(
+        automation_completion,
+        "_resolve_owner_and_automation",
+        lambda _r: (automation, user),
+    )
+    monkeypatch.setattr(automation_completion.Entities, "save_root", Mock())
+    monkeypatch.setattr(automation_completion.Entities, "touch", Mock())
+    monkeypatch.setattr(automation_completion, "prune_automation_history", Mock())
+    notify_mock = Mock()
+    monkeypatch.setattr(
+        automation_completion.notification_service,
+        "create_ordinary_notification",
+        notify_mock,
+    )
+
+    automation_completion.on_report_settled(report)
+    stored_process = json.loads(str(report.db["process"]))
+    assert "[NOTHING_TO_REPORT]" not in stored_process["report"]["proposal"]["answer_html"]
+    assert "No open tasks found." in stored_process["report"]["proposal"]["answer_html"]
+    notify_mock.assert_not_called()
+
+
+def test_report_adapter_suppresses_deferred_notification_for_automations():
+    from lagniappe.core.definitions import DeferredJobSpec, DeferredJobType
+    from lagniappe.core.tools.deferred_jobs.adapters.reports import AIReportAdapter
+
+    adapter = AIReportAdapter()
+    user = SimpleNamespace(key="user-key")
+    auto_spec = DeferredJobSpec(
+        job_type=DeferredJobType.REPORT_AI,
+        actor=user,
+        inputs={"report": SimpleNamespace(origin="automation")},
+    )
+    web_spec = DeferredJobSpec(
+        job_type=DeferredJobType.REPORT_AI,
+        actor=user,
+        inputs={"report": SimpleNamespace(origin="web")},
+    )
+    assert adapter.notification_policy_for(auto_spec) == "none"
+    assert adapter.notification_policy_for(web_spec) == "pending"
+
+
+def test_build_automation_email_includes_created_note_bodies():
+    automation = _make_automation()
+    report = SimpleNamespace(
+        urlsafe_key="rep-note-email",
+        status="complete",
+        summary="Created a Home note.",
+        proposal={
+            "summary": "Created a Home note.",
+            "answer_html": "<p>Created a Home note.</p>",
+        },
+        result={
+            "actions": [
+                {
+                    "type": "create_note",
+                    "status": "complete",
+                    "body": "Daily Home Note — 1:40 PM PST",
+                }
+            ]
+        },
+    )
+    _subject, text_body, html_body = build_automation_email(
+        automation, report, base_url="https://lagniappe.example"
+    )
+    assert "Notes created:" in text_body
+    assert "Daily Home Note — 1:40 PM PST" in text_body
+    assert "Notes created" in html_body
+    assert "Daily Home Note — 1:40 PM PST" in html_body

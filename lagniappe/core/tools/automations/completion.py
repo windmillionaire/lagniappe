@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+import json
 import re
 from typing import TYPE_CHECKING, cast
 
@@ -142,6 +143,9 @@ def _detect_and_clean_empty(report: AIReport, *, skip_if_empty: bool) -> bool:
     updated_proposal["summary"] = summary_clean or "Nothing new to report."
     report.proposal = updated_proposal
     report.summary = updated_proposal["summary"]
+    processes = getattr(report, "processes", None)
+    if isinstance(processes, dict) and processes.get("process"):
+        report.db["process"] = json.dumps(processes["process"])
     if mark_skipped:
         manifest = dict(report.automation_manifest or {})
         manifest["skipped_empty"] = True

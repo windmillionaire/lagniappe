@@ -46,6 +46,12 @@ class ReportAdapter(DeferredJobAdapter):
     queued_message = "Creating report..."
     retry_message = "The model is busy right now. We'll try again later."
 
+    def notification_policy_for(self, spec: DeferredJobSpec) -> str:
+        report = spec.inputs.get("report")
+        if getattr(report, "origin", None) == "automation":
+            return "none"
+        return self.notification_policy
+
     def started(self, context: DeferredJobContext) -> None:
         report = required_input(context, "report")
         current = Entities.fetch_one(report.urlsafe_key, request=Fetch.direct())

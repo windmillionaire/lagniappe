@@ -153,6 +153,12 @@ export default class AutomationView extends Entity {
 			.querySelector<HTMLButtonElement>("[data-automation-action='rename']")
 			?.addEventListener("click", () => this.startRename());
 
+		root
+			.querySelector<HTMLButtonElement>(
+				"[data-automation-action='toggle-enabled']",
+			)
+			?.addEventListener("click", () => void this._toggleEnabled());
+
 		for (const radio of root.querySelectorAll<HTMLInputElement>(
 			"input[type='radio'][data-role='edit-trigger']",
 		)) {
@@ -196,10 +202,6 @@ export default class AutomationView extends Entity {
 				void this._saveEdit();
 			});
 		}
-
-		root
-			.querySelector<HTMLButtonElement>("[data-role='detail-toggle-enabled']")
-			?.addEventListener("click", () => void this._toggleEnabled());
 
 		root
 			.querySelector<HTMLButtonElement>("[data-role='detail-clear-history']")
@@ -562,7 +564,11 @@ export default class AutomationView extends Entity {
 				ok?: boolean;
 				draft?: AutomationDraft;
 				error?: string;
-			}>(route, { description, automation_key: key });
+			}>(route, {
+				description,
+				automation_key: key,
+				current_config: this._collectEditPayload(root),
+			});
 			if (!response?.ok || !response.draft) {
 				this._showBanner(
 					"error",
@@ -654,18 +660,7 @@ export default class AutomationView extends Entity {
 		this._setDirty(true);
 	}
 
-	async _saveEdit() {
-		if (this._saving) return;
-		const root = this.elt;
-		if (!root) return;
-		const route = root.dataset.updateRoute;
-		if (!route) return;
-		this._showBanner("error", null);
-
-		const saveBtn = root.querySelector<HTMLButtonElement>(
-			"[data-role='detail-save-edit']",
-		);
-
+	_collectEditPayload(root: HTMLElement) {
 		const weekdays: number[] = [];
 		for (const box of root.querySelectorAll<HTMLInputElement>(
 			"[data-role='edit-weekday']",
@@ -682,7 +677,7 @@ export default class AutomationView extends Entity {
 			}
 		}
 
-		const payload = {
+		return {
 			name:
 				root
 					.querySelector<HTMLInputElement>("[data-role='edit-name']")
@@ -734,6 +729,20 @@ export default class AutomationView extends Entity {
 				),
 			},
 		};
+	}
+
+	async _saveEdit() {
+		if (this._saving) return;
+		const root = this.elt;
+		if (!root) return;
+		const route = root.dataset.updateRoute;
+		if (!route) return;
+		this._showBanner("error", null);
+
+		const saveBtn = root.querySelector<HTMLButtonElement>(
+			"[data-role='detail-save-edit']",
+		);
+		const payload = this._collectEditPayload(root);
 
 		this._saving = true;
 		setActionButtonBusy(saveBtn, true, {

@@ -287,18 +287,18 @@
         class="group/view max-w-5xl mx-auto">
     <div class="{{ styles.layout.view.header }}" data-flipped="false">
       <nav class="{{ styles.layout.view.title }}" data-nav="view">
-        <div class="flex min-w-0 items-start gap-2.5">
-          {{ render_icon(report_icon, "icon-xl mt-0.5 shrink-0 text-kind-default") }}
-          <div class="flex min-w-0 flex-col gap-1.5">
+        <div class="flex min-w-0 flex-col gap-1.5">
+          <div class="flex min-w-0 items-center gap-2.5">
+            {{ render_icon(report_icon, "icon-xl shrink-0 text-kind-default") }}
             <h1 data-role="title">{{ report_title }}</h1>
-            {% if report.origin == "automation" and (report.automation_manifest or {}).get("skipped_empty") %}
-              <span data-role="report-stage"
-                    class="inline-flex w-fit items-center rounded-full border border-base-light/50 bg-base-bg px-2.5 py-0.5 text-xs font-semibold text-base-medium">Nothing to report · Delivery skipped</span>
-            {% elif stage_label %}
-              <span data-role="report-stage"
-                    class="inline-flex w-fit items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold {{ report_stage_pill_classes(report)|trim }}">{{ stage_label }}</span>
-            {% endif %}
           </div>
+          {% if report.origin == "automation" and (report.automation_manifest or {}).get("skipped_empty") %}
+            <span data-role="report-stage"
+                  class="inline-flex w-fit items-center rounded-full border border-base-light/50 bg-base-bg px-2.5 py-0.5 text-xs font-semibold text-base-medium">Nothing to report · Delivery skipped</span>
+          {% elif stage_label %}
+            <span data-role="report-stage"
+                  class="inline-flex w-fit items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold {{ report_stage_pill_classes(report)|trim }}">{{ stage_label }}</span>
+          {% endif %}
         </div>
         <div class="{{ styles.layout.nav.group }}" data-role="actions">
           {% if report.allowed(Action.DELETE) %}

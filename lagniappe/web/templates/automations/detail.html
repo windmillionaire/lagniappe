@@ -98,6 +98,9 @@
             {#- Prevent indentation from becoming leading inline title space. -#}
             <span data-role="title">{{- automation.name -}}</span>{%- call menus.title("Automation actions") -%}
               {{ menus.automation_action("Rename", "edit", "rename", "default") }}
+              {% if automation.is_scheduled %}
+                {{ menus.automation_action("Pause schedule" if automation.enabled else "Resume schedule", "snooze" if automation.enabled else "run", "toggle-enabled", "default") }}
+              {% endif %}
               {% if automation.allowed(Action.DELETE) %}{{ menus.delete("/") }}{% endif %}
             {% endcall %}
           </span>
@@ -203,25 +206,15 @@
               <p class="rounded-md bg-base-bg p-3 text-sm text-base-dark whitespace-pre-wrap">{{ automation.prompt }}</p>
             </div>
 
-            {% if can_ask_ai or automation.is_scheduled %}
+            {% if can_ask_ai %}
               <div class="{{ styles.form.submit.group }}">
-                {% if can_ask_ai %}
-                  <button type="button"
-                          data-role="detail-run"
-                          data-kind="default"
-                          class="{{ styles.button.submit }}">
-                    <span data-role="icon" data-visible="true" aria-hidden="true">{{ render_icon("generate") }}</span>
-                    <span data-role="text">Run now</span>
-                  </button>
-                {% endif %}
-                {% if automation.is_scheduled %}
-                  <button type="button"
-                          data-role="detail-toggle-enabled"
-                          data-kind="default"
-                          class="{{ styles.button.secondary }}">
-                    {{ "Pause schedule" if automation.enabled else "Resume schedule" }}
-                  </button>
-                {% endif %}
+                <button type="button"
+                        data-role="detail-run"
+                        data-kind="default"
+                        class="{{ styles.button.submit }}">
+                  <span data-role="icon" data-visible="true" aria-hidden="true">{{ render_icon("generate") }}</span>
+                  <span data-role="text">Run now</span>
+                </button>
               </div>
             {% endif %}
           </div>

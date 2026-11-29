@@ -217,7 +217,7 @@ class DeferredJobService(DeferredJobDispatch, DeferredJobRecovery, DeferredJobRu
             return existing, existing.notification
 
         notification = None
-        if adapter.notification_policy == "pending":
+        if adapter.notification_policy_for(spec) == "pending":
             notification = Entities.NOTIFICATION.create(
                 {
                     "parent": spec.actor,

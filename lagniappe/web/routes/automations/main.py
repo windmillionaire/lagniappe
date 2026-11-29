@@ -176,6 +176,11 @@ def draft() -> ResponseReturnValue:
     if existing_key:
         existing = _load_owned_automation(existing_key)
         existing_config = existing.to_payload()
+    current_config = payload.get("current_config")
+    if isinstance(current_config, Mapping):
+        merged = dict(existing_config or {})
+        merged.update(current_config)
+        existing_config = merged
 
     try:
         drafted = draft_automation(

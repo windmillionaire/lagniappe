@@ -58,6 +58,23 @@ def _created_entity_links(report: AIReport, base_url: str) -> list[tuple[str, st
     return links[:15]
 
 
+def _created_notes(report: AIReport) -> list[str]:
+    result = report.result if isinstance(report.result, dict) else None
+    actions = result.get("actions") if isinstance(result, dict) else None
+    if not isinstance(actions, list):
+        return []
+    notes: list[str] = []
+    for record in actions:
+        if not isinstance(record, dict):
+            continue
+        if record.get("status") != "complete" or record.get("type") != "create_note":
+            continue
+        body = str(record.get("body") or "").strip()
+        if body:
+            notes.append(body)
+    return notes[:15]
+
+
 def build_automation_email(
     automation: Automation,
     report: AIReport,
@@ -83,8 +100,14 @@ def build_automation_email(
     rendered_html = answer_html or str(render_markdown(body_markdown))
     plain_content = strip_tags(rendered_html).strip() or body_markdown
     links = _created_entity_links(report, root)
+    notes = _created_notes(report)
 
     text_lines = [plain_content, ""]
+    if notes:
+        text_lines.append("Notes created:")
+        for note_body in notes:
+            text_lines.append(f"- {note_body}")
+        text_lines.append("")
     if links:
         text_lines.append("Updated items:")
         for label, url in links:
@@ -93,6 +116,11 @@ def build_automation_email(
     text_lines.append(f"View full run: {report_url}")
     text_lines.append(f"Manage automation: {automation_url}")
     text_body = "\n".join(text_lines)
+
+    notes_html = ""
+    if notes:
+        note_items = "".join(f"<li>{escape(note_body)}</li>" for note_body in notes)
+        notes_html = f"<p><strong>Notes created</strong></p><ul>{note_items}</ul>"
 
     links_html = ""
     if links:
@@ -107,6 +135,7 @@ def build_automation_email(
         f"<!doctype html><html><body style='font-family:sans-serif;line-height:1.5;color:#1f2937;'>"
         f"<h2 style='margin:0 0 12px 0;font-size:18px;'>{escape(title_text)}</h2>"
         f"<div>{rendered_html}</div>"
+        f"{notes_html}"
         f"{links_html}"
         f"<hr style='border:none;border-top:1px solid #e5e7eb;margin:20px 0;'>"
         f"<p style='font-size:13px;color:#6b7280;'>"

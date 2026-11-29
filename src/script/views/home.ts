@@ -507,7 +507,11 @@ export default class Home extends Core {
 			let hidAny = false;
 			for (const widget of Object.values(component.widgets)) {
 				const target = widget?.target;
-				if (target?.tagName === "UL" && target.children.length === 0) {
+				if (
+					target?.tagName === "UL" &&
+					target.dataset.persistent !== "true" &&
+					target.querySelectorAll("li:not([data-role='empty'])").length === 0
+				) {
 					if (
 						widget.name === "HomeActivityList" &&
 						"ensureEmptyState" in widget &&

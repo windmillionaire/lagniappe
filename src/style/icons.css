@@ -187,17 +187,17 @@ button.tab-icon .icon {
 }
 
 .icon[data-icon="spinner"],
-[data-navigating="true"] .icon {
+[role="menuitem"][data-navigating="true"] .icon {
 	--icon-size: var(--icon-sm-glyph-size);
 }
 
 .icon[data-icon="spinner"] .icon-glyph,
-[data-navigating="true"] .icon .icon-glyph {
+[role="menuitem"][data-navigating="true"] .icon .icon-glyph {
 	display: none;
 }
 
 .icon[data-icon="spinner"]::before,
-[data-navigating="true"] .icon::before {
+[role="menuitem"][data-navigating="true"] .icon::before {
 	inline-size: 0.13em;
 	block-size: 0.13em;
 	border-radius: 50%;
@@ -408,7 +408,7 @@ button.tab-icon .icon {
 }
 
 .icon-spin,
-[data-navigating="true"] .icon {
+[role="menuitem"][data-navigating="true"] .icon {
 	animation: icon-spin 1.25s linear infinite;
 	transform-origin: center;
 }
@@ -421,7 +421,7 @@ button.tab-icon .icon {
 
 @media (prefers-reduced-motion: reduce) {
 	.icon-spin,
-	[data-navigating="true"] .icon {
+	[role="menuitem"][data-navigating="true"] .icon {
 		animation: none;
 	}
 }
