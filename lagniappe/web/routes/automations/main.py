@@ -219,6 +219,7 @@ def create() -> ResponseReturnValue:
                     "modified",
                 ),
             )
+        Entities.touch(user)
         return jsonify({"ok": True, "automation": automation.to_payload()}), 201
     except PermissionError as error:
         return jsonify({"ok": False, "error": str(error)}), 403
@@ -251,6 +252,7 @@ def update(key: str) -> ResponseReturnValue:
                 automation.last_status = "idle"
         automation_scheduler.sync_automation_schedule(automation, user)
         Entities.save(automation)
+        Entities.touch(user)
         return jsonify({"ok": True, "automation": automation.to_payload()}), 200
     except PermissionError as error:
         return jsonify({"ok": False, "error": str(error)}), 403
@@ -262,7 +264,9 @@ def update(key: str) -> ResponseReturnValue:
 @logged_in
 def delete(key: str) -> ResponseReturnValue:
     automation = _load_owned_automation(key)
-    automation_runner.delete_automation(automation, authenticated_user())
+    user = authenticated_user()
+    automation_runner.delete_automation(automation, user)
+    Entities.touch(user)
     return jsonify({"ok": True, "redirect": url_for("home.home_page")}), 200
 
 
@@ -313,12 +317,34 @@ def run(key: str) -> ResponseReturnValue:
 @logged_in
 def status(key: str) -> ResponseReturnValue:
     automation = _load_owned_automation(key)
+    user = authenticated_user()
     report_key = automation.last_report_key or automation.active_report_key
+    operation: dict[str, object] | None = None
+    if automation.last_status == "running" and automation.active_report_key:
+        active_report = Entities.fetch_one(
+            automation.active_report_key, request=Fetch.direct()
+        )
+        if isinstance(active_report, Entities.REPORT):
+            job_key = (active_report.deferred_job or {}).get("key")
+            if isinstance(job_key, str) and job_key:
+                from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
+
+                statuses = DeferredJobs.statuses([job_key], user)
+                if statuses:
+                    st = statuses[0]
+                    operation = {
+                        "phase_label": st.get("phase_label") or "Working",
+                        "elapsed_seconds": st.get("elapsed_seconds") or 0,
+                        "recovering": bool(st.get("recovering")),
+                        "error": st.get("error"),
+                        "note": active_report.note or "Running automation…",
+                    }
     return jsonify(
         {
             "ok": True,
             "automation": automation.to_payload(),
             "report_url": url_for("tools.report", key=report_key) if report_key else None,
+            "operation": operation,
         }
     ), 200
 
@@ -358,4 +384,5 @@ def direct_upload() -> ResponseReturnValue:
 def clear_history(key: str) -> ResponseReturnValue:
     automation = _load_owned_automation(key)
     deleted = automation_runner.clear_automation_history(automation)
+    Entities.touch(authenticated_user())
     return jsonify({"ok": True, "deleted": deleted, "automation": automation.to_payload()}), 200

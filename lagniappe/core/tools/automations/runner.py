@@ -214,6 +214,7 @@ def start_automation_run(
         automation,
         property_mask=("active_report_key", "last_status", "last_run_at", "modified"),
     )
+    Entities.touch(user)
 
     params: dict[str, object] = {
         "auto_execute": auto_execute,

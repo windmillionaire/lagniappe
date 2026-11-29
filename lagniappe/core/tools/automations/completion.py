@@ -173,9 +173,9 @@ def on_report_settled(report: AIReport) -> None:
     )
     if should_notify:
         body = (
-            f'Automation "{automation.name}" is ready for review.'
+            "Automation is ready for review."
             if status == "needs_review"
-            else f'Automation "{automation.name}" finished: {summary[:140]}'
+            else "Automation finished."
         )
         try:
             notification_service.create_ordinary_notification(
@@ -216,6 +216,7 @@ def on_report_settled(report: AIReport) -> None:
             "modified",
         ),
     )
+    Entities.touch(user)
     prune_automation_history(automation)
 
 
@@ -272,12 +273,13 @@ def on_report_failed(report: AIReport, error_message: str) -> None:
             "modified",
         ),
     )
+    Entities.touch(user)
 
     try:
         body = (
-            f'Automation "{automation.name}" was paused after {failures} consecutive failures.'
+            f"Automation paused after {failures} consecutive failures."
             if auto_paused
-            else f'Automation "{automation.name}" failed: {clean_error[:140]}'
+            else "Automation failed."
         )
         notification_service.create_ordinary_notification(
             user,

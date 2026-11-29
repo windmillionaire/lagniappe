@@ -1,6 +1,7 @@
 {% extends "layouts/base.html" %}
 {% set view_entry = "automation" %}
 {% import "controls.html" as controls %}
+{% import "menus.html" as menus %}
 {% from "home/automations.html" import automation_config_fields %}
 
 {% block title %}{{ automation.name }} · Automations{% endblock title %}
@@ -12,6 +13,8 @@
     {% set _ = input_labels.append(input_label_map.get(input_key, input_key|capitalize)) %}
   {% endfor %}
   <div lp-view
+       lp-entity
+       data-key="{{ automation.urlsafe_key }}"
        data-kind="automation"
        data-automation-key="{{ automation.urlsafe_key }}"
        data-update-route="{{ url_for('automations.update', key=automation.urlsafe_key) }}"
@@ -31,11 +34,13 @@
         <div class="flex min-w-0 items-start gap-2.5">
           {{ render_icon("automations", "icon-xl mt-0.5 shrink-0 text-kind-default") }}
           <div class="flex min-w-0 flex-col gap-1.5">
-            <a href="{{ url_for('home.home_page') }}"
-               class="text-xs font-semibold text-page-default hover:underline">
-              ← Back to Home
-            </a>
-            <h1 data-role="title">{{ automation.name }}</h1>
+            <span data-menu-anchor class="{{ styles.entity.name.anchor }}">
+              {#- Prevent indentation from becoming leading inline title space. -#}
+              <span data-role="title">{{- automation.name -}}</span>{%- call menus.title("Automation actions") -%}
+                {{ menus.automation_action("Rename", "edit", "rename", "default") }}
+                {% if automation.allowed(Action.DELETE) %}{{ menus.delete("/") }}{% endif %}
+              {% endcall %}
+            </span>
             <div class="flex flex-wrap items-center gap-2 text-xs text-base-medium">
               <span data-role="automation-enabled-pill"
                     class="inline-flex w-fit items-center rounded-full border px-2.5 py-0.5 font-semibold {{ 'border-project-light bg-project-bg text-project-dark' if automation.enabled else 'border-task-light bg-task-bg text-task-dark' }}">
@@ -47,22 +52,6 @@
         </div>
         <div class="{{ styles.layout.nav.group }}" data-role="actions">
           {{ controls.help("automations") }}
-          <button type="button"
-                  data-role="detail-delete"
-                  data-kind="delete"
-                  data-active="false"
-                  class="{{ styles.toggle.container }}"
-                  aria-label="Delete {{ automation.name }}"
-                  title="Delete {{ automation.name }}">
-            {{ render_icon("trash.active", styles.toggle.icon.active) }}
-            {{ render_icon("trash.inactive", styles.toggle.icon.inactive) }}
-          </button>
-          <a href="{{ url_for('home.home_page') }}"
-             class="{{ styles.toggle.container }}"
-             aria-label="Close"
-             title="Close">
-            {{ render_icon("close") }}
-          </a>
         </div>
       </nav>
     </div>
@@ -92,8 +81,19 @@
             <button type="button"
                     data-role="detail-toggle-edit"
                     data-kind="default"
+                    data-visible="true"
                     class="{{ styles.toggle.tabAction }}">
-              {{ render_icon("edit") }}<span data-role="detail-toggle-edit-label">Edit</span>
+              {{ render_icon("edit") }}<span>Edit</span>
+            </button>
+            <button type="button"
+                    data-role="detail-close-edit"
+                    data-kind="close"
+                    data-visible="false"
+                    class="{{ styles.toggle.container }}"
+                    aria-label="Close"
+                    title="Close"
+                    hidden>
+              {{ render_icon("close") }}
             </button>
           </div>
         </div>
@@ -208,10 +208,6 @@
                 <span data-role="icon" data-visible="false" aria-hidden="true"></span>
                 <span data-role="text">Save changes</span>
               </button>
-              <button type="button"
-                      data-role="detail-cancel-edit"
-                      data-kind="default"
-                      class="{{ styles.button.secondary }}">Cancel</button>
             </div>
           </form>
         </div>
@@ -225,20 +221,17 @@
               <span class="text-xs font-normal text-base-medium">Keeps last 20 completed runs</span>
             </div>
           </div>
-          {% if runs %}
-            <div class="{{ styles.layout.nav.card }}">
-              <button type="button"
-                      data-role="detail-clear-history"
-                      data-kind="delete"
-                      class="{{ styles.toggle.tabAction }}">
-                {{ render_icon("trash.inactive") }}<span>Clear</span>
-              </button>
-            </div>
-          {% endif %}
         </div>
         {% if not runs %}
           <p class="border-t border-base-light/50 px-4 py-4 sm:px-6 text-sm italic text-base-medium">No runs yet. Click <strong>Run now</strong> to try this automation.</p>
         {% else %}
+          <button type="button"
+                  data-role="detail-clear-history"
+                  data-kind="delete"
+                  class="{{ styles.home.reportClear }} rounded-none border-t border-base-light/50 px-4 sm:px-6 cursor-pointer">
+            {{ render_icon("trash.inactive", styles.icon.default) }}
+            <span>Clear completed runs</span>
+          </button>
           <ul data-role="detail-run-list" class="{{ styles.list.container }}">
             {% for run in runs %}
               {% set run_meta = run.automation_manifest or {} %}

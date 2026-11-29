@@ -13,6 +13,7 @@ const HOME_CHANNELS = Object.freeze({
 	HomeCategoryList: "categories",
 	IngressList: "ingress",
 	ToolReportList: "tool-reports",
+	AutomationList: "tool-reports",
 } as const);
 
 const HOME_SECTIONS = Object.freeze({

@@ -72,10 +72,28 @@ interface RunResponse {
 	error?: string;
 }
 
+interface OperationStatus {
+	phase_label?: string;
+	elapsed_seconds?: number;
+	recovering?: boolean;
+	error?: string | null;
+	note?: string | null;
+}
+
 interface StatusResponse {
 	ok?: boolean;
 	automation?: AutomationPayload;
 	report_url?: string | null;
+	operation?: OperationStatus | null;
+}
+
+function formatElapsedSeconds(seconds: number): string {
+	const safe = Math.max(0, Math.floor(seconds));
+	if (safe < 5) return "just now";
+	if (safe < 60) return `${safe}s`;
+	const mins = Math.floor(safe / 60);
+	const rem = safe % 60;
+	return rem > 0 ? `${mins}m ${rem}s` : `${mins}m`;
 }
 
 type AutomationComponent = {
@@ -90,7 +108,7 @@ type AutomationComponent = {
 export class CreateAutomation {
 	declare target: HTMLFormElement;
 	declare component: AutomationComponent;
-	declare view: { addFlash?: (msg: string, kind?: string) => void };
+	declare view: { addFlash?: (node?: Element | null) => void };
 	declare name: string;
 	declare active: boolean;
 	declare visible: boolean;
@@ -502,7 +520,7 @@ export class CreateAutomation {
 			}
 			this.target.reset();
 			this._showStep(1);
-			await this._reloadAutomationList();
+			await this._reloadAutomationList(response.automation?.key || null);
 		} catch (error) {
 			this._setError(
 				"automation-save-error",
@@ -518,7 +536,10 @@ export class CreateAutomation {
 		}
 	}
 
-	async _reloadAutomationList() {
+	async _reloadAutomationList(createdKey: string | null = null) {
+		if (typeof this.component.activate === "function") {
+			await this.component.activate("AutomationList");
+		}
 		const listEl = this.component.elt.querySelector<HTMLElement>(
 			"[data-widget='AutomationList']",
 		);
@@ -540,9 +561,14 @@ export class CreateAutomation {
 				});
 			}
 		}
-		if (typeof this.component.activate === "function") {
-			await this.component.activate("AutomationList");
-			this.component.reconcile?.();
+		this.component.reconcile?.();
+		if (createdKey && listEl) {
+			const createdItem = listEl.querySelector<HTMLElement>(
+				`[data-role='automation-item'][data-automation-key='${CSS.escape(createdKey)}']`,
+			);
+			if (createdItem) {
+				this.view.addFlash?.(createdItem);
+			}
 		}
 	}
 }
@@ -555,6 +581,8 @@ export class AutomationList extends BaseList {
 	declare component: AutomationComponent;
 	declare _activeCapture: InlineCaptureHandle | null;
 	declare _pollTimers: Map<string, ReturnType<typeof setTimeout>>;
+	declare _elapsedTimers: Map<string, ReturnType<typeof setInterval>>;
+	declare _runStartedAt: Map<string, number>;
 	declare _clickBound: boolean;
 	declare _onClick: (event: MouseEvent) => void;
 
@@ -562,6 +590,8 @@ export class AutomationList extends BaseList {
 		super(attributes);
 		this._activeCapture = null;
 		this._pollTimers = new Map();
+		this._elapsedTimers = new Map();
+		this._runStartedAt = new Map();
 		this._clickBound = false;
 		this._onClick = this._handleClick.bind(this);
 	}
@@ -597,6 +627,11 @@ export class AutomationList extends BaseList {
 			clearTimeout(timer);
 		}
 		this._pollTimers.clear();
+		for (const timer of this._elapsedTimers.values()) {
+			clearInterval(timer);
+		}
+		this._elapsedTimers.clear();
+		this._runStartedAt.clear();
 	}
 
 	_handleClick(event: MouseEvent) {
@@ -677,6 +712,11 @@ export class AutomationList extends BaseList {
 		playBtn.classList.add("pointer-events-none", "opacity-50");
 		row.dataset.status = "running";
 		this._renderStatusPill(row, "running", null, true);
+		this._setRowProgress(row, true, {
+			phase_label: "Waiting to start",
+			elapsed_seconds: 0,
+			note: "Running automation…",
+		});
 
 		try {
 			const response = await request.post<RunResponse>(route, payload);
@@ -684,6 +724,7 @@ export class AutomationList extends BaseList {
 				playBtn.setAttribute("aria-busy", "false");
 				playBtn.classList.remove("pointer-events-none", "opacity-50");
 				row.dataset.status = "failed";
+				this._setRowProgress(row, false);
 				this._showRowFeedback(
 					row,
 					response?.error || "Could not start automation.",
@@ -696,11 +737,86 @@ export class AutomationList extends BaseList {
 			playBtn.setAttribute("aria-busy", "false");
 			playBtn.classList.remove("pointer-events-none", "opacity-50");
 			row.dataset.status = "failed";
+			this._setRowProgress(row, false);
 			this._showRowFeedback(
 				row,
 				error instanceof Error ? error.message : "Could not start automation.",
 				null,
 			);
+		}
+	}
+
+	_stopElapsedTimer(key: string) {
+		const timer = this._elapsedTimers.get(key);
+		if (timer) {
+			clearInterval(timer);
+			this._elapsedTimers.delete(key);
+		}
+		this._runStartedAt.delete(key);
+	}
+
+	_setRowProgress(
+		row: HTMLElement,
+		active: boolean,
+		operation?: OperationStatus | null,
+	) {
+		const key = row.dataset.automationKey || "";
+		const box = row.querySelector<HTMLElement>(
+			"[data-role='automation-progress']",
+		);
+		if (!box) return;
+		if (!active) {
+			box.hidden = true;
+			if (key) this._stopElapsedTimer(key);
+			return;
+		}
+		box.hidden = false;
+		const phaseEl = box.querySelector<HTMLElement>(
+			"[data-role='automation-phase']",
+		);
+		const elapsedEl = box.querySelector<HTMLElement>(
+			"[data-role='automation-elapsed']",
+		);
+		const noteEl = box.querySelector<HTMLElement>(
+			"[data-role='automation-progress-note']",
+		);
+		if (phaseEl && operation) {
+			const basePhase = operation.phase_label || "Working";
+			phaseEl.textContent = operation.error
+				? `${basePhase}: ${operation.error}`
+				: operation.recovering
+					? `${basePhase}. Taking longer than expected.`
+					: basePhase;
+		}
+		if (noteEl && operation?.note) {
+			noteEl.textContent = operation.note;
+		}
+		if (key) {
+			const serverElapsed =
+				typeof operation?.elapsed_seconds === "number"
+					? operation.elapsed_seconds
+					: null;
+			if (serverElapsed !== null) {
+				this._runStartedAt.set(key, Date.now() - serverElapsed * 1000);
+			} else if (!this._runStartedAt.has(key)) {
+				this._runStartedAt.set(key, Date.now());
+			}
+			const updateElapsed = () => {
+				if (!row.isConnected || box.hidden) {
+					this._stopElapsedTimer(key);
+					return;
+				}
+				const started = this._runStartedAt.get(key) ?? Date.now();
+				if (elapsedEl) {
+					elapsedEl.textContent = formatElapsedSeconds(
+						(Date.now() - started) / 1000,
+					);
+				}
+			};
+			updateElapsed();
+			if (!this._elapsedTimers.has(key)) {
+				this._elapsedTimers.set(key, setInterval(updateElapsed, 1000));
+			}
 		}
 	}
 
@@ -711,10 +827,12 @@ export class AutomationList extends BaseList {
 
 		const existing = this._pollTimers.get(key);
 		if (existing) clearTimeout(existing);
+		this._setRowProgress(row, true);
 
 		const poll = async () => {
 			if (!row.isConnected) {
 				this._pollTimers.delete(key);
+				this._stopElapsedTimer(key);
 				return;
 			}
 			try {
@@ -723,11 +841,13 @@ export class AutomationList extends BaseList {
 				if (!auto) return;
 				row.dataset.status = auto.last_status;
 				if (auto.last_status === "running") {
+					this._setRowProgress(row, true, response.operation);
 					const next = setTimeout(() => void poll(), 2500);
 					this._pollTimers.set(key, next);
 					return;
 				}
 				this._pollTimers.delete(key);
+				this._setRowProgress(row, false);
 				const playBtn = row.querySelector<HTMLButtonElement>(
 					"[data-role='automation-play']",
 				);
@@ -750,6 +870,7 @@ export class AutomationList extends BaseList {
 				}
 			} catch {
 				this._pollTimers.delete(key);
+				this._stopElapsedTimer(key);
 			}
 		};
 
@@ -763,35 +884,36 @@ export class AutomationList extends BaseList {
 		reportUrl: string | null,
 		enabled: boolean,
 	) {
-		const titleRow = row.querySelector<HTMLElement>(
-			"[data-role='automation-title']",
-		)?.parentElement;
-		if (!titleRow) return;
-		titleRow.querySelector("[data-role='automation-status-pill']")?.remove();
+		const header =
+			row.querySelector<HTMLElement>("[data-role='automation-header']") ??
+			row.querySelector<HTMLElement>("[data-role='automation-title']")
+				?.parentElement;
+		if (!header) return;
+		header.querySelector("[data-role='automation-status-pill']")?.remove();
 
 		if (status === "running") {
 			const span = document.createElement("span");
 			span.dataset.role = "automation-status-pill";
 			span.className =
-				"inline-flex items-center gap-1 rounded-full border border-base-light/50 bg-base-bg px-2 py-0.5 text-xs font-semibold text-base-dark";
-			span.textContent = "Running…";
-			titleRow.appendChild(span);
+				"inline-flex w-fit items-center rounded-full border border-base-light/50 bg-base-bg px-2 py-0.5 text-xs font-semibold text-base-dark";
+			span.textContent = "Running";
+			header.appendChild(span);
 		} else if (status === "needs_review" && reportUrl) {
 			const link = document.createElement("a");
 			link.href = reportUrl;
 			link.dataset.role = "automation-status-pill";
 			link.className =
-				"inline-flex items-center rounded-full border border-task-light bg-task-bg px-2 py-0.5 text-xs font-semibold text-task-dark hover:underline";
+				"inline-flex w-fit items-center rounded-full border border-task-light bg-task-bg px-2 py-0.5 text-xs font-semibold text-task-dark hover:underline";
 			link.textContent = "Needs review →";
-			titleRow.appendChild(link);
+			header.appendChild(link);
 		} else if (status === "failed") {
 			const link = document.createElement("a");
 			link.href = reportUrl || "#";
 			link.dataset.role = "automation-status-pill";
 			link.className =
-				"inline-flex items-center rounded-full border border-delete-light bg-delete-bg px-2 py-0.5 text-xs font-semibold text-delete-dark hover:underline";
+				"inline-flex w-fit items-center rounded-full border border-delete-light bg-delete-bg px-2 py-0.5 text-xs font-semibold text-delete-dark hover:underline";
 			link.textContent = enabled ? "Failed" : "Failed · Paused";
-			titleRow.appendChild(link);
+			header.appendChild(link);
 		}
 	}
 

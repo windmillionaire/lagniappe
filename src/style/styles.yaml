@@ -173,7 +173,7 @@ button:
   secondary:
     classes: grid w-full grow place-items-center rounded-md bg-white px-3 py-1.5 text-base font-semibold text-kind-default shadow-xs action-button-secondary
     intent: full-width centered outlined secondary action button paired alongside a solid primary submit button
-    surfaces: [server]
+    surfaces: [server, frontend]
     hooks: [action-button-secondary]
     css: [src/style/buttons.css]
   close:

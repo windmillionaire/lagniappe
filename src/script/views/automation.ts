@@ -1,4 +1,5 @@
 import type { SelectBox } from "../elements/combobox/index.ts";
+import { STYLES } from "../generated/styles.mjs";
 import {
 	type AutomationRunPayload,
 	type InlineCaptureHandle,
@@ -85,11 +86,15 @@ export default class AutomationView extends Core {
 
 		root
 			.querySelector<HTMLButtonElement>("[data-role='detail-toggle-edit']")
-			?.addEventListener("click", () => this._toggleEdit());
+			?.addEventListener("click", () => this._toggleEdit(true));
 
 		root
-			.querySelector<HTMLButtonElement>("[data-role='detail-cancel-edit']")
+			.querySelector<HTMLButtonElement>("[data-role='detail-close-edit']")
 			?.addEventListener("click", () => this._toggleEdit(false));
+
+		root
+			.querySelector<HTMLButtonElement>("[data-automation-action='rename']")
+			?.addEventListener("click", () => this.startRename());
 
 		for (const radio of root.querySelectorAll<HTMLInputElement>(
 			"input[type='radio'][data-role='edit-trigger']",
@@ -125,10 +130,6 @@ export default class AutomationView extends Core {
 			?.addEventListener("click", () => void this._toggleEnabled());
 
 		root
-			.querySelector<HTMLButtonElement>("[data-role='detail-delete']")
-			?.addEventListener("click", () => void this._deleteAutomation());
-
-		root
 			.querySelector<HTMLButtonElement>("[data-role='detail-clear-history']")
 			?.addEventListener("click", () => void this._clearHistory());
 
@@ -146,6 +147,94 @@ export default class AutomationView extends Core {
 		el.hidden = !message;
 	}
 
+	startRename() {
+		const root = this.elt;
+		if (!root) return;
+		const anchor = root.querySelector<HTMLElement>(
+			"[data-nav='view'] [data-menu-anchor]",
+		);
+		const titleSpan = anchor?.querySelector<HTMLElement>("[data-role='title']");
+		if (!anchor || !titleSpan) return;
+		if (anchor.querySelector("[data-role='rename-form']")) return;
+
+		const originalName = titleSpan.textContent?.trim() || "";
+		const menuWrap = anchor.querySelector<HTMLElement>("[lp-menu='title']");
+		titleSpan.hidden = true;
+		if (menuWrap) menuWrap.hidden = true;
+
+		const form = document.createElement("form");
+		form.dataset.role = "rename-form";
+		form.className = STYLES.page.rename.form;
+
+		const input = document.createElement("input");
+		input.type = "text";
+		input.name = "name";
+		input.maxLength = 100;
+		input.value = originalName;
+		input.setAttribute("aria-label", "Automation name");
+		input.className = STYLES.page.rename.input;
+		form.appendChild(input);
+
+		anchor.appendChild(form);
+		input.focus({ preventScroll: true });
+		input.select();
+
+		let finished = false;
+		const restore = () => {
+			form.remove();
+			titleSpan.hidden = false;
+			if (menuWrap) menuWrap.hidden = false;
+		};
+
+		const commit = async () => {
+			if (finished) return;
+			finished = true;
+			const nextName = input.value.trim();
+			const route = root.dataset.updateRoute;
+			if (!nextName || nextName === originalName || !route) {
+				restore();
+				return;
+			}
+			input.disabled = true;
+			try {
+				const response = await request.post<{ ok?: boolean; error?: string }>(
+					route,
+					{ name: nextName },
+				);
+				if (response?.ok) {
+					titleSpan.textContent = nextName;
+					document.title = `${nextName} · Automations`;
+					const editName = root.querySelector<HTMLInputElement>(
+						"[data-role='edit-name']",
+					);
+					if (editName) editName.value = nextName;
+				} else {
+					this._showBanner(
+						"error",
+						response?.error || "Could not rename automation.",
+					);
+				}
+			} finally {
+				restore();
+			}
+		};
+
+		form.addEventListener("submit", (event) => {
+			event.preventDefault();
+			void commit();
+		});
+		input.addEventListener("blur", () => {
+			void commit();
+		});
+		input.addEventListener("keydown", (event) => {
+			if (event.key === "Escape") {
+				event.preventDefault();
+				finished = true;
+				restore();
+			}
+		});
+	}
+
 	_toggleEdit(force?: boolean) {
 		const read = this.elt?.querySelector<HTMLElement>(
 			"[data-role='detail-read']",
@@ -153,14 +242,24 @@ export default class AutomationView extends Core {
 		const form = this.elt?.querySelector<HTMLElement>(
 			"[data-role='detail-edit-form']",
 		);
-		const label = this.elt?.querySelector<HTMLElement>(
-			"[data-role='detail-toggle-edit-label']",
+		const editBtn = this.elt?.querySelector<HTMLButtonElement>(
+			"[data-role='detail-toggle-edit']",
+		);
+		const closeBtn = this.elt?.querySelector<HTMLButtonElement>(
+			"[data-role='detail-close-edit']",
 		);
 		if (!read || !form) return;
 		const showEdit = force !== undefined ? force : form.hidden;
 		form.hidden = !showEdit;
 		read.hidden = showEdit;
-		if (label) label.textContent = showEdit ? "Cancel" : "Edit";
+		if (editBtn) {
+			editBtn.hidden = showEdit;
+			editBtn.dataset.visible = showEdit ? "false" : "true";
+		}
+		if (closeBtn) {
+			closeBtn.hidden = !showEdit;
+			closeBtn.dataset.visible = showEdit ? "true" : "false";
+		}
 		this._syncEditFields();
 	}
 
@@ -444,33 +543,6 @@ export default class AutomationView extends Core {
 			return;
 		}
 		window.location.reload();
-	}
-
-	async _deleteAutomation() {
-		const root = this.elt;
-		if (!root) return;
-		const route = root.dataset.deleteRoute;
-		if (!route) return;
-		if (
-			!window.confirm(
-				"Delete this automation and its run history? Pages and Tasks already created in your workspace will be kept.",
-			)
-		) {
-			return;
-		}
-		const response = await request.delete<{
-			ok?: boolean;
-			redirect?: string;
-			error?: string;
-		}>(route);
-		if (!response?.ok) {
-			this._showBanner(
-				"error",
-				response?.error || "Could not delete automation.",
-			);
-			return;
-		}
-		window.location.href = response.redirect || "/";
 	}
 
 	async _clearHistory() {

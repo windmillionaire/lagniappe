@@ -38,11 +38,14 @@ export interface InlineCaptureHandle {
 function makeAiActionButton(
 	label: string,
 	onClick: () => void,
+	extraClass = "",
 ): HTMLButtonElement {
 	const btn = document.createElement("button");
 	btn.type = "button";
 	btn.dataset.kind = "default";
-	btn.className = STYLES.button.submit;
+	btn.className = extraClass
+		? `${STYLES.button.submit} ${extraClass}`
+		: STYLES.button.submit;
 	const icon = document.createElement("span");
 	icon.dataset.role = "icon";
 	icon.dataset.visible = "true";
@@ -52,6 +55,22 @@ function makeAiActionButton(
 	text.dataset.role = "text";
 	text.textContent = label;
 	btn.append(icon, text);
+	btn.addEventListener("click", onClick);
+	return btn;
+}
+
+function makeSecondaryButton(
+	label: string,
+	onClick: () => void,
+	extraClass = "",
+): HTMLButtonElement {
+	const btn = document.createElement("button");
+	btn.type = "button";
+	btn.dataset.kind = "default";
+	btn.textContent = label;
+	btn.className = extraClass
+		? `${STYLES.button.secondary} ${extraClass}`
+		: STYLES.button.secondary;
 	btn.addEventListener("click", onClick);
 	return btn;
 }
@@ -180,12 +199,12 @@ export function openInlineCapture(
 			textWrap.appendChild(input);
 			if (!needsVoice) {
 				const actions = document.createElement("div");
-				actions.className = "flex items-center gap-2";
+				actions.className = STYLES.button.group;
 				actions.appendChild(
-					makeAiActionButton("Run", () => void submitAll(null)),
+					makeSecondaryButton("Cancel", cancel, "sm:basis-1/2"),
 				);
 				actions.appendChild(
-					makeButton("Cancel", `${STYLES.button.close} ml-0 text-sm`, cancel),
+					makeAiActionButton("Run", () => void submitAll(null), "sm:basis-1/2"),
 				);
 				textWrap.appendChild(actions);
 			}
@@ -214,25 +233,31 @@ export function openInlineCapture(
 			statusRow.appendChild(left);
 
 			const actions = document.createElement("div");
-			actions.className = "flex items-center gap-2";
-			const stopBtn = makeAiActionButton("Stop & Run", async () => {
-				if (!activeVoice) return;
-				stopBtn.setAttribute("aria-busy", "true");
-				stopBtn.classList.add("pointer-events-none");
-				try {
-					const file = await activeVoice.stop();
-					activeVoice = null;
-					await submitAll(file);
-				} catch (error) {
-					renderError(
-						error instanceof Error ? error.message : "Voice recording failed.",
-					);
-				}
-			});
-			actions.appendChild(stopBtn);
+			actions.className = STYLES.button.group;
 			actions.appendChild(
-				makeButton("Cancel", `${STYLES.button.close} ml-0 text-sm`, cancel),
+				makeSecondaryButton("Cancel", cancel, "sm:basis-1/2"),
 			);
+			const stopBtn = makeAiActionButton(
+				"Stop & Run",
+				async () => {
+					if (!activeVoice) return;
+					stopBtn.setAttribute("aria-busy", "true");
+					stopBtn.classList.add("pointer-events-none");
+					try {
+						const file = await activeVoice.stop();
+						activeVoice = null;
+						await submitAll(file);
+					} catch (error) {
+						renderError(
+							error instanceof Error
+								? error.message
+								: "Voice recording failed.",
+						);
+					}
+				},
+				"sm:basis-1/2",
+			);
+			actions.appendChild(stopBtn);
 			voiceWrap.append(statusRow, actions);
 			parent.appendChild(voiceWrap);
 

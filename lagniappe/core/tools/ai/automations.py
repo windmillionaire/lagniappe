@@ -101,7 +101,8 @@ def _capability_summary(user: User) -> str:
         "- location: high-accuracy browser GPS + Places Nearby lookup (great for 'where I am now').",
         "- voice: browser microphone recording uploaded as temporary evidence by default (set keep_voice_file=true only if user asks to attach the audio file).",
         "- text: optional 1-line quick text input shown on Play (set text_placeholder to a helpful hint).",
-        "Supported workspace capabilities at runtime: reading Pages/Tasks/Projects/Categories/Forms/Files, cross-workspace get_my_tasks (overdue/due_today/due_soon/all_open), Google Search.",
+        "Supported workspace capabilities at runtime: reading Pages/Tasks/Projects/Categories/Forms/Files, checking the user's open/due-today/due-soon/overdue tasks across the workspace, and Google Search.",
+        "Prompt style: write the saved `prompt` in plain, readable natural language describing the user's goal and relevant workspace Categories/Forms—never reference internal tool or function names.",
         (
             "Workspace mutations: ALLOWED (create/update/complete Pages, Tasks, Documents, Forms). "
             "Use execution_mode='auto_execute' for single low-risk captures (like logging an idea or place) when permitted, "
