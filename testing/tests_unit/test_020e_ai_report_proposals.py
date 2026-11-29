@@ -673,3 +673,77 @@ def test_toggle_proposal_action_skip_restores_dependencies():
         True,
         None,
     ]
+
+
+@pytest.mark.unit
+def test_validate_proposal_create_note_home_and_page_rules():
+    from testing.utility.ai_report_fakes import _permissioned_user, _test_user
+
+    member = _permissioned_user("note-member", {})
+    site_editor = _test_user("note-editor")
+
+    home_proposal = {
+        "summary": "Save a quick reminder note.",
+        "confidence": 0.95,
+        "issues": [],
+        "actions": [
+            {
+                "id": "home-note",
+                "type": "create_note",
+                "data": {"body": "Call the roofer tomorrow"},
+            }
+        ],
+    }
+    validated_home = proposal_validation.validate_proposal(
+        home_proposal, user=member
+    )
+    assert validated_home["actions"][0]["data"]["body"] == "Call the roofer tomorrow"
+
+    page_proposal = {
+        "summary": "Create a page and add a shared note.",
+        "confidence": 0.95,
+        "issues": [],
+        "actions": [
+            {"id": "page", "type": "create_page", "data": {"name": "Roofing"}},
+            {
+                "id": "page-note",
+                "type": "create_note",
+                "depends_on": ["page"],
+                "data": {
+                    "body": "Estimate arrived by email",
+                    "page_action": "page",
+                    "visibility": "everyone",
+                },
+            },
+        ],
+    }
+    validated_page = proposal_validation.validate_proposal(
+        page_proposal, user=member
+    )
+    assert validated_page["actions"][1]["data"]["visibility"] == "everyone"
+
+    home_everyone = copy.deepcopy(home_proposal)
+    home_everyone["actions"][0]["data"]["visibility"] = "everyone"
+    with pytest.raises(exceptions.AIException, match="only site editors"):
+        proposal_validation.validate_proposal(home_everyone, user=member)
+    assert (
+        proposal_validation.validate_proposal(home_everyone, user=site_editor)[
+            "actions"
+        ][0]["data"]["visibility"]
+        == "everyone"
+    )
+
+    empty_body = copy.deepcopy(home_proposal)
+    empty_body["actions"][0]["data"]["body"] = "   "
+    with pytest.raises(exceptions.AIException, match="non-empty data.body"):
+        proposal_validation.validate_proposal(empty_body, user=member)
+
+    both_pages = copy.deepcopy(page_proposal)
+    both_pages["actions"][1]["data"]["page"] = "page-key"
+    with pytest.raises(exceptions.AIException, match="at most one of data.page"):
+        proposal_validation.validate_proposal(both_pages, user=member)
+
+    bad_visibility = copy.deepcopy(home_proposal)
+    bad_visibility["actions"][0]["data"]["visibility"] = "public"
+    with pytest.raises(exceptions.AIException, match="'private' or 'everyone'"):
+        proposal_validation.validate_proposal(bad_visibility, user=member)

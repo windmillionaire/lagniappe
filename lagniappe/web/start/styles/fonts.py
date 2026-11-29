@@ -4,7 +4,7 @@ FONTS = {
 	"bitter-italic-extended": "/fonts/bitter-italic-extended.823463ca9a96.woff2",
 	"bitter-italic-latin": "/fonts/bitter-italic-latin.0e4c82a7b739.woff2",
 	"bitter-latin": "/fonts/bitter-latin.7fd728658b8c.woff2",
-	"material-symbols-rounded": "/fonts/material-symbols-rounded.721d49db22c5.woff2",
+	"material-symbols-rounded": "/fonts/material-symbols-rounded.fde34f3cb3ec.woff2",
 	"open-sans-math": "/fonts/open-sans-math.a093b888254a.woff2",
 	"open-sans-symbols": "/fonts/open-sans-symbols.8f80f993e523.woff2",
 	"source-sans-extended": "/fonts/source-sans-extended.a01327ca932d.woff2",

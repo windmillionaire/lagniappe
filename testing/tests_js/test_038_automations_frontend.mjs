@@ -198,3 +198,23 @@ test("test_location_precision_classification_and_distance_formatting", async (t)
 	assert.equal(formatDistanceMeters(15200), "15 km");
 	assert.equal(formatDistanceMeters(null), "");
 });
+
+test("test_direct_upload_route_does_not_double_suffix", async (t) => {
+	createBrowser(t);
+	const { directUpload } = await import(
+		"../../src/script/shared/directUpload.ts"
+	);
+
+	assert.equal(
+		directUpload.route("/automations/direct-upload"),
+		"/automations/direct-upload",
+	);
+	assert.equal(
+		directUpload.route("/automations"),
+		"/automations/direct-upload",
+	);
+	assert.equal(
+		directUpload.route("/tools/ai/direct-upload"),
+		"/tools/ai/direct-upload",
+	);
+});

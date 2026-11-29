@@ -157,6 +157,7 @@ export async function uploadVoiceFile(
 		route: directUploadRoute,
 		file,
 		inputName: "voice-note",
+		replaceErrorPage: false,
 	});
 	const metadata = await directUpload.upload({
 		file,
@@ -165,9 +166,10 @@ export async function uploadVoiceFile(
 	});
 	return {
 		token: session.token,
-		name: file.name,
+		input_name: "voice-note",
+		filename: file.name,
+		content_type: file.type,
 		size: file.size,
-		mimetype: file.type,
 		...(metadata.generation !== undefined
 			? { generation: metadata.generation }
 			: {}),

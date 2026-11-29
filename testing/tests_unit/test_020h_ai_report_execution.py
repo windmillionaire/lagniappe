@@ -797,3 +797,111 @@ def test_grouped_result_actions_groups_completed_task_history_under_created_task
     assert grouped[0]["histories"][0]["attachments"][0]["entity"]["name"] == (
         "Registration receipt"
     )
+
+
+@pytest.mark.unit
+def test_create_note_executes_home_and_page_notes_and_enforces_permissions(monkeypatch):
+    from lagniappe.core import exceptions
+    from testing.utility.ai_report_fakes import _permissioned_user
+
+    _patch_fake_keys(monkeypatch)
+    user = _test_user("note-exec-owner")
+    page = TestEntities.get(
+        "PAGE",
+        {"name": "Kitchen Remodel", "hash": "note-exec-page"},
+    )
+    page.allowed = lambda action, user=None: True  # type: ignore[method-assign]
+
+    report = TestEntities.get(
+        "REPORT",
+        {
+            "name": "Save voice memo notes",
+            "hash": "note-exec-report",
+            "parent": user,
+            "user": user,
+            "tool": "organize",
+            "origin": "automation",
+            "status": "ready",
+            "proposal": {
+                "summary": "Save Home and Page notes.",
+                "confidence": 1,
+                "actions": [
+                    {
+                        "id": "note-home",
+                        "type": "create_note",
+                        "data": {"body": "Pick up cabinet samples"},
+                    },
+                    {
+                        "id": "note-page",
+                        "type": "create_note",
+                        "data": {
+                            "body": "Cabinet quote confirmed at 4 weeks lead time.",
+                            "page": page.urlsafe_key,
+                            "page_name": "Kitchen Remodel",
+                            "visibility": "everyone",
+                        },
+                    },
+                ],
+            },
+        },
+    )
+    stored, _ = _recovery_store(monkeypatch, page, user)
+
+    display_actions = report.properties.proposal.display_actions
+    assert len(display_actions) == 2
+    assert display_actions[0]["display_label"] == "Note: Pick up cabinet samples (new)"
+    assert any(
+        d["label"] == "Location" and d["value"] == "Home"
+        for d in display_actions[0]["details"]
+    )
+    assert any(
+        d["label"] == "Visibility" and d["value"] == "Everyone"
+        for d in display_actions[1]["details"]
+    )
+
+    result = report_runner.run_report(report, user)
+    assert result["status"] == "complete"
+    actions_result = result["actions"]
+    assert len(actions_result) == 2
+
+    home_action = actions_result[0]
+    assert home_action["status"] == "complete"
+    assert home_action["scope"] == "home"
+    assert home_action["visibility"] == "private"
+    assert home_action["entity"]["kind"] == "note"
+    assert home_action["entity"]["name"] == "Pick up cabinet samples"
+
+    page_action = actions_result[1]
+    assert page_action["status"] == "complete"
+    assert page_action["scope"] == "page"
+    assert page_action["visibility"] == "everyone"
+    assert page_action["target"]["name"] == "Kitchen Remodel"
+    assert page_action["entity"]["kind"] == "note"
+
+    saved_notes = [
+        entity
+        for entity in stored.values()
+        if getattr(entity, "kind", None) == "note"
+    ]
+    assert len(saved_notes) == 2
+    by_scope = {note.scope: note for note in saved_notes}
+    assert by_scope["home"].parent is user
+    assert by_scope["home"].visibility == "private"
+    assert by_scope["page"].parent is page
+    assert by_scope["page"].visibility == "everyone"
+
+    # Non-site-editor cannot create a Home note visible to everyone.
+    member = _permissioned_user("note-exec-member", {})
+    blocked_adapter = REPORT_ACTION_ADAPTERS["create_note"]
+    with pytest.raises(exceptions.ValidationError, match="Only site editors"):
+        blocked_adapter.apply(
+            {
+                "id": "blocked-home-note",
+                "type": "create_note",
+                "data": {"body": "Public note", "visibility": "everyone"},
+            },
+            report,
+            member,
+            {},
+            context={},
+        )

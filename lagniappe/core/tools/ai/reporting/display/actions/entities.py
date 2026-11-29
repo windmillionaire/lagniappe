@@ -53,6 +53,31 @@ def document_details(
     details.add("Recovery" if replacing else "Attribution", "The previous document will be pinned; this replaces its content as a collaborative edit." if replacing else "Server-recorded time and source; existing text is preserved.")
 
 
+def note_details(
+    details: ProposalDetailCollector,
+    data: ActionData,
+    action: ReportAction | None = None,
+) -> None:
+    if data.get("page") or data.get("page_action"):
+        details.reference("Page", data, "page")
+    else:
+        details.add("Location", "Home")
+    visibility = str(data.get("visibility") or "private")
+    details.add("Visibility", "Everyone" if visibility == "everyone" else "Private")
+    body = str(data.get("body") or "").strip()
+    details.add("Note", body or data.get("body"))
+    if action is not None and not action.get("display_label"):
+        first_line = body.splitlines()[0].strip() if body else ""
+        if first_line:
+            action["display_label"] = (
+                f"{first_line[:57]}..." if len(first_line) > 60 else first_line
+            )
+        else:
+            action["display_label"] = (
+                "Page note" if (data.get("page") or data.get("page_action")) else "Home note"
+            )
+
+
 def delete_details(
     details: ProposalDetailCollector,
     data: ActionData,
@@ -67,6 +92,7 @@ ENTITY_ACTION_DISPLAYS = (
     ProposalActionDisplay("replace_page_document", "Replace Page Document", document_details),
     ProposalActionDisplay("create_category", "Category", category_details),
     ProposalActionDisplay("create_project", "Project"),
+    ProposalActionDisplay("create_note", "Note", note_details),
     ProposalActionDisplay(
         "create_page",
         "Page",

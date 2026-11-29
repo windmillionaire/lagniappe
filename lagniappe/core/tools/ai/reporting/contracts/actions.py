@@ -202,6 +202,10 @@ REPORT_ACTION_DATA_CONTRACTS = {
         "required": ("name", "artifact_html"),
         "required_groups": (("page", "page_action"),),
     },
+    "create_note": {
+        "fields": ("body", "page", "page_action", "page_name", "visibility"),
+        "required": ("body",),
+    },
     "suggest_page_deletion": {
         "fields": ("page", "page_action", "page_name"),
         "required_groups": (("page", "page_action"),),

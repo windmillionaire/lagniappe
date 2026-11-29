@@ -101,6 +101,7 @@ type AutomationComponent = {
 	name: string;
 	active?: unknown;
 	activate?(name?: string | null): Promise<boolean>;
+	render?(visible: boolean): void;
 	reconcile?: (() => void) | null;
 	widgets?: Record<string, unknown>;
 };
@@ -552,16 +553,20 @@ export class CreateAutomation {
 							"[data-widget='AutomationList']",
 						)
 					: null;
-			if (fresh) {
-				await withTransition(() => {
+			await withTransition(() => {
+				if (fresh) {
 					listEl.innerHTML = fresh.innerHTML;
 					listEl.dataset.nearbyRoute = fresh.dataset.nearbyRoute || "";
 					listEl.dataset.directUploadRoute =
 						fresh.dataset.directUploadRoute || "";
-				});
-			}
+				}
+				this.component.render?.(true);
+				this.component.reconcile?.();
+			});
+		} else {
+			this.component.render?.(true);
+			this.component.reconcile?.();
 		}
-		this.component.reconcile?.();
 		if (createdKey && listEl) {
 			const createdItem = listEl.querySelector<HTMLElement>(
 				`[data-role='automation-item'][data-automation-key='${CSS.escape(createdKey)}']`,

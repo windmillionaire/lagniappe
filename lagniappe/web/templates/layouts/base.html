@@ -45,7 +45,7 @@
         <link rel="modulepreload"
               href="/chunks/core-foundation.js?v={{ CONFIG.BUILD_ID }}">
       {% endif %}
-      {% if view_entry in ['project', 'page', 'file', 'admin'] %}
+      {% if view_entry in ['project', 'page', 'file', 'admin', 'automation'] %}
         <link rel="modulepreload"
               href="/chunks/entity-foundation.js?v={{ CONFIG.BUILD_ID }}">
       {% endif %}

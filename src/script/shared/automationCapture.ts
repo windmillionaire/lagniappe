@@ -184,7 +184,7 @@ export function openInlineCapture(
 	const renderVoiceAndText = (parent: HTMLElement) => {
 		if (needsText) {
 			const textWrap = document.createElement("div");
-			textWrap.className = "flex flex-col gap-2";
+			textWrap.className = "mt-1 flex flex-col gap-3";
 			const input = document.createElement("input");
 			input.type = "text";
 			input.placeholder = textPlaceholder || "Add a quick note (optional)";
@@ -215,7 +215,7 @@ export function openInlineCapture(
 		if (needsVoice) {
 			const voiceWrap = document.createElement("div");
 			voiceWrap.className =
-				"flex flex-col gap-2 rounded-lg border border-base-light/60 bg-base-bg p-3 text-xs";
+				"mt-1 flex flex-col gap-3 rounded-lg border border-base-light/60 bg-base-bg p-3 text-xs";
 			const statusRow = document.createElement("div");
 			statusRow.className = "flex items-center justify-between gap-2";
 			const left = document.createElement("div");

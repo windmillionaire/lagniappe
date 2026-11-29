@@ -13,7 +13,10 @@ import {
 	syncAutomationSelect,
 } from "../shared/automationForm.ts";
 import { request } from "../shared/request.ts";
-import Core from "./base/core.ts";
+import type ViewComponent from "./base/component.ts";
+import type { SubcomponentEvent } from "./base/component.ts";
+import Entity from "./base/entity.ts";
+import type { ViewRoot } from "./base/shell.ts";
 
 interface AutomationDraft {
 	name: string;
@@ -39,22 +42,57 @@ interface AutomationDraft {
 	unsupported_requests?: string[];
 }
 
-export default class AutomationView extends Core {
+export default class AutomationView extends Entity {
 	declare _activeCapture: InlineCaptureHandle | null;
 	declare _pollTimer: ReturnType<typeof setTimeout> | null;
 	declare _selects: SelectBox[];
 	declare _revising: boolean;
 	declare _saving: boolean;
 	declare _running: boolean;
+	declare _dirty: boolean;
 
-	constructor(elt: HTMLElement) {
+	constructor(elt: ViewRoot) {
 		super(elt);
+		this._defaultTabId = "configuration";
 		this._activeCapture = null;
 		this._pollTimer = null;
 		this._selects = [];
 		this._revising = false;
 		this._saving = false;
 		this._running = false;
+		this._dirty = false;
+		this.postRender = () => this._syncEditButtons();
+	}
+
+	get secondaryCard() {
+		return this.elt.querySelector<HTMLElement>("#history");
+	}
+
+	_reconcileSecondaryCard(secondary: ViewComponent, tabId: string) {
+		secondary.reconcile = () => {
+			if (this.secondaryInTabs) {
+				secondary.elt.dataset.persistent = "false";
+				this.tabsCard?.appendChild(secondary.elt);
+				secondary.elt.dataset.visible =
+					tabId === secondary.name ? "true" : "false";
+			} else {
+				secondary.elt.dataset.persistent = "true";
+				this.elt.querySelector("#layout")?.append(secondary.elt);
+				secondary.elt.dataset.visible = "true";
+			}
+
+			secondary.reconcile = null;
+		};
+	}
+
+	_tabChange(event: SubcomponentEvent) {
+		super._tabChange(event);
+		const { subcomponent } = event.detail;
+		if (subcomponent.elt.dataset.tab !== "true") return;
+		if (this.mobile && subcomponent.name !== "configuration") {
+			this._toggleEdit(false);
+		}
+		this._syncEditButtons(subcomponent.name);
 	}
 
 	async init() {
@@ -64,6 +102,7 @@ export default class AutomationView extends Core {
 		}
 		this._bindControls();
 		this._syncEditFields();
+		this._syncEditButtons();
 	}
 
 	destroy() {
@@ -84,13 +123,17 @@ export default class AutomationView extends Core {
 		const root = this.elt;
 		if (!root) return;
 
-		root
-			.querySelector<HTMLButtonElement>("[data-role='detail-toggle-edit']")
-			?.addEventListener("click", () => this._toggleEdit(true));
+		for (const button of root.querySelectorAll<HTMLButtonElement>(
+			"[data-role='detail-toggle-edit']",
+		)) {
+			button.addEventListener("click", () => this._toggleEdit(true));
+		}
 
-		root
-			.querySelector<HTMLButtonElement>("[data-role='detail-close-edit']")
-			?.addEventListener("click", () => this._toggleEdit(false));
+		for (const button of root.querySelectorAll<HTMLButtonElement>(
+			"[data-role='detail-close-edit']",
+		)) {
+			button.addEventListener("click", () => this._toggleEdit(false));
+		}
 
 		root
 			.querySelector<HTMLButtonElement>("[data-automation-action='rename']")
@@ -118,12 +161,27 @@ export default class AutomationView extends Core {
 			.querySelector<HTMLButtonElement>("[data-role='detail-revise-apply']")
 			?.addEventListener("click", () => void this._reviseWithAi());
 
-		root
-			.querySelector<HTMLFormElement>("[data-role='detail-edit-form']")
-			?.addEventListener("submit", (event) => {
+		const editForm = root.querySelector<HTMLFormElement>(
+			"[data-role='detail-edit-form']",
+		);
+		if (editForm) {
+			const onFieldChange = (event: Event) => {
+				const target = event.target;
+				if (
+					target instanceof Element &&
+					target.closest("[data-role='detail-revise-input']")
+				) {
+					return;
+				}
+				this._setDirty(true);
+			};
+			editForm.addEventListener("input", onFieldChange);
+			editForm.addEventListener("change", onFieldChange);
+			editForm.addEventListener("submit", (event) => {
 				event.preventDefault();
 				void this._saveEdit();
 			});
+		}
 
 		root
 			.querySelector<HTMLButtonElement>("[data-role='detail-toggle-enabled']")
@@ -235,6 +293,56 @@ export default class AutomationView extends Core {
 		});
 	}
 
+	_isConfigTabActive(activeTabId?: string | null) {
+		if (!this.mobile) return true;
+		if (activeTabId) return activeTabId === "configuration";
+		const config = this._tabElement("configuration");
+		return config?.dataset.visible !== "false";
+	}
+
+	_syncEditButtons(activeTabId?: string | null) {
+		const root = this.elt;
+		if (!root) return;
+		const form = root.querySelector<HTMLElement>(
+			"[data-role='detail-edit-form']",
+		);
+		const editing = Boolean(form && !form.hidden);
+		const configActive = this._isConfigTabActive(activeTabId);
+
+		for (const editBtn of root.querySelectorAll<HTMLButtonElement>(
+			"[data-role='detail-toggle-edit']",
+		)) {
+			const visible =
+				editBtn.dataset.scope === "mobile"
+					? configActive && !editing
+					: !editing;
+			editBtn.hidden = !visible;
+			editBtn.dataset.visible = visible ? "true" : "false";
+		}
+		for (const closeBtn of root.querySelectorAll<HTMLButtonElement>(
+			"[data-role='detail-close-edit']",
+		)) {
+			const visible =
+				closeBtn.dataset.scope === "mobile" ? configActive && editing : editing;
+			closeBtn.hidden = !visible;
+			closeBtn.dataset.visible = visible ? "true" : "false";
+		}
+	}
+
+	_setDirty(dirty: boolean) {
+		this._dirty = dirty;
+		const saveBtn = this.elt?.querySelector<HTMLButtonElement>(
+			"[data-role='detail-save-edit']",
+		);
+		if (saveBtn && !this._saving) {
+			setActionButtonBusy(saveBtn, false, {
+				busyText: "Saving…",
+				idleText: "Save changes",
+				idleIcon: dirty ? "builder.unsaved" : null,
+			});
+		}
+	}
+
 	_toggleEdit(force?: boolean) {
 		const read = this.elt?.querySelector<HTMLElement>(
 			"[data-role='detail-read']",
@@ -242,24 +350,14 @@ export default class AutomationView extends Core {
 		const form = this.elt?.querySelector<HTMLElement>(
 			"[data-role='detail-edit-form']",
 		);
-		const editBtn = this.elt?.querySelector<HTMLButtonElement>(
-			"[data-role='detail-toggle-edit']",
-		);
-		const closeBtn = this.elt?.querySelector<HTMLButtonElement>(
-			"[data-role='detail-close-edit']",
-		);
 		if (!read || !form) return;
 		const showEdit = force !== undefined ? force : form.hidden;
 		form.hidden = !showEdit;
 		read.hidden = showEdit;
-		if (editBtn) {
-			editBtn.hidden = showEdit;
-			editBtn.dataset.visible = showEdit ? "false" : "true";
+		if (!showEdit) {
+			this._setDirty(false);
 		}
-		if (closeBtn) {
-			closeBtn.hidden = !showEdit;
-			closeBtn.dataset.visible = showEdit ? "true" : "false";
-		}
+		this._syncEditButtons();
 		this._syncEditFields();
 	}
 
@@ -415,6 +513,7 @@ export default class AutomationView extends Core {
 			warnList.hidden = warnings.length === 0;
 		}
 		this._syncEditFields();
+		this._setDirty(true);
 	}
 
 	async _saveEdit() {
@@ -520,7 +619,7 @@ export default class AutomationView extends Core {
 			setActionButtonBusy(saveBtn, false, {
 				busyText: "Saving…",
 				idleText: "Save changes",
-				idleIcon: null,
+				idleIcon: this._dirty ? "builder.unsaved" : null,
 			});
 		}
 	}
@@ -550,21 +649,34 @@ export default class AutomationView extends Core {
 		if (!root) return;
 		const route = root.dataset.historyRoute;
 		if (!route) return;
-		if (
-			!window.confirm(
-				"Clear completed run history? Any runs waiting for review will be kept.",
-			)
-		) {
-			return;
-		}
-		const response = await request.delete<{ ok?: boolean; error?: string }>(
-			route,
+		const clearBtn = root.querySelector<HTMLButtonElement>(
+			"[data-role='detail-clear-history']",
 		);
-		if (!response?.ok) {
-			this._showBanner("error", response?.error || "Could not clear history.");
-			return;
+		const labelEl = clearBtn?.querySelector<HTMLElement>("span:last-of-type");
+		if (clearBtn) clearBtn.disabled = true;
+		if (labelEl) labelEl.textContent = "Clearing…";
+		try {
+			const response = await request.delete<{ ok?: boolean; error?: string }>(
+				route,
+			);
+			if (!response?.ok) {
+				this._showBanner(
+					"error",
+					response?.error || "Could not clear history.",
+				);
+				if (clearBtn) clearBtn.disabled = false;
+				if (labelEl) labelEl.textContent = "Clear completed runs";
+				return;
+			}
+			window.location.reload();
+		} catch (error) {
+			this._showBanner(
+				"error",
+				error instanceof Error ? error.message : "Could not clear history.",
+			);
+			if (clearBtn) clearBtn.disabled = false;
+			if (labelEl) labelEl.textContent = "Clear completed runs";
 		}
-		window.location.reload();
 	}
 
 	_handleRun() {

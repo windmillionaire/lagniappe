@@ -772,6 +772,10 @@ ICONS = {
 			"fill": 1
 		}
 	},
+	"voice": {
+		"glyph": "audio_capture",
+		"fill": 1
+	},
 	"weekend": {
 		"glyph": "date_range",
 		"fill": 1

@@ -55,7 +55,10 @@ const directUploadRoute = (route?: string | null) => {
 	if (!route) return null;
 
 	const url = new URL(route, window.location.origin);
-	url.pathname = `${url.pathname.replace(/\/$/, "")}/direct-upload`;
+	const cleanPath = url.pathname.replace(/\/$/, "");
+	url.pathname = cleanPath.endsWith("/direct-upload")
+		? cleanPath
+		: `${cleanPath}/direct-upload`;
 	return `${url.pathname}${url.search}`;
 };
 

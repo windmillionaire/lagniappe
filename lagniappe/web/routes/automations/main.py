@@ -29,6 +29,7 @@ from lagniappe.core.tools.ai.auto_execute import (
     user_auto_execute_enabled,
 )
 from lagniappe.core.tools.ai.automations import draft_automation
+from lagniappe.core.tools.ai.reporting import uploads as report_uploads
 from lagniappe.core.tools.automations import runner as automation_runner
 from lagniappe.core.tools.automations import scheduler as automation_scheduler
 from lagniappe.core.tools.database import automations as database_automations
@@ -283,11 +284,16 @@ def run(key: str) -> ResponseReturnValue:
     place_data = place if isinstance(place, Mapping) else None
     quick_text = str(payload.get("quick_text") or "").strip() or None
     raw_manifest = payload.get("upload_manifest")
-    upload_manifest = (
-        [item for item in raw_manifest if isinstance(item, dict)]
-        if isinstance(raw_manifest, list)
-        else None
-    )
+    try:
+        upload_manifest = (
+            report_uploads.prepare_report_upload_manifest(
+                raw_manifest, input_name="voice-note"
+            )
+            if isinstance(raw_manifest, list) and raw_manifest
+            else None
+        )
+    except exceptions.ValidationError as error:
+        return jsonify({"ok": False, "error": str(error)}), 400
 
     try:
         report, started = automation_runner.start_automation_run(

@@ -315,6 +315,7 @@ def _validate_existing_reference_kinds(action, action_label, resolved_details):
         ),
         "attach_file": (("entity", {"page", "task", "task_history"}),),
         "create_artifact": (("page", {"page"}),),
+        "create_note": (("page", {"page"}),),
         "append_page_document": (("page", {"page"}),),
         "replace_page_document": (("page", {"page"}),),
         "summarize_file": (("file", {"file"}),),
@@ -438,6 +439,33 @@ def _validate_action_data_shape(
             artifact_content(data.get("name"), data.get("artifact_html"))
         except exceptions.ValidationError as error:
             raise exceptions.AIException(f"Action {action_label}: {error}") from error
+    if action_type == "create_note":
+        if not _proposal_string(data.get("body")):
+            raise exceptions.AIException(f"Action {action_label} requires non-empty data.body.")
+        page = _proposal_string(data.get("page"))
+        page_action = _proposal_string(data.get("page_action"))
+        if page and page_action:
+            raise exceptions.AIException(
+                f"Action {action_label} accepts at most one of data.page or data.page_action."
+            )
+        raw_visibility = data.get("visibility")
+        if raw_visibility is None or raw_visibility == "":
+            visibility = "private"
+        elif isinstance(raw_visibility, str):
+            visibility = raw_visibility.strip() or "private"
+        else:
+            visibility = ""
+        if visibility not in {"private", "everyone"}:
+            raise exceptions.AIException(
+                f"Action {action_label} visibility must be 'private' or 'everyone'."
+            )
+        if not page and not page_action and visibility == "everyone" and user is not None:
+            from lagniappe.core.definitions import Action, Resource
+
+            if not Resource.SITE.allowed(Action.EDIT, user):
+                raise exceptions.AIException(
+                    f"Action {action_label}: only site editors can create Home notes visible to everyone."
+                )
     if action_type == "update_form_schema":
         _validate_update_form_schema_action_data(data, action_label)
     if action_type == "create_page" and not _proposal_string(data.get("name")):

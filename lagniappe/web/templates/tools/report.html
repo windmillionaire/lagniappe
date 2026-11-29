@@ -577,6 +577,13 @@
                         Completed Task: {{ format_name(action.entity, parent=False) }}
                       {% elif action.status == "complete" and action.entity and action.type in ["update_task", "update_page", "update_project", "update_model_task"] %}
                         {{ action.entity.kind|title }} Updated: {{ format_name(action.entity, parent=False) }}
+                      {% elif action.status == "complete" and action.type == "create_note" %}
+                        {% if action.target %}
+                          Created Note on {{ format_name(action.target, parent=False) }}
+                        {% else %}
+                          Created Home Note
+                        {% endif %}
+                        {% if action.body %}: <span class="text-base-medium">{{ action.body }}</span>{% endif %}
                       {% elif action.status == "complete" and action.entity and action.created is sameas false %}
                         Reused {{ action.entity.kind|title }}: {{ format_name(action.entity, parent=False) }}
                       {% elif action.status == "complete" and action.entity %}

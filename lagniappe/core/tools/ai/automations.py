@@ -104,8 +104,8 @@ def _capability_summary(user: User) -> str:
         "Supported workspace capabilities at runtime: reading Pages/Tasks/Projects/Categories/Forms/Files, checking the user's open/due-today/due-soon/overdue tasks across the workspace, and Google Search.",
         "Prompt style: write the saved `prompt` in plain, readable natural language describing the user's goal and relevant workspace Categories/Forms—never reference internal tool or function names.",
         (
-            "Workspace mutations: ALLOWED (create/update/complete Pages, Tasks, Documents, Forms). "
-            "Use execution_mode='auto_execute' for single low-risk captures (like logging an idea or place) when permitted, "
+            "Workspace mutations: ALLOWED (create/update/complete Pages, Tasks, Notes on Home or Pages, Page Documents, Projects, Categories, Forms, and Artifacts). "
+            "Use execution_mode='auto_execute' for single low-risk captures (like logging an idea, note, or place) when permitted, "
             "'review' for multi-item recommendations or changes the user should approve first, or 'answer_only' for read-only digests."
             if can_create
             else "Workspace mutations: NOT ALLOWED for this user (AI.ASK only). Always set execution_mode='answer_only' and explain in unsupported_requests if they asked to create/edit workspace records."

@@ -183,6 +183,27 @@ def _prepare_action_checkpoint(action, report, user, created, context, record):
     elif action.get("type") == "create_artifact":
         # A retry after storage upload must reuse the same File and blob path.
         output_key = database_utility.create_named_key("file", f"artifact-{record['idempotency_key']}")
+    elif action.get("type") == "create_note":
+        note_data = _data(action)
+        page_ref = _reference_key(
+            note_data.get("page") or note_data.get("page_action")
+        )
+        if page_ref:
+            parent_entity = created.get(page_ref)
+            parent_key = parent_entity.key if parent_entity is not None else None
+            if parent_key is None:
+                parent_record = context.get("action_records", {}).get(page_ref) or {}
+                parent_key = context.setdefault("prepared_keys", {}).get(
+                    parent_record.get("idempotency_key")
+                )
+                if parent_key is None and parent_record.get("output_key"):
+                    parent_key = database_get.datastore_key(parent_record["output_key"])
+            if parent_key is None:
+                parent_key = database_get.datastore_key(page_ref)
+        else:
+            parent_key = getattr(user, "key", None)
+        if parent_key is not None:
+            output_key = database_utility.create_key("note", parent_key)
     else:
         output_key = _allocate_action_output_key(action, created, context)
     if output_key is not None:
@@ -261,6 +282,9 @@ def _record_action_result(record, action, entity, to_save, metadata, created, co
         "due_date_state",
         "document_after",
         "entity_update_after",
+        "scope",
+        "visibility",
+        "body",
     ):
         if key in metadata:
             record[key] = metadata[key]

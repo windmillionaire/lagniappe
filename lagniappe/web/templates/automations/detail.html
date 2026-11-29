@@ -6,6 +6,65 @@
 
 {% block title %}{{ automation.name }} · Automations{% endblock title %}
 
+{% macro edit_toggles(scope="desktop") %}
+  <button type="button"
+          data-role="detail-toggle-edit"
+          data-scope="{{ scope }}"
+          data-kind="default"
+          data-visible="true"
+          class="{{ styles.toggle.tabAction }}">
+    {{ render_icon("edit") }}<span>Edit</span>
+  </button>
+  <button type="button"
+          data-role="detail-close-edit"
+          data-scope="{{ scope }}"
+          data-kind="close"
+          data-visible="false"
+          class="{{ styles.toggle.container }}"
+          aria-label="Close"
+          title="Close"
+          hidden>
+    {{ render_icon("close") }}
+  </button>
+{% endmacro %}
+
+{% macro mobile_nav() %}
+  <div lp-nav
+       class="{{ styles.layout.nav.mobile }} mt-4"
+       data-visible="false"
+       data-nav="mobile">
+    <div class="{{ styles.layout.nav.title }}" data-role="header">
+      <span class="text-kind-dark" data-kind="default" data-role="title">Configuration</span>
+      {{ edit_toggles("mobile") }}
+    </div>
+    <div class="{{ styles.layout.nav.group }}" data-flipped="false">
+      <button type="button"
+              data-role="flipper"
+              aria-expanded="false"
+              aria-label="Toggle tabs"
+              title="Toggle tabs"
+              class="{{ styles.layout.nav.flipper }} text-xl">{{ render_icon("flipper.left") }}</button>
+      <nav class="{{ styles.layout.nav.toggles }}"
+           data-nav="mobile"
+           data-persistent="true"
+           data-standalone="true">
+        <button type="button"
+                lp-show="configuration:active"
+                data-kind="default"
+                aria-label="Configuration"
+                title="Configuration"
+                class="{{ styles.entity.tabIcon }}">{{ render_icon("configuration") }}</button>
+        <button type="button"
+                lp-show="history:active"
+                data-kind="default"
+                aria-label="Run History"
+                title="Run History"
+                class="{{ styles.entity.tabIcon }}">{{ render_icon("history") }}</button>
+      </nav>
+    </div>
+  </div>
+{% endmacro %}
+
 {% block content %}
   {% set input_label_map = {"location": "Location", "voice": "Voice memo", "text": "Quick text"} %}
   {% set input_labels = [] %}
@@ -15,7 +74,9 @@
   <div lp-view
        lp-entity
        data-key="{{ automation.urlsafe_key }}"
+       data-hash="{{ automation.hash }}"
        data-kind="automation"
+       data-secondary="true"
        data-automation-key="{{ automation.urlsafe_key }}"
        data-update-route="{{ url_for('automations.update', key=automation.urlsafe_key) }}"
        data-delete-route="{{ url_for('automations.delete', key=automation.urlsafe_key) }}"
@@ -29,76 +90,70 @@
        data-inputs='{{ automation.input_types|tojson }}'
        data-text-placeholder="{{ automation.text_placeholder }}"
        class="group/view max-w-5xl mx-auto">
-    <div class="{{ styles.layout.view.header }}" data-flipped="false">
+    <div class="{{ styles.layout.view.header }}">
       <nav class="{{ styles.layout.view.title }}" data-nav="view">
-        <div class="flex min-w-0 items-start gap-2.5">
-          {{ render_icon("automations", "icon-xl mt-0.5 shrink-0 text-kind-default") }}
-          <div class="flex min-w-0 flex-col gap-1.5">
-            <span data-menu-anchor class="{{ styles.entity.name.anchor }}">
-              {#- Prevent indentation from becoming leading inline title space. -#}
-              <span data-role="title">{{- automation.name -}}</span>{%- call menus.title("Automation actions") -%}
-                {{ menus.automation_action("Rename", "edit", "rename", "default") }}
-                {% if automation.allowed(Action.DELETE) %}{{ menus.delete("/") }}{% endif %}
-              {% endcall %}
-            </span>
-            <div class="flex flex-wrap items-center gap-2 text-xs text-base-medium">
-              <span data-role="automation-enabled-pill"
-                    class="inline-flex w-fit items-center rounded-full border px-2.5 py-0.5 font-semibold {{ 'border-project-light bg-project-bg text-project-dark' if automation.enabled else 'border-task-light bg-task-bg text-task-dark' }}">
-                {{ "Active" if automation.enabled else "Paused" }}
-              </span>
-              <span>{{ automation.schedule_label }}</span>
-            </div>
-          </div>
+        <div>
+          <span data-menu-anchor class="{{ styles.entity.name.anchor }}">
+            {#- Prevent indentation from becoming leading inline title space. -#}
+            <span data-role="title">{{- automation.name -}}</span>{%- call menus.title("Automation actions") -%}
+              {{ menus.automation_action("Rename", "edit", "rename", "default") }}
+              {% if automation.allowed(Action.DELETE) %}{{ menus.delete("/") }}{% endif %}
+            {% endcall %}
+          </span>
         </div>
         <div class="{{ styles.layout.nav.group }}" data-role="actions">
           {{ controls.help("automations") }}
         </div>
       </nav>
+      <div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-base-medium">
+        <span data-role="automation-enabled-pill"
+              class="inline-flex w-fit items-center rounded-full border px-2.5 py-0.5 font-semibold {{ 'border-project-light bg-project-bg text-project-dark' if automation.enabled else 'border-task-light bg-task-bg text-task-dark' }}">
+          {{ "Active" if automation.enabled else "Paused" }}
+        </span>
+        <span>{{ automation.schedule_label }}</span>
+      </div>
     </div>
+
+    {{ mobile_nav() }}
 
     <p data-role="detail-feedback"
        data-kind="success"
        role="status"
        aria-live="polite"
-       class="{{ styles.message }} mt-4"
+       class="{{ styles.message }} mx-4 mt-4 sm:mx-0"
        hidden></p>
     <p data-role="detail-error"
        data-kind="error"
        role="alert"
-       class="{{ styles.message }} mt-4"
+       class="{{ styles.message }} mx-4 mt-4 sm:mx-0"
        hidden></p>
     <div data-role="detail-capture"
-         class="{{ styles.card.primary }} mt-4 p-4 sm:px-6 flex flex-col gap-3"
+         class="{{ styles.card.primary }} mx-4 mt-4 p-4 sm:mx-0 sm:px-6 max-sm:w-auto max-sm:rounded-lg max-sm:border max-sm:border-base-light/50 flex flex-col gap-3"
          hidden></div>
 
-    <div id="layout" class="{{ styles.entity.cards }} mt-4">
-      <section class="{{ styles.card.primary }} overflow-hidden">
-        <div class="{{ styles.layout.nav.title }} border-b border-base-light/50">
+    <div id="layout" data-visible="false" class="{{ styles.entity.cards }} sm:mt-4">
+      <div id="tabs"
+           lp-component
+           data-visible="false"
+           class="{{ styles.card.primary }} overflow-hidden">
+        <div lp-nav
+             class="{{ styles.layout.nav.title }} border-b border-base-light/50"
+             data-nav="tabs">
           <div data-role="header" class="{{ styles.layout.nav.header }}">
             <span class="text-default-dark" data-role="title">Configuration</span>
           </div>
           <div class="{{ styles.layout.nav.card }}">
-            <button type="button"
-                    data-role="detail-toggle-edit"
-                    data-kind="default"
-                    data-visible="true"
-                    class="{{ styles.toggle.tabAction }}">
-              {{ render_icon("edit") }}<span>Edit</span>
-            </button>
-            <button type="button"
-                    data-role="detail-close-edit"
-                    data-kind="close"
-                    data-visible="false"
-                    class="{{ styles.toggle.container }}"
-                    aria-label="Close"
-                    title="Close"
-                    hidden>
-              {{ render_icon("close") }}
-            </button>
+            {{ edit_toggles("desktop") }}
           </div>
         </div>
 
-        <div class="p-4 sm:px-6 sm:py-5 flex flex-col gap-5">
+        <div id="configuration"
+             lp-component
+             data-title="Configuration"
+             data-tab="true"
+             data-visible="true"
+             data-kind="default">
+          <div class="p-4 sm:px-6 sm:py-5 flex flex-col gap-5">
           <div data-role="detail-read" class="flex flex-col gap-5 text-sm">
             <dl class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div class="rounded-md bg-base-bg p-3">
@@ -210,11 +265,18 @@
               </button>
             </div>
           </form>
+          </div>
         </div>
-      </section>
+      </div>
 
-      <section class="{{ styles.card.secondary }} overflow-hidden">
-        <div class="{{ styles.layout.nav.title }}">
+      <div id="history"
+           lp-component
+           data-title="Run History"
+           data-tab="true"
+           data-visible="true"
+           data-kind="default"
+           class="{{ styles.card.secondary }} overflow-hidden">
+        <div lp-nav class="{{ styles.layout.nav.title }} max-sm:hidden" data-nav="history">
           <div data-role="header" class="{{ styles.layout.nav.header }}">
             <div class="flex min-w-0 flex-col">
               <span class="text-default-dark" data-role="title">Run History</span>
@@ -223,16 +285,17 @@
           </div>
         </div>
         {% if not runs %}
-          <p class="border-t border-base-light/50 px-4 py-4 sm:px-6 text-sm italic text-base-medium">No runs yet. Click <strong>Run now</strong> to try this automation.</p>
+          <p class="sm:border-t sm:border-base-light/50 px-4 py-4 sm:px-6 text-sm italic text-base-medium">No runs yet. Click <strong>Run now</strong> to try this automation.</p>
         {% else %}
+          <p class="px-4 py-2 text-xs text-base-medium border-b border-base-light/50 sm:hidden">Keeps last 20 completed runs</p>
           <button type="button"
                   data-role="detail-clear-history"
                   data-kind="delete"
-                  class="{{ styles.home.reportClear }} rounded-none border-t border-base-light/50 px-4 sm:px-6 cursor-pointer">
+                  class="{{ styles.home.reportClear }} rounded-none sm:border-t border-base-light/50 px-4 sm:px-6 cursor-pointer">
             {{ render_icon("trash.inactive", styles.icon.default) }}
             <span>Clear completed runs</span>
           </button>
-          <ul data-role="detail-run-list" class="{{ styles.list.container }}">
+          <ul data-role="detail-run-list" class="divide-y divide-base-light/50">
             {% for run in runs %}
               {% set run_meta = run.automation_manifest or {} %}
               {% set skipped = run_meta.get("skipped_empty") %}
@@ -267,7 +330,7 @@
             {% endfor %}
           </ul>
         {% endif %}
-      </section>
+      </div>
     </div>
   </div>
 {% endblock content %}
