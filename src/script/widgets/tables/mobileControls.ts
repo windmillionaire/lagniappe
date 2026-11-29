@@ -35,6 +35,17 @@ export class MobileTableControls {
 
 	sync() {
 		const visibility = this.component.widgets.TableVisibility;
+		const available = visibility
+			? new Set(visibility.availableColumns.map((column) => column.field))
+			: null;
+		if (available) {
+			this.target
+				?.querySelectorAll<HTMLElement>("[data-column]")
+				.forEach((row) => {
+					const column = row.dataset.column;
+					row.hidden = column !== undefined && !available.has(column);
+				});
+		}
 		this._syncVisibilityButtons(visibility?.visibleColumns ?? []);
 		const sorting = this.component.widgets.TableSorting;
 		if (sorting && !sorting.initialized) sorting.init?.();

@@ -156,6 +156,10 @@ export default class EntityIndex extends Core {
 			"toggle-column-visibility",
 			this._onTableVisibilityToggle,
 		);
+		this.elt.addEventListener(
+			"table-columns-changed",
+			this._onTableVisibilityToggle,
+		);
 		const wrapper = table.elt.closest<HTMLElement>(
 			"[data-role='table-scroll']",
 		);
@@ -644,6 +648,10 @@ export default class EntityIndex extends Core {
 		if (this._onTableVisibilityToggle) {
 			this.elt.removeEventListener(
 				"toggle-column-visibility",
+				this._onTableVisibilityToggle,
+			);
+			this.elt.removeEventListener(
+				"table-columns-changed",
 				this._onTableVisibilityToggle,
 			);
 			this._onTableVisibilityToggle = undefined;

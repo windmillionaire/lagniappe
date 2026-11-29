@@ -983,7 +983,41 @@ export class FilterBar {
 		);
 	}
 
+	_syncActiveFilterColumns() {
+		const refs = new Set<string>();
+		for (const chip of this._chips) {
+			try {
+				const def = JSON.parse(chip.definition) as {
+					source_id?: unknown;
+					field?: unknown;
+					values?: unknown;
+				};
+				if (
+					(def.field === "form" || def.field === "model") &&
+					Array.isArray(def.values)
+				) {
+					for (const val of def.values) {
+						if (typeof val === "string" && val) refs.add(val);
+					}
+				}
+				if (typeof def.source_id === "string" && def.source_id) {
+					refs.add(def.source_id);
+				}
+			} catch {
+				// Ignore malformed chip definitions.
+			}
+		}
+		(
+			this.view as FilterBarView & {
+				TableVisibilityState?: {
+					setActiveFilterRefs?: (refs: Iterable<string>) => void;
+				} | null;
+			}
+		).TableVisibilityState?.setActiveFilterRefs?.(refs);
+	}
+
 	_syncBarActions() {
+		this._syncActiveFilterColumns();
 		const hasChips = this._chips.length > 0;
 		this.barActions.dataset.visible = hasChips ? "true" : "false";
 		if (!hasChips) {

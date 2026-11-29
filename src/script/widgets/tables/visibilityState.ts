@@ -46,6 +46,7 @@ export class TableVisibilityState {
 	declare columnIndexes: Map<string, number>;
 	declare hiddenColumns: number[];
 	declare temporaryVisible: Set<number>;
+	declare activeFilterRefs: Set<string>;
 	declare stylesheet: CSSStyleSheet | null;
 	declare initialized: boolean;
 
@@ -62,6 +63,7 @@ export class TableVisibilityState {
 		this.columnIndexes = new Map();
 		this.hiddenColumns = [];
 		this.temporaryVisible = new Set();
+		this.activeFilterRefs = new Set();
 		this.stylesheet = null;
 		this.initialized = false;
 		this._toggle = this._toggle.bind(this);
@@ -111,8 +113,21 @@ export class TableVisibilityState {
 			});
 	}
 
+	isColumnAvailable(column: TableColumn): boolean {
+		if (!column.form_hash) return true;
+		if (column.default_form === true) return true;
+		if (this.activeFilterRefs.has(column.form_hash)) return true;
+		return Boolean(
+			column.model_hashes?.some((hash) => this.activeFilterRefs.has(hash)),
+		);
+	}
+
+	get availableColumns(): TableColumn[] {
+		return this.columns.filter((column) => this.isColumnAvailable(column));
+	}
+
 	get visibleColumns() {
-		return this.columns
+		return this.availableColumns
 			.map((column) => column.field)
 			.filter((field) => {
 				const index = this.columnIndexes.get(field);
@@ -122,6 +137,32 @@ export class TableVisibilityState {
 						this.temporaryVisible.has(index))
 				);
 			});
+	}
+
+	setActiveFilterRefs(refs: Iterable<string>) {
+		const next = new Set(refs);
+		if (
+			next.size === this.activeFilterRefs.size &&
+			[...next].every((ref) => this.activeFilterRefs.has(ref))
+		) {
+			return;
+		}
+		const previouslyAvailable = new Set(
+			this.availableColumns.map((column) => column.field),
+		);
+		this.activeFilterRefs = next;
+		for (const column of this.columns) {
+			if (
+				previouslyAvailable.has(column.field) &&
+				!this.isColumnAvailable(column)
+			) {
+				collapseEmbeddedTables(this.component.elt, column.field);
+			}
+		}
+		this.apply({ persist: false });
+		this.component.widgets.TableVisibility?.syncColumns?.();
+		this.component.widgets.MobileTableControls?.sync?.();
+		this.view.elt.dispatchEvent?.(new CustomEvent("table-columns-changed"));
 	}
 
 	defaultHiddenColumns() {
@@ -198,9 +239,18 @@ export class TableVisibilityState {
 		const id = this.component.elt.id;
 		const rowSelector = `#${id} tr:not([data-widget], [data-embedded], [data-role="empty"], [data-role="loading"]) > td:not([data-column="delete"])`;
 		const thSelector = `#${id} th:not([data-column="selector"], [data-embedded])`;
-		const effectiveHidden = this.hiddenColumns.filter(
-			(index) => !this.temporaryVisible.has(index),
-		);
+		const unavailableIndexes = this.columns
+			.filter((column) => !this.isColumnAvailable(column))
+			.map((column) => this.columnIndexes.get(column.field))
+			.filter((index): index is number => index !== undefined);
+		const effectiveHidden = [
+			...new Set([
+				...unavailableIndexes,
+				...this.hiddenColumns.filter(
+					(index) => !this.temporaryVisible.has(index),
+				),
+			]),
+		];
 		this.stylesheet.replaceSync(
 			effectiveHidden
 				.map(
@@ -231,6 +281,10 @@ export interface TableColumn {
 	field: string;
 	title?: string;
 	selected?: boolean;
+	form_hash?: string;
+	form_name?: string;
+	default_form?: boolean;
+	model_hashes?: string[];
 }
 
 export interface TableVisibilityToggle {

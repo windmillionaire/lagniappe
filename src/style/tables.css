@@ -382,8 +382,13 @@ tr[data-widget="TableSorting"] .table-sort-option:has(> input:checked) {
 /* @style table.default table.card */
 @media (min-width: 640px) {
 	table#table:not([data-embedded]) {
+		& > thead > tr[data-role="column-header"] > th[data-column="name"],
 		& > tbody > tr > td[data-column="name"] {
-			max-width: 22rem;
+			min-width: 14rem;
+			max-width: 24rem;
+		}
+
+		& > tbody > tr > td[data-column="name"] {
 			white-space: normal;
 
 			& > div,
@@ -391,6 +396,13 @@ tr[data-widget="TableSorting"] .table-sort-option:has(> input:checked) {
 				white-space: normal;
 				overflow-wrap: anywhere;
 			}
+		}
+	}
+
+	table#project-tasks-table {
+		& > thead > tr[data-role="column-header"] > th[data-column="name"],
+		& > tbody > tr > td[data-column="name"] {
+			min-width: 14rem;
 		}
 	}
 

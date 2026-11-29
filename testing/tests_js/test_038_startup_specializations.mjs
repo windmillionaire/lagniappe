@@ -234,6 +234,81 @@ test("test_column_visibility_state_applies_before_lazy_panel", async (t) => {
 	assert.deepEqual(legacyState.visibleColumns, ["name"]);
 	assert.equal(storage.get("columns-legacy"), JSON.stringify(["name"]));
 	legacyState.destroy();
+
+	storage.set(
+		"columns-filtered",
+		JSON.stringify(["name", "default-note", "contractor-phone"]),
+	);
+	const filteredHeaders = [
+		"name",
+		"default-note",
+		"contractor-phone",
+		"model-score",
+	].map((column) => ({ dataset: { column } }));
+	const filteredComponent = {
+		elt: {
+			id: "table",
+			querySelectorAll: (selector) =>
+				selector === "th[data-column]" ? filteredHeaders : [],
+		},
+		widgets: {},
+	};
+	const filteredView = { ...view, hash: "filtered" };
+	const filteredState = new TableVisibilityState({
+		component: filteredComponent,
+		view: filteredView,
+		selected: ["name"],
+		columns: [
+			{ field: "name", selected: true },
+			{
+				field: "default-note",
+				selected: false,
+				form_hash: "form-default",
+				form_name: "Default Form",
+				default_form: true,
+			},
+			{
+				field: "contractor-phone",
+				selected: false,
+				form_hash: "form-contractor",
+				form_name: "Contractor",
+				default_form: false,
+			},
+			{
+				field: "model-score",
+				selected: false,
+				form_hash: "form-inspection",
+				form_name: "Inspection",
+				default_form: false,
+				model_hashes: ["model-inspect"],
+			},
+		],
+	}).init();
+	assert.deepEqual(
+		filteredState.availableColumns.map((c) => c.field),
+		["name", "default-note"],
+	);
+	assert.deepEqual(filteredState.visibleColumns, ["name", "default-note"]);
+	const filteredSheet = document.adoptedStyleSheets[1];
+	assert.equal(filteredSheet.textContent.includes("nth-child(3)"), true);
+	filteredState.setActiveFilterRefs(["form-contractor"]);
+	assert.deepEqual(
+		filteredState.availableColumns.map((c) => c.field),
+		["name", "default-note", "contractor-phone"],
+	);
+	assert.deepEqual(filteredState.visibleColumns, [
+		"name",
+		"default-note",
+		"contractor-phone",
+	]);
+	assert.equal(filteredSheet.textContent.includes("nth-child(3)"), false);
+	filteredState.setActiveFilterRefs(["model-inspect"]);
+	assert.deepEqual(
+		filteredState.availableColumns.map((c) => c.field),
+		["name", "default-note", "model-score"],
+	);
+	assert.equal(filteredSheet.textContent.includes("nth-child(3)"), true);
+	filteredState.destroy();
 });
 
 test("test_page_photo_initializes_only_when_selected_or_visible", async (t) => {

@@ -360,6 +360,10 @@ class Project extends Entity {
 			"toggle-column-visibility",
 			this._onTableVisibilityToggle,
 		);
+		this.elt.addEventListener(
+			"table-columns-changed",
+			this._onTableVisibilityToggle,
+		);
 		if (typeof ResizeObserver !== "undefined") {
 			this._tableScrollObserver = new ResizeObserver(() => {
 				if (!this._destroyed) this._scheduleTasksTableScrollOverflow(tableElt);
@@ -448,6 +452,10 @@ class Project extends Entity {
 		if (this._onTableVisibilityToggle) {
 			this.elt.removeEventListener(
 				"toggle-column-visibility",
+				this._onTableVisibilityToggle,
+			);
+			this.elt.removeEventListener(
+				"table-columns-changed",
 				this._onTableVisibilityToggle,
 			);
 			this._onTableVisibilityToggle = null;
