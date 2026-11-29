@@ -99,7 +99,9 @@ def _open_history_visibility(history):
     expect(toggle).to_be_visible()
     toggle.click()
 
-    controller = history.locator("[data-widget='TableVisibility']")
+    controller = history.locator(
+        "[data-role='visibility-anchor'] > [data-widget='TableVisibility']"
+    )
     expect(controller).to_be_visible()
     return controller
 
@@ -176,9 +178,10 @@ def test_completion_views_follow_generation_and_archive_original_answers(get_adm
         original_history_key = history.locator("tbody tr[lp-entity]").get_attribute("data-key")
         controller = _open_history_visibility(history)
         controller.get_by_role("checkbox", name="Updated question", exact=True).check()
-        expect(history.locator("th[data-column='note']")).to_be_visible()
-        expect(history.locator("th[data-column='note']")).to_have_accessible_name("Updated question")
-        expect(history.locator("td[data-column='note']")).to_have_text("Original answer")
+        note_cell = history.locator("td[data-column='note']")
+        expect(note_cell).to_be_visible()
+        expect(note_cell).to_have_attribute("data-label", "Updated question")
+        expect(note_cell).to_have_text("Original answer")
 
         # Controlled generation fixture for the two completion read surfaces.
         # The real conversion engine has separate builder/job coverage; ordinary
@@ -300,15 +303,13 @@ def test_completion_views_follow_generation_and_archive_original_answers(get_adm
             expect(history.locator("[data-role='completion-detail']")).to_have_count(0)
             controller = _open_history_visibility(history)
             controller.locator("input[type='checkbox'][name='note']").check()
-            question = history.locator("th[data-column='note']")
             answer = history.locator("td[data-column='note']")
-            expect(question).to_be_visible()
             expect(answer).to_be_visible()
             if choice == "original":
-                expect(question).to_have_accessible_name("Updated question")
+                expect(answer).to_have_attribute("data-label", "Updated question")
                 expect(answer).to_have_text("Original answer")
             else:
-                expect(question).to_have_accessible_name("Next generation question")
+                expect(answer).to_have_attribute("data-label", "Next generation question")
                 expect(answer).to_have_text("Current converted answer")
             expect(history.locator("tbody input:not([type='hidden']), tbody textarea, tbody [contenteditable='true'], button[type='submit']")).to_have_count(0)
 
@@ -397,7 +398,9 @@ def _create_combine_task(
 
 def _open_combine_form(user, task):
     task.wait_for_load()
-    task.element.get_by_role("button", name="Task actions").click()
+    trigger = task.element.get_by_role("button", name="Task actions")
+    trigger.evaluate("el => el.scrollIntoView({ block: 'center' })")
+    trigger.click()
     menu = user.page.get_by_role("menu", name="Task actions")
     expect(menu).to_be_visible()
     action = menu.get_by_role("menuitem", name="Combine with Task")

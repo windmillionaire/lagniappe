@@ -148,7 +148,11 @@ export class FilterBar {
 	declare _onRangeInput: (event: Event) => void;
 
 	constructor(attributes: FilterBarSettings) {
-		Object.assign(this, attributes);
+		const assignable = { ...attributes } as FilterBarSettings & {
+			route?: unknown;
+		};
+		delete assignable.route;
+		Object.assign(this, assignable);
 		this.refreshScope = "collection";
 		this.conditions = this.conditions ?? [];
 		this.endpoints = ENDPOINTS.Filters({ key: this.key });

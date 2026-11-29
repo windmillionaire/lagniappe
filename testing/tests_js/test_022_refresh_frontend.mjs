@@ -760,3 +760,42 @@ test("test_core_refresh_batches_supported_widgets_and_falls_back_per_target", as
 		true,
 	);
 });
+
+test("test_filter_bar_loads_with_loader_route_attribute_and_exposes_route_getter", async (t) => {
+	createBrowser(t, {
+		html: `<div id="filter-bar" lp-component data-default="FilterBar">
+			<div data-widget="FilterBar" data-key="proj-1" data-kind="task">
+				<div data-role="saved-anchor">
+					<button type="button" data-role="saved-trigger"></button>
+					<div data-role="saved-popover"></div>
+				</div>
+				<div data-role="add-anchor">
+					<button type="button" data-role="add-trigger"></button>
+					<div data-role="add-popover"></div>
+				</div>
+				<div data-role="chips"></div>
+				<div data-role="bar-actions">
+					<span data-role="match-status"></span>
+					<button type="button" data-role="clear-filters"></button>
+				</div>
+			</div>
+		</div>`,
+	});
+	const { loadWidget } = await import("../../src/script/widgets/loader.ts");
+	const elt = document.querySelector("#filter-bar");
+	const component = {
+		elt,
+		key: "proj-1",
+		kind: "task",
+		readonly: false,
+		view: {
+			key: "proj-1",
+			elt: document.body,
+			components: [],
+			successfulResponse: (response) => Boolean(response?.ok),
+		},
+	};
+	const widget = await loadWidget(component, "FilterBar");
+	assert.equal(widget.refreshScope, "collection");
+	assert.equal(widget.route, null);
+});
