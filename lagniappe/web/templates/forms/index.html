@@ -17,6 +17,15 @@
               title="Table controls">
         {{ render_icon("column") }}
       </button>
+      <button type="button"
+              class="{{ styles.nav.desktopButton }}"
+              data-kind="default"
+              lp-show="table:TableVisibility"
+              data-toggle="true"
+              aria-label="Choose visible columns"
+              title="Choose visible columns">
+        {{ render_icon("column") }}
+      </button>
       {% if Resource.FORMS.allowed(Action.CREATE) %}
         <button type="button"
                 class="{{ styles.nav.button }}"

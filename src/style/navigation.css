@@ -211,7 +211,7 @@ nav[data-role="page-header"] [data-role="title"] {
 	display: none;
 }
 
-/* @style nav.button nav.mobileButton */
+/* @style nav.button nav.mobileButton nav.desktopButton */
 [data-role="actions"] {
 	align-items: center;
 	align-self: flex-start;
@@ -231,6 +231,10 @@ nav[data-role="page-header"] [data-role="title"] {
 			&.mobile {
 				display: none;
 			}
+			&.desktop {
+				display: inline-grid;
+				place-items: center;
+			}
 			&:hover,
 			&:focus-visible {
 				color: var(--kind-dark);
@@ -240,10 +244,13 @@ nav[data-role="page-header"] [data-role="title"] {
 				outline-width: 2px;
 			}
 		}
-		@media (max-width: 640px) {
+		@media (max-width: 639.98px) {
 			&.mobile {
 				display: inline-grid;
 				place-items: center;
+			}
+			&.desktop {
+				display: none;
 			}
 		}
 	}

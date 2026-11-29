@@ -59,7 +59,10 @@
             </button>
           </div>
         </div>
-        <div class="{{ styles.table.cardFrame }}" data-kind="task">
+        <div class="{{ styles.table.cardFrame }}"
+             data-kind="task"
+             data-role="table-scroll"
+             data-overflow-x="false">
           {{ table(none, tasks_index, table_id="project-tasks-table", card=True) }}
         </div>
       </div>

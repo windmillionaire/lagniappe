@@ -1321,6 +1321,12 @@ nav:
     surfaces: [server]
     hooks: [action-icon-button, mobile]
     css: [src/style/buttons.css, src/style/navigation.css]
+  desktopButton:
+    classes: action-icon-button size-7 transition-colors duration-100 desktop
+    intent: navigation action shown only in the desktop layout
+    surfaces: [server]
+    hooks: [action-icon-button, desktop]
+    css: [src/style/buttons.css, src/style/navigation.css]
   bar:
     wrapper:
       classes: fixed top-0 z-50 w-full bg-page-default
@@ -1525,6 +1531,7 @@ table:
     classes: min-w-0 overflow-x-auto max-w-full sm:rounded-md sm:border sm:border-kind-default sm:bg-white sm:px-2
     intent: bordered scrollable container framing a card-hosted index table on desktop without double-bordering mobile cards
     surfaces: [server]
+    css: [src/style/tables.css]
   embedded:
     classes: w-full table-auto border-collapse divide-y divide-base-light/60 sm:text-sm min-w-max bg-white
     intent: embedded presentation within table

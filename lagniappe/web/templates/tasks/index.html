@@ -7,7 +7,7 @@
 {% macro view_header() %}
   <nav class="{{ styles.layout.view.title }} {{ styles.index.header.iconContext }}" data-role="page-header">
     <span data-role="title">Active Tasks</span>
-    <div data-role="actions" class="sm:pr-3">
+    <div data-role="actions">
       <button type="button"
               class="{{ styles.nav.mobileButton }}"
               data-kind="default"
@@ -15,6 +15,13 @@
               data-toggle="true"
               aria-label="Table controls"
               title="Table controls">{{ render_icon("column") }}</button>
+      <button type="button"
+              class="{{ styles.nav.desktopButton }}"
+              data-kind="default"
+              lp-show="table:TableVisibility"
+              data-toggle="true"
+              aria-label="Choose visible columns"
+              title="Choose visible columns">{{ render_icon("column") }}</button>
       {% if Resource.TASKS.allowed(Action.EDIT) %}
         <button type="button"
                 class="{{ styles.nav.button }}"

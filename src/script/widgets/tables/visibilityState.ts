@@ -80,17 +80,35 @@ export class TableVisibilityState {
 		const saved = localStorage.getItem(`columns-${this.view.hash}`);
 		try {
 			const parsed: unknown = saved ? JSON.parse(saved) : null;
-			this.hiddenColumns =
+			if (
 				Array.isArray(parsed) &&
-				parsed.every((index) => typeof index === "number")
-					? parsed
-					: this.defaultHiddenColumns();
+				parsed.every((field): field is string => typeof field === "string") &&
+				(parsed.length === 0 ||
+					parsed.some((field) => this.columnIndexes.has(field)))
+			) {
+				const visible = new Set(parsed);
+				this.hiddenColumns = this.columns
+					.filter((column) => !visible.has(column.field))
+					.map((column) => this.columnIndexes.get(column.field))
+					.filter((index): index is number => index !== undefined);
+			} else {
+				this.hiddenColumns = this.defaultHiddenColumns();
+			}
 		} catch {
 			this.hiddenColumns = this.defaultHiddenColumns();
 		}
 		this.apply();
 		this.view.elt.addEventListener("toggle-column-visibility", this._toggle);
 		return this;
+	}
+
+	_persistedVisibleColumns(): string[] {
+		return this.columns
+			.map((column) => column.field)
+			.filter((field) => {
+				const index = this.columnIndexes.get(field);
+				return index !== undefined && !this.hiddenColumns.includes(index);
+			});
 	}
 
 	get visibleColumns() {
@@ -168,7 +186,7 @@ export class TableVisibilityState {
 		if (persist) {
 			localStorage.setItem(
 				`columns-${this.view.hash}`,
-				JSON.stringify(this.hiddenColumns),
+				JSON.stringify(this._persistedVisibleColumns()),
 			);
 		}
 		if (!this.stylesheet) {

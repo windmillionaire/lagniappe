@@ -36,6 +36,8 @@ export default class EntityIndex extends Core {
 	declare _tableLoadingToken: number;
 	declare _tableScrollObserver?: ResizeObserver | null;
 	declare _tableScrollSyncFrame?: number | null;
+	declare _tableScrollWrapper?: HTMLElement | null;
+	declare _onTableScroll?: (() => void) | null;
 	declare _onTableVisibilityToggle?: () => void;
 
 	constructor(node: ViewRoot) {
@@ -48,6 +50,8 @@ export default class EntityIndex extends Core {
 		this._tableLoadingToken = 0;
 		this._tableScrollObserver = null;
 		this._tableScrollSyncFrame = null;
+		this._tableScrollWrapper = null;
+		this._onTableScroll = null;
 	}
 
 	async init() {
@@ -152,10 +156,19 @@ export default class EntityIndex extends Core {
 			"toggle-column-visibility",
 			this._onTableVisibilityToggle,
 		);
+		const wrapper = table.elt.closest<HTMLElement>(
+			"[data-role='table-scroll']",
+		);
+		if (wrapper) {
+			this._tableScrollWrapper = wrapper;
+			this._onTableScroll = () => {
+				this._syncTableScrolledX(wrapper);
+			};
+			wrapper.addEventListener("scroll", this._onTableScroll, {
+				passive: true,
+			});
+		}
 		if (typeof ResizeObserver !== "undefined") {
-			const wrapper = table.elt.closest<HTMLElement>(
-				"[data-role='table-scroll']",
-			);
 			this._tableScrollObserver = new ResizeObserver(() => {
 				if (!this._destroyed) this._scheduleTableScrollOverflow(table.elt);
 			});
@@ -511,6 +524,16 @@ export default class EntityIndex extends Core {
 		});
 	}
 
+	_syncTableScrolledX(wrapper: HTMLElement) {
+		const scrolled =
+			wrapper.dataset.overflowX === "true" && wrapper.scrollLeft > 0
+				? "true"
+				: "false";
+		if (wrapper.dataset.scrolledX !== scrolled) {
+			wrapper.dataset.scrolledX = scrolled;
+		}
+	}
+
 	_syncTableScrollOverflow(tableElt: HTMLElement) {
 		const wrapper = tableElt.closest<HTMLElement>("[data-role='table-scroll']");
 		if (!wrapper) return;
@@ -522,6 +545,7 @@ export default class EntityIndex extends Core {
 		if (wrapper.dataset.overflowX !== next) {
 			wrapper.dataset.overflowX = next;
 		}
+		this._syncTableScrolledX(wrapper);
 	}
 
 	_scheduleTableLoading(tableElt: HTMLElement) {
@@ -626,6 +650,14 @@ export default class EntityIndex extends Core {
 		}
 		this._tableScrollObserver?.disconnect();
 		this._tableScrollObserver = null;
+		if (this._tableScrollWrapper && this._onTableScroll) {
+			this._tableScrollWrapper.removeEventListener(
+				"scroll",
+				this._onTableScroll,
+			);
+		}
+		this._tableScrollWrapper = null;
+		this._onTableScroll = null;
 		if (this._tableScrollSyncFrame != null) {
 			cancelAnimationFrame(this._tableScrollSyncFrame);
 			this._tableScrollSyncFrame = null;

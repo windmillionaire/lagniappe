@@ -150,7 +150,9 @@ test("test_command_copy_falls_back_when_clipboard_is_unavailable", async (t) => 
 });
 
 test("test_column_visibility_state_applies_before_lazy_panel", async (t) => {
-	const storage = new Map([["columns-tasks", "[2]"]]);
+	const storage = new Map([
+		["columns-tasks", JSON.stringify(["name", "owner"])],
+	]);
 	let toggleListener = null;
 	const unrelatedStyle = {};
 	class CSSStyleSheet {
@@ -172,7 +174,7 @@ test("test_column_visibility_state_applies_before_lazy_panel", async (t) => {
 	const { TableVisibilityState } = await import(
 		"../../src/script/widgets/tables/visibilityState.ts"
 	);
-	const headers = ["name", "status", "owner"].map((column) => ({
+	const headers = ["name", "status", "owner", "form-extra"].map((column) => ({
 		dataset: { column },
 	}));
 	const component = {
@@ -194,20 +196,44 @@ test("test_column_visibility_state_applies_before_lazy_panel", async (t) => {
 		component,
 		view,
 		selected: [],
-		columns: headers.map(({ dataset }) => ({
-			field: dataset.column,
-			selected: true,
-		})),
+		columns: [
+			{ field: "name", selected: true },
+			{ field: "status", selected: true },
+			{ field: "owner", selected: true },
+			{ field: "form-extra", selected: false },
+		],
 	}).init();
 	const stylesheet = document.adoptedStyleSheets[1];
 	assert.equal(stylesheet.textContent.includes("nth-child(2)"), true);
+	assert.equal(stylesheet.textContent.includes("nth-child(4)"), true);
 	assert.deepEqual(state.visibleColumns, ["name", "owner"]);
 	toggleListener({ detail: { active: true, column: "status" } });
-	assert.equal(stylesheet.textContent, "");
-	assert.equal(storage.get("columns-tasks"), "[]");
+	assert.equal(stylesheet.textContent.includes("nth-child(2)"), false);
+	assert.equal(stylesheet.textContent.includes("nth-child(4)"), true);
+	assert.equal(
+		storage.get("columns-tasks"),
+		JSON.stringify(["name", "status", "owner"]),
+	);
 	state.destroy();
 	assert.deepEqual(document.adoptedStyleSheets, [unrelatedStyle]);
 	assert.equal(toggleListener, null);
+
+	storage.set("columns-legacy", JSON.stringify([1, 3]));
+	const legacyView = { ...view, hash: "legacy" };
+	const legacyState = new TableVisibilityState({
+		component,
+		view: legacyView,
+		selected: ["name"],
+		columns: [
+			{ field: "name", selected: true },
+			{ field: "status", selected: false },
+			{ field: "owner", selected: false },
+			{ field: "form-extra", selected: false },
+		],
+	}).init();
+	assert.deepEqual(legacyState.visibleColumns, ["name"]);
+	assert.equal(storage.get("columns-legacy"), JSON.stringify(["name"]));
+	legacyState.destroy();
 });
 
 test("test_page_photo_initializes_only_when_selected_or_visible", async (t) => {

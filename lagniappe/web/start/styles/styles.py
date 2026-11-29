@@ -404,6 +404,7 @@ STYLES = {
 	"nav": {
 		"button": "action-icon-button size-7 transition-colors duration-100",
 		"mobileButton": "action-icon-button size-7 transition-colors duration-100 mobile",
+		"desktopButton": "action-icon-button size-7 transition-colors duration-100 desktop",
 		"bar": {
 			"wrapper": "fixed top-0 z-50 w-full bg-page-default",
 			"contents": "mx-auto px-4 sm:px-6 lg:px-8 flex h-16 items-center justify-between w-full"

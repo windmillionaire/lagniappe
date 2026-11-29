@@ -833,10 +833,16 @@ test("test_entity_index_syncs_table_scroll_overflow_attribute", async (t) => {
 		tableWidth = 1120;
 		view._syncTableScrollOverflow(tableElt);
 		assert.equal(wrapper.dataset.overflowX, "true");
+		assert.equal(wrapper.dataset.scrolledX, "false");
+
+		wrapper.scrollLeft = 48;
+		view._syncTableScrolledX(wrapper);
+		assert.equal(wrapper.dataset.scrolledX, "true");
 
 		view.mobile = true;
 		view._syncTableScrollOverflow(tableElt);
 		assert.equal(wrapper.dataset.overflowX, "false");
+		assert.equal(wrapper.dataset.scrolledX, "false");
 
 		view.mobile = false;
 		tableWidth = 800;

@@ -32,6 +32,13 @@
               data-toggle="true"
               aria-label="Table controls"
               title="Table controls">{{ render_icon("column") }}</button>
+      <button type="button"
+              class="{{ styles.nav.desktopButton }}"
+              data-kind="default"
+              lp-show="table:TableVisibility"
+              data-toggle="true"
+              aria-label="Choose visible columns"
+              title="Choose visible columns">{{ render_icon("column") }}</button>
       {{ public_users_toggle() }}
       {% if Resource.USER_GROUPS.allowed(Action.VIEW) %}
         <button type="button"

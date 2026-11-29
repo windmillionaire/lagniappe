@@ -231,7 +231,7 @@
 	--action-offset-y: 0;
 }
 
-/* @style nav.button nav.mobileButton toggle.container toggle.plain */
+/* @style nav.button nav.mobileButton nav.desktopButton toggle.container toggle.plain */
 .action-icon-button .icon {
 	grid-area: 1 / 1;
 }

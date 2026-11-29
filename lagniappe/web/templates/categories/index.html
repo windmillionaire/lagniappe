@@ -42,6 +42,13 @@
               data-toggle="true"
               aria-label="Table controls"
               title="Table controls">{{ render_icon("column") }}</button>
+      <button type="button"
+              class="{{ styles.nav.desktopButton }}"
+              data-kind="default"
+              lp-show="table:TableVisibility"
+              data-toggle="true"
+              aria-label="Choose visible columns"
+              title="Choose visible columns">{{ render_icon("column") }}</button>
       {% if can_edit %}
         <button type="button"
                 class="{{ styles.nav.button }}"

@@ -65,19 +65,7 @@
         {% if not parent.table.embedded %}
           <th scope="col"
               class="{{ styles.table.cell.action }}"
-              data-column="selector">
-            {% if not card %}
-              <button type="button"
-                      class="{{ styles.toggle.container }} inline-grid"
-                      lp-show="{{ resolved_id }}:TableVisibility"
-                      data-toggle="true"
-                      data-kind="default"
-                      aria-label="Choose visible columns"
-                      title="Choose visible columns">
-                {{ render_icon("column") }}
-              </button>
-            {% endif %}
-          </th>
+              data-column="selector"></th>
         {% endif %}
       </tr>
       <tr data-widget="TableVisibility" data-visible="false"></tr>
