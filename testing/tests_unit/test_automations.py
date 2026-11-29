@@ -755,3 +755,42 @@ def test_build_automation_email_includes_created_note_bodies():
     assert "Daily Home Note — 1:40 PM PST" in text_body
     assert "Notes created" in html_body
     assert "Daily Home Note — 1:40 PM PST" in html_body
+
+
+def test_search_nearby_places_text_query_uses_search_text_and_allowlist_drops_generic_store(
+    monkeypatch,
+):
+    from lagniappe.core.tools.services import places as places_service
+
+    assert "store" not in places_service.PUBLIC_NEARBY_PLACE_TYPES
+    assert "convenience_store" in places_service.PUBLIC_NEARBY_PLACE_TYPES
+    assert len(places_service.PUBLIC_NEARBY_PLACE_TYPES) <= 50
+
+    seen_calls: list[tuple[str, dict]] = []
+
+    def fake_request(_method, path, **kwargs):
+        seen_calls.append((path, dict(kwargs.get("data") or {})))
+        return {
+            "places": [
+                {
+                    "id": "p-corner",
+                    "displayName": {"text": "Webster Corner Market"},
+                    "formattedAddress": "1413 Webster St, Oakland, CA",
+                    "primaryTypeDisplayName": {"text": "Convenience Store"},
+                    "location": {"latitude": 37.8044, "longitude": -122.2711},
+                }
+            ]
+        }
+
+    monkeypatch.setattr(places_service, "_request_places_json", fake_request)
+    results = places_service.search_nearby_places(
+        37.8044, -122.2712, radius_meters=100.0, query="corner market"
+    )
+    assert len(seen_calls) == 1
+    path, body = seen_calls[0]
+    assert path == "v1/places:searchText"
+    assert body["textQuery"] == "corner market"
+    assert body["rankPreference"] == "DISTANCE"
+    assert body["locationBias"]["circle"]["radius"] == 250.0
+    assert "includedTypes" not in body
+    assert results[0]["name"] == "Webster Corner Market"

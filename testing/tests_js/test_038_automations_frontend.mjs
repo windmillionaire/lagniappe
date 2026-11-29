@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import esmock from "esmock";
 import { createBrowser } from "../utility/js/environment.mjs";
 
 test("test_voice_capture_mime_normalization_and_timer_formatting", async (t) => {
@@ -217,4 +218,103 @@ test("test_direct_upload_route_does_not_double_suffix", async (t) => {
 		directUpload.route("/tools/ai/direct-upload"),
 		"/tools/ai/direct-upload",
 	);
+});
+
+test("test_nearby_place_picker_refine_search_requeries_with_hint", async (t) => {
+	createBrowser(t, { html: '<div id="capture" hidden></div>' });
+	const queries = [];
+	const { openInlineCapture } = await esmock.strict(
+		"../../src/script/shared/automationCapture.ts",
+		{
+			"../../src/script/shared/locationCapture.ts": {
+				captureHighAccuracyLocation: async () => ({
+					latitude: 37.8044,
+					longitude: -122.2712,
+					accuracy: 25,
+				}),
+				classifyLocationPrecision: () => "precise",
+				formatDistanceMeters: (m) => (m == null ? "" : `${Math.round(m)} m`),
+				fetchNearbyPlaces: async (_route, _coords, query) => {
+					queries.push(query ?? null);
+					if (query === "market") {
+						return [
+							{
+								id: "p-2",
+								name: "Howden Market",
+								address: "1701 Webster St, Oakland, CA",
+								primary_type: "Grocery Store",
+								distance_m: 18,
+								website: "",
+								latitude: 37.8045,
+								longitude: -122.2711,
+							},
+						];
+					}
+					return [
+						{
+							id: "p-1",
+							name: "Wrong Spot A",
+							address: "1411 Webster St, Oakland, CA",
+							primary_type: "Cafe",
+							distance_m: 12,
+							website: "",
+							latitude: 37.8044,
+							longitude: -122.2712,
+						},
+						{
+							id: "p-3",
+							name: "Wrong Spot B",
+							address: "1415 Webster St, Oakland, CA",
+							primary_type: "Restaurant",
+							distance_m: 15,
+							website: "",
+							latitude: 37.8044,
+							longitude: -122.2712,
+						},
+					];
+				},
+			},
+		},
+	);
+
+	const container = document.getElementById("capture");
+	let submitted = null;
+	const handle = openInlineCapture({
+		container,
+		inputs: ["location"],
+		textPlaceholder: "",
+		nearbyRoute: "/automations/nearby-places",
+		directUploadRoute: "/automations/direct-upload",
+		onSubmit: async (payload) => {
+			submitted = payload;
+		},
+		onCancel: () => {},
+	});
+	t.after(() => handle.cancel());
+
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	assert.deepEqual(queries, [null]);
+
+	const toggle = container.querySelector(
+		"[data-role='location-search-toggle']",
+	);
+	assert.ok(toggle);
+	toggle.click();
+
+	const input = container.querySelector("[data-role='location-search-input']");
+	const form = container.querySelector("[data-role='location-search-form']");
+	assert.ok(input && form);
+	input.value = "market";
+	form.dispatchEvent(new window.Event("submit", { cancelable: true }));
+
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	assert.deepEqual(queries, [null, "market"]);
+	const refinedBtn = Array.from(container.querySelectorAll("button")).find(
+		(btn) => btn.textContent?.includes("Howden Market"),
+	);
+	assert.ok(refinedBtn);
+	refinedBtn.click();
+
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	assert.equal(submitted?.place?.name, "Howden Market");
 });

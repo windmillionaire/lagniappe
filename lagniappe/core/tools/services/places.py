@@ -428,18 +428,34 @@ PUBLIC_NEARBY_PLACE_TYPES: tuple[str, ...] = (
     "zoo",
     "aquarium",
     # Shopping & retail
-    "store",
     "shopping_mall",
     "book_store",
     "grocery_store",
     "supermarket",
+    "convenience_store",
     "market",
+    "liquor_store",
+    "gift_shop",
+    "clothing_store",
+    "hardware_store",
+    "home_goods_store",
+    "pet_store",
+    "sporting_goods_store",
+    "department_store",
+    "pharmacy",
     # Sports, lodging, community & transit
     "gym",
     "stadium",
     "hotel",
     "place_of_worship",
     "transit_station",
+)
+
+
+_NEARBY_FIELD_MASK = (
+    "places.id,places.displayName,places.formattedAddress,"
+    "places.primaryTypeDisplayName,places.types,places.location,"
+    "places.websiteUri"
 )
 
 
@@ -467,11 +483,7 @@ def _fetch_nearby_places_raw(
         "v1/places:searchNearby",
         operation="search_nearby_places",
         policy=PLACES_NEARBY_POLICY,
-        field_mask=(
-            "places.id,places.displayName,places.formattedAddress,"
-            "places.primaryTypeDisplayName,places.types,places.location,"
-            "places.websiteUri"
-        ),
+        field_mask=_NEARBY_FIELD_MASK,
         data=body,
     )
     if payload is None:
@@ -483,14 +495,50 @@ def _fetch_nearby_places_raw(
     return [item for item in raw_places if isinstance(item, dict)]
 
 
+def _fetch_nearby_places_by_text(
+    coords: dict[str, float],
+    *,
+    query: str,
+    radius_meters: float,
+    max_results: int,
+) -> list[dict[str, object]]:
+    body: dict[str, object] = {
+        "textQuery": query,
+        "maxResultCount": max_results,
+        "rankPreference": "DISTANCE",
+        "locationBias": {
+            "circle": {
+                "center": coords,
+                "radius": max(250.0, radius_meters),
+            }
+        },
+    }
+    payload = _request_places_json(
+        "POST",
+        "v1/places:searchText",
+        operation="search_nearby_places_text",
+        policy=PLACES_NEARBY_POLICY,
+        field_mask=_NEARBY_FIELD_MASK,
+        data=body,
+    )
+    if payload is None:
+        return []
+    raw_places = payload.get("places", [])
+    if not isinstance(raw_places, list):
+        _capture_contract_failure("search_nearby_places_text", "POST")
+        return []
+    return [item for item in raw_places if isinstance(item, dict)]
+
+
 def search_nearby_places(
     latitude: float,
     longitude: float,
     *,
     radius_meters: float = 150.0,
     max_results: int = 5,
+    query: str | None = None,
 ) -> list[dict[str, object]]:
-    """Find the closest public places around GPS coordinates using Places API (New)."""
+    """Find the closest places around GPS coordinates using Places API (New)."""
     coords = normalize_location_coordinates(
         {"latitude": latitude, "longitude": longitude}
     )
@@ -499,18 +547,27 @@ def search_nearby_places(
 
     clamped_radius = max(25.0, min(1500.0, float(radius_meters)))
     clamped_max = max(1, min(10, int(max_results)))
-    raw_places = _fetch_nearby_places_raw(
-        coords,
-        radius_meters=clamped_radius,
-        max_results=clamped_max,
-        included_types=PUBLIC_NEARBY_PLACE_TYPES,
-    )
-    if not raw_places:
+    cleaned_query = str(query or "").strip()[:120]
+    if cleaned_query:
+        raw_places = _fetch_nearby_places_by_text(
+            coords,
+            query=cleaned_query,
+            radius_meters=clamped_radius,
+            max_results=clamped_max,
+        )
+    else:
         raw_places = _fetch_nearby_places_raw(
             coords,
             radius_meters=clamped_radius,
             max_results=clamped_max,
+            included_types=PUBLIC_NEARBY_PLACE_TYPES,
         )
+        if not raw_places:
+            raw_places = _fetch_nearby_places_raw(
+                coords,
+                radius_meters=clamped_radius,
+                max_results=clamped_max,
+            )
 
     results: list[dict[str, object]] = []
     for item in raw_places:

@@ -365,11 +365,13 @@ def nearby_places() -> ResponseReturnValue:
     radius = 150.0
     if isinstance(accuracy, (int, float)) and not isinstance(accuracy, bool) and accuracy > 0:
         radius = max(75.0, min(500.0, float(accuracy) * 2.5))
+    query = str(payload.get("query") or "").strip()[:120] or None
     places = places_service.search_nearby_places(
         coords["latitude"],
         coords["longitude"],
         radius_meters=radius,
         max_results=5,
+        query=query,
     )
     return jsonify({"ok": True, "places": places, "coordinates": coords}), 200
 

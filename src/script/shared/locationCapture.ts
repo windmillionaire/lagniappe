@@ -102,12 +102,18 @@ export function captureHighAccuracyLocation(
 export async function fetchNearbyPlaces(
 	route: string,
 	coords: CapturedCoordinates,
+	query?: string,
 ): Promise<NearbyPlace[]> {
-	const response = await request.post<NearbyPlacesResponse>(route, {
+	const body: Record<string, unknown> = {
 		latitude: coords.latitude,
 		longitude: coords.longitude,
 		accuracy: coords.accuracy,
-	});
+	};
+	const cleaned = query?.trim();
+	if (cleaned) {
+		body.query = cleaned;
+	}
+	const response = await request.post<NearbyPlacesResponse>(route, body);
 	if (!response?.ok || !Array.isArray(response.places)) {
 		return [];
 	}

@@ -287,10 +287,21 @@ export function openInlineCapture(
 		}
 	};
 
-	const renderPlacePicker = (places: NearbyPlace[]) => {
+	let defaultFallbackAddress = "";
+
+	const renderPlacePicker = (
+		places: NearbyPlace[],
+		searchState: { query?: string; showSearch?: boolean } = {},
+	) => {
 		if (disposed) return;
 		container.innerHTML = "";
 		container.hidden = false;
+
+		const activeQuery = (searchState.query || "").trim();
+		const showSearch = Boolean(searchState.showSearch || activeQuery);
+		if (!defaultFallbackAddress && places[0]?.address) {
+			defaultFallbackAddress = places[0].address;
+		}
 
 		const accuracy = capturedCoords?.accuracy ?? null;
 		const precision = classifyLocationPrecision(accuracy);
@@ -356,6 +367,15 @@ export function openInlineCapture(
 			container.appendChild(nextWrap);
 		};
 
+		if (places.length === 0 && activeQuery) {
+			const emptyNote = document.createElement("p");
+			emptyNote.dataset.role = "location-search-empty";
+			emptyNote.className =
+				"rounded-md border border-base-light/50 bg-white px-2.5 py-2 text-base-medium";
+			emptyNote.textContent = `No nearby places matched “${activeQuery}”.`;
+			wrapper.appendChild(emptyNote);
+		}
+
 		for (const place of places) {
 			const btn = document.createElement("button");
 			btn.type = "button";
@@ -386,27 +406,111 @@ export function openInlineCapture(
 			wrapper.appendChild(btn);
 		}
 
+		let focusSearchInput: HTMLInputElement | null = null;
+		if (!showSearch) {
+			const searchToggle = document.createElement("button");
+			searchToggle.type = "button";
+			searchToggle.dataset.role = "location-search-toggle";
+			searchToggle.className =
+				"flex items-center justify-between gap-2 rounded-md border border-dashed border-base-light bg-white px-2.5 py-2 text-left font-semibold text-base-dark hover:border-base-dark cursor-pointer";
+			searchToggle.textContent = "None of these — search nearby";
+			searchToggle.addEventListener("click", () => {
+				renderPlacePicker(places, { showSearch: true });
+			});
+			wrapper.appendChild(searchToggle);
+		} else {
+			const searchForm = document.createElement("form");
+			searchForm.dataset.role = "location-search-form";
+			searchForm.className = "flex items-center gap-1.5";
+			const input = document.createElement("input");
+			input.type = "search";
+			input.dataset.role = "location-search-input";
+			input.value = activeQuery;
+			input.placeholder = "Name or type, e.g. market, coffee…";
+			input.setAttribute("aria-label", "Search nearby places");
+			input.className =
+				"min-w-0 flex-1 rounded-md border border-base-light bg-white px-2.5 py-1.5 text-xs text-base-dark focus:border-base-dark focus:outline-none";
+			const searchBtn = document.createElement("button");
+			searchBtn.type = "submit";
+			searchBtn.dataset.role = "location-search-submit";
+			searchBtn.textContent = "Search";
+			searchBtn.className =
+				"shrink-0 rounded-md bg-base-dark px-3 py-1.5 font-semibold text-white hover:bg-base-dark/90 cursor-pointer disabled:opacity-60";
+			searchForm.append(input, searchBtn);
+			searchForm.addEventListener("submit", (event) => {
+				event.preventDefault();
+				if (!capturedCoords) return;
+				const nextQuery = input.value.trim();
+				searchBtn.disabled = true;
+				searchBtn.textContent = "Searching…";
+				input.disabled = true;
+				void fetchNearbyPlaces(
+					nearbyRoute,
+					capturedCoords,
+					nextQuery || undefined,
+				)
+					.then((refined) => {
+						if (disposed) return;
+						renderPlacePicker(refined, {
+							query: nextQuery,
+							showSearch: true,
+						});
+					})
+					.catch(() => {
+						if (disposed) return;
+						searchBtn.disabled = false;
+						searchBtn.textContent = "Search";
+						input.disabled = false;
+					});
+			});
+			wrapper.appendChild(searchForm);
+			focusSearchInput = input;
+		}
+
 		// Street address / raw coordinates fallback
-		const fallbackBtn = document.createElement("button");
-		fallbackBtn.type = "button";
-		fallbackBtn.className =
-			"flex items-center justify-between gap-2 rounded-md border border-base-light/50 bg-white px-2.5 py-2 text-left text-base-medium hover:border-base-dark cursor-pointer";
 		const coordsLabel =
 			capturedCoords !== null
 				? `${capturedCoords.latitude.toFixed(4)}, ${capturedCoords.longitude.toFixed(4)}`
 				: "Current GPS coordinates";
-		const fallbackAddress = places[0]?.address || coordsLabel;
+		const fallbackAddress =
+			places[0]?.address || defaultFallbackAddress || coordsLabel;
+
+		if (activeQuery && places.length === 0) {
+			const customPlaceBtn = document.createElement("button");
+			customPlaceBtn.type = "button";
+			customPlaceBtn.dataset.role = "location-custom-hint";
+			customPlaceBtn.className =
+				"flex items-center justify-between gap-2 rounded-md border border-base-light/50 bg-white px-2.5 py-2 text-left font-semibold text-base-dark hover:border-base-dark cursor-pointer";
+			customPlaceBtn.textContent = `Use “${activeQuery}” at current location`;
+			customPlaceBtn.addEventListener("click", () =>
+				pickPlace({
+					name: activeQuery,
+					address: defaultFallbackAddress || "",
+					latitude: capturedCoords?.latitude,
+					longitude: capturedCoords?.longitude,
+				}),
+			);
+			wrapper.appendChild(customPlaceBtn);
+		}
+
+		const fallbackBtn = document.createElement("button");
+		fallbackBtn.type = "button";
+		fallbackBtn.className =
+			"flex items-center justify-between gap-2 rounded-md border border-base-light/50 bg-white px-2.5 py-2 text-left text-base-medium hover:border-base-dark cursor-pointer";
 		fallbackBtn.textContent = `Use coordinates / address (${fallbackAddress})`;
 		fallbackBtn.addEventListener("click", () =>
 			pickPlace({
 				name: fallbackAddress,
-				address: places[0]?.address || "",
+				address: places[0]?.address || defaultFallbackAddress || "",
 				latitude: capturedCoords?.latitude,
 				longitude: capturedCoords?.longitude,
 			}),
 		);
 		wrapper.appendChild(fallbackBtn);
 		container.appendChild(wrapper);
+		if (focusSearchInput && !activeQuery) {
+			focusSearchInput.focus();
+		}
 	};
 
 	container.innerHTML = "";
