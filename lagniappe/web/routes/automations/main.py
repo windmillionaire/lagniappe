@@ -24,10 +24,7 @@ from lagniappe.core.properties.automation import (
     normalize_schedule,
     normalize_trigger,
 )
-from lagniappe.core.tools.ai.auto_execute import (
-    can_auto_execute_onsite_plan,
-    user_auto_execute_enabled,
-)
+from lagniappe.core.tools.ai.auto_execute import can_auto_execute_onsite_plan
 from lagniappe.core.tools.ai.automations import draft_automation
 from lagniappe.core.tools.ai.reporting import uploads as report_uploads
 from lagniappe.core.tools.automations import runner as automation_runner
@@ -99,14 +96,8 @@ def _validate_automation_fields(
         raise PermissionError(
             "AI Create access is required for workspace-changing automations."
         )
-    if execution_mode == "auto_execute":
-        auto_ok = (
-            user_auto_execute_enabled(user)
-            if trigger != "manual"
-            else can_auto_execute_onsite_plan(user)
-        )
-        if not auto_ok:
-            execution_mode = "review"
+    if execution_mode == "auto_execute" and not can_auto_execute_onsite_plan(user):
+        execution_mode = "review"
 
     delivery = normalize_delivery(
         payload.get("delivery") if "delivery" in payload else (existing.delivery if existing else None)
@@ -164,7 +155,7 @@ def view(key: str) -> ResponseReturnValue:
         can_ask_ai=user.access(AI.ASK),
         can_create_ai=user.access(AI.CREATE),
         can_auto_manual=can_auto_execute_onsite_plan(user),
-        can_auto_scheduled=user_auto_execute_enabled(user) and user.access(AI.CREATE),
+        can_auto_scheduled=can_auto_execute_onsite_plan(user),
         email_available=automation_email_available(),
     )
 

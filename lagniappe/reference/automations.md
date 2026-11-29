@@ -50,4 +50,4 @@ Manual automations run whenever you press their Play button on Home or **Run now
 
 - **Auto-run safe changes** applies low-risk workspace updates automatically when permitted by your account and site settings (form schema edits and flagged actions still pause for review). **Review plan first** saves a reviewable proposal in the automation's history, and **Answer only** saves read-only answers or digests.
 - **Ask** access allows read-only automations; **Create** access is required to draft or execute workspace changes. Ordinary record permissions apply to every run.
-- Each automation's detail page keeps the **20 most recent completed runs** while preserving any run waiting for review; use **Clear history** to remove older completed runs manually. See [Create a Plan](/help/ai_tools) for how proposals, execution, and undo work.
+- Each automation's detail page keeps the **20 most recent completed runs** while automatically preserving any run waiting for review; use **Clear run history** or the per-run trash button to remove runs manually. See [Create a Plan](/help/ai_tools) for how proposals, execution, and undo work.

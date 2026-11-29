@@ -236,6 +236,18 @@
             {{ render_icon("notes", styles.icon.default) }}
             <span>Notes</span>
           </span>
+          <span class="ml-auto inline-flex items-center gap-1.5 group-data-[loading=true]/list-toggle:hidden"
+                data-role="notes-indicator"
+                {% if not home.notes.list %}hidden{% endif %}>
+            <span data-role="notes-unread-dot"
+                  aria-label="New note"
+                  title="New note"
+                  class="size-2 shrink-0 rounded-full bg-note-default"
+                  hidden></span>
+            <span data-role="notes-count"
+                  aria-live="polite"
+                  class="font-bold text-kind-default tabular-nums">{{ home.notes.list|length }}</span>
+          </span>
           <span class="{{ styles.home.loading }}"
                 aria-live="polite"
                 data-role="list-loading"

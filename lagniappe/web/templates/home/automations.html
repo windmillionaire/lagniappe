@@ -17,18 +17,34 @@
 
 {% macro automation_time_options(selected="08:00") %}
   {% set selected_str = selected or "08:00" %}
-  {% set seen = namespace(found=False) %}
+  {% set custom = namespace(inserted=False, valid=False, value=selected_str, label=selected_str) %}
+  {% if selected_str and ":" in selected_str %}
+    {% set parts = selected_str.split(":") %}
+    {% if parts|length == 2 %}
+      {% set sh = parts[0]|int %}
+      {% set sm = parts[1]|int %}
+      {% set ssuffix = "PM" if sh >= 12 else "AM" %}
+      {% set sh12 = (sh % 12) or 12 %}
+      {% set custom.valid = True %}
+      {% set custom.value = "%02d:%02d"|format(sh, sm) %}
+      {% set custom.label = "%d:%02d %s"|format(sh12, sm, ssuffix) %}
+    {% endif %}
+  {% endif %}
   {% for hour in range(24) %}
     {% for minute in (0, 30) %}
       {% set value = "%02d:%02d"|format(hour, minute) %}
-      {% if value == selected_str %}{% set seen.found = True %}{% endif %}
+      {% if custom.valid and not custom.inserted and custom.value < value %}
+        {% set custom.inserted = True %}
+        <option value="{{ custom.value }}" selected>{{ custom.label }}</option>
+      {% endif %}
+      {% if custom.valid and custom.value == value %}{% set custom.inserted = True %}{% endif %}
       {% set suffix = "PM" if hour >= 12 else "AM" %}
       {% set hour12 = (hour % 12) or 12 %}
-      <option value="{{ value }}" {% if value == selected_str %}selected{% endif %}>{{ hour12 }}:{{ "%02d"|format(minute) }} {{ suffix }}</option>
+      <option value="{{ value }}" {% if value == custom.value %}selected{% endif %}>{{ hour12 }}:{{ "%02d"|format(minute) }} {{ suffix }}</option>
     {% endfor %}
   {% endfor %}
-  {% if not seen.found and selected_str %}
-    <option value="{{ selected_str }}" selected>{{ selected_str }}</option>
+  {% if not custom.inserted and selected_str %}
+    <option value="{{ custom.value }}" selected>{{ custom.label }}</option>
   {% endif %}
 {% endmacro %}
 
@@ -391,6 +407,13 @@
       <a href="#"
          data-role="automation-feedback-link"
          class="shrink-0 font-semibold underline">View</a>
+      <button type="button"
+              data-role="automation-feedback-dismiss"
+              aria-label="Dismiss"
+              title="Dismiss"
+              class="inline-grid size-5 shrink-0 place-items-center rounded text-project-dark/70 hover:text-project-dark cursor-pointer">
+        {{ render_icon("close", "icon-sm") }}
+      </button>
     </div>
   </li>
 {% endmacro %}

@@ -195,23 +195,13 @@ class ReportAdapter(DeferredJobAdapter):
         from lagniappe.core.tools.ai.auto_execute import (
             can_auto_execute_onsite_plan,
             plan_requires_review,
-            user_auto_execute_enabled,
         )
         from lagniappe.core.tools.ai.reporting.execution.request import (
             request_execution,
         )
 
         actor = Entities.fetch_one(context.actor.key, request=Fetch.direct())
-        trigger_source = str(context.parameters.get("trigger_source") or "")
-        if getattr(report, "origin", "web") == "automation" and trigger_source == "scheduled":
-            allowed = bool(
-                user_auto_execute_enabled(actor)
-                and actor
-                and actor.access(AI.CREATE)
-            )
-        else:
-            allowed = can_auto_execute_onsite_plan(actor)
-        if not allowed:
+        if not can_auto_execute_onsite_plan(actor):
             return False
         pause_reason = plan_requires_review(report)
         if pause_reason:

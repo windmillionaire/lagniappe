@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from datetime import date, datetime, time
 
-from lagniappe.core.tools.dates import user_today
+from lagniappe.core.tools.dates import user_timezone, user_today
 from lagniappe.core.tools.files.html import render_markdown, strip_tags
 
 
@@ -22,6 +22,8 @@ def format_datetime(value: datetime | str | None, *, today: date | None = None) 
     elif isinstance(value, str):
         return value
 
+    if value.tzinfo is not None:
+        value = value.astimezone(user_timezone())
     time_str = value.strftime("%I:%M %p").lstrip("0")
     return f"{time_str}, {format_date(value, today=today)}"
 

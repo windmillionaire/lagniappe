@@ -415,6 +415,25 @@ async function startAuthenticatedLifecycle() {
 }
 
 function installNavMenu() {
+	const resetNavigatingState = (menu: HTMLElement) => {
+		const panel = menu.querySelector<HTMLElement>(
+			"[data-role='nav-menu-panel']",
+		);
+		if (!panel) return;
+		for (const item of panel.querySelectorAll<HTMLElement>(
+			"[role='menuitem']",
+		)) {
+			item.removeAttribute("aria-busy");
+			delete item.dataset.navigating;
+			item.classList.remove("bg-kind-bg", "opacity-50", "pointer-events-none");
+			const icon = item.querySelector<HTMLElement>(".icon[data-original-icon]");
+			if (icon) {
+				icon.dataset.icon = icon.dataset.originalIcon || "";
+				delete icon.dataset.originalIcon;
+			}
+		}
+	};
+
 	const setOpen = (menu: HTMLElement, open: boolean) => {
 		const trigger = menu.querySelector<HTMLButtonElement>(
 			"[data-role='nav-menu-trigger']",
@@ -423,6 +442,7 @@ function installNavMenu() {
 			"[data-role='nav-menu-panel']",
 		);
 		if (!trigger || !panel) return;
+		if (!open) resetNavigatingState(menu);
 		panel.hidden = !open;
 		trigger.setAttribute("aria-expanded", String(open));
 	};
@@ -434,6 +454,9 @@ function installNavMenu() {
 				setOpen(menu, false);
 			});
 	};
+
+	window.addEventListener("pageshow", closeOpenMenus);
+	window.addEventListener("pagehide", closeOpenMenus);
 
 	document.addEventListener("click", (event) => {
 		const target = event.target instanceof Element ? event.target : null;
@@ -451,6 +474,42 @@ function installNavMenu() {
 			const opening = Boolean(panel.hidden);
 			closeOpenMenus();
 			setOpen(menu, opening);
+			return;
+		}
+		const navLink = target?.closest<HTMLAnchorElement>(
+			"[data-role='nav-menu-panel'] a[role='menuitem']",
+		);
+		if (
+			navLink &&
+			!event.defaultPrevented &&
+			event.button === 0 &&
+			!event.metaKey &&
+			!event.ctrlKey &&
+			!event.shiftKey &&
+			!event.altKey &&
+			navLink.target !== "_blank"
+		) {
+			const panel = navLink.closest<HTMLElement>(
+				"[data-role='nav-menu-panel']",
+			);
+			if (panel) {
+				for (const item of panel.querySelectorAll<HTMLElement>(
+					"[role='menuitem']",
+				)) {
+					if (item === navLink) {
+						item.setAttribute("aria-busy", "true");
+						item.dataset.navigating = "true";
+						item.classList.add("bg-kind-bg");
+						const icon = item.querySelector<HTMLElement>(".icon");
+						if (icon && icon.dataset.icon !== "spinner") {
+							icon.dataset.originalIcon = icon.dataset.icon || "";
+							icon.dataset.icon = "spinner";
+						}
+					} else {
+						item.classList.add("opacity-50", "pointer-events-none");
+					}
+				}
+			}
 			return;
 		}
 		if (!target?.closest("[data-role='nav-menu']")) {

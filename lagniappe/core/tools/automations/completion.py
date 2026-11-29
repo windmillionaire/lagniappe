@@ -15,6 +15,7 @@ from lagniappe.core.entities.automation import (
 )
 from lagniappe.core.tools.ai.report_history import delete_report_record
 from lagniappe.core.tools.automations import scheduler as automation_scheduler
+from lagniappe.core.tools.database import agent_api as agent_api_store
 from lagniappe.core.tools.database import automations as database_automations
 from lagniappe.core.tools.email.automations import send_automation_email
 from lagniappe.core.tools.notifications import service as notification_service
@@ -99,7 +100,7 @@ def prune_automation_history(
     for stale in prunable[keep:]:
         try:
             outcome = delete_report_record(stale)
-            if outcome == "deleted":
+            if outcome == agent_api_store.PLAN_OPERATION_COMMITTED:
                 deleted += 1
         except Exception as error:
             exceptions.capture(

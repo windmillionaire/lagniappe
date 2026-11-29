@@ -151,10 +151,6 @@ def test_normalize_draft_enforces_entitlements_and_schedule_input_rules(monkeypa
         "lagniappe.core.tools.ai.automations.can_auto_execute_onsite_plan",
         lambda _u: False,
     )
-    monkeypatch.setattr(
-        "lagniappe.core.tools.ai.automations.user_auto_execute_enabled",
-        lambda _u: False,
-    )
     ask_only_user = SimpleNamespace(access=lambda tier: tier == AI.ASK)
 
     draft = _normalize_draft(
@@ -342,11 +338,16 @@ def test_clear_automation_history_deletes_needs_review_and_preserves_running(mon
         "fetch",
         lambda *args, **_kw: list(args),
     )
+    from lagniappe.core.tools.database import agent_api as agent_api_store
+
     deleted_keys: list[str] = []
     monkeypatch.setattr(
         automation_runner,
         "delete_report_record",
-        lambda rep: deleted_keys.append(rep.urlsafe_key) or "deleted",
+        lambda rep: (
+            deleted_keys.append(rep.urlsafe_key)
+            or agent_api_store.PLAN_OPERATION_COMMITTED
+        ),
     )
     monkeypatch.setattr(automation_runner.Entities, "save_root", Mock())
 
@@ -428,11 +429,13 @@ def test_prune_automation_history_preserves_needs_review_runs(monkeypatch):
         "fetch",
         lambda *rows, request: list(rows),
     )
+    from lagniappe.core.tools.database import agent_api as agent_api_store
+
     deleted_keys = []
 
     def fake_delete(rep):
         deleted_keys.append(rep.urlsafe_key)
-        return "deleted"
+        return agent_api_store.PLAN_OPERATION_COMMITTED
 
     monkeypatch.setattr(automation_completion, "delete_report_record", fake_delete)
 
@@ -478,7 +481,6 @@ def test_draft_automation_requests_uppercase_json_for_genai_cleanup(monkeypatch)
     )
     monkeypatch.setattr(ai_automations, "_compact_inventory", lambda _u: "{}")
     monkeypatch.setattr(ai_automations, "can_auto_execute_onsite_plan", lambda _u: True)
-    monkeypatch.setattr(ai_automations, "user_auto_execute_enabled", lambda _u: True)
     monkeypatch.setattr(ai_automations, "automation_email_available", lambda: False)
 
     captured_prompts = []
@@ -517,3 +519,132 @@ def test_automation_required_uses_owner_hash():
     assert automation.required == ["owner-hash-99"]
     automation.properties["requires"].update()
     assert automation.db["requires"] == ["owner-hash-99"]
+
+
+def test_scheduled_automation_allows_auto_execute_when_onsite_auto_execute_enabled(
+    monkeypatch,
+):
+    from lagniappe.core.tools.automations import runner as automation_runner
+
+    monkeypatch.setattr(
+        "lagniappe.core.tools.ai.automations.can_auto_execute_onsite_plan",
+        lambda _u: True,
+    )
+    monkeypatch.setattr(
+        "lagniappe.core.tools.automations.runner.can_auto_execute_onsite_plan",
+        lambda _u: True,
+    )
+    create_user = SimpleNamespace(
+        access=lambda tier: tier in (AI.ASK, AI.CREATE),
+        allow_auto_execute=False,
+    )
+    draft = _normalize_draft(
+        {
+            "title": "Daily 11:20 Home Note",
+            "prompt": "Add a Home note with the current time.",
+            "trigger": "daily",
+            "schedule": {"time": "11:20"},
+            "inputs": {"types": []},
+            "execution_mode": "auto_execute",
+            "delivery": {"notify": True, "email_self": False, "skip_if_empty": False},
+        },
+        create_user,
+        fallback_request="Daily 11:20 Home Note",
+    )
+    assert draft["execution_mode"] == "auto_execute"
+
+    automation = _make_automation(trigger="daily", execution_mode="auto_execute")
+    should_run, reason = automation_runner._resolve_auto_execute(
+        automation, create_user, trigger_source="scheduled"
+    )
+    assert should_run is True
+    assert reason is None
+
+
+def test_format_datetime_converts_utc_to_user_timezone(monkeypatch):
+    from zoneinfo import ZoneInfo
+    from lagniappe.web.start import formatters
+
+    monkeypatch.setattr(
+        formatters, "user_timezone", lambda: ZoneInfo("America/Los_Angeles")
+    )
+    utc_dt = datetime(2026, 11, 29, 19, 11, tzinfo=UTC)
+    assert (
+        formatters.format_datetime(utc_dt, today=datetime(2026, 11, 29).date())
+        == "11:11 AM, Nov 29"
+    )
+
+
+def test_search_nearby_places_filters_public_types_with_unfiltered_fallback(monkeypatch):
+    seen_bodies: list[dict[str, object]] = []
+
+    def fake_request(method, endpoint, *, data=None, **_kwargs):
+        seen_bodies.append(dict(data or {}))
+        if len(seen_bodies) == 1:
+            return {"places": []}
+        return {
+            "places": [
+                {
+                    "id": "fallback-1",
+                    "displayName": {"text": "Lakeside Office"},
+                    "formattedAddress": "1901 Harrison St, Oakland, CA",
+                    "location": {"latitude": 37.806, "longitude": -122.265},
+                }
+            ]
+        }
+
+    monkeypatch.setattr(places_service, "_request_places_json", fake_request)
+    results = places_service.search_nearby_places(37.806, -122.265)
+    assert len(seen_bodies) == 2
+    assert "includedTypes" in seen_bodies[0]
+    assert "park" in seen_bodies[0]["includedTypes"]
+    assert "includedTypes" not in seen_bodies[1]
+    assert results[0]["name"] == "Lakeside Office"
+
+
+def test_delete_automation_run_commits_and_recalculates_last_status(monkeypatch):
+    import json
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.automations import runner as automation_runner
+    from lagniappe.core.tools.database import agent_api as agent_api_store
+
+    automation = _make_automation()
+    automation.last_status = "needs_review"
+
+    report_ds_key = Key("automation", 1, "activity", 10, project="test-project")
+    raw = DatastoreEntity(key=report_ds_key)
+    raw.update(
+        {
+            "type": "report",
+            "name": "Voice Note",
+            "origin": "automation",
+            "parent": automation.key,
+            "process": json.dumps({"report": {"status": "ready"}}),
+        }
+    )
+    report = Entities.REPORT(raw)
+    report_key = report.urlsafe_key
+    automation.last_report_key = report_key
+
+    monkeypatch.setattr(
+        automation_runner.Entities,
+        "fetch_one",
+        lambda _k, **_kw: report,
+    )
+    monkeypatch.setattr(
+        automation_runner,
+        "delete_report_record",
+        lambda _r: agent_api_store.PLAN_OPERATION_COMMITTED,
+    )
+    monkeypatch.setattr(
+        automation_runner.database_automations,
+        "automation_reports",
+        lambda _k, limit=5: SimpleNamespace(results=[]),
+    )
+    monkeypatch.setattr(automation_runner.Entities, "fetch", lambda *a, **_kw: [])
+    monkeypatch.setattr(automation_runner.Entities, "save_root", Mock())
+
+    assert automation_runner.delete_automation_run(automation, report_key) is True
+    assert automation.last_status == "idle"
+    assert automation.last_report_key is None

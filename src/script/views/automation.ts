@@ -68,6 +68,13 @@ export default class AutomationView extends Entity {
 		return this.elt.querySelector<HTMLElement>("#history");
 	}
 
+	_initialTabId() {
+		return (
+			super._initialTabId() ||
+			(this.secondaryInTabs ? "history" : "configuration")
+		);
+	}
+
 	_reconcileSecondaryCard(secondary: ViewComponent, tabId: string) {
 		secondary.reconcile = () => {
 			if (this.secondaryInTabs) {
@@ -89,6 +96,8 @@ export default class AutomationView extends Entity {
 		super._tabChange(event);
 		const { subcomponent } = event.detail;
 		if (subcomponent.elt.dataset.tab !== "true") return;
+		this._showBanner("error", null);
+		this._showBanner("feedback", null);
 		if (this.mobile && subcomponent.name !== "configuration") {
 			this._toggleEdit(false);
 		}

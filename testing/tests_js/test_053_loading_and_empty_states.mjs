@@ -162,14 +162,107 @@ test("test_home_notes_empty_state_shows_hint_and_restores_on_last_delete", async
 	assert.equal(listElt.querySelector("li[data-role='empty']"), null);
 	assert.equal(listElt.querySelectorAll("li").length, 1);
 
-	// Deleting the last note restores the empty-state hint instead of hiding.
+	// Deleting the last note collapses the drawer instead of immediately flashing
+	// the empty-state hint, while keeping the hint ready if opened again later.
 	widget._commitRemoveItem(note);
-	assert.equal(listElt.dataset.visible, "true");
+	assert.equal(listElt.dataset.visible, "false");
+	assert.equal(widget.visible, false);
 	assert.match(
 		listElt.querySelector("li[data-role='empty']")?.textContent ?? "",
 		/No notes yet/,
 	);
 	assert.equal(synced, 1);
+
+	// Explicitly reopening Notes later when empty shows the hint again.
+	widget.visible = true;
+	component.active = widget;
+	widget.postreconcile();
+	assert.equal(listElt.dataset.visible, "true");
+	assert.ok(listElt.querySelector("li[data-role='empty']"));
+});
+
+test("test_home_notes_indicator_tracks_count_and_unread_dot", async (t) => {
+	createBrowser(t, {
+		html: `
+			<div id="home" data-user="user-1">
+				<div id="notes" lp-component>
+					<button type="button" lp-show="notes:HomeActivityList">
+						<span data-role="notes-indicator" hidden>
+							<span data-role="notes-unread-dot" hidden></span>
+							<span data-role="notes-count">0</span>
+						</span>
+					</button>
+					<ul data-widget="HomeActivityList" data-visible="false" loaded>
+						<li data-role="empty">No notes yet</li>
+					</ul>
+				</div>
+			</div>
+		`,
+	});
+	const store = new Map();
+	class Core {
+		constructor(element) {
+			this.elt = element;
+			this.components = {};
+			this.PollingCoordinator = null;
+		}
+		async prefetch() {}
+		async reconcilePollingSubscriptions() {}
+		destroy() {}
+	}
+	const { default: Home } = await esmock.strict(
+		"../../src/script/views/home.ts",
+		{
+			"../../src/script/shared/storage.ts": {
+				localStore: {
+					getJSON: (key) => (store.has(key) ? store.get(key) : null),
+					setJSON: (key, value) => {
+						store.set(key, value);
+						return true;
+					},
+				},
+			},
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (callback) => callback(),
+			},
+			"../../src/script/views/base/core.ts": { default: Core },
+		},
+	);
+	const view = new Home(document.querySelector("#home"));
+	t.after(() => view.destroy());
+
+	const list = document.querySelector("ul[data-widget='HomeActivityList']");
+	const indicator = document.querySelector("[data-role='notes-indicator']");
+	const countElt = document.querySelector("[data-role='notes-count']");
+	const dotElt = document.querySelector("[data-role='notes-unread-dot']");
+
+	// Empty state hides the indicator and unread dot.
+	view.syncNotesIndicator();
+	assert.equal(indicator.hidden, true);
+	assert.equal(dotElt.hidden, true);
+
+	// A new note arrives while collapsed: shows count=1 and unread dot.
+	list.innerHTML = `<li data-key="note-1">First note</li>`;
+	view.syncNotesIndicator({ markSeen: false });
+	assert.equal(indicator.hidden, false);
+	assert.equal(countElt.textContent, "1");
+	assert.equal(dotElt.hidden, false);
+
+	// Opening Notes clears the dot while keeping the quiet count.
+	view.syncNotesIndicator({ markSeen: true });
+	assert.equal(indicator.hidden, false);
+	assert.equal(countElt.textContent, "1");
+	assert.equal(dotElt.hidden, true);
+
+	// Refreshing with the same top note stays seen (no dot).
+	view.syncNotesIndicator({ markSeen: false });
+	assert.equal(dotElt.hidden, true);
+
+	// A newer note arrives at the top: count=2 and unread dot reappears.
+	list.innerHTML = `<li data-key="note-2">Second note</li><li data-key="note-1">First note</li>`;
+	view.syncNotesIndicator({ markSeen: false });
+	assert.equal(countElt.textContent, "2");
+	assert.equal(dotElt.hidden, false);
 });
 
 test("test_notifications_empty_popover_opens_for_zero_notifications", async (t) => {

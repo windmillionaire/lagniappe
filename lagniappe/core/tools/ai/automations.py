@@ -16,10 +16,7 @@ from lagniappe.core.properties.automation import (
     normalize_schedule,
     normalize_trigger,
 )
-from lagniappe.core.tools.ai.auto_execute import (
-    can_auto_execute_onsite_plan,
-    user_auto_execute_enabled,
-)
+from lagniappe.core.tools.ai.auto_execute import can_auto_execute_onsite_plan
 from lagniappe.core.tools.ai.core import ai_model
 from lagniappe.core.tools.ai.function_definitions.list_resources import (
     build_workspace_resource_inventory,
@@ -92,8 +89,7 @@ AUTOMATION_DRAFT_SCHEMA: dict[str, object] = {
 
 def _capability_summary(user: User) -> str:
     can_create = user.access(AI.CREATE)
-    can_auto_manual = can_auto_execute_onsite_plan(user)
-    can_auto_sched = user_auto_execute_enabled(user) and can_create
+    can_auto = can_auto_execute_onsite_plan(user)
     email_ready = automation_email_available()
     lines = [
         "Supported triggers: manual (Play button), daily, weekly (weekdays 0=Mon..6=Sun), monthly (day_of_month 1..28 or last_day_of_month=true). Local 24-hour HH:MM time.",
@@ -105,12 +101,12 @@ def _capability_summary(user: User) -> str:
         "Prompt style: write the saved `prompt` in plain, readable natural language describing the user's goal and relevant workspace Categories/Forms—never reference internal tool or function names.",
         (
             "Workspace mutations: ALLOWED (create/update/complete Pages, Tasks, Notes on Home or Pages, Page Documents, Projects, Categories, Forms, and Artifacts). "
-            "Use execution_mode='auto_execute' for single low-risk captures (like logging an idea, note, or place) when permitted, "
+            "Use execution_mode='auto_execute' for low-risk captures or routines (like logging an idea, note, or place) when permitted, "
             "'review' for multi-item recommendations or changes the user should approve first, or 'answer_only' for read-only digests."
             if can_create
             else "Workspace mutations: NOT ALLOWED for this user (AI.ASK only). Always set execution_mode='answer_only' and explain in unsupported_requests if they asked to create/edit workspace records."
         ),
-        f"Auto-execute allowed: manual={can_auto_manual}, scheduled={can_auto_sched}.",
+        f"Auto-execute allowed (manual and scheduled): {can_auto} (destructive or schema-changing proposals still pause for browser review).",
         (
             "Email delivery: ALLOWED to the automation creator only (delivery.email_self=true). "
             "Set delivery.skip_if_empty=true for alert-style checks (e.g., overdue tasks) so empty runs skip emailing."
@@ -192,17 +188,11 @@ def _normalize_draft(
         unsupported.append(
             "Your account has Ask AI access only; workspace changes were switched to Answer only."
         )
-    elif execution_mode == "auto_execute":
-        auto_ok = (
-            user_auto_execute_enabled(user)
-            if trigger != "manual"
-            else can_auto_execute_onsite_plan(user)
+    elif execution_mode == "auto_execute" and not can_auto_execute_onsite_plan(user):
+        execution_mode = "review"
+        unsupported.append(
+            "Automatic execution is currently disabled for your account or site; set to Review plan first."
         )
-        if not auto_ok:
-            execution_mode = "review"
-            unsupported.append(
-                "Automatic execution is currently disabled for your account or site; set to Review plan first."
-            )
 
     delivery = normalize_delivery(raw.get("delivery"))
     if delivery["email_self"] and not automation_email_available():

@@ -399,22 +399,69 @@ def _haversine_meters(
     return int(round(2.0 * earth_radius_m * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))))
 
 
-def search_nearby_places(
-    latitude: float,
-    longitude: float,
-    *,
-    radius_meters: float = 150.0,
-    max_results: int = 5,
-) -> list[dict[str, object]]:
-    """Find the closest named places around GPS coordinates using Places API (New)."""
-    coords = normalize_location_coordinates(
-        {"latitude": latitude, "longitude": longitude}
-    )
-    if not coords:
-        return []
+PUBLIC_NEARBY_PLACE_TYPES: tuple[str, ...] = (
+    # Food & drink
+    "restaurant",
+    "cafe",
+    "coffee_shop",
+    "bakery",
+    "bar",
+    "ice_cream_shop",
+    # Parks, outdoors & landmarks
+    "park",
+    "national_park",
+    "garden",
+    "plaza",
+    "hiking_area",
+    "playground",
+    "dog_park",
+    "botanical_garden",
+    "historical_landmark",
+    "cultural_landmark",
+    "tourist_attraction",
+    # Culture & entertainment
+    "museum",
+    "art_gallery",
+    "library",
+    "movie_theater",
+    "performing_arts_theater",
+    "zoo",
+    "aquarium",
+    # Shopping & retail
+    "store",
+    "shopping_mall",
+    "book_store",
+    "grocery_store",
+    "supermarket",
+    "market",
+    # Sports, lodging, community & transit
+    "gym",
+    "stadium",
+    "hotel",
+    "place_of_worship",
+    "transit_station",
+)
 
-    clamped_radius = max(25.0, min(1500.0, float(radius_meters)))
-    clamped_max = max(1, min(10, int(max_results)))
+
+def _fetch_nearby_places_raw(
+    coords: dict[str, float],
+    *,
+    radius_meters: float,
+    max_results: int,
+    included_types: tuple[str, ...] | None = None,
+) -> list[dict[str, object]]:
+    body: dict[str, object] = {
+        "maxResultCount": max_results,
+        "rankPreference": "DISTANCE",
+        "locationRestriction": {
+            "circle": {
+                "center": coords,
+                "radius": radius_meters,
+            }
+        },
+    }
+    if included_types:
+        body["includedTypes"] = list(included_types)
     payload = _request_places_json(
         "POST",
         "v1/places:searchNearby",
@@ -425,29 +472,48 @@ def search_nearby_places(
             "places.primaryTypeDisplayName,places.types,places.location,"
             "places.websiteUri"
         ),
-        data={
-            "maxResultCount": clamped_max,
-            "rankPreference": "DISTANCE",
-            "locationRestriction": {
-                "circle": {
-                    "center": coords,
-                    "radius": clamped_radius,
-                }
-            },
-        },
+        data=body,
     )
     if payload is None:
         return []
-
     raw_places = payload.get("places", [])
     if not isinstance(raw_places, list):
         _capture_contract_failure("search_nearby_places", "POST")
         return []
+    return [item for item in raw_places if isinstance(item, dict)]
+
+
+def search_nearby_places(
+    latitude: float,
+    longitude: float,
+    *,
+    radius_meters: float = 150.0,
+    max_results: int = 5,
+) -> list[dict[str, object]]:
+    """Find the closest public places around GPS coordinates using Places API (New)."""
+    coords = normalize_location_coordinates(
+        {"latitude": latitude, "longitude": longitude}
+    )
+    if not coords:
+        return []
+
+    clamped_radius = max(25.0, min(1500.0, float(radius_meters)))
+    clamped_max = max(1, min(10, int(max_results)))
+    raw_places = _fetch_nearby_places_raw(
+        coords,
+        radius_meters=clamped_radius,
+        max_results=clamped_max,
+        included_types=PUBLIC_NEARBY_PLACE_TYPES,
+    )
+    if not raw_places:
+        raw_places = _fetch_nearby_places_raw(
+            coords,
+            radius_meters=clamped_radius,
+            max_results=clamped_max,
+        )
 
     results: list[dict[str, object]] = []
     for item in raw_places:
-        if not isinstance(item, dict):
-            continue
         display_name = item.get("displayName")
         name = (
             str(display_name.get("text") or "").strip()

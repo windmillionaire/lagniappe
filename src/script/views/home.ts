@@ -56,10 +56,16 @@ export default class Home extends Core {
 		return user ? `home-open-sections:${user}` : "home-open-sections";
 	}
 
+	get _notesSeenStorageKey() {
+		const user = this.elt?.dataset?.user;
+		return user ? `home-notes-seen:${user}` : "home-notes-seen";
+	}
+
 	_initPollingSubscription() {}
 
 	async prefetch() {
 		await Promise.all([super.prefetch(), this._restoreOpenSections()]);
+		this.syncNotesIndicator({ markSeen: this._isSectionListOpen("notes") });
 		this._syncHomePollingSubscriptions();
 	}
 
@@ -239,6 +245,49 @@ export default class Home extends Core {
 		toggle?.setAttribute("aria-expanded", isOpen ? "true" : "false");
 		if (isOpen) this._openSections.add(sectionId);
 		else this._openSections.delete(sectionId);
+		if (sectionId === "notes") {
+			this.syncNotesIndicator({ markSeen: isOpen });
+		}
+	}
+
+	syncNotesIndicator({ markSeen = false }: { markSeen?: boolean } = {}) {
+		const list = this._sectionElement("notes")?.querySelector<HTMLElement>(
+			"[data-widget='HomeActivityList']",
+		);
+		const indicator = this.elt?.querySelector<HTMLElement>(
+			"[data-role='notes-indicator']",
+		);
+		const countElt = this.elt?.querySelector<HTMLElement>(
+			"[data-role='notes-count']",
+		);
+		const dotElt = this.elt?.querySelector<HTMLElement>(
+			"[data-role='notes-unread-dot']",
+		);
+		if (!list || !indicator || !countElt) return;
+
+		const items = Array.from(
+			list.querySelectorAll<HTMLElement>("li:not([data-role='empty'])"),
+		);
+		const count = items.length;
+		const latestKey = items[0]?.dataset.key || "";
+
+		countElt.textContent = String(count);
+		indicator.hidden = count === 0;
+
+		if (!dotElt) return;
+		if (count === 0) {
+			dotElt.hidden = true;
+			return;
+		}
+		if (markSeen) {
+			if (latestKey) {
+				localStore.setJSON(this._notesSeenStorageKey, latestKey);
+			}
+			dotElt.hidden = true;
+			return;
+		}
+		const seenKey = localStore.getJSON(this._notesSeenStorageKey);
+		dotElt.hidden = Boolean(latestKey && seenKey === latestKey);
 	}
 
 	_click(e?: MouseEvent) {
@@ -465,14 +514,28 @@ export default class Home extends Core {
 						typeof widget.ensureEmptyState === "function"
 					) {
 						widget.ensureEmptyState();
-						continue;
 					}
+					widget.disable?.(false);
+					widget.visible = false;
 					target.dataset.visible = "false";
+					if (component.active === widget) {
+						component.active = null;
+						component.elt.dataset.open = "false";
+					}
 					hidAny = true;
 				}
 			}
-			if (hidAny) this.syncHomeSectionState(component);
+			if (hidAny) {
+				const sectionId = component.name;
+				const wasOpen =
+					isHomeSectionId(sectionId) && this._openSections.has(sectionId);
+				this.syncHomeSectionState(component);
+				if (!this._suppressSectionPersist && wasOpen) {
+					this._persistOpenSections();
+				}
+			}
 		}
+		this.syncNotesIndicator({ markSeen: this._isSectionListOpen("notes") });
 	}
 
 	destroy() {

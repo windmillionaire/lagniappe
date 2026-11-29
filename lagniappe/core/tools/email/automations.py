@@ -39,8 +39,15 @@ def _created_entity_links(report: AIReport, base_url: str) -> list[tuple[str, st
             continue
         if record.get("status") != "complete":
             continue
-        url = str(record.get("url") or "").strip()
-        label = str(record.get("target_name") or record.get("summary") or "").strip()
+        entity_info = record.get("entity")
+        entity_map = entity_info if isinstance(entity_info, dict) else {}
+        url = str(record.get("url") or entity_map.get("url") or "").strip()
+        label = str(
+            record.get("target_name")
+            or entity_map.get("name")
+            or record.get("summary")
+            or ""
+        ).strip()
         if not url or not label:
             continue
         full_url = url if url.startswith("http") else f"{base_url}{url}"
@@ -64,6 +71,7 @@ def build_automation_email(
     automation_url = f"{root}/automations/{automation.urlsafe_key}"
 
     proposal = report.proposal if isinstance(report.proposal, dict) else {}
+    answer_html = str(proposal.get("answer_html") or "").strip()
     answer_md = str(proposal.get("answer_markdown") or "").strip()
     summary = str(proposal.get("summary") or report.summary or "").strip()
     body_markdown = answer_md or summary or "Automation run completed."
@@ -72,7 +80,7 @@ def build_automation_email(
     if report.status == "ready":
         subject = f"{subject} (Needs review)"
 
-    rendered_html = str(render_markdown(body_markdown))
+    rendered_html = answer_html or str(render_markdown(body_markdown))
     plain_content = strip_tags(rendered_html).strip() or body_markdown
     links = _created_entity_links(report, root)
 

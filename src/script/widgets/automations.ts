@@ -588,6 +588,10 @@ export class AutomationList extends BaseList {
 	declare _pollTimers: Map<string, ReturnType<typeof setTimeout>>;
 	declare _elapsedTimers: Map<string, ReturnType<typeof setInterval>>;
 	declare _runStartedAt: Map<string, number>;
+	declare _recentFeedback: Map<
+		string,
+		{ message: string; linkUrl: string | null }
+	>;
 	declare _clickBound: boolean;
 	declare _onClick: (event: MouseEvent) => void;
 
@@ -597,6 +601,7 @@ export class AutomationList extends BaseList {
 		this._pollTimers = new Map();
 		this._elapsedTimers = new Map();
 		this._runStartedAt = new Map();
+		this._recentFeedback = new Map();
 		this._clickBound = false;
 		this._onClick = this._handleClick.bind(this);
 	}
@@ -611,6 +616,7 @@ export class AutomationList extends BaseList {
 			this.component.elt.addEventListener("click", this._onClick);
 		}
 		this._resumeActivePolls();
+		this._restoreRecentFeedback();
 	}
 
 	postreconcile() {
@@ -619,6 +625,7 @@ export class AutomationList extends BaseList {
 			this.visible || this.component.active === this,
 		).toString();
 		this._resumeActivePolls();
+		this._restoreRecentFeedback();
 	}
 
 	destroy() {
@@ -637,11 +644,26 @@ export class AutomationList extends BaseList {
 		}
 		this._elapsedTimers.clear();
 		this._runStartedAt.clear();
+		this._recentFeedback.clear();
 	}
 
 	_handleClick(event: MouseEvent) {
 		const target = event.target as HTMLElement | null;
 		if (!target?.closest("[data-widget='AutomationList']")) return;
+		const dismiss = target.closest<HTMLButtonElement>(
+			"[data-role='automation-feedback-dismiss']",
+		);
+		if (dismiss) {
+			event.preventDefault();
+			const row = dismiss.closest<HTMLElement>("[data-role='automation-item']");
+			const key = row?.dataset.automationKey;
+			if (key) this._recentFeedback.delete(key);
+			const box = row?.querySelector<HTMLElement>(
+				"[data-role='automation-feedback']",
+			);
+			if (box) box.hidden = true;
+			return;
+		}
 		const btn = target.closest<HTMLButtonElement>(
 			"[data-role='automation-play']",
 		);
@@ -650,6 +672,16 @@ export class AutomationList extends BaseList {
 		if (!row) return;
 		event.preventDefault();
 		this._handlePlay(row, btn);
+	}
+
+	_restoreRecentFeedback() {
+		for (const [key, entry] of this._recentFeedback.entries()) {
+			const row = this.target.querySelector<HTMLElement>(
+				`[data-role='automation-item'][data-automation-key='${CSS.escape(key)}']`,
+			);
+			if (!row || row.dataset.status === "running") continue;
+			this._showRowFeedback(row, entry.message, entry.linkUrl, false);
+		}
 	}
 
 	_resumeActivePolls() {
@@ -713,6 +745,12 @@ export class AutomationList extends BaseList {
 	) {
 		const route = row.dataset.runRoute;
 		if (!route) return;
+		const key = row.dataset.automationKey;
+		if (key) this._recentFeedback.delete(key);
+		const feedbackBox = row.querySelector<HTMLElement>(
+			"[data-role='automation-feedback']",
+		);
+		if (feedbackBox) feedbackBox.hidden = true;
 		playBtn.setAttribute("aria-busy", "true");
 		playBtn.classList.add("pointer-events-none", "opacity-50");
 		row.dataset.status = "running";
@@ -922,7 +960,18 @@ export class AutomationList extends BaseList {
 		}
 	}
 
-	_showRowFeedback(row: HTMLElement, message: string, linkUrl: string | null) {
+	_showRowFeedback(
+		row: HTMLElement,
+		message: string,
+		linkUrl: string | null,
+		remember = true,
+	) {
+		if (remember && row.dataset.automationKey) {
+			this._recentFeedback.set(row.dataset.automationKey, {
+				message,
+				linkUrl,
+			});
+		}
 		const box = row.querySelector<HTMLElement>(
 			"[data-role='automation-feedback']",
 		);

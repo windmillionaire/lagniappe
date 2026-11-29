@@ -11,13 +11,11 @@ from lagniappe import CONFIG
 from lagniappe.core import exceptions
 from lagniappe.core.definitions import AI, Action, DeferredJobSpec, DeferredJobType, Fetch
 from lagniappe.core.entities import Entities
-from lagniappe.core.tools.ai.auto_execute import (
-    can_auto_execute_onsite_plan,
-    user_auto_execute_enabled,
-)
+from lagniappe.core.tools.ai.auto_execute import can_auto_execute_onsite_plan
 from lagniappe.core.tools.ai.report_history import delete_report_record
 from lagniappe.core.tools.automations import completion as automation_completion
 from lagniappe.core.tools.automations import scheduler as automation_scheduler
+from lagniappe.core.tools.database import agent_api as agent_api_store
 from lagniappe.core.tools.database import automations as database_automations
 from lagniappe.core.tools.dates import user_timezone
 from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
@@ -121,13 +119,6 @@ def _resolve_auto_execute(
     """Return (should_auto_execute, optional_downgrade_reason)."""
     if automation.execution_mode != "auto_execute":
         return False, None
-    if trigger_source == "scheduled":
-        if user_auto_execute_enabled(user) and user.access(AI.CREATE):
-            return True, None
-        return (
-            False,
-            "Paused for browser review because unattended automatic execution is disabled.",
-        )
     if can_auto_execute_onsite_plan(user):
         return True, None
     return (
@@ -345,7 +336,7 @@ def clear_automation_history(automation: Automation) -> int:
     for report in reports:
         if report.pending or report.status in {"pending", "running", "revising"}:
             continue
-        if delete_report_record(report) == "deleted":
+        if delete_report_record(report) == agent_api_store.PLAN_OPERATION_COMMITTED:
             deleted += 1
     if automation.last_status != "running":
         automation.last_status = "idle"
@@ -370,7 +361,7 @@ def delete_automation_run(automation: Automation, report_key: str) -> bool:
         return False
     if report.pending or report.status in {"pending", "running", "revising"}:
         raise exceptions.ValidationError("Cannot delete a run that is still in progress.")
-    if delete_report_record(report) != "deleted":
+    if delete_report_record(report) != agent_api_store.PLAN_OPERATION_COMMITTED:
         return False
 
     if automation.last_report_key == report.urlsafe_key and automation.last_status != "running":
