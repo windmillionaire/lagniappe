@@ -1,9 +1,16 @@
+import type { SelectBox } from "../elements/combobox/index.ts";
 import {
 	type AutomationRunPayload,
 	type InlineCaptureHandle,
 	openInlineCapture,
 } from "../shared/automationCapture.ts";
-import { createIcon } from "../shared/icons.ts";
+import {
+	initAutomationSelects,
+	readTriggerValue,
+	setActionButtonBusy,
+	setTriggerValue,
+	syncAutomationSelect,
+} from "../shared/automationForm.ts";
 import { request } from "../shared/request.ts";
 import Core from "./base/core.ts";
 
@@ -34,15 +41,26 @@ interface AutomationDraft {
 export default class AutomationView extends Core {
 	declare _activeCapture: InlineCaptureHandle | null;
 	declare _pollTimer: ReturnType<typeof setTimeout> | null;
+	declare _selects: SelectBox[];
+	declare _revising: boolean;
+	declare _saving: boolean;
+	declare _running: boolean;
 
 	constructor(elt: HTMLElement) {
 		super(elt);
 		this._activeCapture = null;
 		this._pollTimer = null;
+		this._selects = [];
+		this._revising = false;
+		this._saving = false;
+		this._running = false;
 	}
 
 	async init() {
 		await super.init();
+		if (this.elt) {
+			this._selects = initAutomationSelects(this.elt);
+		}
 		this._bindControls();
 		this._syncEditFields();
 	}
@@ -54,6 +72,10 @@ export default class AutomationView extends Core {
 			clearTimeout(this._pollTimer);
 			this._pollTimer = null;
 		}
+		for (const box of this._selects) {
+			box.destroy();
+		}
+		this._selects = [];
 		super.destroy();
 	}
 
@@ -69,8 +91,14 @@ export default class AutomationView extends Core {
 			.querySelector<HTMLButtonElement>("[data-role='detail-cancel-edit']")
 			?.addEventListener("click", () => this._toggleEdit(false));
 
+		for (const radio of root.querySelectorAll<HTMLInputElement>(
+			"input[type='radio'][data-role='edit-trigger']",
+		)) {
+			radio.addEventListener("change", () => this._syncEditFields());
+		}
+
 		root
-			.querySelector<HTMLSelectElement>("[data-role='edit-trigger']")
+			.querySelector<HTMLInputElement>("[data-role='edit-last-day']")
 			?.addEventListener("change", () => this._syncEditFields());
 
 		root
@@ -135,9 +163,7 @@ export default class AutomationView extends Core {
 	_syncEditFields() {
 		const root = this.elt;
 		if (!root) return;
-		const trigger =
-			root.querySelector<HTMLSelectElement>("[data-role='edit-trigger']")
-				?.value || "manual";
+		const trigger = readTriggerValue(root, "edit-trigger");
 		const isScheduled = trigger !== "manual";
 
 		const setHidden = (role: string, hidden: boolean) => {
@@ -148,7 +174,13 @@ export default class AutomationView extends Core {
 		setHidden("edit-schedule-fields", !isScheduled);
 		setHidden("edit-weekly-fields", trigger !== "weekly");
 		setHidden("edit-monthly-fields", trigger !== "monthly");
-		setHidden("edit-monthly-last", trigger !== "monthly");
+
+		const lastDayChecked = Boolean(
+			root.querySelector<HTMLInputElement>("[data-role='edit-last-day']")
+				?.checked,
+		);
+		setHidden("edit-monthly-day-wrap", lastDayChecked);
+
 		setHidden("edit-input-fields", isScheduled);
 
 		const textChecked = Boolean(
@@ -159,6 +191,7 @@ export default class AutomationView extends Core {
 	}
 
 	async _reviseWithAi() {
+		if (this._revising) return;
 		const root = this.elt;
 		if (!root) return;
 		const input = root.querySelector<HTMLInputElement>(
@@ -169,17 +202,15 @@ export default class AutomationView extends Core {
 		const btn = root.querySelector<HTMLButtonElement>(
 			"[data-role='detail-revise-apply']",
 		);
-		const btnText = btn?.querySelector<HTMLElement>("[data-role='text']");
-		const btnIcon = btn?.querySelector<HTMLElement>("[data-role='icon']");
 		const route = root.dataset.draftRoute || "/automations/draft";
 		const key = root.dataset.automationKey || "";
 		this._showBanner("error", null);
-		if (btn) {
-			btn.disabled = true;
-			if (btnText) btnText.textContent = "Revising…";
-			else btn.textContent = "Revising…";
-			if (btnIcon) btnIcon.replaceChildren(createIcon("spinner"));
-		}
+		this._revising = true;
+		setActionButtonBusy(btn, true, {
+			busyText: "Revising…",
+			idleText: "Revise",
+			idleIcon: "generate",
+		});
 
 		try {
 			const response = await request.post<{
@@ -206,12 +237,12 @@ export default class AutomationView extends Core {
 				error instanceof Error ? error.message : "Could not revise automation.",
 			);
 		} finally {
-			if (btn) {
-				btn.disabled = false;
-				if (btnText) btnText.textContent = "Apply";
-				else btn.textContent = "Apply";
-				if (btnIcon) btnIcon.replaceChildren(createIcon("generate"));
-			}
+			this._revising = false;
+			setActionButtonBusy(btn, false, {
+				busyText: "Revising…",
+				idleText: "Revise",
+				idleIcon: "generate",
+			});
 		}
 	}
 
@@ -219,9 +250,9 @@ export default class AutomationView extends Core {
 		const root = this.elt;
 		if (!root) return;
 		const setVal = (role: string, val: string) => {
-			const el = root.querySelector<
-				HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
-			>(`[data-role='${role}']`);
+			const el = root.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+				`[data-role='${role}']`,
+			);
 			if (el) el.value = val;
 		};
 		const setChk = (role: string, checked: boolean) => {
@@ -230,10 +261,20 @@ export default class AutomationView extends Core {
 		};
 
 		setVal("edit-name", draft.name || "");
-		setVal("edit-trigger", draft.trigger || "manual");
-		setVal("edit-mode", draft.execution_mode || "review");
-		setVal("edit-time", draft.schedule?.time || "08:00");
-		setVal("edit-day", String(draft.schedule?.day_of_month ?? 1));
+		setTriggerValue(root, "edit-trigger", draft.trigger || "manual");
+		syncAutomationSelect(
+			root.querySelector<HTMLSelectElement>("[data-role='edit-mode']"),
+			draft.execution_mode || "review",
+		);
+		syncAutomationSelect(
+			root.querySelector<HTMLSelectElement>("[data-role='edit-time']"),
+			draft.schedule?.time || "08:00",
+			{ formatAsTime: true },
+		);
+		syncAutomationSelect(
+			root.querySelector<HTMLSelectElement>("[data-role='edit-day']"),
+			String(draft.schedule?.day_of_month ?? 1),
+		);
 		setChk("edit-last-day", Boolean(draft.schedule?.last_day_of_month));
 		const weekdays = new Set(draft.schedule?.weekdays || []);
 		for (const box of root.querySelectorAll<HTMLInputElement>(
@@ -268,11 +309,16 @@ export default class AutomationView extends Core {
 	}
 
 	async _saveEdit() {
+		if (this._saving) return;
 		const root = this.elt;
 		if (!root) return;
 		const route = root.dataset.updateRoute;
 		if (!route) return;
 		this._showBanner("error", null);
+
+		const saveBtn = root.querySelector<HTMLButtonElement>(
+			"[data-role='detail-save-edit']",
+		);
 
 		const weekdays: number[] = [];
 		for (const box of root.querySelectorAll<HTMLInputElement>(
@@ -299,16 +345,14 @@ export default class AutomationView extends Core {
 				root
 					.querySelector<HTMLTextAreaElement>("[data-role='edit-prompt']")
 					?.value.trim() || "",
-			trigger:
-				root.querySelector<HTMLSelectElement>("[data-role='edit-trigger']")
-					?.value || "manual",
+			trigger: readTriggerValue(root, "edit-trigger"),
 			schedule: {
 				time:
-					root.querySelector<HTMLInputElement>("[data-role='edit-time']")
+					root.querySelector<HTMLSelectElement>("[data-role='edit-time']")
 						?.value || "08:00",
 				weekdays,
 				day_of_month: Number(
-					root.querySelector<HTMLInputElement>("[data-role='edit-day']")
+					root.querySelector<HTMLSelectElement>("[data-role='edit-day']")
 						?.value || "1",
 				),
 				last_day_of_month: Boolean(
@@ -345,15 +389,31 @@ export default class AutomationView extends Core {
 			},
 		};
 
-		const response = await request.post<{ ok?: boolean; error?: string }>(
-			route,
-			payload,
-		);
-		if (!response?.ok) {
-			this._showBanner("error", response?.error || "Could not save changes.");
-			return;
+		this._saving = true;
+		setActionButtonBusy(saveBtn, true, {
+			busyText: "Saving…",
+			idleText: "Save changes",
+			idleIcon: null,
+		});
+
+		try {
+			const response = await request.post<{ ok?: boolean; error?: string }>(
+				route,
+				payload,
+			);
+			if (!response?.ok) {
+				this._showBanner("error", response?.error || "Could not save changes.");
+				return;
+			}
+			window.location.reload();
+		} finally {
+			this._saving = false;
+			setActionButtonBusy(saveBtn, false, {
+				busyText: "Saving…",
+				idleText: "Save changes",
+				idleIcon: null,
+			});
 		}
-		window.location.reload();
 	}
 
 	async _toggleEnabled() {
@@ -426,6 +486,7 @@ export default class AutomationView extends Core {
 	}
 
 	_handleRun() {
+		if (this._running) return;
 		const root = this.elt;
 		if (!root) return;
 		this._activeCapture?.cancel();
@@ -467,6 +528,7 @@ export default class AutomationView extends Core {
 	}
 
 	async _triggerRun(payload: AutomationRunPayload) {
+		if (this._running) return;
 		const root = this.elt;
 		if (!root) return;
 		const route = root.dataset.runRoute;
@@ -474,7 +536,12 @@ export default class AutomationView extends Core {
 		const runBtn = root.querySelector<HTMLButtonElement>(
 			"[data-role='detail-run']",
 		);
-		if (runBtn) runBtn.disabled = true;
+		this._running = true;
+		setActionButtonBusy(runBtn, true, {
+			busyText: "Running…",
+			idleText: "Run now",
+			idleIcon: "generate",
+		});
 		this._showBanner("error", null);
 		this._showBanner("feedback", "Automation running…");
 
@@ -483,7 +550,12 @@ export default class AutomationView extends Core {
 			error?: string;
 		}>(route, payload);
 		if (!response?.ok) {
-			if (runBtn) runBtn.disabled = false;
+			this._running = false;
+			setActionButtonBusy(runBtn, false, {
+				busyText: "Running…",
+				idleText: "Run now",
+				idleIcon: "generate",
+			});
 			this._showBanner("feedback", null);
 			this._showBanner(
 				"error",

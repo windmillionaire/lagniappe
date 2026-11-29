@@ -60,7 +60,9 @@ test("test_inline_quick_text_capture_submits_and_cleans_up", async (t) => {
 	input.value = "short cozy sci-fi";
 
 	const runBtn = [...container.querySelectorAll("button")].find(
-		(btn) => btn.textContent === "Run",
+		(btn) =>
+			(btn.querySelector("[data-role='text']")?.textContent ??
+				btn.textContent) === "Run",
 	);
 	assert.ok(runBtn);
 	runBtn.click();
@@ -69,4 +71,110 @@ test("test_inline_quick_text_capture_submits_and_cleans_up", async (t) => {
 	assert.deepEqual(submitted, { quick_text: "short cozy sci-fi" });
 	assert.equal(cancelled, false);
 	assert.equal(container.hidden, true);
+});
+
+test("test_automation_list_stays_visible_when_empty", async (t) => {
+	createBrowser(t, {
+		html: `<div id="automations" lp-component>
+			<div lp-load data-widget="AutomationList" data-route="/l/get/automations" data-visible="false"></div>
+		</div>`,
+	});
+	const { AutomationList } = await import(
+		"../../src/script/widgets/automations.ts"
+	);
+	const componentElt = document.querySelector("#automations");
+	const target = componentElt.querySelector("[data-widget='AutomationList']");
+	const component = { elt: componentElt, name: "automations", active: null };
+	const list = new AutomationList({
+		target,
+		name: "AutomationList",
+		component,
+		view: { addFlash() {} },
+	});
+	component.active = list;
+	await list.init();
+
+	const responseDoc = new DOMParser().parseFromString(
+		`<div data-widget="AutomationList" data-visible="false">
+			<ul data-role="automation-items">
+				<li data-role="empty">No automations yet — use + to create one.</li>
+			</ul>
+		</div>`,
+		"text/html",
+	);
+	list.updated({ html: responseDoc });
+	list.postreconcile();
+
+	assert.equal(list.itemCount, 0);
+	assert.equal(list.target.dataset.visible, "true");
+	assert.match(list.target.textContent || "", /No automations yet/);
+	list.destroy();
+});
+
+test("test_automation_form_selects_and_busy_button_preserve_styling", async (t) => {
+	createBrowser(t, {
+		html: `<form>
+			<div data-role="automation-select" lp-select>
+				<select name="schedule_time" data-kind="default" data-multiple="false" data-placeholder="Choose time">
+					<option value="08:00" selected>8:00 AM</option>
+					<option value="09:00">9:00 AM</option>
+				</select>
+			</div>
+			<button type="button" data-role="draft-btn">
+				<span data-role="icon" data-visible="true"></span>
+				<span data-role="text">Draft Automation</span>
+			</button>
+		</form>`,
+	});
+	window.matchMedia = () => ({
+		matches: false,
+		addEventListener() {},
+		removeEventListener() {},
+	});
+	globalThis.IntersectionObserver = class {
+		observe() {}
+		disconnect() {}
+	};
+	const { initAutomationSelects, setActionButtonBusy, syncAutomationSelect } =
+		await import("../../src/script/shared/automationForm.ts");
+
+	const form = document.querySelector("form");
+	const selects = initAutomationSelects(form);
+	assert.equal(selects.length, 1);
+
+	const selectEl = form.querySelector("select");
+	const comboInput = form.querySelector("input[role='combobox']");
+	assert.ok(comboInput);
+	assert.equal(comboInput.placeholder, "8:00 AM");
+
+	syncAutomationSelect(selectEl, "07:15", { formatAsTime: true });
+	assert.equal(selectEl.value, "07:15");
+	assert.equal(comboInput.placeholder, "7:15 AM");
+
+	const btn = form.querySelector("[data-role='draft-btn']");
+	setActionButtonBusy(btn, true, {
+		busyText: "Drafting…",
+		idleText: "Draft Automation",
+		idleIcon: "generate",
+	});
+	assert.equal(btn.disabled, false);
+	assert.equal(btn.getAttribute("aria-busy"), "true");
+	assert.equal(
+		btn.querySelector("[data-role='text']").textContent,
+		"Drafting…",
+	);
+
+	setActionButtonBusy(btn, false, {
+		busyText: "Drafting…",
+		idleText: "Draft Automation",
+		idleIcon: "generate",
+	});
+	assert.equal(btn.disabled, false);
+	assert.equal(btn.getAttribute("aria-busy"), "false");
+	assert.equal(
+		btn.querySelector("[data-role='text']").textContent,
+		"Draft Automation",
+	);
+
+	for (const box of selects) box.destroy();
 });

@@ -1,10 +1,17 @@
 import { BaseList, type ListAttributes } from "../elements/base/baseList.ts";
+import type { SelectBox } from "../elements/combobox/index.ts";
 import {
 	type AutomationRunPayload,
 	type InlineCaptureHandle,
 	openInlineCapture,
 } from "../shared/automationCapture.ts";
-import { createIcon } from "../shared/icons.ts";
+import {
+	initAutomationSelects,
+	readTriggerValue,
+	setActionButtonBusy,
+	setTriggerValue,
+	syncAutomationSelect,
+} from "../shared/automationForm.ts";
 import { request } from "../shared/request.ts";
 import { withTransition } from "../shared/transitions.ts";
 import type { WidgetSettings } from "../types/widgets.d.ts";
@@ -74,7 +81,9 @@ interface StatusResponse {
 type AutomationComponent = {
 	elt: HTMLElement;
 	name: string;
-	show?(name: string): Promise<unknown>;
+	active?: unknown;
+	activate?(name?: string | null): Promise<boolean>;
+	reconcile?: (() => void) | null;
 	widgets?: Record<string, unknown>;
 };
 
@@ -86,7 +95,10 @@ export class CreateAutomation {
 	declare active: boolean;
 	declare visible: boolean;
 	declare _bound: boolean;
+	declare _drafting: boolean;
+	declare _saving: boolean;
 	declare _keepVoiceFile: boolean;
+	declare _selects: SelectBox[];
 
 	constructor(
 		attributes: WidgetSettings<AutomationComponent> & {
@@ -100,12 +112,17 @@ export class CreateAutomation {
 		this.active = false;
 		this.visible = false;
 		this._bound = false;
+		this._drafting = false;
+		this._saving = false;
 		this._keepVoiceFile = false;
+		this._selects = [];
 	}
 
 	async init() {
 		if (this._bound) return;
 		this._bound = true;
+
+		this._selects = initAutomationSelects(this.target);
 
 		const draftBtn = this.target.querySelector<HTMLButtonElement>(
 			"[data-role='automation-draft-submit']",
@@ -117,13 +134,19 @@ export class CreateAutomation {
 		);
 		backBtn?.addEventListener("click", () => this._showStep(1));
 
-		const triggerSelect = this.target.querySelector<HTMLSelectElement>(
-			"[data-role='automation-field-trigger']",
+		for (const radio of this.target.querySelectorAll<HTMLInputElement>(
+			"input[type='radio'][data-role='automation-field-trigger']",
+		)) {
+			radio.addEventListener("change", () => this._syncDynamicFields());
+		}
+
+		const lastDayCheck = this.target.querySelector<HTMLInputElement>(
+			"[data-role='automation-field-last-day']",
 		);
-		triggerSelect?.addEventListener("change", () => this._syncDynamicFields());
+		lastDayCheck?.addEventListener("change", () => this._syncDynamicFields());
 
 		const textCheck = this.target.querySelector<HTMLInputElement>(
-			"[data-role='automation-input-text']",
+			"[data-role='automation-field-input-text']",
 		);
 		textCheck?.addEventListener("change", () => this._syncDynamicFields());
 
@@ -151,6 +174,10 @@ export class CreateAutomation {
 	destroy() {
 		this.active = false;
 		this.visible = false;
+		for (const box of this._selects) {
+			box.destroy();
+		}
+		this._selects = [];
 	}
 
 	_showStep(step: 1 | 2) {
@@ -173,49 +200,39 @@ export class CreateAutomation {
 	}
 
 	_syncDynamicFields() {
-		const trigger =
-			this.target.querySelector<HTMLSelectElement>(
-				"[data-role='automation-field-trigger']",
-			)?.value || "manual";
+		const trigger = readTriggerValue(this.target, "automation-field-trigger");
 		const isScheduled = trigger !== "manual";
 
-		const schedBox = this.target.querySelector<HTMLElement>(
-			"[data-role='automation-schedule-fields']",
-		);
-		if (schedBox) schedBox.hidden = !isScheduled;
+		const setHidden = (role: string, hidden: boolean) => {
+			const el = this.target.querySelector<HTMLElement>(
+				`[data-role='${role}']`,
+			);
+			if (el) el.hidden = hidden;
+		};
 
-		const weeklyBox = this.target.querySelector<HTMLElement>(
-			"[data-role='automation-weekly-fields']",
-		);
-		if (weeklyBox) weeklyBox.hidden = trigger !== "weekly";
+		setHidden("automation-field-schedule-fields", !isScheduled);
+		setHidden("automation-field-weekly-fields", trigger !== "weekly");
+		setHidden("automation-field-monthly-fields", trigger !== "monthly");
 
-		const monthlyBox = this.target.querySelector<HTMLElement>(
-			"[data-role='automation-monthly-fields']",
+		const lastDayChecked = Boolean(
+			this.target.querySelector<HTMLInputElement>(
+				"[data-role='automation-field-last-day']",
+			)?.checked,
 		);
-		if (monthlyBox) monthlyBox.hidden = trigger !== "monthly";
+		setHidden("automation-field-monthly-day-wrap", lastDayChecked);
 
-		const monthlyLast = this.target.querySelector<HTMLElement>(
-			"[data-role='automation-monthly-last']",
-		);
-		if (monthlyLast) monthlyLast.hidden = trigger !== "monthly";
-
-		const inputsBox = this.target.querySelector<HTMLElement>(
-			"[data-role='automation-input-fields']",
-		);
-		if (inputsBox) inputsBox.hidden = isScheduled;
+		setHidden("automation-field-input-fields", isScheduled);
 
 		const textChecked = Boolean(
 			this.target.querySelector<HTMLInputElement>(
-				"[data-role='automation-input-text']",
+				"[data-role='automation-field-input-text']",
 			)?.checked,
 		);
-		const placeholderEl = this.target.querySelector<HTMLInputElement>(
-			"[data-role='automation-field-placeholder']",
-		);
-		if (placeholderEl) placeholderEl.hidden = !textChecked || isScheduled;
+		setHidden("automation-field-placeholder", !textChecked || isScheduled);
 	}
 
 	async _draft() {
+		if (this._drafting) return;
 		const descEl = this.target.querySelector<HTMLTextAreaElement>(
 			"[data-role='automation-description']",
 		);
@@ -232,17 +249,13 @@ export class CreateAutomation {
 		const draftBtn = this.target.querySelector<HTMLButtonElement>(
 			"[data-role='automation-draft-submit']",
 		);
-		const draftText =
-			draftBtn?.querySelector<HTMLElement>("[data-role='text']");
-		const draftIcon =
-			draftBtn?.querySelector<HTMLElement>("[data-role='icon']");
 		const route = this.target.dataset.draftRoute || "/automations/draft";
-		if (draftBtn) {
-			draftBtn.disabled = true;
-			if (draftText) draftText.textContent = "Drafting…";
-			else draftBtn.textContent = "Drafting…";
-			if (draftIcon) draftIcon.replaceChildren(createIcon("spinner"));
-		}
+		this._drafting = true;
+		setActionButtonBusy(draftBtn, true, {
+			busyText: "Drafting…",
+			idleText: "Draft Automation",
+			idleIcon: "generate",
+		});
 
 		try {
 			const response = await request.post<DraftResponse>(route, {
@@ -263,19 +276,19 @@ export class CreateAutomation {
 				error instanceof Error ? error.message : "Could not draft automation.",
 			);
 		} finally {
-			if (draftBtn) {
-				draftBtn.disabled = false;
-				if (draftText) draftText.textContent = "Draft Automation";
-				else draftBtn.textContent = "Draft Automation";
-				if (draftIcon) draftIcon.replaceChildren(createIcon("generate"));
-			}
+			this._drafting = false;
+			setActionButtonBusy(draftBtn, false, {
+				busyText: "Drafting…",
+				idleText: "Draft Automation",
+				idleIcon: "generate",
+			});
 		}
 	}
 
 	_applyDraft(draft: AutomationDraft) {
 		const setVal = (role: string, val: string) => {
 			const el = this.target.querySelector<
-				HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
+				HTMLInputElement | HTMLTextAreaElement
 			>(`[data-role='${role}']`);
 			if (el) el.value = val;
 		};
@@ -287,10 +300,30 @@ export class CreateAutomation {
 		};
 
 		setVal("automation-field-name", draft.name || "");
-		setVal("automation-field-trigger", draft.trigger || "manual");
-		setVal("automation-field-mode", draft.execution_mode || "review");
-		setVal("automation-field-time", draft.schedule?.time || "08:00");
-		setVal("automation-field-day", String(draft.schedule?.day_of_month ?? 1));
+		setTriggerValue(
+			this.target,
+			"automation-field-trigger",
+			draft.trigger || "manual",
+		);
+		syncAutomationSelect(
+			this.target.querySelector<HTMLSelectElement>(
+				"[data-role='automation-field-mode']",
+			),
+			draft.execution_mode || "review",
+		);
+		syncAutomationSelect(
+			this.target.querySelector<HTMLSelectElement>(
+				"[data-role='automation-field-time']",
+			),
+			draft.schedule?.time || "08:00",
+			{ formatAsTime: true },
+		);
+		syncAutomationSelect(
+			this.target.querySelector<HTMLSelectElement>(
+				"[data-role='automation-field-day']",
+			),
+			String(draft.schedule?.day_of_month ?? 1),
+		);
 		setChk(
 			"automation-field-last-day",
 			Boolean(draft.schedule?.last_day_of_month),
@@ -304,18 +337,27 @@ export class CreateAutomation {
 		}
 
 		const types = new Set(draft.inputs?.types || []);
-		setChk("automation-input-location", types.has("location"));
-		setChk("automation-input-voice", types.has("voice"));
-		setChk("automation-input-text", types.has("text"));
+		setChk("automation-field-input-location", types.has("location"));
+		setChk("automation-field-input-voice", types.has("voice"));
+		setChk("automation-field-input-text", types.has("text"));
 		setVal(
 			"automation-field-placeholder",
 			draft.inputs?.text_placeholder || "",
 		);
 		this._keepVoiceFile = Boolean(draft.inputs?.keep_voice_file);
 
-		setChk("automation-delivery-notify", draft.delivery?.notify !== false);
-		setChk("automation-delivery-email", Boolean(draft.delivery?.email_self));
-		setChk("automation-delivery-skip", Boolean(draft.delivery?.skip_if_empty));
+		setChk(
+			"automation-field-delivery-notify",
+			draft.delivery?.notify !== false,
+		);
+		setChk(
+			"automation-field-delivery-email",
+			Boolean(draft.delivery?.email_self),
+		);
+		setChk(
+			"automation-field-delivery-skip",
+			Boolean(draft.delivery?.skip_if_empty),
+		);
 		setVal("automation-field-prompt", draft.prompt || "");
 
 		const warnWrap = this.target.querySelector<HTMLElement>(
@@ -338,16 +380,14 @@ export class CreateAutomation {
 	}
 
 	async _save() {
+		if (this._saving) return;
 		this._setError("automation-save-error", null);
 		const saveBtn = this.target.querySelector<HTMLButtonElement>(
 			"[data-role='automation-save-submit']",
 		);
 		const route = this.target.dataset.createRoute || "/automations";
 
-		const trigger =
-			this.target.querySelector<HTMLSelectElement>(
-				"[data-role='automation-field-trigger']",
-			)?.value || "manual";
+		const trigger = readTriggerValue(this.target, "automation-field-trigger");
 		const weekdays: number[] = [];
 		for (const box of this.target.querySelectorAll<HTMLInputElement>(
 			"[data-role='automation-field-weekday']",
@@ -355,26 +395,14 @@ export class CreateAutomation {
 			if (box.checked) weekdays.push(Number(box.value));
 		}
 		const inputTypes: string[] = [];
-		if (
-			this.target.querySelector<HTMLInputElement>(
-				"[data-role='automation-input-location']",
-			)?.checked
-		) {
-			inputTypes.push("location");
-		}
-		if (
-			this.target.querySelector<HTMLInputElement>(
-				"[data-role='automation-input-voice']",
-			)?.checked
-		) {
-			inputTypes.push("voice");
-		}
-		if (
-			this.target.querySelector<HTMLInputElement>(
-				"[data-role='automation-input-text']",
-			)?.checked
-		) {
-			inputTypes.push("text");
+		for (const inputName of ["location", "voice", "text"]) {
+			if (
+				this.target.querySelector<HTMLInputElement>(
+					`[data-role='automation-field-input-${inputName}']`,
+				)?.checked
+			) {
+				inputTypes.push(inputName);
+			}
 		}
 
 		const payload = {
@@ -393,12 +421,12 @@ export class CreateAutomation {
 			trigger,
 			schedule: {
 				time:
-					this.target.querySelector<HTMLInputElement>(
+					this.target.querySelector<HTMLSelectElement>(
 						"[data-role='automation-field-time']",
 					)?.value || "08:00",
 				weekdays,
 				day_of_month: Number(
-					this.target.querySelector<HTMLInputElement>(
+					this.target.querySelector<HTMLSelectElement>(
 						"[data-role='automation-field-day']",
 					)?.value || "1",
 				),
@@ -425,26 +453,28 @@ export class CreateAutomation {
 			delivery: {
 				notify: Boolean(
 					this.target.querySelector<HTMLInputElement>(
-						"[data-role='automation-delivery-notify']",
+						"[data-role='automation-field-delivery-notify']",
 					)?.checked,
 				),
 				email_self: Boolean(
 					this.target.querySelector<HTMLInputElement>(
-						"[data-role='automation-delivery-email']",
+						"[data-role='automation-field-delivery-email']",
 					)?.checked,
 				),
 				skip_if_empty: Boolean(
 					this.target.querySelector<HTMLInputElement>(
-						"[data-role='automation-delivery-skip']",
+						"[data-role='automation-field-delivery-skip']",
 					)?.checked,
 				),
 			},
 		};
 
-		if (saveBtn) {
-			saveBtn.disabled = true;
-			saveBtn.textContent = "Saving…";
-		}
+		this._saving = true;
+		setActionButtonBusy(saveBtn, true, {
+			busyText: "Saving…",
+			idleText: "Save Automation",
+			idleIcon: null,
+		});
 
 		try {
 			const response = await request.post<SaveResponse>(route, payload);
@@ -464,10 +494,12 @@ export class CreateAutomation {
 				error instanceof Error ? error.message : "Could not save automation.",
 			);
 		} finally {
-			if (saveBtn) {
-				saveBtn.disabled = false;
-				saveBtn.textContent = "Save Automation";
-			}
+			this._saving = false;
+			setActionButtonBusy(saveBtn, false, {
+				busyText: "Saving…",
+				idleText: "Save Automation",
+				idleIcon: null,
+			});
 		}
 	}
 
@@ -493,48 +525,76 @@ export class CreateAutomation {
 				});
 			}
 		}
-		if (typeof this.component.show === "function") {
-			await this.component.show("AutomationList");
+		if (typeof this.component.activate === "function") {
+			await this.component.activate("AutomationList");
+			this.component.reconcile?.();
 		}
 	}
 }
 
+type AutomationListAttributes = ListAttributes & {
+	component: AutomationComponent;
+};
+
 export class AutomationList extends BaseList {
+	declare component: AutomationComponent;
 	declare _activeCapture: InlineCaptureHandle | null;
 	declare _pollTimers: Map<string, ReturnType<typeof setTimeout>>;
 	declare _clickBound: boolean;
+	declare _onClick: (event: MouseEvent) => void;
 
-	constructor(attributes: ListAttributes) {
+	constructor(attributes: AutomationListAttributes) {
 		super(attributes);
 		this._activeCapture = null;
 		this._pollTimers = new Map();
 		this._clickBound = false;
+		this._onClick = this._handleClick.bind(this);
+	}
+
+	get itemCount() {
+		return this.target.querySelectorAll("[data-role='automation-item']").length;
 	}
 
 	async init() {
 		if (!this._clickBound) {
 			this._clickBound = true;
-			this.target.addEventListener("click", (event) => {
-				const btn = (
-					event.target as HTMLElement | null
-				)?.closest<HTMLButtonElement>("[data-role='automation-play']");
-				if (!btn) return;
-				const row = btn.closest<HTMLElement>("[data-role='automation-item']");
-				if (!row) return;
-				event.preventDefault();
-				this._handlePlay(row, btn);
-			});
+			this.component.elt.addEventListener("click", this._onClick);
 		}
 		this._resumeActivePolls();
 	}
 
+	postreconcile() {
+		super.postreconcile();
+		this.target.dataset.visible = Boolean(
+			this.visible || this.component.active === this,
+		).toString();
+		this._resumeActivePolls();
+	}
+
 	destroy() {
+		if (this._clickBound) {
+			this.component.elt.removeEventListener("click", this._onClick);
+			this._clickBound = false;
+		}
 		this._activeCapture?.cancel();
 		this._activeCapture = null;
 		for (const timer of this._pollTimers.values()) {
 			clearTimeout(timer);
 		}
 		this._pollTimers.clear();
+	}
+
+	_handleClick(event: MouseEvent) {
+		const target = event.target as HTMLElement | null;
+		if (!target?.closest("[data-widget='AutomationList']")) return;
+		const btn = target.closest<HTMLButtonElement>(
+			"[data-role='automation-play']",
+		);
+		if (!btn || btn.getAttribute("aria-busy") === "true") return;
+		const row = btn.closest<HTMLElement>("[data-role='automation-item']");
+		if (!row) return;
+		event.preventDefault();
+		this._handlePlay(row, btn);
 	}
 
 	_resumeActivePolls() {
@@ -598,14 +658,16 @@ export class AutomationList extends BaseList {
 	) {
 		const route = row.dataset.runRoute;
 		if (!route) return;
-		playBtn.disabled = true;
+		playBtn.setAttribute("aria-busy", "true");
+		playBtn.classList.add("pointer-events-none", "opacity-50");
 		row.dataset.status = "running";
 		this._renderStatusPill(row, "running", null, true);
 
 		try {
 			const response = await request.post<RunResponse>(route, payload);
 			if (!response?.ok) {
-				playBtn.disabled = false;
+				playBtn.setAttribute("aria-busy", "false");
+				playBtn.classList.remove("pointer-events-none", "opacity-50");
 				row.dataset.status = "failed";
 				this._showRowFeedback(
 					row,
@@ -616,7 +678,8 @@ export class AutomationList extends BaseList {
 			}
 			this._pollStatus(row);
 		} catch (error) {
-			playBtn.disabled = false;
+			playBtn.setAttribute("aria-busy", "false");
+			playBtn.classList.remove("pointer-events-none", "opacity-50");
 			row.dataset.status = "failed";
 			this._showRowFeedback(
 				row,
@@ -653,7 +716,10 @@ export class AutomationList extends BaseList {
 				const playBtn = row.querySelector<HTMLButtonElement>(
 					"[data-role='automation-play']",
 				);
-				if (playBtn) playBtn.disabled = false;
+				if (playBtn) {
+					playBtn.setAttribute("aria-busy", "false");
+					playBtn.classList.remove("pointer-events-none", "opacity-50");
+				}
 				this._renderStatusPill(
 					row,
 					auto.last_status,

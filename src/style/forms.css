@@ -629,7 +629,7 @@ button[lp-select]:disabled {
 	width: 100%;
 }
 
-/* @style task.schedule.root */
+/* @style task.schedule.root task.schedule.seg */
 .lp-schedule .lp-schedule-seg {
 	display: inline-flex;
 	flex-wrap: wrap;
@@ -644,7 +644,7 @@ button[lp-select]:disabled {
 	border: 1px solid color-mix(in oklch, var(--kind-light) 35%, transparent);
 }
 
-/* @style task.schedule.root */
+/* @style task.schedule.root task.schedule.segOption */
 .lp-schedule .lp-schedule-seg-option {
 	position: relative;
 	display: inline-flex;
@@ -681,7 +681,7 @@ button[lp-select]:disabled {
 	}
 }
 
-/* @style task.schedule.root */
+/* @style task.schedule.root task.schedule.srInput */
 .lp-schedule .lp-schedule-sr-input {
 	position: absolute;
 	inset: 0;
@@ -690,7 +690,7 @@ button[lp-select]:disabled {
 	cursor: pointer;
 }
 
-/* @style task.schedule.root */
+/* @style task.schedule.root task.schedule.sub */
 .lp-schedule .lp-schedule-sub {
 	display: flex;
 	flex-direction: column;
@@ -702,14 +702,14 @@ button[lp-select]:disabled {
 		color-mix(in oklch, var(--color-base-light) 40%, transparent);
 }
 
-/* @style task.schedule.root */
+/* @style task.schedule.root task.schedule.days */
 .lp-schedule .lp-schedule-days {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 0.3125rem;
 }
 
-/* @style task.schedule.root */
+/* @style task.schedule.root task.schedule.day */
 .lp-schedule .lp-schedule-day {
 	position: relative;
 	display: inline-flex;

@@ -532,7 +532,13 @@ const STYLES = {
       "input": "w-80 max-w-full -mb-px border-b border-dashed border-base-medium bg-transparent p-0 text-base font-medium leading-relaxed text-base-dark focus:border-task-default focus:outline-none"
     },
     "schedule": {
-      "root": "lp-schedule flex flex-col gap-4"
+      "root": "lp-schedule flex flex-col gap-4",
+      "seg": "lp-schedule-seg",
+      "segOption": "lp-schedule-seg-option",
+      "srInput": "lp-schedule-sr-input",
+      "sub": "lp-schedule-sub",
+      "days": "lp-schedule-days",
+      "day": "lp-schedule-day"
     },
     "home": {
       "complete": "mt-0.5 grid size-5 shrink-0 place-items-center",

@@ -1744,8 +1744,44 @@ task:
     root:
       classes: lp-schedule flex flex-col gap-4
       intent: borderless redesigned task schedule picker root with segmented repeat controls
-      surfaces: [frontend]
+      surfaces: [server, frontend]
       hooks: [lp-schedule]
+      css: [src/style/forms.css]
+    seg:
+      classes: lp-schedule-seg
+      intent: segmented mode bar inside the schedule picker
+      surfaces: [server]
+      hooks: [lp-schedule-seg]
+      css: [src/style/forms.css]
+    segOption:
+      classes: lp-schedule-seg-option
+      intent: selectable option pill inside the schedule segmented bar
+      surfaces: [server]
+      hooks: [lp-schedule-seg-option]
+      css: [src/style/forms.css]
+    srInput:
+      classes: lp-schedule-sr-input
+      intent: visually hidden native radio or checkbox covering a schedule pill
+      surfaces: [server]
+      hooks: [lp-schedule-sr-input]
+      css: [src/style/forms.css]
+    sub:
+      classes: lp-schedule-sub
+      intent: white sub-panel holding detailed schedule fields
+      surfaces: [server]
+      hooks: [lp-schedule-sub]
+      css: [src/style/forms.css]
+    days:
+      classes: lp-schedule-days
+      intent: weekday pill row inside weekly schedule options
+      surfaces: [server]
+      hooks: [lp-schedule-days]
+      css: [src/style/forms.css]
+    day:
+      classes: lp-schedule-day
+      intent: single weekday toggle pill inside weekly schedule options
+      surfaces: [server]
+      hooks: [lp-schedule-day]
       css: [src/style/forms.css]
   home:
     complete:

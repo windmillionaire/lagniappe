@@ -1,3 +1,5 @@
+import { STYLES } from "../generated/styles.mjs";
+import { createIcon } from "./icons.ts";
 import {
 	type CapturedCoordinates,
 	captureHighAccuracyLocation,
@@ -29,6 +31,27 @@ export interface InlineCaptureOptions {
 
 export interface InlineCaptureHandle {
 	cancel(): void;
+}
+
+function makeAiActionButton(
+	label: string,
+	onClick: () => void,
+): HTMLButtonElement {
+	const btn = document.createElement("button");
+	btn.type = "button";
+	btn.dataset.kind = "default";
+	btn.className = `${STYLES.button.submit} w-auto grow-0 shrink-0 text-sm`;
+	const icon = document.createElement("span");
+	icon.dataset.role = "icon";
+	icon.dataset.visible = "true";
+	icon.setAttribute("aria-hidden", "true");
+	icon.appendChild(createIcon("generate"));
+	const text = document.createElement("span");
+	text.dataset.role = "text";
+	text.textContent = label;
+	btn.append(icon, text);
+	btn.addEventListener("click", onClick);
+	return btn;
 }
 
 function makeButton(
@@ -129,8 +152,7 @@ export function openInlineCapture(
 			const input = document.createElement("input");
 			input.type = "text";
 			input.placeholder = textPlaceholder || "Add a quick note (optional)";
-			input.className =
-				"flex-1 rounded-lg border border-base-light/60 bg-white px-2.5 py-1.5 text-xs text-base-dark";
+			input.className = `${STYLES.input} flex-1`;
 			input.addEventListener("keydown", (event) => {
 				if (event.key === "Enter" && !needsVoice) {
 					event.preventDefault();
@@ -141,18 +163,10 @@ export function openInlineCapture(
 			textRow.appendChild(input);
 			if (!needsVoice) {
 				textRow.appendChild(
-					makeButton(
-						"Run",
-						"rounded-lg bg-base-dark px-3 py-1.5 text-xs font-semibold text-white cursor-pointer",
-						() => void submitAll(null),
-					),
+					makeAiActionButton("Run", () => void submitAll(null)),
 				);
 				textRow.appendChild(
-					makeButton(
-						"Cancel",
-						"rounded-lg border border-base-light/60 bg-white px-2.5 py-1.5 text-xs text-base-medium cursor-pointer",
-						cancel,
-					),
+					makeButton("Cancel", `${STYLES.button.close} ml-0 text-sm`, cancel),
 				);
 			}
 			parent.appendChild(textRow);
@@ -177,33 +191,24 @@ export function openInlineCapture(
 			left.append(dot, status, timerEl);
 
 			const actions = document.createElement("div");
-			actions.className = "flex items-center gap-1.5";
+			actions.className = "flex items-center gap-2";
 			actions.appendChild(
-				makeButton(
-					"Cancel",
-					"rounded-md border border-base-light/60 bg-white px-2 py-1 text-xs text-base-medium cursor-pointer",
-					cancel,
-				),
+				makeButton("Cancel", `${STYLES.button.close} ml-0 text-sm`, cancel),
 			);
-			const stopBtn = makeButton(
-				"Stop & Run",
-				"rounded-md bg-base-dark px-2.5 py-1 text-xs font-semibold text-white cursor-pointer",
-				async () => {
-					if (!activeVoice) return;
-					stopBtn.disabled = true;
-					try {
-						const file = await activeVoice.stop();
-						activeVoice = null;
-						await submitAll(file);
-					} catch (error) {
-						renderError(
-							error instanceof Error
-								? error.message
-								: "Voice recording failed.",
-						);
-					}
-				},
-			);
+			const stopBtn = makeAiActionButton("Stop & Run", async () => {
+				if (!activeVoice) return;
+				stopBtn.setAttribute("aria-busy", "true");
+				stopBtn.classList.add("pointer-events-none");
+				try {
+					const file = await activeVoice.stop();
+					activeVoice = null;
+					await submitAll(file);
+				} catch (error) {
+					renderError(
+						error instanceof Error ? error.message : "Voice recording failed.",
+					);
+				}
+			});
 			actions.appendChild(stopBtn);
 			voiceBar.append(left, actions);
 			parent.appendChild(voiceBar);
