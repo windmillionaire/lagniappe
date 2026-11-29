@@ -561,20 +561,6 @@ def test_scheduled_automation_allows_auto_execute_when_onsite_auto_execute_enabl
     assert reason is None
 
 
-def test_format_datetime_converts_utc_to_user_timezone(monkeypatch):
-    from zoneinfo import ZoneInfo
-    from lagniappe.web.start import formatters
-
-    monkeypatch.setattr(
-        formatters, "user_timezone", lambda: ZoneInfo("America/Los_Angeles")
-    )
-    utc_dt = datetime(2026, 11, 29, 19, 11, tzinfo=UTC)
-    assert (
-        formatters.format_datetime(utc_dt, today=datetime(2026, 11, 29).date())
-        == "11:11 AM, Nov 29"
-    )
-
-
 def test_search_nearby_places_filters_public_types_with_unfiltered_fallback(monkeypatch):
     seen_bodies: list[dict[str, object]] = []
 

@@ -511,6 +511,7 @@
       "templates": [
         "tools/report.html",
         "automations/detail.html",
+        "delete/automation.html",
         "delete/report.html",
         "delete/executed_reports.html"
       ],

@@ -116,3 +116,19 @@ def test_tools_report_ownership_allows_automation_creator_and_blocks_others():
     assert tools_routes._is_report_owner(automation_report, other) is False
     assert tools_routes._is_report_owner(user_report, owner) is True
     assert tools_routes._is_report_owner(user_report, other) is False
+
+
+def test_format_datetime_converts_utc_to_user_timezone(monkeypatch):
+    from datetime import UTC, datetime
+    from zoneinfo import ZoneInfo
+
+    from lagniappe.web.start import formatters
+
+    monkeypatch.setattr(
+        formatters, "user_timezone", lambda: ZoneInfo("America/Los_Angeles")
+    )
+    utc_dt = datetime(2026, 11, 29, 19, 11, tzinfo=UTC)
+    assert (
+        formatters.format_datetime(utc_dt, today=datetime(2026, 11, 29).date())
+        == "11:11 AM, Nov 29"
+    )
