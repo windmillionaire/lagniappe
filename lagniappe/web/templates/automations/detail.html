@@ -99,7 +99,7 @@
             <span data-role="title">{{- automation.name -}}</span>{%- call menus.title("Automation actions") -%}
               {{ menus.automation_action("Rename", "edit", "rename", "default") }}
               {% if automation.is_scheduled %}
-                {{ menus.automation_action("Pause schedule" if automation.enabled else "Resume schedule", "snooze" if automation.enabled else "run", "toggle-enabled", "default") }}
+                {{ menus.automation_action("Pause schedule" if automation.enabled else "Resume schedule", "snooze" if automation.enabled else "run.active", "toggle-enabled", "default") }}
               {% endif %}
               {% if automation.allowed(Action.DELETE) %}{{ menus.delete("/") }}{% endif %}
             {% endcall %}
