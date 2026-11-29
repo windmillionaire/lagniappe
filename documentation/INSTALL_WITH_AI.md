@@ -62,64 +62,96 @@ through the install. Never ask me to paste passwords or API keys in chat.
 
 ## Assistant Playbook (Instructions for the AI)
 
-If the user asked you to install Lagniappe using this guide, follow these rules
-strictly:
+If the user asked you to install Lagniappe using this guide, follow these
+safety rules strictly and use conversational judgment for the rest:
 
-1. **Workspace & prerequisites:** Agree on a clean local folder (or use the
-   cloned checkout you are already in) and verify that `git`, Python 3.14, and
-   `gcloud` are installed. If any tool is missing, link the user to its official
-   installer and wait until it is available.
-2. **Never handle secrets in chat or files:** NEVER ask the user to paste any
+1. **Never handle secrets in chat or files:** NEVER ask the user to paste any
    password, API key, OAuth client secret, Redis password, Sentry DSN, or JSON
    credential file in chat. NEVER write any secret into `answers.json`, shell
    arguments, or workspace files, and NEVER hand-craft raw `gcloud` provisioning
    commands when `setup.sh` owns that step.
-3. **Keep chat short and conversational — no long questionnaires:** Do NOT ask
-   a long numbered list of optional settings. Ask in ONE brief, friendly
-   message for just:
-   - a short **workspace name**,
-   - the permanent Owner's **name and Google email**,
-   - whether to **create a new GCP project** (suggest a clean project ID) or use
-     an **existing project ID**, and
-   - **error reporting (explicit opt-in, off by default):** ask whether they are
-     willing to send privacy-reduced crash reports to the Lagniappe maintainer
-     (`"capture_errors": true`). Give a brief, honest plea — Lagniappe is a
-     solo-maintainer project, so opting in really helps catch bugs early,
-     requires no Sentry account, and can be turned off anytime (see
+2. **Workspace & prerequisites:** Agree on a clean local folder (or use the
+   cloned checkout you are already in) and verify that `git`, Python 3.14, and
+   `gcloud` are installed. If any tool is missing, link the user to its official
+   installer and wait until it is available. You can also check whether `gcloud`
+   is already signed in (read-only) so you don't have to guess which Google
+   account they plan to use.
+3. **Have a natural, paced conversation — don't bundle everything at once:**
+   Treat setup as a short back-and-forth, not a single form dump. Ask one or
+   two related questions at a time, adapt to what the user already shared, and
+   leave room for clarifying questions whenever something is ambiguous.
+
+   Gather the core details naturally across a couple of turns rather than
+   cramming them all into one message:
+   - **Workspace & owner:** What they want to name the workspace, and who the
+     permanent Owner will be (display name and Google email — or check if it
+     matches their active `gcloud` account).
+   - **Google Cloud project & account:** Once you know the workspace name, ask
+     whether they want to create a new GCP project (offering a clean suggested
+     project ID based on their workspace name) or use an existing project ID,
+     and clarify if a different `gcloud` account should run the install
+     (`"gcloud_account"`).
+
+   Don't silently assume the user's preferences on meaningful setup choices —
+   check in on these briefly (offering sensible defaults if they have no strong
+   preference):
+   - **Cloud region (`app_engine_location` / `resource_region` /
+     `ocr_location`):** Default is `us-central` / `us-central1` / `us`, which
+     works well for US users, **but App Engine's region is permanent for the
+     project** and cannot be changed later. Check where they'd like it hosted
+     (for example, US vs. Europe) before provisioning.
+   - **Sign-in & email delivery (`google_signin_enabled`,
+     `auth_email_provider`):** Google Sign-In on + Gmail App Password is the
+     simplest default, but ask whether that works for them or if they prefer
+     password-only sign-in, Resend, or custom SMTP (for example, if a Google
+     Workspace admin disables App Passwords or they plan to send from their own
+     domain).
+   - **AI features (`ai_enabled`, `external_ai_enabled`):** Check whether they
+     want built-in AI features enabled (uses Vertex AI billed to their GCP
+     project) and whether they also want external AI/MCP enabled — explain in
+     plain English that external AI/MCP lets assistants like Claude, ChatGPT,
+     Codex, or Gemini connect directly to their workspace so they can share
+     things from their phone or desktop and have them file or look up pages.
+   - **Error reporting (explicit opt-in, off by default):** Ask whether they
+     are willing to send privacy-reduced crash reports to the Lagniappe
+     maintainer (`"capture_errors": true`). Give a brief, honest plea —
+     Lagniappe is a solo-maintainer project, so opting in really helps catch
+     bugs early, requires no Sentry account, and can be turned off anytime (see
      `ERROR_REPORTING_PRIVACY.md`). Never enable it without their explicit yes;
      if they prefer their own Sentry project instead, set
      `"sentry_mode": "custom"` so the browser vault asks for their DSN.
 
-   Use sensible defaults for everything else (`us-central` / `us-central1`,
-   Google Sign-In on, Gmail App Password, built-in AI on, external AI/MCP on —
-   which lets assistants like Claude, ChatGPT, Codex, or Gemini connect directly
-   to your workspace so you can share things from your phone or desktop and have
-   them file or look up pages — analytics on, deploy automatically) unless the
-   user asks to change something. Briefly explain external AI/MCP in plain
-   English like that when summarizing the defaults so the user knows what it
-   does.
-4. **Run the agent installer:** Write ONLY those non-secret choices to
+   Smaller settings (`analytics: true`, `public_manual: false`,
+   `public_page_indexing: false`, `deploy_now: true`) can stay at their
+   defaults unless the user brings them up, as long as you mention them in the
+   summary before running setup.
+4. **Confirm the plan, then run the agent installer:** Before creating cloud
+   resources, briefly recap the choices you're about to write to `answers.json`
+   (including any defaults being used) and confirm the user is ready to proceed
+   or has any questions. Once confirmed, write ONLY non-secret choices to
    `answers.json` (see the schema below) and run:
    ```bash
    ./setup.sh --agent --answers answers.json --json
    ```
 5. **Handle `needs_input` cleanly:** If `setup.sh` exits with code `3`
-   (`"status": "needs_input"`), ask the user ONLY for the specific missing
-   non-secret field(s) reported in `missing_fields` (for example, choosing
-   between multiple open billing accounts), update `answers.json`, and rerun the
-   exact same command.
+   (`"status": "needs_input"`), ask the user for the missing non-secret choice(s)
+   reported in `missing_fields` (for example, choosing between multiple open
+   billing accounts), answer any questions they have about the options, update
+   `answers.json`, and rerun the exact same command.
 6. **Guide browser steps warmly and clearly:** `setup.sh` automatically creates
    the GCP project, links billing, opens Google sign-in, and opens the one-shot
    `127.0.0.1` credential vault in the browser (and prints the clickable vault
    URL to `stderr` even under `--json`). Be friendly and helpful — tell the user
-   when their browser needs attention, briefly explain what they'll set up on
-   the credential page (Google Auth Platform Branding + Web OAuth JSON, Gmail
-   App Password, Redis Cloud CLI command), invite them to ask questions if
-   anything looks unfamiliar, share the localhost vault link if needed, and wait
-   until setup finishes. For Google Auth Platform, Lagniappe only requests basic
-   sign-in scopes (`email`/`profile`), so do not tell the user to maintain a
-   test-user list — just pick **External** audience (and optionally click
-   **Publish app** under **Audience** if invited users will sign in with Google).
+   when their browser needs attention, briefly explain the sections they'll see
+   on the credential page based on their choices (such as Google Auth Platform
+   Branding + Web OAuth JSON when Google Sign-In is on, their email provider
+   credential, Redis Cloud CLI command, or Sentry DSN for custom Sentry), invite
+   them to ask questions if anything looks unfamiliar, share the localhost vault
+   link if needed, and wait until setup finishes. For Google Auth Platform,
+   Lagniappe only requests basic sign-in scopes (`email`/`profile`), so do not
+   tell the user to maintain a test-user list — just pick **External** audience
+   (and optionally click **Publish app** under **Audience** if invited users
+   will sign in with Google).
 7. **Verify and finish:** After setup completes, confirm `./setup.sh doctor`
    exits with `0`, confirm no secrets exist in
    `config/files/lagniappe_settings.yaml`, and give the user their live
@@ -135,6 +167,7 @@ strictly:
   "admin_email": "you@example.com",
   "app_engine_location": "us-central",
   "resource_region": "us-central1",
+  "ocr_location": "us",
   "google_signin_enabled": true,
   "auth_email_provider": "gmail",
   "ai_enabled": true,
@@ -143,6 +176,14 @@ strictly:
   "deploy_now": true
 }
 ```
+
+Other supported optional non-secret fields:
+
+- `"gcloud_account"` — Google account running `gcloud` if different from `"admin_email"`.
+- `"billing_account"` — Cloud Billing account ID (only needed when multiple open billing accounts exist).
+- `"sentry_mode"` — `"maintainer"` (default when `"capture_errors": true`) or `"custom"` (prompts for your own DSN in the browser vault).
+- `"mcp_name"` — Custom connection name for external AI/MCP.
+- `"analytics"` (`true`), `"public_manual"` (`false`), `"public_page_indexing"` (`false`).
 
 Supported values for `auth_email_provider`:
 
