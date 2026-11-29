@@ -370,7 +370,13 @@ def test_category_saved_filter_save_and_run(get_admin, browser_failures):
     with expect_poll_result(
         user.page,
         subscription_id="view:channel:categories",
-    ), expect_reconnect_refresh(user, browser_failures):
+    ), expect_reconnect_refresh(
+        user,
+        browser_failures,
+        method="GET",
+        path=f"/filters/{category.key}/test",
+        query={"mode": "rows"},
+    ):
         refreshed_page.create()
         user.offline = False
 

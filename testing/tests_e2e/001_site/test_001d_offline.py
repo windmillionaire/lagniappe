@@ -274,6 +274,7 @@ def test_testing_mode_navigation_resets_offline_state(get_admin, browser_failure
     """
     user = get_admin()
     user.go(SitePages.HOME)
+    user.page.evaluate("() => window.__CONNECTIVITY_READY__")
 
     with (
         _allow_home_offline_background_requests(browser_failures, user),

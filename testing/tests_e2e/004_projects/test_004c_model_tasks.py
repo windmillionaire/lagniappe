@@ -198,7 +198,7 @@ def test_completed_button(get_admin, get_user, browser_failures):
     expect(root).to_have_attribute("data-poll-entity-revision", re.compile(r".+"))
 
     expect(chips).to_contain_text(model_task.definition.name)
-    expect(chips).to_contain_text("Completed: True")
+    expect(chips).to_contain_text(re.compile(r"Completed:\s*True"))
 
     expect(
         redirected_results.locator(f"tr[data-key='{completed_task.key}']")

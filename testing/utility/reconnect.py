@@ -8,7 +8,15 @@ from .network import expect_successful_response
 
 
 @contextmanager
-def expect_reconnect_refresh(user, browser_failures, *, timeout=None):
+def expect_reconnect_refresh(
+    user,
+    browser_failures,
+    *,
+    method="POST",
+    path="/l/refresh",
+    query=None,
+    timeout=None,
+):
     """Drive a native reconnect and retain the resulting collection refresh."""
     offline_indicator = user.locate("[data-role='offline']")
     user.page.wait_for_function(
@@ -22,8 +30,9 @@ def expect_reconnect_refresh(user, browser_failures, *, timeout=None):
 
     with expect_successful_response(
         user.page,
-        method="POST",
-        path="/l/refresh",
+        method=method,
+        path=path,
+        query=query,
         timeout=timeout,
     ) as response_info:
         yield response_info

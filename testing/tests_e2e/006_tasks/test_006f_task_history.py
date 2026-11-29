@@ -23,7 +23,7 @@ from lagniappe.core.entities import Entities
 from lagniappe.core.tools.tasks.ordering import page_task_roots
 from lagniappe.core.tools.forms.drafts import archive_form_generation
 from testing.definitions import ModelTasks, Pages, Tasks
-from testing.resources import Task
+from testing.resources import Page, Task
 from testing.utility.network import (
     expect_successful_response,
     multipart_form_fields,
@@ -651,6 +651,8 @@ def test_completion_waits_for_acceptance_and_moves_closed_task(get_admin, get_us
 def test_task_history_visibility_persists_after_reload(get_admin, get_user):
     user = get_admin()
     task = Tasks.test_history_form_task.get(user)
+    task.entity.submission = {"input-textab12": "Persisted history text"}
+    task.entity.save()
     with _add_task_row_pressure(task):
         user.go(task)
 
@@ -1045,7 +1047,7 @@ def test_task_history_expands_table_submission_cell(get_admin, get_user):
 
     expect(expand).to_have_attribute("data-open", "true")
     embedded = history.locator(
-        "[data-role='history-group'] table > tbody > tr[data-embedded='true']"
+        "[data-role='history-group'] table[data-card-table='true'] > tbody > tr[data-embedded='true']"
     )
     expect(embedded).to_be_visible()
     expect(embedded).to_contain_text("Note")
@@ -1133,7 +1135,15 @@ def test_combine_task_form_filters_compatible_tasks(get_admin, get_user):
 def test_combine_tasks_migrates_history_and_reconciles_task_delta(get_admin, get_user):
     user = get_admin()
     fixture = Tasks.test_history_form_task.get(user)
-    page = fixture.entity.page
+    base_page = Pages.test_create_page_task.get(user)
+    page_resource = Page(
+        user=user,
+        definition=replace(
+            base_page.definition,
+            name=f"Combine Delta Page {uuid4().hex[:8]}",
+        ),
+    ).create()
+    page = page_resource.entity
     form = fixture.entity.form
     source = _create_combine_task(
         user,
@@ -1209,7 +1219,7 @@ def test_combine_tasks_migrates_history_and_reconciles_task_delta(get_admin, get
     expect(user.locate(f"[data-key='{secondary.key}']")).not_to_be_attached()
     expect(user.locate(f"li[data-key='{concurrent.key}']")).to_be_visible()
 
-    _ = fixture.definition.origin.get(user).completed_task_list
+    _ = page_resource.completed_task_list
     expect(winner_row).to_be_visible()
     winner.element = winner_row
     history = _open_history(winner)
