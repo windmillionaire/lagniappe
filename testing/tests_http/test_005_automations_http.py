@@ -90,3 +90,29 @@ def test_automations_routes_require_authenticated_user():
         ):
             resp = client.open(path, method=method)
             assert resp.status_code in {302, 400, 401, 403}
+
+
+def test_tools_report_ownership_allows_automation_creator_and_blocks_others():
+    from lagniappe.web.routes.tools import main as tools_routes
+
+    owner = SimpleNamespace(key="user-1")
+    other = SimpleNamespace(key="user-2")
+    automation_report = SimpleNamespace(
+        origin="automation",
+        properties=SimpleNamespace(
+            parent=SimpleNamespace(key="automation-1"),
+            user=SimpleNamespace(key="user-1"),
+        ),
+    )
+    user_report = SimpleNamespace(
+        origin="web",
+        properties=SimpleNamespace(
+            parent=SimpleNamespace(key="user-1"),
+            user=SimpleNamespace(key="user-1"),
+        ),
+    )
+
+    assert tools_routes._is_report_owner(automation_report, owner) is True
+    assert tools_routes._is_report_owner(automation_report, other) is False
+    assert tools_routes._is_report_owner(user_report, owner) is True
+    assert tools_routes._is_report_owner(user_report, other) is False

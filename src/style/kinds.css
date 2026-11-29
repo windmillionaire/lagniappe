@@ -60,7 +60,8 @@
 [data-kind="file"],
 [data-kind="cancel"],
 [data-kind="default"],
-[data-kind="report"] {
+[data-kind="report"],
+[data-kind="automation"] {
 	--kind-bg: var(--color-file-bg);
 	--kind-light: var(--color-file-light);
 	--kind-default: var(--color-file-default);

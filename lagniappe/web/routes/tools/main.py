@@ -293,6 +293,15 @@ def create_ai_report() -> ResponseReturnValue:
     )
 
 
+def _is_report_owner(report, user) -> bool:
+    if report.properties.parent.key == user.key:
+        return True
+    return (
+        report.origin == "automation"
+        and report.properties.user.key == user.key
+    )
+
+
 def _get_report(key, *, require_available=True):
     if getattr(current_user, "is_public", False):
         abort(403)
@@ -302,7 +311,7 @@ def _get_report(key, *, require_available=True):
     )
     if not isinstance(report, Entities.REPORT):
         return None
-    if report.properties.parent.key != current_user.key:
+    if not _is_report_owner(report, current_user):
         abort(403)
     if require_available and not report.available:
         abort(410, description="this plan is no longer available")

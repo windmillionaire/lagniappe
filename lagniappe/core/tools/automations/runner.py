@@ -69,6 +69,17 @@ def _build_runtime_instructions(
             place_lines.append(
                 f"- Coordinates: {place.get('latitude')}, {place.get('longitude')}"
             )
+        accuracy_m = place.get("accuracy_m")
+        if isinstance(accuracy_m, (int, float)) and not isinstance(accuracy_m, bool) and accuracy_m > 0:
+            precision = str(place.get("precision") or (
+                "precise" if accuracy_m <= 100 else "approximate"
+            ))
+            if precision == "approximate":
+                place_lines.append(
+                    f"- Location accuracy: Approximate (±{round(accuracy_m)}m — browser reported a coarse location, so coordinates may not match the exact venue)"
+                )
+            else:
+                place_lines.append(f"- Location accuracy: Precise (±{round(accuracy_m)}m)")
         parts.append("\n".join(place_lines))
 
     if has_voice:

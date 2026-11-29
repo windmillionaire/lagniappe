@@ -145,6 +145,11 @@ export class CreateAutomation {
 		);
 		lastDayCheck?.addEventListener("change", () => this._syncDynamicFields());
 
+		const locationCheck = this.target.querySelector<HTMLInputElement>(
+			"[data-role='automation-field-input-location']",
+		);
+		locationCheck?.addEventListener("change", () => this._syncDynamicFields());
+
 		const textCheck = this.target.querySelector<HTMLInputElement>(
 			"[data-role='automation-field-input-text']",
 		);
@@ -222,6 +227,16 @@ export class CreateAutomation {
 		setHidden("automation-field-monthly-day-wrap", lastDayChecked);
 
 		setHidden("automation-field-input-fields", isScheduled);
+
+		const locationChecked = Boolean(
+			this.target.querySelector<HTMLInputElement>(
+				"[data-role='automation-field-input-location']",
+			)?.checked,
+		);
+		setHidden(
+			"automation-field-location-note",
+			!locationChecked || isScheduled,
+		);
 
 		const textChecked = Boolean(
 			this.target.querySelector<HTMLInputElement>(

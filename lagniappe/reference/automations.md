@@ -30,13 +30,13 @@ Every automation is strictly personal to the user who created it and keeps its o
 
 1. Open **Automations → +** on Home, describe in plain English what should happen, when it should run, and any live input or email delivery you want, then choose **Draft Automation**.
 2. Review the drafted title, trigger, run mode, runtime inputs, delivery options, and saved prompt. Any unsupported request (such as SMS, emailing other people, or sub-daily schedules) is called out in **Notes from draft** with the closest supported fallback.
-3. Save the automation, or open its detail page later and use **Edit settings** (including **Revise with AI**) to update any field.
+3. Save the automation, or open its detail page later and use **Edit** (including **Revise with AI**) to update any field.
 
 ## Manual triggers and live inputs
 
 Manual automations run whenever you press their Play button on Home or **Run now** on the automation's detail page. You can enable any combination of three inline runtime inputs for manual runs:
 
-- **Location**: captures your current GPS coordinates and suggests nearby places so you can pick the exact spot in one tap.
+- **Location**: captures your browser's current coordinates and suggests nearby places so you can pick the exact spot in one tap. The picker shows whether your browser returned a **Precise** fix (typically phone GPS, within ~100 m) or an **Approximate** fix (common on desktop browsers or when OS Approximate Location is enabled).
 - **Voice memo**: records audio in your browser and uploads it as temporary evidence for the run (audio files are only attached to workspace records when your prompt explicitly asks to keep them).
 - **Quick text**: prompts for a short one-line note or topic right before the run starts.
 

@@ -3,7 +3,9 @@ import { createIcon } from "./icons.ts";
 import {
 	type CapturedCoordinates,
 	captureHighAccuracyLocation,
+	classifyLocationPrecision,
 	fetchNearbyPlaces,
+	formatDistanceMeters,
 	type NearbyPlace,
 } from "./locationCapture.ts";
 import {
@@ -40,7 +42,7 @@ function makeAiActionButton(
 	const btn = document.createElement("button");
 	btn.type = "button";
 	btn.dataset.kind = "default";
-	btn.className = `${STYLES.button.submit} w-auto grow-0 shrink-0 text-sm`;
+	btn.className = STYLES.button.submit;
 	const icon = document.createElement("span");
 	icon.dataset.role = "icon";
 	icon.dataset.visible = "true";
@@ -65,6 +67,21 @@ function makeButton(
 	btn.className = className;
 	btn.addEventListener("click", onClick);
 	return btn;
+}
+
+function buildPlacePayload(
+	base: Record<string, unknown>,
+	coords: CapturedCoordinates | null,
+): Record<string, unknown> {
+	const accuracy = coords?.accuracy ?? null;
+	const payload: Record<string, unknown> = {
+		...base,
+		precision: classifyLocationPrecision(accuracy),
+	};
+	if (accuracy !== null) {
+		payload.accuracy_m = accuracy;
+	}
+	return payload;
 }
 
 export function openInlineCapture(
@@ -147,12 +164,12 @@ export function openInlineCapture(
 
 	const renderVoiceAndText = (parent: HTMLElement) => {
 		if (needsText) {
-			const textRow = document.createElement("div");
-			textRow.className = "flex items-center gap-2";
+			const textWrap = document.createElement("div");
+			textWrap.className = "flex flex-col gap-2";
 			const input = document.createElement("input");
 			input.type = "text";
 			input.placeholder = textPlaceholder || "Add a quick note (optional)";
-			input.className = `${STYLES.input} flex-1`;
+			input.className = STYLES.input;
 			input.addEventListener("keydown", (event) => {
 				if (event.key === "Enter" && !needsVoice) {
 					event.preventDefault();
@@ -160,23 +177,28 @@ export function openInlineCapture(
 				}
 			});
 			quickTextInput = input;
-			textRow.appendChild(input);
+			textWrap.appendChild(input);
 			if (!needsVoice) {
-				textRow.appendChild(
+				const actions = document.createElement("div");
+				actions.className = "flex items-center gap-2";
+				actions.appendChild(
 					makeAiActionButton("Run", () => void submitAll(null)),
 				);
-				textRow.appendChild(
+				actions.appendChild(
 					makeButton("Cancel", `${STYLES.button.close} ml-0 text-sm`, cancel),
 				);
+				textWrap.appendChild(actions);
 			}
-			parent.appendChild(textRow);
+			parent.appendChild(textWrap);
 			if (!needsVoice) input.focus();
 		}
 
 		if (needsVoice) {
-			const voiceBar = document.createElement("div");
-			voiceBar.className =
-				"flex items-center justify-between gap-2 rounded-lg border border-base-light/60 bg-base-bg px-3 py-2 text-xs";
+			const voiceWrap = document.createElement("div");
+			voiceWrap.className =
+				"flex flex-col gap-2 rounded-lg border border-base-light/60 bg-base-bg p-3 text-xs";
+			const statusRow = document.createElement("div");
+			statusRow.className = "flex items-center justify-between gap-2";
 			const left = document.createElement("div");
 			left.className = "flex items-center gap-2";
 			const dot = document.createElement("span");
@@ -189,12 +211,10 @@ export function openInlineCapture(
 			timerEl.className = "font-mono tabular-nums text-base-medium";
 			timerEl.textContent = "0:00";
 			left.append(dot, status, timerEl);
+			statusRow.appendChild(left);
 
 			const actions = document.createElement("div");
 			actions.className = "flex items-center gap-2";
-			actions.appendChild(
-				makeButton("Cancel", `${STYLES.button.close} ml-0 text-sm`, cancel),
-			);
 			const stopBtn = makeAiActionButton("Stop & Run", async () => {
 				if (!activeVoice) return;
 				stopBtn.setAttribute("aria-busy", "true");
@@ -210,8 +230,11 @@ export function openInlineCapture(
 				}
 			});
 			actions.appendChild(stopBtn);
-			voiceBar.append(left, actions);
-			parent.appendChild(voiceBar);
+			actions.appendChild(
+				makeButton("Cancel", `${STYLES.button.close} ml-0 text-sm`, cancel),
+			);
+			voiceWrap.append(statusRow, actions);
+			parent.appendChild(voiceWrap);
 
 			startVoiceRecording({
 				onTick: (secs) => {
@@ -244,32 +267,55 @@ export function openInlineCapture(
 		container.innerHTML = "";
 		container.hidden = false;
 
+		const accuracy = capturedCoords?.accuracy ?? null;
+		const precision = classifyLocationPrecision(accuracy);
+		const formattedAcc = formatDistanceMeters(accuracy);
+
 		const wrapper = document.createElement("div");
 		wrapper.className =
-			"flex flex-col gap-2 rounded-lg border border-base-light/60 bg-base-bg p-2.5 text-xs";
+			"flex flex-col gap-2 rounded-lg border border-base-light/60 bg-base-bg p-3 text-xs";
 
 		const header = document.createElement("div");
-		header.className = "flex items-center justify-between gap-2";
+		header.className = "flex flex-wrap items-center justify-between gap-2";
+		const titleGroup = document.createElement("div");
+		titleGroup.className = "flex flex-wrap items-center gap-2";
 		const title = document.createElement("span");
 		title.className = "font-semibold text-base-dark";
-		const acc =
-			capturedCoords?.accuracy !== null &&
-			capturedCoords?.accuracy !== undefined
-				? ` (±${capturedCoords.accuracy}m)`
-				: "";
-		title.textContent = `Nearby places${acc}`;
-		header.appendChild(title);
+		title.textContent = "Nearby places";
+		const precisionBadge = document.createElement("span");
+		precisionBadge.dataset.role = "location-precision";
+		precisionBadge.dataset.precision = precision;
+		precisionBadge.className =
+			precision === "precise"
+				? "inline-flex items-center rounded-full border border-project-light bg-project-bg px-2 py-0.5 font-semibold text-project-dark"
+				: "inline-flex items-center rounded-full border border-task-light bg-task-bg px-2 py-0.5 font-semibold text-task-dark";
+		precisionBadge.textContent =
+			precision === "precise"
+				? `Precise${formattedAcc ? ` (±${formattedAcc})` : ""}`
+				: `Approximate${formattedAcc ? ` (±${formattedAcc})` : ""}`;
+		titleGroup.append(title, precisionBadge);
+		header.appendChild(titleGroup);
 		header.appendChild(
 			makeButton(
 				"Cancel",
-				"text-base-medium hover:text-base-dark cursor-pointer",
+				"text-base-medium hover:text-base-dark font-semibold cursor-pointer",
 				cancel,
 			),
 		);
 		wrapper.appendChild(header);
 
+		if (precision === "approximate") {
+			const note = document.createElement("p");
+			note.dataset.role = "location-approximate-note";
+			note.className =
+				"rounded-md border border-task-light bg-task-bg px-2.5 py-1.5 text-xs text-task-dark";
+			note.textContent =
+				"Your browser returned an approximate location (common on desktop or when Precise Location is off). Suggested places may be far from where you actually are.";
+			wrapper.appendChild(note);
+		}
+
 		const pickPlace = (place: Record<string, unknown>) => {
-			selectedPlace = place;
+			selectedPlace = buildPlacePayload(place, capturedCoords);
 			if (!needsVoice && !needsText) {
 				void submitAll(null);
 				return;
@@ -289,17 +335,26 @@ export function openInlineCapture(
 			const btn = document.createElement("button");
 			btn.type = "button";
 			btn.className =
-				"flex items-center justify-between gap-2 rounded-md border border-base-light/50 bg-white px-2.5 py-1.5 text-left hover:border-base-dark cursor-pointer";
+				"flex flex-col gap-0.5 rounded-md border border-base-light/50 bg-white px-2.5 py-2 text-left hover:border-base-dark cursor-pointer";
+			const topRow = document.createElement("div");
+			topRow.className = "flex items-center justify-between gap-2 w-full";
 			const left = document.createElement("span");
 			left.className = "font-semibold text-base-dark truncate";
 			left.textContent = place.name;
 			const right = document.createElement("span");
 			right.className = "shrink-0 text-base-medium";
-			const dist = place.distance_m !== null ? `${place.distance_m}m` : "";
+			const dist = formatDistanceMeters(place.distance_m);
 			right.textContent = [place.primary_type, dist]
 				.filter(Boolean)
 				.join(" · ");
-			btn.append(left, right);
+			topRow.append(left, right);
+			btn.appendChild(topRow);
+			if (place.address) {
+				const addr = document.createElement("span");
+				addr.className = "text-base-medium truncate";
+				addr.textContent = place.address;
+				btn.appendChild(addr);
+			}
 			btn.addEventListener("click", () =>
 				pickPlace(place as unknown as Record<string, unknown>),
 			);
@@ -310,8 +365,12 @@ export function openInlineCapture(
 		const fallbackBtn = document.createElement("button");
 		fallbackBtn.type = "button";
 		fallbackBtn.className =
-			"flex items-center justify-between gap-2 rounded-md border border-base-light/50 bg-white px-2.5 py-1.5 text-left text-base-medium hover:border-base-dark cursor-pointer";
-		const fallbackAddress = places[0]?.address || "Current GPS coordinates";
+			"flex items-center justify-between gap-2 rounded-md border border-base-light/50 bg-white px-2.5 py-2 text-left text-base-medium hover:border-base-dark cursor-pointer";
+		const coordsLabel =
+			capturedCoords !== null
+				? `${capturedCoords.latitude.toFixed(4)}, ${capturedCoords.longitude.toFixed(4)}`
+				: "Current GPS coordinates";
+		const fallbackAddress = places[0]?.address || coordsLabel;
 		fallbackBtn.textContent = `Use coordinates / address (${fallbackAddress})`;
 		fallbackBtn.addEventListener("click", () =>
 			pickPlace({
@@ -337,15 +396,12 @@ export function openInlineCapture(
 				capturedCoords = coords;
 				const places = await fetchNearbyPlaces(nearbyRoute, coords);
 				if (disposed) return;
-				if (places.length <= 1) {
-					selectedPlace =
-						places.length === 1
-							? (places[0] as unknown as Record<string, unknown>)
-							: {
-									name: "Current location",
-									latitude: coords.latitude,
-									longitude: coords.longitude,
-								};
+				const precision = classifyLocationPrecision(coords.accuracy);
+				if (places.length === 1 && precision === "precise") {
+					selectedPlace = buildPlacePayload(
+						places[0] as unknown as Record<string, unknown>,
+						coords,
+					);
 					if (!needsVoice && !needsText) {
 						await submitAll(null);
 						return;

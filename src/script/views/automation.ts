@@ -102,6 +102,10 @@ export default class AutomationView extends Core {
 			?.addEventListener("change", () => this._syncEditFields());
 
 		root
+			.querySelector<HTMLInputElement>("[data-role='edit-input-location']")
+			?.addEventListener("change", () => this._syncEditFields());
+
+		root
 			.querySelector<HTMLInputElement>("[data-role='edit-input-text']")
 			?.addEventListener("change", () => this._syncEditFields());
 
@@ -149,14 +153,14 @@ export default class AutomationView extends Core {
 		const form = this.elt?.querySelector<HTMLElement>(
 			"[data-role='detail-edit-form']",
 		);
-		const btn = this.elt?.querySelector<HTMLButtonElement>(
-			"[data-role='detail-toggle-edit']",
+		const label = this.elt?.querySelector<HTMLElement>(
+			"[data-role='detail-toggle-edit-label']",
 		);
 		if (!read || !form) return;
 		const showEdit = force !== undefined ? force : form.hidden;
 		form.hidden = !showEdit;
 		read.hidden = showEdit;
-		if (btn) btn.textContent = showEdit ? "Cancel edit" : "Edit settings";
+		if (label) label.textContent = showEdit ? "Cancel" : "Edit";
 		this._syncEditFields();
 	}
 
@@ -183,6 +187,12 @@ export default class AutomationView extends Core {
 
 		setHidden("edit-input-fields", isScheduled);
 
+		const locationChecked = Boolean(
+			root.querySelector<HTMLInputElement>("[data-role='edit-input-location']")
+				?.checked,
+		);
+		setHidden("edit-location-note", !locationChecked || isScheduled);
+
 		const textChecked = Boolean(
 			root.querySelector<HTMLInputElement>("[data-role='edit-input-text']")
 				?.checked,
@@ -208,7 +218,7 @@ export default class AutomationView extends Core {
 		this._revising = true;
 		setActionButtonBusy(btn, true, {
 			busyText: "Revising…",
-			idleText: "Revise",
+			idleText: "Revise with AI",
 			idleIcon: "generate",
 		});
 
@@ -240,7 +250,7 @@ export default class AutomationView extends Core {
 			this._revising = false;
 			setActionButtonBusy(btn, false, {
 				busyText: "Revising…",
-				idleText: "Revise",
+				idleText: "Revise with AI",
 				idleIcon: "generate",
 			});
 		}

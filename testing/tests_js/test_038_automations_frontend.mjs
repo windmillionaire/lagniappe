@@ -178,3 +178,23 @@ test("test_automation_form_selects_and_busy_button_preserve_styling", async (t) 
 
 	for (const box of selects) box.destroy();
 });
+
+test("test_location_precision_classification_and_distance_formatting", async (t) => {
+	createBrowser(t);
+	const { classifyLocationPrecision, formatDistanceMeters } = await import(
+		"../../src/script/shared/locationCapture.ts"
+	);
+
+	assert.equal(classifyLocationPrecision(12), "precise");
+	assert.equal(classifyLocationPrecision(100), "precise");
+	assert.equal(classifyLocationPrecision(101), "approximate");
+	assert.equal(classifyLocationPrecision(3500), "approximate");
+	assert.equal(classifyLocationPrecision(null), "approximate");
+
+	assert.equal(formatDistanceMeters(32), "32 m");
+	assert.equal(formatDistanceMeters(999), "999 m");
+	assert.equal(formatDistanceMeters(1000), "1.0 km");
+	assert.equal(formatDistanceMeters(2450), "2.5 km");
+	assert.equal(formatDistanceMeters(15200), "15 km");
+	assert.equal(formatDistanceMeters(null), "");
+});

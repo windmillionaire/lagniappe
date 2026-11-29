@@ -183,6 +183,11 @@
       {{ automation_checkbox(prefix ~ "-input-voice", "Voice memo", value="voice", checked=("voice" in inputs_val)) }}
       {{ automation_checkbox(prefix ~ "-input-text", "Quick text", value="text", checked=("text" in inputs_val)) }}
     </div>
+    <p data-role="{{ prefix }}-location-note"
+       class="rounded-md border border-base-light/60 bg-base-bg px-3 py-2 text-xs text-base-medium"
+       {% if "location" not in inputs_val %}hidden{% endif %}>
+      Uses your browser's current location when you tap Play. Works best on a phone with Precise Location enabled—desktop browsers often return an approximate IP-based location.
+    </p>
     <input type="text"
            name="text_placeholder"
            value="{{ placeholder_val }}"

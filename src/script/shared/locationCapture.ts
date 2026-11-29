@@ -6,6 +6,43 @@ export interface CapturedCoordinates {
 	accuracy: number | null;
 }
 
+export type LocationPrecision = "precise" | "approximate";
+
+/**
+ * Browsers do not expose a direct "precise vs approximate" permission flag,
+ * so we classify fixes using the reported 95% accuracy radius in meters:
+ * phone GPS fixes are typically <=100m, while desktop IP/Wi-Fi or OS
+ * "Approximate Location" grants are hundreds to thousands of meters wide.
+ */
+export const PRECISE_LOCATION_MAX_ACCURACY_M = 100;
+
+export function classifyLocationPrecision(
+	accuracy: number | null | undefined,
+): LocationPrecision {
+	if (
+		typeof accuracy === "number" &&
+		Number.isFinite(accuracy) &&
+		accuracy > 0 &&
+		accuracy <= PRECISE_LOCATION_MAX_ACCURACY_M
+	) {
+		return "precise";
+	}
+	return "approximate";
+}
+
+export function formatDistanceMeters(
+	meters: number | null | undefined,
+): string {
+	if (typeof meters !== "number" || !Number.isFinite(meters) || meters < 0) {
+		return "";
+	}
+	if (meters >= 1000) {
+		const km = meters / 1000;
+		return `${km >= 10 ? Math.round(km) : km.toFixed(1)} km`;
+	}
+	return `${Math.round(meters)} m`;
+}
+
 export interface NearbyPlace {
 	id: string;
 	name: string;
