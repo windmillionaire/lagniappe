@@ -27,6 +27,14 @@ if TYPE_CHECKING:
 
 NOTHING_TO_REPORT_SENTINEL = "[NOTHING_TO_REPORT]"
 _SENTINEL_RE = re.compile(r"\[\s*NOTHING_TO_REPORT\s*\]", re.IGNORECASE)
+_SENTINEL_HTML_BLOCK_RE = re.compile(
+    r"<p>\s*\[\s*NOTHING_TO_REPORT\s*\]\s*(?:<br\s*/?>\s*)?</p>",
+    re.IGNORECASE,
+)
+_SENTINEL_HTML_INLINE_RE = re.compile(
+    r"\[\s*NOTHING_TO_REPORT\s*\]\s*(?:<br\s*/?>)?",
+    re.IGNORECASE,
+)
 
 
 def _strip_sentinel(text: str | None) -> tuple[str, bool]:
@@ -34,6 +42,16 @@ def _strip_sentinel(text: str | None) -> tuple[str, bool]:
     matched = bool(_SENTINEL_RE.search(raw))
     cleaned = _SENTINEL_RE.sub("", raw).strip()
     return cleaned, matched
+
+
+def _strip_sentinel_html(html: str | None) -> tuple[str, bool]:
+    raw = str(html or "")
+    matched = bool(_SENTINEL_RE.search(raw))
+    if not matched:
+        return raw, False
+    cleaned = _SENTINEL_HTML_BLOCK_RE.sub("", raw)
+    cleaned = _SENTINEL_HTML_INLINE_RE.sub("", cleaned).strip()
+    return cleaned, True
 
 
 def _resolve_owner_and_automation(
@@ -96,30 +114,44 @@ def prune_automation_history(
 
 
 def _detect_and_clean_empty(report: AIReport, *, skip_if_empty: bool) -> bool:
-    if not skip_if_empty:
-        return False
     proposal = report.proposal if isinstance(report.proposal, dict) else None
     if not proposal:
         return False
-    if proposal.get("actions"):
+    answer_md_raw = cast(str | None, proposal.get("answer_markdown"))
+    answer_html_raw = cast(str | None, proposal.get("answer_html"))
+    summary_raw = cast(str | None, proposal.get("summary"))
+    answer_md_clean, answer_md_hit = _strip_sentinel(answer_md_raw)
+    answer_html_clean, answer_html_hit = _strip_sentinel_html(answer_html_raw)
+    summary_clean, summary_hit = _strip_sentinel(summary_raw)
+    if not (answer_md_hit or answer_html_hit or summary_hit):
         return False
-    answer_clean, answer_hit = _strip_sentinel(cast(str | None, proposal.get("answer_markdown")))
-    summary_clean, summary_hit = _strip_sentinel(cast(str | None, proposal.get("summary")))
-    if not (answer_hit or summary_hit):
-        return False
+
+    has_actions = bool(proposal.get("actions"))
+    mark_skipped = bool(skip_if_empty and not has_actions)
+
     updated_proposal = dict(proposal)
-    updated_proposal["answer_markdown"] = answer_clean or "Nothing to report."
-    updated_proposal["summary"] = summary_clean or "Nothing to report."
+    if "answer_markdown" in updated_proposal:
+        updated_proposal["answer_markdown"] = (
+            answer_md_clean or "Nothing new to report."
+        )
+    if "answer_html" in updated_proposal:
+        updated_proposal["answer_html"] = (
+            answer_html_clean or "<p>Nothing new to report.</p>"
+        )
+    updated_proposal["summary"] = summary_clean or "Nothing new to report."
     report.proposal = updated_proposal
     report.summary = updated_proposal["summary"]
-    manifest = dict(report.automation_manifest or {})
-    manifest["skipped_empty"] = True
-    report.automation_manifest = manifest
+    if mark_skipped:
+        manifest = dict(report.automation_manifest or {})
+        manifest["skipped_empty"] = True
+        report.automation_manifest = manifest
     Entities.save_root(
         report,
-        property_mask=("proposal", "summary", "automation_manifest"),
+        property_mask=("process", "automation_manifest")
+        if mark_skipped
+        else ("process",),
     )
-    return True
+    return mark_skipped
 
 
 def on_report_settled(report: AIReport) -> None:

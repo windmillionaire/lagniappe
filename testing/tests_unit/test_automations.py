@@ -262,6 +262,101 @@ def test_skip_if_empty_sentinel_strips_marker_and_skips_delivery(monkeypatch):
     notify_mock.assert_not_called()
 
 
+def test_skip_if_empty_strips_sentinel_from_rendered_answer_html_and_persists_process(
+    monkeypatch,
+):
+    automation = _make_automation(
+        trigger="manual",
+        execution_mode="answer_only",
+        delivery={"notify": True, "email_self": False, "skip_if_empty": True},
+    )
+    user = SimpleNamespace(key="user-key", email="me@example.test")
+    report = SimpleNamespace(
+        urlsafe_key="rep-html-1",
+        origin="automation",
+        status="complete",
+        summary="Only filler speech in the voice recording.",
+        proposal={
+            "summary": "Only filler speech in the voice recording.",
+            "answer_html": "<p>[NOTHING_TO_REPORT]</p><p>No actionable task found.</p>",
+            "actions": [],
+        },
+        automation_manifest={},
+        db={},
+        error=None,
+    )
+
+    monkeypatch.setattr(
+        automation_completion,
+        "_resolve_owner_and_automation",
+        lambda _r: (automation, user),
+    )
+    save_root_mock = Mock()
+    monkeypatch.setattr(automation_completion.Entities, "save_root", save_root_mock)
+    monkeypatch.setattr(automation_completion.Entities, "touch", Mock())
+    monkeypatch.setattr(automation_completion, "prune_automation_history", Mock())
+    notify_mock = Mock()
+    monkeypatch.setattr(
+        automation_completion.notification_service,
+        "create_ordinary_notification",
+        notify_mock,
+    )
+
+    automation_completion.on_report_settled(report)
+    assert automation.last_status == "skipped"
+    assert report.automation_manifest["skipped_empty"] is True
+    assert "[NOTHING_TO_REPORT]" not in report.proposal["answer_html"]
+    assert "<p>No actionable task found.</p>" in report.proposal["answer_html"]
+    notify_mock.assert_not_called()
+    report_save_call = next(
+        call for call in save_root_mock.call_args_list if call.args[0] is report
+    )
+    assert "process" in report_save_call.kwargs["property_mask"]
+    assert "automation_manifest" in report_save_call.kwargs["property_mask"]
+
+
+def test_clear_automation_history_deletes_needs_review_and_preserves_running(monkeypatch):
+    from lagniappe.core.tools.automations import runner as automation_runner
+
+    automation = _make_automation()
+    automation.last_status = "needs_review"
+    automation.last_report_key = "rep-ready"
+    reports = [
+        SimpleNamespace(
+            entity_kind="report", urlsafe_key="rep-running", status="running", pending=True
+        ),
+        SimpleNamespace(
+            entity_kind="report", urlsafe_key="rep-ready", status="ready", pending=False
+        ),
+        SimpleNamespace(
+            entity_kind="report", urlsafe_key="rep-done", status="complete", pending=False
+        ),
+    ]
+    monkeypatch.setattr(
+        automation_runner.database_automations,
+        "all_automation_reports",
+        lambda _k: reports,
+    )
+    monkeypatch.setattr(
+        automation_runner.Entities,
+        "fetch",
+        lambda *args, **_kw: list(args),
+    )
+    deleted_keys: list[str] = []
+    monkeypatch.setattr(
+        automation_runner,
+        "delete_report_record",
+        lambda rep: deleted_keys.append(rep.urlsafe_key) or "deleted",
+    )
+    monkeypatch.setattr(automation_runner.Entities, "save_root", Mock())
+
+    deleted = automation_runner.clear_automation_history(automation)
+    assert deleted == 2
+    assert deleted_keys == ["rep-ready", "rep-done"]
+    assert automation.last_status == "idle"
+    assert automation.last_report_key is None
+
+
 def test_consecutive_failures_auto_pauses_scheduled_automation(monkeypatch):
     automation = _make_automation(trigger="daily", enabled=True)
     automation.consecutive_failures = 2

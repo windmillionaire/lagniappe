@@ -103,6 +103,11 @@ export default class AutomationView extends Entity {
 		this._bindControls();
 		this._syncEditFields();
 		this._syncEditButtons();
+		this._restoreJustRanFeedback();
+		if (this.elt?.dataset.status === "running") {
+			this._setRunningState(true);
+			this._pollUntilSettled();
+		}
 	}
 
 	destroy() {
@@ -191,18 +196,142 @@ export default class AutomationView extends Entity {
 			.querySelector<HTMLButtonElement>("[data-role='detail-clear-history']")
 			?.addEventListener("click", () => void this._clearHistory());
 
+		root.addEventListener("click", (event) => {
+			const target = event.target;
+			if (!(target instanceof Element)) return;
+			const deleteBtn = target.closest<HTMLButtonElement>(
+				"[data-role='detail-delete-run']",
+			);
+			if (deleteBtn) {
+				event.preventDefault();
+				void this._deleteRun(deleteBtn);
+			}
+		});
+
 		root
 			.querySelector<HTMLButtonElement>("[data-role='detail-run']")
 			?.addEventListener("click", () => this._handleRun());
 	}
 
-	_showBanner(kind: "feedback" | "error", message: string | null) {
+	_showBanner(
+		kind: "feedback" | "error",
+		message: string | null,
+		linkUrl?: string | null,
+	) {
 		const el = this.elt?.querySelector<HTMLElement>(
 			`[data-role='detail-${kind}']`,
 		);
 		if (!el) return;
-		el.textContent = message || "";
+		if (kind === "feedback") {
+			const textEl = el.querySelector<HTMLElement>(
+				"[data-role='detail-feedback-text']",
+			);
+			const linkEl = el.querySelector<HTMLAnchorElement>(
+				"[data-role='detail-feedback-link']",
+			);
+			if (textEl) {
+				textEl.textContent = message || "";
+			} else {
+				el.textContent = message || "";
+			}
+			if (linkEl) {
+				if (linkUrl && message) {
+					linkEl.href = linkUrl;
+					linkEl.hidden = false;
+				} else {
+					linkEl.hidden = true;
+				}
+			}
+		} else {
+			el.textContent = message || "";
+		}
 		el.hidden = !message;
+	}
+
+	_justRanStorageKey(): string | null {
+		const key = this.elt?.dataset.automationKey || this.key;
+		return key ? `automation-just-ran:${key}` : null;
+	}
+
+	_restoreJustRanFeedback() {
+		const storageKey = this._justRanStorageKey();
+		if (!storageKey) return;
+		let raw: string | null = null;
+		try {
+			raw = sessionStorage.getItem(storageKey);
+			if (raw) sessionStorage.removeItem(storageKey);
+		} catch {
+			return;
+		}
+		if (!raw) return;
+		try {
+			const parsed = JSON.parse(raw) as {
+				status?: string;
+				reportUrl?: string | null;
+			};
+			const firstRow = this.elt?.querySelector<HTMLElement>(
+				"[data-role='detail-run-item']",
+			);
+			if (firstRow) this.addFlash(firstRow);
+			const label =
+				parsed.status === "needs_review"
+					? "Ready for review."
+					: parsed.status === "skipped"
+						? "Nothing to report — delivery skipped."
+						: parsed.status === "failed"
+							? "Automation run failed."
+							: "Run finished.";
+			this._showBanner(
+				parsed.status === "failed" ? "error" : "feedback",
+				label,
+				parsed.reportUrl ?? null,
+			);
+		} catch {
+			// Ignore malformed sessionStorage payload.
+		}
+	}
+
+	_setRunningState(
+		running: boolean,
+		operation?: {
+			phase_label?: string;
+			elapsed_seconds?: number;
+		} | null,
+	) {
+		const root = this.elt;
+		if (!root) return;
+		this._running = running;
+		const runBtn = root.querySelector<HTMLButtonElement>(
+			"[data-role='detail-run']",
+		);
+		setActionButtonBusy(runBtn, running, {
+			busyText: "Running…",
+			idleText: "Run now",
+			idleIcon: "generate",
+		});
+		const pill = root.querySelector<HTMLElement>(
+			"[data-role='detail-running']",
+		);
+		const label = root.querySelector<HTMLElement>(
+			"[data-role='detail-running-label']",
+		);
+		if (pill) {
+			pill.hidden = !running;
+			pill.dataset.visible = running ? "true" : "false";
+		}
+		if (label && running) {
+			const phase = operation?.phase_label?.trim();
+			const elapsed =
+				typeof operation?.elapsed_seconds === "number" &&
+				operation.elapsed_seconds > 0
+					? `${Math.floor(operation.elapsed_seconds)}s`
+					: null;
+			label.textContent = phase
+				? elapsed
+					? `${phase} · ${elapsed}`
+					: phase
+				: "Running";
+		}
 	}
 
 	startRename() {
@@ -652,7 +781,9 @@ export default class AutomationView extends Entity {
 		const clearBtn = root.querySelector<HTMLButtonElement>(
 			"[data-role='detail-clear-history']",
 		);
-		const labelEl = clearBtn?.querySelector<HTMLElement>("span:last-of-type");
+		const labelEl = clearBtn?.querySelector<HTMLElement>(
+			"[data-role='clear-label']",
+		);
 		if (clearBtn) clearBtn.disabled = true;
 		if (labelEl) labelEl.textContent = "Clearing…";
 		try {
@@ -665,7 +796,7 @@ export default class AutomationView extends Entity {
 					response?.error || "Could not clear history.",
 				);
 				if (clearBtn) clearBtn.disabled = false;
-				if (labelEl) labelEl.textContent = "Clear completed runs";
+				if (labelEl) labelEl.textContent = "Clear run history";
 				return;
 			}
 			window.location.reload();
@@ -675,7 +806,48 @@ export default class AutomationView extends Entity {
 				error instanceof Error ? error.message : "Could not clear history.",
 			);
 			if (clearBtn) clearBtn.disabled = false;
-			if (labelEl) labelEl.textContent = "Clear completed runs";
+			if (labelEl) labelEl.textContent = "Clear run history";
+		}
+	}
+
+	async _deleteRun(button: HTMLButtonElement) {
+		const route = button.dataset.route;
+		if (!route || button.disabled) return;
+		button.disabled = true;
+		try {
+			const response = await request.delete<{ ok?: boolean; error?: string }>(
+				route,
+			);
+			if (!response?.ok) {
+				this._showBanner("error", response?.error || "Could not delete run.");
+				button.disabled = false;
+				return;
+			}
+			const item = button.closest<HTMLElement>("[data-role='detail-run-item']");
+			item?.remove();
+			const remaining = this.elt?.querySelectorAll(
+				"[data-role='detail-run-item']",
+			).length;
+			if (!remaining) {
+				const emptyEl = this.elt?.querySelector<HTMLElement>(
+					"[data-role='detail-history-empty']",
+				);
+				const clearBtn = this.elt?.querySelector<HTMLElement>(
+					"[data-role='detail-clear-history']",
+				);
+				const listEl = this.elt?.querySelector<HTMLElement>(
+					"[data-role='detail-run-list']",
+				);
+				if (emptyEl) emptyEl.hidden = false;
+				if (clearBtn) clearBtn.hidden = true;
+				if (listEl) listEl.hidden = true;
+			}
+		} catch (error) {
+			this._showBanner(
+				"error",
+				error instanceof Error ? error.message : "Could not delete run.",
+			);
+			button.disabled = false;
 		}
 	}
 
@@ -727,30 +899,16 @@ export default class AutomationView extends Entity {
 		if (!root) return;
 		const route = root.dataset.runRoute;
 		if (!route) return;
-		const runBtn = root.querySelector<HTMLButtonElement>(
-			"[data-role='detail-run']",
-		);
-		this._running = true;
-		setActionButtonBusy(runBtn, true, {
-			busyText: "Running…",
-			idleText: "Run now",
-			idleIcon: "generate",
-		});
+		this._setRunningState(true);
 		this._showBanner("error", null);
-		this._showBanner("feedback", "Automation running…");
+		this._showBanner("feedback", null);
 
 		const response = await request.post<{
 			ok?: boolean;
 			error?: string;
 		}>(route, payload);
 		if (!response?.ok) {
-			this._running = false;
-			setActionButtonBusy(runBtn, false, {
-				busyText: "Running…",
-				idleText: "Run now",
-				idleIcon: "generate",
-			});
-			this._showBanner("feedback", null);
+			this._setRunningState(false);
 			this._showBanner(
 				"error",
 				response?.error || "Could not start automation.",
@@ -768,11 +926,39 @@ export default class AutomationView extends Entity {
 			if (this._destroyed) return;
 			const response = await request.get<{
 				ok?: boolean;
+				report_url?: string | null;
 				automation?: { last_status?: string };
+				operation?: {
+					phase_label?: string;
+					elapsed_seconds?: number;
+				} | null;
 			}>(route);
-			if (response?.automation?.last_status === "running") {
+			const status = response?.automation?.last_status;
+			if (status === "running") {
+				this._setRunningState(true, response?.operation ?? null);
 				this._pollTimer = setTimeout(() => void check(), 2500);
 				return;
+			}
+			const storageKey = this._justRanStorageKey();
+			if (storageKey) {
+				try {
+					sessionStorage.setItem(
+						storageKey,
+						JSON.stringify({
+							status: status || "executed",
+							reportUrl: response?.report_url ?? null,
+						}),
+					);
+				} catch {
+					// Ignore storage errors in private browsing.
+				}
+			}
+			if (this.hash) {
+				try {
+					localStorage.setItem(`${this.hash}-active`, "history");
+				} catch {
+					// Ignore storage errors.
+				}
 			}
 			window.location.reload();
 		};

@@ -900,7 +900,7 @@ export class AutomationList extends BaseList {
 			const span = document.createElement("span");
 			span.dataset.role = "automation-status-pill";
 			span.className =
-				"inline-flex w-fit items-center rounded-full border border-base-light/50 bg-base-bg px-2 py-0.5 text-xs font-semibold text-base-dark";
+				"mt-1 inline-flex w-fit items-center rounded-full border border-base-light/50 bg-base-bg px-2 py-0.5 text-xs font-semibold text-base-dark";
 			span.textContent = "Running";
 			header.appendChild(span);
 		} else if (status === "needs_review" && reportUrl) {
@@ -908,7 +908,7 @@ export class AutomationList extends BaseList {
 			link.href = reportUrl;
 			link.dataset.role = "automation-status-pill";
 			link.className =
-				"inline-flex w-fit items-center rounded-full border border-task-light bg-task-bg px-2 py-0.5 text-xs font-semibold text-task-dark hover:underline";
+				"mt-1 inline-flex w-fit items-center rounded-full border border-task-light bg-task-bg px-2 py-0.5 text-xs font-semibold text-task-dark hover:underline";
 			link.textContent = "Needs review →";
 			header.appendChild(link);
 		} else if (status === "failed") {
@@ -916,7 +916,7 @@ export class AutomationList extends BaseList {
 			link.href = reportUrl || "#";
 			link.dataset.role = "automation-status-pill";
 			link.className =
-				"inline-flex w-fit items-center rounded-full border border-delete-light bg-delete-bg px-2 py-0.5 text-xs font-semibold text-delete-dark hover:underline";
+				"mt-1 inline-flex w-fit items-center rounded-full border border-delete-light bg-delete-bg px-2 py-0.5 text-xs font-semibold text-delete-dark hover:underline";
 			link.textContent = enabled ? "Failed" : "Failed · Paused";
 			header.appendChild(link);
 		}

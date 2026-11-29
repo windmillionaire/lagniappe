@@ -392,3 +392,17 @@ def clear_history(key: str) -> ResponseReturnValue:
     deleted = automation_runner.clear_automation_history(automation)
     Entities.touch(authenticated_user())
     return jsonify({"ok": True, "deleted": deleted, "automation": automation.to_payload()}), 200
+
+
+@automations.route("/<key>/history/<report_key>", methods=["DELETE"])
+@logged_in
+def delete_run(key: str, report_key: str) -> ResponseReturnValue:
+    automation = _load_owned_automation(key)
+    try:
+        deleted = automation_runner.delete_automation_run(automation, report_key)
+    except exceptions.ValidationError as error:
+        return jsonify({"ok": False, "error": str(error)}), 409
+    if not deleted:
+        return jsonify({"ok": False, "error": "Run not found."}), 404
+    Entities.touch(authenticated_user())
+    return jsonify({"ok": True, "automation": automation.to_payload()}), 200

@@ -334,7 +334,7 @@ def handle_scheduled_wakeup(
 
 
 def clear_automation_history(automation: Automation) -> int:
-    """Delete completed/skipped/failed runs while preserving any Needs review or running runs."""
+    """Delete all non-running runs (completed, skipped, failed, and needs review)."""
     rows = database_automations.all_automation_reports(automation.key)
     reports = [
         cast("AIReport", e)
@@ -343,11 +343,11 @@ def clear_automation_history(automation: Automation) -> int:
     ]
     deleted = 0
     for report in reports:
-        if report.pending or report.status in {"pending", "running", "revising", "ready"}:
+        if report.pending or report.status in {"pending", "running", "revising"}:
             continue
         if delete_report_record(report) == "deleted":
             deleted += 1
-    if automation.last_status not in {"running", "needs_review"}:
+    if automation.last_status != "running":
         automation.last_status = "idle"
         automation.last_summary = None
         automation.last_report_key = None
@@ -356,6 +356,57 @@ def clear_automation_history(automation: Automation) -> int:
             property_mask=("last_status", "last_summary", "last_report_key", "modified"),
         )
     return deleted
+
+
+def delete_automation_run(automation: Automation, report_key: str) -> bool:
+    """Delete one non-running automation run and refresh summary pointers if needed."""
+    report = Entities.fetch_one(report_key, request=Fetch.direct())
+    if not isinstance(report, Entities.REPORT):
+        return False
+    if (
+        getattr(report, "origin", None) != "automation"
+        or report.properties.parent.key != automation.key
+    ):
+        return False
+    if report.pending or report.status in {"pending", "running", "revising"}:
+        raise exceptions.ValidationError("Cannot delete a run that is still in progress.")
+    if delete_report_record(report) != "deleted":
+        return False
+
+    if automation.last_report_key == report.urlsafe_key and automation.last_status != "running":
+        remaining_rows = database_automations.automation_reports(
+            automation.key, limit=5
+        ).results
+        remaining = [
+            cast("AIReport", e)
+            for e in Entities.fetch(*remaining_rows, request=Fetch.direct())
+            if getattr(e, "entity_kind", None) == "report"
+            and e.urlsafe_key != report.urlsafe_key
+        ]
+        if remaining:
+            latest = remaining[0]
+            latest_meta = latest.automation_manifest or {}
+            if latest_meta.get("skipped_empty"):
+                automation.last_status = "skipped"
+            elif latest.status == "ready" and (latest.proposal or {}).get("actions"):
+                automation.last_status = "needs_review"
+            elif latest.status == "failed":
+                automation.last_status = "failed"
+            elif latest.status == "complete":
+                automation.last_status = "executed"
+            else:
+                automation.last_status = "idle"
+            automation.last_summary = (latest.summary or latest.error or latest.name or "")[:240] or None
+            automation.last_report_key = latest.urlsafe_key
+        else:
+            automation.last_status = "idle"
+            automation.last_summary = None
+            automation.last_report_key = None
+        Entities.save_root(
+            automation,
+            property_mask=("last_status", "last_summary", "last_report_key", "modified"),
+        )
+    return True
 
 
 def delete_automation(automation: Automation, user: User) -> None:

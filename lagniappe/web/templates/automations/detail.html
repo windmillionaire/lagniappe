@@ -87,6 +87,7 @@
        data-nearby-route="{{ url_for('automations.nearby_places') }}"
        data-direct-upload-route="{{ url_for('automations.direct_upload') }}"
        data-enabled="{{ automation.enabled|yesno }}"
+       data-status="{{ automation.last_status }}"
        data-inputs='{{ automation.input_types|tojson }}'
        data-text-placeholder="{{ automation.text_placeholder }}"
        class="group/view max-w-5xl mx-auto">
@@ -111,21 +112,34 @@
           {{ "Active" if automation.enabled else "Paused" }}
         </span>
         <span>{{ automation.schedule_label }}</span>
+        <span data-role="detail-running"
+              data-visible="{{ (automation.last_status == 'running')|yesno }}"
+              class="inline-flex items-center gap-1.5 rounded-full border border-base-light/50 bg-base-bg px-2.5 py-0.5 font-semibold text-base-dark"
+              {% if automation.last_status != 'running' %}hidden{% endif %}>
+          {{ render_icon("spinner", "icon-sm shrink-0") }}
+          <span data-role="detail-running-label">Running</span>
+        </span>
       </div>
     </div>
 
     {{ mobile_nav() }}
 
-    <p data-role="detail-feedback"
-       data-kind="success"
-       role="status"
-       aria-live="polite"
-       class="{{ styles.message }} mx-4 mt-4 sm:mx-0"
-       hidden></p>
+    <div data-role="detail-feedback"
+         data-kind="success"
+         role="status"
+         aria-live="polite"
+         class="{{ styles.message }} mx-4 mt-4 max-sm:w-auto sm:mx-0 flex items-center justify-between gap-2"
+         hidden>
+      <span data-role="detail-feedback-text" class="min-w-0 flex-1"></span>
+      <a href="#"
+         data-role="detail-feedback-link"
+         class="shrink-0 font-semibold underline"
+         hidden>View →</a>
+    </div>
     <p data-role="detail-error"
        data-kind="error"
        role="alert"
-       class="{{ styles.message }} mx-4 mt-4 sm:mx-0"
+       class="{{ styles.message }} mx-4 mt-4 max-sm:w-auto sm:mx-0"
        hidden></p>
     <div data-role="detail-capture"
          class="{{ styles.card.primary }} mx-4 mt-4 p-4 sm:mx-0 sm:px-6 max-sm:w-auto max-sm:rounded-lg max-sm:border max-sm:border-base-light/50 flex flex-col gap-3"
@@ -285,38 +299,58 @@
           </div>
         </div>
         {% if not runs %}
-          <p class="sm:border-t sm:border-base-light/50 px-4 py-4 sm:px-6 text-sm italic text-base-medium">No runs yet. Click <strong>Run now</strong> to try this automation.</p>
+          <p data-role="detail-history-empty"
+             class="sm:border-t sm:border-base-light/50 px-4 py-4 sm:px-6 text-sm italic text-base-medium">No runs yet. Click <strong>Run now</strong> to try this automation.</p>
         {% else %}
+          <p data-role="detail-history-empty"
+             class="sm:border-t sm:border-base-light/50 px-4 py-4 sm:px-6 text-sm italic text-base-medium"
+             hidden>No runs yet. Click <strong>Run now</strong> to try this automation.</p>
           <p class="px-4 py-2 text-xs text-base-medium border-b border-base-light/50 sm:hidden">Keeps last 20 completed runs</p>
           <button type="button"
                   data-role="detail-clear-history"
                   data-kind="delete"
-                  class="{{ styles.home.reportClear }} rounded-none sm:border-t border-base-light/50 px-4 sm:px-6 cursor-pointer">
+                  class="{{ styles.home.reportClear }} rounded-t-none rounded-b-none sm:border-t border-base-light/50 px-4 sm:px-6 cursor-pointer">
             {{ render_icon("trash.inactive", styles.icon.default) }}
-            <span>Clear completed runs</span>
+            <span data-role="clear-label">Clear run history</span>
           </button>
           <ul data-role="detail-run-list" class="divide-y divide-base-light/50">
             {% for run in runs %}
               {% set run_meta = run.automation_manifest or {} %}
               {% set skipped = run_meta.get("skipped_empty") %}
-              <li class="px-4 py-3 sm:px-6 text-xs flex flex-col gap-1.5">
+              {% set is_running = run.pending or run.status in ("pending", "running", "revising") %}
+              <li data-role="detail-run-item"
+                  data-report-key="{{ run.urlsafe_key }}"
+                  class="px-4 py-3 sm:px-6 text-xs flex flex-col gap-1.5">
                 <div class="flex items-center justify-between gap-2">
                   <span class="text-base-medium">
                     {{ run.created|format_datetime if run.created else "" }}
                     {% if run_meta.get("trigger_source") %} · {{ run_meta.get("trigger_source")|capitalize }}{% endif %}
                   </span>
-                  {% if skipped %}
-                    <span class="rounded-full bg-base-bg px-2 py-0.5 font-semibold text-base-medium">Skipped</span>
-                  {% elif run.status == "ready" %}
-                    <a href="{{ url_for('tools.report', key=run.urlsafe_key) }}"
-                       class="rounded-full border border-task-light bg-task-bg px-2 py-0.5 font-semibold text-task-dark hover:underline">Needs review →</a>
-                  {% elif run.status == "complete" %}
-                    <span class="rounded-full border border-project-light bg-project-bg px-2 py-0.5 font-semibold text-project-dark">Completed</span>
-                  {% elif run.status == "failed" %}
-                    <span class="rounded-full border border-delete-light bg-delete-bg px-2 py-0.5 font-semibold text-delete-dark">Failed</span>
-                  {% else %}
-                    <span class="rounded-full bg-base-bg px-2 py-0.5 font-semibold text-base-dark">Running…</span>
-                  {% endif %}
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    {% if skipped %}
+                      <span class="rounded-full bg-base-bg px-2 py-0.5 font-semibold text-base-medium">Skipped</span>
+                    {% elif run.status == "ready" %}
+                      <a href="{{ url_for('tools.report', key=run.urlsafe_key) }}"
+                         class="rounded-full border border-task-light bg-task-bg px-2 py-0.5 font-semibold text-task-dark hover:underline">Needs review →</a>
+                    {% elif run.status == "complete" %}
+                      <span class="rounded-full border border-project-light bg-project-bg px-2 py-0.5 font-semibold text-project-dark">Completed</span>
+                    {% elif run.status == "failed" %}
+                      <span class="rounded-full border border-delete-light bg-delete-bg px-2 py-0.5 font-semibold text-delete-dark">Failed</span>
+                    {% else %}
+                      <span class="rounded-full bg-base-bg px-2 py-0.5 font-semibold text-base-dark">Running…</span>
+                    {% endif %}
+                    {% if not is_running %}
+                      <button type="button"
+                              data-role="detail-delete-run"
+                              data-kind="delete"
+                              data-route="{{ url_for('automations.delete_run', key=automation.urlsafe_key, report_key=run.urlsafe_key) }}"
+                              aria-label="Delete run"
+                              title="Delete run"
+                              class="{{ styles.toggle.container }} shrink-0">
+                        {{ render_icon("trash.inactive", "icon-sm") }}
+                      </button>
+                    {% endif %}
+                  </div>
                 </div>
                 <a href="{{ url_for('tools.report', key=run.urlsafe_key) }}"
                    data-kind="report"
