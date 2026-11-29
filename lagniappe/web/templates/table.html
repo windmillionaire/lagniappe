@@ -46,6 +46,7 @@
           <th class="{{ table_header_class(col) }}"
               scope="col"
               {% if col.ordering %}data-ordering="{{ col.ordering }}"{% endif %}
+              {% if col.icon == 'textarea' %}data-column-type="textarea"{% endif %}
               data-column="{{ col.field }}"
               data-sorting="false">
             <span data-role="title" class="{{ styles.table.filters.title }}">{{ col.title }}</span>

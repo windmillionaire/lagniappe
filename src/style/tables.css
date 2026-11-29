@@ -406,6 +406,20 @@ tr[data-widget="TableSorting"] .table-sort-option:has(> input:checked) {
 		}
 	}
 
+	table#table:not([data-embedded]),
+	table#project-tasks-table {
+		& > thead > tr[data-role="column-header"] > th[data-column-type="textarea"],
+		& > tbody > tr > td[data-column-type="textarea"] {
+			min-width: 18rem;
+			max-width: 30rem;
+		}
+
+		& > tbody > tr > td[data-column-type="textarea"] {
+			white-space: normal;
+			overflow-wrap: anywhere;
+		}
+	}
+
 	table[data-card-table="true"] {
 		& > tbody > tr > td[data-column="name"] {
 			max-width: none;

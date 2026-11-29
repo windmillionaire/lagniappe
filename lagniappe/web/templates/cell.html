@@ -21,6 +21,7 @@
   {% set field = entity.column(column.field) %}
   {% if field is none %}
     <td class="{{ table_cell_class(column) }}"
+        {% if column.icon == 'textarea' %}data-column-type="textarea"{% endif %}
         data-column="{{ column.field }}"
         data-label="{{ column.label }}"></td>
   {% else %}
@@ -41,6 +42,7 @@
         data-edit-value='{{ field.form_value|tojson }}'
         {% if entity.entity_kind in ['page', 'task'] %}data-form-generation="{{ entity.generation }}"{% endif %}
       {% endif %}
+      {% if column.icon == 'textarea' %}data-column-type="textarea"{% endif %}
       data-column="{{ field.id }}"
       data-label="{{ field.label }}">
     {%- if field.value is not none -%}
