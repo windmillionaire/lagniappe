@@ -2492,7 +2492,10 @@ def test_hosted_descriptor_preserves_native_static_handlers(workers):
         "secure": "always",
         "redirect_http_response_code": 301,
     }
-    assert descriptor["entrypoint"] == "gunicorn -t 3600 --worker-class gthread -w 2 --threads 4 -b :$PORT main:app"
+    processes = 4 if workers == 6 else 2
+    assert descriptor["entrypoint"] == (
+        f"gunicorn -t 3600 --worker-class gthread -w {processes} --threads 4 -b :$PORT main:app"
+    )
     assert descriptor["instance_class"] == ("B4" if workers == 6 else "B2")
     assert descriptor["env_variables"]["LAGNIAPPE_HOSTED_E2E_WORKERS"] == str(workers)
     assert descriptor["basic_scaling"] == {

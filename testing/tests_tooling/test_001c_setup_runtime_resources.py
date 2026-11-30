@@ -2596,19 +2596,30 @@ def test_upgrade_restore_images_continues_when_no_remote_image_is_available(
     assert "Custom images unchanged" in spinner.messages
 
 
-@pytest.mark.parametrize(("scaling", "saved", "expected"), [
-    ("basic", "B1", "B2"), ("automatic", "F1", "F2"),
-    ("basic", "B4_1G", "B4"), ("automatic", "F4_1G", "F4"),
-    ("basic", "B8", "B8"),
-])
-def test_deployment_applies_saved_class_with_managed_workers(scaling, saved, expected):
+@pytest.mark.parametrize(
+    ("scaling", "saved", "expected", "workers"),
+    [
+        ("basic", "B1", "B2", 2),
+        ("automatic", "F1", "F2", 2),
+        ("basic", "B4_1G", "B4", 4),
+        ("automatic", "F4_1G", "F4", 4),
+        ("basic", "B8", "B8", 4),
+    ],
+)
+def test_deployment_applies_saved_class_with_managed_workers(scaling, saved, expected, workers):
     from config.deployment import apply_deployment_settings
 
-    app = {"DEPLOY_SCALING_TYPE": scaling, "DEPLOY_INSTANCE_CLASS": saved, "DEPLOY_WORKER_COUNT": "20"}
+    app = {
+        "DEPLOY_SCALING_TYPE": scaling,
+        "DEPLOY_INSTANCE_CLASS": saved,
+        "DEPLOY_WORKER_COUNT": "20",
+    }
     descriptor = apply_deployment_settings({}, app, app)
     assert app["DEPLOY_INSTANCE_CLASS"] == descriptor["instance_class"] == expected
     assert "DEPLOY_WORKER_COUNT" not in app
-    assert descriptor["entrypoint"] == "gunicorn -t 3600 --worker-class gthread -w 2 --threads 4 -b :$PORT main:app"
+    assert descriptor["entrypoint"] == (
+        f"gunicorn -t 3600 --worker-class gthread -w {workers} --threads 4 -b :$PORT main:app"
+    )
 
 
 def test_deployment_settings_normalize_validation(monkeypatch):

@@ -22,12 +22,14 @@ def _deployment_class(value: object) -> str:
     return name
 
 
-def gunicorn_entrypoint() -> str:
+def gunicorn_entrypoint(instance_class: str) -> str:
+    """Build the managed Gunicorn command for a normalized App Engine class."""
     from config import constants
 
+    workers = 4 if instance_class in ("B4", "F4", "B8") else 2
     return (
         f"gunicorn -t {constants.GUNICORN_TIMEOUT_SECONDS} "
-        "--worker-class gthread -w 2 --threads 4 -b :$PORT main:app"
+        f"--worker-class gthread -w {workers} --threads 4 -b :$PORT main:app"
     )
 
 
@@ -44,7 +46,7 @@ def apply_instance_profile(
         or constants.DEFAULT_DEPLOYMENT_SETTINGS["DEPLOY_INSTANCE_CLASS"]
     )
     descriptor["instance_class"] = app_settings["DEPLOY_INSTANCE_CLASS"] = instance_class
-    descriptor["entrypoint"] = gunicorn_entrypoint()
+    descriptor["entrypoint"] = gunicorn_entrypoint(instance_class)
     app_settings.pop("DEPLOY_WORKER_COUNT", None)
 
 

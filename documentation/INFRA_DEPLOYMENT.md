@@ -297,11 +297,11 @@ thread relies on its I/O deadlines. Redis uses a five-second connect timeout
 and ten-second socket timeout. The GenAI client defaults to 120 seconds per
 request and SMTP uses 15 seconds. Deferred jobs also have an attempt deadline.
 
-Gunicorn uses the threaded `gthread` worker. Each instance runs two processes with four
-request threads each. Threads can serve a page while another request waits
+Gunicorn uses the `gthread` worker with four request threads per process.
+B2 and F2 run two processes. B4, F4 and B8 run four. Threads can serve a page while another request waits
 on I/O. Each process shares one runtime Redis pool of up to eight connections.
-The instance limit and other clients also count toward the database connection
-budget.
+The application pool limit is 16 connections per B2/F2 instance and 32 per
+B4/F4/B8 instance. Budget for all running instances and other database clients.
 
 Admin offers B2, B4 and B8 for basic scaling and F2 and F4 for automatic
 scaling. Setup manages the worker configuration. Existing
