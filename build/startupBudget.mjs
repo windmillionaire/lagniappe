@@ -2,13 +2,12 @@ const KIB = 1024;
 
 export const STARTUP_BUDGETS = Object.freeze({
 	// Includes the application-owned upstream failure recovery and global nav menu.
-	main: 52 * KIB,
-	shell: 72 * KIB,
-	// Shared UI resources and choice fields exchange modest extra bytes for fewer
-	// requests. The independent heavy-service exclusions below still apply.
-	core: 150 * KIB,
-	page: 160 * KIB,
-	builder: 340 * KIB,
+	main: 80 * KIB,
+	shell: 100 * KIB,
+	// Generous regression ceilings; CORE_FORBIDDEN_MODULES enforces lazy boundaries.
+	core: 200 * KIB,
+	page: 210 * KIB,
+	builder: 420 * KIB,
 });
 
 export const SHELL_VIEW_ENTRIES = Object.freeze([

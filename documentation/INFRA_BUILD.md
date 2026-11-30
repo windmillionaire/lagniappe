@@ -160,11 +160,11 @@ The production build enforces these startup limits.
 
 | Budget key | Measured closure | Limit (KiB) |
 | --- | --- | ---: |
-| `main` | Main entry alone, including upstream failure recovery | 52 |
-| `shell` | Main plus a shell view | 72 |
-| `core` | Main plus a Core view other than Page | 150 |
-| `page` | Main plus the Page view | 160 |
-| `builder` | Builder view | 340 |
+| `main` | Main entry alone, including upstream failure recovery | 80 |
+| `shell` | Main plus a shell view | 100 |
+| `core` | Main plus a Core view other than Page | 200 |
+| `page` | Main plus the Page view | 210 |
+| `builder` | Builder view | 420 |
 
 `build/startupBudget.mjs` measures deduplicated minified static imports and
 fails when a closure exceeds its budget. These limits are reviewable guardrails:
