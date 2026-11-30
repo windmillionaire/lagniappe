@@ -151,7 +151,7 @@ export class TableElement extends BaseElement {
 		if (!tbody || !container) return;
 		const rows = tableRows(this.submission) ?? [];
 		if (rows.length === 0) {
-			tbody.innerHTML = "";
+			tbody.replaceChildren();
 			container.dataset.visible = "false";
 			return;
 		}

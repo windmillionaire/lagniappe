@@ -143,9 +143,10 @@ export default class ShellView {
 		this._pointerUp = this._pointerUp.bind(this);
 		this._mobileChanged = this._mobileChanged.bind(this);
 
-		this._publishedReady = new Promise((resolve) => {
-			this._resolvePublished = resolve;
-		});
+		const { promise: publishedReady, resolve: resolvePublished } =
+			Promise.withResolvers<this>();
+		this._publishedReady = publishedReady;
+		this._resolvePublished = resolvePublished;
 		this.servicesReady = Promise.resolve(this);
 	}
 

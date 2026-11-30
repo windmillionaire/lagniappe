@@ -151,22 +151,16 @@ export async function pingServer() {
 	if (_ping) return _ping;
 
 	_ping = (async () => {
-		const controller = new AbortController();
-		const timeoutId = setTimeout(
-			() => controller.abort(),
-			SERVER_HEALTH_TIMEOUT_MS,
-		);
 		try {
 			const response = await fetch("/l/ping", {
 				method: "HEAD",
-				signal: controller.signal,
+				signal: AbortSignal.timeout(SERVER_HEALTH_TIMEOUT_MS),
 			});
 			applyNotificationStateHeader(response.headers);
 			return response.ok;
 		} catch {
 			return false;
 		} finally {
-			clearTimeout(timeoutId);
 			_ping = null;
 		}
 	})();

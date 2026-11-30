@@ -39,7 +39,7 @@ export const Submitter = <Base extends ComboboxConstructor>(
 
 		setupSelect() {
 			if (this.select) {
-				this.select.innerHTML = "";
+				this.select.replaceChildren();
 				return;
 			} else {
 				this.select = document.createElement("select");

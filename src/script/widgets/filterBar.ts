@@ -595,6 +595,7 @@ export class FilterBar {
 		});
 		search.addEventListener("keydown", (e) => {
 			if (e.key === "Enter" && firstVisible) {
+				if (e.isComposing || e.keyCode === 229) return;
 				e.preventDefault();
 				firstVisible.click();
 			}

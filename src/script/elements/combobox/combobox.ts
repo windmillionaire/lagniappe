@@ -264,12 +264,11 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 		let active = true;
 		let positionRequest = 0;
 		let readySettled = false;
-		let resolveReady: (positioned: boolean) => void;
-		let rejectReady: (error: unknown) => void;
-		const ready = new Promise<boolean>((resolve, reject) => {
-			resolveReady = resolve;
-			rejectReady = reject;
-		});
+		const {
+			promise: ready,
+			resolve: resolveReady,
+			reject: rejectReady,
+		} = Promise.withResolvers<boolean>();
 		const settleReady = (positioned: boolean, error: unknown = null) => {
 			if (readySettled) {
 				if (error) captureError(error, panel);

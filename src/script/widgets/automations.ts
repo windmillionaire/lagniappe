@@ -402,7 +402,7 @@ export class CreateAutomation {
 		);
 		const warnings = draft.unsupported_requests || [];
 		if (warnWrap && warnList) {
-			warnList.innerHTML = "";
+			warnList.replaceChildren();
 			for (const item of warnings) {
 				const li = document.createElement("li");
 				li.textContent = item;

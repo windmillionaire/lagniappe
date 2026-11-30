@@ -651,7 +651,7 @@ export default class AutomationView extends Entity {
 		);
 		const warnings = draft.unsupported_requests || [];
 		if (warnList) {
-			warnList.innerHTML = "";
+			warnList.replaceChildren();
 			for (const msg of warnings) {
 				const li = document.createElement("li");
 				li.textContent = msg;

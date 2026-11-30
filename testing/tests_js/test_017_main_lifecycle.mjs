@@ -346,6 +346,20 @@ test("test_ping_uses_server_owned_cache_policy", async (t) => {
 test("test_ping_tolerates_slow_response_but_bounds_unresponsive_server", async (t) => {
 	const context = await setupMain(t);
 	t.mock.timers.enable({ apis: ["setTimeout"] });
+	t.mock.method(AbortSignal, "timeout", (ms) => {
+		const controller = new AbortController();
+		setTimeout(
+			() =>
+				controller.abort(
+					new DOMException(
+						"The operation was aborted due to timeout",
+						"TimeoutError",
+					),
+				),
+			ms,
+		);
+		return controller.signal;
+	});
 	let releaseFetch;
 	let signal;
 	context.setFetch(

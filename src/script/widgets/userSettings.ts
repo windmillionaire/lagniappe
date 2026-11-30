@@ -156,10 +156,8 @@ export class UserSettings extends FormWidget {
 		label.textContent = options.label;
 
 		const modal = new Modal(this.view, trigger);
-		let settle!: (value: boolean) => void;
-		const confirmation = new Promise<boolean>((resolve) => {
-			settle = resolve;
-		});
+		const { promise: confirmation, resolve: settle } =
+			Promise.withResolvers<boolean>();
 		const remove = modal.remove.bind(modal);
 		modal.remove = async () => {
 			const result = await remove();

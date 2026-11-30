@@ -131,7 +131,7 @@ export function openInlineCapture(
 			activeVoice.cancel();
 			activeVoice = null;
 		}
-		container.innerHTML = "";
+		container.replaceChildren();
 		container.hidden = true;
 	};
 
@@ -142,7 +142,7 @@ export function openInlineCapture(
 
 	const renderError = (message: string) => {
 		if (disposed) return;
-		container.innerHTML = "";
+		container.replaceChildren();
 		container.hidden = false;
 		const row = document.createElement("div");
 		row.className =
@@ -191,6 +191,7 @@ export function openInlineCapture(
 			input.className = STYLES.input;
 			input.addEventListener("keydown", (event) => {
 				if (event.key === "Enter" && !needsVoice) {
+					if (event.isComposing || event.keyCode === 229) return;
 					event.preventDefault();
 					void submitAll(null);
 				}
@@ -294,7 +295,7 @@ export function openInlineCapture(
 		searchState: { query?: string; showSearch?: boolean } = {},
 	) => {
 		if (disposed) return;
-		container.innerHTML = "";
+		container.replaceChildren();
 		container.hidden = false;
 
 		const activeQuery = (searchState.query || "").trim();
@@ -356,7 +357,7 @@ export function openInlineCapture(
 				void submitAll(null);
 				return;
 			}
-			container.innerHTML = "";
+			container.replaceChildren();
 			const nextWrap = document.createElement("div");
 			nextWrap.className = "flex flex-col gap-2";
 			const chosen = document.createElement("p");
@@ -513,7 +514,7 @@ export function openInlineCapture(
 		}
 	};
 
-	container.innerHTML = "";
+	container.replaceChildren();
 	container.hidden = false;
 
 	if (needsLocation) {
@@ -535,7 +536,7 @@ export function openInlineCapture(
 						await submitAll(null);
 						return;
 					}
-					container.innerHTML = "";
+					container.replaceChildren();
 					renderVoiceAndText(container);
 					return;
 				}
