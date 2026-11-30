@@ -216,6 +216,8 @@ def test_boolean_column_filter_clear_restores_rows(get_admin, get_user):
     )
     expect(flagged).to_be_visible()
     flagged.set_checked(True)
+    user.locate(Category.TABLE_VISIBILITY_TOGGLE).click()
+    expect(visibility).to_be_hidden()
 
     filter_button = user.locate(
         Category.COLUMN_FILTER_BUTTON.format(column="category-filter-flagged"),
