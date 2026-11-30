@@ -260,6 +260,79 @@ test("test_shell_intercepts_interactions_before_deferred_services", async (t) =>
 	assert.equal(retrySubmits, 1);
 });
 
+test("test_shell_allows_native_action_forms_inside_components", async (t) => {
+	installShellEnvironment(t, "public");
+	const ShellView = await loadShellView();
+	const root = createRoot();
+	const view = new ShellView(root);
+	let managerLoads = 0;
+	let submits = 0;
+	view.ensureSubmissionManager = async () => {
+		managerLoads += 1;
+		return {
+			submit() {
+				submits += 1;
+			},
+		};
+	};
+
+	await view.init();
+
+	const makeForm = (attrs) => {
+		const map = new Map(Object.entries(attrs));
+		const elt = {
+			dataset: {},
+			isConnected: true,
+			closest: (selector) => (selector === "[lp-component]" ? elt : null),
+			getAttribute: (name) => map.get(name) ?? null,
+			hasAttribute: (name) => map.has(name),
+			removeAttribute(name) {
+				map.delete(name);
+			},
+			setAttribute(name, value) {
+				map.set(name, value);
+			},
+		};
+		return elt;
+	};
+
+	const nativeForm = makeForm({
+		action: "/tools/reports/report-1/retry-generation",
+		method: "post",
+	});
+	const nativeButton = {
+		dataset: {},
+		disabled: false,
+		removeAttribute() {},
+		setAttribute() {},
+	};
+	const nativeEvent = createSubmit(nativeForm, nativeButton);
+	root.listeners.get("submit")(nativeEvent);
+	assert.equal(nativeEvent.defaultPrevented, false);
+	assert.equal(nativeEvent.stopped, undefined);
+	assert.equal(nativeButton.disabled, false);
+	assert.equal(managerLoads, 0);
+	assert.equal(submits, 0);
+
+	const managedForm = makeForm({
+		action: "/ignored-when-managed",
+		"lp-create": "",
+	});
+	const managedButton = {
+		dataset: {},
+		disabled: false,
+		removeAttribute() {},
+		setAttribute() {},
+	};
+	const managedEvent = createSubmit(managedForm, managedButton);
+	root.listeners.get("submit")(managedEvent);
+	await view._coldActions.get(managedForm);
+	assert.equal(managedEvent.defaultPrevented, true);
+	assert.equal(managedEvent.stopped, true);
+	assert.equal(managerLoads, 1);
+	assert.equal(submits, 1);
+});
+
 test("test_lazy_search_replays_the_latest_live_input_after_loading", async (t) => {
 	const coreSource = readFileSync("src/script/views/base/core.ts", "utf8");
 	assert.equal(

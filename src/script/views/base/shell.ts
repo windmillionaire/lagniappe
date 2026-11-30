@@ -25,6 +25,21 @@ function hasClosest(target: EventTarget | null): target is Element {
 	);
 }
 
+function isNativeActionForm(form: Element): boolean {
+	if (
+		typeof form.hasAttribute !== "function" ||
+		typeof form.getAttribute !== "function"
+	) {
+		return false;
+	}
+	return (
+		Boolean(form.getAttribute("action")?.trim()) &&
+		!form.hasAttribute("lp-create") &&
+		!form.hasAttribute("lp-update") &&
+		!form.hasAttribute("data-route")
+	);
+}
+
 export const markPerformance = (name: string) => {
 	if (typeof performance === "undefined" || !performance.mark) return;
 	if (performance.getEntriesByName?.(name, "mark")?.length) return;
@@ -499,7 +514,13 @@ export default class ShellView {
 	_handleSubmit(event: ViewSubmitEvent) {
 		if (!this.ensureSubmissionManager || event.defaultPrevented) return;
 		const form = event.target;
-		if (!hasClosest(form) || !form.closest("[lp-component]")) return;
+		if (
+			!hasClosest(form) ||
+			!form.closest("[lp-component]") ||
+			isNativeActionForm(form)
+		) {
+			return;
+		}
 
 		event.preventDefault();
 		event.stopPropagation();
