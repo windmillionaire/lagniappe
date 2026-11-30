@@ -3,8 +3,6 @@
 import random
 
 from google.api_core import exceptions as google_exceptions
-import httpx
-import httpx2
 
 from lagniappe.core import exceptions
 from lagniappe.core.definitions import (
@@ -12,6 +10,7 @@ from lagniappe.core.definitions import (
     DEFERRED_JOB_QUOTA_RETRY_JITTER_SECONDS,
     DEFERRED_JOB_RETRY_DELAYS,
 )
+from lagniappe.core.tools.ai.provider_policy import PROVIDER_TIMEOUT_ERRORS
 
 from .errors import DeferredJobDeadlineError
 
@@ -29,8 +28,7 @@ TIMEOUT_ERRORS = (
     TimeoutError,
     google_exceptions.DeadlineExceeded,
     google_exceptions.GatewayTimeout,
-    httpx.TimeoutException,
-    httpx2.TimeoutException,
+    *PROVIDER_TIMEOUT_ERRORS,
 )
 MODEL_BUSY_MESSAGE = "The model is too busy right now. Try again later."
 GENERATION_TIMEOUT_MESSAGE = "Generation timed out before finishing. Try again."

@@ -20,6 +20,9 @@ from config.ai_models import (
 
 
 PROVIDER_REQUEST_ERRORS = (APIError, httpx.HTTPError, httpx2.HTTPError)
+PROVIDER_TIMEOUT_ERRORS = (httpx.TimeoutException, httpx2.TimeoutException)
+PROVIDER_STREAM_READ_ERROR = httpx.ReadError
+PROVIDER_STREAM_TIMEOUT_ERROR = httpx.ReadTimeout
 
 
 class ProviderErrorDetails(TypedDict):

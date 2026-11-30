@@ -13,12 +13,13 @@ if TYPE_CHECKING:
 
 from google import genai
 from google.genai import types
-import httpx
 
 from lagniappe import CONFIG
 
 from .observability import current_observer
 from .provider_policy import (
+    PROVIDER_STREAM_READ_ERROR,
+    PROVIDER_STREAM_TIMEOUT_ERROR,
     is_provider_quota_error,
     is_provider_transient_error,
     retry_http_options,
@@ -88,7 +89,7 @@ def _merge_stream_chunks(
 ) -> types.GenerateContentResponse:
     """Reassemble streamed response chunks into one complete GenerateContentResponse."""
     if not chunks:
-        raise httpx.ReadError("Provider stream ended without response chunks.")
+        raise PROVIDER_STREAM_READ_ERROR("Provider stream ended without response chunks.")
 
     merged_parts: list[types.Part] = []
     role = "model"
@@ -138,9 +139,9 @@ def _merge_stream_chunks(
 
     has_function_calls = any(part.function_call is not None for part in merged_parts)
     if not saw_candidate and prompt_feedback is None:
-        raise httpx.ReadError("Provider stream ended without a candidate.")
+        raise PROVIDER_STREAM_READ_ERROR("Provider stream ended without a candidate.")
     if saw_candidate and finish_reason is None and not has_function_calls and prompt_feedback is None:
-        raise httpx.ReadError("Provider stream ended before finish_reason.")
+        raise PROVIDER_STREAM_READ_ERROR("Provider stream ended before finish_reason.")
 
     candidates: list[types.Candidate] | None = None
     if saw_candidate:
@@ -230,7 +231,7 @@ class ProviderSession:
                 now = time.monotonic()
                 until_idle = idle_deadline - now
                 if until_idle <= 0:
-                    raise httpx.ReadTimeout(
+                    raise PROVIDER_STREAM_TIMEOUT_ERROR(
                         "Provider stream timed out waiting for the next chunk."
                     )
                 if next_claim_check[0] is None:
