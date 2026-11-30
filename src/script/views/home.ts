@@ -124,7 +124,13 @@ export default class Home extends Core {
 	}
 
 	_canRestoreWidget(sectionId: HomeSectionId, widget: LoadedWidget) {
-		if (sectionId === "tools" || sectionId === "automations") return true;
+		if (
+			sectionId === "notes" ||
+			sectionId === "tools" ||
+			sectionId === "automations"
+		) {
+			return true;
+		}
 		const list = widget as LoadedWidget & { itemCount?: number };
 		if (typeof list.itemCount === "number") return list.itemCount > 0;
 		return Boolean(widget.target?.querySelector?.("li"));
