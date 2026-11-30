@@ -14,11 +14,11 @@ Rather than a folder containing a collection of files, a page represents a thing
 
 | Structured information | Collaborative document |
 |:---:|:---:|
-| <img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/01-milo-info.png" alt="Milo's structured adoption record"> | <img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/02-milo-document.png" alt="A collaborative document"> |
+| <img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/01-milo-info.png?v=2.6" alt="Milo's structured adoption record"> | <img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/02-milo-document.png?v=2.6" alt="A collaborative document"> |
 
 | Contextual task | Attached files |
 |:---:|:---:|
-| <img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/03-milo-task-detail.png" alt="A customizable task attached to Milo's page"> | <img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/04-milo-files.png" alt="Two supporting PDF records attached to Milo's page"> |
+| <img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/03-milo-task-detail.png?v=2.6" alt="A customizable task attached to Milo's page"> | <img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/04-milo-files.png?v=2.6" alt="Two supporting PDF records attached to Milo's page"> |
 
 All four views belong to Milo's one page: structured information, a collaborative document, work to be done, and supporting records.
 
@@ -32,13 +32,13 @@ If you don't like the idea of hosting your data in GCP, don't want to be technic
 
 ## More of the system
 
-| Task history | Reviewable AI report |
+| Task history | Reviewable AI proposal |
 |:---:|:---:|
-| <img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/05-task-history.png" alt="Structured completion history for a recurring relationship task"> | <img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/08-ai-report.png" alt="A completed and reversible AI file-organization report"> |
+| <img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/05-task-history.png?v=2.6" alt="Structured completion history for a recurring relationship task"> | <img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/08-ai-report.png?v=2.6" alt="A reviewable AI proposal creating a structured book page and follow-up task"> |
 
 | Form builder | Project filtering |
 |:---:|:---:|
-| <img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/07-form-builder-permissions.png" alt="The form builder with reusable components and access restrictions"> | <img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/06-project-task-filter.png" alt="A project filter with nested structured task results"> |
+| <img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/07-form-builder-permissions.png?v=2.6" alt="The form builder with reusable components and access restrictions"> | <img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/06-project-task-filter.png?v=2.6" alt="A project filter with nested structured task results"> |
 
 See the [release history](documentation/releases/) for version notes.
 
