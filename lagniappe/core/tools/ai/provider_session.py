@@ -35,6 +35,7 @@ class ContentRequest(TypedDict):
 
 current_session: ContextVar[ProviderSession | None] = ContextVar("ai_provider_session", default=None)
 MIN_PROVIDER_RETRY_SECONDS = 30
+STREAM_FIRST_CHUNK_TIMEOUT_SECONDS = 180
 STREAM_IDLE_TIMEOUT_SECONDS = 90
 PER_TURN_PROVIDER_TIMEOUT_MS = 240 * 1000
 CLAIM_POLL_INTERVAL_SECONDS = 3
@@ -275,7 +276,10 @@ class ProviderSession:
                 contents=kwargs["contents"],
                 config=config,
             ),
-            idle_deadline=min(turn_deadline, time.monotonic() + STREAM_IDLE_TIMEOUT_SECONDS),
+            idle_deadline=min(
+                turn_deadline,
+                time.monotonic() + STREAM_FIRST_CHUNK_TIMEOUT_SECONDS,
+            ),
             next_claim_check=next_claim_check,
         )
         chunks: list[types.GenerateContentResponse] = []
@@ -283,9 +287,14 @@ class ProviderSession:
         try:
             iterator = stream.__aiter__()
             while True:
+                idle_timeout = (
+                    STREAM_IDLE_TIMEOUT_SECONDS
+                    if chunks
+                    else STREAM_FIRST_CHUNK_TIMEOUT_SECONDS
+                )
                 idle_deadline = min(
                     turn_deadline,
-                    time.monotonic() + STREAM_IDLE_TIMEOUT_SECONDS,
+                    time.monotonic() + idle_timeout,
                 )
                 try:
                     chunk = await self._await_with_control(

@@ -461,19 +461,25 @@ def test_truncated_or_idle_stream_retries_on_priority(monkeypatch):
     assert attempts[1]["config"].http_options.headers == provider_session._PRIORITY_TIER_HEADERS
     assert core.GenAI._extract_text(merged, "JSON") == {"complete": True}
 
-    # Silent idle stream times out before the full turn deadline and retries.
+    # Silent stream waiting for chunk #1 uses the longer first-chunk timeout,
+    # while mid-stream stalls after chunk #1 fail at the shorter idle timeout.
     idle_attempts = []
     idle_retries = []
+    monkeypatch.setattr(provider_session, "STREAM_FIRST_CHUNK_TIMEOUT_SECONDS", 0.08)
     monkeypatch.setattr(provider_session, "STREAM_IDLE_TIMEOUT_SECONDS", 0.02)
 
     async def stalled_then_ok(**kwargs):
         idle_attempts.append(kwargs)
         if len(idle_attempts) == 1:
-            async def _stalled():
+            async def _stalled_mid_stream():
+                # First chunk arrives after STREAM_IDLE_TIMEOUT_SECONDS (0.04s > 0.02s)
+                # but within STREAM_FIRST_CHUNK_TIMEOUT_SECONDS (0.08s), then stalls.
+                await asyncio.sleep(0.04)
+                yield _chunk("first")
                 await asyncio.sleep(5)
                 yield _chunk("late")
 
-            return _stalled()
+            return _stalled_mid_stream()
         return _stream_from(_chunk("recovered", finish_reason=types.FinishReason.STOP))
 
     idle_client = SimpleNamespace(
