@@ -398,33 +398,61 @@ export default class Home extends Core {
 
 	_syncHomePollingSubscriptions() {
 		if (!this.PollingCoordinator) return;
-		const loaded = new Set<string>();
+		type HomePollChannel = (typeof HOME_CHANNELS)[keyof typeof HOME_CHANNELS];
+		const loadedByChannel = new Map<
+			HomePollChannel,
+			Array<{ component: ViewComponent; widget: LoadedWidget }>
+		>();
 		for (const component of Object.values(this.components)) {
 			for (const widget of Object.values(component.widgets)) {
 				const channel =
 					widget && HOME_CHANNELS[widget.name as keyof typeof HOME_CHANNELS];
 				if (!widget?.loaded || !channel) continue;
-				const id = `home:channel:${channel}`;
-				loaded.add(id);
-				if (this._homePollUnsubscribers.has(id)) continue;
-				const unsubscribe = this.PollingCoordinator.subscribe(
-					{
-						id,
-						type: "channel",
-						channel,
-						revision: widget.target?.dataset.pollRevision ?? null,
-					},
-					{
-						mode: "foreground",
-						initial: "scheduled",
-						onResult: async (result) => {
-							if (result.status !== "changed") return;
-							return await this._refreshHomeWidget(component, widget);
-						},
-					},
-				);
-				this._homePollUnsubscribers.set(id, unsubscribe);
+				const entries = loadedByChannel.get(channel) ?? [];
+				entries.push({ component, widget });
+				loadedByChannel.set(channel, entries);
 			}
+		}
+		const loaded = new Set<string>();
+		for (const [channel, entries] of loadedByChannel) {
+			const id = `home:channel:${channel}`;
+			loaded.add(id);
+			if (this._homePollUnsubscribers.has(id)) continue;
+			const initialRevision =
+				entries.find(({ widget }) => widget.target?.dataset.pollRevision)
+					?.widget.target?.dataset.pollRevision ?? null;
+			const unsubscribe = this.PollingCoordinator.subscribe(
+				{
+					id,
+					type: "channel",
+					channel,
+					revision: initialRevision,
+				},
+				{
+					mode: "foreground",
+					initial: "scheduled",
+					onResult: async (result) => {
+						if (result.status !== "changed") return;
+						let refreshed = false;
+						for (const comp of Object.values(this.components)) {
+							for (const w of Object.values(comp.widgets)) {
+								if (
+									!w?.loaded ||
+									HOME_CHANNELS[w.name as keyof typeof HOME_CHANNELS] !==
+										channel
+								) {
+									continue;
+								}
+								if (await this._refreshHomeWidget(comp, w)) {
+									refreshed = true;
+								}
+							}
+						}
+						return refreshed;
+					},
+				},
+			);
+			this._homePollUnsubscribers.set(id, unsubscribe);
 		}
 		for (const [id, unsubscribe] of this._homePollUnsubscribers) {
 			if (loaded.has(id)) continue;

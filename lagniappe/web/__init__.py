@@ -156,6 +156,7 @@ DEMO_GUEST_ALLOWED_WRITE_ENDPOINTS = frozenset(
         "internal.validate_user",
         "internal.poll",
         "internal.refresh",
+        "analytics.track",
     }
 )
 

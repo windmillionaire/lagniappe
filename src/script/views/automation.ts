@@ -219,9 +219,11 @@ export default class AutomationView extends Entity {
 			}
 		});
 
-		root
-			.querySelector<HTMLButtonElement>("[data-role='detail-run']")
-			?.addEventListener("click", () => this._handleRun());
+		for (const runBtn of root.querySelectorAll<HTMLButtonElement>(
+			"[data-role='detail-run']",
+		)) {
+			runBtn.addEventListener("click", () => this._handleRun());
+		}
 	}
 
 	_showBanner(
@@ -312,14 +314,15 @@ export default class AutomationView extends Entity {
 		const root = this.elt;
 		if (!root) return;
 		this._running = running;
-		const runBtn = root.querySelector<HTMLButtonElement>(
+		for (const runBtn of root.querySelectorAll<HTMLButtonElement>(
 			"[data-role='detail-run']",
-		);
-		setActionButtonBusy(runBtn, running, {
-			busyText: "Running…",
-			idleText: "Run now",
-			idleIcon: "generate",
-		});
+		)) {
+			setActionButtonBusy(runBtn, running, {
+				busyText: "Running…",
+				idleText: "Run now",
+				idleIcon: "generate",
+			});
+		}
 		const pill = root.querySelector<HTMLElement>(
 			"[data-role='detail-running']",
 		);

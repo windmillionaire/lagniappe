@@ -261,6 +261,22 @@ def test_demo_guest_login_enforces_read_only_guard_and_clean_logout(
     )
     assert refresh_response.status_code != 403
 
+    # Analytics tracking beacons also pass the demo-guest guard without 403 console noise.
+    from lagniappe.web.routes.analytics import main as analytics_routes
+
+    tracked_events: list[dict[str, object]] = []
+    monkeypatch.setattr(analytics_routes, "enabled", lambda: True)
+    monkeypatch.setattr(
+        analytics_routes, "_save_event", lambda data: tracked_events.append(data)
+    )
+    track_response = http_client.post(
+        "/analytics/track",
+        headers={"X-CSRFToken": token, "X-Lagniappe-Request": "true"},
+        json={"action": "view", "path": "/pages/example"},
+    )
+    assert track_response.status_code == 200
+    assert len(tracked_events) == 1
+
     sync_blocked = http_client.post(
         "/l/sync",
         headers={"X-CSRFToken": token, "X-Lagniappe-Request": "true"},

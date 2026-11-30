@@ -292,13 +292,23 @@
             </div>
           </div>
         </div>
-        {% if not runs %}
-          <p data-role="detail-history-empty"
-             class="sm:border-t sm:border-base-light/50 px-4 py-4 sm:px-6 text-sm italic text-base-medium">No runs yet. Click <strong>Run now</strong> to try this automation.</p>
-        {% else %}
-          <p data-role="detail-history-empty"
-             class="sm:border-t sm:border-base-light/50 px-4 py-4 sm:px-6 text-sm italic text-base-medium"
-             hidden>No runs yet. Click <strong>Run now</strong> to try this automation.</p>
+        <div data-role="detail-history-empty"
+             class="sm:border-t sm:border-base-light/50 px-4 py-4 sm:px-6 flex flex-col gap-3"
+             {% if runs %}hidden{% endif %}>
+          <p class="text-sm italic text-base-medium">No runs yet. Click <strong>Run now</strong> to try this automation.</p>
+          {% if can_ask_ai %}
+            <div class="sm:hidden">
+              <button type="button"
+                      data-role="detail-run"
+                      data-kind="default"
+                      class="{{ styles.button.submit }} w-full">
+                <span data-role="icon" data-visible="true" aria-hidden="true">{{ render_icon("generate") }}</span>
+                <span data-role="text">Run now</span>
+              </button>
+            </div>
+          {% endif %}
+        </div>
+        {% if runs %}
           <p class="px-4 py-2 text-xs text-base-medium border-b border-base-light/50 sm:hidden">Keeps last 20 completed runs</p>
           <button type="button"
                   data-role="detail-clear-history"

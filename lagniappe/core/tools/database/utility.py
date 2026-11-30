@@ -142,6 +142,7 @@ class Fingerprint(Enum, metaclass=DefaultEnum):
     note = "home"
     notification = None
     report = "reports"
+    automation = "reports"
 
     # url segment
     categories = category

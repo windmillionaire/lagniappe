@@ -780,3 +780,20 @@ def test_search_nearby_places_text_query_uses_search_text_and_allowlist_drops_ge
     assert body["locationBias"]["circle"]["radius"] == 250.0
     assert "includedTypes" not in body
     assert results[0]["name"] == "Webster Corner Market"
+
+
+def test_tool_reports_channel_resolves_reports_and_automation_fingerprints(monkeypatch):
+    from lagniappe.core.tools.database import utility as database_utility
+
+    monkeypatch.setattr(
+        database_utility,
+        "DATA",
+        SimpleNamespace(datastore=SimpleNamespace(key=lambda *parts: parts)),
+    )
+
+    assert database_utility.Fingerprint["report"].value == "reports"
+    assert database_utility.Fingerprint["reports"].value == "reports"
+    assert database_utility.Fingerprint["automation"].value == "reports"
+
+    keys = database_utility.site_fingerprint_keys(("/reports/index",))
+    assert keys == {"/reports/index": ("site", "reports")}

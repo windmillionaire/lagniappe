@@ -309,7 +309,7 @@ export function openInlineCapture(
 
 		const wrapper = document.createElement("div");
 		wrapper.className =
-			"flex flex-col gap-2 rounded-lg border border-base-light/60 bg-base-bg p-3 text-xs";
+			"flex flex-col gap-2 rounded-lg bg-base-bg p-2.5 sm:border sm:border-base-light/60 sm:p-3 text-xs";
 
 		const header = document.createElement("div");
 		header.className = "flex flex-wrap items-center justify-between gap-2";
