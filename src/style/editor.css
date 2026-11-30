@@ -261,6 +261,7 @@
 
 .html-content img {
 	height: auto;
+	margin-bottom: 1rem;
 }
 
 .html-content iframe {
