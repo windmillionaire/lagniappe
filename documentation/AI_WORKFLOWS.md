@@ -49,27 +49,25 @@ the same filing contract as MCP. It proposes one `summarize_file` action with a
 grounded summary and two distinct retrieval terms for each organized upload.
 Execution saves the reviewed summaries. Evidence-only files require no actions.
 
-Native jobs send fresh, readable uploads together in the primary planner's
-first turn, each labeled with its exact `report_file_ref`. The initial budget
-is 32,000 tokens for the combined originals. Text bundles up to 32,000 bytes
-qualify immediately. For other supported bundles up to 30 MiB the worker asks
-the primary model's token-count endpoint once for the entire set. Larger
-bundles, unknown sizes, existing summaries, Office extraction, and an
-unavailable token count use the summary-first path. The utility model processes
-up to four files concurrently. The worker saves each finished summary, reuses
-it on retry, and passes the collected summaries to the planner. A provider
-rejection of an unreadable original can also switch the job to this path.
-The file preparation choice and validated proposal are checkpointed separately.
+Native jobs summarize uploaded files with the utility model before primary
+planning. When two or more unsummarized readable uploads fit together within the
+32,000-token utility budget (text bundles up to 32,000 bytes qualify without a
+token-count preflight; other bundles up to 30 MiB call the utility model's
+token-count endpoint once), the worker summarizes the whole batch in one utility
+request and persists each file's summary and two retrieval terms. Larger
+bundles, single files, Office extraction, and rejected batches fall back to the
+concurrent per-file utility pass (up to four workers), checkpointing each
+completed file so retries reuse saved summaries. The primary planner then plans
+over compact text summaries and can call `get_file(include_original=true)` when
+it needs direct inspection of a specific original.
 
-On an Experiments installation, you can compare the two paths with a mixed
-bundle of fresh files (such as notes, receipts, and structured JSON/text).
-Submit identical instructions through **Create a Plan** twice with automatic
-execution off. Use the default submission on one run. On the other, send the
-`X-Lagniappe-Experiments-Report-Files: summaries` header on `POST /tools/ai`.
-AI Analytics records the primary planner's attachment count and each utility
-generation. Compare time to a reviewable proposal, total cost across both
-tiers including cached input, and whether both proposals preserve grounded
-details across all uploaded files.
+On an Experiments installation, you can compare summary-first planning against
+sending originals directly to the primary planner by sending the
+`X-Lagniappe-Experiments-Report-Files: originals` (or `summaries`) header on
+`POST /tools/ai`. Direct-originals mode attaches fresh readable bundles up to
+32,000 tokens directly to the primary planner and asks it to author
+`summarize_file` actions for organized uploads. AI Analytics records the primary
+planner's attachment count and each utility generation.
 
 A proposal contains summary, optional answer_markdown, confidence, issues, and
 actions. Markdown is sanitized by the server. `output_kind` is derived from
@@ -94,9 +92,14 @@ retains a visible cancelled report with **Retry generation**. Revision cancellat
 restores the saved response. Retry creates a fresh job and planning lifetime.
 
 Report planning has a ten-minute lifetime, including queue waits, and each worker
-attempt is limited to nine minutes. Provider calls are cancellable, with one
-transient retry in the current conversation. Interrupted jobs without a validated
-proposal require manual Retry. See [Backend Jobs](BACKEND_JOBS.md) for recovery.
+attempt has a nine-minute soft deadline. Provider calls are cancellable with a
+120-second per-turn timeout cap and one transient retry in the current
+conversation (resetting the HTTP client and escalating standard-tier requests to
+priority tier). Retrying a failed report from the browser also requests priority
+tier on the replacement job. A final non-tool response that arrives right as the
+soft deadline expires is still validated and saved unless the job was cancelled
+or superseded. Interrupted jobs without a validated proposal require manual
+Retry. See [Backend Jobs](BACKEND_JOBS.md) for recovery.
 
 ## Upgrade boundary
 

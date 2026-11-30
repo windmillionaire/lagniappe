@@ -167,7 +167,22 @@ def test_organize_guidance_is_shared_across_provider_and_external_dispatch():
     inputs = functions.tool_catalog(names=["get_guidelines"], transport="rest")[0][
         "input_schema"
     ]
-    assert set(inputs["properties"]) == {"task", "field_types", "actions"}
+    assert set(inputs["properties"]) == {"task", "tasks", "field_types", "actions"}
+
+    combined_internal, _ = functions.execute_registered_tool(
+        "get_guidelines",
+        {"tasks": ["filing", "report_actions"], "actions": ["create_task", "attach_file"]},
+        actor,
+    )
+    combined_external, _ = functions.execute_registered_tool(
+        "get_guidelines",
+        {"tasks": ["filing", "report_actions"], "actions": ["create_task", "attach_file"]},
+        actor,
+        external=True,
+    )
+    assert combined_internal["tasks"] == combined_external["tasks"] == ["filing", "report_actions"]
+    assert "File Organization" in combined_external["guidelines"]
+    assert "action_schema" in combined_internal and "action_schema" in combined_external
 
     for external_dispatch in (False, True):
         for action in ("update_task", "summarize_file"):

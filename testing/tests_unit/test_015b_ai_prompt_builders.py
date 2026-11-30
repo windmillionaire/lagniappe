@@ -732,3 +732,59 @@ def test_ai_summary_generation_rejects_oversized_ooxml_before_download():
 
     assert result.complete is None
     assert "Could not extract text from oversized.docx" in result.error
+
+
+@pytest.mark.unit
+def test_text_project_summary_and_conversion_prompts_set_explicit_thinking_levels(monkeypatch):
+    from lagniappe.core.tools.ai import form_conversion
+    from testing.utility.test_entities import TestEntities
+
+    user = SimpleNamespace(email="owner@example.com")
+    assert text.text_generation_prompt("Summarize", {"user": user}).thinking_level == "MEDIUM"
+    assert project.project_creation_prompt("Track vehicle maintenance").thinking_level == "MEDIUM"
+
+    seen = []
+
+    def capture_summary(prompt, *, validator=None, **_kwargs):
+        seen.append((prompt.prompt_type, prompt.model_tier, prompt.thinking_level))
+        payload = (
+            {
+                "summaries": [
+                    {"file_id": "file-1", "summary": "One.", "retrieval_terms": ["a", "b"]},
+                    {"file_id": "file-2", "summary": "Two.", "retrieval_terms": ["c", "d"]},
+                ]
+            }
+            if len(prompt.files) > 1
+            else {"summary": "Single.", "retrieval_terms": ["a", "b"]}
+        )
+        return validator(payload) if validator else payload
+
+    monkeypatch.setattr(summarize.ai_model, "generate_content", capture_summary)
+    file_one = TestEntities.get(
+        "FILE",
+        {"hash": "f1", "assets": {"file": {"type": "file", "path": "one.pdf", "size": 128}}},
+    )
+    file_two = TestEntities.get(
+        "FILE",
+        {"hash": "f2", "assets": {"file": {"type": "file", "path": "two.pdf", "size": 128}}},
+    )
+    file_one.filename, file_one.mimetype = "one.pdf", "application/pdf"
+    file_two.filename, file_two.mimetype = "two.pdf", "application/pdf"
+    summarize.generate_summary(file_one)
+    summarize.generate_batch_summaries([file_one, file_two])
+
+    def capture_conversion(prompt):
+        seen.append((prompt.prompt_type, prompt.model_tier, prompt.thinking_level))
+        return {"conversions": [{"id": "req-1", "unresolved_reason": "no items"}]}
+
+    actor = SimpleNamespace(access=lambda _level: True)
+    form_conversion.generate_conversions(
+        [{"id": "req-1", "target": {"type": "todo"}, "source": {"type": "textarea"}, "value": "none", "instructions": ""}],
+        actor,
+        generate=capture_conversion,
+    )
+    assert seen == [
+        ("file summary", "utility", "LOW"),
+        ("file summary", "utility", "LOW"),
+        ("form conversion", "utility", "LOW"),
+    ]

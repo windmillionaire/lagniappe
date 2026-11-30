@@ -224,6 +224,7 @@ OUTPUT_SCHEMAS = {
         "section_count",
         properties={
             "task": {"type": "string"},
+            "tasks": {"type": "array", "items": {"type": "string"}},
             "description": {"type": "string"},
             "guidelines": {"type": "string"},
             "content_bytes": {"type": "integer"},

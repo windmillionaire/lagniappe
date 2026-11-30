@@ -115,7 +115,7 @@ class ReportAdapter(DeferredJobAdapter):
         return DeferredJobInspection.DRIFTED
 
     def apply(self, context: DeferredJobContext) -> Mapping[str, object] | None:
-        context.ensure_active()
+        context.ensure_active(check_deadline=False)
         self.validate_apply(context)
         report = required_input(context, "report")
         proposal = deepcopy(context.checkpoint["proposal"])
@@ -287,7 +287,10 @@ class AIReportAdapter(ReportAdapter):
         if stage == "ready_to_apply":
             return None
         service_tier = (
-            "priority" if int(getattr(context.job, "attempt", 0) or 0) > 1 else None
+            "priority"
+            if int(getattr(context.job, "attempt", 0) or 0) > 1
+            or context.parameters.get("service_tier") == "priority"
+            else None
         )
         if stage not in {"uploads_finalized", "originals_ready", "summaries_pending", "summaries_ready"}:
             context.set_phase(DeferredJobPhase.PREPARING_INPUTS)
@@ -309,7 +312,11 @@ class AIReportAdapter(ReportAdapter):
         originals = stage == "originals_ready"
         if report.input_files and stage == "uploads_finalized":
             context.ensure_active()
-            originals = not report.db.get("summaries_first") and report_files.use_original_report_files(report)
+            originals = (
+                bool(report.db.get("originals_first"))
+                and not report.db.get("summaries_first")
+                and report_files.use_original_report_files(report)
+            )
             stage = "originals_ready" if originals else "summaries_pending"
             context.checkpoint_stage(stage, phase=DeferredJobPhase.PREPARING_INPUTS.value)
 
@@ -341,7 +348,10 @@ class AIReportAdapter(ReportAdapter):
 
         prepared["status"] = "ready" if prepared["proposal"].get("actions") else "complete"
         context.checkpoint_stage(
-            "ready_to_apply", prepared, phase=DeferredJobPhase.PREPARED.value
+            "ready_to_apply",
+            prepared,
+            check_deadline=False,
+            phase=DeferredJobPhase.PREPARED.value,
         )
         return None
 

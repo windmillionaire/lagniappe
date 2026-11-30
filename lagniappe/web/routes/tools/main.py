@@ -122,6 +122,7 @@ def retry_generation(key: str) -> ResponseReturnValue:
         require_ai_access(AI.CREATE)
     if report.origin == "api" or report.status not in {"failed", "cancelled"} or report.proposal or report.deferred_job:
         abort(409, description="This report cannot restart generation.")
+    was_failed = report.status == "failed"
     snapshot = external_operations.report_snapshot(report)
     report.properties.process.retry(None)
     outcome = external_operations.save_plan_if_idle(report, snapshot)
@@ -133,6 +134,7 @@ def retry_generation(key: str) -> ResponseReturnValue:
             actor=authenticated_user(),
             idempotency_key=request.form.get("operation-id"),
             inputs={"report": report},
+            parameters={"service_tier": "priority"} if was_failed else {},
             notification_body="Creating AI report...",
             notification_target=report,
             client={"source_widget": "CreateToolReport", "destination": "tools:ToolReportList"},
@@ -216,9 +218,12 @@ def _start_tool_report(
     )
     if auto_execute:
         report.db["auto_execute"] = True
-    if (CONFIG.EXPERIMENTS_ENABLED and (input_files or upload_manifest)
-            and request.headers.get("X-Lagniappe-Experiments-Report-Files") == "summaries"):
-        report.db["summaries_first"] = True
+    if CONFIG.EXPERIMENTS_ENABLED and (input_files or upload_manifest):
+        report_files_mode = request.headers.get("X-Lagniappe-Experiments-Report-Files")
+        if report_files_mode == "summaries":
+            report.db["summaries_first"] = True
+        elif report_files_mode == "originals":
+            report.db["originals_first"] = True
     Entities.save(*input_files, report, authenticated_user())
 
     try:

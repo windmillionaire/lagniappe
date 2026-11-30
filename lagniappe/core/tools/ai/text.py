@@ -78,6 +78,7 @@ def text_generation_prompt(user_prompt: str, context_data: DocumentGenerationCon
 
     user = context_data.get("user")
     prompt = Prompt(intro, user=user, type="document text")
+    prompt.set_thinking_level("MEDIUM")
     prompt.enable_search()
     prompt.add_instructions(CONTEXT_USAGE_GUIDELINES)
 

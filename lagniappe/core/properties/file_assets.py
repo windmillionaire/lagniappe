@@ -30,6 +30,7 @@ class FilePart(TypedDict):
     uri: str
     mime_type: str
     report_file_ref: NotRequired[str]
+    file_label: NotRequired[str]
 
 
 class _PreparedUpload(Protocol):

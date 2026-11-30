@@ -47,14 +47,16 @@ TOOL_CALL_PLANNING = """
 ### Tool Call Planning
 
 - Before each tool turn, identify all useful calls whose arguments are already known.
-- Request those independent calls together in the same turn, including every
-  applicable `get_guidelines` bundle.
+- Request those independent calls together in the same turn, combining
+  applicable `get_guidelines` bundles via `tasks=[...]`.
 - Defer a call only when its arguments depend on an earlier tool result. Do not
   add unnecessary calls merely to form a batch.
 - When get_help is available, consult it (via query, topic_id, or
-  list_topics=true) for questions about Lagniappe features and cite the
-  returned topic URLs. General help does not establish the user's permission to act
-  on a particular record.
+  list_topics=true) ONLY when the user asks how Lagniappe features, UI controls,
+  or settings work, and cite the returned topic URLs. Never call get_help for
+  filing uploads, discovering workspace records, or authoring report proposals
+  (use get_guidelines for proposal and filing rules). General help does not
+  establish the user's permission to act on a particular record.
 """
 
 
@@ -378,7 +380,12 @@ class Prompt:
         return self._files
 
     def add_file(
-        self, file: File, user: User | None = None, *, report_file_ref: str | None = None
+        self,
+        file: File,
+        user: User | None = None,
+        *,
+        report_file_ref: str | None = None,
+        label: str | None = None,
     ) -> Self:
         """Attach a Cloud Storage file reference to the prompt."""
         file_part = file.properties.file.uri_to_ai
@@ -386,6 +393,10 @@ class Prompt:
             if not file_part:
                 raise ValueError("A report upload no longer has a readable original.")
             self._files.append({**file_part, "report_file_ref": report_file_ref})
+        elif label is not None:
+            if not file_part:
+                raise ValueError("File does not have a readable original.")
+            self._files.append({**file_part, "file_label": label})
         elif file_part:
             self._files.append(file_part)
         return self

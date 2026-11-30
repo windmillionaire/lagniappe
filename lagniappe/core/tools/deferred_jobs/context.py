@@ -50,22 +50,35 @@ class DeferredJobContext:
     def input(self, name: str, default: Entity | None = None) -> Entity | None:
         return self.inputs.get(name, default)
 
-    def ensure_active(self) -> None:
+    def ensure_active(self, *, check_deadline: bool = True) -> None:
         """Stop domain writes after cancellation or lease replacement."""
         if self.execution_control is not None:
-            self.execution_control.ensure_active()
+            self.execution_control.ensure_active(check_deadline=check_deadline)
             return
         if self.active_check is not None and not self.active_check():
             raise DeferredJobClaimLostError("Deferred job was cancelled or superseded.")
 
-    def set_phase(self, phase: str | DeferredJobPhase, **details: object) -> None:
+    def set_phase(
+        self,
+        phase: str | DeferredJobPhase,
+        *,
+        check_deadline: bool = True,
+        **details: object,
+    ) -> None:
         """Persist a bounded user-visible phase for this claimed job."""
         if self.execution_control is not None:
-            self.execution_control.set_phase(phase, **details)
+            self.execution_control.set_phase(phase, check_deadline=check_deadline, **details)
 
-    def checkpoint_stage(self, stage: str | DeferredJobPhase, payload: Mapping[str, object] | None = None, **progress: object) -> dict[str, object]:
+    def checkpoint_stage(
+        self,
+        stage: str | DeferredJobPhase,
+        payload: Mapping[str, object] | None = None,
+        *,
+        check_deadline: bool = True,
+        **progress: object,
+    ) -> dict[str, object]:
         """Persist a resumable adapter-owned preparation checkpoint."""
-        self.ensure_active()
+        self.ensure_active(check_deadline=check_deadline)
         checkpoint = {
             "schema_version": 1,
             "stage": str(getattr(stage, "value", stage)),

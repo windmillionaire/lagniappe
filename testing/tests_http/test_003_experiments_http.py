@@ -21,10 +21,16 @@ from lagniappe.web.routes.api import main as api
 pytestmark = pytest.mark.http
 
 
-@pytest.mark.parametrize("enabled,header,expected", [
-    (True, "summaries", True), (True, None, False), (False, "summaries", False),
+@pytest.mark.parametrize("enabled,header,expected_summaries,expected_originals", [
+    (True, "summaries", True, False),
+    (True, "originals", False, True),
+    (True, None, False, False),
+    (False, "summaries", False, False),
+    (False, "originals", False, False),
 ])
-def test_native_report_records_summary_comparison_only_on_experiments(monkeypatch, enabled, header, expected):
+def test_native_report_records_summary_comparison_only_on_experiments(
+    monkeypatch, enabled, header, expected_summaries, expected_originals
+):
     from lagniappe.web.routes.tools import main as reports
 
     actor = SimpleNamespace()
@@ -43,7 +49,43 @@ def test_native_report_records_summary_comparison_only_on_experiments(monkeypatc
             "File these.", default_name="Plan", upload_manifest=[{"filename": "receipt.json"}],
         ) == "queued"
     assert len(queued) == 1
-    assert queued[0].inputs["report"].db.get("summaries_first", False) is expected
+    assert queued[0].inputs["report"].db.get("summaries_first", False) is expected_summaries
+    assert queued[0].inputs["report"].db.get("originals_first", False) is expected_originals
+
+
+@pytest.mark.parametrize("status,expected_params", [
+    ("failed", {"service_tier": "priority"}),
+    ("cancelled", {}),
+])
+def test_retry_generation_requests_priority_tier_only_after_failure(monkeypatch, status, expected_params):
+    from lagniappe.web.routes.tools import main as reports
+
+    actor = SimpleNamespace(access=lambda _level: True, is_authenticated=True)
+    report = SimpleNamespace(
+        urlsafe_key="report-retry-key",
+        origin="web",
+        status=status,
+        proposal=None,
+        deferred_job=None,
+        db={},
+        properties=SimpleNamespace(process=SimpleNamespace(retry=lambda _arg: None)),
+    )
+    queued = []
+    monkeypatch.setattr(reports, "_get_report", lambda _key: report)
+    monkeypatch.setattr(reports, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(reports.external_operations, "report_snapshot", lambda _r: {})
+    monkeypatch.setattr(
+        reports.external_operations,
+        "save_plan_if_idle",
+        lambda _r, _s: reports.agent_api_store.PLAN_OPERATION_COMMITTED,
+    )
+    monkeypatch.setattr(reports.DeferredJobs, "start", lambda spec: (queued.append(spec), None))
+
+    with app.test_request_context("/tools/reports/report-retry-key/retry-generation", method="POST"):
+        response = reports.retry_generation.__wrapped__("report-retry-key")
+    assert response.status_code == 302
+    assert len(queued) == 1
+    assert queued[0].parameters == expected_params
 
 
 def test_experiments_execute_requires_remote_admin_and_exact_proposal(monkeypatch):

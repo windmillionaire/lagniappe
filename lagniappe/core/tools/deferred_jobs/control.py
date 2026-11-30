@@ -59,32 +59,38 @@ class DeferredExecutionControl:
             self.ensure_active()
             return bool(self.provider_retry_callback and self.provider_retry_callback())
 
-    def ensure_active(self) -> None:
+    def ensure_active(self, *, check_deadline: bool = True) -> None:
         """Check local stop conditions and fresh durable ownership, without renewal."""
-        self._check_local_state()
+        self._check_local_state(check_deadline=check_deadline)
         with generation_timing("claim_check"):
             active = self._active_check()
         if not active:
             self._lost = True
             raise DeferredJobClaimLostError("Deferred job was cancelled or superseded.")
         # A database read can overlap the deadline or a heartbeat failure.
-        self._check_local_state()
+        self._check_local_state(check_deadline=check_deadline)
 
-    def _check_local_state(self) -> None:
+    def _check_local_state(self, *, check_deadline: bool = True) -> None:
         if self._background_error is not None:
             raise DeferredJobInfrastructureError(
                 "Deferred job heartbeat failed."
             ) from self._background_error
         if self._lost:
             raise DeferredJobClaimLostError("Deferred job was cancelled or superseded.")
-        if _utc() >= self.deadline_at:
+        if check_deadline and _utc() >= self.deadline_at:
             raise DeferredJobDeadlineError(
                 "Deferred AI attempt reached its execution deadline."
             )
 
-    def set_phase(self, phase: DeferredJobPhase | str, **details: object) -> None:
+    def set_phase(
+        self,
+        phase: DeferredJobPhase | str,
+        *,
+        check_deadline: bool = True,
+        **details: object,
+    ) -> None:
         if self._phase_held:
-            self.ensure_active()
+            self.ensure_active(check_deadline=check_deadline)
             return
         phase = str(getattr(phase, "value", phase))
         bounded = {
@@ -94,9 +100,9 @@ class DeferredExecutionControl:
             and isinstance(value, (str, int))
         }
         if phase == self._phase and bounded == self._details:
-            self.ensure_active()
+            self.ensure_active(check_deadline=check_deadline)
             return
-        self.ensure_active()
+        self.ensure_active(check_deadline=check_deadline)
         with generation_timing("progress_write"):
             self._progress_callback(
                 {
@@ -125,8 +131,8 @@ class DeferredExecutionControl:
             provider_stage=stage,
         )
 
-    def after_provider(self, _stage: str) -> None:
-        self.ensure_active()
+    def after_provider(self, _stage: str, *, check_deadline: bool = True) -> None:
+        self.ensure_active(check_deadline=check_deadline)
 
     def before_tool(self, _name: str) -> None:
         self.set_phase(DeferredJobPhase.USING_TOOLS)

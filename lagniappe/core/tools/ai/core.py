@@ -332,21 +332,25 @@ class GenAI:
         for file in prompt.files:
             if ref := file.get("report_file_ref"):
                 contents.append(types.Part.from_text(text=f"Original for report_file_ref {ref}:"))
+            elif label := file.get("file_label"):
+                contents.append(types.Part.from_text(text=f"Original for {label}:"))
             contents.append(
                 types.Part.from_uri(file_uri=file["uri"], mime_type=file["mime_type"])
             )
         return contents
 
-    def count_file_tokens(self, files: list[FilePart]) -> int | None:
-        """Count the entire upload bundle against the configured primary model."""
+    def count_file_tokens(self, files: list[FilePart], *, model_tier: str = "primary") -> int | None:
+        """Count an upload bundle against the configured primary or utility model."""
         control = current_execution_control()
         options = retry_http_options(attempts=1)
         # A routing decision must leave time for the actual planning request.
         options.timeout = 5000
         if control is not None:
             options.timeout = min(options.timeout, max(1, int(control.remaining_seconds * 1000)))
+        settings = runtime_ai_settings()
+        model = settings["AI_UTILITY_MODEL"] if model_tier == "utility" else settings["AI_MODEL"]
         result = self.client.models.count_tokens(
-            model=runtime_ai_settings()["AI_MODEL"],
+            model=model,
             contents=[
                 types.Part.from_uri(file_uri=file["uri"], mime_type=file["mime_type"])
                 for file in files
@@ -423,7 +427,7 @@ class GenAI:
                     if validator is not None and not validation_retries:
                         execution_control = current_execution_control()
                         if execution_control is not None:
-                            execution_control.set_phase("validating")
+                            execution_control.set_phase("validating", check_deadline=False)
                         observer.begin_validation(result)
                         validated = validator(result)
                         observer.validated_result(validated)
@@ -522,13 +526,23 @@ class GenAI:
                     "initial",
                     quota=is_provider_quota_error(e),
                 )
-            if prompt.prompt_type == "ai report" and prompt.files and ReportOriginalsRejected.matches(e):
+            if (
+                prompt.files
+                and (
+                    prompt.prompt_type == "ai report"
+                    or (prompt.prompt_type == "file summary" and len(prompt.files) > 1)
+                )
+                and ReportOriginalsRejected.matches(e)
+            ):
                 raise ReportOriginalsRejected(provider_error_message(e)) from e
             _raise_provider_error(e)
-        if execution_control is not None:
-            execution_control.after_provider("initial")
         if observer is not None:
             observer.response(response)
+        if execution_control is not None:
+            execution_control.after_provider(
+                "initial",
+                check_deadline=bool(prompt.tools and response.function_calls),
+            )
         self._log_response(response, "initial")
 
         if validator is None and (not prompt.tools or not response.function_calls):
@@ -632,7 +646,7 @@ class GenAI:
                         raise exceptions.AIException(EMPTY_TEXT_RESPONSE_MESSAGE)
                     if validator is not None:
                         if execution_control is not None:
-                            execution_control.set_phase("validating")
+                            execution_control.set_phase("validating", check_deadline=False)
                         if observer is not None:
                             observer.provider_result(result)
                             observer.begin_validation(result)
@@ -786,10 +800,13 @@ class GenAI:
                         quota_error.context.update(context)
                         raise quota_error from e
                 raise
-            if execution_control is not None:
-                execution_control.after_provider(provider_stage)
             if observer is not None:
                 observer.response(response)
+            if execution_control is not None:
+                execution_control.after_provider(
+                    provider_stage,
+                    check_deadline=bool(response.function_calls),
+                )
             self._log_response(response, "tool-loop")
 
         if response.function_calls:

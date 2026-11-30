@@ -75,6 +75,7 @@ def project_creation_prompt(user_description: str) -> Prompt:
     intro = """You are a project creation AI. Based on the user's description, create a comprehensive project specification with appropriate model tasks and forms for data collection."""
 
     prompt = Prompt(intro, type="project generation")
+    prompt.set_thinking_level("MEDIUM")
     prompt.add_context("user_request", user_description)
 
     prompt.add_instructions(LAGNIAPPE_WORKSPACE_CONCEPTS)

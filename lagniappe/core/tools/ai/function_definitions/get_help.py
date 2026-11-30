@@ -15,14 +15,17 @@ from lagniappe.reference import get_topic, topic_catalog, topic_context
 GET_HELP = types.FunctionDeclaration(
     name="get_help",
     description=(
-        "Look up how Lagniappe works before answering questions about its features, "
-        "controls or general permissions. Supply exactly one of query (a few specific "
-        "keywords, such as 'task history' or 'backups'), topic_id (a canonical topic ID), "
-        "or list_topics=true to list every available topic ID, category, title, URL, and "
-        "summary. Returns up to three complete Markdown articles (or the topic catalog "
-        "when list_topics=true); cite returned browser URLs in your answer. General "
-        "guidance does not establish access to a particular workspace record. "
-        "No Plan, provider call or workspace change is needed."
+        "Look up user-facing Lagniappe documentation ONLY when the user asks how "
+        "Lagniappe's features, UI controls, or settings work. Do not call get_help "
+        "for filing uploads, discovering workspace records, or authoring report "
+        "proposals—use get_guidelines for proposal and filing rules instead. "
+        "Supply exactly one of query (a few specific keywords, such as 'task history' "
+        "or 'backups'), topic_id (a canonical topic ID), or list_topics=true to list "
+        "every available topic ID, category, title, URL, and summary. Returns up to "
+        "three complete Markdown articles (or the topic catalog when list_topics=true); "
+        "cite returned browser URLs in your answer. General guidance does not "
+        "establish access to a particular workspace record. No Plan, provider call or "
+        "workspace change is needed."
     ),
     parameters=types.Schema.model_validate({
         "type": "object",

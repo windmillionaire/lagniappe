@@ -1420,10 +1420,10 @@ def test_get_form_instances_filters_permissions_status_and_truncates(monkeypatch
 
 @pytest.mark.unit
 def test_get_guidelines_returns_named_bundle():
-    assert "Request one bundle per call" in (
+    assert "Supply either task (one bundle) or tasks" in (
         ai_get_guidelines.GET_GUIDELINES.description
     )
-    assert "may be requested in parallel" in (
+    assert "tasks=[\"filing\", \"report_actions\"]" in (
         ai_get_guidelines.GET_GUIDELINES.description
     )
 
@@ -1535,6 +1535,32 @@ def test_get_guidelines_filters_actions_and_schema_field_types():
     assert "`input` Submission Value Guidelines" in selected_fields["guidelines"]
     assert "`table` Submission Value Guidelines" in selected_fields["guidelines"]
     assert "`checkbox` Submission Value Guidelines" not in selected_fields["guidelines"]
+
+    combined = ai_get_guidelines.execute_get_guidelines(
+        {
+            "tasks": ["filing", "report_actions", "form_autofill"],
+            "actions": ["create_task", "attach_file"],
+            "field_types": ["input"],
+        },
+        SimpleNamespace(),
+    )
+    assert combined["tasks"] == ["filing", "report_actions", "form_autofill"]
+    assert combined["task"] == "filing,report_actions,form_autofill"
+    assert "File Organization" in combined["guidelines"]
+    assert "`create_task`" in combined["guidelines"]
+    assert "`attach_file`" in combined["guidelines"]
+    assert "`input` Submission Value Guidelines" in combined["guidelines"]
+    assert "`checkbox` Submission Value Guidelines" not in combined["guidelines"]
+    assert "action_schema" in combined
+    assert combined["content_bytes"] == len(combined["guidelines"].encode("utf-8"))
+
+    assert "error" in ai_get_guidelines.execute_get_guidelines({}, SimpleNamespace())
+    assert "error" in ai_get_guidelines.execute_get_guidelines(
+        {"task": "filing", "tasks": ["filing"]}, SimpleNamespace()
+    )
+    assert "error" in ai_get_guidelines.execute_get_guidelines(
+        {"tasks": []}, SimpleNamespace()
+    )
 
 
 @pytest.mark.unit

@@ -205,13 +205,18 @@ instructions. Keep source facts, user assertions and proposed changes distinct.
         prompt.add_instructions("""
 For changes, discover exact editable targets and choose from allowed_actions.
 Before authoring actions, call get_guidelines(task="report_actions", actions=[...])
-with the nonempty set you need. It returns their exact schemas and rules. Batch
-this with independent discovery calls; request more action schemas as needed.
+with the nonempty set you need. It returns their exact schemas and rules. You
+can request multiple bundles in one call with tasks=[...] (for example,
+get_guidelines(tasks=["filing", "report_actions"], actions=[...])) and batch
+that with your initial independent workspace discovery calls instead of
+spreading guidelines across separate rounds; request more action schemas only
+if later discovery needs them.
 Read category/project, page_form/task_form, schema_evolution, page_document and
 form_autofill guidance when relevant. Preview schema changes before authoring
 their final conversions. Include dependencies and complete final form values.
 When organizing uploaded or existing workspace files, fetch
 get_guidelines(task="filing"). Evidence-only questions need no filing guidance.
+Do not call get_help for filing or proposal authoring rules.
 Do not execute changes. In both summary and answer_markdown, describe workspace
 changes as proposed and awaiting execution: "The proposal will update the task."
 Keep source facts distinct: a service may already have happened even though its
@@ -265,6 +270,8 @@ never silently discard a file.
         )
     if not files and feedback is None and not report.db.get("correction"):
         prompt.set_thinking_level("LOW")
+    else:
+        prompt.set_thinking_level("MEDIUM")
     return prompt
 
 

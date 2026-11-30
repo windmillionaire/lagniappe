@@ -386,3 +386,89 @@ def test_unreadable_pdf_is_saved_skipped_and_reported(monkeypatch):
         "password-protected."
     )
     assert prompt_files[0]["summary_warning"] == warning
+
+
+@pytest.mark.unit
+def test_summarize_report_input_files_batches_readable_uploads_in_one_utility_call(monkeypatch):
+    from lagniappe.core.tools.ai import core
+    from lagniappe.core.tools.ai.provider_policy import ReportOriginalsRejected
+
+    pdf1 = _test_file("civic-reg.pdf", "application/pdf")
+    pdf2 = _test_file("civic-clutch.pdf", "application/pdf")
+    office = _test_file(
+        "notes.docx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    )
+    existing = _test_file("old.pdf", "application/pdf")
+    existing.summary = "Existing summary."
+    for file in (pdf1, pdf2, office, existing):
+        file.test_spec["asset_sizes"] = {"file": 1024}
+    report = SimpleNamespace(input_files=[pdf1, pdf2, office, existing])
+
+    counts = []
+    monkeypatch.setattr(
+        core.ai_model,
+        "count_file_tokens",
+        lambda parts, *, model_tier="primary": (counts.append((model_tier, len(parts))), 4_000)[1],
+    )
+    batch_calls = []
+    per_file_calls = []
+
+    def fake_generate(prompt, *, validator, validation_retries=0):
+        batch_calls.append((prompt.model_tier, prompt.service_tier, len(prompt.files)))
+        return validator({
+            "summaries": [
+                {"file_id": "file-1", "summary": "Civic registration.", "retrieval_terms": ["civic", "registration"]},
+                {"file_id": "file-2", "summary": "Clutch repair.", "retrieval_terms": ["civic", "clutch"]},
+            ]
+        })
+
+    def fake_single(file, raise_quota=False, service_tier=None):
+        per_file_calls.append(file.filename)
+        file.summary = f"Single summary for {file.filename}"
+        return file.properties.summarize
+
+    monkeypatch.setattr(summarize.ai_model, "generate_content", fake_generate)
+    monkeypatch.setattr(organize_completion, "generate_summary", fake_single)
+    saved = []
+    completed = organize_completion.summarize_report_input_files(
+        report, save=saved.append, service_tier="priority"
+    )
+
+    assert counts == [("utility", 2)]
+    assert batch_calls == [("utility", "priority", 2)]
+    assert per_file_calls == ["notes.docx"]
+    assert completed == [pdf1, pdf2, office]
+    assert Counter(saved) == Counter([pdf1, pdf2, office])
+    assert pdf1.summary == "Civic registration."
+    assert pdf1.properties.summarize.retrieval_terms == ["civic", "registration"]
+    assert pdf2.summary == "Clutch repair."
+    assert existing.summary == "Existing summary."
+
+    # A rejected batch (e.g. encrypted PDF in the mix) falls back cleanly to per-file isolation.
+    bad1 = _test_file("ok.pdf", "application/pdf")
+    bad2 = _test_file("locked.pdf", "application/pdf")
+    for file in (bad1, bad2):
+        file.test_spec["asset_sizes"] = {"file": 1024}
+    fallback_calls = []
+
+    def reject_batch(*_args, **_kwargs):
+        raise ReportOriginalsRejected("The document has no pages.")
+
+    def single_fallback(file, raise_quota=False):
+        fallback_calls.append(file.filename)
+        if file is bad2:
+            file.properties.summarize.error = summarize.UNREADABLE_PDF_SUMMARY_ERROR
+        else:
+            file.summary = "Recovered summary."
+        return file.properties.summarize
+
+    monkeypatch.setattr(summarize.ai_model, "generate_content", reject_batch)
+    monkeypatch.setattr(organize_completion, "generate_summary", single_fallback)
+    fallback_saved = []
+    recovered = organize_completion.summarize_report_input_files(
+        SimpleNamespace(input_files=[bad1, bad2]), save=fallback_saved.append
+    )
+    assert recovered == [bad1]
+    assert Counter(fallback_calls) == Counter(["ok.pdf", "locked.pdf"])
+    assert Counter(fallback_saved) == Counter([bad1, bad2])

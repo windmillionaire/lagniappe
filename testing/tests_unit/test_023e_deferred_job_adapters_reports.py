@@ -40,7 +40,7 @@ def test_native_report_reads_originals_together_and_only_summarizes_filed_upload
     second = upload("bbbbbbbbbbbb", "account.md", "text/markdown")
     report = SimpleNamespace(
         input_files=[first, second], instructions="Compare both records, and file the receipt.",
-        upload_manifest=[], db={},
+        upload_manifest=[], db={"originals_first": True},
     )
     stages = []
     context = DeferredJobContext(
@@ -92,6 +92,150 @@ def test_native_report_reads_originals_together_and_only_summarizes_filed_upload
         ["attach_file", "summarize_file"] if can_create else []
     )
     assert first.summary is None and second.summary is None
+
+
+@pytest.mark.parametrize("can_create", [True, False])
+def test_native_report_batches_utility_summaries_before_primary_planning(monkeypatch, can_create):
+    from testing.utility.ai_report_fakes import _test_user
+    from testing.utility.test_entities import TestEntities
+
+    actor = _test_user("batch-upload-owner")
+    monkeypatch.setattr(type(actor), "access", lambda self, level: can_create or level == AI.ASK)
+
+    def upload(ref, name, mime):
+        file = TestEntities.get("FILE", {
+            "hash": ref, "assets": {"file": {"type": "file", "path": name, "size": 512}},
+        })
+        file.filename, file.mimetype, file.report_user = name, mime, actor
+        return file
+
+    first = upload("aaaaaaaaaaaa", "receipt.txt", "text/plain")
+    second = upload("bbbbbbbbbbbb", "service.md", "text/markdown")
+    report = SimpleNamespace(
+        input_files=[first, second], instructions="File these for the Civic.",
+        upload_manifest=[], db={},
+    )
+    stages = []
+    saved = []
+    context = DeferredJobContext(
+        job=SimpleNamespace(attempt=1), actor=actor, notification=None, inputs={"report": report},
+        parameters={"service_tier": "priority"}, checkpoint={},
+        checkpoint_callback=lambda cp, **kw: stages.append(cp["stage"]),
+    )
+    model = report_adapters.report_planner.ai_model
+    monkeypatch.setattr(report_adapters.Entities, "save", saved.append)
+    monkeypatch.setattr(model, "count_file_tokens", lambda *a, **k: pytest.fail("Small text needs no token count"))
+    calls = []
+
+    def generate(prompt, *, validator, validation_retries=0):
+        calls.append((prompt.prompt_type, prompt.model_tier, prompt.service_tier, len(prompt.files)))
+        if prompt.prompt_type == "file summary":
+            assert prompt.model_tier == "utility"
+            assert prompt.service_tier == "priority"
+            assert len(prompt.files) == 2
+            return validator({
+                "summaries": [
+                    {"file_id": "file-1", "summary": "Registration receipt.", "retrieval_terms": ["civic", "registration"]},
+                    {"file_id": "file-2", "summary": "Clutch repair invoice.", "retrieval_terms": ["civic", "clutch"]},
+                ]
+            })
+        assert prompt.prompt_type == "ai report"
+        assert prompt.model_tier == "primary"
+        assert prompt.service_tier == "priority"
+        assert prompt.files == []
+        assert "summarize_file" not in prompt.allowed_actions
+        usage = [
+            {"file": "hash:aaaaaaaaaaaa", "usage": "evidence"},
+            {"file": "hash:bbbbbbbbbbbb", "usage": "evidence"},
+        ]
+        return validator({
+            "summary": "Reviewed files.",
+            "confidence": 1,
+            "issues": [],
+            "actions": [],
+            "file_usage": usage,
+        })
+
+    monkeypatch.setattr(model, "generate_content", generate)
+    report_adapters.AIReportAdapter().prepare(context)
+    assert calls == [
+        ("file summary", "utility", "priority", 2),
+        ("ai report", "primary", "priority", 0),
+    ]
+    assert stages == ["uploads_finalized", "summaries_pending", "summaries_ready", "ready_to_apply"]
+    assert saved == [first, second]
+    assert first.summary == "Registration receipt."
+    assert second.summary == "Clutch repair invoice."
+    assert first.properties.summarize.search is can_create
+    assert second.properties.summarize.search is can_create
+
+
+def test_completed_final_provider_response_survives_soft_deadline(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+    from lagniappe.core.tools.ai import core
+    from lagniappe.core.tools.ai.observability import ai_execution_context
+    from lagniappe.core.tools.ai.prompt import Prompt
+    from lagniappe.core.tools.deferred_jobs import control as control_module
+    from lagniappe.core.tools.deferred_jobs.control import DeferredExecutionControl
+    from lagniappe.core.tools.deferred_jobs.errors import DeferredJobDeadlineError
+    from testing.utility.ai_report_fakes import _test_user
+
+    now = [datetime(2026, 11, 30, 17, 53, 16, tzinfo=UTC)]
+    monkeypatch.setattr(control_module, "_utc", lambda: now[0])
+    control = DeferredExecutionControl(
+        deadline_at=now[0] + timedelta(seconds=1),
+        active_check=lambda: True,
+        progress_callback=lambda _progress: None,
+    )
+    user = _test_user("deadline-grace-owner")
+    prompt = Prompt("Return JSON", user=user, type="ai report")
+    prompt.enable_tools("search_entities")
+    prompt.set_output_format("JSON")
+    prompt.set_response_schema({"type": "object", "properties": {"ok": {"type": "boolean"}}})
+
+    def final_response(**_kwargs):
+        now[0] += timedelta(seconds=2)  # Deadline expires just before response returns.
+        return SimpleNamespace(
+            candidates=[
+                SimpleNamespace(
+                    finish_reason="STOP",
+                    content=SimpleNamespace(parts=[SimpleNamespace(text='{"ok": true}')]),
+                )
+            ],
+            function_calls=[],
+            usage_metadata=None,
+        )
+
+    monkeypatch.setattr(core.ai_model, "_request_content", final_response)
+    with ai_execution_context(execution_control=control):
+        result = core.ai_model.generate_content(prompt, validator=lambda value: value, validation_retries=1)
+    assert result == {"ok": True}
+
+    # A tool-call response past the deadline must still stop before starting another round.
+    def tool_response(**_kwargs):
+        return SimpleNamespace(
+            candidates=[
+                SimpleNamespace(
+                    finish_reason="STOP",
+                    content=SimpleNamespace(parts=[]),
+                )
+            ],
+            function_calls=[SimpleNamespace(name="search_entities", args={"query": "civic"})],
+            usage_metadata=None,
+        )
+
+    now[0] = control.deadline_at - timedelta(milliseconds=100)
+
+    def tool_response_past_deadline(**_kwargs):
+        now[0] = control.deadline_at + timedelta(seconds=1)
+        return tool_response()
+
+    monkeypatch.setattr(core.ai_model, "_request_content", tool_response_past_deadline)
+    with (
+        ai_execution_context(execution_control=control),
+        pytest.raises(DeferredJobDeadlineError),
+    ):
+        core.ai_model.generate_content(prompt, validator=lambda value: value, validation_retries=1)
 
 
 @pytest.mark.parametrize("stage,force_summaries,expected", [

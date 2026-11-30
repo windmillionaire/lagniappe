@@ -214,13 +214,13 @@ SUBMISSION_PATCH_BUNDLE = {
 GET_GUIDELINES = types.FunctionDeclaration(
     name="get_guidelines",
     description=(
-        "Return detailed prompt guidelines for one report-planning subtask. Use this "
-        "tool with task=filing when organizing uploaded or existing workspace files; "
-        "evidence-only questions do not need filing guidance. "
-        "Use the other tasks for detailed rules about "
-        "generated structure, form schemas, form submissions, page documents, file "
-        "summaries, or action data. Request one bundle per call. Independent bundles "
-        "may be requested in parallel when the client supports it."
+        "Return detailed prompt guidelines for one or more report-planning subtasks "
+        "in a single call. Supply either task (one bundle) or tasks (an array of "
+        "bundles, e.g. tasks=[\"filing\", \"report_actions\"] with actions=[...]). "
+        "Include filing when organizing uploaded or existing workspace files; "
+        "evidence-only questions do not need filing guidance. Use the other bundles "
+        "for detailed rules about generated structure, form schemas, form "
+        "submissions, page documents, file summaries, or action data."
     ),
     parameters=types.Schema.model_validate({
         "type": "object",
@@ -228,7 +228,15 @@ GET_GUIDELINES = types.FunctionDeclaration(
             "task": {
                 "type": "string",
                 "enum": sorted(GUIDELINE_BUNDLES),
-                "description": "The guideline bundle to retrieve.",
+                "description": "Single guideline bundle to retrieve. Omit when using tasks.",
+            },
+            "tasks": {
+                "type": "array",
+                "items": {"type": "string", "enum": sorted(GUIDELINE_BUNDLES)},
+                "description": (
+                    "Multiple guideline bundles to retrieve in one call, deduplicated "
+                    "into a single response. Omit when using task."
+                ),
             },
             "field_types": {
                 "type": "array",
@@ -246,13 +254,13 @@ GET_GUIDELINES = types.FunctionDeclaration(
                     "enum": sorted(ACTION_GUIDELINES),
                 },
                 "description": (
-                    "For task=report_actions, require a nonempty selection and return exact schemas and rules for "
-                    "proposal action types. For task=form_autofill, select "
-                    "[update_task] for patch guidance instead of full autofill."
+                    "Required nonempty selection when report_actions is requested; "
+                    "returns exact schemas and rules for those proposal action types. "
+                    "For form_autofill alone, select [update_task] and/or [update_page] "
+                    "for patch guidance instead of full autofill."
                 ),
             },
         },
-        "required": ["task"],
     }),
 )
 
@@ -267,43 +275,68 @@ def execute_external_get_guidelines(args: Mapping[str, object], _user: User) -> 
     return _guidelines_result(args, external=True)
 
 
-def _guidelines_result(args, *, external):
-    task = args.get("task")
-    ai_debug("tool.get_guidelines.request", task=task)
-    bundle = GUIDELINE_BUNDLES.get(task)
-    if external and task == "form_autofill":
-        bundle = EXTERNAL_FORM_AUTOFILL_BUNDLE
-    if not bundle:
+def _selected_tasks(args: Mapping[str, object]) -> tuple[list[str] | None, dict[str, object] | None]:
+    has_task = "task" in args and args.get("task") is not None
+    has_tasks = "tasks" in args and args.get("tasks") is not None
+    if has_task and has_tasks:
+        return None, {"error": "Supply either task or tasks, not both."}
+    if not has_task and not has_tasks:
+        return None, {
+            "error": "Supply task or a nonempty tasks array.",
+            "available": sorted(GUIDELINE_BUNDLES),
+        }
+    if has_task:
+        task = args.get("task")
+        if not isinstance(task, str) or task not in GUIDELINE_BUNDLES:
+            ai_debug(
+                "tool.get_guidelines.result",
+                task=task,
+                error="unknown",
+                available=sorted(GUIDELINE_BUNDLES),
+            )
+            return None, {
+                "error": "Unknown guidelines task.",
+                "available": sorted(GUIDELINE_BUNDLES),
+            }
+        return [task], None
+
+    raw_tasks = args.get("tasks")
+    if not isinstance(raw_tasks, list) or not raw_tasks:
+        return None, {
+            "error": "tasks must be a nonempty array.",
+            "available": sorted(GUIDELINE_BUNDLES),
+        }
+    normalized = list(dict.fromkeys(str(item).strip().casefold() for item in raw_tasks))
+    invalid = [item for item in normalized if item not in GUIDELINE_BUNDLES]
+    if invalid:
         ai_debug(
             "tool.get_guidelines.result",
-            task=task,
+            tasks=normalized,
             error="unknown",
             available=sorted(GUIDELINE_BUNDLES),
         )
-        return {
+        return None, {
             "error": "Unknown guidelines task.",
+            "invalid": invalid,
             "available": sorted(GUIDELINE_BUNDLES),
         }
+    return normalized, None
 
-    field_types, error = _selected_values(
-        args.get("field_types"), SCHEMA_FIELD_TYPES, "field_types"
-    )
-    if error:
-        return error
-    actions, error = _selected_values(
-        args.get("actions"), tuple(ACTION_GUIDELINES), "actions"
-    )
-    if error:
-        return error
-    if task == "report_actions" and not actions:
-        return {"error": "report_actions requires a nonempty actions array."}
-    if actions is not None and task == "form_autofill":
-        if not actions or not set(actions) <= {"update_task", "update_page"}:
-            return {"error": "form_autofill actions must select update_task and/or update_page."}
-        bundle = SUBMISSION_PATCH_BUNDLE
-    elif actions is not None and task != "report_actions":
-        return {"error": "actions is supported only for task=report_actions or form_autofill."}
 
+def _bundle_sections(
+    task: str,
+    *,
+    external: bool,
+    field_types: list[str] | None,
+    actions: list[str] | None,
+    use_patch_bundle: bool,
+) -> tuple[dict[str, object], list[str], str]:
+    bundle = GUIDELINE_BUNDLES[task]
+    if task == "form_autofill":
+        if use_patch_bundle:
+            bundle = SUBMISSION_PATCH_BUNDLE
+        elif external:
+            bundle = EXTERNAL_FORM_AUTOFILL_BUNDLE
     if task in {"page_form", "task_form", "schema_evolution"}:
         bundle = {
             **bundle,
@@ -313,7 +346,7 @@ def _guidelines_result(args, *, external):
             ),
         }
 
-    sections = []
+    sections: list[str] = []
     for section in bundle["sections"]:
         if section == SCHEMA_TYPE_GUIDELINES and field_types is not None:
             section = _schema_type_guidance(field_types)
@@ -331,18 +364,12 @@ def _guidelines_result(args, *, external):
         if "summarize_file" in actions:
             sections.append(SUMMARY_GENERATION_GUIDELINES)
 
-    guidelines = "\n\n".join(section.strip() for section in sections)
-    ai_debug(
-        "tool.get_guidelines.result",
-        task=task,
-        description=bundle["description"],
-        section_count=len(sections),
-        chars=len(guidelines),
-    )
-    instructions = bundle.get(
-        "instructions",
-        "Apply these guidelines when deciding or shaping report proposal action "
-        "data. Do not change the final report JSON shape.",
+    instructions = str(
+        bundle.get(
+            "instructions",
+            "Apply these guidelines when deciding or shaping report proposal action "
+            "data. Do not change the final report JSON shape.",
+        )
     )
     if external and task == "report_actions":
         instructions = (
@@ -350,19 +377,89 @@ def _guidelines_result(args, *, external):
             "contract; author all final submission/update values before saving "
             "the proposal. Read tools never execute the proposal."
         )
-    content = f"{instructions}\n\n{guidelines}"
+    return bundle, sections, instructions
+
+
+def _guidelines_result(args, *, external):
+    ai_debug("tool.get_guidelines.request", task=args.get("task"), tasks=args.get("tasks"))
+    requested_tasks, error = _selected_tasks(args)
+    if error or not requested_tasks:
+        return error
+
+    field_types, error = _selected_values(
+        args.get("field_types"), SCHEMA_FIELD_TYPES, "field_types"
+    )
+    if error:
+        return error
+    actions, error = _selected_values(
+        args.get("actions"), tuple(ACTION_GUIDELINES), "actions"
+    )
+    if error:
+        return error
+
+    has_report_actions = "report_actions" in requested_tasks
+    has_form_autofill = "form_autofill" in requested_tasks
+    if has_report_actions and not actions:
+        return {"error": "report_actions requires a nonempty actions array."}
+
+    patch_only_actions = bool(actions) and set(actions or ()) <= {"update_task", "update_page"}
+    if actions is not None and has_form_autofill and not has_report_actions:
+        if not patch_only_actions:
+            return {"error": "form_autofill actions must select update_task and/or update_page."}
+    elif actions is not None and not has_report_actions:
+        return {"error": "actions is supported only for task=report_actions or form_autofill."}
+
+    use_patch_bundle = has_form_autofill and patch_only_actions
+
+    descriptions: list[str] = []
+    instruction_lines: list[str] = []
+    combined_sections: list[str] = []
+    seen_sections: set[str] = set()
+    for task in requested_tasks:
+        bundle, sections, instructions = _bundle_sections(
+            task,
+            external=external,
+            field_types=field_types,
+            actions=actions,
+            use_patch_bundle=use_patch_bundle,
+        )
+        description = str(bundle["description"])
+        if description not in descriptions:
+            descriptions.append(description)
+        if instructions not in instruction_lines:
+            instruction_lines.append(instructions)
+        for section in sections:
+            cleaned = section.strip()
+            if cleaned and cleaned not in seen_sections:
+                seen_sections.add(cleaned)
+                combined_sections.append(cleaned)
+
+    guidelines = "\n\n".join(combined_sections)
+    combined_instructions = " ".join(instruction_lines)
+    combined_description = " ".join(descriptions)
+    ai_debug(
+        "tool.get_guidelines.result",
+        tasks=requested_tasks,
+        description=combined_description,
+        section_count=len(combined_sections),
+        chars=len(guidelines),
+    )
+    content = f"{combined_instructions}\n\n{guidelines}"
     result: dict[str, object] = {
-        "task": task,
-        "description": bundle["description"],
+        "task": requested_tasks[0] if len(requested_tasks) == 1 else ",".join(requested_tasks),
+        "description": combined_description,
         "guidelines": content,
         "content_bytes": len(content.encode("utf-8")),
-        "section_count": len(sections),
+        "section_count": len(combined_sections),
         "filters": {
             **({"field_types": field_types} if field_types is not None else {}),
             **({"actions": actions} if actions is not None else {}),
         },
     }
-    if task == "report_actions":
+    if len(requested_tasks) > 1:
+        result["tasks"] = requested_tasks
+    if has_report_actions:
+        assert actions
         from ..reporting.contracts.schema import report_proposal_response_schema, external_report_proposal_response_schema
 
         schema = (

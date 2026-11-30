@@ -3,6 +3,8 @@
 import random
 
 from google.api_core import exceptions as google_exceptions
+import httpx
+import httpx2
 
 from lagniappe.core import exceptions
 from lagniappe.core.definitions import (
@@ -22,7 +24,16 @@ TRANSIENT_GOOGLE_ERRORS = (
     google_exceptions.ServiceUnavailable,
     google_exceptions.TooManyRequests,
 )
+TIMEOUT_ERRORS = (
+    DeferredJobDeadlineError,
+    TimeoutError,
+    google_exceptions.DeadlineExceeded,
+    google_exceptions.GatewayTimeout,
+    httpx.TimeoutException,
+    httpx2.TimeoutException,
+)
 MODEL_BUSY_MESSAGE = "The model is too busy right now. Try again later."
+GENERATION_TIMEOUT_MESSAGE = "Generation timed out before finishing. Try again."
 
 
 
@@ -81,6 +92,18 @@ def _provider_retry_attempt(job):
 
 
 
+def _timeout_error(error):
+    """Return whether an error chain represents an attempt or provider timeout."""
+    seen = set()
+    current = error
+    while current is not None and id(current) not in seen:
+        if isinstance(current, TIMEOUT_ERRORS):
+            return True
+        seen.add(id(current))
+        current = current.__cause__ or current.__context__
+    return False
+
+
 def _terminal_error(error, *, requires_ai=False):
     """Replace exhausted provider details with a concise user-facing message."""
     quota_error = _quota_error(error)
@@ -88,6 +111,11 @@ def _terminal_error(error, *, requires_ai=False):
         return exceptions.AIQuotaError(
             MODEL_BUSY_MESSAGE,
             context=dict(getattr(quota_error, "context", None) or {}),
+        )
+    if requires_ai and _timeout_error(error):
+        return exceptions.AIException(
+            GENERATION_TIMEOUT_MESSAGE,
+            context=dict(getattr(error, "context", None) or {}),
         )
     if requires_ai and _retryable(error):
         return exceptions.AIException(

@@ -60,6 +60,7 @@ def generate_conversions(requests: Sequence[ConversionRequest], actor: User, *, 
         type="form conversion",
     )
     prompt.set_model_tier("utility")
+    prompt.set_thinking_level("LOW")
     prompt.add_context("conversion_requests", requests)
     prompt.set_output_format(
         "JSON",

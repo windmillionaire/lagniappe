@@ -113,7 +113,7 @@ def test_execution_control_stops_blocked_provider_at_next_check(monkeypatch, sto
     finally:
         session.close()
 
-    assert waits == [1]
+    assert waits == [1 if stop == "deadline" else provider_session.CLAIM_POLL_INTERVAL_SECONDS]
     assert activity_reads.call_count == (2 if stop == "cancelled" else 1)
     assert events == ["cancelled", "closed", "sync_closed"]
 
@@ -122,6 +122,7 @@ def test_execution_control_stops_blocked_provider_at_next_check(monkeypatch, sto
 def test_transient_retry_preserves_request_and_uses_one_budget(monkeypatch, service_tier):
     calls = []
     retries = []
+    created = []
     contents = ["existing conversation"]
 
     async def generate(**kwargs):
@@ -137,8 +138,14 @@ def test_transient_retry_preserves_request_and_uses_one_budget(monkeypatch, serv
         retries.append(True)
         return len(retries) == 1
 
-    client = SimpleNamespace(aio=SimpleNamespace(models=SimpleNamespace(generate_content=generate), aclose=close), close=lambda: None)
-    monkeypatch.setattr(provider_session.genai, "Client", lambda **kwargs: client)
+    def make_client(**kwargs):
+        created.append(kwargs)
+        return SimpleNamespace(
+            aio=SimpleNamespace(models=SimpleNamespace(generate_content=generate), aclose=close),
+            close=lambda: None,
+        )
+
+    monkeypatch.setattr(provider_session.genai, "Client", make_client)
     control = SimpleNamespace(ensure_active=lambda: None, remaining_seconds=60, claim_provider_retry=claim_retry)
     session = provider_session.ProviderSession(control)
     config = types.GenerateContentConfig()
@@ -157,13 +164,65 @@ def test_transient_retry_preserves_request_and_uses_one_budget(monkeypatch, serv
     finally:
         session.close()
     assert len(calls) == 3
+    assert len(created) == 2
     assert retries == [True, True]
     assert all(call["model"] == "fake" for call in calls)
     assert all(call["contents"] is contents for call in calls)
     assert all(call["config"].http_options.retry_options.attempts == 1 for call in calls)
     assert all(call["config"].http_options.timeout == 60000 for call in calls)
-    assert all(call["config"].http_options.headers == headers for call in calls)
+    expected_retry_headers = (
+        provider_session._PRIORITY_TIER_HEADERS if service_tier is None else headers
+    )
+    assert calls[0]["config"].http_options.headers == headers
+    assert calls[1]["config"].http_options.headers == expected_retry_headers
+    assert calls[2]["config"].http_options.headers == headers
     assert config.model_dump() == original_config
+
+
+def test_per_turn_timeout_is_capped_and_quota_retry_is_observed(monkeypatch):
+    from google.genai import errors as genai_errors
+    from lagniappe.core.tools.ai import observability
+    from lagniappe.core.tools.ai.prompt import Prompt
+
+    calls = []
+    retries = []
+
+    async def generate(**kwargs):
+        calls.append(kwargs)
+        if len(calls) == 1:
+            raise genai_errors.ClientError(429, {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED"}})
+        return "ok"
+
+    async def close():
+        pass
+
+    client = SimpleNamespace(
+        aio=SimpleNamespace(models=SimpleNamespace(generate_content=generate), aclose=close),
+        close=lambda: None,
+    )
+    monkeypatch.setattr(provider_session.genai, "Client", lambda **kwargs: client)
+    monkeypatch.setattr(observability, "enabled", lambda *_a, **_k: True)
+    monkeypatch.setattr(observability, "_write_summary", lambda *_a, **_k: None)
+    observer = observability.GenerationObserver(Prompt("Plan", type="ai report"))
+    token = observer.install()
+    observer.request("tool")
+    control = SimpleNamespace(
+        ensure_active=lambda: None,
+        remaining_seconds=540,
+        claim_provider_retry=lambda: (retries.append(True), len(retries) == 1)[1],
+    )
+    session = provider_session.ProviderSession(control)
+    try:
+        assert session.request(model="fake", contents=[], config=types.GenerateContentConfig()) == "ok"
+    finally:
+        session.close()
+        observer.reset(token)
+
+    assert len(calls) == 2
+    assert calls[0]["config"].http_options.timeout == provider_session.PER_TURN_PROVIDER_TIMEOUT_MS
+    assert calls[1]["config"].http_options.headers == provider_session._PRIORITY_TIER_HEADERS
+    assert observer.summary.provider_requests == 2
+    assert observer.summary.surfaced_quota_stages == ["tool"]
 
 
 def test_transient_error_does_not_retry_with_too_little_time(monkeypatch):

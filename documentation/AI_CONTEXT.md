@@ -139,12 +139,14 @@ tool, declare:
 - how a caller obtains more detail without loading the entire domain.
 
 `get_guidelines` defers specialized form, schema, page, project, scheduling,
-image, and output policy until relevant. Treat its result as model guidance,
-not proof that a required rule was followed; the application validator remains
-the contract. External plan contracts publish required/conditional bundle
-arguments. The guideline tool can restrict Form value rules to actual schema
-field types and action rules to selected action types; filtered and full calls
-remain different arguments in the normal exact-call cache.
+image, and output policy until relevant. Both built-in and external callers can
+request one bundle via `task="..."` or combine multiple bundles in one call via
+`tasks=[...]` (deduplicating shared sections). Treat its result as model
+guidance, not proof that a required rule was followed; the application validator
+remains the contract. External plan contracts publish required/conditional
+bundle arguments. The guideline tool can restrict Form value rules to actual
+schema field types and action rules to selected action types; filtered and full
+calls remain different arguments in the normal exact-call cache.
 
 For an existing-submission patch, the same tool accepts `task="form_autofill"`
 with `actions=["update_task"]` or `["update_page"]` and actual `field_types`; this returns
@@ -243,9 +245,11 @@ Explicit edit reads, dedicated schema reads, autofill and the external tool
 contracts continue to return their ordinary results.
 
 Fresh text-only Reports (no uploaded files, not a revision, and not a
-corrective plan) request `LOW` thinking; filing requests with uploaded files,
-feedback revisions, and corrective plans leave thinking unset so the provider
-uses its default.
+corrective plan), autofill, automation drafting, file summarization, and form
+conversions request `LOW` thinking; filing requests with uploaded files,
+feedback revisions, corrective plans, document text generation, and project
+generation request `MEDIUM` thinking so latency stays bounded without leaving
+prompts at model-default `HIGH`.
 
 ## Observability
 

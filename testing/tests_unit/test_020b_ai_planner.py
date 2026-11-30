@@ -409,10 +409,10 @@ def test_selected_response_schema_keeps_complete_action_values():
     [
         (True, False, None, None, "LOW"),
         (False, False, None, None, "LOW"),
-        (True, True, None, None, None),
-        (False, True, None, None, None),
-        (True, False, "Add another link", None, None),
-        (True, False, None, {"failed_actions": 1}, None),
+        (True, True, None, None, "MEDIUM"),
+        (False, True, None, None, "MEDIUM"),
+        (True, False, "Add another link", None, "MEDIUM"),
+        (True, False, None, {"failed_actions": 1}, "MEDIUM"),
     ],
 )
 def test_report_prompt_sets_low_thinking_only_for_fresh_text_only_reports(
@@ -428,3 +428,5 @@ def test_report_prompt_sets_low_thinking_only_for_fresh_text_only_reports(
         report.db["correction"] = correction
     prompt = planner.report_prompt(report, user, feedback=feedback)
     assert prompt.thinking_level == expected_level
+    if can_create:
+        assert "Do not call get_help for filing or proposal authoring rules." in prompt.preview()
