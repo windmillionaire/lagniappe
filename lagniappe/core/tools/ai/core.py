@@ -376,7 +376,7 @@ class GenAI:
                 text_parts = [
                     p.text
                     for p in candidate.content.parts
-                    if hasattr(p, "text") and p.text
+                    if hasattr(p, "text") and p.text and not getattr(p, "thought", None)
                 ]
                 if text_parts:
                     result = GenAI.cleanup("\n".join(text_parts), output_format)

@@ -92,14 +92,15 @@ retains a visible cancelled report with **Retry generation**. Revision cancellat
 restores the saved response. Retry creates a fresh job and planning lifetime.
 
 Report planning has a ten-minute lifetime, including queue waits, and each worker
-attempt has a nine-minute soft deadline. Provider calls are cancellable with a
-180-second per-turn timeout cap and one transient retry in the current
-conversation (resetting the HTTP client and escalating standard-tier requests to
-priority tier). Retrying a failed report from the browser also requests priority
-tier on the replacement job. A final non-tool response that arrives right as the
-soft deadline expires is still validated and saved unless the job was cancelled
-or superseded. Interrupted jobs without a validated proposal require manual
-Retry. See [Backend Jobs](BACKEND_JOBS.md) for recovery.
+attempt has a nine-minute soft deadline. Provider calls stream over outbound
+`generate_content_stream` (enabling SDK automatic continuation across long
+responses) with a 90-second inter-chunk idle timeout, a 240-second per-turn cap,
+and one transient retry in the current conversation (resetting the HTTP client
+and escalating standard-tier requests to priority tier). Retrying a failed
+report from the browser also requests priority tier on the replacement job. A
+final non-tool response that arrives right as the soft deadline expires is still
+validated and saved unless the job was cancelled or superseded. Interrupted jobs
+without a validated proposal require manual Retry. See [Backend Jobs](BACKEND_JOBS.md) for recovery.
 
 ## Upgrade boundary
 

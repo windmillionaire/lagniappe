@@ -94,10 +94,18 @@ def _provider_retry_attempt(job):
 
 def _timeout_error(error):
     """Return whether an error chain represents an attempt or provider timeout."""
+    from lagniappe.core.tools.ai.provider_policy import provider_error_details
+
     seen = set()
     current = error
     while current is not None and id(current) not in seen:
         if isinstance(current, TIMEOUT_ERRORS):
+            return True
+        details = provider_error_details(current)
+        if (
+            str(details.get("code")) in {"408", "504"}
+            or str(details.get("status") or "").upper() == "DEADLINE_EXCEEDED"
+        ):
             return True
         seen.add(id(current))
         current = current.__cause__ or current.__context__

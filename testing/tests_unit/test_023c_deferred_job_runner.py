@@ -668,6 +668,16 @@ def test_runner_uses_distinct_timeout_message_for_deadline_and_timeout_errors(mo
     for timeout_error in (
         DeferredJobDeadlineError("Deferred AI attempt reached its execution deadline."),
         httpx.ReadTimeout("provider stalled"),
+        genai_errors.ServerError(
+            504,
+            {
+                "error": {
+                    "code": 504,
+                    "message": "Deadline expired before operation could complete.",
+                    "status": "DEADLINE_EXCEEDED",
+                }
+            },
+        ),
     ):
         job = RunnerJob(attempt=4)
         adapter = RecordingAdapter(error=timeout_error)

@@ -113,7 +113,19 @@ def is_provider_quota_error(error: BaseException) -> bool:
 
 def is_provider_transient_error(error: BaseException) -> bool:
     """Return whether a provider error is safe for a deferred retry."""
-    if isinstance(error, (httpx.TimeoutException, httpx.ConnectError, httpx2.TimeoutException, httpx2.ConnectError)):
+    if isinstance(
+        error,
+        (
+            httpx.TimeoutException,
+            httpx.ConnectError,
+            httpx.ReadError,
+            httpx.RemoteProtocolError,
+            httpx2.TimeoutException,
+            httpx2.ConnectError,
+            httpx2.ReadError,
+            httpx2.RemoteProtocolError,
+        ),
+    ):
         return True
     code = provider_error_details(error).get("code")
     return str(code) in {str(value) for value in AI_RETRY_STATUS_CODES}
