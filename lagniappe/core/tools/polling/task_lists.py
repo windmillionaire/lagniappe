@@ -52,15 +52,21 @@ def quiet_snapshot(records: Mapping[Key, Mapping[str, object]] | None = None) ->
     return (*cast(list[str], revisions), cast(int, control["generation"]))
 
 
-def quiet_fingerprint(snapshot: tuple[str | int, ...], page: Page, user: User) -> str:
-    """Bind the validator to the loaded auth graph, without new I/O."""
-    roots = (page, user, user.page)
-    context = {}
-    for entity in roots:
-        context[entity.urlsafe_key] = entity.fingerprint
-        for related in entity.related_entities.values():
-            context[related.urlsafe_key] = related.fingerprint
-    payload = ["quiet-task-list-v1", snapshot, user.urlsafe_key, sorted(context.items())]
+def quiet_fingerprint(snapshot: tuple[str | int, ...], page: Page, user: User) -> str | None:
+    """Bind the validator to the authorized Page and the rows loaded with it."""
+    revisions = {}
+    for root in (page, user, user.page):
+        # A direct fetch includes the related rows, but their own permission
+        # dependencies (e.g. a starred Page's Form) can still be unloaded.
+        for entity in (root, *root.related_entities.values()):
+            modified = entity.modified
+            if modified is None:
+                return None
+            revisions[entity.urlsafe_key] = modified.isoformat()
+    payload = [
+        "quiet-task-list-v2", snapshot, page.urlsafe_key, page.fingerprint,
+        user.urlsafe_key, sorted(revisions.items()),
+    ]
     return hashlib.sha256(json.dumps(payload).encode()).hexdigest()
 
 

@@ -1,11 +1,14 @@
 """Early Task-list validation must fail closed on unknown or moving state."""
 
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 from google.cloud.datastore import Entity, Key
 import pytest
 
 from lagniappe.core.tools.polling import task_lists
+from lagniappe.core.entities.page import Page
+from lagniappe.core.entities.user import User
 
 
 pytestmark = pytest.mark.unit
@@ -85,18 +88,44 @@ def test_snapshot_reuses_supplied_records_without_reading(monkeypatch, complete)
 
 
 def test_validator_covers_viewer_and_preloaded_context():
-    related = SimpleNamespace(urlsafe_key="form", fingerprint="form-before")
-    page = SimpleNamespace(urlsafe_key="page", fingerprint="page-before", related_entities={"form": related})
-    user = SimpleNamespace(urlsafe_key="viewer", fingerprint="user-before", page=page, related_entities={})
+    now = datetime.now(UTC)
+    related = SimpleNamespace(urlsafe_key="form", modified=now)
+    page = SimpleNamespace(urlsafe_key="page", modified=now, fingerprint="page-before", related_entities={"form": related})
+    user = SimpleNamespace(urlsafe_key="viewer", modified=now, page=page, related_entities={})
     before = task_lists.quiet_fingerprint(("revision", 1), page, user)
     assert before == task_lists.quiet_fingerprint(("revision", 1), page, user)
-    related.fingerprint = "form-after"
+    related.modified = now + timedelta(seconds=1)
     assert before != task_lists.quiet_fingerprint(("revision", 1), page, user)
-    related.fingerprint = "form-before"
+    related.modified = now
     user.urlsafe_key = "another-viewer"
     assert before != task_lists.quiet_fingerprint(("revision", 1), page, user)
     user.urlsafe_key = "viewer"
     assert before != task_lists.quiet_fingerprint(("revision", 2), page, user)
+    related.modified = None
+    assert task_lists.quiet_fingerprint(("revision", 1), page, user) is None
+
+
+def test_task_list_validator_for_formless_page_with_form_backed_bookmark():
+    now = datetime.now(UTC)
+
+    def row(kind, name, **fields):
+        entity = Entity(Key(kind, name, project="unit-project"))
+        entity.update(modified=now, **fields)
+        return entity
+
+    requested = Page(row("instances", "setup"))
+    personal = Page(row("instances", "personal"))
+    bookmark = Page(row("instances", "bookmark", form=Key("models", "form", project="unit-project")))
+    viewer = User(row("users", "viewer", page=personal.key, starred=[bookmark.key]))
+    viewer.attach({personal.key: personal, bookmark.key: bookmark})
+
+    assert not requested.properties.form.key
+    assert bookmark.properties.form.key and not bookmark.properties.form.is_set
+    before = task_lists.quiet_fingerprint(("revision", 1), requested, viewer)
+    assert before
+    bookmark.modified = now + timedelta(seconds=1)
+    assert before != task_lists.quiet_fingerprint(("revision", 1), requested, viewer)
+    assert not bookmark.properties.form.is_set
 
 
 @pytest.mark.parametrize("dependency", ["none", "retained-job", "private-review", "migration"])
