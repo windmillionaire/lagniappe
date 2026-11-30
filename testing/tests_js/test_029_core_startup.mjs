@@ -284,8 +284,12 @@ test("test_shell_allows_native_action_forms_inside_components", async (t) => {
 			dataset: {},
 			isConnected: true,
 			closest: (selector) => (selector === "[lp-component]" ? elt : null),
-			getAttribute: (name) => map.get(name) ?? null,
-			hasAttribute: (name) => map.has(name),
+			matches: (selector) =>
+				selector === "[action]:not([lp-create],[lp-update],[data-route])" &&
+				map.has("action") &&
+				!map.has("lp-create") &&
+				!map.has("lp-update") &&
+				!map.has("data-route"),
 			removeAttribute(name) {
 				map.delete(name);
 			},

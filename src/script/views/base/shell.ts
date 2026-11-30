@@ -20,24 +20,7 @@ export interface ViewSyncOptions {
 }
 
 function hasClosest(target: EventTarget | null): target is Element {
-	return Boolean(
-		target && "closest" in target && typeof target.closest === "function",
-	);
-}
-
-function isNativeActionForm(form: Element): boolean {
-	if (
-		typeof form.hasAttribute !== "function" ||
-		typeof form.getAttribute !== "function"
-	) {
-		return false;
-	}
-	return (
-		Boolean(form.getAttribute("action")?.trim()) &&
-		!form.hasAttribute("lp-create") &&
-		!form.hasAttribute("lp-update") &&
-		!form.hasAttribute("data-route")
-	);
+	return typeof (target as Element | null)?.closest === "function";
 }
 
 export const markPerformance = (name: string) => {
@@ -77,12 +60,7 @@ export const loadViewService = <
 		.then(loader)
 		.then((manager) => {
 			if (view._destroyed) {
-				if (
-					manager &&
-					"destroy" in manager &&
-					typeof manager.destroy === "function"
-				)
-					manager.destroy();
+				(manager as { destroy?: () => void } | null)?.destroy?.();
 				return null;
 			}
 			if (manager) handles[handleKey] = manager;
@@ -469,9 +447,9 @@ export default class ShellView {
 					}),
 				]);
 			} catch {
-				copied = false;
+				// Fall back to execCommand below.
 			} finally {
-				if (timeoutId !== undefined) clearTimeout(timeoutId);
+				clearTimeout(timeoutId);
 			}
 		}
 
@@ -479,21 +457,19 @@ export default class ShellView {
 			const textarea = document.createElement("textarea");
 			textarea.value = command;
 			textarea.setAttribute("readonly", "");
-			textarea.style.position = "fixed";
-			textarea.style.opacity = "0";
+			textarea.style.cssText = "position:fixed;opacity:0";
 			document.body.append(textarea);
 			textarea.select();
 			try {
 				copied = document.execCommand("copy");
 			} catch {
-				copied = false;
+				// Report copy failure below.
 			}
 			textarea.remove();
 			button.focus();
 		}
 
-		const resetTimer = this.copyResetTimers.get(button);
-		if (resetTimer) clearTimeout(resetTimer);
+		clearTimeout(this.copyResetTimers.get(button));
 		button.textContent = copied ? "Copied!" : "Copy failed";
 		button.setAttribute(
 			"aria-label",
@@ -517,7 +493,7 @@ export default class ShellView {
 		if (
 			!hasClosest(form) ||
 			!form.closest("[lp-component]") ||
-			isNativeActionForm(form)
+			form.matches?.("[action]:not([lp-create],[lp-update],[data-route])")
 		) {
 			return;
 		}
@@ -555,10 +531,7 @@ export default class ShellView {
 		if (existing) return existing;
 
 		busyOwner?.setAttribute?.("aria-busy", "true");
-		const dataset =
-			busyOwner && "dataset" in busyOwner
-				? (busyOwner as HTMLElement | SVGElement).dataset
-				: undefined;
+		const dataset = (busyOwner as HTMLElement | SVGElement | null)?.dataset;
 		if (dataset) dataset.loading = "true";
 		const pending = Promise.resolve()
 			.then<Loaded>(load)
