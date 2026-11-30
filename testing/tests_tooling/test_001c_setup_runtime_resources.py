@@ -2596,12 +2596,19 @@ def test_upgrade_restore_images_continues_when_no_remote_image_is_available(
     assert "Custom images unchanged" in spinner.messages
 
 
-def test_default_deployment_uses_three_memory_safe_workers():
-    from config.deployment import normalize_deployment_settings
+@pytest.mark.parametrize(("scaling", "saved", "expected"), [
+    ("basic", "B1", "B2"), ("automatic", "F1", "F2"),
+    ("basic", "B4_1G", "B4"), ("automatic", "F4_1G", "F4"),
+    ("basic", "B8", "B8"),
+])
+def test_deployment_applies_saved_class_with_managed_workers(scaling, saved, expected):
+    from config.deployment import apply_deployment_settings
 
-    constants = _load_config_constants()
-    assert constants.DEFAULT_DEPLOYMENT_SETTINGS["DEPLOY_WORKER_COUNT"] == "3"
-    assert normalize_deployment_settings({})["DEPLOY_WORKER_COUNT"] == "3"
+    app = {"DEPLOY_SCALING_TYPE": scaling, "DEPLOY_INSTANCE_CLASS": saved, "DEPLOY_WORKER_COUNT": "20"}
+    descriptor = apply_deployment_settings({}, app, app)
+    assert app["DEPLOY_INSTANCE_CLASS"] == descriptor["instance_class"] == expected
+    assert "DEPLOY_WORKER_COUNT" not in app
+    assert descriptor["entrypoint"] == "gunicorn -t 3600 --worker-class gthread -w 2 --threads 4 -b :$PORT main:app"
 
 
 def test_deployment_settings_normalize_validation(monkeypatch):
@@ -2619,13 +2626,12 @@ def test_deployment_settings_normalize_validation(monkeypatch):
             "DEPLOY_SCALING_TYPE": "basic",
             "DEPLOY_MAX_INSTANCES": "1",
             "DEPLOY_IDLE_TIMEOUT": "15m",
-            "DEPLOY_WORKER_COUNT": "3",
             "DEPLOY_INSTANCE_CLASS": "B2",
             "DEPLOY_MIN_IDLE_INSTANCES": "1",
         },
         SCALING_TYPES=("automatic", "basic"),
-        AUTOMATIC_INSTANCE_CLASSES=("F1", "F2", "F4", "F4_1G"),
-        BASIC_INSTANCE_CLASSES=("B1", "B2", "B4", "B4_1G", "B8"),
+        AUTOMATIC_INSTANCE_CLASSES=("F2", "F4"),
+        BASIC_INSTANCE_CLASSES=("B2", "B4", "B8"),
     )
     _install_config_package(monkeypatch, constants)
 
@@ -2636,14 +2642,12 @@ def test_deployment_settings_normalize_validation(monkeypatch):
     assert normalize_deployment_settings(
         {
             "DEPLOY_SCALING_TYPE": "automatic",
-            "DEPLOY_WORKER_COUNT": "3",
             "DEPLOY_INSTANCE_CLASS": "F2",
             "DEPLOY_MAX_INSTANCES": "2",
             "DEPLOY_MIN_IDLE_INSTANCES": "2",
         }
     ) == {
         "DEPLOY_SCALING_TYPE": "automatic",
-        "DEPLOY_WORKER_COUNT": "3",
         "DEPLOY_INSTANCE_CLASS": "F2",
         "DEPLOY_MAX_INSTANCES": "2",
         "DEPLOY_MIN_IDLE_INSTANCES": "2",
@@ -2658,51 +2662,6 @@ def test_deployment_settings_normalize_validation(monkeypatch):
     with pytest.raises(DeploymentSettingsError):
         normalize_deployment_settings(
             {"DEPLOY_SCALING_TYPE": "automatic", "DEPLOY_INSTANCE_CLASS": "B2"}
-        )
-
-    for value in ("0", "not-an-integer", None):
-        with pytest.raises(
-            DeploymentSettingsError,
-            match="^Worker count must be an integer greater than or equal to 1\\.$",
-        ):
-            normalize_deployment_settings({"DEPLOY_WORKER_COUNT": value})
-
-    for instance_class in ("F2", "B2"):
-        with pytest.raises(DeploymentSettingsError, match="at most 3 .*workers"):
-            normalize_deployment_settings(
-                {
-                    "DEPLOY_SCALING_TYPE": (
-                        "automatic" if instance_class.startswith("F") else "basic"
-                    ),
-                    "DEPLOY_INSTANCE_CLASS": instance_class,
-                    "DEPLOY_WORKER_COUNT": "4",
-                }
-            )
-
-        assert (
-            normalize_deployment_settings(
-                {
-                    "DEPLOY_SCALING_TYPE": (
-                        "automatic" if instance_class.startswith("F") else "basic"
-                    ),
-                    "DEPLOY_INSTANCE_CLASS": instance_class,
-                    "DEPLOY_WORKER_COUNT": "4",
-                },
-                enforce_worker_limit=False,
-            )["DEPLOY_WORKER_COUNT"]
-            == "4"
-        )
-
-    for scaling_type, instance_class in (("automatic", "F4"), ("basic", "B4")):
-        assert (
-            normalize_deployment_settings(
-                {
-                    "DEPLOY_SCALING_TYPE": scaling_type,
-                    "DEPLOY_INSTANCE_CLASS": instance_class,
-                    "DEPLOY_WORKER_COUNT": "20",
-                }
-            )["DEPLOY_WORKER_COUNT"]
-            == "20"
         )
 
     with pytest.raises(DeploymentSettingsError):
@@ -2730,13 +2689,12 @@ def test_deployment_settings_apply_automatic_scaling_preserves_unowned_app_confi
             "DEPLOY_SCALING_TYPE": "basic",
             "DEPLOY_MAX_INSTANCES": "1",
             "DEPLOY_IDLE_TIMEOUT": "15m",
-            "DEPLOY_WORKER_COUNT": "3",
             "DEPLOY_INSTANCE_CLASS": "B2",
             "DEPLOY_MIN_IDLE_INSTANCES": "1",
         },
         SCALING_TYPES=("automatic", "basic"),
-        AUTOMATIC_INSTANCE_CLASSES=("F1", "F2", "F4", "F4_1G"),
-        BASIC_INSTANCE_CLASSES=("B1", "B2", "B4", "B4_1G", "B8"),
+        AUTOMATIC_INSTANCE_CLASSES=("F2", "F4"),
+        BASIC_INSTANCE_CLASSES=("B2", "B4", "B8"),
     )
     _install_config_package(monkeypatch, constants)
 
@@ -2760,14 +2718,13 @@ def test_deployment_settings_apply_automatic_scaling_preserves_unowned_app_confi
         app_settings,
         {
             "DEPLOY_SCALING_TYPE": "automatic",
-            "DEPLOY_WORKER_COUNT": "3",
             "DEPLOY_INSTANCE_CLASS": "F2",
             "DEPLOY_MAX_INSTANCES": "2",
             "DEPLOY_MIN_IDLE_INSTANCES": "2",
         },
     )
 
-    assert app_yaml["entrypoint"] == "gunicorn -t 3600 -w 3 -b :$PORT main:app"
+    assert app_yaml["entrypoint"] == "gunicorn -t 3600 --worker-class gthread -w 2 --threads 4 -b :$PORT main:app"
     assert app_yaml["instance_class"] == "F2"
     assert app_yaml["automatic_scaling"] == {
         "min_idle_instances": "2",
@@ -2780,7 +2737,6 @@ def test_deployment_settings_apply_automatic_scaling_preserves_unowned_app_confi
         app_settings,
         {
             "DEPLOY_SCALING_TYPE": "automatic",
-            "DEPLOY_WORKER_COUNT": "3",
             "DEPLOY_INSTANCE_CLASS": "F2",
             "DEPLOY_MAX_INSTANCES": "2",
             "DEPLOY_MIN_IDLE_INSTANCES": "2",
@@ -2805,13 +2761,12 @@ def test_deployment_settings_apply_basic_scaling_preserves_unowned_app_config(
             "DEPLOY_SCALING_TYPE": "basic",
             "DEPLOY_MAX_INSTANCES": "1",
             "DEPLOY_IDLE_TIMEOUT": "15m",
-            "DEPLOY_WORKER_COUNT": "3",
             "DEPLOY_INSTANCE_CLASS": "B2",
             "DEPLOY_MIN_IDLE_INSTANCES": "1",
         },
         SCALING_TYPES=("automatic", "basic"),
-        AUTOMATIC_INSTANCE_CLASSES=("F1", "F2", "F4", "F4_1G"),
-        BASIC_INSTANCE_CLASSES=("B1", "B2", "B4", "B4_1G", "B8"),
+        AUTOMATIC_INSTANCE_CLASSES=("F2", "F4"),
+        BASIC_INSTANCE_CLASSES=("B2", "B4", "B8"),
     )
     _install_config_package(monkeypatch, constants)
 
@@ -2839,7 +2794,7 @@ def test_deployment_settings_apply_basic_scaling_preserves_unowned_app_config(
         },
     )
 
-    assert app_yaml["entrypoint"] == "gunicorn -t 3600 -w 2 -b :$PORT main:app"
+    assert app_yaml["entrypoint"] == "gunicorn -t 3600 --worker-class gthread -w 2 --threads 4 -b :$PORT main:app"
     assert app_yaml["instance_class"] == "B2"
     assert app_yaml["basic_scaling"] == {
         "max_instances": "1",
@@ -2979,13 +2934,12 @@ def test_upgrade_restore_deployment_settings_applies_saved_app_config(monkeypatc
             "DEPLOY_SCALING_TYPE": "basic",
             "DEPLOY_MAX_INSTANCES": "1",
             "DEPLOY_IDLE_TIMEOUT": "15m",
-            "DEPLOY_WORKER_COUNT": "3",
             "DEPLOY_INSTANCE_CLASS": "B2",
             "DEPLOY_MIN_IDLE_INSTANCES": "1",
         },
         SCALING_TYPES=("automatic", "basic"),
-        AUTOMATIC_INSTANCE_CLASSES=("F1", "F2", "F4", "F4_1G"),
-        BASIC_INSTANCE_CLASSES=("B1", "B2", "B4", "B4_1G", "B8"),
+        AUTOMATIC_INSTANCE_CLASSES=("F2", "F4"),
+        BASIC_INSTANCE_CLASSES=("B2", "B4", "B8"),
     )
     _install_config_package(monkeypatch, constants, settings=settings)
 
@@ -2996,7 +2950,7 @@ def test_upgrade_restore_deployment_settings_applies_saved_app_config(monkeypatc
         ("spinner", "Checking for deployment settings"),
         ("spinner", "Applying deployment settings"),
     ]
-    assert settings.DEPLOY["entrypoint"] == "gunicorn -t 3600 -w 4 -b :$PORT main:app"
+    assert settings.DEPLOY["entrypoint"] == "gunicorn -t 3600 --worker-class gthread -w 2 --threads 4 -b :$PORT main:app"
     assert settings.DEPLOY["instance_class"] == "F2"
     assert settings.DEPLOY["automatic_scaling"] == {
         "min_idle_instances": "2",

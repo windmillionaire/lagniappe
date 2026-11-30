@@ -4,6 +4,7 @@ from collections.abc import Callable
 from io import BytesIO
 import json
 import re
+from threading import Lock
 from typing import TYPE_CHECKING, Never, Unpack, cast, overload
 
 if TYPE_CHECKING:
@@ -189,6 +190,7 @@ class GenAI:
     """Singleton wrapper around the Google GenAI client for Vertex AI."""
 
     _client: genai.Client | None = None
+    _init_lock = Lock()
 
     @property
     def client(self) -> genai.Client:
@@ -200,16 +202,17 @@ class GenAI:
     @classmethod
     def initialize(cls) -> None:
         """Initialize the GenAI client if not already connected."""
-        if cls._client:
-            return
+        with cls._init_lock:
+            if cls._client:
+                return
 
-        cls._client = genai.Client(
-            project=CONFIG.GOOGLE_CLOUD_PROJECT,
-            location=CONFIG.AI_LOCATION,
-            vertexai=True,
-            http_options=retry_http_options(api_version="v1"),
-            credentials=CONFIG.google_credentials,
-        )
+            cls._client = genai.Client(
+                project=CONFIG.GOOGLE_CLOUD_PROJECT,
+                location=CONFIG.AI_LOCATION,
+                vertexai=True,
+                http_options=retry_http_options(api_version="v1"),
+                credentials=CONFIG.google_credentials,
+            )
 
     @staticmethod
     def cleanup(response_text: str, output_format: str | None) -> ModelValue:

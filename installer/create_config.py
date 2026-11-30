@@ -133,12 +133,14 @@ def _set_default_config():
 def update_config() -> str:
     """Refresh generated config defaults and return the active package version."""
     from importlib import reload
+    from config import deployment
     from installer import config_builders
     from runner import frontend_build
 
     # Older in-memory upgrade orchestrators reload only this facade. Refresh
     # the builders and their explicit-input manifest helper even if the process
     # loaded their older implementations before replacing the checkout.
+    reload(deployment)
     reload(frontend_build)
     from runner import deploy, frontend_bundle
     from runner.context import REPOSITORY_ROOT

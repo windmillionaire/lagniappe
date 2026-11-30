@@ -697,7 +697,10 @@ def test_app_failure_never_activates_mcp(monkeypatch):
     monkeypatch.setattr(deploy, "verify_runtime_deploy_surface", lambda: None)
     monkeypatch.setattr(deploy, "verify_frontend_build", lambda **k: None)
     monkeypatch.setattr(deploy, "verify_generation_manifest", lambda: None)
-    monkeypatch.setattr(deploy.SETTINGS, "APP", {"VERSION": "test"})
+    descriptor = {"instance_class": "F2", "entrypoint": "gunicorn -w 3 main:app",
+                  "automatic_scaling": {"max_instances": 1, "target_cpu_utilization": 0.7}}
+    monkeypatch.setattr(deploy.SETTINGS, "DEPLOY", descriptor)
+    monkeypatch.setattr(deploy.SETTINGS, "APP", {"VERSION": "test", "DEPLOY_WORKER_COUNT": "3"})
     monkeypatch.setattr(deploy.SETTINGS, "save", lambda: events.append("save"))
     monkeypatch.setattr(mcp, "prepare_deployment", lambda settings, **kwargs: events.append(("prepare", kwargs)) or "target")
     monkeypatch.setattr(mcp, "finish_deployment", lambda target, settings, **kwargs: events.append(("activate", kwargs)))
@@ -708,6 +711,9 @@ def test_app_failure_never_activates_mcp(monkeypatch):
     monkeypatch.setattr(deploy, "_deploy_app_yaml", lambda *a, **k: events.append("app"))
     events.clear()
     deploy.deploy(build_assets=False, announce_progress=announce_progress)
+    assert descriptor["entrypoint"] == "gunicorn -t 3600 --worker-class gthread -w 2 --threads 4 -b :$PORT main:app"
+    assert descriptor["automatic_scaling"] == {"max_instances": 1, "target_cpu_utilization": 0.7}
+    assert "DEPLOY_WORKER_COUNT" not in deploy.SETTINGS.APP
     assert events == [
         ("prepare", {"announce_progress": announce_progress}), "save", "app",
         ("activate", {"announce_progress": announce_progress}),

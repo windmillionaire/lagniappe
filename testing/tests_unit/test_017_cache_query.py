@@ -36,7 +36,14 @@ def test_runtime_redis_client_uses_shared_tls_options(monkeypatch):
     assert calls == [
         (
             settings,
-            {"decode_responses": False},
+            {
+                "decode_responses": False,
+                "max_connections": 8,
+                "socket_connect_timeout": 5,
+                "socket_timeout": 10,
+                "socket_keepalive": True,
+                "health_check_interval": 30,
+            },
         ),
         {"ssl": True, "ssl_cert_reqs": "required"},
     ]

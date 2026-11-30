@@ -408,6 +408,10 @@ def deploy(
         from runner.cloud_settings import verify_operator_target
         verify_operator_target(Directory.APP.value, operator_project, SETTINGS)
     verify_runtime_deploy_surface()
+    from config.deployment import apply_instance_profile
+
+    # Direct deploys may reuse a descriptor from an earlier release.
+    apply_instance_profile(SETTINGS.DEPLOY, SETTINGS.APP)
 
     if build_assets:
         update_manifest()

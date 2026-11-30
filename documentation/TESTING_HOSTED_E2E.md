@@ -226,7 +226,7 @@ Both phases contribute to one JUnit report and test-result manifest with
 mode and measurement diagnostics remain disabled.
 
 ```bash
-# Default hosted/CI profile: one B4 candidate, six Gunicorn and browser workers.
+# Default hosted/CI profile: one B4 candidate and six browser workers.
 venv/bin/python run.py hosted-e2e create
 venv/bin/python run.py hosted-e2e execute
 # Local complete coordinated E2E, three browsers by default:
@@ -255,9 +255,9 @@ gets an isolated browser context. The Administrator has explicit CREATE AI
 entitlement as well as ordinary administrative permissions.
 
 Local coordinated runs accept `--workers=1` through `=6`. Hosted creation records
-the count and execution inherits it: 1–3 use one B2 instance with three Gunicorn
-processes and a 2-CPU/4-GiB Cloud Run driver; 4–6 use one B4 instance with six
-Gunicorn processes and a 4-CPU/8-GiB driver. Six workers are the retained default, not a measured throughput optimum. The coordinator remains one Cloud Run job,
+the count for execution. Runs with 1–3 browsers use one B2 instance and a
+2-CPU/4-GiB Cloud Run driver. Runs with 4–6 use one B4 and a 4-CPU/8-GiB driver.
+The candidate uses the same Gunicorn configuration as a deployment on that class. Six workers are the retained default, not a measured throughput optimum. The coordinator remains one Cloud Run job,
 with multiple browser workers sharing the candidate URL. A worker override
 cannot exceed the hosted candidate's declared capacity. Capacity changes require
 a new candidate, and interrupted creation cannot resume with a different count.

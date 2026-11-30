@@ -15,7 +15,6 @@ SETTINGS = {
     "GOOGLE_CLOUD_PROJECT": "demo-project",
     "ADMIN_EMAIL": "owner@example.test",
     "DEPLOY_INSTANCE_CLASS": "B2",
-    "DEPLOY_WORKER_COUNT": "3",
 }
 
 
@@ -150,7 +149,7 @@ def test_memory_policy_payload_uses_per_instance_query_and_actionable_documentat
     documentation = payload["documentation"]["content"]
     for expected in (
         "B2",
-        "three workers",
+        "concurrent jobs",
         "80%",
         "768 MiB",
         "614.4 MiB",

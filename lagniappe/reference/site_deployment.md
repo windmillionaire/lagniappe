@@ -18,14 +18,14 @@ related:
   - site_service_providers
   - backups_archives
 ---
-Configure App Engine scaling, instance size, and worker concurrency preferences from **Admin → Site Settings → Deployment Settings**.
+Choose App Engine scaling, instance class, and instance counts in **Admin → Site Settings → Deployment Settings**.
 
-Saving changes here stores preferences for your next setup run—to apply updated configuration to App Engine, run `./setup.sh update` and deploy from your checkout.
+Save your changes, then run `./setup.sh update` and deploy from your checkout to apply them.
 
-## Scaling and worker options
+## Scaling and instance options
 
-- **Basic scaling vs. Automatic scaling**: **Basic scaling** allows instances to scale down to zero when idle (the next visitor may wait briefly for startup); **Automatic scaling** keeps warm instances ready according to your **Min Idle** target to minimize cold starts, with different ongoing hosting cost.
-- **Instance classes & limits**: Basic scaling uses **B** classes; automatic scaling uses **F** classes. **Worker count** sets application workers per instance (more workers use more memory; **F2** and **B2** support at most **three** Lagniappe workers per instance).
-- **Min Idle vs. Max**: Under Automatic scaling, **Min Idle** sets warm instances (`0` or higher, never exceeding **Max**). Basic scaling configures only the maximum instance count.
+- **Basic scaling** offers B2, B4, and B8. Set the maximum number of instances. All instances can stop when idle, so the next visitor may wait for one to start.
+- **Automatic scaling** offers F2 and F4. Set **Max** and **Min Idle**. A positive idle target can reduce cold starts and increase hosting costs. Zero allows the app to idle down.
+- Lagniappe sets the number of request workers for the instance class you choose.
 
 Check **Service Provider Links → App Engine** for live runtime logs and instance metrics, or **Billing** for usage and spend (both require matching Google Cloud access). See the [Installation manual](/manual/installation) for full deployment details.

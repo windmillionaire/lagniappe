@@ -111,15 +111,6 @@ def install(*, experiments: bool = False) -> int:
         record_step(step_name)
         operation()
 
-    print(
-        f.warning(
-            wrap_text(
-                "Deployment memory note: every Gunicorn worker adds application "
-                "memory use; Lagniappe limits F2 and B2 to three workers."
-            )
-        )
-    )
-
     ai_email_config = None
     if getattr(SETTINGS, "RECOVERY_MODE", False):
         print(

@@ -302,8 +302,6 @@ def test_default_install_characterization_starts_empty_and_reaches_all_boundarie
     assert "Wrapping up installation..." not in output
     assert "\n✓ Deployment complete\n" not in output
     assert output.count("✓ Setup complete") == 1
-    assert "every Gunicorn worker adds application memory use" in output
-    assert "limits F2 and B2 to three workers" in output
     assert output.index("Setup complete") < output.index("Installation summary")
     assert "Manual deployment steps" not in output
 

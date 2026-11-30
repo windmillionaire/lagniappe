@@ -388,14 +388,7 @@ def _update_deployment_settings(f):
         success_text='Deployment settings applied',
     ) as spinner:
         try:
-            # Preserve the operator's saved deployment settings during an
-            # update. The worker ceiling applies only when settings are newly
-            # submitted through the application or generated for an install.
-            apply_deployment_settings(
-                deployment_entity,
-                enforce_worker_limit=False,
-            )
-            spinner.ok()
+            apply_deployment_settings(deployment_entity)
         except Exception as error:
             spinner.write(
                 f.warning(

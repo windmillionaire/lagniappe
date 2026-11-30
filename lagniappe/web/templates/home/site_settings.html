@@ -247,18 +247,18 @@
           </div>
         {% endcall %}
       {% endif %}
-      {% call site_settings_section('deployment', 'SiteDeployment', 'Deployment', 'site_deployment', 'App Engine scaling and workers') %}
+      {% call site_settings_section('deployment', 'SiteDeployment', 'Deployment', 'site_deployment', 'App Engine scaling and instances') %}
         <form data-role="deployment-settings" class="flex flex-col gap-4">
           <div class="grid grid-cols-1 gap-3 text-sm text-base-dark lg:grid-cols-2 lg:items-start">
             <div class="rounded-md border border-task-light/70 bg-task-bg p-3 text-task-dark">
               <strong class="block text-sm">Cost warning</strong>
-              Basic scaling is the default and can idle down. Automatic scaling keeps instances warm, which avoids most cold starts but can cost quite a bit more.
+              Basic scaling can idle down to zero. With automatic scaling, a positive Min Idle target keeps instances warm and can increase hosting costs.
             </div>
             <div class="self-start rounded-md border border-base-light/70 bg-white/80 p-3 text-base-medium">
               These settings are saved for the next setup update or upgrade. They do not redeploy the app immediately.
             </div>
           </div>
-          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <label class="{{ styles.label.column }}">
               <span>Scaling</span>
               <div class="{{ styles.select.wrapper }}"
@@ -272,7 +272,7 @@
                 </select>
                 {{ render_icon("dropdown", styles.select.icon) }}
               </div>
-              <span class="text-xs font-normal text-base-medium">Basic can idle down and may cold start. Automatic stays warm.</span>
+              <span class="text-xs font-normal text-base-medium">Automatic scaling lets you set a minimum idle instance count.</span>
             </label>
             <label class="{{ styles.label.column }}">
               <span>Instance Class</span>
@@ -282,36 +282,17 @@
                 <select name="DEPLOY_INSTANCE_CLASS"
                         data-placeholder="Choose instance class"
                         class="{{ styles.select.default }}">
-                  <option value="F1" data-scaling="automatic">F1</option>
                   <option value="F2" data-scaling="automatic">F2</option>
                   <option value="F4" data-scaling="automatic">F4</option>
-                  <option value="F4_1G" data-scaling="automatic">F4_1G</option>
-                  <option value="B1" data-scaling="basic">B1</option>
                   <option value="B2" data-scaling="basic">B2</option>
                   <option value="B4" data-scaling="basic">B4</option>
-                  <option value="B4_1G" data-scaling="basic">B4_1G</option>
                   <option value="B8" data-scaling="basic">B8</option>
                 </select>
                 {{ render_icon("dropdown", styles.select.icon) }}
               </div>
               <span class="text-xs font-normal text-base-medium">
-                Larger classes add memory and CPU; F classes pair with automatic, B classes with basic.
+                Larger classes provide more memory and CPU.
               </span>
-            </label>
-            <label class="{{ styles.label.column }}">
-              <span>Workers</span>
-              <span class="flex flex-col gap-1">
-                <span class="hidden text-xs font-normal select-none sm:invisible sm:block"
-                      aria-hidden="true">Max</span>
-                <input name="DEPLOY_WORKER_COUNT"
-                       type="number"
-                       min="1"
-                       max="20"
-                       step="1"
-                       class="{{ styles.input }}">
-              </span>
-              <span data-role="deployment-worker-guidance"
-                    class="text-xs font-normal text-base-medium">Workers multiply application memory use; F2 and B2 support at most three workers.</span>
             </label>
             <div class="{{ styles.label.column }}">
               <span>Instances</span>

@@ -44,11 +44,9 @@
       higher cost. Automatic scaling with Min Idle set to zero can still idle down.
     </p>
     <p class="text-base-medium mb-3">
-      This section also controls instance class, worker count, and instance
-      counts, without hand-editing YAML for ordinary changes. Saving deployment
-      settings in the app does not redeploy immediately; it saves the choices
-      with the instance. To apply them to the local deployment files and deploy,
-      run:
+      Choose an instance class and instance counts here. Lagniappe sets the
+      worker count for that class. To apply your saved choices and deploy
+      from your checkout, run
     </p>
     {{ code("./setup.sh update") }}
     {% call callout("warning", False) %}

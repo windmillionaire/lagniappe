@@ -1,6 +1,7 @@
 """Google Cloud Datastore and Storage client initialization."""
 
 from enum import Enum
+from threading import RLock
 
 from google.api_core import exceptions
 from google.cloud import datastore, storage
@@ -96,21 +97,27 @@ class DataServices:
     _public_bucket: storage.Bucket | None = None
     _history_bucket: storage.Bucket | None = None
 
+    def __init__(self) -> None:
+        self._init_lock = RLock()
+
     def initialize(self) -> None:
         """Create project-bound Datastore and Storage clients with shared ADC."""
-        if self._datastore_client and self._storage_client:
-            return
+        with self._init_lock:
+            if self._datastore_client and self._storage_client:
+                return
 
-        credentials = CONFIG.google_credentials
-        project = getattr(CONFIG, "GOOGLE_CLOUD_PROJECT", None)
-        client_kwargs = {"project": project} if project else {}
-        client_kwargs["credentials"] = credentials
-        self._datastore_client = datastore.Client(**client_kwargs)
-        self._storage_client = storage.Client(**client_kwargs)
-        if CONFIG.EXPERIMENTS_ENABLED and CONFIG.EXPERIMENTS_DIAGNOSTICS != "off":
-            from lagniappe.core.tools.measurements import instrument_datastore, instrument_storage
-            instrument_datastore(self._datastore_client)
-            instrument_storage(self._storage_client)
+            credentials = CONFIG.google_credentials
+            project = getattr(CONFIG, "GOOGLE_CLOUD_PROJECT", None)
+            client_kwargs = {"project": project} if project else {}
+            client_kwargs["credentials"] = credentials
+            ds_client = datastore.Client(**client_kwargs)
+            storage_client = storage.Client(**client_kwargs)
+            if CONFIG.EXPERIMENTS_ENABLED and CONFIG.EXPERIMENTS_DIAGNOSTICS != "off":
+                from lagniappe.core.tools.measurements import instrument_datastore, instrument_storage
+                instrument_datastore(ds_client)
+                instrument_storage(storage_client)
+            self._datastore_client = ds_client
+            self._storage_client = storage_client
 
     @property
     def datastore(self) -> datastore.Client:
@@ -190,8 +197,10 @@ class DataServices:
         if self._history_bucket:
             return self._history_bucket
 
-        self._history_bucket = self._create_bucket(CONFIG.HISTORY_BUCKET)
-        return self._history_bucket
+        with self._init_lock:
+            if self._history_bucket is None:
+                self._history_bucket = self._create_bucket(CONFIG.HISTORY_BUCKET)
+            return self._history_bucket
 
     @property
     def private_bucket(self) -> storage.Bucket:
@@ -199,8 +208,10 @@ class DataServices:
         if self._private_bucket:
             return self._private_bucket
 
-        self._private_bucket = self._create_bucket(CONFIG.PRIVATE_BUCKET)
-        return self._private_bucket
+        with self._init_lock:
+            if self._private_bucket is None:
+                self._private_bucket = self._create_bucket(CONFIG.PRIVATE_BUCKET)
+            return self._private_bucket
 
     @property
     def public_bucket(self) -> storage.Bucket:
@@ -208,8 +219,10 @@ class DataServices:
         if self._public_bucket:
             return self._public_bucket
 
-        self._public_bucket = self._create_bucket(CONFIG.PUBLIC_BUCKET)
-        return self._public_bucket
+        with self._init_lock:
+            if self._public_bucket is None:
+                self._public_bucket = self._create_bucket(CONFIG.PUBLIC_BUCKET)
+            return self._public_bucket
 
 
 

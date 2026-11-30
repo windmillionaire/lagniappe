@@ -100,6 +100,9 @@ class RedisConnectionOptions(TypedDict, total=False):
 
     socket_timeout: float | None
     socket_connect_timeout: float | None
+    max_connections: int
+    socket_keepalive: bool
+    health_check_interval: int
     retry_on_timeout: bool
     decode_responses: bool
 

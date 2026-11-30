@@ -292,16 +292,21 @@ development history and remaining verification boundary.
 `config/deployment.py` normalizes values shared by setup-generated YAML and the
 Administrator deployment-settings form. Automatic scaling includes the
 constants-owned warmup service; basic scaling removes only that managed entry.
-The generated Gunicorn timeout is one hour; deferred Cloud Tasks retain their
-shorter delivery deadline.
+The one-hour Gunicorn timeout monitors the worker heartbeat. Each request
+thread relies on its I/O deadlines. Redis uses a five-second connect timeout
+and ten-second socket timeout. The GenAI client defaults to 120 seconds per
+request and SMTP uses 15 seconds. Deferred jobs also have an attempt deadline.
 
-Gunicorn workers multiply application memory because each worker is a separate
-process. Lagniappe therefore defaults to three workers and enforces a
-three-worker ceiling for the 768 MB F2 and B2 classes. Other instance classes
-retain the configurable 1-20 range; review App Engine memory after increasing
-their worker count. Installation prints this memory warning, but updates do not
-rewrite an existing saved worker count; the ceiling is enforced when an
-operator submits new Site Settings deployment values.
+Gunicorn uses the threaded `gthread` worker. Each instance runs two processes with four
+request threads each. Threads can serve a page while another request waits
+on I/O. Each process shares one runtime Redis pool of up to eight connections.
+The instance limit and other clients also count toward the database connection
+budget.
+
+Admin offers B2, B4 and B8 for basic scaling and F2 and F4 for automatic
+scaling. Setup manages the worker configuration. Existing
+B1/F1 settings resolve to B2/F2 when used, and the former B4_1G/F4_1G
+settings resolve to B4/F4, which have the same CPU and less RAM.
 
 `config/ai_settings.py` and `ai_models.py` similarly normalize live model
 settings used by setup and Site Settings. Provider discovery is cached and

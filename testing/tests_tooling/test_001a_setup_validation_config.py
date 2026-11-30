@@ -2489,8 +2489,8 @@ def test_config_builders_preserve_inputs_and_generate_independent_documents(scal
     assert built_deploy["service_account"] == "independent@project-1.iam.gserviceaccount.com"
     assert built_deploy["custom"] == "preserved"
     assert f"{scaling}_scaling" in built_deploy
-    assert built_app["DEPLOY_WORKER_COUNT"] == "3"
-    assert "-w 3 " in built_deploy["entrypoint"]
+    assert "DEPLOY_WORKER_COUNT" not in built_app
+    assert "--worker-class gthread -w 2 --threads 4" in built_deploy["entrypoint"]
     urls = [handler["url"] for handler in built_deploy["handlers"]]
     assert urls.index("/pdfjs/wasm/(.*\\.js)$") < urls.index("/(.*\\.m?js)$")
     assert built_dev["SERVER_PORT"] == 9001

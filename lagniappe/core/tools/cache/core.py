@@ -3,6 +3,7 @@
 from collections.abc import Collection, Iterable, Mapping
 from contextlib import suppress
 from datetime import timedelta
+from threading import Lock
 from typing import TYPE_CHECKING, cast
 
 import redis
@@ -32,6 +33,11 @@ def _create_redis_client(settings: Config = CONFIG) -> Redis:
         **redis_connection_kwargs(
             settings,
             decode_responses=False,
+            max_connections=8,  # Four request threads, including nested WATCH work.
+            socket_connect_timeout=5,
+            socket_timeout=10,
+            socket_keepalive=True,
+            health_check_interval=30,
         )
     )
     if getattr(settings, "EXPERIMENTS_ENABLED", False) and settings.EXPERIMENTS_DIAGNOSTICS != "off":
@@ -58,6 +64,7 @@ class Cache:
 
     def __init__(self) -> None:
         self._redis: Redis | None = None
+        self._init_lock = Lock()
         self.INDEX = Keys.SEARCH_INDEX.value
 
     @property
@@ -71,10 +78,9 @@ class Cache:
 
     def initialize(self) -> None:
         """Establish the Redis connection pool."""
-        if self._redis:
-            return
-
-        self._redis = _create_redis_client()
+        with self._init_lock:
+            if self._redis is None:
+                self._redis = _create_redis_client()
 
     def create_index(self) -> None:
         """Create the RediSearch full-text index if it doesn't exist."""

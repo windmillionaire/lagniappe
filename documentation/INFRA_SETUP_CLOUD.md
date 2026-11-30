@@ -190,7 +190,7 @@ Monitoring policy for the App Engine default service. It divides
 `system/memory/usage` by `system/instance_count` per revision and zone so
 additional instances do not inflate the per-instance signal, then warns after
 two one-minute samples above 80% of the configured instance-class memory
-envelope. The policy documentation records the class, worker count, threshold,
+envelope. The policy documentation records the class, threshold,
 remediation, and a Monitoring chart link.
 The MQL threshold literal is explicitly measured in bytes (`'By'`); Monitoring
 rejects an alert-policy comparison between byte-valued usage and a unitless

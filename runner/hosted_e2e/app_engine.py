@@ -11,6 +11,7 @@ import yaml
 
 from config import APP_DIR, SETTINGS, _atomic_write_text
 from config.constants import APP_HANDLERS, DEFAULT_TEST_PREFIX
+from config.deployment import gunicorn_entrypoint
 from config.hosted_e2e import hosted_test_service_cors_origin
 from config.storage import (
     BUCKET_CORS_HEADERS,
@@ -175,12 +176,13 @@ def _hosted_app_descriptor(
         "LAGNIAPPE_HOSTED_E2E_SESSION_KEY": session_key,
         "LAGNIAPPE_HOSTED_E2E_WORKERS": str(experiments_workers),
     }
+    instance_class = "B4" if experiments_workers > 3 else "B2"
     return {
         "runtime": "python314",
         "service": SERVICE,
         "service_account": infrastructure.runtime_email,
-        "entrypoint": f"gunicorn -t 3600 -w {6 if experiments_workers > 3 else 3} -b :$PORT main:app",
-        "instance_class": "B4" if experiments_workers > 3 else "B2",
+        "entrypoint": gunicorn_entrypoint(),
+        "instance_class": instance_class,
         "basic_scaling": {"max_instances": 1, "idle_timeout": "15m"},
         # Static build artifacts contain no application or test data. Keep them
         # on App Engine's native static path so isolated browser contexts do not

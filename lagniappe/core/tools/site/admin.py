@@ -33,9 +33,7 @@ def load_deployment_settings(*, config: Config | None = None) -> dict[str, objec
                 if key in DEFAULT_DEPLOYMENT_SETTINGS
             }
         )
-    # Read legacy values without rewriting them. New submissions still use the
-    # strict worker ceiling in the route-level validation boundary.
-    return normalize_deployment_settings(defaults, enforce_worker_limit=False)
+    return normalize_deployment_settings(defaults)
 
 
 def load_ai_settings_payload(settings: Mapping[str, object] | None = None, *, config: Config | None = None) -> tuple[dict[str, object], ModelOptions]:

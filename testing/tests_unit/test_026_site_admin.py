@@ -421,24 +421,16 @@ def test_deployment_settings_merge_live_values_over_runtime_defaults(monkeypatch
     config = SimpleNamespace(
         **{key: value for key, value in site_admin.DEFAULT_DEPLOYMENT_SETTINGS.items()}
     )
-    config.DEPLOY_WORKER_COUNT = "5"
+    config.DEPLOY_MAX_INSTANCES = "5"
     monkeypatch.setattr(
         site_admin.site_database,
         "deployment",
-        lambda: {"DEPLOY_WORKER_COUNT": "7", "version": 2},
+        lambda: {"DEPLOY_MAX_INSTANCES": "7", "DEPLOY_WORKER_COUNT": "12", "version": 2},
     )
-    normalization = []
-    monkeypatch.setattr(
-        site_admin,
-        "normalize_deployment_settings",
-        lambda values, **kwargs: normalization.append(kwargs) or dict(values),
-    )
-
     settings = site_admin.load_deployment_settings(config=config)
-
-    assert settings["DEPLOY_WORKER_COUNT"] == "7"
+    assert settings["DEPLOY_MAX_INSTANCES"] == "7"
+    assert "DEPLOY_WORKER_COUNT" not in settings
     assert "version" not in settings
-    assert normalization == [{"enforce_worker_limit": False}]
 
 
 def test_ai_settings_payload_normalizes_runtime_settings_against_discovery(monkeypatch):
