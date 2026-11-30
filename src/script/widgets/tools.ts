@@ -2,8 +2,8 @@ import { BaseUpload } from "../elements/base/baseUpload.ts";
 import { UploadMenu, uploadElement } from "../elements/upload.ts";
 import type { FormSubmitOptions } from "../forms/controller.ts";
 
-const AI_DROPZONE_TEXT =
-	"Drop files here, click to upload, or paste a screenshot.";
+const MAX_REPORT_FILES = 12;
+const AI_DROPZONE_TEXT = `Drop up to ${MAX_REPORT_FILES} files here, click to upload, or paste a screenshot.`;
 
 export class CreateToolReport extends BaseUpload {
 	declare messages: Record<string, string>;
@@ -33,6 +33,7 @@ export class CreateToolReport extends BaseUpload {
 		this.uploadType = "file";
 		this.inputName = "tool-files";
 		this.multiple = true;
+		this.maxFiles = MAX_REPORT_FILES;
 
 		this.header = this.target.querySelector<HTMLElement>(
 			"[data-role='header']",

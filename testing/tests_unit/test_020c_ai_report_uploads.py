@@ -90,6 +90,33 @@ def test_prepare_report_upload_manifest_normalizes_browser_records():
         }
     ]
 
+    at_limit = [
+        {
+            "token": f"signed-token-{index}",
+            "input_name": "tool-files",
+            "filename": f"file-{index}.pdf",
+            "size": 10,
+        }
+        for index in range(report_uploads.MAX_REPORT_FILES)
+    ]
+    assert len(report_uploads.prepare_report_upload_manifest(at_limit)) == report_uploads.MAX_REPORT_FILES
+
+    with pytest.raises(
+        exceptions.ValidationError,
+        match=f"up to {report_uploads.MAX_REPORT_FILES} files",
+    ):
+        report_uploads.prepare_report_upload_manifest(
+            [
+                *at_limit,
+                {
+                    "token": "signed-token-extra",
+                    "input_name": "tool-files",
+                    "filename": "extra.pdf",
+                    "size": 10,
+                },
+            ]
+        )
+
 
 
 

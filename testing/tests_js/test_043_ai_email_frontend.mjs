@@ -9,6 +9,7 @@ test("test_create_tool_report_preserves_and_resets_auto_execute_control", async 
 	};
 	const autoExecuteControl = { role: "auto-execute-control" };
 	const contextElement = { role: "context-upload" };
+	let contextOptions = null;
 	const { CreateToolReport } = await esmock.strict(
 		"../../src/script/widgets/tools.ts",
 		{
@@ -23,11 +24,14 @@ test("test_create_tool_report_preserves_and_resets_auto_execute_control", async 
 			"../../src/script/elements/upload.ts": {
 				UploadMenu: class {},
 				uploadElement: {
-					contextUpload: () => ({
-						element: contextElement,
-						dropzone: { show() {} },
-						clear() {},
-					}),
+					contextUpload: (options) => {
+						contextOptions = options;
+						return {
+							element: contextElement,
+							dropzone: { show() {} },
+							clear() {},
+						};
+					},
 				},
 			},
 		},
@@ -43,6 +47,8 @@ test("test_create_tool_report_preserves_and_resets_auto_execute_control", async 
 		},
 	});
 	assert.deepEqual(widget.html, [contextElement, autoExecuteControl]);
+	assert.equal(widget.maxFiles, 12);
+	assert.match(contextOptions.text, /up to 12 files/i);
 	widget._resetUI();
 	assert.equal(autoExecuteInput.checked, true);
 });

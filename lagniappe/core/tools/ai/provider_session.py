@@ -166,6 +166,16 @@ def _merge_stream_chunks(
     )
 
 
+def _chunk_has_output_text(chunk: types.GenerateContentResponse) -> bool:
+    for candidate in getattr(chunk, "candidates", None) or ():
+        content = getattr(candidate, "content", None)
+        for part in getattr(content, "parts", None) or ():
+            text = getattr(part, "text", None)
+            if isinstance(text, str) and text.strip() and not getattr(part, "thought", False):
+                return True
+    return False
+
+
 class ProviderSession:
     """Own the client and loop; never leave a blocked request in a worker thread."""
 
@@ -204,7 +214,11 @@ class ProviderSession:
                 client.close()
 
     async def _await_with_control[T](
-        self, awaitable: Awaitable[T], *, idle_deadline: float
+        self,
+        awaitable: Awaitable[T],
+        *,
+        idle_deadline: float,
+        next_claim_check: list[float | None],
     ) -> T:
         async def _resolve() -> T:
             return await awaitable
@@ -212,18 +226,35 @@ class ProviderSession:
         task = asyncio.create_task(_resolve())
         try:
             while not task.done():
-                until_idle = idle_deadline - time.monotonic()
+                now = time.monotonic()
+                until_idle = idle_deadline - now
                 if until_idle <= 0:
                     raise httpx.ReadTimeout(
                         "Provider stream timed out waiting for the next chunk."
                     )
+                if next_claim_check[0] is None:
+                    until_claim = float(CLAIM_POLL_INTERVAL_SECONDS)
+                    next_claim_check[0] = now + CLAIM_POLL_INTERVAL_SECONDS
+                else:
+                    until_claim = max(next_claim_check[0] - now, 0.0)
                 timeout = min(
-                    CLAIM_POLL_INTERVAL_SECONDS,
+                    until_claim,
                     self.control.remaining_seconds,
                     until_idle,
                 )
-                await asyncio.wait({task}, timeout=max(timeout, 0))
-                self.control.ensure_active()
+                done, _ = await asyncio.wait({task}, timeout=max(timeout, 0))
+                if (
+                    not done
+                    or self.control.remaining_seconds <= 0
+                    or (
+                        next_claim_check[0] is not None
+                        and time.monotonic() >= next_claim_check[0]
+                    )
+                ):
+                    self.control.ensure_active()
+                    next_claim_check[0] = (
+                        None if not done else time.monotonic() + CLAIM_POLL_INTERVAL_SECONDS
+                    )
             return task.result()
         finally:
             if not task.done():
@@ -237,6 +268,7 @@ class ProviderSession:
         config: types.GenerateContentConfig,
     ) -> types.GenerateContentResponse:
         turn_deadline = time.monotonic() + PER_TURN_PROVIDER_TIMEOUT_MS / 1000
+        next_claim_check: list[float | None] = [None]
         stream = await self._await_with_control(
             client.aio.models.generate_content_stream(
                 model=kwargs["model"],
@@ -244,8 +276,10 @@ class ProviderSession:
                 config=config,
             ),
             idle_deadline=min(turn_deadline, time.monotonic() + STREAM_IDLE_TIMEOUT_SECONDS),
+            next_claim_check=next_claim_check,
         )
         chunks: list[types.GenerateContentResponse] = []
+        output_reported = False
         try:
             iterator = stream.__aiter__()
             while True:
@@ -257,10 +291,18 @@ class ProviderSession:
                     chunk = await self._await_with_control(
                         iterator.__anext__(),
                         idle_deadline=idle_deadline,
+                        next_claim_check=next_claim_check,
                     )
                 except StopAsyncIteration:
                     break
                 chunks.append(chunk)
+                if not output_reported and _chunk_has_output_text(chunk):
+                    output_reported = True
+                    on_output = getattr(self.control, "on_provider_output", None)
+                    if callable(on_output) and on_output():
+                        next_claim_check[0] = (
+                            time.monotonic() + CLAIM_POLL_INTERVAL_SECONDS
+                        )
         finally:
             aclose = getattr(stream, "aclose", None)
             if callable(aclose):

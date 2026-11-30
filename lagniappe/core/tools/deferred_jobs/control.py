@@ -131,6 +131,12 @@ class DeferredExecutionControl:
             provider_stage=stage,
         )
 
+    def on_provider_output(self) -> bool:
+        if self._phase_held or self._phase != DeferredJobPhase.USING_TOOLS.value:
+            return False
+        self.set_phase(DeferredJobPhase.FINALIZING)
+        return True
+
     def after_provider(self, _stage: str, *, check_deadline: bool = True) -> None:
         self.ensure_active(check_deadline=check_deadline)
 

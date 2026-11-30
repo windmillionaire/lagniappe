@@ -26,6 +26,8 @@ const DEFAULT_IMAGE_UPLOAD_LIMIT = 100 * 1024 * 1024;
 const DIRECT_UPLOAD_REQUIRED_ERROR =
 	"This file is too large for the compatibility upload path. Please try again.";
 const INDIVIDUAL_FILES_ONLY_ERROR = "Only individual files are supported";
+const TOO_MANY_FILES_ERROR = (maxFiles: number) =>
+	`You can attach up to ${maxFiles} files at once.`;
 
 type UploadInput = ReturnType<typeof uploadElement.hiddenFileInput>;
 type UploadMenu = { create(): void; destroy(): void };
@@ -48,6 +50,7 @@ interface UploadAttributes {
 	route?: string | null;
 	endpoints?: { upload?: string | null } & Record<string, unknown>;
 	maxFileSize?: number;
+	maxFiles?: number;
 }
 
 interface FileSelectionOptions {
@@ -170,6 +173,7 @@ export class BaseUpload {
 	declare route?: UploadAttributes["route"];
 	declare endpoints?: UploadAttributes["endpoints"];
 	declare maxFileSize?: number;
+	declare maxFiles?: number;
 	uploadImage?(file: File, context: UploadContext): unknown;
 
 	// Created by init() on the interactive upload path.
@@ -416,6 +420,10 @@ export class BaseUpload {
 			this.directUploadSelectionSignature = null;
 			return true;
 		}
+		if (typeof this.maxFiles === "number" && files.length > this.maxFiles) {
+			this.showError(TOO_MANY_FILES_ERROR(this.maxFiles));
+			return false;
+		}
 
 		const signature = this.currentFileSignature();
 		if (this.directUploadSignature === signature && this.directUploads.length) {
@@ -495,6 +503,17 @@ export class BaseUpload {
 
 	async _processNewFile(file: File, options: FileSelectionOptions = {}) {
 		const source = options.source || "unknown";
+		const existingCount =
+			this.multiple && options.preserveExisting !== false
+				? this.fileInput?.element?.files?.length || 0
+				: 0;
+		if (
+			typeof this.maxFiles === "number" &&
+			existingCount + 1 > this.maxFiles
+		) {
+			this.showError(TOO_MANY_FILES_ERROR(this.maxFiles));
+			return;
+		}
 		const maxFileSize = this.uploadLimit;
 		if (file.size > maxFileSize) {
 			const fileSizeMB = (file.size / (1024 * 1024)).toFixed(2);
@@ -556,6 +575,24 @@ export class BaseUpload {
 		const selected = Array.from(files || []);
 		if (!this.multiple) {
 			if (selected[0]) await this._processNewFile(selected[0], options);
+			return;
+		}
+		const existingCount =
+			options.preserveExisting === false
+				? 0
+				: this.fileInput?.element?.files?.length || 0;
+		if (
+			typeof this.maxFiles === "number" &&
+			existingCount + selected.length > this.maxFiles
+		) {
+			if (options.preserveExisting === false) {
+				this.directUploads = [];
+				this.directUploadSignature = null;
+				this.directUploadSelectionSignature = null;
+				this.fileInput?.clear();
+				this.dropzone?.clear();
+			}
+			this.showError(TOO_MANY_FILES_ERROR(this.maxFiles));
 			return;
 		}
 

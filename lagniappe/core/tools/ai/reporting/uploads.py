@@ -48,6 +48,8 @@ DIRECT_UPLOAD_RECORD_KEYS = (
 )
 CHECKPOINT_NOT_COMMITTED = "not_committed"
 CHECKPOINT_AMBIGUOUS = "ambiguous"
+MAX_REPORT_FILES = 12
+MAX_REPORT_FILES_ERROR = f"You can attach up to {MAX_REPORT_FILES} files per report."
 
 
 def prepare_report_upload_manifest(
@@ -63,8 +65,11 @@ def prepare_report_upload_manifest(
         raise exceptions.ValidationError(
             "The upload batch identity could not be prepared."
         )
+    record_list = list(records or [])
+    if len(record_list) > MAX_REPORT_FILES:
+        raise exceptions.ValidationError(MAX_REPORT_FILES_ERROR)
     manifest = []
-    for record in records or []:
+    for record in record_list:
         if not isinstance(record, dict):
             raise exceptions.ValidationError(
                 "One or more uploaded files could not be prepared."

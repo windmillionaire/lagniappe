@@ -146,10 +146,15 @@ def retry_generation(key: str) -> ResponseReturnValue:
     return redirect(url_for("tools.report", key=report.urlsafe_key))
 
 def _uploaded_report_files():
+    uploads = [
+        upload
+        for upload in request.files.getlist("tool-files")
+        if getattr(upload, "filename", None)
+    ]
+    if len(uploads) > report_uploads.MAX_REPORT_FILES:
+        raise exceptions.ValidationError(report_uploads.MAX_REPORT_FILES_ERROR)
     files = []
-    for upload in request.files.getlist("tool-files"):
-        if not getattr(upload, "filename", None):
-            continue
+    for upload in uploads:
         size = enforce_file_consumer(
             upload,
             FileConsumer.AI_REPORT,
@@ -170,15 +175,16 @@ def _uploaded_report_files():
 
 
 def _report_upload_manifest():
-    direct_uploads.direct_upload_files(
-        "tool-files",
-        consumer=FileConsumer.AI_REPORT,
-    )
     records = direct_uploads.direct_upload_records(
         request.form,
         input_name="tool-files",
     )
-    return report_uploads.prepare_report_upload_manifest(records)
+    manifest = report_uploads.prepare_report_upload_manifest(records)
+    direct_uploads.direct_upload_files(
+        "tool-files",
+        consumer=FileConsumer.AI_REPORT,
+    )
+    return manifest
 
 
 @tools.route("/ai/direct-upload", methods=["POST"])
@@ -270,6 +276,18 @@ def _start_tool_report(
 def create_ai_report() -> ResponseReturnValue:
     if request.form.get("role") == "explain":
         return responses.error("Initial Prompt is no longer available.")
+
+    raw_uploads = [
+        upload
+        for upload in request.files.getlist("tool-files")
+        if getattr(upload, "filename", None)
+    ]
+    direct_records = direct_uploads.direct_upload_records(
+        request.form,
+        input_name="tool-files",
+    )
+    if len(raw_uploads) + len(direct_records) > report_uploads.MAX_REPORT_FILES:
+        return responses.error(report_uploads.MAX_REPORT_FILES_ERROR)
 
     try:
         input_files = _uploaded_report_files()

@@ -499,3 +499,78 @@ def test_truncated_or_idle_stream_retries_on_priority(monkeypatch):
 
     assert len(idle_attempts) == 2
     assert recovered.text == "recovered"
+
+
+def test_stream_throttles_claim_checks_and_advances_tool_phase_on_output(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(provider_session.time, "monotonic", lambda: clock[0])
+    now = [datetime(2026, 9, 19, tzinfo=UTC)]
+    monkeypatch.setattr(control_module, "_utc", lambda: now[0])
+
+    phases = []
+    activity_reads = Mock(return_value=True)
+    control = DeferredExecutionControl(
+        deadline_at=now[0] + timedelta(seconds=120),
+        active_check=activity_reads,
+        progress_callback=lambda progress: phases.append(progress["phase"]),
+    )
+    control.before_provider("tool")
+    assert phases == ["using_tools"]
+    reads_before_stream = activity_reads.call_count
+
+    async def generate_stream(**_kwargs):
+        async def _gen():
+            # Thought-only chunks and function-call-free thinking do not flip the phase.
+            for idx in range(15):
+                clock[0] += 0.1
+                yield _chunk(f"thinking-{idx}", thought=True)
+            # First non-thought output text flips using_tools -> finalizing once.
+            for idx in range(25):
+                clock[0] += 0.1
+                yield _chunk(
+                    f"part-{idx}",
+                    finish_reason=types.FinishReason.STOP if idx == 24 else None,
+                )
+
+        return _gen()
+
+    async def close():
+        pass
+
+    client = SimpleNamespace(
+        aio=SimpleNamespace(
+            models=SimpleNamespace(generate_content_stream=generate_stream),
+            aclose=close,
+        ),
+        close=lambda: None,
+    )
+    monkeypatch.setattr(provider_session.genai, "Client", lambda **_kwargs: client)
+    session = provider_session.ProviderSession(control)
+    try:
+        merged = session.request(
+            model="fake", contents=[], config=types.GenerateContentConfig()
+        )
+    finally:
+        session.close()
+
+    assert merged.text is not None
+    assert phases == ["using_tools", "finalizing"]
+    # 40 chunks over 4.0s with CLAIM_POLL_INTERVAL_SECONDS=3:
+    # 1 initial check + 1 phase-transition check + 0-1 interval check (far below 40).
+    stream_reads = activity_reads.call_count - reads_before_stream
+    assert stream_reads <= 4
+
+    # During initial (generating) or held summarizing phases, streamed output leaves the phase alone.
+    initial_phases = []
+    initial_control = DeferredExecutionControl(
+        deadline_at=now[0] + timedelta(seconds=120),
+        active_check=lambda: True,
+        progress_callback=lambda progress: initial_phases.append(progress["phase"]),
+    )
+    initial_control.before_provider("initial")
+    assert initial_control.on_provider_output() is False
+    assert initial_phases == ["generating"]
+
+    with initial_control.hold_phase("summarizing"):
+        assert initial_control.on_provider_output() is False
+    assert initial_phases == ["generating", "summarizing"]
