@@ -80,7 +80,7 @@
 {% macro administrators() %}
   <div class="{{ styles.badge.default }}" data-kind="user">
     {{ render_icon("siteOwner", (styles.badge.icon)) }}
-    Administrators
+    <span>Administrators</span>
   </div>
 {% endmacro %}
 
@@ -137,7 +137,7 @@
          role="group"
          aria-label="Due date {{ date|format_date }}"
          title="Due date: {{ date|format_date }}">
-      {{ render_icon("todo.ok", (styles.badge.icon)) }}{{ date|format_date }}
+      {{ render_icon("todo.ok", (styles.badge.icon)) }}<span>{{ date|format_date }}</span>
     </div>
   {%- elif date is in_past -%}
     <div class="{{ styles.badge.default }}"
@@ -162,7 +162,7 @@
          role="group"
          aria-label="Due date today"
          title="Due date: Today">
-      {{ render_icon("todo.today", (styles.badge.icon)) }}Today
+      {{ render_icon("todo.today", (styles.badge.icon)) }}<span>Today</span>
     </div>
   {%- endif -%}
 {% endmacro %}

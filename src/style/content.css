@@ -305,6 +305,15 @@
 	white-space: nowrap;
 }
 
+/* @style badge.default task.chip.add */
+@supports (text-box: trim-both cap alphabetic) {
+	:is(.lp-badge, .task-chip-add) > :is(a, span):not(.icon),
+	.lp-badge .flex > :is(a, span):not(.icon) {
+		padding-block: 0.3em;
+		text-box: trim-both cap alphabetic;
+	}
+}
+
 /* @style badge.default */
 .lp-badge .link-title {
 	overflow-wrap: normal;
