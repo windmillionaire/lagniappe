@@ -133,11 +133,9 @@ safety rules strictly and use conversational judgment for the rest:
    ```bash
    ./setup.sh --agent --answers answers.json --json
    ```
-5. **Handle `needs_input` cleanly:** If `setup.sh` exits with code `3`
-   (`"status": "needs_input"`), ask the user for the missing non-secret choice(s)
-   reported in `missing_fields` (for example, choosing between multiple open
-   billing accounts), answer any questions they have about the options, update
-   `answers.json`, and rerun the exact same command.
+5. **Handle `needs_input` and `needs_action` cleanly (exit code `3`):**
+   - If `setup.sh` exits with code `3` and `"status": "needs_input"`, ask the user for the missing non-secret choice(s) or explicit confirmation reported in `missing_fields` (showing any `context` summary), update the answers file, and rerun the exact same command.
+   - If `setup.sh` exits with code `3` and `"status": "needs_action"`, guide the user through the external browser/provider step described in `instructions`, `links`, and `details` (such as Google Search Console verification, manual DNS records, Google OAuth redirect URIs, Resend receiving DNS records, or Redis Cloud TLS settings), apply any `resume_answers_hint` fields once they confirm it's done, and rerun `resume_command`.
 6. **Guide browser steps warmly and clearly:** `setup.sh` automatically creates
    the GCP project, links billing, opens Google sign-in, and opens the one-shot
    `127.0.0.1` credential vault in the browser (and prints the clickable vault
@@ -191,15 +189,81 @@ Supported values for `auth_email_provider`:
 - `"resend"` — Resend SMTP (`smtp.resend.com:465`, SSL); also supply `"auth_email_sender_email"`.
 - `"custom_smtp"` — Supply `"auth_email_host"`, `"auth_email_port"`, `"auth_email_security"` (`"starttls"` or `"ssl"`), `"auth_email_username"`, `"auth_email_sender_email"`, and optional `"auth_email_service"`.
 
-## After Install: Custom Domain, AI Email, and Updates
+## After Install: Custom Domain, Resend Email, AI Email, and Ongoing Operations
 
-- **Non-secret changes and maintenance (assistant-friendly):** An AI assistant can directly run `./setup.sh doctor`, `./setup.sh repair`, `./setup.sh update`, `./setup.sh upgrade`, `./setup.sh mcp`, `./setup.sh monitoring`, `./setup.sh jobs`, and `./setup.sh backup ...`. To flip non-secret feature toggles (such as built-in AI, external AI/MCP, or error reporting), update `answers.json` and rerun `./setup.sh --agent --answers answers.json --json`.
-- **Interactive credential workflows (terminal-guided):** Adding a custom domain (`./setup.sh url`), enabling inbound/outbound Resend AI email (`./setup.sh ai-email`), rotating sign-in email or Google OAuth credentials (`./setup.sh email`, `./setup.sh oauth`), or configuring Redis TLS (`./setup.sh security`) currently run interactively in a terminal. Assistants must **never** ask for Cloudflare, Resend, SMTP, or OAuth secrets in chat — instead, tell the user the exact `./setup.sh <command>` to run in their terminal. All of these commands honor `SECRETS_BACKEND: secret_manager` automatically, writing secrets straight to Secret Manager and keeping `config/files/lagniappe_settings.yaml` secret-free.
+Every `setup.sh` subcommand supports `--agent [--answers FILE] [--json]` (placed either before or after the subcommand), never hangs on terminal `input()`, rejects any secret key in answers files (exit code `2`), and uses the one-shot localhost browser vault whenever provider credentials are required.
+
+Assistants must **never** ask for Cloudflare API tokens, Resend API keys, SMTP passwords, Gmail App Passwords, or Google OAuth secrets in chat.
+
+### Inspecting an installation first
+
+Run read-only structured diagnostics before making post-install changes:
+
+```bash
+./setup.sh --agent doctor --json
+```
+
+This returns the installation's project, URL, custom domain, active email service, AI/MCP policy, AI email state, Redis TLS state, secrets backend, and any local/identity/provider issues without exposing secrets.
+
+### Post-install provider & credential workflows (browser vault + resumable checkpoints)
+
+- **Custom domain (`url`):**
+  ```bash
+  ./setup.sh --agent url --answers url.json --json
+  ```
+  Non-secret answers: `custom_domain`, `dns_provider` (`"cloudflare"` or `"manual"`), optional `domain_ownership_verified`, `manual_dns_configured`, `skip_dns`, `oauth_uris_updated`, `deploy_now` (default `true`).
+  - Automatically checks `gcloud domains list-user-verified` and existing App Engine mappings before pausing with `needs_action` for Google Search Console ownership.
+  - For Cloudflare, opens the localhost browser vault for a **transient** scoped Cloudflare API token (`Zone:DNS:Edit` + `Zone:Zone:Read`), reconciles DNS-only records in RAM, and discards the token immediately.
+  - For manual DNS, returns exact `dns_records` in `needs_action`; resume with `"manual_dns_configured": true`.
+  - Automatically probes Google OAuth redirect URI acceptance before pausing with `needs_action` if Google Auth Platform needs the new `https://<domain>` origin and callback added.
+
+- **Switch or rotate authentication email (`email`):**
+  ```bash
+  ./setup.sh --agent email --answers email.json --json
+  ```
+  Non-secret answers: `auth_email_provider` (`"resend"`, `"custom_smtp"`, or `"gmail"`), `auth_email_sender_email` (required for Resend / custom SMTP), optional `auth_email_sender_name`, `auth_email_test_recipient`, `configure_dmarc` (`"cloudflare"`, `"manual"`, or `"skip"`), `deploy_now` (default `true`), plus SMTP host/port/security/username for `"custom_smtp"`.
+  - Opens a single localhost browser vault for the email credential (and optional transient Cloudflare token when `configure_dmarc: "cloudflare"`), tests SMTP live, publishes/verifies DMARC if selected, saves secrets directly to GCP Secret Manager, and deploys.
+
+- **Enable, reconcile, or disable Resend AI email (`ai-email`):**
+  ```bash
+  ./setup.sh --agent ai-email --answers ai_email.json --json
+  ```
+  Requires a custom domain (`url`) and Resend authentication email (`email`). Non-secret answers: `action` (`"enable"`, `"reconcile"`, or `"disable"`), `ai_email_domain` (dedicated subdomain beneath `CUSTOM_DOMAIN`, e.g. `inbound.app.example.com`), `ai_email_domain_dedicated: true`, optional `replace_inbound_key`, `deploy_now` (default `true`).
+  - Opens the browser vault once for the Resend `Full access` API key, reconciles the receiving domain and creates the webhook in a disabled state, and persists secrets to Secret Manager immediately.
+  - If Resend receiving DNS is not yet verified, exits with code `3` (`needs_action`) and exact `dns_records` (plus a Cloudflare hint). Rerunning the exact same command skips the browser vault, verifies DNS, deploys App Engine, and activates the webhook.
+
+- **Rotate Google Sign-In OAuth (`oauth`):**
+  ```bash
+  ./setup.sh --agent oauth --json
+  ```
+  Optional answers: `deploy_now`, `open_browser`. Opens the browser vault for the downloaded Web OAuth JSON, validates project/origin/redirect URI and probes Google live, updates Identity Platform directly from RAM, and deploys.
+
+- **Enable, refresh, or disable Redis TLS (`security`):**
+  ```bash
+  ./setup.sh --agent security --answers security.json --json
+  ```
+  Non-secret answers: `redis_tls` (`"enable"` or `"disable"`), `paid_plan_confirmed: true` (when enabling), optional `redis_ca_cert_path` (local `.pem` or Redis Cloud `.zip`), `redis_tls_disabled_in_cloud`, `deploy_now`. If no local CA cert is ready when enabling, opens a localhost browser page where the user can paste `redis_ca.pem`, validates and tests live TLS, and deploys.
+
+### Maintenance, policy, and lifecycle subcommands
+
+- **AI policy, MCP, and Vertex AI zero-data-retention cache (`ai`, `mcp`):**
+  - `./setup.sh --agent ai --answers ai.json --json` (`ai_enabled`, `external_ai_enabled`, `mcp_name`, `ai_observability`, `disable_ai_cache`, `deploy_now`).
+  - `./setup.sh --agent mcp --json` (optional `deploy_now`).
+- **Updates, upgrades, repair, and platform maintenance:**
+  - `./setup.sh --agent update --json` (optional `deploy_now`, plus `confirm_major_upgrade: true` if crossing a major version).
+  - `./setup.sh --agent upgrade [--branch BRANCH] --answers upgrade.json --json` (read-only preflight first; requires `confirm_upgrade: true`, plus `confirm_major_upgrade: true` on major versions).
+  - `./setup.sh --agent repair --json`, `./setup.sh --agent secrets migrate --json`, `./setup.sh --agent jobs --json`, `./setup.sh --agent monitoring --json`, `./setup.sh --agent development --json`, `./setup.sh --agent auth --json`.
+- **Backups, archives, restore, and delegated handoff:**
+  - Safe/read-only commands need no answers file: `./setup.sh --agent backup list --json`, `./setup.sh --agent backup create --json`, `./setup.sh --agent backup prepare BACKUP_ID --json`, `./setup.sh --agent archive [BACKUP_ID] --json`, `./setup.sh --agent archive validate PATH --json`, `./setup.sh --agent restore BACKUP_ID --dry-run --json`.
+  - Destructive/high-impact commands return a preflight `needs_input` summary first and require explicit confirmation fields in `answers.json`:
+    - `backup delete BACKUP_ID`: `{"confirm_delete": "DELETE", "confirm_backup_id": "BACKUP_ID"}`
+    - `restore BACKUP_ID` (live): `{"confirm_restore": "RESTORE", "confirm_backup_id": "BACKUP_ID"}`
+    - `handoff`: `{"confirm_handoff": true, "confirm_owner_email": "owner@example.com"}`
 
 ## Resuming, Recovery, and Migrating Existing Installs
 
-- **Interrupted install:** Rerun `./setup.sh --agent --answers answers.json --json`. Already-provisioned GCP resources and already-saved Secret Manager entries are reused automatically; the browser vault only asks for credentials that are still missing.
+- **Interrupted install or post-install step:** Rerun the exact same `./setup.sh --agent ...` command. Already-provisioned GCP resources and already-saved Secret Manager entries are reused automatically; the browser vault only asks for credentials that are still missing.
 - **Fresh checkout recovery:** Because `config/files/lagniappe_settings.yaml` holds only non-secret settings plus `SECRETS_BACKEND: secret_manager`, restoring into a new checkout only needs the non-secret settings file and your Google Cloud sign-in — runtime secrets hydrate directly from Secret Manager.
-- **Migrating an older `local_yaml` install:** Run `./setup.sh secrets migrate` to enable Secret Manager, grant least-privilege access to your runtime service account, publish your existing runtime secrets to `lagniappe-runtime-secrets`, strip them from `config/files/lagniappe_settings.yaml`, and deploy the updated configuration.
+- **Migrating an older `local_yaml` install:** Run `./setup.sh --agent secrets migrate --json` (or interactively `./setup.sh secrets migrate`) to enable Secret Manager, grant least-privilege access to your runtime service account, publish your existing runtime secrets to `lagniappe-runtime-secrets`, strip them from `config/files/lagniappe_settings.yaml`, and deploy the updated configuration.
 
 See [INFRA_SETUP.md](INFRA_SETUP.md) and [INFRA_CONFIG.md](INFRA_CONFIG.md#runtime-secrets-backend-secrets_backend) for technical details.

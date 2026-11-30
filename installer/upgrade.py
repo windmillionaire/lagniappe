@@ -125,6 +125,8 @@ def _apply_update(
     installed_version=None,
     target_version=None,
     maintenance_required=None,
+    deploy_now: bool | None = None,
+    interactive: bool = True,
 ):
     """Apply current-checkout generation and app-saved settings."""
 
@@ -164,7 +166,10 @@ def _apply_update(
             "The inspected upgrade target changed while preparing the deployment: "
             f"expected {target_version}, loaded {new_version}."
         )
-    create_config.verify_application_config(upgrade=upgrade)
+    if interactive:
+        create_config.verify_application_config(upgrade=upgrade)
+    else:
+        create_config.verify_application_config(upgrade=upgrade, interactive=False)
     verify_runtime_deploy_surface()
     if upgrade:
         print(ui.info(wrap_text(f"Upgrading to version {new_version}")))
@@ -172,7 +177,10 @@ def _apply_update(
         print(ui.info(wrap_text(f"Updating configuration for version {new_version}")))
 
     gcloud.enable_gcloud_apis()
-    gcloud.setup_app_engine()
+    if interactive:
+        gcloud.setup_app_engine()
+    else:
+        gcloud.setup_app_engine(confirm=False)
     gcloud.configure_storage_buckets()
     gcloud.configure_data_protection()
     _update_custom_images(f)
@@ -190,10 +198,14 @@ def _apply_update(
             installed_version,
             new_version,
         )
-    consent = input(
-        format_prompt("Deploy app now", hint="y/N")
-    )
-    if consent.casefold() == "y":
+    if deploy_now is None:
+        consent = input(
+            format_prompt("Deploy app now", hint="y/N")
+        )
+        should_deploy = consent.casefold() == "y"
+    else:
+        should_deploy = bool(deploy_now)
+    if should_deploy:
         deploy.deploy_to_app_engine(
             print_final_summary=False,
             upgrade_notice_handled=True,

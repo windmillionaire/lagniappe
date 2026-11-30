@@ -678,7 +678,160 @@ def build_install_vault_sections(
     return tuple(sections)
 
 
-def parse_oauth_vault_inputs(values: Mapping[str, str]) -> tuple[str, str]:
+def build_cloudflare_vault_section(
+    domain: str,
+    *,
+    purpose: str = "dns",
+) -> VaultSection:
+    """Build a one-shot Cloudflare API token vault section (used in RAM only)."""
+    normalized_domain = str(domain or "").strip()
+    if purpose == "dmarc":
+        title = "Cloudflare API Token (DMARC Record)"
+        description = (
+            f"Create a scoped Cloudflare user API token using the 'Edit zone DNS' "
+            f"template for the zone containing {normalized_domain or 'your sender domain'}, "
+            "plus Zone > Zone > Read. Lagniappe uses this token once in memory to "
+            "publish or verify the _dmarc TXT record and never saves it."
+        )
+    else:
+        title = "Cloudflare API Token (DNS-Only Automation)"
+        description = (
+            f"Create a scoped Cloudflare user API token using the 'Edit zone DNS' "
+            f"template for the zone containing {normalized_domain or 'your domain'}, "
+            "plus Zone > Zone > Read (do not grant Zone:Edit). Lagniappe reconciles "
+            "DNS-only (unproxied) App Engine records once in memory and never saves "
+            "the token."
+        )
+    return VaultSection(
+        section_id=f"cloudflare_{purpose}",
+        title=title,
+        description=description,
+        links=(
+            VaultLink(
+                "Open Cloudflare API Tokens",
+                "https://dash.cloudflare.com/profile/api-tokens",
+            ),
+        ),
+        fields=(
+            VaultField(
+                name="cloudflare_api_token",
+                label="Scoped Cloudflare API Token",
+                secret=True,
+                required=True,
+                placeholder="Paste scoped Cloudflare API token",
+                help_text=(
+                    "Requires Zone:DNS:Edit and Zone:Zone:Read on the target zone. "
+                    "Used once in RAM and discarded immediately."
+                ),
+            ),
+        ),
+    )
+
+
+def build_email_vault_sections(
+    settings: Mapping[str, Any],
+    *,
+    auth_email_provider: str = "gmail",
+    include_cloudflare_dmarc: bool = False,
+    sender_domain: str = "",
+) -> tuple[VaultSection, ...]:
+    """Build vault sections for authentication email plus optional Cloudflare DMARC."""
+    sections = list(
+        build_install_vault_sections(
+            settings,
+            include_auth_email=True,
+            auth_email_provider=auth_email_provider,
+        )
+    )
+    if include_cloudflare_dmarc:
+        sections.append(
+            build_cloudflare_vault_section(sender_domain, purpose="dmarc")
+        )
+    return tuple(sections)
+
+
+def build_resend_ai_email_vault_section(domain: str) -> VaultSection:
+    """Build a browser vault section for the Resend Full access receiving key."""
+    normalized_domain = str(domain or "").strip()
+    return VaultSection(
+        section_id="resend_ai_email",
+        title="Resend Full-Access API Key (AI Email Receiving)",
+        description=(
+            f"In Resend → API Keys, create an API key named 'Lagniappe AI Email Receiving' "
+            f"with 'Full access' permission (distinct from the Sending-access key used "
+            f"for authentication email). Lagniappe uses it to configure receiving on "
+            f"{normalized_domain or 'your inbound subdomain'} and reconcile the webhook."
+        ),
+        links=(
+            VaultLink("Open Resend API Keys", "https://resend.com/api-keys"),
+            VaultLink("Open Resend Domains", "https://resend.com/domains"),
+        ),
+        fields=(
+            VaultField(
+                name="resend_inbound_api_key",
+                label="Resend Full-Access API Key",
+                secret=True,
+                required=True,
+                placeholder="re_...",
+                help_text=(
+                    "Verified live against Resend domains/webhooks before saving. "
+                    "Must differ from your authentication-email Sending key."
+                ),
+            ),
+        ),
+    )
+
+
+def build_redis_tls_vault_section() -> VaultSection:
+    """Build a browser vault section for pasting the Redis Cloud CA certificate PEM."""
+    return VaultSection(
+        section_id="redis_tls",
+        title="Redis Cloud Server CA Certificate (redis_ca.pem)",
+        description=(
+            "In Redis Cloud → Databases → Configuration → Edit → Security, enable "
+            "Transport layer security (TLS), leave Mutual TLS unchecked, download and "
+            "unzip the server certificate archive, save the database configuration, "
+            "and paste the full contents of redis_ca.pem below."
+        ),
+        links=(
+            VaultLink("Open Redis Cloud Console", "https://cloud.redis.io/"),
+            VaultLink(
+                "Redis Cloud TLS Documentation",
+                "https://redis.io/docs/latest/operate/rc/security/database-security/tls-ssl/",
+            ),
+        ),
+        fields=(
+            VaultField(
+                name="redis_ca_pem",
+                label="redis_ca.pem Contents",
+                secret=False,
+                required=True,
+                multiline=True,
+                placeholder="-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----",
+                help_text=(
+                    "Validated and tested live over TLS before saving to "
+                    "config/files/redis_ca.pem."
+                ),
+            ),
+        ),
+    )
+
+
+def _oauth_uri_values(value: object) -> tuple[str, ...]:
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list):
+        return ()
+    return tuple(str(item).strip() for item in value if str(item).strip())
+
+
+def parse_oauth_vault_inputs(
+    values: Mapping[str, str],
+    *,
+    project_id: str = "",
+    javascript_origin: str = "",
+    redirect_uri: str = "",
+) -> tuple[str, str]:
     """Extract and validate Google OAuth Web client_id + client_secret from vault inputs."""
     raw_json = str(values.get("oauth_credentials_json") or "").strip()
     if raw_json:
@@ -693,6 +846,29 @@ def parse_oauth_vault_inputs(values: Mapping[str, str]) -> tuple[str, str]:
             )
         client_id = str(web.get("client_id") or "").strip()
         client_secret = str(web.get("client_secret") or "").strip()
+        expected_project = str(project_id or "").strip()
+        file_project = str(web.get("project_id") or "").strip()
+        if expected_project and file_project and file_project != expected_project:
+            raise ValueError(
+                f"OAuth credentials JSON belongs to project '{file_project}', "
+                f"not the selected project '{expected_project}'."
+            )
+        expected_origin = str(javascript_origin or "").strip()
+        if expected_origin and "javascript_origins" in web:
+            origins = _oauth_uri_values(web.get("javascript_origins"))
+            if expected_origin not in origins:
+                raise ValueError(
+                    "OAuth credentials JSON does not include the required "
+                    f"Authorized JavaScript origin: {expected_origin}"
+                )
+        expected_redirect = str(redirect_uri or "").strip()
+        if expected_redirect and "redirect_uris" in web:
+            redirects = _oauth_uri_values(web.get("redirect_uris"))
+            if expected_redirect not in redirects:
+                raise ValueError(
+                    "OAuth credentials JSON does not include the required "
+                    f"Authorized redirect URI: {expected_redirect}"
+                )
     else:
         client_id = str(values.get("oauth_client_id") or "").strip()
         client_secret = str(values.get("oauth_client_secret") or "").strip()

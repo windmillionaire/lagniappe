@@ -75,6 +75,42 @@ def _run_gcloud_json(arguments, *, allow_not_found=False):
         ) from error
 
 
+def list_verified_domains(account: str | None = None) -> list[str]:
+    """Return lowercased domains already verified by the operator in Search Console."""
+    arguments = ["domains", "list-user-verified"]
+    if account:
+        arguments.append(f"--account={account}")
+    try:
+        entries = _run_gcloud_json(arguments)
+    except Exception:
+        return []
+    if not isinstance(entries, list):
+        return []
+    domains: list[str] = []
+    for item in entries:
+        if isinstance(item, dict):
+            raw = str(item.get("id") or item.get("domain") or "").strip().rstrip(".").casefold()
+        else:
+            raw = str(item or "").strip().rstrip(".").casefold()
+        if raw:
+            domains.append(raw)
+    return sorted(set(domains))
+
+
+def domain_matches_verified_list(domain: str, verified_domains: Iterable[str]) -> bool:
+    """Return True when ``domain`` or any parent domain is verified."""
+    normalized = str(domain or "").strip().rstrip(".").casefold()
+    if not normalized:
+        return False
+    for verified in verified_domains:
+        candidate = str(verified or "").strip().rstrip(".").casefold()
+        if not candidate:
+            continue
+        if normalized == candidate or normalized.endswith(f".{candidate}"):
+            return True
+    return False
+
+
 def _get_domain_mapping(project_id, domain, account=None):
     target_flags = [f"--project={project_id}"]
     if account:

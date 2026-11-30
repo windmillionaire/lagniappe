@@ -25,7 +25,7 @@ environment exists is `venv/bin/python -m installer ...`.
 | Command | Purpose |
 | --- | --- |
 | no arguments | Install or recover a complete instance. |
-| `--agent --answers FILE [--json]` | Non-interactive agent-assisted install using GCP Secret Manager (`SECRETS_BACKEND: secret_manager`) and the localhost one-shot browser secret vault; see [INSTALL_WITH_AI.md](INSTALL_WITH_AI.md). |
+| `--agent [--answers FILE] [--json]` | Non-interactive agent-assisted mode for initial install and every setup subcommand (accepted before or after the subcommand), using GCP Secret Manager, structured `needs_input`/`needs_action` JSON, and the localhost one-shot browser secret vault; see [INSTALL_WITH_AI.md](INSTALL_WITH_AI.md). |
 | `--experiments` | Enable experiments mode during creation of a dedicated installation, with an admin agent, MCP execution and request measurements; see [INFRA_EXPERIMENTS.md](INFRA_EXPERIMENTS.md). |
 | `auth` | Refresh the saved gcloud account and align human ADC. |
 | `doctor` | Read-only local/provider audit. |
@@ -138,6 +138,7 @@ unchanged when that confirmation is declined.
 | Module/package | Responsibility |
 | --- | --- |
 | `installer/install.py` | Ordered installation orchestration. |
+| `agent_mode.py`, `secret_vault.py`, `agent_subcommands/` | Non-interactive `--agent` install/subcommand orchestration, structured JSON handoffs, and the one-shot localhost browser secret vault. |
 | `create_config.py` | Installation/recovery orchestration, settings persistence, regeneration, and configuration validation. |
 | `config_builders.py` | Deterministic application, deployment, development/test, index, and manifest documents from explicit inputs. |
 | `credentials.py` | Explicit ADC transaction, authentication, identity inspection, and quota-project alignment. |

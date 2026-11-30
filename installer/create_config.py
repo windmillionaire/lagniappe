@@ -402,7 +402,7 @@ def _set_application_defaults(transaction):
     return True
 
 
-def verify_application_config(upgrade: bool = False) -> bool:
+def verify_application_config(upgrade: bool = False, *, interactive: bool = True) -> bool:
     """Validate settings and collect the new AI policy during source upgrades."""
     from installer import FORMATTER
 
@@ -490,6 +490,13 @@ def verify_application_config(upgrade: bool = False) -> bool:
         _fail()
 
     if upgrade and "EXTERNAL_AI_ENABLED" not in SETTINGS.APP:
+        if not interactive:
+            from installer.errors import SetupError
+
+            raise SetupError(
+                "Upgrade requires explicit AI policy choices (ai_enabled and "
+                "external_ai_enabled) in answers before continuing non-interactively."
+            )
         # The source-upgrade path reloads this module after replacing the checkout,
         # so older upgrade orchestrators also reach the newly introduced choices.
         from installer.optional import configure_ai_features
@@ -499,6 +506,12 @@ def verify_application_config(upgrade: bool = False) -> bool:
         from installer.mcp import requested
 
         if requested(SETTINGS.APP):
+            if not interactive:
+                from installer.errors import SetupError
+
+                raise SetupError(
+                    "Upgrade requires mcp_name in answers when external AI is enabled."
+                )
             from installer.optional import configure_mcp_name
 
             configure_mcp_name()
