@@ -93,7 +93,7 @@ restores the saved response. Retry creates a fresh job and planning lifetime.
 
 Report planning has a ten-minute lifetime, including queue waits, and each worker
 attempt has a nine-minute soft deadline. Provider calls are cancellable with a
-120-second per-turn timeout cap and one transient retry in the current
+180-second per-turn timeout cap and one transient retry in the current
 conversation (resetting the HTTP client and escalating standard-tier requests to
 priority tier). Retrying a failed report from the browser also requests priority
 tier on the replacement job. A final non-tool response that arrives right as the

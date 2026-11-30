@@ -11,7 +11,6 @@ if TYPE_CHECKING:
 from google import genai
 from google.genai import types
 
-from config.ai_models import AI_REQUEST_TIMEOUT_MS
 from lagniappe import CONFIG
 
 from .observability import current_observer
@@ -32,7 +31,7 @@ class ContentRequest(TypedDict):
 
 current_session: ContextVar[ProviderSession | None] = ContextVar("ai_provider_session", default=None)
 MIN_PROVIDER_RETRY_SECONDS = 30
-PER_TURN_PROVIDER_TIMEOUT_MS = AI_REQUEST_TIMEOUT_MS
+PER_TURN_PROVIDER_TIMEOUT_MS = 180 * 1000
 CLAIM_POLL_INTERVAL_SECONDS = 3
 _PRIORITY_TIER_HEADERS = {
     "X-Vertex-AI-LLM-Request-Type": "shared",
