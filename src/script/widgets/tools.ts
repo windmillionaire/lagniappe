@@ -30,6 +30,7 @@ export class CreateToolReport extends BaseUpload {
 			submitted: "Started",
 		};
 		this.icon = "generate";
+		this.trackUnsavedState = false;
 		this.uploadType = "file";
 		this.inputName = "tool-files";
 		this.multiple = true;

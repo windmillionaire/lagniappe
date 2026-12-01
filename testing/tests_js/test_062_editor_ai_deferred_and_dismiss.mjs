@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createBrowser, mockFetch } from "../utility/js/environment.mjs";
+import {
+	createBrowser,
+	mockFetch,
+	useClock,
+} from "../utility/js/environment.mjs";
 
 function installMatchMedia() {
 	window.matchMedia = () => ({
@@ -216,7 +220,7 @@ test("test_generate_text_simplified_ui_click_outside_dismiss_and_deferred_badge"
 		toolbar.element.dataset.openForm = "generateText";
 		formWidget.active = true;
 
-		// No 6-radio legacy Insert Mode panel; only 2-way Append / Edit document toggle.
+		// No 6-radio legacy Insert Mode panel; only inline Append / Inline radios.
 		assert.equal(
 			formWidget.target.querySelector("[data-role='insert-mode']"),
 			null,
@@ -226,7 +230,7 @@ test("test_generate_text_simplified_ui_click_outside_dismiss_and_deferred_badge"
 		).map((el) => el.value);
 		assert.deepEqual(radios, ["append", "replace"]);
 
-		// Selection context chip is shown and auto-selects Edit document ("replace").
+		// Selection context chip is shown and auto-selects Inline ("replace").
 		assert.equal(formWidget.selectionChip.hidden, false);
 		assert.equal(formWidget.replaceRadio.checked, true);
 
@@ -271,10 +275,15 @@ test("test_generate_text_simplified_ui_click_outside_dismiss_and_deferred_badge"
 		);
 		assert.ok(
 			badge && !badge.hidden,
-			"Deferred feedback badge should be visible",
+			"Deferred feedback line should be visible",
 		);
+		assert.equal(badge.querySelector("[data-icon]"), null);
 		assert.ok(badge.textContent.includes("Generating text"));
-		assert.ok(badge.querySelector("[data-role='document-ai-cancel']"));
+		const runningCancel = badge.querySelector(
+			"[data-role='document-ai-cancel']",
+		);
+		assert.ok(runningCancel);
+		assert.ok(runningCancel.className.includes("text-delete-default"));
 
 		// Simulate terminal succeeded poll -> triggers immediate collaborative doc sync.
 		const handler = pollHandlers.get("operation:job-1");
@@ -297,7 +306,8 @@ test("test_generate_text_simplified_ui_click_outside_dismiss_and_deferred_badge"
 			triggers.includes("document:page-1:document"),
 			"Completed collaborative AI job should trigger document sync poll",
 		);
-		assert.ok(badge.textContent.includes("AI edit applied"));
+		assert.equal(badge.querySelector("[data-icon]"), null);
+		assert.equal(badge.textContent, "AI edit applied");
 
 		// AI image generation also runs deferred, closes form, and supports Cancel.
 		const imageWidget = new AddImage(toolbar);
@@ -456,5 +466,258 @@ test("test_form_builder_draft_document_allows_generate_text_and_applies_result",
 		);
 	} finally {
 		toolbar.destroy();
+	}
+});
+
+test("test_generate_forms_suppress_unsaved_icon_without_affecting_parent_forms", async (t) => {
+	createBrowser(t, { url: "https://lagniappe.test/pages/page-1" });
+	installMatchMedia();
+
+	const { FormController } = await import(
+		"../../src/script/forms/controller.ts"
+	);
+	const { Toolbar } = await import(
+		"../../src/script/elements/editor/toolbar.ts"
+	);
+	const { generateText: GenerateText } = await import(
+		"../../src/script/elements/editor/options/generateText.ts"
+	);
+	const { addImage: AddImage } = await import(
+		"../../src/script/elements/editor/options/addImage.ts"
+	);
+
+	// 1) Editor GenerateText and AddImage generate subform never show builder.unsaved.
+	const target = document.createElement("div");
+	target.dataset.aiCreate = "true";
+	const container = document.createElement("div");
+	document.body.append(target, container);
+	const toolbar = new Toolbar({
+		editor: makeStubEditor(),
+		container,
+		kind: "page",
+		target,
+		endpoints: {
+			generateText: "/assets/page-1/document/generate",
+			uploadImage: "/assets/page-1/document/image",
+		},
+	});
+	toolbar.init();
+	try {
+		const textWidget = new GenerateText(toolbar);
+		textWidget.init();
+		textWidget.prompt.value = "Draft a summary";
+		textWidget.prompt.dispatchEvent(new Event("input", { bubbles: true }));
+		assert.equal(
+			textWidget.submitButton.querySelector("[data-icon='builder.unsaved']"),
+			null,
+			"GenerateText must not show the unsaved cloud icon",
+		);
+
+		const imageWidget = new AddImage(toolbar);
+		await imageWidget.init();
+		imageWidget.form.toggleSubForm(imageWidget.generate);
+		const imagePrompt = imageWidget.generate.element.querySelector("textarea");
+		imagePrompt.value = "A watercolor diagram";
+		imagePrompt.dispatchEvent(new Event("input", { bubbles: true }));
+		assert.equal(
+			imageWidget.generate.submitButton.querySelector(
+				"[data-icon='builder.unsaved']",
+			),
+			null,
+			"Generate document image subform must not show the unsaved cloud icon",
+		);
+		assert.ok(
+			imageWidget.generate.submitButton.querySelector("[data-icon='generate']"),
+			"Generate document image subform should keep its generate icon",
+		);
+	} finally {
+		toolbar.destroy();
+	}
+
+	// 2) A trackUnsavedState:false subform keeps its own icon on a dirty parent form,
+	//    and restores the parent form's unsaved icon when closed.
+	const formEl = document.createElement("form");
+	const parentInput = document.createElement("input");
+	parentInput.name = "title";
+	const parentSubmit = document.createElement("button");
+	parentSubmit.type = "submit";
+	const subInput = document.createElement("textarea");
+	subInput.name = "prompt";
+	const subSubmit = document.createElement("button");
+	subSubmit.type = "submit";
+	const subGroup = document.createElement("div");
+	subGroup.append(subSubmit);
+	formEl.append(parentInput, parentSubmit, subInput, subGroup);
+	document.body.append(formEl);
+
+	const parentWidget = {
+		target: formEl,
+		submitButton: parentSubmit,
+		messages: { submit: "Save", submitting: "Saving…" },
+		unsavedState: false,
+	};
+	const controller = new FormController(parentWidget);
+	await controller.init();
+	try {
+		parentInput.value = "Edited";
+		parentInput.dispatchEvent(new Event("input", { bubbles: true }));
+		assert.ok(
+			parentSubmit.querySelector("[data-icon='builder.unsaved']"),
+			"Parent data form should still display builder.unsaved when edited",
+		);
+
+		controller.toggleSubForm({
+			submitGroup: subGroup,
+			submitButton: subSubmit,
+			messages: { submit: "Autofill Form", submitting: "Starting…" },
+			icon: "generate",
+			trackUnsavedState: false,
+		});
+		subInput.value = "Extract totals";
+		subInput.dispatchEvent(new Event("input", { bubbles: true }));
+		assert.equal(
+			subSubmit.querySelector("[data-icon='builder.unsaved']"),
+			null,
+		);
+		assert.ok(subSubmit.querySelector("[data-icon='generate']"));
+
+		controller.toggleSubForm(null);
+		assert.ok(
+			parentSubmit.querySelector("[data-icon='builder.unsaved']"),
+			"Closing subform should restore parent form's unsaved indicator",
+		);
+	} finally {
+		controller.destroy();
+	}
+});
+
+test("test_sync_manager_pull_updates_document_while_window_blurred_and_auto_hides_ai_status", async (t) => {
+	createBrowser(t, { url: "https://lagniappe.test/pages/page-1" });
+	const clock = useClock(t);
+	const esmock = (await import("esmock")).default;
+
+	const closed = [];
+	let syncedPayload = null;
+	const widget = {
+		syncId: "page-1:document",
+		key: "page-1",
+		initialized: true,
+		visible: true,
+		remote: null,
+		component: null,
+		async sync() {
+			syncedPayload = this.remote;
+			return true;
+		},
+		readCache: {
+			async accept() {},
+		},
+	};
+	const component = {
+		key: "page-1",
+		visible: true,
+		active: widget,
+		widgets: { doc: widget },
+	};
+	widget.component = component;
+
+	const { SyncManager } = await esmock.strict(
+		"../../src/script/shared/sync.ts",
+		{
+			"../../src/script/shared/request.ts": {
+				request: {
+					post: async () => ({
+						ok: true,
+						results: [
+							{
+								id: "document:page-1:document",
+								type: "document",
+								status: "changed",
+								revision: 9,
+								payload: {
+									generation: "gen-2",
+									revision: 9,
+									mode: "snapshot",
+									ydoc: "eWRvYw==",
+									fingerprint: "fp-2",
+								},
+							},
+						],
+					}),
+				},
+			},
+			"../../src/script/shared/offline.ts": {
+				deleteSyncRecord: async () => {},
+				deleteSyncRecords: async () => {},
+				getAllOfflineRecords: async () => ({ sync: [] }),
+				getSyncRecord: async () => null,
+				updateSyncRecord: async () => {},
+			},
+		},
+	);
+
+	// Window is blurred (hidden: true), so SyncManager has no active subscription.
+	const view = {
+		online: true,
+		hidden: true,
+		components: { document: component },
+		PollingCoordinator: {
+			clientId: "client-blurred-1",
+			get: () => null,
+			update() {},
+			subscribe: () => () => {},
+			trigger: async () => [],
+			closeDocuments: async (ids) => {
+				closed.push(...ids);
+			},
+		},
+	};
+	const manager = new SyncManager(view);
+	const pulled = await manager.pull("page-1:document");
+	assert.equal(pulled, true);
+	assert.equal(syncedPayload?.generation, "gen-2");
+	assert.equal(syncedPayload?.revision, 9);
+	assert.deepEqual(
+		closed,
+		["page-1:document"],
+		"Blurred one-shot pull should release presence immediately",
+	);
+	assert.equal(manager._cursors.get("page-1:document")?.revision, 9);
+
+	// AI status auto-hides quiet success text cleanly.
+	const { DocumentAIStatus, AI_STATUS_AUTO_HIDE_MS } = await import(
+		"../../src/script/elements/editor/aiStatus.ts"
+	);
+	const toolbarEl = document.createElement("div");
+	document.body.append(toolbarEl);
+	const statusWidget = new DocumentAIStatus({
+		element: toolbarEl,
+		document: {
+			syncId: "page-1:document",
+			target: document.createElement("div"),
+			view: { SyncManager: { pull: async () => true } },
+		},
+		toggles: {},
+	});
+	statusWidget.init();
+	try {
+		statusWidget.track({
+			key: "job-done",
+			type: "document-ai",
+			status: "succeeded",
+			phase: "complete",
+			phase_label: "Complete",
+			revision: 1,
+			terminal: true,
+			elapsed_seconds: 3,
+			source_widget: "document-ai:text",
+		});
+		await Promise.resolve();
+		assert.equal(statusWidget.element.hidden, false);
+		assert.equal(statusWidget.element.textContent, "AI edit applied");
+		clock.tick(AI_STATUS_AUTO_HIDE_MS);
+		assert.equal(statusWidget.element.hidden, true);
+	} finally {
+		statusWidget.destroy();
 	}
 });

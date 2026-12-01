@@ -1,4 +1,5 @@
 import { FormController } from "../../../forms/controller.ts";
+import { STYLES } from "../../../generated/styles.mjs";
 import { createIcon } from "../../../shared/icons.ts";
 import { request } from "../../../shared/request.ts";
 import { buttons } from "../../buttons.ts";
@@ -22,6 +23,7 @@ class GenerateText {
 	declare endpoints: Toolbar["endpoints"];
 	declare editor: Toolbar["editor"];
 	declare usedWithEditor: boolean;
+	declare trackUnsavedState: boolean;
 	declare _active: boolean;
 	declare toolbar: Toolbar;
 	declare name: "generateText";
@@ -54,6 +56,7 @@ class GenerateText {
 		});
 
 		this.usedWithEditor = false;
+		this.trackUnsavedState = false;
 		this._onKeydown = this._handleKeydown.bind(this);
 		this._active = false;
 		this.appendRadio = null;
@@ -129,7 +132,7 @@ class GenerateText {
 		this.target = this.toolbar.element.appendChild(
 			document.createElement("form"),
 		);
-		this.target.className = `mt-4 hidden flex-col gap-2 rounded-md bg-slate-200 p-4 group-data-[open-form="generateText"]/toolbar:flex`;
+		this.target.className = `mt-4 hidden flex-col gap-4 rounded-md bg-slate-200 p-4 group-data-[open-form="generateText"]/toolbar:flex`;
 		this.target.dataset.option = this.name;
 
 		// Optional selection context chip
@@ -169,36 +172,29 @@ class GenerateText {
 		this.selectedTextInput.name = "selected_text";
 		this.selectedTextInput.value = "";
 
-		// Compact footer with optional 2-way mode pill + Generate button
-		const footer = document.createElement("div");
-		footer.dataset.role = "submit-group";
-		footer.className =
-			"flex flex-col gap-2 pt-1 sm:flex-row sm:items-center sm:justify-between";
-		this.submitGroup = footer;
+		// Standard form layout: inline Append / Inline radios + full-width submit
+		const modeControl = this.toolbar.document.draftOnly
+			? (() => {
+					const hiddenMode = document.createElement("input");
+					hiddenMode.type = "hidden";
+					hiddenMode.name = "mode";
+					hiddenMode.value = "replace";
+					return hiddenMode;
+				})()
+			: this._createModeToggle();
 
-		if (this.toolbar.document.draftOnly) {
-			const hiddenMode = document.createElement("input");
-			hiddenMode.type = "hidden";
-			hiddenMode.name = "mode";
-			hiddenMode.value = "replace";
-			footer.appendChild(hiddenMode);
-		} else {
-			footer.appendChild(this._createModeToggle());
-		}
-
-		this.submitButton.classList.add(
-			"shrink-0",
-			"whitespace-nowrap",
-			"sm:w-auto",
-			"sm:px-5",
-		);
-		footer.appendChild(this.submitButton);
+		const submitGroup = document.createElement("div");
+		submitGroup.dataset.role = "submit-group";
+		submitGroup.className = "flex flex-col gap-2";
+		submitGroup.appendChild(this.submitButton);
+		this.submitGroup = submitGroup;
 
 		this.html = [
 			this.selectionChip,
 			this.prompt,
 			this.selectedTextInput,
-			footer,
+			modeControl,
+			submitGroup,
 		];
 
 		this.form = new FormController(this);
@@ -211,27 +207,23 @@ class GenerateText {
 		group.dataset.role = "edit-mode";
 		group.setAttribute("role", "radiogroup");
 		group.setAttribute("aria-label", "AI edit mode");
-		group.className =
-			"inline-flex w-fit shrink-0 rounded-md border border-base-light bg-white p-0.5 text-xs font-semibold shadow-2xs";
+		group.className = STYLES.radio.fieldset.row;
 
 		const options: Array<{ value: "append" | "replace"; label: string }> = [
 			{ value: "append", label: "Append" },
-			{ value: "replace", label: "Edit document" },
+			{ value: "replace", label: "Inline" },
 		];
 
 		for (const option of options) {
-			const label = document.createElement("label");
-			label.className =
-				"cursor-pointer whitespace-nowrap rounded px-2.5 py-1 text-base-medium transition-colors has-[:checked]:bg-kind-default has-[:checked]:text-white";
-			const input = document.createElement("input");
-			input.type = "radio";
-			input.name = "mode";
-			input.value = option.value;
-			input.checked = option.value === "append";
-			input.className = "sr-only";
-			const text = document.createElement("span");
-			text.textContent = option.label;
-			label.append(input, text);
+			const label = primitives.radio({
+				name: "mode",
+				value: option.value,
+				label: option.label,
+				checked: option.value === "append",
+			});
+			const input = label.querySelector<HTMLInputElement>(
+				"input[type='radio']",
+			);
 			group.appendChild(label);
 
 			if (option.value === "append") this.appendRadio = input;

@@ -517,6 +517,7 @@ const generateDocumentImage = () => {
 			submitted: "Done",
 		},
 		icon: "generate",
+		trackUnsavedState: false,
 		reset: () => {
 			container.dataset.visible = "false";
 			prompt.value = "";

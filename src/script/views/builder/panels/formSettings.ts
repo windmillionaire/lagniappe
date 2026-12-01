@@ -40,6 +40,7 @@ export class FormSettings {
 					submitting: "Thinking...",
 					submitted: "Generated",
 				},
+				trackUnsavedState: false,
 			});
 			this.generateForm.error.setAttribute("role", "status");
 			this.generateForm.error.setAttribute("aria-live", "polite");

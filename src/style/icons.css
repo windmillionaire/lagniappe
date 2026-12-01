@@ -241,13 +241,6 @@ button.tab-icon .icon {
 	--icon-offset-y: 1px;
 }
 
-/* @style editor.toolbar.saveStatus */
-.editor-save-status .icon {
-	--icon-box-size: var(--icon-xs-box-size);
-	--icon-size: var(--icon-xs-glyph-size);
-	--icon-offset-y: 0;
-}
-
 /* @style task.controlGroup */
 .task-control-group .icon {
 	--icon-box-size: var(--icon-base-box-size);

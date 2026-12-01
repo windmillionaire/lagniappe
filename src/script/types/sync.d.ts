@@ -124,10 +124,18 @@ export interface SyncView {
 	hidden: boolean;
 	components?: Record<string, SyncComponent>;
 	connectivityGeneration?: number;
-	PollingCoordinator?: Pick<
-		PollingCoordinator,
-		"get" | "update" | "subscribe" | "trigger" | "closeDocuments" | "clientId"
-	> | null;
+	PollingCoordinator?:
+		| (Pick<
+				PollingCoordinator,
+				| "get"
+				| "update"
+				| "subscribe"
+				| "trigger"
+				| "closeDocuments"
+				| "clientId"
+		  > &
+				Partial<Pick<PollingCoordinator, "enqueue">>)
+		| null;
 }
 
 export interface SyncSendOptions {

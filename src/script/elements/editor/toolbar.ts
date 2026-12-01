@@ -1,6 +1,5 @@
 import type { Editor, Range } from "@tiptap/core";
 import { STYLES } from "../../generated/styles.mjs";
-import { setIcon } from "../../shared/icons.ts";
 import type { Modal } from "../../shared/modal.ts";
 import { withTransition } from "../../shared/transitions.ts";
 import { debounce } from "../../shared/utilities.ts";
@@ -33,10 +32,18 @@ type ToolbarDocument = EditorDocumentAttributes & {
 	flush?: () => Promise<boolean>;
 	builder?: {
 		changeStatus?: {
-			polling?: Pick<
-				import("../../shared/polling.ts").PollingCoordinator,
-				"subscribe" | "trigger"
-			> | null;
+			polling?:
+				| (Pick<
+						import("../../shared/polling.ts").PollingCoordinator,
+						"subscribe" | "trigger"
+				  > &
+						Partial<
+							Pick<
+								import("../../shared/polling.ts").PollingCoordinator,
+								"enqueue"
+							>
+						>)
+				| null;
 		} | null;
 	} | null;
 	addDraftImage?: (file: File) => string;
@@ -89,8 +96,7 @@ const isFormCommand = (
 	typeof command === "string" && Object.hasOwn(FORM_REGISTRY, command);
 
 const DEBOUNCE_DELAY_MS = 100;
-export const SAVED_FADE_DELAY_MS = 2300;
-export const SAVED_HIDE_DELAY_MS = 200;
+export const SAVED_HIDE_DELAY_MS = 2500;
 
 export class Toolbar {
 	declare document: ToolbarDocument;
@@ -125,7 +131,6 @@ export class Toolbar {
 	declare aiStatus: DocumentAIStatus | null;
 	declare saveStatus: HTMLSpanElement | null;
 	declare _saveState: DocumentSaveState;
-	declare _saveFadeTimer: ReturnType<typeof setTimeout> | null;
 	declare _saveHideTimer: ReturnType<typeof setTimeout> | null;
 
 	constructor(document: ToolbarDocument) {
@@ -149,7 +154,6 @@ export class Toolbar {
 		this.aiStatus = null;
 		this.saveStatus = null;
 		this._saveState = "idle";
-		this._saveFadeTimer = null;
 		this._saveHideTimer = null;
 		this.editorState = debounce(
 			this._editorState.bind(this),
@@ -409,11 +413,7 @@ export class Toolbar {
 		menuTools.append(...dropdownButtons.filter((button) => button !== null));
 	}
 
-	_clearSaveFadeTimers() {
-		if (this._saveFadeTimer !== null) {
-			clearTimeout(this._saveFadeTimer);
-			this._saveFadeTimer = null;
-		}
+	_clearSaveHideTimer() {
 		if (this._saveHideTimer !== null) {
 			clearTimeout(this._saveHideTimer);
 			this._saveHideTimer = null;
@@ -422,57 +422,38 @@ export class Toolbar {
 
 	setSaveState(state: DocumentSaveState) {
 		this._saveState = state;
-		this._clearSaveFadeTimers();
+		this._clearSaveHideTimer();
 		const el = this.saveStatus;
 		if (!el) return;
 		el.dataset.saveState = state;
-		delete el.dataset.fading;
 		if (state === "idle" || state === "dirty") {
 			el.hidden = true;
 			el.removeAttribute("title");
 			el.removeAttribute("aria-label");
-			el.replaceChildren();
+			el.textContent = "";
 			return;
 		}
 		el.hidden = false;
 		if (state === "saved") {
 			el.title = "Saved";
 			el.setAttribute("aria-label", "Saved");
-			const icon = document.createElement("span");
-			setIcon(icon, "check", "icon-xs");
-			const label = document.createElement("span");
-			label.textContent = "Saved";
-			el.replaceChildren(icon, label);
-			this._saveFadeTimer = setTimeout(() => {
-				this._saveFadeTimer = null;
+			el.textContent = "Saved";
+			this._saveHideTimer = setTimeout(() => {
+				this._saveHideTimer = null;
 				if (this._destroyed || this._saveState !== "saved") return;
-				el.dataset.fading = "true";
-				this._saveHideTimer = setTimeout(() => {
-					this._saveHideTimer = null;
-					if (this._destroyed || this._saveState !== "saved") return;
-					el.hidden = true;
-					delete el.dataset.fading;
-				}, SAVED_HIDE_DELAY_MS);
-			}, SAVED_FADE_DELAY_MS);
+				el.hidden = true;
+			}, SAVED_HIDE_DELAY_MS);
 			return;
 		}
 		if (state === "saving") {
 			el.title = "Saving…";
 			el.setAttribute("aria-label", "Saving…");
-			const icon = document.createElement("span");
-			setIcon(icon, "spinner", "icon-xs");
-			const label = document.createElement("span");
-			label.textContent = "Saving…";
-			el.replaceChildren(icon, label);
+			el.textContent = "Saving…";
 			return;
 		}
 		el.title = "Queued";
 		el.setAttribute("aria-label", "Queued");
-		const icon = document.createElement("span");
-		setIcon(icon, "offline", "icon-xs");
-		const label = document.createElement("span");
-		label.textContent = "Queued";
-		el.replaceChildren(icon, label);
+		el.textContent = "Queued";
 	}
 
 	_toolAllowed(tool: ToolbarTool) {
@@ -545,10 +526,6 @@ export class Toolbar {
 	destroy() {
 		if (this._destroyed) return;
 		this._destroyed = true;
-		if (this._saveFadeTimer != null) {
-			clearTimeout(this._saveFadeTimer);
-			this._saveFadeTimer = null;
-		}
 		if (this._saveHideTimer != null) {
 			clearTimeout(this._saveHideTimer);
 			this._saveHideTimer = null;

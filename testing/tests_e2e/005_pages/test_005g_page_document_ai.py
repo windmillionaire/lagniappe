@@ -172,8 +172,8 @@ def test_document_toolbar_click_outside_and_mobile_saved_layout(get_admin, get_u
 
     expect(save_status).to_be_visible()
     expect(save_status).to_have_attribute("data-save-state", "saved")
-    expect(save_status.locator("[data-icon='check']")).to_be_visible()
-    expect(save_status).to_contain_text("Saved")
+    expect(save_status.locator("[data-icon]")).to_have_count(0)
+    expect(save_status).to_have_text("Saved")
     expect(
         editor.toolbar.locator("button[title='Toggle Focus']")
     ).to_be_visible()

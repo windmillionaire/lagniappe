@@ -26,6 +26,7 @@ export class AutofillUpload extends BaseUpload {
 		this.target = attributes.target;
 		this.name = "autofill";
 		this.icon = "generate";
+		this.trackUnsavedState = false;
 		this.uploadType = "file";
 		this.deferred = true;
 

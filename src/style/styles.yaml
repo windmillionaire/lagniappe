@@ -367,11 +367,9 @@ editor:
       intent: section presentation within editor toolbar
       surfaces: [frontend]
     saveStatus:
-      classes: editor-save-status pointer-events-none absolute top-[calc(100%+0.375rem)] right-3 z-10 inline-flex items-center gap-1 rounded-full border border-base-light/60 bg-white/90 px-2 py-0.5 text-xs font-medium text-base-medium shadow-2xs backdrop-blur-xs whitespace-nowrap transition-opacity duration-200
-      intent: subtle floating autosave pill anchored just below the bottom-right of the editor toolbar
+      classes: pointer-events-none absolute top-[calc(100%+0.375rem)] right-3 z-10 inline-flex items-center rounded-md border border-base-light/60 bg-white/90 px-2 py-0.5 text-xs font-medium text-base-medium shadow-2xs backdrop-blur-xs whitespace-nowrap
+      intent: subtle floating text-only autosave badge anchored just below the bottom-right of the editor toolbar
       surfaces: [frontend]
-      hooks: [editor-save-status]
-      css: [src/style/editor.css, src/style/icons.css]
     tool:
       classes: grid size-8 place-items-center rounded-md bg-white outline outline-base-light/50 shadow-sm
       intent: tool presentation within editor toolbar

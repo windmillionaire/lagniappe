@@ -7,7 +7,7 @@ test("test_document_toolbar_save_status_transitions_and_draft_omission", async (
 	createBrowser(t, { url: "https://lagniappe.test/pages/page-1" });
 	const clock = useClock(t);
 
-	const { Toolbar, SAVED_FADE_DELAY_MS, SAVED_HIDE_DELAY_MS } = await import(
+	const { Toolbar, SAVED_HIDE_DELAY_MS } = await import(
 		"../../src/script/elements/editor/toolbar.ts"
 	);
 
@@ -57,42 +57,40 @@ test("test_document_toolbar_save_status_transitions_and_draft_omission", async (
 
 		toolbar.setSaveState("saving");
 		assert.equal(status.hidden, false);
-		assert.equal(status.querySelector("[data-icon='spinner']") !== null, true);
-		assert.equal(status.lastElementChild?.textContent, "Saving…");
+		assert.equal(status.querySelector("[data-icon]"), null);
+		assert.equal(status.textContent, "Saving…");
 
-		// Saved appears briefly, then fades out and hides automatically.
+		// Saved appears briefly as plain text, then hides automatically.
 		toolbar.setSaveState("saved");
 		assert.equal(status.hidden, false);
 		assert.equal(status.dataset.saveState, "saved");
-		assert.equal(status.querySelector("[data-icon='check']") !== null, true);
-		assert.equal(status.lastElementChild?.textContent, "Saved");
+		assert.equal(status.querySelector("[data-icon]"), null);
+		assert.equal(status.textContent, "Saved");
 
-		clock.tick(SAVED_FADE_DELAY_MS);
-		assert.equal(status.dataset.fading, "true");
+		clock.tick(SAVED_HIDE_DELAY_MS - 1);
 		assert.equal(status.hidden, false);
 
-		clock.tick(SAVED_HIDE_DELAY_MS);
+		clock.tick(1);
 		assert.equal(status.hidden, true);
-		assert.equal(status.dataset.fading, undefined);
 
-		// Starting another edit immediately hides a visible Saved pill.
+		// Starting another edit immediately hides a visible Saved badge.
 		toolbar.setSaveState("saved");
 		assert.equal(status.hidden, false);
 		toolbar.setSaveState("dirty");
 		assert.equal(status.hidden, true);
 
-		// Offline and transient sync failures both present a calm Queued pill.
+		// Offline and transient sync failures both present a calm Queued badge.
 		toolbar.setSaveState("offline");
 		assert.equal(status.hidden, false);
 		assert.equal(status.dataset.saveState, "offline");
-		assert.equal(status.querySelector("[data-icon='offline']") !== null, true);
-		assert.equal(status.lastElementChild?.textContent, "Queued");
+		assert.equal(status.querySelector("[data-icon]"), null);
+		assert.equal(status.textContent, "Queued");
 
 		toolbar.setSaveState("error");
 		assert.equal(status.hidden, false);
 		assert.equal(status.dataset.saveState, "error");
-		assert.equal(status.querySelector("[data-icon='offline']") !== null, true);
-		assert.equal(status.lastElementChild?.textContent, "Queued");
+		assert.equal(status.querySelector("[data-icon]"), null);
+		assert.equal(status.textContent, "Queued");
 
 		toolbar.setSaveState("idle");
 		assert.equal(status.hidden, true);

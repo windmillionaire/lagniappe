@@ -55,20 +55,6 @@
 	}
 }
 
-/* @style editor.toolbar.saveStatus */
-.editor-save-status {
-	& > span:not(.icon) {
-		line-height: 1;
-		transform: translateY(1px);
-	}
-	&[data-save-state="saved"] .icon {
-		color: var(--color-saved-default);
-	}
-	&[data-fading="true"] {
-		opacity: 0;
-	}
-}
-
 .html-content h1 {
 	font-size: 1.875rem;
 	line-height: 1.2;

@@ -36,6 +36,7 @@ interface FormControllerWidget {
 	error?: HTMLElement | null;
 	view?: { elt?: EventTarget | null; offline?: boolean } | null;
 	offline?: unknown;
+	trackUnsavedState?: boolean;
 	unsavedState?: boolean;
 	markUnsavedState?(): void;
 	clearUnsavedState?(): void;
@@ -48,6 +49,7 @@ interface FormControllerSubForm {
 	messages: FormMessages;
 	icon?: string | null;
 	deferred?: boolean;
+	trackUnsavedState?: boolean;
 	applyDirectUploads?(data: FormData): FormData;
 	prepareSubmit?(options?: FormSubmitOptions): boolean | Promise<boolean>;
 	reset?(): void;
@@ -339,8 +341,20 @@ export class FormController {
 		this.syncOfflineState();
 	}
 
+	get tracksUnsavedState() {
+		if (this._subForm && this._subForm.trackUnsavedState === false) {
+			return false;
+		}
+		return this._widget.trackUnsavedState !== false;
+	}
+
 	_initUnsavedState() {
-		if (this.readonly || !this.submitButton || this._unsavedStateListener)
+		if (
+			this.readonly ||
+			!this.submitButton ||
+			this._unsavedStateListener ||
+			this._widget.trackUnsavedState === false
+		)
 			return;
 
 		this._unsavedStateListener = this.markUnsavedState;
@@ -352,6 +366,7 @@ export class FormController {
 	}
 
 	markUnsavedState(event: Event | null = null) {
+		if (!this.tracksUnsavedState) return;
 		const control = event?.target;
 		if (
 			control &&
@@ -478,6 +493,7 @@ export class FormController {
 			this.showSubmitGroup();
 		}
 		this._initSubmitButton();
+		this.syncOfflineState();
 	}
 
 	_initSubmitButton() {
@@ -513,7 +529,7 @@ export class FormController {
 		if (this._queued) return false;
 		if (this.submitButton.disabled && !wasBlocked) return false;
 
-		if (this._widget.unsavedState) {
+		if (this.tracksUnsavedState && this._widget.unsavedState) {
 			this.setSubmitButton({
 				message: "submit",
 				icon: "builder.unsaved",

@@ -109,7 +109,7 @@ STYLES = {
 			},
 			"divider": "mx-1 hidden h-6 w-px bg-base-light/50 md:block md:first:hidden md:last:hidden",
 			"section": "flex flex-row flex-wrap items-center gap-1.5 sm:gap-2",
-			"saveStatus": "editor-save-status pointer-events-none absolute top-[calc(100%+0.375rem)] right-3 z-10 inline-flex items-center gap-1 rounded-full border border-base-light/60 bg-white/90 px-2 py-0.5 text-xs font-medium text-base-medium shadow-2xs backdrop-blur-xs whitespace-nowrap transition-opacity duration-200",
+			"saveStatus": "pointer-events-none absolute top-[calc(100%+0.375rem)] right-3 z-10 inline-flex items-center rounded-md border border-base-light/60 bg-white/90 px-2 py-0.5 text-xs font-medium text-base-medium shadow-2xs backdrop-blur-xs whitespace-nowrap",
 			"tool": "grid size-8 place-items-center rounded-md bg-white outline outline-base-light/50 shadow-sm",
 			"menu": "flex min-h-8 w-fit flex-row items-center gap-0.5 sm:gap-1 rounded-md bg-white outline outline-base-light/50 px-1.5 sm:px-2 py-1 text-center text-base font-semibold shadow-sm",
 			"optionHeader": "text-lg font-bold pt-2 text-kind-default pb-1",

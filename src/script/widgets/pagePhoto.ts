@@ -61,6 +61,7 @@ export class PagePhoto extends BaseUpload {
 			submitted: "Done",
 		};
 		this.icon = "generate";
+		this.trackUnsavedState = false;
 
 		this._generateImage = this._generateImage.bind(this);
 	}

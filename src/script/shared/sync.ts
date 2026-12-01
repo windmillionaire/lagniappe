@@ -2,6 +2,7 @@ import { loadHeadlessWidget } from "../elements/editor/headless.ts";
 import type { RequestResult } from "../types/api.d.ts";
 import type {
 	DocumentCursor,
+	DocumentPollPayload,
 	PersistedSyncRecord,
 	SyncComponent,
 	SyncResponse,
@@ -18,7 +19,11 @@ import {
 	getSyncRecord,
 	updateSyncRecord,
 } from "./offline.ts";
-import type { PollDescriptor, PollResult } from "./polling.ts";
+import {
+	POLL_PROTOCOL_VERSION,
+	type PollDescriptor,
+	type PollResult,
+} from "./polling/protocol.ts";
 import { request } from "./request.ts";
 import { waitForAttribute } from "./utilities.ts";
 
@@ -316,6 +321,62 @@ export class SyncManager {
 			await this.view.PollingCoordinator?.closeDocuments(closing);
 		}
 		for (const widget of active.values()) this._subscribe(widget);
+	}
+
+	/**
+	 * Pull the latest server state for a visible collaborative document right
+	 * away—even if its periodic poll is already in flight or the browser window
+	 * is visibly unfocused (where live presence/polling was deregistered).
+	 */
+	async pull(syncId: string): Promise<boolean> {
+		if (!syncId || !this.view.online) return false;
+		const id = `document:${syncId}`;
+		if (this._subscriptions.has(syncId) && !this.view.hidden) {
+			if (this.view.PollingCoordinator?.enqueue) {
+				this.view.PollingCoordinator.enqueue(id);
+			} else {
+				void this.view.PollingCoordinator?.trigger(id, { fresh: true });
+			}
+			return true;
+		}
+		const widget = this.widgets[syncId];
+		const clientId = this.view.PollingCoordinator?.clientId;
+		if (!widget?.initialized || !this._widgetVisible(widget) || !clientId) {
+			return false;
+		}
+		const descriptor: PollDescriptor<"document"> = {
+			id,
+			type: "document",
+			...this._descriptor(widget),
+		};
+		const response = await request.post<{ results?: PollResult<"document">[] }>(
+			ENDPOINTS.poll,
+			{
+				version: POLL_PROTOCOL_VERSION,
+				client_id: clientId,
+				subscriptions: [descriptor],
+				closed_documents: [],
+			},
+			{ replaceErrorPage: false },
+		);
+		if (this.view.hidden && !this._subscriptions.has(syncId)) {
+			void this.view.PollingCoordinator?.closeDocuments([syncId]);
+		}
+		if (!response?.ok || !Array.isArray(response.results)) return false;
+		const result = response.results.find((item) => item?.id === id);
+		if (result?.status !== "changed" || !result.payload) return false;
+		const payload = result.payload as DocumentPollPayload;
+		widget.remote = payload;
+		if ((await widget.sync()) === false) return false;
+		this._rememberCursor(syncId, {
+			generation: payload.generation,
+			revision: payload.revision,
+			...(Object.hasOwn(payload, "presence_digest")
+				? { presence_digest: payload.presence_digest ?? null }
+				: {}),
+		});
+		await widget.readCache?.accept(payload);
+		return true;
 	}
 
 	async deregister() {

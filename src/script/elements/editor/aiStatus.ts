@@ -1,4 +1,3 @@
-import { createIcon } from "../../shared/icons.ts";
 import type { PollingCoordinator } from "../../shared/polling.ts";
 import { request } from "../../shared/request.ts";
 import type {
@@ -6,6 +5,8 @@ import type {
 	RequestResult,
 } from "../../types/api.d.ts";
 import type { Toolbar } from "./toolbar.ts";
+
+export const AI_STATUS_AUTO_HIDE_MS = 2500;
 
 export interface DocumentAIStartResponse {
 	deferred?: boolean;
@@ -68,6 +69,7 @@ export class DocumentAIStatus {
 	declare element: HTMLDivElement;
 	declare _unsubscribe: (() => void) | null;
 	declare _tickTimer: ReturnType<typeof setInterval> | null;
+	declare _hideTimer: ReturnType<typeof setTimeout> | null;
 	declare _activeKey: string | null;
 	declare _activeRevision: number;
 	declare _status: DocumentAIOperationStatus | null;
@@ -81,6 +83,7 @@ export class DocumentAIStatus {
 		this.toolbar = toolbar;
 		this._unsubscribe = null;
 		this._tickTimer = null;
+		this._hideTimer = null;
 		this._activeKey = null;
 		this._activeRevision = 0;
 		this._status = null;
@@ -98,7 +101,7 @@ export class DocumentAIStatus {
 		this.element.setAttribute("aria-live", "polite");
 		this.element.hidden = true;
 		this.element.className =
-			"mt-2 flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs font-medium";
+			"mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-base-medium";
 		this.toolbar.element.appendChild(this.element);
 
 		const raw = this.toolbar.document.target?.dataset?.documentAiOperation;
@@ -162,6 +165,7 @@ export class DocumentAIStatus {
 	track(status: DocumentAIOperationStatus) {
 		if (this._destroyed || !status?.key) return;
 		this._stopPolling();
+		this._clearHideTimer();
 		this._activeKey = status.key;
 		this._activeRevision = Number(status.revision) || 0;
 		this._status = { ...status };
@@ -243,13 +247,23 @@ export class DocumentAIStatus {
 
 		if (status.status === "succeeded") {
 			if (syncId) {
-				polling?.trigger(`document:${syncId}`);
+				const syncManager = this.toolbar.document.view?.SyncManager;
+				if (syncManager?.pull) {
+					void syncManager.pull(syncId);
+				} else if (polling?.enqueue) {
+					polling.enqueue(`document:${syncId}`);
+				} else {
+					void polling?.trigger(`document:${syncId}`, { fresh: true });
+				}
 				void this.toolbar.toggles.documentHistory?.refresh?.();
 			} else {
 				await this._applyDraftResult(status.key);
 			}
 		}
 		this._render();
+		if (status.status !== "failed") {
+			this._scheduleAutoHide(status.key);
+		}
 	}
 
 	async _applyDraftResult(jobKey: string) {
@@ -298,12 +312,29 @@ export class DocumentAIStatus {
 
 	dismiss() {
 		this._stopPolling();
+		this._clearHideTimer();
 		this._activeKey = null;
 		this._status = null;
 		this._resultUrl = null;
 		this.element.hidden = true;
 		this.element.replaceChildren();
 		delete this.element.dataset.operation;
+	}
+
+	_clearHideTimer() {
+		if (this._hideTimer !== null) {
+			clearTimeout(this._hideTimer);
+			this._hideTimer = null;
+		}
+	}
+
+	_scheduleAutoHide(jobKey: string) {
+		this._clearHideTimer();
+		this._hideTimer = setTimeout(() => {
+			this._hideTimer = null;
+			if (this._destroyed || this._activeKey !== jobKey) return;
+			this.dismiss();
+		}, AI_STATUS_AUTO_HIDE_MS);
 	}
 
 	_currentElapsed(): number {
@@ -337,68 +368,50 @@ export class DocumentAIStatus {
 		this.element.dataset.operationTerminal = status.terminal ? "true" : "false";
 
 		const isImage = this._kind === "image";
-		const noun = isImage ? "image" : "text";
 		const isFailed = status.status === "failed";
 		const isSucceeded = status.status === "succeeded";
 		const isCancelled =
 			status.status === "cancelled" || status.status === "superseded";
 
 		this.element.className = [
-			"mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border px-2.5 py-1.5 text-xs font-medium",
-			isFailed
-				? "border-delete-light bg-delete-bg text-delete-dark"
-				: isSucceeded
-					? "border-project-light bg-project-bg text-project-dark"
-					: "border-base-light/60 bg-white text-base-dark",
+			"mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs",
+			isFailed ? "text-delete-default" : "text-base-medium",
 		].join(" ");
 
-		const icon = createIcon(
-			isSucceeded
-				? "check"
-				: isFailed
-					? "error"
-					: isCancelled
-						? "remove"
-						: "spinner",
-			"icon-xs shrink-0",
-		);
-
-		const badge = document.createElement("span");
-		badge.dataset.role = "document-ai-label";
-		badge.className = "font-semibold";
+		const label = document.createElement("span");
+		label.dataset.role = "document-ai-label";
 		if (isSucceeded) {
-			badge.textContent = isImage ? "AI image added" : "AI edit applied";
+			label.textContent = isImage ? "AI image added" : "AI edit applied";
 		} else if (isFailed) {
-			badge.textContent = isImage ? "AI image failed" : "AI text failed";
+			label.className = "font-medium";
+			label.textContent = isImage ? "AI image failed" : "AI text failed";
 		} else if (isCancelled) {
-			badge.textContent = "AI generation cancelled";
+			label.textContent = "AI generation cancelled";
 		} else {
-			badge.textContent = isImage ? "Generating image" : "Generating text";
+			label.className = "font-medium text-base-dark";
+			label.textContent = isImage ? "Generating image" : "Generating text";
 		}
 
-		const children: Node[] = [icon, badge];
+		const children: Node[] = [label];
 
 		if (!status.terminal) {
 			const sep1 = document.createElement("span");
 			sep1.setAttribute("aria-hidden", "true");
-			sep1.className = "text-base-medium";
 			sep1.textContent = "·";
 
 			const phase = document.createElement("span");
 			phase.dataset.role = "deferred-phase";
-			phase.className = "text-base-medium";
 			phase.textContent = status.recovering
 				? `${status.phase_label || "Working"} (taking longer than expected)`
 				: status.phase_label || "Waiting to start";
 
 			const sep2 = document.createElement("span");
 			sep2.setAttribute("aria-hidden", "true");
-			sep2.className = "text-base-medium";
 			sep2.textContent = "·";
 
 			const elapsed = document.createElement("span");
 			elapsed.dataset.role = "deferred-elapsed";
-			elapsed.className = "text-base-medium tabular-nums";
+			elapsed.className = "tabular-nums";
 			elapsed.textContent = formatElapsed(this._currentElapsed());
 
 			children.push(sep1, phase, sep2, elapsed);
@@ -409,33 +422,26 @@ export class DocumentAIStatus {
 				cancelBtn.dataset.role = "document-ai-cancel";
 				cancelBtn.disabled = this._cancelling;
 				cancelBtn.className =
-					"ml-auto cursor-pointer rounded border border-base-light bg-base-bg px-2 py-0.5 text-xs font-semibold text-base-dark hover:bg-slate-200 disabled:opacity-50";
+					"ml-1 cursor-pointer font-medium text-delete-default hover:text-delete-dark disabled:opacity-50";
 				cancelBtn.textContent = this._cancelling ? "Cancelling…" : "Cancel";
 				cancelBtn.addEventListener("click", () => void this._cancel());
 				children.push(cancelBtn);
 			}
-		} else {
-			if (isFailed && status.error) {
+		} else if (isFailed) {
+			if (status.error) {
 				const detail = document.createElement("span");
 				detail.dataset.role = "document-ai-error";
-				detail.className = "min-w-0 break-words font-normal";
+				detail.className = "min-w-0 break-words";
 				detail.textContent = `— ${status.error}`;
 				children.push(detail);
-			} else if (isSucceeded && !isImage && this.toolbar.document.syncId) {
-				const hint = document.createElement("span");
-				hint.className = "font-normal text-base-medium";
-				hint.textContent = `· ${noun === "text" ? "Updated in document" : ""}`;
-				if (hint.textContent !== "· ") children.push(hint);
 			}
 
 			const dismissBtn = document.createElement("button");
 			dismissBtn.type = "button";
 			dismissBtn.dataset.role = "document-ai-dismiss";
-			dismissBtn.setAttribute("aria-label", "Dismiss");
-			dismissBtn.title = "Dismiss";
 			dismissBtn.className =
-				"ml-auto inline-flex size-5 cursor-pointer items-center justify-center rounded hover:bg-black/5";
-			dismissBtn.appendChild(createIcon("x", "icon-xs"));
+				"ml-1 cursor-pointer font-medium text-base-medium hover:text-base-dark";
+			dismissBtn.textContent = "Dismiss";
 			dismissBtn.addEventListener("click", () => this.dismiss());
 			children.push(dismissBtn);
 		}
@@ -443,10 +449,10 @@ export class DocumentAIStatus {
 		this.element.replaceChildren(...children);
 	}
 
-	_pollingCoordinator(): Pick<
-		PollingCoordinator,
-		"subscribe" | "trigger"
-	> | null {
+	_pollingCoordinator():
+		| (Pick<PollingCoordinator, "subscribe" | "trigger"> &
+				Partial<Pick<PollingCoordinator, "enqueue">>)
+		| null {
 		const view = this.toolbar.document.view;
 		if (view?.PollingCoordinator) return view.PollingCoordinator;
 		const builder = this.toolbar.document.builder;
@@ -470,6 +476,7 @@ export class DocumentAIStatus {
 	destroy() {
 		this._destroyed = true;
 		this._stopPolling();
+		this._clearHideTimer();
 		this.element?.remove();
 	}
 }
