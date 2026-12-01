@@ -477,7 +477,7 @@ li[lp-component][data-open="false"]:not([data-kind="task"]) {
 .error-debug-badge {
 	display: inline-block;
 	padding: 0.125rem 0.5rem;
-	border-radius: 9999px;
+	border-radius: var(--radius-md);
 	font-size: 0.6875rem;
 	font-weight: 600;
 	text-transform: uppercase;

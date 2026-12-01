@@ -203,7 +203,7 @@ const STYLES = {
       "directory": "flex flex-row items-center gap-2 px-3 py-2 text-base font-semibold hover:bg-kind-bg group/item",
       "directoryAction": "flex w-full cursor-pointer flex-row items-center gap-2 text-left font-semibold text-kind-default focus-visible:outline-none",
       "list": "bg-white rounded-md outline-2 outline-kind-default",
-      "title": "min-w-0 flex-1 break-words [overflow-wrap:anywhere]",
+      "title": "min-w-0 flex-1 py-1 break-words [overflow-wrap:anywhere]",
       "actions": "flex shrink-0 flex-row items-center gap-1"
     },
     "column": "flex flex-col gap-4 sm:gap-6 lg:gap-8",
@@ -278,7 +278,7 @@ const STYLES = {
       "controls": "rounded-md border border-kind-light bg-kind-bg p-3 text-base flex flex-col font-semibold mt-4",
       "header": "flex flex-row items-center justify-between gap-3 border-b border-base-light/40 pb-2 mb-0.5 text-xs font-semibold uppercase tracking-wide text-base-medium",
       "row": "flex flex-row items-center justify-between gap-3 py-1.5 group/form",
-      "status": "inline-flex items-center rounded-full border border-kind-light bg-white/90 px-2 py-0.5 text-xs font-medium text-kind-dark",
+      "status": "inline-flex items-center rounded-md border border-kind-light bg-white/90 px-2 py-0.5 text-xs font-medium text-kind-dark",
       "unchecked": "text-base-medium invisible group-data-[active=false]/toggle:visible"
     },
     "tools": {
@@ -441,7 +441,7 @@ const STYLES = {
   "section": "border border-kind-light rounded-md p-4 bg-white w-full",
   "search": {
     "allFacet": "search-all-facet font-semibold px-3 py-2 flex items-center rounded-md gap-1.5 border text-base-dark bg-white border-base-light/50 cursor-pointer",
-    "facetCount": "rounded-full bg-base-bg px-1.5 py-0.5 text-xs font-semibold tabular-nums text-base-medium",
+    "facetCount": "rounded-md bg-base-bg px-1.5 py-0.5 text-xs font-semibold tabular-nums text-base-medium",
     "pagination": {
       "footer": "flex flex-row items-center gap-3 border-t border-base-light/50 py-3",
       "summary": "text-xs text-base-medium sm:text-base",
@@ -553,7 +553,7 @@ const STYLES = {
       "header": "flex flex-col px-3 text-sm font-semibold",
       "details": "grid grid-cols-[minmax(0,1fr)_auto] items-start w-full",
       "title": "flex min-w-0 items-start gap-2 font-semibold text-base leading-relaxed",
-      "snooze": "home-task-snooze grid size-8 place-items-center rounded-sm text-xl text-kind-default",
+      "snooze": "home-task-snooze -mt-1 grid size-8 place-items-center rounded-sm text-xl text-kind-default",
       "notification": "text-sm italic border rounded-md w-fit px-3 py-2 mx-3 mt-3 empty:hidden text-delete-default border-delete-default"
     }
   },

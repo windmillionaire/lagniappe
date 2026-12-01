@@ -322,19 +322,19 @@
 {% macro automation_status_pill(automation) %}
   {% if automation.last_status == "running" %}
     <span data-role="automation-status-pill"
-          class="mt-1 inline-flex w-fit items-center rounded-full border border-base-light/50 bg-base-bg px-2 py-0.5 text-xs font-semibold text-base-dark">
+          class="mt-1 inline-flex w-fit items-center rounded-md border border-base-light/50 bg-base-bg px-2 py-0.5 text-xs font-semibold text-base-dark">
       Running
     </span>
   {% elif automation.last_status == "needs_review" and automation.last_report_key %}
     <a href="{{ url_for('tools.report', key=automation.last_report_key) }}"
        data-role="automation-status-pill"
-       class="mt-1 inline-flex w-fit items-center rounded-full border border-task-light bg-task-bg px-2 py-0.5 text-xs font-semibold text-task-dark hover:underline">
+       class="mt-1 inline-flex w-fit items-center rounded-md border border-task-light bg-task-bg px-2 py-0.5 text-xs font-semibold text-task-dark hover:underline">
       Needs review →
     </a>
   {% elif automation.last_status == "failed" %}
     <a href="{{ url_for('tools.report', key=automation.last_report_key) if automation.last_report_key else automation.url }}"
        data-role="automation-status-pill"
-       class="mt-1 inline-flex w-fit items-center rounded-full border border-delete-light bg-delete-bg px-2 py-0.5 text-xs font-semibold text-delete-dark hover:underline">
+       class="mt-1 inline-flex w-fit items-center rounded-md border border-delete-light bg-delete-bg px-2 py-0.5 text-xs font-semibold text-delete-dark hover:underline">
       {{ "Failed · Paused" if not automation.enabled else "Failed" }}
     </a>
   {% endif %}

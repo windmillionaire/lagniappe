@@ -163,7 +163,7 @@ nav[data-role="page-header"] [data-role="title"] {
 /* @style layout.nav.header */
 [lp-nav]
 	[data-role="header"]
-	> :is(button, [data-role="controls"])[data-visible="true"] {
+	> :is(button, [data-role="controls"], [lp-menu])[data-visible="true"] {
 	position: relative;
 	margin-left: 0.5rem;
 	&::before {

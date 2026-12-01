@@ -36,6 +36,7 @@ interface FormControllerWidget {
 	error?: HTMLElement | null;
 	view?: { elt?: EventTarget | null; offline?: boolean } | null;
 	offline?: unknown;
+	mountFooter?: boolean;
 	trackUnsavedState?: boolean;
 	unsavedState?: boolean;
 	markUnsavedState?(): void;
@@ -284,6 +285,7 @@ export class FormController {
 
 	_mountFooter() {
 		if (
+			this._widget.mountFooter === false ||
 			this.target.tagName !== "FORM" ||
 			this.target.hasAttribute("data-option") ||
 			this.target.closest("[data-role='form-footer']")

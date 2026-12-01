@@ -3,7 +3,7 @@ from enum import Enum
 from playwright.sync_api import expect
 
 UPLOAD_MENU = "[data-role='upload-menu']"
-PHOTO_MENU_TRIGGER = "[data-photo-menu='true']"
+PHOTO_MENU_TRIGGER = "[data-photo-menu]:visible"
 
 
 class UploadDropdown(Enum):
@@ -20,7 +20,7 @@ class UploadDropdown(Enum):
             button.click()
             return
         page = container.page
-        trigger = page.locator(PHOTO_MENU_TRIGGER)
+        trigger = page.locator(PHOTO_MENU_TRIGGER).first
         expect(trigger).to_be_visible()
         trigger.click()
         action = self.name.lower()

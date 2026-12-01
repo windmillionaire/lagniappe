@@ -324,8 +324,8 @@ export function openInlineCapture(
 		precisionBadge.dataset.precision = precision;
 		precisionBadge.className =
 			precision === "precise"
-				? "inline-flex items-center rounded-full border border-project-light bg-project-bg px-2 py-0.5 font-semibold text-project-dark"
-				: "inline-flex items-center rounded-full border border-task-light bg-task-bg px-2 py-0.5 font-semibold text-task-dark";
+				? "inline-flex items-center rounded-md border border-project-light bg-project-bg px-2 py-0.5 font-semibold text-project-dark"
+				: "inline-flex items-center rounded-md border border-task-light bg-task-bg px-2 py-0.5 font-semibold text-task-dark";
 		precisionBadge.textContent =
 			precision === "precise"
 				? `Precise${formattedAcc ? ` (±${formattedAcc})` : ""}`

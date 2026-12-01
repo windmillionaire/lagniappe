@@ -123,7 +123,7 @@ td[data-column="completed"][data-edit-state="error"] {
 		var(--color-project-light) 12%
 	);
 	border: 1px solid var(--color-project-light);
-	border-radius: 9999px;
+	border-radius: var(--radius-md);
 	padding: 0.125rem 0.625rem;
 }
 

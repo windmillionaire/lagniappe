@@ -19,7 +19,7 @@ type PagePhotoView = Pick<
 	| "updatePhotoImage"
 	| "successfulResponse"
 > &
-	Partial<Pick<Page, "isSecondaryCardVisible">>;
+	Partial<Pick<Page, "isSecondaryCardVisible" | "syncPhotoControls">>;
 type PagePhotoComponent = Pick<ViewComponent, "elt" | "showError">;
 type PagePhotoEndpoints = ReturnType<typeof ENDPOINTS.PagePhoto>;
 type PagePhotoAttributes = NonNullable<
@@ -51,10 +51,13 @@ export class PagePhoto extends BaseUpload {
 		this.inputName = "page-photo";
 		this.uploadType = "image";
 		this.aiCreate = this.target.dataset.aiCreate === "true";
-		this.menuOptions = this.dropzone.containsImage ? [] : ["paste"];
+		this.menuOptions = this.dropzone.containsImage
+			? []
+			: this._emptyMenuOptions();
 		this.uploadMenu = new UploadMenu(this);
 		this.generateForm = this.aiCreate ? sections.generateImageForm() : null;
 		this.submitGroup = this.generateForm?.submitGroup;
+		this.mountFooter = false;
 		this.messages = {
 			submit: "Generate",
 			submitting: "Thinking...",
@@ -64,6 +67,10 @@ export class PagePhoto extends BaseUpload {
 		this.trackUnsavedState = false;
 
 		this._generateImage = this._generateImage.bind(this);
+	}
+
+	_emptyMenuOptions(): ("generate" | "paste")[] {
+		return this.aiCreate ? ["paste", "generate"] : ["paste"];
 	}
 
 	get html() {
@@ -143,7 +150,9 @@ export class PagePhoto extends BaseUpload {
 		this.dropzone = uploadElement.dropzone({
 			element: newDropzone,
 		});
-		this.menuOptions = this.dropzone.containsImage ? [] : ["paste"];
+		this.menuOptions = this.dropzone.containsImage
+			? []
+			: this._emptyMenuOptions();
 		this.uploadMenu.destroy();
 		this.uploadMenu = new UploadMenu(this);
 
@@ -290,6 +299,7 @@ export class PagePhoto extends BaseUpload {
 			this.dropzone.hide();
 			generateForm.show();
 			this.form.showSubmitButton();
+			this.view.syncPhotoControls?.();
 		};
 		const shouldTransition =
 			transition &&
@@ -307,6 +317,7 @@ export class PagePhoto extends BaseUpload {
 			this.generateForm?.hide();
 			this.dropzone.show();
 			this.view.photoGenerationReturnOpen = null;
+			this.view.syncPhotoControls?.();
 		};
 		const shouldTransition =
 			transition &&

@@ -88,11 +88,10 @@ export default class Page extends Entity {
 	}
 
 	get secondaryCard() {
-		const available = this.mobile
-			? this.photoHasImage || this.photoToolsOpen
-			: this.photoOpen;
-		if (!available) return null;
-		return this.elt.querySelector<HTMLElement>("#photo");
+		const photo = this.elt.querySelector<HTMLElement>("#photo");
+		if (!photo) return null;
+		const available = this.mobile ? true : this.photoOpen;
+		return available ? photo : null;
 	}
 
 	_requestedUserSettings() {
@@ -152,6 +151,18 @@ export default class Page extends Entity {
 		return tabId;
 	}
 
+	syncPhotoControls() {
+		this._syncPhotoControls();
+	}
+
+	_photoGenerateVisible() {
+		return Boolean(
+			this.elt.querySelector<HTMLElement>(
+				"#photo [data-role='generate-image'][data-visible='true']",
+			),
+		);
+	}
+
 	_syncPhotoControls(
 		tabId = this.photoActiveTab || this._initialTabId() || "info",
 		controls = this.elt.querySelector<HTMLElement>(
@@ -159,61 +170,78 @@ export default class Page extends Entity {
 		),
 	) {
 		this.photoActiveTab = tabId;
-		if (!controls) return;
-		controls.dataset.visible =
-			!this.mobile || tabId === "info" ? "true" : "false";
-
-		const emptyActions = controls.querySelector<HTMLElement>(
-			"[data-role='photo-empty-actions']",
+		const mobilePhotoMenu = this.elt.querySelector<HTMLElement>(
+			"[data-role='mobile-photo-menu']",
 		);
-		const existingActions = controls.querySelector<HTMLElement>(
-			"[data-role='photo-existing-actions']",
-		);
-		if (emptyActions) {
-			emptyActions.dataset.visible = String(!this.photoHasImage);
-		}
-		if (existingActions) {
-			existingActions.dataset.visible = String(this.photoHasImage);
+		if (mobilePhotoMenu) {
+			const showMobileMenu =
+				this.mobile &&
+				tabId === "photo" &&
+				this.photoHasImage &&
+				!this._photoGenerateVisible();
+			mobilePhotoMenu.dataset.visible = String(showMobileMenu);
+			mobilePhotoMenu.querySelectorAll("button").forEach((button) => {
+				button.disabled = Boolean(this.photoBusy);
+			});
 		}
 
-		const uploadBtn = controls.querySelector<HTMLButtonElement>(
-			"[data-role='photo-upload']",
-		);
-		if (uploadBtn) {
-			const uploadLabel = this.photoOpen
-				? "Close image upload"
-				: "Upload image";
-			uploadBtn.title = uploadLabel;
-			uploadBtn.setAttribute("aria-label", uploadLabel);
-			uploadBtn.setAttribute("aria-expanded", String(this.photoOpen));
-		}
+		if (controls) {
+			controls.dataset.visible = !this.mobile ? "true" : "false";
 
-		const toggle = controls.querySelector<HTMLButtonElement>(
-			"[data-role='photo-toggle']",
-		);
-		if (toggle) {
-			const icon = this.photoOpen ? "visibility.visible" : "visibility.hidden";
-			const label = this.photoOpen ? "Hide image" : "Show image";
-			const iconElement = toggle.querySelector<HTMLElement>("[data-icon]");
-			if (iconElement) setIcon(iconElement, icon);
-			const textElement = toggle.querySelector<HTMLElement>(
-				"[data-role='photo-toggle-label']",
+			const emptyActions = controls.querySelector<HTMLElement>(
+				"[data-role='photo-empty-actions']",
 			);
-			if (textElement) textElement.textContent = label;
-			toggle.title = label;
-			toggle.setAttribute("aria-label", label);
-			toggle.setAttribute("aria-expanded", String(this.photoOpen));
+			const existingActions = controls.querySelector<HTMLElement>(
+				"[data-role='photo-existing-actions']",
+			);
+			if (emptyActions) {
+				emptyActions.dataset.visible = String(!this.photoHasImage);
+			}
+			if (existingActions) {
+				existingActions.dataset.visible = String(this.photoHasImage);
+			}
+
+			const uploadBtn = controls.querySelector<HTMLButtonElement>(
+				"[data-role='photo-upload']",
+			);
+			if (uploadBtn) {
+				const uploadLabel = this.photoOpen
+					? "Close image upload"
+					: "Upload image";
+				uploadBtn.title = uploadLabel;
+				uploadBtn.setAttribute("aria-label", uploadLabel);
+				uploadBtn.setAttribute("aria-expanded", String(this.photoOpen));
+			}
+
+			const toggle = controls.querySelector<HTMLButtonElement>(
+				"[data-role='photo-toggle']",
+			);
+			if (toggle) {
+				const icon = this.photoOpen
+					? "visibility.visible"
+					: "visibility.hidden";
+				const label = this.photoOpen ? "Hide" : "Show";
+				const accessibleLabel = this.photoOpen ? "Hide image" : "Show image";
+				const iconElement = toggle.querySelector<HTMLElement>("[data-icon]");
+				if (iconElement) setIcon(iconElement, icon);
+				const textElement = toggle.querySelector<HTMLElement>(
+					"[data-role='photo-toggle-label']",
+				);
+				if (textElement) textElement.textContent = label;
+				toggle.title = accessibleLabel;
+				toggle.setAttribute("aria-label", accessibleLabel);
+				toggle.setAttribute("aria-expanded", String(this.photoOpen));
+			}
+
+			controls.querySelectorAll("button").forEach((button) => {
+				button.disabled = Boolean(this.photoBusy);
+			});
 		}
 
-		controls.querySelectorAll("button").forEach((button) => {
-			button.disabled = Boolean(this.photoBusy);
-		});
 		this.elt
 			.querySelectorAll<HTMLButtonElement>("button[lp-show='photo:active']")
 			.forEach((button) => {
-				// The mobile flipper reveals unselected tabs via data-visible.
-				// Keep unavailable image tabs hidden independently of selection.
-				button.hidden = !this.photoHasImage && !this.photoToolsOpen;
+				button.hidden = false;
 			});
 	}
 
@@ -576,11 +604,15 @@ export default class Page extends Entity {
 					photo.removeFile();
 				}
 			} catch (failure) {
+				const message =
+					(failure instanceof Error && failure.message) ||
+					"Unable to update page image.";
 				if (error) {
-					error.textContent =
-						(failure instanceof Error && failure.message) ||
-						"Unable to update page image.";
+					error.textContent = message;
 					error.dataset.visible = "true";
+				} else {
+					const photo = component.active as PagePhoto | null;
+					photo?.showError?.(message);
 				}
 			}
 			return;
@@ -631,11 +663,17 @@ export default class Page extends Entity {
 	}
 
 	async cancelPhotoGeneration(widget: Pick<PagePhoto, "hideGenerateForm">) {
+		if (this.mobile) {
+			this.photoGenerationReturnOpen = null;
+			widget.hideGenerateForm({ transition: true });
+			this._syncPhotoControls();
+			return;
+		}
 		this.photoOpen = this.photoGenerationReturnOpen ?? this.photoHasImage;
 		this.photoToolsOpen = this.photoOpen && !this.photoHasImage;
 		this.photoGenerationReturnOpen = null;
 		await this.updateLayout({
-			activeTabId: this.mobile && !this.secondaryCard ? "info" : null,
+			activeTabId: null,
 			mutate: () => () => widget.hideGenerateForm({ transition: false }),
 		});
 		this.elt
@@ -654,7 +692,7 @@ export default class Page extends Entity {
 		this.photoGenerationReturnOpen = null;
 		localStorage.setItem(`${this.hash}-photo-visible`, String(hasImage));
 		await this.updateLayout({
-			activeTabId: !hasImage && this.mobile ? "info" : null,
+			activeTabId: null,
 			mutate: () => () => {
 				mutate();
 				this.elt.dataset.hasImage = String(hasImage);

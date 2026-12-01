@@ -622,7 +622,7 @@ img.ProseMirror-separator {
 	display: inline-flex;
 	flex-shrink: 0;
 	align-items: center;
-	border-radius: 9999px;
+	border-radius: var(--radius-md);
 	border: 1px solid var(--color-form-light);
 	background-color: var(--color-form-bg);
 	padding: 0.125rem 0.5rem;

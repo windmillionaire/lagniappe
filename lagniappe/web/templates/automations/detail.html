@@ -112,13 +112,13 @@
       </nav>
       <div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-base-medium">
         <span data-role="automation-enabled-pill"
-              class="inline-flex w-fit items-center rounded-full border px-2.5 py-0.5 font-semibold {{ 'border-project-light bg-project-bg text-project-dark' if automation.enabled else 'border-task-light bg-task-bg text-task-dark' }}">
+              class="inline-flex w-fit items-center rounded-md border px-2.5 py-0.5 font-semibold {{ 'border-project-light bg-project-bg text-project-dark' if automation.enabled else 'border-task-light bg-task-bg text-task-dark' }}">
           {{ "Active" if automation.enabled else "Paused" }}
         </span>
         <span>{{ automation.schedule_label }}</span>
         <span data-role="detail-running"
               data-visible="{{ (automation.last_status == 'running')|yesno }}"
-              class="inline-flex items-center gap-1.5 rounded-full border border-base-light/50 bg-base-bg px-2.5 py-0.5 font-semibold text-base-dark"
+              class="inline-flex items-center gap-1.5 rounded-md border border-base-light/50 bg-base-bg px-2.5 py-0.5 font-semibold text-base-dark"
               {% if automation.last_status != 'running' %}hidden{% endif %}>
           {{ render_icon("spinner", "icon-sm shrink-0") }}
           <span data-role="detail-running-label">Running</span>
@@ -332,16 +332,16 @@
                   </span>
                   <div class="flex items-center gap-1.5 shrink-0">
                     {% if skipped %}
-                      <span class="rounded-full bg-base-bg px-2 py-0.5 font-semibold text-base-medium">Skipped</span>
+                      <span class="rounded-md bg-base-bg px-2 py-0.5 font-semibold text-base-medium">Skipped</span>
                     {% elif run.status == "ready" %}
                       <a href="{{ url_for('tools.report', key=run.urlsafe_key) }}"
-                         class="rounded-full border border-task-light bg-task-bg px-2 py-0.5 font-semibold text-task-dark hover:underline">Needs review →</a>
+                         class="rounded-md border border-task-light bg-task-bg px-2 py-0.5 font-semibold text-task-dark hover:underline">Needs review →</a>
                     {% elif run.status == "complete" %}
-                      <span class="rounded-full border border-project-light bg-project-bg px-2 py-0.5 font-semibold text-project-dark">Completed</span>
+                      <span class="rounded-md border border-project-light bg-project-bg px-2 py-0.5 font-semibold text-project-dark">Completed</span>
                     {% elif run.status == "failed" %}
-                      <span class="rounded-full border border-delete-light bg-delete-bg px-2 py-0.5 font-semibold text-delete-dark">Failed</span>
+                      <span class="rounded-md border border-delete-light bg-delete-bg px-2 py-0.5 font-semibold text-delete-dark">Failed</span>
                     {% else %}
-                      <span class="rounded-full bg-base-bg px-2 py-0.5 font-semibold text-base-dark">Running…</span>
+                      <span class="rounded-md bg-base-bg px-2 py-0.5 font-semibold text-base-dark">Running…</span>
                     {% endif %}
                     {% if not is_running %}
                       <button type="button"

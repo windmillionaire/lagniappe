@@ -1,6 +1,6 @@
 {% extends "layouts/base.html" %}
 {% set view_entry = "page" %}
-{% from 'pages/photo.html' import card as photo_card %}
+{% from 'pages/photo.html' import card as photo_card, photo_menu %}
 {% from 'pages/document.html' import document_tab %}
 {% from 'pages/info.html' import info_tab %}
 {% from 'pages/tasks.html' import task_tab %}
@@ -70,8 +70,7 @@
       <button type="button"
               lp-show="photo:active"
               data-kind="page"
-              data-visible="{{ has_image|yesno }}"
-              {% if not has_image %}hidden{% endif %}
+              data-visible="true"
               title="Image"
               aria-label="Image"
               class="{{ styles.entity.tabIcon }} sm:hidden">{{ render_icon("image") }}</button>
@@ -161,6 +160,7 @@
     <div class="{{ styles.layout.nav.title }}" data-role="header">
       <span class="text-kind-dark" data-kind="default" data-role="title"></span>
       {{ sub_toggles(page) }}
+      {% if can_edit_page and not is_public_user %}{{ photo_menu(true) }}{% endif %}
       {{ controls.page_controls() }}
     </div>
     <div class="{{ styles.layout.nav.group }}" data-flipped="false">

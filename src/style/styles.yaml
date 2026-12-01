@@ -695,8 +695,8 @@ home:
       intent: list presentation within home card
       surfaces: [server]
     title:
-      classes: min-w-0 flex-1 break-words [overflow-wrap:anywhere]
-      intent: shrinkable title slot within home card rows so long names wrap without overflowing mobile cards
+      classes: min-w-0 flex-1 py-1 break-words [overflow-wrap:anywhere]
+      intent: shrinkable title slot within home card rows aligned with row action buttons while allowing long names to wrap cleanly
       surfaces: [server]
     actions:
       classes: flex shrink-0 flex-row items-center gap-1
@@ -919,7 +919,7 @@ index:
       intent: row presentation within index mobile
       surfaces: [server]
     status:
-      classes: inline-flex items-center rounded-full border border-kind-light bg-white/90 px-2 py-0.5 text-xs font-medium text-kind-dark
+      classes: inline-flex items-center rounded-md border border-kind-light bg-white/90 px-2 py-0.5 text-xs font-medium text-kind-dark
       intent: active sort or filter summary badge beside a column title in mobile table controls
       surfaces: [server]
     unchecked:
@@ -1444,7 +1444,7 @@ search:
     hooks: [search-all-facet]
     css: [src/style/attributes.css]
   facetCount:
-    classes: rounded-full bg-base-bg px-1.5 py-0.5 text-xs font-semibold tabular-nums text-base-medium
+    classes: rounded-md bg-base-bg px-1.5 py-0.5 text-xs font-semibold tabular-nums text-base-medium
     intent: compact match count badge inside a search facet chip
     surfaces: [server]
   pagination:
@@ -1834,8 +1834,8 @@ task:
       intent: wrapping task title beside the completion control so long parent names truncate cleanly
       surfaces: [server, frontend]
     snooze:
-      classes: home-task-snooze grid size-8 place-items-center rounded-sm text-xl text-kind-default
-      intent: top-right snooze control with an independently optically centered interaction outline
+      classes: home-task-snooze -mt-1 grid size-8 place-items-center rounded-sm text-xl text-kind-default
+      intent: top-right snooze control aligned with the task completion checkbox and first title line
       surfaces: [server, frontend]
       hooks: [home-task-snooze]
       css: [src/style/buttons.css]

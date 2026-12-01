@@ -1,7 +1,68 @@
+{% macro photo_menu(mobile_header=false) %}
+  <span lp-menu="photo"
+        {% if mobile_header %}data-role="mobile-photo-menu" data-visible="false"{% endif %}
+        class="inline-flex shrink-0 items-center">
+    <button type="button"
+            data-role="menu-trigger"
+            data-photo-menu="{{ 'mobile' if mobile_header else 'true' }}"
+            {% if mobile_header %}data-kind="page"{% endif %}
+            aria-label="Image actions"
+            title="Image actions"
+            aria-haspopup="menu"
+            aria-expanded="false"
+            class="{{ styles.toggle.tabAction if mobile_header else styles.page.photo.chip }}">
+      {% if mobile_header %}
+        {{ render_icon("menu") }}
+      {% else %}
+        {{ render_icon("image", "icon-xs text-kind-default") }}
+        <span>Edit</span>
+        {{ render_icon("menu", "icon-xs text-base-medium") }}
+      {% endif %}
+    </button>
+    <span data-role="menu-items" hidden>
+      <button type="button"
+              data-menu-item
+              data-kind="default"
+              data-photo-action="replace"
+              class="{{ styles.dropdown.option.action }}">
+        {{ render_icon("replace", (styles.dropdown.icon ~ " text-kind-default")) }}
+        <span>Replace</span>
+      </button>
+      <button type="button"
+              data-menu-item
+              data-kind="default"
+              data-photo-action="paste"
+              class="{{ styles.dropdown.option.action }}">
+        {{ render_icon("paste", (styles.dropdown.icon ~ " text-kind-default")) }}
+        <span>Paste</span>
+      </button>
+      {% if current_user.access(AI.CREATE) %}
+        <button type="button"
+                data-menu-item
+                data-kind="page"
+                data-photo-action="generate"
+                class="{{ styles.dropdown.option.action }}">
+          {{ render_icon("generate", (styles.dropdown.icon ~ " text-kind-default")) }}
+          <span>Generate</span>
+        </button>
+      {% endif %}
+      <button type="button"
+              data-menu-item
+              data-kind="delete"
+              data-photo-action="remove"
+              class="{{ styles.dropdown.option.action }}">
+        {{ render_icon("delete", (styles.dropdown.icon ~ " text-kind-default")) }}
+        <span>Remove</span>
+      </button>
+    </span>
+  </span>
+{% endmacro %}
+
 {% macro image_controls(page, has_image, editable) %}
   <div data-role="photo-prompt"
        data-visible="true"
-       class="flex flex-col gap-2">
+       class="hidden sm:flex flex-col">
+    <h3 class="{{ styles.label.sectionHeading }}">Page Image</h3>
     <div class="flex flex-wrap items-center gap-2">
       <div data-role="photo-empty-actions"
            data-visible="{{ (not has_image)|yesno }}"
@@ -14,7 +75,7 @@
                 aria-expanded="false"
                 class="{{ styles.page.photo.chip }}">
           {{ render_icon("upload", "icon-xs text-kind-default") }}
-          <span data-role="photo-upload-label">Upload<span class="hidden sm:inline"> image</span></span>
+          <span data-role="photo-upload-label">Upload image</span>
         </button>
         {% if editable and current_user.access(AI.CREATE) %}
           <button type="button"
@@ -24,7 +85,7 @@
                   aria-controls="photo"
                   class="{{ styles.page.photo.chip }}">
             {{ render_icon("generate", "icon-xs text-kind-default") }}
-            <span>Generate<span class="hidden sm:inline"> image</span></span>
+            <span>Generate image</span>
           </button>
         {% endif %}
       </div>
@@ -39,65 +100,16 @@
                 aria-expanded="{{ has_image|yesno }}"
                 class="{{ styles.page.photo.chip }} hidden sm:inline-flex">
           {{ render_icon("visibility.visible", "icon-xs text-kind-default") }}
-          <span data-role="photo-toggle-label">Hide image</span>
+          <span data-role="photo-toggle-label">Hide</span>
         </button>
         {% if editable %}
-          <span lp-menu="photo" class="inline-flex shrink-0 items-center">
-            <button type="button"
-                    data-role="menu-trigger"
-                    data-photo-menu="true"
-                    aria-label="Image actions"
-                    title="Image actions"
-                    aria-haspopup="menu"
-                    aria-expanded="false"
-                    class="{{ styles.page.photo.chip }}">
-              {{ render_icon("image", "icon-xs text-kind-default") }}
-              <span>Image</span>
-              {{ render_icon("menu", "icon-xs text-base-medium") }}
-            </button>
-            <span data-role="menu-items" hidden>
-              <button type="button"
-                      data-menu-item
-                      data-kind="default"
-                      data-photo-action="replace"
-                      class="{{ styles.dropdown.option.action }}">
-                {{ render_icon("replace", (styles.dropdown.icon ~ " text-kind-default")) }}
-                <span>Replace</span>
-              </button>
-              <button type="button"
-                      data-menu-item
-                      data-kind="default"
-                      data-photo-action="paste"
-                      class="{{ styles.dropdown.option.action }}">
-                {{ render_icon("paste", (styles.dropdown.icon ~ " text-kind-default")) }}
-                <span>Paste</span>
-              </button>
-              {% if current_user.access(AI.CREATE) %}
-                <button type="button"
-                        data-menu-item
-                        data-kind="page"
-                        data-photo-action="generate"
-                        class="{{ styles.dropdown.option.action }}">
-                  {{ render_icon("generate", (styles.dropdown.icon ~ " text-kind-default")) }}
-                  <span>Generate</span>
-                </button>
-              {% endif %}
-              <button type="button"
-                      data-menu-item
-                      data-kind="delete"
-                      data-photo-action="remove"
-                      class="{{ styles.dropdown.option.action }}">
-                {{ render_icon("delete", (styles.dropdown.icon ~ " text-kind-default")) }}
-                <span>Remove</span>
-              </button>
-            </span>
-          </span>
+          {{ photo_menu(false) }}
         {% endif %}
       </div>
     </div>
     <p data-role="photo-prompt-error"
        data-visible="false"
-       class="text-sm italic text-delete-default"></p>
+       class="mt-2 text-sm italic text-delete-default"></p>
   </div>
 {% endmacro %}
 

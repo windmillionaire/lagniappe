@@ -60,7 +60,7 @@ def test_page_mobile_flipper_reveals_sections(get_admin, get_user):
 
     mobile_nav.open_tab_slider()
 
-    expect(mobile_nav.nav.locator("button[lp-show='photo:active']")).to_be_hidden()
+    expect(mobile_nav.nav.locator("button[lp-show='photo:active']")).to_be_visible()
     expect(user.locate(Tabs.DOCUMENT_TOGGLE_MOBILE)).to_be_visible()
     expect(user.locate(Tabs.TASKS_TOGGLE_MOBILE)).to_be_visible()
     expect(user.locate(Tabs.FILES_TOGGLE_MOBILE)).to_be_visible()

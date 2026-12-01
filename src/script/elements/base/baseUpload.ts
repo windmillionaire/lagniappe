@@ -174,6 +174,7 @@ export class BaseUpload {
 	declare endpoints?: UploadAttributes["endpoints"];
 	declare maxFileSize?: number;
 	declare maxFiles?: number;
+	declare mountFooter?: boolean;
 	declare trackUnsavedState?: boolean;
 	uploadImage?(file: File, context: UploadContext): unknown;
 

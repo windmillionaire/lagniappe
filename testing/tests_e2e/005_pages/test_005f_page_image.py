@@ -112,17 +112,25 @@ def test_photo_prompt_upload_keeps_mobile_photo_tab_hidden_on_desktop(get_admin,
 
 
 # @template pages/page.html::main
+# @template pages/photo.html::photo_menu
 def test_mobile_photo_prompt_rejoins_section_switching(get_admin, get_user):
     user = get_admin()
     page = user.go(Pages.test_mobile_photo_prompt_page)
     user.mobile = True
-    prompt = _photo_prompt(page)
 
-    prompt.locator(page.PHOTO_PROMPT_UPLOAD).click()
+    # Desktop Page Image controls stay hidden in Info on mobile; Image tab is always available.
+    expect(page.info_form.locator(f":scope > {page.PHOTO_PROMPT}")).to_be_hidden()
+
+    photo_tab = page.mobile_nav.select_section("photo")
+    expect(photo_tab).to_be_visible()
     photo_form = _photo_form(user)
     photo_component = user.locate("#photo")
     expect(user.locate("#tabs > #photo")).to_have_count(1)
     expect(photo_component).to_have_attribute("data-persistent", "false")
+    expect(photo_form.locator("[data-upload-action='paste']")).to_be_visible()
+    expect(photo_form.locator("[data-upload-action='generate']")).to_be_visible()
+    expect(photo_form.locator("button[data-role='cancel']")).to_be_hidden()
+    expect(user.locate("[data-role='mobile-photo-menu']")).to_be_hidden()
 
     document = page.mobile_nav.select_section("document")
 
@@ -274,10 +282,13 @@ def test_photo_controls_toggle_and_remember_desktop_visibility(get_admin, get_us
     photo_tab = page.mobile_nav.select_section("photo")
     expect(photo_tab).to_be_visible()
     expect(prompt).to_be_hidden()
+    expect(user.locate("[data-role='mobile-photo-menu']")).to_be_visible()
     page.mobile_nav.select_section("info")
+    expect(user.locate("[data-role='mobile-photo-menu']")).to_be_hidden()
     expect(user.locate(page.PHOTO_FORM)).to_be_hidden()
     user.mobile = False
     expect(prompt).to_be_visible()
+    expect(prompt.get_by_role("heading", name="Page Image")).to_be_visible()
     expect(user.locate(page.PHOTO_FORM)).to_be_hidden()
     photo_toggle.click()
     expect(user.locate(page.PHOTO_EXISTING_IMAGE)).to_be_visible()
