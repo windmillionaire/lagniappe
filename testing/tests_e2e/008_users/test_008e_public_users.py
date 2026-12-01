@@ -276,9 +276,9 @@ def test_public_user_creates_task_with_reduced_schedule_options(
     drawer = task_elt.locator("[data-role='chip-drawer']")
     expect(drawer).to_be_visible()
     expect(drawer.locator("input[name='due-date']")).to_be_visible()
-    expect(drawer).to_contain_text("After completion")
-    expect(drawer).to_contain_text("On a schedule")
-    expect(drawer).not_to_contain_text("Periodically")
+    expect(drawer).to_contain_text("Completion")
+    expect(drawer).to_contain_text("Schedule")
+    expect(drawer).not_to_contain_text("Periodic")
 
     drawer.locator("input[name='scheduled']").check()
     expect(

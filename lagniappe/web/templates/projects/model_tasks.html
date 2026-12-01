@@ -11,7 +11,7 @@
         data-help="model_tasks"
         data-route="{{ url_for('projects.create_model', key=project.urlsafe_key) }}"
         data-destination="model-tasks:ModelTaskList"
-        class="{{ styles.form.default }} mt-4 sm:mt-0">
+        class="{{ styles.form.default }}">
     {% if Resource.FORMS.allowed(Action.VIEW) %}
       <div data-role="form-select" data-kind="form" class="{{ styles.select.container }}">
         <h3 class="{{ styles.select.heading }}">
@@ -109,7 +109,7 @@
           data-help="model_tasks"
           data-close="{{ t.hash }}:nav"
           data-route="{{ url_for('projects.update_model', key=project_key, task_key=task_key) }}"
-          class="{{ styles.form.default }}">
+          class="{{ styles.form.default }} sm:rounded-b-none">
       {% if Resource.FORMS.allowed(Action.VIEW) %}
         <div data-role="form-select" data-kind="form" class="{{ styles.select.container }}">
           <h3 class="{{ styles.select.heading }}">

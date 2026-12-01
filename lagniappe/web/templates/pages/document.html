@@ -15,7 +15,7 @@
         data-site-indexing="{{ public_context.site_indexing|yesno }}"
         data-site-image="{{ public_context.site_image }}"
         data-route="{{ url_for('pages.visibility', key=page.urlsafe_key) }}"
-        class="{{ styles.form.default }} mt-4 sm:mt-0">
+        class="{{ styles.form.default }}">
     {{ controls.edited_marker(url_for('pages.document_settings', key=page.urlsafe_key)) }}
     <button type="submit" class="{{ styles.button.submit }}"></button>
   </form>

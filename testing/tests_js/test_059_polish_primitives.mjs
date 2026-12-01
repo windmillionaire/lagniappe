@@ -307,3 +307,69 @@ test("test_builder_compact_fields_render_preview_hints", async (t) => {
 		assert.equal(hint.textContent, expected);
 	}
 });
+
+test("test_due_date_uses_compact_repeat_labels_and_mobile_nav_collapses_flipper_on_tab_switch", async (t) => {
+	createBrowser(t, {
+		url: "https://lagniappe.test/pages/page-1",
+		html: `
+			<div id="schedule-host">
+				<button type="button"
+				        data-action="schedule"
+				        data-title="Schedule"
+				        data-kind="task"></button>
+			</div>
+			<div lp-nav data-nav="mobile" data-visible="true">
+				<div data-role="header">
+					<span data-role="title">Info</span>
+					<div data-role="controls" data-visible="false"></div>
+				</div>
+				<div data-flipped="true">
+					<button type="button" data-role="flipper" aria-expanded="true"></button>
+					<nav data-nav="mobile" data-persistent="true">
+						<button type="button" lp-show="info:active"></button>
+						<button type="button" lp-show="tasks:active"></button>
+					</nav>
+				</div>
+			</div>
+			<div id="info" data-title="Info"></div>
+		`,
+	});
+
+	const { SectionToggle } = await import(
+		"../../src/script/elements/sectionToggle.ts"
+	);
+	const { NavElement } = await import("../../src/script/elements/nav.ts");
+
+	const scheduleButton = document.querySelector(
+		"button[data-action='schedule']",
+	);
+	const control = SectionToggle.date({ key: null }, scheduleButton);
+	control.init();
+	const repeatLabels = Array.from(
+		control.container?.querySelectorAll(
+			"[data-role='repeat-modes'] .lp-schedule-seg-option",
+		) ?? [],
+	).map((el) => el.textContent?.trim());
+	assert.deepEqual(repeatLabels, [
+		"None",
+		"Completion",
+		"Schedule",
+		"Periodic",
+	]);
+
+	const navEl = document.querySelector("[lp-nav][data-nav='mobile']");
+	const targetEl = document.querySelector("#info");
+	const component = {
+		elt: targetEl,
+		view: { mobile: true },
+		active: { target: targetEl },
+	};
+	const nav = new NavElement(component, navEl);
+	nav.enable(component);
+	nav.reconcile("PageInfo", "info");
+
+	const flipContainer = navEl.querySelector("[data-flipped]");
+	const flipper = navEl.querySelector("[data-role='flipper']");
+	assert.equal(flipContainer.dataset.flipped, "false");
+	assert.equal(flipper.getAttribute("aria-expanded"), "false");
+});

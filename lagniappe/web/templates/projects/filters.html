@@ -29,7 +29,7 @@
     {{ filter_bar(project, kind="task", in_card=True, card_kind="project", table_target="project-tasks-table") }}
     {% if tasks_index %}
       <div class="{{ styles.table.cardWrap }}">
-        <div class="mb-2 flex items-center justify-between gap-2 px-4 sm:px-0"
+        <div class="flex items-center justify-between gap-2 px-4 py-2.5 sm:px-6"
              data-role="project-tasks-bar">
           <span data-role="table-row-count"
                 data-for="project-tasks-table"
@@ -76,8 +76,7 @@
        data-visible="false"
        data-tab="true"
        data-title="Task Filters"
-       data-default="Filters"
-       class="pt-4 sm:pt-0">
+       data-default="Filters">
     <form data-widget="Filters"
           data-conditions='{{ project.properties.filters.preload|tojson }}'
           data-readonly="false"

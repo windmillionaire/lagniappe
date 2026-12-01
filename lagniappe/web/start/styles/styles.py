@@ -140,7 +140,7 @@ STYLES = {
 	},
 	"filters": "flex flex-row gap-3",
 	"form": {
-		"default": "group/form flex mx-4 mb-4 flex-col gap-6 rounded-md bg-kind-bg p-4 sm:mx-2 sm:mb-2",
+		"default": "group/form flex flex-col gap-6 border-t border-base-light/50 bg-kind-bg px-4 py-4 sm:rounded-b-lg sm:px-6 sm:py-5",
 		"tools": "group/form flex flex-col gap-6",
 		"login": "max-w-md mx-auto mt-8 p-6 rounded-lg border shadow-sm bg-white border-slate-300",
 		"submit": {
@@ -211,7 +211,7 @@ STYLES = {
 		"loading": "ml-auto hidden items-center justify-center text-kind-default group-data-[loading=true]/list-toggle:flex",
 		"create": "grid w-fit place-items-center flex-row items-center gap-2 rounded-md bg-white hover:bg-kind-bg px-3 py-1.5 font-semibold text-base-dark shadow-sm outline focus-visible:outline-kind-default hover:outline-kind-default outline-base-light/50 hover:outline-2 focus-visible:outline-2",
 		"component": "flex flex-col gap-4 group",
-		"form": "group/form flex flex-col gap-6 rounded-md bg-kind-bg p-4 border-2 border-kind-light",
+		"form": "home-form group/form flex flex-col gap-5 rounded-md bg-kind-bg p-3 sm:p-4 border-2 border-kind-light",
 		"generate": "home-generate-button flex w-full min-w-0 flex-row items-center justify-center gap-2 rounded-md bg-white p-2 px-3 font-semibold text-kind-default shadow-sm sm:grow data-[active=true]:bg-kind-light data-[active=true]:text-kind-dark",
 		"reportFilter": "flex min-h-9 flex-1 items-center justify-center gap-2 rounded-md border border-base-light/50 bg-white px-3 py-1.5 text-sm font-semibold text-base-medium shadow-xs data-[active=true]:border-base-default data-[active=true]:bg-base-bg data-[active=true]:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-dark cursor-pointer",
 		"reportList": "rounded-md bg-white border border-base-light/60 text-base-dark",
@@ -224,7 +224,7 @@ STYLES = {
 			"container": "flex flex-row items-center",
 			"button": "grow py-2 text-center hover:bg-kind-bg text-kind-default hover:text-kind-dark"
 		},
-		"section": "border border-base-light/50 shadow-sm flex flex-col gap-4 p-4 bg-base-bg rounded-md",
+		"section": "border-b border-base-light/50 flex flex-col gap-4 p-4 bg-base-bg sm:rounded-md sm:border sm:shadow-sm",
 		"toggle": "flex w-full flex-row items-center gap-2 rounded-md bg-white hover:bg-kind-bg px-2.5 py-1.5 font-semibold text-base-dark shadow-sm outline focus-visible:outline-kind-default hover:outline-kind-default outline-base-light/50 hover:outline-2 focus-visible:outline-2 group/toggle",
 		"toggleLabel": "flex min-w-0 flex-1 items-center gap-2 text-left",
 		"listToggle": "flex w-full flex-row items-center gap-2 rounded-md bg-white hover:bg-kind-bg px-2.5 py-1.5 font-semibold text-base-dark shadow-sm outline focus-visible:outline-kind-default hover:outline-kind-default outline-base-light/50 hover:outline-2 focus-visible:outline-2 group/list-toggle group/toggle",
@@ -233,7 +233,7 @@ STYLES = {
 		"taskFeedback": "flex flex-wrap sm:flex-nowrap items-center gap-2 rounded-md border border-kind-light bg-kind-bg px-3 py-2 text-sm text-base-dark",
 		"taskFeedbackLink": "shrink-0 font-semibold text-kind-dark hover:underline focus-visible:underline",
 		"taskFeedbackDismiss": "relative grid size-7 shrink-0 cursor-pointer place-items-center rounded-md text-delete-default transition-colors duration-100 hover:bg-delete-bg hover:outline-2 hover:outline-delete-default focus-visible:bg-delete-bg focus-visible:outline-2 focus-visible:outline-delete-default sm:size-6 max-sm:after:content-[''] max-sm:after:absolute max-sm:after:-inset-1",
-		"view": "grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6 lg:gap-8 w-full p-4 sm:pb-0 sm:pt-6 lg:pt-8 sm:px-6 lg:px-8 mx-auto max-w-7xl"
+		"view": "grid grid-cols-1 md:grid-cols-2 gap-0 sm:gap-6 lg:gap-8 w-full p-0 sm:pt-6 lg:pt-8 sm:px-6 lg:px-8 mx-auto max-w-7xl"
 	},
 	"note": {
 		"section": "page-note-section mt-4 flex flex-col gap-4",
@@ -438,7 +438,7 @@ STYLES = {
 		},
 		"label": "flex items-center gap-2 font-semibold sm:text-sm text-base-dark"
 	},
-	"section": "border border-kind-light rounded-md p-4 bg-white w-full",
+	"section": "border border-base-light/60 rounded-md p-3 sm:p-4 bg-white w-full",
 	"search": {
 		"allFacet": "search-all-facet font-semibold px-3 py-2 flex items-center rounded-md gap-1.5 border text-base-dark bg-white border-base-light/50 cursor-pointer",
 		"facetCount": "rounded-md bg-base-bg px-1.5 py-0.5 text-xs font-semibold tabular-nums text-base-medium",
@@ -469,8 +469,8 @@ STYLES = {
 		"scrollWrapper": "table-scroll-wrapper w-full",
 		"default": "w-full table-auto border-collapse divide-y divide-base-light/60 sm:text-sm mt-4",
 		"card": "w-full table-auto border-collapse divide-y divide-base-light/60 sm:text-sm",
-		"cardWrap": "w-full min-w-0 sm:px-2 sm:pb-2",
-		"cardFrame": "min-w-0 overflow-x-auto max-w-full sm:rounded-md sm:border sm:border-kind-default sm:bg-white sm:px-2",
+		"cardWrap": "w-full min-w-0",
+		"cardFrame": "min-w-0 overflow-x-auto max-w-full sm:rounded-b-lg sm:border-t sm:border-base-light/50 sm:bg-white",
 		"embedded": "w-full table-auto border-collapse divide-y divide-base-light/60 sm:text-sm min-w-max bg-white",
 		"body": "sm:divide-y w-full sm:divide-base-light/50",
 		"thead": {
@@ -518,7 +518,7 @@ STYLES = {
 		"complete": "order-first mt-0.5 grid size-5 shrink-0 place-items-center self-start",
 		"description": "task-description text-sm leading-snug whitespace-pre-wrap [overflow-wrap:anywhere] italic font-normal pl-2.5 pr-1.5 py-0.5 border-l-2 border-base-light min-w-0 w-fit max-w-full rounded-r-sm text-base-medium",
 		"quickAdd": {
-			"form": "mx-4 mt-4 mb-4 flex flex-row items-center gap-2 rounded-md bg-task-bg p-3 sm:mx-2 sm:mt-0 sm:mb-3",
+			"form": "flex flex-row items-center gap-2 border-t border-base-light/50 bg-task-bg px-4 py-3 sm:px-6 sm:py-3.5",
 			"input": "form-input h-10 min-w-0 flex-1 rounded-md px-3 py-1.25 text-base sm:text-sm font-normal",
 			"submit": "h-10 shrink-0 rounded-md bg-task-default px-4 text-sm font-semibold text-white transition-colors hover:bg-task-dark disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-task-default"
 		},
@@ -526,7 +526,7 @@ STYLES = {
 			"editable": "lp-badge task-chip-editable ring-kind-light inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 overflow-hidden rounded-md bg-white py-0.5 pl-1.5 pr-2 text-xs/5 font-medium whitespace-nowrap text-kind-default ring ring-inset transition-colors hover:bg-kind-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default",
 			"form": "lp-badge task-chip-form ring-kind-light inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 overflow-hidden rounded-md bg-kind-bg py-0.5 pl-1.5 pr-2 text-xs/5 font-semibold whitespace-nowrap text-kind-default ring ring-inset transition-colors hover:bg-kind-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default",
 			"add": "task-chip-add inline-flex cursor-pointer items-center gap-1 rounded-md border border-dashed border-kind-light bg-base-bg/60 py-px pl-1.5 pr-2 text-xs/5 font-medium whitespace-nowrap text-kind-default opacity-75 transition-all hover:border-solid hover:bg-kind-bg hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default",
-			"drawer": "mx-4 mb-4 flex flex-col gap-3 rounded-md bg-base-bg p-3.5 ring-1 ring-inset ring-base-light/30 sm:mx-2 sm:mb-2 sm:p-4"
+			"drawer": "flex flex-col gap-3 border-t border-base-light/40 bg-base-bg px-4 py-3.5 max-sm:rounded-b-md sm:px-6 sm:py-4"
 		},
 		"meta": {
 			"list": "task-meta-list basis-full flex flex-row flex-wrap items-center gap-x-4 gap-y-1 border-t border-base-light/40 pt-2.5 mt-1 text-sm text-base-medium",
@@ -608,8 +608,8 @@ STYLES = {
 		}
 	},
 	"filterBar": {
-		"container": "mt-4 mx-4 rounded-md bg-kind-bg p-3 sm:mx-0 sm:p-4",
-		"inCard": "mx-4 mt-2 mb-3 rounded-md bg-kind-bg p-3 sm:mx-2 sm:mt-0 sm:mb-2 sm:p-4",
+		"container": "mt-4 border-y border-base-light/50 bg-kind-bg px-4 py-3 sm:rounded-md sm:border sm:border-base-light/40 sm:px-4 sm:py-3.5",
+		"inCard": "border-y border-base-light/50 bg-kind-bg px-4 py-3 sm:px-6 sm:py-3.5",
 		"row": "flex flex-col gap-2",
 		"chipsGroup": "flex min-w-0 flex-row flex-wrap items-center gap-2",
 		"chips": "contents",

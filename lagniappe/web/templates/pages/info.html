@@ -52,7 +52,7 @@
         data-group-names="{{ page.user.properties.groups.column_value or '' }}"
         data-visible="false"
         data-controls="true"
-        class="{{ styles.form.default }} mt-4 sm:mt-0">
+        class="{{ styles.form.default }}">
     {% if view_permissions and not is_own_page %}
       {{ restrictions.visible_to(page) }}
       {% if can_manage_user %}{{ restrictions.restrict_access(page) }}{% endif %}
@@ -309,7 +309,7 @@
         data-migration-notice='{{ page.migration_notice|tojson }}'
         data-form-generation="{{ page.generation }}"
         {% if page.form %}data-submission='{{ page.properties.submission.form_value|tojson }}'{% endif %}
-        class="{{ styles.form.default }} mt-4 sm:mt-0">
+        class="{{ styles.form.default }}">
     {% set can_edit_image = page.allowed(Action.EDIT) and not current_user.is_public %}
     {% set has_image = page.image and not (current_user.is_public and current_user.page.key == page.key) %}
     {% if has_image or can_edit_image %}{{ image_controls(page, has_image, can_edit_image) }}{% endif %}
@@ -363,7 +363,6 @@
        data-tab="true"
        data-visible="false"
        data-kind="page"
-       class="mt-4 sm:mt-0"
        data-parent-nav="tabs">
     {{ info_form(page) }}
     {% if can_view_user_settings %}

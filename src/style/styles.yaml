@@ -487,7 +487,7 @@ filters:
 
 form:
   default:
-    classes: group/form flex mx-4 mb-4 flex-col gap-6 rounded-md bg-kind-bg p-4 sm:mx-2 sm:mb-2
+    classes: group/form flex flex-col gap-6 border-t border-base-light/50 bg-kind-bg px-4 py-4 sm:rounded-b-lg sm:px-6 sm:py-5
     intent: default presentation within form
     surfaces: [server]
     css: [src/style/forms.css]
@@ -723,9 +723,11 @@ home:
     intent: component presentation within home
     surfaces: [server]
   form:
-    classes: group/form flex flex-col gap-6 rounded-md bg-kind-bg p-4 border-2 border-kind-light
-    intent: form presentation within home
+    classes: home-form group/form flex flex-col gap-5 rounded-md bg-kind-bg p-3 sm:p-4 border-2 border-kind-light
+    intent: framed entity-tinted form presentation within a Home section
     surfaces: [server]
+    hooks: [home-form]
+    css: [src/style/forms.css]
   generate:
     classes: home-generate-button flex w-full min-w-0 flex-row items-center justify-center gap-2 rounded-md bg-white p-2 px-3 font-semibold text-kind-default shadow-sm sm:grow data-[active=true]:bg-kind-light data-[active=true]:text-kind-dark
     intent: home-panel control for selecting AI or manual creation
@@ -763,7 +765,7 @@ home:
       intent: button presentation within home pagination
       surfaces: [server]
   section:
-    classes: border border-base-light/50 shadow-sm flex flex-col gap-4 p-4 bg-base-bg rounded-md
+    classes: border-b border-base-light/50 flex flex-col gap-4 p-4 bg-base-bg sm:rounded-md sm:border sm:shadow-sm
     intent: section presentation within home
     surfaces: [server]
   toggle:
@@ -801,7 +803,7 @@ home:
     intent: dismiss control for the Home task confirmation banner
     surfaces: [server]
   view:
-    classes: grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6 lg:gap-8 w-full p-4 sm:pb-0 sm:pt-6 lg:pt-8 sm:px-6 lg:px-8 mx-auto max-w-7xl
+    classes: grid grid-cols-1 md:grid-cols-2 gap-0 sm:gap-6 lg:gap-8 w-full p-0 sm:pt-6 lg:pt-8 sm:px-6 lg:px-8 mx-auto max-w-7xl
     intent: view presentation within home
     surfaces: [server]
 
@@ -1001,6 +1003,7 @@ layout:
       classes: group/nav flex flex-row items-center justify-between gap-4 border-y border-base-light/50 bg-base-bg pr-4 py-1 text-lg
       intent: mobile presentation within layout nav
       surfaces: [server]
+      css: [src/style/navigation.css]
     flipper:
       classes: inline-grid min-w-9 min-h-9 place-items-center text-kind-default sm:hidden text-lg
       intent: flipper presentation within layout nav
@@ -1432,7 +1435,7 @@ radio:
     surfaces: [server, frontend]
 
 section:
-  classes: border border-kind-light rounded-md p-4 bg-white w-full
+  classes: border border-base-light/60 rounded-md p-3 sm:p-4 bg-white w-full
   intent: shared presentation for the section UI role
   surfaces: [frontend]
 
@@ -1543,12 +1546,12 @@ table:
     surfaces: [server]
     css: [src/style/tables.css]
   cardWrap:
-    classes: w-full min-w-0 sm:px-2 sm:pb-2
-    intent: outer inset spacing aligning a bordered card-hosted index table with its filter bar
+    classes: w-full min-w-0
+    intent: outer wrapper aligning a card-hosted index table flush with its filter bar
     surfaces: [server]
   cardFrame:
-    classes: min-w-0 overflow-x-auto max-w-full sm:rounded-md sm:border sm:border-kind-default sm:bg-white sm:px-2
-    intent: bordered scrollable container framing a card-hosted index table on desktop without double-bordering mobile cards
+    classes: min-w-0 overflow-x-auto max-w-full sm:rounded-b-lg sm:border-t sm:border-base-light/50 sm:bg-white
+    intent: flush scrollable container framing a card-hosted index table on desktop without double-bordering mobile cards
     surfaces: [server]
     css: [src/style/tables.css]
   embedded:
@@ -1701,8 +1704,8 @@ task:
     css: [src/style/content.css]
   quickAdd:
     form:
-      classes: mx-4 mt-4 mb-4 flex flex-row items-center gap-2 rounded-md bg-task-bg p-3 sm:mx-2 sm:mt-0 sm:mb-3
-      intent: inline quick-add bar at the top of the page tasks tab matching standard tab form margins
+      classes: flex flex-row items-center gap-2 border-t border-base-light/50 bg-task-bg px-4 py-3 sm:px-6 sm:py-3.5
+      intent: inline quick-add bar at the top of the page tasks tab flush with the card edges
       surfaces: [server]
     input:
       classes: form-input h-10 min-w-0 flex-1 rounded-md px-3 py-1.25 text-base sm:text-sm font-normal
@@ -1734,8 +1737,8 @@ task:
       hooks: [task-chip-add]
       css: [src/style/content.css]
     drawer:
-      classes: mx-4 mb-4 flex flex-col gap-3 rounded-md bg-base-bg p-3.5 ring-1 ring-inset ring-base-light/30 sm:mx-2 sm:mb-2 sm:p-4
-      intent: neutral inset surface for inline task chip editors matching TaskForm geometry
+      classes: flex flex-col gap-3 border-t border-base-light/40 bg-base-bg px-4 py-3.5 max-sm:rounded-b-md sm:px-6 sm:py-4
+      intent: neutral flush surface for inline task chip editors aligned with task rows
       surfaces: [server]
   meta:
     list:
@@ -1996,12 +1999,12 @@ category:
 
 filterBar:
   container:
-    classes: mt-4 mx-4 rounded-md bg-kind-bg p-3 sm:mx-0 sm:p-4
+    classes: mt-4 border-y border-base-light/50 bg-kind-bg px-4 py-3 sm:rounded-md sm:border sm:border-base-light/40 sm:px-4 sm:py-3.5
     intent: kind-tinted container wrapping the inline filter chip bar above index tables
     surfaces: [server]
   inCard:
-    classes: mx-4 mt-2 mb-3 rounded-md bg-kind-bg p-3 sm:mx-2 sm:mt-0 sm:mb-2 sm:p-4
-    intent: tinted card-inset wrapper for the inline filter chip bar matching form panels
+    classes: border-y border-base-light/50 bg-kind-bg px-4 py-3 sm:px-6 sm:py-3.5
+    intent: flush tinted wrapper for the inline filter chip bar matching card form panels
     surfaces: [server]
   row:
     classes: flex flex-col gap-2

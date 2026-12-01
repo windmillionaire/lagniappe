@@ -528,26 +528,26 @@ export class DueDate {
 		noneBtn.type = "button";
 		noneBtn.className = "lp-schedule-seg-option";
 		noneBtn.dataset.role = "repeat-none";
-		noneBtn.textContent = "Doesn't repeat";
+		noneBtn.textContent = "None";
 		this.noneButton = noneBtn;
 
 		const toggles = {
 			recurring: segmentedOption({
 				type: "checkbox",
 				name: "recurring",
-				label: "After completion",
+				label: "Completion",
 				checked: !!this.schedule.recurring,
 			}),
 			scheduled: segmentedOption({
 				type: "checkbox",
 				name: "scheduled",
-				label: "On a schedule",
+				label: "Schedule",
 				checked: !!this.schedule.scheduled,
 			}),
 			periodic: segmentedOption({
 				type: "checkbox",
 				name: "periodic",
-				label: "Periodically",
+				label: "Periodic",
 				checked: !!this.schedule.periodic,
 			}),
 		};

@@ -190,6 +190,16 @@ export class NavElement {
 			});
 	}
 
+	_collapseFlipper() {
+		if ("flipped" in this._navContainer.dataset) {
+			this._navContainer.dataset.flipped = "false";
+			const flipper = this._navContainer.querySelector<HTMLButtonElement>(
+				"[data-role='flipper']",
+			);
+			if (flipper) flipper.setAttribute("aria-expanded", "false");
+		}
+	}
+
 	_setControlOptions(widget?: string | boolean | null) {
 		if (!this.controls) return;
 		const controlsVisible = widget ? this.settings.controls === "true" : false;
@@ -198,14 +208,6 @@ export class NavElement {
 			this.navToggles.dataset.visible = controlsVisible ? "false" : "true";
 		}
 		if (!controlsVisible) return;
-
-		if ("flipped" in this._navContainer.dataset) {
-			this._navContainer.dataset.flipped = "false";
-			const flipper = this._navContainer.querySelector<HTMLButtonElement>(
-				"[data-role='flipper']",
-			);
-			if (flipper) flipper.setAttribute("aria-expanded", "false");
-		}
 
 		Object.entries(this.widgetControls).forEach(([option, element]) => {
 			this._setControlOption(option, element);
@@ -249,6 +251,7 @@ export class NavElement {
 
 		if (!this.active) return;
 
+		this._collapseFlipper();
 		this._setSubToggleVisibility(hideToggles, component);
 		this._setNavVisibility(widget);
 		this._updateLoadingToggles();

@@ -154,6 +154,33 @@ nav[data-role="page-header"] [data-role="title"] {
 	min-height: 3.5rem;
 }
 
+/* @style layout.nav.mobile */
+@media (max-width: 639.98px) {
+	[lp-nav][data-nav="mobile"]
+		~ #layout
+		> #tabs
+		> [data-tab="true"]
+		> :is(
+			form,
+			#filter-bar,
+			ul,
+			iframe,
+			[data-widget="PDFPreview"],
+			[data-widget="TextContent"],
+			[data-widget="PageTaskList"]:first-child,
+			div.border-t
+		),
+	[lp-nav][data-nav="mobile"]
+		~ #layout
+		> #tabs
+		> [data-tab="true"]
+		> [data-widget="SiteSettings"]
+		> div,
+	[lp-nav][data-nav="mobile"] ~ #layout > #model-tasks > :is(form, ul) {
+		border-top-width: 0;
+	}
+}
+
 /* @style layout.nav.header */
 [lp-nav] > [data-role="header"] {
 	justify-content: flex-start;

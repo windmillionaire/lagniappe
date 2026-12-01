@@ -17,7 +17,7 @@
         {% if file.summary %}data-description="{{ file.summary }}"{% endif %}
         data-route="{{ url_for('files.update', key=file.urlsafe_key) }}"
         data-visible="false"
-        class="{{ styles.form.default }} mt-4 sm:mt-0">
+        class="{{ styles.form.default }}">
     {% if file.kind == 'file' and file.owner %}
       <div class="{{ styles.select.container }}"
            data-role="owner"

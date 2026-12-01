@@ -26,7 +26,7 @@
                 disabled
                 class="{{ styles.task.quickAdd.submit }}">Add</button>
       </form>
-      <p class="{{ styles.message }} mx-4 sm:mx-2"
+      <p class="{{ styles.message }} mx-4 mt-2 sm:mx-6"
          data-kind="error"
          data-role="quick-add-error"
          data-visible="false"></p>
@@ -246,7 +246,7 @@
         {% if t.submission_schema_error %}data-raw-submission='{{ t.properties.submission.value|tojson }}'{% endif %}
         data-submission='{{ t.properties.submission.form_value|tojson }}'
         data-close="{{ t.hash }}"
-        class="{{ styles.form.default }}">
+        class="{{ styles.form.default }} max-sm:rounded-b-md sm:rounded-b-none">
     {% if t.allowed(Action.EDIT) and not t.completed %}
       {{ autofill(enabled=current_user.access(AI.CREATE)) }}
     {% endif %}
@@ -305,7 +305,7 @@
         data-nav="false"
         data-controls="true"
         data-close="{{ task.hash }}"
-        class="{{ styles.form.default }}">
+        class="{{ styles.form.default }} max-sm:rounded-b-md sm:rounded-b-none">
     {{ move_page_select(task) }}
     <button type="submit" class="{{ styles.button.submit }}"></button>
   </form>
@@ -335,7 +335,7 @@
         data-nav="false"
         data-controls="true"
         data-close="{{ task.hash }}"
-        class="{{ styles.form.default }}">
+        class="{{ styles.form.default }} max-sm:rounded-b-md sm:rounded-b-none">
     {% if compatible is not none %}
       <h3 class="{{ styles.label.sectionHeading }}">Combine with Task</h3>
       {% if compatible %}
