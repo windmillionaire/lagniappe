@@ -231,6 +231,18 @@ test("test_generate_text_simplified_ui_click_outside_dismiss_and_deferred_badge"
 		assert.equal(formWidget.selectionChip.hidden, false);
 		assert.equal(formWidget.replaceRadio.checked, true);
 
+		// Errors render above the footer row, never crammed inside it.
+		formWidget.form.showError("Synthetic error");
+		const errorEl = formWidget.target.querySelector("[data-role='error']");
+		assert.ok(errorEl);
+		assert.equal(
+			formWidget.submitGroup.contains(errorEl),
+			false,
+			"Error banner must render outside the footer row",
+		);
+		assert.equal(errorEl.nextElementSibling, formWidget.submitGroup);
+		formWidget.form.hideError();
+
 		// Clicking completely outside toolbar & editor dismisses GenerateText.
 		outsideHeader.dispatchEvent(new MouseEvent("click", { bubbles: true }));
 		await new Promise((resolve) => setTimeout(resolve, 130));

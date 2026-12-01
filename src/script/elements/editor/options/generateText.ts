@@ -17,6 +17,7 @@ function newOperationId(): string {
 }
 
 class GenerateText {
+	declare submitGroup: HTMLDivElement;
 	declare submitButton: HTMLButtonElement;
 	declare endpoints: Toolbar["endpoints"];
 	declare editor: Toolbar["editor"];
@@ -170,8 +171,10 @@ class GenerateText {
 
 		// Compact footer with optional 2-way mode pill + Generate button
 		const footer = document.createElement("div");
+		footer.dataset.role = "submit-group";
 		footer.className =
 			"flex flex-col gap-2 pt-1 sm:flex-row sm:items-center sm:justify-between";
+		this.submitGroup = footer;
 
 		if (this.toolbar.document.draftOnly) {
 			const hiddenMode = document.createElement("input");
@@ -183,7 +186,12 @@ class GenerateText {
 			footer.appendChild(this._createModeToggle());
 		}
 
-		this.submitButton.classList.add("sm:w-auto", "sm:px-5");
+		this.submitButton.classList.add(
+			"shrink-0",
+			"whitespace-nowrap",
+			"sm:w-auto",
+			"sm:px-5",
+		);
 		footer.appendChild(this.submitButton);
 
 		this.html = [
@@ -204,7 +212,7 @@ class GenerateText {
 		group.setAttribute("role", "radiogroup");
 		group.setAttribute("aria-label", "AI edit mode");
 		group.className =
-			"inline-flex w-fit rounded-md border border-base-light bg-white p-0.5 text-xs font-semibold shadow-2xs";
+			"inline-flex w-fit shrink-0 rounded-md border border-base-light bg-white p-0.5 text-xs font-semibold shadow-2xs";
 
 		const options: Array<{ value: "append" | "replace"; label: string }> = [
 			{ value: "append", label: "Append" },
@@ -214,7 +222,7 @@ class GenerateText {
 		for (const option of options) {
 			const label = document.createElement("label");
 			label.className =
-				"cursor-pointer rounded px-2.5 py-1 text-base-medium transition-colors has-[:checked]:bg-kind-default has-[:checked]:text-white";
+				"cursor-pointer whitespace-nowrap rounded px-2.5 py-1 text-base-medium transition-colors has-[:checked]:bg-kind-default has-[:checked]:text-white";
 			const input = document.createElement("input");
 			input.type = "radio";
 			input.name = "mode";
@@ -250,6 +258,7 @@ class GenerateText {
 			this.form.showError(this.messages.prompt);
 			return;
 		}
+		this.form.hideError();
 
 		if (submitter) submitter.disabled = true;
 

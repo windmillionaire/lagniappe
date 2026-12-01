@@ -104,6 +104,11 @@ def start_document_ai_job(
         parameters["existing_content"] = existing_content[:MAX_EXISTING_CONTENT_CHARS]
 
     source_widget = f"document-ai:{kind}:{field}" if field else f"document-ai:{kind}"
+    destination = (
+        "document:CollaborativeDocument"
+        if isinstance(entity, (Entities.PAGE, Entities.PROJECT))
+        else f"form:{entity.urlsafe_key}"
+    )
     notification_body = (
         "Generating document image..." if kind == "image" else "Generating document text..."
     )
@@ -120,7 +125,7 @@ def start_document_ai_job(
                 notification_target=entity,
                 client={
                     "source_widget": source_widget,
-                    "destination": None,
+                    "destination": destination,
                     "key": entity.urlsafe_key,
                 },
             )
