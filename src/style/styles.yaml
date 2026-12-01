@@ -695,11 +695,11 @@ home:
       intent: list presentation within home card
       surfaces: [server]
     title:
-      classes: min-w-0 flex-1 py-1 break-words [overflow-wrap:anywhere]
-      intent: shrinkable title slot within home card rows aligned with row action buttons while allowing long names to wrap cleanly
+      classes: min-w-0 flex-1 break-words [overflow-wrap:anywhere]
+      intent: shrinkable title slot within home card rows so long names wrap without overflowing mobile cards
       surfaces: [server]
     actions:
-      classes: flex shrink-0 flex-row items-center gap-1
+      classes: flex shrink-0 flex-row items-center gap-1 max-sm:-my-0.5
       intent: actions presentation within home card
       surfaces: [server]
   column:
@@ -1826,7 +1826,7 @@ task:
       intent: header presentation within task home
       surfaces: [server, frontend]
     details:
-      classes: grid grid-cols-[minmax(0,1fr)_auto] items-start w-full
+      classes: grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2 w-full
       intent: wrapping task title with a top-right due-date action
       surfaces: [server, frontend]
     title:
@@ -1834,7 +1834,7 @@ task:
       intent: wrapping task title beside the completion control so long parent names truncate cleanly
       surfaces: [server, frontend]
     snooze:
-      classes: home-task-snooze -mt-1 grid size-8 place-items-center rounded-sm text-xl text-kind-default
+      classes: home-task-snooze mt-px grid size-6 place-items-center rounded-md text-kind-default
       intent: top-right snooze control aligned with the task completion checkbox and first title line
       surfaces: [server, frontend]
       hooks: [home-task-snooze]

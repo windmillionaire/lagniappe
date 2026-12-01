@@ -198,9 +198,9 @@
         {% endif %}
       {% endif %}
       class="{{ styles.home.ingress.item }}">
-    <div class="flex flex-col gap-1 px-3 pt-2 pb-1 hover:bg-kind-bg group/item">
+    <div class="flex flex-col gap-1.5 px-3 pt-2.5 pb-2 hover:bg-kind-bg group/item">
       <div class="flex w-full items-start justify-between gap-2 text-base font-semibold">
-        <a class="{{ styles.link.title }} min-w-0 flex-1 py-1 hover:underline"
+        <a class="{{ styles.link.title }} min-w-0 flex-1 hover:underline"
            data-kind="report"
            data-role="title"
            href="{{ url_for('tools.report', key=report.urlsafe_key) }}">{{ report.name }}</a>

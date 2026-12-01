@@ -203,8 +203,8 @@ const STYLES = {
       "directory": "flex flex-row items-center gap-2 px-3 py-2 text-base font-semibold hover:bg-kind-bg group/item",
       "directoryAction": "flex w-full cursor-pointer flex-row items-center gap-2 text-left font-semibold text-kind-default focus-visible:outline-none",
       "list": "bg-white rounded-md outline-2 outline-kind-default",
-      "title": "min-w-0 flex-1 py-1 break-words [overflow-wrap:anywhere]",
-      "actions": "flex shrink-0 flex-row items-center gap-1"
+      "title": "min-w-0 flex-1 break-words [overflow-wrap:anywhere]",
+      "actions": "flex shrink-0 flex-row items-center gap-1 max-sm:-my-0.5"
     },
     "column": "flex flex-col gap-4 sm:gap-6 lg:gap-8",
     "count": "font-bold ml-auto text-kind-default",
@@ -551,9 +551,9 @@ const STYLES = {
       "skipped": "text-sm italic text-delete-default",
       "item": "flex flex-col my-2 pt-1",
       "header": "flex flex-col px-3 text-sm font-semibold",
-      "details": "grid grid-cols-[minmax(0,1fr)_auto] items-start w-full",
+      "details": "grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2 w-full",
       "title": "flex min-w-0 items-start gap-2 font-semibold text-base leading-relaxed",
-      "snooze": "home-task-snooze -mt-1 grid size-8 place-items-center rounded-sm text-xl text-kind-default",
+      "snooze": "home-task-snooze mt-px grid size-6 place-items-center rounded-md text-kind-default",
       "notification": "text-sm italic border rounded-md w-fit px-3 py-2 mx-3 mt-3 empty:hidden text-delete-default border-delete-default"
     }
   },

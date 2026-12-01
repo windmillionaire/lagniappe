@@ -75,7 +75,7 @@
                 aria-expanded="false"
                 class="{{ styles.page.photo.chip }}">
           {{ render_icon("upload", "icon-xs text-kind-default") }}
-          <span data-role="photo-upload-label">Upload image</span>
+          <span data-role="photo-upload-label">Upload</span>
         </button>
         {% if editable and current_user.access(AI.CREATE) %}
           <button type="button"
@@ -85,7 +85,7 @@
                   aria-controls="photo"
                   class="{{ styles.page.photo.chip }}">
             {{ render_icon("generate", "icon-xs text-kind-default") }}
-            <span>Generate image</span>
+            <span>Generate</span>
           </button>
         {% endif %}
       </div>

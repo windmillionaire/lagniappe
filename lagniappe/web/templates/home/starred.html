@@ -46,7 +46,7 @@
       data-state="{{ item.state }}">
     <div class="{{ styles.home.card.item }}">
       <div class="{{ styles.home.card.title }}">{{ item.message }}</div>
-      {{ controls.star(True) }}
+      <div class="{{ styles.home.card.actions }}">{{ controls.star(True) }}</div>
     </div>
   </li>
 {% endmacro %}
@@ -58,7 +58,7 @@
       lp-entity>
     <div class="{{ styles.home.card.item }}">
       <div class="{{ styles.home.card.title }}">{{ format_name(entity.column('name').column_value) }}</div>
-      {{ controls.star(True) }}
+      <div class="{{ styles.home.card.actions }}">{{ controls.star(True) }}</div>
     </div>
   </li>
 {% endmacro %}
