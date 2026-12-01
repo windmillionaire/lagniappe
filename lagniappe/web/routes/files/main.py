@@ -10,13 +10,15 @@ if TYPE_CHECKING:
 
 from dataclasses import dataclass
 
-from flask import Response, g, request
+from flask import Response, abort, g, request
 
-from lagniappe.core.definitions import AI, Action, Resource
+from lagniappe.core.definitions import AI, Action, Fetch, FetchReason, Resource
 from lagniappe.core.entities import Entities
 from lagniappe.core import exceptions
+from lagniappe.core.exceptions import ValidationError
 from lagniappe.core.tools.ai.reporting.completion import files as report_files
 from lagniappe.core.tools.auth.references import SubmittedReferenceResolver
+from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.files.constants import MAX_ARTIFACT_BYTES
 from lagniappe.web.auth import (
     authenticated_user,
@@ -26,6 +28,7 @@ from lagniappe.web.auth import (
 )
 from lagniappe.web import responses
 from lagniappe.web import direct_uploads
+from lagniappe.web.routes.assets.main import serve_file_asset
 
 from . import files
 
@@ -74,6 +77,159 @@ def artifact_preview(
     return Response(content, content_type="text/html; charset=utf-8")
 
 
+def _owner_page_categories(file: models.File):
+    owner_page = file.owner_page
+    if not owner_page:
+        return []
+    if owner_page.properties.categories.keys and not owner_page.properties.categories.is_set:
+        loaded = Entities.fetch_one(owner_page.key, request=Fetch.direct())
+        if isinstance(loaded, Entities.PAGE):
+            owner_page = loaded
+    return list(owner_page.categories)
+
+
+def _apply_file_visibility(file: models.File, form) -> ResponseReturnValue | None:
+    if not file.is_publishable:
+        return responses.error("This file type cannot be made public.")
+    making_public = form.get("visibility") == "public"
+    if making_public and bool(file.restricted_to):
+        return responses.error(
+            "Files on restricted pages or tasks cannot be made public. Remove access restrictions first."
+        )
+    file.is_public = making_public
+    if form.get("public-settings-present") == "true":
+        directory_category = form.get("directory-category") or None
+        valid_categories = {
+            category.urlsafe_key for category in _owner_page_categories(file)
+        }
+        if directory_category and directory_category not in valid_categories:
+            return responses.error(
+                "Directory category must be attached to this file's page."
+            )
+        try:
+            file.public_settings = {
+                "allow_indexing": form.get("allow-indexing") == "true",
+                "title": form.get("public-title"),
+                "description": form.get("public-description"),
+                "preview_image_asset": None,
+                "directory_category": directory_category,
+                "directory_order": form.get("directory-order"),
+            }
+        except ValidationError as error:
+            return responses.error(error)
+    if file.is_public:
+        _ = file.public_id
+    return None
+
+
+@files.route("/<key>/visibility", methods=["GET", "PUT"])
+@permission(Resource.FILE, Action.PUBLISH)
+def visibility(
+    key: str, **kwargs: Unpack[EntityContext[models.File]]
+) -> ResponseReturnValue:
+    file = kwargs["entity"]
+    if not isinstance(file, Entities.FILE) or not file.is_publishable:
+        abort(404)
+    if request.method == "GET":
+        return responses.file_visibility_settings(file)
+
+    abort_public_user_action()
+    error_response = _apply_file_visibility(file, request.form)
+    if error_response is not None:
+        return error_response
+    try:
+        Entities.save(file)
+    except exceptions.MutationConflict:
+        fresh = Entities.fetch_one(
+            file.key,
+            request=Fetch.nested(
+                because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION
+            ),
+        )
+        if not isinstance(fresh, Entities.FILE) or not fresh.is_publishable:
+            abort(404)
+        if not fresh.allowed(Action.PUBLISH):
+            abort(403)
+        file = fresh
+        error_response = _apply_file_visibility(file, request.form)
+        if error_response is not None:
+            return error_response
+        try:
+            Entities.save(file)
+        except exceptions.MutationConflict:
+            return Response(
+                "This file changed while saving visibility settings. Please try again.",
+                status=409,
+                mimetype="text/plain",
+            )
+
+    return responses.file_visibility_settings(file)
+
+
+def _fetch_public_file(public_id: str) -> models.File | None:
+    rows = database_get.public_files(public_id)
+    if not rows:
+        return None
+    candidates = Entities.fetch(
+        *rows,
+        request=Fetch.nested(
+            because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION
+        ),
+    )
+    return next(
+        (
+            candidate
+            for candidate in candidates
+            if isinstance(candidate, Entities.FILE)
+            and candidate.active
+            and candidate.is_public
+            and candidate.is_publishable
+            and not candidate.restricted_to
+        ),
+        None,
+    )
+
+
+@files.route("/public/<public_id>", methods=["GET"])
+def public(public_id: str) -> ResponseReturnValue:
+    file = _fetch_public_file(public_id)
+    if not file:
+        abort(404)
+    return responses.public_file(file)
+
+
+@files.route("/public/<public_id>/content", methods=["GET", "HEAD"])
+def public_content(public_id: str) -> ResponseReturnValue:
+    file = _fetch_public_file(public_id)
+    if not file:
+        abort(404)
+    asset = file.file
+    if asset is None:
+        abort(404)
+    g.NO_CACHE = True
+    if file.is_artifact:
+        if asset.size is None or not 0 < asset.size <= MAX_ARTIFACT_BYTES:
+            abort(404)
+        g.artifact_preview = True
+        if request.method == "HEAD":
+            response = Response("", content_type="text/html; charset=utf-8")
+            response.headers["Content-Length"] = str(asset.size)
+            return response
+        content = asset.get()
+        if not content or len(content) > MAX_ARTIFACT_BYTES:
+            abort(404)
+        return Response(content, content_type="text/html; charset=utf-8")
+    return serve_file_asset(asset, file.mimetype)
+
+
+@files.route("/public/<public_id>/download", methods=["GET"])
+def public_download(public_id: str) -> ResponseReturnValue:
+    file = _fetch_public_file(public_id)
+    if not file or file.is_artifact:
+        abort(404)
+    return responses.file_download(file)
+
+
 @files.route("/<key>/delete", methods=["DELETE"])
 @permission(Resource.FILE, Action.DELETE)
 def delete(
@@ -109,6 +265,10 @@ def update(
                 request.form.get("owner-key"), expected=(Entities.PAGE, Entities.TASK),
                 action=Action.EDIT, required=True,
             )
+            if file.is_public and bool(owner.restricted_to):
+                return responses.error(
+                    "Make this file private before moving it to a restricted page or task."
+                )
             changed = file.move_to(owner)
         except (exceptions.ValidationError, ValueError) as error:
             return responses.error(str(error))

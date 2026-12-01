@@ -203,6 +203,10 @@ class FileMutation(StandardMutation["File"]):
             builder.touch(entity.owner, reason="file-owner")
             if entity.owner.entity_kind == "task":
                 builder.touch(cast("Task", entity.owner).page, reason="file-task-page-owner")
+        if entity.is_public:
+            if not getattr(entity, "_testing", False) and not entity.db.get("public_id"):
+                _ = entity.public_id
+            builder.invalidate_public_discovery(reason="public-file-save")
 
 
 class ModelMutation(StandardMutation["ModelTask"]):

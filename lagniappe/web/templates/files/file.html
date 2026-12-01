@@ -126,6 +126,17 @@
 
 {% macro sub_toggles(file) %}
   {% if has_preview_tab %}
+    {% if public_context %}
+      <button type="button"
+              lp-show="preview:DocumentSettings"
+              data-kind="default"
+              data-visible="false"
+              aria-label="File publishing settings"
+              title="File publishing settings"
+              class="{{ styles.toggle.tabAction }}">
+        {{ render_icon("public", styles.toggle.icon.documentSettings) }}<span class="hidden sm:inline">Publishing</span>
+      </button>
+    {% endif %}
     <button type="button"
             data-role="preview-expand"
             data-kind="file"
@@ -205,7 +216,7 @@
         {% if file.kind == "ingress" %}
           {{ ingress_tab(file) }}
         {% else %}
-          {% if has_preview_tab %}{{ preview_tab(file) }}{% endif %}
+          {% if has_preview_tab %}{{ preview_tab(file, public_context) }}{% endif %}
           {% if has_text_tab %}{{ text_tab(file) }}{% endif %}
         {% endif %}
         {{ info_tab(file) }}

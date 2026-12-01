@@ -241,7 +241,9 @@ class Task(AssetMixin, SubmitterMixin, Entity):
             return False
 
         page = cast("Page", permission_relation(self, "page", required=True))
-        page_action = Action.VIEW if action is Action.VIEW else Action.EDIT
+        page_action = (
+            action if action in {Action.VIEW, Action.PUBLISH} else Action.EDIT
+        )
         if page.allowed(page_action, user=user):
             return True
         user_page = getattr(user, "page", None)

@@ -657,7 +657,12 @@ def delete(
 
 
 def _apply_page_visibility(page, form) -> ResponseReturnValue | None:
-    page.is_public = form.get("visibility") == "public"
+    making_public = form.get("visibility") == "public"
+    if making_public and bool(page.restricted_to):
+        return responses.error(
+            "Restricted pages cannot be made public. Remove access restrictions first."
+        )
+    page.is_public = making_public
     if form.get("public-settings-present") == "true":
         preview = form.get("preview-image-asset") or None
         directory_category = form.get("directory-category") or None
@@ -724,9 +729,18 @@ def visibility(
 @pages.route("public/<public_id>", methods=["GET"])
 def public(public_id: str) -> ResponseReturnValue:
     public_pages = Entities.fetch(
-        *database_get.public_pages(public_id), request=Fetch.root()
+        *database_get.public_pages(public_id), request=Fetch.direct()
     )
-    page = next((page for page in public_pages if isinstance(page, Entities.PAGE) and page.is_public), None)
+    page = next(
+        (
+            page
+            for page in public_pages
+            if isinstance(page, Entities.PAGE)
+            and page.is_public
+            and not page.restricted_to
+        ),
+        None,
+    )
 
     if not page:
         abort(404)
@@ -738,9 +752,18 @@ def public(public_id: str) -> ResponseReturnValue:
 def public_image(public_id: str, asset_name: str) -> ResponseReturnValue:
     candidates = Entities.fetch(
         *database_get.public_pages(public_id),
-        request=Fetch.root(),
+        request=Fetch.direct(),
     )
-    page = next((candidate for candidate in candidates if isinstance(candidate, Entities.PAGE) and candidate.is_public), None)
+    page = next(
+        (
+            candidate
+            for candidate in candidates
+            if isinstance(candidate, Entities.PAGE)
+            and candidate.is_public
+            and not candidate.restricted_to
+        ),
+        None,
+    )
     if not page:
         abort(404)
 
@@ -766,12 +789,30 @@ def public_image(public_id: str, asset_name: str) -> ResponseReturnValue:
     return Response(content, mimetype=asset.content_type)
 
 
+def _page_has_public_files(page) -> bool:
+    for row in database_get.discoverable_file_rows():
+        if row.get("type") != "file" or not row.get("active", True):
+            continue
+        if row.get("page") == page.key or row.get("task_page") == page.key:
+            return True
+    return False
+
+
 def _apply_page_access_restrictions(page, form):
     admin_only = form.get("admin") in {"on", "true"}
     keys = [] if admin_only else form.getlist("group-key")
     groups = SubmittedReferenceResolver(authenticated_user(), *keys).many(
         keys, expected=Entities.USER_GROUP, action=Action.VIEW
     )
+    if admin_only or groups:
+        if page.is_public:
+            raise ValidationError(
+                "This page is public. Make it private before adding access restrictions."
+            )
+        if _page_has_public_files(page):
+            raise ValidationError(
+                "This page has public files. Make them private before adding access restrictions."
+            )
     page.groups = groups
     page.properties.restricted_to.materialize(admin_only=admin_only)
 

@@ -578,6 +578,8 @@ def plan_delete(
         builder.delete(entity, reason="delete-cascade")
         if kind == "page" and getattr(entity, "is_public", False):
             builder.invalidate_public_discovery(reason="public-page-delete")
+        elif kind == "file" and getattr(entity, "is_public", False):
+            builder.invalidate_public_discovery(reason="public-file-delete")
         elif kind == "category":
             builder.invalidate_public_discovery(reason="category-delete")
         if getattr(entity, "entity_kind", None) == "notification":

@@ -1,4 +1,4 @@
-{% macro public_nav(share=none, login_url=none) %}
+{% macro public_nav(share=none, login_url=none, download_url=none) %}
   <nav class="main-nav {{ styles.nav.bar.wrapper }}">
     <div class="{{ styles.nav.bar.contents }} max-w-5xl">
       <a class="{{ styles.nav.link }}" href="{{ url_for('home.home_page') }}">
@@ -18,27 +18,41 @@
              class="action-button inline-flex min-h-9 items-center gap-2 rounded-md bg-page-default px-3 py-1.5 text-sm font-semibold text-white"
              href="{{ login_url }}">Sign in</a>
         {% endif %}
-      {% elif share %}
-        <div class="relative ml-auto" data-role="public-share">
-          <button type="button"
-                  class="action-button inline-flex min-w-28 items-center justify-center gap-2 rounded-md px-3 py-1.5 text-sm font-semibold"
-                  data-role="share-button"
-                  data-share-url="{{ share.url }}"
-                  aria-label="Share this page">
-            {{ render_icon("share", "icon-lg") }}
-            <span data-role="share-label">Share</span>
-          </button>
-          <div class="absolute right-0 top-full z-20 mt-2 hidden w-72 rounded-md bg-white p-3 shadow-lg"
-               data-role="share-fallback">
-            <label class="block text-sm font-semibold text-slate-900" for="public-share-url">Copy this page link</label>
-            <input id="public-share-url"
-                   class="form-input mt-2 w-full"
-                   type="text"
-                   readonly
-                   value="{{ share.url }}"
-                   data-role="share-url">
-          </div>
-          <span class="sr-only" aria-live="polite" data-role="share-status"></span>
+      {% elif share or download_url %}
+        <div class="ml-auto flex items-center gap-2">
+          {% if download_url %}
+            <a href="{{ download_url }}"
+               data-role="public-download"
+               class="action-button inline-flex min-h-9 items-center justify-center gap-2 rounded-md px-3 py-1.5 text-sm font-semibold"
+               aria-label="Download {{ share.title if share else 'file' }}"
+               title="Download">
+              {{ render_icon("download", "icon-lg") }}
+              <span class="hidden sm:inline">Download</span>
+            </a>
+          {% endif %}
+          {% if share %}
+            <div class="relative" data-role="public-share">
+              <button type="button"
+                      class="action-button inline-flex min-w-28 items-center justify-center gap-2 rounded-md px-3 py-1.5 text-sm font-semibold"
+                      data-role="share-button"
+                      data-share-url="{{ share.url }}"
+                      aria-label="Share this {{ share.kind or 'page' }}">
+                {{ render_icon("share", "icon-lg") }}
+                <span data-role="share-label">Share</span>
+              </button>
+              <div class="absolute right-0 top-full z-20 mt-2 hidden w-72 rounded-md bg-white p-3 shadow-lg"
+                   data-role="share-fallback">
+                <label class="block text-sm font-semibold text-slate-900" for="public-share-url">Copy this {{ share.kind or 'page' }} link</label>
+                <input id="public-share-url"
+                       class="form-input mt-2 w-full"
+                       type="text"
+                       readonly
+                       value="{{ share.url }}"
+                       data-role="share-url">
+              </div>
+              <span class="sr-only" aria-live="polite" data-role="share-status"></span>
+            </div>
+          {% endif %}
         </div>
       {% endif %}
     </div>

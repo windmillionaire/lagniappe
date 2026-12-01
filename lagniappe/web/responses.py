@@ -582,8 +582,99 @@ def new_model_task(model_task: models.ModelTask) -> tuple[str, int]:
 # --- File Responses ---
 
 
+def _public_file_settings_context(file: models.File) -> dict[str, object]:
+    from lagniappe.core.definitions import Fetch
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.site import public_pages
+
+    owner_page = file.owner_page
+    if (
+        owner_page
+        and owner_page.properties.categories.keys
+        and not owner_page.properties.categories.is_set
+    ):
+        loaded = Entities.fetch_one(owner_page.key, request=Fetch.direct())
+        if isinstance(loaded, Entities.PAGE):
+            owner_page = loaded
+    categories = owner_page.categories if owner_page else ()
+    return {
+        "settings": file.public_settings,
+        "images": [],
+        "directory_categories": [
+            {"id": category.urlsafe_key, "name": category.name}
+            for category in sorted(
+                categories,
+                key=lambda category: category.name.casefold(),
+            )
+        ],
+        "site_indexing": public_pages.runtime_settings()[
+            "PUBLIC_PAGE_INDEXING"
+        ],
+        "site_image": f"/images/logo-512x512.png?v={CONFIG.BUILD_ID}",
+    }
+
+
 def file_page(file: models.File) -> tuple[str, int]:
-    return render_template("files/file.html", file=file), 200
+    public_context = (
+        _public_file_settings_context(file)
+        if file.is_publishable and file.allowed(Action.PUBLISH)
+        else None
+    )
+    return render_template(
+        "files/file.html",
+        file=file,
+        public_context=public_context,
+    ), 200
+
+
+def file_visibility_settings(file: models.File) -> tuple[str, int]:
+    return entity_response(
+        (
+            get_template_attribute("files/preview.html", "file_visibility_settings")(
+                file,
+                _public_file_settings_context(file),
+            ),
+            200,
+        ),
+        file,
+    )
+
+
+def public_file(file: models.File) -> Response:
+    from lagniappe.core.tools.email.notifications.links import absolute_url
+    from lagniappe.core.tools.site import public_pages
+
+    canonical_url = absolute_url(
+        url_for("files.public", public_id=file.public_id)
+    )
+    content_url = url_for("files.public_content", public_id=file.public_id)
+    public_content_url = absolute_url(content_url)
+    download_url = (
+        None
+        if file.is_artifact
+        else url_for("files.public_download", public_id=file.public_id)
+    )
+    indexing = public_pages.runtime_settings()["PUBLIC_PAGE_INDEXING"]
+    metadata = public_pages.file_metadata(
+        file,
+        canonical_url=canonical_url,
+        site_image_url=absolute_url(
+            f"/images/logo-512x512.png?v={CONFIG.BUILD_ID}"
+        ),
+        public_content_url=public_content_url,
+        indexing=indexing,
+    )
+    response = make_response(
+        render_template(
+            "public/file.html",
+            file=file,
+            metadata=metadata,
+            content_url=content_url,
+            download_url=download_url,
+        )
+    )
+    response.headers["X-Robots-Tag"] = str(metadata["robots"])
+    return response
 
 
 def file_info(file: models.File) -> tuple[str, int]:

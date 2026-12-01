@@ -166,6 +166,9 @@ class FileProperties(_CommonProperties):
     task: file_related.AttachedTask
     task_page: file_related.TaskPage
     restricted_to: common_entity.RestrictedTo
+    public_id: common_entity.PublicID
+    is_public: page_public.PageIsPublic
+    public_settings: page_public.PublicSettings
     report_user: file_related.ReportUser
     extract: file_options.Extract
     summarize: file_options.Summarize

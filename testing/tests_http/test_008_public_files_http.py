@@ -1,0 +1,386 @@
+"""Offline HTTP tests for public File publishing, permissions, serving, and restriction guards."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+from flask_wtf.csrf import generate_csrf
+from google.cloud import datastore
+
+from lagniappe.core.definitions import Action
+from lagniappe.core.definitions.asset import FileAsset
+from lagniappe.core.entities import Entities
+from lagniappe.core.tools.database import assets as database_assets
+from lagniappe.core.tools.database import get as database_get
+from lagniappe.core.tools.files.constants import ARTIFACT_MIMETYPE
+from lagniappe.core.tools.site import public_pages as public_page_service
+from lagniappe.web import app as flask_app
+from lagniappe.web import auth as web_auth
+from lagniappe.web.routes.files import main as file_routes
+from lagniappe.web.routes.pages import main as page_routes
+from testing.utility.test_entities import TestEntities
+
+
+pytestmark = pytest.mark.http
+
+
+def _make_key(kind: str, entity_id: int) -> datastore.Key:
+    return datastore.Key(kind, entity_id, project="test-project")
+
+
+def _make_actor(
+    *,
+    is_admin: bool = False,
+    is_public: bool = False,
+    can_publish: bool = False,
+    page_key: datastore.Key | None = None,
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        is_authenticated=True,
+        is_active=True,
+        is_admin=is_admin,
+        is_owner=is_admin,
+        is_public=is_public,
+        key=_make_key("users", 1),
+        page=SimpleNamespace(key=page_key or _make_key("instances", 999)),
+        can_publish=can_publish,
+        permissions={"models": "PUBLISH" if can_publish else "EDIT"},
+        groups=[],
+        db={},
+        access=lambda *_args, **_kwargs: False,
+    )
+
+
+def _wire_page_and_file(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    mimetype: str = ARTIFACT_MIMETYPE,
+    filename: str = "timeline.html",
+    content: bytes = b"<h1>Hello</h1><script>void 0</script>",
+    restricted: bool = False,
+    via_task: bool = False,
+    page_can_publish: bool = True,
+    page_can_edit: bool = True,
+):
+    TestEntities.initialize(Entities)
+    page = TestEntities.get("PAGE", {"name": "Secret Owner Page"})
+    page._key = _make_key("instances", 101)
+    if restricted:
+        page.db["restricted_to"] = ["admin"]
+
+    def page_allowed(self, action, user=None):
+        if action is Action.PUBLISH:
+            return page_can_publish
+        if action is Action.EDIT:
+            return page_can_edit
+        return True
+
+    monkeypatch.setattr(type(page), "allowed", page_allowed)
+    page.properties.categories._value = []
+
+    task = None
+    if via_task:
+        task = TestEntities.get("TASK", {"name": "Owner Task"})
+        task._key = _make_key("instances", 102)
+        task.db["page"] = page.key
+        task.properties.page._value = page
+
+    file = TestEntities.get("FILE", {"name": "Interactive Timeline"})
+    file._key = _make_key("files", 201)
+    file.mimetype = mimetype
+    file.filename = filename
+    if via_task and task is not None:
+        file.db["task"] = task.key
+        file.db["task_page"] = page.key
+        file.properties.task._value = task
+        file.properties.task_page._value = page
+    else:
+        file.db["page"] = page.key
+        file.properties.page._value = page
+
+    asset = FileAsset(
+        {"size": len(content), "path": f"files/{filename}", "visibility": "private"},
+        name="file",
+        entity=file,
+    )
+    monkeypatch.setattr(asset, "get", lambda: content)
+    monkeypatch.setattr(
+        type(file),
+        "get_asset",
+        lambda self, name: asset if name == "file" else None,
+    )
+    return page, task, file, asset
+
+
+def test_file_and_task_allowed_preserve_publish_without_downgrading_to_edit(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    page, task, file, _asset = _wire_page_and_file(
+        monkeypatch,
+        via_task=True,
+        page_can_publish=False,
+        page_can_edit=True,
+    )
+    editor = _make_actor(can_publish=False)
+    assignee = _make_actor(can_publish=False, page_key=_make_key("instances", 555))
+    assert task is not None
+    task.db["assigned_to"] = assignee.page.key
+
+    # Editors and task assignees can EDIT, but MUST NOT pass Action.PUBLISH.
+    assert task.allowed(Action.EDIT, user=editor) is True
+    assert task.allowed(Action.PUBLISH, user=editor) is False
+    assert task.allowed(Action.EDIT, user=assignee) is True
+    assert task.allowed(Action.PUBLISH, user=assignee) is False
+    assert file.allowed(Action.EDIT, user=editor) is True
+    assert file.allowed(Action.PUBLISH, user=editor) is False
+    assert file.allowed(Action.PUBLISH, user=assignee) is False
+
+    # Public users cannot publish even if page allows PUBLISH.
+    monkeypatch.setattr(type(page), "allowed", lambda self, action, user=None: True)
+    public_actor = _make_actor(is_public=True, can_publish=True)
+    assert file.allowed(Action.PUBLISH, user=public_actor) is False
+
+    # Publisher on owning Page passes Action.PUBLISH on both Task and File.
+    publisher = _make_actor(can_publish=True)
+    assert task.allowed(Action.PUBLISH, user=publisher) is True
+    assert file.allowed(Action.PUBLISH, user=publisher) is True
+
+    # Unattached/report-only files cannot be published.
+    orphan = TestEntities.get("FILE", {"name": "Report Attachment"})
+    orphan.db["report_user"] = _make_key("users", 1)
+    assert orphan.allowed(Action.PUBLISH, user=_make_actor(is_admin=True)) is False
+
+
+def test_restricted_entities_and_public_visibility_are_mutually_exclusive(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+):
+    page, _task, file, _asset = _wire_page_and_file(
+        monkeypatch,
+        restricted=True,
+        page_can_publish=True,
+    )
+    actor = _make_actor(is_admin=True, can_publish=True)
+    monkeypatch.setattr(web_auth, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(file_routes, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(page_routes, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(file_routes, "abort_public_user_action", lambda: None)
+
+    with http_client.session_transaction() as sess, flask_app.test_request_context("/"):
+        csrf_token = generate_csrf()
+        from flask import session as req_session
+
+        sess["csrf_token"] = req_session["csrf_token"]
+    csrf_headers = {"X-CSRFToken": csrf_token}
+
+    # 1. Restricted file cannot be published (422).
+    monkeypatch.setattr(
+        web_auth,
+        "_load_request_context",
+        lambda *args, **kwargs: (actor, file),
+    )
+    resp = http_client.put(
+        "/files/file-key/visibility",
+        data={"visibility": "public"},
+        headers=csrf_headers,
+    )
+    assert resp.status_code == 422
+    assert "restricted" in resp.get_data(as_text=True).lower()
+    assert file.is_public is False
+
+    # 2. Restricted page cannot be published (422).
+    monkeypatch.setattr(
+        web_auth,
+        "_load_request_context",
+        lambda *args, **kwargs: (actor, page),
+    )
+    resp_page = http_client.put(
+        "/pages/page-key/visibility",
+        data={"visibility": "public"},
+        headers=csrf_headers,
+    )
+    assert resp_page.status_code == 422
+    assert "restricted" in resp_page.get_data(as_text=True).lower()
+    assert page.is_public is False
+
+    # 3. Restricting a public page returns 422.
+    page.db.pop("restricted_to", None)
+    page.db["public"] = True
+    monkeypatch.setattr(database_get, "discoverable_file_rows", lambda: [])
+    resp_restrict_page = http_client.put(
+        "/pages/page-key/view-access",
+        data={"admin": "on"},
+        headers=csrf_headers,
+    )
+    assert resp_restrict_page.status_code == 422
+    assert "private" in resp_restrict_page.get_data(as_text=True).lower()
+
+    # 4. Restricting a page that owns a public file returns 422.
+    page.db["public"] = False
+    file.db["public"] = True
+    monkeypatch.setattr(
+        database_get,
+        "discoverable_file_rows",
+        lambda: [{"type": "file", "active": True, "page": page.key}],
+    )
+    resp_restrict_files = http_client.put(
+        "/pages/page-key/view-access",
+        data={"admin": "on"},
+        headers=csrf_headers,
+    )
+    assert resp_restrict_files.status_code == 422
+    assert "public files" in resp_restrict_files.get_data(as_text=True).lower()
+
+    # 5. Moving a public file onto a restricted page returns 422.
+    restricted_target = TestEntities.get("PAGE", {"name": "Restricted Target"})
+    restricted_target._key = _make_key("instances", 303)
+    restricted_target.db["restricted_to"] = ["admin"]
+    monkeypatch.setattr(
+        web_auth,
+        "_load_request_context",
+        lambda *args, **kwargs: (actor, file),
+    )
+    monkeypatch.setattr(
+        file_routes.SubmittedReferenceResolver,
+        "one",
+        lambda self, *_args, **_kwargs: restricted_target,
+    )
+    resp_move = http_client.put(
+        "/files/file-key/update",
+        data={"owner-control": "true", "owner-key": "restricted-target-key"},
+        headers=csrf_headers,
+    )
+    assert resp_move.status_code == 422
+    assert "private" in resp_move.get_data(as_text=True).lower()
+
+
+def test_public_artifact_serving_sandbox_headers_and_no_owner_leakage(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+):
+    html = b"<style>h1{color:teal}</style><h1>Artifact</h1><script>void 0</script>"
+    page, _task, file, _asset = _wire_page_and_file(
+        monkeypatch,
+        mimetype=ARTIFACT_MIMETYPE,
+        filename="sandbox.html",
+        content=html,
+    )
+    file.db["public"] = True
+    file.db["public_id"] = "art123"
+    file.db["active"] = True
+
+    monkeypatch.setattr(database_get, "public_files", lambda pid: [file] if pid == "art123" else [])
+    monkeypatch.setattr(Entities, "fetch", lambda *items, **kwargs: list(items))
+    monkeypatch.setattr(
+        public_page_service,
+        "runtime_settings",
+        lambda: {"PUBLIC_PAGE_INDEXING": True},
+    )
+
+    view = http_client.get("/files/public/art123")
+    assert view.status_code == 200
+    body = view.get_data(as_text=True)
+    assert 'src="/files/public/art123/content"' in body
+    assert 'sandbox="allow-scripts"' in body
+    assert 'referrerpolicy="no-referrer"' in body
+    assert 'data-role="public-download"' not in body
+    assert "Secret Owner Page" not in body
+    assert view.headers["X-Robots-Tag"] == "index, follow"
+
+    content_resp = http_client.get("/files/public/art123/content")
+    assert content_resp.status_code == 200
+    assert content_resp.data == html
+    assert content_resp.content_type == "text/html; charset=utf-8"
+    policy = content_resp.headers["Content-Security-Policy"].split("; ")
+    assert "sandbox allow-scripts" in policy
+    assert "default-src 'none'" in policy
+    assert "frame-ancestors 'self'" in policy
+    assert content_resp.headers["Referrer-Policy"] == "no-referrer"
+    assert content_resp.headers["Cache-Control"] == "no-store"
+
+    # Artifacts are view-only on public routes.
+    assert http_client.get("/files/public/art123/download").status_code == 404
+
+    # Fail closed if owner page becomes restricted.
+    page.db["restricted_to"] = ["admin"]
+    assert http_client.get("/files/public/art123").status_code == 404
+    assert http_client.get("/files/public/art123/content").status_code == 404
+
+
+def test_public_pdf_range_streaming_download_robots_and_directory_discovery(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+):
+    pdf_bytes = b"%PDF-1.7\n" + (b"0123456789" * 20)
+    page, _task, file, _asset = _wire_page_and_file(
+        monkeypatch,
+        mimetype="application/pdf",
+        filename="guide.pdf",
+        content=pdf_bytes,
+    )
+    file.db["public"] = True
+    file.db["public_id"] = "pdf456"
+    file.db["active"] = True
+
+    monkeypatch.setattr(database_get, "public_files", lambda pid: [file] if pid == "pdf456" else [])
+    monkeypatch.setattr(Entities, "fetch", lambda *items, **kwargs: list(items))
+    monkeypatch.setattr(
+        public_page_service,
+        "runtime_settings",
+        lambda: {"PUBLIC_PAGE_INDEXING": True},
+    )
+    monkeypatch.setattr(
+        database_assets,
+        "download_file",
+        lambda path, visibility, start=None, end=None: (
+            pdf_bytes[start : end + 1]
+            if start is not None and end is not None
+            else pdf_bytes
+        ),
+    )
+
+    view = http_client.get("/files/public/pdf456")
+    assert view.status_code == 200
+    html = view.get_data(as_text=True)
+    assert 'data-widget="PDFPreview"' in html
+    assert 'data-url="/files/public/pdf456/content"' in html
+    assert 'href="/files/public/pdf456/download"' in html
+    assert 'meta name="pdf-worker-src"' in html
+    assert "Secret Owner Page" not in html
+
+    head_resp = http_client.head("/files/public/pdf456/content")
+    assert head_resp.status_code == 200
+    assert head_resp.headers["Accept-Ranges"] == "bytes"
+    assert head_resp.headers["Content-Length"] == str(len(pdf_bytes))
+
+    range_resp = http_client.get(
+        "/files/public/pdf456/content",
+        headers={"Range": "bytes=0-15"},
+    )
+    assert range_resp.status_code == 206
+    assert range_resp.data == pdf_bytes[:16]
+    assert range_resp.headers["Content-Range"] == f"bytes 0-15/{len(pdf_bytes)}"
+
+    download_resp = http_client.get("/files/public/pdf456/download")
+    assert download_resp.status_code == 200
+    assert download_resp.data == pdf_bytes
+    assert download_resp.headers["Content-Disposition"] == 'attachment; filename="guide.pdf"'
+
+    # robots.txt allows /files/public/ and directory snapshot includes the public file.
+    robots = public_page_service.robots_text(
+        True, sitemap_url="https://example.test/sitemap.xml"
+    )
+    assert "Allow: /files/public/" in robots
+
+    monkeypatch.setattr(database_get, "discoverable_page_rows", lambda: [])
+    monkeypatch.setattr(database_get, "discoverable_file_rows", lambda: [file])
+    snapshot = public_page_service.public_directory_snapshot()
+    assert len(snapshot["groups"]) == 1
+    assert snapshot["groups"][0]["name"] == "Public Files"
+    assert snapshot["groups"][0]["pages"][0]["path"] == "/files/public/pdf456"
+
+    # Restricted owner page excludes file from directory snapshot.
+    page.db["restricted_to"] = ["admin"]
+    restricted_snapshot = public_page_service.public_directory_snapshot()
+    assert restricted_snapshot["groups"] == []

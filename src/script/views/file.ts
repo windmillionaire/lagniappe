@@ -5,11 +5,13 @@ import type { ViewRoot } from "./base/shell.ts";
 
 export default class File extends Entity {
 	declare _previewExpanded: boolean;
+	declare _settingsObserver: MutationObserver | null;
 
 	constructor(node: ViewRoot) {
 		super(node);
 		this._defaultTabId = node.dataset.defaultTab || "info";
 		this._previewExpanded = false;
+		this._settingsObserver = null;
 		this._handleFileClick = this._handleFileClick.bind(this);
 		this._handleKeydown = this._handleKeydown.bind(this);
 		this._syncPreviewExpand = this._syncPreviewExpand.bind(this);
@@ -20,6 +22,18 @@ export default class File extends Entity {
 		this.elt.addEventListener("click", this._handleFileClick);
 		this.elt.addEventListener("mobile-resize", this._syncPreviewExpand);
 		document.addEventListener("keydown", this._handleKeydown);
+		const preview = this.previewTab;
+		if (preview && typeof MutationObserver !== "undefined") {
+			this._settingsObserver = new MutationObserver(() => {
+				this._syncPreviewExpand();
+			});
+			this._settingsObserver.observe(preview, {
+				attributes: true,
+				attributeFilter: ["data-visible"],
+				subtree: true,
+				childList: true,
+			});
+		}
 		this._syncPreviewExpand();
 	}
 
@@ -48,8 +62,12 @@ export default class File extends Entity {
 	_syncPreviewExpand(activeTabId?: string | Event | null) {
 		const tabName = typeof activeTabId === "string" ? activeTabId : null;
 		const preview = this.previewTab;
+		const settingsOpen =
+			preview?.querySelector<HTMLElement>("[data-widget='DocumentSettings']")
+				?.dataset.visible === "true";
 		const isPreview = Boolean(
 			preview &&
+				!settingsOpen &&
 				(tabName ? tabName === "preview" : preview.dataset.visible === "true"),
 		);
 
@@ -169,6 +187,8 @@ export default class File extends Entity {
 	}
 
 	destroy() {
+		this._settingsObserver?.disconnect();
+		this._settingsObserver = null;
 		document.body.classList.remove("editor-focus-mode");
 		this.elt.removeEventListener("click", this._handleFileClick);
 		this.elt.removeEventListener("mobile-resize", this._syncPreviewExpand);

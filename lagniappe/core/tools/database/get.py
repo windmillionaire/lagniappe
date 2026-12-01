@@ -300,6 +300,24 @@ def all_files() -> Iterator[Entity]:
     return Query(KINDS.files).fetch_iter()
 
 
+def public_files(public_id: str) -> list[Entity]:
+    """Fetch file records matching a public_id."""
+    return (
+        Query(KINDS.files)
+        .filter(Filter().eq("public_id", public_id))
+        .fetch_all()
+    )
+
+
+def discoverable_file_rows() -> list[Entity]:
+    """Fetch candidate public file rows; callers enforce active/file/settings."""
+    return (
+        Query(KINDS.files)
+        .filter(Filter().eq("public", True))
+        .fetch_all()
+    )
+
+
 def all_users() -> Iterator[Entity]:
     """Iterate over all user entities."""
     return Query(KINDS.users).fetch_iter()

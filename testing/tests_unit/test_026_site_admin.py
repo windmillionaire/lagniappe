@@ -272,6 +272,11 @@ def test_public_directory_snapshot_groups_safe_metadata_and_avoids_documents(
         lambda: ["candidate"],
     )
     monkeypatch.setattr(
+        public_pages.database_get,
+        "discoverable_file_rows",
+        lambda: [],
+    )
+    monkeypatch.setattr(
         public_pages.Entities,
         "fetch",
         lambda *_rows, request: fetch_requests.append(request) or pages,
@@ -346,6 +351,7 @@ def test_public_directory_snapshot_orders_pinned_pages_and_groups_first(monkeypa
         ),
     ]
     monkeypatch.setattr(public_pages.database_get, "discoverable_page_rows", lambda: ["row"])
+    monkeypatch.setattr(public_pages.database_get, "discoverable_file_rows", lambda: [])
     monkeypatch.setattr(public_pages.Entities, "fetch", lambda *_rows, request: pages)
     monkeypatch.setattr(public_pages, "runtime_settings", lambda: {"PUBLIC_PAGE_INDEXING": True})
 

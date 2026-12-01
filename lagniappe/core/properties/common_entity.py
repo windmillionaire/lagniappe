@@ -501,11 +501,15 @@ class PublicID(DBProperty[str]):
         return self._create_public_id()
 
     def _create_public_id(self) -> str:
+        lookup = (
+            database_get.public_files
+            if getattr(self.entity, "entity_kind", None) == "file"
+            else database_get.public_pages
+        )
         unique_id = False
         while not unique_id:
             new_id = short_uuid()
-            entity = database_get.public_pages(new_id)
-            if not entity:
+            if not lookup(new_id):
                 unique_id = new_id
 
         self._write_db_value(unique_id)

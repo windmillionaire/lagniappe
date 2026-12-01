@@ -6,11 +6,6 @@ import { FormWidget, type FormWidgetSettings } from "./base/formWidget.ts";
 
 const PUBLIC_DIRECTORY_ROOT = "__public_pages__";
 
-const VISIBILITY = {
-	public: "This page is public. It can be viewed at this URL: ",
-	private: "This page is private.",
-};
-
 interface PublicDocumentSettings {
 	allow_indexing?: boolean;
 	title?: string;
@@ -34,11 +29,23 @@ interface DirectoryCategory {
 export class DocumentSettings extends FormWidget {
 	constructor(attributes: FormWidgetSettings) {
 		super(attributes);
+		const labelTitle = this.entityLabel === "file" ? "File" : "Page";
 		this.messages = {
-			submit: "Update Public Page",
+			submit: `Update Public ${labelTitle}`,
 			submitting: "Updating",
 			submitted: "Updated",
 		};
+	}
+
+	get entityLabel(): "page" | "file" {
+		return this.target?.dataset.entityLabel === "file" ? "file" : "page";
+	}
+
+	get defaultDirectoryLabel(): string {
+		return (
+			this.target?.dataset.directoryDefaultLabel ||
+			(this.entityLabel === "file" ? "Public Files" : "Public Pages")
+		);
 	}
 
 	get publicSettings(): PublicDocumentSettings {
@@ -89,15 +96,20 @@ export class DocumentSettings extends FormWidget {
 	get statusElement() {
 		const status = document.createElement("p");
 		status.className = "font-base font-semibold text-base-dark";
+		const label = this.entityLabel;
 		if (this.url) {
 			const a = document.createElement("a");
 			a.dataset.kind = this.kind;
 			a.className = STYLES.link.default;
 			a.href = this.url;
 			a.textContent = this.url;
-			status.append(`${VISIBILITY.public}`, a, ".");
+			status.append(
+				`This ${label} is public. It can be viewed at this URL: `,
+				a,
+				".",
+			);
 		} else {
-			status.textContent = VISIBILITY.private;
+			status.textContent = `This ${label} is private.`;
 		}
 		return status;
 	}
@@ -136,11 +148,14 @@ export class DocumentSettings extends FormWidget {
 		heading.className = "font-semibold text-base-dark";
 		heading.textContent = "Public discovery and sharing preview";
 
+		const label = this.entityLabel;
+		const isFile = label === "file";
+
 		const siteState = document.createElement("p");
 		siteState.className = "text-sm text-base-medium";
 		siteState.textContent =
 			this.target?.dataset.siteIndexing === "true"
-				? "Site discovery is on. This page can opt out or choose how it is grouped in the public directory."
+				? `Site discovery is on. This ${label} can opt out or choose how it is grouped in the public directory.`
 				: "Site discovery is off. These settings will be ready if it is enabled later.";
 
 		const marker = document.createElement("input");
@@ -149,7 +164,7 @@ export class DocumentSettings extends FormWidget {
 		marker.value = "true";
 
 		const indexing = primitives.checkbox({
-			label: "Allow this page to appear in search results",
+			label: `Allow this ${label} to appear in search results`,
 			name: "allow-indexing",
 			value: "true",
 			checked: settings.allow_indexing !== false,
@@ -160,7 +175,7 @@ export class DocumentSettings extends FormWidget {
 			label: "Public title (optional)",
 			name: "public-title",
 			value: settings.title || "",
-			placeholder: "Uses the page name when blank",
+			placeholder: `Uses the ${label} name when blank`,
 			kind: this.kind,
 		});
 		const titleInput = title.querySelector("input");
@@ -170,7 +185,9 @@ export class DocumentSettings extends FormWidget {
 			label: "Public description (optional)",
 			name: "public-description",
 			value: settings.description || "",
-			placeholder: "Uses an excerpt from the document when blank",
+			placeholder: isFile
+				? "Uses the file summary when blank"
+				: "Uses an excerpt from the document when blank",
 			rows: 3,
 			kind: this.kind,
 		});
@@ -190,7 +207,7 @@ export class DocumentSettings extends FormWidget {
 			},
 			options: [
 				{
-					label: "Public Pages",
+					label: this.defaultDirectoryLabel,
 					value: PUBLIC_DIRECTORY_ROOT,
 					selected: !settings.directory_category,
 				},
@@ -207,8 +224,9 @@ export class DocumentSettings extends FormWidget {
 		this.destroyables.push(directoryCategorySelect);
 		const categoryGuidance = document.createElement("p");
 		categoryGuidance.className = "text-sm text-base-medium";
-		categoryGuidance.textContent =
-			"Choosing a category publishes that category name in the directory. Only categories already attached to this page are available.";
+		categoryGuidance.textContent = isFile
+			? "Choosing a category publishes that category name in the directory. Only categories already attached to this file's page are available."
+			: "Choosing a category publishes that category name in the directory. Only categories already attached to this page are available.";
 
 		const directoryOrder = primitives.input({
 			label: "Public directory order (optional)",

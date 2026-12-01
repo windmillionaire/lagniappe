@@ -104,6 +104,16 @@ def _file_response(asset, mimetype):
     return responses.file_response(content, mimetype, accept_ranges=True)
 
 
+def serve_file_asset(
+    asset: FileAsset, mimetype: str | None
+) -> ResponseReturnValue:
+    """Serve a FileAsset with HEAD metadata, Range 206, and large-asset redirect support."""
+    resolved_type = mimetype or asset.content_type or "application/octet-stream"
+    if request.method == "HEAD":
+        return _asset_metadata_response(asset, resolved_type)
+    return _file_response(asset, resolved_type)
+
+
 @assets.route("<key>/<name>", methods=["GET", "HEAD"])
 @permission(requested=Action.VIEW)
 def get_image(
@@ -132,8 +142,6 @@ def get_image(
     elif isinstance(asset, FileAsset):
         if isinstance(entity, Entities.FILE) and entity.is_artifact:
             return responses.not_found("Content not found")
-        if request.method == "HEAD":
-            return _asset_metadata_response(asset, entity.mimetype)
-        return _file_response(asset, entity.mimetype)
+        return serve_file_asset(asset, entity.mimetype)
 
     return responses.error("Unsupported asset type")
