@@ -126,7 +126,7 @@ CSP = "; ".join(
 
 ARTIFACT_CSP = "; ".join(
     (
-        "sandbox allow-scripts",
+        "sandbox allow-scripts allow-forms allow-downloads",
         "default-src 'none'",
         "script-src 'unsafe-inline'",
         "script-src-attr 'none'",

@@ -387,9 +387,10 @@ def test_interactive_preview_requires_file_access_and_has_its_own_sandbox(monkey
     assert preview.data == html
     assert preview.content_type == "text/html; charset=utf-8"
     policy = preview.headers["Content-Security-Policy"].split("; ")
-    assert "sandbox allow-scripts" in policy
+    assert "sandbox allow-scripts allow-forms allow-downloads" in policy
     assert "default-src 'none'" in policy
     assert "script-src 'unsafe-inline'" in policy
+    assert "form-action 'none'" in policy
     assert "frame-ancestors 'self'" in policy
     assert preview.headers["Cache-Control"] == "no-store"
     assert preview.headers["Referrer-Policy"] == "no-referrer"

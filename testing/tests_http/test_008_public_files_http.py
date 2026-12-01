@@ -282,7 +282,7 @@ def test_public_artifact_serving_sandbox_headers_and_no_owner_leakage(
     assert view.status_code == 200
     body = view.get_data(as_text=True)
     assert 'src="/files/public/art123/content"' in body
-    assert 'sandbox="allow-scripts"' in body
+    assert 'sandbox="allow-scripts allow-forms allow-downloads"' in body
     assert 'referrerpolicy="no-referrer"' in body
     assert 'data-role="public-download"' not in body
     assert "Secret Owner Page" not in body
@@ -293,8 +293,9 @@ def test_public_artifact_serving_sandbox_headers_and_no_owner_leakage(
     assert content_resp.data == html
     assert content_resp.content_type == "text/html; charset=utf-8"
     policy = content_resp.headers["Content-Security-Policy"].split("; ")
-    assert "sandbox allow-scripts" in policy
+    assert "sandbox allow-scripts allow-forms allow-downloads" in policy
     assert "default-src 'none'" in policy
+    assert "form-action 'none'" in policy
     assert "frame-ancestors 'self'" in policy
     assert content_resp.headers["Referrer-Policy"] == "no-referrer"
     assert content_resp.headers["Cache-Control"] == "no-store"

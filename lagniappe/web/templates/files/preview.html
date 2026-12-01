@@ -55,7 +55,7 @@
       <iframe data-widget="FilePreview"
               data-visible="false"
               src="{{ url_for('files.artifact_preview', key=file.urlsafe_key) }}"
-              sandbox="allow-scripts"
+              sandbox="allow-scripts allow-forms allow-downloads"
               referrerpolicy="no-referrer"
               title="{{ file.name }}"
               loading="lazy"
