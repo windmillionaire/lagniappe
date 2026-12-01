@@ -25,13 +25,19 @@ from lagniappe.core.definitions import (
 )
 from lagniappe.core import exceptions
 from lagniappe.web.auth import permission, require_ai_access
+from lagniappe.web import deferred_document_ai
 from lagniappe.web import responses
 
 from . import projects
 
 
+def _project_view_fingerprint(project, _user):
+    doc_ai = deferred_document_ai.document_ai_fingerprint(project)
+    return f"{project.fingerprint}:{doc_ai}" if doc_ai else project.fingerprint
+
+
 @projects.route("/<key>", methods=["GET"])
-@permission(Resource.PROJECT, Action.VIEW)
+@permission(Resource.PROJECT, Action.VIEW, fingerprint=_project_view_fingerprint)
 def view(
     key: str, **kwargs: Unpack[EntityContext[models.Project]]
 ) -> ResponseReturnValue:

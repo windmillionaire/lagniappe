@@ -1,11 +1,20 @@
-import type { Range } from "@tiptap/core";
 import { FormController } from "../../../forms/controller.ts";
-import { STYLES } from "../../../generated/styles.mjs";
+import { createIcon } from "../../../shared/icons.ts";
 import { request } from "../../../shared/request.ts";
 import { buttons } from "../../buttons.ts";
 import { primitives } from "../../primitives.ts";
-
+import type { DocumentAIStartResponse } from "../aiStatus.ts";
 import type { Toolbar } from "../toolbar.ts";
+
+function newOperationId(): string {
+	if (
+		typeof crypto !== "undefined" &&
+		typeof crypto.randomUUID === "function"
+	) {
+		return crypto.randomUUID().replace(/-/g, "");
+	}
+	return `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
+}
 
 class GenerateText {
 	declare submitButton: HTMLButtonElement;
@@ -19,11 +28,12 @@ class GenerateText {
 	declare target: HTMLFormElement;
 	declare prompt: HTMLTextAreaElement;
 	declare selectedTextInput: HTMLInputElement;
+	declare selectionChip: HTMLDivElement;
+	declare selectionChipText: HTMLSpanElement;
 	declare appendRadio: HTMLInputElement | null;
-	declare replaceSelectionRadio: HTMLInputElement | null;
+	declare replaceRadio: HTMLInputElement | null;
 	declare html: HTMLElement[];
 	declare form: FormController;
-	declare _capturedRange: Range | null;
 	declare _onKeydown: (event: KeyboardEvent) => void;
 
 	constructor(toolbar: Toolbar) {
@@ -33,20 +43,20 @@ class GenerateText {
 		this.endpoints = toolbar.endpoints;
 		this.name = "generateText" as const;
 		this.messages = {
-			prompt: "Please describe the text you'd like to generate.",
+			prompt: "Please describe what you'd like AI to write or edit.",
 			submit: "Generate",
-			submitting: "Thinking...",
-			submitted: "Text Generated",
+			submitting: "Starting…",
+			submitted: "Started",
 		};
 		this.submitButton = buttons.submit({
 			kind: "editor",
 		});
 
-		this.usedWithEditor = true;
-		this._onSelectionUpdate = this._onSelectionUpdate.bind(this);
+		this.usedWithEditor = false;
 		this._onKeydown = this._handleKeydown.bind(this);
 		this._active = false;
-		this._capturedRange = null;
+		this.appendRadio = null;
+		this.replaceRadio = null;
 	}
 
 	get active() {
@@ -58,65 +68,98 @@ class GenerateText {
 		if (value) {
 			this._captureSelection();
 			this.prompt.focus();
-			this.toolbar.editor.on("selectionUpdate", this._onSelectionUpdate);
 		} else {
-			this.toolbar.editor.off("selectionUpdate", this._onSelectionUpdate);
 			this.toolbar.editor.commands.clearSelectionHighlight();
-			this._capturedRange = null;
 		}
 	}
 
-	_onSelectionUpdate() {
-		if (this._active) {
-			this.toolbar.editor.commands.setSelectionHighlight();
-			this._captureSelection();
+	_editorHasContent(): boolean {
+		return this.editor.getText().trim().length > 0;
+	}
+
+	_setMode(mode: "append" | "replace") {
+		if (this.appendRadio) this.appendRadio.checked = mode === "append";
+		if (this.replaceRadio) this.replaceRadio.checked = mode === "replace";
+	}
+
+	_clearSelectionContext() {
+		this.selectedTextInput.value = "";
+		this.selectionChip.hidden = true;
+		this.selectionChipText.textContent = "";
+		this.toolbar.editor.commands.clearSelectionHighlight();
+		this.prompt.placeholder = this.toolbar.document.draftOnly
+			? "Describe the HTML content to generate for this form..."
+			: "Ask AI to write or edit...";
+		if (!this.toolbar.document.draftOnly && this._editorHasContent()) {
+			this._setMode("append");
 		}
 	}
 
 	_captureSelection() {
 		const { from, to } = this.editor.state.selection;
 		const hasSelection = from !== to;
-		this._capturedRange = { from, to };
 
-		// Update radio button selection based on whether text is selected
 		if (hasSelection) {
-			if (this.appendRadio) this.appendRadio.checked = false;
-			if (this.replaceSelectionRadio) this.replaceSelectionRadio.checked = true;
-
-			const selectedText = this.editor.state.doc.textBetween(from, to, " ");
-			this.selectedTextInput.value = selectedText;
-
-			// Update placeholder to be more contextual
+			const selectedText = this.editor.state.doc
+				.textBetween(from, to, " ")
+				.trim();
 			if (selectedText.length > 0) {
-				this.prompt.placeholder = `Describe how to modify the selected text: "${
-					selectedText.length > 50
-						? `${selectedText.substring(0, 50)}...`
-						: selectedText
-				}"`;
+				this.toolbar.editor.commands.setSelectionHighlight();
+				this.selectedTextInput.value = selectedText;
+				const preview =
+					selectedText.length > 60
+						? `${selectedText.substring(0, 60)}…`
+						: selectedText;
+				this.selectionChipText.textContent = `Focusing on: "${preview}"`;
+				this.selectionChip.hidden = false;
+				this.prompt.placeholder = `Describe how to edit "${preview}"...`;
+				this._setMode("replace");
+				return;
 			}
-		} else {
-			if (this.appendRadio) this.appendRadio.checked = true;
-			if (this.replaceSelectionRadio)
-				this.replaceSelectionRadio.checked = false;
-			this.selectedTextInput.value = "";
-			this.prompt.placeholder = "Describe the text you want to generate...";
+		}
+
+		this._clearSelectionContext();
+		if (!this.toolbar.document.draftOnly) {
+			this._setMode(this._editorHasContent() ? "append" : "replace");
 		}
 	}
 
 	init() {
-		this.toolbar.editor.commands.setSelectionHighlight();
-
 		this.target = this.toolbar.element.appendChild(
 			document.createElement("form"),
 		);
 		this.target.className = `mt-4 hidden flex-col gap-2 rounded-md bg-slate-200 p-4 group-data-[open-form="generateText"]/toolbar:flex`;
 		this.target.dataset.option = this.name;
 
+		// Optional selection context chip
+		this.selectionChip = document.createElement("div");
+		this.selectionChip.dataset.role = "selection-context";
+		this.selectionChip.hidden = true;
+		this.selectionChip.className =
+			"flex items-center gap-2 rounded-md border border-base-light bg-white px-2.5 py-1 text-xs text-base-dark";
+		this.selectionChipText = document.createElement("span");
+		this.selectionChipText.className = "min-w-0 flex-1 truncate";
+		const clearSelectionBtn = document.createElement("button");
+		clearSelectionBtn.type = "button";
+		clearSelectionBtn.dataset.role = "clear-selection-context";
+		clearSelectionBtn.setAttribute("aria-label", "Clear selection focus");
+		clearSelectionBtn.title = "Clear selection focus";
+		clearSelectionBtn.className =
+			"inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-slate-200";
+		clearSelectionBtn.appendChild(createIcon("x", "icon-xs"));
+		clearSelectionBtn.addEventListener("click", () => {
+			this._clearSelectionContext();
+			this.prompt.focus();
+		});
+		this.selectionChip.append(this.selectionChipText, clearSelectionBtn);
+
 		// Prompt textarea
 		this.prompt = primitives.textarea({
 			name: "prompt",
 			rows: 3,
-			placeholder: "Describe the text you want to generate...",
+			placeholder: this.toolbar.document.draftOnly
+				? "Describe the HTML content to generate for this form..."
+				: "Ask AI to write or edit...",
 		});
 
 		// Hidden input for selected text
@@ -125,13 +168,69 @@ class GenerateText {
 		this.selectedTextInput.name = "selected_text";
 		this.selectedTextInput.value = "";
 
-		const insertModeOptions = this._createInsertModeOptions();
+		// Compact footer with optional 2-way mode pill + Generate button
+		const footer = document.createElement("div");
+		footer.className =
+			"flex flex-col gap-2 pt-1 sm:flex-row sm:items-center sm:justify-between";
 
-		this.html = [this.prompt, this.selectedTextInput, insertModeOptions];
+		if (this.toolbar.document.draftOnly) {
+			const hiddenMode = document.createElement("input");
+			hiddenMode.type = "hidden";
+			hiddenMode.name = "mode";
+			hiddenMode.value = "replace";
+			footer.appendChild(hiddenMode);
+		} else {
+			footer.appendChild(this._createModeToggle());
+		}
+
+		this.submitButton.classList.add("sm:w-auto", "sm:px-5");
+		footer.appendChild(this.submitButton);
+
+		this.html = [
+			this.selectionChip,
+			this.prompt,
+			this.selectedTextInput,
+			footer,
+		];
 
 		this.form = new FormController(this);
 		this.form.init();
 		this.target.addEventListener("keydown", this._onKeydown);
+	}
+
+	_createModeToggle() {
+		const group = document.createElement("div");
+		group.dataset.role = "edit-mode";
+		group.setAttribute("role", "radiogroup");
+		group.setAttribute("aria-label", "AI edit mode");
+		group.className =
+			"inline-flex w-fit rounded-md border border-base-light bg-white p-0.5 text-xs font-semibold shadow-2xs";
+
+		const options: Array<{ value: "append" | "replace"; label: string }> = [
+			{ value: "append", label: "Append" },
+			{ value: "replace", label: "Edit document" },
+		];
+
+		for (const option of options) {
+			const label = document.createElement("label");
+			label.className =
+				"cursor-pointer rounded px-2.5 py-1 text-base-medium transition-colors has-[:checked]:bg-kind-default has-[:checked]:text-white";
+			const input = document.createElement("input");
+			input.type = "radio";
+			input.name = "mode";
+			input.value = option.value;
+			input.checked = option.value === "append";
+			input.className = "sr-only";
+			const text = document.createElement("span");
+			text.textContent = option.label;
+			label.append(input, text);
+			group.appendChild(label);
+
+			if (option.value === "append") this.appendRadio = input;
+			else this.replaceRadio = input;
+		}
+
+		return group;
 	}
 
 	_handleKeydown(event: KeyboardEvent) {
@@ -144,161 +243,55 @@ class GenerateText {
 		this.editor.commands.focus();
 	}
 
-	_createInsertModeOptions() {
-		const optionsContainer = document.createElement("div");
-		optionsContainer.dataset.role = "insert-mode";
-		optionsContainer.className = STYLES.editor.toolbar.optionPanel;
-
-		const optionsHeader = optionsContainer.appendChild(
-			document.createElement("h3"),
-		);
-		optionsHeader.className = STYLES.editor.toolbar.optionHeader;
-		optionsHeader.textContent = "Insert Mode";
-
-		const processing = optionsContainer.appendChild(
-			document.createElement("div"),
-		);
-		processing.dataset.role = "insert-mode";
-		processing.className = `${STYLES.upload.context}`;
-
-		const insertOptions = [
-			{ value: "append", text: "Append to end of document", checked: true },
-			{ value: "replace", text: "Replace entire document" },
-			{ value: "prepend", text: "Prepend to beginning" },
-			{ value: "quote-top", text: "Add as quote at top" },
-			{ value: "cursor", text: "Insert at cursor position" },
-			{ value: "replace-selection", text: "Replace selected text" },
-		];
-
-		insertOptions.forEach((option) => {
-			processing.appendChild(
-				primitives.radio({
-					name: "insert_mode",
-					value: option.value,
-					label: option.text,
-					checked: option.checked || false,
-				}),
-			);
-		});
-
-		// Store references to radio buttons for selection handling
-		this.appendRadio = processing.querySelector<HTMLInputElement>(
-			'input[name="insert_mode"][value="append"]',
-		);
-		this.replaceSelectionRadio = processing.querySelector<HTMLInputElement>(
-			'input[name="insert_mode"][value="replace-selection"]',
-		);
-
-		return optionsContainer;
-	}
-
 	async submit(submitter: HTMLButtonElement | HTMLInputElement | null) {
 		const endpoint = this.endpoints?.generateText;
 		if (!endpoint) return;
-		if (!this.prompt.value) {
+		if (!this.prompt.value.trim()) {
 			this.form.showError(this.messages.prompt);
 			return;
 		}
 
 		if (submitter) submitter.disabled = true;
 
-		const formData = new FormData(this.target);
-		formData.append("role", submitter?.dataset?.role || "generate");
+		try {
+			await this.toolbar.flushDocumentBeforeAI();
 
-		const response = await request.post<{ markup: string }>(endpoint, formData);
+			const formData = new FormData(this.target);
+			formData.set("role", submitter?.dataset?.role || "generate");
+			formData.set("operation-id", newOperationId());
+			if (this.toolbar.document.draftOnly) {
+				formData.set("existing_content", this.editor.getHTML());
+			}
 
-		if (submitter) submitter.disabled = false;
+			const response = await request.post<DocumentAIStartResponse>(
+				endpoint,
+				formData,
+				{ replaceErrorPage: false },
+			);
 
-		if (response?.ok && response.markup) {
-			const insertMode = formData.get("insert_mode") || "replace";
-			this._addText(response.markup, insertMode);
-		} else if (response?.error) {
-			this.form.showError(response.error);
+			if (
+				(response?.ok && response.deferred) ||
+				(response?.status === 409 && response.already_running)
+			) {
+				this.reset();
+				await this.toolbar.closeForm(this.name);
+				this.toolbar.aiStatus?.start(response, "text");
+			} else if (response?.error) {
+				this.form.showError(response.error);
+			} else if (response?.message) {
+				this.form.showError(response.message);
+			}
+		} finally {
+			if (submitter) submitter.disabled = false;
+			this.form.resetSubmitButton();
 		}
-	}
-
-	_selectionRange() {
-		const highlight = this.editor.commands.getSelectionHighlightRange();
-		if (highlight) return highlight;
-
-		const { from, to } = this._capturedRange ?? this.editor.state.selection;
-		if (from !== to) {
-			return { from, to };
-		}
-
-		return null;
-	}
-
-	_addText(html: string, insertMode: FormDataEntryValue = "replace") {
-		const highlightedRange =
-			insertMode === "replace-selection" ? this._selectionRange() : null;
-		const cursorRange = insertMode === "cursor" ? this._capturedRange : null;
-		this.editor.commands.clearSelectionHighlight();
-
-		const chain = this.editor.chain().focus();
-
-		switch (insertMode) {
-			case "replace":
-				chain.setContent(html).run();
-				break;
-			case "append":
-				chain
-					.command(({ commands }) => {
-						commands.focus("end");
-						const isEmpty = this.editor.getJSON().content?.length === 0;
-						const spacing = isEmpty ? "" : "<p></p>";
-						return commands.insertContent(`${spacing}${html}`);
-					})
-					.run();
-				break;
-			case "prepend":
-				chain
-					.command(({ commands }) => {
-						commands.focus("start");
-						const isEmpty = this.editor.getJSON().content?.length === 0;
-						const spacing = isEmpty ? "" : "<p></p>";
-						return commands.insertContent(`${html}${spacing}`);
-					})
-					.run();
-				break;
-			case "quote-top":
-				chain
-					.command(({ commands }) => {
-						commands.focus("start");
-						return commands.insertContent(
-							`<blockquote>${html}</blockquote><p></p>`,
-						);
-					})
-					.run();
-				break;
-			case "cursor":
-				if (cursorRange) {
-					chain.insertContentAt(cursorRange, html).run();
-				} else {
-					chain.insertContent(html).run();
-				}
-				break;
-			case "replace-selection":
-				if (highlightedRange) {
-					chain.insertContentAt(highlightedRange, html).run();
-				} else {
-					chain.insertContent(html).run();
-				}
-				break;
-			default:
-				chain.setContent(html).run();
-		}
-
-		this.toolbar.toggleForm(this.name);
 	}
 
 	reset() {
 		this.prompt.value = "";
-		this.prompt.placeholder = "Describe the text you want to generate...";
-		this.selectedTextInput.value = "";
-		if (this.appendRadio && this.replaceSelectionRadio) {
-			this.appendRadio.checked = true;
-			this.replaceSelectionRadio.checked = false;
+		this._clearSelectionContext();
+		if (!this.toolbar.document.draftOnly) {
+			this._setMode(this._editorHasContent() ? "append" : "replace");
 		}
 		this.form.resetSubmitButton();
 	}

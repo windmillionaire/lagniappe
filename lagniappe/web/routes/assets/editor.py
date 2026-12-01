@@ -9,18 +9,15 @@ if TYPE_CHECKING:
     from typing import Unpack
 
 from flask import request, abort, get_template_attribute
-from flask_login import current_user
 
 from lagniappe.core.definitions.asset import ImageAsset
-from lagniappe.core.definitions import AI, Action, Fetch
+from lagniappe.core.definitions import AI, Action, DeferredJobType, Fetch
 from lagniappe.core.properties.form_special import HTML
 from lagniappe.core.entities import Entities
 from lagniappe.core import exceptions
-from lagniappe.core.tools.ai import images as ai_images
-from lagniappe.core.tools.ai import references as ai_references
-from lagniappe.core.tools.ai import text as ai_text
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools import document_history
+from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
 from lagniappe.core.tools.files.html import sanitize_form_content_html
 from lagniappe.core.tools.forms.definitions import (
     definition_for,
@@ -34,6 +31,7 @@ from lagniappe.web.auth import (
     permission,
     require_ai_access,
 )
+from lagniappe.web import deferred_document_ai
 from lagniappe.web import responses
 from lagniappe.web import direct_uploads
 
@@ -171,20 +169,23 @@ def add_document_image(
         content = request.form.get("content", "").strip()
         if not user_prompt and not content:
             return responses.error("please describe the image you'd like to generate")
-
-        if isinstance(entity, Entities.PAGE):
-            page_details: dict[str, object] = entity.to_ai(user=current_user)
-        else:
-            page_details = {"document": content}
-
-        try:
-            prompt = ai_images.page_image_generation_prompt(
-                user_prompt=user_prompt,
-                page_details=page_details,
-            )
-            file = ai_images.generate_ai_image(prompt)
-        except exceptions.AIException as e:
-            return responses.error(str(e), exception=e)
+        visibility = request.form.get("visibility", "private")
+        if not field and not isinstance(entity, (Entities.PAGE, Entities.PROJECT)):
+            return responses.error("field is required")
+        if field and isinstance(entity, (Entities.PAGE, Entities.TASK)):
+            image_field = entity.properties.submission.fields.get(field)
+            if not isinstance(image_field, HTML):
+                return responses.error("field is unavailable")
+        return deferred_document_ai.start_document_ai_job(
+            entity,
+            authenticated_user(),
+            kind="image",
+            prompt=user_prompt,
+            existing_content=content,
+            field=field,
+            visibility=visibility,
+            operation_id=request.form.get("operation-id"),
+        )
     else:
         abort_public_user_action()
         file = request.files.get("add-image") or direct_uploads.direct_upload_file(
@@ -238,28 +239,76 @@ def generate_text(
         request=Fetch.direct(),
     )
 
-    user_prompt = request.form.get("prompt") or ""
+    user_prompt = (request.form.get("prompt") or "").strip()
+    if not user_prompt:
+        return responses.error("Please describe the text you'd like to generate.")
+
     field = request.values.get("field")
+    if isinstance(entity, Entities.FORM) and not field:
+        return responses.error("field is required")
+    if not isinstance(entity, (Entities.FORM, Entities.PAGE, Entities.PROJECT)):
+        return responses.error("text generation is not available for this document")
 
-    try:
-        context_data = ai_text.document_generation_context(
-            entity,
-            user=authenticated_user(),
-            field=field,
-        )
-    except exceptions.ValidationError as e:
-        return responses.error(str(e))
+    raw_mode = (
+        request.form.get("mode")
+        or request.form.get("insert_mode")
+        or ("replace" if isinstance(entity, Entities.FORM) else "append")
+    ).strip()
+    mode = "replace" if raw_mode in {"replace", "replace-selection"} else "append"
 
-    if selected_text := request.form.get("selected_text"):
-        context_data["selected_text"] = selected_text.strip()
+    return deferred_document_ai.start_document_ai_job(
+        entity,
+        authenticated_user(),
+        kind="text",
+        prompt=user_prompt,
+        mode=mode,
+        selected_text=request.form.get("selected_text"),
+        existing_content=request.form.get("existing_content"),
+        field=field,
+        operation_id=request.form.get("operation-id"),
+    )
 
-    prompt = ai_text.text_generation_prompt(user_prompt, context_data)
-    try:
-        markdown = ai_text.generate_ai_text(prompt)
-    except exceptions.AIException as e:
-        return responses.error(str(e), exception=e)
 
-    return responses.document_html(ai_references.render_ai_markdown(markdown))
+@assets.route("<key>/document/ai/<job_key>", methods=["GET"])
+@permission(requested=Action.EDIT, no_store=True)
+def document_ai_result(
+    key: str,
+    job_key: str,
+    **kwargs: Unpack[
+        EntityContext[models.Form | models.Page | models.Project | models.Task]
+    ],
+) -> ResponseReturnValue:
+    entity = load_route_entity(
+        kwargs["entity"],
+        request=Fetch.direct(),
+    )
+    job = Entities.fetch_one(job_key, request=Fetch.direct())
+    if (
+        not isinstance(job, Entities.DEFERRED_JOB)
+        or job.job_type != DeferredJobType.DOCUMENT_AI.value
+    ):
+        abort(404)
+    target_ref = (job.inputs or {}).get("target") or {}
+    if not isinstance(target_ref, dict) or target_ref.get("id") != entity.urlsafe_key:
+        abort(404)
+    statuses = DeferredJobs.statuses([job.urlsafe_key], authenticated_user())
+    status = statuses[0] if statuses else None
+    result = dict(job.result or {}) if job.status == "succeeded" else {}
+    return responses.json_response(
+        {
+            "status": status,
+            "result": {
+                "kind": result.get("kind"),
+                "mode": result.get("mode"),
+                "field": result.get("field"),
+                "markup": result.get("markup"),
+                "src": result.get("src"),
+                "applied": bool(result.get("applied")),
+            }
+            if result
+            else None,
+        }
+    )
 
 
 @assets.route("<key>/document/history", methods=["GET"])

@@ -177,15 +177,11 @@ class EditorAddImage:
 class EditorGenerateTextMode(Enum):
     REPLACE_DOCUMENT = "replace"
     APPEND_TO_DOCUMENT = "append"
-    PREPEND_TO_DOCUMENT = "prepend"
-    ADD_AS_QUOTE = "quote-top"
-    ADD_AT_CURSOR = "cursor"
-    REPLACE_SELECTION = "replace-selection"
 
     def set(self, form):
-        radio = form.locator(f'input[value="{self.value}"]')
-        expect(radio).to_be_visible()
-        radio.check()
+        label = form.locator(f'label:has(input[name="mode"][value="{self.value}"])')
+        expect(label).to_be_visible()
+        label.click()
 
 
 class EditorGenerateText:

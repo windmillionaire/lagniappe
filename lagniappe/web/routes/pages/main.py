@@ -44,6 +44,7 @@ from lagniappe.web.ai_display import auto_execute_site_enabled
 from lagniappe.web import responses
 from lagniappe.web import direct_uploads
 from lagniappe.web import deferred_autofill
+from lagniappe.web import deferred_document_ai
 from lagniappe.web import experiments
 
 from . import pages
@@ -69,7 +70,8 @@ def _load_page_settings_relations(page, *, restrictions=False):
 
 def _page_view_fingerprint(page, user):
     """Empty-notes discovery changes initial HTML, not the Page's content revision."""
-    base = f"{deferred_autofill.form_fingerprint(page, user)}:{int(page.has_notes)}"
+    doc_ai = deferred_document_ai.document_ai_fingerprint(page)
+    base = f"{deferred_autofill.form_fingerprint(page, user)}:{int(page.has_notes)}:{doc_ai}"
     if getattr(page, "user", None):
         return f"{base}:{int(auto_execute_site_enabled())}"
     return base

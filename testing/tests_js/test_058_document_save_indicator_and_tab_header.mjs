@@ -46,15 +46,28 @@ test("test_document_toolbar_save_status_transitions_and_draft_omission", async (
 
 		toolbar.setSaveState("dirty");
 		assert.equal(status.hidden, false);
-		assert.equal(status.textContent, "Unsaved");
+		assert.ok(status.textContent.includes("Unsaved"));
+		assert.ok(
+			status.querySelector(".hidden.sm\\:inline"),
+			"Unsaved label should collapse on mobile screens",
+		);
 
 		toolbar.setSaveState("saving");
-		assert.equal(status.textContent, "Saving…");
+		assert.equal(status.querySelector("[data-icon='spinner']") !== null, true);
+		assert.ok(status.textContent.includes("Saving…"));
+		assert.ok(
+			status.querySelector(".hidden.sm\\:inline"),
+			"Saving label should collapse on mobile screens",
+		);
 
 		toolbar.setSaveState("saved");
 		assert.equal(status.dataset.saveState, "saved");
 		assert.equal(status.querySelector("[data-icon='check']") !== null, true);
 		assert.ok(status.textContent.includes("Saved"));
+		assert.ok(
+			status.querySelector(".hidden.sm\\:inline"),
+			"Saved label should collapse to icon-only on mobile screens",
+		);
 
 		toolbar.setSaveState("offline");
 		assert.equal(status.dataset.saveState, "offline");

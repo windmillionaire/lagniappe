@@ -417,16 +417,22 @@ def _public_page_settings_context(page):
 
 
 def page(page: models.Page, focus_task: models.Task | None = None) -> tuple[str, int]:
+    from lagniappe.web.deferred_document_ai import active_operation as active_document_ai
+
     public_context = (
         _public_page_settings_context(page)
         if page.allowed(Action.PUBLISH)
         else None
+    )
+    document_ai_operation = active_document_ai(
+        page, auth.authenticated_user() if current_user.is_authenticated else None
     )
     return render_template(
         "pages/page.html",
         page=page,
         focus_task=focus_task,
         public_context=public_context,
+        document_ai_operation=document_ai_operation,
     ), 200
 
 
@@ -534,11 +540,16 @@ def category_info(category: models.Category) -> tuple[str, int]:
 
 
 def project_view(project: models.Project) -> tuple[str, int]:
+    from lagniappe.web.deferred_document_ai import active_operation as active_document_ai
+
     tasks_index = SimpleNamespace(
         table=project.index().table,
         is_filter=False,
         route=url_for("projects.tasks", key=project.urlsafe_key),
         append=None,
+    )
+    document_ai_operation = active_document_ai(
+        project, auth.authenticated_user() if current_user.is_authenticated else None
     )
     return (
         render_template(
@@ -548,6 +559,7 @@ def project_view(project: models.Project) -> tuple[str, int]:
             poll_channel="tasks",
             poll_revision=channel_revisions(("tasks",), auth.authenticated_user())["tasks"],
             entity_revision=project.fingerprint,
+            document_ai_operation=document_ai_operation,
         ),
         200,
     )

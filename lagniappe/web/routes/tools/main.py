@@ -44,7 +44,11 @@ from . import tools
 @logged_in
 def cancel_generation(job_key: str) -> ResponseReturnValue:
     job = Entities.fetch_one(job_key, request=Fetch.direct())
-    if not isinstance(job, Entities.DEFERRED_JOB) or job.job_type not in {"autofill", DeferredJobType.REPORT_AI.value}:
+    if not isinstance(job, Entities.DEFERRED_JOB) or job.job_type not in {
+        "autofill",
+        DeferredJobType.REPORT_AI.value,
+        DeferredJobType.DOCUMENT_AI.value,
+    }:
         abort(404)
     if job.job_type == "autofill":
         target = Entities.fetch_one(((job.inputs or {}).get("target") or {}).get("id"), request=Fetch.direct())
@@ -59,6 +63,31 @@ def cancel_generation(job_key: str) -> ResponseReturnValue:
         was_cancelled = bool(statuses and statuses[0]["status"] in {"cancelled", "superseded"})
         return responses.json_response({"status": statuses[0] if statuses else None,
             "message": "Autofill cancelled. Saved answers and files were kept." if was_cancelled else "Autofill has already finished or applied its results."})
+    if job.job_type == DeferredJobType.DOCUMENT_AI.value:
+        target = Entities.fetch_one(
+            ((job.inputs or {}).get("target") or {}).get("id"),
+            request=Fetch.direct(),
+        )
+        if not isinstance(
+            target,
+            (Entities.PAGE, Entities.PROJECT, Entities.FORM, Entities.TASK),
+        ) or not target.allowed(Action.EDIT, user=current_user):
+            abort(403)
+        if request.form.get("operation-id") != job.idempotency_key:
+            abort(409, description="This generation control is stale. Refresh before trying again.")
+        DeferredJobs.cancel(job)
+        statuses = DeferredJobs.statuses([job_key], authenticated_user())
+        was_cancelled = bool(statuses and statuses[0]["status"] in {"cancelled", "superseded"})
+        return responses.json_response(
+            {
+                "status": statuses[0] if statuses else None,
+                "message": (
+                    "AI generation cancelled."
+                    if was_cancelled
+                    else "AI generation has already finished."
+                ),
+            }
+        )
     if (job.actor is None or job.actor.key != current_user.key) and not current_user.has_permission(Resource.SITE, Action.EDIT):
         abort(403)
     if request.form.get("operation-id") != job.idempotency_key:

@@ -183,7 +183,7 @@
           </div>
           {{ toggles('tabs', true) }}
         </div>
-        {% if render_document %}{{ document_tab(project) }}{% endif %}
+        {% if render_document %}{{ document_tab(project, document_ai_operation|default(none)) }}{% endif %}
         {{ project_tasks_tab(project, tasks_index) }}
       </div>
     </div>

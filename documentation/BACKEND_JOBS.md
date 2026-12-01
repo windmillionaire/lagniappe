@@ -1,7 +1,8 @@
 # Backend Deferred Jobs
 
 Deferred jobs provide one durable execution model for report generation and
-execution, Form changes, Page/Task autofill, file OCR, file summary, AI
+execution, Form changes, Page/Task autofill, editor document AI text/image
+generation (`document-ai`), file OCR, file summary, AI
 email handoff, and selected site work. Ingress, filter-cache maintenance,
 notification email, and scheduled task uncompletion use focused workflows.
 

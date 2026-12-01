@@ -1,5 +1,6 @@
 import type { ChainedCommands } from "@tiptap/core";
 import type { STYLES } from "../../generated/styles.mjs";
+import type { PollingCoordinator } from "../../shared/polling.ts";
 import type { SyncManager } from "../../shared/sync.ts";
 import type { FORM_REGISTRY, OPTION_REGISTRY } from "./options/registry.ts";
 
@@ -16,6 +17,10 @@ export interface EditorView {
 		| null;
 	syncReady?: Promise<EditorSyncManager | null> | null;
 	SyncManager?: EditorSyncManager | null;
+	PollingCoordinator?: Pick<PollingCoordinator, "subscribe" | "trigger"> | null;
+	ensureNotifications?(): Promise<{
+		upsertNotification?: (notification: unknown) => void;
+	} | null>;
 	reportStartupError?(
 		error: unknown,
 		target: HTMLElement,

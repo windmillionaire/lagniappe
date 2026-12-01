@@ -21,7 +21,7 @@
   </form>
 {% endmacro %}
 
-{% macro document_tab(page, public_context=None) %}
+{% macro document_tab(page, public_context=None, document_ai_operation=None) %}
   <div lp-component
        id="document"
        data-title="Document"
@@ -37,6 +37,7 @@
          data-readonly="{{ page.readonly|yesno }}"
          data-public-limited="{{ current_user.is_public|yesno }}"
          data-ai-create="{{ current_user.access(AI.CREATE)|yesno }}"
+         {% if document_ai_operation %}data-document-ai-operation='{{ document_ai_operation|tojson }}'{% endif %}
          lp-sync="{{ page.sync_ids.document.id }}"
          {% if page.sync_ids.document.fingerprint %}lp-fingerprint="{{ page.sync_ids.document.fingerprint }}"{% endif %}
          {% if page.db.get('document_history') %}data-history="true"{% endif %}></div>

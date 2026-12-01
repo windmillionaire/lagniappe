@@ -6,6 +6,7 @@ import { withTransition } from "../../shared/transitions.ts";
 import { debounce } from "../../shared/utilities.ts";
 import type { DocumentSaveState } from "../../types/sync.d.ts";
 import type { DropdownItem } from "../combobox/dropdown.ts";
+import { DocumentAIStatus } from "./aiStatus.ts";
 import {
 	type EditorDocumentAttributes,
 	TOOLBAR_MENUS,
@@ -26,6 +27,18 @@ type ToolbarDocument = EditorDocumentAttributes & {
 	editor: Editor | null;
 	container: HTMLElement;
 	draftOnly?: boolean;
+	syncId?: string | null;
+	_dirty?: boolean;
+	updateQueue?: Uint8Array[];
+	flush?: () => Promise<boolean>;
+	builder?: {
+		changeStatus?: {
+			polling?: Pick<
+				import("../../shared/polling.ts").PollingCoordinator,
+				"subscribe" | "trigger"
+			> | null;
+		} | null;
+	} | null;
 	addDraftImage?: (file: File) => string;
 	versions?: DocumentVersions;
 };
@@ -107,6 +120,7 @@ export class Toolbar {
 	>;
 	declare userManager: UserManager | null;
 	declare markdownPastePrompt: MarkdownPastePrompt | null;
+	declare aiStatus: DocumentAIStatus | null;
 	declare saveStatus: HTMLSpanElement | null;
 	declare _saveState: DocumentSaveState;
 
@@ -128,6 +142,7 @@ export class Toolbar {
 		this.active = null;
 		this.userManager = null;
 		this.markdownPastePrompt = null;
+		this.aiStatus = null;
 		this.saveStatus = null;
 		this._saveState = "idle";
 		this.editorState = debounce(
@@ -151,6 +166,8 @@ export class Toolbar {
 		this.element.className = `${STYLES.editor.toolbar.container[this.kind]} ${STYLES.editor.toolbar.iconContext}`;
 
 		this._createTools();
+		this.aiStatus = new DocumentAIStatus(this);
+		this.aiStatus.init();
 		this.markdownPastePrompt = new MarkdownPastePrompt(this);
 		this.markdownPastePrompt.init();
 		this.userManager = new UserManager(this);
@@ -163,17 +180,36 @@ export class Toolbar {
 		document.addEventListener("click", this.windowClick, { capture: true });
 	}
 
+	async flushDocumentBeforeAI() {
+		if (this.document.syncId) {
+			const hasPending =
+				this.document._dirty || (this.document.updateQueue?.length ?? 0) > 0;
+			if (hasPending) {
+				const syncManager = await (this.document.view?.ensureSyncManager?.() ??
+					this.document.view?.syncReady ??
+					this.document.view?.SyncManager);
+				await syncManager?.sendUpdates?.(true);
+			}
+			return;
+		}
+		await this.document.flush?.();
+	}
+
 	_windowClick(e: MouseEvent) {
 		const openForm = this.element.dataset.openForm;
 		if (!isFormCommand(openForm)) return;
 		if (this.document.view?.isDragging) return;
 		const target = e.target as Element | null;
-		const editorSurface =
-			this.document.container?.contains(target) ||
-			this.editor.view.dom.contains(target);
-		if (editorSurface && !target?.closest("[role='listbox'], #modal")) {
-			const form = this.forms[openForm];
-			form && !form.usedWithEditor && this.toggleForm(openForm);
+		if (!target) return;
+		if (
+			this.element.contains(target) ||
+			target.closest("[role='listbox'], #modal")
+		) {
+			return;
+		}
+		const form = this.forms[openForm];
+		if (form && !form.usedWithEditor) {
+			this.toggleForm(openForm);
 		}
 	}
 
@@ -374,31 +410,50 @@ export class Toolbar {
 		el.dataset.saveState = state;
 		if (state === "idle") {
 			el.hidden = true;
+			el.removeAttribute("title");
+			el.removeAttribute("aria-label");
 			el.replaceChildren();
 			return;
 		}
 		el.hidden = false;
 		if (state === "saved") {
+			el.title = "Saved";
+			el.setAttribute("aria-label", "Saved");
 			const icon = document.createElement("span");
 			setIcon(icon, "check", "icon-xs");
 			const label = document.createElement("span");
+			label.className = "hidden sm:inline";
 			label.textContent = "Saved";
 			el.replaceChildren(icon, label);
 			return;
 		}
 		if (state === "saving") {
+			el.title = "Saving…";
+			el.setAttribute("aria-label", "Saving…");
+			const icon = document.createElement("span");
+			setIcon(icon, "spinner", "icon-xs");
+			icon.classList.add("sm:hidden");
 			const label = document.createElement("span");
+			label.className = "hidden sm:inline";
 			label.textContent = "Saving…";
-			el.replaceChildren(label);
+			el.replaceChildren(icon, label);
 			return;
 		}
 		if (state === "dirty") {
+			el.title = "Unsaved";
+			el.setAttribute("aria-label", "Unsaved");
+			const dot = document.createElement("span");
+			dot.className = "size-2 rounded-full bg-base-medium sm:hidden";
+			dot.setAttribute("aria-hidden", "true");
 			const label = document.createElement("span");
+			label.className = "hidden sm:inline";
 			label.textContent = "Unsaved";
-			el.replaceChildren(label);
+			el.replaceChildren(dot, label);
 			return;
 		}
 		if (state === "offline") {
+			el.title = "Saved offline";
+			el.setAttribute("aria-label", "Saved offline");
 			const icon = document.createElement("span");
 			setIcon(icon, "offline", "icon-xs");
 			const prefix = document.createElement("span");
@@ -409,6 +464,8 @@ export class Toolbar {
 			el.replaceChildren(icon, prefix, label);
 			return;
 		}
+		el.title = "Retrying…";
+		el.setAttribute("aria-label", "Retrying…");
 		const icon = document.createElement("span");
 		setIcon(icon, "offline", "icon-xs");
 		const label = document.createElement("span");
@@ -419,7 +476,7 @@ export class Toolbar {
 	_toolAllowed(tool: ToolbarTool) {
 		if (
 			this.document.draftOnly &&
-			["documentHistory", "toggleFocus", "generateText"].includes(tool.command)
+			["documentHistory", "toggleFocus"].includes(tool.command)
 		)
 			return false;
 		if (this.publicLimited && tool.command === "addImage") return false;
@@ -488,6 +545,7 @@ export class Toolbar {
 		this._destroyed = true;
 		this.editorState.cancel?.();
 		this.toggleForm.cancel?.();
+		this.aiStatus?.destroy();
 		this.markdownPastePrompt?.destroy();
 		Object.values(this.forms).forEach((form) => {
 			if (form.destroy) form.destroy();

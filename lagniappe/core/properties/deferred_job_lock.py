@@ -41,6 +41,7 @@ class Scope(DBProperty[str]):
 
     AUTOFILL_FORM = "form-autofill"
     FORM_CHANGE = "form-change"
+    DOCUMENT_AI = "document-ai"
 
     @staticmethod
     def identifier(target: Entity | str | None, scope: str = AUTOFILL_FORM) -> str | None:

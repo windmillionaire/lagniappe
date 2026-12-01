@@ -279,9 +279,13 @@ or modal owners.
 4. Creates a `UserManager` (for collaborative mode)
 5. Binds delegated submit handler, editor click/key listeners, and document capture-click dismissal for toolbar forms
 
-`Ctrl-K` / `Cmd-K` opens the link form while focus is inside the editor. Editor
-click-away closes forms like `addLink`; the toolbar checks `Core.isDragging`
-before closing so drag-selection does not immediately dismiss the form.
+`Ctrl-K` / `Cmd-K` opens the link form while focus is inside the editor. Clicking or tapping outside the toolbar closes non-persistent forms (`addLink`, `addImage`, `addYouTube`, `generateText`, `pinVersion`); the toolbar checks `Core.isDragging` before closing so drag-selection does not immediately dismiss the form. Forms that stay open alongside editor interaction (`setColor`, `setFontFamily`, `setImage`) opt out via `usedWithEditor = true`.
+
+On narrow (`< sm`) viewports, the fullscreen toggle is hidden and the live save indicator collapses steady-state labels (`Saved`, `Saving…`, `Unsaved`) to compact icons/dots so the sticky toolbar stays within two rows.
+
+### Deferred Document AI (`aiStatus.ts`)
+
+Both `generateText` (simplified to a prompt with a 2-way **Append** / **Edit document** toggle plus an optional selection-focus chip, or direct HTML replacement in Form Builder drafts) and `addImage` (AI image generation) queue `document-ai` deferred jobs. Submitting flushes pending local edits, resets and closes the form immediately, and displays a compact status badge below the toolbar (`DocumentAIStatus`) showing phase, elapsed time, and **Cancel**. Collaborative Pages and Projects persist updates server-side via CRDT (auto-pinning a `"Before AI edit"` version on replacement) and pull live updates through `SyncManager`; Form Builder drafts fetch the completed payload from `/assets/<key>/document/ai/<job_key>` and apply it directly to the draft editor.
 
 ### Option and Form Registries (`options/registry.ts`)
 

@@ -219,7 +219,7 @@
           {{ toggles('tabs', false) }}
         </div>
         {{ info_tab(page, is_owner_page, is_admin_viewer, is_owner_viewer, view_permissions, is_own_page, can_view_user_settings) }}
-        {% if render_document %}{{ document_tab(page, public_context) }}{% endif %}
+        {% if render_document %}{{ document_tab(page, public_context, document_ai_operation|default(none)) }}{% endif %}
         {{ task_tab(page) }}
         {% if render_files %}{{ files_tab(page) }}{% endif %}
       </div>

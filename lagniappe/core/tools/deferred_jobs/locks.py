@@ -48,6 +48,7 @@ def _target_key(target: Entity | str) -> str:
 
 
 AUTOFILL_FORM_LOCK_SCOPE = Scope.AUTOFILL_FORM
+DOCUMENT_AI_LOCK_SCOPE = Scope.DOCUMENT_AI
 
 
 def deferred_job_lock_key(target: Entity | str, scope: str = AUTOFILL_FORM_LOCK_SCOPE) -> Key | None:

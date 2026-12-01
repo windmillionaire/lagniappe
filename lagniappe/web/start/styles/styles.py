@@ -106,12 +106,11 @@ STYLES = {
 				"default": "group/toolbar mt-4 border-base-light/50 bg-base-bg"
 			},
 			"divider": "mx-1 hidden h-6 w-px bg-base-light/50 md:block md:first:hidden md:last:hidden",
-			"section": "flex flex-row flex-wrap items-center gap-2",
-			"saveStatus": "editor-save-status inline-flex h-8 shrink-0 items-center gap-1 px-1 text-xs font-medium text-base-medium whitespace-nowrap",
+			"section": "flex flex-row flex-wrap items-center gap-1.5 sm:gap-2",
+			"saveStatus": "editor-save-status ml-auto inline-flex h-8 shrink-0 items-center gap-1 px-0.5 sm:px-1 text-xs font-medium text-base-medium whitespace-nowrap",
 			"tool": "grid size-8 place-items-center rounded-md bg-white outline outline-base-light/50 shadow-sm",
-			"menu": "flex min-h-8 w-fit flex-row items-center gap-1 rounded-md bg-white outline outline-base-light/50 px-2 py-1 text-center text-base font-semibold shadow-sm",
+			"menu": "flex min-h-8 w-fit flex-row items-center gap-0.5 sm:gap-1 rounded-md bg-white outline outline-base-light/50 px-1.5 sm:px-2 py-1 text-center text-base font-semibold shadow-sm",
 			"optionHeader": "text-lg font-bold pt-2 text-kind-default pb-1",
-			"optionPanel": "outline rounded-md px-4 pb-4 flex flex-col bg-white outline-base-light mt-2",
 			"markdownPrompt": "mt-4 hidden flex-col gap-2 rounded-md border border-file-light bg-file-bg p-4 data-[active=true]:flex",
 			"markdownPromptMessage": "text-sm text-base-default",
 			"markdownPromptActions": "flex flex-col gap-2 sm:flex-row",
@@ -568,7 +567,6 @@ STYLES = {
 	"upload": {
 		"options": "outline rounded-md px-4 pb-4 flex flex-col gap-4 bg-white outline-base-light",
 		"processing": "pt-4 border-t border-base-light/50 flex flex-col gap-2 bg-white",
-		"context": "pt-4 border-t border-base-light/50 flex flex-col gap-2 outline-base-light bg-white",
 		"contextRow": "flex flex-col sm:flex-row gap-3",
 		"header": "text-lg font-bold pt-2 pb-1 text-kind-default",
 		"dropzone": "relative flex min-h-24 w-full cursor-pointer select-none flex-col items-center justify-center gap-2 rounded-md border-2 border-dashed border-base-light bg-white p-3 text-center text-sm text-base-medium italic transition-colors hover:border-kind-default hover:bg-kind-bg",
