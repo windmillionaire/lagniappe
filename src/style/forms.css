@@ -779,3 +779,104 @@ button[lp-select]:disabled {
 		font-size: 0.875rem;
 	}
 }
+
+/* ==========================================================================
+   STICKY FORM FOOTER
+   ========================================================================== */
+
+/* @style form.footer.container */
+.form-footer {
+	--form-footer-bg: white;
+	--form-footer-pad-x: 0;
+	--form-footer-pad-b: 0.75rem;
+	--form-footer-radius: 0;
+
+	bottom: 0;
+	container-name: form-footer;
+	container-type: scroll-state;
+	margin-top: -0.75rem;
+	position: sticky;
+	z-index: 20;
+
+	&:not(
+			:has(
+				> .form-footer-inner
+					> :not([data-visible="false"]):not([hidden]):not(.hidden)
+			)
+		) {
+		display: none;
+	}
+}
+
+/* @style form.footer.container */
+form.bg-kind-bg > .form-footer,
+form.bg-note-bg > .form-footer {
+	--form-footer-bg: var(--kind-bg);
+	--form-footer-pad-x: 1rem;
+	--form-footer-pad-b: 1rem;
+	--form-footer-radius: var(--radius-md);
+
+	margin-inline: -1rem;
+	margin-bottom: -1rem;
+}
+
+/* @style form.footer.container */
+form.bg-note-bg.sm\:p-5 > .form-footer {
+	@media (min-width: 640px) {
+		--form-footer-pad-x: 1.25rem;
+		--form-footer-pad-b: 1.25rem;
+		margin-inline: -1.25rem;
+		margin-bottom: -1.25rem;
+	}
+}
+
+/* @style form.footer.inner */
+.form-footer-inner {
+	background-color: var(--form-footer-bg);
+	border-radius: 0 0 var(--form-footer-radius) var(--form-footer-radius);
+	border-top: 1px solid transparent;
+	display: flex;
+	flex-direction: column;
+	gap: 0.75rem;
+	padding-block-start: 0.75rem;
+	padding-block-end: max(
+		var(--form-footer-pad-b),
+		env(safe-area-inset-bottom, 0px)
+	);
+	padding-inline: var(--form-footer-pad-x);
+	transition:
+		border-color 150ms ease,
+		box-shadow 150ms ease;
+
+	&:has(> [data-role="autofill"][data-visible="true"]) {
+		border-top-color: color-mix(
+			in oklch,
+			var(--kind-light, var(--color-base-light)) 60%,
+			transparent
+		);
+		box-shadow: 0 -6px 16px -6px rgb(15 23 42 / 0.14);
+	}
+}
+
+/* @style form.footer.inner */
+@container form-footer scroll-state(stuck: bottom) {
+	.form-footer-inner {
+		border-top-color: color-mix(
+			in oklch,
+			var(--kind-light, var(--color-base-light)) 55%,
+			transparent
+		);
+		box-shadow: 0 -6px 16px -6px rgb(15 23 42 / 0.14);
+	}
+}
+
+/* @style form.footer.inner */
+@supports not (container-type: scroll-state) {
+	.form-footer-inner {
+		border-top-color: color-mix(
+			in oklch,
+			var(--kind-light, var(--color-base-light)) 40%,
+			transparent
+		);
+	}
+}

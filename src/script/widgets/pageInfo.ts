@@ -342,7 +342,7 @@ export class PageInfo extends PageForm {
 					if (
 						child.hasAttribute("lp-edited-marker") ||
 						child.matches(
-							"[data-role='error'], [data-role='submit-group'], [data-role='autofill'], [data-role='empty-info']",
+							"[data-role='form-footer'], [data-role='error'], [data-role='submit-group'], [data-role='autofill'], [data-role='empty-info']",
 						)
 					) {
 						return false;

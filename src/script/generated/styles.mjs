@@ -53,6 +53,8 @@ const STYLES = {
   "button": {
     "submit": "grid w-full grow place-items-center rounded-md bg-kind-default px-3 py-1.5 text-base font-semibold text-white shadow-sm action-button",
     "secondary": "grid w-full grow place-items-center rounded-md bg-white px-3 py-1.5 text-base font-semibold text-kind-default shadow-xs action-button-secondary",
+    "autofill": "inline-flex min-h-11 w-11 shrink-0 items-center justify-center rounded-md bg-white px-0 py-1.5 text-base font-semibold text-kind-default shadow-xs sm:min-h-0 sm:w-full sm:grow sm:basis-1/2 sm:px-3 action-button-secondary",
+    "actionRow": "flex flex-row gap-2 sm:gap-3",
     "close": "ml-2 shrink-0 min-h-9 text-center text-sm sm:text-base rounded-md px-3 py-1 font-semibold border border-base-light bg-white text-base-dark shadow-xs transition-colors hover:bg-base-bg hover:border-base-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-medium",
     "group": "flex flex-col sm:flex-row gap-3",
     "cancel": "ml-auto grid size-6 translate-x-1 place-items-center rounded-md text-delete-default hover:outline-2 hover:outline-delete-default focus-visible:outline-2 focus-visible:outline-delete-default hover:bg-delete-bg focus-visible:bg-delete-bg transition-colors duration-100"
@@ -101,13 +103,13 @@ const STYLES = {
       "container": {
         "page": "group/toolbar sticky top-16 z-40 border-b border-base-light/50 bg-base-bg p-4 sm:border-t sm:px-6",
         "project": "group/toolbar sticky top-16 z-40 border-b border-base-light/50 bg-base-bg p-4 sm:border-t sm:px-6",
-        "form": "group/toolbar border-b border-base-light/50 bg-base-bg p-4 sm:p-6",
-        "email": "group/toolbar border-b border-base-light/50 bg-base-bg p-2 sm:p-4",
-        "default": "group/toolbar mt-4 border-base-light/50 bg-base-bg"
+        "form": "group/toolbar relative border-b border-base-light/50 bg-base-bg p-4 sm:p-6",
+        "email": "group/toolbar relative border-b border-base-light/50 bg-base-bg p-2 sm:p-4",
+        "default": "group/toolbar relative mt-4 border-base-light/50 bg-base-bg"
       },
       "divider": "mx-1 hidden h-6 w-px bg-base-light/50 md:block md:first:hidden md:last:hidden",
       "section": "flex flex-row flex-wrap items-center gap-1.5 sm:gap-2",
-      "saveStatus": "editor-save-status ml-auto inline-flex h-8 shrink-0 items-center gap-1 px-0.5 sm:px-1 text-xs font-medium text-base-medium whitespace-nowrap",
+      "saveStatus": "editor-save-status pointer-events-none absolute top-[calc(100%+0.375rem)] right-3 z-10 inline-flex items-center gap-1 rounded-full border border-base-light/60 bg-white/90 px-2 py-0.5 text-xs font-medium text-base-medium shadow-2xs backdrop-blur-xs whitespace-nowrap transition-opacity duration-200",
       "tool": "grid size-8 place-items-center rounded-md bg-white outline outline-base-light/50 shadow-sm",
       "menu": "flex min-h-8 w-fit flex-row items-center gap-0.5 sm:gap-1 rounded-md bg-white outline outline-base-light/50 px-1.5 sm:px-2 py-1 text-center text-base font-semibold shadow-sm",
       "optionHeader": "text-lg font-bold pt-2 text-kind-default pb-1",
@@ -144,6 +146,10 @@ const STYLES = {
     "submit": {
       "group": "flex flex-col gap-2",
       "buttons": "flex flex-row justify-between gap-2"
+    },
+    "footer": {
+      "container": "form-footer",
+      "inner": "form-footer-inner"
     },
     "header": {
       "container": "flex flex-row items-center justify-between gap-6",

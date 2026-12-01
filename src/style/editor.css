@@ -64,9 +64,8 @@
 	&[data-save-state="saved"] .icon {
 		color: var(--color-saved-default);
 	}
-	&[data-save-state="offline"],
-	&[data-save-state="error"] {
-		color: var(--color-task-default);
+	&[data-fading="true"] {
+		opacity: 0;
 	}
 }
 

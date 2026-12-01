@@ -176,6 +176,16 @@ button:
     surfaces: [server, frontend]
     hooks: [action-button-secondary]
     css: [src/style/buttons.css]
+  autofill:
+    classes: inline-flex min-h-11 w-11 shrink-0 items-center justify-center rounded-md bg-white px-0 py-1.5 text-base font-semibold text-kind-default shadow-xs sm:min-h-0 sm:w-full sm:grow sm:basis-1/2 sm:px-3 action-button-secondary
+    intent: compact mobile CPU icon button and desktop secondary button for toggling form autofill
+    surfaces: [server]
+    hooks: [action-button-secondary]
+    css: [src/style/buttons.css]
+  actionRow:
+    classes: flex flex-row gap-2 sm:gap-3
+    intent: single-row submit action bar pairing a primary button with a compact mobile autofill trigger
+    surfaces: [server]
   close:
     classes: ml-2 shrink-0 min-h-9 text-center text-sm sm:text-base rounded-md px-3 py-1 font-semibold border border-base-light bg-white text-base-dark shadow-xs transition-colors hover:bg-base-bg hover:border-base-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-medium
     intent: neutral cancel or close button inside modal headers
@@ -337,15 +347,15 @@ editor:
         intent: project presentation within editor toolbar container
         surfaces: [frontend]
       form:
-        classes: group/toolbar border-b border-base-light/50 bg-base-bg p-4 sm:p-6
+        classes: group/toolbar relative border-b border-base-light/50 bg-base-bg p-4 sm:p-6
         intent: form presentation within editor toolbar container
         surfaces: [frontend]
       email:
-        classes: group/toolbar border-b border-base-light/50 bg-base-bg p-2 sm:p-4
+        classes: group/toolbar relative border-b border-base-light/50 bg-base-bg p-2 sm:p-4
         intent: email presentation within editor toolbar container
         surfaces: [frontend]
       default:
-        classes: group/toolbar mt-4 border-base-light/50 bg-base-bg
+        classes: group/toolbar relative mt-4 border-base-light/50 bg-base-bg
         intent: default presentation within editor toolbar container
         surfaces: [frontend]
     divider:
@@ -357,8 +367,8 @@ editor:
       intent: section presentation within editor toolbar
       surfaces: [frontend]
     saveStatus:
-      classes: editor-save-status ml-auto inline-flex h-8 shrink-0 items-center gap-1 px-0.5 sm:px-1 text-xs font-medium text-base-medium whitespace-nowrap
-      intent: subtle live autosave status indicator adjacent to the document toolbar controls
+      classes: editor-save-status pointer-events-none absolute top-[calc(100%+0.375rem)] right-3 z-10 inline-flex items-center gap-1 rounded-full border border-base-light/60 bg-white/90 px-2 py-0.5 text-xs font-medium text-base-medium shadow-2xs backdrop-blur-xs whitespace-nowrap transition-opacity duration-200
+      intent: subtle floating autosave pill anchored just below the bottom-right of the editor toolbar
       surfaces: [frontend]
       hooks: [editor-save-status]
       css: [src/style/editor.css, src/style/icons.css]
@@ -501,6 +511,19 @@ form:
       classes: flex flex-row justify-between gap-2
       intent: buttons presentation within form submit
       surfaces: [server]
+  footer:
+    container:
+      classes: form-footer
+      intent: sticky bottom container keeping form notices, autofill controls, and submit actions visible on long forms
+      surfaces: [frontend]
+      hooks: [form-footer]
+      css: [src/style/forms.css]
+    inner:
+      classes: form-footer-inner
+      intent: elevated inner surface inside the sticky form footer that responds to scroll-state stuck queries
+      surfaces: [frontend]
+      hooks: [form-footer-inner]
+      css: [src/style/forms.css]
   header:
     container:
       classes: flex flex-row items-center justify-between gap-6

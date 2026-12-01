@@ -176,7 +176,9 @@ export class TaskForm extends FormWidget {
 			// Group the current fields only when an original is first requested.
 			current.append(
 				...Array.from(this.target.children).filter(
-					(child) => child !== controls && !child.matches("[lp-edited-marker]"),
+					(child) =>
+						child !== controls &&
+						!child.matches("[lp-edited-marker], [data-role='form-footer']"),
 				),
 			);
 			controls.after(current);

@@ -5,8 +5,9 @@ import { createBrowser, useClock } from "../utility/js/environment.mjs";
 
 test("test_document_toolbar_save_status_transitions_and_draft_omission", async (t) => {
 	createBrowser(t, { url: "https://lagniappe.test/pages/page-1" });
+	const clock = useClock(t);
 
-	const { Toolbar } = await import(
+	const { Toolbar, SAVED_FADE_DELAY_MS, SAVED_HIDE_DELAY_MS } = await import(
 		"../../src/script/elements/editor/toolbar.ts"
 	);
 
@@ -41,45 +42,57 @@ test("test_document_toolbar_save_status_transitions_and_draft_omission", async (
 	try {
 		const status = toolbar.element.querySelector("[data-role='save-status']");
 		assert.ok(status, "Persistent document toolbar should include save status");
+		assert.equal(
+			status.parentElement,
+			toolbar.element,
+			"Save status pill should be a direct floating child of the toolbar",
+		);
 		assert.equal(status.hidden, true);
 		assert.equal(status.dataset.saveState, "idle");
 
+		// Typing ("dirty") stays silent so the pill never alarms or shifts layout.
 		toolbar.setSaveState("dirty");
-		assert.equal(status.hidden, false);
-		assert.ok(status.textContent.includes("Unsaved"));
-		assert.ok(
-			status.querySelector(".hidden.sm\\:inline"),
-			"Unsaved label should collapse on mobile screens",
-		);
+		assert.equal(status.hidden, true);
+		assert.equal(status.dataset.saveState, "dirty");
 
 		toolbar.setSaveState("saving");
+		assert.equal(status.hidden, false);
 		assert.equal(status.querySelector("[data-icon='spinner']") !== null, true);
-		assert.ok(status.textContent.includes("Saving…"));
-		assert.ok(
-			status.querySelector(".hidden.sm\\:inline"),
-			"Saving label should collapse on mobile screens",
-		);
+		assert.equal(status.lastElementChild?.textContent, "Saving…");
 
+		// Saved appears briefly, then fades out and hides automatically.
 		toolbar.setSaveState("saved");
+		assert.equal(status.hidden, false);
 		assert.equal(status.dataset.saveState, "saved");
 		assert.equal(status.querySelector("[data-icon='check']") !== null, true);
-		assert.ok(status.textContent.includes("Saved"));
-		assert.ok(
-			status.querySelector(".hidden.sm\\:inline"),
-			"Saved label should collapse to icon-only on mobile screens",
-		);
+		assert.equal(status.lastElementChild?.textContent, "Saved");
 
+		clock.tick(SAVED_FADE_DELAY_MS);
+		assert.equal(status.dataset.fading, "true");
+		assert.equal(status.hidden, false);
+
+		clock.tick(SAVED_HIDE_DELAY_MS);
+		assert.equal(status.hidden, true);
+		assert.equal(status.dataset.fading, undefined);
+
+		// Starting another edit immediately hides a visible Saved pill.
+		toolbar.setSaveState("saved");
+		assert.equal(status.hidden, false);
+		toolbar.setSaveState("dirty");
+		assert.equal(status.hidden, true);
+
+		// Offline and transient sync failures both present a calm Queued pill.
 		toolbar.setSaveState("offline");
+		assert.equal(status.hidden, false);
 		assert.equal(status.dataset.saveState, "offline");
 		assert.equal(status.querySelector("[data-icon='offline']") !== null, true);
-		assert.ok(status.textContent.includes("Saved offline"));
-		assert.ok(
-			status.querySelector(".hidden.sm\\:inline"),
-			"Offline prefix should collapse on mobile screens",
-		);
+		assert.equal(status.lastElementChild?.textContent, "Queued");
 
 		toolbar.setSaveState("error");
-		assert.ok(status.textContent.includes("Retrying…"));
+		assert.equal(status.hidden, false);
+		assert.equal(status.dataset.saveState, "error");
+		assert.equal(status.querySelector("[data-icon='offline']") !== null, true);
+		assert.equal(status.lastElementChild?.textContent, "Queued");
 
 		toolbar.setSaveState("idle");
 		assert.equal(status.hidden, true);

@@ -281,7 +281,7 @@ or modal owners.
 
 `Ctrl-K` / `Cmd-K` opens the link form while focus is inside the editor. Clicking or tapping outside the toolbar closes non-persistent forms (`addLink`, `addImage`, `addYouTube`, `generateText`, `pinVersion`); the toolbar checks `Core.isDragging` before closing so drag-selection does not immediately dismiss the form. Forms that stay open alongside editor interaction (`setColor`, `setFontFamily`, `setImage`) opt out via `usedWithEditor = true`.
 
-On narrow (`< sm`) viewports, the fullscreen toggle is hidden and the live save indicator collapses steady-state labels (`Saved`, `Saving…`, `Unsaved`) to compact icons/dots so the sticky toolbar stays within two rows.
+The live save indicator (`[data-role="save-status"]`) renders as a floating translucent pill anchored just below the bottom-right corner of the sticky toolbar (`pointer-events: none`), keeping toolbar wrapping completely independent of save state across desktop, split-layout, mobile, and fullscreen focus viewports. It stays hidden while reading (`idle`) or actively typing (`dirty`), shows `Saving…` during sync, displays `✓ Saved` briefly before fading out automatically, and shows a calm `Queued` pill when changes are queued locally for sync later (`offline`/`error`).
 
 ### Deferred Document AI (`aiStatus.ts`)
 

@@ -159,30 +159,37 @@ def test_document_toolbar_click_outside_and_mobile_saved_layout(get_admin, get_u
     user.locate("[data-nav='view']").click()
     expect(form.form).not_to_be_visible()
 
-    # On mobile width, Fullscreen is hidden and Saved collapses to an icon
-    # without wrapping onto a 3rd toolbar row.
+    # On mobile width, Toggle Focus remains available, the toolbar buttons fit in
+    # <= 2 rows, and the floating Saved pill anchors cleanly below the toolbar
+    # before fading out automatically.
     user.page.set_viewport_size({"width": 390, "height": 844})
+    save_status = editor.toolbar.locator("[data-role='save-status']")
+    expect(save_status).not_to_be_visible()
+
     editor.clear_text()
     editor.type_text("Mobile saved layout check")
     editor.blur()
 
-    save_status = editor.toolbar.locator("[data-role='save-status']")
     expect(save_status).to_be_visible()
     expect(save_status).to_have_attribute("data-save-state", "saved")
     expect(save_status.locator("[data-icon='check']")).to_be_visible()
+    expect(save_status).to_contain_text("Saved")
     expect(
         editor.toolbar.locator("button[title='Toggle Focus']")
-    ).not_to_be_visible()
+    ).to_be_visible()
 
     layout = editor.toolbar.evaluate(
         """(toolbar) => {
+            const toolbarRect = toolbar.getBoundingClientRect();
+            const statusEl = toolbar.querySelector('[data-role="save-status"]');
+            const statusRect = statusEl.getBoundingClientRect();
             const items = Array.from(
-                toolbar.querySelectorAll(':scope > div:first-child button, [data-role="save-status"]')
+                toolbar.querySelectorAll(':scope > div:first-child button')
             )
                 .map((el) => {
                     const rect = el.getBoundingClientRect();
                     return {
-                        label: el.getAttribute('title') || el.dataset.role || el.textContent?.trim() || '',
+                        label: el.getAttribute('title') || el.textContent?.trim() || '',
                         top: Math.round(rect.top),
                         left: Math.round(rect.left),
                         width: Math.round(rect.width),
@@ -197,10 +204,24 @@ def test_document_toolbar_click_outside_and_mobile_saved_layout(get_admin, get_u
                 if (existing) existing.items.push(item);
                 else rows.push({ top: item.top, items: [item] });
             }
-            return { rowCount: rows.length, rows };
+            return {
+                rowCount: rows.length,
+                rows,
+                toolbarBottom: Math.round(toolbarRect.bottom),
+                statusTop: Math.round(statusRect.top),
+                statusRight: Math.round(statusRect.right),
+                toolbarRight: Math.round(toolbarRect.right),
+            };
         }"""
     )
-    assert layout["rowCount"] <= 2, f"Expected mobile toolbar + Saved to fit in <= 2 rows: {layout}"
+    assert layout["rowCount"] <= 2, f"Expected mobile toolbar buttons to fit in <= 2 rows: {layout}"
+    assert layout["statusTop"] >= layout["toolbarBottom"], (
+        f"Expected floating save pill below toolbar: {layout}"
+    )
+    assert layout["statusRight"] <= layout["toolbarRight"], (
+        f"Expected floating save pill within toolbar right edge: {layout}"
+    )
+    expect(save_status).not_to_be_visible(timeout=5000)
 
 
 def test_generate_image_queues_deferred_job_closes_form_and_cancels(

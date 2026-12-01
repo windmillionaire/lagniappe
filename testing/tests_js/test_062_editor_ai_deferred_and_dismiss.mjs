@@ -202,13 +202,12 @@ test("test_generate_text_simplified_ui_click_outside_dismiss_and_deferred_badge"
 	await new Promise((resolve) => setTimeout(resolve, 25));
 
 	try {
-		// Fullscreen button is hidden on mobile (< sm).
+		// Fullscreen focus button remains available on mobile and desktop.
 		const focusBtn = toolbar.element.querySelector(
 			"button[title='Toggle Focus']",
 		);
 		assert.ok(focusBtn, "Fullscreen button should exist on collaborative docs");
-		assert.ok(focusBtn.classList.contains("hidden"));
-		assert.ok(focusBtn.classList.contains("sm:grid"));
+		assert.equal(focusBtn.classList.contains("hidden"), false);
 
 		// Mount GenerateText form directly.
 		const formWidget = new GenerateText(toolbar);

@@ -89,6 +89,8 @@ const isFormCommand = (
 	typeof command === "string" && Object.hasOwn(FORM_REGISTRY, command);
 
 const DEBOUNCE_DELAY_MS = 100;
+export const SAVED_FADE_DELAY_MS = 2300;
+export const SAVED_HIDE_DELAY_MS = 200;
 
 export class Toolbar {
 	declare document: ToolbarDocument;
@@ -123,6 +125,8 @@ export class Toolbar {
 	declare aiStatus: DocumentAIStatus | null;
 	declare saveStatus: HTMLSpanElement | null;
 	declare _saveState: DocumentSaveState;
+	declare _saveFadeTimer: ReturnType<typeof setTimeout> | null;
+	declare _saveHideTimer: ReturnType<typeof setTimeout> | null;
 
 	constructor(document: ToolbarDocument) {
 		this._destroyed = false;
@@ -145,6 +149,8 @@ export class Toolbar {
 		this.aiStatus = null;
 		this.saveStatus = null;
 		this._saveState = "idle";
+		this._saveFadeTimer = null;
+		this._saveHideTimer = null;
 		this.editorState = debounce(
 			this._editorState.bind(this),
 			DEBOUNCE_DELAY_MS,
@@ -374,6 +380,7 @@ export class Toolbar {
 		menuTools.className = "contents";
 		menuTools.dataset.role = "toolbar-menus";
 		toolRow.appendChild(menuTools);
+		this.element.appendChild(toolRow);
 		if (!this.document.draftOnly) {
 			const status = document.createElement("span");
 			status.dataset.role = "save-status";
@@ -383,10 +390,9 @@ export class Toolbar {
 			status.className = STYLES.editor.toolbar.saveStatus;
 			status.hidden = true;
 			this.saveStatus = status;
-			toolRow.appendChild(status);
+			this.element.appendChild(status);
 			if (this._saveState !== "idle") this.setSaveState(this._saveState);
 		}
-		this.element.appendChild(toolRow);
 
 		const buttons = await Promise.all(
 			TOOLBAR_TOOLS.map((tool) => this._createToolbarButton(tool)),
@@ -403,12 +409,25 @@ export class Toolbar {
 		menuTools.append(...dropdownButtons.filter((button) => button !== null));
 	}
 
+	_clearSaveFadeTimers() {
+		if (this._saveFadeTimer !== null) {
+			clearTimeout(this._saveFadeTimer);
+			this._saveFadeTimer = null;
+		}
+		if (this._saveHideTimer !== null) {
+			clearTimeout(this._saveHideTimer);
+			this._saveHideTimer = null;
+		}
+	}
+
 	setSaveState(state: DocumentSaveState) {
 		this._saveState = state;
+		this._clearSaveFadeTimers();
 		const el = this.saveStatus;
 		if (!el) return;
 		el.dataset.saveState = state;
-		if (state === "idle") {
+		delete el.dataset.fading;
+		if (state === "idle" || state === "dirty") {
 			el.hidden = true;
 			el.removeAttribute("title");
 			el.removeAttribute("aria-label");
@@ -422,9 +441,19 @@ export class Toolbar {
 			const icon = document.createElement("span");
 			setIcon(icon, "check", "icon-xs");
 			const label = document.createElement("span");
-			label.className = "hidden sm:inline";
 			label.textContent = "Saved";
 			el.replaceChildren(icon, label);
+			this._saveFadeTimer = setTimeout(() => {
+				this._saveFadeTimer = null;
+				if (this._destroyed || this._saveState !== "saved") return;
+				el.dataset.fading = "true";
+				this._saveHideTimer = setTimeout(() => {
+					this._saveHideTimer = null;
+					if (this._destroyed || this._saveState !== "saved") return;
+					el.hidden = true;
+					delete el.dataset.fading;
+				}, SAVED_HIDE_DELAY_MS);
+			}, SAVED_FADE_DELAY_MS);
 			return;
 		}
 		if (state === "saving") {
@@ -432,44 +461,17 @@ export class Toolbar {
 			el.setAttribute("aria-label", "Saving…");
 			const icon = document.createElement("span");
 			setIcon(icon, "spinner", "icon-xs");
-			icon.classList.add("sm:hidden");
 			const label = document.createElement("span");
-			label.className = "hidden sm:inline";
 			label.textContent = "Saving…";
 			el.replaceChildren(icon, label);
 			return;
 		}
-		if (state === "dirty") {
-			el.title = "Unsaved";
-			el.setAttribute("aria-label", "Unsaved");
-			const dot = document.createElement("span");
-			dot.className = "size-2 rounded-full bg-base-medium sm:hidden";
-			dot.setAttribute("aria-hidden", "true");
-			const label = document.createElement("span");
-			label.className = "hidden sm:inline";
-			label.textContent = "Unsaved";
-			el.replaceChildren(dot, label);
-			return;
-		}
-		if (state === "offline") {
-			el.title = "Saved offline";
-			el.setAttribute("aria-label", "Saved offline");
-			const icon = document.createElement("span");
-			setIcon(icon, "offline", "icon-xs");
-			const prefix = document.createElement("span");
-			prefix.className = "hidden sm:inline";
-			prefix.textContent = "Saved ";
-			const label = document.createElement("span");
-			label.textContent = "offline";
-			el.replaceChildren(icon, prefix, label);
-			return;
-		}
-		el.title = "Retrying…";
-		el.setAttribute("aria-label", "Retrying…");
+		el.title = "Queued";
+		el.setAttribute("aria-label", "Queued");
 		const icon = document.createElement("span");
 		setIcon(icon, "offline", "icon-xs");
 		const label = document.createElement("span");
-		label.textContent = "Retrying…";
+		label.textContent = "Queued";
 		el.replaceChildren(icon, label);
 	}
 
@@ -543,6 +545,14 @@ export class Toolbar {
 	destroy() {
 		if (this._destroyed) return;
 		this._destroyed = true;
+		if (this._saveFadeTimer != null) {
+			clearTimeout(this._saveFadeTimer);
+			this._saveFadeTimer = null;
+		}
+		if (this._saveHideTimer != null) {
+			clearTimeout(this._saveHideTimer);
+			this._saveHideTimer = null;
+		}
 		this.editorState.cancel?.();
 		this.toggleForm.cancel?.();
 		this.aiStatus?.destroy();

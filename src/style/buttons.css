@@ -68,7 +68,7 @@
 	}
 }
 
-/* @style button.secondary */
+/* @style button.autofill button.secondary */
 .action-button-secondary {
 	background-color: white;
 	color: var(--kind-default);

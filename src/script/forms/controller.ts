@@ -1,4 +1,5 @@
 import { primitives } from "../elements/primitives.ts";
+import { STYLES } from "../generated/styles.mjs";
 import { createIcon } from "../shared/icons.ts";
 import { withTransition } from "../shared/transitions.ts";
 import { showBriefly } from "../shared/utilities.ts";
@@ -268,6 +269,8 @@ export class FormController {
 			}
 		}
 
+		this._mountFooter();
+
 		await initFormControls(this);
 		if (this._destroyed) return;
 		this._initSubmitButton();
@@ -275,6 +278,55 @@ export class FormController {
 		this._initUnsavedState();
 
 		this.target.setAttribute("rendered", "");
+	}
+
+	_mountFooter() {
+		if (
+			this.target.tagName !== "FORM" ||
+			this.target.hasAttribute("data-option") ||
+			this.target.closest("[data-role='form-footer']")
+		) {
+			return;
+		}
+
+		const autofillPanel = this.target.querySelector<HTMLElement>(
+			"[data-role='autofill']",
+		);
+		const errorElement =
+			this._error && this.target.contains(this._error)
+				? this._error
+				: this.target.querySelector<HTMLElement>("[data-role='error']");
+		const submitAnchor = this.submitGroup ?? this.submitButton;
+		const footerItems = [
+			this._editedMarker && this.target.contains(this._editedMarker)
+				? this._editedMarker
+				: null,
+			autofillPanel,
+			errorElement && !autofillPanel?.contains(errorElement)
+				? errorElement
+				: null,
+			submitAnchor && !autofillPanel?.contains(submitAnchor)
+				? submitAnchor
+				: null,
+		].filter((item): item is HTMLElement => Boolean(item));
+
+		if (!footerItems.length) return;
+
+		let footer = this.target.querySelector<HTMLElement>(
+			":scope > [data-role='form-footer']",
+		);
+		let inner = footer?.querySelector<HTMLElement>(".form-footer-inner");
+		if (!footer || !inner) {
+			footer = document.createElement("div");
+			footer.dataset.role = "form-footer";
+			footer.className = STYLES.form.footer.container;
+			inner = document.createElement("div");
+			inner.className = STYLES.form.footer.inner;
+			footer.append(inner);
+		}
+
+		inner.append(...footerItems);
+		this.target.append(footer);
 	}
 
 	_initOfflineState() {

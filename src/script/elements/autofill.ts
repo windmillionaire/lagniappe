@@ -91,7 +91,7 @@ export class AutofillUpload extends BaseUpload {
 				if (role === "show-autofill") {
 					this.target.dataset.visible = "true";
 					this.parent.form?.toggleSubForm(this);
-					this.target.querySelector("textarea")?.focus();
+					this.target.querySelector("textarea")?.focus({ preventScroll: true });
 				} else if (role === "cancel-autofill") {
 					this.target.dataset.visible = "false";
 					this.parent.form?.toggleSubForm();

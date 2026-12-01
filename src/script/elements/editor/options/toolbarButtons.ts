@@ -93,12 +93,6 @@ class ToolbarButton {
 }
 
 class ToggleFocusButton extends ToolbarButton {
-	init(settings: ToolSettings) {
-		super.init(settings);
-		this.button.classList.remove("grid");
-		this.button.classList.add("hidden", "sm:grid");
-	}
-
 	onClick() {
 		this.active = !this.active;
 		const editorContainer = this.button.closest<HTMLElement>("[data-widget]");

@@ -19,6 +19,10 @@ html {
 	overflow-y: scroll;
 }
 
+html:has(.form-footer) {
+	scroll-padding-bottom: calc(5rem + env(safe-area-inset-bottom, 0px));
+}
+
 /* :focus {
 	outline: none;
 } */
