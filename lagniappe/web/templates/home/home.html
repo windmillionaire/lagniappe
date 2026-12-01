@@ -12,6 +12,7 @@
 {% import 'home/tasks.html' as tasks %}
 {% import 'home/starred.html' as starred %}
 {% import 'home/notes.html' as notes %}
+{% import 'home/starter.html' as starter %}
 
 {% macro links() %}
   <div class="{{ styles.home.section }}">
@@ -417,6 +418,7 @@
        data-kind="home"
        data-user="{{ current_user.hash }}"
        class="{{ styles.home.view }}">
+    {% if starter_welcome %}{{ starter.welcome(starter_welcome) }}{% endif %}
     <div class="{{ styles.home.column }}">{{ create() }}</div>
     <div class="{{ styles.home.column }}">{{ links() }}</div>
   </div>

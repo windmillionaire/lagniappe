@@ -32,6 +32,7 @@ from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.auth import agent_access
 from lagniappe.core.tools.email import smtp as auth_email
 from lagniappe.core.tools.services import identity_platform
+from lagniappe.core.tools.site.starter_templates import ensure_owner_starter_setup
 from lagniappe.core.tools.cache.rate_limit import check_limit, client_ip
 from lagniappe.web.auth import (
     clear_login_session,
@@ -386,6 +387,7 @@ def verify_user(
 
     user.last_login = datetime.now(UTC)
     user.save()
+    ensure_owner_starter_setup(user)
 
     return user
 
@@ -411,6 +413,7 @@ def login() -> ResponseReturnValue:
 
         user.invalidate_cache = True
         user.save()
+        ensure_owner_starter_setup(user)
         _login_and_seed(user, remember=remember)
         record_login(user, "development")
         return redirect(_login_redirect_url(), code=302)

@@ -71,6 +71,10 @@ from .reports import (
     REPORT_PROPOSAL_GUIDELINES,
 )
 
+from .workspace_design import (
+    WORKSPACE_DESIGN_GUIDELINES,
+)
+
 __all__ = [
     # Forms
     "PAGE_FORM_SCHEMA_FORMAT",
@@ -121,4 +125,6 @@ __all__ = [
     # Report filing
     "FILE_ORGANIZATION_GUIDELINES",
     "REPORT_PROPOSAL_GUIDELINES",
+    # Workspace design
+    "WORKSPACE_DESIGN_GUIDELINES",
 ]

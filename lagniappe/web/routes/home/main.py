@@ -21,6 +21,7 @@ from lagniappe.core.tools.notifications import service as notification_service
 from lagniappe.core.tools.polling.projections import (
     render_operation_statuses,
 )
+from lagniappe.core.tools.site import starter_templates
 from lagniappe.core.properties.activity import NOTE_VISIBILITIES
 from lagniappe.web.ai_display import home_ai_context_keys
 from lagniappe.web.auth import authenticated_user, home_permission, logged_in
@@ -47,8 +48,22 @@ def _home_poll_channels(kind: str | None) -> tuple[str, ...]:
     context_keys=home_ai_context_keys,
 )
 def home_page(*, poll_revisions: dict[str, str]) -> ResponseReturnValue:
-    home = Entities.HOME(user=authenticated_user())
-    return responses.home_page(home, poll_revisions)
+    user = authenticated_user()
+    home = Entities.HOME(user=user)
+    starter_welcome = starter_templates.starter_welcome_context(user)
+    return responses.home_page(
+        home, poll_revisions, starter_welcome=starter_welcome
+    )
+
+
+@internal.route("/starter-welcome/dismiss", methods=["POST"])
+@logged_in
+def dismiss_starter_welcome() -> ResponseReturnValue:
+    user = authenticated_user()
+    if not getattr(user, "is_owner", False):
+        abort(403)
+    starter_templates.dismiss_starter_welcome(user)
+    return responses.ok()
 
 
 @internal.route("/get/<kind>")

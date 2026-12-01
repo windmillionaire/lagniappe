@@ -709,12 +709,18 @@ def tool_report(report: models.AIReport) -> tuple[str, int]:
 # @template home/categories.html::category
 # @template home/directory.html::list
 # @template home/home.html::create
-def home_page(home: models.Home, poll_revisions: dict[str, str]) -> tuple[str, int]:
+def home_page(
+    home: models.Home,
+    poll_revisions: dict[str, str],
+    *,
+    starter_welcome: Mapping[str, object] | None = None,
+) -> tuple[str, int]:
     return (
         render_template(
             "home/home.html",
             home=home,
             poll_revisions=poll_revisions,
+            starter_welcome=starter_welcome,
         ),
         200,
     )

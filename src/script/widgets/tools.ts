@@ -72,6 +72,17 @@ export class CreateToolReport extends BaseUpload {
 		return [this.context.element, this.autoExecuteControl];
 	}
 
+	prefillPrompt(text: string) {
+		const input = this.context?.description;
+		if (!input) return;
+		input.value = text;
+		this.form?.showSubmitButton();
+		input.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+		input.focus();
+		const end = input.value.length;
+		input.setSelectionRange?.(end, end);
+	}
+
 	applyDefaultAttachUI(
 		_file: File,
 		_context: Parameters<BaseUpload["applyDefaultAttachUI"]>[1],

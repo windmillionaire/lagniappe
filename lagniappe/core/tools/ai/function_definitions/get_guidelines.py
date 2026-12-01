@@ -11,6 +11,7 @@ from google.genai import types
 from lagniappe.core.tools.ai.debug import ai_debug
 from lagniappe.core.tools.ai.guidelines import (
     CATEGORY_GENERATION_GUIDELINES,
+    FORM_ENTITY_BOUNDARIES,
     REPORT_DOCUMENT_GUIDELINES,
     FORM_AUTOFILL_RULES,
     LAGNIAPPE_WORKSPACE_CONCEPTS,
@@ -23,6 +24,7 @@ from lagniappe.core.tools.ai.guidelines import (
     SCHEMA_EVOLUTION_GUIDELINES,
     SUBMISSION_OUTPUT_REQUIREMENTS,
     SUMMARY_GENERATION_GUIDELINES,
+    WORKSPACE_DESIGN_GUIDELINES,
 )
 
 
@@ -163,6 +165,14 @@ GUIDELINE_BUNDLES = {
         "description": "Detailed report action and output contract.",
         "sections": (REPORT_PROPOSAL_GUIDELINES,),
     },
+    "workspace_design": {
+        "description": "Rules for designing a cohesive new tracking setup across categories, projects, model tasks, and forms from a user goal.",
+        "sections": (
+            LAGNIAPPE_WORKSPACE_CONCEPTS,
+            FORM_ENTITY_BOUNDARIES,
+            WORKSPACE_DESIGN_GUIDELINES,
+        ),
+    },
 }
 
 
@@ -218,9 +228,10 @@ GET_GUIDELINES = types.FunctionDeclaration(
         "in a single call. Supply either task (one bundle) or tasks (an array of "
         "bundles, e.g. tasks=[\"filing\", \"report_actions\"] with actions=[...]). "
         "Include filing when organizing uploaded or existing workspace files; "
-        "evidence-only questions do not need filing guidance. Use the other bundles "
-        "for detailed rules about generated structure, form schemas, form "
-        "submissions, page documents, file summaries, or action data."
+        "evidence-only questions do not need filing guidance. "
+        "Include workspace_design when designing a new tracking setup from scratch. "
+        "Use the other bundles for detailed rules about generated structure, form "
+        "schemas, form submissions, page documents, file summaries, or action data."
     ),
     parameters=types.Schema.model_validate({
         "type": "object",

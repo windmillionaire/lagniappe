@@ -1495,6 +1495,15 @@ def test_get_guidelines_returns_named_bundle():
     assert "Markdown task lists" in page_document["guidelines"]
     assert "Do not hand-author" in page_document["guidelines"]
 
+    workspace_design = ai_get_guidelines.execute_get_guidelines(
+        {"task": "workspace_design"},
+        SimpleNamespace(),
+    )
+
+    assert workspace_design["task"] == "workspace_design"
+    assert "Workspace Design Guidelines" in workspace_design["guidelines"]
+    assert "list_workspace_resources" in workspace_design["guidelines"]
+
     unknown = ai_get_guidelines.execute_get_guidelines(
         {"task": "not-a-task"},
         SimpleNamespace(),
@@ -1505,6 +1514,7 @@ def test_get_guidelines_returns_named_bundle():
     assert "file_summary" in unknown["available"]
     assert "schema_evolution" in unknown["available"]
     assert "filing" in unknown["available"]
+    assert "workspace_design" in unknown["available"]
 
 
 @pytest.mark.unit

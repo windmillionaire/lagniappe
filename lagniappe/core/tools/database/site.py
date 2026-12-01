@@ -49,6 +49,11 @@ def public_pages() -> DatastoreEntity | None:
     return DATA.datastore.get(key("public_pages"))
 
 
+def starter_templates() -> DatastoreEntity | None:
+    """Fetch the stored fresh-install starter templates marker entity."""
+    return DATA.datastore.get(key("starter-templates"))
+
+
 def save_image(data: Mapping[str, object]) -> None:
     """Persist site image metadata and increment its version."""
     image_key = key("image")
@@ -111,7 +116,10 @@ def save_public_pages(data: Mapping[str, object]) -> None:
 
 def bump_fingerprint(identifier: str) -> str:
     """Advance the stored site fingerprint for a singleton channel such as home."""
-    record_key = key(identifier)
+    # Site fingerprint channels live under the unprefixed "site" kind across
+    # utility.site_fingerprint_keys(), utility.update_site_fingerprints(), and
+    # polling/task_lists.py even when CONFIG.testing prefixes other kinds.
+    record_key = DATA.datastore.key("site", identifier)
     entity = DATA.datastore.get(record_key)
     if not entity:
         entity = DATA.datastore.entity(key=record_key)

@@ -1,3 +1,4 @@
+import { request } from "../shared/request.ts";
 import { localStore } from "../shared/storage.ts";
 import { withTransition } from "../shared/transitions.ts";
 import type { LoadedWidget } from "../types/widgets.d.ts";
@@ -298,6 +299,34 @@ export default class Home extends Core {
 
 	_click(e?: MouseEvent) {
 		const target = e?.target;
+		if (e && target instanceof Element) {
+			const dismissStarter = target.closest<HTMLButtonElement>(
+				"[data-role='dismiss-starter-welcome']",
+			);
+			if (dismissStarter) {
+				e.preventDefault();
+				void this._dismissStarterWelcome(dismissStarter);
+				return;
+			}
+			const planChip = target.closest<HTMLButtonElement>(
+				"[data-role='starter-plan-prompt']",
+			);
+			if (planChip) {
+				e.preventDefault();
+				const promptText = planChip.dataset.prompt || "";
+				if (promptText) void this._openStarterPlanPrompt(promptText);
+				return;
+			}
+			const openAutomation = target.closest<HTMLButtonElement>(
+				"[data-role='starter-open-automation']",
+			);
+			if (openAutomation) {
+				e.preventDefault();
+				const automationKey = openAutomation.dataset.automationKey || "";
+				if (automationKey) void this._openStarterAutomation(automationKey);
+				return;
+			}
+		}
 		if (
 			e &&
 			target instanceof Element &&
@@ -324,6 +353,87 @@ export default class Home extends Core {
 			return;
 		}
 		super._click(e);
+	}
+
+	async _dismissStarterWelcome(button: HTMLButtonElement) {
+		if (button.disabled) return;
+		const route = button.dataset.route;
+		const section = this.elt?.querySelector<HTMLElement>(
+			"[data-role='starter-welcome']",
+		);
+		button.disabled = true;
+		try {
+			const response = route ? await request.post(route) : { ok: true };
+			if (response && response.ok === false) {
+				button.disabled = false;
+				return;
+			}
+			if (section) {
+				await withTransition(
+					() => {
+						section.remove();
+					},
+					{ label: "home:dismiss-starter-welcome" },
+				);
+			}
+		} catch {
+			button.disabled = false;
+		}
+	}
+
+	async _openStarterPlanPrompt(promptText: string) {
+		const toolsElt = this._sectionElement("tools");
+		if (!toolsElt) return;
+		const component = this.getComponent(toolsElt);
+		const createTrigger = toolsElt.querySelector<HTMLElement>(
+			"button[lp-show='tools:CreateToolReport']",
+		);
+		if (component?.active?.name !== "CreateToolReport" && createTrigger) {
+			await this.renderComponent(createTrigger);
+		}
+		const widget = (component?.activeWidget ??
+			component?.widgets?.CreateToolReport) as
+			| (LoadedWidget & { prefillPrompt?: (text: string) => void })
+			| undefined;
+		if (widget && typeof widget.prefillPrompt === "function") {
+			widget.prefillPrompt(promptText);
+		} else {
+			const textarea = toolsElt.querySelector<HTMLTextAreaElement>(
+				"[data-widget='CreateToolReport'] textarea[name='instructions']",
+			);
+			if (textarea) {
+				textarea.value = promptText;
+				textarea.dispatchEvent(new Event("input", { bubbles: true }));
+				textarea.focus();
+			}
+		}
+	}
+
+	async _openStarterAutomation(automationKey: string) {
+		const automationsElt = this._sectionElement("automations");
+		if (!automationsElt) return;
+		const component = this.getComponent(automationsElt);
+		if (!this._isSectionListOpen("automations", component)) {
+			const listTrigger = this._sectionToggle("automations", component);
+			if (listTrigger) {
+				await this.renderComponent(listTrigger);
+			}
+		}
+		const items = Array.from(
+			automationsElt.querySelectorAll<HTMLElement>(
+				"[data-role='automation-item']",
+			),
+		);
+		const match = items.find(
+			(item) => item.dataset.automationKey === automationKey,
+		);
+		const playButton = match?.querySelector<HTMLButtonElement>(
+			"[data-role='automation-play']",
+		);
+		if (playButton) {
+			playButton.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+			playButton.click();
+		}
 	}
 
 	_setStarredCount(count: number) {

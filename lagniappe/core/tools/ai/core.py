@@ -1,6 +1,6 @@
 """Gemini AI client wrapper for content and image generation."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from io import BytesIO
 import json
 import re
@@ -178,6 +178,56 @@ def extract_first_json_value(response_text: str) -> str | None:
 _THINKING_LEVEL_MODEL_RE = re.compile(
     r"(?:^|/)gemini-(?:[3-9]|\d{2,})(?:\.|-|$)"
 )
+_ESCALATING_GUIDELINE_TASKS = frozenset(
+    {
+        "workspace_design",
+        "schema_evolution",
+        "category",
+        "project",
+        "page_form",
+        "task_form",
+    }
+)
+_ESCALATING_REPORT_ACTIONS = frozenset(
+    {
+        "create_form",
+        "create_category",
+        "create_project",
+        "create_model_task",
+        "update_form_schema",
+        "create_artifact",
+    }
+)
+
+
+def _function_calls_require_thinking_escalation(
+    function_calls: Sequence[object] | None,
+) -> bool:
+    """Return True when tool calls indicate multi-entity design or schema/artifact authoring."""
+    for call in function_calls or ():
+        if getattr(call, "name", None) != "get_guidelines":
+            continue
+        args = getattr(call, "args", None)
+        if not isinstance(args, Mapping):
+            continue
+        selected_tasks: list[str] = []
+        raw_task = args.get("task")
+        if isinstance(raw_task, str):
+            selected_tasks.append(raw_task.strip().casefold())
+        raw_tasks = args.get("tasks")
+        if isinstance(raw_tasks, (list, tuple, set)):
+            selected_tasks.extend(
+                str(item).strip().casefold() for item in raw_tasks if isinstance(item, str)
+            )
+        if any(task in _ESCALATING_GUIDELINE_TASKS for task in selected_tasks):
+            return True
+        if "report_actions" in selected_tasks:
+            actions = args.get("actions")
+            if isinstance(actions, (list, tuple, set)) and any(
+                action in _ESCALATING_REPORT_ACTIONS for action in actions
+            ):
+                return True
+    return False
 
 
 def _uses_thinking_level_model(model: str | None) -> bool:
@@ -629,6 +679,19 @@ class GenAI:
         tool_trace = []
         validation_attempts = 0
         retrieval_finished = False
+        thinking_escalated = prompt.thinking_level != "LOW"
+
+        def _escalate_thinking() -> None:
+            nonlocal config, final_config, thinking_escalated
+            if thinking_escalated:
+                return
+            thinking_escalated = True
+            config = config.model_copy(deep=True)
+            config.thinking_config = None
+            if final_config is not None:
+                final_config = final_config.model_copy(deep=True)
+                final_config.thinking_config = None
+
         while True:
             observer = current_observer()
             execution_control = current_execution_control()
@@ -679,6 +742,7 @@ class GenAI:
                         )),
                     ]))
                     provider_stage = "validation_repair"
+                    _escalate_thinking()
             else:
                 if retrieval_finished:
                     raise exceptions.AIException(
@@ -743,6 +807,14 @@ class GenAI:
                     )
 
                 contents.append(types.Content(role="tool", parts=tool_responses))
+
+                if (
+                    getattr(prompt, "prompt_type", None) == "ai report"
+                    and _function_calls_require_thinking_escalation(
+                        response.function_calls
+                    )
+                ):
+                    _escalate_thinking()
 
                 if file_parts:
                     uri_parts = [

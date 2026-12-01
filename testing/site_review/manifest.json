@@ -134,7 +134,8 @@
         "home/notes.html",
         "home/directory.html",
         "home/tools.html",
-        "home/automations.html"
+        "home/automations.html",
+        "home/starter.html"
       ],
       "scripts": [
         "src/script/views/home.ts",
