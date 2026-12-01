@@ -32,6 +32,7 @@ isolated tests.
 | `config/browser_protocol.json` | Versioned browser/service-worker vocabulary. |
 | `config/files/lagniappe_settings.yaml` | Secret-bearing runtime settings and recovery snapshot. |
 | `config/files/lagniappe_dev.yaml` | Local gcloud target and dev/test overrides. |
+| `config/files/application_default_credentials.json` | Optional checkout-local human ADC file (owner-only, ignored by Git and App Engine uploads). |
 | `config/files/lagniappe_generation.json` | Generated-file source marker. |
 | `package.json` | Application version and frontend toolchain. |
 | `lagniappe/web/static/manifest.json` | Generated PWA manifest. |
@@ -208,10 +209,12 @@ Configuration names distinct responsibilities:
 
 Runtime Google clients use project-bound Application Default Credentials.
 App Engine obtains them from the attached service account. Local development
-and tests start from the saved human ADC and impersonate the runtime account
-through `CONFIG.google_credentials`. Project mismatch or missing explicit
-identities fails before provider clients are used. No service-account key file
-is part of this contract.
+and tests start from the checkout's saved human ADC
+(`config/files/application_default_credentials.json` when present and no
+external `GOOGLE_APPLICATION_CREDENTIALS` override is set, otherwise ambient
+ADC) and impersonate the runtime account through `CONFIG.google_credentials`.
+Project mismatch or missing explicit identities fails before provider clients
+are used. No service-account key file is part of this contract.
 
 Application roles and AI entitlement live on User entities, not in these
 identity settings.

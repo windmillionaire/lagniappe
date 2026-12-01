@@ -553,6 +553,66 @@ def test_local_google_credentials_impersonate_runtime_identity(
     assert len(calls) == 1
 
 
+def test_local_google_credentials_uses_repo_adc_file_without_leaking_env(
+    monkeypatch,
+    tmp_path,
+):
+    import os
+    import config as config_module
+    import google.auth
+
+    from config import Environment
+    from lagniappe import Config
+
+    repo_adc = tmp_path / "application_default_credentials.json"
+    repo_adc.write_text('{"type": "authorized_user"}\n', encoding="utf-8")
+    monkeypatch.setattr(config_module, "repository_adc_path", lambda: repo_adc)
+    monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
+    monkeypatch.delenv("GAE_ENV", raising=False)
+
+    observed = []
+    runtime_creds = types.SimpleNamespace(
+        service_account_email="runtime@project-1.iam.gserviceaccount.com"
+    )
+
+    def fake_default(scopes):
+        observed.append(os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"))
+        return runtime_creds, "project-1"
+
+    monkeypatch.setattr(google.auth, "default", fake_default)
+
+    dev_config = object.__new__(Config)
+    dev_config.ENV = Environment.DEVELOPMENT
+    dev_config.GOOGLE_CLOUD_PROJECT = "project-1"
+    dev_config.RUNTIME_SERVICE_ACCOUNT_EMAIL = "runtime@project-1.iam.gserviceaccount.com"
+    dev_config._google_credentials = None
+
+    assert dev_config.google_credentials is runtime_creds
+    assert observed == [str(repo_adc)]
+    assert "GOOGLE_APPLICATION_CREDENTIALS" not in os.environ
+
+    prod_config = object.__new__(Config)
+    prod_config.ENV = Environment.PRODUCTION
+    prod_config.GOOGLE_CLOUD_PROJECT = "project-1"
+    prod_config.RUNTIME_SERVICE_ACCOUNT_EMAIL = "runtime@project-1.iam.gserviceaccount.com"
+    prod_config._google_credentials = None
+
+    assert prod_config.google_credentials is runtime_creds
+    assert observed == [str(repo_adc), None]
+
+    external_adc = tmp_path / "external.json"
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(external_adc))
+    override_config = object.__new__(Config)
+    override_config.ENV = Environment.TESTING
+    override_config.GOOGLE_CLOUD_PROJECT = "project-1"
+    override_config.RUNTIME_SERVICE_ACCOUNT_EMAIL = "runtime@project-1.iam.gserviceaccount.com"
+    override_config._google_credentials = None
+
+    assert override_config.google_credentials is runtime_creds
+    assert observed == [str(repo_adc), None, str(external_adc)]
+    assert os.environ["GOOGLE_APPLICATION_CREDENTIALS"] == str(external_adc)
+
+
 def test_google_access_token_refreshes_adc_when_stale(monkeypatch):
     from lagniappe import Config
 

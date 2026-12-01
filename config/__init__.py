@@ -5,7 +5,8 @@ import re
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -91,6 +92,7 @@ class File(Enum):
     APP_YAML = Directory.APP.value / "lagniappe.yaml"
     DEV_YAML = Directory.CONFIG.value / "lagniappe_dev.yaml"
     APP_SETTINGS_YAML = Directory.CONFIG.value / "lagniappe_settings.yaml"
+    ADC_JSON = Directory.CONFIG.value / "application_default_credentials.json"
     BROWSER_PROTOCOL_JSON = Directory.APP.value / "config/browser_protocol.json"
     INDEX_YAML = Directory.APP.value / "index.yaml"
     GENERATION_JSON = Directory.CONFIG.value / "lagniappe_generation.json"
@@ -191,9 +193,41 @@ SECRET_BEARING_FILES = frozenset(
     {
         File.APP_SETTINGS_YAML,
         File.DEV_YAML,
+        File.ADC_JSON,
         File.GENERATION_JSON,
     }
 )
+
+
+def repository_adc_path() -> Path:
+    """Return this checkout's local Application Default Credentials path."""
+    return File.ADC_JSON.value
+
+
+@contextmanager
+def local_adc_environment(
+    *,
+    environment: Environment | str | None = None,
+) -> Iterator[Path | None]:
+    """Temporarily point ADC discovery at this checkout's local ADC file."""
+    if os.environ.get("GAE_ENV") == "standard":
+        yield None
+        return
+    if environment is not None and Environment(environment) == Environment.PRODUCTION:
+        yield None
+        return
+    if str(os.environ.get("GOOGLE_APPLICATION_CREDENTIALS") or "").strip():
+        yield None
+        return
+    adc_path = repository_adc_path()
+    if not adc_path.is_file():
+        yield None
+        return
+    os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = str(adc_path)
+    try:
+        yield adc_path
+    finally:
+        os.environ.pop("GOOGLE_APPLICATION_CREDENTIALS", None)
 
 
 def _restrict_windows_acl(path):
@@ -616,4 +650,6 @@ __all__ = [
     "Environment",
     "Directory",
     "File",
+    "repository_adc_path",
+    "local_adc_environment",
 ]

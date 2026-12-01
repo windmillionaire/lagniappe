@@ -2636,6 +2636,69 @@ def test_adc_authentication_is_kept_only_after_project_permission_confirmation(
     assert adc_path.read_text(encoding="utf-8") == new_credentials
 
 
+def test_installer_adc_defaults_to_repo_local_path_without_touching_global_adc(
+    monkeypatch,
+    tmp_path,
+):
+    import os
+    import config
+    from runner import adc as runner_adc
+
+    global_gcloud = tmp_path / "global-gcloud"
+    global_gcloud.mkdir()
+    global_adc = global_gcloud / "application_default_credentials.json"
+    global_adc.write_text('{"principal": "global@example.com"}\n', encoding="utf-8")
+    repo_adc = tmp_path / "repo" / "config" / "files" / "application_default_credentials.json"
+
+    monkeypatch.delenv("CLOUDSDK_CONFIG", raising=False)
+    monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
+    monkeypatch.setattr(config, "repository_adc_path", lambda: repo_adc)
+    monkeypatch.setattr(runner_adc, "default_gcloud_config_dir", lambda: global_gcloud)
+
+    assert credentials._adc_credentials_path() == repo_adc
+
+    def fake_login(command, **kwargs):
+        temp_config = Path(os.environ["CLOUDSDK_CONFIG"])
+        assert temp_config != global_gcloud
+        assert "GOOGLE_APPLICATION_CREDENTIALS" not in os.environ
+        (temp_config / "application_default_credentials.json").write_text(
+            '{"principal": "selected@example.com"}\n',
+            encoding="utf-8",
+        )
+        return completed_process(command)
+
+    monkeypatch.setattr(credentials.subprocess, "run", fake_login)
+
+    with (
+        pytest.raises(SetupCancelled),
+        credentials._adc_auth_transaction() as transaction,
+    ):
+        credentials._run_adc_login(
+            "selected@example.com",
+            "selected-project-1",
+            transaction=transaction,
+        )
+        assert repo_adc.read_text(encoding="utf-8") == '{"principal": "selected@example.com"}\n'
+        assert os.environ["GOOGLE_APPLICATION_CREDENTIALS"] == str(repo_adc)
+        raise SetupCancelled()
+
+    assert not repo_adc.exists()
+    assert "GOOGLE_APPLICATION_CREDENTIALS" not in os.environ
+    assert global_adc.read_text(encoding="utf-8") == '{"principal": "global@example.com"}\n'
+
+    with credentials._adc_auth_transaction() as transaction:
+        credentials._run_adc_login(
+            "selected@example.com",
+            "selected-project-1",
+            transaction=transaction,
+        )
+        transaction.commit()
+
+    assert repo_adc.read_text(encoding="utf-8") == '{"principal": "selected@example.com"}\n'
+    assert os.environ["GOOGLE_APPLICATION_CREDENTIALS"] == str(repo_adc)
+    assert global_adc.read_text(encoding="utf-8") == '{"principal": "global@example.com"}\n'
+
+
 @pytest.mark.parametrize("failure", [SetupCancelled, KeyboardInterrupt])
 @pytest.mark.parametrize("prior", [False, True])
 def test_adc_transaction_rolls_back_uncommitted_interruption(tmp_path, failure, prior):

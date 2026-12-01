@@ -2590,6 +2590,212 @@ def test_runner_adc_alignment_updates_only_stale_quota_project(monkeypatch):
     ]
 
 
+def test_activate_repository_gcloud_pins_repo_local_adc_and_preserves_external_override(
+    monkeypatch,
+    tmp_path,
+):
+    from runner import adc as runner_adc
+    from runner import gcloud as runner_gcloud
+
+    repo_adc = tmp_path / "config" / "files" / "application_default_credentials.json"
+    repo_adc.parent.mkdir(parents=True)
+    repo_adc.write_text('{"type": "authorized_user"}\n', encoding="utf-8")
+
+    adc_calls = []
+    config_module = types.ModuleType("config")
+    config_module.SETTINGS = types.SimpleNamespace(
+        APP={},
+        GCLOUD_CONFIG={
+            "NAME": "lagniappe-local",
+            "ACCOUNT": "owner@example.test",
+            "PROJECT": "lagniappe-local-project",
+        },
+    )
+    config_module.repository_adc_path = lambda: repo_adc
+    monkeypatch.setitem(sys.modules, "config", config_module)
+    monkeypatch.setattr(runner_gcloud, "GCLOUD_CLI", "/usr/bin/gcloud")
+    monkeypatch.setattr(runner_gcloud, "config_gcloud", lambda **kwargs: None)
+    monkeypatch.setattr(
+        runner_adc,
+        "ensure_adc_target",
+        lambda account, project, **kwargs: adc_calls.append(
+            (account, project, kwargs, os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"))
+        ),
+    )
+
+    monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
+    assert runner_gcloud.activate_repository_gcloud(ensure_adc=True) is True
+    assert os.environ["GOOGLE_APPLICATION_CREDENTIALS"] == str(repo_adc)
+    assert adc_calls[-1][2]["credentials_path"] == repo_adc
+    assert adc_calls[-1][3] == str(repo_adc)
+
+    external_adc = tmp_path / "external-oidc.json"
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(external_adc))
+    assert runner_gcloud.activate_repository_gcloud(ensure_adc=True) is True
+    assert os.environ["GOOGLE_APPLICATION_CREDENTIALS"] == str(external_adc)
+    assert adc_calls[-1][3] == str(external_adc)
+
+
+def test_runner_adc_writes_repo_local_credentials_without_touching_global_adc(
+    monkeypatch,
+    tmp_path,
+):
+    from runner import adc as runner_adc
+
+    global_gcloud = tmp_path / "global-gcloud"
+    global_gcloud.mkdir()
+    (global_gcloud / "credentials.db").write_bytes(b"cli-auth")
+    global_adc = global_gcloud / "application_default_credentials.json"
+    global_adc.write_text('{"principal": "global@example.test"}\n', encoding="utf-8")
+    repo_adc = tmp_path / "repo" / "config" / "files" / "application_default_credentials.json"
+
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(global_gcloud))
+    monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
+    monkeypatch.setattr(runner_adc, "GCLOUD_CLI", "/usr/bin/gcloud")
+
+    observed_envs = []
+    identities = iter(
+        [
+            {
+                "state": "success",
+                "principal": "global@example.test",
+                "project": "other-project",
+                "quota_project": "other-project",
+            },
+            {
+                "state": "success",
+                "principal": "owner@example.test",
+                "project": "lagniappe-local-project",
+                "quota_project": "lagniappe-local-project",
+            },
+        ]
+    )
+    monkeypatch.setattr(runner_adc, "read_adc_identity", lambda: next(identities))
+
+    def fake_run_command(command, **kwargs):
+        active_config = Path(os.environ["CLOUDSDK_CONFIG"])
+        observed_envs.append(
+            (
+                command[1:4],
+                active_config,
+                os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"),
+                (active_config / "credentials.db").read_bytes(),
+                (active_config / "application_default_credentials.json").exists(),
+            )
+        )
+        temp_adc = active_config / "application_default_credentials.json"
+        if command[1:4] == ["auth", "application-default", "login"]:
+            temp_adc.write_text(
+                '{"principal": "owner@example.test"}\n',
+                encoding="utf-8",
+            )
+        elif command[1:4] == ["auth", "application-default", "set-quota-project"]:
+            temp_adc.write_text(
+                '{"principal": "owner@example.test", "quota_project_id": "lagniappe-local-project"}\n',
+                encoding="utf-8",
+            )
+        return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(runner_adc, "run_command", fake_run_command)
+
+    identity = runner_adc.ensure_adc_target(
+        "owner@example.test",
+        "lagniappe-local-project",
+        allow_login=True,
+        credentials_path=repo_adc,
+    )
+
+    assert identity["principal"] == "owner@example.test"
+    assert len(observed_envs) == 2
+    assert observed_envs[0][1] != global_gcloud
+    assert observed_envs[0][2] is None
+    assert observed_envs[0][3] == b"cli-auth"
+    assert observed_envs[0][4] is False
+    assert observed_envs[1][1] == observed_envs[0][1]
+    assert observed_envs[1][4] is True
+    assert not observed_envs[0][1].exists()
+    assert os.environ["CLOUDSDK_CONFIG"] == str(global_gcloud)
+    assert os.environ["GOOGLE_APPLICATION_CREDENTIALS"] == str(repo_adc)
+    assert (
+        repo_adc.read_text(encoding="utf-8")
+        == '{"principal": "owner@example.test", "quota_project_id": "lagniappe-local-project"}\n'
+    )
+    if sys.platform != "win32":
+        assert repo_adc.stat().st_mode & 0o777 == 0o600
+    assert (
+        global_adc.read_text(encoding="utf-8")
+        == '{"principal": "global@example.test"}\n'
+    )
+
+    # An external override must still be rejected rather than overwritten.
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(tmp_path / "external.json"))
+    monkeypatch.setattr(
+        runner_adc,
+        "read_adc_identity",
+        lambda: {
+            "state": "success",
+            "principal": "other@example.test",
+            "project": "other-project",
+            "quota_project": "other-project",
+        },
+    )
+    with pytest.raises(RuntimeError, match="GOOGLE_APPLICATION_CREDENTIALS overrides"):
+        runner_adc.ensure_adc_target(
+            "owner@example.test",
+            "lagniappe-local-project",
+            allow_login=True,
+            credentials_path=repo_adc,
+        )
+
+
+def test_runner_adc_auth_copies_matching_ambient_adc_into_repo_local_path(
+    monkeypatch,
+    tmp_path,
+):
+    from runner import adc as runner_adc
+
+    global_gcloud = tmp_path / "global-gcloud"
+    global_gcloud.mkdir()
+    global_adc = global_gcloud / "application_default_credentials.json"
+    global_adc.write_text(
+        '{"principal": "owner@example.test", "quota_project_id": "lagniappe-local-project"}\n',
+        encoding="utf-8",
+    )
+    repo_adc = tmp_path / "repo" / "config" / "files" / "application_default_credentials.json"
+
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(global_gcloud))
+    monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
+    monkeypatch.setattr(runner_adc, "GCLOUD_CLI", "/usr/bin/gcloud")
+    monkeypatch.setattr(
+        runner_adc,
+        "read_adc_identity",
+        lambda: {
+            "state": "success",
+            "principal": "owner@example.test",
+            "project": "lagniappe-local-project",
+            "quota_project": "lagniappe-local-project",
+        },
+    )
+    monkeypatch.setattr(
+        runner_adc,
+        "run_command",
+        lambda *args, **kwargs: pytest.fail("matching ambient ADC should not reopen login"),
+    )
+
+    identity = runner_adc.ensure_adc_target(
+        "owner@example.test",
+        "lagniappe-local-project",
+        allow_login=True,
+        credentials_path=repo_adc,
+    )
+
+    assert identity["principal"] == "owner@example.test"
+    assert repo_adc.read_text(encoding="utf-8") == global_adc.read_text(encoding="utf-8")
+    assert os.environ["GOOGLE_APPLICATION_CREDENTIALS"] == str(repo_adc)
+    if sys.platform != "win32":
+        assert repo_adc.stat().st_mode & 0o777 == 0o600
+
+
 def test_runner_gcloud_activation_skips_unconfigured_repository(monkeypatch):
     from runner import gcloud as runner_gcloud
 

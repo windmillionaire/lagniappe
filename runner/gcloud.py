@@ -1,5 +1,6 @@
 import json
 import os
+from pathlib import Path
 from typing import TypedDict
 
 from runner import presentation as ui
@@ -24,6 +25,7 @@ def activate_repository_gcloud(
     select_adc_target: bool = False,
 ) -> bool:
     """Activate the complete gcloud/ADC target saved for this repository."""
+    import config as config_module
     from config import SETTINGS
 
     saved = SETTINGS.GCLOUD_CONFIG or {}
@@ -48,6 +50,19 @@ def activate_repository_gcloud(
         )
 
     config_gcloud(announce=False)
+    repo_adc_resolver = getattr(config_module, "repository_adc_path", None)
+    resolved_adc_path = repo_adc_resolver() if callable(repo_adc_resolver) else None
+    repo_adc_path = (
+        Path(resolved_adc_path)
+        if isinstance(resolved_adc_path, (Path, str))
+        else None
+    )
+    if (
+        repo_adc_path is not None
+        and not str(os.environ.get("GOOGLE_APPLICATION_CREDENTIALS") or "").strip()
+        and repo_adc_path.is_file()
+    ):
+        os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = str(repo_adc_path)
     if ensure_cli_token:
         from runner.adc import ensure_gcloud_source_login
 
@@ -72,6 +87,8 @@ def activate_repository_gcloud(
         }
         if allow_adc_login is not None:
             adc_options["allow_login"] = allow_adc_login
+        if repo_adc_path is not None:
+            adc_options["credentials_path"] = repo_adc_path
         adc_identity = ensure_adc_target(
             target["ACCOUNT"],
             target["PROJECT"],

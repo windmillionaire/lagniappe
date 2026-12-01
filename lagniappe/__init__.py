@@ -376,12 +376,29 @@ class Config:
         if self._google_credentials is not None:
             return self._google_credentials
 
+        import config as config_module
         import google.auth
 
+        environment = getattr(self, "ENV", None)
+        environment_value = getattr(environment, "value", environment)
+        local_adc = (
+            getattr(config_module, "local_adc_environment", None)
+            if environment_value
+            in {Environment.DEVELOPMENT.value, Environment.TESTING.value}
+            and not os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
+            else None
+        )
+
         try:
-            credentials, adc_project = google.auth.default(
-                scopes=[GOOGLE_CLOUD_PLATFORM_SCOPE]
-            )
+            if local_adc is not None:
+                with local_adc(environment=environment):
+                    credentials, adc_project = google.auth.default(
+                        scopes=[GOOGLE_CLOUD_PLATFORM_SCOPE]
+                    )
+            else:
+                credentials, adc_project = google.auth.default(
+                    scopes=[GOOGLE_CLOUD_PLATFORM_SCOPE]
+                )
         except Exception as error:
             raise RuntimeError(
                 "Google Application Default Credentials are unavailable. "
@@ -402,8 +419,6 @@ class Config:
                 f"'{configured_project}'."
             )
 
-        environment = getattr(self, "ENV", None)
-        environment_value = getattr(environment, "value", environment)
         if environment_value in {
             Environment.DEVELOPMENT.value,
             Environment.TESTING.value,
