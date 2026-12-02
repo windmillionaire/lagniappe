@@ -2618,7 +2618,7 @@ def test_deployment_applies_saved_class_with_managed_workers(scaling, saved, exp
     assert app["DEPLOY_INSTANCE_CLASS"] == descriptor["instance_class"] == expected
     assert "DEPLOY_WORKER_COUNT" not in app
     assert descriptor["entrypoint"] == (
-        f"gunicorn -t 3600 --worker-class gthread -w {workers} --threads 4 -b :$PORT main:app"
+        f"gunicorn -t 3600 --worker-class gthread -w {workers} --threads 4 --keep-alive 0 -b :$PORT main:app"
     )
 
 
@@ -2735,7 +2735,7 @@ def test_deployment_settings_apply_automatic_scaling_preserves_unowned_app_confi
         },
     )
 
-    assert app_yaml["entrypoint"] == "gunicorn -t 3600 --worker-class gthread -w 2 --threads 4 -b :$PORT main:app"
+    assert app_yaml["entrypoint"] == "gunicorn -t 3600 --worker-class gthread -w 2 --threads 4 --keep-alive 0 -b :$PORT main:app"
     assert app_yaml["instance_class"] == "F2"
     assert app_yaml["automatic_scaling"] == {
         "min_idle_instances": "2",
@@ -2805,7 +2805,7 @@ def test_deployment_settings_apply_basic_scaling_preserves_unowned_app_config(
         },
     )
 
-    assert app_yaml["entrypoint"] == "gunicorn -t 3600 --worker-class gthread -w 2 --threads 4 -b :$PORT main:app"
+    assert app_yaml["entrypoint"] == "gunicorn -t 3600 --worker-class gthread -w 2 --threads 4 --keep-alive 0 -b :$PORT main:app"
     assert app_yaml["instance_class"] == "B2"
     assert app_yaml["basic_scaling"] == {
         "max_instances": "1",
@@ -2961,7 +2961,7 @@ def test_upgrade_restore_deployment_settings_applies_saved_app_config(monkeypatc
         ("spinner", "Checking for deployment settings"),
         ("spinner", "Applying deployment settings"),
     ]
-    assert settings.DEPLOY["entrypoint"] == "gunicorn -t 3600 --worker-class gthread -w 2 --threads 4 -b :$PORT main:app"
+    assert settings.DEPLOY["entrypoint"] == "gunicorn -t 3600 --worker-class gthread -w 2 --threads 4 --keep-alive 0 -b :$PORT main:app"
     assert settings.DEPLOY["instance_class"] == "F2"
     assert settings.DEPLOY["automatic_scaling"] == {
         "min_idle_instances": "2",

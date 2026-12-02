@@ -261,6 +261,7 @@ def test_create_page_autofill_is_deferred(get_admin, get_user, monkeypatch, resu
 
         user.page.reload()
         page_form = user.page.locator("[data-widget='PageInfo']")
+        expect(page_form).to_have_attribute("initialized", "")
         expect(page_form).not_to_have_attribute("data-deferred-lock", "form")
     else:
         from lagniappe.web import app as web_app

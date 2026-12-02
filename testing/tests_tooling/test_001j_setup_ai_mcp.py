@@ -711,7 +711,7 @@ def test_app_failure_never_activates_mcp(monkeypatch):
     monkeypatch.setattr(deploy, "_deploy_app_yaml", lambda *a, **k: events.append("app"))
     events.clear()
     deploy.deploy(build_assets=False, announce_progress=announce_progress)
-    assert descriptor["entrypoint"] == "gunicorn -t 3600 --worker-class gthread -w 2 --threads 4 -b :$PORT main:app"
+    assert descriptor["entrypoint"] == "gunicorn -t 3600 --worker-class gthread -w 2 --threads 4 --keep-alive 0 -b :$PORT main:app"
     assert descriptor["automatic_scaling"] == {"max_instances": 1, "target_cpu_utilization": 0.7}
     assert "DEPLOY_WORKER_COUNT" not in deploy.SETTINGS.APP
     assert events == [

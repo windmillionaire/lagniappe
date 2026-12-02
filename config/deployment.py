@@ -27,9 +27,11 @@ def gunicorn_entrypoint(instance_class: str) -> str:
     from config import constants
 
     workers = 4 if instance_class in ("B4", "F4", "B8") else 2
+    # Disable HTTP/1.1 keep-alive on localhost loopback so gthread workers never
+    # race App Engine's local nginx reverse proxy with 2s idle closes (502 on POST).
     return (
         f"gunicorn -t {constants.GUNICORN_TIMEOUT_SECONDS} "
-        f"--worker-class gthread -w {workers} --threads 4 -b :$PORT main:app"
+        f"--worker-class gthread -w {workers} --threads 4 --keep-alive 0 -b :$PORT main:app"
     )
 
 
