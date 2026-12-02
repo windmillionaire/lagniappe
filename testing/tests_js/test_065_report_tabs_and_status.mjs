@@ -240,6 +240,11 @@ test("test_show_deferred_status_inserts_banner_above_tabs_hides_forms_and_respec
 	const view = new Report(root);
 	try {
 		await view.init();
+		assert.equal(
+			document.querySelectorAll("[data-role='form-footer']").length,
+			0,
+			"compact report forms should not mount sticky white form footers",
+		);
 
 		await view._showDeferredReportStatus("running", "Saving report changes...");
 

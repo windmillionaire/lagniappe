@@ -145,6 +145,7 @@ export default class Report extends Entity {
 		this.RunReportForm = new Controller({
 			target,
 			view: this,
+			mountFooter: false,
 			messages: {
 				submit: retrying ? "Retry Proposal" : "Execute Proposal",
 				submitting: retrying ? "Starting Retry" : "Starting Execution",
@@ -165,6 +166,7 @@ export default class Report extends Entity {
 		this.ReviseReportForm = new Controller({
 			target,
 			view: this,
+			mountFooter: false,
 			messages: {
 				submit: target.dataset.submit || "Revise Plan",
 				submitting: target.dataset.submitting || "Revising Plan",
