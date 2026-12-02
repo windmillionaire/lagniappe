@@ -75,11 +75,30 @@ function reportMarkup({
 		<div lp-view
 			 lp-entity
 			 data-key="report-key-1"
+			 data-fingerprint="fp-1"
 			 data-hash="${hash}"
 			 data-kind="report"
 			 data-pending="false"
 			 data-status="${retry ? "failed" : "ready"}"
+			 data-can-rename="true"
+			 data-rename-route="/tools/reports/report-key-1/rename"
 			 ${defaultTab ? `data-default-tab="${defaultTab}"` : ""}>
+			<div>
+				<nav data-nav="view">
+					<div>
+						<span data-menu-anchor>
+							<span data-role="title">Test Plan</span>
+							<span lp-menu="title">
+								<button type="button" data-role="menu-trigger" aria-label="Plan actions"></button>
+								<span data-role="menu-items" hidden>
+									<button type="button" data-menu-item data-report-action="rename">Rename</button>
+									<button type="button" data-menu-item lp-control="delete" lp-delete data-return-url="/">Delete</button>
+								</span>
+							</span>
+						</span>
+					</div>
+				</nav>
+			</div>
 			<div data-role="report-banners">${
 				withStatus
 					? `<div data-role="report-status"><h2>Status</h2><p data-role="report-status-note"><span>Previous failure</span></p></div>`
@@ -230,6 +249,11 @@ test("test_show_deferred_status_inserts_banner_above_tabs_hides_forms_and_respec
 		assert.equal(banners.firstElementChild, status);
 		assert.equal(root.dataset.pending, "true");
 		assert.equal(root.dataset.status, "running");
+		assert.equal(root.dataset.canRename, "false");
+		assert.equal(
+			document.querySelector("[data-report-action='rename']").dataset.visible,
+			"false",
+		);
 		assert.match(
 			status.querySelector("[data-role='report-status-note']").textContent,
 			/Saving report changes\.\.\./,
@@ -264,6 +288,85 @@ test("test_show_deferred_status_inserts_banner_above_tabs_hides_forms_and_respec
 			role: "report-status",
 			options: { behavior: "auto", block: "start" },
 		});
+	} finally {
+		view.destroy();
+	}
+});
+
+test("test_report_inline_rename_posts_and_updates_title_and_handles_escape", async (t) => {
+	createBrowser(t, {
+		url: "https://example.test/tools/reports/report-key-1",
+		html: reportMarkup({
+			hash: "rep-rename",
+			defaultTab: "plan",
+			tabs: ["plan"],
+			withForms: false,
+		}),
+	});
+	installMatchMedia();
+
+	const requests = [];
+	globalThis.fetch = async (url, options = {}) => {
+		requests.push({ url: String(url), options });
+		return new Response(
+			JSON.stringify({ name: "Renamed Plan", fingerprint: "fp-2" }),
+			{
+				status: 200,
+				headers: { "content-type": "application/json" },
+			},
+		);
+	};
+
+	const { default: Report } = await import("../../src/script/views/report.ts");
+	const root = document.querySelector("[lp-view]");
+	const view = new Report(root);
+	try {
+		await view.init();
+
+		const renameButton = root.querySelector("[data-report-action='rename']");
+		const titleSpan = root.querySelector(
+			"[data-nav='view'] [data-role='title']",
+		);
+		const menuWrap = root.querySelector("[lp-menu='title']");
+
+		// Escape cancels without sending a request.
+		renameButton.click();
+		const escapeForm = root.querySelector("[data-role='rename-form']");
+		assert.ok(escapeForm);
+		assert.equal(titleSpan.hidden, true);
+		assert.equal(menuWrap.hidden, true);
+		const escapeInput = escapeForm.querySelector("input[name='name']");
+		escapeInput.value = "Canceled Name";
+		escapeInput.dispatchEvent(
+			new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+		);
+		assert.equal(root.querySelector("[data-role='rename-form']"), null);
+		assert.equal(titleSpan.hidden, false);
+		assert.equal(menuWrap.hidden, false);
+		assert.equal(titleSpan.textContent, "Test Plan");
+		assert.equal(requests.length, 0);
+
+		// Submitting posts trimmed name and updates title, document.title, and fingerprint.
+		renameButton.click();
+		const form = root.querySelector("[data-role='rename-form']");
+		const input = form.querySelector("input[name='name']");
+		input.value = "  Renamed   Plan  ";
+		form.dispatchEvent(
+			new window.Event("submit", { bubbles: true, cancelable: true }),
+		);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+
+		assert.equal(requests.length, 1);
+		assert.equal(requests[0].url, "/tools/reports/report-key-1/rename");
+		assert.equal(requests[0].options.method, "POST");
+		assert.deepEqual(JSON.parse(requests[0].options.body), {
+			name: "Renamed Plan",
+		});
+		assert.equal(titleSpan.textContent, "Renamed Plan");
+		assert.equal(document.title, "Renamed Plan");
+		assert.equal(root.dataset.fingerprint, "fp-2");
+		assert.equal(titleSpan.hidden, false);
+		assert.equal(menuWrap.hidden, false);
 	} finally {
 		view.destroy();
 	}

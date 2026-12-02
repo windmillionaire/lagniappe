@@ -178,6 +178,21 @@ export default class Report extends Entity {
 
 	_click(event?: MouseEvent) {
 		const target = event?.target as Element | null | undefined;
+		const reportAction = target?.closest?.<HTMLElement>("[data-report-action]");
+		if (
+			event &&
+			reportAction?.dataset.reportAction &&
+			this.elt.contains(reportAction)
+		) {
+			const action = reportAction.dataset.reportAction;
+			event.preventDefault();
+			event.stopPropagation();
+			if (action === "rename") {
+				this.startRename();
+				return;
+			}
+		}
+
 		const skipButton = target?.closest?.<HTMLButtonElement>(
 			"[data-role='skip-action']",
 		);
@@ -197,6 +212,116 @@ export default class Report extends Entity {
 		}
 
 		super._click(event);
+	}
+
+	startRename() {
+		if (this.elt.dataset.canRename !== "true") return;
+		const anchor = this.elt.querySelector<HTMLElement>(
+			"[data-nav='view'] [data-menu-anchor]",
+		);
+		const titleSpan = anchor?.querySelector<HTMLElement>("[data-role='title']");
+		if (!anchor || !titleSpan) return;
+		if (anchor.querySelector("[data-role='rename-form']")) return;
+
+		const originalName = titleSpan.textContent?.trim() || "";
+		const menuWrap = anchor.querySelector<HTMLElement>("[lp-menu='title']");
+		titleSpan.hidden = true;
+		if (menuWrap) menuWrap.hidden = true;
+
+		const form = document.createElement("form");
+		form.dataset.role = "rename-form";
+		form.className = STYLES.page.rename.form;
+
+		const input = document.createElement("input");
+		input.type = "text";
+		input.name = "name";
+		input.maxLength = 120;
+		input.value = originalName;
+		input.setAttribute("aria-label", "Plan name");
+		input.className = STYLES.page.rename.input;
+		form.appendChild(input);
+
+		anchor.appendChild(form);
+		input.focus({ preventScroll: true });
+		input.select();
+
+		let finished = false;
+		const restore = () => {
+			form.remove();
+			titleSpan.hidden = false;
+			if (menuWrap) menuWrap.hidden = false;
+		};
+
+		const commit = async () => {
+			if (finished) return;
+			finished = true;
+			const nextName = input.value.replace(/\s+/g, " ").trim();
+			const route = this.elt.dataset.renameRoute;
+			if (!nextName || nextName === originalName || !route) {
+				restore();
+				return;
+			}
+			input.disabled = true;
+			try {
+				const response = await request.post<{
+					name?: string;
+					fingerprint?: string;
+				}>(route, { name: nextName });
+				if (response?.ok) {
+					const savedName = response.name || nextName;
+					titleSpan.textContent = savedName;
+					document.title = savedName;
+					if (response.fingerprint) {
+						this.elt.dataset.fingerprint = response.fingerprint;
+					}
+					this._showRenameError(null);
+				} else {
+					this._showRenameError(response?.error || "Could not rename plan.");
+					if (response?.reload) {
+						window.location.reload();
+					}
+				}
+			} finally {
+				restore();
+			}
+		};
+
+		form.addEventListener("submit", (event) => {
+			event.preventDefault();
+			void commit();
+		});
+		input.addEventListener("blur", () => {
+			void commit();
+		});
+		input.addEventListener("keydown", (event) => {
+			if (event.key === "Escape") {
+				event.preventDefault();
+				finished = true;
+				restore();
+			}
+		});
+	}
+
+	_showRenameError(message: string | null) {
+		const container = this.elt.querySelector<HTMLElement>(
+			"[data-role='report-banners']",
+		);
+		if (!container) return;
+		const existing = container.querySelector<HTMLElement>(
+			"[data-role='report-rename-error']",
+		);
+		if (!message) {
+			existing?.remove();
+			return;
+		}
+		const banner = existing || document.createElement("div");
+		banner.dataset.role = "report-rename-error";
+		banner.dataset.kind = "error";
+		banner.dataset.visible = "true";
+		banner.setAttribute("role", "alert");
+		banner.className = STYLES.message;
+		banner.textContent = message;
+		if (!existing) container.prepend(banner);
 	}
 
 	async _runReport(event: SubmitEvent) {
@@ -296,6 +421,11 @@ export default class Report extends Entity {
 			() => {
 				this.elt.dataset.pending = "true";
 				this.elt.dataset.status = statusValue;
+				this.elt.dataset.canRename = "false";
+				const renameAction = this.elt.querySelector<HTMLElement>(
+					"[data-report-action='rename']",
+				);
+				if (renameAction) renameAction.dataset.visible = "false";
 
 				for (const form of this.elt.querySelectorAll<HTMLElement>(
 					REPORT_FORM_SELECTOR,

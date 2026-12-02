@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from flask import render_template
@@ -54,8 +54,10 @@ def _fake_report(
     answer_html: str | None = None,
     db: dict[str, Any] | None = None,
     inbound_manifest: dict[str, Any] | None = None,
+    automation_manifest: dict[str, Any] | None = None,
     input_files: list[Any] | None = None,
     deferred_job: dict[str, Any] | None = None,
+    editable: bool = True,
 ) -> Any:
     actions: list[dict[str, Any]] = list((proposal or {}).get("actions") or [])
     result_actions: list[dict[str, Any]] = list((result or {}).get("actions") or [])
@@ -93,11 +95,11 @@ def _fake_report(
         urlsafe_key = "report-key-1"
         fingerprint = "fp-1"
         hash = "report-hash-1"
+        modified = None
         name = "Test Plan"
         note = "Test note"
         summary = "Test summary"
         instructions = "Do the work"
-        automation_manifest = None
         _operation_status = None
 
         def __init__(self) -> None:
@@ -110,12 +112,16 @@ def _fake_report(
             self.error = error
             self.db = dict(db or {})
             self.inbound_manifest = inbound_manifest
+            self.automation_manifest = automation_manifest
             self.input_files = list(input_files or [])
             self.deferred_job = deferred_job
             self.properties = report_properties
+            self._editable = editable
 
-        def allowed(self, action: Action) -> bool:
-            return action == Action.DELETE
+        def allowed(self, action: Action, user: Any = None) -> bool:
+            if action == Action.EDIT and not self._editable:
+                return False
+            return Action.DELETE.implies(action)
 
     return _FakeReport()
 
@@ -271,3 +277,106 @@ def test_failed_email_report_without_proposal_renders_status_and_email_disclosur
     assert 'id="tabs"' not in html
     assert 'data-role="report-status"' in html
     assert 'data-role="email-submission"' in html
+
+
+def test_plan_header_uses_entity_title_menu_without_close_button():
+    ready_report = _fake_report(
+        status="ready",
+        proposal={
+            "summary": "Create a new page.",
+            "actions": [{"type": "create_page", "display_label": "Create Page"}],
+        },
+    )
+    html = _render(ready_report)
+
+    assert 'lp-menu="title"' in html
+    assert 'aria-label="Plan actions"' in html
+    assert 'data-report-action="rename"' in html
+    assert 'lp-delete' in html
+    assert 'data-return-url="/"' in html
+    assert 'data-can-rename="true"' in html
+    assert 'data-rename-route="/tools/reports/report-key-1/rename"' in html
+    assert 'aria-label="Close"' not in html
+
+    automation_report = _fake_report(
+        status="complete",
+        origin="automation",
+        automation_manifest={"automation_key": "auto-key-1"},
+        proposal={"summary": "Done.", "actions": []},
+    )
+    automation_html = _render(automation_report)
+    assert 'data-return-url="/automations/auto-key-1"' in automation_html
+
+    pending_report = _fake_report(status="pending", pending=True)
+    pending_html = _render(pending_report)
+    assert 'data-can-rename="false"' in pending_html
+    assert 'data-report-action="rename"' not in pending_html
+    assert 'lp-menu="title"' in pending_html
+    assert 'lp-delete' in pending_html
+
+
+def test_rename_report_route_updates_name_and_validates_input(monkeypatch):
+    from lagniappe.web.routes.tools import main as tools_main
+
+    report = _fake_report(status="ready")
+    saved: list[tuple[Any, Any]] = []
+    user = _FakeReportUser()
+    rename_view = cast(Any, tools_main.rename_report).__wrapped__
+
+    monkeypatch.setattr(tools_main, "authenticated_user", lambda: user)
+    monkeypatch.setattr(tools_main, "_get_report", lambda key: report)
+    monkeypatch.setattr(
+        tools_main.Entities,
+        "save",
+        lambda entity, actor=None: saved.append((entity, actor)),
+    )
+
+    with app.test_request_context(
+        f"/tools/reports/{report.urlsafe_key}/rename",
+        method="POST",
+        json={"name": "  Lighting   Plan  "},
+    ):
+        response = app.make_response(rename_view(report.urlsafe_key))
+        assert response.status_code == 200
+        assert response.get_json() == {
+            "name": "Lighting Plan",
+            "fingerprint": "fp-1",
+        }
+        assert report.name == "Lighting Plan"
+        assert len(saved) == 1
+
+    with app.test_request_context(
+        f"/tools/reports/{report.urlsafe_key}/rename",
+        method="POST",
+        json={"name": "   "},
+    ):
+        response = app.make_response(rename_view(report.urlsafe_key))
+        assert response.status_code == 422
+
+    with app.test_request_context(
+        f"/tools/reports/{report.urlsafe_key}/rename",
+        method="POST",
+        json={"name": "x" * 121},
+    ):
+        response = app.make_response(rename_view(report.urlsafe_key))
+        assert response.status_code == 422
+
+    report.pending = True
+    with app.test_request_context(
+        f"/tools/reports/{report.urlsafe_key}/rename",
+        method="POST",
+        json={"name": "Blocked while pending"},
+    ):
+        response = app.make_response(rename_view(report.urlsafe_key))
+        assert response.status_code == 409
+
+    readonly_report = _fake_report(status="ready", editable=False)
+    monkeypatch.setattr(tools_main, "_get_report", lambda key: readonly_report)
+    with app.test_request_context(
+        f"/tools/reports/{readonly_report.urlsafe_key}/rename",
+        method="POST",
+        json={"name": "Denied"},
+    ):
+        with pytest.raises(Exception) as exc_info:
+            rename_view(readonly_report.urlsafe_key)
+        assert getattr(exc_info.value, "code", None) == 403

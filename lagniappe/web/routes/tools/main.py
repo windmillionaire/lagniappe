@@ -544,6 +544,52 @@ def skip_report_action(key: str, action_index: int) -> ResponseReturnValue:
     return responses.json_response(result)
 
 
+@tools.route("/reports/<key>/rename", methods=["POST"])
+@logged_in
+def rename_report(key: str) -> ResponseReturnValue:
+    report = _get_report(key)
+    if not report:
+        return responses.not_found("Report not found")
+    if not report.allowed(Action.EDIT, user=authenticated_user()):
+        abort(403)
+    if report.pending or (report.origin == "api" and report.deferred_job):
+        return _external_plan_mutation_error(agent_api_store.PLAN_OPERATION_BUSY)
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return responses.error("Invalid request payload.")
+    raw_name = payload.get("name")
+    if not isinstance(raw_name, str):
+        return responses.error("Provide a name for this plan.")
+    name = " ".join(raw_name.split())
+    if not name:
+        return responses.error("Provide a name for this plan.")
+    if len(name) > 120:
+        return responses.error("Plan names must be 120 characters or fewer.")
+
+    external_snapshot = (
+        external_operations.report_snapshot(report)
+        if report.origin == "api"
+        else None
+    )
+    report.name = name
+    if external_snapshot is not None:
+        outcome = external_operations.save_plan_if_idle(
+            report,
+            external_snapshot,
+        )
+        if outcome != agent_api_store.PLAN_OPERATION_COMMITTED:
+            return _external_plan_mutation_error(outcome)
+    else:
+        Entities.save(report, authenticated_user())
+    return responses.entity_response(
+        responses.json_response(
+            {"name": report.name, "fingerprint": report.fingerprint}
+        ),
+        report,
+    )
+
+
 @tools.route("/reports/<key>", methods=["DELETE"])
 @logged_in
 def delete_report(key: str) -> ResponseReturnValue:

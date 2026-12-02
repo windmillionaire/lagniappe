@@ -2,6 +2,7 @@
 {% set view_entry = "report" %}
 {% from "common.html" import format_name %}
 {% import "controls.html" as controls %}
+{% import "menus.html" as menus %}
 {% from "home/tools.html" import generation_controls with context %}
 {% macro proposal_details(details, classes="pl-5") %}
   {% if details %}
@@ -453,6 +454,8 @@
   {% endif %}
   {% set report_title = report.name %}
   {% set report_icon = "generate" %}
+  {% set can_rename = not report.pending and report.allowed(Action.EDIT) %}
+  {% set delete_return_url = url_for('automations.view', key=report.automation_manifest.get('automation_key')) if (report.origin == 'automation' and report.automation_manifest and report.automation_manifest.get('automation_key')) else url_for('home.home_page') %}
   {% set can_ask_ai = current_user.access(AI.ASK) %}
   {% set can_create_ai = current_user.access(AI.CREATE) %}
   {% set can_revise = report.proposal and not report.pending and not report.db.get("superseded_by") and not migration_pending and (can_create_ai if report.result or report.db.get("correction") else can_ask_ai) and ((report.result and report.status in ["complete", "failed"]) or (report.origin != "api" and not report.result and (report.status == "ready" or (is_ask and report.status == "complete")))) %}
@@ -475,6 +478,8 @@
         data-kind="report"
         data-pending="{{ 'true' if report.pending else 'false' }}"
         data-status="{{ report.status }}"
+        data-can-rename="{{ can_rename|yesno }}"
+        data-rename-route="{{ url_for('tools.rename_report', key=report.urlsafe_key) }}"
         {% if default_tab %}data-default-tab="{{ default_tab }}"{% endif %}
         {% if operation_key %}
           data-operation="{{ operation_key }}"
@@ -490,33 +495,34 @@
           {% endif %}
         {% endif %}
         class="group/view max-w-5xl mx-auto">
-    <div class="{{ styles.layout.view.header }}" data-flipped="false">
+    <div class="{{ styles.layout.view.header }}">
       <nav class="{{ styles.layout.view.title }}" data-nav="view">
-        <div class="flex min-w-0 flex-col gap-1.5">
-          <div class="flex min-w-0 items-center gap-2.5">
-            {{ render_icon(report_icon, "icon-xl shrink-0 text-kind-default") }}
-            <h1 data-role="title" class="min-w-0 truncate" title="{{ report_title }}">{{ report_title }}</h1>
-          </div>
-          {% if report.origin == "automation" and (report.automation_manifest or {}).get("skipped_empty") %}
-            <span data-role="report-stage"
-                  class="inline-flex w-fit items-center rounded-md border border-base-light/50 bg-base-bg px-2.5 py-0.5 text-xs font-semibold text-base-medium">Nothing to report · Delivery skipped</span>
-          {% elif stage_label %}
-            <span data-role="report-stage"
-                  class="inline-flex w-fit items-center rounded-md border px-2.5 py-0.5 text-xs font-semibold {{ report_stage_pill_classes(report)|trim }}">{{ stage_label }}</span>
-          {% endif %}
-        </div>
-        <div class="{{ styles.layout.nav.group }}" data-role="actions">
-          {% if report.allowed(Action.DELETE) %}
-            {{ controls.delete(label='Delete ' ~ report.name) }}
-          {% endif %}
-          <a href="{{ url_for('automations.view', key=report.automation_manifest.get('automation_key')) if (report.origin == 'automation' and report.automation_manifest and report.automation_manifest.get('automation_key')) else url_for('home.home_page') }}"
-             class="{{ styles.toggle.container }}"
-             aria-label="Close"
-             title="Close">
-            {{ render_icon("close") }}
-          </a>
+        <div class="flex min-w-0 items-start gap-2.5">
+          {{ render_icon(report_icon, "icon-xl mt-0.5 shrink-0 text-kind-default") }}
+          <span data-menu-anchor class="{{ styles.entity.name.anchor }}">
+            {#- Prevent indentation from becoming leading inline title space. -#}
+            <span data-role="title">{{- report_title -}}</span>{%- if can_rename or report.allowed(Action.DELETE) -%}{%- call menus.title("Plan actions") -%}
+              {% if can_rename %}
+                {{ menus.report_action("Rename", "edit", "rename", "report") }}
+              {% endif %}
+              {% if report.allowed(Action.DELETE) %}
+                {{ menus.delete(delete_return_url) }}
+              {% endif %}
+            {% endcall %}{%- endif -%}
+          </span>
         </div>
       </nav>
+      {% if report.origin == "automation" and (report.automation_manifest or {}).get("skipped_empty") %}
+        <div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-base-medium">
+          <span data-role="report-stage"
+                class="inline-flex w-fit items-center rounded-md border border-base-light/50 bg-base-bg px-2.5 py-0.5 text-xs font-semibold text-base-medium">Nothing to report · Delivery skipped</span>
+        </div>
+      {% elif stage_label %}
+        <div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-base-medium">
+          <span data-role="report-stage"
+                class="inline-flex w-fit items-center rounded-md border px-2.5 py-0.5 text-xs font-semibold {{ report_stage_pill_classes(report)|trim }}">{{ stage_label }}</span>
+        </div>
+      {% endif %}
     </div>
 
     <div data-role="report-banners"
