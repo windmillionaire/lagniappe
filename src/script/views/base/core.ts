@@ -707,6 +707,20 @@ export default class Core extends ShellView {
 			return;
 		}
 
+		const editedReset = target.closest<HTMLButtonElement>(
+			"[data-role='edited-reset']",
+		);
+		if (editedReset && !this.EditWatcher && this.elt.contains(editedReset)) {
+			e.preventDefault();
+			this.runColdAction(
+				editedReset,
+				() => this.ensureEditWatcher(),
+				(watcher) => watcher?.handleActionClick(editedReset),
+				editedReset,
+			);
+			return;
+		}
+
 		const button = target.closest("button");
 		const control = button?.getAttribute("lp-control");
 
