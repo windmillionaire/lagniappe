@@ -1,17 +1,26 @@
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
 import re
+from uuid import uuid4
 
 import pytest
 from playwright.sync_api import expect
 
-from testing.definitions import Pages, Tasks, Uploads
+from lagniappe import CONFIG
+from lagniappe.core.definitions import DeferredJobStatus, Fetch
+from lagniappe.core.entities import Entities
+from lagniappe.core.tools.ai.core import ai_model
+from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
+from lagniappe.web import app as web_app
+from testing.definitions import Categories, Pages, Tasks, Uploads
 from testing.elements import (
     EditorAddImage,
     EditorGenerateText,
     EditorGenerateTextMode,
 )
-from testing.resources import File
+from testing.resources import File, Page
+from testing.utility import hosted_deferred_jobs
 from testing.utility.network import (
     expect_successful_response,
     multipart_form_fields,
@@ -144,7 +153,17 @@ def test_generate_text_selection_chip_defaults_to_replace_and_posts_selected_tex
 
 def test_document_toolbar_click_outside_and_mobile_saved_layout(get_admin, get_user):
     user = get_admin()
-    page = user.go(Pages.test_document_generation_page)
+    base_category = Categories.test_create_page.get(user).entity
+    page_entity = Entities.PAGE.create(
+        {
+            "name": f"Mobile Toolbar Layout {uuid4().hex[:8]}",
+            "model": base_category,
+        }
+    )
+    page_entity.save()
+    page = Page(user=user)
+    page.entity = page_entity
+    user.go(page)
     editor = page.editor
 
     # Clicking in the editor prose dismisses Generate Text.
@@ -448,6 +467,40 @@ def test_generate_text_live_page_context_with_tasks_and_files(
     assert generated_response.ok, response_body
 
     if not used_fallback:
+        payload = json.loads(response_body)
+        operation_key = payload.get("operation")
+        assert operation_key, f"Document AI response did not include an operation key: {payload}"
+        job = Entities.fetch_one(operation_key, request=Fetch.direct())
+        assert job is not None, f"Deferred document AI job not found: {operation_key}"
+        if CONFIG.hosted_e2e_runner:
+            saved_job, attempts = hosted_deferred_jobs.dispatch_hosted_deferred_job(
+                user.page, job, attempt_limit=2
+            )
+        else:
+            def _run_local_worker(current):
+                ai_model.initialize()
+                records = []
+                for _ in range(2):
+                    run_at = (
+                        current.next_attempt_at
+                        if current.status == DeferredJobStatus.RETRY_WAIT.value
+                        else None
+                    )
+                    with web_app.test_request_context("/"):
+                        DeferredJobs.run(current.urlsafe_key, now=run_at)
+                    current = Entities.fetch_one(current.urlsafe_key, request=Fetch.direct())
+                    records.append(
+                        {"attempt": current.attempt, "status": current.status, "error": current.error}
+                    )
+                    if current.status != DeferredJobStatus.RETRY_WAIT.value:
+                        break
+                return current, records
+
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                saved_job, attempts = executor.submit(_run_local_worker, job).result()
+        report.record("deferred_job_attempts", attempts)
+        assert saved_job.status == DeferredJobStatus.SUCCEEDED.value, attempts
+
         badge = editor.toolbar.locator("[data-role='document-ai-status']")
         expect(badge).to_contain_text("AI edit applied", timeout=120_000)
         expect(editor.text_entry).to_contain_text(source_text, timeout=15_000)

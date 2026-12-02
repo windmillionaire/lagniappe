@@ -251,7 +251,11 @@ export class NavElement {
 
 		if (!this.active) return;
 
-		this._collapseFlipper();
+		const nextTarget = `${component ?? ""}:${widget ?? ""}`;
+		if (this._widget !== nextTarget) {
+			this._collapseFlipper();
+			this._widget = nextTarget;
+		}
 		this._setSubToggleVisibility(hideToggles, component);
 		this._setNavVisibility(widget);
 		this._updateLoadingToggles();

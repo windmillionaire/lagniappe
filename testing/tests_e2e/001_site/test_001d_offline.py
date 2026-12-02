@@ -75,7 +75,7 @@ def test_offline_indicator_toggles(get_admin, browser_failures):
     # Dashboard poll or initial analytics requests already in flight can receive
     # the service worker's synthetic offline response while Chromium switches network state.
     with _allow_home_offline_background_requests(browser_failures, user):
-        with browser_failures.expect_offline(user):
+        with browser_failures.expect_offline(user, max_ping_count=3):
             user.offline = True
             expect(indicator).to_be_visible()
 

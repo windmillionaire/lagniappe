@@ -74,8 +74,13 @@ def wait_for_hosted_job_transition(
                         }),
                     });
                     if (!response.ok) {
+                        if ([502, 503, 504].includes(response.status) && (state.transientErrors = (state.transientErrors || 0) + 1) <= 3) {
+                            window.setTimeout(poll, 1000);
+                            return;
+                        }
                         throw new Error(`Operation poll returned ${response.status}`);
                     }
+                    state.transientErrors = 0;
                     const result = (await response.json()).results?.[0];
                     const payload = result?.payload;
                     if (
