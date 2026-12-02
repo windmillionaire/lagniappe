@@ -499,7 +499,7 @@
       <nav class="{{ styles.layout.view.title }}" data-nav="view">
         <div class="flex min-w-0 items-start gap-2.5">
           {{ render_icon(report_icon, "icon-xl mt-0.5 shrink-0 text-kind-default") }}
-          <span data-menu-anchor class="{{ styles.entity.name.anchor }}">
+          <span data-menu-anchor class="{{ styles.entity.name.anchor }} flex-1">
             {#- Prevent indentation from becoming leading inline title space. -#}
             <span data-role="title">{{- report_title -}}</span>{%- if can_rename or report.allowed(Action.DELETE) -%}{%- call menus.title("Plan actions") -%}
               {% if can_rename %}
