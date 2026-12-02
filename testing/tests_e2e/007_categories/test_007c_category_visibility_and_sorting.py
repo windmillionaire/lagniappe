@@ -288,6 +288,8 @@ def test_exists_column_filter_treats_phone_values_as_present(get_admin, get_user
     phone = visibility.locator("input[type='checkbox'][name='input-telkl12']")
     expect(phone).to_be_visible()
     phone.set_checked(True)
+    user.locate(Category.TABLE_VISIBILITY_TOGGLE).click()
+    expect(visibility).to_be_hidden()
 
     filter_button = user.locate(
         Category.COLUMN_FILTER_BUTTON.format(column="input-telkl12"),
