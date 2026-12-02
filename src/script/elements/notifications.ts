@@ -75,10 +75,14 @@ export class Notifications {
 		this.state = window.__NOTIFICATION_STATE__ || null;
 		this.dropdown = new Dropdown(this.button).init({
 			items: [],
+			triggerRole: null,
+			popupRole: "dialog",
+			optionRole: "group",
 			loadOptions: async () => {
 				await this._ensureLoaded();
 				return this._dropdownItems();
 			},
+			emptyHtml: () => this._emptyNoticeHtml(),
 			onShow: () => {
 				this.menuOpen = true;
 			},
@@ -141,20 +145,46 @@ export class Notifications {
 		if (!this.dropdown || !this.view.online) return false;
 
 		const response = await request.get(ENDPOINTS.notifications);
-		if (!response?.ok || !response.html) return false;
+		if (!response?.ok || response.html == null) return false;
 
-		this.notifications = this._optionsFromHtml(response.html);
+		this.notifications =
+			typeof response.html === "string"
+				? []
+				: this._optionsFromHtml(response.html);
 		this.loaded = true;
 		this.stale = false;
 		this._updateDropdown();
 		return true;
 	}
 
+	_hasNotificationContent() {
+		return this.notifications.some(
+			(item) =>
+				(item.key && !item.key.startsWith("__")) ||
+				item.action === "open-messages",
+		);
+	}
+
+	_emptyNoticeHtml() {
+		if (this._hasNotificationContent()) return "";
+		const hasAction = this.notifications.some(
+			(item) => item.action === "message-user",
+		);
+		const className = hasAction
+			? STYLES.dropdown.emptyWithAction || ""
+			: STYLES.dropdown.empty || "";
+		return `<div role="status" data-role="empty" class="${className}">No unread notifications</div>`;
+	}
+
 	_optionsFromHtml(html: ParentNode) {
 		return Array.from(
-			html.querySelectorAll<HTMLElement>("[role='option']"),
+			html.querySelectorAll<HTMLElement>("[role='option'], [role='group']"),
 		).map((option) => {
-			return this._notificationOption(option.outerHTML, option.dataset.key);
+			const normalized = this._normalizeOptionElement(option);
+			return this._notificationOption(
+				normalized.outerHTML,
+				normalized.dataset.key,
+			);
 		});
 	}
 
@@ -198,23 +228,47 @@ export class Notifications {
 		return {
 			key: CLEAR_ALL_KEY,
 			html: `
-				<button role="option"
-					type="button"
-					data-action="clear-notifications"
-					class="${STYLES.dropdown.option.action} border-y border-base-light !rounded-none bg-base-bg text-delete-default">
-					${createIcon("trash.inactive", STYLES.dropdown.icon).outerHTML}
-					<span>Clear all notifications</span>
-				</button>
+				<div role="group"
+					data-key="${CLEAR_ALL_KEY}"
+					data-action="clear-notifications">
+					<button type="button"
+						class="${STYLES.dropdown.option.action} border-y border-base-light !rounded-none bg-base-bg text-delete-default">
+						${createIcon("trash.inactive", STYLES.dropdown.icon).outerHTML}
+						<span>Clear all notifications</span>
+					</button>
+				</div>
 			`,
 			onClick: this._clearNotifications,
 			closeOnClick: false,
 		};
 	}
 
+	_normalizeOptionElement(element: HTMLElement): HTMLElement {
+		if (element.tagName === "BUTTON") {
+			const wrapper = document.createElement("div");
+			wrapper.setAttribute("role", "group");
+			for (const attr of ["data-key", "data-action", "data-cursor"]) {
+				const value = element.getAttribute(attr);
+				if (value !== null) {
+					wrapper.setAttribute(attr, value);
+					element.removeAttribute(attr);
+				}
+			}
+			element.removeAttribute("role");
+			wrapper.appendChild(element.cloneNode(true));
+			return wrapper;
+		}
+		element.setAttribute("role", "group");
+		return element;
+	}
+
 	_htmlOption(html: string) {
 		const template = document.createElement("template");
 		template.innerHTML = String(html || "").trim();
-		return template.content.querySelector<HTMLElement>("[role='option']");
+		const element = template.content.querySelector<HTMLElement>(
+			"[role='option'], [role='group']",
+		);
+		return element ? this._normalizeOptionElement(element) : null;
 	}
 
 	async _selectNotification(

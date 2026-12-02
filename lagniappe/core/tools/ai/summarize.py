@@ -1,5 +1,6 @@
 """AI-powered file summarization with async task queue support."""
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -221,6 +222,7 @@ def generate_summary(
         )
         prompt.set_response_schema(_summary_response_schema())
         prompt.set_model_tier("utility")
+        prompt.set_thinking_level("LOW")
         if service_tier:
             prompt.set_service_tier(service_tier)
         prompt.add_file(file)
@@ -264,6 +266,133 @@ def generate_summary(
         exceptions.capture(e)
         summarize.error = f"Summary generation failed. {str(e)}"
         return summarize
+
+
+def generate_batch_summaries(
+    files: Sequence[File],
+    *,
+    raise_quota: bool = False,
+    service_tier: str | None = None,
+) -> list[File]:
+    """Generate summaries and retrieval terms for multiple readable files in one utility call."""
+    target_files = list(files)
+    if len(target_files) < 2:
+        return []
+
+    labeled = [(f"file-{index + 1}", file) for index, file in enumerate(target_files)]
+    file_ids = [file_id for file_id, _ in labeled]
+    intro = (
+        "You are a summary generation AI. Generate a concise, grounded summary "
+        "for each attached file in one pass."
+    )
+    prompt = Prompt(intro, type="file summary")
+    prompt.add_instructions(SUMMARY_GENERATION_GUIDELINES)
+    prompt.add_instructions(
+        "Summarize every attached file listed in Batch Files exactly once using its "
+        "exact file_id. Keep each file's summary grounded in that specific file's "
+        "facts, dates, amounts, and parties."
+    )
+    prompt.add_context(
+        "batch_files",
+        [
+            {"file_id": file_id, "filename": getattr(file, "filename", None) or file_id}
+            for file_id, file in labeled
+        ],
+    )
+    prompt.set_output_format(
+        "JSON",
+        description=(
+            "Return one entry per attached file with its exact file_id, a concise "
+            "user-facing summary, and exactly two broad, independently useful "
+            "workspace search terms."
+        ),
+    )
+    prompt.set_response_schema(_batch_summary_response_schema(file_ids))
+    prompt.set_model_tier("utility")
+    prompt.set_thinking_level("LOW")
+    if service_tier:
+        prompt.set_service_tier(service_tier)
+    for file_id, file in labeled:
+        filename = getattr(file, "filename", None)
+        label = f"{file_id} ({filename})" if filename else file_id
+        prompt.add_file(file, label=label)
+
+    try:
+        parsed = ai_model.generate_content(
+            prompt,
+            validator=lambda response: _batch_summaries_and_terms(response, file_ids),
+            validation_retries=1,
+        )
+    except exceptions.AIQuotaError:
+        if raise_quota:
+            raise
+        return []
+
+    for file_id, file in labeled:
+        summary, retrieval_terms = parsed[file_id]
+        summarize = file.properties.summarize
+        summarize.status = "Summary generated successfully."
+        summarize.enabled = True
+        summarize.search = True
+        summarize.retrieval_terms = retrieval_terms or None
+        summarize.complete = True
+        file.summary = summary
+    return target_files
+
+
+def _batch_summary_response_schema(file_ids: Sequence[str]) -> dict[str, object]:
+    return {
+        "type": "object",
+        "properties": {
+            "summaries": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "file_id": {"type": "string", "enum": list(file_ids)},
+                        "summary": {"type": "string"},
+                        "retrieval_terms": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "minItems": SUMMARY_RETRIEVAL_TERM_COUNT,
+                            "maxItems": SUMMARY_RETRIEVAL_TERM_COUNT,
+                        },
+                    },
+                    "required": ["file_id", "summary", "retrieval_terms"],
+                    "propertyOrdering": ["file_id", "summary", "retrieval_terms"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        "required": ["summaries"],
+        "additionalProperties": False,
+    }
+
+
+def _batch_summaries_and_terms(
+    response: object, expected_ids: Sequence[str]
+) -> dict[str, tuple[str, list[str]]]:
+    if not isinstance(response, dict):
+        raise exceptions.AIException("Batch summary response must be an object.")
+    entries = response.get("summaries")
+    if not isinstance(entries, list):
+        raise exceptions.AIException("Batch summary response requires a summaries array.")
+    expected = set(expected_ids)
+    parsed: dict[str, tuple[str, list[str]]] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise exceptions.AIException("Each batch summary entry must be an object.")
+        file_id = entry.get("file_id")
+        if not isinstance(file_id, str) or file_id not in expected or file_id in parsed:
+            raise exceptions.AIException(
+                "Batch summaries must identify each attached file_id exactly once."
+            )
+        parsed[file_id] = _summary_and_retrieval_terms(entry)
+    if set(parsed) != expected:
+        raise exceptions.AIException(
+            "Batch summaries must identify each attached file_id exactly once."
+        )
+    return parsed
 
 
 def _summary_response_schema():

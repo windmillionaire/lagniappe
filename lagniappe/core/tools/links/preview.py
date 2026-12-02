@@ -118,20 +118,30 @@ def _restricted_preview(parsed, kind="internal"):
     }
 
 
-def _status_route_preview(parts: list[str], parsed: ParseResult) -> RoutePreview:
-    project = Entities.fetch_one(parts[1], request=Fetch.direct())
+def _status_route_preview(
+    project_key: str,
+    task_key: str,
+    parsed: ParseResult,
+    *,
+    default_completed: str | None = "false",
+) -> RoutePreview:
+    project = Entities.fetch_one(project_key, request=Fetch.direct())
     if not project or project.kind != "project":
         return {"recognized": True, "entity": None, "kind": "project"}
 
     project = cast("Project", project)
-    task_key = parts[3]
     model = next(
         (model for model in project.model_tasks if model.urlsafe_key == task_key),
         None,
     )
-    completed = parse_qs(parsed.query).get("completed", ["false"])[0] == "true"
-    status = "Completed" if completed else "In Progress"
-    title = f"{status} {model.name}" if model else f"{status} Tasks"
+    query = parse_qs(parsed.query)
+    raw_completed = query.get("completed", [default_completed])[0]
+    if raw_completed == "true":
+        title = f"Completed {model.name}" if model else "Completed Tasks"
+    elif raw_completed == "false":
+        title = f"In Progress {model.name}" if model else "In Progress Tasks"
+    else:
+        title = model.name if model else project.name
 
     return {
         "recognized": True,
@@ -152,7 +162,14 @@ def _route_preview(parsed: ParseResult) -> RoutePreview:
         and len(parts) >= 4
         and parts[2] == "status"
     ):
-        return _status_route_preview(parts, parsed)
+        return _status_route_preview(parts[1], parts[3], parsed)
+
+    if parts[0] == "projects" and len(parts) == 2:
+        model_key = parse_qs(parsed.query).get("model", [None])[0]
+        if model_key:
+            return _status_route_preview(
+                parts[1], model_key, parsed, default_completed=None
+            )
 
     expected_kinds = DIRECT_ENTITY_ROUTES.get(parts[0])
     if not expected_kinds:

@@ -130,21 +130,18 @@ def _chart_url(project):
 
 def _documentation(settings, project):
     threshold = memory_threshold(settings)
-    workers = str(settings.get("DEPLOY_WORKER_COUNT") or "3")
     return "\n\n".join(
         [
             "Lagniappe-managed warning for memory pressure in the App Engine "
             "default service, grouped independently by revision and zone.",
             f"Configured instance class: **{threshold['instance_class']}**. "
-            f"Gunicorn workers: **{workers}**. Warning threshold: **80% of "
+            "Warning threshold: **80% of "
             f"{threshold['envelope_mib']} MiB ({threshold['threshold_mib']:g} "
             "MiB per instance) for two minutes**. The policy divides "
             "`system/memory/usage` by `system/instance_count`, sampled once "
             "per minute.",
-            "Remediation: inspect the affected revision, confirm three workers "
-            "for F2/B2, reduce worker count if it is higher on another class, "
-            "and review recent code or workload changes before increasing the "
-            "instance class.",
+            "Remediation: inspect memory use and concurrent jobs on the affected "
+            "revision. Review recent workload changes before increasing the instance class.",
             f"[Open the Monitoring memory chart]({_chart_url(project)})",
         ]
     )

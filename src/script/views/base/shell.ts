@@ -20,9 +20,7 @@ export interface ViewSyncOptions {
 }
 
 function hasClosest(target: EventTarget | null): target is Element {
-	return Boolean(
-		target && "closest" in target && typeof target.closest === "function",
-	);
+	return typeof (target as Element | null)?.closest === "function";
 }
 
 export const markPerformance = (name: string) => {
@@ -62,12 +60,7 @@ export const loadViewService = <
 		.then(loader)
 		.then((manager) => {
 			if (view._destroyed) {
-				if (
-					manager &&
-					"destroy" in manager &&
-					typeof manager.destroy === "function"
-				)
-					manager.destroy();
+				(manager as { destroy?: () => void } | null)?.destroy?.();
 				return null;
 			}
 			if (manager) handles[handleKey] = manager;
@@ -150,9 +143,10 @@ export default class ShellView {
 		this._pointerUp = this._pointerUp.bind(this);
 		this._mobileChanged = this._mobileChanged.bind(this);
 
-		this._publishedReady = new Promise((resolve) => {
-			this._resolvePublished = resolve;
-		});
+		const { promise: publishedReady, resolve: resolvePublished } =
+			Promise.withResolvers<this>();
+		this._publishedReady = publishedReady;
+		this._resolvePublished = resolvePublished;
 		this.servicesReady = Promise.resolve(this);
 	}
 
@@ -276,6 +270,26 @@ export default class ShellView {
 			if (!hasClosest(target)) return;
 			const search = target.closest("[lp-search]");
 			if (search && !this.SearchBox) {
+				const clearBtn = target.closest<HTMLButtonElement>(
+					"[data-role='search-clear']",
+				);
+				if (clearBtn && event.type === "click") {
+					event.preventDefault();
+					const input =
+						search.querySelector<HTMLInputElement>("input[name='q']");
+					if (input) {
+						input.value = "";
+						input.focus();
+					}
+					clearBtn.dataset.visible = "false";
+					this.runColdAction(
+						search,
+						() => this.ensureSearchBox(),
+						(box) => box?.clearSearch(),
+						search,
+					);
+					return;
+				}
 				this.runColdAction(
 					search,
 					() => this.ensureSearchBox(),
@@ -391,10 +405,31 @@ export default class ShellView {
 			void this.copyCommand(copyButton);
 			return;
 		}
+		const helpButton = hasClosest(target)
+			? target.closest<HTMLButtonElement>("button[lp-control='help']")
+			: null;
+		if (helpButton) {
+			event.preventDefault();
+			event.stopPropagation();
+			void this._showHelpModal(helpButton);
+			return;
+		}
 		this._click(event);
 	}
 
 	_click(_event: MouseEvent) {}
+
+	async _showHelpModal(button: HTMLButtonElement) {
+		return this.runColdAction(
+			button,
+			() => import("../../shared/modal.ts"),
+			async ({ HelpModal }) => {
+				if (this._destroyed || !HelpModal) return;
+				const modal = new HelpModal(this, button);
+				await modal.init();
+			},
+		);
+	}
 
 	async copyCommand(button: HTMLButtonElement) {
 		const command = button
@@ -403,34 +438,39 @@ export default class ShellView {
 		if (!command) return;
 
 		let copied = false;
-		try {
-			if (navigator.clipboard?.writeText) {
-				await navigator.clipboard.writeText(command);
-				copied = true;
+		if (navigator.clipboard?.writeText) {
+			let timeoutId: ReturnType<typeof setTimeout> | undefined;
+			try {
+				copied = await Promise.race([
+					navigator.clipboard.writeText(command).then(() => true),
+					new Promise<boolean>((resolve) => {
+						timeoutId = setTimeout(() => resolve(false), 250);
+					}),
+				]);
+			} catch {
+				// Fall back to execCommand below.
+			} finally {
+				clearTimeout(timeoutId);
 			}
-		} catch {
-			copied = false;
 		}
 
 		if (!copied) {
 			const textarea = document.createElement("textarea");
 			textarea.value = command;
 			textarea.setAttribute("readonly", "");
-			textarea.style.position = "fixed";
-			textarea.style.opacity = "0";
+			textarea.style.cssText = "position:fixed;opacity:0";
 			document.body.append(textarea);
 			textarea.select();
 			try {
 				copied = document.execCommand("copy");
 			} catch {
-				copied = false;
+				// Report copy failure below.
 			}
 			textarea.remove();
 			button.focus();
 		}
 
-		const resetTimer = this.copyResetTimers.get(button);
-		if (resetTimer) clearTimeout(resetTimer);
+		clearTimeout(this.copyResetTimers.get(button));
 		button.textContent = copied ? "Copied!" : "Copy failed";
 		button.setAttribute(
 			"aria-label",
@@ -451,7 +491,13 @@ export default class ShellView {
 	_handleSubmit(event: ViewSubmitEvent) {
 		if (!this.ensureSubmissionManager || event.defaultPrevented) return;
 		const form = event.target;
-		if (!hasClosest(form) || !form.closest("[lp-component]")) return;
+		if (
+			!hasClosest(form) ||
+			!form.closest("[lp-component]") ||
+			form.matches?.("[action]:not([lp-create],[lp-update],[data-route])")
+		) {
+			return;
+		}
 
 		event.preventDefault();
 		event.stopPropagation();
@@ -486,10 +532,7 @@ export default class ShellView {
 		if (existing) return existing;
 
 		busyOwner?.setAttribute?.("aria-busy", "true");
-		const dataset =
-			busyOwner && "dataset" in busyOwner
-				? (busyOwner as HTMLElement | SVGElement).dataset
-				: undefined;
+		const dataset = (busyOwner as HTMLElement | SVGElement | null)?.dataset;
 		if (dataset) dataset.loading = "true";
 		const pending = Promise.resolve()
 			.then<Loaded>(load)

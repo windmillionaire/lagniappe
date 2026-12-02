@@ -300,6 +300,24 @@ def all_files() -> Iterator[Entity]:
     return Query(KINDS.files).fetch_iter()
 
 
+def public_files(public_id: str) -> list[Entity]:
+    """Fetch file records matching a public_id."""
+    return (
+        Query(KINDS.files)
+        .filter(Filter().eq("public_id", public_id))
+        .fetch_all()
+    )
+
+
+def discoverable_file_rows() -> list[Entity]:
+    """Fetch candidate public file rows; callers enforce active/file/settings."""
+    return (
+        Query(KINDS.files)
+        .filter(Filter().eq("public", True))
+        .fetch_all()
+    )
+
+
 def all_users() -> Iterator[Entity]:
     """Iterate over all user entities."""
     return Query(KINDS.users).fetch_iter()
@@ -575,22 +593,41 @@ def user_task_count(page: _Keyed) -> int:
     return Query(KINDS.instances).filter(f).count()
 
 
-def due_tasks(hashes: QueryHashes = Restriction.UNRESTRICTED, assigned_to: Identifier = None) -> list[Entity]:
-    """Fetch incomplete active tasks due within the next seven days."""
+def due_tasks(
+    hashes: QueryHashes = Restriction.UNRESTRICTED,
+    assigned_to: Identifier = None,
+    *,
+    before: datetime | None = None,
+) -> list[Entity]:
+    """Fetch incomplete active tasks due on or before ``before`` (default: next 7 days)."""
     if Restriction.is_denied(hashes) and assigned_to is None:
         return []
 
-    today = datetime.now(UTC)
-    next_week = today + timedelta(days=7)
+    cutoff = before if before is not None else datetime.now(UTC) + timedelta(days=7)
 
     f = _tasks_filter(
         hashes=hashes,
         completed=False,
         assigned_to=assigned_to,
     )
-    f.ge("due_date", _TASK_DUE_MIN).le("due_date", next_week)
+    f.ge("due_date", _TASK_DUE_MIN).le("due_date", cutoff)
 
     return Query(KINDS.instances).filter(f).order("due_date").fetch_all()
+
+
+def open_assigned_tasks(
+    hashes: QueryHashes = Restriction.UNRESTRICTED,
+    assigned_to: Identifier = None,
+) -> list[Entity]:
+    """Fetch all incomplete active tasks assigned to a user page (with or without due dates)."""
+    if Restriction.is_denied(hashes) and assigned_to is None:
+        return []
+    f = _tasks_filter(
+        hashes=hashes,
+        completed=False,
+        assigned_to=assigned_to,
+    )
+    return Query(KINDS.instances).filter(f).fetch_all()
 
 
 def task_history(task: _Keyed) -> list[Entity]:

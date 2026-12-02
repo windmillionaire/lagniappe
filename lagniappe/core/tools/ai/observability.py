@@ -72,6 +72,7 @@ KNOWN_TOOL_NAMES = {
     "get_help",
     "search_entities",
     "get_entity",
+    "get_entities",
     "get_file",
     "get_category_pages",
     "get_category_forms",
@@ -85,6 +86,7 @@ KNOWN_TOOL_NAMES = {
     "get_form_instances",
     "preview_form_schema_update",
     "list_workspace_resources",
+    "get_my_tasks",
     "get_filter_schema",
     "query_workspace_filter",
 }

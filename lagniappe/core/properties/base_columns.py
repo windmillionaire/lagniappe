@@ -27,11 +27,13 @@ class Columns[Owner: Entity | Site = "Entity"](Property["Columns", Owner, "Colum
     column_fields: list[type[ColumnMixin]]
     _fields: dict[str, ColumnMixin] | None
     _columns: list[dict[str, object]] | None
+    _column_groups: dict[str, dict[str, object]]
 
     def __init__(self, *args: object, entity: Owner | None = None, **kwargs: object) -> None:
         super().__init__(*args, entity=entity, **kwargs)
         self._fields = None
         self._columns = None
+        self._column_groups = {}
 
     @property
     def value(self) -> Self:  # pyright: ignore[reportIncompatibleMethodOverride] -- The table is a read-only computed field.
@@ -91,6 +93,7 @@ class Columns[Owner: Entity | Site = "Entity"](Property["Columns", Owner, "Colum
                 "link": getattr(f, "link", True),
                 "parent": getattr(f, "parent", True),
                 "schema": f.schema if f.editable else None,
+                **self._column_groups.get(f.id, {}),
             }
             for f in self.fields.values()
         ]

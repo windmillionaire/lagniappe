@@ -176,14 +176,14 @@ def test_public_manual_metadata_and_urls_are_canonical(monkeypatch):
         "path": "/manual/",
         "canonical_url": "https://site.test/manual/",
         "title": "Overview — Demo Manual",
-        "description": "Read the Overview section of the Demo manual.",
+        "description": "Learn how Demo organizes knowledge, checklists, forms, projects, and AI tools in one collaborative workspace.",
         "robots": "index, follow",
     }
     assert forms == {
         "path": "/manual/forms",
         "canonical_url": "https://site.test/manual/forms",
         "title": "Forms — Demo Manual",
-        "description": "Read the Forms section of the Demo manual.",
+        "description": "Design reusable structured forms with sections, field validation, conditional rules, and attached AI summaries.",
         "robots": "noindex, follow",
     }
 
@@ -272,6 +272,11 @@ def test_public_directory_snapshot_groups_safe_metadata_and_avoids_documents(
         lambda: ["candidate"],
     )
     monkeypatch.setattr(
+        public_pages.database_get,
+        "discoverable_file_rows",
+        lambda: [],
+    )
+    monkeypatch.setattr(
         public_pages.Entities,
         "fetch",
         lambda *_rows, request: fetch_requests.append(request) or pages,
@@ -346,6 +351,7 @@ def test_public_directory_snapshot_orders_pinned_pages_and_groups_first(monkeypa
         ),
     ]
     monkeypatch.setattr(public_pages.database_get, "discoverable_page_rows", lambda: ["row"])
+    monkeypatch.setattr(public_pages.database_get, "discoverable_file_rows", lambda: [])
     monkeypatch.setattr(public_pages.Entities, "fetch", lambda *_rows, request: pages)
     monkeypatch.setattr(public_pages, "runtime_settings", lambda: {"PUBLIC_PAGE_INDEXING": True})
 
@@ -421,24 +427,16 @@ def test_deployment_settings_merge_live_values_over_runtime_defaults(monkeypatch
     config = SimpleNamespace(
         **{key: value for key, value in site_admin.DEFAULT_DEPLOYMENT_SETTINGS.items()}
     )
-    config.DEPLOY_WORKER_COUNT = "5"
+    config.DEPLOY_MAX_INSTANCES = "5"
     monkeypatch.setattr(
         site_admin.site_database,
         "deployment",
-        lambda: {"DEPLOY_WORKER_COUNT": "7", "version": 2},
+        lambda: {"DEPLOY_MAX_INSTANCES": "7", "DEPLOY_WORKER_COUNT": "12", "version": 2},
     )
-    normalization = []
-    monkeypatch.setattr(
-        site_admin,
-        "normalize_deployment_settings",
-        lambda values, **kwargs: normalization.append(kwargs) or dict(values),
-    )
-
     settings = site_admin.load_deployment_settings(config=config)
-
-    assert settings["DEPLOY_WORKER_COUNT"] == "7"
+    assert settings["DEPLOY_MAX_INSTANCES"] == "7"
+    assert "DEPLOY_WORKER_COUNT" not in settings
     assert "version" not in settings
-    assert normalization == [{"enforce_worker_limit": False}]
 
 
 def test_ai_settings_payload_normalizes_runtime_settings_against_discovery(monkeypatch):

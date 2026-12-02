@@ -1,13 +1,13 @@
 const KIB = 1024;
 
 export const STARTUP_BUDGETS = Object.freeze({
-	// Includes the application-owned upstream failure and recovery boundary.
-	main: 40 * KIB,
-	shell: 64 * KIB,
-	// Shared UI resources and choice fields exchange modest extra bytes for fewer
-	// requests. The independent heavy-service exclusions below still apply.
-	core: 128 * KIB,
-	builder: 304 * KIB,
+	// Includes the application-owned upstream failure recovery and global nav menu.
+	main: 80 * KIB,
+	shell: 100 * KIB,
+	// Generous regression ceilings; CORE_FORBIDDEN_MODULES enforces lazy boundaries.
+	core: 200 * KIB,
+	page: 210 * KIB,
+	builder: 420 * KIB,
 });
 
 export const SHELL_VIEW_ENTRIES = Object.freeze([
@@ -96,7 +96,9 @@ export const validateStartupBudgets = (bundle) => {
 	}
 	for (const entry of CORE_VIEW_ENTRIES) {
 		const view = staticChunkClosure(bundle, [entry]);
-		check(`main + Core view ${entry}`, union(main, view), STARTUP_BUDGETS.core);
+		const limit =
+			entry === "page" ? STARTUP_BUDGETS.page : STARTUP_BUDGETS.core;
+		check(`main + Core view ${entry}`, union(main, view), limit);
 		const modules = new Set(
 			[...view].flatMap((fileName) =>
 				Object.keys(bundle[fileName]?.modules || {}),

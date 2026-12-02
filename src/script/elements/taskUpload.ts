@@ -72,7 +72,7 @@ export class TaskUpload extends BaseUpload {
 
 		this.widget = widget;
 		this.target = document.createElement("div");
-		this.target.className = "w-full flex flex-col gap-2 group/upload";
+		this.target.className = "mt-2 w-full flex flex-col gap-2 group/upload";
 		this.target.dataset.visible = "false";
 		this.button.insertAdjacentElement("afterend", this.target);
 
@@ -239,11 +239,17 @@ export class TaskUpload extends BaseUpload {
 			return;
 		}
 
+		this.assets = taskAssets(response.assets);
 		withTransition(() => {
-			this.assets = taskAssets(response.assets);
 			this.renderAssets();
 			this.reset();
 		});
+		this.target.dispatchEvent(
+			new CustomEvent("task-assets-changed", {
+				bubbles: true,
+				detail: { assets: this.assets, action: "upload" },
+			}),
+		);
 	}
 
 	_removeBadge(file?: TaskAsset) {
@@ -301,18 +307,28 @@ export class TaskUpload extends BaseUpload {
 			return;
 		}
 
+		this.assets = taskAssets(response.assets);
 		withTransition(() => {
-			this.assets = taskAssets(response.assets);
 			this.renderAssets();
 			this._removeBadge(
 				isTaskAsset(response.deleted) ? response.deleted : file,
 			);
 		});
+		this.target.dispatchEvent(
+			new CustomEvent("task-assets-changed", {
+				bubbles: true,
+				detail: { assets: this.assets, action: "delete" },
+			}),
+		);
+	}
+
+	get open() {
+		return this.target.dataset.visible === "true";
 	}
 
 	toggleVisibility() {
-		this.target.dataset.visible =
-			this.target.dataset.visible === "true" ? "false" : "true";
+		this.target.dataset.visible = this.open ? "false" : "true";
+		this.toggle?.display();
 	}
 
 	reset() {
@@ -320,7 +336,11 @@ export class TaskUpload extends BaseUpload {
 	}
 
 	clear() {
-		this.reset();
+		if (this.open) {
+			this.target.dataset.visible = "false";
+		} else {
+			this.reset();
+		}
 		this.toggle?.display();
 	}
 

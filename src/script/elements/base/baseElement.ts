@@ -195,14 +195,17 @@ export class BaseElement {
 		const button = document.createElement("button");
 		button.type = "button";
 		button.dataset.role = "history-fill";
+		button.dataset.kind = "default";
 		button.ariaLabel = "Fill from latest history";
 		button.title = "Fill from latest history";
 		button.className = STYLES.form.icon;
 		setIcon(
 			button.appendChild(document.createElement("span")),
 			"historyFill",
-			"icon-sm",
+			"icon-xs",
 		);
+		const labelSpan = button.appendChild(document.createElement("span"));
+		labelSpan.textContent = "Use last";
 
 		button.addEventListener("click", async (event) => {
 			event.preventDefault();
@@ -216,6 +219,7 @@ export class BaseElement {
 				"value" in this ? (this.value ?? this.submission) : this.submission;
 			const before = JSON.stringify(readValue());
 			button.disabled = true;
+			labelSpan.textContent = "Loading...";
 			try {
 				const restored: unknown = await value();
 				if (
@@ -226,6 +230,7 @@ export class BaseElement {
 					this.fillFromHistory(restored);
 			} finally {
 				button.disabled = false;
+				if (button.isConnected) labelSpan.textContent = "Use last";
 			}
 		});
 
@@ -247,8 +252,50 @@ export class BaseElement {
 			return false;
 		}
 
-		label.append(button);
+		const clearButton = label.querySelector("[data-role='clear']");
+		if (clearButton) {
+			label.insertBefore(button, clearButton);
+		} else {
+			label.append(button);
+		}
 		return true;
+	}
+
+	get previewSubmission(): unknown {
+		return "value" in this
+			? (this as { value?: unknown }).value
+			: this.submission;
+	}
+
+	refreshRead(): HTMLElement | null {
+		if (this.readonly || this.schema.type === "table") return null;
+		const elt = this._elt;
+		if (!elt) return null;
+
+		const prevSubmission = this._submission;
+		this.submission = this.previewSubmission;
+		const hasValue = this.hasSubmission;
+
+		let nextRead: HTMLElement | null = null;
+		if (hasValue) {
+			this._read = null;
+			nextRead = this.read;
+		}
+		this._submission = prevSubmission;
+
+		if (!nextRead) return null;
+
+		nextRead.dataset.role = "read";
+		nextRead.classList.add("cursor-pointer", "transition-colors");
+
+		const existingRead = elt.querySelector(":scope > [data-role='read']");
+		if (existingRead) {
+			existingRead.replaceWith(nextRead);
+		} else {
+			elt.appendChild(nextRead);
+		}
+
+		return nextRead;
 	}
 
 	create() {
@@ -284,44 +331,30 @@ export class BaseElement {
 		}
 		if (read) {
 			read.dataset.role = "read";
-			elt.appendChild(read);
-			if (!this.readonly) {
-				const button = document.createElement("button");
-				button.type = "button";
-				button.dataset.role = "edit";
-				button.ariaLabel = `Edit ${this.label}`;
-				button.title = `Edit ${this.label}`;
-				button.className = `group-data-[mode=edit]/element:hidden ${STYLES.form.icon}`;
-				setIcon(
-					button.appendChild(document.createElement("span")),
-					"edit",
-					"icon-sm",
-				);
-				label?.append(button);
-			} else {
+			if (!this.readonly && this.hasSubmission) {
+				read.classList.add("cursor-pointer", "transition-colors");
+			} else if (this.readonly) {
 				elt.classList.add("flex", "flex-col", "gap-1");
 			}
+			elt.appendChild(read);
 		}
 
-		if (
-			label &&
-			"clear" in this &&
-			this.clear &&
-			this.mode === "read" &&
-			!this.readonly
-		) {
+		if (label && "clear" in this && this.clear && !this.readonly) {
 			const clearButton = label.appendChild(document.createElement("button"));
 			clearButton.type = "button";
 			clearButton.dataset.role = "clear";
-			clearButton.dataset.kind = "delete";
+			clearButton.dataset.kind = "default";
 			clearButton.ariaLabel = `Clear ${this.label}`;
 			clearButton.title = `Clear ${this.label}`;
+			clearButton.hidden = !this.hasSubmission;
 			clearButton.className = `group-data-[mode=read]/element:hidden ${STYLES.form.icon}`;
 			setIcon(
 				clearButton.appendChild(document.createElement("span")),
 				"clear",
-				"icon-sm",
+				"icon-xs text-delete-default",
 			);
+			const clearText = clearButton.appendChild(document.createElement("span"));
+			clearText.textContent = "Clear";
 		}
 
 		elt._lp_element = this;

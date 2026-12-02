@@ -22,6 +22,7 @@
       <h3 class="{{ styles.label.sectionHeading }}">Category</h3>
       <input data-index="category"
              data-permission="edit"
+             data-browse="true"
              data-creatable="{{ Resource.MODELS.allowed(Action.CREATE)|yesno }}"
              data-placeholder="{{ 'choose or create a category...' if Resource.MODELS.allowed(Action.CREATE) else 'choose a category...' }}"
              name="category"
@@ -45,6 +46,8 @@
           <button type="button"
                   class="{{ styles.home.pagination.button }} bg-page-bg/50"
                   lp-control="previous"
+                  aria-label="First page of pages"
+                  title="First page of pages"
                   data-route='{{ url_for("internal.get", kind="pages", cursor=None) }}'>
             {{ render_icon("start") }}
           </button>
@@ -53,6 +56,8 @@
           <button type="button"
                   class="{{ styles.home.pagination.button }} bg-page-bg/50"
                   lp-control="next"
+                  aria-label="Next page of pages"
+                  title="Next page of pages"
                   data-route='{{ url_for("internal.get", kind="pages", cursor=pages.cursor) }}'>
             {{ render_icon("next") }}
           </button>
@@ -69,7 +74,7 @@
       data-fingerprint="{{ p.fingerprint }}"
       class="group/item cursor-pointer">
     <div class="{{ styles.home.card.item }}" data-role="header">
-      <div>{{ format_name(p.details) }}</div>
+      <div class="{{ styles.home.card.title }}">{{ format_name(p.details) }}</div>
       <div class="{{ styles.home.card.actions }}">
         {{ controls.star(is_starred(p)) }}
       </div>

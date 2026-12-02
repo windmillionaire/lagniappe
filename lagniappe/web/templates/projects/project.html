@@ -2,9 +2,8 @@
 {% set view_entry = "project" %}
 {% import 'controls.html' as controls %}
 {% import 'menus.html' as menus %}
-{% from 'projects/filters.html' import task_filters %}
+{% from 'projects/filters.html' import project_tasks_tab %}
 {% from 'projects/document.html' import document_tab %}
-{% from 'projects/info.html' import info_tab %}
 {% from 'projects/model_tasks.html' import create_model_task, model_task_list %}
 {% set can_edit_project = project.allowed(Action.EDIT) %}
 {% set render_document = project.get_asset('document') or can_edit_project %}
@@ -12,8 +11,11 @@
   <nav class="{{ styles.layout.view.title }}" data-nav="view">
     <div>
       <span data-menu-anchor class="{{ styles.entity.name.anchor }}">
-        <span data-role="title">{{- project.name -}}</span>
-        {% call menus.title("Project actions") %}
+        <span data-role="title">{{- project.name -}}</span>{%- call menus.title("Project actions") -%}
+          {% if can_edit_project %}
+            {{ menus.project_action("Rename", "edit", "rename", "project") }}
+            {{ menus.project_action("Edit description" if project.description else "Add description", "textarea", "description", "project", "description-action-label") }}
+          {% endif %}
           {{ menus.star(is_starred(project)) }}
           {% if project.allowed(Action.DELETE) %}{{ menus.delete("/") }}{% endif %}
         {% endcall %}
@@ -31,22 +33,24 @@
       <button type="button"
               lp-show="model-tasks:ModelTaskList"
               data-kind="model-task"
-              class="{{ styles.entity.tabIcon }} sm:hidden">{{ render_icon("model") }}</button>
+              aria-label="Model Tasks"
+              title="Model Tasks"
+              class="{{ styles.entity.tabIcon }} lg:hidden">{{ render_icon("model") }}</button>
     {% endif %}
     {% if render_document %}
       <button type="button"
               lp-show="document:active"
               data-kind="project"
+              aria-label="Document"
+              title="Document"
               class="{{ styles.entity.tabIcon }}">{{ render_icon("document") }}</button>
     {% endif %}
     <button type="button"
-            lp-show="info:active"
-            data-kind="project"
-            class="{{ styles.entity.tabIcon }}">{{ render_icon("info") }}</button>
-    <button type="button"
-            lp-show="filters:active"
+            lp-show="tasks:active"
             data-kind="task"
-            class="{{ styles.entity.tabIcon }}">{{ render_icon("filter.list") }}</button>
+            aria-label="Tasks"
+            title="Tasks"
+            class="{{ styles.entity.tabIcon }}">{{ render_icon("task") }}</button>
   </nav>
 {% endmacro %}
 
@@ -61,11 +65,18 @@
         <button type="button"
                 lp-show="model-tasks:CreateModelTask"
                 data-kind="model-task"
+                aria-label="Add model task"
+                title="Add model task"
                 class="{{ styles.toggle.container }}">{{ render_icon("add") }}</button>
       {% endif %}
     </div>
     <div class="{{ styles.layout.nav.group }}" data-flipped="false">
-      <button type="button" data-role="flipper" class="{{ styles.layout.nav.flipper }} text-xl">{{ render_icon("flipper.left") }}</button>
+      <button type="button"
+              data-role="flipper"
+              aria-expanded="false"
+              aria-label="Toggle tabs"
+              title="Toggle tabs"
+              class="{{ styles.layout.nav.flipper }} text-xl">{{ render_icon("flipper.left") }}</button>
       {{ toggles('mobile', true) }}
     </div>
     {{ controls.page_controls() }}
@@ -81,7 +92,7 @@
        data-tab="true"
        data-default="ModelTaskList"
        data-kind="model-task"
-       class="{{ styles.card.secondary }}">
+       class="{{ styles.card.secondary }} max-sm:border-b max-sm:border-base-light/50 sm:max-lg:border-0 sm:max-lg:shadow-none sm:max-lg:rounded-none sm:max-lg:basis-auto lg:group-data-[tasks-expanded=true]/view:hidden">
     <div lp-nav class="{{ styles.layout.nav.title }}" data-nav="model-tasks">
       <div data-role="header" class="{{ styles.layout.nav.header }}">
         <span class="text-default-dark" data-role="title">Model Tasks</span>
@@ -91,6 +102,8 @@
         {% if project.allowed(Action.EDIT) %}
           <button type="button"
                   lp-show="model-tasks:CreateModelTask"
+                  aria-label="Add model task"
+                  title="Add model task"
                   class="{{ styles.toggle.container }}">{{ render_icon("add") }}</button>
         {% endif %}
       </nav>
@@ -106,15 +119,24 @@
        lp-entity
        data-key="{{ project.urlsafe_key }}"
        data-fingerprint="{{ project.fingerprint }}"
+       {% if poll_channel %}
+         data-poll-channel="{{ poll_channel }}"
+         data-poll-revision="{{ poll_revision }}"
+         data-poll-entity-revision="{{ entity_revision }}"
+       {% endif %}
        data-hash="{{ project.hash }}"
        data-kind="project"
        data-secondary="true"
+       data-can-edit="{{ can_edit_project|yesno }}"
+       data-tasks-expanded="false"
        class="group/view max-w-7xl mx-auto"
        data-readonly="{{ project.readonly|yesno }}">
     <div class="{{ styles.layout.view.header }}">
       {{ view_header(project) }}
       <div data-role="description"
-           class="{{ styles.entity.description }} hidden empty:hidden sm:flex">
+           data-editable="{{ can_edit_project|yesno }}"
+           {% if can_edit_project %}title="Click to edit description"{% endif %}
+           class="{{ styles.entity.description }}">
         {%- if project.description -%}
           <span>{{- project.description -}}</span>
         {%- endif -%}
@@ -130,13 +152,39 @@
         <div lp-nav
              class="{{ styles.layout.nav.title }}"
              data-nav="tabs">
-          <span class="text-default-dark" data-role="title">Info</span>
-          {{ controls.page_controls() }}
-          {{ toggles('tabs') }}
+          <div data-role="header" class="{{ styles.layout.nav.header }}">
+            <span class="text-default-dark" data-role="title">{{ 'Document' if render_document else 'Tasks' }}</span>
+            <button type="button"
+                    data-role="tasks-expand"
+                    data-kind="task"
+                    data-visible="false"
+                    data-active="false"
+                    aria-pressed="false"
+                    aria-label="Expand tasks"
+                    title="Expand tasks"
+                    class="{{ styles.toggle.tabAction }} max-lg:hidden">
+              <span class="grid shrink-0">
+                {{ render_icon("maximize", "[grid-area:1/1] group-data-[active=true]/toggle:invisible") }}
+                {{ render_icon("minimize", "[grid-area:1/1] invisible group-data-[active=true]/toggle:visible") }}
+              </span>
+              <span data-role="tasks-expand-label">Expand</span>
+            </button>
+            {% if project.allowed(Action.EDIT) %}
+              <button type="button"
+                      lp-show="model-tasks:CreateModelTask"
+                      data-kind="model-task"
+                      data-visible="false"
+                      data-role="model-tasks-add"
+                      aria-label="Add model task"
+                      title="Add model task"
+                      class="{{ styles.toggle.container }} lg:hidden">{{ render_icon("add") }}</button>
+            {% endif %}
+            {{ controls.page_controls() }}
+          </div>
+          {{ toggles('tabs', true) }}
         </div>
-        {{ info_tab(project) }}
-        {% if render_document %}{{ document_tab(project) }}{% endif %}
-        {{ task_filters(project) }}
+        {% if render_document %}{{ document_tab(project, document_ai_operation|default(none)) }}{% endif %}
+        {{ project_tasks_tab(project, tasks_index) }}
       </div>
     </div>
   </div>

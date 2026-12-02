@@ -284,6 +284,15 @@ class General(Enum):
         return titles[self.value]
 
     @property
+    def description(self) -> str:
+        descriptions = {
+            "users": "All user accounts and user groups",
+            "models": "All categories, projects, pages, and tasks",
+            "forms": "Form templates and field definitions",
+        }
+        return descriptions[self.value]
+
+    @property
     def levels(self) -> list[Levels]:
         if self == General.USERS:
             return [
@@ -304,9 +313,15 @@ class General(Enum):
     def config(self, permissions: Mapping[str, str]) -> dict[str, object]:
         """Generate full UI config dict for this section."""
         existing = permissions.get(self.value, self.default.name)
+        kind = (
+            "form"
+            if self == General.FORMS
+            else ("user" if self == General.USERS else "default")
+        )
         return {
             "title": self.title,
-            "kind": "form" if self == General.FORMS else "user",
+            "description": self.description,
+            "kind": kind,
             "levels": [level.name for level in self.levels],
             "permission": {"level": Levels[existing].name, "name": self.value},
         }

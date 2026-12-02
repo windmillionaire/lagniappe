@@ -95,7 +95,11 @@ def request_execution(
         idempotency_key=operation_id or None,
         inputs={"report": report},
         parameters=parameters,
-        notification_body="Saving report changes...",
+        notification_body=(
+            None
+            if auto_execute and getattr(report, "origin", None) == "automation"
+            else "Saving report changes..."
+        ),
         notification_target=report,
         client={
             "key": report.urlsafe_key,

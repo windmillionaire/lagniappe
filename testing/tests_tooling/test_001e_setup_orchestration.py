@@ -139,6 +139,8 @@ def _install_harness(
 
         return invoke
 
+    monkeypatch.setattr("runner.frontend_bundle.sync", step("sync_frontend_bundle"))
+
     def set_application_defaults():
         events.append("set_application_defaults")
         assert settings.APP == {}
@@ -277,6 +279,7 @@ def test_default_install_characterization_starts_empty_and_reaches_all_boundarie
         "ensure_pip_is_available",
         "check_gcloud_cli",
         "ensure_setup_dependencies",
+        "sync_frontend_bundle",
         "set_application_defaults",
         "enable_gcloud_apis",
         "setup_app_engine",
@@ -299,8 +302,6 @@ def test_default_install_characterization_starts_empty_and_reaches_all_boundarie
     assert "Wrapping up installation..." not in output
     assert "\n✓ Deployment complete\n" not in output
     assert output.count("✓ Setup complete") == 1
-    assert "every Gunicorn worker adds application memory use" in output
-    assert "limits F2 and B2 to three workers" in output
     assert output.index("Setup complete") < output.index("Installation summary")
     assert "Manual deployment steps" not in output
 
@@ -577,6 +578,37 @@ def test_stale_gcloud_token_stops_with_setup_auth_instruction(
     assert "gcloud auth login" not in output
 
 
+def test_source_update_reloads_gcloud_api_discovery(monkeypatch):
+    import config
+    import installer
+    from installer import commands, gcloud
+
+    api = "storage.googleapis.com"
+    settings = types.SimpleNamespace(GCLOUD_CONFIG={"PROJECT": "updated-project"})
+    calls = []
+
+    def list_services(arguments, *, timeout):
+        calls.append(arguments)
+        return completed_process(arguments, stdout=api)
+
+    try:
+        with monkeypatch.context() as updated:
+            updated.setattr(config, "SETTINGS", settings)
+            updated.setattr(config.constants, "REQUIRED_GOOGLE_CLOUD_APIS", (api,))
+            updated.setattr(installer, "FORMATTER", _fake_formatter())
+            updated.setattr(commands, "GCLOUD_CLI", None)
+            updated.setattr(commands, "run_gcloud_command", list_services)
+            importlib.reload(gcloud)
+            assert gcloud.enable_gcloud_apis()
+    finally:
+        importlib.reload(gcloud)
+
+    assert {api} == settings._SETUP_ENABLED_GOOGLE_CLOUD_APIS
+    assert calls == [
+        ["services", "list", "--enabled", "--project=updated-project", "--format=value(config.name)"]
+    ]
+
+
 def test_portable_runtime_paths_commands_and_virtualenv_instructions():
     from runner import context as runner_context
 
@@ -708,6 +740,9 @@ def test_recovery_uses_saved_project_preserves_owner_and_verifies_before_dev_wri
     config_module.__path__ = [str(REPOSITORY_ROOT / "config")]
     config_module.SETTINGS = settings
     config_module.constants = constants
+    config_module.repository_adc_path = (
+        lambda: config_directory / "application_default_credentials.json"
+    )
     config_module.File = types.SimpleNamespace(
         APP_SETTINGS_YAML=types.SimpleNamespace(
             exists=lambda: True,

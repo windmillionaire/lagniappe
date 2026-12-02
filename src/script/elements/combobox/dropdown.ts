@@ -14,6 +14,7 @@ type DropdownOptionHandler<Result> = (
 
 export interface DropdownItem extends ComboboxOption {
 	icon?: string;
+	active?: boolean;
 	html?: string;
 	closeOnClick?: boolean | DropdownOptionHandler<boolean>;
 	onClick?: DropdownOptionHandler<void>;
@@ -34,6 +35,7 @@ export interface DropdownMenu {
 	matchReferenceWidth?: boolean;
 	triggerRole?: string | null;
 	loadOptions?: DropdownLoader;
+	emptyHtml?: string | (() => string | null);
 	onShow?: () => void;
 	onHide?: () => void;
 }
@@ -41,6 +43,7 @@ export interface DropdownMenu {
 export class Dropdown extends Combobox<[menu: DropdownMenu]> {
 	declare items: DropdownItem[];
 	declare _loadOptions: DropdownLoader;
+	declare emptyHtml: string | (() => string | null) | null;
 	declare onShow: (() => void) | null;
 	declare onHide: (() => void) | null;
 
@@ -57,6 +60,7 @@ export class Dropdown extends Combobox<[menu: DropdownMenu]> {
 			menu.matchReferenceWidth ?? this.matchReferenceWidth;
 		if ("triggerRole" in menu) this.triggerRole = menu.triggerRole;
 		this._loadOptions = menu.loadOptions || (async () => this.items);
+		this.emptyHtml = menu.emptyHtml ?? null;
 		this.onShow = menu.onShow || null;
 		this.onHide = menu.onHide || null;
 
@@ -70,6 +74,10 @@ export class Dropdown extends Combobox<[menu: DropdownMenu]> {
 		itemButton.className = STYLES.dropdown.option.action;
 		itemButton.type = "button";
 		itemButton.setAttribute("role", this.optionRole);
+		if (item.active) {
+			itemButton.dataset.active = "true";
+			itemButton.setAttribute("aria-current", "page");
+		}
 
 		if (item.icon) {
 			const icon = document.createElement("span");
@@ -85,15 +93,23 @@ export class Dropdown extends Combobox<[menu: DropdownMenu]> {
 		return itemButton.outerHTML;
 	}
 
+	_emptyMarkup() {
+		const markup =
+			typeof this.emptyHtml === "function" ? this.emptyHtml() : this.emptyHtml;
+		return markup ? markup.trim() : "";
+	}
+
 	_renderOptions() {
-		if (this.items.length === 0) {
+		const itemsHtml = this.items
+			.map((item) => item.html || this._createDropdownButton(item))
+			.join("");
+		const emptyHtml = this._emptyMarkup();
+		const html = `${itemsHtml}${emptyHtml}`;
+
+		if (!html) {
 			this.updatePanel("");
 			return;
 		}
-
-		const html = this.items
-			.map((item) => item.html || this._createDropdownButton(item))
-			.join("");
 
 		this.updatePanel(html);
 	}
@@ -135,7 +151,7 @@ export class Dropdown extends Combobox<[menu: DropdownMenu]> {
 		this.items = Array.isArray(options) ? options : [];
 		this._renderOptions();
 
-		if (!this.items.length && this.panelOpen) {
+		if (!this.items.length && !this._emptyMarkup() && this.panelOpen) {
 			this.hidePanel();
 			return;
 		}
@@ -155,6 +171,6 @@ export class Dropdown extends Combobox<[menu: DropdownMenu]> {
 	hidePanel(): undefined {
 		const hidden = super.hidePanel();
 		if (hidden) this.onHide?.();
-		this.element.blur();
+		if (this.popupRole !== "menu") this.element.blur();
 	}
 }

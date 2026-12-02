@@ -79,11 +79,19 @@ export default class Entity extends Core {
 		return null;
 	}
 
+	get secondaryInTabs(): boolean {
+		return this.mobile;
+	}
+
 	_initialTabId() {
 		return (
 			this.querySlug(this.queryParam("tab")) ||
 			localStorage.getItem(`${this.hash}-active`)
 		);
+	}
+
+	_initialTabWidget(_tabId: string) {
+		return "default";
 	}
 
 	_tabElement(tabId: string | null) {
@@ -247,7 +255,7 @@ export default class Entity extends Core {
 				"Entity layout requires an active tab and layout container",
 			);
 
-		await activeTab.activate("default");
+		await activeTab.activate(this._initialTabWidget(activeTabId));
 		await activeTab.prepareRender?.(true);
 		return { activeTab, activeTabId, layout, secondary, tabs };
 	}
@@ -261,9 +269,16 @@ export default class Entity extends Core {
 	}: PreparedEntityLayout) {
 		const mobileNav = this.mobileNav;
 		tabs.nav = this.mobile ? mobileNav : null;
+		const activeTabsNav = tabs.nav;
 		Object.values(this.components).forEach((component) => {
 			if (component.elt.dataset.tab === "true") {
-				component.nav = this.mobile ? tabs.nav : null;
+				if (this.mobile) {
+					component.nav = activeTabsNav;
+				} else if (this.secondaryInTabs && component === secondary) {
+					component.nav = activeTabsNav;
+				} else {
+					component.nav = null;
+				}
 			}
 		});
 
@@ -298,7 +313,7 @@ export default class Entity extends Core {
 
 	_reconcileSecondaryCard(secondary: ViewComponent, tabId: string) {
 		secondary.reconcile = () => {
-			if (this.mobile) {
+			if (this.secondaryInTabs) {
 				secondary.elt.dataset.persistent = "false";
 				this.tabsCard?.appendChild(secondary.elt);
 				secondary.elt.dataset.visible =
@@ -326,7 +341,7 @@ export default class Entity extends Core {
 			? this.getComponent(resolvedSecondary)
 			: null;
 
-		if (!this.mobile && tabId === secondary?.name) {
+		if (!this.secondaryInTabs && tabId === secondary?.name) {
 			tabId = this._defaultTabId;
 		}
 		if (!this._tabElement(tabId)) {

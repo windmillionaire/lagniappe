@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, TypedDict
 
 if TYPE_CHECKING:
     from . import property_types
+    from google.cloud.datastore import Key
     from lagniappe.core.definitions.asset import AssetUpload
     from lagniappe.core.entities import types as models
     from lagniappe.core.entities.entity import EntityProperties
@@ -96,14 +97,14 @@ class Note(AssetMixin, Entity):
         )
 
     @classmethod
-    def create(cls, data: NoteCreation) -> Self:
+    def create(cls, data: NoteCreation, *, key: Key | None = None) -> Self:
         parent = data.get("parent") or data.get("user")
         user = data.get("user")
 
         if not parent or not user:
             raise ValueError("notes require a parent and author")
 
-        new_note = cls(parent=parent)
+        new_note = cls(key) if key is not None else cls(parent=parent)
         new_note.kind = cls.entity_kind
         new_note.parent = parent
 

@@ -38,7 +38,10 @@ from lagniappe.core.tools.deferred_jobs.errors import (
     DeferredJobDependencyFailedError,
     DeferredJobDependencyPendingError,
 )
-from lagniappe.core.tools.deferred_jobs.retry import MODEL_BUSY_MESSAGE
+from lagniappe.core.tools.deferred_jobs.retry import (
+    GENERATION_TIMEOUT_MESSAGE,
+    MODEL_BUSY_MESSAGE,
+)
 from lagniappe.core.tools.deferred_jobs.service import DeferredJobService
 from testing.utility.deferred_job_fakes import (
     RecordingAdapter,
@@ -659,6 +662,33 @@ def test_runner_increases_later_quota_backoff_without_adding_attempts(monkeypatc
     assert terminal_job.status == DeferredJobStatus.FAILED.value
     assert terminal_result.error == MODEL_BUSY_MESSAGE
     assert terminal_job.error["message"] == MODEL_BUSY_MESSAGE
+
+
+def test_runner_uses_distinct_timeout_message_for_deadline_and_timeout_errors(monkeypatch):
+    for timeout_error in (
+        DeferredJobDeadlineError("Deferred AI attempt reached its execution deadline."),
+        httpx.ReadTimeout("provider stalled"),
+        genai_errors.ServerError(
+            504,
+            {
+                "error": {
+                    "code": 504,
+                    "message": "Deadline expired before operation could complete.",
+                    "status": "DEADLINE_EXCEEDED",
+                }
+            },
+        ),
+    ):
+        job = RunnerJob(attempt=4)
+        adapter = RecordingAdapter(error=timeout_error)
+        registry = make_runner(monkeypatch, job, adapter)
+
+        result = registry.run(job.urlsafe_key)
+
+        assert result.state is DeferredJobRunState.FAILED
+        assert result.error == GENERATION_TIMEOUT_MESSAGE
+        assert job.status == DeferredJobStatus.FAILED.value
+        assert job.error["message"] == GENERATION_TIMEOUT_MESSAGE
 
 
 def test_runner_persists_terminal_domain_failure_without_provider_retry(monkeypatch):

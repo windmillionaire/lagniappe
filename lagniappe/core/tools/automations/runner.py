@@ -1,0 +1,424 @@
+"""Automation execution orchestration, scheduled wakeups, and history management."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import UTC, datetime
+import uuid
+from typing import TYPE_CHECKING, cast
+
+from lagniappe import CONFIG
+from lagniappe.core import exceptions
+from lagniappe.core.definitions import AI, Action, DeferredJobSpec, DeferredJobType, Fetch
+from lagniappe.core.entities import Entities
+from lagniappe.core.tools.ai.auto_execute import can_auto_execute_onsite_plan
+from lagniappe.core.tools.ai.report_history import delete_report_record
+from lagniappe.core.tools.automations import completion as automation_completion
+from lagniappe.core.tools.automations import scheduler as automation_scheduler
+from lagniappe.core.tools.database import agent_api as agent_api_store
+from lagniappe.core.tools.database import automations as database_automations
+from lagniappe.core.tools.dates import user_timezone
+from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
+
+if TYPE_CHECKING:
+    from lagniappe.core.entities.ai_report import AIReport
+    from lagniappe.core.entities.automation import Automation
+    from lagniappe.core.entities.user import User
+
+
+def _build_runtime_instructions(
+    automation: Automation,
+    user: User,
+    *,
+    trigger_source: str,
+    place: Mapping[str, object] | None = None,
+    quick_text: str | None = None,
+    has_voice: bool = False,
+) -> str:
+    tz = user_timezone(user)
+    local_now = datetime.now(UTC).astimezone(tz)
+    parts: list[str] = [
+        f"Automation: {automation.name}",
+        f"Current local time: {local_now.strftime('%A, %Y-%m-%d %H:%M %Z')} ({tz})",
+        f"Trigger: {trigger_source}",
+    ]
+
+    if automation.execution_mode == "answer_only":
+        parts.append(
+            "Execution constraint: Answer only. Do NOT propose workspace mutation actions (return actions=[] and put the complete response in answer_markdown)."
+        )
+
+    if automation.delivery.get("skip_if_empty"):
+        parts.append(
+            f"Skip-if-empty rule: If there is genuinely nothing relevant to report (for example, zero matching or overdue items), begin answer_markdown with {automation_completion.NOTHING_TO_REPORT_SENTINEL} so notifications and email are skipped."
+        )
+
+    if place:
+        place_lines = ["Captured location context:"]
+        if name := str(place.get("name") or "").strip():
+            place_lines.append(f"- Place name: {name}")
+        if address := str(place.get("address") or "").strip():
+            place_lines.append(f"- Address: {address}")
+        if primary_type := str(place.get("primary_type") or "").strip():
+            place_lines.append(f"- Type: {primary_type}")
+        if website := str(place.get("website") or "").strip():
+            place_lines.append(f"- Website: {website}")
+        if place.get("latitude") is not None and place.get("longitude") is not None:
+            place_lines.append(
+                f"- Coordinates: {place.get('latitude')}, {place.get('longitude')}"
+            )
+        accuracy_m = place.get("accuracy_m")
+        if isinstance(accuracy_m, (int, float)) and not isinstance(accuracy_m, bool) and accuracy_m > 0:
+            precision = str(place.get("precision") or (
+                "precise" if accuracy_m <= 100 else "approximate"
+            ))
+            if precision == "approximate":
+                place_lines.append(
+                    f"- Location accuracy: Approximate (±{round(accuracy_m)}m — browser reported a coarse location, so coordinates may not match the exact venue)"
+                )
+            else:
+                place_lines.append(f"- Location accuracy: Precise (±{round(accuracy_m)}m)")
+        parts.append("\n".join(place_lines))
+
+    if has_voice:
+        if automation.keep_voice_file:
+            parts.append(
+                "Voice input: A voice recording is attached. Use its spoken content and attach/organize the recording as requested."
+            )
+        else:
+            parts.append(
+                "Voice input: A voice recording is attached as temporary evidence ONLY. Classify it as file_usage='evidence' (do NOT propose attaching or organizing the audio file onto a Page unless explicitly instructed)."
+            )
+
+    cleaned_text = str(quick_text or "").strip()
+    if cleaned_text:
+        parts.append(f"Additional note from user for this run:\n{cleaned_text}")
+
+    parts.append(f"Saved automation instructions:\n{automation.prompt}")
+    return "\n\n".join(parts)
+
+
+def _active_report_still_running(automation: Automation) -> AIReport | None:
+    active_key = automation.active_report_key
+    if not active_key:
+        return None
+    report = Entities.fetch_one(active_key, request=Fetch.direct())
+    if not isinstance(report, Entities.REPORT):
+        return None
+    if report.pending or report.status in {"pending", "running", "revising"}:
+        return report
+    return None
+
+
+def _resolve_auto_execute(
+    automation: Automation,
+    user: User,
+    *,
+    trigger_source: str,
+) -> tuple[bool, str | None]:
+    """Return (should_auto_execute, optional_downgrade_reason)."""
+    if automation.execution_mode != "auto_execute":
+        return False, None
+    if can_auto_execute_onsite_plan(user):
+        return True, None
+    return (
+        False,
+        "Paused for browser review because automatic execution is disabled.",
+    )
+
+
+def start_automation_run(
+    automation: Automation,
+    user: User,
+    *,
+    trigger_source: str = "manual",
+    place: Mapping[str, object] | None = None,
+    quick_text: str | None = None,
+    upload_manifest: list[dict[str, object]] | None = None,
+) -> tuple[AIReport, bool]:
+    """Start one REPORT_AI run for an Automation. Returns (report, started_new)."""
+    if not getattr(CONFIG, "AI_ENABLED", False):
+        raise exceptions.ValidationError("AI is currently disabled.")
+    if not getattr(user, "is_active", True) or getattr(user, "is_public", False):
+        raise PermissionError("This user cannot run automations.")
+    if not automation.allowed(Action.EDIT, user=user):
+        raise PermissionError("You do not have access to this automation.")
+    if not user.access(AI.ASK):
+        raise PermissionError("AI access is required to run automations.")
+    if automation.execution_mode != "answer_only" and not user.access(AI.CREATE):
+        raise PermissionError(
+            "AI Create access is required for workspace-changing automations."
+        )
+
+    existing = _active_report_still_running(automation)
+    if existing is not None:
+        return existing, False
+
+    auto_execute, downgrade_reason = _resolve_auto_execute(
+        automation, user, trigger_source=trigger_source
+    )
+    instructions = _build_runtime_instructions(
+        automation,
+        user,
+        trigger_source=trigger_source,
+        place=place,
+        quick_text=quick_text,
+        has_voice=bool(upload_manifest),
+    )
+
+    manifest: dict[str, object] = {
+        "automation_key": automation.urlsafe_key,
+        "automation_name": automation.name,
+        "trigger_source": trigger_source,
+        "execution_mode": automation.execution_mode,
+        "skip_if_empty": bool(automation.delivery.get("skip_if_empty")),
+        "email_self": bool(automation.delivery.get("email_self")),
+    }
+    if place and place.get("name"):
+        manifest["place_name"] = str(place.get("name"))
+    if quick_text:
+        manifest["quick_text"] = str(quick_text).strip()[:200]
+    if downgrade_reason:
+        manifest["auto_execute_downgrade_reason"] = downgrade_reason
+
+    report = Entities.REPORT.create(
+        {
+            "parent": automation,
+            "user": user,
+            "name": automation.name,
+            "instructions": instructions,
+            "upload_manifest": upload_manifest or None,
+            "origin": "automation",
+            "automation_manifest": manifest,
+            "status": "pending",
+            "pending": True,
+        }
+    )
+    if downgrade_reason:
+        report.db["auto_execute_pause_reason"] = downgrade_reason
+    Entities.save(report)
+
+    automation.active_report_key = report.urlsafe_key
+    automation.last_status = "running"
+    automation.last_run_at = datetime.now(UTC)
+    Entities.save_root(
+        automation,
+        property_mask=("active_report_key", "last_status", "last_run_at", "modified"),
+    )
+    Entities.touch(user)
+
+    params: dict[str, object] = {
+        "auto_execute": auto_execute,
+        "automation_key": automation.urlsafe_key,
+        "trigger_source": trigger_source,
+    }
+    DeferredJobs.start(
+        DeferredJobSpec(
+            job_type=DeferredJobType.REPORT_AI,
+            actor=user,
+            inputs={"report": report},
+            parameters=params,
+            notification_body=None,
+            notification_target=report,
+            client={
+                "source_widget": "AutomationList",
+                "destination": "automations:AutomationList",
+            },
+            idempotency_key=f"automation/{automation.urlsafe_key}/{uuid.uuid4().hex}",
+        )
+    )
+    return report, True
+
+
+def handle_scheduled_wakeup(
+    automation_key: str,
+    generation: int,
+    *,
+    is_hop: bool = False,
+    now: datetime | None = None,
+) -> dict[str, object]:
+    """Process one self-chaining Cloud Task wakeup for a scheduled Automation."""
+    automation = Entities.fetch_one(automation_key, request=Fetch.direct())
+    if not isinstance(automation, Entities.AUTOMATION):
+        return {"status": "ignored", "reason": "missing"}
+
+    if not automation.enabled or not automation.is_scheduled:
+        return {"status": "ignored", "reason": "disabled"}
+
+    if automation.schedule_generation != int(generation):
+        return {"status": "ignored", "reason": "stale-generation"}
+
+    owner_key = automation.properties.user.key
+    user = (
+        cast("User | None", Entities.fetch_one(owner_key, request=Fetch.direct()))
+        if owner_key
+        else None
+    )
+    if not user or not getattr(user, "is_active", True) or getattr(user, "is_public", False):
+        automation.enabled = False
+        automation.next_run_at = None
+        automation.scheduled_task_name = None
+        Entities.save_root(
+            automation,
+            property_mask=("enabled", "next_run_at", "scheduled_task_name", "modified"),
+        )
+        return {"status": "paused", "reason": "inactive-owner"}
+
+    now_utc = (now or datetime.now(UTC)).astimezone(UTC)
+
+    # Always chain the next wakeup before executing so transient run failures cannot
+    # break the recurring chain.
+    if is_hop and automation.next_run_at and automation.next_run_at > now_utc:
+        next_run, task_name = automation_scheduler.schedule_next_task(
+            automation, user, now=now_utc
+        )
+        automation.next_run_at = next_run
+        automation.scheduled_task_name = task_name
+        Entities.save_root(
+            automation,
+            property_mask=("next_run_at", "scheduled_task_name", "modified"),
+        )
+        return {"status": "hopped", "next_run_at": next_run.isoformat() if next_run else None}
+
+    next_run, task_name = automation_scheduler.schedule_next_task(
+        automation, user, now=now_utc
+    )
+    automation.next_run_at = next_run
+    automation.scheduled_task_name = task_name
+    Entities.save_root(
+        automation,
+        property_mask=("next_run_at", "scheduled_task_name", "modified"),
+    )
+
+    try:
+        report, started = start_automation_run(
+            automation, user, trigger_source="scheduled"
+        )
+        return {
+            "status": "started" if started else "overlap-skipped",
+            "report_key": report.urlsafe_key,
+        }
+    except (PermissionError, exceptions.ValidationError) as error:
+        # Permission or entitlement loss pauses or records failure gracefully.
+        failures = automation.consecutive_failures + 1
+        automation.last_status = "failed"
+        automation.last_summary = str(error)[:240]
+        automation.consecutive_failures = failures
+        if failures >= 3:
+            automation.enabled = False
+            automation_scheduler.cancel_scheduled_task(automation.scheduled_task_name)
+            automation.scheduled_task_name = None
+            automation.next_run_at = None
+        Entities.save_root(
+            automation,
+            property_mask=(
+                "enabled",
+                "scheduled_task_name",
+                "next_run_at",
+                "last_status",
+                "last_summary",
+                "consecutive_failures",
+                "modified",
+            ),
+        )
+        return {"status": "blocked", "reason": str(error)}
+
+
+def clear_automation_history(automation: Automation) -> int:
+    """Delete all non-running runs (completed, skipped, failed, and needs review)."""
+    rows = database_automations.all_automation_reports(automation.key)
+    reports = [
+        cast("AIReport", e)
+        for e in Entities.fetch(*rows, request=Fetch.direct())
+        if getattr(e, "entity_kind", None) == "report"
+    ]
+    deleted = 0
+    for report in reports:
+        if report.pending or report.status in {"pending", "running", "revising"}:
+            continue
+        if delete_report_record(report) == agent_api_store.PLAN_OPERATION_COMMITTED:
+            deleted += 1
+    if automation.last_status != "running":
+        automation.last_status = "idle"
+        automation.last_summary = None
+        automation.last_report_key = None
+        Entities.save_root(
+            automation,
+            property_mask=("last_status", "last_summary", "last_report_key", "modified"),
+        )
+    return deleted
+
+
+def delete_automation_run(automation: Automation, report_key: str) -> bool:
+    """Delete one non-running automation run and refresh summary pointers if needed."""
+    report = Entities.fetch_one(report_key, request=Fetch.direct())
+    if not isinstance(report, Entities.REPORT):
+        return False
+    if (
+        getattr(report, "origin", None) != "automation"
+        or report.properties.parent.key != automation.key
+    ):
+        return False
+    if report.pending or report.status in {"pending", "running", "revising"}:
+        raise exceptions.ValidationError("Cannot delete a run that is still in progress.")
+    if delete_report_record(report) != agent_api_store.PLAN_OPERATION_COMMITTED:
+        return False
+
+    if automation.last_report_key == report.urlsafe_key and automation.last_status != "running":
+        remaining_rows = database_automations.automation_reports(
+            automation.key, limit=5
+        ).results
+        remaining = [
+            cast("AIReport", e)
+            for e in Entities.fetch(*remaining_rows, request=Fetch.direct())
+            if getattr(e, "entity_kind", None) == "report"
+            and e.urlsafe_key != report.urlsafe_key
+        ]
+        if remaining:
+            latest = remaining[0]
+            latest_meta = latest.automation_manifest or {}
+            if latest_meta.get("skipped_empty"):
+                automation.last_status = "skipped"
+            elif latest.status == "ready" and (latest.proposal or {}).get("actions"):
+                automation.last_status = "needs_review"
+            elif latest.status == "failed":
+                automation.last_status = "failed"
+            elif latest.status == "complete":
+                automation.last_status = "executed"
+            else:
+                automation.last_status = "idle"
+            automation.last_summary = (latest.summary or latest.error or latest.name or "")[:240] or None
+            automation.last_report_key = latest.urlsafe_key
+        else:
+            automation.last_status = "idle"
+            automation.last_summary = None
+            automation.last_report_key = None
+        Entities.save_root(
+            automation,
+            property_mask=("last_status", "last_summary", "last_report_key", "modified"),
+        )
+    return True
+
+
+def delete_automation(automation: Automation, user: User) -> None:
+    """Cancel scheduled Cloud Tasks, delete child reports, and delete the Automation."""
+    automation_scheduler.cancel_scheduled_task(automation.scheduled_task_name)
+    rows = database_automations.all_automation_reports(automation.key)
+    reports = [
+        cast("AIReport", e)
+        for e in Entities.fetch(*rows, request=Fetch.direct())
+        if getattr(e, "entity_kind", None) == "report"
+    ]
+    for report in reports:
+        try:
+            delete_report_record(report)
+        except Exception as error:
+            exceptions.capture(
+                error,
+                context={
+                    "operation": "automation-delete-report",
+                    "automation_key": automation.urlsafe_key,
+                    "report_key": report.urlsafe_key,
+                },
+            )
+    Entities.delete(automation)

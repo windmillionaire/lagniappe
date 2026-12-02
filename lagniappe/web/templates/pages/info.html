@@ -24,20 +24,6 @@
   </form>
 {% endmacro %}
 
-{% macro sign_out_button() %}
-  <div data-role="user-actions" class="ml-auto flex shrink-0">
-    <button type="button"
-            data-action="logout"
-            data-route="{{ url_for('users.logout') }}"
-            data-role="sign-out"
-            data-kind="user"
-            class="action-button flex w-fit grow-0 flex-row items-center justify-center gap-1 rounded-md bg-kind-default px-2 py-1 text-sm font-semibold text-white shadow-sm">
-      {{ render_icon("logout") }}
-      <span>Sign out</span>
-    </button>
-  </div>
-{% endmacro %}
-
 {% macro user_settings(page, is_own_page, is_admin_viewer, is_owner_viewer, is_owner_page, view_permissions, close_target='PageInfo') %}
   {% set can_manage_user = is_admin_viewer and (is_owner_viewer or not page.user.is_admin) %}
   {% set can_edit_name = (is_own_page or can_manage_user) and (is_owner_viewer or not page.user.is_admin) %}
@@ -66,10 +52,10 @@
         data-group-names="{{ page.user.properties.groups.column_value or '' }}"
         data-visible="false"
         data-controls="true"
-        class="{{ styles.form.default }} mt-4 sm:mt-0">
-    {% if view_permissions %}
+        class="{{ styles.form.default }}">
+    {% if view_permissions and not is_own_page %}
       {{ restrictions.visible_to(page) }}
-      {{ restrictions.restrict_access(page) }}
+      {% if can_manage_user %}{{ restrictions.restrict_access(page) }}{% endif %}
     {% endif %}
     <section data-role="user-card"
              class="rounded-md bg-white shadow-sm outline-2 outline-user-default">
@@ -78,13 +64,12 @@
           {{ render_icon("user", (styles.iconLabel.icon)) }}
           <span>Settings</span>
         </div>
-        {% if is_own_page %}{{ sign_out_button() }}{% endif %}
       </header>
       <div class="flex flex-col gap-4 p-3">
         <div data-role="user-fields" class="flex flex-col gap-4">
           <div data-role="user-email" class="flex flex-col gap-4">
             <div class="flex flex-col gap-4 sm:flex-row">
-              <label class="w-full sm:basis-1/2">
+              <label class="w-full">
                 <h3 class="{{ styles.label.sectionHeading }}">Email</h3>
                 <input name="email"
                        type="email"
@@ -122,7 +107,7 @@
                       class="rounded-md border border-user-default p-3">
               <legend class="{{ styles.label.default }} px-1">External agent API</legend>
               <div class="space-y-3">
-                {% if CONFIG.EXTERNAL_AI_ENABLED and CONFIG.MCP_RESOURCE %}
+                {% if oauth_connection_available() %}
                   <p>
                     <a href="{{ url_for('oauth.connection') }}"
                        class="font-semibold text-page-default underline hover:text-page-dark">Manage AI connections</a>
@@ -158,12 +143,12 @@
                 <div data-role="api-key-actions" class="{{ styles.button.group }}">
                   <button type="button"
                           data-action="issue-api-key"
-                          class="{{ styles.button.submit }} sm:basis-1/2">Generate API key</button>
+                          class="{{ styles.button.secondary }} sm:basis-1/2">Generate API key</button>
                   <button type="button"
                           data-action="revoke-api-key"
                           data-kind="delete"
                           data-visible="false"
-                          class="{{ styles.button.submit }} sm:basis-1/2">Revoke API key</button>
+                          class="{{ styles.button.secondary }} sm:basis-1/2">Revoke API key</button>
                 </div>
                 <template data-role="api-key-confirmation-template">
                   <div id="modal"
@@ -233,8 +218,8 @@
             </div>
             <fieldset data-role="user-page"
                       data-kind="user"
-                      class="rounded-md border border-user-default p-3">
-              <legend class="{{ styles.label.default }} px-1">User Page</legend>
+                      class="border-t border-base-light/50 pt-4">
+              <legend class="{{ styles.label.default }} pr-2">User Page</legend>
               <div data-role="remove-page">
                 <label class="flex flex-row items-start gap-1 sm:text-sm text-base-dark font-semibold">
                   Remove user from page
@@ -324,7 +309,7 @@
         data-migration-notice='{{ page.migration_notice|tojson }}'
         data-form-generation="{{ page.generation }}"
         {% if page.form %}data-submission='{{ page.properties.submission.form_value|tojson }}'{% endif %}
-        class="{{ styles.form.default }} mt-4 sm:mt-0">
+        class="{{ styles.form.default }}">
     {% set can_edit_image = page.allowed(Action.EDIT) and not current_user.is_public %}
     {% set has_image = page.image and not (current_user.is_public and current_user.page.key == page.key) %}
     {% if has_image or can_edit_image %}{{ image_controls(page, has_image, can_edit_image) }}{% endif %}
@@ -348,8 +333,11 @@
     {% endif %}
     {% set form_preload = page.properties.form.column_value if page.form else none %}
     {% if Resource.FORMS.allowed(Action.VIEW) and (page.allowed(Action.EDIT) or form_preload) %}
-      <div data-role="form-select" class="{{ styles.select.container }}">
-        <h3 class="{{ styles.label.sectionHeading }}">Attached Form</h3>
+      <div data-role="form-select" data-kind="form" class="{{ styles.select.container }}">
+        <h3 class="{{ styles.select.heading }}">
+          {{ render_icon("form", styles.icon.default) }}
+          <span>Attached Form</span>
+        </h3>
         <button type="button"
                 lp-select
                 data-action="select-form"
@@ -375,7 +363,6 @@
        data-tab="true"
        data-visible="false"
        data-kind="page"
-       class="mt-4 sm:mt-0"
        data-parent-nav="tabs">
     {{ info_form(page) }}
     {% if can_view_user_settings %}

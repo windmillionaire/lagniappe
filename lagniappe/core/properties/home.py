@@ -96,7 +96,7 @@ class CategoryList(HomeProperty):
             start_cursor=self.cursor,
             hashes=hashes,
         )
-        self._list = Entities.fetch(*db.results, request=Fetch.direct())
+        self._list = Entities.fetch(*db.results, request=Fetch.root())
         self.cursor = db.next_cursor
 
         return self._list
@@ -132,12 +132,13 @@ class TaskList(HomeProperty):
             return self._list
 
         hashes = self._user.properties.restrictions.task
+        viewer_page = self._user.page
         tasks = database_get.due_tasks(
             hashes=hashes,
-            assigned_to=self._user.page,
+            assigned_to=viewer_page,
         )
         task_pages = [
-            page_key
+            viewer_page if viewer_page and page_key == viewer_page.key else page_key
             for task in tasks
             if (page_key := getattr(task, "db", task).get("page"))
         ]
@@ -262,4 +263,20 @@ class ToolsList(HomeProperty):
         db = database_get.ai_reports(self._user, start_cursor=self.cursor)
         self._list = Entities.fetch(*db.results, request=Fetch.direct())
         self.cursor = db.next_cursor
+        return self._list
+
+
+class AutomationsList(HomeProperty):
+    _id = "automations"
+    _label = "Automations"
+
+    @property
+    def list(self) -> list[Entity]:
+        if super().list is not UNSET:
+            return self._list
+
+        from ..tools.database import automations as database_automations
+
+        rows = database_automations.user_automations(self._user)
+        self._list = Entities.fetch(*rows, request=Fetch.direct())
         return self._list

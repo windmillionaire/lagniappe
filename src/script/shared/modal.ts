@@ -4,6 +4,38 @@ import { captureError } from "./errors.ts";
 import { request } from "./request.ts";
 import { withTransition } from "./transitions.ts";
 
+const HELP_TOPIC_PATH_RE = /^\/help\/([a-z][a-z0-9]*(?:_[a-z0-9]+)*)$/;
+const HELP_TOPIC_CACHE_LIMIT = 64;
+const helpTopicCache = new Map<string, HTMLElement>();
+
+const getHelpCacheKey = (topicId: string) => {
+	const auth =
+		document.querySelector("[lp-view]")?.getAttribute("data-authorization") ||
+		"";
+	return `${auth}:${topicId}`;
+};
+
+const readCachedHelpTopic = (topicId: string): HTMLElement | null => {
+	const key = getHelpCacheKey(topicId);
+	const cached = helpTopicCache.get(key);
+	if (!cached) return null;
+	// Refresh insertion order for simple LRU eviction.
+	helpTopicCache.delete(key);
+	helpTopicCache.set(key, cached);
+	return cached.cloneNode(true) as HTMLElement;
+};
+
+const writeCachedHelpTopic = (topicId: string, modal: HTMLElement) => {
+	if (!modal.querySelector("[data-role='help-modal-body']")) return;
+	const key = getHelpCacheKey(topicId);
+	if (helpTopicCache.has(key)) helpTopicCache.delete(key);
+	helpTopicCache.set(key, modal.cloneNode(true) as HTMLElement);
+	if (helpTopicCache.size > HELP_TOPIC_CACHE_LIMIT) {
+		const oldest = helpTopicCache.keys().next().value;
+		if (oldest !== undefined) helpTopicCache.delete(oldest);
+	}
+};
+
 interface ModalView {
 	_destroyed?: boolean;
 	dataset?: DOMStringMap;
@@ -11,6 +43,7 @@ interface ModalView {
 }
 
 type ModalElement = HTMLElement & { _lp_modal?: Modal };
+type BeforeModalAttach = (modal: ModalElement) => unknown;
 type ModalTrigger = HTMLElement & { disabled?: boolean };
 
 type ComponentElement = HTMLElement & {
@@ -24,7 +57,9 @@ type ComponentElement = HTMLElement & {
 export class Modal {
 	declare _destroyed: boolean;
 	declare _listenersAttached: boolean;
+	declare _scrollLocked: boolean;
 	declare _modal: ModalElement | null;
+	declare _previousFocus: HTMLElement | null;
 	declare trigger: ModalTrigger | null | undefined;
 	declare view: ModalView | null | undefined;
 	declare keydown: (event: KeyboardEvent) => void;
@@ -34,12 +69,68 @@ export class Modal {
 	constructor(view?: ModalView | null, trigger?: ModalTrigger | null) {
 		this._destroyed = false;
 		this._listenersAttached = false;
+		this._scrollLocked = false;
 		this._modal = null;
+		this._previousFocus = null;
 		this.trigger = trigger;
 		this.view = view;
 		this.keydown = this._keydown.bind(this);
 		this.click = this._click.bind(this);
 		this.key = null;
+	}
+
+	_lockScroll() {
+		if (this._scrollLocked) return;
+		const root = document.documentElement;
+		const count = Number(root.dataset.modalLockCount || "0");
+		if (count === 0) {
+			root.dataset.modalPrevOverflow = root.style.overflow;
+			root.style.overflow = "hidden";
+			for (const el of document.querySelectorAll<HTMLElement>(
+				'body > header, body > nav.main-nav, body > main, body > section[data-role="upstream-unavailable"]',
+			)) {
+				if (this._modal && el.contains(this._modal)) continue;
+				const wasInert = Boolean(el.inert || el.hasAttribute("inert"));
+				el.dataset.modalPrevInert = wasInert ? "true" : "false";
+				el.inert = true;
+				el.setAttribute("inert", "");
+			}
+		}
+		root.dataset.modalLockCount = String(count + 1);
+		this._scrollLocked = true;
+	}
+
+	_unlockScroll() {
+		if (!this._scrollLocked) return;
+		this._scrollLocked = false;
+		const root = document.documentElement;
+		const next = Math.max(0, Number(root.dataset.modalLockCount || "1") - 1);
+		if (next === 0) {
+			root.style.overflow = root.dataset.modalPrevOverflow ?? "";
+			delete root.dataset.modalLockCount;
+			delete root.dataset.modalPrevOverflow;
+			for (const el of document.querySelectorAll<HTMLElement>(
+				"[data-modal-prev-inert]",
+			)) {
+				const restoreInert = el.dataset.modalPrevInert === "true";
+				el.inert = restoreInert;
+				if (restoreInert) el.setAttribute("inert", "");
+				else el.removeAttribute("inert");
+				delete el.dataset.modalPrevInert;
+			}
+		} else {
+			root.dataset.modalLockCount = String(next);
+		}
+	}
+
+	_focusableElements(modal: HTMLElement): HTMLElement[] {
+		const candidates = modal.querySelectorAll<HTMLElement>(
+			'button:not([disabled]):not([hidden]), [href]:not([hidden]), input:not([disabled]):not([type="hidden"]):not([hidden]), select:not([disabled]):not([hidden]), textarea:not([disabled]):not([hidden]), [tabindex]:not([tabindex="-1"]):not([hidden])',
+		);
+		return Array.from(candidates).filter(
+			(el) =>
+				!el.hidden && !el.closest("[hidden]") && el.dataset.visible !== "false",
+		);
 	}
 
 	_attachListeners() {
@@ -50,7 +141,7 @@ export class Modal {
 		this._listenersAttached = true;
 	}
 
-	_detach() {
+	_detach(restoreFocus = true) {
 		if (this._listenersAttached) {
 			document.removeEventListener("keydown", this.keydown);
 			document.removeEventListener("click", this.click);
@@ -60,13 +151,24 @@ export class Modal {
 		if (modal?._lp_modal === this) delete modal._lp_modal;
 		modal?.remove();
 		this._modal = null;
+		this._unlockScroll();
 		if (this.trigger) this.trigger.disabled = false;
+		if (restoreFocus) {
+			const previousFocus = this._previousFocus?.isConnected
+				? this._previousFocus
+				: this.trigger?.isConnected
+					? this.trigger
+					: null;
+			this._previousFocus = null;
+			previousFocus?.focus({ preventScroll: true });
+		}
 	}
 
 	destroy() {
 		if (this._destroyed) return;
 		this._destroyed = true;
-		this._detach();
+		this._previousFocus = null;
+		this._detach(false);
 	}
 
 	get modal() {
@@ -86,9 +188,7 @@ export class Modal {
 		) {
 			event.target.click();
 		} else if (event.key === "Tab") {
-			const focusable = modal.querySelectorAll<HTMLElement>(
-				'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-			);
+			const focusable = this._focusableElements(modal);
 			if (!focusable.length) return;
 
 			const first = focusable[0];
@@ -143,7 +243,7 @@ export class Modal {
 		);
 	}
 
-	async load(route: string) {
+	async load(route: string, beforeAttach?: BeforeModalAttach) {
 		if (this._destroyed || this.view?._destroyed) return null;
 		if (this.trigger) this.trigger.disabled = true;
 		try {
@@ -161,8 +261,8 @@ export class Modal {
 				if (this.trigger) this.trigger.disabled = false;
 				return null;
 			}
-			const attached = await this.attach(modal.html);
-			if (this.trigger) this.trigger.disabled = false;
+			const attached = await this.attach(modal.html, undefined, beforeAttach);
+			if (this.trigger && !attached) this.trigger.disabled = false;
 			return attached;
 		} catch (error) {
 			captureError(error, this.trigger, this.view?.dataset);
@@ -173,6 +273,7 @@ export class Modal {
 	async attach(
 		html: Document | HTMLElement,
 		component?: unknown,
+		beforeAttach?: BeforeModalAttach,
 	): Promise<ModalElement | null | undefined> {
 		if (this._destroyed || this.view?._destroyed) return null;
 		try {
@@ -180,14 +281,43 @@ export class Modal {
 				html.querySelector<ModalElement>("#modal") ||
 				(html instanceof HTMLElement ? html : null);
 			if (!modal) return null;
+			if (beforeAttach?.(modal) === false) {
+				if (this.trigger) this.trigger.disabled = false;
+				return null;
+			}
+			if (
+				!this._previousFocus &&
+				document.activeElement instanceof HTMLElement &&
+				!this._modal?.contains(document.activeElement)
+			) {
+				this._previousFocus = document.activeElement;
+			}
 			if (this.trigger) this.trigger.disabled = true;
 			await withTransition(
 				() => {
 					if (this._destroyed || this.view?._destroyed) return;
-					this._detach();
+					this._detach(false);
 					this._modal = modal;
+					this._lockScroll();
 					document.body.appendChild(modal);
 					this._attachListeners();
+					if (!modal.contains(document.activeElement)) {
+						const autofocusTarget = modal.querySelector<HTMLElement>(
+							"[autofocus]:not([hidden])",
+						);
+						const focusTarget =
+							(autofocusTarget &&
+							!autofocusTarget.hidden &&
+							!autofocusTarget.closest("[hidden]")
+								? autofocusTarget
+								: null) ||
+							this._focusableElements(modal)[0] ||
+							modal;
+						if (focusTarget === modal && !modal.hasAttribute("tabindex")) {
+							modal.tabIndex = -1;
+						}
+						focusTarget.focus({ preventScroll: true });
+					}
 				},
 				{ label: "modal:attach" },
 			);
@@ -222,21 +352,23 @@ export class DeleteModal extends Modal {
 			return;
 		}
 
+		let missingDeleteButton = false;
 		await this.load(
 			trigger.dataset.deleteModalRoute || ENDPOINTS.delete(this.key),
+			(modalElt) => {
+				const deleteButton = modalElt.querySelector<HTMLButtonElement>(
+					"[data-role='delete']",
+				);
+				if (!deleteButton) {
+					missingDeleteButton = true;
+					return false;
+				}
+				this.deleteButton = deleteButton;
+				this.deleteButton.addEventListener("click", this.delete.bind(this));
+			},
 		);
 
-		const modal = this.modal;
-		if (!modal) {
-			if (this.trigger) this.trigger.disabled = false;
-			return;
-		}
-
-		this.deleteButton = modal.querySelector<HTMLButtonElement>(
-			"[data-role='delete']",
-		);
-		if (!this.deleteButton) {
-			if (this.trigger) this.trigger.disabled = false;
+		if (missingDeleteButton) {
 			captureError(
 				new Error("Delete modal missing [data-role='delete']"),
 				this.trigger,
@@ -244,8 +376,23 @@ export class DeleteModal extends Modal {
 			);
 			return;
 		}
-		this.deleteButton.addEventListener("click", this.delete.bind(this));
-		this.deleteButton.focus();
+
+		const modal = this.modal;
+		if (!modal) {
+			if (this.trigger) this.trigger.disabled = false;
+			return;
+		}
+
+		const closeBtn =
+			modal.querySelector<HTMLElement>("[lp-control='close']") ??
+			this.deleteButton;
+		if (closeBtn) {
+			closeBtn.focus();
+			requestAnimationFrame(() => {
+				if (this._destroyed || !modal.isConnected) return;
+				if (!modal.contains(document.activeElement)) closeBtn.focus();
+			});
+		}
 	}
 
 	removeEntity(key: string) {
@@ -300,6 +447,10 @@ export class DeleteModal extends Modal {
 }
 
 export class HelpModal extends Modal {
+	declare _currentTopic: string | null;
+	declare _topicHistory: string[];
+	declare _navigating: boolean;
+
 	async init() {
 		const trigger = this.trigger;
 		if (!trigger) return;
@@ -318,7 +469,142 @@ export class HelpModal extends Modal {
 			return;
 		}
 
-		await this.load(ENDPOINTS.help(section));
+		this._topicHistory = [];
+		this._navigating = false;
+		const cached = readCachedHelpTopic(section);
+		if (cached) {
+			await this.attach(cached);
+		} else {
+			await this.load(ENDPOINTS.help(section), (modal) => {
+				writeCachedHelpTopic(section, modal);
+			});
+		}
+		if (this.modal) this._currentTopic = section;
+	}
+
+	_detach(restoreFocus = true) {
+		this._topicHistory = [];
+		this._currentTopic = null;
+		this._navigating = false;
+		super._detach(restoreFocus);
+	}
+
+	_click(event: MouseEvent) {
+		const modal = this.modal;
+		const target = event.target;
+		if (modal && target instanceof Element && modal.contains(target)) {
+			if (target.closest("[data-role='help-modal-back']")) {
+				event.preventDefault();
+				event.stopPropagation();
+				void this._goBack();
+				return;
+			}
+			if (
+				event.button === 0 &&
+				!event.metaKey &&
+				!event.ctrlKey &&
+				!event.shiftKey &&
+				!event.altKey
+			) {
+				const link = target.closest<HTMLAnchorElement>("a[href]");
+				if (link && !link.hasAttribute("data-help-index") && !link.target) {
+					const rawHref = link.getAttribute("href");
+					if (rawHref) {
+						try {
+							const url = new URL(rawHref, window.location.origin);
+							if (url.origin === window.location.origin) {
+								const match = HELP_TOPIC_PATH_RE.exec(url.pathname);
+								if (match) {
+									event.preventDefault();
+									event.stopPropagation();
+									void this._navigateTopic(match[1], { pushHistory: true });
+									return;
+								}
+							}
+						} catch {
+							// Malformed hrefs fall through to default handling.
+						}
+					}
+				}
+			}
+		}
+		super._click(event);
+	}
+
+	async _goBack() {
+		const previous = this._topicHistory.pop();
+		if (!previous) return;
+		await this._navigateTopic(previous, { pushHistory: false });
+	}
+
+	async _navigateTopic(topicId: string, options: { pushHistory: boolean }) {
+		if (
+			this._destroyed ||
+			this.view?._destroyed ||
+			!this.modal ||
+			this._navigating ||
+			topicId === this._currentTopic
+		) {
+			return;
+		}
+		this._navigating = true;
+		try {
+			let html: Document | HTMLElement | null = readCachedHelpTopic(topicId);
+			if (!html) {
+				const response = await request.get(ENDPOINTS.help(topicId));
+				if (this._destroyed || this.view?._destroyed || !this.modal) return;
+				html =
+					response?.html && typeof response.html !== "string"
+						? response.html
+						: null;
+				const fetchedModal = html?.querySelector<HTMLElement>("#modal");
+				if (fetchedModal) writeCachedHelpTopic(topicId, fetchedModal);
+			}
+			const nextTitle = html
+				?.querySelector("#modal-title")
+				?.textContent?.trim();
+			const nextBody = html?.querySelector("[data-role='help-modal-body']");
+			if (!nextBody) {
+				window.location.assign(`/help/${topicId}`);
+				return;
+			}
+			const activeModal = this.modal;
+			await withTransition(
+				() => {
+					if (this._destroyed || !activeModal.isConnected) return;
+					if (options.pushHistory && this._currentTopic) {
+						this._topicHistory.push(this._currentTopic);
+					}
+					this._currentTopic = topicId;
+					const titleEl =
+						activeModal.querySelector<HTMLElement>("#modal-title");
+					if (titleEl && nextTitle) titleEl.textContent = nextTitle;
+					const bodyEl = activeModal.querySelector<HTMLElement>(
+						"[data-role='help-modal-body']",
+					);
+					if (bodyEl) {
+						bodyEl.replaceChildren(...nextBody.childNodes);
+						bodyEl.scrollTop = 0;
+					}
+					const backButton = activeModal.querySelector<HTMLButtonElement>(
+						"[data-role='help-modal-back']",
+					);
+					if (backButton) {
+						backButton.hidden = this._topicHistory.length === 0;
+					}
+					const focusTarget =
+						backButton && !backButton.hidden
+							? backButton
+							: activeModal.querySelector<HTMLElement>("[lp-control='close']");
+					focusTarget?.focus({ preventScroll: true });
+				},
+				{ label: "help-modal:navigate" },
+			);
+		} catch (error) {
+			captureError(error, this.modal, this.view?.dataset);
+		} finally {
+			this._navigating = false;
+		}
 	}
 }
 

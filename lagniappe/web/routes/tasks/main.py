@@ -6,14 +6,11 @@ if TYPE_CHECKING:
     from flask import Request
     from flask.typing import ResponseReturnValue
     from lagniappe.core.entities import types as models
-    from lagniappe.core.entities.entity import Entity
     from lagniappe.core.entities.task import TaskData
     from lagniappe.web.auth import EntityContext
     from typing import Unpack
 
-import json
-
-from flask import abort, request, get_template_attribute
+from flask import abort, request, get_template_attribute, url_for
 from flask_login import current_user
 
 from lagniappe.core import exceptions
@@ -38,10 +35,6 @@ from lagniappe.core.tools.auth.references import (
     SubmittedReferenceResolver,
     UNAVAILABLE_REFERENCE_ERROR,
 )
-from lagniappe.core.tools.auth.task_attachments import (
-    sign_task_attachment_claim,
-    valid_task_attachment_claim,
-)
 from lagniappe.core.tools.tasks import combine as task_combine
 from lagniappe.core.tools.tasks import scheduling
 from lagniappe.core.tools.polling.forms import is_form_field, offline_replay_conflicts
@@ -60,7 +53,7 @@ from lagniappe.web import deferred_autofill
 from lagniappe.core.tools.forms import review as form_review
 
 from ..pages.main import _load_page_settings_relations
-from . import tasks
+from . import attachments, tasks
 
 
 def _ai_schedule_requested(form):
@@ -203,85 +196,6 @@ def combine(
     return responses.task_combine_delta(result.main, result.removed, page)
 
 
-def _upload_assets_payload(request):
-    raw_assets = request.form.get("assets")
-    if raw_assets is None:
-        return None
-
-    try:
-        assets = json.loads(raw_assets or "{}")
-    except json.JSONDecodeError as error:
-        raise exceptions.ValidationError(UNAVAILABLE_REFERENCE_ERROR) from error
-
-    if not isinstance(assets, dict):
-        raise exceptions.ValidationError(UNAVAILABLE_REFERENCE_ERROR)
-    return assets
-
-
-def _asset_file_keys(assets):
-    if assets is None:
-        return []
-
-    file_keys = []
-    for definition in assets.values():
-        if not isinstance(definition, dict):
-            continue
-
-        file_key = definition.get("key") or definition.get("id")
-        if file_key:
-            file_keys.append(file_key)
-
-    return file_keys
-
-
-def _add_file_to_assets(assets, file, *, attachment_claim=None):
-    assets = dict(assets or {})
-    details = dict(file.details)
-    if attachment_claim:
-        details["attachment_claim"] = attachment_claim
-    assets[file.filename or file.name or file.hash] = details
-    return assets
-
-
-def _asset_claims(assets, file_key):
-    return [
-        definition.get("attachment_claim")
-        for definition in (assets or {}).values()
-        if isinstance(definition, dict)
-        and (definition.get("key") or definition.get("id")) == file_key
-        and definition.get("attachment_claim")
-    ]
-
-
-def _remove_file_from_assets(assets, file_key):
-    return {
-        name: definition
-        for name, definition in (assets or {}).items()
-        if not isinstance(definition, dict)
-        or (definition.get("key") or definition.get("id")) != file_key
-    }
-
-
-def _create_task_file():
-    uploaded_file = request.files.get("task-file") or direct_uploads.direct_upload_file(
-        "task-file"
-    )
-    if not uploaded_file:
-        return None
-
-    data = {
-        "filename": uploaded_file.filename,
-        "mimetype": request.form.get("mimetype"),
-    }
-    file = Entities.FILE().create(
-        upload=uploaded_file,
-        data=data,
-        report_user=authenticated_user(),
-    )
-    file.save()
-    return file
-
-
 def _task_base_data(request: Request) -> TaskData:
     return {
         "name": request.form.get("name"),
@@ -323,29 +237,11 @@ def _task_create_due_date_data(request):
     return _task_scheduling_due_date_data(request)
 
 
-def task_data(
-    request: Request, page: models.Page, task: models.Task | None = None
-) -> TaskData:
-    """Resolve form data into a dict suitable for Task.create() or Task.update()."""
-    assets = _upload_assets_payload(request)
-    asset_file_keys = _asset_file_keys(assets)
-    if "page" in request.form:
-        raise exceptions.ValidationError(UNAVAILABLE_REFERENCE_ERROR)
-
-    form_key = request.form.get("form")
-    assignee_key = request.form.get("assigned_to")
-    project_key = request.form.get("project")
-    model_key = request.form.get("model")
-    public_tracking = _public_task_tracking(task, project_key, model_key)
-    resolver = SubmittedReferenceResolver(
-        authenticated_user(),
-        form_key,
-        assignee_key,
-        project_key,
-        model_key,
-        *asset_file_keys,
-    )
-
+def _resolve_form_reference(
+    resolver: SubmittedReferenceResolver,
+    form_key: str | None,
+    task: models.Task | None,
+):
     current_form = task.form if task else None
     form = resolver.one(
         form_key,
@@ -358,7 +254,16 @@ def task_data(
         Action.VIEW, user=current_user
     ):
         form = current_form
+    return form
 
+
+def _resolve_tracking_references(
+    resolver: SubmittedReferenceResolver,
+    project_key: str | None,
+    model_key: str | None,
+    task: models.Task | None,
+):
+    public_tracking = _public_task_tracking(task, project_key, model_key)
     current_tracking = (task.model or task.project) if task else None
 
     def tracking_reference_valid(selected):
@@ -400,14 +305,25 @@ def task_data(
         not model.project or model.project.key != project.key
     ):
         raise exceptions.ValidationError(UNAVAILABLE_REFERENCE_ERROR)
-    if not model_key and not project_key and task is not None and current_tracking and not current_tracking.allowed(
-        Action.VIEW, user=current_user
+    if (
+        not model_key
+        and not project_key
+        and task is not None
+        and current_tracking
+        and not current_tracking.allowed(Action.VIEW, user=current_user)
     ):
         model = task.model
         project = task.project
     if public_tracking is not None:
         model, project = public_tracking
+    return model, project
 
+
+def _resolve_assignee_reference(
+    resolver: SubmittedReferenceResolver,
+    assignee_key: str | None,
+    task: models.Task | None,
+):
     current_assignee = task.assigned_to if task else None
 
     def assignee_authorized(selected):
@@ -436,6 +352,34 @@ def task_data(
         )
     ):
         assigned_to = current_assignee
+    return assigned_to
+
+
+def task_data(
+    request: Request, page: models.Page, task: models.Task | None = None
+) -> TaskData:
+    """Resolve form data into a dict suitable for Task.create() or Task.update()."""
+    assets = attachments.submitted_assets(request)
+    asset_file_keys = attachments.file_keys(assets)
+    if "page" in request.form:
+        raise exceptions.ValidationError(UNAVAILABLE_REFERENCE_ERROR)
+
+    form_key = request.form.get("form")
+    assignee_key = request.form.get("assigned_to")
+    project_key = request.form.get("project")
+    model_key = request.form.get("model")
+    resolver = SubmittedReferenceResolver(
+        authenticated_user(),
+        form_key,
+        assignee_key,
+        project_key,
+        model_key,
+        *asset_file_keys,
+    )
+
+    form = _resolve_form_reference(resolver, form_key, task)
+    model, project = _resolve_tracking_references(resolver, project_key, model_key, task)
+    assigned_to = _resolve_assignee_reference(resolver, assignee_key, task)
 
     task_data: TaskData = {
         **_task_base_data(request),
@@ -449,77 +393,76 @@ def task_data(
     }
 
     if assets is not None:
-        existing_files = list(task.files) if task else []
-        scope = task or page
-
-        def file_authorized(file):
-            return (file.has_references and file.allowed(Action.VIEW, user=current_user)) or any(
-                valid_task_attachment_claim(
-                    claim,
-                    actor=authenticated_user(),
-                    file=file,
-                    scope=scope,
-                )
-                for claim in _asset_claims(assets, file.urlsafe_key)
-            )
-
-        selected_files = resolver.many(
-            asset_file_keys,
-            expected=Entities.FILE,
-            existing=existing_files,
-            authorize=file_authorized,
+        task_data["asset_files"] = attachments.resolve_files(
+            resolver, asset_file_keys, assets=assets, page=page, task=task
         )
-        selected_keys = {file.key for file in selected_files}
-        preserved_files = [
-            file
-            for file in existing_files
-            if file.key not in selected_keys
-            and not file.allowed(Action.VIEW, user=current_user)
-        ]
-        task_data["asset_files"] = [*selected_files, *preserved_files]
 
     return task_data
 
 
-@tasks.route("<key>/upload-file", methods=["POST"])
-@permission(requested=Action.EDIT)
-def upload_file(
-    key: str, **kwargs: Unpack[EntityContext[Entity]]
-) -> ResponseReturnValue:
-    abort_public_user_action()
+def partial_task_data(
+    request: Request, page: models.Page, task: models.Task, chip_field: str | None
+) -> TaskData:
+    """Resolve a single inline task chip update without clearing untouched fields."""
+    if "page" in request.form:
+        raise exceptions.ValidationError(UNAVAILABLE_REFERENCE_ERROR)
 
-    try:
-        existing_assets = _upload_assets_payload(request)
-    except exceptions.ValidationError as error:
-        return responses.error(str(error))
+    if chip_field == "name":
+        name = (request.form.get("name") or "").strip()
+        if not name:
+            raise exceptions.ValidationError("Task name is required.")
+        return {"name": name}
 
-    file = _create_task_file()
-    if not file:
-        return responses.error("No file uploaded")
+    if chip_field == "description":
+        return {"description": request.form.get("description") or ""}
 
-    scope = kwargs["entity"]
-    attachment_claim = sign_task_attachment_claim(
-        actor=authenticated_user(),
-        file=file,
-        scope=scope,
-    )
-    assets = _add_file_to_assets(
-        existing_assets,
-        file,
-        attachment_claim=attachment_claim,
-    )
-    details = dict(file.details)
-    details["attachment_claim"] = attachment_claim
+    if chip_field == "schedule":
+        return {"due_date": _task_create_due_date_data(request)}
 
-    return responses.json_response({"assets": assets, "file": details})
+    if chip_field == "form":
+        form_key = request.form.get("form")
+        resolver = SubmittedReferenceResolver(authenticated_user(), form_key)
+        return {"form": _resolve_form_reference(resolver, form_key, task)}
 
+    if chip_field == "project":
+        project_key = request.form.get("project")
+        model_key = request.form.get("model")
+        include_form = "form" in request.form
+        form_key = request.form.get("form") if include_form else None
+        resolver = SubmittedReferenceResolver(
+            authenticated_user(),
+            project_key,
+            model_key,
+            form_key,
+        )
+        model, project = _resolve_tracking_references(
+            resolver, project_key, model_key, task
+        )
+        result: TaskData = {"model": model, "project": project}
+        if include_form:
+            result["form"] = _resolve_form_reference(resolver, form_key, task)
+        return result
 
-@tasks.route("<key>/upload-file/direct-upload", methods=["POST"])
-@permission(requested=Action.EDIT)
-def upload_file_direct(key: str, **kwargs: object) -> ResponseReturnValue:
-    abort_public_user_action()
+    if chip_field == "assigned_to":
+        assignee_key = request.form.get("assigned_to")
+        resolver = SubmittedReferenceResolver(authenticated_user(), assignee_key)
+        return {
+            "assigned_to": _resolve_assignee_reference(resolver, assignee_key, task)
+        }
 
-    return direct_uploads.direct_upload_response()
+    if chip_field == "files":
+        assets = attachments.submitted_assets(request)
+        if assets is None:
+            raise exceptions.ValidationError("Attachments payload is required.")
+        asset_file_keys = attachments.file_keys(assets)
+        resolver = SubmittedReferenceResolver(authenticated_user(), *asset_file_keys)
+        return {
+            "asset_files": attachments.resolve_files(
+                resolver, asset_file_keys, assets=assets, page=page, task=task
+            )
+        }
+
+    raise exceptions.ValidationError("Invalid task field.")
 
 
 def _should_submit_task_form(active, role, task):
@@ -566,12 +509,26 @@ def update(
         )
 
     update_data = None
-    if "TaskSettings" in active:
+    partial_update = False
+    update_schedule = False
+    if "TaskChip" in active:
+        try:
+            page = task.page
+            if page is None:
+                return responses.error("The task page is no longer available.")
+            chip_field = request.form.get("chip_field")
+            update_data = partial_task_data(request, page, task, chip_field)
+            partial_update = True
+            update_schedule = chip_field == "schedule"
+        except exceptions.ValidationError as error:
+            return responses.error(str(error))
+    elif "TaskSettings" in active:
         try:
             page = task.page
             if page is None:
                 return responses.error("The task page is no longer available.")
             update_data = task_data(request, page, task)
+            update_schedule = True
         except exceptions.ValidationError as error:
             return responses.error(str(error))
 
@@ -590,19 +547,20 @@ def update(
 
     if update_data is not None:
         try:
-            task.update(update_data)
+            task.update(update_data, partial=partial_update)
         except exceptions.ValidationError as e:
             return responses.error(str(e))
 
-        if _ai_schedule_requested(request.form):
-            require_ai_access(AI.CREATE)
+        if update_schedule:
+            if _ai_schedule_requested(request.form):
+                require_ai_access(AI.CREATE)
 
-        schedule = task.properties.schedule.update(request.form)
-        if isinstance(schedule, ScheduleType) and schedule.generate:
-            schedule.create()
+            schedule = task.properties.schedule.update(request.form)
+            if isinstance(schedule, ScheduleType) and schedule.generate:
+                schedule.create()
 
-        if isinstance(schedule, ScheduleType) and schedule.error:
-            return responses.error(schedule.error)
+            if isinstance(schedule, ScheduleType) and schedule.error:
+                return responses.error(schedule.error)
 
     if role == "complete-toggle":
         try:
@@ -743,18 +701,45 @@ def personal_direct(key: str, **kwargs: object) -> ResponseReturnValue:
     return direct_uploads.direct_upload_response()
 
 
+HISTORY_PAGE_SIZE = 10
+
+
 @tasks.route("<key>/history", methods=["GET"])
 @permission(Resource.TASK, Action.VIEW, no_store=True)
 def history(
     key: str, **kwargs: Unpack[EntityContext[models.Task]]
 ) -> ResponseReturnValue:
     task = kwargs["entity"]
+    requested_page = request.args.get("page", 1, type=int) or 1
+    records, total, page, total_pages = task.history_page(
+        page=requested_page, page_size=HISTORY_PAGE_SIZE
+    )
     groups = [
         {**group, "index": index.TaskHistoryIndex(entity=group["records"][0])}
-        for group in history_groups(task.history)
+        for group in history_groups(records)
     ]
+    start = (page - 1) * HISTORY_PAGE_SIZE + 1 if total else 0
+    end = min(page * HISTORY_PAGE_SIZE, total)
+    pagination = {
+        "page": page,
+        "page_size": HISTORY_PAGE_SIZE,
+        "total": total,
+        "total_pages": total_pages,
+        "start": start,
+        "end": end,
+        "prev_url": (
+            url_for("tasks.history", key=task.urlsafe_key, page=page - 1)
+            if page > 1
+            else None
+        ),
+        "next_url": (
+            url_for("tasks.history", key=task.urlsafe_key, page=page + 1)
+            if page < total_pages
+            else None
+        ),
+    }
     template = get_template_attribute("tasks/history.html", "completion_history")
-    return template(groups), 200
+    return template(groups, pagination=pagination), 200
 
 
 @tasks.route("<key>/completion-details", methods=["GET"])
@@ -777,7 +762,7 @@ def _home_task_response(task):
     if not task.completed and scheduling.due_in_home_task_window(due):
         return responses.home_task(task)
 
-    return responses.home_task_removed()
+    return responses.home_task_removed(task)
 
 
 @tasks.route("<key>/history/latest-submission", methods=["GET"])
@@ -808,49 +793,6 @@ def latest_history_submission(
         return responses.json_response({"latest_submission": {field_id: field.form_value}})
     except exceptions.ValidationError as error:
         return responses.json_response({"error": str(error)}, status=422)
-
-
-def _delete_file_if_unreferenced(file):
-    if file and not file.has_references:
-        Entities.delete(file)
-
-
-@tasks.route("<key>/files/<file_key>", methods=["DELETE"])
-@permission(Resource.TASK, Action.EDIT)
-def delete_file(
-    key: str, file_key: str, **kwargs: Unpack[EntityContext[models.Task]]
-) -> ResponseReturnValue:
-    task = load_route_entity(
-        kwargs["entity"],
-        request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
-    )
-    file = Entities.fetch_one(file_key, request=Fetch.nested(because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION))
-    if (
-        not isinstance(file, Entities.FILE)
-        or file.key not in task.properties.files.keys
-        or not file.allowed(Action.VIEW, user=current_user)
-    ):
-        return responses.not_found("File not found")
-
-    try:
-        assets = _upload_assets_payload(request) or task.properties.files.preload
-    except exceptions.ValidationError as error:
-        return responses.error(str(error))
-    assets = _remove_file_from_assets(assets, file.urlsafe_key)
-    task.properties.files.remove(file)
-    task.save()
-    _delete_file_if_unreferenced(file)
-
-    return responses.entity_response(
-        responses.json_response(
-            {
-                "assets": assets,
-                "deleted": file.details,
-            }
-        ),
-        task,
-        task.page,
-    )
 
 
 @tasks.route("<key>/patch", methods=["PATCH"])
@@ -892,7 +834,10 @@ def patch(
             except (exceptions.TaskCompletionError, exceptions.ValidationError) as e:
                 return responses.error(str(e))
         else:
-            field.value = value
+            try:
+                field.value = value
+            except exceptions.ValidationError as error:
+                return responses.error(str(error))
     else:
         field = task.properties.submission.fields.get(schema_id)
         if not field:
@@ -905,10 +850,10 @@ def patch(
                 actor=current_user,
                 normalized=True,
             )
+            field = task.properties.submission.patch(schema_id, value)
+            task.save_submission()
         except exceptions.ValidationError as error:
             return responses.error(str(error))
-        field = task.properties.submission.patch(schema_id, value)
-        task.save_submission()
 
     task.save()
 

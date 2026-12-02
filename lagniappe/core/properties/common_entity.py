@@ -254,7 +254,7 @@ class Created(DateMixin, ColumnMixin, FilterMixin, DBProperty[datetime]):
         self._write_db_value(datetime.now(UTC))
 
     # Column Attributes
-    _ordering = Ordering.NUMERIC
+    _ordering = Ordering.DATE
     _selected = False
     _editable = False
 
@@ -280,7 +280,7 @@ class Modified(DateMixin, ColumnMixin, FilterMixin, DBProperty[datetime]):
         self._write_db_value(datetime.now(UTC))
 
     # Column Attributes
-    _ordering = Ordering.NUMERIC
+    _ordering = Ordering.DATE
     _selected = False
     _editable = False
 
@@ -501,11 +501,15 @@ class PublicID(DBProperty[str]):
         return self._create_public_id()
 
     def _create_public_id(self) -> str:
+        lookup = (
+            database_get.public_files
+            if getattr(self.entity, "entity_kind", None) == "file"
+            else database_get.public_pages
+        )
         unique_id = False
         while not unique_id:
             new_id = short_uuid()
-            entity = database_get.public_pages(new_id)
-            if not entity:
+            if not lookup(new_id):
                 unique_id = new_id
 
         self._write_db_value(unique_id)
@@ -539,6 +543,15 @@ class IsPublic(FilterMixin, DBProperty[bool, "Entity", bool]):
             raise TypeError("public must be a boolean")
 
         self.entity.db["public"] = value
+        if (
+            value
+            and not getattr(self.entity, "_testing", False)
+            and "public_id" in self.entity.properties
+            and not self.entity.db.get("public_id")
+        ):
+            public_id = self.entity.properties["public_id"]
+            if isinstance(public_id, PublicID):
+                _ = public_id.value
 
     # Filter Attributes
     _field_type = FieldType.BOOLEAN

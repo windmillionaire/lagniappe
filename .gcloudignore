@@ -35,7 +35,6 @@ venv/
 /runner/
 /src/
 /testing/
-/testing/ai_test_cases/
 /README.md
 /LICENSE
 /run.py

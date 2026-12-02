@@ -15,8 +15,14 @@ use one reviewed source/build generation.
    missing, incomplete, corrupt, non-production, or stale;
 3. source and artifact manifest validation for one complete production build;
 4. PWA manifest update;
-5. Datastore index deployment when requested; and
+5. Datastore index deployment and readiness checks when requested; and
 6. `gcloud app deploy` with the generated descriptor.
+
+Managed installs, updates, and upgrades submit `index.yaml` and wait for Google
+to report every declared index as `READY` before deploying the app. The installer
+shows the ready count while it waits. A failed index or a six-hour timeout stops
+deployment. Inspect the target project's Datastore Indexes page, then rerun
+`./setup.sh update` once the issue is resolved. Existing ready indexes are reused.
 
 When `SENTRY_AUTH_TOKEN` is set, production source maps are generated, uploaded,
 and removed from static output. Without it, no source maps or upload plugins are
@@ -29,11 +35,10 @@ Slow provider lookups and retries can delay that prompt for several minutes;
 the MCP commands run non-interactively with captured output.
 
 `installer/deploy.py` owns the interactive deployment workflow and calls the
-same runner helper in publish-only mode. It uses the
-generated assets already present in the checkout and does not run npm or change
-the application version. The same manifest validation runs before any gcloud
-operation, so a missing, partial, corrupt, or stale prebuilt frontend is
-rejected. Every App Engine deploy command also names the saved target project
+same runner helper in publish-only mode for ordinary owner installations. Python
+installs the verified production archive from the local cache or GitHub Release.
+Branch upgrades can retrieve a candidate archive by its full frontend input digest.
+Manifest verification finishes before deployment. Every App Engine deploy command also names the saved target project
 explicitly. Interactive setup replaces gcloud's verbose successful-deployment
 transcript with one long-running progress line, retains the provider output on
 failure, and finishes with Lagniappe's exact saved application URL.
@@ -55,28 +60,19 @@ upgrade processes that retain their old caller after replacing source.
 
 ## Release preparation
 
-Freeze the release tree and validate its production build. Create a canonical
-build when frontend inputs, outputs, or version changed:
+Once the branch's Frontend bundle workflow publishes the current frontend,
+freeze its archive digest along with the reviewed source.
 
 ```bash
-npm ci
-npm run build
-git add -A
+venv/bin/python -m runner.frontend_bundle pin
+git add config/frontend-release.json
 git commit -m "Release Candidate X.Y.Z"
 venv/bin/python run.py release-check --base origin/main
 ```
 
-Review and commit the complete source and generated release output.
-`release-check` validates the candidate tree independently of the current
-branch, including detached HEAD. It rejects installation-local files
-and checks that package metadata, lockfile, production build metadata,
-`BUILD_ID`, settings version, and release note agree on one `X.Y.Z` version.
-It computes source and artifact digests from the exact Git index, preventing an
-unstaged working-tree build from validating a different committed candidate.
-An unchanged, valid production build can be reused for backend, runner, tests,
-or documentation changes. Generated files and `BUILD_ID` need not differ from
-the comparison commit; stale sources, modified or missing artifacts, and
-inconsistent build IDs still fail validation.
+`release-check` verifies the source digest and archive pin from the exact Git
+index, the production mode and version, and every file in the archive's
+manifest. Backend and documentation changes can reuse the same archive.
 The release workflow enforces the `next/*` or `hotfix/*` branch requirement
 using the pull request/event context and verifies the exact candidate commit.
 Passing the local tree check alone does not establish release eligibility.
@@ -92,7 +88,7 @@ cannot publish release attestation. See
 ## App Engine upload boundary
 
 `.gcloudignore` root-anchors local directories such as `/testing/`,
-`/installer/`, `/runner/`, `/testing/ai_test_cases/`, and the MCP `/mcp/` source tree. Keep
+`/installer/`, `/runner/`, and the MCP `/mcp/` source tree. Keep
 those patterns root-anchored so nested runtime packages are not excluded.
 `config/files/` is
 excluded, then only `lagniappe_settings.yaml` and optional `redis_ca.pem` are
@@ -289,25 +285,28 @@ force the model to choose MCP tools. Restart a client after changing its tool
 catalog. See the [official MCP guide](https://learn.chatgpt.com/docs/extend/mcp?surface=cli).
 
 The [implementation overview](EXTERNAL_AI_IMPLEMENTATION.md) records the
-development history and remaining verification boundary; the
-[remote comparison](../testing/ai_test_cases/comparisons/remote-mcp-pilot-20260905.md)
-preserves reviewed trial outcomes and measurements.
+development history and remaining verification boundary.
 
 ## Scaling and runtime settings
 
 `config/deployment.py` normalizes values shared by setup-generated YAML and the
 Administrator deployment-settings form. Automatic scaling includes the
 constants-owned warmup service; basic scaling removes only that managed entry.
-The generated Gunicorn timeout is one hour; deferred Cloud Tasks retain their
-shorter delivery deadline.
+The one-hour Gunicorn timeout monitors the worker heartbeat. Each request
+thread relies on its I/O deadlines. Redis uses a five-second connect timeout
+and ten-second socket timeout. The GenAI client defaults to 120 seconds per
+request and SMTP uses 15 seconds. Deferred jobs also have an attempt deadline.
 
-Gunicorn workers multiply application memory because each worker is a separate
-process. Lagniappe therefore defaults to three workers and enforces a
-three-worker ceiling for the 768 MB F2 and B2 classes. Other instance classes
-retain the configurable 1-20 range; review App Engine memory after increasing
-their worker count. Installation prints this memory warning, but updates do not
-rewrite an existing saved worker count; the ceiling is enforced when an
-operator submits new Site Settings deployment values.
+Gunicorn uses the `gthread` worker with four request threads per process.
+B2 and F2 run two processes. B4, F4 and B8 run four. Threads can serve a page while another request waits
+on I/O. Each process shares one runtime Redis pool of up to eight connections.
+The application pool limit is 16 connections per B2/F2 instance and 32 per
+B4/F4/B8 instance. Budget for all running instances and other database clients.
+
+Admin offers B2, B4 and B8 for basic scaling and F2 and F4 for automatic
+scaling. Setup manages the worker configuration. Existing
+B1/F1 settings resolve to B2/F2 when used, and the former B4_1G/F4_1G
+settings resolve to B4/F4, which have the same CPU and less RAM.
 
 `config/ai_settings.py` and `ai_models.py` similarly normalize live model
 settings used by setup and Site Settings. Provider discovery is cached and
@@ -365,9 +364,9 @@ report, fetches the remote, replaces tracked files with `origin/main` or the
 selected remote branch, reconciles setup dependencies, reloads installer
 modules from the new source, and runs the same configuration/update flow.
 
-The command resolves one exact fetched commit and reads its committed
-`package.json` version; release tags are not required, including during branch
-rehearsal. It names that exact replacement target and requires confirmation.
+The command resolves the exact remote commit, reads its package version and
+verifies its matching frontend bundle before replacing source. An unreleased
+branch can use its published frontend prerelease. It names that exact replacement target and requires confirmation.
 Ignored installation configuration and untracked files remain. Maintained
 forks should merge the desired release themselves and run `update`.
 

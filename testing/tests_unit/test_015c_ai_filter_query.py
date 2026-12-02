@@ -4,6 +4,9 @@ from datetime import datetime, time, UTC
 from types import SimpleNamespace
 
 import pytest
+from google.cloud.datastore import Key
+
+from config.datastore import encode_urlsafe_key
 
 from lagniappe.core import exceptions
 from lagniappe.core.definitions import (
@@ -57,6 +60,8 @@ class _Entity:
     ):
         self.kind = kind
         self.hash = hash_value
+        self.key = Key(kind, hash_value, project="offline-filter-tests")
+        self.urlsafe_key = encode_urlsafe_key(self.key)
         self.name = name
         self.reserved = False
         self.filters = filters or SimpleNamespace(fields={}, entity_fields={})
@@ -350,10 +355,17 @@ def test_compile_filter_definitions_rejects_unknown_fields_comparators_and_value
 
     unrelated = _Entity("model", "other-model", "Other")
     monkeypatch.setattr(
-        ai_query.Entities,
-        "fetch_one",
-        lambda value, request: unrelated if value == unrelated.hash else model,
+        contract.cache, "get_details_by_hash",
+        lambda hashes: {unrelated.hash: {"id": unrelated.urlsafe_key}} if unrelated.hash in hashes else {},
     )
+    monkeypatch.setattr(
+        ai_query.Entities, "fetch",
+        lambda *keys, request: [unrelated] if unrelated.key in keys else [],
+    )
+    selected = ai_query.compile_filter_definitions(
+        project, [{"field": "model", "comparator": "eq", "values": [model.hash]}], user,
+    )
+    assert selected[0].value == model.hash
     with pytest.raises(exceptions.ValidationError, match="not valid for model"):
         ai_query.compile_filter_definitions(
             project,
@@ -611,3 +623,26 @@ def test_filter_tools_are_registered_for_ask():
     )
     assert "get_filter_schema" in planner.REPORT_READ_TOOLS
     assert "query_workspace_filter" in planner.REPORT_READ_TOOLS
+
+
+@pytest.mark.unit
+def test_stage_filter_reuses_catalogued_model_without_fetching_it_again(monkeypatch):
+    project, model, _, _ = _workspace_filter_fixture()
+    lookups = []
+    monkeypatch.setattr(contract.cache, "get_details_by_hash", lambda hashes: {
+        model.hash: {"id": model.urlsafe_key}
+    })
+
+    def fetch(*keys, request):
+        lookups.append(keys)
+        return [model]
+
+    monkeypatch.setattr(contract.Entities, "fetch", fetch)
+    payload = {"version": 1, "conditions": [
+        {"source_id": project.hash, "field": "model", "comparator": "eq", "values": [model.hash]},
+        {"source_id": project.hash, "field": "completed", "comparator": "is_true", "values": []},
+    ]}
+    compiled = contract.compile_filter_contract(project, payload, object())
+    assert not lookups
+    assert compiled.contract == payload
+    assert compiled.related == (project, model)

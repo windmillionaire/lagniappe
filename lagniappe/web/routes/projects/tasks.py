@@ -10,7 +10,9 @@ if TYPE_CHECKING:
     from typing import Unpack
     from werkzeug.datastructures import MultiDict
 
-from flask import request
+from types import SimpleNamespace
+
+from flask import redirect, request, url_for
 from flask_login import current_user
 
 from lagniappe.core import exceptions
@@ -50,9 +52,20 @@ def create_update_data(
     return data
 
 
-def _project_model(project: models.Project, task_key: str) -> models.ModelTask | None:
+def _project_model(
+    project: models.Project, task_key: str, *, from_stage_list: bool = False
+) -> models.ModelTask | None:
+    reference: str | models.ModelTask = task_key
+    if from_stage_list:
+        key = database_get.datastore_key(task_key)
+        if key is None:
+            return None
+        stage = next((model for model in project.model_tasks if model.key == key), None)
+        if stage is None:
+            return None
+        reference = stage
     try:
-        return SubmittedReferenceResolver(authenticated_user(), task_key).one(
+        return SubmittedReferenceResolver(authenticated_user(), reference).one(
             task_key,
             expected=Entities.MODEL_TASK,
             action=Action.VIEW,
@@ -165,36 +178,80 @@ def delete_model(
     return responses.ok()
 
 
-def _status_filter(project, model, completed):
+def _status_filter(project, model, completed: bool | None):
+    conditions: list[dict[str, object]] = [
+        {
+            "source_id": project.hash,
+            "field": "model",
+            "comparator": "eq",
+            "values": [model.hash],
+        }
+    ]
+    if completed is not None:
+        conditions.append(
+            {
+                "source_id": project.hash,
+                "field": "completed",
+                "comparator": "is_true" if completed else "is_false",
+                "values": [],
+            }
+        )
     compiled = compile_filter_contract(
         project,
         {
             "version": 1,
-            "conditions": [
-                {
-                    "source_id": project.hash,
-                    "field": "model",
-                    "comparator": "eq",
-                    "values": [model.hash],
-                },
-                {
-                    "source_id": project.hash,
-                    "field": "completed",
-                    "comparator": "is_true" if completed else "is_false",
-                    "values": [],
-                },
-            ],
+            "conditions": conditions,
         },
         current_user,
     )
     filter = Entities.FILTER.create(project, compiled, temporary=True)
-    # identifier = f"{project.hash}-{model.hash}-{status_value}"
-    # filter.hash = utility.short_hash(identifier)
 
     if model.form:
         filter.properties.table.update_fields(model.form.fields)
 
     return filter
+
+
+@projects.route("<key>/tasks", methods=["GET"])
+@permission(Resource.PROJECT, Action.VIEW)
+def tasks(
+    key: str, **kwargs: Unpack[EntityContext[models.Project]]
+) -> ResponseReturnValue:
+    project = kwargs["entity"]
+    restrictions = current_user.properties.restrictions.task
+    dated = database_get.tasks_with_due_dates(
+        limit=None,
+        project=project,
+        hashes=restrictions,
+    )
+    undated = database_get.tasks_without_due_dates(
+        limit=None,
+        project=project,
+        hashes=restrictions,
+    )
+    cached = Entities.fetch(
+        *dated.results,
+        *undated.results,
+        request=Fetch.nested(
+            because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION
+        ),
+    )
+    project_tasks = sort_tasks(
+        [
+            task
+            for task in cached
+            if isinstance(task, Entities.TASK)
+            and task.allowed(Action.VIEW, user=current_user)
+        ]
+    )
+    project_index = project.index()
+    table_parent = SimpleNamespace(
+        table=project_index.table,
+        is_filter=False,
+        route=url_for("projects.tasks", key=project.urlsafe_key),
+        append=None,
+    )
+    return responses.rows(project_tasks, table_parent)
 
 
 @projects.route("<key>/status/<task_key>", methods=["GET"])
@@ -203,22 +260,33 @@ def status(
     key: str, task_key: str, **kwargs: Unpack[EntityContext[models.Project]]
 ) -> ResponseReturnValue:
     project = kwargs["entity"]
-    model = _project_model(project, task_key)
+    model = _project_model(project, task_key, from_stage_list=True)
     if not model:
         return responses.not_found("Model task not found")
-    completed = request.args.get("completed") == "true"
-    filter = _status_filter(project, model, completed)
-
-    db = database_get.tasks(
-        model=model,
-        completed=completed,
-        hashes=current_user.properties.restrictions.task,
-        limit=None,
+    raw_completed = request.args.get("completed")
+    completed = (
+        True if raw_completed == "true" else False if raw_completed == "false" else None
     )
-    cached = Entities.fetch(
-        *db.results,
-        request=Fetch.nested(because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION),
-    )
-    filter.route = request.full_path.removesuffix("?")
 
-    return responses.filtered_task_index(sort_tasks([task for task in cached if isinstance(task, Entities.TASK)]), filter)
+    if request.args.get("format") == "bar":
+        filter = _status_filter(project, model, completed)
+        return responses.filter_bar_conditions(filter)
+
+    if raw_completed in {"true", "false"}:
+        return redirect(
+            url_for(
+                "projects.view",
+                key=project.urlsafe_key,
+                tab="tasks",
+                model=model.urlsafe_key,
+                completed=raw_completed,
+            )
+        )
+    return redirect(
+        url_for(
+            "projects.view",
+            key=project.urlsafe_key,
+            tab="tasks",
+            model=model.urlsafe_key,
+        )
+    )

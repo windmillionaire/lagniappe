@@ -1,0 +1,374 @@
+{% extends "layouts/base.html" %}
+{% set view_entry = "automation" %}
+{% import "controls.html" as controls %}
+{% import "menus.html" as menus %}
+{% from "home/automations.html" import automation_config_fields %}
+
+{% block title %}{{ automation.name }} · Automations{% endblock title %}
+
+{% macro edit_toggles(scope="desktop") %}
+  <button type="button"
+          data-role="detail-toggle-edit"
+          data-scope="{{ scope }}"
+          data-kind="default"
+          data-visible="true"
+          class="{{ styles.toggle.tabAction }}">
+    {{ render_icon("edit") }}<span>Edit</span>
+  </button>
+  <button type="button"
+          data-role="detail-close-edit"
+          data-scope="{{ scope }}"
+          data-kind="close"
+          data-visible="false"
+          class="{{ styles.toggle.container }}"
+          aria-label="Close"
+          title="Close"
+          hidden>
+    {{ render_icon("close") }}
+  </button>
+{% endmacro %}
+
+{% macro mobile_nav() %}
+  <div lp-nav
+       class="{{ styles.layout.nav.mobile }} mt-4"
+       data-visible="false"
+       data-nav="mobile">
+    <div class="{{ styles.layout.nav.title }}" data-role="header">
+      <span class="text-kind-dark" data-kind="default" data-role="title">Configuration</span>
+      {{ edit_toggles("mobile") }}
+    </div>
+    <div class="{{ styles.layout.nav.group }}" data-flipped="false">
+      <button type="button"
+              data-role="flipper"
+              aria-expanded="false"
+              aria-label="Toggle tabs"
+              title="Toggle tabs"
+              class="{{ styles.layout.nav.flipper }} text-xl">{{ render_icon("flipper.left") }}</button>
+      <nav class="{{ styles.layout.nav.toggles }}"
+           data-nav="mobile"
+           data-persistent="true"
+           data-standalone="true">
+        <button type="button"
+                lp-show="configuration:active"
+                data-kind="default"
+                aria-label="Configuration"
+                title="Configuration"
+                class="{{ styles.entity.tabIcon }}">{{ render_icon("configuration") }}</button>
+        <button type="button"
+                lp-show="history:active"
+                data-kind="default"
+                aria-label="Run History"
+                title="Run History"
+                class="{{ styles.entity.tabIcon }}">{{ render_icon("history") }}</button>
+      </nav>
+    </div>
+  </div>
+{% endmacro %}
+
+{% block content %}
+  {% set input_label_map = {"location": "Location", "voice": "Voice memo", "text": "Quick text"} %}
+  {% set input_labels = [] %}
+  {% for input_key in automation.input_types %}
+    {% set _ = input_labels.append(input_label_map.get(input_key, input_key|capitalize)) %}
+  {% endfor %}
+  <div lp-view
+       lp-entity
+       data-key="{{ automation.urlsafe_key }}"
+       data-fingerprint="{{ automation.fingerprint }}"
+       data-hash="{{ automation.hash }}"
+       data-kind="automation"
+       data-secondary="true"
+       data-automation-key="{{ automation.urlsafe_key }}"
+       data-update-route="{{ url_for('automations.update', key=automation.urlsafe_key) }}"
+       data-delete-route="{{ url_for('automations.delete', key=automation.urlsafe_key) }}"
+       data-run-route="{{ url_for('automations.run', key=automation.urlsafe_key) }}"
+       data-status-route="{{ url_for('automations.status', key=automation.urlsafe_key) }}"
+       data-draft-route="{{ url_for('automations.draft') }}"
+       data-history-route="{{ url_for('automations.clear_history', key=automation.urlsafe_key) }}"
+       data-nearby-route="{{ url_for('automations.nearby_places') }}"
+       data-direct-upload-route="{{ url_for('automations.direct_upload') }}"
+       data-enabled="{{ automation.enabled|yesno }}"
+       data-status="{{ automation.last_status }}"
+       data-inputs='{{ automation.input_types|tojson }}'
+       data-text-placeholder="{{ automation.text_placeholder }}"
+       class="group/view max-w-5xl mx-auto">
+    <div class="{{ styles.layout.view.header }}">
+      <nav class="{{ styles.layout.view.title }}" data-nav="view">
+        <div>
+          <span data-menu-anchor class="{{ styles.entity.name.anchor }}">
+            {#- Prevent indentation from becoming leading inline title space. -#}
+            <span data-role="title">{{- automation.name -}}</span>{%- call menus.title("Automation actions") -%}
+              {{ menus.automation_action("Rename", "edit", "rename", "default") }}
+              {% if automation.is_scheduled %}
+                {{ menus.automation_action("Pause schedule" if automation.enabled else "Resume schedule", "snooze" if automation.enabled else "run.active", "toggle-enabled", "default") }}
+              {% endif %}
+              {% if automation.allowed(Action.DELETE) %}{{ menus.delete("/") }}{% endif %}
+            {% endcall %}
+          </span>
+        </div>
+        <div class="{{ styles.layout.nav.group }}" data-role="actions">
+          {{ controls.help("automations") }}
+        </div>
+      </nav>
+      <div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-base-medium">
+        <span data-role="automation-enabled-pill"
+              class="inline-flex w-fit items-center rounded-md border px-2.5 py-0.5 font-semibold {{ 'border-project-light bg-project-bg text-project-dark' if automation.enabled else 'border-task-light bg-task-bg text-task-dark' }}">
+          {{ "Active" if automation.enabled else "Paused" }}
+        </span>
+        <span>{{ automation.schedule_label }}</span>
+        <span data-role="detail-running"
+              data-visible="{{ (automation.last_status == 'running')|yesno }}"
+              class="inline-flex items-center gap-1.5 rounded-md border border-base-light/50 bg-base-bg px-2.5 py-0.5 font-semibold text-base-dark"
+              {% if automation.last_status != 'running' %}hidden{% endif %}>
+          {{ render_icon("spinner", "icon-sm shrink-0") }}
+          <span data-role="detail-running-label">Running</span>
+        </span>
+      </div>
+    </div>
+
+    {{ mobile_nav() }}
+
+    <div data-role="detail-feedback"
+         data-kind="success"
+         role="status"
+         aria-live="polite"
+         class="{{ styles.message }} mx-4 mt-4 max-sm:w-auto sm:mx-0 flex items-center justify-between gap-2"
+         hidden>
+      <span data-role="detail-feedback-text" class="min-w-0 flex-1"></span>
+      <a href="#"
+         data-role="detail-feedback-link"
+         class="shrink-0 font-semibold underline"
+         hidden>View →</a>
+    </div>
+    <p data-role="detail-error"
+       data-kind="error"
+       role="alert"
+       class="{{ styles.message }} mx-4 mt-4 max-sm:w-auto sm:mx-0"
+       hidden></p>
+    <div data-role="detail-capture"
+         class="{{ styles.card.primary }} mx-4 mt-4 p-4 sm:mx-0 sm:px-6 max-sm:w-auto max-sm:rounded-lg max-sm:border max-sm:border-base-light/50 flex flex-col gap-3"
+         hidden></div>
+
+    <div id="layout" data-visible="false" class="{{ styles.entity.cards }} sm:mt-4">
+      <div id="tabs"
+           lp-component
+           data-visible="false"
+           class="{{ styles.card.primary }} overflow-hidden">
+        <div lp-nav
+             class="{{ styles.layout.nav.title }} border-b border-base-light/50"
+             data-nav="tabs">
+          <div data-role="header" class="{{ styles.layout.nav.header }}">
+            <span class="text-default-dark" data-role="title">Configuration</span>
+          </div>
+          <div class="{{ styles.layout.nav.card }}">
+            {{ edit_toggles("desktop") }}
+          </div>
+        </div>
+
+        <div id="configuration"
+             lp-component
+             data-title="Configuration"
+             data-tab="true"
+             data-visible="true"
+             data-kind="default">
+          <div class="p-4 sm:px-6 sm:py-5 flex flex-col gap-5">
+          <div data-role="detail-read" class="flex flex-col gap-5 text-sm">
+            <dl class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div class="rounded-md bg-base-bg p-3">
+                <dt class="text-base-medium font-semibold">Trigger</dt>
+                <dd class="mt-0.5 font-semibold text-base-dark">{{ automation.schedule_label }}</dd>
+              </div>
+              <div class="rounded-md bg-base-bg p-3">
+                <dt class="text-base-medium font-semibold">Run mode</dt>
+                <dd class="mt-0.5 font-semibold text-base-dark">
+                  {% if automation.execution_mode == "auto_execute" %}Auto-run safe changes
+                  {% elif automation.execution_mode == "review" %}Review plan first
+                  {% else %}Answer only{% endif %}
+                </dd>
+              </div>
+              <div class="rounded-md bg-base-bg p-3">
+                <dt class="text-base-medium font-semibold">Runtime inputs</dt>
+                <dd class="mt-0.5 font-semibold text-base-dark">
+                  {{ input_labels|join(", ") if input_labels else "None" }}
+                </dd>
+              </div>
+              <div class="rounded-md bg-base-bg p-3">
+                <dt class="text-base-medium font-semibold">Delivery</dt>
+                <dd class="mt-0.5 font-semibold text-base-dark">
+                  {% set parts = [] %}
+                  {% if automation.delivery.notify %}{% set _ = parts.append("Notification") %}{% endif %}
+                  {% if automation.delivery.email_self %}{% set _ = parts.append("Email" ~ (" (if non-empty)" if automation.delivery.skip_if_empty else "")) %}{% endif %}
+                  {{ parts|join(" · ") if parts else "History only" }}
+                </dd>
+              </div>
+            </dl>
+            <div class="flex flex-col gap-1.5">
+              <span class="{{ styles.label.default }}">Saved prompt</span>
+              <p class="rounded-md bg-base-bg p-3 text-sm text-base-dark whitespace-pre-wrap">{{ automation.prompt }}</p>
+            </div>
+
+            {% if can_ask_ai %}
+              <div class="{{ styles.form.submit.group }}">
+                <button type="button"
+                        data-role="detail-run"
+                        data-kind="default"
+                        class="{{ styles.button.submit }}">
+                  <span data-role="icon" data-visible="true" aria-hidden="true">{{ render_icon("generate") }}</span>
+                  <span data-role="text">Run now</span>
+                </button>
+              </div>
+            {% endif %}
+          </div>
+
+          <form data-role="detail-edit-form" class="flex flex-col gap-4" hidden>
+            {% if can_ask_ai %}
+              <div class="flex w-full flex-col gap-2 rounded-md border border-base-light/60 bg-base-bg p-3">
+                <label for="detail-revise-input" class="{{ styles.label.default }}">Revise with AI (optional)</label>
+                <input id="detail-revise-input"
+                       type="text"
+                       data-role="detail-revise-input"
+                       placeholder="e.g. Run on weekdays at 7:30 AM and include tasks due today"
+                       class="{{ styles.input }}" />
+                <button type="button"
+                        data-role="detail-revise-apply"
+                        data-kind="default"
+                        class="{{ styles.button.submit }}">
+                  <span data-role="icon" data-visible="true" aria-hidden="true">{{ render_icon("generate") }}</span>
+                  <span data-role="text">Revise with AI</span>
+                </button>
+                <ul data-role="detail-revise-warnings"
+                    class="list-disc pl-4 text-xs text-task-dark space-y-0.5"
+                    hidden></ul>
+              </div>
+            {% endif %}
+
+            {{ automation_config_fields(
+              prefix="edit",
+              can_create_plan=can_create_ai,
+              can_auto_manual=can_auto_manual,
+              email_ready=email_available,
+              name_val=automation.name,
+              trigger_val=automation.trigger,
+              mode_val=automation.execution_mode,
+              time_val=automation.schedule.time,
+              weekdays_val=automation.schedule.weekdays,
+              day_val=automation.schedule.day_of_month,
+              last_day_val=automation.schedule.last_day_of_month,
+              inputs_val=automation.input_types,
+              placeholder_val=automation.text_placeholder,
+              notify_val=automation.delivery.notify,
+              email_val=automation.delivery.email_self,
+              skip_val=automation.delivery.skip_if_empty,
+              prompt_val=automation.prompt,
+              prompt_rows=8
+            ) }}
+
+            <div class="{{ styles.form.submit.group }}">
+              <button type="submit"
+                      data-role="detail-save-edit"
+                      data-kind="default"
+                      class="{{ styles.button.submit }}">
+                <span data-role="icon" data-visible="false" aria-hidden="true"></span>
+                <span data-role="text">Save changes</span>
+              </button>
+            </div>
+          </form>
+          </div>
+        </div>
+      </div>
+
+      <div id="history"
+           lp-component
+           data-title="Run History"
+           data-tab="true"
+           data-visible="true"
+           data-kind="default"
+           class="{{ styles.card.secondary }} overflow-hidden">
+        <div lp-nav class="{{ styles.layout.nav.title }} max-sm:hidden" data-nav="history">
+          <div data-role="header" class="{{ styles.layout.nav.header }}">
+            <div class="flex min-w-0 flex-col">
+              <span class="text-default-dark" data-role="title">Run History</span>
+              <span class="text-xs font-normal text-base-medium">Keeps last 20 completed runs</span>
+            </div>
+          </div>
+        </div>
+        <div data-role="detail-history-empty"
+             class="sm:border-t sm:border-base-light/50 px-4 py-4 sm:px-6 flex flex-col gap-3"
+             {% if runs %}hidden{% endif %}>
+          <p class="text-sm italic text-base-medium">No runs yet. Click <strong>Run now</strong> to try this automation.</p>
+          {% if can_ask_ai %}
+            <div class="sm:hidden">
+              <button type="button"
+                      data-role="detail-run"
+                      data-kind="default"
+                      class="{{ styles.button.submit }} w-full">
+                <span data-role="icon" data-visible="true" aria-hidden="true">{{ render_icon("generate") }}</span>
+                <span data-role="text">Run now</span>
+              </button>
+            </div>
+          {% endif %}
+        </div>
+        {% if runs %}
+          <p class="px-4 py-2 text-xs text-base-medium border-b border-base-light/50 sm:hidden">Keeps last 20 completed runs</p>
+          <button type="button"
+                  data-role="detail-clear-history"
+                  data-kind="delete"
+                  class="{{ styles.home.reportClear }} rounded-t-none rounded-b-none sm:border-t border-base-light/50 px-4 sm:px-6 cursor-pointer">
+            {{ render_icon("trash.inactive", styles.icon.default) }}
+            <span data-role="clear-label">Clear run history</span>
+          </button>
+          <ul data-role="detail-run-list" class="divide-y divide-base-light/50">
+            {% for run in runs %}
+              {% set run_meta = run.automation_manifest or {} %}
+              {% set skipped = run_meta.get("skipped_empty") %}
+              {% set is_running = run.pending or run.status in ("pending", "running", "revising") %}
+              <li data-role="detail-run-item"
+                  data-report-key="{{ run.urlsafe_key }}"
+                  class="px-4 py-3 sm:px-6 text-xs flex flex-col gap-1.5">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-base-medium">
+                    {{ run.created|format_datetime if run.created else "" }}
+                    {% if run_meta.get("trigger_source") %} · {{ run_meta.get("trigger_source")|capitalize }}{% endif %}
+                  </span>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    {% if skipped %}
+                      <span class="rounded-md bg-base-bg px-2 py-0.5 font-semibold text-base-medium">Skipped</span>
+                    {% elif run.status == "ready" %}
+                      <a href="{{ url_for('tools.report', key=run.urlsafe_key) }}"
+                         class="rounded-md border border-task-light bg-task-bg px-2 py-0.5 font-semibold text-task-dark hover:underline">Needs review →</a>
+                    {% elif run.status == "complete" %}
+                      <span class="rounded-md border border-project-light bg-project-bg px-2 py-0.5 font-semibold text-project-dark">Completed</span>
+                    {% elif run.status == "failed" %}
+                      <span class="rounded-md border border-delete-light bg-delete-bg px-2 py-0.5 font-semibold text-delete-dark">Failed</span>
+                    {% else %}
+                      <span class="rounded-md bg-base-bg px-2 py-0.5 font-semibold text-base-dark">Running…</span>
+                    {% endif %}
+                    {% if not is_running %}
+                      <button type="button"
+                              data-role="detail-delete-run"
+                              data-kind="delete"
+                              data-route="{{ url_for('automations.delete_run', key=automation.urlsafe_key, report_key=run.urlsafe_key) }}"
+                              aria-label="Delete run"
+                              title="Delete run"
+                              class="{{ styles.toggle.container }} shrink-0">
+                        {{ render_icon("trash.inactive", "icon-sm") }}
+                      </button>
+                    {% endif %}
+                  </div>
+                </div>
+                <a href="{{ url_for('tools.report', key=run.urlsafe_key) }}"
+                   data-kind="report"
+                   class="{{ styles.link.title }} text-sm line-clamp-2">
+                  {{ run.summary or run.error or run.name }}
+                </a>
+                {% if run_meta.get("emailed") %}
+                  <span class="text-base-medium">Email delivered</span>
+                {% endif %}
+              </li>
+            {% endfor %}
+          </ul>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+{% endblock content %}

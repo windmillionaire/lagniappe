@@ -360,6 +360,8 @@ export default class Core extends ShellView {
 		return Promise.resolve();
 	}
 
+	onComponentRendered(_component: ViewComponent): void {}
+
 	_applyStarState({ key, starred, type }: ReconcileChange = {}) {
 		if (!key) return;
 		const active = starred ?? type === "star";
@@ -381,6 +383,10 @@ export default class Core extends ShellView {
 		}
 	}
 
+	_adjustStarredCount(_delta: number): void {}
+
+	_setStarredCount(_count: number): void {}
+
 	async _toggleStar(button: HTMLButtonElement) {
 		if (!this.online) return;
 		const entity =
@@ -392,11 +398,16 @@ export default class Core extends ShellView {
 		const active = button.dataset.active === "true";
 		button.disabled = true;
 		this._applyStarState({ key, starred: !active });
+		this._adjustStarredCount(!active ? 1 : -1);
 		try {
-			const response = await request.patch<{ starred: boolean }>(
-				ENDPOINTS.toggleStar(key),
-			);
+			const response = await request.patch<{
+				starred: boolean;
+				count?: number;
+			}>(ENDPOINTS.toggleStar(key));
 			if (!response?.ok) throw new Error("Unable to update star");
+			if (typeof response.count === "number") {
+				this._setStarredCount(response.count);
+			}
 			button.disabled = false;
 			await this.reconcileChange({
 				type: response.starred ? "star" : "unstar",
@@ -406,6 +417,7 @@ export default class Core extends ShellView {
 		} catch (error) {
 			captureError(error, button);
 			this._applyStarState({ key, starred: active });
+			this._adjustStarredCount(active ? 1 : -1);
 		} finally {
 			button.disabled = false;
 		}
@@ -695,6 +707,20 @@ export default class Core extends ShellView {
 			return;
 		}
 
+		const editedReset = target.closest<HTMLButtonElement>(
+			"[data-role='edited-reset']",
+		);
+		if (editedReset && !this.EditWatcher && this.elt.contains(editedReset)) {
+			e.preventDefault();
+			this.runColdAction(
+				editedReset,
+				() => this.ensureEditWatcher(),
+				(watcher) => watcher?.handleActionClick(editedReset),
+				editedReset,
+			);
+			return;
+		}
+
 		const button = target.closest("button");
 		const control = button?.getAttribute("lp-control");
 
@@ -704,11 +730,7 @@ export default class Core extends ShellView {
 			if (!flip) return;
 			const flipped = flip.dataset.flipped === "false";
 			flip.dataset.flipped = flipped ? "true" : "false";
-			return;
-		} else if (button && control === "help") {
-			e.preventDefault();
-			e.stopPropagation();
-			void this._showHelpModal(button);
+			button.setAttribute("aria-expanded", flipped ? "true" : "false");
 			return;
 		} else if (button && control === "star") {
 			e.preventDefault();
@@ -741,7 +763,9 @@ export default class Core extends ShellView {
 			target.closest("form") ||
 			target.closest("a") ||
 			target.closest("input") ||
-			target.closest("button")
+			target.closest("label") ||
+			target.closest("button") ||
+			target.closest("td[data-column='completed'][data-editable='true']")
 		) {
 			return;
 		}
@@ -770,18 +794,6 @@ export default class Core extends ShellView {
 			async (classes) => {
 				if (!classes?.DeleteModal) return;
 				const modal = new classes.DeleteModal(this, button);
-				await modal.init();
-			},
-		);
-	}
-
-	async _showHelpModal(button: HTMLButtonElement) {
-		return this.runColdAction(
-			button,
-			() => this.ensureModalClasses(),
-			async (classes) => {
-				if (!classes?.HelpModal) return;
-				const modal = new classes.HelpModal(this, button);
 				await modal.init();
 			},
 		);
@@ -921,15 +933,27 @@ export default class Core extends ShellView {
 				? activeWidget
 				: requestedWidget;
 
+		const editor = component.widgets?.TableEditor;
+		const toggleEditorOff =
+			trigger.dataset.toggle === "true" &&
+			requestedWidget === "TableEditor" &&
+			editor?.visible === true;
 		const toggleWidget =
-			trigger.dataset.toggle === "true" && activeWidget === widgetName;
+			(trigger.dataset.toggle === "true" && activeWidget === widgetName) ||
+			toggleEditorOff;
 		const toggleComponent = component.visible && widgetName === "default";
 		const showActiveWidget = widgetName === "active" && component.active;
 
 		if (toggleWidget || toggleComponent) {
 			const active = component.active;
-			widgetName =
-				active && "visible" in active && active.visible ? null : activeWidget;
+			const activeTarget =
+				active && "target" in active && active.target instanceof HTMLElement
+					? active.target
+					: null;
+			const activeVisible =
+				Boolean(active && "visible" in active && active.visible) &&
+				activeTarget?.dataset.visible !== "false";
+			widgetName = activeVisible ? null : activeWidget;
 		} else if (showActiveWidget) {
 			widgetName = activeWidget;
 		}

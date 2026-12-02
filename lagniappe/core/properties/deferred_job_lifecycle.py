@@ -187,9 +187,20 @@ def status_projection(job: models.DeferredJob, *, now: datetime) -> JobStatus:
         "phase_label": phase_label,
         "attempt": int(getattr(job, "attempt", 0) or 0),
         "remaining_seconds": (
-            max((120 if getattr(job, "job_type", None) == "autofill" else 600)
-                - elapsed_seconds(getattr(job, "created", None), now), 0)
-            if getattr(job, "job_type", None) in {"autofill", DeferredJobType.REPORT_AI.value} and not terminal
+            max(
+                (
+                    120
+                    if getattr(job, "job_type", None) == "autofill"
+                    else 240
+                    if getattr(job, "job_type", None) == DeferredJobType.DOCUMENT_AI.value
+                    else 600
+                )
+                - elapsed_seconds(getattr(job, "created", None), now),
+                0,
+            )
+            if getattr(job, "job_type", None)
+            in {"autofill", DeferredJobType.REPORT_AI.value, DeferredJobType.DOCUMENT_AI.value}
+            and not terminal
             else None
         ),
         "last_progress_at": progress.get("updated_at"),
@@ -224,6 +235,11 @@ def status_projection(job: models.DeferredJob, *, now: datetime) -> JobStatus:
             "target_key": ((getattr(job, "inputs", None) or {}).get("target") or {}).get("id"),
             "operation_id": getattr(job, "idempotency_key", None),
             "snapshot_revision": ((getattr(job, "parameters", None) or {}).get("snapshot") or {}).get("revision"),
+        })
+    elif getattr(job, "job_type", None) == DeferredJobType.DOCUMENT_AI.value:
+        result.update({
+            "target_key": ((getattr(job, "inputs", None) or {}).get("target") or {}).get("id"),
+            "operation_id": getattr(job, "idempotency_key", None),
         })
     if result["terminal"] and error.get("message"):
         result["error"] = str(error["message"])[:500]

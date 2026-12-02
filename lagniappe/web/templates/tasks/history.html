@@ -1,17 +1,84 @@
 {% from 'table.html' import table %}
 
-{% macro completion_history(groups) %}
-  <div data-role="completion-history" class="flex flex-col gap-4">
+{% macro history_pager(pagination) %}
+  {% set pager_classes = "inline-grid size-7 cursor-pointer place-items-center rounded-md border border-base-light/80 bg-white text-base-dark shadow-2xs transition-colors hover:border-base-medium hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default disabled:pointer-events-none disabled:opacity-40" %}
+  {% if pagination and pagination.total_pages > 1 %}
+    <div data-role="history-pagination" class="inline-flex items-center gap-1">
+      <button type="button"
+              data-role="history-page"
+              {% if pagination.prev_url %}data-route="{{ pagination.prev_url }}"{% else %}disabled{% endif %}
+              aria-label="Previous history page"
+              title="Previous page"
+              class="{{ pager_classes }}">
+        {{ render_icon("back", "icon-xs") }}
+      </button>
+      <span class="px-1 text-xs font-medium tabular-nums text-base-medium">
+        {{ pagination.page }} / {{ pagination.total_pages }}
+      </span>
+      <button type="button"
+              data-role="history-page"
+              {% if pagination.next_url %}data-route="{{ pagination.next_url }}"{% else %}disabled{% endif %}
+              aria-label="Next history page"
+              title="Next page"
+              class="{{ pager_classes }}">
+        {{ render_icon("next", "icon-xs") }}
+      </button>
+    </div>
+  {% endif %}
+{% endmacro %}
+
+{% macro completion_history(groups, pagination=None) %}
+  {% set single_group = groups|length == 1 %}
+  <div data-role="completion-history" class="flex flex-col gap-3">
+    {% if not single_group and pagination and pagination.total_pages > 1 %}
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span class="text-xs font-medium tabular-nums text-base-medium">
+          Showing {{ pagination.start }}–{{ pagination.end }} of {{ pagination.total }} completions
+        </span>
+        {{ history_pager(pagination) }}
+      </div>
+    {% endif %}
     {% for group in groups %}
-      <section data-role="history-group" data-generation="{{ group.definition.generation }}"
-               class="{{ styles.table.container }}">
-        {% if group.definition.error %}<p role="status" class="px-4 py-2">{{ group.definition.error }}</p>{% endif %}
-        <div class="table-container px-4" data-embedded="true">
-          {{ table(group.records, group.index, 'history-table-' ~ loop.index) }}
+      {% set group_count = group.records|length %}
+      <section data-role="history-group"
+               data-generation="{{ group.definition.generation }}"
+               class="flex min-w-0 max-w-full flex-col gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="text-xs font-medium tabular-nums text-base-medium">
+            {% if single_group and pagination and pagination.total_pages > 1 %}
+              Showing {{ pagination.start }}–{{ pagination.end }} of {{ pagination.total }} completions
+            {% else %}
+              {{ group_count }} completion{{ '' if group_count == 1 else 's' }}
+            {% endif %}
+          </span>
+          <div class="flex items-center gap-2">
+            {% if single_group %}{{ history_pager(pagination) }}{% endif %}
+            <div class="relative inline-flex" data-role="visibility-anchor">
+              <button type="button"
+                      data-role="embedded-table-visibility"
+                      data-kind="task"
+                      aria-haspopup="menu"
+                      aria-expanded="false"
+                      aria-label="Choose visible columns"
+                      title="Choose visible columns"
+                      class="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-base-light/80 bg-white px-2.5 text-xs font-medium text-base-dark shadow-2xs transition-colors hover:border-base-medium hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default">
+                {{ render_icon("column", styles.filterBar.icon) }}
+                <span>Columns</span>
+              </button>
+              <div data-widget="TableVisibility"
+                   data-visible="false"
+                   class="{{ styles.table.visibility.popover }}"></div>
+            </div>
+          </div>
+        </div>
+        {% if group.definition.error %}<p role="status" class="rounded-md bg-white px-3 py-2 text-sm text-base-dark">{{ group.definition.error }}</p>{% endif %}
+        <div class="min-w-0 max-w-full sm:overflow-x-auto sm:rounded-md sm:border sm:border-base-light/50 sm:bg-white"
+             data-role="history-table-frame">
+          {{ table(group.records, group.index, 'history-table-' ~ loop.index, card=True) }}
         </div>
       </section>
     {% else %}
-      <p>No completed history yet.</p>
+      <p class="text-sm text-base-medium">No completed history yet.</p>
     {% endfor %}
   </div>
 {% endmacro %}

@@ -1,6 +1,35 @@
 import { STYLES } from "../generated/styles.mjs";
 import { setIcon } from "../shared/icons.ts";
 
+export function wrapDateInput(input: HTMLInputElement): HTMLSpanElement {
+	const wrap = document.createElement("span");
+	wrap.className = STYLES.datePicker.wrap;
+	wrap.dataset.role = "date-input-wrap";
+
+	const trigger = document.createElement("button");
+	trigger.type = "button";
+	trigger.className = STYLES.datePicker.trigger;
+	trigger.dataset.role = "date-picker-trigger";
+	trigger.setAttribute("aria-label", "Choose date");
+	trigger.setAttribute("aria-haspopup", "dialog");
+	trigger.setAttribute("aria-expanded", "false");
+	trigger.title = "Choose date";
+	if (input.disabled) trigger.disabled = true;
+	setIcon(trigger.appendChild(document.createElement("span")), "date");
+
+	trigger.addEventListener("click", (e) => {
+		e.preventDefault();
+		e.stopPropagation();
+		if (input.disabled || input.readOnly) return;
+		void import("./datePicker.ts").then(({ toggleDatePicker }) => {
+			toggleDatePicker(input, trigger);
+		});
+	});
+
+	wrap.append(input, trigger);
+	return wrap;
+}
+
 type DataAttributes = Record<
 	string,
 	string | number | boolean | null | undefined
@@ -75,6 +104,20 @@ type PrimitiveControl = (
 	| HTMLButtonElement
 ) & { readOnly?: boolean; required?: boolean };
 
+let controlIdCounter = 0;
+
+const linkLabelToControl = (
+	labelElt: HTMLElement,
+	control: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
+) => {
+	if (labelElt.tagName !== "LABEL") return;
+	if (!control.id) {
+		controlIdCounter += 1;
+		control.id = `lp-control-${controlIdCounter}`;
+	}
+	labelElt.setAttribute("for", control.id);
+};
+
 const setAttributes = (
 	elt: PrimitiveControl,
 	attributes: ControlAttributes,
@@ -117,7 +160,8 @@ export function label(
 	labelElt.className = `${styles.label ?? STYLES.form.elementLabel}`;
 
 	const container = labelElt.appendChild(div({ role }));
-	container.className = styles.container ?? "flex flex-row items-center gap-1";
+	container.className =
+		styles.container ?? "flex min-h-6 flex-row flex-wrap items-center gap-1";
 
 	if (icon) {
 		const iconElt = container.appendChild(document.createElement("span"));
@@ -166,8 +210,11 @@ export function input(attributes: InputAttributes) {
 
 	if (attributes.label) {
 		const container = label(attributes);
-		container.appendChild(elt);
+		const controlNode =
+			type === "date" && !attributes.disabled ? wrapDateInput(elt) : elt;
+		container.appendChild(controlNode);
 		container.classList.add("flex-col");
+		linkLabelToControl(container, elt);
 		return container;
 	}
 
@@ -191,6 +238,7 @@ export function textarea(attributes: TextareaAttributes) {
 		const container = label(attributes);
 		container.appendChild(elt);
 		container.classList.add("flex-col");
+		linkLabelToControl(container, elt);
 		return container;
 	}
 
@@ -296,6 +344,7 @@ const select = (attributes: SelectAttributes) => {
 		const labelElt = label(attributes);
 		labelElt.appendChild(container);
 		labelElt.classList.add("flex-col");
+		linkLabelToControl(labelElt, elt);
 		return labelElt;
 	}
 

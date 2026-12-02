@@ -133,14 +133,24 @@ def _set_default_config():
 def update_config() -> str:
     """Refresh generated config defaults and return the active package version."""
     from importlib import reload
+    from config import deployment
     from installer import config_builders
-    from runner import deploy
+    from runner import frontend_build
 
     # Older in-memory upgrade orchestrators reload only this facade. Refresh
     # the builders and their explicit-input manifest helper even if the process
     # loaded their older implementations before replacing the checkout.
+    reload(deployment)
+    reload(frontend_build)
+    from runner import deploy, frontend_bundle
+    from runner.context import REPOSITORY_ROOT
+
+    reload(frontend_bundle)
     reload(deploy)
     reload(config_builders)
+    # Includes the first upgrade launched by an installation that tracked assets.
+    if not (REPOSITORY_ROOT / frontend_build.BUILD_METADATA_PATH).is_file():
+        frontend_bundle.sync(REPOSITORY_ROOT)
     from config import SETTINGS, constants
 
     version = str(SETTINGS.NODE.get("version") or "").strip()
@@ -392,7 +402,7 @@ def _set_application_defaults(transaction):
     return True
 
 
-def verify_application_config(upgrade: bool = False) -> bool:
+def verify_application_config(upgrade: bool = False, *, interactive: bool = True) -> bool:
     """Validate settings and collect the new AI policy during source upgrades."""
     from installer import FORMATTER
 
@@ -480,6 +490,13 @@ def verify_application_config(upgrade: bool = False) -> bool:
         _fail()
 
     if upgrade and "EXTERNAL_AI_ENABLED" not in SETTINGS.APP:
+        if not interactive:
+            from installer.errors import SetupError
+
+            raise SetupError(
+                "Upgrade requires explicit AI policy choices (ai_enabled and "
+                "external_ai_enabled) in answers before continuing non-interactively."
+            )
         # The source-upgrade path reloads this module after replacing the checkout,
         # so older upgrade orchestrators also reach the newly introduced choices.
         from installer.optional import configure_ai_features
@@ -489,6 +506,12 @@ def verify_application_config(upgrade: bool = False) -> bool:
         from installer.mcp import requested
 
         if requested(SETTINGS.APP):
+            if not interactive:
+                from installer.errors import SetupError
+
+                raise SetupError(
+                    "Upgrade requires mcp_name in answers when external AI is enabled."
+                )
             from installer.optional import configure_mcp_name
 
             configure_mcp_name()

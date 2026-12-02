@@ -58,8 +58,6 @@ from lagniappe.core.tools import cache
 from lagniappe.core.tools.polling.projections import (
     channel_revision,
     channel_revisions,
-    filter_revision,
-    filter_result_revision,
     render_operation_statuses,
 )
 from lagniappe.core.tools.tasks.ordering import page_task_roots
@@ -296,9 +294,8 @@ def page_task(task: models.Task, **extra: object) -> tuple[Response, int]:
     )
 
 
-def task_settings(task: models.Task) -> tuple[str, int]:
-    template = get_template_attribute("pages/tasks.html", "settings_form")
-    return entity_response((template(task, task.page), 200), task)
+def task_settings(task: models.Task) -> tuple[Response, int]:
+    return page_task(task)
 
 
 def task_combine_form(
@@ -420,16 +417,22 @@ def _public_page_settings_context(page):
 
 
 def page(page: models.Page, focus_task: models.Task | None = None) -> tuple[str, int]:
+    from lagniappe.web.deferred_document_ai import active_operation as active_document_ai
+
     public_context = (
         _public_page_settings_context(page)
         if page.allowed(Action.PUBLISH)
         else None
+    )
+    document_ai_operation = active_document_ai(
+        page, auth.authenticated_user() if current_user.is_authenticated else None
     )
     return render_template(
         "pages/page.html",
         page=page,
         focus_task=focus_task,
         public_context=public_context,
+        document_ai_operation=document_ai_operation,
     ), 200
 
 
@@ -537,7 +540,29 @@ def category_info(category: models.Category) -> tuple[str, int]:
 
 
 def project_view(project: models.Project) -> tuple[str, int]:
-    return render_template("projects/project.html", project=project), 200
+    from lagniappe.web.deferred_document_ai import active_operation as active_document_ai
+
+    tasks_index = SimpleNamespace(
+        table=project.index().table,
+        is_filter=False,
+        route=url_for("projects.tasks", key=project.urlsafe_key),
+        append=None,
+    )
+    document_ai_operation = active_document_ai(
+        project, auth.authenticated_user() if current_user.is_authenticated else None
+    )
+    return (
+        render_template(
+            "projects/project.html",
+            project=project,
+            tasks_index=tasks_index,
+            poll_channel="tasks",
+            poll_revision=channel_revisions(("tasks",), auth.authenticated_user())["tasks"],
+            entity_revision=project.fingerprint,
+            document_ai_operation=document_ai_operation,
+        ),
+        200,
+    )
 
 
 def project_info(project: models.Project) -> tuple[str, int]:
@@ -557,8 +582,103 @@ def new_model_task(model_task: models.ModelTask) -> tuple[str, int]:
 # --- File Responses ---
 
 
-def file_page(file: models.File) -> tuple[str, int]:
-    return render_template("files/file.html", file=file), 200
+def _public_file_settings_context(file: models.File) -> dict[str, object]:
+    from lagniappe.core.definitions import Fetch
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.site import public_pages
+
+    owner_page = file.owner_page
+    if (
+        owner_page
+        and owner_page.properties.categories.keys
+        and not owner_page.properties.categories.is_set
+    ):
+        loaded = Entities.fetch_one(owner_page.key, request=Fetch.direct())
+        if isinstance(loaded, Entities.PAGE):
+            owner_page = loaded
+    categories = owner_page.categories if owner_page else ()
+    return {
+        "settings": file.public_settings,
+        "images": [],
+        "directory_categories": [
+            {"id": category.urlsafe_key, "name": category.name}
+            for category in sorted(
+                categories,
+                key=lambda category: (category.name or "").casefold(),
+            )
+        ],
+        "site_indexing": public_pages.runtime_settings()[
+            "PUBLIC_PAGE_INDEXING"
+        ],
+        "site_image": f"/images/logo-512x512.png?v={CONFIG.BUILD_ID}",
+    }
+
+
+def file_page(file: models.File | models.Ingress) -> tuple[str, int]:
+    from lagniappe.core.entities import Entities
+
+    public_context = (
+        _public_file_settings_context(file)
+        if isinstance(file, Entities.FILE)
+        and file.is_publishable
+        and file.allowed(Action.PUBLISH)
+        else None
+    )
+    return render_template(
+        "files/file.html",
+        file=file,
+        public_context=public_context,
+    ), 200
+
+
+def file_visibility_settings(file: models.File) -> tuple[str, int]:
+    return entity_response(
+        (
+            get_template_attribute("files/preview.html", "file_visibility_settings")(
+                file,
+                _public_file_settings_context(file),
+            ),
+            200,
+        ),
+        file,
+    )
+
+
+def public_file(file: models.File) -> Response:
+    from lagniappe.core.tools.email.notifications.links import absolute_url
+    from lagniappe.core.tools.site import public_pages
+
+    canonical_url = absolute_url(
+        url_for("files.public", public_id=file.public_id)
+    )
+    content_url = url_for("files.public_content", public_id=file.public_id)
+    public_content_url = absolute_url(content_url)
+    download_url = (
+        None
+        if file.is_artifact
+        else url_for("files.public_download", public_id=file.public_id)
+    )
+    indexing = public_pages.runtime_settings()["PUBLIC_PAGE_INDEXING"]
+    metadata = public_pages.file_metadata(
+        file,
+        canonical_url=canonical_url,
+        site_image_url=absolute_url(
+            f"/images/logo-512x512.png?v={CONFIG.BUILD_ID}"
+        ),
+        public_content_url=public_content_url,
+        indexing=indexing,
+    )
+    response = make_response(
+        render_template(
+            "public/file.html",
+            file=file,
+            metadata=metadata,
+            content_url=content_url,
+            download_url=download_url,
+        )
+    )
+    response.headers["X-Robots-Tag"] = str(metadata["robots"])
+    return response
 
 
 def file_info(file: models.File) -> tuple[str, int]:
@@ -568,7 +688,7 @@ def file_info(file: models.File) -> tuple[str, int]:
     )
 
 
-def file_download(file_entity: models.File) -> ResponseReturnValue:
+def file_download(file_entity: models.File | models.Ingress) -> ResponseReturnValue:
     g.NO_CACHE = True
     asset = file_entity.properties.file.value
     if not isinstance(asset, FileAsset):
@@ -578,7 +698,7 @@ def file_download(file_entity: models.File) -> ResponseReturnValue:
     mimetype = file_entity.mimetype
     disposition = f'attachment; filename="{filename.replace(chr(34), "")}"'
 
-    if file_entity.large:
+    if getattr(file_entity, "large", False):
         if asset.visibility.value == "private":
             signed_url = database_assets.get_signed_url(
                 asset.path,
@@ -696,13 +816,18 @@ def tool_report(report: models.AIReport) -> tuple[str, int]:
 # @template home/categories.html::category
 # @template home/directory.html::list
 # @template home/home.html::create
-def home_page(home: models.Home) -> tuple[str, int]:
-    poll_revisions = channel_revisions(("home-notes", "tasks"), auth.authenticated_user())
+def home_page(
+    home: models.Home,
+    poll_revisions: dict[str, str],
+    *,
+    starter_welcome: Mapping[str, object] | None = None,
+) -> tuple[str, int]:
     return (
         render_template(
             "home/home.html",
             home=home,
             poll_revisions=poll_revisions,
+            starter_welcome=starter_welcome,
         ),
         200,
     )
@@ -776,6 +901,8 @@ def home_section(section: HomeProperty) -> tuple[str, int] | None:
         return get_template_attribute("home/ingress.html", "import_list")(section), 200
     elif section.id == "tools":
         return get_template_attribute("home/tools.html", "report_list")(section), 200
+    elif section.id == "automations":
+        return get_template_attribute("home/automations.html", "automation_list")(section), 200
     elif section.id == "starred":
         return get_template_attribute("home/starred.html", "list")(section), 200
     elif section.id == "tasks":
@@ -811,34 +938,84 @@ def home_task(task: models.Task) -> tuple[Response, int]:
     return jsonify({"html": template(task), "count": count}), 200
 
 
-def home_task_removed() -> tuple[Response, int]:
+def home_task_removed(task: models.Task | None = None) -> tuple[Response, int]:
     count = database_get.user_task_count(current_user.page)
-    return jsonify({"removed": True, "count": count}), 200
+    payload: dict[str, object] = {"removed": True, "count": count}
+    if task is not None:
+        payload["name"] = task.name
+        payload["scheduled"] = task.properties.due_date.value is not None
+    return jsonify(payload), 200
 
 
 # --- Filter Responses ---
 
 
-def _filtered_index_poll_context(entity):
-    if not entity.temporary:
-        context = {"fingerprint": filter_result_revision(entity, auth.authenticated_user())}
-        if entity.parent.kind == "project":
-            context.update(
-                entity_revision=filter_revision(entity, auth.authenticated_user()),
-                poll_channel="tasks",
-                poll_revision=channel_revisions(("tasks",), auth.authenticated_user())["tasks"],
-            )
-        return context
-    channel = "tasks" if entity.parent.kind == "project" else "categories"
-    return {
-        "poll_channel": channel,
-        "poll_revision": channel_revisions((channel,), auth.authenticated_user())[channel],
-    }
-
-
 def new_filter(filter: models.Filter) -> tuple[str, int]:
     template = get_template_attribute("filters.html", "filter_item")
     return template(filter), 200
+
+
+def _serialize_bar_conditions(
+    filter_entity: models.Filter,
+) -> list[dict[str, object]]:
+    badge_template = get_template_attribute("badge.html", "badge")
+    conditions: list[dict[str, object]] = []
+    for condition in filter_entity.conditions:
+        conditions.append(
+            {
+                "badge": str(badge_template(condition.details)),
+                "definition": condition.contract_condition,
+            }
+        )
+    return conditions
+
+
+def _serialize_bar_filter(filter_entity: models.Filter) -> dict[str, object]:
+    unavailable = bool(getattr(filter_entity, "unavailable", False))
+    conditions = [] if unavailable else _serialize_bar_conditions(filter_entity)
+    return {
+        "key": filter_entity.urlsafe_key,
+        "fingerprint": filter_entity.fingerprint,
+        "url": url_for("filters.run", key=filter_entity.urlsafe_key),
+        "unavailable": unavailable,
+        "can_edit": filter_entity.allowed(Action.EDIT),
+        "conditions": conditions,
+    }
+
+
+def saved_filter_bar_item(filter_entity: models.Filter) -> tuple[Response, int]:
+    parent = filter_entity.parent
+    return (
+        jsonify(
+            {
+                "filter": _serialize_bar_filter(filter_entity),
+                "fingerprint": parent.fingerprint if parent else None,
+            }
+        ),
+        200,
+    )
+
+
+def saved_filter_bar_deleted(
+    parent: models.Project | models.Category | None,
+) -> tuple[Response, int]:
+    return (
+        jsonify({"fingerprint": parent.fingerprint if parent else None}),
+        200,
+    )
+
+
+def saved_filters_bar(
+    filters: Iterable[models.Filter],
+) -> tuple[Response, int]:
+    return (
+        jsonify({"filters": [_serialize_bar_filter(f) for f in filters]}),
+        200,
+    )
+
+
+def filter_bar_conditions(filter_entity: models.Filter) -> tuple[Response, int]:
+    return jsonify({"conditions": _serialize_bar_conditions(filter_entity)}), 200
 
 
 def saved_filters(
@@ -850,34 +1027,6 @@ def saved_filters(
     else:
         template = get_template_attribute("categories/tools.html", "saved_filters")
         return template(entity, filters), 200
-
-
-def filtered_task_index(
-    tasks: Iterable[models.Task], filter: models.Filter
-) -> tuple[str, int]:
-    return (
-        render_template(
-            "tasks/index.html",
-            tasks=tasks,
-            filtered=filter,
-            **_filtered_index_poll_context(filter),
-        ),
-        200,
-    )
-
-
-def filtered_page_index(
-    pages: Iterable[models.Page], filter: models.Filter
-) -> tuple[str, int]:
-    return (
-        render_template(
-            "categories/index.html",
-            pages=pages,
-            filtered=filter,
-            **_filtered_index_poll_context(filter),
-        ),
-        200,
-    )
 
 
 def filter_condition(
@@ -959,14 +1108,26 @@ def search_results(
 
 
 def search_page(
-    q: str, results: Sequence[Mapping[str, object]], pagination: Mapping[str, object]
+    q: str,
+    results: Sequence[Mapping[str, object]],
+    pagination: Mapping[str, object],
+    *,
+    facet_counts: Mapping[str, int] | None = None,
+    unfiltered_total: int | None = None,
 ) -> tuple[str, int]:
+    total = (
+        unfiltered_total
+        if unfiltered_total is not None
+        else int(cast(int, pagination.get("total", 0)))
+    )
     return render_template(
         "search/search.html",
         query=q,
         results=results,
         pagination=pagination,
         facets=SearchFacets,
+        facet_counts=facet_counts or {},
+        unfiltered_total=total,
     ), 200
 
 
@@ -1047,6 +1208,7 @@ def manual_index(section: str, index: Iterable[Mapping[str, str]]) -> Response:
 
     context = {
         "content_template": content_template,
+        "active_section": section,
         "sections": sections,
         "search_metadata": search_metadata,
         "public_page": public_page,

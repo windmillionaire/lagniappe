@@ -21,6 +21,15 @@ test("test_home_polling_subscribes_loaded_widgets_and_refreshes_only_owner", asy
 	const { default: Home } = await esmock.strict(
 		"../../src/script/views/home.ts",
 		{
+			"../../src/script/shared/request.ts": {
+				request: { post: async () => ({ ok: true }) },
+			},
+			"../../src/script/shared/storage.ts": {
+				localStore: {
+					getJSON: () => null,
+					setJSON: () => true,
+				},
+			},
 			"../../src/script/shared/transitions.ts": {
 				withTransition: (callback) => callback(),
 			},
@@ -100,4 +109,87 @@ test("test_home_polling_subscribes_loaded_widgets_and_refreshes_only_owner", asy
 	home.destroy();
 	assert.equal(home.coreDestroyed, true);
 	assert.equal(descriptors.size, 0);
+});
+
+test("test_home_polling_refreshes_all_loaded_widgets_sharing_tool_reports_channel", async () => {
+	class Core {
+		constructor(element) {
+			this.elt = element;
+			this.components = {};
+			this.PollingCoordinator = null;
+		}
+		async prefetch() {}
+		async reconcilePollingSubscriptions() {}
+		destroy() {
+			this.coreDestroyed = true;
+		}
+	}
+	const { default: Home } = await esmock.strict(
+		"../../src/script/views/home.ts",
+		{
+			"../../src/script/shared/request.ts": {
+				request: { post: async () => ({ ok: true }) },
+			},
+			"../../src/script/shared/storage.ts": {
+				localStore: {
+					getJSON: () => null,
+					setJSON: () => true,
+				},
+			},
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (callback) => callback(),
+			},
+			"../../src/script/views/base/core.ts": { default: Core },
+		},
+	);
+	const descriptors = new Map();
+	const hooks = new Map();
+	const refreshed = [];
+	const coordinator = {
+		subscribe(descriptor, hook) {
+			descriptors.set(descriptor.id, descriptor);
+			hooks.set(descriptor.id, hook);
+			return () => {
+				descriptors.delete(descriptor.id);
+				hooks.delete(descriptor.id);
+			};
+		},
+	};
+	const reports = {
+		name: "ToolReportList",
+		loaded: true,
+		route: "/l/get/tools",
+		target: { dataset: { pollRevision: "rep-1" } },
+		async refresh() {
+			refreshed.push("tools");
+		},
+	};
+	const automations = {
+		name: "AutomationList",
+		loaded: true,
+		route: "/l/get/automations",
+		target: { dataset: { pollRevision: "rep-1" } },
+		async refresh() {
+			refreshed.push("automations");
+		},
+	};
+	const home = new Home({});
+	home.PollingCoordinator = coordinator;
+	home.components = {
+		tools: { widgets: { ToolReportList: reports } },
+		automations: { widgets: { AutomationList: automations } },
+	};
+	home.load = async (_component, route) => ({
+		updated: true,
+		pollChannel: "tool-reports",
+		pollRevision: `${route}-next`,
+	});
+
+	home._syncHomePollingSubscriptions();
+	assert.equal(descriptors.size, 1);
+	const hook = hooks.get("home:channel:tool-reports");
+	assert.ok(hook);
+	await hook.onResult({ status: "changed" });
+	assert.deepEqual(refreshed, ["tools", "automations"]);
+	home.destroy();
 });

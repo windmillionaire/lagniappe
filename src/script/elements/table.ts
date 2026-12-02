@@ -151,7 +151,7 @@ export class TableElement extends BaseElement {
 		if (!tbody || !container) return;
 		const rows = tableRows(this.submission) ?? [];
 		if (rows.length === 0) {
-			tbody.innerHTML = "";
+			tbody.replaceChildren();
 			container.dataset.visible = "false";
 			return;
 		}
@@ -420,15 +420,24 @@ export class TableElement extends BaseElement {
 
 		if (!this.renderer.readonly) {
 			this._createButton = document.createElement("button");
+			this._createButton.type = "button";
 			this._createButton.dataset.role = "create";
+			this._createButton.ariaLabel = `Add row to ${this.schema.title || "table"}`;
+			this._createButton.title = "Add row";
 			this._createButton.className = `group-data-[mode=read]/element:hidden ${STYLES.form.icon}`;
 			this._createButton.dataset.kind = "add";
 			setIcon(
 				this._createButton.appendChild(document.createElement("span")),
 				"addRow",
-				"icon-sm",
+				"icon-xs",
 			);
-			label.appendChild(this._createButton);
+			const text = this._createButton.appendChild(
+				document.createElement("span"),
+			);
+			text.textContent = "Add row";
+			const labelRow =
+				label.querySelector<HTMLElement>("[data-role='label']") ?? label;
+			labelRow.appendChild(this._createButton);
 		}
 
 		this._table = this.table();

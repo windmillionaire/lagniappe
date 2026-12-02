@@ -14,6 +14,7 @@ from lagniappe.core.definitions.asset import FileAsset, ImageAsset
 from lagniappe.core.definitions import Action, Fetch
 from lagniappe.core.definitions.asset import LARGE_ASSET_BYTES
 from lagniappe.core.mixins.assets import AssetMixin
+from lagniappe.core.entities import Entities
 from lagniappe.core.tools.files import ranges as file_ranges
 from lagniappe.core.tools.database import assets as database_assets
 from lagniappe.web.auth import load_route_entity, permission
@@ -103,6 +104,16 @@ def _file_response(asset, mimetype):
     return responses.file_response(content, mimetype, accept_ranges=True)
 
 
+def serve_file_asset(
+    asset: FileAsset, mimetype: str | None
+) -> ResponseReturnValue:
+    """Serve a FileAsset with HEAD metadata, Range 206, and large-asset redirect support."""
+    resolved_type = mimetype or asset.content_type or "application/octet-stream"
+    if request.method == "HEAD":
+        return _asset_metadata_response(asset, resolved_type)
+    return _file_response(asset, resolved_type)
+
+
 @assets.route("<key>/<name>", methods=["GET", "HEAD"])
 @permission(requested=Action.VIEW)
 def get_image(
@@ -129,8 +140,10 @@ def get_image(
             return responses.not_found("Content not found")
         return responses.image_response(content, asset.content_type)
     elif isinstance(asset, FileAsset):
-        if request.method == "HEAD":
-            return _asset_metadata_response(asset, entity.mimetype)
-        return _file_response(asset, entity.mimetype)
+        if isinstance(entity, Entities.FILE) and entity.is_artifact:
+            return responses.not_found("Content not found")
+        raw_mimetype = getattr(entity, "mimetype", None)
+        mimetype = raw_mimetype if isinstance(raw_mimetype, str) else None
+        return serve_file_asset(asset, mimetype)
 
     return responses.error("Unsupported asset type")

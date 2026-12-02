@@ -190,6 +190,16 @@ export class NavElement {
 			});
 	}
 
+	_collapseFlipper() {
+		if ("flipped" in this._navContainer.dataset) {
+			this._navContainer.dataset.flipped = "false";
+			const flipper = this._navContainer.querySelector<HTMLButtonElement>(
+				"[data-role='flipper']",
+			);
+			if (flipper) flipper.setAttribute("aria-expanded", "false");
+		}
+	}
+
 	_setControlOptions(widget?: string | boolean | null) {
 		if (!this.controls) return;
 		const controlsVisible = widget ? this.settings.controls === "true" : false;
@@ -199,10 +209,6 @@ export class NavElement {
 		}
 		if (!controlsVisible) return;
 
-		if ("flipped" in this._navContainer.dataset) {
-			this._navContainer.dataset.flipped = "false";
-		}
-
 		Object.entries(this.widgetControls).forEach(([option, element]) => {
 			this._setControlOption(option, element);
 		});
@@ -210,7 +216,7 @@ export class NavElement {
 
 	_setTitle() {
 		const title = this.settings.title || this.component.elt.dataset.title;
-		if (this.title) this.title.textContent = title || "";
+		if (this.title && title) this.title.textContent = title;
 	}
 
 	enable(component: NavComponent = this.component) {
@@ -245,6 +251,11 @@ export class NavElement {
 
 		if (!this.active) return;
 
+		const nextTarget = `${component ?? ""}:${widget ?? ""}`;
+		if (this._widget !== nextTarget) {
+			this._collapseFlipper();
+			this._widget = nextTarget;
+		}
 		this._setSubToggleVisibility(hideToggles, component);
 		this._setNavVisibility(widget);
 		this._updateLoadingToggles();
@@ -269,7 +280,8 @@ export class NavElement {
 			: this.component.elt.dataset?.[option];
 
 		if (option === "delete") {
-			element.dataset.visible = settings.key ? "true" : "false";
+			element.dataset.visible =
+				settings.key && settings.delete !== "false" ? "true" : "false";
 			return;
 		} else if (!value) {
 			element.dataset.visible = "false";

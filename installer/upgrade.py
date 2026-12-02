@@ -1,12 +1,17 @@
 """Update configuration or replace and upgrade an existing installation."""
 
 from runner import presentation as ui
+from runner.frontend_build import GitFrontendBuildReader
+from runner.frontend_bundle import (
+    CACHE, BundleError, BundleFiles, BundleTarget, acquire, install_files, uses_bundle,
+)
 from runner.presentation import output as print, read_input as input
 
 import json
 import subprocess
 from datetime import datetime
 from importlib import reload
+from typing import NotRequired, TypedDict
 
 from runner.console import format_prompt, wrap_text
 from runner.context import GIT_CLI, REPOSITORY_ROOT, setup_command
@@ -21,6 +26,14 @@ from .upgrade_notice import (
     print_post_upgrade_maintenance_steps,
 )
 from .verify import activate_installation
+
+
+class UpgradeTarget(TypedDict):
+    branch: str
+    ref: str
+    commit: str
+    version: str
+    frontend: NotRequired[BundleFiles]
 
 
 def update(*, announce: bool = True) -> int:
@@ -96,6 +109,8 @@ def upgrade(branch: str | None = None, *, announce: bool = True) -> int:
             return 1
 
     _refresh_setup_dependencies()
+    if "frontend" in target:
+        install_files(REPOSITORY_ROOT, target["frontend"])
     return _apply_update(
         upgrade=True,
         installed_version=installed_version,
@@ -110,6 +125,8 @@ def _apply_update(
     installed_version=None,
     target_version=None,
     maintenance_required=None,
+    deploy_now: bool | None = None,
+    interactive: bool = True,
 ):
     """Apply current-checkout generation and app-saved settings."""
 
@@ -149,7 +166,10 @@ def _apply_update(
             "The inspected upgrade target changed while preparing the deployment: "
             f"expected {target_version}, loaded {new_version}."
         )
-    create_config.verify_application_config(upgrade=upgrade)
+    if interactive:
+        create_config.verify_application_config(upgrade=upgrade)
+    else:
+        create_config.verify_application_config(upgrade=upgrade, interactive=False)
     verify_runtime_deploy_surface()
     if upgrade:
         print(ui.info(wrap_text(f"Upgrading to version {new_version}")))
@@ -157,7 +177,10 @@ def _apply_update(
         print(ui.info(wrap_text(f"Updating configuration for version {new_version}")))
 
     gcloud.enable_gcloud_apis()
-    gcloud.setup_app_engine()
+    if interactive:
+        gcloud.setup_app_engine()
+    else:
+        gcloud.setup_app_engine(confirm=False)
     gcloud.configure_storage_buckets()
     gcloud.configure_data_protection()
     _update_custom_images(f)
@@ -175,10 +198,14 @@ def _apply_update(
             installed_version,
             new_version,
         )
-    consent = input(
-        format_prompt("Deploy app now", hint="y/N")
-    )
-    if consent.casefold() == "y":
+    if deploy_now is None:
+        consent = input(
+            format_prompt("Deploy app now", hint="y/N")
+        )
+        should_deploy = consent.casefold() == "y"
+    else:
+        should_deploy = bool(deploy_now)
+    if should_deploy:
         deploy.deploy_to_app_engine(
             print_final_summary=False,
             upgrade_notice_handled=True,
@@ -373,14 +400,7 @@ def _update_deployment_settings(f):
         success_text='Deployment settings applied',
     ) as spinner:
         try:
-            # Preserve the operator's saved deployment settings during an
-            # update. The worker ceiling applies only when settings are newly
-            # submitted through the application or generated for an install.
-            apply_deployment_settings(
-                deployment_entity,
-                enforce_worker_limit=False,
-            )
-            spinner.ok()
+            apply_deployment_settings(deployment_entity)
         except Exception as error:
             spinner.write(
                 f.warning(
@@ -502,7 +522,7 @@ def _reset_target_for_branch(branch):
     return f"origin/{branch}"
 
 
-def _fetch_upgrade_target(spinner, branch="main"):
+def _fetch_upgrade_target(spinner, branch="main") -> UpgradeTarget | None:
     """Fetch and inspect one exact remote commit without replacing source."""
     from installer import FORMATTER
 
@@ -584,14 +604,20 @@ def _fetch_upgrade_target(spinner, branch="main"):
             spinner.fail()
             return None
 
-        spinner.ok()
-        return {
+        reader = GitFrontendBuildReader(REPOSITORY_ROOT, revision=commit)
+        target: UpgradeTarget = {
             "branch": branch,
             "ref": reset_target,
             "commit": commit,
             "version": str(version),
         }
-    except (OSError, subprocess.SubprocessError) as error:
+        if uses_bundle(reader):
+            release = BundleTarget.read(reader)
+            _, _, files = acquire(reader, release, REPOSITORY_ROOT / CACHE, origin=REPOSITORY_ROOT)
+            target["frontend"] = files
+        spinner.ok()
+        return target
+    except (OSError, ValueError, BundleError, subprocess.SubprocessError) as error:
         spinner.write(
             formatter.error(
                 wrap_text('Failed to inspect upgrade target:'), str(error)

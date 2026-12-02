@@ -3,6 +3,7 @@ import type {
 	ElementRenderer,
 } from "../../elements/base/baseElement.ts";
 import { getFormElement } from "../../elements/loader.ts";
+import { STYLES } from "../../generated/styles.mjs";
 import { captureError } from "../../shared/errors.ts";
 import { setIcon } from "../../shared/icons.ts";
 import {
@@ -15,7 +16,7 @@ import type { FormFieldSchema } from "../../types/forms.d.ts";
 import type { LoadedWidget } from "../../types/widgets.d.ts";
 import type ViewComponent from "../../views/base/component.ts";
 import type { TableWidgets } from "./types.d.ts";
-import type { TableColumn } from "./visibilityState.ts";
+import type { TableColumn, TableVisibilityState } from "./visibilityState.ts";
 
 const SAVED_STATE_MS = 1200;
 
@@ -32,7 +33,11 @@ type TableEditorColumn = TableColumn & {
 
 interface TableEditorAttributes {
 	component: ViewComponent & { widgets: TableWidgets };
-	view: { elt: HTMLElement; _destroyed?: boolean };
+	view: {
+		elt: HTMLElement;
+		_destroyed?: boolean;
+		TableVisibilityState?: TableVisibilityState | null;
+	};
 	visible?: boolean;
 	kind?: string;
 }
@@ -90,6 +95,7 @@ export class TableEditor {
 	declare _preparedCheckboxes: CheckboxPreparation | null;
 	declare _saves: Map<Cell, CellSave>;
 	declare _savedTimers: Map<Cell, ReturnType<typeof setTimeout>>;
+	declare _savedToggleIcons: Map<HTMLButtonElement, Node[]>;
 	declare _destroyed: boolean;
 	declare _listenerTarget: HTMLElement | null;
 	declare _onClick: (event: MouseEvent) => void;
@@ -120,6 +126,7 @@ export class TableEditor {
 		this._preparedCheckboxes = null;
 		this._saves = new Map();
 		this._savedTimers = new Map();
+		this._savedToggleIcons = new Map();
 		this._destroyed = false;
 		this._listenerTarget = null;
 		this._onClick = (event) => void this._click(event).catch(captureError);
@@ -219,9 +226,32 @@ export class TableEditor {
 		const cells = this.rows?.target.querySelectorAll<Cell>(
 			'td[data-editable="true"]',
 		);
-		return Array.from(cells ?? []).filter(
-			(candidate) => this._schema(candidate) && this._route(candidate),
-		);
+		const visibilityState =
+			this.view?.TableVisibilityState ??
+			this.component?.widgets?.TableVisibility?.state;
+		return Array.from(cells ?? []).filter((candidate) => {
+			if (!this._schema(candidate) || !this._route(candidate)) return false;
+			if (candidate.dataset.visible === "false" || candidate.hidden)
+				return false;
+			const row = candidate.closest("tr");
+			if (row?.dataset.visible === "false" || row?.hidden) return false;
+			const column = candidate.dataset.column;
+			if (visibilityState && column) {
+				const index = visibilityState.columnIndexes.get(column);
+				if (
+					index !== undefined &&
+					visibilityState.hiddenColumns.includes(index) &&
+					!visibilityState.temporaryVisible.has(index)
+				) {
+					return false;
+				}
+			}
+			const getStyle =
+				candidate.ownerDocument?.defaultView?.getComputedStyle ??
+				globalThis.getComputedStyle;
+			if (getStyle && getStyle(candidate).display === "none") return false;
+			return true;
+		});
 	}
 
 	_isCheckboxCell(cell: Cell) {
@@ -283,6 +313,10 @@ export class TableEditor {
 		return cell;
 	}
 
+	_isDirectCompletedCell(cell: Cell) {
+		return Boolean(cell.querySelector("[data-role='task-complete-toggle']"));
+	}
+
 	async _prepareCheckboxes() {
 		this._discardPreparedCheckboxes();
 		if (this._destroyed || !this.visible || !this.rows) return null;
@@ -297,7 +331,10 @@ export class TableEditor {
 		this._preparedCheckboxes = batch;
 		const results = await Promise.allSettled(
 			this._editableCells()
-				.filter((cell) => this._isCheckboxCell(cell))
+				.filter(
+					(cell) =>
+						this._isCheckboxCell(cell) && !this._isDirectCompletedCell(cell),
+				)
 				.map((cell) => this._prepareCheckbox(cell, batch)),
 		);
 		const failure = results.find((result) => result.status === "rejected");
@@ -381,6 +418,24 @@ export class TableEditor {
 			this.checkboxEdits.set(cell, edit);
 			cell.dataset.editState = "editing";
 			cell.replaceChildren(editor);
+			const control = this._control(editor);
+			if (control instanceof HTMLInputElement && control.type === "checkbox") {
+				const columnLabel =
+					edit.column?.title || cell.dataset.column || "Checkbox";
+				const nameCell = cell
+					.closest("tr")
+					?.querySelector<HTMLElement>("td[data-column='name']");
+				const rowName =
+					nameCell?.querySelector("[data-role='title']")?.textContent?.trim() ||
+					nameCell
+						?.querySelector(":scope > div > span:first-child a:last-of-type")
+						?.textContent?.trim() ||
+					nameCell
+						?.querySelector(":scope > div > span:first-child")
+						?.textContent?.trim() ||
+					"row";
+				control.setAttribute("aria-label", `${columnLabel} for ${rowName}`);
+			}
 			if (error) this._showError(cell, error);
 		}
 		batch.edits.clear();
@@ -420,6 +475,12 @@ export class TableEditor {
 
 	async _click(e: MouseEvent) {
 		if (!this.visible) return;
+		if (
+			e.target instanceof Element &&
+			e.target.closest("[lp-control='delete'], [lp-delete]")
+		) {
+			return;
+		}
 
 		e.stopPropagation();
 
@@ -438,6 +499,7 @@ export class TableEditor {
 
 		const cell = this._editableCell(e.target);
 		if (!cell || !this._isCheckboxCell(cell)) return;
+		if (this._isDirectCompletedCell(cell)) return;
 
 		e.stopPropagation();
 		const edit = this.checkboxEdits.get(cell);
@@ -644,7 +706,9 @@ export class TableEditor {
 				return false;
 			}
 			const html =
-				(response.html || null)?.body?.innerHTML ?? edit.before ?? "";
+				typeof response.html === "string"
+					? response.html
+					: (response.html?.body?.innerHTML ?? edit.before ?? "");
 			cell.dataset.editValue = JSON.stringify(payload.value);
 			if (checkbox && this.checkboxEdits.get(cell) === edit) {
 				edit.before = html;
@@ -763,30 +827,122 @@ export class TableEditor {
 			this._invalidatePreparation();
 			return;
 		}
+		this._syncCompletedColumn(true);
 		await this._prepareCheckboxes();
+	}
+
+	_syncCompletedColumn(editing: boolean) {
+		if (this.kind !== "task") return;
+		this.view.TableVisibilityState?.setTemporaryVisible?.("completed", editing);
+	}
+
+	_syncEditStatus(editing: boolean) {
+		const showTarget = `${this.component.name || "table"}:TableEditor`;
+		const headerButtons = this.view.elt.querySelectorAll<HTMLButtonElement>(
+			`button[lp-show="${showTarget}"]:not([data-menu-item]):not([data-role="table-edit-close"])`,
+		);
+		for (const button of headerButtons) {
+			button.dataset.editing = editing ? "true" : "false";
+			button.setAttribute("aria-pressed", editing ? "true" : "false");
+			const label = editing ? "Done editing table" : "Edit table";
+			button.setAttribute("aria-label", label);
+			button.title = label;
+
+			if (editing) {
+				if (!this._savedToggleIcons.has(button)) {
+					this._savedToggleIcons.set(button, Array.from(button.childNodes));
+				}
+				const icon = document.createElement("span");
+				setIcon(icon, "check", "icon-xs text-success");
+				const text = document.createElement("span");
+				text.textContent = "Done";
+				button.replaceChildren(icon, text);
+			} else {
+				const original = this._savedToggleIcons.get(button);
+				if (original) {
+					button.replaceChildren(...original);
+					this._savedToggleIcons.delete(button);
+				}
+			}
+		}
+
+		const menuButtons = this.view.elt.querySelectorAll<HTMLButtonElement>(
+			`button[lp-show="${showTarget}"][data-menu-item]`,
+		);
+		for (const button of menuButtons) {
+			button.dataset.editing = editing ? "true" : "false";
+			button.setAttribute("aria-pressed", editing ? "true" : "false");
+			const labelEl = button.querySelector<HTMLElement>(
+				"[data-role='table-edit-label']",
+			);
+			if (labelEl) {
+				labelEl.textContent = editing
+					? "Done editing table"
+					: "Edit table inline";
+			}
+		}
+
+		for (const node of this.view.elt.querySelectorAll(
+			"[data-role='table-edit-status'], [data-role='table-edit-close']",
+		)) {
+			node.remove();
+		}
+
+		if (!editing) return;
+		const primaryButton = headerButtons[0];
+		const actions =
+			primaryButton?.closest<HTMLElement>("[data-role='actions']") ||
+			this.view.elt.querySelector<HTMLElement>(
+				"[data-nav='view'] [data-role='actions']",
+			);
+		if (!actions) return;
+
+		const pill = document.createElement("span");
+		pill.dataset.role = "table-edit-status";
+		pill.setAttribute("role", "status");
+		pill.className = STYLES.table.editStatus;
+		pill.textContent = "Editable";
+
+		if (primaryButton) {
+			actions.insertBefore(pill, primaryButton);
+			return;
+		}
+
+		const closeBtn = document.createElement("button");
+		closeBtn.type = "button";
+		closeBtn.dataset.role = "table-edit-close";
+		closeBtn.dataset.toggle = "true";
+		closeBtn.dataset.editing = "true";
+		closeBtn.setAttribute("lp-show", showTarget);
+		closeBtn.setAttribute("aria-label", "Done editing table");
+		closeBtn.title = "Done editing table";
+		const icon = document.createElement("span");
+		setIcon(icon, "check", "icon-xs text-success");
+		const text = document.createElement("span");
+		text.textContent = "Done";
+		closeBtn.append(icon, text);
+
+		actions.prepend(pill, closeBtn);
 	}
 
 	postreconcile() {
 		if (this._destroyed || !this.rows) return;
-		if (!this.visible) this._closeEdits();
+		const editing = Boolean(this.visible);
+		if (!editing) this._closeEdits();
 
-		this.rows.target.dataset.editing = this.visible ? "true" : "false";
-		this.view.elt
-			.querySelectorAll<HTMLButtonElement>(
-				'button[lp-show="table:TableEditor"]',
-			)
-			.forEach((button) => {
-				button.dataset.editing = this.visible ? "true" : "false";
-				button.setAttribute("aria-pressed", this.visible ? "true" : "false");
-			});
+		this._syncCompletedColumn(editing);
+		this.rows.target.dataset.editing = editing ? "true" : "false";
+		this._syncEditStatus(editing);
 
-		if (this.visible) this._commitPreparedCheckboxes();
+		if (editing) this._commitPreparedCheckboxes();
 	}
 
 	destroy() {
 		if (this._destroyed) return;
 		this._destroyed = true;
 		this.visible = false;
+		this._syncCompletedColumn(false);
+		this._syncEditStatus(false);
 		this._closeEdits();
 		this._openLifecycle.destroy();
 		this._checkboxLifecycle.destroy();
@@ -796,6 +952,7 @@ export class TableEditor {
 		this._listenerTarget = null;
 		for (const cell of this._saves.keys()) this._unlockCell(cell);
 		this._saves.clear();
+		this._savedToggleIcons.clear();
 		this.checkboxEdits.clear();
 		this.columns.clear();
 		this.rows = null;

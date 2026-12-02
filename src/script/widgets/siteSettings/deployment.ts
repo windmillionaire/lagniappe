@@ -9,25 +9,15 @@ import {
 	type SiteSettingAttributes,
 } from "./base.ts";
 
-const INSTANCE_CLASSES: Record<string, readonly string[] | undefined> & {
-	basic: readonly string[];
-} = {
-	automatic: ["F1", "F2", "F4", "F4_1G"],
-	basic: ["B1", "B2", "B4", "B4_1G", "B8"],
-};
 const DEFAULT_INSTANCE_CLASS: Record<string, string | undefined> = {
 	automatic: "F2",
 	basic: "B2",
 };
-const MEMORY_SAFE_WORKER_CLASSES = new Set(["F2", "B2"]);
-const MEMORY_SAFE_WORKER_LIMIT = 3;
-
 type DeploymentEndpoints = ReturnType<typeof ENDPOINTS.SiteDeployment>;
 
 // Deployment controls also accept numeric defaults alongside count strings.
 interface DeploymentSettings {
 	DEPLOY_SCALING_TYPE?: string | null;
-	DEPLOY_WORKER_COUNT?: string | number | null;
 	DEPLOY_INSTANCE_CLASS?: string | null;
 	DEPLOY_MAX_INSTANCES?: string | number | null;
 	DEPLOY_MIN_IDLE_INSTANCES?: string | number | null;
@@ -41,7 +31,6 @@ interface DeploymentResponse {
 
 interface DeploymentFields {
 	scalingType: string;
-	workerCount: string | number;
 	instanceClass: string;
 	maxInstances: string | number;
 	minIdleInstances: string | number;
@@ -89,12 +78,7 @@ export class SiteDeployment extends SiteSetting<DeploymentEndpoints> {
 			?.addEventListener("change", () => {
 				this._syncInstanceClassOptions();
 				this._syncInstanceControls();
-				this._syncWorkerLimit();
 			});
-		this.deploymentForm
-			.querySelector("[name='DEPLOY_INSTANCE_CLASS']")
-			?.addEventListener("change", () => this._syncWorkerLimit());
-		this._syncWorkerLimit();
 	}
 
 	updated(response: DeploymentResponse) {
@@ -111,7 +95,6 @@ export class SiteDeployment extends SiteSetting<DeploymentEndpoints> {
 		const data = this._normalizeDeployment(deployment);
 
 		this._setDeploymentField("DEPLOY_SCALING_TYPE", data.scalingType);
-		this._setDeploymentField("DEPLOY_WORKER_COUNT", data.workerCount);
 		this._setDeploymentField("DEPLOY_INSTANCE_CLASS", data.instanceClass);
 		this._setDeploymentField("DEPLOY_MAX_INSTANCES", data.maxInstances);
 		this._setDeploymentField(
@@ -122,14 +105,12 @@ export class SiteDeployment extends SiteSetting<DeploymentEndpoints> {
 
 		this._syncInstanceClassOptions({ preserveCurrent: true });
 		this._syncInstanceControls();
-		this._syncWorkerLimit();
 		this._updateDeploymentSummary(data);
 	}
 
 	_updateDeploymentSummary(deployment: DeploymentFields) {
 		const scaling =
 			deployment.scalingType === "automatic" ? "Automatic" : "Basic";
-		const workers = Number(deployment.workerCount) === 1 ? "worker" : "workers";
 		const maxInstances =
 			Number(deployment.maxInstances) === 1 ? "max instance" : "max instances";
 		const instanceText =
@@ -137,7 +118,7 @@ export class SiteDeployment extends SiteSetting<DeploymentEndpoints> {
 				? `${deployment.minIdleInstances} min idle · ${deployment.maxInstances} ${maxInstances}`
 				: `${deployment.maxInstances} ${maxInstances}`;
 		this.updateSummary(
-			`${scaling} · ${deployment.workerCount} ${workers} · ${deployment.instanceClass} · ${instanceText}`,
+			`${scaling} · ${deployment.instanceClass} · ${instanceText}`,
 		);
 	}
 
@@ -146,7 +127,6 @@ export class SiteDeployment extends SiteSetting<DeploymentEndpoints> {
 			value === undefined || value === null || value === "" ? fallback : value;
 		return {
 			scalingType: first(deployment.DEPLOY_SCALING_TYPE, "basic"),
-			workerCount: first(deployment.DEPLOY_WORKER_COUNT, 3),
 			instanceClass: first(deployment.DEPLOY_INSTANCE_CLASS, "B2"),
 			maxInstances: first(deployment.DEPLOY_MAX_INSTANCES, 1),
 			minIdleInstances: first(deployment.DEPLOY_MIN_IDLE_INSTANCES, 1),
@@ -180,11 +160,10 @@ export class SiteDeployment extends SiteSetting<DeploymentEndpoints> {
 		);
 		if (!instanceClass) return;
 		const scalingType = scaling?.value || "basic";
-		const allowed = INSTANCE_CLASSES[scalingType] || INSTANCE_CLASSES.basic;
 
 		const options = Array.from(instanceClass.querySelectorAll("option"));
 		options.forEach((option) => {
-			const visible = allowed.includes(option.value);
+			const visible = option.dataset.scaling === scalingType;
 			option.disabled = !visible;
 			option.hidden = !visible;
 		});
@@ -193,7 +172,7 @@ export class SiteDeployment extends SiteSetting<DeploymentEndpoints> {
 			instanceClass.closest<SiteSelectHost>("[lp-select]")?._lp_combobox;
 		if (combobox) {
 			combobox.items = options
-				.filter((option) => allowed.includes(option.value))
+				.filter((option) => !option.disabled)
 				.map((option) => {
 					const details: Record<string, unknown> = JSON.parse(
 						option.dataset.details || "{}",
@@ -208,7 +187,12 @@ export class SiteDeployment extends SiteSetting<DeploymentEndpoints> {
 			combobox.updatePanel(combobox.results.create(combobox.items));
 		}
 
-		if (!preserveCurrent || !allowed.includes(instanceClass.value)) {
+		if (
+			!preserveCurrent ||
+			!options.some(
+				(option) => option.value === instanceClass.value && !option.disabled,
+			)
+		) {
 			this._setDeploymentField(
 				"DEPLOY_INSTANCE_CLASS",
 				DEFAULT_INSTANCE_CLASS[scalingType],
@@ -240,33 +224,6 @@ export class SiteDeployment extends SiteSetting<DeploymentEndpoints> {
 		automaticGroup.querySelectorAll("input").forEach((input) => {
 			input.disabled = !automatic;
 		});
-	}
-
-	_syncWorkerLimit() {
-		if (!this.deploymentForm) return;
-		const instanceClass = this.deploymentForm.querySelector<HTMLSelectElement>(
-			"[name='DEPLOY_INSTANCE_CLASS']",
-		)?.value;
-		const workerInput = this.deploymentForm.querySelector<HTMLInputElement>(
-			"[name='DEPLOY_WORKER_COUNT']",
-		);
-		if (!workerInput) return;
-
-		const memoryLimited =
-			instanceClass !== undefined &&
-			MEMORY_SAFE_WORKER_CLASSES.has(instanceClass);
-		workerInput.max = memoryLimited ? String(MEMORY_SAFE_WORKER_LIMIT) : "20";
-		if (memoryLimited && Number(workerInput.value) > MEMORY_SAFE_WORKER_LIMIT) {
-			workerInput.value = String(MEMORY_SAFE_WORKER_LIMIT);
-		}
-		const guidance = this.deploymentForm.querySelector(
-			"[data-role='deployment-worker-guidance']",
-		);
-		if (guidance) {
-			guidance.textContent = memoryLimited
-				? `${instanceClass} supports at most three workers; each worker adds application memory use.`
-				: "Workers multiply application memory use; monitor memory after increasing them.";
-		}
 	}
 
 	_showDeploymentError(message: string) {

@@ -9,6 +9,7 @@ if TYPE_CHECKING:
     from lagniappe.core.entities.history import FormHistory
 import re
 import textwrap
+import threading
 from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
@@ -493,28 +494,41 @@ def sanitize_public_document_html(content: object, image_sources: Iterable[tuple
     return _stamp_safe_html(_finalize_clean_html(_RICH_CLEANER.clean(reduced)))
 
 
+_MARKDOWN_LOCAL = threading.local()
+
+
+def _markdown_converter(*, attr_list: bool) -> markdown.Markdown:
+    key = "attr_list" if attr_list else "default"
+    converter = getattr(_MARKDOWN_LOCAL, key, None)
+    if converter is None:
+        converter = markdown.Markdown(
+            extensions=[
+                "fenced_code",
+                "sane_lists",
+                "tables",
+                "pymdownx.tasklist",
+                "pymdownx.tilde",
+            ] + (["attr_list"] if attr_list else []),
+            extension_configs={
+                "pymdownx.tasklist": {
+                    "custom_checkbox": True,
+                    "clickable_checkbox": False,
+                },
+                "pymdownx.tilde": {"subscript": False},
+            },
+        )
+        setattr(_MARKDOWN_LOCAL, key, converter)
+    converter.reset()
+    return converter
+
+
 def render_markdown(text: object, *, image_sources: Iterable[tuple[str, str]] | None = None, original_html: str | None = None) -> SafeHTML:
     """Render Markdown safely, optionally retaining images from existing content."""
     if not isinstance(text, str):
         return _stamp_safe_html("")
     if text.lstrip().startswith("<") and HTML_FRAGMENT_PATTERN.search(text):
         text = textwrap.dedent(text).strip()
-    converter = markdown.Markdown(
-        extensions=[
-            "fenced_code",
-            "sane_lists",
-            "tables",
-            "pymdownx.tasklist",
-            "pymdownx.tilde",
-        ] + (["attr_list"] if image_sources is not None else []),
-        extension_configs={
-            "pymdownx.tasklist": {
-                "custom_checkbox": True,
-                "clickable_checkbox": False,
-            },
-            "pymdownx.tilde": {"subscript": False},
-        },
-    )
+    converter = _markdown_converter(attr_list=image_sources is not None)
     normalized = _normalize_task_lists(converter.convert(text))
     if image_sources is not None:
         if original_html:

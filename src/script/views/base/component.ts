@@ -187,6 +187,7 @@ export default class ViewComponent {
 			widgets.map(async (widget) => {
 				if (skip.has(widget)) return null;
 				if (widget.refreshScope !== "collection") return null;
+				if ("_filtered" in widget && widget._filtered === true) return null;
 				if (!widget.refresh) return null;
 				if (
 					widget.unsavedState === true ||
@@ -259,7 +260,10 @@ export default class ViewComponent {
 
 		const response = await this.view.load(this, route);
 		widget.modified = true;
-		if (!response) return null;
+		if (!response) {
+			widget.loading = false;
+			return null;
+		}
 		if (response.updated === false && widget.initialized) return null;
 		const html = response.html || null;
 		const responseTarget = html?.querySelector<HTMLElement>(
@@ -273,13 +277,13 @@ export default class ViewComponent {
 		}
 
 		const append = await widget.updated?.(response);
-		if (append) void this.load(widget, append.dataset.route);
 		if (widget !== this.active) {
 			await widget.prepareReconcile();
 			await withTransition(() => widget.reconcile(), {
 				label: `${this.name}:${widget.name}:load`,
 			});
 		}
+		if (append) void this.load(widget, append.dataset.route);
 	}
 
 	// triggered by a submit event, called by the core class's update() method
@@ -463,6 +467,7 @@ export default class ViewComponent {
 	}
 
 	_setParentComponent() {
+		if (this.elt.dataset.isolated === "true") return;
 		const parentElt = this.parentComponent;
 		const parent = parentElt ? this.view.getComponent(parentElt) : null;
 		const subComponents = parent ? parent.subComponents : this.subComponents;
@@ -521,12 +526,30 @@ export default class ViewComponent {
 			widget.reconcile();
 		});
 
+		if (this.activeWidget?.target) {
+			for (const candidate of this.elt.querySelectorAll<HTMLElement>(
+				"[data-widget]",
+			)) {
+				if (
+					candidate === this.activeWidget.target ||
+					candidate.dataset.persistent === "true" ||
+					candidate.closest("[lp-component]") !== this.elt
+				) {
+					continue;
+				}
+				if (!this.widgets[candidate.dataset.widget ?? ""]) {
+					candidate.dataset.visible = "false";
+				}
+			}
+		}
+
 		if (this.nav) {
 			this.nav.enable(this);
 			this.nav.reconcile(this.active?.name, this.name);
 		}
 
 		this.elt.dataset.open = open || "false";
+		this.view.onComponentRendered?.(this);
 		void this.view.schedulePollingReconciliation?.();
 	}
 

@@ -102,7 +102,7 @@ def test_site_settings_sections_expand_help_and_configuration(get_user):
     _open_help_and_expect(
         owner,
         installation_access.locator("button[lp-help='site_installation_access']"),
-        "The running web application cannot administer human Google Cloud IAM",
+        "the web app itself never administers Google Cloud IAM",
     )
 
     open_site_settings_section(settings_panel, "deployment")
@@ -132,7 +132,7 @@ def test_site_settings_sections_expand_help_and_configuration(get_user):
     _open_help_and_expect(
         owner,
         providers.locator("button[lp-help='site_service_providers']"),
-        "outside dashboards",
+        "provider dashboards",
     )
 
     open_site_settings_section(settings_panel, "site-image")
@@ -146,7 +146,7 @@ def test_site_settings_sections_expand_help_and_configuration(get_user):
     modal = Modal(owner.page).open(
         settings_panel.locator("[data-role='configuration']")
     )
-    expect(modal.element).to_contain_text("credentials and other secrets")
+    expect(modal.element).to_contain_text("runtime credentials and API keys")
     expect(modal.element).to_contain_text("APP_NAME")
     expect(
         modal.element.get_by_role("link", name="Download Settings File")
@@ -198,7 +198,8 @@ def test_site_settings_deployment_form_saves_and_updates_summary(
     _select_deployment_option(owner, form, "DEPLOY_SCALING_TYPE", "Automatic")
     expect(form.locator("select[name='DEPLOY_INSTANCE_CLASS']")).to_have_value("F2")
     expect(form.locator("[data-role='automatic-instance-counts']")).to_be_visible()
-    form.locator("input[name='DEPLOY_WORKER_COUNT']").fill("3")
+    expect(form.locator("[name='DEPLOY_WORKER_COUNT']")).to_have_count(0)
+    expect(form.locator("select[name='DEPLOY_INSTANCE_CLASS'] option:enabled")).to_have_text(["F2", "F4"])
     form.locator("input[name='DEPLOY_MIN_IDLE_INSTANCES']").fill("1")
     form.locator(
         "[data-role='automatic-instance-counts'] input[name='DEPLOY_MAX_INSTANCES']"
@@ -212,7 +213,6 @@ def test_site_settings_deployment_form_saves_and_updates_summary(
     deployment_data = response.json()["deployment"]
     assert deployment_data == {
         "DEPLOY_SCALING_TYPE": "automatic",
-        "DEPLOY_WORKER_COUNT": "3",
         "DEPLOY_INSTANCE_CLASS": "F2",
         "DEPLOY_MAX_INSTANCES": "2",
         "DEPLOY_MIN_IDLE_INSTANCES": "1",
@@ -221,9 +221,6 @@ def test_site_settings_deployment_form_saves_and_updates_summary(
 
     expect(deployment.locator("[data-role='section-summary']")).to_contain_text(
         "Automatic"
-    )
-    expect(deployment.locator("[data-role='section-summary']")).to_contain_text(
-        "3 workers"
     )
     expect(deployment.locator("[data-role='section-summary']")).to_contain_text("F2")
     expect(deployment.locator("[data-role='section-summary']")).to_contain_text(
@@ -241,10 +238,10 @@ def test_site_settings_deployment_form_saves_and_updates_summary(
         rejected = browser_fetch(
             owner,
             "/l/set-deployment-settings",
-            data={**deployment_data, "DEPLOY_WORKER_COUNT": "0"},
+            data={**deployment_data, "DEPLOY_MAX_INSTANCES": "0"},
         )
     assert rejected["status"] == 422
-    assert "Worker count" in rejected["text"]
+    assert "Instance count" in rejected["text"]
 
 
 # @template home/site_settings.html::site_settings

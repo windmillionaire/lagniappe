@@ -1,6 +1,17 @@
+import json
+from pathlib import Path
+
+
 SENTRY_DSN = "https://6ad2f168c5abc9f35de261d98b588633@o4511027028033536.ingest.us.sentry.io/4511218693242880"
 SENTRY_JS_DSN = "https://48fea2b31b65f353ee375b95ffcc6884@o4511027028033536.ingest.us.sentry.io/4511218663292928"
-BUILD_ID = "baa4a64d"
+# Setup can load configuration before the first frontend install.
+try:
+    BUILD_ID = json.loads(
+        (Path(__file__).resolve().parents[1] / "lagniappe/web/static/build.json")
+        .read_bytes()
+    )["build_id"]
+except (FileNotFoundError, KeyError, TypeError, ValueError):
+    BUILD_ID = None
 RUNTIME = "python314"
 DEFAULT_EXPIRATION = "31536000s"
 DEFAULT_APP_ENGINE_LOCATION = "us-central"
@@ -45,13 +56,12 @@ DEFAULT_DEPLOYMENT_SETTINGS = {
     "DEPLOY_SCALING_TYPE": "basic",
     "DEPLOY_MAX_INSTANCES": "1",
     "DEPLOY_IDLE_TIMEOUT": "15m",
-    "DEPLOY_WORKER_COUNT": "3",
     "DEPLOY_INSTANCE_CLASS": "B2",
     "DEPLOY_MIN_IDLE_INSTANCES": "1",
 }
 
-AUTOMATIC_INSTANCE_CLASSES = ("F1", "F2", "F4", "F4_1G")
-BASIC_INSTANCE_CLASSES = ("B1", "B2", "B4", "B4_1G", "B8")
+AUTOMATIC_INSTANCE_CLASSES = ("F2", "F4")
+BASIC_INSTANCE_CLASSES = ("B2", "B4", "B8")
 SCALING_TYPES = ("automatic", "basic")
 
 DEFAULT_SERVER_NAME = "127.0.0.1"
@@ -218,6 +228,16 @@ INDEX_YAML = {
                 {"name": "modified", "direction": "desc"},
             ],
         },
+        # Ordinary Category listings include both owned and linked Pages.
+        {
+            "kind": "instances",
+            "properties": [
+                {"name": "active"},
+                {"name": "type"},
+                {"name": "model"},
+                {"name": "modified", "direction": "desc"},
+            ],
+        },
         {
             "kind": "instances",
             "properties": [
@@ -234,6 +254,36 @@ INDEX_YAML = {
                 {"name": "active"},
                 {"name": "type"},
                 {"name": "due_date", "direction": "asc"},
+            ],
+        },
+        # Home counts incomplete Tasks owned by or assigned to the viewer's Page.
+        {
+            "kind": "instances",
+            "properties": [
+                {"name": "active"},
+                {"name": "type"},
+                {"name": "completed"},
+                {"name": "page"},
+            ],
+        },
+        {
+            "kind": "instances",
+            "properties": [
+                {"name": "active"},
+                {"name": "type"},
+                {"name": "completed"},
+                {"name": "assigned_to"},
+            ],
+        },
+        # Incomplete undated Tasks, newest first.
+        {
+            "kind": "instances",
+            "properties": [
+                {"name": "active"},
+                {"name": "type"},
+                {"name": "completed"},
+                {"name": "due_date"},
+                {"name": "modified", "direction": "desc"},
             ],
         },
         # tasks_without_due_dates when requires is not filtered (unrestricted users)
@@ -307,6 +357,15 @@ INDEX_YAML = {
                 {"name": "active"},
                 {"name": "type"},
                 {"name": "due_date"},
+                {"name": "modified", "direction": "desc"},
+            ],
+        },
+        {
+            "kind": "instances",
+            "properties": [
+                {"name": "active"},
+                {"name": "type"},
+                {"name": "categories"},
                 {"name": "modified", "direction": "desc"},
             ],
         },
@@ -455,6 +514,21 @@ INDEX_YAML = {
             "properties": [
                 {"name": "dispatch_state"},
                 {"name": "modified", "direction": "asc"},
+            ],
+        },
+        # Personal AI Automations
+        {
+            "kind": "automations",
+            "properties": [
+                {"name": "user"},
+                {"name": "created", "direction": "desc"},
+            ],
+        },
+        {
+            "kind": "automations",
+            "properties": [
+                {"name": "user"},
+                {"name": "enabled"},
             ],
         },
     ]
@@ -640,6 +714,7 @@ APP_BLUEPRINT_ROUTE_PREFIXES = (
     "analytics",
     "api",
     "assets",
+    "automations",
     "categories",
     "files",
     "filters",

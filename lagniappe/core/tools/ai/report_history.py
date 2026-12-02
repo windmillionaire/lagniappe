@@ -60,9 +60,16 @@ def delete_executed_reports(user: User, keys: Iterable[str]) -> dict[str, list[s
     for key in dict.fromkeys(keys):
         try:
             report = Entities.fetch_one(key, request=Fetch.direct())
+            is_owned = isinstance(report, Entities.REPORT) and (
+                report.properties.parent.key == user.key
+                or (
+                    report.origin == "automation"
+                    and report.properties.user.key == user.key
+                )
+            )
             if (
-                not isinstance(report, Entities.REPORT)
-                or report.properties.parent.key != user.key
+                not is_owned
+                or not isinstance(report, Entities.REPORT)
                 or not report.available
                 or report.output_kind != "proposal"
                 or report.status != "complete"

@@ -40,9 +40,11 @@ from lagniappe.web.auth import (
     permission,
     require_ai_access,
 )
+from lagniappe.web.ai_display import auto_execute_site_enabled
 from lagniappe.web import responses
 from lagniappe.web import direct_uploads
 from lagniappe.web import deferred_autofill
+from lagniappe.web import deferred_document_ai
 from lagniappe.web import experiments
 
 from . import pages
@@ -57,8 +59,8 @@ def _is_public_users_own_page(page):
 
 def _load_page_settings_relations(page, *, restrictions=False):
     """Attach the group relations rendered by Page settings at the route boundary."""
-    entities = [page.form] if restrictions and page.form else []
     is_own_page = getattr(getattr(current_user, "page", None), "key", None) == page.key
+    entities = [page.form] if restrictions and not is_own_page and page.form else []
     if page.user and current_user.is_admin and not is_own_page:
         entities.append(page.user)
     if entities:
@@ -68,18 +70,15 @@ def _load_page_settings_relations(page, *, restrictions=False):
 
 def _page_view_fingerprint(page, user):
     """Empty-notes discovery changes initial HTML, not the Page's content revision."""
-    base = f"{deferred_autofill.form_fingerprint(page, user)}:{int(page.has_notes)}"
+    doc_ai = deferred_document_ai.document_ai_fingerprint(page)
+    base = f"{deferred_autofill.form_fingerprint(page, user)}:{int(page.has_notes)}:{doc_ai}"
     if getattr(page, "user", None):
-        from lagniappe.core.tools.ai.auto_execute import site_auto_execute_enabled
-
-        return f"{base}:{int(site_auto_execute_enabled())}"
+        return f"{base}:{int(auto_execute_site_enabled())}"
     return base
 
 
 def _user_settings_fingerprint(page, user):
-    from lagniappe.core.tools.ai.auto_execute import site_auto_execute_enabled
-
-    return f"{page.fingerprint}:{int(site_auto_execute_enabled())}"
+    return f"{page.fingerprint}:{int(auto_execute_site_enabled())}"
 
 
 @pages.route("<key>", methods=["GET"])
@@ -89,6 +88,15 @@ def view(key: str, **kwargs: Unpack[EntityContext[models.Page]]) -> ResponseRetu
         kwargs["entity"],
         restrictions=Resource.USER.allowed(Action.PERMISSIONS),
     )
+    if (
+        page.is_public
+        and isinstance(page, Entities.PAGE)
+        and not getattr(page, "_testing", False)
+        and not page.db.get("public_id")
+        and page.key is not None
+    ):
+        _ = page.public_id
+        Entities.save(page)
 
     return responses.page(page)
 
@@ -215,8 +223,12 @@ def _page_data(
 
     model = loaded.get(category.urlsafe_key) if category else None
     page_data: PageData = {
-        "name": form.get("name"),
-        "description": form.get("description"),
+        "name": form.get("name") if "name" in form else (page.name if page else None),
+        "description": (
+            form.get("description")
+            if "description" in form
+            else (page.description if page else None)
+        ),
         "email": form.get("email"),
         "categories": categories,
         "form": selected_form,
@@ -457,9 +469,24 @@ def patch(
 
     if schema_id in page.properties:
         field = page.properties[schema_id]
-        if not isinstance(field, Property) or not field.editable:
+        if not isinstance(field, Property) or (
+            not field.editable and schema_id != "description"
+        ):
             return responses.error("Field cannot be edited")
-        field.value = value
+        if schema_id == "name":
+            cleaned_name = str(value or "").strip()
+            if not cleaned_name:
+                return responses.error("Page name cannot be empty.")
+            value = cleaned_name
+        if schema_id == "name" and page.user:
+            try:
+                page.update_user({"name": value}, user=current_user)
+            except PermissionError:
+                abort(403)
+        try:
+            field.value = value
+        except exceptions.ValidationError as error:
+            return responses.error(str(error))
     else:
         field = page.properties.submission.fields.get(schema_id)
         if not field or not field.editable:
@@ -470,10 +497,10 @@ def patch(
                 actor=current_user,
                 normalized=True,
             )
+            field = page.properties.submission.patch(schema_id, value)
+            page.save_submission()
         except exceptions.ValidationError as error:
             return responses.error(str(error))
-        field = page.properties.submission.patch(schema_id, value)
-        page.save_submission()
 
     page.save()
 
@@ -629,17 +656,16 @@ def delete(
     return responses.ok()
 
 
-@pages.route("<key>/visibility", methods=["PUT"])
-@permission(Resource.PAGE, Action.PUBLISH)
-def visibility(
-    key: str, **kwargs: Unpack[EntityContext[models.Page]]
-) -> ResponseReturnValue:
-    page = kwargs["entity"]
-
-    page.is_public = request.form.get("visibility") == "public"
-    if request.form.get("public-settings-present") == "true":
-        preview = request.form.get("preview-image-asset") or None
-        directory_category = request.form.get("directory-category") or None
+def _apply_page_visibility(page, form) -> ResponseReturnValue | None:
+    making_public = form.get("visibility") == "public"
+    if making_public and bool(page.restricted_to):
+        return responses.error(
+            "Restricted pages cannot be made public. Remove access restrictions first."
+        )
+    page.is_public = making_public
+    if form.get("public-settings-present") == "true":
+        preview = form.get("preview-image-asset") or None
+        directory_category = form.get("directory-category") or None
         valid_images = {
             image.name for image in public_page_service.document_images(page)
         }
@@ -652,18 +678,50 @@ def visibility(
             )
         try:
             page.public_settings = {
-                "allow_indexing": request.form.get("allow-indexing") == "true",
-                "title": request.form.get("public-title"),
-                "description": request.form.get("public-description"),
+                "allow_indexing": form.get("allow-indexing") == "true",
+                "title": form.get("public-title"),
+                "description": form.get("public-description"),
                 "preview_image_asset": preview,
                 "directory_category": directory_category,
-                "directory_order": request.form.get("directory-order"),
+                "directory_order": form.get("directory-order"),
             }
         except ValidationError as error:
             return responses.error(error)
     if page.is_public:
         _ = page.public_id
-    Entities.save(page)
+    return None
+
+
+@pages.route("<key>/visibility", methods=["PUT"])
+@permission(Resource.PAGE, Action.PUBLISH)
+def visibility(
+    key: str, **kwargs: Unpack[EntityContext[models.Page]]
+) -> ResponseReturnValue:
+    page = kwargs["entity"]
+    error_response = _apply_page_visibility(page, request.form)
+    if error_response is not None:
+        return error_response
+    try:
+        Entities.save(page)
+    except exceptions.MutationConflict:
+        # Concurrent document syncs advance `assets`; reload once before reporting conflict.
+        fresh = Entities.fetch_one(page.key, request=Fetch.direct())
+        if not isinstance(fresh, Entities.PAGE):
+            abort(404)
+        if not fresh.allowed(Action.PUBLISH):
+            abort(403)
+        page = fresh
+        error_response = _apply_page_visibility(page, request.form)
+        if error_response is not None:
+            return error_response
+        try:
+            Entities.save(page)
+        except exceptions.MutationConflict:
+            return Response(
+                "This page changed while saving visibility settings. Please try again.",
+                status=409,
+                mimetype="text/plain",
+            )
 
     return responses.page_document_settings(page)
 
@@ -671,9 +729,18 @@ def visibility(
 @pages.route("public/<public_id>", methods=["GET"])
 def public(public_id: str) -> ResponseReturnValue:
     public_pages = Entities.fetch(
-        *database_get.public_pages(public_id), request=Fetch.root()
+        *database_get.public_pages(public_id), request=Fetch.direct()
     )
-    page = next((page for page in public_pages if isinstance(page, Entities.PAGE) and page.is_public), None)
+    page = next(
+        (
+            page
+            for page in public_pages
+            if isinstance(page, Entities.PAGE)
+            and page.is_public
+            and not page.restricted_to
+        ),
+        None,
+    )
 
     if not page:
         abort(404)
@@ -685,9 +752,18 @@ def public(public_id: str) -> ResponseReturnValue:
 def public_image(public_id: str, asset_name: str) -> ResponseReturnValue:
     candidates = Entities.fetch(
         *database_get.public_pages(public_id),
-        request=Fetch.root(),
+        request=Fetch.direct(),
     )
-    page = next((candidate for candidate in candidates if isinstance(candidate, Entities.PAGE) and candidate.is_public), None)
+    page = next(
+        (
+            candidate
+            for candidate in candidates
+            if isinstance(candidate, Entities.PAGE)
+            and candidate.is_public
+            and not candidate.restricted_to
+        ),
+        None,
+    )
     if not page:
         abort(404)
 
@@ -713,12 +789,30 @@ def public_image(public_id: str, asset_name: str) -> ResponseReturnValue:
     return Response(content, mimetype=asset.content_type)
 
 
+def _page_has_public_files(page) -> bool:
+    for row in database_get.discoverable_file_rows():
+        if row.get("type") != "file" or not row.get("active", True):
+            continue
+        if row.get("page") == page.key or row.get("task_page") == page.key:
+            return True
+    return False
+
+
 def _apply_page_access_restrictions(page, form):
     admin_only = form.get("admin") in {"on", "true"}
     keys = [] if admin_only else form.getlist("group-key")
     groups = SubmittedReferenceResolver(authenticated_user(), *keys).many(
         keys, expected=Entities.USER_GROUP, action=Action.VIEW
     )
+    if admin_only or groups:
+        if page.is_public:
+            raise ValidationError(
+                "This page is public. Make it private before adding access restrictions."
+            )
+        if _page_has_public_files(page):
+            raise ValidationError(
+                "This page has public files. Make them private before adding access restrictions."
+            )
     page.groups = groups
     page.properties.restricted_to.materialize(admin_only=admin_only)
 

@@ -2,6 +2,7 @@ from enum import Enum
 
 from .category import Category, UserCategory
 from .ai_report import AIReport
+from .automation import Automation
 from .condition import Condition
 from .deferred_job import DeferredJob
 from .deferred_job_lock import DeferredJobLock
@@ -51,6 +52,7 @@ class EntityType(Enum):
     FORM_HISTORY = FormHistory
     DOCUMENT_HISTORY = DocumentHistory
     REPORT = AIReport
+    AUTOMATION = Automation
     MESSAGE_CONVERSATION = MessageConversation
     MESSAGE = Message
     MENTION_MARKER = MentionMarker

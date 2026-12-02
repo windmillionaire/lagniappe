@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, cast
 if TYPE_CHECKING:
     from lagniappe import Config
     from ..files.html import SafeHTML
+    from lagniappe.core.entities.file import File
     from lagniappe.core.entities.page import Page
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
@@ -16,7 +17,7 @@ from bs4 import BeautifulSoup
 
 from config.public_pages import normalize_public_page_settings
 from lagniappe import CONFIG
-from lagniappe.core.definitions import Fetch
+from lagniappe.core.definitions import Fetch, FetchReason
 from lagniappe.core.definitions.manual import MANUAL_SECTIONS
 from lagniappe.core.entities import Entities
 from lagniappe.core.exceptions import capture
@@ -37,6 +38,8 @@ SITEMAP_URL_LIMIT = 50_000
 PUBLIC_DIRECTORY_SCHEMA = 1
 PUBLIC_DIRECTORY_FALLBACK_ID = "public-pages"
 PUBLIC_DIRECTORY_FALLBACK_NAME = "Public Pages"
+PUBLIC_FILES_DIRECTORY_FALLBACK_ID = "public-files"
+PUBLIC_FILES_DIRECTORY_FALLBACK_NAME = "Public Files"
 MAX_PUBLIC_IMAGE_ALT = 500
 
 
@@ -216,6 +219,43 @@ def metadata(page: Page, *, canonical_url: str, site_image_url: str, public_imag
     }
 
 
+def file_metadata(
+    file: File,
+    *,
+    canonical_url: str,
+    site_image_url: str,
+    public_content_url: str,
+    indexing: bool,
+) -> dict[str, object]:
+    """Build privacy-safe canonical, robots, Open Graph, and Twitter metadata for a public File."""
+    settings = normalize_public_settings(file.public_settings)
+    title = settings["title"] or file.name or file.filename or "Public File"
+    summary = (file.summary or "").strip()[:300].strip()
+    description = settings["description"] or summary or f"Public file: {title}"
+    is_image = bool(file.properties.file.image)
+    image = public_content_url if is_image else site_image_url
+    image_alt = (
+        f"Preview for {title}" if is_image else f"{CONFIG.APP_NAME} site image"
+    )
+    return {
+        "canonical_url": canonical_url,
+        "title": title,
+        "description": description,
+        "robots": (
+            "index, follow"
+            if indexing and settings["allow_indexing"]
+            else "noindex, follow"
+        ),
+        "site_name": CONFIG.APP_NAME,
+        "image": image,
+        "image_alt": image_alt,
+        "image_type": file.mimetype if is_image else "image/png",
+        "image_width": None if is_image else 512,
+        "image_height": None if is_image else 512,
+        "twitter_card": "summary_large_image" if is_image else "summary",
+    }
+
+
 def _manual_path(section):
     key = section["key"]
     return "/manual/" if key == "overview" else f"/manual/{key}"
@@ -225,11 +265,13 @@ def manual_metadata(section: Mapping[str, str], *, indexing: bool, app_name: str
     """Build public-safe search metadata for one full manual section."""
     path = _manual_path(section)
     name = section["name"]
+    template = section.get("description") or f"Read the {name} section of the {{app_name}} manual."
+    description = template.format(app_name=app_name)
     return {
         "path": path,
         "canonical_url": absolute_url(path),
         "title": f"{name} — {app_name} Manual",
-        "description": f"Read the {name} section of the {app_name} manual.",
+        "description": description,
         "robots": "index, follow" if indexing else "noindex, follow",
     }
 
@@ -262,6 +304,7 @@ def robots_text(indexing: bool, *, sitemap_url: str, public_manual: bool = False
         "Disallow: /",
         "Allow: /public/",
         "Allow: /pages/public/",
+        "Allow: /files/public/",
         "Allow: /style.css",
         "Allow: /script.js",
         "Allow: /chunks/",
@@ -334,6 +377,7 @@ def public_directory_snapshot() -> DirectorySnapshot:
             or not getattr(page, "active", False)
             or not page.is_public
             or not settings["allow_indexing"]
+            or bool(getattr(page, "restricted_to", None))
         ):
             continue
         page = cast("Page", page)
@@ -363,15 +407,77 @@ def public_directory_snapshot() -> DirectorySnapshot:
                 "pages": [],
             },
         )
-        entry: DirectoryPage = {
+        page_entry: DirectoryPage = {
             "path": f"/pages/public/{public_id}",
             "title": settings["title"] or page.name or "",
             # Directory cards never derive an excerpt from document content.
             "description": settings["description"],
         }
         if settings["directory_order"] is not None:
-            entry["order"] = settings["directory_order"]
-        group["pages"].append(entry)
+            page_entry["order"] = settings["directory_order"]
+        group["pages"].append(page_entry)
+
+    file_rows = database_get.discoverable_file_rows()
+    files = (
+        Entities.fetch(
+            *file_rows,
+            request=Fetch.nested(
+                because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION
+            ),
+        )
+        if file_rows
+        else []
+    )
+    for file_entity in files:
+        settings = normalize_public_settings(
+            getattr(file_entity, "public_settings", None)
+        )
+        if (
+            getattr(file_entity, "entity_kind", None) != "file"
+            or not getattr(file_entity, "active", False)
+            or not file_entity.is_public
+            or not getattr(file_entity, "is_publishable", False)
+            or not settings["allow_indexing"]
+            or bool(getattr(file_entity, "restricted_to", None))
+        ):
+            continue
+        file_entity = cast("File", file_entity)
+        public_id = file_entity.db.get("public_id")
+        if not public_id:
+            continue
+
+        owner_page = file_entity.owner_page
+        selected_key = settings["directory_category"]
+        selected = next(
+            (
+                category
+                for category in (owner_page.categories if owner_page else ())
+                if selected_key and category.urlsafe_key == selected_key
+            ),
+            None,
+        )
+        group_id = (
+            f"category:{selected.urlsafe_key}"
+            if selected
+            else PUBLIC_FILES_DIRECTORY_FALLBACK_ID
+        )
+        group = groups.setdefault(
+            group_id,
+            {
+                "id": group_id,
+                "name": (selected.name if selected else None)
+                or PUBLIC_FILES_DIRECTORY_FALLBACK_NAME,
+                "pages": [],
+            },
+        )
+        file_entry: DirectoryPage = {
+            "path": f"/files/public/{public_id}",
+            "title": settings["title"] or file_entity.name or "",
+            "description": settings["description"],
+        }
+        if settings["directory_order"] is not None:
+            file_entry["order"] = settings["directory_order"]
+        group["pages"].append(file_entry)
 
     for group in groups.values():
         group["pages"].sort(key=directory_page_sort_key)

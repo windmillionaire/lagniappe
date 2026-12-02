@@ -50,7 +50,10 @@ test("test_sentry_build_uses_package_release_and_requires_upload_token", () => {
 	);
 
 	const rollupConfig = readFileSync("./build/rollup.config.mjs", "utf8");
-	assert.match(rollupConfig, /resolveSentryBuild\(settings, packageMetadata\)/);
+	assert.match(
+		rollupConfig,
+		/resolveSentryBuild\(readBuildSettings\(\), packageMetadata\)/,
+	);
 	assert.match(rollupConfig, /name: sentry\.release/);
 	assert.doesNotMatch(rollupConfig, /name: settings\.VERSION/);
 });
@@ -65,6 +68,7 @@ test("test_frontend_entries_and_startup_budget_contract", () => {
 	assert.deepEqual(Object.keys(VIEW_ENTRIES).sort(), [
 		"admin",
 		"analytics",
+		"automation",
 		"builder",
 		"file",
 		"help",
@@ -126,6 +130,27 @@ test("test_frontend_entries_and_startup_budget_contract", () => {
 	const oversized = structuredClone(bundle);
 	oversized["script.js"].code = "x".repeat(STARTUP_BUDGETS.main + 1);
 	assert.throws(() => validateStartupBudgets(oversized), /main boot closure/);
+
+	const pageBudget = structuredClone(bundle);
+	const page = pageBudget["chunks/views/page.js"];
+	page.code = "x".repeat(
+		STARTUP_BUDGETS.page - bundle["script.js"].code.length,
+	);
+	validateStartupBudgets(pageBudget);
+	page.code += "x";
+	assert.throws(
+		() => validateStartupBudgets(pageBudget),
+		/main \+ Core view page/,
+	);
+
+	const otherCore = structuredClone(bundle);
+	otherCore["chunks/views/home.js"].code = "x".repeat(
+		STARTUP_BUDGETS.core - bundle["script.js"].code.length + 1,
+	);
+	assert.throws(
+		() => validateStartupBudgets(otherCore),
+		/main \+ Core view home/,
+	);
 
 	for (const extension of [".mjs", ".ts", ".mts"]) {
 		const forbidden = structuredClone(bundle);
@@ -198,7 +223,7 @@ test("test_templates_preload_registered_view_and_interaction_foundations", () =>
 	);
 	assert.match(
 		base,
-		/view_entry in \['project', 'page', 'file', 'admin'\][\s\S]*\/chunks\/entity-foundation\.js\?v=\{\{ CONFIG\.BUILD_ID \}\}/,
+		/view_entry in \['project', 'page', 'file', 'admin', 'automation'\][\s\S]*\/chunks\/entity-foundation\.js\?v=\{\{ CONFIG\.BUILD_ID \}\}/,
 	);
 	assert.match(
 		base,
@@ -244,6 +269,7 @@ test("test_templates_preload_registered_view_and_interaction_foundations", () =>
 test("test_interaction_preloads_have_stable_manual_chunks", () => {
 	const root = "/checkout/src/script/";
 	for (const module of [
+		"generated/endpoints.ts",
 		"shared/endpoints.ts",
 		"shared/errors.ts",
 		"shared/notificationState.ts",

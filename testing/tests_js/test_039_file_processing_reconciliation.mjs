@@ -109,6 +109,11 @@ test("test_file_view_shows_extract_reload_only_for_matching_unmounted_text", asy
 			"../../src/script/views/base/entity.ts": { default: class {} },
 		},
 	);
+	assert.equal(
+		Object.hasOwn(FileView.prototype, "_handleClick"),
+		false,
+		"FileView must not shadow ShellView._handleClick and break tab switching",
+	);
 	const notice = { dataset: { visible: "false" } };
 	let hasTextTab = false;
 	const flashes = [];

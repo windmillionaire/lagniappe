@@ -45,10 +45,10 @@
           <div class="space-y-4">
             {% for group in groups if group.pages %}
               <details class="group overflow-hidden rounded-md bg-white outline outline-base-light/50">
-                <summary class="flex cursor-pointer list-none items-center gap-3 px-4 py-3 font-semibold text-base-dark hover:bg-page-bg focus-visible:outline-2 focus-visible:outline-page-default">
+                <summary class="{{ styles.disclosure.summary }} px-4 py-3 font-semibold text-base-dark hover:bg-page-bg focus-visible:outline-2 focus-visible:outline-page-default">
                   <span class="flex-1">{{ group.name }}</span>
                   <span class="text-sm font-normal text-base-medium">{{ group.pages|length }} {{ 'page' if group.pages|length == 1 else 'pages' }}</span>
-                  <span aria-hidden="true" class="text-xl leading-none text-page-default transition-transform group-open:rotate-45">+</span>
+                  {{ render_icon("down", styles.disclosure.chevron) }}
                 </summary>
                 <ul class="divide-y divide-base-light/50 border-t border-base-light/50">
                   {% for page in group.pages %}
@@ -67,9 +67,17 @@
         {% else %}
           <section class="rounded-md border border-dashed border-base-light bg-base-bg px-6 py-12 text-center">
             <h2 class="text-xl font-semibold text-base-dark">No public pages yet</h2>
-            <p class="mx-auto mt-2 max-w-lg text-base-medium">There is nothing in the public directory right now. Sign in to access the rest of the site.</p>
-            <a class="action-button mt-6 inline-flex rounded-md bg-page-default px-3 py-1.5 text-sm font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-default"
-               href="{{ login_url }}">Sign in</a>
+            {% if current_user.is_authenticated %}
+              <p class="mx-auto mt-2 max-w-lg text-base-medium">There is nothing in the public directory right now.</p>
+              <a data-kind="page"
+                 class="action-button mt-6 inline-flex min-h-9 items-center rounded-md bg-page-default px-4 py-1.5 text-sm font-semibold text-white hover:bg-page-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-default"
+                 href="{{ url_for('home.home_page') }}">Go to Home</a>
+            {% else %}
+              <p class="mx-auto mt-2 max-w-lg text-base-medium">There is nothing in the public directory right now. Sign in to access the rest of the site.</p>
+              <a data-kind="page"
+                 class="action-button mt-6 inline-flex min-h-9 items-center rounded-md bg-page-default px-4 py-1.5 text-sm font-semibold text-white hover:bg-page-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-default"
+                 href="{{ login_url }}">Sign in</a>
+            {% endif %}
           </section>
         {% endif %}
       </div>

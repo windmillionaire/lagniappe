@@ -129,7 +129,7 @@ Several names share a class or act as reserved variants.
 | Saved views and activity | `FILTER`, `CONDITION`, `NOTE`, `NOTIFICATION`. |
 | History | `TASK_HISTORY`, `FORM_HISTORY`, `DOCUMENT_HISTORY`. |
 | Communication | `MESSAGE_CONVERSATION`, `MESSAGE`, `MENTION_MARKER`. |
-| AI and background work | `REPORT`, `DEFERRED_JOB`, `DEFERRED_JOB_LOCK`. |
+| AI and background work | `REPORT`, `AUTOMATION`, `DEFERRED_JOB`, `DEFERRED_JOB_LOCK`. |
 | Virtual root | `HOME`. |
 
 `MODEL` maps to `ModelTask`, `GROUP` maps to `UserGroup`, and `JOB` names map

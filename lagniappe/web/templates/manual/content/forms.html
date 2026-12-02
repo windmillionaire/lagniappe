@@ -1,5 +1,6 @@
-{% from "manual/macros.html" import heading, subheading, card, callout, concept, nav_buttons %}
+{% from "manual/macros.html" import chapter_header, heading, subheading, card, callout, concept, nav_buttons %}
 <div class="space-y-6">
+  {{ chapter_header("Forms", icon="form", kind="form") }}
   {% call card() %}
     <p class="text-base-medium text-lg leading-relaxed mb-3">
       Forms are the schema layer in Lagniappe. They define what fields a page or
@@ -15,7 +16,7 @@
 
   {{ heading("What Forms Are For", icon="form", kind="form") }}
   {% call card() %}
-    <ul class="text-base-medium space-y-2">
+    <ul class="list-disc pl-5 text-base-medium space-y-2">
       <li><strong>Data entry:</strong> fields for text, numbers, dates, selects, checkboxes, tables, locations, links, signatures, HTML blocks, and more.</li>
       <li><strong>Tables:</strong> form fields can become sortable or filterable columns.</li>
       <li><strong>Content types:</strong> different forms let one category hold several related record types.</li>
@@ -29,7 +30,7 @@
     <p class="text-base-medium mb-3">
       A "Properties" category might contain pages with different forms:
     </p>
-    <ul class="text-base-medium space-y-1 mb-3">
+    <ul class="list-disc pl-5 text-base-medium space-y-1 mb-3">
       <li><strong>Property</strong> — address, owner, insurance renewal, tax parcel</li>
       <li><strong>Vendor</strong> — trade, phone, rate, documents</li>
       <li><strong>Lease</strong> — tenant, start date, deposit, renewal terms</li>
@@ -43,10 +44,13 @@
   {{ heading("Building Forms") }}
   {% call card() %}
     <p class="text-base-medium mb-3">
-      Forms can be built by hand in the form builder or generated from a
-      description with AI. AI is great for getting a first draft on the page;
-      it is worth a quick pass over field types, labels, required fields, and
-      permissions before using the form for important data.
+      Forms can be built by hand in the desktop form builder or generated from a
+      description via <strong>Form settings → Generate</strong> when AI is available.
+      You can rename a form inline, step through changes with <strong>Undo</strong>
+      and <strong>Redo</strong>, test rules safely with <strong>Preview</strong>, and
+      follow the <strong>Saved</strong> / <strong>Save</strong> indicator in the builder header.
+      AI is great for getting a first draft on the page; it is worth a quick pass over
+      field types, labels, required fields, and permissions before using the form for important data.
     </p>
     {% call callout("tip", False) %}
       A reused form affects every page or task attached to it. Renaming a
@@ -62,7 +66,7 @@
     <p class="text-base-medium mb-3">
       A few situations where forms are not always the perfect fit:
     </p>
-    <ul class="text-base-medium space-y-2">
+    <ul class="list-disc pl-5 text-base-medium space-y-2">
       <li>Deeply relational data is often happier in a dedicated database.</li>
       <li>Very spreadsheet-heavy workflows can feel a bit constrained.</li>
       <li>A long list of nearly identical forms can make search and filtering harder to reason about.</li>

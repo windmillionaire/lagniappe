@@ -512,6 +512,12 @@ export class EditWatcher {
 		return this._reconciler.resolveRevision(marker, choice);
 	}
 
+	handleActionClick(button: HTMLButtonElement) {
+		const marker = button.closest<RevisionMarker>("[lp-edited-marker]");
+		if (!marker) return Promise.resolve();
+		return this._reconciler._activateAction(marker, button);
+	}
+
 	_entityUpdated(event: CustomEvent<EntityRevision>) {
 		this.acknowledge(event.detail);
 	}

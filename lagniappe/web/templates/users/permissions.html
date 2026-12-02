@@ -1,53 +1,82 @@
-{% macro levels(config, entry=None) %}
+{% set _level_labels = {
+  'FALSE': 'Off',
+  'TRUE': 'On',
+  'NONE': 'None',
+  'VIEW': 'View',
+  'ASSIGN': 'Assign',
+  'EDIT': 'Edit',
+  'PUBLISH': 'Publish',
+  'DELETE': 'Delete',
+  'CREATE': 'Create',
+} %}
+
+{% macro levels(config, entry=None, classes="") %}
   {% set selected = entry.level if entry and entry.level else config.levels[0] %}
   {% set selected = 'NONE' if selected == 'RESTRICTED' else selected %}
-  <fieldset class="{{ styles.radio.fieldset.row }} min-w-0 flex-1 flex-wrap">
+  <fieldset class="{{ styles.permissions.seg }}{% if classes %} {{ classes }}{% endif %}">
     {% for level in config.levels %}
-      <label data-role="label" class="{{ styles.radio.label }}">
+      <label data-role="label" class="{{ styles.permissions.segOption }}">
         <input type="radio"
                {% if entry %}name="{{ entry.id or entry.name }}"{% endif %}
                value="{{ level }}"
                {% if selected == level %}checked{% endif %}
-               class="{{ styles.radio.default }} order-first">
-        <span>{{ level }}</span>
+               class="{{ styles.permissions.srInput }}">
+        <span>{{ _level_labels.get(level, level|title) }}</span>
       </label>
     {% endfor %}
   </fieldset>
 {% endmacro %}
 
 {% macro specific_permission(config, entry=None) %}
-  <li class="flex flex-row flex-wrap items-center gap-x-4 gap-y-2">
-    <label data-role="label" class="{{ styles.checkbox.label }}">
-      <div class="{{ styles.checkbox.container }} order-first">
-        <input type="checkbox" checked data-role="remove-permission" class="{{ styles.checkbox.default }}">
-        {{ render_icon('check', styles.checkbox.icon) }}
-      </div>
-      <span data-role="permission-name">{{ (entry.label or entry.name) if entry else '' }}</span>
-    </label>
-    {{ levels(config, entry) }}
+  {% set entry_name = (entry.label or entry.name) if entry else '' %}
+  <li class="{{ styles.permissions.row }}">
+    <span data-role="permission-name"
+          class="order-1 min-w-0 flex-1 truncate text-sm font-medium text-base-dark sm:w-48 sm:flex-none sm:shrink-0">{{ entry_name }}</span>
+    {{ levels(config, entry, "order-3 w-full sm:order-2 sm:w-auto") }}
+    <button type="button"
+            data-role="remove-permission"
+            data-kind="delete"
+            aria-label="Remove {{ entry_name or 'permission' }}"
+            title="Remove"
+            class="{{ styles.permissions.remove }}">
+      {{ render_icon("close", "icon-sm") }}
+    </button>
   </li>
 {% endmacro %}
 
 {% macro sections(configs) %}
-  <div data-form-control="permission-sections" class="flex flex-col gap-4">
+  <div data-form-control="permission-sections"
+       class="{{ styles.permissions.root }}">
     {% for name in ['public', 'models', 'forms', 'users', 'groups', 'categories', 'projects', 'pages'] %}
       {% set config = configs.get(name) %}
       {% if config %}
-        <div data-section="{{ name }}" data-kind="{{ config.kind or 'default' }}"
-             class="w-full rounded-md pt-2 pb-3 px-3 outline-1 bg-slate-100 outline-user-default">
-          <h3 class="text-lg font-bold text-base-dark mb-3">{{ config.title }}</h3>
+        <div data-section="{{ name }}"
+             data-kind="{{ config.kind or 'default' }}"
+             class="{{ styles.permissions.section.scoped if config.select else styles.permissions.section.global }}">
+          <div class="flex flex-col gap-0.5{% if not config.select %} sm:w-52 sm:shrink-0{% endif %}">
+            <h3 class="{{ styles.permissions.heading }}">
+              <span class="{{ styles.permissions.dot }}" aria-hidden="true"></span>
+              <span>{{ config.title }}</span>
+            </h3>
+            {% if config.description %}
+              <p class="pl-4 text-xs leading-snug text-base-medium">{{ config.description }}</p>
+            {% endif %}
+          </div>
           {% if config.select %}
-            <input type="text" data-role="permission-picker"
-                   name="{{ config.select.id }}" data-index="{{ config.select.index }}"
+            <input type="text"
+                   data-role="permission-picker"
+                   name="{{ config.select.id }}"
+                   data-index="{{ config.select.index }}"
                    data-kind="{{ config.select.kind }}"
                    data-placeholder="{{ config.select.placeholder }}"
-                   placeholder="{{ config.select.placeholder }}" class="{{ styles.input }}">
-            <ul data-role="permission-list" class="flex flex-col gap-2 empty:hidden mt-4">
+                   placeholder="{{ config.select.placeholder }}"
+                   class="{{ styles.input }}">
+            <ul data-role="permission-list" class="mt-0.5 flex flex-col gap-2 empty:hidden">
               {% for entry in config.permissions %}{{ specific_permission(config, entry) }}{% endfor %}
             </ul>
             <template>{{ specific_permission(config) }}</template>
           {% else %}
-            {{ levels(config, config.permission) }}
+            {{ levels(config, config.permission, "w-full sm:w-auto") }}
           {% endif %}
         </div>
       {% endif %}

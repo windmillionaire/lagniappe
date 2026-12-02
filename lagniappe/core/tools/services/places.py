@@ -17,6 +17,7 @@ from ... import exceptions
 from ..http import (
     PLACES_AUTOCOMPLETE_POLICY,
     PLACES_DETAILS_POLICY,
+    PLACES_NEARBY_POLICY,
     request_trusted_content,
 )
 
@@ -74,7 +75,16 @@ def normalize_location_coordinates(value: object) -> dict[str, float] | None:
     return {"latitude": latitude, "longitude": longitude}
 
 
-def _request_places_json(method, path, *, operation, policy, params=None, data=None):
+def _request_places_json(
+    method,
+    path,
+    *,
+    operation,
+    policy,
+    params=None,
+    data=None,
+    field_mask: str | None = None,
+):
     status = None
     try:
         access_token = get_places_access_token()
@@ -82,6 +92,8 @@ def _request_places_json(method, path, *, operation, policy, params=None, data=N
             "Authorization": f"Bearer {access_token}",
             "Content-Type": "application/json",
         }
+        if field_mask:
+            headers["X-Goog-FieldMask"] = field_mask
         result = request_trusted_content(
             method,
             path,
@@ -368,5 +380,233 @@ def search_places(query: str | None) -> list[dict[str, str]]:
         full_text = prediction_text.get("text")
         if place_id and full_text:
             results.append({"id": place_id, "name": full_text})
+
+    return results
+
+
+def _haversine_meters(
+    lat1: float, lon1: float, lat2: float, lon2: float
+) -> int:
+    earth_radius_m = 6371000.0
+    phi1 = math.radians(lat1)
+    phi2 = math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dlambda = math.radians(lon2 - lon1)
+    a = (
+        math.sin(dphi / 2.0) ** 2
+        + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2.0) ** 2
+    )
+    return int(round(2.0 * earth_radius_m * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))))
+
+
+PUBLIC_NEARBY_PLACE_TYPES: tuple[str, ...] = (
+    # Food & drink
+    "restaurant",
+    "cafe",
+    "coffee_shop",
+    "bakery",
+    "bar",
+    "ice_cream_shop",
+    # Parks, outdoors & landmarks
+    "park",
+    "national_park",
+    "garden",
+    "plaza",
+    "hiking_area",
+    "playground",
+    "dog_park",
+    "botanical_garden",
+    "historical_landmark",
+    "cultural_landmark",
+    "tourist_attraction",
+    # Culture & entertainment
+    "museum",
+    "art_gallery",
+    "library",
+    "movie_theater",
+    "performing_arts_theater",
+    "zoo",
+    "aquarium",
+    # Shopping & retail
+    "shopping_mall",
+    "book_store",
+    "grocery_store",
+    "supermarket",
+    "convenience_store",
+    "market",
+    "liquor_store",
+    "gift_shop",
+    "clothing_store",
+    "hardware_store",
+    "home_goods_store",
+    "pet_store",
+    "sporting_goods_store",
+    "department_store",
+    "pharmacy",
+    # Sports, lodging, community & transit
+    "gym",
+    "stadium",
+    "hotel",
+    "place_of_worship",
+    "transit_station",
+)
+
+
+_NEARBY_FIELD_MASK = (
+    "places.id,places.displayName,places.formattedAddress,"
+    "places.primaryTypeDisplayName,places.types,places.location,"
+    "places.websiteUri"
+)
+
+
+def _fetch_nearby_places_raw(
+    coords: dict[str, float],
+    *,
+    radius_meters: float,
+    max_results: int,
+    included_types: tuple[str, ...] | None = None,
+) -> list[dict[str, object]]:
+    body: dict[str, object] = {
+        "maxResultCount": max_results,
+        "rankPreference": "DISTANCE",
+        "locationRestriction": {
+            "circle": {
+                "center": coords,
+                "radius": radius_meters,
+            }
+        },
+    }
+    if included_types:
+        body["includedTypes"] = list(included_types)
+    payload = _request_places_json(
+        "POST",
+        "v1/places:searchNearby",
+        operation="search_nearby_places",
+        policy=PLACES_NEARBY_POLICY,
+        field_mask=_NEARBY_FIELD_MASK,
+        data=body,
+    )
+    if payload is None:
+        return []
+    raw_places = payload.get("places", [])
+    if not isinstance(raw_places, list):
+        _capture_contract_failure("search_nearby_places", "POST")
+        return []
+    return [item for item in raw_places if isinstance(item, dict)]
+
+
+def _fetch_nearby_places_by_text(
+    coords: dict[str, float],
+    *,
+    query: str,
+    radius_meters: float,
+    max_results: int,
+) -> list[dict[str, object]]:
+    body: dict[str, object] = {
+        "textQuery": query,
+        "maxResultCount": max_results,
+        "rankPreference": "DISTANCE",
+        "locationBias": {
+            "circle": {
+                "center": coords,
+                "radius": max(250.0, radius_meters),
+            }
+        },
+    }
+    payload = _request_places_json(
+        "POST",
+        "v1/places:searchText",
+        operation="search_nearby_places_text",
+        policy=PLACES_NEARBY_POLICY,
+        field_mask=_NEARBY_FIELD_MASK,
+        data=body,
+    )
+    if payload is None:
+        return []
+    raw_places = payload.get("places", [])
+    if not isinstance(raw_places, list):
+        _capture_contract_failure("search_nearby_places_text", "POST")
+        return []
+    return [item for item in raw_places if isinstance(item, dict)]
+
+
+def search_nearby_places(
+    latitude: float,
+    longitude: float,
+    *,
+    radius_meters: float = 150.0,
+    max_results: int = 5,
+    query: str | None = None,
+) -> list[dict[str, object]]:
+    """Find the closest places around GPS coordinates using Places API (New)."""
+    coords = normalize_location_coordinates(
+        {"latitude": latitude, "longitude": longitude}
+    )
+    if not coords:
+        return []
+
+    clamped_radius = max(25.0, min(1500.0, float(radius_meters)))
+    clamped_max = max(1, min(10, int(max_results)))
+    cleaned_query = str(query or "").strip()[:120]
+    if cleaned_query:
+        raw_places = _fetch_nearby_places_by_text(
+            coords,
+            query=cleaned_query,
+            radius_meters=clamped_radius,
+            max_results=clamped_max,
+        )
+    else:
+        raw_places = _fetch_nearby_places_raw(
+            coords,
+            radius_meters=clamped_radius,
+            max_results=clamped_max,
+            included_types=PUBLIC_NEARBY_PLACE_TYPES,
+        )
+        if not raw_places:
+            raw_places = _fetch_nearby_places_raw(
+                coords,
+                radius_meters=clamped_radius,
+                max_results=clamped_max,
+            )
+
+    results: list[dict[str, object]] = []
+    for item in raw_places:
+        display_name = item.get("displayName")
+        name = (
+            str(display_name.get("text") or "").strip()
+            if isinstance(display_name, dict)
+            else ""
+        )
+        address = str(item.get("formattedAddress") or "").strip()
+        if not name and not address:
+            continue
+        primary_type_obj = item.get("primaryTypeDisplayName")
+        primary_type = (
+            str(primary_type_obj.get("text") or "").strip()
+            if isinstance(primary_type_obj, dict)
+            else ""
+        )
+        place_loc = normalize_location_coordinates(item.get("location"))
+        distance_m = (
+            _haversine_meters(
+                coords["latitude"],
+                coords["longitude"],
+                place_loc["latitude"],
+                place_loc["longitude"],
+            )
+            if place_loc
+            else None
+        )
+        entry: dict[str, object] = {
+            "id": str(item.get("id") or ""),
+            "name": name or address,
+            "address": address,
+            "primary_type": primary_type,
+            "distance_m": distance_m,
+            "website": str(item.get("websiteUri") or "").strip(),
+            "latitude": place_loc["latitude"] if place_loc else coords["latitude"],
+            "longitude": place_loc["longitude"] if place_loc else coords["longitude"],
+        }
+        results.append(entry)
 
     return results

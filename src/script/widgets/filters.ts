@@ -404,15 +404,15 @@ export class Filters {
 
 	_clearMessages() {
 		this.feedback.dataset.visible = "false";
-		this.feedback.innerHTML = "";
+		this.feedback.replaceChildren();
 		this.error.dataset.visible = "false";
-		this.error.innerHTML = "";
+		this.error.replaceChildren();
 	}
 
 	_cleanupFormConditions() {
 		this._formSelect?.destroy();
 		this._formSelect = null;
-		this.formConditions.innerHTML = "";
+		this.formConditions.replaceChildren();
 		this.formConditions.dataset.visible = "false";
 		this._clearMessages();
 	}
@@ -421,7 +421,7 @@ export class Filters {
 		this._optionSelect?.destroy();
 		this._optionSelect = null;
 		this.options.dataset.visible = "false";
-		this.options.innerHTML = "";
+		this.options.replaceChildren();
 		this._clearMessages();
 
 		const results = this.component.widgets.FilterResults;
@@ -437,7 +437,7 @@ export class Filters {
 	reset() {
 		this._cleanup();
 		this._cleanupFormConditions();
-		this.filters.innerHTML = "";
+		this.filters.replaceChildren();
 		this.filters.dataset.visible = "false";
 		this._entitySelect?.clear();
 	}

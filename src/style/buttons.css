@@ -39,15 +39,57 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
+	&:not(:disabled):focus-visible {
+		background-color: var(--kind-dark);
+		outline-style: solid;
+		outline-color: var(--kind-dark);
+		outline-width: 2px;
+		outline-offset: 2px;
+	}
+
 	@media (min-width: 640px) {
-		&:hover,
-		&:focus {
+		&:not(:disabled):hover,
+		&:not(:disabled):focus {
 			background-color: var(--kind-dark);
 			outline-style: solid;
 			outline-color: var(--kind-dark);
 			outline-width: 2px;
 			outline-offset: 2px;
 		}
+	}
+	&:disabled {
+		background-color: var(--color-base-bg);
+		color: var(--color-base-default);
+		border: 1px solid
+			color-mix(in oklch, var(--color-base-light) 55%, transparent);
+		box-shadow: none;
+		opacity: 0.85;
+		cursor: not-allowed;
+	}
+}
+
+/* @style button.autofill button.secondary */
+.action-button-secondary {
+	background-color: white;
+	color: var(--kind-default);
+	cursor: pointer;
+	outline: 1.5px solid var(--kind-default);
+	outline-offset: -1.5px;
+	transition:
+		background-color 100ms ease,
+		color 100ms ease,
+		outline-color 100ms ease;
+	&:hover,
+	&:focus-visible {
+		background-color: var(--kind-bg);
+		color: var(--kind-dark);
+		outline-color: var(--kind-dark);
+		outline-width: 2px;
+		outline-offset: -2px;
+	}
+	&:disabled {
+		opacity: 0.5;
+		pointer-events: none;
 	}
 }
 
@@ -70,7 +112,7 @@
 	}
 }
 
-/* @style nav.button nav.mobileButton nav.desktopButton toggle.container toggle.plain */
+/* @style nav.button nav.mobileButton toggle.container toggle.plain */
 .action-icon-button {
 	color: var(--kind-default);
 	display: inline-grid;
@@ -88,6 +130,7 @@
 		outline-style: solid;
 		outline-color: var(--kind-dark);
 		outline-width: 2px;
+		outline-offset: 2px;
 	}
 	@media (hover: hover) {
 		&:hover {
@@ -101,11 +144,91 @@
 	&[data-visible="false"] {
 		display: none;
 	}
+	@media (max-width: 639px) {
+		&[lp-control="star"],
+		&[lp-control="delete"],
+		&[data-role="saved-delete"],
+		&[data-role="delete"],
+		&[data-action="delete-notification"],
+		&[data-role="skip-action"],
+		&[data-role="menu-trigger"],
+		&[data-action="compose-message"],
+		&[lp-show],
+		&.mobile,
+		&:is(a) {
+			position: relative;
+			min-width: 1.75rem;
+			min-height: 1.75rem;
+			&::after {
+				content: "";
+				position: absolute;
+				inset: -0.25rem;
+			}
+		}
+		&[data-toggle="visibility"],
+		&[data-toggle="filter"] {
+			min-width: 2.25rem;
+			min-height: 2.25rem;
+		}
+	}
+}
+
+/* @style filterBar.savedDelete toggle.container builder.settings.toggle.container */
+.action-icon-button[lp-control="delete"],
+.action-icon-button[data-role="saved-delete"],
+.action-icon-button[data-role="delete"],
+.action-icon-button[data-action="delete-notification"],
+.action-icon-button[data-role="remove"][data-kind="delete"] {
+	color: var(--color-base-default);
+	opacity: 0.72;
+	@media (max-width: 639px) {
+		opacity: 0.85;
+	}
+	&:focus-visible {
+		color: var(--color-delete-default);
+		background-color: white;
+		outline-color: var(--color-delete-default);
+		opacity: 1;
+	}
+	@media (hover: hover) {
+		&:hover {
+			color: var(--color-delete-default);
+			background-color: white;
+			outline-color: var(--color-delete-default);
+			opacity: 1;
+		}
+	}
+}
+
+/* @style index.mobile.controls */
+#mobile-controls .action-icon-button {
+	width: 2.25rem;
+	height: 2.25rem;
+	border-radius: var(--radius-md);
+	&:hover {
+		background-color: color-mix(in oklch, white 70%, transparent);
+		outline: none;
+	}
+	&:focus-visible {
+		background-color: white;
+		outline: 2px solid var(--kind-light);
+		outline-offset: 0;
+	}
+	&[data-toggle="filter"] {
+		color: var(--color-base-medium);
+		&[data-expanded="true"],
+		&[data-active="true"] {
+			color: var(--kind-dark);
+			background-color: white;
+			box-shadow: var(--shadow-xs);
+			outline: 1px solid color-mix(in oklch, var(--kind-light) 70%, transparent);
+		}
+	}
 }
 
 /* @style nav.button */
 .action-icon-button[data-role="menu-trigger"] {
-	--action-offset-y: -0.125rem;
+	--action-offset-y: 0;
 }
 
 /* @style nav.button nav.mobileButton nav.desktopButton toggle.container toggle.plain */
@@ -113,24 +236,166 @@
 	grid-area: 1 / 1;
 }
 
-/* @style nav.button */
-[data-role="save-form"] > .icon {
-	visibility: hidden;
+/* @style form.header.controls */
+.header-controls:not(.task-control-group) > .action-icon-button,
+[lp-nav] [data-role="header"] > .action-icon-button {
+	position: relative;
+	block-size: 1.75rem;
+	inline-size: 1.75rem;
+	@media (hover: hover) {
+		&:hover {
+			background-color: rgb(0 0 0 / 0.05);
+			outline: none;
+		}
+	}
+	@media (max-width: 639px) {
+		&::after {
+			content: "";
+			position: absolute;
+			inset: -0.25rem;
+		}
+	}
+}
+
+/* @style builder.header.side */
+.builder-column-header .action-icon-button {
+	block-size: 1.75rem;
+	inline-size: 1.75rem;
+}
+
+/* @style builder.header.controls */
+.builder-header-controls {
+	& > [data-role="draft-history"][data-visible="true"] + .builder-preview-label,
+	& > .builder-save-button {
+		position: relative;
+		margin-left: 0.375rem;
+		&::before {
+			content: "";
+			position: absolute;
+			left: -0.5rem;
+			top: 50%;
+			transform: translateY(-50%);
+			width: 1px;
+			height: 1rem;
+			background-color: color-mix(
+				in oklch,
+				var(--color-base-medium) 40%,
+				transparent
+			);
+			pointer-events: none;
+		}
+	}
+}
+
+/* @style builder.switch.label */
+.builder-preview-label {
+	& > span {
+		line-height: 1;
+		transform: translateY(1px);
+	}
+	&:has(#preview-toggle[data-active="true"]) > span {
+		color: var(--color-form-default);
+	}
+}
+
+/* @style builder.save */
+.builder-save-button {
+	display: inline-grid;
+	grid-template-columns: auto auto;
+	column-gap: 0.25rem;
+	align-items: center;
+	padding-inline: 0.625rem;
+	&:focus-visible {
+		outline: 2px solid currentColor;
+		outline-offset: 2px;
+	}
+	&[data-visible="false"] {
+		display: none;
+	}
+	& > .builder-save-icon {
+		grid-area: 1 / 1;
+		display: inline-grid;
+		place-items: center;
+		& > .icon {
+			grid-area: 1 / 1;
+			visibility: hidden;
+		}
+	}
+	& > .builder-save-label {
+		grid-area: 1 / 2;
+		justify-self: center;
+		visibility: hidden;
+		line-height: 1;
+		transform: translateY(1px);
+	}
+	&[data-saved="true"]:not([aria-busy="true"]) {
+		color: var(--color-project-default);
+		cursor: default;
+		& > .builder-save-icon > [data-icon="builder.saved"] {
+			visibility: visible;
+		}
+		& > .builder-save-label[data-state="saved"] {
+			visibility: visible;
+		}
+	}
+	&[data-saved="false"]:not([aria-busy="true"]) {
+		background-color: var(--color-form-default);
+		color: white;
+		cursor: pointer;
+		box-shadow: var(--shadow-xs);
+		&:hover,
+		&:focus-visible {
+			background-color: var(--color-form-dark);
+			outline-color: var(--color-form-dark);
+		}
+		&[aria-disabled="true"] {
+			opacity: 0.5;
+			cursor: default;
+		}
+		& > .builder-save-icon > [data-icon="builder.unsaved"] {
+			visibility: visible;
+		}
+		& > .builder-save-label[data-state="unsaved"] {
+			visibility: visible;
+		}
+	}
+	&[aria-busy="true"] {
+		background-color: var(--color-base-bg);
+		color: var(--color-base-medium);
+		cursor: wait;
+		& > .builder-save-icon > [data-icon="spinner"] {
+			visibility: visible;
+		}
+		& > .builder-save-label[data-state="saving"] {
+			visibility: visible;
+		}
+	}
 }
 
 /* @style nav.button */
-[data-role="save-form"][aria-busy="true"] > [data-icon="spinner"],
-[data-role="save-form"][data-saved="true"]:not([aria-busy="true"])
-	> [data-icon="builder.saved"],
-[data-role="save-form"][data-saved="false"]:not([aria-busy="true"])
-	> [data-icon="builder.unsaved"] {
-	visibility: visible;
+[lp-menu="title"] > .action-icon-button[data-role="menu-trigger"] {
+	width: 1.5rem;
+	height: 1.5rem;
+	min-width: 1.5rem;
+	min-height: 1.5rem;
+	@media (max-width: 639px) {
+		&::after {
+			inset: -0.375rem;
+		}
+	}
 }
 
 /* @style task.home.snooze */
 .home-task-snooze {
 	outline: none;
 	position: relative;
+	@media (max-width: 639px) {
+		&::before {
+			content: "";
+			position: absolute;
+			inset: -0.375rem;
+		}
+	}
 }
 
 /* @style task.home.snooze */
@@ -141,7 +406,6 @@
 	outline: 2px solid currentColor;
 	pointer-events: none;
 	position: absolute;
-	transform: translateX(-1px);
 }
 
 /* @style checkbox.default */
@@ -158,5 +422,5 @@ button[data-role="expand"] > .icon {
 
 /* @style toggle.container toggle.plain */
 button[data-role="expand"][data-open="true"] > .icon {
-	transform: rotate(90deg);
+	transform: rotate(180deg);
 }

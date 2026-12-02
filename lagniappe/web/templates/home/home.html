@@ -8,10 +8,11 @@
 {% import 'home/projects.html' as project %}
 {% import 'home/categories.html' as category %}
 {% import 'home/tools.html' as tools %}
+{% import 'home/automations.html' as automations %}
 {% import 'home/tasks.html' as tasks %}
 {% import 'home/starred.html' as starred %}
 {% import 'home/notes.html' as notes %}
-{% import 'home/directory.html' as directory %}
+{% import 'home/starter.html' as starter %}
 
 {% macro links() %}
   <div class="{{ styles.home.section }}">
@@ -23,6 +24,7 @@
         <span>My Page</span>
       </span>
       <div data-visible="false" data-role="user-task-count"></div>
+      {{ render_icon("right", styles.home.linkIndicator) }}
     </a>
     <div id="starred"
          lp-component
@@ -33,6 +35,7 @@
       <button type="button"
               lp-show="starred:StarredList"
               data-toggle="true"
+              aria-expanded="false"
               class="{{ styles.home.listToggle }}">
         <span class="{{ styles.home.toggleLabel }}">
           {{ render_icon("star.home", styles.icon.default) }}
@@ -47,30 +50,13 @@
           {{ render_icon("spinner") }}
           <span class="sr-only">Loading</span>
         </span>
+        {{ render_icon("down", styles.home.expandIndicator) }}
       </button>
       <ul lp-load
           data-widget="StarredList"
           data-visible="false"
           data-route='{{ url_for("internal.get", kind="starred") }}'>
       </ul>
-    </div>
-    <div id="directory"
-         loaded
-         lp-component
-         data-open="false"
-         data-kind="page"
-         data-persistent="true"
-         class="{{ styles.home.component }}">
-      <button type="button"
-              lp-show="directory:DirectoryList"
-              data-toggle="true"
-              class="{{ styles.home.toggle }}">
-        <span class="{{ styles.home.toggleLabel }}">
-          {{ render_icon("directory", styles.icon.default) }}
-          <span>Directory</span>
-        </span>
-      </button>
-      {{ directory.list() }}
     </div>
     <a href='{{ url_for("manual.index") }}'
        data-kind="page"
@@ -79,6 +65,7 @@
         {{ render_icon("manual", styles.icon.default) }}
         <span>Manual</span>
       </span>
+      {{ render_icon("right", styles.home.linkIndicator) }}
     </a>
     {% if CONFIG.AI_ENABLED and not current_user.is_public %}
       <div id="tools"
@@ -92,6 +79,7 @@
           <button type="button"
                   lp-show="tools:ToolReportList"
                   data-toggle="true"
+                  aria-expanded="false"
                   class="{{ styles.home.listToggle }}">
             <span class="{{ styles.home.toggleLabel }}">
               {{ render_icon("generate", styles.icon.default) }}
@@ -104,13 +92,15 @@
               {{ render_icon("spinner") }}
               <span class="sr-only">Loading</span>
             </span>
+            {{ render_icon("down", styles.home.expandIndicator) }}
           </button>
           {% if current_user.access(AI.ASK) %}
+            {% set ai_create_label = "Create a Plan" if current_user.access(AI.CREATE) else "Ask AI" %}
             <button type="button"
                     lp-show="tools:CreateToolReport"
                     data-toggle="true"
-                    aria-label="Create a Plan"
-                    title="Create a Plan"
+                    aria-label="{{ ai_create_label }}"
+                    title="{{ ai_create_label }}"
                     class="{{ styles.home.create }}">{{ render_icon("plus", styles.icon.default) }}</button>
           {% endif %}
         </div>
@@ -123,6 +113,47 @@
             data-visible="false">
         </div>
       </div>
+      {% if current_user.access(AI.ASK) %}
+        <div id="automations"
+             lp-component
+             data-open="false"
+             data-kind="default"
+             data-persistent="true"
+             class="{{ styles.home.component }}">
+          <div class="flex flex-row gap-4">
+            <button type="button"
+                    lp-show="automations:AutomationList"
+                    data-toggle="true"
+                    aria-expanded="false"
+                    class="{{ styles.home.listToggle }}">
+              <span class="{{ styles.home.toggleLabel }}">
+                {{ render_icon("automations", styles.icon.default) }}
+                <span>{{ home.automations.label }}</span>
+              </span>
+              <span class="{{ styles.home.loading }}"
+                    aria-live="polite"
+                    data-role="list-loading"
+                    data-indicator="AutomationList">
+                {{ render_icon("spinner") }}
+                <span class="sr-only">Loading</span>
+              </span>
+              {{ render_icon("down", styles.home.expandIndicator) }}
+            </button>
+            <button type="button"
+                    lp-show="automations:CreateAutomation"
+                    data-toggle="true"
+                    aria-label="Create automation"
+                    title="Create automation"
+                    class="{{ styles.home.create }}">{{ render_icon("plus", styles.icon.default) }}</button>
+          </div>
+          {{ automations.create_automation() }}
+          <div lp-load
+               data-widget="AutomationList"
+               data-route='{{ url_for("internal.get", kind="automations") }}'
+               data-visible="false">
+          </div>
+        </div>
+      {% endif %}
     {% endif %}
   </div>
 {% endmacro %}
@@ -140,6 +171,7 @@
         <button type="button"
                 lp-show="pages:HomePageList"
                 data-toggle="true"
+                aria-expanded="false"
                 class="{{ styles.home.listToggle }}">
           <span class="{{ styles.home.toggleLabel }}">
             {{ render_icon("page", styles.icon.default) }}
@@ -152,6 +184,7 @@
             {{ render_icon("spinner") }}
             <span class="sr-only">Loading</span>
           </span>
+          {{ render_icon("down", styles.home.expandIndicator) }}
         </button>
         {% if can_create_pages %}
           <button type="button"
@@ -163,6 +196,23 @@
         {% endif %}
       </div>
       {% if can_create_pages %}{{ pages.create() }}{% endif %}
+      <div data-role="page-feedback"
+           data-kind="success"
+           data-visible="false"
+           role="status"
+           aria-live="polite"
+           class="{{ styles.home.taskFeedback }}">
+        {{ render_icon("success", styles.icon.default) }}
+        <span data-role="page-feedback-text" class="min-w-0 flex-1"></span>
+        <a href="#"
+           data-role="page-feedback-link"
+           class="{{ styles.home.taskFeedbackLink }}">Open page</a>
+        <button type="button"
+                data-role="dismiss-page-feedback"
+                aria-label="Dismiss"
+                title="Dismiss"
+                class="{{ styles.home.taskFeedbackDismiss }}">{{ render_icon("close") }}</button>
+      </div>
       <ul lp-load
           data-widget="HomePageList"
           data-route='{{ url_for("internal.get", kind="pages") }}'
@@ -181,10 +231,23 @@
         <button type="button"
                 lp-show="notes:HomeActivityList"
                 data-toggle="true"
+                aria-expanded="false"
                 class="{{ styles.home.listToggle }}">
           <span class="{{ styles.home.toggleLabel }}">
             {{ render_icon("notes", styles.icon.default) }}
             <span>Notes</span>
+          </span>
+          <span class="ml-auto inline-flex items-center gap-1.5 group-data-[loading=true]/list-toggle:hidden"
+                data-role="notes-indicator"
+                {% if not home.notes.list %}hidden{% endif %}>
+            <span data-role="notes-unread-dot"
+                  aria-label="New note"
+                  title="New note"
+                  class="size-2 shrink-0 rounded-full bg-note-default"
+                  hidden></span>
+            <span data-role="notes-count"
+                  aria-live="polite"
+                  class="font-bold text-kind-default tabular-nums">{{ home.notes.list|length }}</span>
           </span>
           <span class="{{ styles.home.loading }}"
                 aria-live="polite"
@@ -193,6 +256,7 @@
             {{ render_icon("spinner") }}
             <span class="sr-only">Loading</span>
           </span>
+          {{ render_icon("down", styles.home.expandIndicator) }}
         </button>
         <button type="button"
                 lp-show="notes:CreateNote"
@@ -215,6 +279,7 @@
         <button type="button"
                 lp-show="tasks:HomeTaskList"
                 data-toggle="true"
+                aria-expanded="false"
                 aria-busy="true"
                 disabled
                 class="{{ styles.home.toggle }}">
@@ -225,6 +290,7 @@
           <div class="{{ styles.home.count }}"
                aria-live="polite"
                data-role="task-count">...</div>
+          {{ render_icon("down", styles.home.expandIndicator) }}
         </button>
         <button type="button"
                 lp-show="tasks:CreateUserTask"
@@ -234,6 +300,23 @@
                 class="{{ styles.home.create }}">{{ render_icon("plus", styles.icon.default) }}</button>
       </div>
       {{ tasks.create() }}
+      <div data-role="task-feedback"
+           data-kind="success"
+           data-visible="false"
+           role="status"
+           aria-live="polite"
+           class="{{ styles.home.taskFeedback }}">
+        {{ render_icon("success", styles.icon.default) }}
+        <span data-role="task-feedback-text" class="min-w-0 flex-1"></span>
+        <a href='{{ url_for("pages.view", key=current_user.page.urlsafe_key, tab="tasks") }}'
+           data-role="task-feedback-link"
+           class="{{ styles.home.taskFeedbackLink }}">View on My Page</a>
+        <button type="button"
+                data-role="dismiss-task-feedback"
+                aria-label="Dismiss"
+                title="Dismiss"
+                class="{{ styles.home.taskFeedbackDismiss }}">{{ render_icon("close") }}</button>
+      </div>
       <ul lp-prefetch
           data-widget="HomeTaskList"
           data-route='{{ url_for("internal.get", kind="tasks") }}'
@@ -253,6 +336,7 @@
         <button type="button"
                 lp-show="projects:HomeProjectList"
                 data-toggle="true"
+                aria-expanded="false"
                 class="{{ styles.home.listToggle }}">
           <span class="{{ styles.home.toggleLabel }}">
             {{ render_icon("project", styles.icon.default) }}
@@ -265,6 +349,7 @@
             {{ render_icon("spinner") }}
             <span class="sr-only">Loading</span>
           </span>
+          {{ render_icon("down", styles.home.expandIndicator) }}
         </button>
         {% if Resource.PROJECT.allowed(Action.CREATE) %}
           <button type="button"
@@ -293,6 +378,7 @@
         <button type="button"
                 lp-show="categories:HomeCategoryList"
                 data-toggle="true"
+                aria-expanded="false"
                 class="{{ styles.home.listToggle }}">
           <span class="{{ styles.home.toggleLabel }}">
             {{ render_icon("category", styles.icon.default) }}
@@ -305,6 +391,7 @@
             {{ render_icon("spinner") }}
             <span class="sr-only">Loading</span>
           </span>
+          {{ render_icon("down", styles.home.expandIndicator) }}
         </button>
         {% if Resource.CATEGORY.allowed(Action.CREATE) %}
           <button type="button"
@@ -327,7 +414,11 @@
 {% endmacro %}
 
 {% macro main() %}
-  <div lp-view data-kind="home" class="{{ styles.home.view }}">
+  <div lp-view
+       data-kind="home"
+       data-user="{{ current_user.hash }}"
+       class="{{ styles.home.view }}">
+    {% if starter_welcome %}{{ starter.welcome(starter_welcome) }}{% endif %}
     <div class="{{ styles.home.column }}">{{ create() }}</div>
     <div class="{{ styles.home.column }}">{{ links() }}</div>
   </div>

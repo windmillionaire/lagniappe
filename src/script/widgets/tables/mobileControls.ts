@@ -4,13 +4,15 @@ import type { TableWidgets } from "./types.d.ts";
 import type { TableVisibilityToggle } from "./visibilityState.ts";
 
 interface MobileTableControlAttributes {
-	view: { elt: HTMLElement };
+	view: { elt: HTMLElement; mobile?: boolean };
 	component: ViewComponent & { widgets: TableWidgets };
+	visible?: boolean;
 }
 
 export class MobileTableControls {
 	declare view: MobileTableControlAttributes["view"];
 	declare component: MobileTableControlAttributes["component"];
+	declare visible?: boolean;
 
 	constructor(attributes: MobileTableControlAttributes) {
 		Object.assign(this, attributes);
@@ -23,14 +25,37 @@ export class MobileTableControls {
 	}
 
 	async init() {
-		await this.component.loadWidget("TableVisibility");
-		const visibility = this.component.widgets.TableVisibility;
-
-		this._syncVisibilityButtons(visibility?.visibleColumns ?? []);
+		await Promise.all([
+			this.component.loadWidget("TableVisibility"),
+			this.component.loadWidget("TableSorting"),
+		]);
+		this.sync();
 		this.target?.addEventListener("click", (e) => this._handleButtonClick(e));
 	}
 
+	sync() {
+		const visibility = this.component.widgets.TableVisibility;
+		const available = visibility
+			? new Set(visibility.availableColumns.map((column) => column.field))
+			: null;
+		if (available) {
+			this.target
+				?.querySelectorAll<HTMLElement>("[data-column]")
+				.forEach((row) => {
+					const column = row.dataset.column;
+					row.hidden = column !== undefined && !available.has(column);
+				});
+		}
+		this._syncVisibilityButtons(visibility?.visibleColumns ?? []);
+		const sorting = this.component.widgets.TableSorting;
+		if (sorting && !sorting.initialized) sorting.init?.();
+	}
+
 	postreconcile() {
+		if (this.target && this.visible !== undefined) {
+			this.target.dataset.visible = this.visible ? "true" : "false";
+		}
+		this.sync();
 		const sorting = this.component.widgets.TableSorting;
 		if (sorting?.initialized) sorting.refreshRows?.();
 	}
@@ -41,10 +66,9 @@ export class MobileTableControls {
 			.forEach((button) => {
 				const column =
 					button.closest<HTMLElement>("[data-column]")?.dataset.column;
-				button.dataset.active =
-					column !== undefined && visibleColumns.includes(column)
-						? "true"
-						: "false";
+				const active = column !== undefined && visibleColumns.includes(column);
+				button.dataset.active = active ? "true" : "false";
+				button.setAttribute("aria-pressed", active ? "true" : "false");
 			});
 	}
 
@@ -53,10 +77,10 @@ export class MobileTableControls {
 			e.target instanceof Element ? e.target.closest("button") : null;
 		if (!button) return;
 
-		const active = button.dataset.active === "false";
-		button.dataset.active = active ? "true" : "false";
-
 		if (button.matches("[data-toggle='visibility']")) {
+			const active = button.dataset.active === "false";
+			button.dataset.active = active ? "true" : "false";
+			button.setAttribute("aria-pressed", active ? "true" : "false");
 			this._dispatchVisibilityToggle(button, active);
 		} else if (button.matches("[data-toggle='filter']")) {
 			this._dispatchFilterToggle(button);

@@ -1,6 +1,7 @@
 import { primitives } from "../../elements/primitives.ts";
 import type { LoadedWidget } from "../../types/widgets.d.ts";
 import type ViewComponent from "../../views/base/component.ts";
+import { attachPopoverPositioning } from "./columnPopover.ts";
 import type { TableEditor } from "./editor.ts";
 import { type TableColumn, TableVisibilityState } from "./visibilityState.ts";
 
@@ -32,6 +33,11 @@ export class TableVisibility {
 	declare state: TableVisibilityState;
 	declare _ownsState: boolean;
 	declare _preservedEditor: TableEditor | null;
+	declare _popover: HTMLDivElement | null;
+	declare _list: HTMLDivElement | null;
+	declare _cleanupPopover: (() => void) | null;
+	declare _lastTrigger: HTMLElement | null;
+	declare _onTriggerClick: (event: MouseEvent) => void;
 
 	constructor(attributes: VisibilityAttributes) {
 		Object.assign(this, attributes);
@@ -58,11 +64,27 @@ export class TableVisibility {
 			});
 		this._ownsState = !this.view.TableVisibilityState;
 		this._preservedEditor = null;
+		this._popover = null;
+		this._list = null;
+		this._cleanupPopover = null;
+		this._lastTrigger = null;
+		this._onTriggerClick = (event: MouseEvent) => {
+			if (!(event.target instanceof Element)) return;
+			const trigger = event.target.closest<HTMLElement>(
+				`button[lp-show='${this.component.name}:TableVisibility']`,
+			);
+			if (trigger) this._lastTrigger = trigger;
+		};
 	}
 
 	init() {
 		this.state.init();
+		this.view?.elt?.addEventListener("click", this._onTriggerClick, true);
 		this._createController();
+	}
+
+	get availableColumns() {
+		return this.state.availableColumns;
 	}
 
 	get visibleColumns() {
@@ -73,6 +95,20 @@ export class TableVisibility {
 		this.state.toggle(column, visible);
 	}
 
+	syncColumns() {
+		if (!this._list) return;
+		this._renderColumns(this._list);
+	}
+
+	syncCheckboxes() {
+		const visibleColumns = this.visibleColumns;
+		this.target
+			.querySelectorAll<HTMLInputElement>("input[type='checkbox'][name]")
+			.forEach((checkbox) => {
+				checkbox.checked = visibleColumns.includes(checkbox.name);
+			});
+	}
+
 	/**
 	 * Keep quick edit active while the column picker is temporarily displayed.
 	 *
@@ -81,7 +117,39 @@ export class TableVisibility {
 		this._preservedEditor = editor;
 	}
 
+	_resolveAnchor(): HTMLElement | null {
+		const selector = `button[lp-show='${this.component.name}:TableVisibility']`;
+		const isVisible = (el: HTMLElement | null) => {
+			if (!el?.isConnected) return false;
+			if (el.offsetParent !== null) return true;
+			const rect = el.getBoundingClientRect?.();
+			return Boolean(rect && (rect.width > 0 || rect.height > 0));
+		};
+		if (isVisible(this._lastTrigger)) return this._lastTrigger;
+		const active =
+			document.activeElement instanceof HTMLElement
+				? document.activeElement.closest<HTMLElement>(selector)
+				: null;
+		if (isVisible(active)) return active;
+		const candidates = Array.from(
+			this.view?.elt?.querySelectorAll<HTMLElement>(selector) ?? [],
+		);
+		return candidates.find((el) => isVisible(el)) ?? candidates[0] ?? null;
+	}
+
 	postreconcile() {
+		this._cleanupPopover?.();
+		this._cleanupPopover = null;
+
+		if (this.visible && this._popover) {
+			this.syncColumns();
+			const anchor = this._resolveAnchor();
+			if (anchor) {
+				this._cleanupPopover = attachPopoverPositioning(anchor, this._popover);
+			}
+			return;
+		}
+
 		if (this.visible || !this._preservedEditor) return;
 
 		const editor = this._preservedEditor;
@@ -95,28 +163,28 @@ export class TableVisibility {
 
 	_createController() {
 		const cell = this.target.appendChild(document.createElement("td"));
-		cell.colSpan = this.component.elt.querySelectorAll("th").length;
-		cell.className = `p-3 border-t bg-kind-bg border-slate-300 group`;
+		cell.colSpan = Math.max(
+			1,
+			this.component.elt.querySelectorAll("th").length,
+		);
+		cell.className = "p-0 border-0";
 
-		const container = cell.appendChild(document.createElement("div"));
-		container.className = "flex flex-wrap gap-3";
+		const popover = cell.appendChild(document.createElement("div"));
+		popover.className = "table-visibility-popover";
+		popover.dataset.role = "columns-popover";
+		this._popover = popover;
 
-		const visibleColumns = this.visibleColumns;
+		const heading = popover.appendChild(document.createElement("div"));
+		heading.className =
+			"mb-2 text-xs font-semibold uppercase tracking-wide text-base-medium";
+		heading.textContent = "Columns";
 
-		for (const column of this.columns) {
-			const checkbox = container.appendChild(
-				primitives.checkbox({
-					name: column.field,
-					checked: visibleColumns.includes(column.field),
-					kind: this.kind,
-					label: column.title,
-				}),
-			);
+		const container = popover.appendChild(document.createElement("div"));
+		container.dataset.role = "columns-list";
+		this._list = container;
+		this._renderColumns(container);
 
-			checkbox.dataset.role = "selector";
-		}
-
-		cell.addEventListener("change", (e) => {
+		popover.addEventListener("change", (e) => {
 			if (
 				!(e.target instanceof HTMLInputElement) ||
 				e.target.type !== "checkbox"
@@ -126,7 +194,63 @@ export class TableVisibility {
 		});
 	}
 
+	_renderColumns(container: HTMLElement) {
+		container.replaceChildren();
+		const available = this.availableColumns;
+		const visibleColumns = this.visibleColumns;
+		const defaultColumns = available.filter((column) => !column.form_hash);
+		const formGroups = new Map<
+			string,
+			{ name: string; columns: TableColumn[] }
+		>();
+
+		for (const column of available) {
+			if (!column.form_hash) continue;
+			let group = formGroups.get(column.form_hash);
+			if (!group) {
+				group = { name: column.form_name || "Form", columns: [] };
+				formGroups.set(column.form_hash, group);
+			}
+			group.columns.push(column);
+		}
+
+		const appendCheckbox = (parent: HTMLElement, column: TableColumn) => {
+			const checkbox = parent.appendChild(
+				primitives.checkbox({
+					name: column.field,
+					checked: visibleColumns.includes(column.field),
+					kind: this.kind,
+					label: column.title,
+				}),
+			);
+			checkbox.dataset.role = "selector";
+		};
+
+		for (const column of defaultColumns) {
+			appendCheckbox(container, column);
+		}
+
+		for (const group of formGroups.values()) {
+			const section = container.appendChild(document.createElement("div"));
+			section.dataset.role = "column-group";
+			section.className =
+				"mt-1.5 flex flex-col gap-2.5 border-t border-base-light/60 pt-2.5 first:mt-0 first:border-t-0 first:pt-0";
+
+			const title = section.appendChild(document.createElement("div"));
+			title.className =
+				"truncate text-[11px] font-semibold uppercase tracking-wide text-form-default";
+			title.textContent = group.name;
+
+			for (const column of group.columns) {
+				appendCheckbox(section, column);
+			}
+		}
+	}
+
 	destroy() {
+		this._cleanupPopover?.();
+		this._cleanupPopover = null;
+		this.view?.elt?.removeEventListener("click", this._onTriggerClick, true);
 		if (this._ownsState) this.state.destroy();
 	}
 }

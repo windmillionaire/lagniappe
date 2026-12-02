@@ -120,6 +120,19 @@ def test_internal_status_preview_uses_project_permission(monkeypatch):
         "kind": "project",
         "internal": True,
     }
+    tab_preview = link_preview.preview_for_url(
+        "https://lagniappe.site/projects/project-key?tab=tasks&model=model-key",
+        user=object(),
+        base_url="https://app.test/",
+    )
+    assert tab_preview == {
+        "title": "Inspections",
+        "description": "Preview Target task status",
+        "url": "/projects/project-key?tab=tasks&model=model-key",
+        "display_url": "/projects/project-key?tab=tasks&model=model-key",
+        "kind": "project",
+        "internal": True,
+    }
     project.is_allowed = False
     denied = link_preview.preview_for_url(
         "https://lagniappe.site/projects/project-key/status/model-key?completed=true",

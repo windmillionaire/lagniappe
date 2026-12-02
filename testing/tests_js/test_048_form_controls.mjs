@@ -411,6 +411,52 @@ test("test_form_review_notice_stays_above_expanded_autofill_context", async (t) 
 		controller._initUnsavedState =
 			() => {};
 	await controller.init();
+	const footer = target.querySelector(":scope > [data-role='form-footer']");
+	const inner = footer?.querySelector(":scope > .form-footer-inner");
+	assert.ok(footer?.classList.contains("form-footer"));
+	assert.ok(inner);
+	assert.deepEqual(Array.from(inner.children), [marker, panel, submitGroup]);
 	assert.equal(marker.nextElementSibling, panel);
 	assert.equal(panel.dataset.visible, "true");
+	const error = controller.error;
+	assert.equal(error.parentElement, inner);
+	assert.equal(error.nextElementSibling, submitGroup);
+});
+
+test("test_form_footer_skips_nested_subforms_and_toolbar_option_forms", async (t) => {
+	createBrowser(t);
+	const { FormController } = await import(
+		"../../src/script/forms/controller.ts"
+	);
+	const subformTarget = document.createElement("div");
+	subformTarget.dataset.role = "autofill";
+	const subSubmit = subformTarget.appendChild(document.createElement("button"));
+	subSubmit.type = "submit";
+	document.body.append(subformTarget);
+	const subController = new FormController({
+		target: subformTarget,
+		submitButton: subSubmit,
+	});
+	subController._initSubmitButton =
+		subController._initOfflineState =
+		subController._initUnsavedState =
+			() => {};
+	await subController.init();
+	assert.equal(subformTarget.querySelector("[data-role='form-footer']"), null);
+
+	const optionForm = document.createElement("form");
+	optionForm.dataset.option = "addLink";
+	const optionSubmit = optionForm.appendChild(document.createElement("button"));
+	optionSubmit.type = "submit";
+	document.body.append(optionForm);
+	const optionController = new FormController({
+		target: optionForm,
+		submitButton: optionSubmit,
+	});
+	optionController._initSubmitButton =
+		optionController._initOfflineState =
+		optionController._initUnsavedState =
+			() => {};
+	await optionController.init();
+	assert.equal(optionForm.querySelector("[data-role='form-footer']"), null);
 });

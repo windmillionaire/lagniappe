@@ -7,7 +7,7 @@
 {% import 'badge.html' as badges %}
 {% import 'controls.html' as controls %}
 {% import 'menus.html' as menus %}
-{% set has_preview_tab = file.kind != "ingress" and file.preview %}
+{% set has_preview_tab = file.kind != "ingress" and (file.is_artifact or file.preview) %}
 {% set has_text_tab = file.kind != "ingress" and file.properties.text.markup %}
 {% if file.kind == "ingress" %}
   {% set default_tab = "ingress" %}
@@ -27,12 +27,10 @@
           <a href="{{ file.preview }}"
              data-kind="file"
              class="{{ styles.link.default }}">
-            <span data-role="title">{{- file.name -}}</span>
-          </a>
+            <span data-role="title">{{- file.name -}}</span></a>
         {% else %}
           <span data-role="title">{{- file.name -}}</span>
-        {% endif %}
-        {% call menus.title("File actions") %}
+        {% endif %}{%- call menus.title("File actions") -%}
           {{ menus.star(is_starred(file)) }}
           {% if file.allowed(Action.DELETE) %}{{ menus.delete("/") }}{% endif %}
         {% endcall %}
@@ -41,6 +39,8 @@
     <div class="{{ styles.layout.nav.group }}" data-role="actions">
       <a href="{{ url_for('files.download', key=file.urlsafe_key) }}"
          data-kind="file"
+         aria-label="Download {{ file.name }}"
+         title="Download {{ file.name }}"
          class="{{ styles.toggle.container }}">
         {{ render_icon("download") }}
       </a>
@@ -57,6 +57,8 @@
       <button type="button"
               lp-show="ingress:active"
               data-kind="file"
+              aria-label="Import"
+              title="Import"
               class="{{ styles.entity.tabIcon }}">
         {{ render_icon("import") }}
       </button>
@@ -65,14 +67,18 @@
         <button type="button"
                 lp-show="preview:active"
                 data-kind="file"
+                aria-label="Preview"
+                title="Preview"
                 class="{{ styles.entity.tabIcon }}">
-          {{ render_icon("document") }}
+          {{ render_icon("html" if file.is_artifact else "document") }}
         </button>
       {% endif %}
       {% if has_text_tab %}
         <button type="button"
                 lp-show="text:active"
                 data-kind="file"
+                aria-label="Extracted text"
+                title="Extracted text"
                 class="{{ styles.entity.tabIcon }}">
           {{ render_icon("document") }}
         </button>
@@ -81,6 +87,8 @@
     <button type="button"
             lp-show="info:active"
             data-kind="file"
+            aria-label="File info"
+            title="File info"
             class="{{ styles.entity.tabIcon }}">
       {{ render_icon("info") }}
     </button>
@@ -116,6 +124,37 @@
   {% endif %}
 {% endmacro %}
 
+{% macro sub_toggles(file) %}
+  {% if has_preview_tab %}
+    {% if public_context %}
+      <button type="button"
+              lp-show="preview:DocumentSettings"
+              data-kind="default"
+              data-visible="false"
+              aria-label="File publishing settings"
+              title="File publishing settings"
+              class="{{ styles.toggle.tabAction }}">
+        {{ render_icon("public", styles.toggle.icon.documentSettings) }}<span class="hidden sm:inline">Publishing</span>
+      </button>
+    {% endif %}
+    <button type="button"
+            data-role="preview-expand"
+            data-kind="file"
+            data-visible="false"
+            data-active="false"
+            aria-pressed="false"
+            aria-label="Expand preview"
+            title="Expand preview"
+            class="{{ styles.toggle.tabAction }}">
+      <span class="grid shrink-0">
+        {{ render_icon("maximize", "[grid-area:1/1] group-data-[active=true]/toggle:invisible") }}
+        {{ render_icon("minimize", "[grid-area:1/1] invisible group-data-[active=true]/toggle:visible") }}
+      </span>
+      <span class="hidden sm:inline" data-role="preview-expand-label">Expand</span>
+    </button>
+  {% endif %}
+{% endmacro %}
+
 {% macro mobile_nav(file) %}
   <div lp-nav
        class="{{ styles.layout.nav.mobile }} mt-4"
@@ -123,11 +162,15 @@
        data-nav="mobile">
     <div class="{{ styles.layout.nav.title }}" data-role="header">
       <span class="text-kind-dark" data-kind="file" data-role="title"></span>
+      {{ sub_toggles(file) }}
       {{ controls.page_controls() }}
     </div>
     <div class="{{ styles.layout.nav.group }}" data-flipped="false">
       <button type="button"
               data-role="flipper"
+              aria-expanded="false"
+              aria-label="Toggle tabs"
+              title="Toggle tabs"
               class="{{ styles.layout.nav.flipper }} text-xl">
         {{ render_icon("flipper.left") }}
       </button>
@@ -149,7 +192,7 @@
     <div class="{{ styles.layout.view.header }}">
       {{ view_header(file) }}
       <div data-role="description"
-           class="{{ styles.entity.description }} hidden sm:flex">
+           class="{{ styles.entity.description }}">
         {%- if file.summary -%}
           <span>{{- file.summary -}}</span>
         {%- endif -%}
@@ -161,10 +204,11 @@
     <div id="layout" data-visible="false" class="sm:mt-4">
       <div id="tabs"
            lp-component
-           class="{{ styles.card.primary }} overflow-hidden">
+           class="{{ styles.card.primary }}">
         <div lp-nav class="{{ styles.layout.nav.title }}" data-nav="tabs">
           <div data-role="header" class="{{ styles.layout.nav.header }}">
             <span class="text-kind-dark" data-kind="file" data-role="title"></span>
+            {{ sub_toggles(file) }}
             {{ controls.page_controls() }}
           </div>
           {{ toggles('tabs') }}
@@ -172,7 +216,7 @@
         {% if file.kind == "ingress" %}
           {{ ingress_tab(file) }}
         {% else %}
-          {% if has_preview_tab %}{{ preview_tab(file) }}{% endif %}
+          {% if has_preview_tab %}{{ preview_tab(file, public_context) }}{% endif %}
           {% if has_text_tab %}{{ text_tab(file) }}{% endif %}
         {% endif %}
         {{ info_tab(file) }}

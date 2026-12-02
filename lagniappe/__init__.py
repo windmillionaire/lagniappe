@@ -90,7 +90,6 @@ class Config:
     DEPLOY_MAX_INSTANCES: int | str
     DEPLOY_MIN_IDLE_INSTANCES: int | str
     DEPLOY_SCALING_TYPE: str
-    DEPLOY_WORKER_COUNT: int | str
     EXPERIMENTS_DIAGNOSTICS: str
     EXPERIMENTS_ENABLED: bool
     EXPERIMENTS_EXECUTION_ENABLED: bool
@@ -203,17 +202,17 @@ class Config:
         self.RUNTIME_SERVICE_ACCOUNT_EMAIL = runtime_email.casefold()
         self.INTERNAL_CALLER_SERVICE_ACCOUNT_EMAIL = internal_caller_email.casefold()
         self._google_credentials: Credentials | None = None
-        tracked_build_id = getattr(constants, "BUILD_ID", None) or self.VERSION
+        frontend_build_id = getattr(constants, "BUILD_ID", None) or self.VERSION
         hosted_build_id = (
             getattr(self, "HOSTED_E2E_BUILD_ID", None)
             if self.testing and getattr(self, "HOSTED_E2E", False)
             else None
         )
-        if hosted_build_id and hosted_build_id != tracked_build_id:
+        if hosted_build_id and hosted_build_id != frontend_build_id:
             raise RuntimeError(
                 "Hosted E2E build ID does not match the built source tree."
             )
-        self.BUILD_ID = tracked_build_id
+        self.BUILD_ID = frontend_build_id
 
         self.AI_DEBUG = _env_flag("AI_DEBUG", False)
         self.AI_DEBUG_LOG = (os.environ.get("AI_DEBUG_LOG") or "").strip() or None
@@ -377,12 +376,29 @@ class Config:
         if self._google_credentials is not None:
             return self._google_credentials
 
+        import config as config_module
         import google.auth
 
+        environment = getattr(self, "ENV", None)
+        environment_value = getattr(environment, "value", environment)
+        local_adc = (
+            getattr(config_module, "local_adc_environment", None)
+            if environment_value
+            in {Environment.DEVELOPMENT.value, Environment.TESTING.value}
+            and not os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
+            else None
+        )
+
         try:
-            credentials, adc_project = google.auth.default(
-                scopes=[GOOGLE_CLOUD_PLATFORM_SCOPE]
-            )
+            if local_adc is not None:
+                with local_adc(environment=environment):
+                    credentials, adc_project = google.auth.default(
+                        scopes=[GOOGLE_CLOUD_PLATFORM_SCOPE]
+                    )
+            else:
+                credentials, adc_project = google.auth.default(
+                    scopes=[GOOGLE_CLOUD_PLATFORM_SCOPE]
+                )
         except Exception as error:
             raise RuntimeError(
                 "Google Application Default Credentials are unavailable. "
@@ -403,8 +419,6 @@ class Config:
                 f"'{configured_project}'."
             )
 
-        environment = getattr(self, "ENV", None)
-        environment_value = getattr(environment, "value", environment)
         if environment_value in {
             Environment.DEVELOPMENT.value,
             Environment.TESTING.value,

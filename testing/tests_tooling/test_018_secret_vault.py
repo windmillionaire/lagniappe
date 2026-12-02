@@ -15,7 +15,11 @@ from installer.secret_vault import (
     VaultLink,
     VaultSection,
     VaultSubmitResult,
+    build_cloudflare_vault_section,
+    build_email_vault_sections,
     build_install_vault_sections,
+    build_redis_tls_vault_section,
+    build_resend_ai_email_vault_section,
     parse_oauth_vault_inputs,
 )
 
@@ -200,10 +204,18 @@ def test_build_install_vault_sections_and_oauth_json_parser():
         "sentry",
     ]
     assert "project=pilot-project-1" in sections[0].links[0].url
+    assert [item.value for item in sections[0].copy_items] == [
+        "https://pilot-project-1.uc.r.appspot.com",
+        "https://pilot-project-1.uc.r.appspot.com/users/google_login",
+    ]
+    assert len(sections[0].steps) >= 3
     assert [f.name for f in sections[0].fields] == ["oauth_credentials_json"]
     assert sections[0].fields[0].required is True
+    assert sections[0].fields[0].accept_file == ".json,application/json"
     assert [f.name for f in sections[2].fields] == ["redis_cli_command"]
     assert sections[2].fields[0].required is True
+    assert any(item.value == "volatile-ttl" for item in sections[2].copy_items)
+    assert len(sections[2].steps) >= 3
 
     client_id, client_secret = parse_oauth_vault_inputs(
         {
@@ -214,3 +226,86 @@ def test_build_install_vault_sections_and_oauth_json_parser():
 
     with pytest.raises(ValueError, match="Web application"):
         parse_oauth_vault_inputs({"oauth_credentials_json": '{"installed":{}}'})
+
+
+def test_post_install_vault_sections_and_strict_oauth_validation():
+    cf_dns = build_cloudflare_vault_section("app.example.com", purpose="dns")
+    assert cf_dns.section_id == "cloudflare_dns"
+    assert [f.name for f in cf_dns.fields] == ["cloudflare_api_token"]
+    assert cf_dns.fields[0].secret is True
+    assert "dash.cloudflare.com" in cf_dns.links[0].url
+    assert any(item.value == "app.example.com" for item in cf_dns.copy_items)
+    assert any("DNS & Zones" in step and "Zone → Read" in step for step in cf_dns.steps)
+    from installer.secret_vault import _render_vault_page
+
+    rendered_cf = _render_vault_page(
+        title="Cloudflare DNS Vault",
+        subtitle="Sub",
+        sections=(cf_dns,),
+        action_path="/vault/tok",
+        csrf_token="csrf",
+        script_nonce="nonce",
+    )
+    assert "Update Cloudflare DNS" in rendered_cf
+    assert "discarded" in rendered_cf
+
+    email_sections = build_email_vault_sections(
+        {"GOOGLE_CLOUD_PROJECT": "pilot-project-1"},
+        auth_email_provider="resend",
+        include_cloudflare_dmarc=True,
+        sender_domain="mail.example.com",
+    )
+    assert [s.section_id for s in email_sections] == ["auth_email", "cloudflare_dmarc"]
+
+    ai_email_section = build_resend_ai_email_vault_section("inbound.app.example.com")
+    assert ai_email_section.section_id == "resend_ai_email"
+    assert [f.name for f in ai_email_section.fields] == ["resend_inbound_api_key"]
+    assert ai_email_section.fields[0].secret is True
+    assert any(item.value == "inbound.app.example.com" for item in ai_email_section.copy_items)
+    assert any("Full access" in step for step in ai_email_section.steps)
+
+    redis_tls_section = build_redis_tls_vault_section()
+    assert redis_tls_section.section_id == "redis_tls"
+    assert [f.name for f in redis_tls_section.fields] == ["redis_ca_pem"]
+    assert redis_tls_section.fields[0].multiline is True
+    assert any("Mutual TLS" in step for step in redis_tls_section.steps)
+    rendered_redis_tls = _render_vault_page(
+        title="Redis TLS Vault",
+        subtitle="Sub",
+        sections=(redis_tls_section,),
+        action_path="/vault/tok",
+        csrf_token="csrf",
+        script_nonce="nonce",
+    )
+    assert "Verify &amp; Save TLS Certificate" in rendered_redis_tls
+    assert "config/files/redis_ca.pem" in rendered_redis_tls
+    assert "Secret Manager" not in rendered_redis_tls
+
+    valid_json = (
+        '{"web":{"client_id":"123.apps.googleusercontent.com","client_secret":"sec-1",'
+        '"project_id":"pilot-project-1",'
+        '"javascript_origins":["https://app.example.com"],'
+        '"redirect_uris":["https://app.example.com/users/google-signin"]}}'
+    )
+    assert parse_oauth_vault_inputs(
+        {"oauth_credentials_json": valid_json},
+        project_id="pilot-project-1",
+        javascript_origin="https://app.example.com",
+        redirect_uri="https://app.example.com/users/google-signin",
+    ) == ("123.apps.googleusercontent.com", "sec-1")
+
+    with pytest.raises(ValueError, match="other-project"):
+        parse_oauth_vault_inputs(
+            {"oauth_credentials_json": valid_json},
+            project_id="other-project",
+        )
+    with pytest.raises(ValueError, match="Authorized JavaScript origin"):
+        parse_oauth_vault_inputs(
+            {"oauth_credentials_json": valid_json},
+            javascript_origin="https://wrong.example.com",
+        )
+    with pytest.raises(ValueError, match="Authorized redirect URI"):
+        parse_oauth_vault_inputs(
+            {"oauth_credentials_json": valid_json},
+            redirect_uri="https://wrong.example.com/users/google-signin",
+        )

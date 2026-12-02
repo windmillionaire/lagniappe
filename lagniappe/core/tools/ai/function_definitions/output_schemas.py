@@ -90,10 +90,36 @@ OUTPUT_SCHEMAS = {
                 },
             },
         )},
+        "catalog": {
+            "type": "array",
+            "items": _object(
+                "id",
+                "title",
+                "category",
+                "url",
+                "summary",
+                properties={
+                    "id": {"type": "string"},
+                    "title": {"type": "string"},
+                    "category": {"type": "string"},
+                    "url": {"type": "string"},
+                    "summary": {"type": "string"},
+                },
+            ),
+        },
     }),
     "preview_form_schema_update": _object(properties={"instances": ENTITY_LIST, "baseline": {"type": "string"}, "scope_fingerprint": {"type": "string"}, "has_more": {"type": "boolean"}, "next_cursor": {"type": ["string", "null"]}}),
     "search_entities": ENTITY_LIST,
     "get_entity": ENTITY,
+    "get_entities": _object("results", properties={"results": {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {"entity": ENTITY, "error": {"type": "string"}},
+            "oneOf": [{"required": ["entity"]}, {"required": ["error"]}],
+            "additionalProperties": False,
+        },
+    }}),
     "get_file": _object(
         properties={
             "content": {"type": "string"},
@@ -198,6 +224,7 @@ OUTPUT_SCHEMAS = {
         "section_count",
         properties={
             "task": {"type": "string"},
+            "tasks": {"type": "array", "items": {"type": "string"}},
             "description": {"type": "string"},
             "guidelines": {"type": "string"},
             "content_bytes": {"type": "integer"},
@@ -277,6 +304,25 @@ OUTPUT_SCHEMAS = {
             },
         },
     ),
+    "get_my_tasks": _object(
+        "scope",
+        "today",
+        "total_count",
+        "returned_count",
+        "truncated",
+        "tasks",
+        properties={
+            "scope": {"type": "string"},
+            "today": {"type": "string"},
+            "timezone": {"type": "string"},
+            "assigned_only": {"type": "boolean"},
+            "total_count": {"type": "integer"},
+            "returned_count": {"type": "integer"},
+            "overdue_count": {"type": "integer"},
+            "truncated": {"type": "boolean"},
+            "tasks": ENTITY_LIST,
+        },
+    ),
 }
 
 
@@ -285,6 +331,7 @@ RESULT_PATHS = {
     "preview_form_schema_update": {"primary_collection": "$.instances", "pagination": {"has_more": "$.has_more", "next_cursor": "$.next_cursor", "returned": "$.returned", "total": "$.affected"}},
     "search_entities": {"primary_collection": "$", "pagination": None},
     "get_entity": {"primary_entity": "$", "pagination": None},
+    "get_entities": {"primary_collection": "$.results", "pagination": None},
     "get_file": {"primary_entity": "$", "pagination": None},
     "get_category_pages": {
         "primary_collection": "$.pages",
@@ -340,6 +387,14 @@ RESULT_PATHS = {
             "truncated": "$.truncated",
             "returned": "$.returned",
             "total": "$.matched",
+        },
+    },
+    "get_my_tasks": {
+        "primary_collection": "$.tasks",
+        "pagination": {
+            "truncated": "$.truncated",
+            "returned": "$.returned_count",
+            "total": "$.total_count",
         },
     },
 }

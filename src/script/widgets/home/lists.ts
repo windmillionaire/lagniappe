@@ -74,6 +74,22 @@ function _syncEmptyCount(
 	}
 }
 
+function _syncReportCount(
+	toggle: HTMLButtonElement | null,
+	widgetName: string,
+	count: number,
+) {
+	const indicator = toggle?.querySelector<HTMLElement>(
+		`[data-indicator='${widgetName}']`,
+	);
+	if (!indicator) return;
+
+	indicator.dataset.empty = count === 0 ? "true" : "false";
+	indicator.classList.remove("hidden");
+	indicator.classList.add("flex", "font-bold", "tabular-nums");
+	indicator.textContent = String(count);
+}
+
 /**
  * Shared loading lifecycle for simple home collection lists.
  *
@@ -128,6 +144,39 @@ export class HomeCategoryList extends LoadedHomeList {
 export class HomePageList extends LoadedHomeList {
 	static unlockToggleWhenPopulated = true;
 	static disableToggleWhenUnavailable = true;
+
+	created(response: unknown) {
+		super.created(response);
+		const created = this._created[0];
+		if (!created) return;
+		const link = created.querySelector<HTMLAnchorElement>(
+			"a[data-kind='page'][href], a[href^='/pages/']",
+		);
+		const name = link?.textContent?.trim() || "";
+		const href = link?.getAttribute("href") || "";
+		this._setPageFeedback(name, href);
+	}
+
+	_setPageFeedback(name: string, href: string) {
+		const banner = this.component.elt.querySelector<HTMLElement>(
+			"[data-role='page-feedback']",
+		);
+		if (!banner) return;
+		const text = banner.querySelector<HTMLElement>(
+			"[data-role='page-feedback-text']",
+		);
+		const link = banner.querySelector<HTMLAnchorElement>(
+			"[data-role='page-feedback-link']",
+		);
+		if (!name || !href) {
+			banner.dataset.visible = "false";
+			if (text) text.textContent = "";
+			return;
+		}
+		if (text) text.textContent = `Created "${name}".`;
+		if (link) link.href = href;
+		banner.dataset.visible = "true";
+	}
 }
 
 export class DirectoryList extends LoadedHomeList {
@@ -166,6 +215,8 @@ export class ToolReportList extends BaseList {
 
 	init() {
 		this.component.elt.addEventListener("click", this._click);
+		this._renderFilters();
+		_syncReportCount(this._listToggle, this.name, this.itemCount);
 	}
 
 	get reportItems() {
@@ -246,17 +297,20 @@ export class ToolReportList extends BaseList {
 			empty.hidden = visible > 0;
 			const suffix = paginated ? " on this page." : ".";
 			const [firstFilter] = this.filters;
-			empty.textContent = !firstFilter
-				? "Select a report type to show."
-				: this.filters.size === 1
-					? `${
-							{
-								active: "No active proposals",
-								executed: "No executed proposals",
-								answers: "No answers",
-							}[firstFilter]
-						}${suffix}`
-					: `No reports match the selected types${suffix}`;
+			empty.textContent =
+				this.itemCount === 0 && !paginated
+					? "No plans or answers yet."
+					: !firstFilter
+						? "Select a report type to show."
+						: this.filters.size === 1
+							? `${
+									{
+										active: "No active proposals",
+										executed: "No executed proposals",
+										answers: "No answers",
+									}[firstFilter]
+								}${suffix}`
+							: `No reports match the selected types${suffix}`;
 		}
 		const clear = this.target.querySelector<HTMLButtonElement>(
 			"[data-role='delete-executed-reports']",
@@ -303,7 +357,7 @@ export class ToolReportList extends BaseList {
 		void this.view
 			.ensureDeferredOperations?.()
 			.then((manager) => manager?.scan(this.target));
-		_syncEmptyCount(this._listToggle, this.name, this.itemCount === 0);
+		_syncReportCount(this._listToggle, this.name, this.itemCount);
 		if (this.itemCount > 0 && this._listToggle) {
 			this._listToggle.classList.remove("opacity-50", "pointer-events-none");
 		}
@@ -358,7 +412,20 @@ export class ToolReportList extends BaseList {
 				void this._deleteExecuted(keys, route, modal);
 			});
 			await modal.attach(element);
-			confirm.focus();
+			const activeModal = modal.modal;
+			const closeBtn =
+				activeModal?.querySelector<HTMLElement>("[lp-control='close']") ??
+				confirm;
+			closeBtn.focus();
+			requestAnimationFrame(() => {
+				if (
+					this._destroyed ||
+					this._deleteModal !== modal ||
+					!activeModal?.isConnected
+				)
+					return;
+				if (!activeModal.contains(document.activeElement)) closeBtn.focus();
+			});
 		} finally {
 			this._openingDelete = false;
 		}
@@ -455,6 +522,13 @@ export class StarredList extends BaseList {
 			"pointer-events-none",
 			this.itemCount === 0,
 		);
+		if (this.itemCount === 0) {
+			this.target.dataset.visible = "false";
+			if (this.component.active === this) {
+				this.component.active = null;
+			}
+			this._listToggle?.setAttribute("aria-expanded", "false");
+		}
 		this.target.setAttribute("loaded", "");
 	}
 }

@@ -11,12 +11,18 @@ from flask import Flask, session
 from werkzeug.test import EnvironBuilder
 
 from lagniappe import CONFIG
+from lagniappe.core.definitions.asset import FileAsset
 from lagniappe.core.entities import Entities
+from lagniappe.core.tools.files.constants import ARTIFACT_MIMETYPE
 from lagniappe.core.tools.ai import external_api
 from lagniappe.core.tools.auth import agent_api as agent_auth
 from lagniappe.web import CSP, app, configure_flask_security
+from lagniappe.web import auth as web_auth
+from lagniappe.web.routes.api import main as agent_routes
+from lagniappe.web.routes.assets import main as asset_routes
 from lagniappe.web.start import blueprints as blueprint_start
 from lagniappe.web.start import login as login_start
+from testing.utility.test_entities import TestEntities
 
 
 pytestmark = pytest.mark.http
@@ -357,6 +363,84 @@ def test_common_security_headers():
     assert response.headers["Cache-Control"] == "private, no-cache"
 
 
+def test_interactive_preview_requires_file_access_and_has_its_own_sandbox(monkeypatch, http_client):
+    html = b"<style>button {color: red}</style><button>Timeline</button><script>void 0</script>"
+    TestEntities.initialize(Entities)
+    file = TestEntities.get("FILE", {"name": "Timeline"})
+    file.mimetype = ARTIFACT_MIMETYPE
+    file.filename = "timeline.html"
+    reads = []
+    asset = FileAsset({"size": len(html)}, name="file", entity=file)
+    monkeypatch.setattr(asset, "get", lambda: reads.append(True) or html)
+    monkeypatch.setattr(type(file), "get_asset", lambda self, name: asset if name == "file" else None)
+    actor = SimpleNamespace(is_authenticated=True, can_view=False)
+    monkeypatch.setattr(web_auth, "_load_request_context", lambda *args, **kwargs: (actor, file))
+    monkeypatch.setattr(type(file), "allowed", lambda self, action, user: user.can_view)
+    path = "/files/artifact-key/artifact-preview"
+
+    denied = http_client.get(path)
+    assert denied.status_code == 403
+    assert not reads
+    actor.can_view = True
+    preview = http_client.get(path)
+    assert preview.status_code == 200
+    assert preview.data == html
+    assert preview.content_type == "text/html; charset=utf-8"
+    policy = preview.headers["Content-Security-Policy"].split("; ")
+    assert "sandbox allow-scripts allow-forms allow-downloads" in policy
+    assert "default-src 'none'" in policy
+    assert "script-src 'unsafe-inline'" in policy
+    assert "form-action 'none'" in policy
+    assert "frame-ancestors 'self'" in policy
+    assert preview.headers["Cache-Control"] == "no-store"
+    assert preview.headers["Referrer-Policy"] == "no-referrer"
+
+    monkeypatch.setattr(asset_routes, "load_route_entity", lambda entity, **kwargs: entity)
+    assert http_client.head("/assets/artifact-key/file").status_code == 404
+    download = http_client.get("/files/artifact-key/download")
+    assert download.status_code == 200
+    assert download.headers["Content-Disposition"] == 'attachment; filename="timeline.html"'
+    assert download.data == html
+
+    file.mimetype = "text/html"
+    assert http_client.get(path).status_code == 404
+    assert reads == [True, True]
+
+
+def test_create_artifact_submits_a_single_action_on_a_draft_plan(monkeypatch, http_client):
+    actor = SimpleNamespace(is_public=False, urlsafe_key="artifact-api-actor")
+    report = SimpleNamespace(status="draft")
+    monkeypatch.setattr(agent_auth, "authenticate_credential", lambda token: (actor, {}))
+    monkeypatch.setattr(agent_routes, "_load_plan", lambda plan_id: report)
+    monkeypatch.setattr(agent_routes, "_submission_receipt", lambda report: {"status": report.status})
+    submissions = []
+
+    def submit(plan, user, data, *, request_id, draft_only):
+        assert plan is report and user is actor and draft_only
+        submissions.append(data)
+        return SimpleNamespace(status="ready")
+
+    monkeypatch.setattr(external_api, "submit_plan_request", submit)
+    path = "/api/v1/plans/artifact-draft/artifacts"
+    html = "<button>Timeline</button><script>void 0</script>"
+    body = {"page": "hash:foodhistory1", "name": "Sandwiches", "html": html}
+    assert http_client.post(path, json=body).status_code == 401
+    headers = {"Authorization": "Bearer valid-key"}
+    response = http_client.post(path, json=body, headers=headers)
+    assert response.status_code == 200
+    assert response.json == {"status": "ready"}
+    payload, = submissions
+    assert payload["file_usage"] == []
+    action, = payload["proposal"]["actions"]
+    assert action["type"] == "create_artifact"
+    assert action["data"] == {
+        "page": body["page"], "name": body["name"], "artifact_html": html,
+    }
+    report.status = "ready"
+    assert http_client.post(path, json=body, headers=headers).status_code == 409
+    assert len(submissions) == 1
+
+
 @pytest.mark.parametrize("path", ("/api", "/api/v1"))
 def test_external_api_authentication_and_header_contract(monkeypatch, path):
     actor = SimpleNamespace(is_public=False, urlsafe_key="security-wiring-actor")
@@ -441,3 +525,215 @@ def test_external_api_bounds_json_without_a_declared_content_length(monkeypatch)
         "code": "request_too_large",
         "message": "Request body is too large.",
     }
+
+
+def test_home_tasks_etag_and_poll_revision_share_the_authenticated_snapshot(monkeypatch, http_client):
+    from datetime import UTC, datetime
+    from flask import g, url_for
+    from google.cloud.datastore import Entity, Key
+    from lagniappe.core.tools.database import utility
+    from lagniappe.core.tools.polling.projections import channel_revision
+    from lagniappe.web import auth, responses
+    from lagniappe.web.routes.home import main
+
+    actor = SimpleNamespace(
+        is_authenticated=True, is_public=False, modified=datetime(2026, 1, 1, tzinfo=UTC),
+        fingerprint="user-v1", authorization_fingerprint="permissions-v1",
+    )
+    with app.test_request_context():
+        route = url_for("internal.get", kind="tasks")
+    key = Key("site", "tasks", project="offline")
+    current = Entity(key=key)
+    current["fingerprint"] = "tasks-v1"
+    reads = []
+    monkeypatch.setattr(utility.DATA, "_datastore_client", SimpleNamespace(key=lambda kind, name: Key(kind, name, project="offline")))
+
+    def load(*, context_keys):
+        reads.append(context_keys)
+        g.request_context_records = {key: current}
+        return actor, None
+
+    monkeypatch.setattr(auth, "_load_request_context", load)
+    monkeypatch.setattr(auth, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(main, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(responses, "home_section", lambda section: ("rendered", 200))
+    with http_client.session_transaction() as client_session:
+        client_session[auth.LOGIN_USER_KEY] = "user"
+    first = http_client.get(route)
+    assert first.status_code == 200
+    assert first.headers["X-Lagniappe-Poll-Revision"] == channel_revision(
+        "tasks", actor, site_fingerprints={"/tasks/index": "tasks-v1"},
+    )
+    headers = {"If-None-Match": first.headers["ETag"]}
+    assert http_client.get(route, headers=headers).status_code == 304
+    current["fingerprint"] = "tasks-v2"
+    changed = http_client.get(route, headers=headers)
+    assert changed.status_code == 200
+    assert changed.headers["X-Lagniappe-Poll-Revision"] != first.headers["X-Lagniappe-Poll-Revision"]
+    # Every request, including the 304, rechecks the live record with auth.
+    assert reads == [(key,)] * 3
+
+
+def test_stage_list_selection_preserves_project_membership_and_view_permission(monkeypatch):
+    from google.cloud.datastore import Entity, Key
+    from lagniappe.web.routes.projects import tasks
+
+    project_key = Key("models", "project", project="offline")
+    other_project_key = Key("models", "other", project="offline")
+    record = Entity(key=project_key)
+    record.update(type="project", hash="project-hash")
+    project = Entities.PROJECT(record)
+    stage = Entity(key=Key("models", "stage", parent=project_key))
+    stage.update(type="model", project=project_key, hash="stage-hash", requires=["project-hash"])
+    monkeypatch.setattr(tasks.database_get, "model_tasks", lambda _project: [stage])
+
+    user_record = Entity(key=Key("users", "reader", project="offline"))
+    user_record.update(type="user", email="reader@example.invalid")
+    actor = Entities.USER(user_record)
+    monkeypatch.setattr(tasks, "authenticated_user", lambda: actor)
+    stage_key = stage.key.to_legacy_urlsafe().decode()
+    assert tasks._project_model(project, stage_key, from_stage_list=True) is None
+    actor.permissions = {"project-hash": "VIEW"}
+    assert tasks._project_model(project, stage_key, from_stage_list=True) is project.model_tasks[0]
+
+    foreign_key = Key("models", "stage", parent=other_project_key).to_legacy_urlsafe().decode()
+    assert tasks._project_model(project, foreign_key, from_stage_list=True) is None
+    assert tasks._project_model(project, "invalid", from_stage_list=True) is None
+
+
+@pytest.mark.parametrize("stored,expected", [({}, True), ({"AI_AUTO_EXECUTE": False}, False)])
+def test_home_ai_display_uses_settings_from_the_session_lookup(monkeypatch, stored, expected):
+    from flask import g
+    from google.cloud.datastore import Key
+    from lagniappe.web import ai_display
+
+    key = Key("site", "ai", project="offline")
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", True)
+    monkeypatch.setattr(CONFIG, "AI_AUTO_EXECUTE", True, raising=False)
+    monkeypatch.setattr(ai_display.site, "key", lambda _: key)
+    with app.test_request_context("/"):
+        assert ai_display.home_ai_context_keys() == (key,)
+        g.request_context_records = {key: stored} if stored else {}
+        assert ai_display.auto_execute_site_enabled() is expected
+
+    with app.test_request_context("/", headers={"If-None-Match": '"cached"'}):
+        assert ai_display.home_ai_context_keys() == ()
+
+
+def test_personal_page_fingerprint_and_template_share_one_setting_per_request(monkeypatch):
+    from lagniappe.web import ai_display
+    from lagniappe.web.routes.pages.main import _user_settings_fingerprint
+
+    values = iter([False, True])
+    monkeypatch.setattr(ai_display, "site_auto_execute_enabled", lambda: next(values))
+    template_setting = app.jinja_env.globals["auto_execute_site_enabled"]
+    for enabled in (False, True):
+        with app.test_request_context("/"):
+            assert _user_settings_fingerprint(SimpleNamespace(fingerprint="page"), None) == f"page:{int(enabled)}"
+            assert template_setting() is enabled
+
+
+def test_page_notes_load_only_other_authors_and_preserve_visibility(monkeypatch):
+    from flask import g
+    from google.cloud.datastore import Entity, Key
+    from lagniappe.web.routes.pages import notes
+
+    def row(kind, name, **fields):
+        record = Entity(key=Key(kind, name, project="offline"))
+        record.update(type=kind, name=name, hash=name, **fields)
+        return record
+
+    page = Entities.PAGE(row("page", "page"))
+    viewer = Entities.USER(row("user", "viewer", email="viewer@example.invalid"))
+    other = row("user", "other", email="other@example.invalid")
+    data = [
+        row("note", name, parent=page.key, user=user, visibility=visibility, scope="page")
+        for name, user, visibility in (
+            ("mine", viewer.key, "private"),
+            ("hidden", other.key, "private"),
+            ("shared", other.key, "everyone"),
+        )
+    ]
+    monkeypatch.setattr(notes.database_get, "page_notes", lambda _page: data)
+    monkeypatch.setattr(notes.responses, "page_notes", lambda items, _page: [(n.name, n.user.name) for n in items])
+    viewer.permissions = {page.hash: "VIEW"}
+    page.db["requires"] = [page.hash]
+    reads = []
+
+    def read(keys):
+        if keys:
+            reads.append(set(keys))
+        return [other] if other.key in keys else []
+
+    monkeypatch.setattr(notes.database_get, "entities", read)
+    with app.test_request_context():
+        g._login_user = viewer
+        assert notes.get_notes.__wrapped__(page.urlsafe_key, entity=page) == [("mine", "viewer"), ("shared", "other")]
+    assert reads == [{other.key}]
+
+
+def test_page_visibility_retries_once_on_mutation_conflict_and_returns_409_when_persistent(
+    monkeypatch,
+):
+    from google.cloud.datastore import Entity, Key
+    from lagniappe.core import exceptions
+    from lagniappe.core.definitions import Action
+    from lagniappe.web.routes.pages import main as pages_main
+
+    def _make_page(fp: str):
+        row = Entity(key=Key("page", "pub-page", project="offline"))
+        row.update(
+            type="page",
+            name="Public Page",
+            hash="pubpage",
+            public=False,
+            public_id="existingpub123",
+            fingerprint=fp,
+        )
+        page = Entities.PAGE(row)
+        page.allowed = lambda action, **_kw: action == Action.PUBLISH
+        return page
+
+    stale_page = _make_page("fp-stale")
+    fresh_page = _make_page("fp-fresh")
+    monkeypatch.setattr(
+        pages_main.Entities,
+        "fetch_one",
+        lambda _key, **_kw: fresh_page,
+    )
+    monkeypatch.setattr(
+        pages_main.responses,
+        "page_document_settings",
+        lambda entity: ({"entity": entity}, 200),
+    )
+
+    # First conflict recovers on reload; persistent conflict returns 409 instead of 500.
+    saves = iter([exceptions.MutationConflict("concurrent sync"), None])
+
+    def _save_first_conflict(*entities):
+        outcome = next(saves)
+        if outcome is not None:
+            raise outcome
+
+    monkeypatch.setattr(pages_main.Entities, "save", _save_first_conflict)
+    with app.test_request_context(
+        f"/pages/{stale_page.urlsafe_key}/visibility",
+        method="PUT",
+        data={"visibility": "public", "public-settings-present": "false"},
+    ):
+        response = pages_main.visibility.__wrapped__(stale_page.urlsafe_key, entity=stale_page)
+        assert response[1] == 200
+        assert response[0]["entity"] is fresh_page
+
+    def _always_conflict(*_entities):
+        raise exceptions.MutationConflict("persistent conflict")
+
+    monkeypatch.setattr(pages_main.Entities, "save", _always_conflict)
+    with app.test_request_context(
+        f"/pages/{stale_page.urlsafe_key}/visibility",
+        method="PUT",
+        data={"visibility": "public", "public-settings-present": "false"},
+    ):
+        response = pages_main.visibility.__wrapped__(stale_page.urlsafe_key, entity=stale_page)
+        assert response.status_code == 409
+        assert "Please try again" in response.get_data(as_text=True)

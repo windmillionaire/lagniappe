@@ -37,9 +37,7 @@ def initialize_measurements(app: Flask, config: Config) -> None:
 
     @app.before_request
     def begin() -> None:
-        g.experiments_measurement = measurements.Measurement(
-            config.EXPERIMENTS_DIAGNOSTICS
-        )
+        g.experiments_measurement = measurements.Measurement(config.EXPERIMENTS_DIAGNOSTICS)
         g.experiments_token = measurements.CURRENT.set(g.experiments_measurement)
 
     @app.after_request

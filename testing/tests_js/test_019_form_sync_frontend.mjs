@@ -20,7 +20,7 @@ const emptyRequest = {};
 class EmptySiteSetting {}
 class EmptySelectBox {}
 
-test("test_site_deployment_caps_workers_only_for_f2_and_b2", async () => {
+test("test_site_deployment_summarizes_class_and_instance_counts", async () => {
 	const { SiteDeployment } = await esmock.strict(
 		"../../src/script/widgets/siteSettings/deployment.ts",
 		{
@@ -34,50 +34,22 @@ test("test_site_deployment_caps_workers_only_for_f2_and_b2", async () => {
 			},
 		},
 	);
-	const instanceClass = { value: "B2" };
-	const workerInput = { value: "8", max: "20" };
-	const guidance = { textContent: "" };
-	const form = {
-		querySelector(selector) {
-			if (selector === "[name='DEPLOY_INSTANCE_CLASS']") return instanceClass;
-			if (selector === "[name='DEPLOY_WORKER_COUNT']") return workerInput;
-			if (selector === "[data-role='deployment-worker-guidance']") {
-				return guidance;
-			}
-			return null;
-		},
-	};
 	const deployment = Object.create(SiteDeployment.prototype);
-	deployment.deploymentForm = form;
-
-	for (const limited of ["B2", "F2"]) {
-		instanceClass.value = limited;
-		workerInput.value = "8";
-		deployment._syncWorkerLimit();
-		assert.deepEqual(
-			{
-				max: workerInput.max,
-				value: workerInput.value,
-				guided: guidance.textContent.includes("at most three workers"),
-			},
-			{ max: "3", value: "3", guided: true },
-			`${limited} enforces the memory-safe worker limit`,
-		);
-	}
-	for (const configurable of ["B1", "B4", "B8", "F1", "F4", "F4_1G"]) {
-		instanceClass.value = configurable;
-		workerInput.value = "8";
-		deployment._syncWorkerLimit();
-		assert.deepEqual(
-			{
-				max: workerInput.max,
-				value: workerInput.value,
-				guided: guidance.textContent.includes("multiply application memory"),
-			},
-			{ max: "20", value: "8", guided: true },
-			`${configurable} remains configurable`,
-		);
-	}
+	let summary;
+	deployment.updateSummary = (text) => {
+		summary = text;
+	};
+	deployment._updateDeploymentSummary(deployment._normalizeDeployment({}));
+	assert.equal(summary, "Basic · B2 · 1 max instance");
+	deployment._updateDeploymentSummary(
+		deployment._normalizeDeployment({
+			DEPLOY_SCALING_TYPE: "automatic",
+			DEPLOY_INSTANCE_CLASS: "F4",
+			DEPLOY_MIN_IDLE_INSTANCES: "0",
+			DEPLOY_MAX_INSTANCES: "2",
+		}),
+	);
+	assert.equal(summary, "Automatic · F4 · 0 min idle · 2 max instances");
 });
 
 test("test_site_settings_coordinates_section_widgets", async (t) => {

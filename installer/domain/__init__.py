@@ -27,6 +27,8 @@ from .manual import (
 # GCP domain mapping
 from .gcp import (
     create_gcp_domain_mapping,
+    domain_matches_verified_list,
+    list_verified_domains,
 )
 
 # OAuth configuration

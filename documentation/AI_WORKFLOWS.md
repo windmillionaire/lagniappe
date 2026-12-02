@@ -19,8 +19,7 @@ Selected `create_task` guidance also supplies the same scheduling rules to nativ
 and external callers, including one-time due dates and recurrence semantics.
 
 `POST /tools/ai` and `/tools/ai/direct-upload` replace the three old routes.
-`REPORT_AI` runs `AIReportAdapter` and `tools/ai/planner.py`. There is no intent
-router, upload-dependent action profile, or separate completion-model stage.
+`REPORT_AI` runs `AIReportAdapter` and `tools/ai/planner.py`.
 The report conversation has 17 common workspace read tools and Google Search.
 Its initial structured output contract is compact: summary, optional
 answer_markdown, confidence, issues, actions, and file_usage. The model obtains
@@ -39,18 +38,36 @@ summary actions. Selected action guidance retains the general proposal rules
 for work that has no files.
 
 `AI.ASK` permits answers and evidence files. `AI.CREATE` additionally permits
-proposals, constrained by live workspace permissions. Available actions do not
-depend on whether files were uploaded. Jobs recheck entitlement before publishing
+proposals, constrained by live workspace permissions. Jobs recheck entitlement before publishing
 mutations; deterministic browser execution also checks resource permissions.
 External clients use their own model and do not require provider entitlement.
 
 Each upload has exactly one `{file, usage}` entry in the report's `file_usage`,
 where usage is `evidence` or `organize`. Organize files require an executable
-attachment destination; external proposals additionally supply one summarize_file
-action and two retrieval terms for each organize file. Evidence files require
-neither action. Native jobs checkpoint finalized uploads and summary preparation
-before the single planning conversation, then checkpoint the validated proposal
-and file_usage before publication.
+attachment destination. When the native planner receives originals, it follows
+the same filing contract as MCP. It proposes one `summarize_file` action with a
+grounded summary and two distinct retrieval terms for each organized upload.
+Execution saves the reviewed summaries. Evidence-only files require no actions.
+
+Native jobs summarize uploaded files with the utility model before primary
+planning. When two or more unsummarized readable uploads fit together within the
+32,000-token utility budget (text bundles up to 32,000 bytes qualify without a
+token-count preflight; other bundles up to 30 MiB call the utility model's
+token-count endpoint once), the worker summarizes the whole batch in one utility
+request and persists each file's summary and two retrieval terms. Larger
+bundles, single files, Office extraction, and rejected batches fall back to the
+concurrent per-file utility pass (up to four workers), checkpointing each
+completed file so retries reuse saved summaries. The primary planner then plans
+over compact text summaries and can call `get_file(include_original=true)` when
+it needs direct inspection of a specific original.
+
+On an Experiments installation, you can compare summary-first planning against
+sending originals directly to the primary planner by sending the
+`X-Lagniappe-Experiments-Report-Files: originals` (or `summaries`) header on
+`POST /tools/ai`. Direct-originals mode attaches fresh readable bundles up to
+32,000 tokens directly to the primary planner and asks it to author
+`summarize_file` actions for organized uploads. AI Analytics records the primary
+planner's attachment count and each utility generation.
 
 A proposal contains summary, optional answer_markdown, confidence, issues, and
 actions. Markdown is sanitized by the server. `output_kind` is derived from
@@ -75,9 +92,15 @@ retains a visible cancelled report with **Retry generation**. Revision cancellat
 restores the saved response. Retry creates a fresh job and planning lifetime.
 
 Report planning has a ten-minute lifetime, including queue waits, and each worker
-attempt is limited to nine minutes. Provider calls are cancellable, with one
-transient retry in the current conversation. Interrupted jobs without a validated
-proposal require manual Retry. See [Backend Jobs](BACKEND_JOBS.md) for recovery.
+attempt has a nine-minute soft deadline. Provider calls stream over outbound
+`generate_content_stream` (enabling SDK automatic continuation across long
+responses) with a 90-second inter-chunk idle timeout, a 240-second per-turn cap,
+and one transient retry in the current conversation (resetting the HTTP client
+and escalating standard-tier requests to priority tier). Retrying a failed
+report from the browser also requests priority tier on the replacement job. A
+final non-tool response that arrives right as the soft deadline expires is still
+validated and saved unless the job was cancelled or superseded. Interrupted jobs
+without a validated proposal require manual Retry. See [Backend Jobs](BACKEND_JOBS.md) for recovery.
 
 ## Upgrade boundary
 
@@ -103,7 +126,7 @@ launch input includes:
 
 - target name, description, schema, and current typed submission;
 - compact parent Page and Category context for Tasks;
-- references for optional Page/Category context through `get_entity`; and
+- references for optional Page/Category context through `get_entities`; and
 - compact readable target File references and any supplied original File.
 
 Existing answers use the same exact field-ID projection as `get_schema`, including
@@ -176,6 +199,14 @@ text fallback. Unsafe packages fail before the model call. When safe XML,
 worksheet, row, cell, time, or prompt-text traversal reaches its fixed ceiling
 after producing useful text, the model receives that prefix with an explicit
 partial-extraction note.
+
+## Interactive HTML artifacts
+
+Ask the built-in Vertex AI planner to create an interactive artifact and
+attach it to an editable Page. The Plan proposes a `create_artifact` action.
+After execution, the artifact appears in the Page's **Files** and opens in
+the sandboxed File preview. HTML, scripts, styles, and data share a 512 KiB
+UTF-8 limit. The serialized proposal can be up to 750 KiB.
 
 ## Reviewed report execution
 
@@ -392,3 +423,37 @@ For a report completed with skipped updates, use Create corrective plan to propo
 only the remaining changes against the current workspace. The post-execution control
 explains that this creates a separate linked report requiring review and approval;
 unexecuted proposals retain the Revise Plan control.
+
+## Personal Automations
+
+The homepage **Automations** panel lets non-public users with `AI.ASK` (or
+`AI.CREATE` for workspace mutations) save reusable prompts that run either on
+demand (Play button) or on a recurring local-time schedule (Daily, Weekly, or
+Monthly).
+
+- **Authoring & revision:** `POST /automations/draft` compiles a plain-English
+  description (or revision of an existing automation) into an editable preview
+  using the utility model, grounded against the user's workspace inventory and
+  live site capabilities, explicitly flagging unsupported requests before saving.
+- **Live manual inputs:** Manual Play runs can capture high-accuracy browser GPS
+  (resolved via `places.search_nearby_places` with an inline 1-tap disambiguation
+  picker when multiple nearby spots match), inline `MediaRecorder` voice notes
+  (`audio/webm` / `audio/mp4`, treated as temporary `evidence` by default), and/or
+  a quick 1-line text note.
+- **Isolation & history:** `Automation` records live in the `automations`
+  Datastore kind; each run creates a normal `AIReport` parented under the
+  `Automation` (`origin="automation"`), keeping runs out of **Plans & Reports**
+  while reusing `REPORT_AI`, `REPORT_EXECUTION`, and `/tools/reports/<key>` review
+  pages. Each automation retains its last 20 completed runs (never auto-pruning
+  `ready` / Needs review runs) and exposes a dedicated `/automations/<key>` detail
+  page.
+- **Scheduling & delivery:** Recurring schedules self-chain via OIDC-authenticated
+  Cloud Tasks to `/process/automation-run` (hopping at 25 days when the next run
+  exceeds Cloud Tasks' 30-day window) with a monotonic `schedule_generation`
+  token and zero idle server polling. Active schedules are capped at 10 per user,
+  overlapping runs are skipped, and scheduled automations auto-pause after 3
+  consecutive failures with an in-app Notification. Creator-only email delivery
+  uses operator SMTP with an optional `skip_if_empty` toggle.
+- **Cross-workspace tasks tool:** `get_my_tasks` gives both regular Ask AI and
+  automations a single permission-filtered lookup for overdue, due-today,
+  due-soon, or open tasks across Projects and the user's personal Page.

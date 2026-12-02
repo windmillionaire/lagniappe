@@ -911,7 +911,7 @@ def test_checkbox_replacement_explains_and_preserves_boolean_choices(get_admin, 
 # @style radio.default
 # @template forms/builder.html::main
 # @template pages/tasks.html::task_form
-# @template pages/tasks.html::settings_form
+# @template pages/tasks.html::task_details
 # @template reference/macros.html::modal
 def test_saved_conversion_runs_after_save_and_preserves_originals(get_admin, get_user, tmp_path):
     user = get_admin()
@@ -962,7 +962,7 @@ def test_saved_conversion_runs_after_save_and_preserves_originals(get_admin, get
     expect(
         help_modal.get_by_role("heading", name="Converting and deleting form elements")
     ).to_be_visible()
-    expect(help_modal).to_contain_text("Values that do not fit the destination type are cleared.")
+    expect(help_modal).to_contain_text("values that cannot convert cleanly are cleared")
     help_modal.get_by_role("button", name="Close", exact=True).click()
     expect(help_modal).not_to_be_attached()
     type_select = Select(builder.condition.locator("[data-combobox-id]"))
@@ -1077,13 +1077,8 @@ def test_saved_conversion_runs_after_save_and_preserves_originals(get_admin, get
     )
     assert saved_notice
 
-    # Updating settings refreshes the loaded form without dismissing its notice.
-    settings_form = task_resource.settings_form
-    description = settings_form.locator("[name='description']")
-    if not description.is_visible():
-        settings_form.locator("#description [data-role='label']").click()
-    description.fill("Settings updated after migration")
-    task_resource.save()
+    # Updating a chip refreshes task metadata without dismissing the open form's notice.
+    task_resource.set_description("Settings updated after migration")
     saved = Entities.fetch_one(tasks[1].key, request=Fetch.root())
     assert saved.description == "Settings updated after migration"
     assert saved.db.get("pre_migration") == saved_notice
@@ -1268,7 +1263,8 @@ def test_failed_preflight_recovers_after_reload(get_admin, get_user):
     expect(status).to_contain_text("needs attention", timeout=30000)
     expect(user.locate("#notification [data-role='form-change-status']")).to_be_visible()
     expect(user.locate(builder.SAVE_BUTTON)).to_be_disabled()
-    expect(user.locate("[lp-view] > section")).to_have_count(3)
+    for column in ("components-column", "main-column", "settings-column"):
+        expect(user.locate(f"[lp-view] #{column}")).to_be_visible()
     expect(user.page.get_by_role("button", name="Cancel update", exact=True)).to_have_count(0)
     assert (
         Entities.fetch_one(task.key, request=Fetch.root()).properties.submission.value[

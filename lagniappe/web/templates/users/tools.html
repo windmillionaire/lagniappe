@@ -1,7 +1,7 @@
 {% import 'controls.html' as controls %}
 {% import 'users/permissions.html' as permissions %}
 
-{% macro create_user() %}
+{% macro create_user(form_class=None) %}
   <form lp-create
         data-widget="CreateUser"
         data-route="{{ url_for('users.create') }}"
@@ -13,7 +13,7 @@
         data-can-edit-ai="{{ (CONFIG.AI_ENABLED and current_user.is_admin)|yesno }}"
         data-nav="true"
         data-controls="true"
-        class="{{ styles.form.tools }}">
+        class="{{ form_class or styles.form.tools }}">
     <button type="submit" class="{{ styles.button.submit }}"></button>
   </form>
 {% endmacro %}
@@ -25,15 +25,17 @@
         lp-load
         {% if sections is not none %}loaded{% endif %}
         data-key="{{ group.urlsafe_key }}"
+        data-delete="false"
         data-fingerprint="{{ group.fingerprint }}"
         data-route="{{ url_for('users.public_permissions') }}"
         data-help="public_permissions"
         data-title="Public Permissions"
         data-reset="user-groups:nav"
+        data-close="tools"
         data-visible="false"
         data-nav="false"
         data-controls="true"
-        class="{{ styles.form.tools }}">
+        class="{{ styles.form.default }} gap-4">
     {% if sections is not none %}
       {{ permissions.sections(sections) }}
     {% endif %}
@@ -50,11 +52,13 @@
         data-route="{{ url_for('users.create_group') }}"
         data-destination="user-groups"
         data-help="create_user_group"
+        data-title="New User Group"
         data-reset="user-groups:nav"
+        data-close="tools"
         data-visible="false"
         data-nav="false"
         data-controls="true"
-        class="{{ styles.form.tools }}">
+        class="{{ styles.form.default }}">
     <button type="submit" class="{{ styles.button.submit }}"></button>
   </form>
 {% endmacro %}
@@ -70,12 +74,13 @@
         data-route="{{ url_for('users.group_permissions', key=group.urlsafe_key) }}"
         data-name="{{ group.name }}"
         data-reset="user-groups:nav"
+        data-close="tools"
         data-title="{{ group.name }} Permissions"
         data-visible="false"
         data-nav="false"
         data-controls="true"
         data-help="permissions"
-        class="{{ styles.form.tools }}">
+        class="{{ styles.form.default }} gap-4">
     {% if sections is not none %}
       <label class="{{ styles.form.elementLabel }} flex-col">
         <span>Group Name</span>
@@ -95,7 +100,7 @@
        data-role="group-selectors">
     {% if Resource.USER_GROUPS.allowed(Action.CREATE) %}
       <button type="button"
-              class="{{ styles.index.tools.selector.show }}"
+              class="flex flex-row items-center gap-1 rounded-md bg-user-default px-3 py-2 font-semibold text-white shadow-xs hover:bg-user-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-user-dark loader"
               lp-show="user-groups:CreateUserGroup">
         {{ render_icon("add") }}
         <span>New Group</span>
@@ -130,23 +135,25 @@
        lp-component
        data-visible="false"
        data-nav="user-groups"
-       data-title="User Groups"
-       class="{{ styles.form.tools }}">
+       data-title="User Groups">
     <div lp-nav
-         class="{{ styles.form.header.container }}"
+         class="{{ styles.layout.nav.title }}"
          data-nav="user-groups">
-      <h2 class="{{ styles.form.header.title }}" data-role="title"></h2>
-      <div class="{{ styles.form.header.controls }}" data-role="controls">
-        {{ controls.help("user_groups") }}
-        {{ controls.close("tools") }}
-        {{ controls.reset() }}
-        {{ controls.delete() }}
+      <div data-role="header" class="{{ styles.layout.nav.header }}">
+        <span class="text-default-dark" data-role="title"></span>
+        <div class="{{ styles.form.header.controls }}" data-role="controls">
+          {{ controls.help("user_groups") }}
+          {{ controls.reset("Back to groups") }}
+          {{ controls.close("tools") }}
+          {{ controls.delete() }}
+        </div>
       </div>
     </div>
-    <nav class="flex flex-col gap-6"
+    <nav class="{{ styles.form.default }}"
          data-standalone="true"
          data-nav="user-groups"
          data-close="tools"
+         data-help="user_groups"
          data-controls="true">
       <div class="flex flex-col gap-6 group/form">{{ group_nav(groups) }}</div>
     </nav>

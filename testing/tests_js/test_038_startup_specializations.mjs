@@ -150,7 +150,9 @@ test("test_command_copy_falls_back_when_clipboard_is_unavailable", async (t) => 
 });
 
 test("test_column_visibility_state_applies_before_lazy_panel", async (t) => {
-	const storage = new Map([["columns-tasks", "[2]"]]);
+	const storage = new Map([
+		["columns-tasks", JSON.stringify(["name", "owner"])],
+	]);
 	let toggleListener = null;
 	const unrelatedStyle = {};
 	class CSSStyleSheet {
@@ -172,7 +174,7 @@ test("test_column_visibility_state_applies_before_lazy_panel", async (t) => {
 	const { TableVisibilityState } = await import(
 		"../../src/script/widgets/tables/visibilityState.ts"
 	);
-	const headers = ["name", "status", "owner"].map((column) => ({
+	const headers = ["name", "status", "owner", "form-extra"].map((column) => ({
 		dataset: { column },
 	}));
 	const component = {
@@ -194,20 +196,119 @@ test("test_column_visibility_state_applies_before_lazy_panel", async (t) => {
 		component,
 		view,
 		selected: [],
-		columns: headers.map(({ dataset }) => ({
-			field: dataset.column,
-			selected: true,
-		})),
+		columns: [
+			{ field: "name", selected: true },
+			{ field: "status", selected: true },
+			{ field: "owner", selected: true },
+			{ field: "form-extra", selected: false },
+		],
 	}).init();
 	const stylesheet = document.adoptedStyleSheets[1];
 	assert.equal(stylesheet.textContent.includes("nth-child(2)"), true);
+	assert.equal(stylesheet.textContent.includes("nth-child(4)"), true);
 	assert.deepEqual(state.visibleColumns, ["name", "owner"]);
 	toggleListener({ detail: { active: true, column: "status" } });
-	assert.equal(stylesheet.textContent, "");
-	assert.equal(storage.get("columns-tasks"), "[]");
+	assert.equal(stylesheet.textContent.includes("nth-child(2)"), false);
+	assert.equal(stylesheet.textContent.includes("nth-child(4)"), true);
+	assert.equal(
+		storage.get("columns-tasks"),
+		JSON.stringify(["name", "status", "owner"]),
+	);
 	state.destroy();
 	assert.deepEqual(document.adoptedStyleSheets, [unrelatedStyle]);
 	assert.equal(toggleListener, null);
+
+	storage.set("columns-legacy", JSON.stringify([1, 3]));
+	const legacyView = { ...view, hash: "legacy" };
+	const legacyState = new TableVisibilityState({
+		component,
+		view: legacyView,
+		selected: ["name"],
+		columns: [
+			{ field: "name", selected: true },
+			{ field: "status", selected: false },
+			{ field: "owner", selected: false },
+			{ field: "form-extra", selected: false },
+		],
+	}).init();
+	assert.deepEqual(legacyState.visibleColumns, ["name"]);
+	assert.equal(storage.get("columns-legacy"), JSON.stringify(["name"]));
+	legacyState.destroy();
+
+	storage.set(
+		"columns-filtered",
+		JSON.stringify(["name", "default-note", "contractor-phone"]),
+	);
+	const filteredHeaders = [
+		"name",
+		"default-note",
+		"contractor-phone",
+		"model-score",
+	].map((column) => ({ dataset: { column } }));
+	const filteredComponent = {
+		elt: {
+			id: "table",
+			querySelectorAll: (selector) =>
+				selector === "th[data-column]" ? filteredHeaders : [],
+		},
+		widgets: {},
+	};
+	const filteredView = { ...view, hash: "filtered" };
+	const filteredState = new TableVisibilityState({
+		component: filteredComponent,
+		view: filteredView,
+		selected: ["name"],
+		columns: [
+			{ field: "name", selected: true },
+			{
+				field: "default-note",
+				selected: false,
+				form_hash: "form-default",
+				form_name: "Default Form",
+				default_form: true,
+			},
+			{
+				field: "contractor-phone",
+				selected: false,
+				form_hash: "form-contractor",
+				form_name: "Contractor",
+				default_form: false,
+			},
+			{
+				field: "model-score",
+				selected: false,
+				form_hash: "form-inspection",
+				form_name: "Inspection",
+				default_form: false,
+				model_hashes: ["model-inspect"],
+			},
+		],
+	}).init();
+	assert.deepEqual(
+		filteredState.availableColumns.map((c) => c.field),
+		["name", "default-note"],
+	);
+	assert.deepEqual(filteredState.visibleColumns, ["name", "default-note"]);
+	const filteredSheet = document.adoptedStyleSheets[1];
+	assert.equal(filteredSheet.textContent.includes("nth-child(3)"), true);
+	filteredState.setActiveFilterRefs(["form-contractor"]);
+	assert.deepEqual(
+		filteredState.availableColumns.map((c) => c.field),
+		["name", "default-note", "contractor-phone"],
+	);
+	assert.deepEqual(filteredState.visibleColumns, [
+		"name",
+		"default-note",
+		"contractor-phone",
+	]);
+	assert.equal(filteredSheet.textContent.includes("nth-child(3)"), false);
+	filteredState.setActiveFilterRefs(["model-inspect"]);
+	assert.deepEqual(
+		filteredState.availableColumns.map((c) => c.field),
+		["name", "default-note", "model-score"],
+	);
+	assert.equal(filteredSheet.textContent.includes("nth-child(3)"), true);
+	filteredState.destroy();
 });
 
 test("test_page_photo_initializes_only_when_selected_or_visible", async (t) => {
@@ -286,7 +387,7 @@ test("test_report_loads_base_form_only_for_present_forms_and_in_parallel", async
 			);
 		}
 	}
-	class Core {
+	class Entity {
 		constructor(element) {
 			this.elt = element;
 		}
@@ -297,6 +398,9 @@ test("test_report_loads_base_form_only_for_present_forms_and_in_parallel", async
 	const { default: Report } = await esmock.strict.p(
 		"../../src/script/views/report.ts",
 		{
+			"../../src/script/generated/styles.mjs": {
+				STYLES: { card: { primary: "card-primary" } },
+			},
 			"../../src/script/shared/icons.ts": {
 				createIcon() {},
 				setIcon() {},
@@ -305,7 +409,7 @@ test("test_report_loads_base_form_only_for_present_forms_and_in_parallel", async
 			"../../src/script/shared/transitions.ts": {
 				withTransition: (callback) => callback(),
 			},
-			"../../src/script/views/base/core.ts": { default: Core },
+			"../../src/script/views/base/entity.ts": { default: Entity },
 			"../../src/script/forms/controller.ts": {
 				FormController: FakeBaseForm,
 			},

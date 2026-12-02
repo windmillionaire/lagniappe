@@ -197,13 +197,17 @@ def run_hosted_autofill(user, job, *, results, verify_submission):
     current_job = job
     records = []
 
-    def retry():
+    def retry(*, allow_timeout=False):
         nonlocal current_job
         from lagniappe.core.definitions import Fetch
         from playwright.sync_api import expect
 
         failed = current_job
-        assert quota_blocked_job(failed) and failed.status == DeferredJobStatus.FAILED.value
+        failed_msg = str((failed.error or {}).get("message") or "").lower()
+        is_timeout = allow_timeout and "timed out" in failed_msg
+        assert (quota_blocked_job(failed) or is_timeout) and (
+            failed.status == DeferredJobStatus.FAILED.value
+        )
         target_key = failed.inputs["target"]["id"]
         form = user.page.locator(f'form[data-operation="{failed.urlsafe_key}"]')
         button = form.get_by_role("button", name="Retry autofill", exact=True)
@@ -237,6 +241,12 @@ def run_hosted_autofill(user, job, *, results, verify_submission):
         if number > 1:
             retry()
         deliver()
+        if (
+            current_job.status == DeferredJobStatus.FAILED.value
+            and "timed out" in str((current_job.error or {}).get("message") or "").lower()
+        ):
+            retry(allow_timeout=True)
+            deliver()
         if quota_blocked_job(current_job):
             raise ProviderQuotaBlocked((current_job.error or {}).get("message", "AIQuotaError"))
         assert current_job.status == DeferredJobStatus.SUCCEEDED.value, records

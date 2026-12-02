@@ -2,7 +2,7 @@ import pytest
 from playwright.sync_api import expect
 
 from testing.definitions import Pages
-from testing.elements import FormElements, MobileNav, Tabs
+from testing.elements import MobileNav, Tabs
 from testing.resources import Page
 from testing.utility.network import scoped_browser_route
 
@@ -60,7 +60,7 @@ def test_page_mobile_flipper_reveals_sections(get_admin, get_user):
 
     mobile_nav.open_tab_slider()
 
-    expect(mobile_nav.nav.locator("button[lp-show='photo:active']")).to_be_hidden()
+    expect(mobile_nav.nav.locator("button[lp-show='photo:active']")).to_be_visible()
     expect(user.locate(Tabs.DOCUMENT_TOGGLE_MOBILE)).to_be_visible()
     expect(user.locate(Tabs.TASKS_TOGGLE_MOBILE)).to_be_visible()
     expect(user.locate(Tabs.FILES_TOGGLE_MOBILE)).to_be_visible()
@@ -96,9 +96,9 @@ def test_page_mobile_create_task_opens_from_tasks_section(get_admin, get_user):
 
     page.mobile_nav.select_section("tasks:active")
 
-    create_form = user.locate(Page.CREATE_TASK_FORM)
-    expect(create_form).to_be_visible()
-    expect(create_form.locator(FormElements.NAME)).to_be_visible()
+    quick_add = user.locate(Page.QUICK_ADD_FORM)
+    expect(quick_add.get_by_role("textbox", name="Add a task")).to_be_visible()
+    expect(quick_add.get_by_role("button", name="Add", exact=True)).to_be_visible()
 
 
 def test_page_mobile_selection_persists_after_reload(get_admin, get_user):
@@ -115,3 +115,59 @@ def test_page_mobile_selection_persists_after_reload(get_admin, get_user):
     expect(user.locate(page.MOBILE_NAV)).to_be_visible()
     expect(user.locate(Tabs.TASKS_TAB)).to_be_visible()
     assert page.mobile_nav.get_section_title() in {"Tasks", "New Task"}
+
+
+# @template common.html::autofill
+# @style button.autofill button.actionRow form.footer.container form.footer.inner
+def test_page_info_sticky_footer_and_mobile_autofill_icon(get_admin, get_user):
+    user = get_admin()
+    page = Pages.test_page_loads.get(user)
+    user.go(page)
+
+    form = page.info_form
+    footer = form.locator(":scope > [data-role='form-footer']")
+    submit_btn = footer.locator("[data-role='submit-group'] button[type='submit']")
+    autofill_btn = footer.locator("[data-role='show-autofill']")
+    autofill_icon = autofill_btn.locator("[data-icon='generate']")
+    autofill_label = autofill_btn.locator("span", has_text="Autofill")
+
+    # Desktop: sticky footer wraps actions and Autofill is text-only (no CPU icon).
+    expect(footer).to_be_visible()
+    expect(footer).to_have_css("position", "sticky")
+    expect(submit_btn).to_be_visible()
+    expect(autofill_btn).to_be_visible()
+    expect(autofill_label).to_be_visible()
+    expect(autofill_icon).to_be_hidden()
+
+    # Mobile: submit + CPU-icon Autofill stay on a single compact row (>= 44x44 touch target).
+    user.page.set_viewport_size({"width": 390, "height": 844})
+    expect(autofill_icon).to_be_visible()
+    expect(autofill_label).to_be_hidden()
+
+    row_metrics = footer.evaluate(
+        """(footerEl) => {
+            const submit = footerEl.querySelector('[data-role="submit-group"] button[type="submit"]');
+            const autofill = footerEl.querySelector('[data-role="show-autofill"]');
+            const sRect = submit.getBoundingClientRect();
+            const aRect = autofill.getBoundingClientRect();
+            return {
+                sameRow: Math.abs(sRect.top - aRect.top) <= 4,
+                submitWidth: Math.round(sRect.width),
+                autofillWidth: Math.round(aRect.width),
+                autofillHeight: Math.round(aRect.height),
+            };
+        }"""
+    )
+    assert row_metrics["sameRow"], f"Expected single-row mobile footer buttons: {row_metrics}"
+    assert row_metrics["autofillWidth"] >= 44
+    assert row_metrics["autofillHeight"] >= 44
+    assert row_metrics["submitWidth"] > row_metrics["autofillWidth"] * 2
+
+    # Expanding Autofill stays inside the sticky footer and keeps its panel visible.
+    autofill_btn.click()
+    autofill_panel = footer.locator("[data-role='autofill']")
+    expect(autofill_panel).to_be_visible()
+    expect(autofill_panel.locator("textarea[name='autofill-description']")).to_be_focused()
+    autofill_panel.locator("[data-role='cancel-autofill']").click()
+    expect(autofill_panel).to_be_hidden()
+    expect(autofill_btn).to_be_visible()

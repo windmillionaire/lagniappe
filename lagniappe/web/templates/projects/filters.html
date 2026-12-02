@@ -1,4 +1,5 @@
-{% from 'filters.html' import filter_form, filter_item %}
+{% from 'filters.html' import filter_bar, filter_form, filter_item %}
+{% from 'table.html' import table %}
 
 {% macro saved_filters(project, filters=None) %}
   <ul lp-load
@@ -16,14 +17,66 @@
   </ul>
 {% endmacro %}
 
+{% macro project_tasks_tab(project, tasks_index=None) %}
+  <div id="tasks"
+       lp-component
+       data-visible="false"
+       data-tab="true"
+       data-title="Tasks"
+       data-kind="task"
+       data-parent-nav="tabs"
+       class="flex flex-col">
+    {{ filter_bar(project, kind="task", in_card=True, card_kind="project", table_target="project-tasks-table") }}
+    {% if tasks_index %}
+      <div class="{{ styles.table.cardWrap }}">
+        <div class="flex items-center justify-between gap-2 px-4 py-2.5 sm:px-6"
+             data-role="project-tasks-bar">
+          <span data-role="table-row-count"
+                data-for="project-tasks-table"
+                class="text-xs font-medium tabular-nums text-base-medium"></span>
+          <div class="flex items-center gap-2" data-role="actions">
+            {% if Resource.TASKS.allowed(Action.EDIT) %}
+              <button type="button"
+                      lp-show="project-tasks-table:TableEditor"
+                      data-toggle="true"
+                      data-kind="task"
+                      aria-label="Edit table"
+                      title="Edit table"
+                      class="hidden sm:inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-base-light/80 bg-white px-2.5 text-xs font-medium text-base-dark shadow-2xs transition-colors hover:border-base-medium hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default">
+                {{ render_icon("tableEdit", styles.filterBar.icon) }}
+                <span>Edit</span>
+              </button>
+            {% endif %}
+            <button type="button"
+                    lp-show="project-tasks-table:TableVisibility"
+                    data-toggle="true"
+                    data-kind="task"
+                    aria-label="Choose visible columns"
+                    title="Choose visible columns"
+                    class="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-base-light/80 bg-white px-2.5 text-xs font-medium text-base-dark shadow-2xs transition-colors hover:border-base-medium hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default">
+              {{ render_icon("column", styles.filterBar.icon) }}
+              <span>Columns</span>
+            </button>
+          </div>
+        </div>
+        <div class="{{ styles.table.cardFrame }}"
+             data-kind="task"
+             data-role="table-scroll"
+             data-overflow-x="false">
+          {{ table(none, tasks_index, table_id="project-tasks-table", card=True) }}
+        </div>
+      </div>
+    {% endif %}
+  </div>
+{% endmacro %}
+
 {% macro task_filters(project) %}
   <div id="filters"
        lp-component
        data-visible="false"
        data-tab="true"
        data-title="Task Filters"
-       data-default="Filters"
-       class="pt-4 sm:pt-0">
+       data-default="Filters">
     <form data-widget="Filters"
           data-conditions='{{ project.properties.filters.preload|tojson }}'
           data-readonly="false"

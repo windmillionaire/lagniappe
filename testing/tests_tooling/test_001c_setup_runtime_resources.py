@@ -1963,6 +1963,7 @@ def test_upgrade_target_fetches_and_reads_exact_remote_version(monkeypatch, tmp_
 
     monkeypatch.setattr(setup_pkg, "FORMATTER", _fake_formatter())
     monkeypatch.setattr(upgrade, "GIT_CLI", "git")
+    monkeypatch.setattr("runner.frontend_build.GIT_CLI", "git")
     monkeypatch.setattr(upgrade, "REPOSITORY_ROOT", tmp_path)
     commit = "a" * 40
     calls = []
@@ -1980,6 +1981,8 @@ def test_upgrade_target_fetches_and_reads_exact_remote_version(monkeypatch, tmp_
             return completed_process(command, stdout=f"{commit}\n")
         if command == ["git", "show", f"{commit}:package.json"]:
             return completed_process(command, stdout='{"version": "2.0.0"}\n')
+        if command == ["git", "show", f"{commit}:build/publication.json"]:
+            return completed_process(command, stdout=b'{"schema": 1}')
         raise AssertionError(f"Unexpected command: {command}")
 
     monkeypatch.setattr(upgrade.subprocess, "run", fake_run)
@@ -2003,6 +2006,7 @@ def test_upgrade_target_fetches_and_reads_exact_remote_version(monkeypatch, tmp_
             "origin/release/candidate^{commit}",
         ],
         ["git", "show", f"{commit}:package.json"],
+        ["git", "show", f"{commit}:build/publication.json"],
     ]
     assert all(kwargs["cwd"] == tmp_path for _command, kwargs in calls)
     assert len(spinner.oks) == 1
@@ -2592,12 +2596,30 @@ def test_upgrade_restore_images_continues_when_no_remote_image_is_available(
     assert "Custom images unchanged" in spinner.messages
 
 
-def test_default_deployment_uses_three_memory_safe_workers():
-    from config.deployment import normalize_deployment_settings
+@pytest.mark.parametrize(
+    ("scaling", "saved", "expected", "workers"),
+    [
+        ("basic", "B1", "B2", 2),
+        ("automatic", "F1", "F2", 2),
+        ("basic", "B4_1G", "B4", 4),
+        ("automatic", "F4_1G", "F4", 4),
+        ("basic", "B8", "B8", 4),
+    ],
+)
+def test_deployment_applies_saved_class_with_managed_workers(scaling, saved, expected, workers):
+    from config.deployment import apply_deployment_settings
 
-    constants = _load_config_constants()
-    assert constants.DEFAULT_DEPLOYMENT_SETTINGS["DEPLOY_WORKER_COUNT"] == "3"
-    assert normalize_deployment_settings({})["DEPLOY_WORKER_COUNT"] == "3"
+    app = {
+        "DEPLOY_SCALING_TYPE": scaling,
+        "DEPLOY_INSTANCE_CLASS": saved,
+        "DEPLOY_WORKER_COUNT": "20",
+    }
+    descriptor = apply_deployment_settings({}, app, app)
+    assert app["DEPLOY_INSTANCE_CLASS"] == descriptor["instance_class"] == expected
+    assert "DEPLOY_WORKER_COUNT" not in app
+    assert descriptor["entrypoint"] == (
+        f"gunicorn -t 3600 --worker-class gthread -w {workers} --threads 4 --keep-alive 0 -b :$PORT main:app"
+    )
 
 
 def test_deployment_settings_normalize_validation(monkeypatch):
@@ -2615,13 +2637,12 @@ def test_deployment_settings_normalize_validation(monkeypatch):
             "DEPLOY_SCALING_TYPE": "basic",
             "DEPLOY_MAX_INSTANCES": "1",
             "DEPLOY_IDLE_TIMEOUT": "15m",
-            "DEPLOY_WORKER_COUNT": "3",
             "DEPLOY_INSTANCE_CLASS": "B2",
             "DEPLOY_MIN_IDLE_INSTANCES": "1",
         },
         SCALING_TYPES=("automatic", "basic"),
-        AUTOMATIC_INSTANCE_CLASSES=("F1", "F2", "F4", "F4_1G"),
-        BASIC_INSTANCE_CLASSES=("B1", "B2", "B4", "B4_1G", "B8"),
+        AUTOMATIC_INSTANCE_CLASSES=("F2", "F4"),
+        BASIC_INSTANCE_CLASSES=("B2", "B4", "B8"),
     )
     _install_config_package(monkeypatch, constants)
 
@@ -2632,14 +2653,12 @@ def test_deployment_settings_normalize_validation(monkeypatch):
     assert normalize_deployment_settings(
         {
             "DEPLOY_SCALING_TYPE": "automatic",
-            "DEPLOY_WORKER_COUNT": "3",
             "DEPLOY_INSTANCE_CLASS": "F2",
             "DEPLOY_MAX_INSTANCES": "2",
             "DEPLOY_MIN_IDLE_INSTANCES": "2",
         }
     ) == {
         "DEPLOY_SCALING_TYPE": "automatic",
-        "DEPLOY_WORKER_COUNT": "3",
         "DEPLOY_INSTANCE_CLASS": "F2",
         "DEPLOY_MAX_INSTANCES": "2",
         "DEPLOY_MIN_IDLE_INSTANCES": "2",
@@ -2654,51 +2673,6 @@ def test_deployment_settings_normalize_validation(monkeypatch):
     with pytest.raises(DeploymentSettingsError):
         normalize_deployment_settings(
             {"DEPLOY_SCALING_TYPE": "automatic", "DEPLOY_INSTANCE_CLASS": "B2"}
-        )
-
-    for value in ("0", "not-an-integer", None):
-        with pytest.raises(
-            DeploymentSettingsError,
-            match="^Worker count must be an integer greater than or equal to 1\\.$",
-        ):
-            normalize_deployment_settings({"DEPLOY_WORKER_COUNT": value})
-
-    for instance_class in ("F2", "B2"):
-        with pytest.raises(DeploymentSettingsError, match="at most 3 .*workers"):
-            normalize_deployment_settings(
-                {
-                    "DEPLOY_SCALING_TYPE": (
-                        "automatic" if instance_class.startswith("F") else "basic"
-                    ),
-                    "DEPLOY_INSTANCE_CLASS": instance_class,
-                    "DEPLOY_WORKER_COUNT": "4",
-                }
-            )
-
-        assert (
-            normalize_deployment_settings(
-                {
-                    "DEPLOY_SCALING_TYPE": (
-                        "automatic" if instance_class.startswith("F") else "basic"
-                    ),
-                    "DEPLOY_INSTANCE_CLASS": instance_class,
-                    "DEPLOY_WORKER_COUNT": "4",
-                },
-                enforce_worker_limit=False,
-            )["DEPLOY_WORKER_COUNT"]
-            == "4"
-        )
-
-    for scaling_type, instance_class in (("automatic", "F4"), ("basic", "B4")):
-        assert (
-            normalize_deployment_settings(
-                {
-                    "DEPLOY_SCALING_TYPE": scaling_type,
-                    "DEPLOY_INSTANCE_CLASS": instance_class,
-                    "DEPLOY_WORKER_COUNT": "20",
-                }
-            )["DEPLOY_WORKER_COUNT"]
-            == "20"
         )
 
     with pytest.raises(DeploymentSettingsError):
@@ -2726,13 +2700,12 @@ def test_deployment_settings_apply_automatic_scaling_preserves_unowned_app_confi
             "DEPLOY_SCALING_TYPE": "basic",
             "DEPLOY_MAX_INSTANCES": "1",
             "DEPLOY_IDLE_TIMEOUT": "15m",
-            "DEPLOY_WORKER_COUNT": "3",
             "DEPLOY_INSTANCE_CLASS": "B2",
             "DEPLOY_MIN_IDLE_INSTANCES": "1",
         },
         SCALING_TYPES=("automatic", "basic"),
-        AUTOMATIC_INSTANCE_CLASSES=("F1", "F2", "F4", "F4_1G"),
-        BASIC_INSTANCE_CLASSES=("B1", "B2", "B4", "B4_1G", "B8"),
+        AUTOMATIC_INSTANCE_CLASSES=("F2", "F4"),
+        BASIC_INSTANCE_CLASSES=("B2", "B4", "B8"),
     )
     _install_config_package(monkeypatch, constants)
 
@@ -2756,14 +2729,13 @@ def test_deployment_settings_apply_automatic_scaling_preserves_unowned_app_confi
         app_settings,
         {
             "DEPLOY_SCALING_TYPE": "automatic",
-            "DEPLOY_WORKER_COUNT": "3",
             "DEPLOY_INSTANCE_CLASS": "F2",
             "DEPLOY_MAX_INSTANCES": "2",
             "DEPLOY_MIN_IDLE_INSTANCES": "2",
         },
     )
 
-    assert app_yaml["entrypoint"] == "gunicorn -t 3600 -w 3 -b :$PORT main:app"
+    assert app_yaml["entrypoint"] == "gunicorn -t 3600 --worker-class gthread -w 2 --threads 4 --keep-alive 0 -b :$PORT main:app"
     assert app_yaml["instance_class"] == "F2"
     assert app_yaml["automatic_scaling"] == {
         "min_idle_instances": "2",
@@ -2776,7 +2748,6 @@ def test_deployment_settings_apply_automatic_scaling_preserves_unowned_app_confi
         app_settings,
         {
             "DEPLOY_SCALING_TYPE": "automatic",
-            "DEPLOY_WORKER_COUNT": "3",
             "DEPLOY_INSTANCE_CLASS": "F2",
             "DEPLOY_MAX_INSTANCES": "2",
             "DEPLOY_MIN_IDLE_INSTANCES": "2",
@@ -2801,13 +2772,12 @@ def test_deployment_settings_apply_basic_scaling_preserves_unowned_app_config(
             "DEPLOY_SCALING_TYPE": "basic",
             "DEPLOY_MAX_INSTANCES": "1",
             "DEPLOY_IDLE_TIMEOUT": "15m",
-            "DEPLOY_WORKER_COUNT": "3",
             "DEPLOY_INSTANCE_CLASS": "B2",
             "DEPLOY_MIN_IDLE_INSTANCES": "1",
         },
         SCALING_TYPES=("automatic", "basic"),
-        AUTOMATIC_INSTANCE_CLASSES=("F1", "F2", "F4", "F4_1G"),
-        BASIC_INSTANCE_CLASSES=("B1", "B2", "B4", "B4_1G", "B8"),
+        AUTOMATIC_INSTANCE_CLASSES=("F2", "F4"),
+        BASIC_INSTANCE_CLASSES=("B2", "B4", "B8"),
     )
     _install_config_package(monkeypatch, constants)
 
@@ -2835,7 +2805,7 @@ def test_deployment_settings_apply_basic_scaling_preserves_unowned_app_config(
         },
     )
 
-    assert app_yaml["entrypoint"] == "gunicorn -t 3600 -w 2 -b :$PORT main:app"
+    assert app_yaml["entrypoint"] == "gunicorn -t 3600 --worker-class gthread -w 2 --threads 4 --keep-alive 0 -b :$PORT main:app"
     assert app_yaml["instance_class"] == "B2"
     assert app_yaml["basic_scaling"] == {
         "max_instances": "1",
@@ -2975,13 +2945,12 @@ def test_upgrade_restore_deployment_settings_applies_saved_app_config(monkeypatc
             "DEPLOY_SCALING_TYPE": "basic",
             "DEPLOY_MAX_INSTANCES": "1",
             "DEPLOY_IDLE_TIMEOUT": "15m",
-            "DEPLOY_WORKER_COUNT": "3",
             "DEPLOY_INSTANCE_CLASS": "B2",
             "DEPLOY_MIN_IDLE_INSTANCES": "1",
         },
         SCALING_TYPES=("automatic", "basic"),
-        AUTOMATIC_INSTANCE_CLASSES=("F1", "F2", "F4", "F4_1G"),
-        BASIC_INSTANCE_CLASSES=("B1", "B2", "B4", "B4_1G", "B8"),
+        AUTOMATIC_INSTANCE_CLASSES=("F2", "F4"),
+        BASIC_INSTANCE_CLASSES=("B2", "B4", "B8"),
     )
     _install_config_package(monkeypatch, constants, settings=settings)
 
@@ -2992,7 +2961,7 @@ def test_upgrade_restore_deployment_settings_applies_saved_app_config(monkeypatc
         ("spinner", "Checking for deployment settings"),
         ("spinner", "Applying deployment settings"),
     ]
-    assert settings.DEPLOY["entrypoint"] == "gunicorn -t 3600 -w 4 -b :$PORT main:app"
+    assert settings.DEPLOY["entrypoint"] == "gunicorn -t 3600 --worker-class gthread -w 2 --threads 4 --keep-alive 0 -b :$PORT main:app"
     assert settings.DEPLOY["instance_class"] == "F2"
     assert settings.DEPLOY["automatic_scaling"] == {
         "min_idle_instances": "2",
@@ -3354,11 +3323,11 @@ def test_setup_package_install_helpers(monkeypatch):
         "-m",
         "pip",
         "install",
-        "PyYAML==6.0.3",
+        "PyYAML==6.0.4",
     ]
-    assert package_install._pinned_requirement("redis") == "redis[hiredis]==8.1.0"
+    assert package_install._pinned_requirement("redis") == "redis[hiredis]==8.2.0"
     assert package_install._pinned_requirement("rich") == "rich==15.0.0"
-    assert package_install._pinned_requirement("certifi") == "certifi==2026.10.23"
+    assert package_install._pinned_requirement("certifi") == "certifi==2026.11.20"
     assert run_calls[1][0] == [sys.executable, "-m", "pip", "check"]
     assert invalidated == [True]
     assert imported == ["yaml"]
@@ -3430,7 +3399,7 @@ def test_setup_dependency_transaction_validates_versions_and_pip_check(monkeypat
     monkeypatch.setattr(
         package_install.metadata,
         "version",
-        lambda _distribution_name: "6.0.3",
+        lambda _distribution_name: "6.0.4",
     )
     monkeypatch.setattr(
         package_install.importlib,
@@ -3441,7 +3410,7 @@ def test_setup_dependency_transaction_validates_versions_and_pip_check(monkeypat
         "yaml",
         "PyYAML",
         check_import=False,
-    ) == ("PyYAML==6.0.3", True, "6.0.3")
+    ) == ("PyYAML==6.0.4", True, "6.0.4")
     assert preflight_imports == []
 
     dependencies = (
@@ -3450,7 +3419,7 @@ def test_setup_dependency_transaction_validates_versions_and_pip_check(monkeypat
     )
     status_calls = {"yaml": 0, "requests": 0}
     requirements = {
-        "yaml": "PyYAML==6.0.3",
+        "yaml": "PyYAML==6.0.4",
         "requests": "requests==2.34.2",
     }
 
@@ -3463,7 +3432,7 @@ def test_setup_dependency_transaction_validates_versions_and_pip_check(monkeypat
         return (
             requirements[import_name],
             ready,
-            "6.0.3" if ready else "version mismatch",
+            "6.0.4" if ready else "version mismatch",
         )
 
     run_calls = []
@@ -3504,7 +3473,7 @@ def test_setup_dependency_transaction_validates_versions_and_pip_check(monkeypat
             "--upgrade",
             "--upgrade-strategy",
             "eager",
-            "PyYAML==6.0.3",
+            "PyYAML==6.0.4",
             "requests==2.34.2",
         ],
         [sys.executable, "-m", "pip", "check"],
@@ -3712,8 +3681,8 @@ def test_enable_gcloud_apis_reuses_confirmed_preflight(monkeypatch):
     spinner = SpinnerRecorder()
     formatter = _fake_formatter(spinner)
     monkeypatch.setattr(setup_pkg, "FORMATTER", formatter)
-    monkeypatch.setattr(gcloud, "FORMATTER", formatter)
-    monkeypatch.setattr(gcloud, "constants", constants)
+    monkeypatch.setattr(gcloud.services, "FORMATTER", formatter)
+    monkeypatch.setattr(gcloud.services, "constants", constants)
 
     calls = []
     mutations = []
@@ -3733,9 +3702,9 @@ def test_enable_gcloud_apis_reuses_confirmed_preflight(monkeypatch):
             )
         return completed_process(command)
 
-    monkeypatch.setattr(gcloud, "run_gcloud_command", run)
+    monkeypatch.setattr(gcloud.services, "run_gcloud_command", run)
     monkeypatch.setattr(
-        gcloud,
+        gcloud.services,
         "record_mutation",
         lambda *args, **kwargs: mutations.append((args, kwargs)),
     )
@@ -3761,7 +3730,7 @@ def test_enable_gcloud_apis_reuses_confirmed_preflight(monkeypatch):
             )
         return completed_process(command)
 
-    monkeypatch.setattr(gcloud, "run_gcloud_command", run_with_propagation)
+    monkeypatch.setattr(gcloud.services, "run_gcloud_command", run_with_propagation)
     assert gcloud.enable_gcloud_apis()
     assert calls == [
         (
@@ -3811,7 +3780,7 @@ def test_enable_gcloud_apis_reuses_confirmed_preflight(monkeypatch):
             stdout="\n".join(constants.REQUIRED_GOOGLE_CLOUD_APIS),
         )
 
-    monkeypatch.setattr(gcloud, "run_gcloud_command", list_enabled)
+    monkeypatch.setattr(gcloud.services, "run_gcloud_command", list_enabled)
     assert gcloud.enable_gcloud_apis()
     assert calls == [
         (
@@ -3849,8 +3818,8 @@ def test_enable_gcloud_apis_guides_maps_terms_then_retries_activation(
     spinner = SpinnerRecorder()
     formatter = _fake_formatter(spinner)
     monkeypatch.setattr(setup_pkg, "FORMATTER", formatter)
-    monkeypatch.setattr(gcloud, "FORMATTER", formatter)
-    monkeypatch.setattr(gcloud, "constants", constants)
+    monkeypatch.setattr(gcloud.services, "FORMATTER", formatter)
+    monkeypatch.setattr(gcloud.services, "constants", constants)
     provider_detail = (
         "ERROR: FAILED_PRECONDITION: The terms of service 'maps' for "
         "places.googleapis.com must be accepted. tos_id=maps "
@@ -3877,7 +3846,7 @@ def test_enable_gcloud_apis_guides_maps_terms_then_retries_activation(
         )
 
     monkeypatch.setattr(
-        gcloud,
+        gcloud.services,
         "run_gcloud_command",
         run,
     )
@@ -3894,7 +3863,7 @@ def test_enable_gcloud_apis_guides_maps_terms_then_retries_activation(
     )
     mutations = []
     monkeypatch.setattr(
-        gcloud,
+        gcloud.services,
         "record_mutation",
         lambda *args, **kwargs: mutations.append((args, kwargs)),
     )
@@ -4060,7 +4029,7 @@ def test_setup_prerequisite_gcloud_and_deploy_helpers(monkeypatch, capsys):
     deploy.deploy_to_app_engine()
 
     assert capsys.readouterr().out == (
-        "Deploying App Engine indexes and the application may take up to 10 minutes.\n"
+        "The application will deploy once all required Datastore indexes are ready.\n"
         "✓ Deployment complete\n"
     )
     assert deployment_progress == ["Deploying application"]
@@ -4088,7 +4057,7 @@ def test_setup_prerequisite_gcloud_and_deploy_helpers(monkeypatch, capsys):
     # An upgrade started on an older checkout still calls the reloaded utils.
     utils.deploy_to_app_engine(print_final_summary=False, first_install=True)
     assert capsys.readouterr().out == (
-        "Deploying App Engine indexes and the application may take up to 10 minutes.\n"
+        "The application will deploy once all required Datastore indexes are ready.\n"
         "MCP server is ready\n"
     )
     assert deploy_commands[-1] == ("certificate", "app.example.com", {"announce_ready": True})
@@ -4175,8 +4144,8 @@ def test_setup_deferred_job_reconciler_contract(monkeypatch):
     )
     _install_config_package(monkeypatch, constants, settings=settings)
     monkeypatch.setattr(setup_pkg, "FORMATTER", _fake_formatter())
-    monkeypatch.setattr(gcloud, "FORMATTER", _fake_formatter())
-    monkeypatch.setattr(gcloud, "constants", constants)
+    monkeypatch.setattr(gcloud.jobs, "FORMATTER", _fake_formatter())
+    monkeypatch.setattr(gcloud.jobs, "constants", constants)
 
     commands = []
     iam_calls = []
@@ -4194,13 +4163,11 @@ def test_setup_deferred_job_reconciler_contract(monkeypatch):
             )
         return completed_process(command)
 
-    monkeypatch.setattr(gcloud, "run_gcloud_command", fake_run)
+    monkeypatch.setattr(gcloud.jobs, "run_gcloud_command", fake_run)
     monkeypatch.setattr(
-        gcloud,
-        "configure_data_protection",
-        lambda: (_ for _ in ()).throw(
-            AssertionError("deferred-job setup must not configure data protection")
-        ),
+        gcloud.storage,
+        "run_gcloud_command",
+        lambda *_args, **_kwargs: pytest.fail("deferred-job setup must not configure data protection"),
     )
     monkeypatch.setattr(
         gcloud.iam_access,
@@ -4321,9 +4288,9 @@ def test_setup_data_protection_contract(monkeypatch):
             return completed_process(command, stdout=json.dumps(schedules))
         return completed_process(command)
 
-    monkeypatch.setattr(gcloud, "run_gcloud_command", fake_run)
+    monkeypatch.setattr(gcloud.storage, "run_gcloud_command", fake_run)
     monkeypatch.setattr(
-        gcloud,
+        gcloud.storage,
         "record_mutation",
         lambda *args, **kwargs: mutations.append((args, kwargs)),
     )
@@ -5408,9 +5375,9 @@ def test_setup_storage_provisioning_is_bucket_scoped_and_idempotent(monkeypatch)
     settings.TEST_CONFIG = {"PREFIX": "test-"}
     _install_config_package(monkeypatch, constants, settings=settings)
     monkeypatch.setattr(setup_pkg, "FORMATTER", _fake_formatter())
-    monkeypatch.setattr(gcloud, "FORMATTER", _fake_formatter())
-    monkeypatch.setattr(gcloud, "constants", constants)
-    monkeypatch.setattr(gcloud, "install_if_missing", lambda *args, **kwargs: None)
+    monkeypatch.setattr(gcloud.storage, "FORMATTER", _fake_formatter())
+    monkeypatch.setattr(gcloud.storage, "constants", constants)
+    monkeypatch.setattr(gcloud.storage, "install_if_missing", lambda *args, **kwargs: None)
     project_reconciliations = []
     monkeypatch.setattr(
         gcloud.iam_access,
@@ -5648,8 +5615,8 @@ def test_service_account_waits_for_newly_enabled_iam(monkeypatch, capsys):
 
     spinner = SpinnerRecorder()
     monkeypatch.setattr(setup_pkg, "FORMATTER", _fake_formatter(spinner))
-    monkeypatch.setattr(gcloud, "FORMATTER", _fake_formatter(spinner))
-    monkeypatch.setattr(gcloud, "install_if_missing", lambda *args, **kwargs: None)
+    monkeypatch.setattr(gcloud.accounts, "FORMATTER", _fake_formatter(spinner))
+    monkeypatch.setattr(gcloud.accounts, "install_if_missing", lambda *args, **kwargs: None)
     delays = []
     monkeypatch.setattr(gcloud.time, "sleep", delays.append)
 
@@ -5739,8 +5706,10 @@ def test_setup_gcloud_resource_client_contracts(monkeypatch):
     from installer import gcloud
 
     monkeypatch.setattr(setup_pkg, "FORMATTER", _fake_formatter())
-    monkeypatch.setattr(gcloud, "FORMATTER", _fake_formatter())
-    monkeypatch.setattr(gcloud, "install_if_missing", lambda *args, **kwargs: None)
+    formatter = _fake_formatter()
+    for resource in (gcloud.accounts, gcloud.app_engine, gcloud.jobs, gcloud.ocr):
+        monkeypatch.setattr(resource, "FORMATTER", formatter)
+        monkeypatch.setattr(resource, "install_if_missing", lambda *args, **kwargs: None)
     monkeypatch.setattr(gcloud.time, "sleep", lambda seconds: None)
 
     account = types.SimpleNamespace(
@@ -5827,7 +5796,7 @@ def test_setup_gcloud_resource_client_contracts(monkeypatch):
         progress=lambda **kwargs: AppEngineSpinner(kwargs["text"]),
     )
     monkeypatch.setattr(
-        gcloud,
+        gcloud.app_engine,
         "FORMATTER",
         types.SimpleNamespace(initialize=lambda: app_engine_formatter),
     )
@@ -6042,8 +6011,8 @@ def test_app_engine_creation_prompt_and_bounded_failures(monkeypatch, capsys):
     spinner = SpinnerRecorder()
     formatter = _fake_formatter(spinner)
     monkeypatch.setattr(setup_pkg, "FORMATTER", formatter)
-    monkeypatch.setattr(gcloud, "FORMATTER", formatter)
-    monkeypatch.setattr(gcloud, "install_if_missing", lambda *args, **kwargs: None)
+    monkeypatch.setattr(gcloud.app_engine, "FORMATTER", formatter)
+    monkeypatch.setattr(gcloud.app_engine, "install_if_missing", lambda *args, **kwargs: None)
 
     class AppNotFound(Exception):
         pass

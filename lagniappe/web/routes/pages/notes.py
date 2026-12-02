@@ -31,10 +31,13 @@ def get_notes(
     rows = database_get.page_notes(page)
     if not rows:
         page.remember_empty_notes()
-    loaded = Entities.fetch(
-        *rows,
-        request=Fetch.direct(),
-    )
+        return responses.page_notes([], page)
+    viewer = authenticated_user()
+    known = {entity.key: entity for entity in (page, viewer) if entity.key is not None}
+    notes_to_load = [Entities.NOTE(row) for row in rows]
+    for note in notes_to_load:
+        note.attach(known, resolved_keys=known)
+    loaded = Entities.fetch(*notes_to_load, request=Fetch.direct())
     notes = [
         note
         for note in loaded

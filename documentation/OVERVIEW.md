@@ -32,7 +32,6 @@ is an optional mode described in [INFRA_EXPERIMENTS.md](INFRA_EXPERIMENTS.md).
 | [AI_EMAIL.md](AI_EMAIL.md) | Inbound email webhooks, attachment retrieval, reports, review, and feedback. |
 | [AI_EXTERNAL_API.md](AI_EXTERNAL_API.md) | REST API keys, the remote MCP service, and permission-bounded external plans. |
 | [EXTERNAL_AI_IMPLEMENTATION.md](EXTERNAL_AI_IMPLEMENTATION.md) | API-to-skill-to-MCP development history, trial findings and the retained design. |
-| [Reusable workflow cases](../testing/ai_test_cases/README.md) | Natural prompts, fixtures, rubrics, latest live results and targeted comparisons. |
 
 ## Backend
 
@@ -109,6 +108,7 @@ is an optional mode described in [INFRA_EXPERIMENTS.md](INFRA_EXPERIMENTS.md).
 | [TESTING_HOSTED_E2E.md](TESTING_HOSTED_E2E.md) | Cloud Run test job, exact-source candidate, artifacts, evidence, and teardown. |
 | [TESTING_TEMPLATE_CONTRACTS.md](TESTING_TEMPLATE_CONTRACTS.md) | Macro, DOM, selector, and route evidence tracking. |
 | [TESTING_BROWSER_REVIEW.md](TESTING_BROWSER_REVIEW.md) | Curated browser-review reports, screenshots, specs, and agent workflow. |
+| [Site UI review](../testing/site_review/README.md) | Full-app permission audit, three-view visual polish rubrics, seeder, and static viewer. |
 
 Release-note summaries are stored under [`documentation/releases/`](releases/).
 

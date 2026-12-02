@@ -2,6 +2,7 @@ import { loadHeadlessWidget } from "../elements/editor/headless.ts";
 import type { RequestResult } from "../types/api.d.ts";
 import type {
 	DocumentCursor,
+	DocumentPollPayload,
 	PersistedSyncRecord,
 	SyncComponent,
 	SyncResponse,
@@ -18,7 +19,11 @@ import {
 	getSyncRecord,
 	updateSyncRecord,
 } from "./offline.ts";
-import type { PollDescriptor, PollResult } from "./polling.ts";
+import {
+	POLL_PROTOCOL_VERSION,
+	type PollDescriptor,
+	type PollResult,
+} from "./polling/protocol.ts";
 import { request } from "./request.ts";
 import { waitForAttribute } from "./utilities.ts";
 
@@ -318,6 +323,62 @@ export class SyncManager {
 		for (const widget of active.values()) this._subscribe(widget);
 	}
 
+	/**
+	 * Pull the latest server state for a visible collaborative document right
+	 * away—even if its periodic poll is already in flight or the browser window
+	 * is visibly unfocused (where live presence/polling was deregistered).
+	 */
+	async pull(syncId: string): Promise<boolean> {
+		if (!syncId || !this.view.online) return false;
+		const id = `document:${syncId}`;
+		if (this._subscriptions.has(syncId) && !this.view.hidden) {
+			if (this.view.PollingCoordinator?.enqueue) {
+				this.view.PollingCoordinator.enqueue(id);
+			} else {
+				void this.view.PollingCoordinator?.trigger(id, { fresh: true });
+			}
+			return true;
+		}
+		const widget = this.widgets[syncId];
+		const clientId = this.view.PollingCoordinator?.clientId;
+		if (!widget?.initialized || !this._widgetVisible(widget) || !clientId) {
+			return false;
+		}
+		const descriptor: PollDescriptor<"document"> = {
+			id,
+			type: "document",
+			...this._descriptor(widget),
+		};
+		const response = await request.post<{ results?: PollResult<"document">[] }>(
+			ENDPOINTS.poll,
+			{
+				version: POLL_PROTOCOL_VERSION,
+				client_id: clientId,
+				subscriptions: [descriptor],
+				closed_documents: [],
+			},
+			{ replaceErrorPage: false },
+		);
+		if (this.view.hidden && !this._subscriptions.has(syncId)) {
+			void this.view.PollingCoordinator?.closeDocuments([syncId]);
+		}
+		if (!response?.ok || !Array.isArray(response.results)) return false;
+		const result = response.results.find((item) => item?.id === id);
+		if (result?.status !== "changed" || !result.payload) return false;
+		const payload = result.payload as DocumentPollPayload;
+		widget.remote = payload;
+		if ((await widget.sync()) === false) return false;
+		this._rememberCursor(syncId, {
+			generation: payload.generation,
+			revision: payload.revision,
+			...(Object.hasOwn(payload, "presence_digest")
+				? { presence_digest: payload.presence_digest ?? null }
+				: {}),
+		});
+		await widget.readCache?.accept(payload);
+		return true;
+	}
+
 	async deregister() {
 		// Persist any edits made after a failed replay while transitioning offline;
 		// the next online generation owns the retry.
@@ -516,9 +577,23 @@ export class SyncManager {
 	) {
 		const batch = updates ?? this._collect(save, { touchSyncIds });
 		if (!batch.length) return null;
+		const isContentSave = (update: SyncUpdate) =>
+			Boolean(update.save && update.ydoc);
 		if (!this.view.online) {
-			for (const update of batch) await updateSyncRecord(update);
+			for (const update of batch) {
+				await updateSyncRecord(update);
+				if (isContentSave(update)) {
+					this.widgets[update.sync_id]?.setSaveState?.("offline");
+				}
+			}
 			return null;
+		}
+		const savingIds = new Set<string>();
+		for (const update of batch) {
+			if (isContentSave(update)) {
+				savingIds.add(update.sync_id);
+				this.widgets[update.sync_id]?.setSaveState?.("saving");
+			}
 		}
 		const response = await request.post<SyncResponse>(
 			ENDPOINTS.sync,
@@ -533,6 +608,10 @@ export class SyncManager {
 				await updateSyncRecord(update);
 				this._checkpointRetries.add(update.sync_id);
 				this._checkpointPollFirst.delete(update.sync_id);
+				if (isContentSave(update)) {
+					savingIds.delete(update.sync_id);
+					this.widgets[update.sync_id]?.setSaveState?.("error");
+				}
 			}
 			return response;
 		}
@@ -554,6 +633,7 @@ export class SyncManager {
 			}
 			if (acknowledgement.checkpoint_persisted) {
 				if (update?.save && update.ydoc) {
+					savingIds.delete(acknowledgement.sync_id);
 					const widget = this.widgets[acknowledgement.sync_id];
 					await widget?.readCache?.accept({
 						mode: "snapshot",
@@ -579,7 +659,14 @@ export class SyncManager {
 				this._checkpointRetries.add(acknowledgement.sync_id);
 				this._checkpointPollFirst.add(acknowledgement.sync_id);
 				await updateSyncRecord(update);
+				if (isContentSave(update)) {
+					savingIds.delete(acknowledgement.sync_id);
+					this.widgets[acknowledgement.sync_id]?.setSaveState?.("error");
+				}
 			}
+		}
+		for (const syncId of savingIds) {
+			this.widgets[syncId]?.setSaveState?.(!response ? "error" : "dirty");
 		}
 		return response;
 	}

@@ -150,6 +150,9 @@ def _contract() -> dict[str, Any]:
     return {
         "contract_version": CONTRACT_VERSION_MAX,
         "current_date": "2026-09-04",
+        "schema_scope": "full",
+        "schema_actions": [],
+        "schema_instructions": "Request the action schemas you need.",
         "timezone": "UTC",
         "personal_page": {},
         "file_usage_schema": {"type": "array", "items": {"type": "object"}},
@@ -353,7 +356,7 @@ class _WorkflowREST:
             return contract, "request-contract"
         if target in {"plans/abcdefghijkl/tools/search", "tools/search"}:
             return {"result": ["first", "second"]}, "request-search"
-        if target == "https://example.com/api/v1/plans/abcdefghijkl/submit":
+        if target in {"https://example.com/api/v1/plans/abcdefghijkl/submit", "plans/abcdefghijkl/artifacts"}:
             return {
                 "id": "abcdefghijkl",
                 "status": "ready",
@@ -367,6 +370,31 @@ class _WorkflowREST:
 
     async def aclose(self) -> None:
         return None
+
+
+def test_create_artifact_submits_to_the_existing_draft_plan() -> None:
+    async def exercise():
+        rest = _WorkflowREST()
+        adapter = LagniappeAdapter(
+            ConnectionConfig(normalize_site_url("https://example.com"), "api-secret"),
+            rest=rest,  # type: ignore[arg-type]
+        )
+        await adapter.initialize()
+        arguments = {
+            "plan_id": "abcdefghijkl", "page": "hash:foodhistory1",
+            "name": "Sandwich timeline", "html": "<script>void 0</script>",
+        }
+        with pytest.raises(SchemaError):
+            await adapter.execute("create_artifact", {"plan_id": arguments["plan_id"]})
+        receipt = await adapter.execute("create_artifact", arguments)
+        assert receipt.value["status"] == "ready"
+        assert receipt.value["preview_url"] == "https://example.com/tools/api-plan/abcdefghijkl"
+        assert rest.requests == [("POST", "plans/abcdefghijkl/artifacts", {
+            key: arguments[key] for key in ("page", "name", "html")
+        })]
+        await adapter.aclose()
+
+    asyncio.run(exercise())
 
 
 @pytest.mark.parametrize("allowed", [False, True])
@@ -1809,6 +1837,24 @@ def test_published_tools_still_honor_next_request_revocation_or_permission_loss(
     ]
 
 
+def test_compact_get_plan_keeps_public_failure_reason(monkeypatch):
+    plan = _plan()
+    receipt = {"status": "failed", "actions": [
+        {"id": "form", "type": "create_form", "status": "failed", "reason": "A record changed during execution."},
+    ], "returned_count": 1, "total_count": 1, "has_more": False}
+    plan.update(status="failed", output_kind="proposal", execution=receipt)
+    monkeypatch.setattr(f"{__name__}._plan", lambda: deepcopy(plan))
+
+    async def exercise():
+        adapter = LagniappeAdapter(ConnectionConfig(normalize_site_url("https://example.com"), "api-secret"), rest=_WorkflowREST())
+        await adapter.initialize()
+        result = await adapter.execute("get_plan", {"plan_id": plan["id"]})
+        await adapter.aclose()
+        return result.value
+
+    assert asyncio.run(exercise())["execution"] == receipt
+
+
 def test_adapter_executes_only_typed_lifecycle_and_catalog_routes() -> None:
     async def exercise() -> tuple[_WorkflowREST, dict[str, Any]]:
         rest = _WorkflowREST()
@@ -2943,18 +2989,11 @@ def test_starters_bundle_current_context_without_an_actor_or_inventory_read():
     assert contract["proposal_schema"] == _contract()["proposal_schema"]
     assert "personal_page" in contract
     instructions = contract["mcp_submission"]["instructions"]
-    assert "do not add a separate final contract read" in instructions
-    assert (
-        "Keep this plan_id for investigation, submission, and revisions"
-        in instructions
-    )
-    assert "starting again creates another report" in instructions
-    assert "one complete text or structured representation" in instructions
-    assert (
-        "counts, continuation/truncation flags, and partial errors" in instructions
-    )
-    assert "re-render the retained result in smaller sections" in instructions
-    assert "repeat only the necessary read with the same plan_id" in instructions
+    assert "get_plan_contract" in instructions and "view=full" in instructions
+    assert "view=schema" in instructions
+    assert "workflow_rules" not in contract
+    assert "guidance_requirements" not in contract
+    assert len(compact_json(contract).encode()) < 2200
 
 
 @pytest.mark.parametrize("failure", ["transport", "oversize", "private", "incompatible"])

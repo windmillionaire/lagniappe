@@ -747,6 +747,8 @@ def test_create_tool_starts_pending_report(get_admin, get_user, cold_list):
         "aria-pressed", "false"
     )
     if cold_list:
+        user.locate(home.TOOL_REPORT_LIST_TOGGLE).click()
+        expect(report_panel).to_be_hidden()
         home = user.go(SitePages.HOME)
     instructions = (
         f"Create {_suffix()} a household inventory tracker with rooms, warranties, "
@@ -1731,8 +1733,7 @@ def test_incompatible_reports_render_and_delete_without_touching_workspace(get_a
         report.db.pop("format_version", None)
     Entities.save(report)
     home = user.go(SitePages.HOME)
-    user.locate(home.TOOL_REPORT_LIST_TOGGLE).click()
-    item = user.locate(home.TOOL_REPORT_LIST).locator(f"li[data-key='{report.urlsafe_key}']")
+    item = home.report_list.locator(f"li[data-key='{report.urlsafe_key}']")
     expect(item).to_contain_text("this plan is no longer available")
     expect(item).not_to_have_attribute("data-operation", re.compile(".+"))
     item.locator("[data-role='title']").click()

@@ -1,6 +1,7 @@
 """Cohesive patches validate selected changes and preserve omitted fields."""
 from copy import deepcopy
 from datetime import datetime, UTC
+import json
 from types import SimpleNamespace
 
 from google.cloud.datastore import Key, Entity as DatastoreEntity
@@ -43,6 +44,80 @@ def case():
     task.db["history"] = True
     task.db["scheduled_uncomplete_token"] = "keep-token"
     return actor, task, form, page
+
+
+@pytest.mark.parametrize("view", ["default", "edit"])
+def test_bulk_detail_reads_match_single_records_and_hide_inaccessible_slots(monkeypatch, view):
+    from lagniappe.core.tools.ai import functions, references
+    from lagniappe.core.tools.database import get as database_get
+
+    actor, task, form, page = case()
+    task.db["hash"], form.db["hash"] = "task00000001", "form00000001"
+    hidden = entity("FORM", "private00001")
+    monkeypatch.setattr(hidden, "allowed", lambda *_args, **_kwargs: False)
+    for kind in ("page", "task", "form"):
+        monkeypatch.setattr(f"lagniappe.core.entities.{kind}.url_for", lambda endpoint, **kw: f"/{endpoint}/{kw['key']}")
+    records = {record.key: record for record in (task, form, hidden, page)}
+    lookup = {record.hash: {"id": record.urlsafe_key} for record in records.values()}
+    monkeypatch.setattr(references.cache, "get_details_by_hash", lambda hashes: {h: lookup[h] for h in hashes if h in lookup})
+    loads = []
+
+    def fetch_keys(keys):
+        if keys:
+            loads.append(list(keys))
+        return [records[key] for key in reversed(keys) if key in records]
+
+    monkeypatch.setattr(database_get, "entities", fetch_keys)
+    ids = [f"hash:{r.hash}" for r in (task, hidden, form, task)] + ["hash:missing00001"]
+    results, _ = functions.execute_registered_tool("get_entities", {"ids": ids, "view": view}, actor)
+    assert set(loads[0]) == {task.key, hidden.key, form.key}
+    single, _ = functions.execute_registered_tool("get_entity", {"id": ids[0], "view": view}, actor)
+    other, _ = functions.execute_registered_tool("get_entity", {"id": ids[2], "view": view}, actor)
+    assert "error" not in single and "error" not in other
+    assert results == {"results": [
+        {"entity": single}, {"error": "Entity unavailable"}, {"entity": other},
+        {"entity": single}, {"error": "Entity unavailable"},
+    ]}
+    singleton, _ = functions.execute_registered_tool("get_entities", {"ids": ids[:1], "view": view}, actor)
+    assert singleton == {"results": [{"entity": single}]}
+
+    def damaged_record(*_args):
+        raise ValueError("Private stored data")
+
+    monkeypatch.setattr(task, "to_ai", damaged_record)
+    mixed, _ = functions.execute_registered_tool("get_entities", {"ids": [ids[0], ids[2]], "view": view}, actor)
+    assert mixed == {"results": [{"error": "Entity details could not be read"}, {"entity": other}]}
+
+
+@pytest.mark.parametrize("size", [8, 13, 20])
+def test_bulk_reads_fetch_distinct_entity_roots_together(monkeypatch, size):
+    from lagniappe.core.tools.ai.functions import execute_registered_tool
+    from lagniappe.core.tools.database import get as database_get
+
+    forms = [entity("FORM", f"form{i:08d}") for i in range(size)]
+    records = {form.key: form for form in forms}
+    root_reads = []
+
+    def fetch_keys(keys):
+        roots = [key for key in keys if key in records]
+        if roots:
+            root_reads.append(roots)
+        return [records[key] for key in reversed(roots)]
+
+    monkeypatch.setattr(database_get, "entities", fetch_keys)
+    monkeypatch.setattr("lagniappe.core.entities.form.url_for", lambda endpoint, **kw: f"/forms/{kw['key']}")
+    result, _ = execute_registered_tool("get_entities", {"ids": [f.urlsafe_key for f in forms]}, _test_user("reader"))
+    assert [row["entity"]["hash"] for row in result["results"]] == [f"hash:{f.hash}" for f in forms]
+    assert len(root_reads) == 1 and set(root_reads[0]) == set(records)
+
+
+@pytest.mark.parametrize("ids", [[], "hash:task00000001", [None], [""], ["hash:task00000001"] * 21])
+def test_invalid_bulk_requests_stop_before_resolving_references(monkeypatch, ids):
+    from lagniappe.core.tools.ai import functions, references
+
+    monkeypatch.setattr(references.cache, "get_details_by_hash", lambda *_: pytest.fail("unexpected lookup"))
+    result, _ = functions.execute_registered_tool("get_entities", {"ids": ids}, _test_user("reader"))
+    assert "error" in result
 
 
 def test_task_patch_preserves_omitted_values_and_source():
@@ -829,6 +904,54 @@ def test_corrections_share_evidence_across_origins_and_fence_source_retries(monk
     assert not _other_report_references(file, correction)
 
 
+@pytest.mark.parametrize("owner_kind", ["page", "task"])
+def test_create_correction_preserves_owned_evidence_and_guards(monkeypatch, owner_kind):
+    from lagniappe.core.definitions import MutationEffectType
+    from lagniappe.core.entities.ai_report import AIReport
+    from lagniappe.core.tools.ai.external.plans import create_plan
+    from lagniappe.core.tools.database import get as database_get
+
+    actor = entity("USER", "evidence-owner")
+    page = entity("PAGE", "evidence-page")
+    form = entity("FORM", "evidence-form")
+    form.db["restricted_to"] = ["crew"]
+    page.form = form
+    task = entity("TASK", "evidence-task")
+    task.page = page
+    file = entity("FILE", "owned-evidence")
+    setattr(file, owner_kind, page if owner_kind == "page" else task)
+    file.db.pop("task_page", None)  # Older rows rely on the Task for their Page.
+    file.db["report_refs"] = ["earlier-reference"]
+    monkeypatch.setattr(database_get, "entity", lambda key: None)
+    source = AIReport.create({
+        "user": actor, "status": "complete", "input_files": [file],
+        "proposal": {"summary": "Original", "actions": []},
+        "result": {"status": "complete", "actions": []},
+    }, key=Key("activity", "source", parent=actor.key))
+    source.db["process"] = json.dumps(source.get_process("process"))
+    rows = {item.key: item.db for item in (source, file, page, task, form, actor)}
+    monkeypatch.setattr(database_get, "entities", lambda keys: [deepcopy(rows[key]) for key in keys if key in rows])
+    monkeypatch.setattr(database_utility, "create_key", lambda kind, parent: Key("activity", "correction", parent=parent.key))
+    plans = []
+
+    def capture_plan(plan):
+        plans.append(plan)
+        return SimpleNamespace(post_commit_complete=True)
+
+    monkeypatch.setattr("lagniappe.core.entities.execute_mutation", capture_plan)
+    correction = create_plan(actor, revises_plan_id=source.urlsafe_key)
+
+    writes = {effect.entity.key: effect.entity for effect in plans[0].effects
+              if effect.effect is MutationEffectType.UPSERT}
+    assert correction.input_files == [writes[file.key]]
+    assert writes[file.key].owner.key == (page.key if owner_kind == "page" else task.key)
+    assert writes[file.key].restricted_to == {"page_form": ["crew"]}
+    assert writes[file.key].db["report_refs"] == ["earlier-reference", source.urlsafe_key, correction.urlsafe_key]
+    assert writes[source.key].db["correction_children"] == [correction.urlsafe_key]
+    assert page.key in writes
+    assert dict(correction._form_additional_guards) == {source.key: source.db, file.key: file.db}
+
+
 def test_update_recovery_accepts_later_completion_but_rejects_unrelated_drift(monkeypatch):
     from lagniappe.core.tools.ai.reporting.execution.actions.recovery import _inspect_action_applied, ACTION_APPLIED, ACTION_DRIFTED
     from lagniappe.core.tools.ai.reporting.execution.actions.completed_tasks import _task_state_fingerprint
@@ -881,3 +1004,46 @@ def test_correction_snapshot_excludes_nested_long_values_from_datastore_indexes(
     restored = entity_from_protobuf(encoded)
     assert restored["correction"]["proposal"] == source.proposal
     assert restored["correction"]["result"] == source.result
+
+
+def test_editable_page_exposes_round_trip_markdown_only_in_edit_view(monkeypatch):
+    from lagniappe.core.tools.ai.function_definitions.get_entity import execute_get_entity
+    from lagniappe.core.definitions import Action
+    from lagniappe.core.tools.files.html import render_markdown, sanitize_html
+
+    actor, _task, _form, page = case()
+    monkeypatch.setattr("lagniappe.core.entities.page.url_for", lambda endpoint, **kwargs: "/pages/test")
+    source = ('<h2>Reading</h2><p>Visit <a href="/notes">notes</a>.</p>'
+              '<ul><li>One</li><li>Two</li></ul>'
+              '<table><thead><tr><th>Name</th></tr></thead><tbody><tr><td>First</td></tr></tbody></table>')
+    monkeypatch.setattr(Entities, "fetch_one", lambda *_args, **_kwargs: page)
+    monkeypatch.setattr(page.properties.document, "_source_html", source)
+    monkeypatch.setattr(page, "allowed", lambda *_args, **_kwargs: True)
+    assert "page_document_markdown" not in execute_get_entity({"id": page.urlsafe_key}, actor)
+    result = execute_get_entity({"id": page.urlsafe_key, "view": "edit"}, actor)
+    assert result["page_document_markdown_complete"] is True
+    text = result["page_document_markdown"]
+    assert "## Reading" in text and "[notes](/notes)" in text and "| First |" in text
+    assert render_markdown(text) == sanitize_html(source)
+    monkeypatch.setattr(page, "allowed", lambda action, *args, **kwargs: action == Action.VIEW)
+    assert "page_document_markdown" not in execute_get_entity({"id": page.urlsafe_key, "view": "edit"}, actor)
+
+
+def test_edit_projection_identifies_partial_rich_and_oversized_documents():
+    from lagniappe.core.tools.ai.page_document import document_edit_projection, MAX_EDIT_MARKDOWN_BYTES
+    table = '<table><tbody><tr><td colspan="2">Spanning</td></tr></tbody></table>'
+    assert document_edit_projection(table, has_snapshot=True) == {
+        "page_document_markdown": table,
+        "page_document_markdown_complete": True,
+        "page_document_markdown_truncated": False,
+    }
+    link = '<p><a href="/notes" target="_self" rel="external">Link</a></p>'
+    assert not document_edit_projection(link, has_snapshot=True)["page_document_markdown_complete"]
+    partial = document_edit_projection('<p>Keep this</p><img src="/image">', has_snapshot=True)
+    assert partial["page_document_markdown_complete"] is False
+    assert partial["page_document_markdown"] == "Keep this"
+    large = document_edit_projection("<p>" + "界" * MAX_EDIT_MARKDOWN_BYTES + "</p>", has_snapshot=True)
+    assert large["page_document_markdown_truncated"] is True
+    assert large["page_document_markdown_complete"] is False
+    assert len(large["page_document_markdown"].encode()) <= MAX_EDIT_MARKDOWN_BYTES
+    assert not document_edit_projection(None, has_snapshot=True)["page_document_markdown_complete"]

@@ -11,6 +11,7 @@ import json
 
 from .core import cache, filter_cache
 from .keys import SEARCH_SCORE_FIELD, Keys, Search
+from .filter_publication import MEMBER_HISTORIES, record_changes
 from ...definitions.fingerprints import base_fingerprint
 from ..auth.restrictions import normalize_restrictions
 
@@ -48,14 +49,18 @@ def invalidate_revisions(*entities: Entity) -> None:
     owners = {entity.hash: entity for entity in entities if entity.hash}
     if not owners:
         return
-    parents = filter_cache.get_existing_parents(owners.keys())
+    # A User and its personal Page can share a hash. A Page filter marker must
+    # always point to the Page's Datastore key.
+    members = {e.hash: e for e in entities if e.hash and e.kind in MEMBER_HISTORIES}
+    record_changes(members.values())
+    parents = filter_cache.get_existing_parents(members.keys()) if members else {}
     with cache.pipeline() as pipe:
         pipe.eval(_INVALIDATE_REVISIONS, 1, Keys.ENTITY_HASHES.value, *owners)
         for entity_hash, indexes in parents.items():
             for index in indexes:
                 pipe.json().set(
                     index, f"$.{entity_hash}",
-                    {"refresh": 1, "id": owners[entity_hash].urlsafe_key},
+                    {"refresh": 1, "id": members[entity_hash].urlsafe_key, "cache_key": entity_hash},
                     xx=True,
                 )
         pipe.execute()
@@ -116,11 +121,12 @@ def delete_entity_from_search(kind: str, entity: Entity) -> None:
 
 def update(*entities: Entity, update: bool = True) -> None:
     """Write entity data to the hash cache and update JSON indexes."""
+    if update:
+        # Filter membership also applies to Pages without a searchable hash row.
+        update_json_index([entity for entity in entities if entity.kind in MEMBER_HISTORIES and entity.hash])
     cacheable = [e for e in entities if getattr(e, "to_cache", None)]
     if not cacheable:
         return
-
-    update_json = []
 
     with cache.pipeline() as pipe:
         for entity in cacheable:
@@ -164,12 +170,7 @@ def update(*entities: Entity, update: bool = True) -> None:
                     json.dumps(_redis_details(entity)),
                 )
 
-            if entity.kind in ["page", "task"] and update:
-                update_json.append(entity)
-
         pipe.execute()
-
-    update_json_index(update_json)
 
 
 def update_json_index(entities: Collection[Entity]) -> None:
@@ -177,50 +178,38 @@ def update_json_index(entities: Collection[Entity]) -> None:
     if not entities:
         return
 
-    # Get existing parents that have active indexes
-    entity_hash_map = {e.hash: e for e in entities}
-    existing_parents = filter_cache.get_existing_parents(entity_hash_map.keys())
+    entity_hash_map = {entity.hash: entity for entity in entities}
+    members: dict[str, set[str]] = {}
+    destinations: dict[str, set[str]] = {}
+    for entity in entities:
+        if entity.kind == "task":
+            project = getattr(entity, "project", None)
+            parents = (project,) if project else ()
+        else:
+            # Page.categories includes its model Category and additional Categories.
+            parents = getattr(entity, "categories", ()) if entity.db.get("active") else ()
+        destinations[entity.hash] = {parent.hash for parent in parents}
+        for parent_hash in destinations[entity.hash]:
+            members.setdefault(parent_hash, set()).add(entity.hash)
 
-    parents = {}
-    for entity_hash, parent_keys in existing_parents.items():
-        for p in parent_keys:
-            parent_hash = p.split(":")[1]
-            parent_ops = parents.setdefault(
-                parent_hash, {"cache_key": p, "remove": [], "update": []}
-            )
-            if parent_hash not in cast(list[str], entity_hash_map[entity_hash].required):
-                parent_ops["remove"].append(entity_hash)
-            else:
-                parent_ops["update"].append(entity_hash)
-
-    # If a parent was added, get the new parents that have active indexes
-    new_parents = {}
-    for e in entities:
-        project = getattr(e, "project", None)
-        if project and project.hash not in parents:
-            new_parents.setdefault(project.hash, []).append(e.hash)
-
-        categories = [c.hash for c in getattr(e, "categories", [])]
-        for h in [h for h in categories if h not in parents]:
-            new_parents.setdefault(h, []).append(e.hash)
-
-    if not new_parents and not parents:
+    record_changes(entities, destinations)
+    existing = filter_cache.get_existing_parents(entity_hash_map.keys())
+    indexes = set(filter_cache.get_new_parents(members))
+    for keys in existing.values():
+        indexes.update(keys)
+    if not indexes:
         return
 
-    for p in filter_cache.get_new_parents(new_parents.keys()):
-        parent_hash = p.split(":")[1]
-        parent_ops = parents.setdefault(parent_hash, {"cache_key": p, "update": []})
-        parent_ops["update"].extend(new_parents[parent_hash])
-
     with cache.pipeline() as pipe:
-        for parent_ops in parents.values():
-            for h in parent_ops["update"]:
-                pipe.json().set(
-                    parent_ops["cache_key"],
-                    f"$.{h}",
-                    {"refresh": 1, "id": entity_hash_map[h].urlsafe_key},
-                )
-            for h in parent_ops.get("remove", []):
-                pipe.json().delete(parent_ops["cache_key"], f"$.{h}")
-
+        for key in indexes:
+            parent_hash = key.rsplit(":", 2)[-2]
+            current = members.get(parent_hash, set())
+            for entity_hash in current:
+                entity = entity_hash_map[entity_hash]
+                pipe.json().set(key, f"$.{entity_hash}", {
+                    "refresh": 1, "id": entity.urlsafe_key, "cache_key": entity_hash,
+                })
+            for entity_hash, keys in existing.items():
+                if key in keys and entity_hash not in current:
+                    pipe.json().delete(key, f"$.{entity_hash}")
         pipe.execute()

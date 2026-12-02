@@ -1,21 +1,31 @@
 ---
 title: Deployment Settings
+category: site_administration
+keywords:
+  - deployment settings
+  - app engine
+  - scaling
+  - basic scaling
+  - automatic scaling
+  - instance class
+  - workers
+  - min idle
+  - setup.sh update
 related:
-- site_settings
-- site_maintenance
-- offline
-- site_service_providers
+  - site_settings
+  - site_maintenance
+  - offline
+  - site_service_providers
+  - backups_archives
 ---
-Deployment settings save supported App Engine preferences for the next setup update. Saving them does not deploy the application. Run `./setup.sh update`, then deploy, to apply the generated configuration.
+Choose App Engine scaling, instance class, and instance counts in **Admin → Site Settings → Deployment Settings**.
 
-## Scaling and capacity
+Save your changes, then run `./setup.sh update` and deploy from your checkout to apply them.
 
-**Basic scaling** lets an idle installation stop its instances. The next request may wait for startup. **Automatic scaling** uses the configured warm-instance settings to reduce that delay, with different ongoing resource use.
+## Scaling and instance options
 
-Instance class selects the available memory and CPU. Basic scaling uses B classes; automatic scaling uses F classes. Worker count controls how many application workers run within an instance, so additional workers also consume memory.
+- **Basic scaling** offers B2, B4, and B8. Set the maximum number of instances. All instances can stop when idle, so the next visitor may wait for one to start.
+- **Automatic scaling** offers F2 and F4. Set **Max** and **Min Idle**. A positive idle target can reduce cold starts and increase hosting costs. Zero allows the app to idle down.
+- Lagniappe sets the number of request workers for the instance class you choose.
 
-Automatic scaling separates **Min Idle**, the warm-instance target, from **Max**, the instance limit. Min Idle can be zero and cannot exceed Max. Basic scaling uses only the maximum instance count. F2 and B2 installations support at most three Lagniappe workers per instance.
-
-Open **Service Provider Links / App Engine** for runtime logs and instance activity, or **Billing** for the project's usage and charges. Those dashboards require their own Google Cloud permissions.
-
-The installation chapter covers the longer setup and deployment procedure.
+Check **Service Provider Links → App Engine** for live runtime logs and instance metrics, or **Billing** for usage and spend (both require matching Google Cloud access). See the [Installation manual](/manual/installation) for full deployment details.

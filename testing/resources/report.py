@@ -12,12 +12,19 @@ class Report(SiteResource):
 
     VIEW = "[lp-view][data-kind='report']"
     TITLE = "[data-nav='view'] [data-role='title']"
+    BANNERS = "[data-role='report-banners']"
     STATUS = "[data-role='report-status']"
     ANSWER = "[data-role='report-answer']"
     ANSWER_HTML = "[data-role='report-answer-html']"
     ANSWER_SUMMARY = "[data-role='report-answer-summary']"
     PROPOSAL_ACTION = "[data-role='proposal-action']"
     RESULT = "[data-role='report-result']"
+    ANSWER_TAB = "#answer"
+    PLAN_TAB = "#plan"
+    RESULT_TAB = "#result"
+    ANSWER_TOGGLE = "[data-nav='tabs'] button[lp-show='answer:active']"
+    PLAN_TOGGLE = "[data-nav='tabs'] button[lp-show='plan:active']"
+    RESULT_TOGGLE = "[data-nav='tabs'] button[lp-show='result:active']"
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -58,6 +65,12 @@ class Report(SiteResource):
         with self.user.page.expect_navigation(timeout=timeout):
             self.execute_button.click()
         self.initialize_view()
+        return self
+
+    def open_tab(self, tab_id):
+        toggle = self.user.locate(f"[data-nav='tabs'] button[lp-show='{tab_id}:active']")
+        toggle.click()
+        expect(self.user.locate(f"#{tab_id}")).to_have_attribute("data-visible", "true")
         return self
 
     def expand_json(self, label):

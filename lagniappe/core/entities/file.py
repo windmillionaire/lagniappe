@@ -5,8 +5,9 @@ from flask import url_for
 from ..definitions import Action, MutationIntent
 from ..definitions.fingerprints import restricted_fingerprint
 from ..mixins import AssetMixin
-from ..properties import file_assets, file_entity, file_options, file_related, common_entity
+from ..properties import file_assets, file_entity, file_options, file_related, common_entity, page_public
 from ..tools.auth.context import current_context_user
+from ..tools.files.constants import ARTIFACT_MIMETYPE
 from .entity import Entity, EntityProperties
 from ..tools.auth.restrictions import permission_relation
 
@@ -78,11 +79,24 @@ class File(AssetMixin, Entity):
 
         page: Page | None
         task: Task | None
+        is_public: bool
+
+        @property
+        def public_id(self) -> str: ...
+
+        @property
+        def public_settings(self) -> page_public.PageSettings: ...
+        @public_settings.setter
+        def public_settings(self, value: object) -> None: ...
 
         @property
         def properties(self) -> property_types.FileProperties: ...
 
     entity_kind = "file"
+
+    @property
+    def is_artifact(self) -> bool:
+        return self.mimetype == ARTIFACT_MIMETYPE
 
     @property
     def searchable(self) -> bool:
@@ -91,7 +105,22 @@ class File(AssetMixin, Entity):
 
     @property
     def exclude_from_index(self) -> frozenset[str]:
-        return frozenset({"summary", "options", "assets", "task_page"})
+        return frozenset({"summary", "options", "assets", "task_page", "public_settings"})
+
+    @property
+    def owner_page(self) -> Page | None:
+        if self.properties.task.key:
+            task = cast("Task", permission_relation(self, "task", required=True))
+            return cast("Page | None", permission_relation(task, "page"))
+        return cast("Page | None", permission_relation(self, "page"))
+
+    @property
+    def is_publishable(self) -> bool:
+        return bool(
+            self.kind == self.entity_kind
+            and self.has_references
+            and (self.is_artifact or self.preview)
+        )
 
     @property
     def required(self) -> list[str]:
@@ -191,6 +220,9 @@ class File(AssetMixin, Entity):
                 "task": file_related.AttachedTask,
                 "task_page": file_related.TaskPage,
                 "restricted_to": common_entity.RestrictedTo,
+                "public_id": common_entity.PublicID,
+                "is_public": page_public.PageIsPublic,
+                "public_settings": page_public.PublicSettings,
                 "report_user": file_related.ReportUser,
                 "extract": file_options.Extract,
                 "summarize": file_options.Summarize,
@@ -201,6 +233,11 @@ class File(AssetMixin, Entity):
 
     def allowed(self, action: Action, user: FieldUser = None) -> bool:
         user = current_context_user(user)
+        if action is Action.PUBLISH:
+            if not user or not user.is_authenticated or getattr(user, "is_public", False):
+                return False
+            owner = self.owner
+            return bool(owner and owner.allowed(Action.PUBLISH, user=user))
         action = Action.EDIT if action.implies(Action.EDIT) else action
 
         owner = self.owner

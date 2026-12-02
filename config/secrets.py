@@ -301,10 +301,12 @@ def _crc32c_value(raw: bytes) -> int:
 
 def _adc_access_token() -> str:
     try:
+        from config import local_adc_environment
         import google.auth
         from google.auth.transport.requests import Request
 
-        credentials, _ = google.auth.default(scopes=[CLOUD_PLATFORM_SCOPE])
+        with local_adc_environment():
+            credentials, _ = google.auth.default(scopes=[CLOUD_PLATFORM_SCOPE])
         credentials.refresh(Request())
         token = getattr(credentials, "token", None)
     except Exception as error:

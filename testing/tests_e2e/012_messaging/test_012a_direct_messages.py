@@ -57,7 +57,11 @@ def _go_messages(user, conversation_id=None):
 
 
 def _send_from_modal(user, recipient, body):
-    user.locate("[data-action='compose-message']").click()
+    compose = user.locate("[data-action='compose-message']")
+    if compose.is_visible():
+        compose.click()
+    else:
+        user.locate("[data-action='start-conversation']").click()
     dialog = user.locate("[data-role='message-composer']")
     expect(dialog).to_be_visible()
     recipient_input = dialog.locator("input[data-permission='message']")
@@ -269,17 +273,17 @@ def test_direct_message_lifecycle_is_private_and_restores_after_clear(
     recipient = get_user(_managed_definition("Recipient"), creator=owner)
 
     recipient.go(SitePages.HOME)
-    recipient.locate("button[lp-show='directory:DirectoryList']").click()
-    expect(recipient.page.get_by_role("link", name="Messages", exact=True)).to_be_visible()
+    recipient.locate("button[data-role='nav-menu-trigger']").click()
+    expect(recipient.page.get_by_role("menuitem", name="Messages", exact=True)).to_be_visible()
     notifications = recipient.locate("[data-role='notifications']")
     notification_count = recipient.locate("[data-role='notification-count']")
     expect(notification_count).not_to_have_text("...", timeout=15000)
     starting_count = int(notification_count.text_content())
     notifications.click()
-    initial_menu = recipient.page.locator("[role='listbox'][data-visible='true']")
+    initial_menu = recipient.page.locator("[role='dialog'][data-visible='true']")
     message_user = initial_menu.locator("[data-action='message-user']")
     expect(message_user).to_be_visible()
-    expect(initial_menu.locator("[role='option']")).to_have_count(1)
+    expect(initial_menu.locator("[role='group']")).to_have_count(1)
     expect(message_user).not_to_have_class(re.compile(r"(?:^|\s)border-b(?:\s|$)"))
     message_user.click()
     composer = recipient.locate("[data-role='message-composer']")
@@ -303,8 +307,8 @@ def test_direct_message_lifecycle_is_private_and_restores_after_clear(
         "aria-label", f"Notifications: {starting_count + 1}", timeout=15000
     )
     notifications.click()
-    menu = recipient.page.locator("[role='listbox'][data-visible='true']")
-    aggregate = menu.locator("[role='option']").filter(
+    menu = recipient.page.locator("[role='dialog'][data-visible='true']")
+    aggregate = menu.locator("[role='group']").filter(
         has_text="1 new message"
     )
     expect(aggregate).to_be_visible()
@@ -407,7 +411,17 @@ def test_messages_page_uses_mobile_peer_selector_with_inline_reply(get_admin, ge
     user.mobile = True
     empty_view = _go_messages(user)
     expect(empty_view.locator("[data-role='conversation-selector']")).to_be_hidden()
-    expect(empty_view.locator("[data-action='compose-message']")).to_be_visible()
+    expect(empty_view.locator("[data-action='compose-message']")).to_be_hidden()
+    empty_pane = empty_view.locator("[data-role='message-history'] [data-role='empty']")
+    expect(empty_pane).to_be_visible()
+    expect(empty_pane).to_contain_text("No conversations yet")
+    start_button = empty_pane.locator("[data-action='start-conversation']")
+    expect(start_button).to_be_visible()
+    start_button.click()
+    composer = user.locate("[data-role='message-composer']")
+    expect(composer).to_be_visible()
+    composer.get_by_role("button", name="Close", exact=True).click()
+    expect(composer).to_be_hidden()
 
     peer_body = f"Mobile selector {uuid4().hex}"
     _send_from_modal(user, peer, peer_body)
@@ -492,9 +506,9 @@ def test_inbound_message_allows_reply_without_compose_permission(get_admin, get_
     home.wait_for_interaction_readiness()
     notifications = recipient.locate("[data-role='notifications']")
     notifications.click()
-    menu = recipient.page.locator("[role='listbox'][data-visible='true']")
+    menu = recipient.page.locator("[role='dialog'][data-visible='true']")
     expect(menu.locator("[data-action='message-user']")).to_have_count(0)
-    aggregate = menu.locator("[role='option']").filter(has_text="1 new message")
+    aggregate = menu.locator("[role='group']").filter(has_text="1 new message")
     expect(aggregate).to_be_visible()
     with recipient.page.expect_navigation():
         aggregate.get_by_role("link", name="1 new message", exact=True).click()

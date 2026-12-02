@@ -29,9 +29,9 @@ const ICON_REGISTRY_SCHEMA = JSON.parse(
 const rawStylesYaml = yaml.load(
 	readFileSync(`./${STYLE_PIPELINE.registry.styles}`, "utf8"),
 );
-const constantsPath = "./config/constants.py";
 const BOOT_CONNECTIVITY_MODULE = "shared/connectivity.mjs";
 const INTERACTION_FOUNDATION_MODULES = new Set([
+	"generated/endpoints.mjs",
 	"shared/storage.mjs",
 	"shared/queryLifecycle.mjs",
 	"shared/endpoints.mjs",
@@ -173,6 +173,7 @@ const FEATURE_CHUNK_MODULES = {
 		"widgets/taskForm.mjs",
 		"widgets/taskHistory.mjs",
 		"widgets/taskSettings.mjs",
+		"widgets/taskChips.mjs",
 		"widgets/pageTaskList.mjs",
 	],
 	"home-tools": [
@@ -203,6 +204,7 @@ const FEATURE_CHUNK_MODULES = {
 		"elements/buttons.mjs",
 		"elements/formatting.mjs",
 	],
+	"date-picker": ["elements/datePicker.mjs"],
 	permissions: [
 		"forms/controls/permissionSections.mjs",
 		"forms/controls/accessRestrictions.mjs",
@@ -678,21 +680,6 @@ const precacheUrls = (bundle, buildId) => {
 
 const generateBuildId = () => `b${randomBytes(4).toString("hex").slice(1)}`;
 
-const updateConstantsBuildId = (buildId) => {
-	let content = readFileSync(constantsPath, "utf8");
-	const line = `BUILD_ID = "${buildId}"`;
-	if (/^BUILD_ID\s*=.*$/m.test(content)) {
-		content = content.replace(/^BUILD_ID\s*=.*$/m, line);
-	} else if (/^SENTRY_DSN = .*$/m.test(content)) {
-		content = content.replace(/^SENTRY_DSN = .*$/m, (match) => {
-			return `${match}\n${line}`;
-		});
-	} else {
-		content = `${content.replace(/\s*$/, "\n")}${line}\n`;
-	}
-	atomicWriteFileSync(constantsPath, content);
-};
-
 const updateServiceWorker = (buildId) => {
 	return {
 		name: "update-service-worker",
@@ -830,7 +817,6 @@ export {
 	pythonStyleModuleSource,
 	resolveFonts,
 	STYLE_PIPELINE,
-	updateConstantsBuildId,
 	updateServiceWorker,
 	versionChunkImports,
 };

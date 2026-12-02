@@ -3,7 +3,9 @@ import { STYLES } from "../../generated/styles.mjs";
 import type { Modal } from "../../shared/modal.ts";
 import { withTransition } from "../../shared/transitions.ts";
 import { debounce } from "../../shared/utilities.ts";
+import type { DocumentSaveState } from "../../types/sync.d.ts";
 import type { DropdownItem } from "../combobox/dropdown.ts";
+import { DocumentAIStatus } from "./aiStatus.ts";
 import {
 	type EditorDocumentAttributes,
 	TOOLBAR_MENUS,
@@ -24,6 +26,26 @@ type ToolbarDocument = EditorDocumentAttributes & {
 	editor: Editor | null;
 	container: HTMLElement;
 	draftOnly?: boolean;
+	syncId?: string | null;
+	_dirty?: boolean;
+	updateQueue?: Uint8Array[];
+	flush?: () => Promise<boolean>;
+	builder?: {
+		changeStatus?: {
+			polling?:
+				| (Pick<
+						import("../../shared/polling.ts").PollingCoordinator,
+						"subscribe" | "trigger"
+				  > &
+						Partial<
+							Pick<
+								import("../../shared/polling.ts").PollingCoordinator,
+								"enqueue"
+							>
+						>)
+				| null;
+		} | null;
+	} | null;
 	addDraftImage?: (file: File) => string;
 	versions?: DocumentVersions;
 };
@@ -74,6 +96,7 @@ const isFormCommand = (
 	typeof command === "string" && Object.hasOwn(FORM_REGISTRY, command);
 
 const DEBOUNCE_DELAY_MS = 100;
+export const SAVED_HIDE_DELAY_MS = 2500;
 
 export class Toolbar {
 	declare document: ToolbarDocument;
@@ -105,6 +128,10 @@ export class Toolbar {
 	>;
 	declare userManager: UserManager | null;
 	declare markdownPastePrompt: MarkdownPastePrompt | null;
+	declare aiStatus: DocumentAIStatus | null;
+	declare saveStatus: HTMLSpanElement | null;
+	declare _saveState: DocumentSaveState;
+	declare _saveHideTimer: ReturnType<typeof setTimeout> | null;
 
 	constructor(document: ToolbarDocument) {
 		this._destroyed = false;
@@ -124,6 +151,10 @@ export class Toolbar {
 		this.active = null;
 		this.userManager = null;
 		this.markdownPastePrompt = null;
+		this.aiStatus = null;
+		this.saveStatus = null;
+		this._saveState = "idle";
+		this._saveHideTimer = null;
 		this.editorState = debounce(
 			this._editorState.bind(this),
 			DEBOUNCE_DELAY_MS,
@@ -145,6 +176,8 @@ export class Toolbar {
 		this.element.className = `${STYLES.editor.toolbar.container[this.kind]} ${STYLES.editor.toolbar.iconContext}`;
 
 		this._createTools();
+		this.aiStatus = new DocumentAIStatus(this);
+		this.aiStatus.init();
 		this.markdownPastePrompt = new MarkdownPastePrompt(this);
 		this.markdownPastePrompt.init();
 		this.userManager = new UserManager(this);
@@ -157,17 +190,36 @@ export class Toolbar {
 		document.addEventListener("click", this.windowClick, { capture: true });
 	}
 
+	async flushDocumentBeforeAI() {
+		if (this.document.syncId) {
+			const hasPending =
+				this.document._dirty || (this.document.updateQueue?.length ?? 0) > 0;
+			if (hasPending) {
+				const syncManager = await (this.document.view?.ensureSyncManager?.() ??
+					this.document.view?.syncReady ??
+					this.document.view?.SyncManager);
+				await syncManager?.sendUpdates?.(true);
+			}
+			return;
+		}
+		await this.document.flush?.();
+	}
+
 	_windowClick(e: MouseEvent) {
 		const openForm = this.element.dataset.openForm;
 		if (!isFormCommand(openForm)) return;
 		if (this.document.view?.isDragging) return;
 		const target = e.target as Element | null;
-		const editorSurface =
-			this.document.container?.contains(target) ||
-			this.editor.view.dom.contains(target);
-		if (editorSurface && !target?.closest("[role='listbox'], #modal")) {
-			const form = this.forms[openForm];
-			form && !form.usedWithEditor && this.toggleForm(openForm);
+		if (!target) return;
+		if (
+			this.element.contains(target) ||
+			target.closest("[role='listbox'], #modal")
+		) {
+			return;
+		}
+		const form = this.forms[openForm];
+		if (form && !form.usedWithEditor) {
+			this.toggleForm(openForm);
 		}
 	}
 
@@ -333,10 +385,23 @@ export class Toolbar {
 		menuTools.dataset.role = "toolbar-menus";
 		toolRow.appendChild(menuTools);
 		this.element.appendChild(toolRow);
+		if (!this.document.draftOnly) {
+			const status = document.createElement("span");
+			status.dataset.role = "save-status";
+			status.dataset.saveState = "idle";
+			status.setAttribute("role", "status");
+			status.setAttribute("aria-live", "polite");
+			status.className = STYLES.editor.toolbar.saveStatus;
+			status.hidden = true;
+			this.saveStatus = status;
+			this.element.appendChild(status);
+			if (this._saveState !== "idle") this.setSaveState(this._saveState);
+		}
 
 		const buttons = await Promise.all(
 			TOOLBAR_TOOLS.map((tool) => this._createToolbarButton(tool)),
 		);
+		if (this._destroyed) return;
 		primaryTools.append(...buttons.filter((button) => button !== null));
 
 		const dropdownButtons = await Promise.all(
@@ -344,13 +409,57 @@ export class Toolbar {
 				return await this._createToolbarMenu(menu);
 			}),
 		);
+		if (this._destroyed) return;
 		menuTools.append(...dropdownButtons.filter((button) => button !== null));
+	}
+
+	_clearSaveHideTimer() {
+		if (this._saveHideTimer !== null) {
+			clearTimeout(this._saveHideTimer);
+			this._saveHideTimer = null;
+		}
+	}
+
+	setSaveState(state: DocumentSaveState) {
+		this._saveState = state;
+		this._clearSaveHideTimer();
+		const el = this.saveStatus;
+		if (!el) return;
+		el.dataset.saveState = state;
+		if (state === "idle" || state === "dirty") {
+			el.hidden = true;
+			el.removeAttribute("title");
+			el.removeAttribute("aria-label");
+			el.textContent = "";
+			return;
+		}
+		el.hidden = false;
+		if (state === "saved") {
+			el.title = "Saved";
+			el.setAttribute("aria-label", "Saved");
+			el.textContent = "Saved";
+			this._saveHideTimer = setTimeout(() => {
+				this._saveHideTimer = null;
+				if (this._destroyed || this._saveState !== "saved") return;
+				el.hidden = true;
+			}, SAVED_HIDE_DELAY_MS);
+			return;
+		}
+		if (state === "saving") {
+			el.title = "Saving…";
+			el.setAttribute("aria-label", "Saving…");
+			el.textContent = "Saving…";
+			return;
+		}
+		el.title = "Queued";
+		el.setAttribute("aria-label", "Queued");
+		el.textContent = "Queued";
 	}
 
 	_toolAllowed(tool: ToolbarTool) {
 		if (
 			this.document.draftOnly &&
-			["documentHistory", "toggleFocus", "generateText"].includes(tool.command)
+			["documentHistory", "toggleFocus"].includes(tool.command)
 		)
 			return false;
 		if (this.publicLimited && tool.command === "addImage") return false;
@@ -417,8 +526,13 @@ export class Toolbar {
 	destroy() {
 		if (this._destroyed) return;
 		this._destroyed = true;
+		if (this._saveHideTimer != null) {
+			clearTimeout(this._saveHideTimer);
+			this._saveHideTimer = null;
+		}
 		this.editorState.cancel?.();
 		this.toggleForm.cancel?.();
+		this.aiStatus?.destroy();
 		this.markdownPastePrompt?.destroy();
 		Object.values(this.forms).forEach((form) => {
 			if (form.destroy) form.destroy();

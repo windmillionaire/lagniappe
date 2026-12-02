@@ -284,3 +284,53 @@ test("test_large_multi_file_retry_preserves_completed_direct_uploads", async (t)
 	);
 	assert.equal(submitted.has("tool-files"), false);
 });
+
+test("test_max_files_limit_rejects_oversized_selection_and_append", async (t) => {
+	const { BaseUpload, errors } = await setupBaseUpload(t);
+	const makeFiles = (count, prefix = "doc") =>
+		Array.from(
+			{ length: count },
+			(_, index) =>
+				new File([`body-${index}`], `${prefix}-${index}.txt`, {
+					type: "text/plain",
+				}),
+		);
+	let clearedInput = 0;
+	let clearedDropzone = 0;
+	const instance = new BaseUpload({ multiple: true, maxFiles: 3 });
+	instance.fileInput = {
+		element: { files: [] },
+		clear() {
+			clearedInput += 1;
+			this.element.files = [];
+		},
+	};
+	instance.dropzone = {
+		clear() {
+			clearedDropzone += 1;
+		},
+	};
+	instance.showError = (message) => errors.push(message);
+
+	// Selecting more than maxFiles clears the input and reports the limit.
+	await instance._processNewFiles(makeFiles(4), {
+		source: "select",
+		preserveExisting: false,
+	});
+	assert.equal(clearedInput, 1);
+	assert.equal(clearedDropzone, 1);
+	assert.deepEqual(errors, ["You can attach up to 3 files at once."]);
+
+	// Dropping additional files beyond maxFiles keeps existing files intact.
+	const existing = makeFiles(2, "kept");
+	instance.fileInput.element.files = existing;
+	await instance._processNewFiles(makeFiles(2, "extra"), { source: "drop" });
+	assert.equal(instance.fileInput.element.files, existing);
+	assert.equal(clearedInput, 1);
+	assert.equal(errors.length, 2);
+
+	// prepareSubmit also blocks if files somehow exceed maxFiles.
+	instance.fileInput.element.files = makeFiles(4, "bypass");
+	assert.equal(await instance.prepareSubmit(), false);
+	assert.equal(errors.length, 3);
+});

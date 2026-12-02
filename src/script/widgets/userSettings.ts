@@ -156,10 +156,8 @@ export class UserSettings extends FormWidget {
 		label.textContent = options.label;
 
 		const modal = new Modal(this.view, trigger);
-		let settle!: (value: boolean) => void;
-		const confirmation = new Promise<boolean>((resolve) => {
-			settle = resolve;
-		});
+		const { promise: confirmation, resolve: settle } =
+			Promise.withResolvers<boolean>();
 		const remove = modal.remove.bind(modal);
 		modal.remove = async () => {
 			const result = await remove();
@@ -296,6 +294,7 @@ export class UserSettings extends FormWidget {
 			name,
 		).elt;
 		if (!field) return null;
+		field.querySelector("[data-role='label'] [data-role='clear']")?.remove();
 		const input =
 			field instanceof HTMLInputElement ? field : field.querySelector("input");
 		if (input) input.value = name;
@@ -348,10 +347,6 @@ export class UserSettings extends FormWidget {
 		field.className = "space-y-0 rounded-md border border-user-default p-3";
 		field.querySelector("legend")?.classList.add("px-1");
 		return field;
-	}
-
-	get userActionsElement() {
-		return this.target.querySelector("[data-role='user-actions']");
 	}
 
 	get userGroupsElement() {

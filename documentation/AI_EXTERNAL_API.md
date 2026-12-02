@@ -146,6 +146,30 @@ It exposes `upload_files` for ChatGPT attachment objects and
 `prepare_file_uploads` / `finalize_file_uploads` for terminal clients. No remote
 argument selects a server filesystem path. All draft/review and permission rules
 above apply to MCP and direct REST access.
+
+### Interactive artifacts
+
+Start a dedicated draft Plan with the user's request as `instructions` and
+`actions=["create_artifact"]`.
+Call MCP `create_artifact` with its `plan_id`, the editable destination
+Page's `hash:…` reference as `page`, a `name`, and the full `html`.
+REST clients use `POST /api/v1/plans/{plan_id}/artifacts` with the same
+fields in the body except for `plan_id`. The receipt links to the usual Plan
+review; connections allowed to execute can use the receipt's fingerprint
+with `execute_plan`. After execution, the resulting File appears under
+the Page's **Files** and the execution result includes its File page link.
+
+For a Plan with other changes, submit an action of type `create_artifact`
+with `data.name`, `data.artifact_html`, and either `data.page` (existing
+Page reference) or `data.page_action` (id of an earlier `create_page`
+action). The HTML may be up to 512 KiB in UTF-8, including data and any
+bundled JS or CSS. The serialized proposal can be up to 750 KiB. The
+sandboxed File preview runs script and
+style elements and blocks external subresources and Fetch/XHR requests. Use
+`addEventListener` for interactions.
+
+### File transfers
+
 Terminal uploads send user-selected bytes directly to existing Google Storage
 resumable sessions, then finalize the exact batch through authenticated MCP.
 Only `prepare_file_uploads` exposes validated storage write URLs, in an explicit
@@ -224,7 +248,8 @@ still applies; this is not a promise that the external model retains nothing.
 Starters bundle current workflow context. MCP clients can pass
 `start_plan(actions=["create_task"])` to receive the selected permitted schemas
 in the initial `context.contract`, together with the current version, permissions
-and workflow guidance. Multiple action names are supported; `actions=[]`
+and allowed actions. Read `get_plan_contract(view="full")` on the same Plan for
+workflow rules, file guidance, and detailed permission rules. Multiple action names are supported; `actions=[]`
 returns a compact saved-answer schema that requires an empty `actions` array.
 Startup uses its
 existing contract read, so no additional client schema fetch is needed. The
@@ -284,8 +309,12 @@ view/edit permissions, visible project/model/form references, and descriptions
 bounded to 500 characters. `description_truncated` marks shortened descriptions;
 due/completion dates use the viewer's timezone. Compact projection does not call
 the full task serializer or load form schemas/submissions just to discard them.
-Use `get_entity` for a likely match when its full description or field values
-affect the decision, and `get_schema` on a task/form reference for exact fields.
+When the answer needs missing descriptions or field values, pass the known hashes
+to `get_entities(ids=[...])`. One call accepts 1–20 IDs, including IDs from different
+pages or entity kinds. Each position in `results` contains an `entity` or an `error`
+and corresponds to the same position in the input. Use a one-item array for a
+single record. Existing clients can still call `get_entity(id=...)` for the
+original single-record response. Use `get_schema` for exact form fields.
 
 Compact task reads accept `limit` (default 25, maximum 100) and `cursor`.
 `task_list` describes the returned scope, limit, total visible active/completed
@@ -377,6 +406,12 @@ revisions until execution begins. Fetch discovery, OpenAPI, and the tool catalog
 reuse the parsed values in memory. This is run-local reuse, not persistent HTTP
 caching: API responses remain `no-store`, and the current plan contract must
 still be fetched after uploads and immediately before submission.
+
+The hosted MCP service checks the live actor on every request. The API includes
+a digest of its discovery document and full tool catalog in that check. A worker
+can reuse matching, validated tool definitions for the actor's current execution
+capability. Changes to either document trigger a fresh load. Older API versions
+use ordinary discovery on each call.
 
 1. `GET /` points a client given only the versioned base URL to the authoritative
    discovery resources.
@@ -506,7 +541,10 @@ currently viewable resulting entity names, hash references, and URLs. Missing or
 no-longer-viewable entities are null; stored ledger names, recovery snapshots,
 private diagnostics and standalone internal entity keys are not exposed. An
 unavailable entity does not mean its action never ran. An answer has no execution
-receipt.
+receipt. Failed actions include a short `reason` in `execution.actions`. A batch
+failure appears on its first action and identifies the batch in the reason.
+Actions skipped after an execution error or an unmet dependency also carry a
+reason. Older receipts have less detail.
 
 ### Answers and proposals
 
@@ -516,6 +554,12 @@ actions. Empty actions publish an answer; nonempty actions publish a proposal
 requiring browser review. Raw answer_html is rejected. Use human link labels
 and canonical tool-returned browser URLs. Revisions can turn an answer into a
 proposal or vice versa until execution begins.
+
+`submit_plan` checks each `create_form` schema before saving a revision or
+starting automatic execution. The error identifies the action and the invalid
+field or table column. Page forms accept field types such as text, select and
+table. Static HTML, status, signature and todo fields require a Task form.
+Custom field and column IDs such as `field_text` and `col_item` are supported.
 
 Instructions and files are individually optional, with at least one needed
 before publication. Classify every upload in file_usage as evidence or organize.
@@ -553,13 +597,19 @@ for browser confirmation.
 Task updates preserve identity, attachments, history, dates and recurrence unless
 explicitly changed. Completed tasks cannot be restructured. Model-task defaults
 affect future tasks only. Project ordering includes all models exactly once.
-Use `get_entity(view="edit")` or paginated `get_page_tasks(view="edit")` for
+An editable Page's edit view includes `page_document_markdown`, bounded to 64 KiB.
+Use it for a replacement when `page_document_markdown_complete` is true. Rich
+content the replacement renderer cannot preserve, a missing HTML projection,
+or truncation makes that flag false. `page_document_markdown_truncated` identifies
+the size limit. Ordinary reads retain the existing plain-text projection.
+
+Use `get_entities(view="edit")` or paginated `get_page_tasks(view="edit")` for
 complete descriptions, answer IDs, revisions, relationships, and shared schemas.
 Contract 10 removes superseded atomic updates and aliases. Schema migrations,
 completion, file movement and document append remain distinct actions.
 
 `update_file` edits the display `name` and/or `description` of an existing File.
-Use `get_entity(view="edit")` for its complete description and editable fields.
+Use `get_entities(view="edit")` for its complete description and editable fields.
 Omitted fields are preserved; `description: null` clears it. The original bytes,
 filename and attachment location remain unchanged. Description search follows
 whether the new description is nonempty, as in File Info, without launching AI
@@ -748,9 +798,12 @@ authoritative state after acquiring a claim, recheck eligibility, and commit wit
 the exact claim token and expected report revision. Definite checkpoint rejection
 and ambiguous transaction failure retain distinct cleanup behavior.
 
-The REST module owns authentication, rate limits, body parsing, domain-to-HTTP
-error translation and response/URL construction. MCP remains a separate package
-that calls REST; it does not import application validators.
+In `lagniappe/web/routes/api/`, `http.py` authenticates requests to `/api`
+and `/api/v1`, enforces rate limits and JSON body limits, sets response headers,
+and translates errors into HTTP responses. The app-wide handler also uses it
+for API routing errors. `main.py` defines the discovery, plan, and tool endpoints
+and builds their response payloads. The separate MCP adapter calls these REST
+endpoints.
 
 The server's schema collector is intentionally a bounded subset, not a general
 JSON Schema engine: local references, discriminator-selected actions,

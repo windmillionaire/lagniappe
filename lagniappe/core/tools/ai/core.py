@@ -1,13 +1,15 @@
 """Gemini AI client wrapper for content and image generation."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from io import BytesIO
 import json
 import re
+from threading import Lock
 from typing import TYPE_CHECKING, Never, Unpack, cast, overload
 
 if TYPE_CHECKING:
     from ...entities.user import User
+    from ...properties.file_assets import FilePart
     from .prompt import Prompt
 
 from google import genai
@@ -18,6 +20,7 @@ from lagniappe import CONFIG
 from ... import exceptions
 from .settings import RuntimeAISettings, runtime_ai_settings
 from .provider_policy import (
+    ReportOriginalsRejected,
     is_provider_quota_error as is_provider_quota_error,
     is_provider_transient_error as is_provider_transient_error,
     provider_error_details as provider_error_details,
@@ -125,11 +128,14 @@ def _finish_reason_name(reason: object) -> str | None:
 def clean_json_references(obj: ModelValue) -> ModelValue:
     """Recursively remove numeric reference citations from JSON strings."""
     if isinstance(obj, dict):
-        return {k: clean_json_references(v) for k, v in obj.items()}
+        return {
+            key: value if key == "artifact_html" else clean_json_references(value)
+            for key, value in obj.items()
+        }
     elif isinstance(obj, list):
         return [clean_json_references(item) for item in obj]
     elif isinstance(obj, str):
-        return REFERENCE_REGEX.sub(r"", obj)
+        return REFERENCE_REGEX.sub(r"", TYPE_REGEX.sub(r"\2", obj))
     return obj
 
 
@@ -172,6 +178,56 @@ def extract_first_json_value(response_text: str) -> str | None:
 _THINKING_LEVEL_MODEL_RE = re.compile(
     r"(?:^|/)gemini-(?:[3-9]|\d{2,})(?:\.|-|$)"
 )
+_ESCALATING_GUIDELINE_TASKS = frozenset(
+    {
+        "workspace_design",
+        "schema_evolution",
+        "category",
+        "project",
+        "page_form",
+        "task_form",
+    }
+)
+_ESCALATING_REPORT_ACTIONS = frozenset(
+    {
+        "create_form",
+        "create_category",
+        "create_project",
+        "create_model_task",
+        "update_form_schema",
+        "create_artifact",
+    }
+)
+
+
+def _function_calls_require_thinking_escalation(
+    function_calls: Sequence[object] | None,
+) -> bool:
+    """Return True when tool calls indicate multi-entity design or schema/artifact authoring."""
+    for call in function_calls or ():
+        if getattr(call, "name", None) != "get_guidelines":
+            continue
+        args = getattr(call, "args", None)
+        if not isinstance(args, Mapping):
+            continue
+        selected_tasks: list[str] = []
+        raw_task = args.get("task")
+        if isinstance(raw_task, str):
+            selected_tasks.append(raw_task.strip().casefold())
+        raw_tasks = args.get("tasks")
+        if isinstance(raw_tasks, (list, tuple, set)):
+            selected_tasks.extend(
+                str(item).strip().casefold() for item in raw_tasks if isinstance(item, str)
+            )
+        if any(task in _ESCALATING_GUIDELINE_TASKS for task in selected_tasks):
+            return True
+        if "report_actions" in selected_tasks:
+            actions = args.get("actions")
+            if isinstance(actions, (list, tuple, set)) and any(
+                action in _ESCALATING_REPORT_ACTIONS for action in actions
+            ):
+                return True
+    return False
 
 
 def _uses_thinking_level_model(model: str | None) -> bool:
@@ -184,6 +240,7 @@ class GenAI:
     """Singleton wrapper around the Google GenAI client for Vertex AI."""
 
     _client: genai.Client | None = None
+    _init_lock = Lock()
 
     @property
     def client(self) -> genai.Client:
@@ -195,16 +252,17 @@ class GenAI:
     @classmethod
     def initialize(cls) -> None:
         """Initialize the GenAI client if not already connected."""
-        if cls._client:
-            return
+        with cls._init_lock:
+            if cls._client:
+                return
 
-        cls._client = genai.Client(
-            project=CONFIG.GOOGLE_CLOUD_PROJECT,
-            location=CONFIG.AI_LOCATION,
-            vertexai=True,
-            http_options=retry_http_options(api_version="v1"),
-            credentials=CONFIG.google_credentials,
-        )
+            cls._client = genai.Client(
+                project=CONFIG.GOOGLE_CLOUD_PROJECT,
+                location=CONFIG.AI_LOCATION,
+                vertexai=True,
+                http_options=retry_http_options(api_version="v1"),
+                credentials=CONFIG.google_credentials,
+            )
 
     @staticmethod
     def cleanup(response_text: str, output_format: str | None) -> ModelValue:
@@ -217,8 +275,10 @@ class GenAI:
         Returns:
             Parsed JSON object or cleaned text string.
         """
-        response_text = TYPE_REGEX.sub(r"\2", response_text).strip()
         if output_format == "JSON":
+            response_text = response_text.strip()
+            if fenced := TYPE_REGEX.fullmatch(response_text):
+                response_text = fenced[2]
             try:
                 result = json.loads(response_text)
             except json.JSONDecodeError as exc:
@@ -235,7 +295,7 @@ class GenAI:
                 ) from exc
             result = clean_json_references(result)
         else:
-            result = REFERENCE_REGEX.sub(r"", response_text)
+            result = REFERENCE_REGEX.sub(r"", TYPE_REGEX.sub(r"\2", response_text).strip())
         return result
 
     @staticmethod
@@ -320,10 +380,34 @@ class GenAI:
                 types.Part.from_bytes(data=data["bytes"], mime_type=data["mime_type"])
             )
         for file in prompt.files:
+            if ref := file.get("report_file_ref"):
+                contents.append(types.Part.from_text(text=f"Original for report_file_ref {ref}:"))
+            elif label := file.get("file_label"):
+                contents.append(types.Part.from_text(text=f"Original for {label}:"))
             contents.append(
                 types.Part.from_uri(file_uri=file["uri"], mime_type=file["mime_type"])
             )
         return contents
+
+    def count_file_tokens(self, files: list[FilePart], *, model_tier: str = "primary") -> int | None:
+        """Count an upload bundle against the configured primary or utility model."""
+        control = current_execution_control()
+        options = retry_http_options(attempts=1)
+        # A routing decision must leave time for the actual planning request.
+        options.timeout = 5000
+        if control is not None:
+            options.timeout = min(options.timeout, max(1, int(control.remaining_seconds * 1000)))
+        settings = runtime_ai_settings()
+        model = settings["AI_UTILITY_MODEL"] if model_tier == "utility" else settings["AI_MODEL"]
+        result = self.client.models.count_tokens(
+            model=model,
+            contents=[
+                types.Part.from_uri(file_uri=file["uri"], mime_type=file["mime_type"])
+                for file in files
+            ],
+            config=types.CountTokensConfig(http_options=options),
+        )
+        return result.total_tokens
 
     @staticmethod
     def _extract_text(response: types.GenerateContentResponse, output_format: str | None):
@@ -342,7 +426,7 @@ class GenAI:
                 text_parts = [
                     p.text
                     for p in candidate.content.parts
-                    if hasattr(p, "text") and p.text
+                    if hasattr(p, "text") and p.text and not getattr(p, "thought", None)
                 ]
                 if text_parts:
                     result = GenAI.cleanup("\n".join(text_parts), output_format)
@@ -393,7 +477,7 @@ class GenAI:
                     if validator is not None and not validation_retries:
                         execution_control = current_execution_control()
                         if execution_control is not None:
-                            execution_control.set_phase("validating")
+                            execution_control.set_phase("validating", check_deadline=False)
                         observer.begin_validation(result)
                         validated = validator(result)
                         observer.validated_result(validated)
@@ -416,7 +500,7 @@ class GenAI:
 
             raise exceptions.AIException(EMPTY_TEXT_RESPONSE_MESSAGE)
         except BaseException as error:
-            terminal_error = error
+            terminal_error = error.__cause__ if isinstance(error, ReportOriginalsRejected) else error
             raise
         finally:
             current_session.reset(session_token)
@@ -492,11 +576,23 @@ class GenAI:
                     "initial",
                     quota=is_provider_quota_error(e),
                 )
+            if (
+                prompt.files
+                and (
+                    prompt.prompt_type == "ai report"
+                    or (prompt.prompt_type == "file summary" and len(prompt.files) > 1)
+                )
+                and ReportOriginalsRejected.matches(e)
+            ):
+                raise ReportOriginalsRejected(provider_error_message(e)) from e
             _raise_provider_error(e)
-        if execution_control is not None:
-            execution_control.after_provider("initial")
         if observer is not None:
             observer.response(response)
+        if execution_control is not None:
+            execution_control.after_provider(
+                "initial",
+                check_deadline=bool(prompt.tools and response.function_calls),
+            )
         self._log_response(response, "initial")
 
         if validator is None and (not prompt.tools or not response.function_calls):
@@ -583,6 +679,19 @@ class GenAI:
         tool_trace = []
         validation_attempts = 0
         retrieval_finished = False
+        thinking_escalated = prompt.thinking_level != "LOW"
+
+        def _escalate_thinking() -> None:
+            nonlocal config, final_config, thinking_escalated
+            if thinking_escalated:
+                return
+            thinking_escalated = True
+            config = config.model_copy(deep=True)
+            config.thinking_config = None
+            if final_config is not None:
+                final_config = final_config.model_copy(deep=True)
+                final_config.thinking_config = None
+
         while True:
             observer = current_observer()
             execution_control = current_execution_control()
@@ -600,7 +709,7 @@ class GenAI:
                         raise exceptions.AIException(EMPTY_TEXT_RESPONSE_MESSAGE)
                     if validator is not None:
                         if execution_control is not None:
-                            execution_control.set_phase("validating")
+                            execution_control.set_phase("validating", check_deadline=False)
                         if observer is not None:
                             observer.provider_result(result)
                             observer.begin_validation(result)
@@ -633,6 +742,7 @@ class GenAI:
                         )),
                     ]))
                     provider_stage = "validation_repair"
+                    _escalate_thinking()
             else:
                 if retrieval_finished:
                     raise exceptions.AIException(
@@ -698,6 +808,14 @@ class GenAI:
 
                 contents.append(types.Content(role="tool", parts=tool_responses))
 
+                if (
+                    getattr(prompt, "prompt_type", None) == "ai report"
+                    and _function_calls_require_thinking_escalation(
+                        response.function_calls
+                    )
+                ):
+                    _escalate_thinking()
+
                 if file_parts:
                     uri_parts = [
                         types.Part.from_uri(file_uri=f["uri"], mime_type=f["mime_type"])
@@ -754,10 +872,13 @@ class GenAI:
                         quota_error.context.update(context)
                         raise quota_error from e
                 raise
-            if execution_control is not None:
-                execution_control.after_provider(provider_stage)
             if observer is not None:
                 observer.response(response)
+            if execution_control is not None:
+                execution_control.after_provider(
+                    provider_stage,
+                    check_deadline=bool(response.function_calls),
+                )
             self._log_response(response, "tool-loop")
 
         if response.function_calls:

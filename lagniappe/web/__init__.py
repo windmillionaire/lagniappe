@@ -26,7 +26,7 @@ from flask import Flask, abort, g, jsonify, request, session
 from flask_wtf.csrf import CSRFProtect
 
 from lagniappe import CONFIG
-from lagniappe.core.exceptions.request import filter_sentry_event, sanitize_sentry_event
+from lagniappe.core.exceptions.request import SENTRY_DATA_COLLECTION, filter_sentry_event, sanitize_sentry_span
 from lagniappe.core.tools import cache
 
 from . import auth
@@ -37,17 +37,19 @@ SENTRY_LOADED = False
 
 if CONFIG.capture_errors:
     import sentry_sdk
+    import logging
+    from sentry_sdk.integrations.logging import LoggingIntegration
     from sentry_sdk.integrations.google_genai import GoogleGenAIIntegration
 
     sentry_sdk.init(
         dsn=CONFIG.SENTRY_DSN,
-        send_default_pii=False,
+        data_collection=SENTRY_DATA_COLLECTION,
         traces_sample_rate=CONFIG.SENTRY_TRACES_SAMPLE_RATE,
         profile_session_sample_rate=CONFIG.SENTRY_PROFILE_SESSION_SAMPLE_RATE,
         profile_lifecycle="trace",
         before_send=filter_sentry_event,
-        before_send_transaction=sanitize_sentry_event,
-        integrations=[GoogleGenAIIntegration()],
+        before_send_span=sanitize_sentry_span,
+        integrations=[GoogleGenAIIntegration(), LoggingIntegration(level=None, event_level=logging.ERROR)],
     )
     SENTRY_LOADED = True
 
@@ -122,6 +124,22 @@ CSP = "; ".join(
     ]
 )
 
+ARTIFACT_CSP = "; ".join(
+    (
+        "sandbox allow-scripts allow-forms allow-downloads",
+        "default-src 'none'",
+        "script-src 'unsafe-inline'",
+        "script-src-attr 'none'",
+        "style-src 'unsafe-inline'",
+        "img-src data: blob:",
+        "font-src data:",
+        "media-src data: blob:",
+        "base-uri 'none'",
+        "form-action 'none'",
+        "frame-ancestors 'self'",
+    )
+)
+
 
 def _client_cache_invalidation_requested():
     invalidate = bool(session.get(CONFIG.LOGIN_INVALIDATE_CACHE_KEY))
@@ -138,6 +156,7 @@ DEMO_GUEST_ALLOWED_WRITE_ENDPOINTS = frozenset(
         "internal.validate_user",
         "internal.poll",
         "internal.refresh",
+        "analytics.track",
     }
 )
 
@@ -195,6 +214,11 @@ def add_lagniappe_headers(response: Response) -> Response:
         "Cache-Control": "no-store" if g.get("NO_CACHE") else "private, no-cache",
         "Content-Security-Policy": CSP,
     }
+
+    if g.get("artifact_preview"):
+        headers["Content-Security-Policy"] = ARTIFACT_CSP
+        headers["Referrer-Policy"] = "no-referrer"
+        headers["Cross-Origin-Opener-Policy"] = "same-origin"
 
     if google_style_nonce := g.get("google_style_nonce"):
         # Authorize only this response's GIS button stylesheet; keep arbitrary

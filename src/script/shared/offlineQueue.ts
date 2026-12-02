@@ -661,7 +661,7 @@ export class OfflineQueue {
 	}
 
 	_sortedRecords() {
-		return [...this.records].sort(
+		return this.records.toSorted(
 			(a, b) => Number(a.created_at) - Number(b.created_at),
 		);
 	}

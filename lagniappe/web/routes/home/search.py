@@ -148,9 +148,18 @@ def _quick_create_entity(kind, form):
 @logged_in
 def index(kind: str) -> ResponseReturnValue:
     g.NO_CACHE = True
+    if kind == "administrator" and not current_user.is_owner:
+        abort(403)
     preloaded_hashes = set(request.values.getlist("preload"))
     query = request.values.get("q", "")
-    if len(query) < 1:
+    browse = request.values.get("browse") == "true" and kind in {
+        "category",
+        "form",
+        "project",
+        "group",
+        "user",
+    }
+    if len(query) < 1 and not browse:
         return responses.index_results([])
 
     search_kind = "user" if kind == "administrator" else kind
@@ -242,10 +251,26 @@ def search_page() -> ResponseReturnValue:
     q = request.values.get("q", "")
 
     page = int(request.args.get("page", 0))
-    results, total = _search_page_results(q, page, request.values.getlist("kind"))
+    kinds = request.values.getlist("kind")
+    results, total = _search_page_results(q, page, kinds)
     pagination = _search_page_pagination(page, results, total)
+    facet_counts = cache.search_facet_counts(
+        q,
+        current_user.properties.restrictions.search,
+        current_user.properties.restrictions.belongs_to,
+        include_help=True,
+    )
+    unfiltered_total = sum(facet_counts.values()) if kinds else total
+    if not kinds and total < sum(facet_counts.values()):
+        unfiltered_total = total
 
-    return responses.search_page(q, results, pagination)
+    return responses.search_page(
+        q,
+        results,
+        pagination,
+        facet_counts=facet_counts,
+        unfiltered_total=unfiltered_total,
+    )
 
 
 def _search_page_results(q, page, kinds):
@@ -265,7 +290,7 @@ def _search_page_pagination(page, results, total, per_page=10):
     last_result = page * per_page + len(results)
 
     return {
-        "showing": page * per_page + 1,
+        "showing": (page * per_page + 1) if total > 0 and results else 0,
         "to": last_result,
         "total": total,
         "previous": previous_page if isinstance(previous_page, int) else None,

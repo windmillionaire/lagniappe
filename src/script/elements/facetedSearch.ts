@@ -16,13 +16,21 @@ export class FacetedSearchElement extends BaseElement {
 		);
 	}
 
+	get value() {
+		if (this.combobox) {
+			const selected = this.combobox.selectedOptions;
+			return selected.length > 0 ? selected : null;
+		}
+		return this.values.length > 0 ? this.values : null;
+	}
+
 	get values() {
 		let submission: unknown = this.submission;
 		if (typeof submission === "string") {
 			submission = JSON.parse(submission);
-			return (Array.isArray(submission) ? submission : [submission]).filter(
-				isFacetOption,
-			);
+		}
+		if (Array.isArray(submission)) {
+			return submission.filter(isFacetOption);
 		}
 		return isFacetOption(submission) ? [submission] : [];
 	}
@@ -31,12 +39,12 @@ export class FacetedSearchElement extends BaseElement {
 		if (this._read) return this._read;
 
 		const read = document.createElement("div");
-		read.className = "flex flex-row flex-wrap gap-2";
+		read.className = `${STYLES.form.submission.default} flex-wrap gap-1.5`;
 		read.dataset.kind = String(this.renderer.kind);
 
 		this.values.forEach((item) => {
-			const container = read.appendChild(document.createElement("div"));
-			container.className = STYLES.form.submission.default;
+			const container = read.appendChild(document.createElement("span"));
+			container.className = STYLES.form.submission.chip;
 			container.appendChild(formatting.name(item));
 		});
 

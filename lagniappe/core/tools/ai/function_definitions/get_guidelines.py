@@ -11,6 +11,7 @@ from google.genai import types
 from lagniappe.core.tools.ai.debug import ai_debug
 from lagniappe.core.tools.ai.guidelines import (
     CATEGORY_GENERATION_GUIDELINES,
+    FORM_ENTITY_BOUNDARIES,
     REPORT_DOCUMENT_GUIDELINES,
     FORM_AUTOFILL_RULES,
     LAGNIAPPE_WORKSPACE_CONCEPTS,
@@ -23,6 +24,7 @@ from lagniappe.core.tools.ai.guidelines import (
     SCHEMA_EVOLUTION_GUIDELINES,
     SUBMISSION_OUTPUT_REQUIREMENTS,
     SUMMARY_GENERATION_GUIDELINES,
+    WORKSPACE_DESIGN_GUIDELINES,
 )
 
 
@@ -80,7 +82,7 @@ generic filler. Mark a field required only when its answer is necessary.
 ACTION_GUIDELINES = {
     **{name: 'Use data.entity and data.changes with exact references. Omitted fields are unchanged. Patch selected answers with changes.submission keyed by exact field IDs. Reassigning a Form requires a complete target submission, including empty values. Pair answer migration and description cleanup in one action. Use $action_id to refer to an earlier created Form or model task. Only active tasks can be restructured. Model defaults affect future tasks only. Project model_tasks must include every model exactly once. Example data: {"entity":"hash:012345abcdef","changes":{"submission":{"textarea-notes":"Updated notes"}}}.' for name in ("update_task", "update_page", "update_project", "update_category", "update_model_task")},
     **{name: 'Permanently delete one exact existing record via data.entity (hash reference). Never target user personal pages or Uncategorized Pages. Plans containing deletes pause for browser confirmation on ordinary user accounts.' for name in ("delete_page", "delete_task", "delete_category", "delete_project", "delete_model_task", "delete_file")},
-    "replace_page_document": "Replace one editable Page document only when explicitly requested. Read the existing document first; supply the complete replacement in document_markdown. The server pins the previous version, adds trusted source/time attribution, and applies a normal collaborative edit. Unsaved collaborative edits stop execution for retry. Concurrent/offline edits follow normal CRDT rules.",
+    "replace_page_document": "Replace one editable Page document only when explicitly requested. Read get_entities(view=edit) and verify page_document_markdown_complete before editing the projection. Supply the complete replacement in document_markdown. The server pins the previous version, adds trusted source/time attribution, and applies a normal collaborative edit. Unsaved collaborative edits stop execution for retry. Concurrent/offline edits follow normal CRDT rules.",
     "append_page_document": "Add only the requested text in document_markdown to one editable Page (page or page_action). Starts a missing document; never replaces existing text. The server adds trusted source/time attribution. Read existing content first. Unsaved collaborative edits or an uninitialized older document stop execution for a safe retry. Inline edits belong in the editor.",
     "complete_task": "Check off one exact existing Task via data.task at the current execution time. No name-based matching, replacement submission, or historical completed_on override. For a source-dated completed occurrence, use create_task with completed=true, completed_on, and the exact task reference when reusing a Task. Preserve existing fields and attachments; normal required-field and recurring-task rules apply at browser execution. Put update_task first and list its action id in depends_on when completing with details. An already-completed Task is a no-op.",
     "create_form": "Create forms before actions that reference them; use the matching page_form or task_form bundle.",
@@ -88,6 +90,8 @@ ACTION_GUIDELINES = {
     "create_project": "Create a project before its model tasks and use it for a durable area of goal-directed work.",
     "create_model_task": "Create a model task after its Project and optional task Form; model tasks describe reusable work types.",
     "create_page": "Choose the stable subject, compare plausible existing Pages, use an executable Category/Form reference, and include grounded final submission values when the workflow requires them.",
+    "create_artifact": "Save a self-contained interactive HTML document as a File on the editable Page. Put all JavaScript, CSS and data inside the document, and use script elements with event listeners. External URLs cannot supply runtime dependencies.",
+    "create_note": "Save a short Note with non-empty data.body. Omit data.page and data.page_action to create a personal Home note (visibility defaults to 'private'; 'everyone' on Home requires site edit permission). Supply an editable data.page or earlier data.page_action to attach a Note to that Page (visibility 'private' or 'everyone'). Use Notes for brief reminders, observations, or quick captures—use Page documents for longer structured reference content.",
     "create_task": "Use an editable Page or earlier page action, a stable work name, and task Forms only. For one source-dated completed occurrence, use one create_task with completed=true and completed_on from the source; supply the exact task reference to reuse an existing Task, plus the required name and page/page_action. Future-dated work must remain open. Do not invent a second completion for today. To check off existing work now while preserving its details, use complete_task. Only when evidence contains multiple occurrences, create the latest dated completion first, then another create_task with task_action pointing to that earlier action and the older completed_on date. Both actions supply name and page/page_action; the older occurrence leaves the latest completion intact.",
     "update_form_schema": "Preview exact-ID schema operations, explain destructive changes, and place the update before actions that use it. The user reviews the plan.",
     "attach_file": "Attach the exact report file ref to data.entity (an editable existing Page, Task or task history) or data.entity_action (an earlier create_page/create_task action). Each File has one owning Page or Task. Unowned uploads acquire that owner; repeating the same attachment is a no-op. A different owner is rejected: use move_file only for an explicit ownership change, or link to the existing File URL elsewhere. This does not convert the File into document text. Completed-occurrence evidence targets that occurrence and remains owned by its live Task.",
@@ -95,7 +99,7 @@ ACTION_GUIDELINES = {
     "move_file": "Use an exact file and editable source/destination; preserve evidence attachments required by the plan.",
     "suggest_page_deletion": "Return only as a final manual-cleanup suggestion after useful content is preserved; the runner does not automatically delete it.",
     "summarize_file": "Summarize only uploads classified as organize, once per exact report file ref, with a grounded full-file summary, two distinct broad retrieval terms, and normally search=true. Evidence-only uploads and existing workspace files do not require summary actions. Correct existing File descriptions with update_file.",
-    "update_file": "Edit an existing File's name and/or description with data.entity and data.changes. Read get_entity(view=edit) first. Omitted fields are preserved; description=null clears it. Name must be nonempty. File contents, filename, attachments, and processing settings are preserved; description search follows whether the description is nonempty, as in File Info. No upload, retrieval terms, or file_usage entry is needed for the existing File. Current File edit permission is checked at review and execution.",
+    "update_file": "Edit an existing File's name and/or description with data.entity and data.changes. Read get_entities(view=edit) first. Omitted fields are preserved; description=null clears it. Name must be nonempty. File contents, filename, attachments, and processing settings are preserved; description search follows whether the description is nonempty, as in File Info. No upload, retrieval terms, or file_usage entry is needed for the existing File. Current File edit permission is checked at review and execution.",
     "skip": "Use only when an artifact truly should not be saved or the user explicitly excluded it.",
     "needs_review": "Use when a real human judgment remains; do not use it to avoid documented schema or reference work.",
 }
@@ -161,6 +165,14 @@ GUIDELINE_BUNDLES = {
         "description": "Detailed report action and output contract.",
         "sections": (REPORT_PROPOSAL_GUIDELINES,),
     },
+    "workspace_design": {
+        "description": "Rules for designing a cohesive new tracking setup across categories, projects, model tasks, and forms from a user goal.",
+        "sections": (
+            LAGNIAPPE_WORKSPACE_CONCEPTS,
+            FORM_ENTITY_BOUNDARIES,
+            WORKSPACE_DESIGN_GUIDELINES,
+        ),
+    },
 }
 
 
@@ -212,13 +224,14 @@ SUBMISSION_PATCH_BUNDLE = {
 GET_GUIDELINES = types.FunctionDeclaration(
     name="get_guidelines",
     description=(
-        "Return detailed prompt guidelines for one report-planning subtask. Use this "
-        "tool with task=filing when organizing uploaded or existing workspace files; "
+        "Return detailed prompt guidelines for one or more report-planning subtasks "
+        "in a single call. Supply either task (one bundle) or tasks (an array of "
+        "bundles, e.g. tasks=[\"filing\", \"report_actions\"] with actions=[...]). "
+        "Include filing when organizing uploaded or existing workspace files; "
         "evidence-only questions do not need filing guidance. "
-        "Use the other tasks for detailed rules about "
-        "generated structure, form schemas, form submissions, page documents, file "
-        "summaries, or action data. Request one bundle per call. Independent bundles "
-        "may be requested in parallel when the client supports it."
+        "Include workspace_design when designing a new tracking setup from scratch. "
+        "Use the other bundles for detailed rules about generated structure, form "
+        "schemas, form submissions, page documents, file summaries, or action data."
     ),
     parameters=types.Schema.model_validate({
         "type": "object",
@@ -226,7 +239,15 @@ GET_GUIDELINES = types.FunctionDeclaration(
             "task": {
                 "type": "string",
                 "enum": sorted(GUIDELINE_BUNDLES),
-                "description": "The guideline bundle to retrieve.",
+                "description": "Single guideline bundle to retrieve. Omit when using tasks.",
+            },
+            "tasks": {
+                "type": "array",
+                "items": {"type": "string", "enum": sorted(GUIDELINE_BUNDLES)},
+                "description": (
+                    "Multiple guideline bundles to retrieve in one call, deduplicated "
+                    "into a single response. Omit when using task."
+                ),
             },
             "field_types": {
                 "type": "array",
@@ -244,13 +265,13 @@ GET_GUIDELINES = types.FunctionDeclaration(
                     "enum": sorted(ACTION_GUIDELINES),
                 },
                 "description": (
-                    "For task=report_actions, require a nonempty selection and return exact schemas and rules for "
-                    "proposal action types. For task=form_autofill, select "
-                    "[update_task] for patch guidance instead of full autofill."
+                    "Required nonempty selection when report_actions is requested; "
+                    "returns exact schemas and rules for those proposal action types. "
+                    "For form_autofill alone, select [update_task] and/or [update_page] "
+                    "for patch guidance instead of full autofill."
                 ),
             },
         },
-        "required": ["task"],
     }),
 )
 
@@ -265,43 +286,68 @@ def execute_external_get_guidelines(args: Mapping[str, object], _user: User) -> 
     return _guidelines_result(args, external=True)
 
 
-def _guidelines_result(args, *, external):
-    task = args.get("task")
-    ai_debug("tool.get_guidelines.request", task=task)
-    bundle = GUIDELINE_BUNDLES.get(task)
-    if external and task == "form_autofill":
-        bundle = EXTERNAL_FORM_AUTOFILL_BUNDLE
-    if not bundle:
+def _selected_tasks(args: Mapping[str, object]) -> tuple[list[str] | None, dict[str, object] | None]:
+    has_task = "task" in args and args.get("task") is not None
+    has_tasks = "tasks" in args and args.get("tasks") is not None
+    if has_task and has_tasks:
+        return None, {"error": "Supply either task or tasks, not both."}
+    if not has_task and not has_tasks:
+        return None, {
+            "error": "Supply task or a nonempty tasks array.",
+            "available": sorted(GUIDELINE_BUNDLES),
+        }
+    if has_task:
+        task = args.get("task")
+        if not isinstance(task, str) or task not in GUIDELINE_BUNDLES:
+            ai_debug(
+                "tool.get_guidelines.result",
+                task=task,
+                error="unknown",
+                available=sorted(GUIDELINE_BUNDLES),
+            )
+            return None, {
+                "error": "Unknown guidelines task.",
+                "available": sorted(GUIDELINE_BUNDLES),
+            }
+        return [task], None
+
+    raw_tasks = args.get("tasks")
+    if not isinstance(raw_tasks, list) or not raw_tasks:
+        return None, {
+            "error": "tasks must be a nonempty array.",
+            "available": sorted(GUIDELINE_BUNDLES),
+        }
+    normalized = list(dict.fromkeys(str(item).strip().casefold() for item in raw_tasks))
+    invalid = [item for item in normalized if item not in GUIDELINE_BUNDLES]
+    if invalid:
         ai_debug(
             "tool.get_guidelines.result",
-            task=task,
+            tasks=normalized,
             error="unknown",
             available=sorted(GUIDELINE_BUNDLES),
         )
-        return {
+        return None, {
             "error": "Unknown guidelines task.",
+            "invalid": invalid,
             "available": sorted(GUIDELINE_BUNDLES),
         }
+    return normalized, None
 
-    field_types, error = _selected_values(
-        args.get("field_types"), SCHEMA_FIELD_TYPES, "field_types"
-    )
-    if error:
-        return error
-    actions, error = _selected_values(
-        args.get("actions"), tuple(ACTION_GUIDELINES), "actions"
-    )
-    if error:
-        return error
-    if task == "report_actions" and not actions:
-        return {"error": "report_actions requires a nonempty actions array."}
-    if actions is not None and task == "form_autofill":
-        if not actions or not set(actions) <= {"update_task", "update_page"}:
-            return {"error": "form_autofill actions must select update_task and/or update_page."}
-        bundle = SUBMISSION_PATCH_BUNDLE
-    elif actions is not None and task != "report_actions":
-        return {"error": "actions is supported only for task=report_actions or form_autofill."}
 
+def _bundle_sections(
+    task: str,
+    *,
+    external: bool,
+    field_types: list[str] | None,
+    actions: list[str] | None,
+    use_patch_bundle: bool,
+) -> tuple[dict[str, object], list[str], str]:
+    bundle = GUIDELINE_BUNDLES[task]
+    if task == "form_autofill":
+        if use_patch_bundle:
+            bundle = SUBMISSION_PATCH_BUNDLE
+        elif external:
+            bundle = EXTERNAL_FORM_AUTOFILL_BUNDLE
     if task in {"page_form", "task_form", "schema_evolution"}:
         bundle = {
             **bundle,
@@ -311,7 +357,7 @@ def _guidelines_result(args, *, external):
             ),
         }
 
-    sections = []
+    sections: list[str] = []
     for section in bundle["sections"]:
         if section == SCHEMA_TYPE_GUIDELINES and field_types is not None:
             section = _schema_type_guidance(field_types)
@@ -329,18 +375,12 @@ def _guidelines_result(args, *, external):
         if "summarize_file" in actions:
             sections.append(SUMMARY_GENERATION_GUIDELINES)
 
-    guidelines = "\n\n".join(section.strip() for section in sections)
-    ai_debug(
-        "tool.get_guidelines.result",
-        task=task,
-        description=bundle["description"],
-        section_count=len(sections),
-        chars=len(guidelines),
-    )
-    instructions = bundle.get(
-        "instructions",
-        "Apply these guidelines when deciding or shaping report proposal action "
-        "data. Do not change the final report JSON shape.",
+    instructions = str(
+        bundle.get(
+            "instructions",
+            "Apply these guidelines when deciding or shaping report proposal action "
+            "data. Do not change the final report JSON shape.",
+        )
     )
     if external and task == "report_actions":
         instructions = (
@@ -348,19 +388,89 @@ def _guidelines_result(args, *, external):
             "contract; author all final submission/update values before saving "
             "the proposal. Read tools never execute the proposal."
         )
-    content = f"{instructions}\n\n{guidelines}"
+    return bundle, sections, instructions
+
+
+def _guidelines_result(args, *, external):
+    ai_debug("tool.get_guidelines.request", task=args.get("task"), tasks=args.get("tasks"))
+    requested_tasks, error = _selected_tasks(args)
+    if error or not requested_tasks:
+        return error
+
+    field_types, error = _selected_values(
+        args.get("field_types"), SCHEMA_FIELD_TYPES, "field_types"
+    )
+    if error:
+        return error
+    actions, error = _selected_values(
+        args.get("actions"), tuple(ACTION_GUIDELINES), "actions"
+    )
+    if error:
+        return error
+
+    has_report_actions = "report_actions" in requested_tasks
+    has_form_autofill = "form_autofill" in requested_tasks
+    if has_report_actions and not actions:
+        return {"error": "report_actions requires a nonempty actions array."}
+
+    patch_only_actions = bool(actions) and set(actions or ()) <= {"update_task", "update_page"}
+    if actions is not None and has_form_autofill and not has_report_actions:
+        if not patch_only_actions:
+            return {"error": "form_autofill actions must select update_task and/or update_page."}
+    elif actions is not None and not has_report_actions:
+        return {"error": "actions is supported only for task=report_actions or form_autofill."}
+
+    use_patch_bundle = has_form_autofill and patch_only_actions
+
+    descriptions: list[str] = []
+    instruction_lines: list[str] = []
+    combined_sections: list[str] = []
+    seen_sections: set[str] = set()
+    for task in requested_tasks:
+        bundle, sections, instructions = _bundle_sections(
+            task,
+            external=external,
+            field_types=field_types,
+            actions=actions,
+            use_patch_bundle=use_patch_bundle,
+        )
+        description = str(bundle["description"])
+        if description not in descriptions:
+            descriptions.append(description)
+        if instructions not in instruction_lines:
+            instruction_lines.append(instructions)
+        for section in sections:
+            cleaned = section.strip()
+            if cleaned and cleaned not in seen_sections:
+                seen_sections.add(cleaned)
+                combined_sections.append(cleaned)
+
+    guidelines = "\n\n".join(combined_sections)
+    combined_instructions = " ".join(instruction_lines)
+    combined_description = " ".join(descriptions)
+    ai_debug(
+        "tool.get_guidelines.result",
+        tasks=requested_tasks,
+        description=combined_description,
+        section_count=len(combined_sections),
+        chars=len(guidelines),
+    )
+    content = f"{combined_instructions}\n\n{guidelines}"
     result: dict[str, object] = {
-        "task": task,
-        "description": bundle["description"],
+        "task": requested_tasks[0] if len(requested_tasks) == 1 else ",".join(requested_tasks),
+        "description": combined_description,
         "guidelines": content,
         "content_bytes": len(content.encode("utf-8")),
-        "section_count": len(sections),
+        "section_count": len(combined_sections),
         "filters": {
             **({"field_types": field_types} if field_types is not None else {}),
             **({"actions": actions} if actions is not None else {}),
         },
     }
-    if task == "report_actions":
+    if len(requested_tasks) > 1:
+        result["tasks"] = requested_tasks
+    if has_report_actions:
+        assert actions
         from ..reporting.contracts.schema import report_proposal_response_schema, external_report_proposal_response_schema
 
         schema = (

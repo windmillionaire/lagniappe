@@ -112,7 +112,9 @@ type FormCombobox = {
 };
 
 type WidgetTarget = HTMLElement & { _lp_widget?: FormWidget };
-type FormFieldTarget = HTMLElement & { _lp_element?: { clear?(): void } };
+type FormFieldTarget = HTMLElement & {
+	_lp_element?: { clear?(): void; refreshRead?(): HTMLElement | null };
+};
 
 type ResetState = {
 	target: HTMLElement;
@@ -226,6 +228,7 @@ export class FormWidget {
 		this._deferredOperation = this.target?.dataset?.operation || null;
 
 		this._click = this._click.bind(this);
+		this._syncFieldClearEvent = this._syncFieldClearEvent.bind(this);
 	}
 
 	get deferredLocked() {
@@ -675,6 +678,9 @@ export class FormWidget {
 			this.target.append(generation);
 		}
 		this.target.addEventListener("click", this._click);
+		this.target.addEventListener("input", this._syncFieldClearEvent);
+		this.target.addEventListener("change", this._syncFieldClearEvent);
+		this.target.addEventListener("updated", this._syncFieldClearEvent);
 		const hasDeferredOperation =
 			this.target.matches?.("[data-operation]") ||
 			this.target.querySelector?.("[data-operation]");
@@ -687,30 +693,103 @@ export class FormWidget {
 		this.target.setAttribute("initialized", "");
 	}
 
+	_hasFieldValue(element: FormFieldTarget) {
+		const field =
+			element._lp_element ?? this.form?.renderer?.elements.get(element.id);
+		if (field && "value" in field) {
+			const val = (field as { value?: unknown }).value;
+			if (Array.isArray(val)) return val.length > 0;
+			if (val && typeof val === "object") return Object.keys(val).length > 0;
+			return val !== null && val !== undefined && val !== "";
+		}
+		if (
+			element.querySelector(
+				"input[type='radio']:checked, input[type='checkbox']:checked",
+			)
+		) {
+			return true;
+		}
+		const textInput = element.querySelector<
+			HTMLInputElement | HTMLTextAreaElement
+		>("input:not([type='radio']):not([type='checkbox']), textarea");
+		if (textInput) return textInput.value !== "";
+		const select = element.querySelector<HTMLSelectElement>("select");
+		if (select) return select.selectedOptions.length > 0 && select.value !== "";
+		return false;
+	}
+
+	_syncFieldClear(element: FormFieldTarget | null) {
+		if (!element) return;
+		const clearButton = element.querySelector<HTMLButtonElement>(
+			"[data-role='label'] [data-role='clear']",
+		);
+		if (!clearButton) return;
+		clearButton.hidden = !this._hasFieldValue(element);
+	}
+
+	_syncFieldClearEvent(e: Event) {
+		if (this.readonly) return;
+		const target = e.target as Element | null;
+		const element = target?.closest<FormFieldTarget>(".form-element") ?? null;
+		this._syncFieldClear(element);
+	}
+
+	_focusFieldControl(element: FormFieldTarget) {
+		const field =
+			element._lp_element ?? this.form?.renderer?.elements.get(element.id);
+		if (field && "focus" in field && typeof field.focus === "function") {
+			field.focus();
+			return;
+		}
+		const control = element.querySelector<HTMLElement>(
+			"input:not([type='hidden']):not(:disabled), textarea:not(:disabled), select:not(:disabled)",
+		);
+		control?.focus();
+	}
+
+	_enterFieldEdit(element: FormFieldTarget, { focus = true } = {}) {
+		void withTransition(
+			() => {
+				element.dataset.mode = "edit";
+				this._syncFieldClear(element);
+				if (focus) this._focusFieldControl(element);
+			},
+			{ label: "form:edit-field" },
+		);
+	}
+
 	_click(e: MouseEvent) {
 		if (this.readonly) return;
 
 		const target = e.target as Element | null;
 		if (!target?.closest) return;
-		const element = target.closest<FormFieldTarget>(".form-element");
-		const role = target.closest<HTMLElement>("[data-role]")?.dataset.role;
-		if (role !== "edit" && role !== "clear") return;
 
-		e.preventDefault();
-		e.stopPropagation();
+		const element = target.closest<FormFieldTarget>(".form-element");
+		const roleTarget = target.closest<HTMLElement>("[data-role]");
+		const role = roleTarget?.dataset.role;
+
 		if (!element) return;
 
-		if (role === "edit") {
-			void withTransition(
-				() => {
-					element.dataset.mode = "edit";
-				},
-				{ label: "form:edit-field" },
-			);
-		} else if (role === "clear") {
+		if (role === "clear") {
+			e.preventDefault();
+			e.stopPropagation();
 			const field =
 				element._lp_element ?? this.form?.renderer?.elements.get(element.id);
 			field?.clear?.();
+			this._syncFieldClear(element);
+			return;
+		}
+
+		if (element.dataset.mode === "read") {
+			if (target.closest("a, button, input, textarea, select, summary")) return;
+			if (
+				target.closest("[data-role='read']") ||
+				target.closest("[data-role='label']")
+			) {
+				e.preventDefault();
+				e.stopPropagation();
+				this._enterFieldEdit(element);
+			}
 		}
 	}
 

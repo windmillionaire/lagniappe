@@ -6,6 +6,9 @@ if TYPE_CHECKING:
     from ..entities.history import TaskHistory
     from ..entities.task import Task
 
+from ..definitions import Action
+from ..entities import Entities
+from ..tools.auth.context import current_context_user
 from .base_property import build_field
 from .base_columns import Columns
 from .common_entity import Description, Modified, Name
@@ -32,12 +35,56 @@ class TaskTable(Columns["Entity | Site"]):
             AssignedTo,
             Modified,
         ]
-        self.default_selected = (Name, DueDate, Modified)
+        self.default_selected = (Completed, Name, DueDate, Modified)
         super().__init__(*args, entity=entity, **kwargs)
 
-        for field in self.fields.values():
-            if isinstance(field, self.default_selected):
-                field.selected = True
+    @property
+    def fields(self) -> dict[str, ColumnMixin]:
+        if cached := getattr(self, "_fields", None):
+            return cached
+
+        fields: dict[str, ColumnMixin] = {}
+        for f in self.column_fields:
+            field = build_field(f, self.entity)
+            field.selected = isinstance(field, self.default_selected)
+            fields[field.id] = field
+
+        project = (
+            self.entity
+            if isinstance(self.entity, Entities.PROJECT)
+            else getattr(self.entity, "_project", None)
+        )
+        if isinstance(project, Entities.PROJECT):
+            viewer = current_context_user(getattr(self.entity, "user", None))
+            form_models: dict[str, list[str]] = {}
+            ordered_forms = []
+            for model in project.model_tasks:
+                form = model.form
+                if (
+                    not form
+                    or form.db.get("pending_form_change")
+                    or not form.allowed(Action.VIEW, user=viewer)
+                ):
+                    continue
+                if form.hash not in form_models:
+                    form_models[form.hash] = []
+                    ordered_forms.append(form)
+                form_models[form.hash].append(model.hash)
+            for form in ordered_forms:
+                model_hashes = form_models[form.hash]
+                for field_id, field in form.fields.items():
+                    if field_id not in fields and isinstance(field, ColumnMixin):
+                        field.selected = False
+                        fields[field_id] = field
+                        self._column_groups[field_id] = {
+                            "form_hash": form.hash,
+                            "form_name": form.name,
+                            "default_form": False,
+                            "model_hashes": model_hashes,
+                        }
+
+        self._fields = fields
+        return self._fields
 
 
 class TaskHistoryTable(Columns["Task | TaskHistory"]):

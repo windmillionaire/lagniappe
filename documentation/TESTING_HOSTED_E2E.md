@@ -8,7 +8,7 @@ the tracked test-result manifest without exposing application secrets to GitHub.
 ## Architecture
 
 ```text
-trusted clean commit with production build
+trusted clean commit with pinned production ZIP
   -> hosted-e2e create
        run source quality, contract and release gates
        export exact commit
@@ -27,6 +27,14 @@ trusted clean commit with production build
 An inert App Engine anchor remains as the service traffic owner. Teardown keeps
 the reusable Artifact Registry repository, Secret Manager mounts, WIF provider,
 result bucket, service accounts, and anchor.
+
+The `runner/hosted_e2e/` package follows this lifecycle. `cli.py` dispatches
+the commands and `runtime.py` handles environment selection and checkpointed
+state. `provisioning.py` owns one-time setup. `preflight.py` verifies and
+exports the commit, `app_engine.py` manages app descriptors and routing, and
+`candidate.py` builds and deploys the candidate. `execution.py` starts and
+monitors jobs, `evidence.py` imports and validates results, and `lifecycle.py`
+implements status and teardown.
 
 By default, creation adds the exact candidate's browser origin to each test
 bucket and teardown removes it. An installation owner can opt into a standing
@@ -118,14 +126,13 @@ or another checkout's setup record is not the current target configuration.
 Freeze and commit the complete candidate first:
 
 ```bash
-npm ci
-npm run build
-# Commit source and generated release output.
+venv/bin/python -m runner.frontend_bundle pin
+# Commit the reviewed source and config/frontend-release.json.
 venv/bin/python run.py hosted-e2e create --base origin/main
 ```
 
-`create` requires a clean committed production build. It exports that exact
-commit for both artifacts, never rebuilds, never edits canonical
+`create` exports the clean candidate commit, verifies the pinned production
+ZIP, and installs it in the source tree shared by both hosted artifacts. It preserves canonical
 `lagniappe.yaml`, and deploys with `--no-promote`. Before gcloud activation or
 provider mutation, it runs npm source and type checks, Ruff, both Python type checks, tooling tests,
 template, style and mutation contracts, and the release check against the clean local HEAD.
@@ -219,7 +226,7 @@ Both phases contribute to one JUnit report and test-result manifest with
 mode and measurement diagnostics remain disabled.
 
 ```bash
-# Default hosted/CI profile: one B4 candidate, six Gunicorn and browser workers.
+# Default hosted/CI profile: one B4 candidate and six browser workers.
 venv/bin/python run.py hosted-e2e create
 venv/bin/python run.py hosted-e2e execute
 # Local complete coordinated E2E, three browsers by default:
@@ -248,9 +255,9 @@ gets an isolated browser context. The Administrator has explicit CREATE AI
 entitlement as well as ordinary administrative permissions.
 
 Local coordinated runs accept `--workers=1` through `=6`. Hosted creation records
-the count and execution inherits it: 1–3 use one B2 instance with three Gunicorn
-processes and a 2-CPU/4-GiB Cloud Run driver; 4–6 use one B4 instance with six
-Gunicorn processes and a 4-CPU/8-GiB driver. Six workers are the retained default, not a measured throughput optimum. The coordinator remains one Cloud Run job,
+the count for execution. Runs with 1–3 browsers use one B2 instance and a
+2-CPU/4-GiB Cloud Run driver. Runs with 4–6 use one B4 and a 4-CPU/8-GiB driver.
+The candidate uses the same Gunicorn configuration as a deployment on that class. Six workers are the retained default, not a measured throughput optimum. The coordinator remains one Cloud Run job,
 with multiple browser workers sharing the candidate URL. A worker override
 cannot exceed the hosted candidate's declared capacity. Capacity changes require
 a new candidate, and interrupted creation cannot resume with a different count.

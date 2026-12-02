@@ -4,7 +4,18 @@ import { withTransition } from "../../../shared/transitions.ts";
 import { BaseUpload } from "../../base/baseUpload.ts";
 import { buttons } from "../../buttons.ts";
 import { UploadMenu, uploadElement } from "../../upload.ts";
+import type { DocumentAIStartResponse } from "../aiStatus.ts";
 import type { Toolbar } from "../toolbar.ts";
+
+function newOperationId(): string {
+	if (
+		typeof crypto !== "undefined" &&
+		typeof crypto.randomUUID === "function"
+	) {
+		return crypto.randomUUID().replace(/-/g, "");
+	}
+	return `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
+}
 
 const IMAGE_DROPZONE_TEXT =
 	"Drop image here, click to upload, or tap to choose camera/files<br>All images will be sized down to 1280x720";
@@ -98,7 +109,8 @@ class Image extends BaseUpload {
 	}
 
 	async submit(submitter: HTMLButtonElement | HTMLInputElement | null) {
-		if (this.toolbar.document.addDraftImage) {
+		const role = submitter?.dataset?.role || "upload";
+		if (role !== "generate" && this.toolbar.document.addDraftImage) {
 			const file = this.fileInput?.element?.files?.[0];
 			if (!file) return;
 			const src = this.toolbar.document.addDraftImage(file);
@@ -108,12 +120,46 @@ class Image extends BaseUpload {
 		}
 		const route = this.toolbar.endpoints?.addImage;
 		if (!route) return;
+
+		if (role === "generate") {
+			if (submitter) submitter.disabled = true;
+			try {
+				await this.toolbar.flushDocumentBeforeAI();
+				const formData = new FormData(this.target);
+				formData.set("role", "generate");
+				formData.set("content", this.toolbar.editor.getText());
+				formData.set("operation-id", newOperationId());
+				const response = await request.post<DocumentAIStartResponse>(
+					route,
+					formData,
+					{ replaceErrorPage: false },
+				);
+				if (
+					(response?.ok && response.deferred) ||
+					(response?.status === 409 && response.already_running)
+				) {
+					this.hideGenerateForm();
+					this.reset();
+					await this.toolbar.closeForm(this.name);
+					this.toolbar.aiStatus?.start(response, "image");
+				} else if (response?.error) {
+					this.form.showError(response.error);
+				} else if (response?.message) {
+					this.form.showError(response.message);
+				}
+			} finally {
+				if (submitter) submitter.disabled = false;
+				this.form.resetSubmitButton();
+			}
+			return;
+		}
+
 		const prepared = await this.prepareSubmit({ route });
 		if (!prepared) return;
 
 		const formData = new FormData(this.target);
 		this.applyDirectUploads(formData);
-		formData.append("role", submitter?.dataset?.role || "upload");
+		formData.append("role", role);
 		formData.append("content", this.toolbar.editor.getText());
 
 		if (submitter) submitter.disabled = true;

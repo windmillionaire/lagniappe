@@ -37,7 +37,7 @@ READ_ONLY_CONTEXT_TOOLS = (
     "list_workspace_resources",
     "get_guidelines",
     "search_entities",
-    "get_entity",
+    "get_entities",
     "get_schema",
     "get_file",
     "get_category_forms",
@@ -197,6 +197,15 @@ REPORT_ACTION_DATA_CONTRACTS = {
         "required": ("file",),
         "required_groups": (("entity", "entity_action"),),
     },
+    "create_artifact": {
+        "fields": ("name", "page", "page_action", "artifact_html"),
+        "required": ("name", "artifact_html"),
+        "required_groups": (("page", "page_action"),),
+    },
+    "create_note": {
+        "fields": ("body", "page", "page_action", "page_name", "visibility"),
+        "required": ("body",),
+    },
     "suggest_page_deletion": {
         "fields": ("page", "page_action", "page_name"),
         "required_groups": (("page", "page_action"),),
@@ -216,8 +225,7 @@ REPORT_ACTION_DATA_CONTRACTS = {
 }
 
 # The ordered contract registry is the source of truth for action vocabulary.
-# Keep summarize_file valid for older saved proposals and direct runner tests,
-# but do not advertise it to new report prompts.
+# Planners that receive originals explicitly add the reviewed summary action.
 ALLOWED_ACTIONS = frozenset(REPORT_ACTION_DATA_CONTRACTS)
 ACTION_ORDER = tuple(
     action_type

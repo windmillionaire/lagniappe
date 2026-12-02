@@ -10,6 +10,7 @@ if TYPE_CHECKING:
 from flask import abort, redirect, request, url_for
 from flask_login import current_user
 
+from lagniappe import CONFIG
 from lagniappe.core.definitions import (
     AI,
     Action,
@@ -43,7 +44,11 @@ from . import tools
 @logged_in
 def cancel_generation(job_key: str) -> ResponseReturnValue:
     job = Entities.fetch_one(job_key, request=Fetch.direct())
-    if not isinstance(job, Entities.DEFERRED_JOB) or job.job_type not in {"autofill", DeferredJobType.REPORT_AI.value}:
+    if not isinstance(job, Entities.DEFERRED_JOB) or job.job_type not in {
+        "autofill",
+        DeferredJobType.REPORT_AI.value,
+        DeferredJobType.DOCUMENT_AI.value,
+    }:
         abort(404)
     if job.job_type == "autofill":
         target = Entities.fetch_one(((job.inputs or {}).get("target") or {}).get("id"), request=Fetch.direct())
@@ -58,6 +63,31 @@ def cancel_generation(job_key: str) -> ResponseReturnValue:
         was_cancelled = bool(statuses and statuses[0]["status"] in {"cancelled", "superseded"})
         return responses.json_response({"status": statuses[0] if statuses else None,
             "message": "Autofill cancelled. Saved answers and files were kept." if was_cancelled else "Autofill has already finished or applied its results."})
+    if job.job_type == DeferredJobType.DOCUMENT_AI.value:
+        target = Entities.fetch_one(
+            ((job.inputs or {}).get("target") or {}).get("id"),
+            request=Fetch.direct(),
+        )
+        if not isinstance(
+            target,
+            (Entities.PAGE, Entities.PROJECT, Entities.FORM, Entities.TASK),
+        ) or not target.allowed(Action.EDIT, user=current_user):
+            abort(403)
+        if request.form.get("operation-id") != job.idempotency_key:
+            abort(409, description="This generation control is stale. Refresh before trying again.")
+        DeferredJobs.cancel(job)
+        statuses = DeferredJobs.statuses([job_key], authenticated_user())
+        was_cancelled = bool(statuses and statuses[0]["status"] in {"cancelled", "superseded"})
+        return responses.json_response(
+            {
+                "status": statuses[0] if statuses else None,
+                "message": (
+                    "AI generation cancelled."
+                    if was_cancelled
+                    else "AI generation has already finished."
+                ),
+            }
+        )
     if (job.actor is None or job.actor.key != current_user.key) and not current_user.has_permission(Resource.SITE, Action.EDIT):
         abort(403)
     if request.form.get("operation-id") != job.idempotency_key:
@@ -121,6 +151,7 @@ def retry_generation(key: str) -> ResponseReturnValue:
         require_ai_access(AI.CREATE)
     if report.origin == "api" or report.status not in {"failed", "cancelled"} or report.proposal or report.deferred_job:
         abort(409, description="This report cannot restart generation.")
+    was_failed = report.status == "failed"
     snapshot = external_operations.report_snapshot(report)
     report.properties.process.retry(None)
     outcome = external_operations.save_plan_if_idle(report, snapshot)
@@ -132,6 +163,7 @@ def retry_generation(key: str) -> ResponseReturnValue:
             actor=authenticated_user(),
             idempotency_key=request.form.get("operation-id"),
             inputs={"report": report},
+            parameters={"service_tier": "priority"} if was_failed else {},
             notification_body="Creating AI report...",
             notification_target=report,
             client={"source_widget": "CreateToolReport", "destination": "tools:ToolReportList"},
@@ -143,10 +175,15 @@ def retry_generation(key: str) -> ResponseReturnValue:
     return redirect(url_for("tools.report", key=report.urlsafe_key))
 
 def _uploaded_report_files():
+    uploads = [
+        upload
+        for upload in request.files.getlist("tool-files")
+        if getattr(upload, "filename", None)
+    ]
+    if len(uploads) > report_uploads.MAX_REPORT_FILES:
+        raise exceptions.ValidationError(report_uploads.MAX_REPORT_FILES_ERROR)
     files = []
-    for upload in request.files.getlist("tool-files"):
-        if not getattr(upload, "filename", None):
-            continue
+    for upload in uploads:
         size = enforce_file_consumer(
             upload,
             FileConsumer.AI_REPORT,
@@ -167,15 +204,16 @@ def _uploaded_report_files():
 
 
 def _report_upload_manifest():
-    direct_uploads.direct_upload_files(
-        "tool-files",
-        consumer=FileConsumer.AI_REPORT,
-    )
     records = direct_uploads.direct_upload_records(
         request.form,
         input_name="tool-files",
     )
-    return report_uploads.prepare_report_upload_manifest(records)
+    manifest = report_uploads.prepare_report_upload_manifest(records)
+    direct_uploads.direct_upload_files(
+        "tool-files",
+        consumer=FileConsumer.AI_REPORT,
+    )
+    return manifest
 
 
 @tools.route("/ai/direct-upload", methods=["POST"])
@@ -215,6 +253,12 @@ def _start_tool_report(
     )
     if auto_execute:
         report.db["auto_execute"] = True
+    if CONFIG.EXPERIMENTS_ENABLED and (input_files or upload_manifest):
+        report_files_mode = request.headers.get("X-Lagniappe-Experiments-Report-Files")
+        if report_files_mode == "summaries":
+            report.db["summaries_first"] = True
+        elif report_files_mode == "originals":
+            report.db["originals_first"] = True
     Entities.save(*input_files, report, authenticated_user())
 
     try:
@@ -262,6 +306,18 @@ def create_ai_report() -> ResponseReturnValue:
     if request.form.get("role") == "explain":
         return responses.error("Initial Prompt is no longer available.")
 
+    raw_uploads = [
+        upload
+        for upload in request.files.getlist("tool-files")
+        if getattr(upload, "filename", None)
+    ]
+    direct_records = direct_uploads.direct_upload_records(
+        request.form,
+        input_name="tool-files",
+    )
+    if len(raw_uploads) + len(direct_records) > report_uploads.MAX_REPORT_FILES:
+        return responses.error(report_uploads.MAX_REPORT_FILES_ERROR)
+
     try:
         input_files = _uploaded_report_files()
         upload_manifest = _report_upload_manifest()
@@ -289,6 +345,15 @@ def create_ai_report() -> ResponseReturnValue:
     )
 
 
+def _is_report_owner(report, user) -> bool:
+    if report.properties.parent.key == user.key:
+        return True
+    return (
+        report.origin == "automation"
+        and report.properties.user.key == user.key
+    )
+
+
 def _get_report(key, *, require_available=True):
     if getattr(current_user, "is_public", False):
         abort(403)
@@ -298,7 +363,7 @@ def _get_report(key, *, require_available=True):
     )
     if not isinstance(report, Entities.REPORT):
         return None
-    if report.properties.parent.key != current_user.key:
+    if not _is_report_owner(report, current_user):
         abort(403)
     if require_available and not report.available:
         abort(410, description="this plan is no longer available")
@@ -477,6 +542,52 @@ def skip_report_action(key: str, action_index: int) -> ResponseReturnValue:
     else:
         Entities.save(report, authenticated_user())
     return responses.json_response(result)
+
+
+@tools.route("/reports/<key>/rename", methods=["POST"])
+@logged_in
+def rename_report(key: str) -> ResponseReturnValue:
+    report = _get_report(key)
+    if not report:
+        return responses.not_found("Report not found")
+    if not report.allowed(Action.EDIT, user=authenticated_user()):
+        abort(403)
+    if report.pending or (report.origin == "api" and report.deferred_job):
+        return _external_plan_mutation_error(agent_api_store.PLAN_OPERATION_BUSY)
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return responses.error("Invalid request payload.")
+    raw_name = payload.get("name")
+    if not isinstance(raw_name, str):
+        return responses.error("Provide a name for this plan.")
+    name = " ".join(raw_name.split())
+    if not name:
+        return responses.error("Provide a name for this plan.")
+    if len(name) > 120:
+        return responses.error("Plan names must be 120 characters or fewer.")
+
+    external_snapshot = (
+        external_operations.report_snapshot(report)
+        if report.origin == "api"
+        else None
+    )
+    report.name = name
+    if external_snapshot is not None:
+        outcome = external_operations.save_plan_if_idle(
+            report,
+            external_snapshot,
+        )
+        if outcome != agent_api_store.PLAN_OPERATION_COMMITTED:
+            return _external_plan_mutation_error(outcome)
+    else:
+        Entities.save(report, authenticated_user())
+    return responses.entity_response(
+        responses.json_response(
+            {"name": report.name, "fingerprint": report.fingerprint}
+        ),
+        report,
+    )
 
 
 @tools.route("/reports/<key>", methods=["DELETE"])

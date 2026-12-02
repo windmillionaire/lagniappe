@@ -23,6 +23,8 @@ from .catalog import (
     SAFE_SCHEMA_CONTRACT_SCHEMA,
     SAFE_PLAN_SCHEMA,
     SAFE_RECEIPT_SCHEMA,
+    START_CONTRACT_FIELDS,
+    START_SUBMISSION_INSTRUCTIONS,
     UPLOAD_RESULT_SCHEMA,
     ToolDefinition,
     build_tool_registry,
@@ -193,6 +195,19 @@ def validate_file_result(value: object, *, arguments: Mapping[str, object], bear
     _reject_private_model_data(screened, bearer=bearer)
 
 
+def _start_contract(full: Mapping[str, object]) -> dict[str, object]:
+    """Keep a fresh Plan actionable while deferring the static contract guidance."""
+    working = {key: full[key] for key in START_CONTRACT_FIELDS if key in full}
+    permissions = cast(JsonObject, full["permissions"])
+    working["permissions"] = (
+        {"allowed_actions": permissions["allowed_actions"]} if "allowed_actions" in permissions else {}
+    )
+    working["mcp_submission"] = {
+        **cast(JsonObject, full["mcp_submission"]), "instructions": START_SUBMISSION_INSTRUCTIONS,
+    }
+    return working
+
+
 @dataclass(frozen=True, slots=True)
 class MediaContent:
     """One bounded original-file payload for an MCP content block."""
@@ -224,6 +239,13 @@ class LagniappeAdapter:
         self.discovery: JsonObject | None = None
         self.actor: JsonObject | None = None
         self.tools: dict[str, ToolDefinition] = {}
+
+    def listed_tools(self) -> list[ToolDefinition]:
+        """List tools advertised to new clients while keeping legacy calls available."""
+        return [
+            tool for tool in self.tools.values()
+            if tool.name != "get_entity" or "get_entities" not in self.tools
+        ]
 
     async def initialize(self) -> None:
         discovery, actor, catalog = await self.rest.startup()
@@ -278,6 +300,13 @@ class LagniappeAdapter:
                 )
             elif definition.kind == "submit":
                 result = await self._submit_plan(value)
+            elif definition.kind == "create_artifact":
+                plan_id = cast(str, value["plan_id"])
+                raw, _request_id = await self.rest.request_json(
+                    "POST", f"plans/{quote_path_segment(plan_id)}/artifacts",
+                    body={key: value[key] for key in ("page", "name", "html")},
+                )
+                result = AdapterResult(self._safe_receipt(raw, expected_plan_id=plan_id))
             elif definition.kind == "execute_plan":
                 plan_id = cast(str, value["plan_id"])
                 raw, _request_id = await self.rest.request_json(
@@ -374,6 +403,8 @@ class LagniappeAdapter:
             enriched = AdapterResult({**value, "context": context})
             _reject_private_model_data(enriched.value, bearer=self.config.api_key)
             self._enforce_result_limits(enriched)
+            if "upload_inventory" not in value:
+                return AdapterResult({**value, "context": {"contract": _start_contract(result.value)}})
             return enriched
         except AdapterError as exc:
             # Never reflect the failed read's body or error details. The Plan

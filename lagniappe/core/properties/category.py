@@ -3,6 +3,8 @@ from typing import TYPE_CHECKING, cast
 if TYPE_CHECKING:
     from ..entities.category import Category
 
+from ..definitions import Action
+from ..tools.auth.context import current_context_user
 from .base_property import build_field
 from .base_columns import Columns
 from .base_filters import Filters
@@ -37,14 +39,32 @@ class CategoryTable(Columns["Category"]):
             field = build_field(f, self.entity)
             fields[field.id] = field
 
-        if self.entity.form and not self.entity.form.db.get("pending_form_change"):
-            fields.update(
-                {
-                    f.id: f
-                    for f in self.entity.form.fields.values()
-                    if isinstance(f, ColumnMixin)
-                }
-            )
+        viewer = current_context_user(None)
+        default_form = self.entity.form
+        default_form_hash = default_form.hash if default_form else None
+        seen_forms: set[str] = set()
+        forms = []
+        for form in (default_form, *self.entity.forms):
+            if (
+                not form
+                or form.hash in seen_forms
+                or form.db.get("pending_form_change")
+                or not form.allowed(Action.VIEW, user=viewer)
+            ):
+                continue
+            seen_forms.add(form.hash)
+            forms.append(form)
+        for form in forms:
+            is_default_form = form.hash == default_form_hash
+            for field_id, field in form.fields.items():
+                if field_id not in fields and isinstance(field, ColumnMixin):
+                    field.selected = False
+                    fields[field_id] = field
+                    self._column_groups[field_id] = {
+                        "form_hash": form.hash,
+                        "form_name": form.name,
+                        "default_form": is_default_form,
+                    }
 
         name_field = cast(Name, fields["name"])
         name_field.selected = True

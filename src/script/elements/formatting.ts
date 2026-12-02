@@ -47,10 +47,11 @@ const date = (date: Date | string | null | undefined) => {
 		// Append time to avoid UTC interpretation of date-only strings
 		date = new Date(`${date}T00:00:00`);
 	}
+	const currentYear = new Date().getFullYear();
 	return date.toLocaleDateString("en-US", {
 		month: "short",
 		day: "numeric",
-		year: "numeric",
+		...(date.getFullYear() === currentYear ? {} : { year: "numeric" }),
 	});
 };
 
@@ -74,11 +75,9 @@ const url = (data: EntityLabel) => {
 	let url = null;
 	const parent = entityParent(data.parent);
 	if (data.kind === "model" && parent) {
-		url = new URL(
-			`projects/${parent.id}/status/${data.id}`,
-			window.location.origin,
-		);
-		url.searchParams.set("completed", "false");
+		url = new URL(`projects/${parent.id}`, window.location.origin);
+		url.searchParams.set("tab", "tasks");
+		url.searchParams.set("model", String(data.id));
 	} else if (data.kind === "task" && parent) {
 		url = new URL(
 			`${ROUTES[parent.kind ?? ""]}/${parent.id}`,

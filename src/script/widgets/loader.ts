@@ -32,9 +32,11 @@ type LoaderSettings = WidgetSettings<LoaderComponent, LoaderView> &
 type WidgetConstructor = new (settings: LoaderSettings) => LoadedWidget;
 
 const WIDGETS = {
+	AutomationList: () => import("./automations.ts"),
 	BaseList: () => import("../elements/base/baseList.ts"),
 	CategoryInfo: () => import("./category.ts"),
 	CollaborativeDocument: () => import("../elements/editor/collaborative.ts"),
+	CreateAutomation: () => import("./automations.ts"),
 	CreateCategory: () => import("./category.ts"),
 	CreateForm: () => import("./form.ts"),
 	CreateModelTask: () => import("./modelTasks.ts"),
@@ -51,6 +53,7 @@ const WIDGETS = {
 	FileInfo: () => import("./fileInfo.ts"),
 	PDFPreview: () => import("./filePdfPreview.ts"),
 	FileUpload: () => import("./uploadFile.ts"),
+	FilterBar: () => import("./filterBar.ts"),
 	Filters: () => import("./filters.ts"),
 	FilterResults: () => import("./filterResults.ts"),
 	GroupPermissions: () => import("./userPermissions.ts"),

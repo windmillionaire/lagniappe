@@ -118,7 +118,7 @@ def test_tasks_table_columns(get_admin, get_user):
         "modified": "Modified",
         "selector": "",
     }
-    visible_columns = {"name", "due_date", "modified", "selector"}
+    visible_columns = {"completed", "name", "due_date", "modified", "selector"}
 
     for column, title in expected_columns.items():
         header = user.locate(f"th[data-column='{column}']")
@@ -167,7 +167,9 @@ def test_task_index_title_link_opens_backing_page_task(get_admin, get_user):
 
     task_on_page = user.locate(f"li[data-key='{task.key}']")
     expect(task_on_page).to_be_visible()
-    expect(task_on_page.locator("[data-widget='TaskSettings']")).to_be_visible()
+    expect(task_on_page.locator("[data-role='task-chips']")).to_have_attribute(
+        "data-tray-open", "true"
+    )
 
 
 def test_task_route_rewrites_to_page_url_after_focus(get_admin, get_user):
@@ -180,7 +182,9 @@ def test_task_route_rewrites_to_page_url_after_focus(get_admin, get_user):
 
     task_on_page = user.locate(f"li[data-key='{task.key}']")
     expect(task_on_page).to_be_visible()
-    expect(task_on_page.locator("[data-widget='TaskSettings']")).to_be_visible()
+    expect(task_on_page.locator("[data-role='task-chips']")).to_have_attribute(
+        "data-tray-open", "true"
+    )
     expect(user.page).to_have_url(canonical)
 
     user.page.reload(wait_until="load")
@@ -342,13 +346,18 @@ def test_task_index_quick_edit_keeps_revealed_completed_column_editable(get_admi
     row = user.locate(f"{TASK_ROW}[data-key='{task.key}']")
     completed = row.locator("td[data-column='completed']")
     expect(row).to_be_visible()
-    expect(completed).to_be_hidden()
+    expect(completed).to_be_visible()
 
     edit_toggle = user.locate("button[lp-show='table:TableEditor']")
     edit_toggle.click()
 
     body = user.locate("#table tbody")
     expect(body).to_have_attribute("data-editing", "true")
+    expect(completed).to_be_visible()
+    expect(
+        completed.locator("input[type='checkbox'][name='completed']")
+    ).to_be_visible()
+    expect(user.locate("[data-role='table-edit-status']")).to_be_visible()
 
     visibility_toggle = user.locate(
         "button[lp-show='table:TableVisibility'][aria-label='Choose visible columns']"
@@ -360,8 +369,12 @@ def test_task_index_quick_edit_keeps_revealed_completed_column_editable(get_admi
     completed_toggle = visibility.locator(
         "input[type='checkbox'][name='completed']"
     )
-    expect(completed_toggle).not_to_be_checked()
-    completed_toggle.set_checked(True)
+    expect(completed_toggle).to_be_checked()
+
+    description_toggle = visibility.locator(
+        "input[type='checkbox'][name='description']"
+    )
+    description_toggle.set_checked(True)
 
     expect(completed).to_be_visible()
     expect(body).to_have_attribute("data-editing", "true")
@@ -373,3 +386,39 @@ def test_task_index_quick_edit_keeps_revealed_completed_column_editable(get_admi
     expect(visibility).to_have_attribute("data-visible", "false")
     expect(body).to_have_attribute("data-editing", "true")
     expect(edit_toggle).to_have_attribute("data-editing", "true")
+
+    edit_toggle.click()
+    expect(body).to_have_attribute("data-editing", "false")
+    expect(completed).to_be_visible()
+    expect(user.locate("[data-role='table-edit-status']")).to_have_count(0)
+
+
+def test_task_index_shows_delayed_loading_skeleton_when_rows_are_slow(get_admin, get_user):
+    from config import SETTINGS
+
+    user = get_admin()
+    task = Tasks.test_task_index_page_active.get(user)
+    held = []
+
+    with scoped_browser_route(
+        user.page.context,
+        "**/tasks/rows*",
+        lambda route: held.append(route),
+    ):
+        try:
+            user.page.goto(
+                f"{SETTINGS.test_config['BASE_URL']}/tasks/index",
+                wait_until="domcontentloaded",
+            )
+            loading_rows = user.locate("#table tbody tr[data-role='loading']")
+            expect(loading_rows).to_have_count(1, timeout=5000)
+            expect(loading_rows.first).to_be_visible()
+            expect(loading_rows.first).to_have_text("Loading…")
+            expect(user.locate("#table tbody")).to_have_attribute("aria-busy", "true")
+        finally:
+            for route in held:
+                route.continue_()
+
+    expect(user.locate("#table tbody tr[data-role='loading']")).to_have_count(0)
+    expect(user.locate("#table tbody")).to_have_attribute("loaded", "")
+    expect(_row_for(user, task)).to_be_visible()

@@ -33,6 +33,7 @@ class DeferredJobType(Enum):
     FILE_EXTRACT = "file-extract"
     FILE_SUMMARIZE = "file-summarize"
     FORM_CHANGE = "form-change"
+    DOCUMENT_AI = "document-ai"
 
 
 class DeferredJobStatus(Enum):

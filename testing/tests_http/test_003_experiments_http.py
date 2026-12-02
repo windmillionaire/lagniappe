@@ -1,6 +1,8 @@
 """HTTP execution gates and request measurement lifecycle for experiments."""
 
 import json
+from hashlib import sha256
+from copy import deepcopy
 from types import SimpleNamespace
 
 from flask import Flask, render_template_string
@@ -17,6 +19,73 @@ from lagniappe.web.experiments import initialize_measurements, task_list_context
 from lagniappe.web.routes.api import main as api
 
 pytestmark = pytest.mark.http
+
+
+@pytest.mark.parametrize("enabled,header,expected_summaries,expected_originals", [
+    (True, "summaries", True, False),
+    (True, "originals", False, True),
+    (True, None, False, False),
+    (False, "summaries", False, False),
+    (False, "originals", False, False),
+])
+def test_native_report_records_summary_comparison_only_on_experiments(
+    monkeypatch, enabled, header, expected_summaries, expected_originals
+):
+    from lagniappe.web.routes.tools import main as reports
+
+    actor = SimpleNamespace()
+    report = SimpleNamespace(db={}, key="report")
+    queued = []
+    monkeypatch.setattr(CONFIG, "EXPERIMENTS_ENABLED", enabled)
+    monkeypatch.setattr(reports, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(reports.Entities.REPORT, "create", lambda data: report)
+    monkeypatch.setattr(reports.Entities, "save", lambda *items: None)
+    monkeypatch.setattr(reports.Entities, "fetch_one", lambda *args, **kwargs: None)
+    monkeypatch.setattr(reports.DeferredJobs, "start", lambda spec: (queued.append(spec), None))
+    monkeypatch.setattr(reports.responses, "deferred_tool_report", lambda *args, **kwargs: "queued")
+    headers = {"X-Lagniappe-Experiments-Report-Files": header} if header else {}
+    with app.test_request_context("/tools/ai", method="POST", headers=headers):
+        assert reports._start_tool_report(
+            "File these.", default_name="Plan", upload_manifest=[{"filename": "receipt.json"}],
+        ) == "queued"
+    assert len(queued) == 1
+    assert queued[0].inputs["report"].db.get("summaries_first", False) is expected_summaries
+    assert queued[0].inputs["report"].db.get("originals_first", False) is expected_originals
+
+
+@pytest.mark.parametrize("status,expected_params", [
+    ("failed", {"service_tier": "priority"}),
+    ("cancelled", {}),
+])
+def test_retry_generation_requests_priority_tier_only_after_failure(monkeypatch, status, expected_params):
+    from lagniappe.web.routes.tools import main as reports
+
+    actor = SimpleNamespace(access=lambda _level: True, is_authenticated=True)
+    report = SimpleNamespace(
+        urlsafe_key="report-retry-key",
+        origin="web",
+        status=status,
+        proposal=None,
+        deferred_job=None,
+        db={},
+        properties=SimpleNamespace(process=SimpleNamespace(retry=lambda _arg: None)),
+    )
+    queued = []
+    monkeypatch.setattr(reports, "_get_report", lambda _key: report)
+    monkeypatch.setattr(reports, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(reports.external_operations, "report_snapshot", lambda _r: {})
+    monkeypatch.setattr(
+        reports.external_operations,
+        "save_plan_if_idle",
+        lambda _r, _s: reports.agent_api_store.PLAN_OPERATION_COMMITTED,
+    )
+    monkeypatch.setattr(reports.DeferredJobs, "start", lambda spec: (queued.append(spec), None))
+
+    with app.test_request_context("/tools/reports/report-retry-key/retry-generation", method="POST"):
+        response = reports.retry_generation.__wrapped__("report-retry-key")
+    assert response.status_code == 302
+    assert len(queued) == 1
+    assert queued[0].parameters == expected_params
 
 
 def test_experiments_execute_requires_remote_admin_and_exact_proposal(monkeypatch):
@@ -39,7 +108,6 @@ def test_experiments_execute_requires_remote_admin_and_exact_proposal(monkeypatc
         monkeypatch.setattr(CONFIG, name, value)
     monkeypatch.setattr(agent_api, "authenticate_credential", lambda token: (actor, {}))
     monkeypatch.setattr(remote_mcp, "authenticate_envelope", lambda *args: (actor, {}))
-    monkeypatch.setattr(api, "_rate_limit", lambda *args: None)
     monkeypatch.setattr(
         api, "_load_plan", lambda identifier: SimpleNamespace(id=identifier)
     )
@@ -91,6 +159,63 @@ def test_experiments_execute_requires_remote_admin_and_exact_proposal(monkeypatc
     assert len(calls) == before
 
 
+@pytest.mark.parametrize("execute,field_type", [(False, "todo"), (True, "signature")])
+def test_submit_rejects_invalid_page_form_before_saving_or_queueing(monkeypatch, execute, field_type):
+    from lagniappe.core.tools.ai.external import plans
+    from testing.utility.ai_report_fakes import _patch_fake_keys, _test_user
+    from testing.utility.test_entities import TestEntities
+
+    plans.Entities.initialize()
+    TestEntities.initialize(plans.Entities)
+    _patch_fake_keys(monkeypatch)
+    actor = _test_user("form-plan-owner")
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", True)
+    monkeypatch.setattr(CONFIG, "EXTERNAL_AI_ENABLED", True)
+    monkeypatch.setattr(agent_api, "authenticate_credential", lambda token: (actor, {}))
+    monkeypatch.setattr(plans.Entities, "save", lambda *items: None)
+    report = plans.create_plan(actor, instructions="Create a Page form.")
+    if execute:
+        plans.submit_plan(
+            report, actor, {"summary": "Earlier review", "confidence": 1, "actions": [
+                {"id": "review", "type": "needs_review", "data": {"reason": "Review the form."}},
+            ]}, contract_version=plans.CONTRACT_VERSION, file_usage=[],
+        )
+    previous = deepcopy((report.status, report.proposal, report.agent_manifest))
+
+    def reject_save(*items):
+        pytest.fail("Invalid revision was saved")
+
+    monkeypatch.setattr(plans.Entities, "fetch_one", lambda *args, **kwargs: report)
+    monkeypatch.setattr(
+        plans.agent_api_store, "claim_plan_operation",
+        lambda *args, **kwargs: plans.agent_api_store.PLAN_OPERATION_CLAIMED,
+    )
+    monkeypatch.setattr(plans, "release_plan_operation_claim", lambda *a, **k: None)
+    monkeypatch.setattr(plans, "claimed_plan_save", lambda *args, **kwargs: reject_save)
+    monkeypatch.setattr(execution, "request_execution", lambda *a, **k: pytest.fail("Invalid revision queued execution"))
+
+    body = {
+        "contract_version": plans.CONTRACT_VERSION, "file_usage": [],
+        "proposal": {"summary": "Add forms", "confidence": 1, "actions": [
+            {"id": "page-form", "type": "create_form", "data": {
+                "name": "Page details", "form_type": "page",
+                "schema": [{"id": "field_custom", "type": field_type, "title": "Details"}],
+            }},
+        ]},
+    }
+    if execute:
+        body.update(execute=True, operation_id="attempt-invalid-form")
+    response = app.test_client().post(
+        f"/api/v1/plans/{report.urlsafe_key}/submit",
+        headers={"Authorization": "Bearer form-plan-token"}, json=body,
+    )
+    assert response.status_code == 422, response.json
+    assert response.json["error"]["code"] == "validation_failed"
+    message = response.json["error"]["message"]
+    assert "page-form" in message and "field_custom" in message and "only on task forms" in message
+    assert (report.status, report.proposal, report.agent_manifest) == previous
+
+
 def test_app_wide_auto_execute_api_key_compact_get_and_one_step_submit(monkeypatch):
     from lagniappe.core.tools.ai import auto_execute
 
@@ -122,7 +247,6 @@ def test_app_wide_auto_execute_api_key_compact_get_and_one_step_submit(monkeypat
         lambda config=CONFIG: {"AI_AUTO_EXECUTE": True},
     )
     monkeypatch.setattr(agent_api, "authenticate_credential", lambda token: (actor, {"active": True}))
-    monkeypatch.setattr(api, "_rate_limit", lambda *args: None)
 
     plan_calls = []
 
@@ -274,6 +398,10 @@ def test_app_wide_auto_execute_api_key_compact_get_and_one_step_submit(monkeypat
     agent_me = client.get("/api/v1/me", headers=remote_headers)
     assert agent_me.status_code == 200
     assert agent_me.json["capabilities"] == {"plans": True, "execute_plan": True}
+    metadata = [client.get(path, headers=remote_headers).get_json() for path in ("/api/v1", "/api/v1/tools")]
+    wire = "\n".join(json.dumps(doc, sort_keys=True, separators=(",", ":")) for doc in metadata)
+    assert agent_me.headers["X-Lagniappe-MCP-Metadata"] == sha256(wire.encode()).hexdigest()
+    assert "X-Lagniappe-MCP-Metadata" not in me.headers
 
     report.status = "ready"
     submitted_agent = client.post(

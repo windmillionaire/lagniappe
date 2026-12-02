@@ -21,23 +21,32 @@
   </tr>
 {% endmacro %}
 
-{% macro table(entities, parent, table_id=None) %}
+{% macro table(entities, parent, table_id=None, card=False) %}
+  {% set resolved_id = table_id or ('table' if not parent.table.embedded else 'embedded-table') %}
+  {% if not parent.table.embedded and not card %}
+    <div class="{{ styles.table.scrollWrapper }}" data-role="table-scroll" data-overflow-x="false">
+  {% endif %}
   <table lp-component
-         {% if entities is undefined and not parent.is_filter %}lp-prefetch{% endif %}
-         id="{{ table_id or ('table' if not parent.table.embedded else 'embedded-table') }}"
+         {% if entities is undefined and not parent.is_filter and not card %}lp-prefetch{% endif %}
+         id="{{ resolved_id }}"
+         {% if card %}
+           data-card-table="true"
+           data-isolated="true"
+         {% endif %}
          data-kind="{{ parent.table.kind }}"
          data-preload='{{ parent.table.preload|tojson }}'
          data-default="{{ 'IndexTable' if not parent.table.embedded else 'EmbeddedTable' }}"
          data-persistent="true"
          data-filter="{{ parent.is_filter|yesno }}"
-         data-visible="false"
-         class="{{ styles.table.default if not parent.table.embedded else styles.table.embedded }}">
-    <thead class="{{ styles.table.thead.default if not parent.table.embedded else styles.table.thead.embedded }}">
+         data-visible="{{ 'true' if card else 'false' }}"
+         class="{{ styles.table.card if card else (styles.table.default if not parent.table.embedded else styles.table.embedded) }}">
+    <thead class="{{ styles.table.thead.embedded if (card or parent.table.embedded) else styles.table.thead.default }}">
       <tr data-role="column-header">
         {% for col in parent.table.columns %}
           <th class="{{ table_header_class(col) }}"
               scope="col"
               {% if col.ordering %}data-ordering="{{ col.ordering }}"{% endif %}
+              {% if col.icon == 'textarea' %}data-column-type="textarea"{% endif %}
               data-column="{{ col.field }}"
               data-sorting="false">
             <span data-role="title" class="{{ styles.table.filters.title }}">{{ col.title }}</span>
@@ -46,8 +55,8 @@
                       class="{{ styles.table.filters.icon.container }}"
                       data-visible="false"
                       data-toggle="filter"
-                      aria-label="Sort or filter {{ col.title }}"
-                      title="Sort or filter {{ col.title }}">
+                      aria-label="Sort {{ col.title }}"
+                      title="Sort {{ col.title }}">
                 {{ render_icon("filter.active", styles.table.filters.icon.active) }}
                 {{ render_icon("filter.inactive", styles.table.filters.icon.inactive) }}
               </button>
@@ -57,33 +66,33 @@
         {% if not parent.table.embedded %}
           <th scope="col"
               class="{{ styles.table.cell.action }}"
-              data-column="selector">
-            <button type="button"
-                    class="{{ styles.toggle.container }} inline-grid"
-                    lp-show="table:TableVisibility"
-                    data-toggle="true"
-                    data-kind="{{ parent.table.kind }}"
-                    aria-label="Choose visible columns"
-                    title="Choose visible columns">
-              {{ render_icon("column") }}
-            </button>
-          </th>
+              data-column="selector"></th>
         {% endif %}
       </tr>
       <tr data-widget="TableVisibility" data-visible="false"></tr>
       <tr data-widget="TableSorting" data-visible="false"></tr>
     </thead>
-    {{ rows(entities, parent) }}
+    {{ rows(entities, parent, card=card) }}
   </table>
+  {% if not parent.table.embedded and not card %}
+    </div>
+  {% endif %}
 {% endmacro %}
 
-{% macro rows(entities, parent) %}
+{% macro rows(entities, parent, card=False) %}
   {% set entities = entities if entities is iterable else [] %}
   <tbody class="{{ styles.table.body }}"
-         {% if entities is undefined and not parent.is_filter %}lp-prefetch{% endif %}
+         {% if entities is undefined and not parent.is_filter and not card %}lp-prefetch{% endif %}
          {% if parent.route %}data-route="{{ parent.route }}"{% endif %}
          data-persistent="true"
          data-widget="{{ 'IndexTable' if not parent.table.embedded else 'EmbeddedTable' }}">
+    {% if card and not entities and not parent.is_filter %}
+      <tr data-role="loading" data-visible="true" aria-live="polite">
+        <td colspan="{{ parent.table.columns|length + 1 }}"
+            role="status"
+            class="{{ styles.table.loading.cell }}">Loading {{ parent.table.kind }}s…</td>
+      </tr>
+    {% endif %}
     {% if not entities and parent.is_filter %}
       {{ empty_row_filter(parent) }}
     {% elif not entities %}
@@ -119,16 +128,30 @@
   </tr>
 {% endmacro %}
 
-{% macro mobile_toggles(columns) %}
+{% macro mobile_toggles(columns, kind=None) %}
   <div id="mobile-controls"
        data-widget="MobileTableControls"
        data-visible="false"
+       {% if kind %}data-kind="{{ kind }}"{% endif %}
        class="{{ styles.index.mobile.controls }}">
+    <div data-role="mobile-controls-header"
+         class="{{ styles.index.mobile.header }}">
+      <span>Column</span>
+      <div class="flex shrink-0 flex-row items-center gap-3">
+        <span class="w-9 text-center">Sort</span>
+        <span class="w-9 text-center">Show</span>
+      </div>
+    </div>
     {% for column in columns %}
       <div class="{{ styles.index.mobile.row }}"
            data-column="{{ column.field }}">
-        <span class="text-base">{{ column.title }}</span>
-        <div class="flex flex-row items-center gap-2">
+        <div class="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+          <span class="text-sm font-semibold text-base-dark">{{ column.title }}</span>
+          <span data-role="sort-status"
+                data-visible="false"
+                class="{{ styles.index.mobile.status }}"></span>
+        </div>
+        <div class="flex shrink-0 flex-row items-center gap-3">
           {{ filter_toggle('Sort or filter ' ~ column.title, visible=false) }}
           {{ column_visibility('Toggle ' ~ column.title ~ ' column') }}
         </div>

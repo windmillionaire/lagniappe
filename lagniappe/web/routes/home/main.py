@@ -9,7 +9,7 @@ if TYPE_CHECKING:
 from flask import abort, request, g, make_response
 
 from flask_login import current_user
-from lagniappe.core.definitions import Action, Fetch, Resource
+from lagniappe.core.definitions import Action, Fetch, FetchReason, Resource
 from lagniappe.core.properties.home import ToolsList
 from lagniappe.core.entities import Entities
 from lagniappe.core import exceptions
@@ -19,27 +19,69 @@ from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.database import notifications as database_notifications
 from lagniappe.core.tools.notifications import service as notification_service
 from lagniappe.core.tools.polling.projections import (
-    channel_revisions,
     render_operation_statuses,
 )
+from lagniappe.core.tools.site import starter_templates
 from lagniappe.core.properties.activity import NOTE_VISIBILITIES
+from lagniappe.web.ai_display import home_ai_context_keys
 from lagniappe.web.auth import authenticated_user, home_permission, logged_in
 from lagniappe.web import responses
 
 from . import home, internal
 
 
+def _home_poll_channels(kind: str | None) -> tuple[str, ...]:
+    if kind is None:
+        return ("home-notes", "tasks")
+    return (
+        {
+            "notes": "home-notes",
+            "tools": "tool-reports",
+            "automations": "tool-reports",
+        }.get(kind, kind),
+    )
+
+
 @home.route("/")
-@home_permission(anonymous_endpoint="home.public_directory")
-def home_page() -> ResponseReturnValue:
-    home = Entities.HOME(user=authenticated_user())
-    return responses.home_page(home)
+@home_permission(
+    anonymous_endpoint="home.public_directory", poll_channels=_home_poll_channels,
+    context_keys=home_ai_context_keys,
+)
+def home_page(*, poll_revisions: dict[str, str]) -> ResponseReturnValue:
+    user = authenticated_user()
+    home = Entities.HOME(user=user)
+    starter_welcome = starter_templates.starter_welcome_context(user)
+    return responses.home_page(
+        home, poll_revisions, starter_welcome=starter_welcome
+    )
+
+
+@internal.route("/starter-welcome/dismiss", methods=["POST"])
+@logged_in
+def dismiss_starter_welcome() -> ResponseReturnValue:
+    user = authenticated_user()
+    if not getattr(user, "is_owner", False):
+        abort(403)
+    starter_templates.dismiss_starter_welcome(user)
+    return responses.ok()
 
 
 @internal.route("/get/<kind>")
-@home_permission()
-def get(kind: str) -> ResponseReturnValue:
+@home_permission(poll_channels=_home_poll_channels)
+def get(kind: str, *, poll_revisions: dict[str, str]) -> ResponseReturnValue:
     if kind == "tools" and getattr(current_user, "is_public", False):
+        abort(403)
+    if kind == "automations":
+        from lagniappe import CONFIG
+        from lagniappe.core.definitions import AI
+
+        if (
+            not getattr(CONFIG, "AI_ENABLED", False)
+            or getattr(current_user, "is_public", False)
+            or not current_user.access(AI.ASK)
+        ):
+            abort(403)
+    if kind == "ingress" and not Resource.SITE.allowed(Action.EDIT):
         abort(403)
     home = Entities.HOME(user=authenticated_user())
     section = home.section(kind, cursor=request.args.get("cursor"))
@@ -47,11 +89,7 @@ def get(kind: str) -> ResponseReturnValue:
         render_operation_statuses(section.list, authenticated_user())
 
     response = make_response(responses.home_section(section))
-    channel = {
-        "notes": "home-notes",
-        "tools": "tool-reports",
-    }.get(kind, kind)
-    revision = channel_revisions((channel,), authenticated_user())[channel]
+    (channel, revision), = poll_revisions.items()
     response.headers["X-Lagniappe-Poll-Channel"] = channel
     response.headers["X-Lagniappe-Poll-Revision"] = revision
     return response
@@ -110,8 +148,6 @@ def notifications() -> ResponseReturnValue:
 def clear_notifications() -> ResponseReturnValue:
     notification_keys = database_notifications.notification_keys(authenticated_user())
     notification_service.clear_ordinary_notifications(authenticated_user(), notification_keys)
-    aggregate = database_notifications.get_notification_aggregate(authenticated_user())
-    notification_service.publish_notification_aggregate(authenticated_user(), aggregate)
 
     return responses.ok()
 
@@ -168,8 +204,6 @@ def delete_activity(key: str) -> ResponseReturnValue:
         if activity.key is None:
             return responses.not_found("Activity item not found")
         notification_service.delete_ordinary_notification(authenticated_user(), activity.key)
-        aggregate = database_notifications.get_notification_aggregate(authenticated_user())
-        notification_service.publish_notification_aggregate(authenticated_user(), aggregate)
     else:
         Entities.delete(activity)
 
@@ -193,10 +227,22 @@ def toggle_star(key: str) -> ResponseReturnValue:
         entity = Entities.fetch_one(key, request=Fetch.direct())
         if entity is None:
             abort(404)
+        if isinstance(entity, (Entities.TASK, Entities.FILE)):
+            Entities.fetch(
+                entity,
+                request=Fetch.nested(
+                    because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION,
+                ),
+            )
         if not entity.allowed(Action.VIEW, user=current_user):
             abort(403)
         starred = current_user.properties.starred.add(entity)
 
     current_user.save()
 
-    return responses.json_response({"starred": starred})
+    return responses.json_response(
+        {
+            "starred": starred,
+            "count": len(current_user.properties.starred.keys),
+        }
+    )

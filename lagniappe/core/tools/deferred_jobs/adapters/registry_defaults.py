@@ -6,6 +6,7 @@ if TYPE_CHECKING:
     from .registry import DeferredJobAdapterRegistry
 
 from .autofill import AutofillAdapter
+from .document_ai import DocumentAIAdapter
 from .email import EmailIngestAdapter
 from .files import FileExtractAdapter, FileSummarizeAdapter
 from .form_change import FormChangeAdapter
@@ -22,6 +23,7 @@ def register_adapters(registry: DeferredJobAdapterRegistry) -> None:
         AIReportAdapter(),
         ReportExecutionAdapter(),
         AutofillAdapter(),
+        DocumentAIAdapter(),
         FileExtractAdapter(),
         FileSummarizeAdapter(),
         FormChangeAdapter(),

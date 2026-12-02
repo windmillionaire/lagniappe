@@ -1,0 +1,15 @@
+{% extends "layouts/delete.html" %}
+
+{% block name -%}
+  Delete Automation
+{%- endblock name %}
+
+{% block description -%}
+  <p class="text-delete-default text-sm">
+    Are you sure you want to delete this automation and its run history? Pages and Tasks already created in your workspace will be kept.
+  </p>
+{%- endblock description %}
+
+{% block button -%}
+  {{ delete_action(url_for('automations.delete', key=entity.urlsafe_key), "Delete " ~ entity.name) }}
+{%- endblock button %}

@@ -198,4 +198,9 @@ def _entity_result_name(entity):
         name = entity.name
     except AttributeError:
         name = None
-    return name or "Task history"
+    if name:
+        return name
+    if getattr(entity, "kind", None) == "note":
+        body = str(getattr(entity, "body", "") or "").strip()
+        return (body[:80] + ("…" if len(body) > 80 else "")) if body else "Note"
+    return "Task history"

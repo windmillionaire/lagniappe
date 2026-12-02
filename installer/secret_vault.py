@@ -41,6 +41,14 @@ class VaultLink:
 
 
 @dataclass(frozen=True)
+class VaultCopyItem:
+    """A labeled read-only value rendered with a one-click copy button."""
+
+    label: str
+    value: str
+
+
+@dataclass(frozen=True)
 class VaultField:
     """One browser form input in the localhost secret vault."""
 
@@ -53,6 +61,8 @@ class VaultField:
     autocomplete: str = "off"
     multiline: bool = False
     default: str = ""
+    accept_file: str = ""
+    file_label: str = ""
 
 
 @dataclass(frozen=True)
@@ -64,6 +74,8 @@ class VaultSection:
     description: str
     fields: tuple[VaultField, ...]
     links: tuple[VaultLink, ...] = ()
+    copy_items: tuple[VaultCopyItem, ...] = ()
+    steps: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -76,18 +88,32 @@ class VaultSubmitResult:
     field_errors: Mapping[str, str] = field(default_factory=dict)
 
 
-_SECURITY_HEADERS: tuple[tuple[str, str], ...] = (
+_BASE_SECURITY_HEADERS: tuple[tuple[str, str], ...] = (
     ("Cache-Control", "no-store, max-age=0"),
     ("Pragma", "no-cache"),
     ("X-Content-Type-Options", "nosniff"),
     ("X-Frame-Options", "DENY"),
     ("Referrer-Policy", "same-origin"),
-    (
-        "Content-Security-Policy",
-        "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; "
-        "frame-ancestors 'none'; base-uri 'none'",
-    ),
 )
+
+
+def _security_headers(script_nonce: str = "") -> tuple[tuple[str, str], ...]:
+    script_directive = f"script-src 'nonce-{script_nonce}'; " if script_nonce else ""
+    csp = (
+        f"default-src 'none'; style-src 'unsafe-inline'; {script_directive}"
+        "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+    )
+    return (*_BASE_SECURITY_HEADERS, ("Content-Security-Policy", csp))
+
+
+def _vault_mode(sections: Sequence[VaultSection]) -> str:
+    if sections and all(
+        section.section_id.startswith("cloudflare_") for section in sections
+    ):
+        return "cloudflare_transient"
+    if sections and all(section.section_id == "redis_tls" for section in sections):
+        return "redis_tls_cert"
+    return "secret_manager"
 
 
 def _render_vault_page(
@@ -97,6 +123,7 @@ def _render_vault_page(
     sections: Sequence[VaultSection],
     action_path: str,
     csrf_token: str,
+    script_nonce: str = "",
     error: str = "",
     field_errors: Mapping[str, str] | None = None,
     preserved_non_secret: Mapping[str, str] | None = None,
@@ -110,6 +137,7 @@ def _render_vault_page(
     )
 
     section_blocks: list[str] = []
+    copy_index = 0
     for section in sections:
         links_html = ""
         if section.links:
@@ -120,6 +148,28 @@ def _render_vault_page(
                 for link in section.links
             )
             links_html = f'<div class="links">{rendered_links}</div>'
+
+        copy_html = ""
+        if section.copy_items:
+            copy_rows: list[str] = []
+            for item in section.copy_items:
+                copy_index += 1
+                code_id = f"copy-val-{copy_index}"
+                copy_rows.append(
+                    '<div class="copy-item">'
+                    f'<div class="copy-label">{html.escape(item.label)}</div>'
+                    '<div class="copy-row">'
+                    f'<code id="{code_id}" class="copy-code">{html.escape(item.value)}</code>'
+                    f'<button type="button" class="copy-btn" data-copy-target="{code_id}">Copy</button>'
+                    "</div>"
+                    "</div>"
+                )
+            copy_html = f'<div class="copy-list">{"".join(copy_rows)}</div>'
+
+        steps_html = ""
+        if section.steps:
+            step_items = "".join(f"<li>{html.escape(step)}</li>" for step in section.steps)
+            steps_html = f'<ol class="steps">{step_items}</ol>'
 
         fields_html: list[str] = []
         for item in section.fields:
@@ -136,8 +186,23 @@ def _render_vault_page(
                 if item.required
                 else '<span class="opt">Optional</span>'
             )
+            file_picker_html = ""
+            if item.multiline and item.accept_file:
+                picker_label = item.file_label or "Load from file"
+                status_id = f"{field_id}-file-status"
+                file_picker_html = (
+                    '<div class="file-row">'
+                    '<label class="file-btn">'
+                    f"{html.escape(picker_label)}"
+                    f'<input type="file" accept="{html.escape(item.accept_file, quote=True)}" '
+                    f'data-file-target="{field_id}" data-file-status="{status_id}">'
+                    "</label>"
+                    f'<span id="{status_id}" class="file-status" aria-live="polite"></span>'
+                    "</div>"
+                )
             if item.multiline:
                 control = (
+                    f"{file_picker_html}"
                     f'<textarea id="{field_id}" name="{html.escape(item.name, quote=True)}" '
                     f'rows="4" placeholder="{html.escape(item.placeholder, quote=True)}"'
                     f"{req_attr}>{html.escape(value)}</textarea>"
@@ -165,7 +230,7 @@ def _render_vault_page(
             )
             fields_html.append(
                 f'<div class="field">'
-                f'<label for="{field_id}">{html.escape(item.label)} {req_badge}</label>'
+                f'<label class="field-label" for="{field_id}">{html.escape(item.label)} {req_badge}</label>'
                 f"{control}{help_block}{err_block}"
                 f"</div>"
             )
@@ -175,9 +240,97 @@ def _render_vault_page(
             f"<h2>{html.escape(section.title)}</h2>"
             f'<p class="desc">{html.escape(section.description)}</p>'
             f"{links_html}"
+            f"{copy_html}"
+            f"{steps_html}"
             f"{''.join(fields_html)}"
             f"</section>"
         )
+
+    script_block = ""
+    if script_nonce:
+        script_block = f"""
+<script nonce="{html.escape(script_nonce, quote=True)}">
+(function () {{
+  function fallbackCopy(el) {{
+    var range = document.createRange();
+    range.selectNodeContents(el);
+    var sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    try {{ document.execCommand('copy'); }} catch (e) {{}}
+    sel.removeAllRanges();
+  }}
+  document.addEventListener('click', function (ev) {{
+    var btn = ev.target.closest('[data-copy-target]');
+    if (!btn) return;
+    var el = document.getElementById(btn.getAttribute('data-copy-target'));
+    if (!el) return;
+    var text = el.textContent || '';
+    var done = function () {{
+      btn.textContent = 'Copied!';
+      btn.classList.add('copied');
+      setTimeout(function () {{
+        btn.textContent = 'Copy';
+        btn.classList.remove('copied');
+      }}, 1600);
+    }};
+    if (navigator.clipboard && navigator.clipboard.writeText) {{
+      navigator.clipboard.writeText(text).then(done, function () {{
+        fallbackCopy(el);
+        done();
+      }});
+    }} else {{
+      fallbackCopy(el);
+      done();
+    }}
+  }});
+  document.addEventListener('change', function (ev) {{
+    var input = ev.target.closest('input[type="file"][data-file-target]');
+    if (!input || !input.files || !input.files[0]) return;
+    var file = input.files[0];
+    var target = document.getElementById(input.getAttribute('data-file-target'));
+    var status = document.getElementById(input.getAttribute('data-file-status'));
+    if (!target) return;
+    file.text().then(function (contents) {{
+      target.value = contents.trim();
+      if (status) status.textContent = 'Loaded ' + file.name;
+      input.value = '';
+    }}, function () {{
+      if (status) status.textContent = 'Could not read file; paste its contents instead.';
+      input.value = '';
+    }});
+  }});
+}})();
+</script>"""
+
+    vault_mode = _vault_mode(sections)
+    if vault_mode == "cloudflare_transient":
+        notice_html = (
+            "<strong>Local-only one-shot vault:</strong> This Cloudflare API token is used "
+            "once in memory to update your DNS records and is immediately discarded — it is "
+            "never sent to your AI chat, saved to Google Cloud Secret Manager, printed to "
+            "logs, or written to local disk."
+        )
+        submit_label = "Update Cloudflare DNS"
+    elif vault_mode == "redis_tls_cert":
+        notice_html = (
+            "<strong>Local-only one-shot vault:</strong> This public Redis Cloud server "
+            "CA certificate is validated over a live TLS connection and saved locally to "
+            "<code>config/files/redis_ca.pem</code> (included in App Engine deploys) — "
+            "never sent to your AI chat or printed to logs."
+        )
+        submit_label = "Verify &amp; Save TLS Certificate"
+    else:
+        notice_html = (
+            "<strong>Local-only one-shot vault:</strong> These credentials are uploaded "
+            "directly from this browser page to Google Cloud Secret Manager / Identity "
+            "Platform — they are never sent to your AI chat, printed to logs, or saved to "
+            "local disk. If you want your own copy (for example in a password manager), "
+            "save them before submitting; otherwise you can retrieve runtime secrets later "
+            "from Google Cloud Secret Manager (via the Cloud Console or "
+            "<code>gcloud secrets versions access</code>)."
+        )
+        submit_label = "Test &amp; Save Credentials"
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -189,28 +342,44 @@ def _render_vault_page(
 <style>
   :root {{ color-scheme: light; }}
   body {{ font-family: system-ui, -apple-system, sans-serif; background: #f8fafc; color: #0f172a; margin: 0; padding: 2rem 1rem 4rem; }}
-  main {{ max-width: 680px; margin: 0 auto; }}
+  main {{ max-width: 720px; margin: 0 auto; }}
   h1 {{ font-size: 1.5rem; margin: 0 0 0.5rem; }}
   .subtitle {{ color: #475569; margin: 0 0 1.5rem; line-height: 1.5; }}
   .notice {{ background: #eff6ff; border: 1px solid #bfdbfe; color: #1e3a8a; border-radius: 10px; padding: 0.9rem 1rem; margin-bottom: 1.25rem; font-size: 0.92rem; line-height: 1.45; }}
   .alert.error {{ background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; border-radius: 10px; padding: 0.9rem 1rem; margin-bottom: 1.25rem; font-weight: 500; }}
   .card {{ background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 1.25rem 1.4rem; margin-bottom: 1rem; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04); }}
   .card h2 {{ font-size: 1.1rem; margin: 0 0 0.35rem; }}
-  .desc {{ color: #475569; font-size: 0.92rem; margin: 0 0 0.9rem; line-height: 1.45; }}
+  .desc {{ color: #475569; font-size: 0.92rem; margin: 0 0 0.9rem; line-height: 1.5; }}
   .links {{ display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }}
-  .link-pill {{ display: inline-block; font-size: 0.85rem; text-decoration: none; color: #1d4ed8; background: #eff6ff; border: 1px solid #bfdbfe; padding: 0.35rem 0.65rem; border-radius: 999px; }}
+  .link-pill {{ display: inline-block; font-size: 0.85rem; font-weight: 500; text-decoration: none; color: #1d4ed8; background: #eff6ff; border: 1px solid #bfdbfe; padding: 0.4rem 0.75rem; border-radius: 999px; }}
   .link-pill:hover {{ background: #dbeafe; }}
+  .copy-list {{ display: flex; flex-direction: column; gap: 0.6rem; margin-bottom: 1rem; }}
+  .copy-item {{ background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 0.55rem 0.75rem; }}
+  .copy-label {{ font-size: 0.78rem; font-weight: 600; color: #475569; margin-bottom: 0.25rem; }}
+  .copy-row {{ display: flex; align-items: center; gap: 0.6rem; justify-content: space-between; }}
+  .copy-code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.85rem; color: #0f172a; word-break: break-all; user-select: all; }}
+  .copy-btn {{ flex-shrink: 0; font: inherit; font-size: 0.8rem; font-weight: 600; padding: 0.3rem 0.65rem; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; color: #0f172a; cursor: pointer; }}
+  .copy-btn:hover {{ background: #f1f5f9; border-color: #94a3b8; }}
+  .copy-btn.copied {{ background: #dcfce7; border-color: #86efac; color: #166534; }}
+  .steps {{ margin: 0 0 1.1rem; padding: 0.85rem 1rem 0.85rem 2.1rem; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; font-size: 0.88rem; color: #334155; line-height: 1.55; }}
+  .steps li {{ margin-bottom: 0.45rem; }}
+  .steps li:last-child {{ margin-bottom: 0; }}
   .field {{ margin-bottom: 1rem; }}
   .field:last-child {{ margin-bottom: 0; }}
-  label {{ display: flex; align-items: center; justify-content: space-between; font-size: 0.9rem; font-weight: 600; margin-bottom: 0.35rem; }}
+  .field-label {{ display: flex; align-items: center; justify-content: space-between; font-size: 0.9rem; font-weight: 600; margin-bottom: 0.35rem; }}
+  .file-row {{ display: flex; align-items: center; flex-wrap: wrap; gap: 0.6rem; margin-bottom: 0.45rem; }}
+  .file-btn {{ display: inline-flex; align-items: center; font-size: 0.83rem; font-weight: 600; color: #0f766e; background: #f0fdfa; border: 1px solid #99f6e4; border-radius: 6px; padding: 0.35rem 0.7rem; cursor: pointer; }}
+  .file-btn:hover {{ background: #ccfbf1; }}
+  .file-btn input[type="file"] {{ display: none; }}
+  .file-status {{ font-size: 0.82rem; color: #166534; font-weight: 500; }}
   .req {{ font-size: 0.75rem; font-weight: 500; color: #9a3412; background: #ffedd5; padding: 0.1rem 0.45rem; border-radius: 999px; }}
   .opt {{ font-size: 0.75rem; font-weight: 500; color: #475569; background: #f1f5f9; padding: 0.1rem 0.45rem; border-radius: 999px; }}
-  input, textarea {{ width: 100%; box-sizing: border-box; font: inherit; font-size: 0.94rem; padding: 0.6rem 0.75rem; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; }}
-  input:focus, textarea:focus {{ outline: 2px solid #2563eb; border-color: #2563eb; }}
+  input[type="text"], input[type="password"], textarea {{ width: 100%; box-sizing: border-box; font: inherit; font-size: 0.94rem; padding: 0.6rem 0.75rem; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; }}
+  input[type="text"]:focus, input[type="password"]:focus, textarea:focus {{ outline: 2px solid #2563eb; border-color: #2563eb; }}
   .help {{ margin: 0.35rem 0 0; font-size: 0.82rem; color: #64748b; line-height: 1.4; }}
   .field-error {{ margin: 0.35rem 0 0; font-size: 0.84rem; color: #b91c1c; font-weight: 500; }}
-  button {{ width: 100%; font: inherit; font-weight: 600; font-size: 1rem; padding: 0.8rem 1rem; border: none; border-radius: 10px; background: #0f766e; color: #fff; cursor: pointer; }}
-  button:hover {{ background: #115e59; }}
+  button[type="submit"] {{ width: 100%; font: inherit; font-weight: 600; font-size: 1rem; padding: 0.8rem 1rem; border: none; border-radius: 10px; background: #0f766e; color: #fff; cursor: pointer; }}
+  button[type="submit"]:hover {{ background: #115e59; }}
 </style>
 </head>
 <body>
@@ -218,28 +387,57 @@ def _render_vault_page(
   <h1>{html.escape(title)}</h1>
   <p class="subtitle">{html.escape(subtitle)}</p>
   <div class="notice">
-    <strong>Local-only one-shot vault:</strong> These credentials go directly from this browser page to Google Cloud Secret Manager / Identity Platform. They are never sent to your AI chat, printed to logs, or saved to workspace files.
+    {notice_html}
   </div>
   {error_banner}
   <form method="post" action="{html.escape(action_path, quote=True)}">
     <input type="hidden" name="_csrf" value="{html.escape(csrf_token, quote=True)}">
     {''.join(section_blocks)}
-    <button type="submit">Test &amp; Save Credentials</button>
+    <button type="submit">{submit_label}</button>
   </form>
-</main>
+</main>{script_block}
 </body>
 </html>"""
 
 
-def _render_complete_page(title: str, summary: Sequence[str]) -> str:
+def _render_complete_page(
+    title: str,
+    summary: Sequence[str],
+    *,
+    vault_mode: str = "secret_manager",
+) -> str:
     items = "".join(f"<li>{html.escape(line)}</li>" for line in summary)
+    if vault_mode == "cloudflare_transient":
+        heading = "Cloudflare DNS updated"
+        body_html = (
+            "Your Cloudflare DNS records were updated and the one-shot token was "
+            "discarded from memory (not saved anywhere). This local vault server has "
+            "shut down; you can close this tab and return to your AI assistant."
+        )
+    elif vault_mode == "redis_tls_cert":
+        heading = "Redis TLS certificate verified and saved"
+        body_html = (
+            "Your Redis Cloud server CA certificate was verified over a live TLS "
+            "connection and saved to <code>config/files/redis_ca.pem</code>. This "
+            "local vault server has shut down; you can close this tab and return to "
+            "your AI assistant."
+        )
+    else:
+        heading = "Credentials verified and saved"
+        body_html = (
+            "Your secrets were validated and uploaded directly to Google Cloud (not "
+            "saved to local disk). This local vault server has shut down; you can "
+            "close this tab and return to your AI assistant. You can retrieve runtime "
+            "secrets later from Google Cloud Secret Manager in the Cloud Console or "
+            "with <code>gcloud</code>."
+        )
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<title>{html.escape(title)} — Saved</title>
+<title>{html.escape(title)} — Done</title>
 <style>
   body {{ font-family: system-ui, -apple-system, sans-serif; background: #f8fafc; color: #0f172a; margin: 0; padding: 3rem 1rem; }}
   main {{ max-width: 560px; margin: 0 auto; background: #fff; border: 1px solid #bbf7d0; border-radius: 12px; padding: 1.75rem; }}
@@ -250,8 +448,8 @@ def _render_complete_page(title: str, summary: Sequence[str]) -> str:
 </head>
 <body>
 <main>
-  <h1>Credentials verified and saved</h1>
-  <p>Your secrets were validated and written directly to Google Cloud. This local vault server has shut down; you can close this tab and return to your AI assistant.</p>
+  <h1>{heading}</h1>
+  <p>{body_html}</p>
   <ul>{items}</ul>
 </main>
 </body>
@@ -315,10 +513,12 @@ class OneShotSecretVault:
                 # Never emit request paths (contains single-use token) or headers.
                 return
 
-            def _send_html(self, status: HTTPStatus, body: str) -> None:
+            def _send_html(
+                self, status: HTTPStatus, body: str, *, script_nonce: str = ""
+            ) -> None:
                 encoded = body.encode("utf-8")
                 self.send_response(int(status))
-                for header_name, header_value in _SECURITY_HEADERS:
+                for header_name, header_value in _security_headers(script_nonce):
                     self.send_header(header_name, header_value)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(encoded)))
@@ -329,7 +529,7 @@ class OneShotSecretVault:
             def _send_plain(self, status: HTTPStatus, message: str) -> None:
                 encoded = message.encode("utf-8")
                 self.send_response(int(status))
-                for header_name, header_value in _SECURITY_HEADERS:
+                for header_name, header_value in _security_headers():
                     self.send_header(header_name, header_value)
                 self.send_header("Content-Type", "text/plain; charset=utf-8")
                 self.send_header("Content-Length", str(len(encoded)))
@@ -372,14 +572,16 @@ class OneShotSecretVault:
                         "This one-shot vault session has already completed.",
                     )
                     return
+                script_nonce = secrets.token_urlsafe(16)
                 page = _render_vault_page(
                     title=vault.title,
                     subtitle=vault.subtitle,
                     sections=vault.sections,
                     action_path=vault.path,
                     csrf_token=vault.csrf_token,
+                    script_nonce=script_nonce,
                 )
-                self._send_html(HTTPStatus.OK, page)
+                self._send_html(HTTPStatus.OK, page, script_nonce=script_nonce)
 
             def do_POST(self) -> None:
                 if not self._validate_host_and_path():
@@ -437,17 +639,21 @@ class OneShotSecretVault:
                         return
 
                 if missing_errors:
+                    script_nonce = secrets.token_urlsafe(16)
                     page = _render_vault_page(
                         title=vault.title,
                         subtitle=vault.subtitle,
                         sections=vault.sections,
                         action_path=vault.path,
                         csrf_token=vault.csrf_token,
+                        script_nonce=script_nonce,
                         error="Please fill in all required fields and try again.",
                         field_errors=missing_errors,
                         preserved_non_secret=preserved_non_secret,
                     )
-                    self._send_html(HTTPStatus.BAD_REQUEST, page)
+                    self._send_html(
+                        HTTPStatus.BAD_REQUEST, page, script_nonce=script_nonce
+                    )
                     return
 
                 try:
@@ -464,17 +670,21 @@ class OneShotSecretVault:
                     values.clear()
 
                 if not outcome.ok:
+                    script_nonce = secrets.token_urlsafe(16)
                     page = _render_vault_page(
                         title=vault.title,
                         subtitle=vault.subtitle,
                         sections=vault.sections,
                         action_path=vault.path,
                         csrf_token=vault.csrf_token,
+                        script_nonce=script_nonce,
                         error=outcome.error or "Validation failed. Please check your entries.",
                         field_errors=outcome.field_errors,
                         preserved_non_secret=preserved_non_secret,
                     )
-                    self._send_html(HTTPStatus.BAD_REQUEST, page)
+                    self._send_html(
+                        HTTPStatus.BAD_REQUEST, page, script_nonce=script_nonce
+                    )
                     return
 
                 with vault._lock:
@@ -483,7 +693,11 @@ class OneShotSecretVault:
 
                 self._send_html(
                     HTTPStatus.OK,
-                    _render_complete_page(vault.title, outcome.summary),
+                    _render_complete_page(
+                        vault.title,
+                        outcome.summary,
+                        vault_mode=_vault_mode(vault.sections),
+                    ),
                 )
                 vault._completed.set()
                 threading.Thread(target=vault.stop, daemon=True).start()
@@ -537,6 +751,8 @@ def build_install_vault_sections(
 ) -> tuple[VaultSection, ...]:
     """Build declarative browser vault sections with clickable provider console links."""
     project_id = str(settings.get("GOOGLE_CLOUD_PROJECT") or "").strip()
+    app_name = str(settings.get("APP_NAME") or "Lagniappe").strip()
+    resource_region = str(settings.get("RESOURCE_REGION") or "us-central1").strip()
     app_origin = (
         f"https://{settings['CUSTOM_DOMAIN']}"
         if settings.get("CUSTOM_DOMAIN")
@@ -551,18 +767,43 @@ def build_install_vault_sections(
             if project_id
             else "https://console.cloud.google.com/auth/clients"
         )
+        oauth_copy_items: list[VaultCopyItem] = []
+        if app_origin:
+            oauth_copy_items.append(
+                VaultCopyItem("Authorized JavaScript origin", app_origin)
+            )
+        if redirect_uri:
+            oauth_copy_items.append(
+                VaultCopyItem("Authorized redirect URI", redirect_uri)
+            )
         sections.append(
             VaultSection(
                 section_id="google_oauth",
                 title="Google Sign-In OAuth Web Client",
                 description=(
-                    "In Google Auth Platform, finish the one-time Branding / Audience "
-                    "(External) setup if prompted, then create a Web application OAuth "
-                    f"client with Authorized JavaScript origin {app_origin or '(your app URL)'} "
-                    f"and Authorized redirect URI {redirect_uri or '(your login callback)'}. "
-                    "Download the client JSON and paste its contents below."
+                    "Create a Google OAuth Web client for your project so you can sign in "
+                    "with Google, then load or paste its downloaded JSON below."
                 ),
                 links=(VaultLink("Open Google Auth Platform Clients", clients_url),),
+                copy_items=tuple(oauth_copy_items),
+                steps=(
+                    'Click "Open Google Auth Platform Clients" above. If Google shows '
+                    '"Google Auth Platform not configured yet", click "Get started" to '
+                    f'complete the short one-time wizard: enter "{app_name}" as the App name, '
+                    'pick your support email, choose "External" for Audience, enter your '
+                    'contact email, and click "Create".',
+                    'Click "Create client" (or "Create OAuth client"), choose Application '
+                    'type "Web application", and paste the Authorized JavaScript origin and '
+                    "Authorized redirect URI above into their matching sections, then click "
+                    '"Create".',
+                    'In the "OAuth client created" popup, click "Download JSON" right away '
+                    "(Google only lets you download the client secret once before closing "
+                    "that dialog). If you invite other people to sign in with Google later, "
+                    'you can click "Publish app" under Audience (no Google review is needed '
+                    "for basic sign-in).",
+                    'Click "Choose downloaded .json file" below — or open the downloaded '
+                    "JSON file in a text editor and copy-paste its entire contents into the box.",
+                ),
                 fields=(
                     VaultField(
                         name="oauth_credentials_json",
@@ -570,9 +811,11 @@ def build_install_vault_sections(
                         secret=True,
                         required=True,
                         multiline=True,
+                        accept_file=".json,application/json",
+                        file_label="Choose downloaded .json file",
                         placeholder='{"web": {"client_id": "...", "client_secret": "..."}}',
                         help_text=(
-                            "Paste the full downloaded JSON from Google Auth Platform. "
+                            "Load the downloaded .json file above or paste its full contents. "
                             "The Client Secret is sent directly to Identity Platform and never stored in Lagniappe files."
                         ),
                     ),
@@ -582,6 +825,7 @@ def build_install_vault_sections(
 
     if include_auth_email:
         provider = str(auth_email_provider or "gmail").strip().casefold()
+        email_steps: tuple[str, ...] = ()
         if provider == "resend":
             email_links = (
                 VaultLink("Open Resend API Keys", "https://resend.com/api-keys"),
@@ -590,6 +834,13 @@ def build_install_vault_sections(
             secret_label = "Resend SMTP API Key"
             secret_placeholder = "re_..."
             secret_help = "Used for authenticated Resend SMTP delivery (smtp.resend.com:465)."
+            email_steps = (
+                "Verify your sending domain under Resend Domains if you haven't already.",
+                'Open Resend API Keys, click "Create API Key", choose "Sending access" '
+                '(not "Full access" — Sending access is all you need for sign-in and '
+                'invite emails; scope it to your verified sending domain), and paste '
+                "the re_... key below.",
+            )
         elif provider == "custom_smtp":
             email_links = ()
             secret_label = "SMTP Password"
@@ -605,13 +856,18 @@ def build_install_vault_sections(
             secret_label = "Gmail 16-character App Password"
             secret_placeholder = "xxxx xxxx xxxx xxxx"
             secret_help = "Spaces are stripped automatically. Tested live via SMTP before saving."
+            email_steps = (
+                'Click "Create Gmail App Password" above and sign in to the Gmail account that will send confirmation and invite emails (2-Step Verification must be enabled on that account).',
+                'Enter an app name like "Lagniappe", click "Create", and paste the 16-character password below.',
+            )
 
         sections.append(
             VaultSection(
                 section_id="auth_email",
                 title="Authentication Email Credential",
-                description="Used to send sign-in links and password resets. Tested live before saving.",
+                description="Used to send sign-in links, confirmations, and password resets. Tested live before saving.",
                 links=email_links,
+                steps=email_steps,
                 fields=(
                     VaultField(
                         name="auth_email_password",
@@ -631,11 +887,28 @@ def build_install_vault_sections(
                 section_id="redis",
                 title="Redis Cloud Connection",
                 description=(
-                    "Create a Redis Cloud database on Google Cloud in the same region "
-                    "with data eviction policy set to volatile-ttl, click Connect → "
-                    "Redis CLI, and paste the copied command below."
+                    "Lagniappe uses Redis for short-lived caching, sessions, and live sync. "
+                    "Create a Redis Cloud database on Google Cloud (the free 30 MB plan works "
+                    "great for testing; a paid plan is needed later for production/TLS)."
                 ),
                 links=(VaultLink("Open Redis Cloud Console", "https://cloud.redis.io/"),),
+                copy_items=(
+                    VaultCopyItem("Cloud vendor & region", f"Google Cloud — {resource_region}"),
+                    VaultCopyItem("Data eviction policy", "volatile-ttl"),
+                ),
+                steps=(
+                    'Click "Open Redis Cloud Console" above and create a new database with '
+                    f'Cloud vendor "Google Cloud" and Region "{resource_region}", then click '
+                    '"Create database".',
+                    'Open the new database, click "Edit" (or Configuration → Performance & '
+                    'Availability), change "Data eviction policy" from volatile-lru to '
+                    '"volatile-ttl", and confirm "Review changes" / Save. (Why: volatile-ttl '
+                    "evicts the soonest-expiring cache keys first instead of dropping active "
+                    "sessions or locks if memory fills up.)",
+                    'Back on the database overview page, find the "Access" card and click '
+                    'the blue "Connect" button → "Redis CLI", copy the full redis-cli command, '
+                    "and paste it below.",
+                ),
                 fields=(
                     VaultField(
                         name="redis_cli_command",
@@ -678,7 +951,213 @@ def build_install_vault_sections(
     return tuple(sections)
 
 
-def parse_oauth_vault_inputs(values: Mapping[str, str]) -> tuple[str, str]:
+def build_cloudflare_vault_section(
+    domain: str,
+    *,
+    purpose: str = "dns",
+) -> VaultSection:
+    """Build a one-shot Cloudflare API token vault section (used in RAM only)."""
+    normalized_domain = str(domain or "").strip()
+    target_label = normalized_domain or ("your sender domain" if purpose == "dmarc" else "your domain")
+    if purpose == "dmarc":
+        title = "Cloudflare API Token (DMARC Record)"
+        token_name = "Lagniappe DMARC"
+        description = (
+            f"Create a short-lived Cloudflare API token so Lagniappe can publish or "
+            f"verify the _dmarc TXT record for {target_label}. Used once in memory and "
+            "discarded immediately."
+        )
+    else:
+        title = "Cloudflare API Token (DNS-Only Automation)"
+        token_name = "Lagniappe DNS"
+        description = (
+            f"Create a short-lived Cloudflare API token so Lagniappe can set up "
+            f"DNS-only (unproxied) App Engine records for {target_label}. Used once in "
+            "memory and discarded immediately."
+        )
+    copy_items: list[VaultCopyItem] = [
+        VaultCopyItem("Suggested token name", token_name),
+    ]
+    if normalized_domain:
+        copy_items.append(VaultCopyItem("Target domain / zone", normalized_domain))
+    reuse_prefix = (
+        f"Already have the scoped Cloudflare DNS token you created earlier for {target_label} "
+        "(with DNS:Edit and Zone:Read)? You can paste it directly below — Lagniappe "
+        "discarded it from memory and never saved it. Otherwise, "
+        if purpose == "dmarc"
+        else ""
+    )
+    steps = (
+        f'{reuse_prefix}click "Open Cloudflare API Tokens" above, click "Create Token", '
+        'and choose the "Edit zone DNS" template ("Use template").'
+        if reuse_prefix
+        else 'Click "Open Cloudflare API Tokens" above, click "Create Token", and choose '
+        'the "Edit zone DNS" template ("Use template").',
+        f'Enter a Token name (for example "{token_name}"). Under "Policies", click the '
+        'pencil (edit) icon on "Zone policy" — it already starts with DNS → Edit selected.',
+        'Expand "DNS & Zones" and check "Zone → Read" (leave "Zone → Edit" unchecked; '
+        'you should see 2 permissions selected: DNS Edit and Zone Read).',
+        f'Make sure the policy "Include" / Zone Resources is scoped to the zone for '
+        f"{target_label}.",
+        'Optionally pick a short "Token expiration" (for example "7 days" — Lagniappe '
+        'uses this token once right now and never saves it), then click "Continue to '
+        'summary" → "Create Token".',
+        "Copy the generated token and paste it below.",
+    )
+    return VaultSection(
+        section_id=f"cloudflare_{purpose}",
+        title=title,
+        description=description,
+        links=(
+            VaultLink(
+                "Open Cloudflare API Tokens",
+                "https://dash.cloudflare.com/profile/api-tokens",
+            ),
+        ),
+        copy_items=tuple(copy_items),
+        steps=steps,
+        fields=(
+            VaultField(
+                name="cloudflare_api_token",
+                label="Scoped Cloudflare API Token",
+                secret=True,
+                required=True,
+                placeholder="Paste scoped Cloudflare API token",
+                help_text=(
+                    "Requires DNS:Edit and Zone:Read on the target zone. "
+                    "Used once in RAM and discarded immediately."
+                ),
+            ),
+        ),
+    )
+
+
+def build_email_vault_sections(
+    settings: Mapping[str, Any],
+    *,
+    auth_email_provider: str = "gmail",
+    include_cloudflare_dmarc: bool = False,
+    sender_domain: str = "",
+) -> tuple[VaultSection, ...]:
+    """Build vault sections for authentication email plus optional Cloudflare DMARC."""
+    sections = list(
+        build_install_vault_sections(
+            settings,
+            include_auth_email=True,
+            auth_email_provider=auth_email_provider,
+        )
+    )
+    if include_cloudflare_dmarc:
+        sections.append(
+            build_cloudflare_vault_section(sender_domain, purpose="dmarc")
+        )
+    return tuple(sections)
+
+
+def build_resend_ai_email_vault_section(domain: str) -> VaultSection:
+    """Build a browser vault section for the Resend Full access receiving key."""
+    normalized_domain = str(domain or "").strip()
+    target_label = normalized_domain or "your inbound subdomain"
+    copy_items: list[VaultCopyItem] = [
+        VaultCopyItem("Suggested API key name", "Lagniappe AI Email Receiving"),
+    ]
+    if normalized_domain:
+        copy_items.append(VaultCopyItem("Inbound receiving domain", normalized_domain))
+    return VaultSection(
+        section_id="resend_ai_email",
+        title="Resend Full-Access API Key (AI Email Receiving)",
+        description=(
+            f"Create a separate Resend API key with Full access so Lagniappe can "
+            f"configure email receiving on {target_label} and wire up its webhook."
+        ),
+        links=(
+            VaultLink("Open Resend API Keys", "https://resend.com/api-keys"),
+            VaultLink("Open Resend Domains", "https://resend.com/domains"),
+        ),
+        copy_items=tuple(copy_items),
+        steps=(
+            'Click "Open Resend API Keys" above, then click "Create API Key".',
+            'Name it "Lagniappe AI Email Receiving" and select "Full access" permission '
+            '(this must be a separate key from the "Sending access" key used for sign-in '
+            "and invite emails).",
+            'Click "Add", copy the "re_..." key right away (Resend only displays it once), '
+            "and paste it below.",
+        ),
+        fields=(
+            VaultField(
+                name="resend_inbound_api_key",
+                label="Resend Full-Access API Key",
+                secret=True,
+                required=True,
+                placeholder="re_...",
+                help_text=(
+                    "Verified live against Resend domains/webhooks before saving. "
+                    "Must differ from your authentication-email Sending key."
+                ),
+            ),
+        ),
+    )
+
+
+def build_redis_tls_vault_section() -> VaultSection:
+    """Build a browser vault section for pasting the Redis Cloud CA certificate PEM."""
+    return VaultSection(
+        section_id="redis_tls",
+        title="Redis Cloud Server CA Certificate (redis_ca.pem)",
+        description=(
+            "Enable TLS on your paid Redis Cloud database and load its downloaded "
+            "redis_ca.pem certificate below."
+        ),
+        links=(
+            VaultLink("Open Redis Cloud Console", "https://cloud.redis.io/"),
+            VaultLink(
+                "Redis Cloud TLS Documentation",
+                "https://redis.io/docs/latest/operate/rc/security/database-security/tls-ssl/",
+            ),
+        ),
+        steps=(
+            'Click "Open Redis Cloud Console" above, open your database, and click '
+            '"Edit" → "Security".',
+            'Turn on "Transport layer security (TLS)", leave "Mutual TLS" unchecked, '
+            "and download + unzip the server certificate archive.",
+            'Save the database configuration ("Review changes" / Save).',
+            'Click "Choose redis_ca.pem file" below — or paste the full PEM certificate '
+            "contents into the box.",
+        ),
+        fields=(
+            VaultField(
+                name="redis_ca_pem",
+                label="redis_ca.pem Contents",
+                secret=False,
+                required=True,
+                multiline=True,
+                accept_file=".pem,.crt,application/x-pem-file",
+                file_label="Choose redis_ca.pem file",
+                placeholder="-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----",
+                help_text=(
+                    "Load redis_ca.pem above or paste its contents. Validated and tested "
+                    "live over TLS before saving to config/files/redis_ca.pem."
+                ),
+            ),
+        ),
+    )
+
+
+def _oauth_uri_values(value: object) -> tuple[str, ...]:
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list):
+        return ()
+    return tuple(str(item).strip() for item in value if str(item).strip())
+
+
+def parse_oauth_vault_inputs(
+    values: Mapping[str, str],
+    *,
+    project_id: str = "",
+    javascript_origin: str = "",
+    redirect_uri: str = "",
+) -> tuple[str, str]:
     """Extract and validate Google OAuth Web client_id + client_secret from vault inputs."""
     raw_json = str(values.get("oauth_credentials_json") or "").strip()
     if raw_json:
@@ -693,6 +1172,29 @@ def parse_oauth_vault_inputs(values: Mapping[str, str]) -> tuple[str, str]:
             )
         client_id = str(web.get("client_id") or "").strip()
         client_secret = str(web.get("client_secret") or "").strip()
+        expected_project = str(project_id or "").strip()
+        file_project = str(web.get("project_id") or "").strip()
+        if expected_project and file_project and file_project != expected_project:
+            raise ValueError(
+                f"OAuth credentials JSON belongs to project '{file_project}', "
+                f"not the selected project '{expected_project}'."
+            )
+        expected_origin = str(javascript_origin or "").strip()
+        if expected_origin and "javascript_origins" in web:
+            origins = _oauth_uri_values(web.get("javascript_origins"))
+            if expected_origin not in origins:
+                raise ValueError(
+                    "OAuth credentials JSON does not include the required "
+                    f"Authorized JavaScript origin: {expected_origin}"
+                )
+        expected_redirect = str(redirect_uri or "").strip()
+        if expected_redirect and "redirect_uris" in web:
+            redirects = _oauth_uri_values(web.get("redirect_uris"))
+            if expected_redirect not in redirects:
+                raise ValueError(
+                    "OAuth credentials JSON does not include the required "
+                    f"Authorized redirect URI: {expected_redirect}"
+                )
     else:
         client_id = str(values.get("oauth_client_id") or "").strip()
         client_secret = str(values.get("oauth_client_secret") or "").strip()

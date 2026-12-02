@@ -126,13 +126,50 @@ def test_directory_links_present(get_admin):
     directory = home.directory
     list_root = directory.list
 
-    for link in ["Active Tasks", "Forms", "Users", "Admin"]:
+    for link in ["Active Tasks", "Forms", "Users", "Admin", "Account Settings"]:
         link_element = list_root.locator(f"a:has-text('{link}')")
         expect(link_element).to_be_visible()
+    expect(list_root.get_by_role("menuitem", name="Sign out")).to_be_visible()
     expect(user.locate(home.MANUAL_BUTTON)).to_be_visible()
 
     user.locate(home.DIRECTORY_LIST_TOGGLE).click()
     expect(list_root).not_to_be_visible()
+
+
+# @template home/directory.html::list
+@pytest.mark.e2e
+def test_directory_account_settings_and_sign_out(get_admin, get_user):
+    """Account Settings opens User Info directly, and Sign out ends the session."""
+    from testing.definitions.user_definitions import UserDefinition
+
+    owner = get_admin()
+    suffix = uuid4().hex
+    user = get_user(
+        UserDefinition(
+            name=f"Directory Account {suffix[:8]}",
+            email=f"directory-account-{suffix}@example.test",
+        ),
+        creator=owner,
+    )
+    home = user.go(SitePages.HOME)
+    directory = home.directory.list
+
+    account_settings = directory.get_by_role("menuitem", name="Account Settings")
+    expect(account_settings).to_be_visible()
+    with user.page.expect_navigation():
+        account_settings.click()
+
+    user_settings_form = user.locate("form[data-widget='UserSettings']")
+    expect(user_settings_form).to_be_visible()
+    expect(user_settings_form).to_have_attribute("initialized", "")
+    assert "tab=" not in user.page.url
+
+    home = user.go(SitePages.HOME)
+    sign_out = home.directory.list.get_by_role("menuitem", name="Sign out")
+    expect(sign_out).to_be_visible()
+    with user.page.expect_navigation():
+        sign_out.click()
+    assert "/users/login" in user.page.url
 
 
 # @template manual/content/overview.html::open_source
@@ -531,15 +568,15 @@ def test_manual_security_section_loads(get_admin):
     assert response.ok
 
     content = user.page.locator("[data-role='manual-content']")
-    expect(content).to_contain_text("Security Model")
+    expect(content).to_contain_text("Protection at a Glance")
+    expect(content).to_contain_text("Server-Enforced Access")
     expect(content).to_contain_text("Redis Cloud Boundary")
-    expect(content).to_contain_text("App Engine alone does not automatically")
-    expect(content).to_contain_text("Free Essentials plans cannot")
-    expect(content).to_contain_text("HTTPS for the server-to-server connection")
-    expect(content).to_contain_text("password is still required")
+    expect(content).to_contain_text("Free Essentials plans do not")
+    expect(content).to_contain_text("HTTPS for the server-to-server link")
+    expect(content).to_contain_text("the password controls who may connect")
     expect(content).to_contain_text("./setup.sh security")
     expect(content).to_contain_text(".\\setup.cmd security")
-    expect(content).to_contain_text("unzip it")
+    expect(content).to_contain_text("Redis Cloud certificate ZIP")
     expect(content).to_contain_text("config/files/redis_ca.pem")
 
 
@@ -602,7 +639,6 @@ def test_manual_installation_commands_are_copyable_and_scroll_on_mobile(
     )
     assert dimensions["scrollWidth"] > dimensions["clientWidth"]
 
-    anonymous.locate("[data-role='ai-assisted-install'] summary").click()
     anonymous.locate("[data-role='delegated-owner-checklist'] summary").click()
     command_shells = anonymous.locate("[data-role='manual-command-shell']")
     shell_bounds = command_shells.evaluate_all(
@@ -610,6 +646,7 @@ def test_manual_installation_commands_are_copyable_and_scroll_on_mobile(
                 const shell = element.getBoundingClientRect();
                 const container =
                     element.closest("details")?.querySelector(":scope > div")
+                    || element.closest("[data-role='ai-assisted-install']")
                     || element.closest("[data-role='manual-card']");
                 const containerBounds = container.getBoundingClientRect();
                 const containerStyle = getComputedStyle(container);
@@ -655,7 +692,7 @@ def test_public_manual_loads_without_login_or_auth_bootstrap(get_user):
         "data-readonly", "true"
     )
     expect(anonymous.locate("[data-role='manual-content']")).to_contain_text(
-        "Security Model"
+        "Protection at a Glance"
     )
     assert "/users/login" not in anonymous.page.url
     assert auth_bootstrap_paths == []

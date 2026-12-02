@@ -141,6 +141,31 @@ def test_validate_proposal_rejects_invalid_static_form_content(form_type, field)
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("field,diagnostic", [
+    ({"type": "status"}, "only on task forms"),
+    ({"type": "status", "status": None}, "status must be a list"),
+    ({"type": "table", "columns": [{"type": "text"}]}, "requires? a non-empty id"),
+    ({"type": "table", "columns": [{"id": "col_item", "type": "signature"}]}, "col_item.*unsupported type"),
+    ({"type": "table", "columns": [{"id": "col_item", "type": "text"}] * 2}, "duplicate column id 'col_item'"),
+    ({"type": "table", "columns": [{"id": "col_item", "type": "input", "input": ["text"]}]}, "unsupported input type"),
+    ({"type": "link", "location": ["out"]}, "unsupported link location"),
+    ({"type": "select", "options": [{"label": "First", "value": []}]}, "option values must be non-empty strings"),
+    ({"type": "select", "options": [{"label": "First", "value": "a"}] * 2}, "Option values must be unique"),
+    ({"type": "text", "visibility": [{"id": [], "value": True}]}, "unavailable field"),
+    ({"type": "text", "content_markdown": "Notice"}, "only on static HTML fields"),
+])
+def test_create_form_review_validates_complete_field_definitions(field, diagnostic):
+    proposal = {"summary": "Create a form", "confidence": 1, "actions": [
+        {"id": "page-form", "type": "create_form", "data": {
+            "name": "Details", "form_type": "page", "schema": [{"id": "field_custom", "title": "Details", **field}],
+        }},
+    ]}
+    with pytest.raises(exceptions.AIException, match=diagnostic) as raised:
+        proposal_validation.validate_proposal(proposal)
+    assert "page-form" in str(raised.value) and "field_custom" in str(raised.value)
+
+
+@pytest.mark.unit
 def test_validate_proposal_accepts_virtual_user_kind_as_personal_page(monkeypatch):
     personal_hash = "abc123def456"
     monkeypatch.setattr(
@@ -648,3 +673,77 @@ def test_toggle_proposal_action_skip_restores_dependencies():
         True,
         None,
     ]
+
+
+@pytest.mark.unit
+def test_validate_proposal_create_note_home_and_page_rules():
+    from testing.utility.ai_report_fakes import _permissioned_user, _test_user
+
+    member = _permissioned_user("note-member", {})
+    site_editor = _test_user("note-editor")
+
+    home_proposal = {
+        "summary": "Save a quick reminder note.",
+        "confidence": 0.95,
+        "issues": [],
+        "actions": [
+            {
+                "id": "home-note",
+                "type": "create_note",
+                "data": {"body": "Call the roofer tomorrow"},
+            }
+        ],
+    }
+    validated_home = proposal_validation.validate_proposal(
+        home_proposal, user=member
+    )
+    assert validated_home["actions"][0]["data"]["body"] == "Call the roofer tomorrow"
+
+    page_proposal = {
+        "summary": "Create a page and add a shared note.",
+        "confidence": 0.95,
+        "issues": [],
+        "actions": [
+            {"id": "page", "type": "create_page", "data": {"name": "Roofing"}},
+            {
+                "id": "page-note",
+                "type": "create_note",
+                "depends_on": ["page"],
+                "data": {
+                    "body": "Estimate arrived by email",
+                    "page_action": "page",
+                    "visibility": "everyone",
+                },
+            },
+        ],
+    }
+    validated_page = proposal_validation.validate_proposal(
+        page_proposal, user=member
+    )
+    assert validated_page["actions"][1]["data"]["visibility"] == "everyone"
+
+    home_everyone = copy.deepcopy(home_proposal)
+    home_everyone["actions"][0]["data"]["visibility"] = "everyone"
+    with pytest.raises(exceptions.AIException, match="only site editors"):
+        proposal_validation.validate_proposal(home_everyone, user=member)
+    assert (
+        proposal_validation.validate_proposal(home_everyone, user=site_editor)[
+            "actions"
+        ][0]["data"]["visibility"]
+        == "everyone"
+    )
+
+    empty_body = copy.deepcopy(home_proposal)
+    empty_body["actions"][0]["data"]["body"] = "   "
+    with pytest.raises(exceptions.AIException, match="non-empty data.body"):
+        proposal_validation.validate_proposal(empty_body, user=member)
+
+    both_pages = copy.deepcopy(page_proposal)
+    both_pages["actions"][1]["data"]["page"] = "page-key"
+    with pytest.raises(exceptions.AIException, match="at most one of data.page"):
+        proposal_validation.validate_proposal(both_pages, user=member)
+
+    bad_visibility = copy.deepcopy(home_proposal)
+    bad_visibility["actions"][0]["data"]["visibility"] = "public"
+    with pytest.raises(exceptions.AIException, match="'private' or 'everyone'"):
+        proposal_validation.validate_proposal(bad_visibility, user=member)

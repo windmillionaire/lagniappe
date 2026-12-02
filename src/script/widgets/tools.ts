@@ -2,8 +2,8 @@ import { BaseUpload } from "../elements/base/baseUpload.ts";
 import { UploadMenu, uploadElement } from "../elements/upload.ts";
 import type { FormSubmitOptions } from "../forms/controller.ts";
 
-const AI_DROPZONE_TEXT =
-	"Drop files here, click to upload, or paste a screenshot.";
+const MAX_REPORT_FILES = 12;
+const AI_DROPZONE_TEXT = `Drop up to ${MAX_REPORT_FILES} files here, click to upload, or paste a screenshot.`;
 
 export class CreateToolReport extends BaseUpload {
 	declare messages: Record<string, string>;
@@ -11,14 +11,10 @@ export class CreateToolReport extends BaseUpload {
 	declare header: HTMLElement | null;
 	declare submitGroup: HTMLElement | null;
 	declare submitButton: HTMLButtonElement | null;
-	declare emailSubmissions: HTMLElement | null;
-	declare emailAddress: HTMLElement | null;
-	declare emailCopyButton: HTMLButtonElement | null;
 	declare autoExecuteControl: HTMLLabelElement | null;
 	declare context: ReturnType<typeof uploadElement.contextUpload>;
 	declare dropzone: NonNullable<BaseUpload["dropzone"]> & { show(): void };
 	declare menuOptions: string[];
-	declare emailCopyResetTimer?: number;
 	declare createdReport?: boolean;
 	declare visible?: boolean;
 
@@ -34,9 +30,11 @@ export class CreateToolReport extends BaseUpload {
 			submitted: "Started",
 		};
 		this.icon = "generate";
+		this.trackUnsavedState = false;
 		this.uploadType = "file";
 		this.inputName = "tool-files";
 		this.multiple = true;
+		this.maxFiles = MAX_REPORT_FILES;
 
 		this.header = this.target.querySelector<HTMLElement>(
 			"[data-role='header']",
@@ -46,15 +44,6 @@ export class CreateToolReport extends BaseUpload {
 		);
 		this.submitButton = this.target.querySelector<HTMLButtonElement>(
 			"[data-role='start-report']",
-		);
-		this.emailSubmissions = this.target.querySelector<HTMLElement>(
-			"[data-role='email-submissions']",
-		);
-		this.emailAddress = this.target.querySelector<HTMLElement>(
-			"[data-role='email-address']",
-		);
-		this.emailCopyButton = this.target.querySelector<HTMLButtonElement>(
-			"[data-role='email-copy']",
 		);
 		this.autoExecuteControl = this.target.querySelector<HTMLLabelElement>(
 			"[data-role='auto-execute-control']",
@@ -77,9 +66,6 @@ export class CreateToolReport extends BaseUpload {
 		this.context.description?.addEventListener("input", () => {
 			this.form?.showSubmitButton();
 		});
-		this.emailCopyButton?.addEventListener("click", () => {
-			void this.copyEmailAddress();
-		});
 		this.dropzone?.show();
 	}
 
@@ -87,40 +73,15 @@ export class CreateToolReport extends BaseUpload {
 		return [this.context.element, this.autoExecuteControl];
 	}
 
-	async copyEmailAddress() {
-		const button = this.emailCopyButton;
-		const address = this.emailAddress?.textContent?.trim();
-		if (!button || !address) return;
-		let copied = false;
-		try {
-			if (navigator.clipboard?.writeText) {
-				await navigator.clipboard.writeText(address);
-				copied = true;
-			}
-		} catch {
-			copied = false;
-		}
-		if (!copied) {
-			const textarea = document.createElement("textarea");
-			textarea.value = address;
-			textarea.setAttribute("readonly", "");
-			textarea.style.position = "fixed";
-			textarea.style.opacity = "0";
-			document.body.append(textarea);
-			textarea.select();
-			try {
-				copied = document.execCommand("copy");
-			} catch {
-				copied = false;
-			}
-			textarea.remove();
-			button.focus();
-		}
-		button.textContent = copied ? "Copied" : "Copy failed";
-		clearTimeout(this.emailCopyResetTimer);
-		this.emailCopyResetTimer = setTimeout(() => {
-			if (button.isConnected) button.textContent = "Copy";
-		}, 2000);
+	prefillPrompt(text: string) {
+		const input = this.context?.description;
+		if (!input) return;
+		input.value = text;
+		this.form?.showSubmitButton();
+		input.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+		input.focus();
+		const end = input.value.length;
+		input.setSelectionRange?.(end, end);
 	}
 
 	applyDefaultAttachUI(

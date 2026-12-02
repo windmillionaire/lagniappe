@@ -139,12 +139,14 @@ tool, declare:
 - how a caller obtains more detail without loading the entire domain.
 
 `get_guidelines` defers specialized form, schema, page, project, scheduling,
-image, and output policy until relevant. Treat its result as model guidance,
-not proof that a required rule was followed; the application validator remains
-the contract. External plan contracts publish required/conditional bundle
-arguments. The guideline tool can restrict Form value rules to actual schema
-field types and action rules to selected action types; filtered and full calls
-remain different arguments in the normal exact-call cache.
+image, and output policy until relevant. Both built-in and external callers can
+request one bundle via `task="..."` or combine multiple bundles in one call via
+`tasks=[...]` (deduplicating shared sections). Treat its result as model
+guidance, not proof that a required rule was followed; the application validator
+remains the contract. External plan contracts publish required/conditional
+bundle arguments. The guideline tool can restrict Form value rules to actual
+schema field types and action rules to selected action types; filtered and full
+calls remain different arguments in the normal exact-call cache.
 
 For an existing-submission patch, the same tool accepts `task="form_autofill"`
 with `actions=["update_task"]` or `["update_page"]` and actual `field_types`; this returns
@@ -216,7 +218,7 @@ Initial attachments and tool-returned files use the `FileConsumer` boundary.
 Autofill receives a supplied original file directly and never waits for its
 summary. Other target attachments are listed with compact identifiers, filenames
 and MIME types; `get_file(include_original=true)` reads them when needed. Optional
-Page/Category background is referenced through `get_entity` instead of eagerly
+Page/Category background is referenced through `get_entities` instead of eagerly
 injecting documents and descriptions. Focused public web research remains
 available, including title-only requests. The report planner starts
 from saved summaries and file metadata, then reads further evidence
@@ -243,9 +245,11 @@ Explicit edit reads, dedicated schema reads, autofill and the external tool
 contracts continue to return their ordinary results.
 
 Fresh text-only Reports (no uploaded files, not a revision, and not a
-corrective plan) request `LOW` thinking; filing requests with uploaded files,
-feedback revisions, and corrective plans leave thinking unset so the provider
-uses its default.
+corrective plan), autofill, automation drafting, file summarization, and form
+conversions request `LOW` thinking; filing requests with uploaded files,
+feedback revisions, corrective plans, document text generation, and project
+generation request `MEDIUM` thinking so latency stays bounded without leaving
+prompts at model-default `HIGH`.
 
 ## Observability
 

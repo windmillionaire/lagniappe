@@ -76,13 +76,24 @@
 }
 
 .icon[data-icon="close"] {
-	--icon-offset-x: 0.5px;
-	--icon-offset-y: 0.5px;
+	--icon-size: var(--icon-base-glyph-size);
 }
 
 .icon[data-icon="addRow"],
 .icon[data-icon="reset"] {
 	--icon-offset-y: -1px;
+}
+
+/* @style form.icon */
+.form-field-action .icon[data-icon="addRow"] {
+	--icon-offset-y: 0;
+}
+
+/* @style form.table.actionButton */
+button[lp-show$=":TableEditor"][data-editing="true"] .icon {
+	--icon-box-size: var(--icon-xs-box-size);
+	--icon-size: var(--icon-xs-glyph-size);
+	--icon-offset-y: 0;
 }
 
 button[data-role="history-fill"] .icon[data-icon="historyFill"] {
@@ -128,7 +139,14 @@ button[type="submit"] .icon[data-icon="generate"] {
 
 /* @style task.actionIconContext */
 .task-action-icon-context .icon[data-icon="project"] {
-	--icon-offset-y: 1px;
+	--icon-offset-y: -0.5px;
+}
+
+/* @style select.heading */
+.select-heading > .icon {
+	--icon-box-size: var(--icon-sm-box-size);
+	--icon-size: var(--icon-sm-glyph-size);
+	--icon-offset-y: -1px;
 }
 
 /* @style select.button */
@@ -150,7 +168,7 @@ button[type="submit"] .icon[data-icon="generate"] {
 
 [lp-menu="title"] .icon[data-icon="menu"] {
 	--icon-box-size: var(--icon-base-box-size);
-	--icon-offset-y: 0.125rem;
+	--icon-offset-y: 0;
 }
 
 .icon[data-icon="document"],
@@ -168,15 +186,18 @@ button.tab-icon .icon {
 	--icon-size: var(--icon-xl-glyph-size);
 }
 
-.icon[data-icon="spinner"] {
+.icon[data-icon="spinner"],
+[role="menuitem"][data-navigating="true"] .icon {
 	--icon-size: var(--icon-sm-glyph-size);
 }
 
-.icon[data-icon="spinner"] .icon-glyph {
+.icon[data-icon="spinner"] .icon-glyph,
+[role="menuitem"][data-navigating="true"] .icon .icon-glyph {
 	display: none;
 }
 
-.icon[data-icon="spinner"]::before {
+.icon[data-icon="spinner"]::before,
+[role="menuitem"][data-navigating="true"] .icon::before {
 	inline-size: 0.13em;
 	block-size: 0.13em;
 	border-radius: 50%;
@@ -208,13 +229,15 @@ button.tab-icon .icon {
 	--icon-offset-y: -1px;
 }
 
-/* @style toggle.icon.documentSettings */
-.page-document-settings-icon {
-	--icon-offset-y: 1px;
+/* @style dropdown.icon */
+[role="menu"] .dropdown-option-action .icon {
+	--icon-box-size: var(--icon-sm-box-size);
+	--icon-size: var(--icon-sm-glyph-size);
+	--icon-offset-y: 0;
 }
 
-/* @style toggle.icon.taskHistory */
-.task-history-icon {
+/* @style toggle.icon.documentSettings */
+.page-document-settings-icon {
 	--icon-offset-y: 1px;
 }
 
@@ -224,16 +247,55 @@ button.tab-icon .icon {
 	--icon-default-size: var(--icon-base-glyph-size);
 }
 
+/* @style task.controlGroup */
+.task-control-group .icon[data-icon="plus"],
+.task-control-group .icon[data-icon="minus"],
+.task-control-group .icon[data-icon="close"] {
+	--icon-size: var(--icon-xs-glyph-size);
+	font-weight: 600;
+}
+
 /* @style layout.nav.title */
 .layout-nav-title .icon {
 	--icon-box-size: var(--icon-lg-box-size);
 	--icon-default-size: var(--icon-lg-glyph-size);
 }
 
+/* @style toggle.tabAction */
+.layout-nav-title .tab-subtoggle .icon,
+.tab-subtoggle .icon {
+	--icon-box-size: var(--icon-sm-box-size);
+	--icon-size: var(--icon-sm-glyph-size);
+	--icon-offset-y: 0;
+}
+
+/* @style form.header.controls */
+.layout-nav-title .header-controls .icon,
+[lp-nav] [data-role="header"] > .action-icon-button .icon,
+.header-controls:not(.task-control-group) .icon {
+	--icon-box-size: var(--icon-sm-box-size);
+	--icon-size: var(--icon-sm-glyph-size);
+	--icon-offset-y: 0;
+}
+
+/* @style builder.header.side */
+.builder-column-header .icon {
+	--icon-box-size: var(--icon-sm-box-size);
+	--icon-size: var(--icon-sm-glyph-size);
+	--icon-offset-y: 0;
+}
+
+/* @style builder.save */
+.builder-save-button .icon {
+	--icon-box-size: var(--icon-sm-box-size);
+	--icon-size: var(--icon-sm-glyph-size);
+	--icon-offset-y: 0;
+}
+
 /* @style index.header.iconContext */
 .index-header-icon-context .icon {
-	--icon-box-size: var(--icon-lg-box-size);
-	--icon-default-size: var(--icon-lg-glyph-size);
+	--icon-box-size: var(--icon-base-box-size);
+	--icon-default-size: var(--icon-base-glyph-size);
 }
 
 /* @style table.thead.actionIcon */
@@ -243,12 +305,13 @@ button.tab-icon .icon {
 	--icon-offset-x: 0.5px;
 }
 
-/* @style builder.settings.toggle.icon */
+/* @style builder.settings.toggle.icon filterBar.chevron */
 .icon.icon-xs {
 	--icon-box-size: var(--icon-xs-box-size);
 	--icon-size: var(--icon-xs-glyph-size);
 }
 
+/* @style filterBar.icon nav.menu.chevron */
 .icon.icon-sm {
 	--icon-box-size: var(--icon-sm-box-size);
 	--icon-size: var(--icon-sm-glyph-size);
@@ -337,7 +400,8 @@ button.tab-icon .icon {
 	}
 }
 
-.icon-spin {
+.icon-spin,
+[role="menuitem"][data-navigating="true"] .icon {
 	animation: icon-spin 1.25s linear infinite;
 	transform-origin: center;
 }
@@ -349,7 +413,8 @@ button.tab-icon .icon {
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.icon-spin {
+	.icon-spin,
+	[role="menuitem"][data-navigating="true"] .icon {
 		animation: none;
 	}
 }

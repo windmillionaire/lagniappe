@@ -20,12 +20,14 @@ from lagniappe.core.definitions import (
     DeferredJobStatus,
     DeferredJobType,
     Fetch,
+    FetchReason,
     MutationIntent,
 )
 from lagniappe.core.entities import Entities
 from lagniappe.core.properties.ai_report_proposal import proposal_fingerprint
 from lagniappe.core.tools.ai import external_operations
 from lagniappe.core.tools.ai import planner as report_planner
+from lagniappe.core.tools.ai.provider_policy import ReportOriginalsRejected
 from lagniappe.core.tools.ai.reporting import uploads as report_uploads
 from lagniappe.core.tools.ai.reporting.completion import files as report_files
 from lagniappe.core.tools.ai.reporting.execution import ledger as report_ledger
@@ -43,6 +45,12 @@ class ReportAdapter(DeferredJobAdapter):
 
     queued_message = "Creating report..."
     retry_message = "The model is busy right now. We'll try again later."
+
+    def notification_policy_for(self, spec: DeferredJobSpec) -> str:
+        report = spec.inputs.get("report")
+        if getattr(report, "origin", None) == "automation":
+            return "none"
+        return self.notification_policy
 
     def started(self, context: DeferredJobContext) -> None:
         report = required_input(context, "report")
@@ -107,7 +115,7 @@ class ReportAdapter(DeferredJobAdapter):
         return DeferredJobInspection.DRIFTED
 
     def apply(self, context: DeferredJobContext) -> Mapping[str, object] | None:
-        context.ensure_active()
+        context.ensure_active(check_deadline=False)
         self.validate_apply(context)
         report = required_input(context, "report")
         proposal = deepcopy(context.checkpoint["proposal"])
@@ -167,17 +175,29 @@ class ReportAdapter(DeferredJobAdapter):
         outcome = external_operations.save_plan_if_idle(report, snapshot)
         if outcome != agent_api_store.PLAN_OPERATION_COMMITTED:
             raise DeferredJobDriftError("Report changed during generation cleanup.")
+        origin = getattr(report, "origin", "web")
+        chained_execution = False
         if (
             context.job.status == DeferredJobStatus.SUCCEEDED.value
             and context.parameters.get("auto_execute")
             and report.status == "ready"
             and (report.proposal or {}).get("actions")
-            and getattr(report, "origin", "web") == "web"
+            and origin in {"web", "automation"}
         ):
             context.parameters.pop("auto_execute", None)
-            self._chain_auto_execution(context, report)
+            chained_execution = self._chain_auto_execution(context, report)
+        if (
+            origin == "automation"
+            and context.job.status == DeferredJobStatus.SUCCEEDED.value
+            and not chained_execution
+        ):
+            from lagniappe.core.tools.automations import (
+                completion as automation_completion,
+            )
 
-    def _chain_auto_execution(self, context, report):
+            automation_completion.on_report_settled(report)
+
+    def _chain_auto_execution(self, context, report) -> bool:
         from lagniappe.core.tools.ai.auto_execute import (
             can_auto_execute_onsite_plan,
             plan_requires_review,
@@ -188,12 +208,12 @@ class ReportAdapter(DeferredJobAdapter):
 
         actor = Entities.fetch_one(context.actor.key, request=Fetch.direct())
         if not can_auto_execute_onsite_plan(actor):
-            return
+            return False
         pause_reason = plan_requires_review(report)
         if pause_reason:
             report.db["auto_execute_pause_reason"] = pause_reason
             Entities.save_root(report, property_mask=("auto_execute_pause_reason",))
-            return
+            return False
         identity = hashlib.sha256(
             str(context.job.idempotency_key or context.job.urlsafe_key).encode("utf-8")
         ).hexdigest()[:48]
@@ -205,9 +225,11 @@ class ReportAdapter(DeferredJobAdapter):
                 expected_fingerprint=proposal_fingerprint(report.proposal),
                 auto_execute=True,
             )
+            return True
         except exceptions.ValidationError as error:
             report.db["auto_execute_pause_reason"] = str(error)
             Entities.save_root(report, property_mask=("auto_execute_pause_reason",))
+            return False
 
     def failure(self, context: DeferredJobContext, error: BaseException | str) -> None:
         report = context.input("report")
@@ -230,6 +252,12 @@ class ReportAdapter(DeferredJobAdapter):
             )
             report.properties.process.fail(str(error), result=result)
         external_operations.save_plan_if_idle(report, snapshot)
+        if getattr(report, "origin", "web") == "automation":
+            from lagniappe.core.tools.automations import (
+                completion as automation_completion,
+            )
+
+            automation_completion.on_report_failed(report, str(error))
 
     def terminal_message(self, context: DeferredJobContext, *, succeeded: bool, error: BaseException | str | None = None) -> str:
         label = "AI"
@@ -256,57 +284,75 @@ class AIReportAdapter(ReportAdapter):
     def prepare(self, context: DeferredJobContext) -> Mapping[str, object] | None:
         report, actor = required_input(context, "report"), context.actor
         stage = (context.checkpoint or {}).get("stage")
-        stage_index = {
-            None: 0,
-            "uploads_finalized": 1,
-            "summaries_ready": 2,
-            "ready_to_apply": 3,
-        }.get(stage, 0)
+        if stage == "ready_to_apply":
+            return None
         service_tier = (
-            "priority" if int(getattr(context.job, "attempt", 0) or 0) > 1 else None
+            "priority"
+            if int(getattr(context.job, "attempt", 0) or 0) > 1
+            or context.parameters.get("service_tier") == "priority"
+            else None
         )
-        if stage_index < 1:
+        if stage not in {"uploads_finalized", "originals_ready", "summaries_pending", "summaries_ready"}:
             context.set_phase(DeferredJobPhase.PREPARING_INPUTS)
             report_uploads.finalize_report_upload_manifest(
                 report, actor, ensure_active=context.ensure_active
             )
-            context.checkpoint_stage(
-                "uploads_finalized", phase=DeferredJobPhase.PREPARING_INPUTS.value
-            )
+            stage = "uploads_finalized"
+            context.checkpoint_stage(stage, phase=DeferredJobPhase.PREPARING_INPUTS.value)
         if not report.input_files and not str(report.instructions or "").strip():
             raise exceptions.ValidationError(
                 "Provide instructions or at least one file."
             )
-        if stage_index < 2:
-            context.set_phase(DeferredJobPhase.SUMMARIZING)
-            report_files.summarize_report_input_files(
-                report,
-                save=Entities.save,
-                search=actor.access(AI.CREATE),
-                service_tier=service_tier,
-                ensure_active=context.ensure_active,
+        attached = [file for file in report.input_files if file.has_references]
+        if attached:
+            Entities.fetch(*attached, request=Fetch.nested(because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION))
+        if any(not file.allowed(Action.VIEW, actor) for file in report.input_files):
+            raise exceptions.ValidationError("You no longer have access to a report upload.")
+
+        originals = stage == "originals_ready"
+        if report.input_files and stage == "uploads_finalized":
+            context.ensure_active()
+            originals = (
+                bool(report.db.get("originals_first"))
+                and not report.db.get("summaries_first")
+                and report_files.use_original_report_files(report)
             )
-            context.checkpoint_stage(
-                "summaries_ready", phase=DeferredJobPhase.SUMMARIZING.value
-            )
-        if stage_index < 3:
+            stage = "originals_ready" if originals else "summaries_pending"
+            context.checkpoint_stage(stage, phase=DeferredJobPhase.PREPARING_INPUTS.value)
+
+        feedback = context.parameters.get("feedback") if context.parameters.get("mode") == "revise" else None
+        while True:
+            if report.input_files and not originals and stage != "summaries_ready":
+                context.set_phase(DeferredJobPhase.SUMMARIZING)
+                report_files.summarize_report_input_files(
+                    report, save=Entities.save, search=actor.access(AI.CREATE),
+                    service_tier=service_tier, ensure_active=context.ensure_active,
+                )
+                context.checkpoint_stage("summaries_ready", phase=DeferredJobPhase.SUMMARIZING.value)
             context.set_phase(DeferredJobPhase.GENERATING)
-            feedback = (
-                context.parameters.get("feedback")
-                if context.parameters.get("mode") == "revise"
-                else None
+            prompt = report_planner.report_prompt(
+                report, actor, feedback=feedback, original_files=originals,
             )
-            prompt = report_planner.report_prompt(report, actor, feedback=feedback)
             if service_tier:
                 prompt.set_service_tier(service_tier)
-            prepared = report_planner.generate_report(prompt)
-            context.ensure_active()
-            prepared["status"] = (
-                "ready" if prepared["proposal"].get("actions") else "complete"
-            )
-            context.checkpoint_stage(
-                "ready_to_apply", prepared, phase=DeferredJobPhase.PREPARED.value
-            )
+            try:
+                prepared = report_planner.generate_report(prompt)
+                break
+            except ReportOriginalsRejected:
+                if not originals:
+                    raise
+                # Isolate a rejected original and carry its warning into planning.
+                originals = False
+                stage = "summaries_pending"
+                context.checkpoint_stage(stage, phase=DeferredJobPhase.SUMMARIZING.value)
+
+        prepared["status"] = "ready" if prepared["proposal"].get("actions") else "complete"
+        context.checkpoint_stage(
+            "ready_to_apply",
+            prepared,
+            check_deadline=False,
+            phase=DeferredJobPhase.PREPARED.value,
+        )
         return None
 
 
@@ -542,6 +588,12 @@ class ReportExecutionAdapter(DeferredJobAdapter):
             external_operations.save_plan_if_idle(report, external_snapshot)
         else:
             Entities.save(report, context.actor)
+        if getattr(report, "origin", "web") == "automation":
+            from lagniappe.core.tools.automations import (
+                completion as automation_completion,
+            )
+
+            automation_completion.on_report_failed(report, str(error))
 
     def cleanup(self, context: DeferredJobContext, *, terminal: bool) -> None:
         if not terminal:
@@ -573,6 +625,15 @@ class ReportExecutionAdapter(DeferredJobAdapter):
                 external_operations.save_plan_if_idle(report, external_snapshot)
             else:
                 Entities.save(report, context.actor)
+        if (
+            getattr(report, "origin", "web") == "automation"
+            and context.job.status == DeferredJobStatus.SUCCEEDED.value
+        ):
+            from lagniappe.core.tools.automations import (
+                completion as automation_completion,
+            )
+
+            automation_completion.on_report_settled(report)
 
     def terminal_message(self, context: DeferredJobContext, *, succeeded: bool, error: BaseException | str | None = None) -> str:
         if succeeded:

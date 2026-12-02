@@ -63,6 +63,11 @@ def install(*, experiments: bool = False) -> int:
         SETTINGS.DEV["experiments_requested"] = True
         SETTINGS.save(File.DEV_YAML)
 
+    from runner.context import REPOSITORY_ROOT
+    from runner.frontend_bundle import sync
+
+    record_step("verify and install the production frontend")
+    sync(REPOSITORY_ROOT)
     from installer.create_config import set_application_defaults
 
     record_step("initialize application settings")
@@ -105,15 +110,6 @@ def install(*, experiments: bool = False) -> int:
     for step_name, operation in steps:
         record_step(step_name)
         operation()
-
-    print(
-        f.warning(
-            wrap_text(
-                "Deployment memory note: every Gunicorn worker adds application "
-                "memory use; Lagniappe limits F2 and B2 to three workers."
-            )
-        )
-    )
 
     ai_email_config = None
     if getattr(SETTINGS, "RECOVERY_MODE", False):

@@ -174,7 +174,7 @@ def page_tasks_fingerprint(page: models.Page, user: models.User) -> str:
     fingerprint = None
     if snapshot is not None:
         fingerprint = task_lists.quiet_fingerprint(snapshot, page, user)
-        if request.if_none_match.contains_weak(_etag_fingerprint(fingerprint, user)):
+        if fingerprint is not None and request.if_none_match.contains_weak(_etag_fingerprint(fingerprint, user)):
             # Only a fully rendered and checked response can issue this ETag.
             # The permission wrapper still checks authorization and Range.
             g.task_list_snapshot = snapshot

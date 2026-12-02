@@ -19,6 +19,8 @@
           <button type="button"
                   class="{{ styles.home.pagination.button }}"
                   lp-control="previous"
+                  aria-label="First page of starred items"
+                  title="First page of starred items"
                   data-route='{{ url_for("internal.get", kind="starred", cursor=None) }}'>
             {{ render_icon("start") }}
           </button>
@@ -27,6 +29,8 @@
           <button type="button"
                   class="{{ styles.home.pagination.button }}"
                   lp-control="next"
+                  aria-label="Next page of starred items"
+                  title="Next page of starred items"
                   data-route='{{ url_for("internal.get", kind="starred", cursor=starred.cursor) }}'>
             {{ render_icon("next") }}
           </button>
@@ -41,8 +45,8 @@
       data-role="unavailable-starred-item"
       data-state="{{ item.state }}">
     <div class="{{ styles.home.card.item }}">
-      <div>{{ item.message }}</div>
-      {{ controls.star(True) }}
+      <div class="{{ styles.home.card.title }}">{{ item.message }}</div>
+      <div class="{{ styles.home.card.actions }}">{{ controls.star(True) }}</div>
     </div>
   </li>
 {% endmacro %}
@@ -53,8 +57,8 @@
       lp-link
       lp-entity>
     <div class="{{ styles.home.card.item }}">
-      <div>{{ format_name(entity.column('name').column_value) }}</div>
-      {{ controls.star(True) }}
+      <div class="{{ styles.home.card.title }}">{{ format_name(entity.column('name').column_value) }}</div>
+      <div class="{{ styles.home.card.actions }}">{{ controls.star(True) }}</div>
     </div>
   </li>
 {% endmacro %}

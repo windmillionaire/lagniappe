@@ -18,6 +18,7 @@ def initialize_app(
     from lagniappe.core import entities
     from . import blueprints, errors, jinja, login
 
+    fresh_install = False
     if initialize_services:
         from lagniappe.core.tools import ai, cache
         from lagniappe.core.tools.database import migrations
@@ -32,7 +33,12 @@ def initialize_app(
 
     if initialize_services:
         from lagniappe.core.tools.experiments import bootstrap
+        from lagniappe.core.tools.site.starter_templates import (
+            seed_fresh_install_starters,
+        )
 
+        if fresh_install:
+            seed_fresh_install_starters()
         bootstrap()
 
     jinja.initialize(app)

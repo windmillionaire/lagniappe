@@ -3,15 +3,18 @@ import {
 	type BaseTableAttributes,
 	type TableComponent,
 } from "../../elements/base/baseTable.ts";
+import { STYLES } from "../../generated/styles.mjs";
 import { captureError } from "../../shared/errors.ts";
 import type { RequestResult } from "../../types/api.d.ts";
 import type { TableWidgets } from "./types.d.ts";
+import { collapseEmbeddedTables } from "./visibilityState.ts";
 
 interface IndexTableView {
 	elt: HTMLElement;
 	key?: string | null;
 	mobile?: boolean;
 	addFlash(row: HTMLElement): void;
+	clearTableLoading?(): void;
 }
 
 interface IndexTableComponent extends TableComponent {
@@ -20,6 +23,7 @@ interface IndexTableComponent extends TableComponent {
 	loadWidget(
 		name: "TableSorting",
 	): Promise<{ init?(): void | Promise<void> } | null>;
+	load(widget: unknown, route?: string | null): Promise<unknown>;
 }
 
 interface IndexTableDelta {
@@ -31,12 +35,20 @@ interface IndexTableDelta {
 
 export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 	declare refreshScope: "collection";
+	declare route?: string | null;
 	declare loading: boolean;
 	declare loaded: boolean;
 	declare _empty: boolean;
-	declare _updated: Iterable<HTMLTableRowElement> & { length: number };
-	declare _created: Iterable<HTMLTableRowElement> & { length: number };
+	declare _updated: HTMLTableRowElement[];
+	declare _created: HTMLTableRowElement[];
 	declare _finishLoading?: boolean;
+	declare _filtered: boolean;
+	declare _completedSaves: Set<HTMLTableCellElement>;
+	declare _completedTimers: Map<
+		HTMLTableCellElement,
+		ReturnType<typeof setTimeout>
+	>;
+	declare _onDirectCompletedChange: (event: Event) => void;
 
 	constructor(
 		attributes: BaseTableAttributes<IndexTableView, IndexTableComponent>,
@@ -48,19 +60,122 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		this._empty = false;
 		this._updated = [];
 		this._created = [];
+		this._filtered = false;
+		this._completedSaves = new Set();
+		this._completedTimers = new Map();
+		this._onDirectCompletedChange = (event) =>
+			void this._handleCompletedToggle(event).catch(captureError);
+		this.target.addEventListener("change", this._onDirectCompletedChange);
+	}
+
+	async _handleCompletedToggle(event: Event) {
+		const input =
+			event.target instanceof HTMLInputElement &&
+			event.target.type === "checkbox"
+				? event.target
+				: null;
+		if (!input) return;
+		const toggle = input.closest("[data-role='task-complete-toggle']");
+		const cell = input.closest<HTMLTableCellElement>(
+			"td[data-column='completed'][data-editable='true']",
+		);
+		const row = cell?.closest<HTMLTableRowElement>("tr[data-key]");
+		if (!toggle || !cell || !row || !this.target.contains(cell)) return;
+		if (this._completedSaves.has(cell)) return;
+
+		const key = row.dataset.key;
+		if (!key) return;
+		const checked = input.checked;
+
+		this._completedSaves.add(cell);
+		const prevTimer = this._completedTimers.get(cell);
+		if (prevTimer !== undefined) {
+			clearTimeout(prevTimer);
+			this._completedTimers.delete(cell);
+		}
+		cell.querySelector("[data-role='quick-edit-error']")?.remove();
+		cell.dataset.editState = "saving";
+		cell.setAttribute("aria-busy", "true");
+		input.disabled = true;
+
+		try {
+			const { request } = await import("../../shared/request.ts");
+			const response = await request.patch(`/tasks/${key}/patch`, {
+				schema_id: "completed",
+				form_generation: cell.dataset.formGeneration || "0",
+				value: checked,
+			});
+			if (!cell.isConnected || !this.target.contains(cell)) return;
+			if (!response?.ok) {
+				input.checked = !checked;
+				cell.dataset.editState = "error";
+				const error = document.createElement("p");
+				error.dataset.role = "quick-edit-error";
+				error.setAttribute("role", "alert");
+				error.textContent =
+					response?.error || "Could not update task completion.";
+				cell.appendChild(error);
+				return;
+			}
+			const serialized = JSON.stringify(checked);
+			cell.dataset.editValue = serialized;
+			cell.dataset.sortValue = serialized;
+			const nameCell = row.querySelector<HTMLElement>("td[data-column='name']");
+			const taskName =
+				nameCell?.querySelector("[data-role='title']")?.textContent?.trim() ||
+				nameCell
+					?.querySelector(":scope > div > span:first-child a:last-of-type")
+					?.textContent?.trim() ||
+				nameCell
+					?.querySelector(":scope > div > span:first-child")
+					?.textContent?.trim() ||
+				"task";
+			input.setAttribute(
+				"aria-label",
+				`Mark ${taskName} ${checked ? "incomplete" : "complete"}`,
+			);
+			cell.dataset.editState = "saved";
+			const timer = setTimeout(() => {
+				if (this._completedTimers.get(cell) !== timer) return;
+				this._completedTimers.delete(cell);
+				if (cell.isConnected && cell.dataset.editState === "saved") {
+					delete cell.dataset.editState;
+				}
+			}, 1200);
+			this._completedTimers.set(cell, timer);
+			this.sortingWidget?.refreshRows?.();
+		} catch (error) {
+			if (cell.isConnected && this.target.contains(cell)) {
+				input.checked = !checked;
+				cell.dataset.editState = "error";
+				const message = document.createElement("p");
+				message.dataset.role = "quick-edit-error";
+				message.setAttribute("role", "alert");
+				message.textContent = "Could not update task completion.";
+				cell.appendChild(message);
+			}
+			captureError(error);
+		} finally {
+			this._completedSaves.delete(cell);
+			if (cell.isConnected) {
+				cell.removeAttribute("aria-busy");
+				input.disabled = false;
+			}
+		}
 	}
 
 	async updated(response: RequestResult) {
 		const html = response.html || null;
-		this._updated =
-			html?.querySelectorAll<HTMLTableRowElement>("tr[lp-entity]") || [];
+		const rows = html?.querySelectorAll<HTMLTableRowElement>("tr[lp-entity]");
+		if (rows?.length) this._updated.push(...rows);
 		const append = html?.querySelector<HTMLTableRowElement>("tr[lp-load]");
 		this.loaded = !append;
 		return append;
 	}
 
 	async created(response: RequestResult) {
-		this._created = (response.html || null)?.querySelectorAll("tr") || [];
+		const rows = (response.html || null)?.querySelectorAll("tr");
+		if (rows?.length) this._created.push(...rows);
 	}
 
 	get selector() {
@@ -69,7 +184,82 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		);
 	}
 
+	showLoading(label = "Loading…") {
+		this.target.setAttribute("aria-busy", "true");
+		const hasRows = Boolean(this.target.querySelector("tr[lp-entity]"));
+		if (hasRows) return;
+
+		const emptyRow = this.target.querySelector<HTMLTableRowElement>(
+			"tr[data-role='empty']",
+		);
+		if (emptyRow) {
+			emptyRow.dataset.visible = "false";
+			if (this.view.mobile) emptyRow.style.display = "none";
+		}
+
+		let loadingRow = this.target.querySelector<HTMLTableRowElement>(
+			"tr[data-role='loading']",
+		);
+		if (!loadingRow) {
+			const colCount = Math.max(
+				1,
+				this.component.elt.querySelectorAll("thead > tr:first-child > th")
+					.length,
+			);
+			loadingRow = document.createElement("tr");
+			loadingRow.dataset.role = "loading";
+			loadingRow.dataset.visible = "true";
+			loadingRow.setAttribute("aria-live", "polite");
+
+			const cell = document.createElement("td");
+			cell.colSpan = colCount;
+			cell.setAttribute("role", "status");
+			cell.className = STYLES.table.loading.cell;
+			loadingRow.append(cell);
+			this.target.prepend(loadingRow);
+		}
+		const statusCell = loadingRow.querySelector("td");
+		if (statusCell) statusCell.textContent = label;
+	}
+
+	_clearLoadingState() {
+		this.target.removeAttribute("aria-busy");
+		for (const row of this.target.querySelectorAll("tr[data-role='loading']")) {
+			row.remove();
+		}
+		this.view.clearTableLoading?.();
+	}
+
+	_syncRowCount() {
+		const tableElt = this.component?.elt;
+		const id = tableElt?.id;
+		if (!id) return;
+		const countEl = this.view?.elt?.querySelector<HTMLElement>(
+			`[data-role='table-row-count'][data-for='${id}']`,
+		);
+		if (!countEl) return;
+		if (
+			this.target.getAttribute("aria-busy") === "true" ||
+			this.target.querySelector("tr[data-role='loading']")
+		) {
+			countEl.textContent = "";
+			return;
+		}
+		const count = this.target.querySelectorAll("tr[lp-entity]").length;
+		const hasMore = Boolean(this.target.querySelector("tr[lp-load]"));
+		const kind = tableElt.dataset.kind || "item";
+		const noun = count === 1 ? kind : `${kind}s`;
+		if (this._filtered) {
+			countEl.textContent = `${count} matching ${noun}`;
+		} else if (hasMore) {
+			countEl.textContent = `${count}+ ${noun}`;
+		} else {
+			countEl.textContent = `${count} ${noun}`;
+		}
+	}
+
 	setEmptyRowVisibility() {
+		this._clearLoadingState();
 		const emptyRow = this.target.querySelector<HTMLTableRowElement>(
 			"tr[data-role='empty']",
 		);
@@ -85,6 +275,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 			this.loaded = true;
 			this.target.setAttribute("loaded", "");
 		}
+		this._syncRowCount();
 	}
 
 	get prefetched() {
@@ -93,6 +284,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 
 	refreshDescriptor() {
 		if (
+			this._filtered ||
 			this.component.name !== "table" ||
 			!this.target.hasAttribute("loaded")
 		) {
@@ -181,7 +373,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 	}
 
 	refresh(response: RequestResult | undefined) {
-		if (!response?.html) return;
+		if (this._filtered || !response?.html) return;
 		const editor = this.component?.widgets?.TableEditor;
 		const newRows = [
 			...response.html.querySelectorAll<HTMLTableRowElement>("tr[lp-entity]"),
@@ -228,6 +420,110 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		void editor?.refreshCheckboxes().catch(captureError);
 	}
 
+	applyFilteredRows(html: Document): number {
+		collapseEmbeddedTables(this.target);
+		const editor = this.component?.widgets?.TableEditor;
+		const currentRows = Array.from(
+			this.target.querySelectorAll<HTMLTableRowElement>("tr[lp-entity]"),
+		);
+		editor?.releaseRows(currentRows);
+
+		for (const row of this.target.querySelectorAll(
+			"tr[lp-entity], tr[data-role='empty'], tr[lp-load]",
+		)) {
+			row.remove();
+		}
+
+		const incomingRows = Array.from(
+			html.querySelectorAll<HTMLTableRowElement>("tr[lp-entity]"),
+		);
+		if (incomingRows.length) {
+			this.target.append(...incomingRows);
+		} else {
+			const emptyRow = html.querySelector<HTMLTableRowElement>(
+				"tr[data-role='empty']",
+			);
+			if (emptyRow) this.target.append(emptyRow);
+		}
+
+		this._filtered = true;
+		this._updated = [];
+		this.loading = false;
+		this.loaded = true;
+		this.target.setAttribute("loaded", "");
+		this.setEmptyRowVisibility();
+		this.sortingWidget?.refreshRows?.();
+		void editor?.refreshCheckboxes().catch(captureError);
+		return incomingRows.length;
+	}
+
+	async clearFilteredRows() {
+		if (!this._filtered) return;
+		this._filtered = false;
+		collapseEmbeddedTables(this.target);
+
+		const editor = this.component?.widgets?.TableEditor;
+		const currentRows = Array.from(
+			this.target.querySelectorAll<HTMLTableRowElement>("tr[lp-entity]"),
+		);
+		editor?.releaseRows(currentRows);
+
+		for (const row of this.target.querySelectorAll(
+			"tr[lp-entity], tr[data-role='empty'], tr[lp-load]",
+		)) {
+			row.remove();
+		}
+
+		this._updated = [];
+		this.target.removeAttribute("loaded");
+		this.loaded = false;
+		this.loading = true;
+		this.showLoading("Loading…");
+
+		let route: string | null | undefined =
+			this.route || this.target.dataset.route;
+		if (!route) {
+			this.loading = false;
+			this.loaded = true;
+			this.target.setAttribute("loaded", "");
+			this.setEmptyRowVisibility();
+			return;
+		}
+
+		const { request } = await import("../../shared/request.ts");
+		while (route) {
+			const response: RequestResult | undefined = await request.get(route);
+			if (this._filtered || !this.target.isConnected) return;
+			const html: Document | null =
+				response?.html instanceof Document ? response.html : null;
+			if (!html) break;
+
+			const incomingRows = Array.from(
+				html.querySelectorAll<HTMLTableRowElement>("tr[lp-entity]"),
+			);
+			if (incomingRows.length) {
+				this.target.append(...incomingRows);
+			} else if (!this.target.querySelector("tr[lp-entity]")) {
+				const emptyRow = html.querySelector<HTMLTableRowElement>(
+					"tr[data-role='empty']",
+				);
+				if (emptyRow) this.target.append(emptyRow);
+			}
+
+			const continuation: HTMLTableRowElement | null =
+				html.querySelector<HTMLTableRowElement>("tr[lp-load]");
+			route = continuation?.dataset.route || null;
+		}
+
+		if (this._filtered || !this.target.isConnected) return;
+		this.loading = false;
+		this.loaded = true;
+		this.target.setAttribute("loaded", "");
+		this.setEmptyRowVisibility();
+		this.sortingWidget?.refreshRows?.();
+		void editor?.refreshCheckboxes().catch(captureError);
+	}
+
 	async prereconcile() {
 		const loaded = this.target.hasAttribute("loaded");
 		if (!this.loaded || loaded) return;
@@ -259,20 +555,37 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 			rowsChanged = true;
 		}
 
+		let finishedLoading = false;
 		if (this._finishLoading) {
 			this._finishLoading = false;
+			finishedLoading = true;
 			this.target.setAttribute("loaded", "");
 			this.setEmptyRowVisibility();
 			target.dataset.visible = "true";
 			this.loading = false;
 		}
 
-		if (rowsChanged) {
+		if (rowsChanged || finishedLoading) {
 			this.setEmptyRowVisibility();
-			if (sortingWasInitialized) this.sortingWidget?.refreshRows?.();
-			void this.component?.widgets?.TableEditor?.refreshCheckboxes().catch(
-				captureError,
-			);
+			if (sortingWasInitialized || finishedLoading) {
+				this.sortingWidget?.refreshRows?.();
+			}
+			if (rowsChanged) {
+				void this.component?.widgets?.TableEditor?.refreshCheckboxes().catch(
+					captureError,
+				);
+			}
+		} else if (this.target.hasAttribute("loaded")) {
+			this._clearLoadingState();
 		}
+	}
+
+	destroy() {
+		this.target.removeEventListener("change", this._onDirectCompletedChange);
+		for (const timer of this._completedTimers.values()) clearTimeout(timer);
+		this._completedTimers.clear();
+		this._completedSaves.clear();
+		this._clearLoadingState();
+		super.destroy();
 	}
 }

@@ -70,6 +70,8 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 	declare _documentHandlersAdded?: boolean;
 	declare _panelHandlersAdded?: boolean;
 	declare _observer?: IntersectionObserver | null;
+	declare _panelKeydown: (event: KeyboardEvent) => void;
+	declare _elementFocusOut: (event: FocusEvent) => void;
 
 	constructor(element: HTMLElement) {
 		this._destroyed = false;
@@ -96,11 +98,13 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 
 		this.elementKeydown = this.elementKeydown.bind(this);
 		this.elementClick = this.elementClick.bind(this);
+		this._elementFocusOut = this.elementFocusOut.bind(this);
 		this._documentClick = this._documentClick.bind(this);
 		this._documentKeydown = this._documentKeydown.bind(this);
 
 		this._panelPointerMove = this._panelPointerMove.bind(this);
 		this._panelPointerDown = this._panelPointerDown.bind(this);
+		this._panelKeydown = this._handlePanelKeydown.bind(this);
 		this._optionClick = this._optionClick.bind(this);
 		this._handleIntersection = this._handleIntersection.bind(this);
 
@@ -161,6 +165,7 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 
 		this.element.addEventListener("keydown", this.elementKeydown);
 		this.element.addEventListener("click", this.elementClick);
+		this.element.addEventListener("focusout", this._elementFocusOut);
 		this._elementHandlersAdded = true;
 	}
 
@@ -169,6 +174,7 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 
 		this.element.removeEventListener("keydown", this.elementKeydown);
 		this.element.removeEventListener("click", this.elementClick);
+		this.element.removeEventListener("focusout", this._elementFocusOut);
 		this._elementHandlersAdded = false;
 	}
 
@@ -215,6 +221,10 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 		this.panel.addEventListener("pointermove", this._panelPointerMove);
 		this.panel.addEventListener("pointerdown", this._panelPointerDown);
 		this.panel.addEventListener("click", this._optionClick);
+		if (this.popupRole === "menu") {
+			this.panel.addEventListener("keydown", this._panelKeydown);
+			this.panel.addEventListener("focusout", this._elementFocusOut);
+		}
 		this._panelHandlersAdded = true;
 	}
 
@@ -224,6 +234,8 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 		this.panel?.removeEventListener("pointermove", this._panelPointerMove);
 		this.panel?.removeEventListener("pointerdown", this._panelPointerDown);
 		this.panel?.removeEventListener("click", this._optionClick);
+		this.panel?.removeEventListener("keydown", this._panelKeydown);
+		this.panel?.removeEventListener("focusout", this._elementFocusOut);
 		this._panelHandlersAdded = false;
 	}
 
@@ -252,12 +264,11 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 		let active = true;
 		let positionRequest = 0;
 		let readySettled = false;
-		let resolveReady: (positioned: boolean) => void;
-		let rejectReady: (error: unknown) => void;
-		const ready = new Promise<boolean>((resolve, reject) => {
-			resolveReady = resolve;
-			rejectReady = reject;
-		});
+		const {
+			promise: ready,
+			resolve: resolveReady,
+			reject: rejectReady,
+		} = Promise.withResolvers<boolean>();
 		const settleReady = (positioned: boolean, error: unknown = null) => {
 			if (readySettled) {
 				if (error) captureError(error, panel);
@@ -341,6 +352,12 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 		option._checkbox = checkboxElement.querySelector("input");
 	}
 
+	_hasPanelContent(panel: HTMLElement | null = this.panel) {
+		return Boolean(
+			panel?.querySelector(`[role='${this.optionRole}'], [data-role='empty']`),
+		);
+	}
+
 	updatePanel(html: string | null | undefined) {
 		if (this._destroyed) return false;
 		if (!this.panel) this._createPanel();
@@ -349,6 +366,7 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 		this.options = [];
 		this.focusedIndex = -1;
 		this.element.removeAttribute("aria-activedescendant");
+		panel.removeAttribute("aria-activedescendant");
 		panel.innerHTML = html || "";
 		if (!html) {
 			this.hidePanel();
@@ -360,8 +378,13 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 			.forEach((optionElt, index) => {
 				optionElt.dataset.index = String(index);
 				if (!optionElt.id) optionElt.id = `${panel.id}-opt-${index}`;
+				if (this.popupRole === "menu") {
+					optionElt.tabIndex = -1;
+				}
 				if (this.items) {
-					this.items[index].id = optionElt.id;
+					if (!this.items[index].id) {
+						this.items[index].id = optionElt.id;
+					}
 					this.options.push(this.items[index]);
 				} else {
 					// Server-rendered rows serialize their option details in this attribute.
@@ -379,7 +402,7 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 				}
 			});
 
-		if (this.options.length === 0) {
+		if (!this._hasPanelContent(panel)) {
 			this.hidePanel();
 		}
 	}
@@ -387,7 +410,7 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 	showPanel(): Promise<boolean> {
 		if (this._destroyed) return Promise.resolve(false);
 		const panel = this.panel;
-		if (!panel?.querySelector(`[role='${this.optionRole}']`)) {
+		if (!panel || !this._hasPanelContent(panel)) {
 			this.hidePanel();
 			return Promise.resolve(false);
 		}
@@ -445,6 +468,7 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 		if (this.panel) {
 			this.panel.dataset.visible = "false";
 			this.panel.dataset.positioned = "false";
+			this.panel.removeAttribute("aria-activedescendant");
 		}
 		this.element.setAttribute("aria-expanded", "false");
 		this.element.dataset.panel = "closed";
@@ -466,7 +490,12 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 		this.element.focus();
 	}
 
-	elementKeydown(event: KeyboardEvent) {
+	_handlePanelKeydown(event: KeyboardEvent) {
+		if (this.popupRole !== "menu") return;
+		this._handleMenuKeydown(event);
+	}
+
+	_handleMenuKeydown(event: KeyboardEvent) {
 		const count = this.options.length;
 		const next = () =>
 			this.focusedIndex >= count - 1 ? 0 : this.focusedIndex + 1;
@@ -478,14 +507,40 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 				if (this.panelOpen && count > 0) {
 					event.stopPropagation();
 					event.preventDefault();
-					this.focusOption(next());
+					this.focusOption(this.focusedIndex < 0 ? 0 : next());
 				}
 				break;
 			case "ArrowUp":
 				if (this.panelOpen && count > 0) {
 					event.stopPropagation();
 					event.preventDefault();
-					this.focusOption(prev());
+					this.focusOption(this.focusedIndex < 0 ? count - 1 : prev());
+				}
+				break;
+			case "Home":
+				if (this.panelOpen && count > 0) {
+					event.stopPropagation();
+					event.preventDefault();
+					this.focusOption(0);
+				}
+				break;
+			case "End":
+				if (this.panelOpen && count > 0) {
+					event.stopPropagation();
+					event.preventDefault();
+					this.focusOption(count - 1);
+				}
+				break;
+			case " ":
+				if (
+					this.popupRole === "menu" &&
+					this.panelOpen &&
+					this.focusedIndex >= 0
+				) {
+					event.stopPropagation();
+					event.preventDefault();
+					const option = this.focusedOption();
+					if (option) this.selectOption(option);
 				}
 				break;
 			case "Enter": {
@@ -500,7 +555,35 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 			case "Tab":
 				if (this.panelOpen) this.hidePanel();
 				break;
+			case "Escape":
+				if (this.panelOpen && this.popupRole === "menu") {
+					event.stopPropagation();
+					event.preventDefault();
+					this.deactivate();
+					this.element.focus();
+				}
+				break;
 		}
+	}
+
+	elementKeydown(event: KeyboardEvent) {
+		if (
+			!this.panelOpen &&
+			(event.key === "ArrowDown" || event.key === "ArrowUp") &&
+			(this.popupRole === "menu" || this.options.length > 0)
+		) {
+			event.stopPropagation();
+			event.preventDefault();
+			void this.showPanel().then((opened) => {
+				if (opened && !this._destroyed && this.options.length > 0) {
+					this.focusOption(
+						event.key === "ArrowUp" ? this.options.length - 1 : 0,
+					);
+				}
+			});
+			return;
+		}
+		this._handleMenuKeydown(event);
 	}
 
 	focusedOption(): ComboboxOptionElement | null {
@@ -524,7 +607,12 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 		option.setAttribute("aria-selected", "true");
 		option.scrollIntoView({ block: "nearest" });
 		this.focusedIndex = Number.parseInt(option.dataset.index ?? "", 10);
-		this.element.setAttribute("aria-activedescendant", option.id);
+		if (this.popupRole === "menu") {
+			this.panel?.setAttribute("aria-activedescendant", option.id);
+			option.focus({ preventScroll: true });
+		} else {
+			this.element.setAttribute("aria-activedescendant", option.id);
+		}
 	}
 
 	unfocusOption(option?: ComboboxOptionElement | null) {
@@ -534,12 +622,35 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 		currentOption.setAttribute("aria-selected", "false");
 		this.focusedIndex = -1;
 		this.element.removeAttribute("aria-activedescendant");
+		this.panel?.removeAttribute("aria-activedescendant");
 	}
 
 	_panelPointerDown(event: PointerEvent) {
 		// Keep DOM focus on the trigger so aria-activedescendant keeps working
 		// and the input doesn't lose focus when the user clicks an option.
 		event.preventDefault();
+	}
+
+	elementFocusOut(event: FocusEvent) {
+		if (!this.panelOpen) return;
+		const next = event.relatedTarget;
+		if (
+			next instanceof Node &&
+			(this.element.contains(next) || this.panel?.contains(next))
+		) {
+			return;
+		}
+		queueMicrotask(() => {
+			if (this._destroyed || !this.panelOpen) return;
+			const active = document.activeElement;
+			if (
+				active instanceof Node &&
+				(this.element.contains(active) || this.panel?.contains(active))
+			) {
+				return;
+			}
+			this.hidePanel();
+		});
 	}
 
 	_documentClick(event: MouseEvent) {
@@ -555,7 +666,14 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 
 	_documentKeydown(event: KeyboardEvent) {
 		if (this.panelOpen && event.key === "Escape") {
+			event.preventDefault?.();
+			event.stopPropagation?.();
+			const restoreFocus =
+				this.popupRole === "menu" &&
+				(document.activeElement === this.element ||
+					this.panel?.contains(document.activeElement));
 			this.deactivate();
+			if (restoreFocus) this.element.focus();
 		}
 	}
 

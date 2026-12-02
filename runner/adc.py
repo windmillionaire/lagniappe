@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 import os
+from pathlib import Path
+import stat
 import sys
-from collections.abc import Callable, Sequence
+import tempfile
 from typing import TYPE_CHECKING
 
 from runner import presentation as ui
@@ -25,6 +29,139 @@ ADC_SCOPES = (
     "openid",
 )
 ADC_TOKEN_INFO_URL = "https://oauth2.googleapis.com/tokeninfo"
+_SKIPPED_GCLOUD_CONFIG_DIRS = frozenset({"logs", "cache", "virtenv"})
+_ADC_FILENAME = "application_default_credentials.json"
+_MAX_GCLOUD_COPY_DEPTH = 10
+
+
+def default_gcloud_config_dir() -> Path:
+    """Return the active gcloud CLI configuration directory."""
+    override = str(os.environ.get("CLOUDSDK_CONFIG") or "").strip()
+    if override:
+        return Path(override).expanduser()
+    if os.name == "nt":
+        app_data = str(os.environ.get("APPDATA") or "").strip()
+        if app_data:
+            return Path(app_data) / "gcloud"
+    return Path.home() / ".config" / "gcloud"
+
+
+def default_adc_credentials_path() -> Path:
+    """Return the default gcloud Application Default Credentials file path."""
+    return default_gcloud_config_dir() / _ADC_FILENAME
+
+
+def _same_path(candidate: str | Path, target: Path) -> bool:
+    try:
+        return Path(candidate).expanduser().resolve() == target.expanduser().resolve()
+    except OSError:
+        return False
+
+
+def _copy_gcloud_config_tree(
+    source: Path,
+    destination: Path,
+    *,
+    depth: int = 0,
+    visited: set[Path] | None = None,
+) -> None:
+    if depth > _MAX_GCLOUD_COPY_DEPTH:
+        return
+    try:
+        resolved = source.resolve()
+    except OSError:
+        return
+    seen = visited if visited is not None else set()
+    if resolved in seen:
+        return
+    seen.add(resolved)
+    try:
+        entries = list(source.iterdir())
+    except OSError:
+        seen.discard(resolved)
+        return
+    try:
+        for child in entries:
+            if child.name in _SKIPPED_GCLOUD_CONFIG_DIRS:
+                continue
+            if depth == 0 and child.name == _ADC_FILENAME:
+                continue
+            try:
+                child_stat = child.stat()
+            except OSError:
+                continue
+            output = destination / child.name
+            if stat.S_ISDIR(child_stat.st_mode):
+                output.mkdir(exist_ok=True)
+                if os.name != "nt":
+                    os.chmod(output, 0o700)
+                _copy_gcloud_config_tree(
+                    child,
+                    output,
+                    depth=depth + 1,
+                    visited=seen,
+                )
+            elif stat.S_ISREG(child_stat.st_mode):
+                try:
+                    raw = child.read_bytes()
+                except OSError:
+                    continue
+                output.write_bytes(raw)
+                if os.name != "nt":
+                    os.chmod(output, 0o600)
+    finally:
+        seen.discard(resolved)
+
+
+@contextmanager
+def isolated_gcloud_adc_config(
+    *,
+    seed_adc_path: Path | None = None,
+) -> Iterator[Path]:
+    """Run ADC login/quota commands in a private CLOUDSDK_CONFIG copy.
+
+    The active gcloud CLI credentials and configurations are copied so
+    ``set-quota-project`` can authenticate without touching the global
+    ``application_default_credentials.json``.
+    """
+    source_dir = default_gcloud_config_dir()
+    previous_cloudsdk_config = os.environ.get("CLOUDSDK_CONFIG")
+    previous_gac = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
+    with tempfile.TemporaryDirectory(prefix="lagniappe-adc-") as temp_name:
+        temp_dir = Path(temp_name)
+        if os.name != "nt":
+            os.chmod(temp_dir, 0o700)
+        if source_dir.is_dir():
+            _copy_gcloud_config_tree(source_dir, temp_dir)
+        temp_adc = temp_dir / _ADC_FILENAME
+        if seed_adc_path is not None and seed_adc_path.is_file():
+            temp_adc.write_bytes(seed_adc_path.read_bytes())
+            if os.name != "nt":
+                os.chmod(temp_adc, 0o600)
+        os.environ["CLOUDSDK_CONFIG"] = str(temp_dir)
+        os.environ.pop("GOOGLE_APPLICATION_CREDENTIALS", None)
+        try:
+            yield temp_adc
+        finally:
+            if previous_cloudsdk_config is None:
+                os.environ.pop("CLOUDSDK_CONFIG", None)
+            else:
+                os.environ["CLOUDSDK_CONFIG"] = previous_cloudsdk_config
+            if previous_gac is None:
+                os.environ.pop("GOOGLE_APPLICATION_CREDENTIALS", None)
+            else:
+                os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = previous_gac
+
+
+def save_adc_credentials_file(source: Path, destination: Path) -> None:
+    """Atomically copy an ADC JSON file with owner-only permissions."""
+    from config import _atomic_write_text
+
+    _atomic_write_text(
+        destination,
+        source.read_text(encoding="utf-8"),
+        owner_only=True,
+    )
 
 
 def read_adc_identity(
@@ -168,6 +305,7 @@ def ensure_adc_target(
     allow_login: bool | None = None,
     select_gcloud_target: bool = False,
     announce: bool = True,
+    credentials_path: Path | None = None,
 ) -> dict[str, str]:
     """Align local ADC with the requested repository identity and project."""
     account = str(account or "").strip()
@@ -182,6 +320,19 @@ def ensure_adc_target(
         for value in (account, *allowed_principals)
         if (normalized := str(value or "").strip())
     }
+    target_adc_path = (
+        Path(credentials_path).expanduser().resolve()
+        if credentials_path is not None
+        else None
+    )
+    env_override = str(os.environ.get("GOOGLE_APPLICATION_CREDENTIALS") or "").strip()
+    has_external_override = bool(env_override) and not (
+        target_adc_path is not None and _same_path(env_override, target_adc_path)
+    )
+    managed_adc_path = None if has_external_override else target_adc_path
+    if managed_adc_path is not None and managed_adc_path.is_file():
+        os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = str(managed_adc_path)
+
     identity = read_adc_identity()
     principal = str(identity.get("principal") or "").casefold()
     needs_login = (
@@ -196,6 +347,15 @@ def ensure_adc_target(
         project=project,
     )
     if not mismatches:
+        if (
+            managed_adc_path is not None
+            and not managed_adc_path.is_file()
+            and allow_login is True
+        ):
+            ambient_path = default_adc_credentials_path()
+            if ambient_path.is_file():
+                save_adc_credentials_file(ambient_path, managed_adc_path)
+                os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = str(managed_adc_path)
         if announce:
             print(ui.success("Application Default Credentials verified"))
             print(ui.value("Account", identity["principal"], column=10, verbatim=True))
@@ -218,7 +378,7 @@ def ensure_adc_target(
     ]
     login_command.append(f"--project={project}")
     if needs_login:
-        if os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"):
+        if has_external_override:
             raise RuntimeError(
                 "GOOGLE_APPLICATION_CREDENTIALS overrides the saved repository "
                 "account. Remove the override or point it at an allowed "
@@ -238,23 +398,6 @@ def ensure_adc_target(
 
         if select_gcloud_target:
             _select_gcloud_auth_target(account, project)
-        print(
-            wrap_text(
-                "Application Default Credentials do not match this checkout; "
-                "opening the saved account login:"
-            )
-        )
-        print(f"  {ui.literal(format_command(login_command))}")
-        result = run_command(
-            login_command,
-            check=False,
-            capture_output=False,
-            timeout=600,
-        )
-        if result.returncode != 0:
-            raise RuntimeError(
-                "Application Default Credentials login did not complete."
-            )
 
     quota_command = [
         GCLOUD_CLI,
@@ -264,15 +407,55 @@ def ensure_adc_target(
         project,
         "--quiet",
     ]
-    if needs_login or identity.get("quota_project") != project:
-        result = run_command(quota_command, check=False, timeout=60)
-        if result.returncode != 0:
-            detail = (result.stderr or result.stdout or "").strip()
-            raise RuntimeError(
-                "Could not set the Application Default Credentials quota "
-                f"project to '{project}'"
-                f"{f': {detail.splitlines()[0]}' if detail else ''}."
+    needs_quota_update = needs_login or identity.get("quota_project") != project
+
+    def _apply_adc_commands() -> None:
+        if needs_login:
+            print(
+                wrap_text(
+                    "Application Default Credentials do not match this checkout; "
+                    "opening the saved account login:"
+                )
             )
+            print(f"  {ui.literal(format_command(login_command))}")
+            result = run_command(
+                login_command,
+                check=False,
+                capture_output=False,
+                timeout=600,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(
+                    "Application Default Credentials login did not complete."
+                )
+
+        if needs_quota_update:
+            result = run_command(quota_command, check=False, timeout=60)
+            if result.returncode != 0:
+                detail = (result.stderr or result.stdout or "").strip()
+                raise RuntimeError(
+                    "Could not set the Application Default Credentials quota "
+                    f"project to '{project}'"
+                    f"{f': {detail.splitlines()[0]}' if detail else ''}."
+                )
+
+    if managed_adc_path is not None:
+        seed_path: Path | None = None
+        if not needs_login:
+            if managed_adc_path.is_file():
+                seed_path = managed_adc_path
+            else:
+                ambient_path = default_adc_credentials_path()
+                if ambient_path.is_file():
+                    seed_path = ambient_path
+        with isolated_gcloud_adc_config(seed_adc_path=seed_path) as temp_adc:
+            _apply_adc_commands()
+            if temp_adc.is_file():
+                save_adc_credentials_file(temp_adc, managed_adc_path)
+        if managed_adc_path.is_file():
+            os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = str(managed_adc_path)
+    else:
+        _apply_adc_commands()
 
     identity = read_adc_identity()
     mismatches = _identity_mismatches(

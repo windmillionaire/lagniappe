@@ -378,6 +378,7 @@ def test_page_uploaded_pdf_toolbar_navigates_pages(get_admin, get_user):
 
     user.go(file)
 
+    preview_card = user.locate(file.PREVIEW_CARD)
     preview = user.locate(file.PREVIEW_PDF)
     toolbar = user.locate(file.PREVIEW_PDF_TOOLBAR)
     first_page = user.locate(file.PREVIEW_PDF_CANVAS).first
@@ -385,7 +386,8 @@ def test_page_uploaded_pdf_toolbar_navigates_pages(get_admin, get_user):
     page_count = user.locate(file.PREVIEW_PDF_PAGE_COUNT)
     next_page = user.locate(file.PREVIEW_PDF_NEXT_PAGE)
     previous_page = user.locate(file.PREVIEW_PDF_PREVIOUS_PAGE)
-    focus = user.locate(file.PREVIEW_PDF_FOCUS)
+    focus = user.locate(file.PREVIEW_EXPAND)
+    exit_focus = user.locate(file.PREVIEW_FULLSCREEN_EXIT)
 
     expect(preview).to_be_visible()
     expect(first_page).to_be_visible()
@@ -396,6 +398,7 @@ def test_page_uploaded_pdf_toolbar_navigates_pages(get_admin, get_user):
     )
     assert _canvas_has_ink(first_page)
     expect(toolbar).to_be_visible()
+    expect(toolbar.locator("[data-action='toggle-fullscreen']")).to_have_count(0)
     expect(page_count).to_have_text("/ 2")
 
     # The active-page observer may already report page 2 when rendering or
@@ -418,9 +421,10 @@ def test_page_uploaded_pdf_toolbar_navigates_pages(get_admin, get_user):
     expect(next_page).to_be_enabled()
 
     focus.click()
-    expect(preview).to_have_attribute("data-fullscreen", "true")
+    expect(preview_card).to_have_attribute("data-fullscreen", "true")
     expect(focus).to_have_attribute("aria-pressed", "true")
-    fullscreen_box = preview.evaluate(
+    expect(exit_focus).to_be_visible()
+    fullscreen_box = preview_card.evaluate(
         """(node) => {
             const rect = node.getBoundingClientRect();
             return {
@@ -433,9 +437,10 @@ def test_page_uploaded_pdf_toolbar_navigates_pages(get_admin, get_user):
     assert fullscreen_box["maxHeight"] == "none"
     assert fullscreen_box["height"] >= fullscreen_box["viewportHeight"] - 2
 
-    focus.click()
-    expect(preview).to_have_attribute("data-fullscreen", "false")
+    exit_focus.click()
+    expect(preview_card).to_have_attribute("data-fullscreen", "false")
     expect(focus).to_have_attribute("aria-pressed", "false")
+    expect(exit_focus).to_be_hidden()
 
 
 # @template files/file.html::mobile_nav
@@ -454,10 +459,17 @@ def test_file_mobile_preview_uses_preview_tab(get_admin, get_user):
     expect(user.locate(file.DESKTOP_TAB_NAV)).to_be_hidden()
     expect(user.locate(Tabs.PREVIEW_TOGGLE_MOBILE)).to_be_visible()
 
+    expect(user.locate(file.PREVIEW_EXPAND_MOBILE)).to_be_visible()
+    user.locate(file.PREVIEW_EXPAND_MOBILE).click()
+    expect(user.locate(file.PREVIEW_CARD)).to_have_attribute("data-fullscreen", "true")
+    user.locate(file.PREVIEW_FULLSCREEN_EXIT).click()
+    expect(user.locate(file.PREVIEW_CARD)).to_have_attribute("data-fullscreen", "false")
+
     mobile_nav.open_tab_slider()
     expect(user.locate(Tabs.PREVIEW_TOGGLE_MOBILE)).to_be_visible()
 
     mobile_nav.select_section("info")
+    expect(user.locate(file.PREVIEW_EXPAND_MOBILE)).to_be_hidden()
     expect(user.locate(file.INFO_FORM)).to_be_visible()
 
     mobile_nav.select_section("preview")

@@ -41,8 +41,10 @@ class Origin(DBProperty[str]):
     @value.setter
     def value(self, value: object) -> None:
         normalized = str(value or "web").strip().casefold()
-        if normalized not in {"web", "email", "api"}:
-            raise ValueError("AI report origin must be web, email, or api")
+        if normalized not in {"web", "email", "api", "automation"}:
+            raise ValueError(
+                "AI report origin must be web, email, api, or automation"
+            )
         self._write_db_value(normalized)
 
 
@@ -50,4 +52,11 @@ class InboundManifest(DBProperty[dict[str, object]]):
     """Safe normalized email fields displayed with an email-origin report."""
 
     _id = "inbound_manifest"
+    json = True
+
+
+class AutomationManifest(DBProperty[dict[str, object]]):
+    """Safe normalized metadata for an automation-triggered report run."""
+
+    _id = "automation_manifest"
     json = True

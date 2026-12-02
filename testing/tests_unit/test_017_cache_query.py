@@ -36,7 +36,14 @@ def test_runtime_redis_client_uses_shared_tls_options(monkeypatch):
     assert calls == [
         (
             settings,
-            {"decode_responses": False},
+            {
+                "decode_responses": False,
+                "max_connections": 8,
+                "socket_connect_timeout": 5,
+                "socket_timeout": 10,
+                "socket_keepalive": True,
+                "health_check_interval": 30,
+            },
         ),
         {"ssl": True, "ssl_cert_reqs": "required"},
     ]
@@ -578,7 +585,10 @@ def test_cache_delete_removes_page_and_user_search_projections(monkeypatch):
         urlsafe_key="deleted-user-page-key",
     )
 
+    signaled = []
+    monkeypatch.setattr(utility, "record_changes", lambda members: signaled.extend(members))
     utility.delete([page])
+    assert signaled == [page]
 
     assert set(deleted) == {
         Search.page.key(page),
@@ -931,6 +941,7 @@ def test_search_index_indexes_empty_requires_tags():
     }
     assert text_weights == {
         "name": 4,
+        "keywords": 2,
         "desc": 1,
         "doc": 0.5,
         "values": 0.25,
@@ -978,6 +989,25 @@ def test_cache_search_delegates_to_redisearch_client():
 @pytest.mark.unit
 def test_json_parent_lookup_skips_empty_parent_query():
     assert CacheJSON().get_new_parents([]) == []
+
+
+@pytest.mark.unit
+def test_json_parent_lookup_includes_matches_beyond_default_search_page(monkeypatch):
+    client = CacheJSON()
+    parents = [f"JSON:project{index}:all-v3" for index in range(14)]
+    first_page = SimpleNamespace(total=len(parents), docs=[SimpleNamespace(id=p) for p in parents[:10]])
+    all_results = SimpleNamespace(total=len(parents), docs=[SimpleNamespace(id=p) for p in parents])
+    pages = []
+
+    def search(query):
+        arguments = list(query.get_args())
+        limit = arguments[arguments.index("LIMIT") + 2]
+        pages.append(limit)
+        return first_page if limit == 10 else all_results
+
+    monkeypatch.setattr(client, "search", search)
+    assert client.get_new_parents([f"project{i}" for i in range(14)]) == parents
+    assert pages == [10, 14]
 
 
 @pytest.mark.unit
@@ -1282,3 +1312,46 @@ def test_existing_filter_parents_execute_before_pipeline_closes(monkeypatch, pro
         "page-two": ["JSON:parent:all-v2"],
     }
     assert cache.get_existing_parents([]) == {}
+
+
+@pytest.mark.unit
+def test_search_facet_counts_aggregates_kinds_and_folds_models_into_tasks(monkeypatch):
+    from lagniappe.core.definitions import Restriction
+
+    captured = []
+
+    def fake_aggregate(request):
+        captured.append(request.build_args())
+        return SimpleNamespace(
+            rows=[
+                [b"kind", b"page", b"count", b"4"],
+                [b"kind", b"task", b"count", b"10"],
+                [b"kind", b"model", b"count", b"5"],
+                [b"kind", b"help", b"count", b"2"],
+            ]
+        )
+
+    monkeypatch.setattr(query.cache, "aggregate", fake_aggregate)
+    monkeypatch.setattr(query, "ensure_help", lambda: "v1")
+
+    counts = query.search_facet_counts(
+        "Hive",
+        Restriction.UNRESTRICTED,
+        Restriction.BELONGS_TO_ALL,
+        include_help=True,
+    )
+
+    assert counts == {"page": 4, "task": 15, "help": 2}
+    assert len(captured) == 1
+    assert "GROUPBY" in captured[0]
+    assert "@kind" in captured[0]
+
+    assert (
+        query.search_facet_counts(
+            "Hive",
+            [],
+            Restriction.BELONGS_TO_NONE,
+            include_help=False,
+        )
+        == {}
+    )

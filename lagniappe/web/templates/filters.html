@@ -26,13 +26,6 @@
   {%- endif -%}
 {% endmacro %}
 
-{% macro filtered_conditions(filter) %}
-  <div class="flex flex-row items-center flex-wrap gap-2 mt-3"
-       data-role="filtered-conditions">
-    {% for condition in filter.conditions %}{{ filter_badge(condition.details) }}{% endfor %}
-  </div>
-{% endmacro %}
-
 {% macro select_condition(field) %}
   <div class="grid grid-cols-1" data-type="select" lp-select>
     <select data-kind='{{ field.kind }}'
@@ -66,31 +59,40 @@
   {% endif %}
 {% endmacro %}
 
+{% set _range_comparator_symbols = {
+  'LESS_THAN': '<',
+  'LESS_EQUAL': '≤',
+  'EQUALS': '=',
+  'GREATER_THAN': '>',
+  'GREATER_EQUAL': '≥',
+  'BETWEEN': 'Between',
+} %}
+
 {% macro boolean_condition(field) %}
-  <fieldset class="{{ styles.radio.fieldset.row }}">
+  <fieldset class="{{ styles.filterBar.seg }}">
     {% for option in field.field_options %}
-      <label class="{{ styles.radio.label }}">
+      <label class="{{ styles.filterBar.segOption }}">
         <input type="radio"
                name="{{ field.filter_key }}_value"
                value="{{ option.name }}"
                {% if option.name == field.default %}checked{% endif %}
-               class="{{ styles.radio.default }}">
-        {{ option.value }}
+               class="{{ styles.filterBar.srInput }}">
+        <span>{{ option.value }}</span>
       </label>
     {% endfor %}
   </fieldset>
 {% endmacro %}
 
 {% macro string_condition(field) %}
-  <fieldset class="{{ styles.radio.fieldset.row }}">
+  <fieldset class="{{ styles.filterBar.seg }}">
     {% for option in field.field_options if option.name not in ["IN", "NOT_IN"] %}
-      <label class="{{ styles.radio.label }}">
+      <label class="{{ styles.filterBar.segOption }}">
         <input type="radio"
                name="{{ field.filter_key }}_comparator"
                value="{{ option.name }}"
                {% if option.name == field.default %}checked{% endif %}
-               class="{{ styles.radio.default }}">
-        {{ option.value }}
+               class="{{ styles.filterBar.srInput }}">
+        <span>{{ option.value }}</span>
       </label>
     {% endfor %}
   </fieldset>
@@ -105,15 +107,16 @@
 
 {% macro range_condition(field) %}
   {% set input_type = 'date' if field.field_type.value == 'timestamp' else 'number' %}
-  <fieldset class="{{ styles.radio.fieldset.row }}">
+  <fieldset class="{{ styles.filterBar.seg }}">
     {% for option in field.field_options %}
-      <label class="{{ styles.radio.label }}">
+      <label class="{{ styles.filterBar.segOption }}" title="{{ option.value }}">
         <input type="radio"
                name="{{ field.filter_key }}_comparator"
                value="{{ option.name }}"
+               aria-label="{{ option.value }}"
                {% if option.name == field.default %}checked{% endif %}
-               class="{{ styles.radio.default }}">
-        <span class="whitespace-nowrap">{{ option.value }}</span>
+               class="{{ styles.filterBar.srInput }}">
+        <span aria-hidden="true" class="whitespace-nowrap">{{ _range_comparator_symbols.get(option.name, option.value) }}</span>
       </label>
     {% endfor %}
   </fieldset>
@@ -206,5 +209,76 @@
             data-kind="default"
             data-role="reset"
             class="{{ styles.button.submit }} flex-1">Reset</button>
+  </div>
+{% endmacro %}
+
+{% macro filter_bar(entity, kind=None, in_card=False, card_kind=None, table_target=None) %}
+  {% set resolved_kind = kind or ('task' if entity.entity_kind == 'project' else 'page') %}
+  <div id="filter-bar"
+       lp-component
+       data-default="FilterBar"
+       data-visible="true"
+       data-persistent="true"
+       {% if in_card %}
+         data-isolated="true"
+         data-kind="{{ card_kind or resolved_kind }}"
+       {% endif %}
+       class="{{ styles.filterBar.inCard if in_card else styles.filterBar.container }}">
+    <div data-widget="FilterBar"
+         data-persistent="true"
+         data-visible="true"
+         data-key="{{ entity.urlsafe_key }}"
+         data-kind="{{ resolved_kind }}"
+         {% if table_target %}data-table-target="{{ table_target }}"{% endif %}
+         data-can-edit="{{ entity.allowed(Action.EDIT)|yesno }}"
+         data-conditions='{{ entity.properties.filters.preload|tojson }}'
+         class="{{ styles.filterBar.row }}">
+      <div data-role="chips-group" class="{{ styles.filterBar.chipsGroup }}">
+        <div class="relative inline-flex" data-role="saved-anchor">
+          <button type="button"
+                  data-role="saved-trigger"
+                  aria-label="Saved filters"
+                  title="Saved filters"
+                  aria-haspopup="menu"
+                  aria-expanded="false"
+                  class="{{ styles.filterBar.savedButton }}">
+            {{ render_icon("bookmark", styles.filterBar.icon) }}
+            <span>Filters</span>
+            {{ render_icon("down", styles.filterBar.chevron) }}
+          </button>
+          <div data-role="saved-popover"
+               data-visible="false"
+               class="{{ styles.filterBar.savedPopover }}"></div>
+        </div>
+        <div data-role="chips" class="{{ styles.filterBar.chips }}"></div>
+        <div class="relative inline-flex" data-role="add-anchor">
+          <button type="button"
+                  data-role="add-trigger"
+                  aria-haspopup="dialog"
+                  aria-expanded="false"
+                  class="{{ styles.filterBar.addButton }}">
+            {{ render_icon("add", styles.filterBar.icon) }}
+            <span>Filter</span>
+          </button>
+          <div data-role="add-popover"
+               data-visible="false"
+               class="{{ styles.filterBar.addPopover }}"></div>
+        </div>
+      </div>
+      <div data-role="bar-actions"
+           data-visible="false"
+           class="{{ styles.filterBar.actions }}">
+        <span data-role="match-status" class="{{ styles.filterBar.status }}"></span>
+        {% if entity.allowed(Action.EDIT) %}
+          <button type="button"
+                  data-role="save-filter"
+                  data-kind="{{ resolved_kind }}"
+                  class="{{ styles.filterBar.saveButton }}">Save filter</button>
+        {% endif %}
+        <button type="button"
+                data-role="clear-filters"
+                class="{{ styles.filterBar.clearButton }}">Clear</button>
+      </div>
+    </div>
   </div>
 {% endmacro %}

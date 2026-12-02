@@ -228,7 +228,10 @@ class DeferredJobRunner:
                         "Deferred job preparation did not reach a final checkpoint."
                     )
 
-            control.ensure_active()
+            # Once preparation reached a ready checkpoint, finish publishing
+            # unless the job was cancelled, superseded, or lost its heartbeat.
+            check_apply_deadline = bool(adapter.required_ai_access is None)
+            control.ensure_active(check_deadline=check_apply_deadline)
             apply_context = self._context(job)
             apply_context.checkpoint = dict(context.checkpoint or {})
             apply_context.active_check = context.active_check
@@ -239,13 +242,16 @@ class DeferredJobRunner:
                 raise exceptions.ValidationError("Deferred job actor is missing.")
             adapter.authorize(context)
             adapter.validate_apply(context)
-            control.ensure_active()
+            control.ensure_active(check_deadline=check_apply_deadline)
 
             inspection = adapter.inspect(context)
             if inspection is DeferredJobInspection.DRIFTED:
                 raise DeferredJobDriftError("Prepared deferred-job state has changed.")
             if inspection is DeferredJobInspection.NOT_APPLIED:
-                control.set_phase(DeferredJobPhase.APPLYING)
+                control.set_phase(
+                    DeferredJobPhase.APPLYING,
+                    check_deadline=check_apply_deadline,
+                )
                 result = _json_copy(adapter.apply(context) or {})
             else:
                 result = _json_copy(

@@ -19,6 +19,8 @@ from config import (
     _atomic_write_text,
     verify_generation_manifest,
 )
+from runner.datastore_indexes import wait_for_indexes
+from runner.frontend_bundle import sync as install_frontend_bundle
 from runner.frontend_build import (
     FilesystemFrontendBuildReader,
     inspect_frontend_build,
@@ -339,22 +341,83 @@ def update_manifest(
             icon["src"] = f"{base_src}?v={image_version}"
 
 
-def _deploy_app_yaml(file_ref, quiet=False, *, capture_output=False):
-    command = [GCLOUD_CLI or "gcloud", "app", "deploy", str(file_ref.value)]
-    if quiet:
-        command.append("--quiet")
+APP_DEPLOY_TIMEOUT_SECONDS = 1800
+_IN_PROGRESS_OPERATION_RE = re.compile(
+    r"operation is already in progress by\s+(operation-[A-Za-z0-9-]+)"
+)
+
+
+def _deploy_project_args() -> list[str]:
     project = str(
         SETTINGS.APP.get("GOOGLE_CLOUD_PROJECT")
         or (getattr(SETTINGS, "GCLOUD_CONFIG", {}) or {}).get("PROJECT")
         or ""
     ).strip()
-    if project:
-        command.extend(["--project", project])
+    return ["--project", project] if project else []
+
+
+def _wait_for_app_operation(
+    operation_id: str,
+    project_args: list[str],
+    *,
+    capture_output: bool,
+    timeout: float,
+) -> bool:
+    command = [
+        GCLOUD_CLI or "gcloud",
+        "app",
+        "operations",
+        "wait",
+        operation_id,
+        "--quiet",
+        *project_args,
+    ]
     result = run_command(
         command,
         check=False,
         capture_output=capture_output,
+        timeout=timeout,
     )
+    return result.returncode == 0
+
+
+def _deploy_app_yaml(
+    file_ref,
+    quiet=False,
+    *,
+    capture_output=False,
+    timeout: float | None = None,
+):
+    project_args = _deploy_project_args()
+    command = [GCLOUD_CLI or "gcloud", "app", "deploy", str(file_ref.value)]
+    if quiet:
+        command.append("--quiet")
+    command.extend(project_args)
+    def _run_deploy():
+        if timeout is not None:
+            return run_command(
+                command,
+                check=False,
+                capture_output=capture_output,
+                timeout=timeout,
+            )
+        return run_command(
+            command,
+            check=False,
+            capture_output=capture_output,
+        )
+
+    result = _run_deploy()
+    if result.returncode != 0 and capture_output:
+        details = str(result.stderr or result.stdout or "").strip()
+        in_progress = _IN_PROGRESS_OPERATION_RE.search(details)
+        if in_progress and _wait_for_app_operation(
+            in_progress.group(1),
+            project_args,
+            capture_output=capture_output,
+            timeout=timeout if timeout is not None else APP_DEPLOY_TIMEOUT_SECONDS,
+        ):
+            result = _run_deploy()
     if result.returncode != 0:
         message = f"gcloud app deploy failed with exit code {result.returncode}."
         if capture_output:
@@ -403,6 +466,10 @@ def deploy(
         from runner.cloud_settings import verify_operator_target
         verify_operator_target(Directory.APP.value, operator_project, SETTINGS)
     verify_runtime_deploy_surface()
+    from config.deployment import apply_instance_profile
+
+    # Direct deploys may reuse a descriptor from an earlier release.
+    apply_instance_profile(SETTINGS.DEPLOY, SETTINGS.APP)
 
     if build_assets:
         update_manifest()
@@ -410,6 +477,8 @@ def deploy(
 
     if build_assets:
         ensure_production_frontend_bundle(announce_progress=announce_progress)
+    else:
+        install_frontend_bundle(Directory.APP.value)
 
     verify_frontend_build(
         app_dir=Directory.APP.value,
@@ -440,6 +509,7 @@ def deploy(
             quiet=quiet,
             capture_output=capture_output,
         )
+        wait_for_indexes(File.INDEX_YAML.load(), _deploy_project_args())
 
     if announce_progress:
         print("Deploying app...")
@@ -447,6 +517,7 @@ def deploy(
         File.APP_YAML,
         quiet=quiet,
         capture_output=capture_output,
+        timeout=APP_DEPLOY_TIMEOUT_SECONDS,
     )
 
     finish_deployment(mcp_deployment, SETTINGS.APP, announce_progress=announce_progress)

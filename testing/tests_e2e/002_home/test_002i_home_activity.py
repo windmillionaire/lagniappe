@@ -195,6 +195,36 @@ def _warm_offline_create_widgets(home, *, note=True, task=True):
 
 
 # @template home/notes.html::list
+# @template home/notes.html::empty_note_item
+@pytest.mark.e2e_serial
+def test_home_notes_empty_state_opens_with_hint(get_admin, get_user):
+    owner = get_admin()
+    suffix = uuid4().hex
+    user = get_user(
+        UserDefinition(
+            name=f"Empty Notes {suffix[:8]}",
+            email=f"empty-notes-{suffix}@example.test",
+        ),
+        creator=owner,
+    )
+    home = user.go(SitePages.HOME)
+    notes_toggle = user.locate(home.NOTE_LIST_TOGGLE)
+    notes_list = user.locate(home.NOTE_LIST)
+
+    expect(notes_list).to_be_hidden()
+    notes_toggle.click()
+    expect(notes_toggle).to_have_attribute("aria-expanded", "true")
+    expect(notes_list).to_be_visible()
+    empty_item = notes_list.locator("li[data-role='empty']")
+    expect(empty_item).to_be_visible()
+    expect(empty_item).to_contain_text("No notes yet")
+
+    note_body = _unique("First note after empty hint")
+    _create_text_note_from_home(user, home, note_body)
+    expect(empty_item).not_to_be_attached()
+
+
+# @template home/notes.html::list
 # @template home/notes.html::note_item
 def test_home_notes_exclude_notifications(get_admin, get_user):
     user = get_admin()
@@ -213,6 +243,7 @@ def test_home_notes_exclude_notifications(get_admin, get_user):
 
 # @template home/notes.html::add_note_form
 # @template notes.html::note_item
+@pytest.mark.e2e_serial
 def test_create_note_body_and_photo_from_home(get_admin, get_user):
     user = get_admin()
     home = user.go(SitePages.HOME)
@@ -239,12 +270,14 @@ def test_create_note_body_and_photo_from_home(get_admin, get_user):
     photo_note = Entities.fetch_one(
         photo_item.get_attribute("data-key"), request=Fetch.direct()
     )
-
-    assert photo_note.body == photo_body
-    assert photo_note.visibility == "everyone"
-    assert photo_note.scope == "home"
-    assert "photo" in photo_note.assets
-    expect(photo_item).to_contain_text("Everyone")
+    try:
+        assert photo_note.body == photo_body
+        assert photo_note.visibility == "everyone"
+        assert photo_note.scope == "home"
+        assert "photo" in photo_note.assets
+        expect(photo_item).to_contain_text("Everyone")
+    finally:
+        Entities.delete(photo_note)
 
 
 # @template home/home.html::create
@@ -271,7 +304,9 @@ def test_home_note_shared_visibility_is_owner_only(get_user):
     expect(private_item).to_contain_text("Private")
 
     activity_before = tuple(
-        item.key for item in database_get.activity(user.entity)
+        item.key
+        for item in database_get.activity(user.entity)
+        if item.key.name != "message-aggregate"
     )
     forbidden_body = _unique("Forbidden Home note")
     cookies = {
@@ -291,12 +326,16 @@ def test_home_note_shared_visibility_is_owner_only(get_user):
 
     assert_lagniappe_error_response(response, status=403)
     assert forbidden_body not in response.text
-    assert tuple(item.key for item in database_get.activity(user.entity)) == (
-        activity_before
+    assert (
+        tuple(
+            item.key
+            for item in database_get.activity(user.entity)
+            if item.key.name != "message-aggregate"
+        )
+        == activity_before
     )
 
     reloaded_home = user.go(SitePages.HOME)
-    user.locate(reloaded_home.NOTE_LIST_TOGGLE).click()
     expect(user.locate(reloaded_home.NOTE_LIST)).to_be_visible()
     expect(_activity_item(reloaded_home, private_body)).to_be_visible()
     expect(
@@ -347,22 +386,24 @@ def test_home_note_visibility_across_users(get_user):
     viewer = get_user(Users.create_user_from_index, creator=owner)
     shared_body = _unique("Shared Home note")
     private_body = _unique("Private Home note")
-    _save_note(author, shared_body, visibility="everyone")
-    _save_note(author, private_body, visibility="private")
+    shared_note = _save_note(author, shared_body, visibility="everyone")
+    private_note = _save_note(author, private_body, visibility="private")
+    try:
+        viewer_home = viewer.go(SitePages.HOME)
+        _ = viewer_home.activity_list
+        expect(_activity_item(viewer_home, shared_body)).to_be_visible()
+        expect(_activity_item(viewer_home, private_body)).not_to_be_attached()
 
-    viewer_home = viewer.go(SitePages.HOME)
-    _ = viewer_home.activity_list
-    expect(_activity_item(viewer_home, shared_body)).to_be_visible()
-    expect(_activity_item(viewer_home, private_body)).not_to_be_attached()
+        author_home = author.go(SitePages.HOME)
+        _ = author_home.activity_list
+        expect(_activity_item(author_home, shared_body)).to_be_visible()
+        expect(_activity_item(author_home, private_body)).to_be_visible()
 
-    author_home = author.go(SitePages.HOME)
-    _ = author_home.activity_list
-    expect(_activity_item(author_home, shared_body)).to_be_visible()
-    expect(_activity_item(author_home, private_body)).to_be_visible()
-
-    owner_home = owner.go(SitePages.HOME)
-    _ = owner_home.activity_list
-    expect(_activity_item(owner_home, private_body)).to_be_visible()
+        owner_home = owner.go(SitePages.HOME)
+        _ = owner_home.activity_list
+        expect(_activity_item(owner_home, private_body)).to_be_visible()
+    finally:
+        Entities.delete(shared_note, private_note)
 
 
 # @template notifications.html::item
@@ -397,8 +438,8 @@ def test_notification_menu_renders_target_and_preserves_pending_state(get_admin,
     expect(notifications).to_be_visible(timeout=15000)
     notifications.click()
 
-    panel = user.page.locator("[role='listbox'][data-visible='true']")
-    option = panel.locator("[role='option']").filter(has_text=body)
+    panel = user.page.locator("[role='dialog'][data-visible='true']")
+    option = panel.locator("[role='group']").filter(has_text=body)
     expect(option).to_be_visible()
     panel_box = panel.bounding_box()
     option_box = option.bounding_box()
@@ -410,7 +451,7 @@ def test_notification_menu_renders_target_and_preserves_pending_state(get_admin,
     expect(target).to_have_attribute("data-kind", "page")
     expect(target).to_contain_text(page.name)
 
-    report_option = panel.locator("[role='option']").filter(has_text=report_body)
+    report_option = panel.locator("[role='group']").filter(has_text=report_body)
     expect(report_option).to_be_visible()
     report_target = report_option.locator("[data-role='target']")
     expect(report_target).to_have_attribute(
@@ -482,13 +523,13 @@ def test_notification_menu_deletes_and_clears(
                     route.continue_()
     else:
         notifications.click()
-    panel = user.page.locator("[role='listbox'][data-visible='true']")
+    panel = user.page.locator("[role='dialog'][data-visible='true']")
     expect(panel).to_be_visible()
 
     clear_all = panel.locator("[data-action='clear-notifications']")
     expect(clear_all).to_be_visible()
 
-    first_option = panel.locator("[role='option']").filter(has_text=first_body)
+    first_option = panel.locator("[role='group']").filter(has_text=first_body)
     expect(first_option).to_be_visible()
     with user.page.expect_response(f"**/l/activity/{first.urlsafe_key}"):
         first_option.locator("[data-action='delete-notification']").click()
@@ -509,7 +550,10 @@ def test_notification_menu_deletes_and_clears(
         clear_all.click()
 
     expect(panel).to_be_visible()
-    expect(panel.locator("[role='option']")).to_have_count(0)
+    expect(panel.locator("[role='group']")).to_have_count(0)
+    expect(panel.locator("[data-role='empty']")).to_have_text(
+        "No unread notifications"
+    )
     expect(notifications).to_have_attribute("data-visible", "true")
     expect(notifications).to_have_attribute("aria-hidden", "false")
     expect(notifications).to_have_attribute("tabindex", "0")

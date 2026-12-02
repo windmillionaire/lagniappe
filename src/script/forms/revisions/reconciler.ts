@@ -861,7 +861,9 @@ export class EditReconciler {
 		if (button.disabled) return;
 		const widget =
 			marker.closest<RevisionForm>("form[data-widget]")?._lp_widget;
-		const reviewPending = ["review", "whole-review"].includes(state.mode);
+		const reviewPending =
+			["review", "whole-review"].includes(state.mode) ||
+			Boolean(widget?.target?.dataset?.formState);
 		const originalLabel = button.textContent;
 		button.disabled = true;
 		if (reviewPending) {

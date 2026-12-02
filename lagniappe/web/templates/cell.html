@@ -21,6 +21,7 @@
   {% set field = entity.column(column.field) %}
   {% if field is none %}
     <td class="{{ table_cell_class(column) }}"
+        {% if column.icon == 'textarea' %}data-column-type="textarea"{% endif %}
         data-column="{{ column.field }}"
         data-label="{{ column.label }}"></td>
   {% else %}
@@ -41,6 +42,7 @@
         data-edit-value='{{ field.form_value|tojson }}'
         {% if entity.entity_kind in ['page', 'task'] %}data-form-generation="{{ entity.generation }}"{% endif %}
       {% endif %}
+      {% if column.icon == 'textarea' %}data-column-type="textarea"{% endif %}
       data-column="{{ field.id }}"
       data-label="{{ field.label }}">
     {%- if field.value is not none -%}
@@ -77,7 +79,7 @@
       <span>
         {{- format_name(value, link=column.link, parent=column.parent, icon=value.form_type if value.kind == 'form' else False) -}}
       </span>
-      {% if not parent.table.embedded %}
+      {% if not parent.table.embedded and entity.allowed(Action.DELETE) %}
         <span class="sm:hidden">
           {{ delete(label='Delete ' ~ entity.name,
                     modal_route=url_for('internal.delete', key=entity.urlsafe_key) if entity.entity_kind == 'user' else None) }}
@@ -89,11 +91,18 @@
   {%- elif field.is_entity_valued and value is iterable -%}
     {%- for f in value -%}
       <p>{{- format_name(f) -}}</p>
+    {%- else -%}
+      {%- if field.id == 'groups' -%}
+        <span class="text-base-medium" aria-label="None">—</span>
+      {%- endif -%}
     {%- endfor -%}
   {%- elif field.icon == 'tel' and value -%}
     {{- value|format_phone -}}
   {%- elif field.icon == 'email' and value -%}
-    <a href="mailto:{{ value }}">{{- value -}}</a>
+    <a href="mailto:{{ value }}"
+       class="inline-block max-w-full break-all rounded-sm hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default">{{- value -}}</a>
+  {%- elif field.id == 'form_type' and value is string -%}
+    {{- value|title -}}
   {%- elif value is string -%}
     {{- value -}}
   {%- elif field.id == 'due_date' and value -%}
@@ -102,7 +111,7 @@
     {%- elif value is in_past -%}
       <span class="text-delete-default">{{ value|format_date }}</span>
     {%- else -%}
-      <span class="text-note-default">{{ value|format_date }}</span>
+      <span class="text-amber-800 font-semibold">{{ value|format_date }}</span>
     {%- endif -%}
   {%- elif field.icon == 'time' and value is datetime and value -%}
     {{- value|format_time -}}
@@ -113,6 +122,18 @@
        data-kind="{{ field.kind }}"
        href="{{ value.get('url') }}"
        target="_blank">{{ value.get('title') }}</a>
+  {%- elif field.id == 'completed' and field.editable and not parent.table.embedded -%}
+    <label data-role="task-complete-toggle"
+           data-type="checkbox"
+           class="{{ styles.checkbox.container }} cursor-pointer">
+      <input type="checkbox"
+             name="completed"
+             data-kind="task"
+             {% if value %}checked{% endif %}
+             aria-label="Mark {{ entity.name }} {{ 'incomplete' if value else 'complete' }}"
+             class="{{ styles.checkbox.default }}">
+      {{ render_icon("check", styles.checkbox.icon) }}
+    </label>
   {%- elif value is boolean -%}
     {{- boolean_icon(value) -}}
   {%- elif value is number -%}

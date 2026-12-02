@@ -186,12 +186,27 @@ def _append_nodes(parent, nodes, marks=None):
                 "rowspan": int(node.get("rowspan", 1)),
                 "colwidth": None,
             }
+        elif tag == "img":
+            src = node.get("src")
+            if not src:
+                continue
+            kind = "image"
+            attributes = {
+                "src": src,
+                "alt": node.get("alt") or None,
+                "title": node.get("title") or None,
+                "width": "100%",
+                "float": "none",
+                "alignment": "center",
+            }
         if kind is None:
             raise ValueError(f"Unsupported report document element: {tag}")
         # pycrdt annotates attributes as strings, but its Yjs binding also
         # persists the numeric heading level and list start used by the editor.
         element = XmlElement(kind, attributes=cast(dict[str, str], attributes))
         parent.children.append(element)
+        if tag == "img":
+            continue
         if tag == "pre":
             element.children.append(XmlText(node.get_text()))
         elif tag in {"li", "td", "th"}:

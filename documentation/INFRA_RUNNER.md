@@ -43,7 +43,17 @@ An unconfigured checkout may run offline tooling. A partial saved target fails
 before collection or app startup instead of using ambient gcloud state.
 
 `runner/adc.py` verifies that ADC belongs to the saved human source and project,
-or already represents the runtime account. Development and test commands do not
+or already represents the runtime account. Each checkout stores its own
+owner-only ADC file at `config/files/application_default_credentials.json`
+(ignored by Git and App Engine uploads), so multiple local checkouts can target
+different Google accounts or projects without overwriting the global
+`~/.config/gcloud/application_default_credentials.json`. When no external
+`GOOGLE_APPLICATION_CREDENTIALS` override is set, `activate_repository_gcloud()`
+pins `GOOGLE_APPLICATION_CREDENTIALS` to that file for child processes, and
+`run.py auth` / `./setup.sh` write or refresh it inside an isolated temporary
+`CLOUDSDK_CONFIG` working copy of the active `gcloud` CLI state. External
+`GOOGLE_APPLICATION_CREDENTIALS` overrides (such as Cloud operator OIDC) always
+take precedence and are never overwritten. Development and test commands do not
 modify credentials. Use the explicit flow when alignment is needed:
 
 ```bash
@@ -186,6 +196,12 @@ includes `build/font-requirements.txt` alongside installer, runtime, and
 development requirements. Transitive Python packages update when required by
 the selected direct upgrades. The separate locked MCP environment remains
 managed by the MCP tooling.
+
+The command enters through `runner.upgrade.upgrade_all`. Within
+`runner/upgrade/`, `node.py` updates the runtime and its version declarations,
+`npm.py` updates package ranges and the lockfile, and `python_packages.py`
+resolves and pins Python requirements. All three use `commands.py` to run
+subprocesses and `reporting.py` to record version changes and command output.
 
 Development follows the latest stable releases. The Node upgrade records that
 resolved version in `.nvmrc`, updates the minimum engine in `package.json` and

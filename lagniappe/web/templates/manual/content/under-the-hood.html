@@ -1,5 +1,6 @@
-{% from "manual/macros.html" import heading, subheading, card, callout, link, nav_buttons %}
+{% from "manual/macros.html" import chapter_header, heading, subheading, card, callout, link, nav_buttons %}
 <div class="space-y-6">
+  {{ chapter_header("Under the Hood", icon="sitemap", kind="page") }}
   {% call card() %}
     <p class="text-base-medium mb-3">
       Lagniappe is a Flask/Jinja application with server-rendered HTML and
@@ -17,13 +18,13 @@
 
   {{ heading("Stack", icon="sitemap", kind="page") }}
   {% call card() %}
-    <ul class="text-base-medium space-y-2">
+    <ul class="list-disc pl-5 text-base-medium space-y-2">
       <li><strong>Backend:</strong> Python, Flask, Jinja, Datastore, Cloud Storage, Cloud Tasks.</li>
       <li><strong>Frontend:</strong> server-rendered templates, strict TypeScript modules, Rollup, Tailwind CSS.</li>
       <li><strong>Editor:</strong> TipTap/ProseMirror with Yjs for collaborative document state.</li>
       <li><strong>Search/cache:</strong> Redis with search and JSON features.</li>
-      <li><strong>Auth/updates:</strong> Google Identity Platform and adaptive polling.</li>
-      <li><strong>AI/OCR:</strong> Vertex AI and Document AI when configured.</li>
+      <li><strong>Auth/updates:</strong> Google Identity Platform, Secret Manager (optional), and adaptive polling.</li>
+      <li><strong>AI/OCR:</strong> Vertex AI, Document AI, and remote MCP/API endpoints when configured.</li>
     </ul>
   {% endcall %}
 
@@ -81,7 +82,7 @@
     <p class="text-base-medium mb-3">
       A few situations where a different tool is probably a smoother match:
     </p>
-    <ul class="text-base-medium space-y-2">
+    <ul class="list-disc pl-5 text-base-medium space-y-2">
       <li>You need contractual uptime or vendor support guarantees.</li>
       <li>Occasional cloud-provider setup or billing work is not something you want on your plate.</li>
       <li>You need an app that runs entirely without Google Cloud.</li>

@@ -32,18 +32,57 @@ interface SectionToggleControl {
 
 type FacetSource = ComboboxTrigger & { disabled?: boolean };
 
-const clearButton = (open?: boolean) => {
-	const clearButton = document.createElement("button");
-	clearButton.dataset.role = "clear";
-	clearButton.dataset.kind = "delete";
-	clearButton.type = "button";
-	clearButton.className = STYLES.form.icon;
+const clearButton = (
+	open: boolean | undefined,
+	label: string,
+	onClick: () => void,
+) => {
+	const button = document.createElement("button");
+	button.dataset.role = "clear";
+	button.dataset.kind = "default";
+	button.type = "button";
+	button.className = STYLES.form.icon;
+	button.setAttribute("aria-label", label);
+	button.title = label;
 	setIcon(
-		clearButton.appendChild(document.createElement("span")),
+		button.appendChild(document.createElement("span")),
 		open ? "x" : "clear",
-		"icon-sm",
+		"icon-xs text-delete-default",
 	);
-	return clearButton;
+	const text = button.appendChild(document.createElement("span"));
+	text.textContent = open ? "Close" : "Clear";
+	button.addEventListener("click", (e) => {
+		e.preventDefault();
+		e.stopPropagation();
+		onClick();
+	});
+	return button;
+};
+
+const openLinkButton = (parent: SectionToggleControl) => {
+	if (!parent.index || !parent.active || parent.open || !parent.details?.id) {
+		return null;
+	}
+	const details = {
+		kind: parent.kind,
+		index: parent.index,
+		...parent.details,
+	};
+	const href = formatting.url(details).toString();
+	const label = parent.details.name
+		? `Open ${parent.details.name}`
+		: `Open ${parent.button?.dataset.title || "item"}`;
+	const link = document.createElement("a");
+	link.dataset.role = "open-link";
+	link.dataset.kind = String(details.kind || parent.kind || "default");
+	link.href = href;
+	link.className = STYLES.form.icon;
+	link.setAttribute("aria-label", label);
+	link.title = label;
+	setIcon(link.appendChild(document.createElement("span")), "right", "icon-xs");
+	const text = link.appendChild(document.createElement("span"));
+	text.textContent = "Open";
+	return link;
 };
 
 const dueDateText = (parent: SectionToggleControl) => {
@@ -69,9 +108,10 @@ const dueDateText = (parent: SectionToggleControl) => {
 		const pluralUnit = parseInt(String(interval), 10) > 1 ? `${unit}s` : unit;
 		displayText += ` (repeats when completed after ${interval} ${pluralUnit})`;
 	} else if (schedule.scheduled) {
-		displayText += ` (repeats ${
-			schedule.scheduled.text || schedule.scheduled.mode
-		})`;
+		const scheduleLabel = schedule.scheduled.text || schedule.scheduled.mode;
+		if (scheduleLabel) {
+			displayText += ` (repeats ${scheduleLabel})`;
+		}
 	} else if (schedule.periodic) {
 		displayText += ` (repeats ${schedule.periodic.text || "periodically"})`;
 	}
@@ -87,7 +127,7 @@ const detailsText = (parent: SectionToggleControl) => {
 		});
 	}
 
-	return formatting.name({ ...parent.details, link: !parent.readonly });
+	return formatting.name({ ...parent.details, link: false });
 };
 
 const fileText = (parent: SectionToggleControl) => {
@@ -102,12 +142,9 @@ const fileText = (parent: SectionToggleControl) => {
 		});
 	}
 
-	const display =
-		filename.length > 20 ? `${filename.substring(0, 17)}...` : filename;
-
 	return formatting.text({
 		kind: parent.kind,
-		text: display,
+		text: filename,
 	});
 };
 
@@ -138,6 +175,7 @@ export class SectionToggle {
 	declare parent: SectionToggleControl;
 	declare widget?: SectionToggleWidget;
 	declare readonly: boolean;
+	declare row: HTMLDivElement | null;
 
 	static facet(widget: SectionToggleWidget, element: HTMLElement | null) {
 		return new FacetControl(widget, element);
@@ -164,41 +202,43 @@ export class SectionToggle {
 				parent?.button?.dataset.readonly === "true" ||
 				parent?.button?.disabled,
 		);
+		this.row = null;
 		this.init();
 	}
 
+	_ensureRow() {
+		const button = this.parent.button;
+		if (!button) return null;
+		const existing = button.parentElement;
+		if (existing?.dataset.role === "section-toggle-row") {
+			this.row = existing as HTMLDivElement;
+			return this.row;
+		}
+		if (!existing) return null;
+		const row = document.createElement("div");
+		row.dataset.role = "section-toggle-row";
+		if (this.parent.kind) row.dataset.kind = this.parent.kind;
+		row.className = STYLES.select.row;
+		existing.insertBefore(row, button);
+		row.appendChild(button);
+		this.row = row;
+		return row;
+	}
+
 	init() {
+		this._ensureRow();
 		if (this.readonly) return;
 
 		this.parent.button?.addEventListener("click", (e) => {
-			const { target } = e;
-			if (!(target instanceof Element) || target.closest("a")) {
-				return;
-			}
-
 			e.preventDefault();
 			e.stopPropagation();
-
-			if (target.closest("[data-role='clear']")) {
-				this.parent.clear();
-			} else {
-				this.parent.toggleVisibility();
-			}
+			this.parent.toggleVisibility();
 		});
 		this.parent.button?.addEventListener("keydown", (e) => {
-			if (!["Enter", "Escape"].includes(e.key)) return;
-
+			if (e.key !== "Escape" || !this.parent.open) return;
 			e.preventDefault();
 			e.stopPropagation();
-
-			if (
-				e.target instanceof Element &&
-				e.target.closest("[data-role='clear']")
-			) {
-				this.parent.clear();
-			} else {
-				this.parent.toggleVisibility();
-			}
+			this.parent.toggleVisibility();
 		});
 	}
 
@@ -213,6 +253,10 @@ export class SectionToggle {
 	}
 
 	display() {
+		const button = this.parent.button;
+		if (!button) return;
+		const row = this._ensureRow();
+
 		let text: Node | string = "";
 		if (this.parent.action === "schedule") {
 			text = dueDateText(this.parent);
@@ -222,31 +266,59 @@ export class SectionToggle {
 			text = fileText(this.parent);
 		}
 
-		const semanticIcon =
-			this.parent.action === "schedule"
-				? "dueDate"
-				: this.parent.icon || this.parent.index;
-		const icon = iconDefinition(semanticIcon) ? semanticIcon : this.parent.kind;
+		const label = document.createElement("span");
+		label.className = STYLES.select.label;
+		if (typeof text === "string") label.textContent = text;
+		else label.appendChild(text);
 
-		const title = formatting.iconLabel({
-			icon,
-			kind: this.parent.kind,
-			content: text,
-			classes: "flex-1 leading-normal",
-			iconClasses: "text-kind-default",
-		});
+		const fullText = label.textContent?.trim() || "";
+		if (fullText) button.title = fullText;
+		else button.removeAttribute("title");
 
-		let action = null;
+		const contents: Node[] = [label];
 		if (!this.readonly) {
-			action =
-				this.parent.active || this.parent.open
-					? clearButton(this.parent.open)
-					: null;
+			button.setAttribute("aria-expanded", String(Boolean(this.parent.open)));
+			const chevron = document.createElement("span");
+			setIcon(chevron, "down", STYLES.select.expandIndicator);
+			contents.push(chevron);
+		} else {
+			button.removeAttribute("aria-expanded");
 		}
 
-		const contents = action ? [title, action] : [title];
+		button.replaceChildren(...contents);
 
-		this.parent.button?.replaceChildren(...contents);
+		if (row) {
+			const heading =
+				row.parentElement?.querySelector<HTMLElement>(
+					":scope > .select-heading, :scope > h3, :scope > [data-role='label']",
+				) ?? null;
+			const actionHost = heading ?? row;
+			for (const container of heading ? [row, heading] : [row]) {
+				for (const node of container.querySelectorAll(
+					":scope > [data-role='open-link'], :scope > [data-role='clear']",
+				)) {
+					node.remove();
+				}
+			}
+
+			const link = openLinkButton(this.parent);
+			if (link) actionHost.appendChild(link);
+
+			const needsToggleClose = Boolean(this.parent.index);
+			if (
+				!this.readonly &&
+				(this.parent.active || (this.parent.open && needsToggleClose))
+			) {
+				const fieldTitle = button.dataset.title || "selection";
+				const clearLabel = this.parent.open
+					? `Close ${fieldTitle}`
+					: `Clear ${fieldTitle}`;
+				actionHost.appendChild(
+					clearButton(this.parent.open, clearLabel, () => this.parent.clear()),
+				);
+			}
+		}
+
 		this._setButtonReadonly();
 	}
 }
@@ -359,28 +431,83 @@ export class FacetControl {
 			)
 			.filter((row) => row !== null);
 
-		if (rows.length === 0) return;
+		if (rows.length === 0) {
+			const empty = document.createElement("p");
+			empty.className = "text-sm italic text-base-medium";
+			empty.textContent = "None";
+			this.source.replaceWith(empty);
+			return;
+		}
 		this.source.replaceWith(...rows);
 	}
 
 	_initButtonFacet() {
 		if (!this.button) return;
-		this.toggle = new SectionToggle(this, this.widget);
-		this.toggle.display();
+		const button = this.button;
+		const wrapper = document.createElement("div");
+		wrapper.className = "min-w-0 w-full";
+		wrapper.setAttribute("lp-select", "");
+		if (button.dataset.action) wrapper.dataset.action = button.dataset.action;
+		if (this.kind) wrapper.dataset.kind = String(this.kind);
+		if (button.dataset.preload)
+			wrapper.dataset.preload = button.dataset.preload;
+		if (button.dataset.title) wrapper.dataset.title = button.dataset.title;
 
-		this.select = new FacetsBox(this.button);
-		this.element = document.createElement("input");
-		this.element.className = STYLES.select.default;
-		this.element.dataset.visible = "false";
-		this.element.dataset.kind = String(this.kind);
-		this.element.name = String(this.button.dataset.name || this.index);
-		this.button.after(this.element);
+		const input = document.createElement("input");
+		input.className = STYLES.select.default;
+		input.name = String(button.dataset.name || this.index || "");
+		if (this.index) input.dataset.index = this.index;
+		if (this.kind) input.dataset.kind = String(this.kind);
+		if (button.dataset.placeholder) {
+			input.dataset.placeholder = button.dataset.placeholder;
+		}
+		if (button.dataset.creatable) {
+			input.dataset.creatable = button.dataset.creatable;
+		}
+		if (button.dataset.formType) {
+			input.dataset.formType = button.dataset.formType;
+		}
+		if (button.dataset.permission) {
+			input.dataset.permission = button.dataset.permission;
+		}
+		if (button.dataset.multiple) {
+			input.dataset.multiple = button.dataset.multiple;
+		}
 
-		this.select.element = this.element;
+		wrapper.appendChild(input);
+		button.replaceWith(wrapper);
+
+		this.root = wrapper as FacetSource;
+		this.source = wrapper as FacetSource;
+		this.element = input;
+		this.select = new FacetsBox(wrapper);
 		this.select.init();
 
 		this.select.element.addEventListener("updated", this._updated);
-		this.select.element.addEventListener("deactivate", this._deactivate);
+		this._syncHeadingActions();
+	}
+
+	_syncHeadingActions() {
+		const host =
+			this.container?.querySelector<HTMLElement>(
+				":scope > .select-heading, :scope > h3, :scope > [data-role='label']",
+			) ?? null;
+		if (!host) return;
+		for (const node of host.querySelectorAll(
+			":scope > [data-role='open-link'], :scope > [data-role='clear']",
+		)) {
+			node.remove();
+		}
+		if (this.readonly || !this.active) return;
+
+		const link = openLinkButton(this);
+		if (link) host.appendChild(link);
+
+		const fieldTitle =
+			this.source?.dataset.title || this.button?.dataset.title || "selection";
+		host.appendChild(
+			clearButton(false, `Clear ${fieldTitle}`, () => this.clear()),
+		);
 	}
 
 	_initInputFacet() {
@@ -400,7 +527,11 @@ export class FacetControl {
 				? (Object.values(options).find(isFacetOption) ?? {})
 				: {};
 		this.open = false;
-		this._reconcile();
+		if (this.toggle) {
+			this._reconcile();
+		} else {
+			this._syncHeadingActions();
+		}
 	}
 
 	_deactivate() {
@@ -410,13 +541,17 @@ export class FacetControl {
 
 	toggleVisibility() {
 		if (this.readonly) return;
+		if (!this.toggle) {
+			this.element?.focus({ preventScroll: true });
+			return;
+		}
 		this.open = !this.open;
 		this._reconcile();
 	}
 
 	_reconcile() {
 		const { button, element, select, toggle } = this;
-		if (!button || !element) return;
+		if (!button || !element || !toggle) return;
 
 		withTransition(() => {
 			if (!this.open) {
@@ -429,14 +564,18 @@ export class FacetControl {
 				element.focus({ preventScroll: true });
 				select?.showPanel();
 			}
-			toggle?.display();
+			toggle.display();
 		});
 	}
 
 	addOption(option?: ComboboxOption) {
 		this.details = option || {};
 		this.select?.addOption(option);
-		this.toggle?.display();
+		if (this.toggle) {
+			this.toggle.display();
+		} else {
+			this._syncHeadingActions();
+		}
 	}
 
 	clear() {
@@ -444,7 +583,11 @@ export class FacetControl {
 		this.details = {};
 		this.select?.clear();
 		this.open = false;
-		this._reconcile();
+		if (this.toggle) {
+			this._reconcile();
+		} else {
+			this._syncHeadingActions();
+		}
 	}
 
 	destroy() {

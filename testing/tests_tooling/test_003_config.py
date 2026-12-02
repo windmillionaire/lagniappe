@@ -523,7 +523,7 @@ def test_gcloudignore_uploads_only_canonical_runtime_config():
     assert "/installer/" in ignore
     assert "/runner/" in ignore
     assert "/mcp/" in ignore
-    assert "/testing/ai_test_cases/" in ignore
+    assert "/testing/" in ignore
     assert "/setup/" not in ignore
     assert "**/gha-creds-*.json" in ignore
     for local_only in (
@@ -569,6 +569,7 @@ def test_dependency_upgrade_resolves_and_rewrites_all_requirement_files(
     tmp_path,
 ):
     from runner import upgrade
+    from runner.upgrade import python_packages
 
     setup_requirements = tmp_path / "requirements-installer.txt"
     runtime_requirements = tmp_path / "requirements.txt"
@@ -585,9 +586,9 @@ def test_dependency_upgrade_resolves_and_rewrites_all_requirement_files(
         dev_requirements,
         font_requirements,
     )
-    monkeypatch.setattr(upgrade, "REQUIREMENTS_PATHS", requirement_paths)
+    monkeypatch.setattr(python_packages, "REQUIREMENTS_PATHS", requirement_paths)
     monkeypatch.setattr(
-        upgrade,
+        python_packages,
         "collect_pip_installed_versions",
         lambda packages, report: {},
     )
@@ -598,7 +599,7 @@ def test_dependency_upgrade_resolves_and_rewrites_all_requirement_files(
         commands.append(command)
         return subprocess.CompletedProcess(command, 0, "", "")
 
-    monkeypatch.setattr(upgrade, "run_command", resolve)
+    monkeypatch.setattr(python_packages, "run_command", resolve)
 
     report = upgrade.UpgradeReport()
     assert upgrade.upgrade_pip_packages(report)
@@ -620,7 +621,7 @@ def test_dependency_upgrade_resolves_and_rewrites_all_requirement_files(
 
     freeze = "\n".join(["yaspin==3.5.0", "Flask==3.1.3", "ruff==0.15.22", "fonttools==4.60.2"])
     monkeypatch.setattr(
-        upgrade,
+        python_packages,
         "run_command",
         lambda command, **kwargs: subprocess.CompletedProcess(
             command,
@@ -665,6 +666,7 @@ def test_dependency_upgrade_report_includes_setup_pins(capsys):
 
 def test_dependency_upgrade_updates_node_version_pin(monkeypatch, tmp_path):
     from runner import upgrade
+    from runner.upgrade import node
 
     responses = iter(
         [
@@ -681,13 +683,13 @@ def test_dependency_upgrade_updates_node_version_pin(monkeypatch, tmp_path):
     docker_path.parent.mkdir(parents=True)
     docker_path.write_text("FROM node:24-bookworm-slim@sha256:" + "a" * 64 + " AS node-runtime\n")
     image = "node:26.5.0-bookworm-slim@sha256:" + "b" * 64
-    monkeypatch.setattr(upgrade, "resolve_node_image", lambda version: image)
+    monkeypatch.setattr(node, "resolve_node_image", lambda version: image)
     original_update_pin = upgrade.update_node_version_pin
 
     monkeypatch.setattr(upgrade.Path, "home", lambda: tmp_path)
-    monkeypatch.setattr(upgrade, "run_command", lambda *args, **kwargs: next(responses))
+    monkeypatch.setattr(node, "run_command", lambda *args, **kwargs: next(responses))
     monkeypatch.setattr(
-        upgrade,
+        node,
         "update_node_version_pin",
         lambda version, report: original_update_pin(version, report, pin_path),
     )
@@ -1782,7 +1784,7 @@ def test_deploy_modes_separate_dev_build_from_setup_publish(
     (app_dir / "main.py").write_text("")
     (app_dir / "requirements.txt").write_text("flask==3.1.3\n")
     (app_dir / "package.json").write_text(json.dumps({"version": "1.23"}))
-    (app_dir / "index.yaml").write_text("indexes: []\n")
+    (app_dir / "index.yaml").write_text("indexes: [{kind: tasks, properties: [{name: due}]}]\n")
     (app_dir / "lagniappe.yaml").write_text("runtime: python314\n")
     (config_source_dir / "constants.py").write_text(
         'BUILD_ID = "b1111111"\nINDEX_YAML = {"indexes": []}\n',
@@ -1873,8 +1875,18 @@ def test_deploy_modes_separate_dev_build_from_setup_publish(
             ),
         )
 
+        from runner import datastore_indexes
+
+        list_indexes = ["gcloud", "datastore", "indexes", "list", "--project", "demo-project", "--format=json"]
+
         def fake_run_command(command, **kwargs):
             commands.append((command, kwargs))
+            if command == list_indexes:
+                rows = [{
+                    "kind": "tasks", "ancestor": "NONE", "state": "READY",
+                    "properties": [{"name": "due", "direction": "ASCENDING"}],
+                }]
+                return subprocess.CompletedProcess(command, 0, stdout=json.dumps(rows))
             if command == ["npm", "run", "build"]:
                 package_json = json.loads(
                     (app_dir / "package.json").read_text(encoding="utf-8")
@@ -1883,6 +1895,8 @@ def test_deploy_modes_separate_dev_build_from_setup_publish(
                 frontend_build_id["value"] = "b7654321"
             return subprocess.CompletedProcess(command, 0)
 
+        monkeypatch.setattr(datastore_indexes, "GCLOUD_CLI", None)
+        monkeypatch.setattr(datastore_indexes, "run_command", fake_run_command)
         monkeypatch.setattr(deploy_module, "run_command", fake_run_command)
 
         assert deploy_app(
@@ -1918,6 +1932,7 @@ def test_deploy_modes_separate_dev_build_from_setup_publish(
                 ],
                 {"check": False, "capture_output": True},
             ),
+            (list_indexes, {}),
             (
                 [
                     "gcloud",
@@ -1928,7 +1943,7 @@ def test_deploy_modes_separate_dev_build_from_setup_publish(
                     "--project",
                     "demo-project",
                 ],
-                {"check": False, "capture_output": True},
+                {"check": False, "capture_output": True, "timeout": 1800},
             ),
         ]
         assert build_versions == []
@@ -1979,7 +1994,7 @@ def test_deploy_modes_separate_dev_build_from_setup_publish(
                     "--project",
                     "demo-project",
                 ],
-                {"check": False, "capture_output": False},
+                {"check": False, "capture_output": False, "timeout": 1800},
             ),
         ]
         capsys.readouterr()
@@ -2019,8 +2034,76 @@ def test_deploy_modes_separate_dev_build_from_setup_publish(
                     "--project",
                     "demo-project",
                 ],
-                {"check": False, "capture_output": False},
+                {"check": False, "capture_output": False, "timeout": 1800},
             )
+        ]
+
+        in_progress_commands = []
+        in_progress_calls = {"deploy": 0}
+
+        def in_progress_then_succeed(command, **kwargs):
+            in_progress_commands.append((command, kwargs))
+            if command[:3] == ["gcloud", "app", "deploy"]:
+                in_progress_calls["deploy"] += 1
+                if in_progress_calls["deploy"] == 1:
+                    return subprocess.CompletedProcess(
+                        command,
+                        1,
+                        stdout="",
+                        stderr=(
+                            "ERROR: (gcloud.app.deploy) ABORTED: Cannot operate on "
+                            "apps/demo-project/services/default because an operation "
+                            "is already in progress by operation-12345-abcdef"
+                        ),
+                    )
+            return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+        monkeypatch.setattr(deploy_module, "run_command", in_progress_then_succeed)
+        assert deploy_app(
+            build_assets=False,
+            quiet=True,
+            capture_output=True,
+            announce_progress=False,
+            announce_completion=False,
+        )
+        assert in_progress_commands == [
+            (
+                [
+                    "gcloud",
+                    "app",
+                    "deploy",
+                    str(app_dir / "lagniappe.yaml"),
+                    "--quiet",
+                    "--project",
+                    "demo-project",
+                ],
+                {"check": False, "capture_output": True, "timeout": 1800},
+            ),
+            (
+                [
+                    "gcloud",
+                    "app",
+                    "operations",
+                    "wait",
+                    "operation-12345-abcdef",
+                    "--quiet",
+                    "--project",
+                    "demo-project",
+                ],
+                {"check": False, "capture_output": True, "timeout": 1800},
+            ),
+            (
+                [
+                    "gcloud",
+                    "app",
+                    "deploy",
+                    str(app_dir / "lagniappe.yaml"),
+                    "--quiet",
+                    "--project",
+                    "demo-project",
+                ],
+                {"check": False, "capture_output": True, "timeout": 1800},
+            ),
         ]
 
         def failed_deploy(command, **kwargs):

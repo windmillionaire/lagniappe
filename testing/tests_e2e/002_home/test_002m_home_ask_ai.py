@@ -129,8 +129,7 @@ def _retry_ask_report(user, report, failed_job):
     assert job.key != failed_job.key
     assert job.status == DeferredJobStatus.QUEUED.value
     home = user.go(SitePages.HOME)
-    user.locate(home.TOOL_REPORT_LIST_TOGGLE).click()
-    assert List(user.locate(home.TOOL_REPORT_LIST)).is_loaded
+    _ = home.report_list
     return job
 
 

@@ -1,5 +1,6 @@
 """Entity creation, relationship, rename, and manual report actions."""
 
+from config.form_schema import normalize_form_schema
 from lagniappe.core import exceptions
 from lagniappe.core.definitions import Action, MutationIntent, Resource
 from lagniappe.core.entities import Entities
@@ -36,7 +37,8 @@ def _create_form(action, _report, user, _created, context=None):
             "Create form actions require at least one schema field."
         )
     form = Entities.FORM.create({"name": name, "form-type": form_type}, key=_prepared_output_key(context))
-    form.properties.schema.validate_ai(schema)
+    # Feed the reviewed column defaults and field aliases to the AI content writer.
+    form.properties.schema.validate_ai(normalize_form_schema(schema, form_type=form_type))
     form.ai_generated = True
     return form, [form]
 
@@ -331,6 +333,57 @@ def _delete_entity(action, _report, user, created, context=None):
             "note": f"Deleted {kind}.",
         },
     )
+
+
+def _create_note(action, _report, user, created, context=None):
+    data = _data(action)
+    body = str(data.get("body") or "").strip()
+    if not body:
+        raise exceptions.ValidationError(
+            "Create note actions require non-empty data.body."
+        )
+    visibility = str(data.get("visibility") or "private").strip() or "private"
+    if visibility not in {"private", "everyone"}:
+        raise exceptions.ValidationError(
+            "Note visibility must be 'private' or 'everyone'."
+        )
+
+    page_ref = data.get("page") or data.get("page_action")
+    if page_ref:
+        page = _resolve_entity(page_ref, created, expected=Entities.PAGE)
+        _require_allowed(
+            page.allowed(Action.EDIT, user=user),
+            "You do not have permission to add notes to this Page.",
+        )
+        parent = page
+        scope = "page"
+    else:
+        if visibility == "everyone":
+            _require_allowed(
+                Resource.SITE.allowed(Action.EDIT, user),
+                "Only site editors can create Home notes visible to everyone.",
+            )
+        parent = user
+        scope = "home"
+
+    note = Entities.NOTE.create(
+        {
+            "parent": parent,
+            "user": user,
+            "body": body,
+            "visibility": visibility,
+            "scope": scope,
+        },
+        key=_prepared_output_key(context),
+    )
+    metadata: dict[str, object] = {
+        "scope": scope,
+        "visibility": visibility,
+        "body": body[:200],
+    }
+    if scope == "page":
+        metadata["target"] = _entity_result(parent)
+    return note, [note], metadata
 
 
 def _skip_action(_action, _report, _user, _created):

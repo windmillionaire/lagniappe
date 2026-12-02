@@ -11,10 +11,13 @@
         data-help="model_tasks"
         data-route="{{ url_for('projects.create_model', key=project.urlsafe_key) }}"
         data-destination="model-tasks:ModelTaskList"
-        class="{{ styles.form.default }} mt-4 sm:mt-0">
+        class="{{ styles.form.default }}">
     {% if Resource.FORMS.allowed(Action.VIEW) %}
-      <div data-role="form-select" class="{{ styles.select.container }}">
-        <h3 class="{{ styles.label.sectionHeading }}">Add Form</h3>
+      <div data-role="form-select" data-kind="form" class="{{ styles.select.container }}">
+        <h3 class="{{ styles.select.heading }}">
+          {{ render_icon("form", styles.icon.default) }}
+          <span>Add Form</span>
+        </h3>
         <button lp-select
                 type="button"
                 data-action="select-form"
@@ -93,8 +96,8 @@
               {{ render_icon(direction, styles.builder.settings.toggle.icon) }}
             </button>
           {% endfor %}
-          {{ controls.delete() }}
         {% endif %}
+        {% if t.allowed(Action.DELETE) %}{{ controls.delete() }}{% endif %}
       </nav>
     </div>
     <form lp-update
@@ -106,10 +109,13 @@
           data-help="model_tasks"
           data-close="{{ t.hash }}:nav"
           data-route="{{ url_for('projects.update_model', key=project_key, task_key=task_key) }}"
-          class="{{ styles.form.default }}">
+          class="{{ styles.form.default }} sm:rounded-b-none">
       {% if Resource.FORMS.allowed(Action.VIEW) %}
-        <div data-role="form-select" class="{{ styles.select.container }}">
-          <h3 class="{{ styles.label.sectionHeading }}">Attached Form</h3>
+        <div data-role="form-select" data-kind="form" class="{{ styles.select.container }}">
+          <h3 class="{{ styles.select.heading }}">
+            {{ render_icon("form", styles.icon.default) }}
+            <span>Attached Form</span>
+          </h3>
           <button lp-select
                   type="button"
                   data-action="select-form"
@@ -127,20 +133,22 @@
       <button type="submit" class="{{ styles.button.submit }}"></button>
     </form>
     <div class="{{ styles.list.links.container }}" data-role="status">
-      <div lp-link
-           class="{{ styles.list.links.item }} bg-project-bg/50"
+      <div data-project-task-filter
+           data-filter-route="{{ url_for('projects.status', key=project_key, task_key=task_key, completed='true', format='bar') }}"
+           class="{{ styles.list.links.item }} bg-project-bg/50 cursor-pointer"
            data-kind="project">
-        <a class="{{ styles.link.title }}"
+        <a class="rounded-sm text-kind-default group-hover/item:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-kind-default focus-visible:underline"
            data-role="title"
-           href="{{ url_for('projects.status', key=project_key, task_key=task_key, completed='true') }}">Completed</a>
+           href="{{ url_for('projects.view', key=project_key, tab='tasks', model=task_key, completed='true') }}">Completed</a>
         {{ render_icon("next", "text-project-default") }}
       </div>
-      <div lp-link
-           class="{{ styles.list.links.item }} bg-task-bg/50"
+      <div data-project-task-filter
+           data-filter-route="{{ url_for('projects.status', key=project_key, task_key=task_key, completed='false', format='bar') }}"
+           class="{{ styles.list.links.item }} bg-task-bg/50 cursor-pointer"
            data-kind="task">
-        <a class="{{ styles.link.title }}"
+        <a class="rounded-sm text-kind-default group-hover/item:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-kind-default focus-visible:underline"
            data-role="title"
-           href="{{ url_for('projects.status', key=project_key, task_key=task_key, completed='false') }}">In Progress</a>
+           href="{{ url_for('projects.view', key=project_key, tab='tasks', model=task_key, completed='false') }}">In Progress</a>
         {{ render_icon("next", "text-task-default") }}
       </div>
     </div>

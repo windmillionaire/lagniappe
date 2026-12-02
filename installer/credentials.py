@@ -3,13 +3,18 @@
 The orchestrator decides when operator permissions justify committing credentials.
 """
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import os
 from pathlib import Path
 import subprocess
 import time
 
 from runner import presentation as ui
+from runner.adc import (
+    default_adc_credentials_path,
+    isolated_gcloud_adc_config,
+    save_adc_credentials_file,
+)
 from runner.presentation import output as print
 from runner.context import GCLOUD_CLI, format_command
 from installer import wrap_text
@@ -38,11 +43,21 @@ def _adc_credentials_path():
     override = str(os.environ.get("CLOUDSDK_CONFIG") or "").strip()
     if override:
         return Path(override).expanduser() / "application_default_credentials.json"
-    if os.name == "nt":
-        app_data = str(os.environ.get("APPDATA") or "").strip()
-        if app_data:
-            return Path(app_data) / "gcloud" / "application_default_credentials.json"
-    return Path.home() / ".config" / "gcloud" / "application_default_credentials.json"
+    from config import repository_adc_path
+
+    return repository_adc_path()
+
+
+def _uses_isolated_adc_path(path: Path) -> bool:
+    override = str(os.environ.get("CLOUDSDK_CONFIG") or "").strip()
+    if override:
+        direct_path = Path(override).expanduser() / "application_default_credentials.json"
+        try:
+            if path.expanduser().resolve() == direct_path.resolve():
+                return False
+        except OSError:
+            pass
+    return True
 
 
 class _AdcCredentialTransaction:
@@ -54,17 +69,45 @@ class _AdcCredentialTransaction:
         self.previous = None
         self.committed = False
         self.refresh_required = False
+        self._previous_gac: str | None = None
+        self._touched_gac = False
 
     def capture(self) -> None:
         if self.captured:
             return
         self.captured = True
         self.previous = self.path.read_bytes() if self.path.is_file() else None
+        self._previous_gac = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
+
+    def activate_env(self) -> None:
+        if not _uses_isolated_adc_path(self.path) or not self.path.is_file():
+            return
+        current = str(os.environ.get("GOOGLE_APPLICATION_CREDENTIALS") or "").strip()
+        if current:
+            try:
+                if Path(current).expanduser().resolve() != self.path.expanduser().resolve():
+                    return
+            except OSError:
+                return
+        if not self._touched_gac and not self.captured:
+            self._previous_gac = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
+        os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = str(self.path)
+        self._touched_gac = True
+
+    def _restore_env(self) -> None:
+        if not self._touched_gac:
+            return
+        if self._previous_gac is None:
+            os.environ.pop("GOOGLE_APPLICATION_CREDENTIALS", None)
+        else:
+            os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = self._previous_gac
+        self._touched_gac = False
 
     def reject_current(self) -> None:
         if not self.captured:
             self.captured = True
             self.previous = None
+            self._previous_gac = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
 
     def commit(self) -> None:
         self.committed = True
@@ -73,6 +116,7 @@ class _AdcCredentialTransaction:
     def rollback(self) -> None:
         if self.committed or not self.captured:
             return
+        self._restore_env()
         if self.previous is None:
             self.path.unlink(missing_ok=True)
             print(
@@ -133,8 +177,45 @@ def _run_adc_login(account, project_id=None, *, transaction, force=False):
     if project_id:
         command.append(f"--project={project_id}")
     command.append(f"--scopes={','.join(ADC_LOGIN_SCOPES)}")
+    if _uses_isolated_adc_path(transaction.path):
+        with isolated_gcloud_adc_config() as temp_adc:
+            with ui.pause_progress():
+                result = subprocess.run(command, check=False, timeout=GCLOUD_TIMEOUT)
+            if result.returncode == 0 and temp_adc.is_file():
+                save_adc_credentials_file(temp_adc, transaction.path)
+        if result.returncode == 0:
+            transaction.activate_env()
+        return result
     with ui.pause_progress():
         return subprocess.run(command, check=False, timeout=GCLOUD_TIMEOUT)
+
+
+def _run_adc_quota_project(quota_project_command, *, transaction):
+    if _uses_isolated_adc_path(transaction.path):
+        seed_path = (
+            transaction.path
+            if transaction.path.is_file()
+            else default_adc_credentials_path()
+        )
+        if not seed_path.is_file():
+            seed_path = None
+        with isolated_gcloud_adc_config(seed_adc_path=seed_path) as temp_adc:
+            result = run_gcloud_command(
+                quota_project_command,
+                check=False,
+                timeout=ADC_QUOTA_TIMEOUT,
+            )
+            if result.returncode == 0 and temp_adc.is_file():
+                transaction.capture()
+                save_adc_credentials_file(temp_adc, transaction.path)
+        if result.returncode == 0:
+            transaction.activate_env()
+        return result
+    return run_gcloud_command(
+        quota_project_command,
+        check=False,
+        timeout=ADC_QUOTA_TIMEOUT,
+    )
 
 
 def _get_current_account_email(credentials=None):
@@ -184,13 +265,21 @@ def _adc_identity():
     import google.auth
 
     try:
-        credentials, project_id = google.auth.default(
-            scopes=[
-                "https://www.googleapis.com/auth/cloud-platform",
-                "https://www.googleapis.com/auth/userinfo.email",
-                "openid",
-            ]
+        from config import local_adc_environment
+
+        adc_context = (
+            local_adc_environment()
+            if not str(os.environ.get("CLOUDSDK_CONFIG") or "").strip()
+            else nullcontext()
         )
+        with adc_context:
+            credentials, project_id = google.auth.default(
+                scopes=[
+                    "https://www.googleapis.com/auth/cloud-platform",
+                    "https://www.googleapis.com/auth/userinfo.email",
+                    "openid",
+                ]
+            )
         principal = _get_current_account_email(credentials)
         return {
             "state": "success",
@@ -279,10 +368,9 @@ def _set_adc_quota_project(target: SetupTarget, sp, *, transaction):
         "--quiet",
     ]
     sp.write(f.info(wrap_text(f"Setting ADC quota project to '{project_id}'...")))
-    quota_project_result = run_gcloud_command(
+    quota_project_result = _run_adc_quota_project(
         quota_project_command,
-        check=False,
-        timeout=ADC_QUOTA_TIMEOUT,
+        transaction=transaction,
     )
     if quota_project_result.returncode != 0 and new_project_refresh:
         for delay in ADC_PROJECT_PROPAGATION_DELAYS:
@@ -293,10 +381,9 @@ def _set_adc_quota_project(target: SetupTarget, sp, *, transaction):
                 )
             )
             time.sleep(delay)
-            quota_project_result = run_gcloud_command(
+            quota_project_result = _run_adc_quota_project(
                 quota_project_command,
-                check=False,
-                timeout=ADC_QUOTA_TIMEOUT,
+                transaction=transaction,
             )
             if quota_project_result.returncode == 0:
                 break
@@ -327,10 +414,9 @@ def _set_adc_quota_project(target: SetupTarget, sp, *, transaction):
         sp.write(
             f.info(wrap_text("Retrying the ADC quota project after authentication..."))
         )
-        quota_project_result = run_gcloud_command(
+        quota_project_result = _run_adc_quota_project(
             quota_project_command,
-            check=False,
-            timeout=ADC_QUOTA_TIMEOUT,
+            transaction=transaction,
         )
         if quota_project_result.returncode != 0:
             detail = (
@@ -384,10 +470,9 @@ def _set_adc_quota_project(target: SetupTarget, sp, *, transaction):
             + ", ".join(mismatches)
         )
         sp.write(f.info(wrap_text("Rechecking the ADC quota project and identity...")))
-        quota_project_result = run_gcloud_command(
+        quota_project_result = _run_adc_quota_project(
             quota_project_command,
-            check=False,
-            timeout=ADC_QUOTA_TIMEOUT,
+            transaction=transaction,
         )
         identity = _adc_identity()
 

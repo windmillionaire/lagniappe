@@ -1,33 +1,39 @@
 {% extends "layouts/base.html" %}
 {% set view_entry = "analytics" %}
+{% import 'controls.html' as controls %}
 
-{% macro stat(label, value, kind="page") %}
-  <div class="rounded-md border border-base-light/50 bg-base-bg px-4 py-3 shadow-sm"
+{% macro stat(label, value, kind="page", extra_class="") %}
+  <div class="rounded-md border border-base-light/50 bg-base-bg px-4 py-3 shadow-sm {{ extra_class }}"
        data-role="analytics-stat"
        data-kind="{{ kind }}">
     <div class="text-sm font-semibold text-base-medium">{{ label }}</div>
-    <div class="mt-1 text-2xl font-bold text-kind-default">{{ value }}</div>
+    <div class="mt-1 text-2xl font-bold tabular-nums text-kind-default">{{ "{:,}".format(value) if value is number else value }}</div>
   </div>
 {% endmacro %}
 
 {% macro period_nav() %}
-  <nav class="{{ styles.attributes.container }}"
+  <nav class="flex flex-nowrap items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-wrap sm:gap-2 sm:overflow-visible"
        aria-label="Analytics period">
     {% for value, label in periods.items() %}
       <a href="{{ url_for('analytics.index', period=value) }}"
-         class="{{ styles.attributes.button }}"
+         class="{{ styles.attributes.button }} shrink-0 whitespace-nowrap text-xs sm:text-sm"
+         data-role="attribute"
          data-kind="{{ 'success' if value == period else 'page' }}"
-         data-selected="{{ (value == period)|yesno }}">{{ label }}</a>
+         data-selected="{{ (value == period)|yesno }}"
+         {% if value == period %}aria-current="page"{% endif %}>{{ label }}</a>
     {% endfor %}
   </nav>
 {% endmacro %}
 
 {% macro retention_controls(dataset, label, endpoint) %}
-  <details class="rounded-md border border-base-light/50 px-3 py-2"
+  <details class="group rounded-md border border-base-light/50 px-3 py-2"
            data-role="analytics-retention"
            data-dataset="{{ dataset }}">
-    <summary class="cursor-pointer font-semibold text-base-dark"
-             data-role="analytics-retention-toggle">{{ label }}</summary>
+    <summary class="{{ styles.disclosure.summary }} rounded-sm font-semibold text-base-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-dark"
+             data-role="analytics-retention-toggle">
+      <span>{{ label }}</span>
+      {{ render_icon("down", styles.disclosure.chevron) }}
+    </summary>
     <div id="analytics-retention-panel-{{ dataset }}"
          class="mt-3 flex flex-col gap-3"
          data-role="analytics-retention-panel"
@@ -36,8 +42,8 @@
       <div class="{{ styles.attributes.container }}">
         {% for value, option in retention_options.items() %}
           <button type="button"
-                  class="{{ styles.attributes.button }}"
-                  data-kind="{{ 'delete' if value == 'all' else 'page' }}"
+                  class="{{ 'font-semibold px-3 py-2 flex w-full sm:w-auto items-center justify-center rounded-md gap-1 border border-delete-default bg-delete-bg text-delete-dark hover:bg-delete-default hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-delete-default transition-colors cursor-pointer' if value == 'all' else 'font-semibold px-3 py-2 flex w-full sm:w-auto items-center justify-center rounded-md gap-1 border border-delete-light bg-white text-delete-dark hover:bg-delete-bg hover:border-delete-default focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-delete-default transition-colors cursor-pointer' }}"
+                  data-kind="delete"
                   data-role="analytics-clear"
                   data-retention="{{ value }}"
                   data-route="{{ url_for(endpoint, retention=value) }}">
@@ -54,11 +60,14 @@
 
 {% macro job_id(value, role) %}
   {% if value %}
-    <details class="max-w-64 font-mono text-xs text-base-medium"
+    <details class="group max-w-64 font-mono text-xs text-base-medium"
              data-role="{{ role }}"
              data-job-id="{{ value }}">
-      <summary class="cursor-pointer whitespace-nowrap"
-               title="Show full job ID">…{{ value[-12:] }}</summary>
+      <summary class="inline-flex min-h-9 cursor-pointer list-none items-center gap-1 whitespace-nowrap sm:min-h-0 [&::-webkit-details-marker]:hidden"
+               title="Show full job ID">
+        <span>…{{ value[-12:] }}</span>
+        {{ render_icon("down", styles.disclosure.chevron) }}
+      </summary>
       <code class="mt-1 block break-all font-mono text-xs">{{ value }}</code>
     </details>
   {% else %}
@@ -88,13 +97,13 @@
                 {% for row in group.rows %}
                   <tr>
                     <td class="px-3 py-2 font-semibold text-base-dark">{{ row.value }}</td>
-                    <td class="px-3 py-2 text-right tabular-nums">{{ row.count }}</td>
+                    <td class="px-3 py-2 text-right tabular-nums">{{ "{:,}".format(row.count) if row.count is number else row.count }}</td>
                     <td class="px-3 py-2 text-right tabular-nums">{{ row.success_rate }}%</td>
-                    <td class="px-3 py-2 text-right tabular-nums">{{ row.requests }}</td>
-                    <td class="px-3 py-2 text-right tabular-nums">{{ row.tokens }}</td>
+                    <td class="px-3 py-2 text-right tabular-nums">{{ "{:,}".format(row.requests) if row.requests is number else row.requests }}</td>
+                    <td class="px-3 py-2 text-right tabular-nums">{{ "{:,}".format(row.tokens) if row.tokens is number else row.tokens }}</td>
                     <td class="px-3 py-2 text-base-medium">
                       {% for outcome in row.outcomes %}
-                        <span class="mr-2 whitespace-nowrap">{{ outcome.name }}: {{ outcome.count }}</span>
+                        <span class="mr-2 whitespace-nowrap">{{ outcome.name }}: {{ "{:,}".format(outcome.count) if outcome.count is number else outcome.count }}</span>
                       {% endfor %}
                     </td>
                   </tr>
@@ -109,9 +118,9 @@
 {% endmacro %}
 
 {% macro run_metric(label, value) %}
-  <div>
+  <div class="min-w-0">
     <dt class="text-base-medium">{{ label }}</dt>
-    <dd class="font-semibold tabular-nums text-base-dark">{{ "{:,}".format(value) if value is number else (value if value is not none else "Unavailable") }}</dd>
+    <dd class="break-words [overflow-wrap:anywhere] font-semibold tabular-nums text-base-dark">{{ "{:,}".format(value) if value is number else (value if value is not none else "Unavailable") }}</dd>
   </div>
 {% endmacro %}
 
@@ -124,15 +133,18 @@
     {% for operation in deferred_operations %}
       {% set generations = ai_records_by_telemetry.get(operation.telemetry_id, []) %}
       {% set report = operation.input_refs.get('report') %}
-      <details class="min-w-0 rounded-md border border-base-light/50"
+      <details class="group min-w-0 rounded-md border border-base-light/50"
                data-role="ai-run" data-job-id="{{ operation.key }}"
                data-operation-status="{{ operation.status }}">
-        <summary class="cursor-pointer px-3 py-3 text-base-dark">
-          <span class="font-semibold">{{ 'Report' if operation.type == 'report-ai' else operation.type|replace('-', ' ')|title }}</span>
-          <span class="ml-2 text-sm text-base-medium">{{ operation.status|replace('_', ' ')|title }}{% if operation.recovering %} · recovering{% endif %}</span>
-          {% if operation.created_at %}
-            <time class="ml-2 text-sm text-base-medium" datetime="{{ operation.created_at }}">{{ operation.created_at[:19]|replace('T', ' ') }} UTC</time>
-          {% endif %}
+        <summary class="{{ styles.disclosure.summary }} px-3 py-3 text-base-dark">
+          <span class="min-w-0">
+            <span class="font-semibold">{{ 'Report' if operation.type == 'report-ai' else operation.type|replace('-', ' ')|title }}</span>
+            <span class="ml-2 text-sm text-base-medium">{{ operation.status|replace('_', ' ')|title }}{% if operation.recovering %} · recovering{% endif %}</span>
+            {% if operation.created_at %}
+              <time class="ml-2 text-sm text-base-medium" datetime="{{ operation.created_at }}">{{ operation.created_at[:19]|replace('T', ' ') }} UTC</time>
+            {% endif %}
+          </span>
+          {{ render_icon("down", styles.disclosure.chevron) }}
         </summary>
         <div class="flex min-w-0 flex-col gap-4 border-t border-base-light/50 p-3 text-sm">
           <div class="flex flex-wrap items-center gap-3">
@@ -150,7 +162,7 @@
             <button type="button" class="{{ styles.attributes.button }}" data-kind="page"
                     data-role="ai-run-copy"
                     data-route="{{ url_for('analytics.operation_diagnostic', job_id=operation.key) }}">Copy run JSON</button>
-            <a class="font-semibold text-base-default" data-role="deferred-operation-json"
+            <a class="inline-flex min-h-9 items-center font-semibold text-base-default sm:min-h-0" data-role="deferred-operation-json"
                href="{{ url_for('analytics.operation_diagnostic', job_id=operation.key) }}"
                target="_blank" rel="noopener">View JSON</a>
             <span role="status" aria-live="polite" data-role="ai-run-copy-status" class="text-base-medium"></span>
@@ -226,7 +238,7 @@
       {{ stat("Generations", ai_dashboard.generation_count) }}
       {{ stat("Success Rate", ai_dashboard.success_rate ~ "%", "success") }}
       {{ stat("Provider Requests", ai_dashboard.provider_requests) }}
-      {{ stat("Tool Rounds / Calls", ai_dashboard.tool_rounds ~ " / " ~ ai_dashboard.tool_calls) }}
+      {{ stat("Tool Rounds / Calls", ("{:,}".format(ai_dashboard.tool_rounds) if ai_dashboard.tool_rounds is number else ai_dashboard.tool_rounds) ~ " / " ~ ("{:,}".format(ai_dashboard.tool_calls) if ai_dashboard.tool_calls is number else ai_dashboard.tool_calls)) }}
       {{ stat("Total Tokens", ai_dashboard.token_total) }}
       {{ stat("Quota Errors", ai_dashboard.quota_errors, "delete") }}
     </section>
@@ -235,7 +247,7 @@
       {{ stat("Calls / Round", ai_dashboard.calls_per_round) }}
       {{ stat("Sequential Round Rate", ai_dashboard.sequential_round_rate ~ "%") }}
       {{ stat("Exact Cache Hits", ai_dashboard.cache_hits) }}
-      {{ stat("Average Duration", ai_dashboard.average_duration_ms ~ " ms") }}
+      {{ stat("Average Duration", ("{:,}".format(ai_dashboard.average_duration_ms) if ai_dashboard.average_duration_ms is number else ai_dashboard.average_duration_ms) ~ " ms") }}
       {{ stat("Provider Result Chars", ai_dashboard.provider_result_chars) }}
       {{ stat("Validated Result Chars", ai_dashboard.validated_result_chars) }}
       {{ stat("Original Files", ai_dashboard.original_file_count, "file") }}
@@ -251,8 +263,11 @@
       </section>
     {% endif %}
     {{ ai_runs() }}
-    <details class="rounded-md border border-base-light/50 p-3">
-      <summary class="cursor-pointer font-semibold text-base-dark">Breakdowns by workflow, model, and contract</summary>
+    <details class="group rounded-md border border-base-light/50 p-3">
+      <summary class="{{ styles.disclosure.summary }} font-semibold text-base-dark">
+        <span>Breakdowns by workflow, model, and contract</span>
+        {{ render_icon("down", styles.disclosure.chevron) }}
+      </summary>
       <div class="mt-3">{{ ai_groups() }}</div>
     </details>
     <section class="flex flex-col gap-2" data-role="ai-inflight">
@@ -310,7 +325,7 @@
               <div class="truncate font-semibold text-base-dark">{{ page.title }}</div>
               <div class="truncate text-sm text-base-medium">{{ page.path }}</div>
             </div>
-            <span class="shrink-0 text-lg font-bold tabular-nums text-page-default">{{ page.count }}</span>
+            <span class="shrink-0 text-lg font-bold tabular-nums text-page-default">{{ "{:,}".format(page.count) if page.count is number else page.count }}</span>
           </li>
         {% endfor %}
       </ol>
@@ -326,13 +341,15 @@
     {% if dashboard.groups %}
       <div class="divide-y divide-base-light/50 rounded-md border border-base-light/50">
         {% for group in dashboard.groups %}
-          <details data-role="analytics-prefix"
+          <details class="group"
+                   data-role="analytics-prefix"
                    data-prefix="{{ group.prefix }}"
                    data-kind="{{ group.kind }}"
                    data-route="{{ url_for('analytics.events', prefix=group.prefix, period=period) }}">
-            <summary class="cursor-pointer px-3 py-2 font-semibold text-base-dark">
-              {{ group.label }}
-              <span class="ml-2 tabular-nums text-kind-default">{{ group.count }}</span>
+            <summary class="{{ styles.disclosure.summary }} px-3 py-2 font-semibold text-base-dark">
+              <span>{{ group.label }}</span>
+              <span class="ml-auto mr-1 tabular-nums text-kind-default">{{ "{:,}".format(group.count) if group.count is number else group.count }}</span>
+              {{ render_icon("down", styles.disclosure.chevron) }}
             </summary>
             <div data-role="analytics-events"
                  class="border-t border-base-light/50"
@@ -360,20 +377,21 @@
        class="{{ styles.layout.contentView }} flex flex-col gap-6 py-4 sm:py-6 lg:py-8">
     <nav class="{{ styles.layout.view.title }}" data-role="page-header">
       <span data-role="title">Analytics</span>
+      {{ controls.help("analytics") }}
     </nav>
     {{ period_nav() }}
     {% if analytics_enabled %}
-      {{ retention_controls('activity', 'Delete Activity Records', 'analytics.clear_records') }}
       <section class="grid grid-cols-2 gap-3 lg:grid-cols-5"
                data-role="analytics-summary">
         {{ stat("Total Events", dashboard.total) }}
         {{ stat("Page Views", dashboard.page_views, "page") }}
         {{ stat("Public Views", dashboard.public_views, "public") }}
         {{ stat("Logins", dashboard.logins, "user") }}
-        {{ stat("Known Users", dashboard.known_users, "user") }}
+        {{ stat("Known Users", dashboard.known_users, "user", "col-span-2 lg:col-span-1") }}
       </section>
       {{ top_pages() }}
       {{ route_groups() }}
+      {{ retention_controls('activity', 'Delete Activity Records', 'analytics.clear_records') }}
       {% if dashboard.total >= query_limit %}
         <div class="text-sm text-base-medium">Showing the latest {{ query_limit }} events for this period.</div>
       {% endif %}

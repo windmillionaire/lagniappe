@@ -22,6 +22,7 @@ class Home(Site):
         starred: home.StarredList
         ingress: home.IngressList
         tools: home.ToolsList
+        automations: home.AutomationsList
 
     def __init__(self, *args: object, user: User, entity: Entity | None = None, **kwargs: object) -> None:
         if user is None:
@@ -39,6 +40,7 @@ class Home(Site):
             "starred": home.StarredList,
             "ingress": home.IngressList,
             "tools": home.ToolsList,
+            "automations": home.AutomationsList,
         }
         return {name: partial(section, user=self._user) for name, section in sections.items()}
 

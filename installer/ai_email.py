@@ -362,7 +362,7 @@ def guide_resend_receiving_dns(
         print(
             wrap_text(
 
-                    f"{ui.literal('2.')} Use Resend's '"
+                    f"{ui.literal('2.')} Click Configure if needed, then use Resend's '"
                     f"{ui.literal('Sign in to Cloudflare')}' or automatic DNS setup when "
                     "it is offered, select the correct Cloudflare zone, and authorize "
                     "the receiving record."

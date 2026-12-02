@@ -57,6 +57,31 @@ venv/bin/python -m runner.cloud_task --project PROJECT --check-connection
 
 The provider guides cover connection claims and version aliases. [Codex Cloud environments](https://learn.chatgpt.com/docs/environments/cloud-environments) · [Google Secret Manager version aliases](https://docs.cloud.google.com/secret-manager/docs/assign-alias-to-secret-version)
 
+## First build and test in a new worktree
+
+From the existing clone, fetch the exact branch even when the clone tracks a
+single branch. Choose an unused worktree path and a new local branch name.
+
+```sh
+branch=next/2.6.0
+git fetch origin "refs/heads/$branch:refs/remotes/origin/$branch"
+git worktree add -b work/first-build ../first-build "origin/$branch"
+cd ../first-build
+bash runner/cloud_setup.sh --worktree
+LAGNIAPPE_CONFIG_ROOT="$PWD/testing/fixtures/offline-runtime" npm run build
+LAGNIAPPE_CONFIG_ROOT="$PWD/testing/fixtures/offline-runtime" venv/bin/python run.py test http
+```
+
+This path uses Python 3.14 and the Node version in `.nvmrc`. It creates local
+`venv` and locked `mcp/.venv` directories and uses a writable npm cache under
+`venv`. An existing writable `npm_config_cache` can be reused across worktrees.
+The synthetic settings support credential-free source checks. The production
+build enforces the startup budgets and writes the usual assets in this worktree.
+
+For installation-specific work, use the task launcher below with the selected
+project and numeric settings version. It restores that installation and sets
+up a writable Google Cloud CLI configuration for its child command.
+
 ## Use a fresh task
 
 ```sh
@@ -77,7 +102,7 @@ Sign in to the verified app origin at `/users/agent-login` using the designated 
 
 ## Rehearse before moving the release gate
 
-1. Start a fresh operator task on the reviewed candidate. Check the restored settings version, source SHA, gcloud and ADC accounts, browser and MCP actors, and an existing notebook Page. Prepare a coherent committed production build following the release runbook.
+1. Start a fresh operator task on the reviewed candidate. Check the restored settings version, source SHA, gcloud and ADC accounts, browser and MCP actors, and an existing notebook Page. Pin the published production frontend following the release runbook.
 2. From the operator shell, run `venv/bin/python run.py hosted-e2e create --base origin/main`. To verify Redis from the hosted runner, run `venv/bin/python run.py hosted-e2e execute --no-import-results --target testing/tests_e2e/001_site/test_001a_environment.py::test_cache_setup`. Then run `venv/bin/python run.py hosted-e2e execute --no-import-results` for the complete release suite on the same candidate. Keep the source SHA, numeric settings version, version URL, execution names and full suite result.
 3. Close the task. Start a second fresh operator task at the identical source and restore the numeric settings version. Use `hosted-e2e status`, `hosted-e2e results --execution EXECUTION --download-only` for the full run, then `hosted-e2e teardown`. Run `hosted-e2e status` again and verify the checkpoint is idle, the candidate version and job are absent, and the notebook remains readable. Include a run with the laptop offline.
 4. A live writer owns a GCS generation. Read-only status shows its operation and generation. If a task dies, first confirm its process has stopped and inspect live builds/executions. Use `hosted-e2e --recover-generation GENERATION teardown` or resume the interrupted create at the same source. An outdated generation fails before provider mutations.

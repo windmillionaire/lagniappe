@@ -4,7 +4,7 @@
   <link rel="modulepreload"
         href="/chunks/builder-controls.js?v={{ CONFIG.BUILD_ID }}">
 {% endblock extras %}
-{% from 'common.html' import desktop %}
+{% from 'common.html' import name_separator %}
 {% import 'controls.html' as controls %}
 {% import 'menus.html' as menus %}
 {% from 'forms/restrictions.html' import restrict_access %}
@@ -15,17 +15,22 @@
 {% set can_restrict_form = Resource.SITE.allowed(Action.PERMISSIONS) %}
 
 {% macro save() %}
-  <button class="{{ styles.nav.button }}"
+  <button class="{{ styles.builder.save }}"
           data-saved="true"
           data-role="save-form"
           data-kind="saved"
           type="button"
           aria-disabled="true"
-          aria-label="Save form"
-          title="Save form">
-    {{ render_icon("builder.saved", "icon-2xl text-kind-default", "saved") }}
-    {{ render_icon("builder.unsaved", "icon-2xl text-kind-default", "unsaved") }}
-    {{ render_icon("spinner", "icon-2xl text-kind-default") }}
+          aria-label="All changes saved"
+          title="All changes saved">
+    <span class="builder-save-icon" aria-hidden="true">
+      {{ render_icon("builder.saved", "", "saved") }}
+      {{ render_icon("builder.unsaved", "", "unsaved") }}
+      {{ render_icon("spinner", "") }}
+    </span>
+    <span class="builder-save-label" data-state="saved">Saved</span>
+    <span class="builder-save-label" data-state="unsaved">Save</span>
+    <span class="builder-save-label" data-state="saving">Saving…</span>
   </button>
 {% endmacro %}
 
@@ -58,13 +63,22 @@
 {% endmacro %}
 
 {% macro header() %}
-  <div class="{{ styles.builder.header.model }}">
-    <h2 class="flex flex-row items-center gap-2">
-      {{ render_icon((form.form_type), "icon-xl text-kind-default", form.form_type) }}
-      <div data-menu-anchor class="{{ styles.entity.name.anchor }}">
+  <div class="{{ styles.builder.header.model }}" data-kind="form">
+    <h1 class="flex min-w-0 flex-1 flex-row items-center gap-2 text-xl font-semibold">
+      {%- if Resource.FORMS.allowed(Action.VIEW) -%}
+        <span class="{{ styles.entity.name.parent }} shrink-0">
+          <a href="{{ url_for('forms.form_index') }}"
+             data-kind="form"
+             class="{{ styles.link.default }}">Forms</a>
+          {{- name_separator() -}}
+        </span>
+      {%- endif -%}
+      {{ render_icon((form.form_type), "icon-lg text-kind-default shrink-0", form.form_type) }}
+      <span data-menu-anchor class="{{ styles.entity.name.anchor }} inline-flex min-w-0 items-center">
         <span id="form-name-display"
               data-role="title"
-              class="truncate">{{ form.name }}</span>
+              {% if can_edit_form %}title="Click to rename form"{% endif %}
+              class="truncate {{ 'cursor-text rounded px-1 -mx-1 hover:bg-base-bg' if can_edit_form }}">{{ form.name }}</span>
         <input id="form-name-input"
                type="text"
                value="{{ form.name }}"
@@ -88,34 +102,49 @@
             {% endif %}
           {% endcall %}
         {% endif %}
+      </span>
+    </h1>
+    <div class="{{ styles.builder.header.controls }}">
+      <div data-role="draft-history"
+           data-visible="true"
+           class="flex flex-row items-center gap-1.5">
+        <button type="button"
+                class="{{ styles.nav.button }} disabled:opacity-50"
+                data-role="undo-draft"
+                aria-label="Undo draft change"
+                title="Undo draft change"
+                disabled>{{ render_icon("undo") }}</button>
+        <button type="button"
+                class="{{ styles.nav.button }} disabled:opacity-50"
+                data-role="redo-draft"
+                aria-label="Redo draft change"
+                title="Redo draft change"
+                disabled>{{ render_icon("redo") }}</button>
       </div>
-    </h2>
-    <div class="flex flex-row items-center gap-2">
-      <div data-role="draft-history" data-visible="true" class="flex flex-row items-center gap-2">
-        <button type="button" class="{{ styles.nav.button }} disabled:opacity-50" data-role="undo-draft" aria-label="Undo draft change" title="Undo draft change" disabled>{{ render_icon("undo") }}</button>
-        <button type="button" class="{{ styles.nav.button }} disabled:opacity-50" data-role="redo-draft" aria-label="Redo draft change" title="Redo draft change" disabled>{{ render_icon("redo") }}</button>
-      </div>
-      <button id="preview-toggle"
-              class="{{ styles.builder.switch.container }} group/toggle"
-              role="switch"
-              type="button"
-              aria-checked="false"
-              data-active="false"
-              aria-label="Preview form"
-              title="Preview form">
-        <span aria-hidden="true" class="{{ styles.builder.switch.toggle }}"></span>
-      </button>
+      <label for="preview-toggle" class="{{ styles.builder.switch.label }}">
+        <span>Preview</span>
+        <button id="preview-toggle"
+                class="{{ styles.builder.switch.container }} group/toggle"
+                role="switch"
+                type="button"
+                aria-checked="false"
+                data-active="false"
+                aria-label="Preview form"
+                title="Preview form">
+          <span aria-hidden="true" class="{{ styles.builder.switch.toggle }}"></span>
+        </button>
+      </label>
       {% if can_edit_form %}{{ save() }}{% endif %}
     </div>
   </div>
   {% if not can_edit_form %}
-    <p data-role="readonly-notice" class="{{ styles.message }} mb-3">
+    <p data-role="readonly-notice" data-kind="form" class="{{ styles.message }} mt-3">
       <strong>Read-only mode.</strong> You can explore the builder and preview changes, but your changes won't be saved.
     </p>
   {% endif %}
   <p id="notification"
      data-visible="false"
-     class="sm:text-sm ml-2 italic pb-3 text-delete-default"></p>
+     class="sm:text-sm pt-2 italic text-delete-default"></p>
   <form id="schema-form"
         data-visible="false"
         lp-update
@@ -134,15 +163,85 @@
           data-controls="help"
           lp-help="{{ route }}"
           type="button"
-          data-kind="help">
+          data-kind="help"
+          aria-label="Help"
+          title="Help">
     {{ render_icon("help") }}
   </button>
+{% endmacro %}
+
+{% macro mobile_preview() %}
+  <div id="mobile-builder-preview"
+       data-role="mobile-preview"
+       data-kind="form"
+       class="mx-auto flex max-w-2xl flex-col gap-4 px-4 pt-4 pb-8 lg:hidden">
+    <div class="flex flex-col gap-2 border-b border-base-light/50 pb-3">
+      <h1 class="flex min-w-0 flex-wrap items-center gap-1.5 text-xl font-semibold text-base-dark">
+        {%- if Resource.FORMS.allowed(Action.VIEW) -%}
+          <span class="{{ styles.entity.name.parent }} shrink-0">
+            <a href="{{ url_for('forms.form_index') }}"
+               data-kind="form"
+               class="{{ styles.link.default }}">Forms</a>
+            {{- name_separator() -}}
+          </span>
+        {%- endif -%}
+        {{ render_icon((form.form_type), "icon-lg text-kind-default shrink-0", form.form_type) }}
+        <span class="min-w-0 break-words">{{ form.name }}</span>
+      </h1>
+      <div class="flex flex-wrap items-center gap-2 pt-1">
+        {% if Resource.FORMS.allowed(Action.VIEW) %}
+          <a href="{{ url_for('forms.form_index') }}"
+             data-kind="form"
+             class="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-base-light bg-white px-3 py-1.5 text-sm font-semibold text-base-dark shadow-xs hover:bg-base-bg">
+            {{ render_icon("form", "icon-sm text-kind-default", "form") }}
+            <span>Back to Forms</span>
+          </a>
+        {% endif %}
+        <a href="{{ url_for('home.home_page') }}"
+           data-kind="page"
+           class="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-base-light bg-white px-3 py-1.5 text-sm font-semibold text-base-dark shadow-xs hover:bg-base-bg">
+          {{ render_icon("home", "icon-sm text-kind-default", "page") }}
+          <span>Go to Home</span>
+        </a>
+      </div>
+    </div>
+    <div data-role="desktop-only-notice"
+         class="flex items-start gap-3 rounded-md border border-form-light/70 bg-form-bg/60 p-3.5 text-sm text-base-dark">
+      {{ render_icon("info", "icon-lg shrink-0 text-form-default mt-0.5") }}
+      <div class="min-w-0">
+        {% if can_edit_form %}
+          <p class="font-semibold text-base-dark">Editing is desktop-only</p>
+          <p class="mt-0.5 text-base-medium">
+            Showing a read-only preview of this form. Open this page on a larger screen to edit fields, settings, or conditions.
+          </p>
+        {% else %}
+          <p class="font-semibold text-base-dark">Read-only preview</p>
+          <p class="mt-0.5 text-base-medium">
+            Showing a read-only preview of this form.
+          </p>
+        {% endif %}
+      </div>
+    </div>
+    <section aria-label="Form preview"
+             class="rounded-md border border-base-light/60 bg-white p-4 shadow-xs">
+      {% if form.schema %}
+        <div id="mobile-preview-panel"
+             class="flex flex-col gap-5"
+             inert
+             aria-label="Read-only form preview"></div>
+      {% else %}
+        <p class="py-6 text-center text-sm italic text-base-medium">
+          This form does not have any fields yet.
+        </p>
+      {% endif %}
+    </section>
+  </div>
 {% endmacro %}
 
 {% macro main() %}
   {% if builder_draft is defined %}<script id="builder-draft" type="application/json">{{ builder_draft|tojson }}</script>{% endif %}
   {% if conversion_catalog is defined %}<script id="builder-conversions" type="application/json">{{ conversion_catalog|tojson }}</script>{% endif %}
-  {{ desktop('The form builder') }}
+  {{ mobile_preview() }}
   <div lp-view
        lp-entity
        data-kind="builder"
@@ -155,55 +254,69 @@
        data-description="{{ form.description }}"
        data-expanded="false"
        class="{{ styles.builder.view }}">
-    <section class="{{ styles.builder.sections.side }}" id="components-column">
-      <div class="{{ styles.builder.header.side }}">
-        <h2>Components</h2>
-        {{ help('form_components') }}
-      </div>
-      <div class="flex flex-col gap-3" id="components-panel"></div>
-    </section>
-    <section class="{{ styles.builder.sections.main }}"
-             id="main-column"
-             data-kind="form">
+    <div class="{{ styles.layout.view.header }}">
       {{ header() }}
-      <div id="preview-panel"
-           data-visible="false"
-           class="{{ styles.builder.panels.preview }}"></div>
-      <div id="default-panel"
-           class="{{ styles.builder.panels.default }} group/default"
-           data-visible="false"></div>
-      <div id="model-panel"
-           class="{{ styles.builder.panels.model }}"
-           data-visible="true"></div>
-      <div id="condition-panel"
-           class="{{ styles.builder.panels.default }} group/condition"
-           data-visible="false"></div>
-    </section>
-    <section class="{{ styles.builder.sections.side }}"
-             id="settings-column"
-             data-kind="form">
-      <div class="{{ styles.builder.header.side }}">
-        <h2>Settings</h2>
-        <div class="{{ styles.home.card.actions }}">
-          {{ help('form_settings') }}
-          {% if can_generate_form or can_restrict_form %}
-            <button type="button"
-                    class="{{ styles.toggle.container }}"
-                    data-role="form-settings"
-                    data-kind="{{ form.form_type }}"
-                    aria-label="Form settings"
-                    title="Form settings">
-              {{ render_icon("settings.page") }}
-            </button>
+    </div>
+    <div class="{{ styles.builder.workspace }}">
+      <section class="{{ styles.builder.sections.side }}" id="components-column">
+        <div class="{{ styles.builder.header.side }}">
+          <h2>Components</h2>
+          {{ help('form_components') }}
+        </div>
+        <div class="flex flex-col gap-2 pb-2" id="components-panel"></div>
+      </section>
+      <section class="{{ styles.builder.sections.main }}"
+               id="main-column"
+               data-kind="form">
+        <div class="{{ styles.builder.header.side }}">
+          <h2 class="group-data-[expanded=true]/builder:hidden">Fields</h2>
+          <h2 class="hidden group-data-[expanded=true]/builder:block">Preview</h2>
+        </div>
+        <div id="preview-panel"
+             data-visible="false"
+             class="{{ styles.builder.panels.preview }}"></div>
+        <div id="default-panel"
+             class="{{ styles.builder.panels.default }} group/default"
+             data-visible="false"></div>
+        <div id="model-panel"
+             class="{{ styles.builder.panels.model }}"
+             data-visible="true"></div>
+        <div id="condition-panel"
+             data-visible="false"
+             class="{{ styles.builder.panels.default }} group/condition"></div>
+      </section>
+      <section class="{{ styles.builder.sections.side }}"
+               id="settings-column"
+               data-kind="form">
+        <div class="{{ styles.builder.header.side }}">
+          <h2>Settings</h2>
+          <div class="{{ styles.home.card.actions }}">
+            {{ help('form_settings') }}
+            {% if can_generate_form or can_restrict_form %}
+              <button type="button"
+                      class="{{ styles.toggle.container }}"
+                      data-role="form-settings"
+                      data-kind="{{ form.form_type }}"
+                      aria-label="Form settings"
+                      title="Form settings">
+                {{ render_icon("settings.page") }}
+              </button>
+            {% endif %}
+          </div>
+        </div>
+        <div id="form-settings-panel" data-visible="true" class="flex flex-col">
+          {% if can_generate_form %}{{ generate() }}{% endif %}
+          {% if can_restrict_form %}{{ restrict_access(form) }}{% endif %}
+          {% if not can_generate_form and not can_restrict_form %}
+            <p data-role="empty-settings-prompt"
+               class="rounded-md border border-dashed border-base-light/60 bg-base-bg/40 px-4 py-6 text-center text-sm italic text-base-medium">
+              Select a field to inspect its settings.
+            </p>
           {% endif %}
         </div>
-      </div>
-      <div id="form-settings-panel" data-visible="true" class="flex flex-col">
-        {% if can_generate_form %}{{ generate() }}{% endif %}
-        {% if can_restrict_form %}{{ restrict_access(form) }}{% endif %}
-      </div>
-      <div id="settings-panel" class="flex flex-col gap-3" data-visible="false"></div>
-    </section>
+        <div id="settings-panel" class="flex flex-col gap-3" data-visible="false"></div>
+      </section>
+    </div>
   </div>
 {% endmacro %}
 

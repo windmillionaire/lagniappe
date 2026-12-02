@@ -1,19 +1,72 @@
-{% macro preview_tab(file) %}
+{% import 'controls.html' as controls %}
+
+{% macro file_visibility_settings(file, public_context) %}
+  {% set default_preview_widget = 'PDFPreview' if file.mimetype == 'application/pdf' else 'FilePreview' %}
+  <form data-widget="DocumentSettings"
+        lp-update
+        data-entity-label="file"
+        data-directory-default-label="Public Files"
+        data-title="Public File"
+        data-help="document_settings"
+        data-close="preview:{{ default_preview_widget }}"
+        data-visible="false"
+        data-controls="true"
+        {% if file.is_public %}data-url="{{ url_for('files.public', public_id=file.public_id) }}"{% endif %}
+        data-public-settings='{{ public_context.settings|tojson }}'
+        data-preview-images='{{ public_context.images|tojson }}'
+        data-directory-categories='{{ public_context.directory_categories|tojson }}'
+        data-site-indexing="{{ public_context.site_indexing|yesno }}"
+        data-site-image="{{ public_context.site_image }}"
+        data-route="{{ url_for('files.visibility', key=file.urlsafe_key) }}"
+        class="{{ styles.form.default }}">
+    {{ controls.edited_marker(url_for('files.visibility', key=file.urlsafe_key)) }}
+    <button type="submit" class="{{ styles.button.submit }}"></button>
+  </form>
+{% endmacro %}
+
+{% macro preview_tab(file, public_context=None) %}
   {% set file_asset = file.properties.file.value %}
+  {% set default_preview_widget = 'PDFPreview' if file.mimetype == 'application/pdf' else 'FilePreview' %}
   <div id="preview"
        lp-component
        data-title="Preview"
        data-visible="false"
        data-tab="true"
-       data-default="{{ 'PDFPreview' if file.mimetype == 'application/pdf' else 'FilePreview' }}"
+       data-fullscreen="false"
+       data-default="{{ default_preview_widget }}"
        data-kind="file">
-    {% if file.mimetype == 'application/pdf' %}
+    {% if public_context %}{{ file_visibility_settings(file, public_context) }}{% endif %}
+    <div data-role="preview-fullscreen-bar"
+         class="hidden shrink-0 items-center justify-between gap-3 border-b border-base-light/50 bg-white px-4 py-2.5 sm:px-6">
+      <span class="min-w-0 truncate text-sm font-semibold text-base-dark">{{ file.name }}</span>
+      <button type="button"
+              data-role="preview-expand"
+              data-kind="file"
+              data-active="true"
+              aria-pressed="true"
+              aria-label="Exit fullscreen preview"
+              title="Exit fullscreen preview"
+              class="{{ styles.toggle.tabAction }}">
+        {{ render_icon("minimize") }}
+        <span>Exit</span>
+      </button>
+    </div>
+    {% if file.is_artifact %}
+      <iframe data-widget="FilePreview"
+              data-visible="false"
+              src="{{ url_for('files.artifact_preview', key=file.urlsafe_key) }}"
+              sandbox="allow-scripts allow-forms allow-downloads"
+              referrerpolicy="no-referrer"
+              title="{{ file.name }}"
+              loading="lazy"
+              class="block h-[75vh] min-h-96 w-full border-t border-base-light/50 sm:rounded-b-lg"></iframe>
+    {% elif file.mimetype == 'application/pdf' %}
       <div data-widget="PDFPreview"
            data-visible="false"
            data-url="{{ file.preview }}"
            data-size="{{ file_asset.size if file_asset and file_asset.size is not none else '' }}"
            data-filename="{{ file.filename }}"
-           class="relative flex h-[75vh] max-h-[calc(100dvh-10rem)] min-h-96 flex-col overflow-hidden bg-base-light/20">
+           class="relative flex h-[75vh] max-h-[calc(100dvh-10rem)] min-h-96 flex-col overflow-hidden border-t border-base-light/50 bg-base-light/20 sm:rounded-b-lg">
         <div data-role="pdf-status"
              data-visible="false"
              class="absolute inset-0 z-10 flex items-center justify-center bg-base-light/20 p-6"></div>
@@ -30,7 +83,7 @@
         </div>
       </div>
     {% else %}
-      <div class="p-4 sm:p-6 border-t border-base-light/50 overflow-y-auto">
+      <div class="p-4 sm:p-6 border-t border-base-light/50 overflow-y-auto has-[>[data-visible=false]]:hidden">
         {% if file.mimetype.startswith('video/') %}
           <video data-widget="FilePreview"
                  data-visible="false"

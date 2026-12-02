@@ -1,0 +1,799 @@
+"""Unit tests for personal AI Automations, scheduling, Places Nearby, and settlement."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import Mock
+from zoneinfo import ZoneInfo
+
+from google.cloud.datastore import Entity as DatastoreEntity, Key
+import pytest
+
+from lagniappe.core.definitions import AI
+from lagniappe.core.entities.automation import Automation
+from lagniappe.core.properties.automation import (
+    normalize_delivery,
+    normalize_execution_mode,
+    normalize_inputs,
+    normalize_schedule,
+)
+from lagniappe.core.tools.ai import automations as ai_automations
+from lagniappe.core.tools.ai.automations import _normalize_draft, draft_automation
+from lagniappe.core.tools.ai.core import GenAI
+from lagniappe.core.tools.automations import completion as automation_completion
+from lagniappe.core.tools.automations import scheduler as automation_scheduler
+from lagniappe.core.tools.email.automations import build_automation_email
+from lagniappe.core.tools.http.models import OutboundResult, OutboundStatus
+from lagniappe.core.tools.services import places as places_service
+
+
+pytestmark = pytest.mark.unit
+
+
+def _make_automation(
+    *,
+    trigger: str = "daily",
+    schedule: dict[str, object] | None = None,
+    enabled: bool = True,
+    execution_mode: str = "review",
+    inputs: dict[str, object] | None = None,
+    delivery: dict[str, bool] | None = None,
+) -> Automation:
+    row = DatastoreEntity(Key("automations", 42, project="test-project"))
+    row["type"] = "automation"
+    item = Automation(row)
+    item.kind = "automation"
+    item.name = "Morning overdue check"
+    item.prompt = "Summarize overdue tasks."
+    item.trigger = trigger
+    item.schedule = normalize_schedule(schedule or {"time": "08:00"}, trigger=trigger)
+    item.inputs = normalize_inputs(inputs)
+    item.execution_mode = normalize_execution_mode(execution_mode)
+    item.delivery = normalize_delivery(delivery)
+    item.enabled = enabled
+    item.schedule_generation = 1
+    item.last_status = "idle"
+    item.consecutive_failures = 0
+    return item
+
+
+def test_schedule_labels_and_normalization():
+    daily = _make_automation(trigger="daily", schedule={"time": "08:30"})
+    assert daily.schedule_label == "Daily · 8:30 AM"
+
+    weekdays = _make_automation(
+        trigger="weekly",
+        schedule={"time": "17:05", "weekdays": [0, 1, 2, 3, 4]},
+    )
+    assert weekdays.schedule_label == "Weekdays · 5:05 PM"
+
+    monthly_last = _make_automation(
+        trigger="monthly",
+        schedule={"time": "09:00", "last_day_of_month": True},
+    )
+    assert monthly_last.schedule_label == "Last day of month · 9:00 AM"
+
+    manual = _make_automation(trigger="manual")
+    assert manual.schedule_label == "Manual"
+
+
+def test_compute_next_run_at_daily_weekly_monthly_and_dst():
+    tz = ZoneInfo("America/Los_Angeles")
+
+    # Daily before 8:00 AM local -> fires same day
+    daily = _make_automation(trigger="daily", schedule={"time": "08:00"})
+    now_before = datetime(2026, 6, 10, 14, 30, tzinfo=UTC)  # 7:30 AM PDT
+    next_run = automation_scheduler.compute_next_run_at(daily, tz, now=now_before)
+    assert next_run == datetime(2026, 6, 10, 15, 0, tzinfo=UTC)
+
+    # Daily after 8:00 AM local -> fires next day
+    now_after = datetime(2026, 6, 10, 15, 1, tzinfo=UTC)  # 8:01 AM PDT
+    next_run_tomorrow = automation_scheduler.compute_next_run_at(daily, tz, now=now_after)
+    assert next_run_tomorrow == datetime(2026, 6, 11, 15, 0, tzinfo=UTC)
+
+    # Weekly on Mondays (0) and Thursdays (3); 2026-06-10 is Wednesday (2)
+    weekly = _make_automation(
+        trigger="weekly", schedule={"time": "09:00", "weekdays": [0, 3]}
+    )
+    next_weekly = automation_scheduler.compute_next_run_at(weekly, tz, now=now_after)
+    assert next_weekly == datetime(2026, 6, 11, 16, 0, tzinfo=UTC)  # Thursday 9am PDT
+
+    # Monthly last day of February (non-leap year 2026 -> Feb 28)
+    monthly = _make_automation(
+        trigger="monthly", schedule={"time": "10:00", "last_day_of_month": True}
+    )
+    feb_start = datetime(2026, 2, 1, 12, 0, tzinfo=UTC)
+    next_feb = automation_scheduler.compute_next_run_at(monthly, tz, now=feb_start)
+    assert next_feb == datetime(2026, 2, 28, 18, 0, tzinfo=UTC)  # 10am PST
+
+    # DST transition (2026-03-08 America/Los_Angeles springs forward PST -> PDT)
+    before_dst = datetime(2026, 3, 7, 17, 0, tzinfo=UTC)  # 9am PST (after 8am)
+    next_dst = automation_scheduler.compute_next_run_at(daily, tz, now=before_dst)
+    assert next_dst == datetime(2026, 3, 8, 15, 0, tzinfo=UTC)  # 8am PDT (UTC-7)
+
+
+def test_schedule_next_task_uses_hop_when_beyond_29_days(monkeypatch):
+    monthly = _make_automation(
+        trigger="monthly", schedule={"time": "08:00", "last_day_of_month": True}
+    )
+    user = SimpleNamespace(key="user-1", timezone="UTC")
+    enqueued = []
+
+    def fake_create_task(endpoint, payload, **kwargs):
+        enqueued.append((endpoint, payload, kwargs))
+        return "projects/p/locations/l/queues/q/tasks/t1"
+
+    monkeypatch.setattr(
+        automation_scheduler, "user_timezone", lambda _u: ZoneInfo("UTC")
+    )
+    monkeypatch.setattr(automation_scheduler, "origin", lambda: "https://app.test")
+    monkeypatch.setattr(automation_scheduler.task_queue, "create_task", fake_create_task)
+
+    now = datetime(2026, 1, 1, 9, 0, tzinfo=UTC)  # 30 days until Jan 31 08:00 UTC
+    next_run, task_name = automation_scheduler.schedule_next_task(
+        monthly, user, now=now
+    )
+    assert next_run == datetime(2026, 1, 31, 8, 0, tzinfo=UTC)
+    assert task_name == "projects/p/locations/l/queues/q/tasks/t1"
+    assert len(enqueued) == 1
+    _, payload, kwargs = enqueued[0]
+    assert payload["is_hop"] is True
+    assert kwargs["schedule_at"] == datetime(2026, 1, 26, 9, 0, tzinfo=UTC)
+
+
+def test_normalize_draft_enforces_entitlements_and_schedule_input_rules(monkeypatch):
+    monkeypatch.setattr(
+        "lagniappe.core.tools.ai.automations.automation_email_available",
+        lambda: False,
+    )
+    monkeypatch.setattr(
+        "lagniappe.core.tools.ai.automations.can_auto_execute_onsite_plan",
+        lambda _u: False,
+    )
+    ask_only_user = SimpleNamespace(access=lambda tier: tier == AI.ASK)
+
+    draft = _normalize_draft(
+        {
+            "title": "Daily place logger",
+            "prompt": "Log where I am.",
+            "trigger": "daily",
+            "schedule": {"time": "08:00"},
+            "inputs": {"types": ["location"]},
+            "execution_mode": "auto_execute",
+            "delivery": {"notify": False, "email_self": True, "skip_if_empty": True},
+            "unsupported_requests": ["SMS alerts are not supported."],
+        },
+        ask_only_user,
+        fallback_request="Log where I am every day and email me",
+    )
+    assert draft["inputs"] == {
+        "types": [],
+        "text_placeholder": "",
+        "keep_voice_file": False,
+    }
+    assert draft["execution_mode"] == "answer_only"
+    assert draft["delivery"] == {
+        "notify": True,
+        "email_self": False,
+        "skip_if_empty": True,
+    }
+    warnings = draft["unsupported_requests"]
+    assert isinstance(warnings, list)
+    assert len(warnings) >= 3
+
+
+def test_search_nearby_places_parses_and_computes_distance(monkeypatch):
+    body = (
+        b'{"places": [{"id": "p1", "displayName": {"text": "Tartine Manufactory"}, '
+        b'"formattedAddress": "595 Alabama St, San Francisco, CA", '
+        b'"primaryTypeDisplayName": {"text": "Bakery"}, '
+        b'"location": {"latitude": 37.7614, "longitude": -122.4117}, '
+        b'"websiteUri": "https://tartinebakery.com"}]}'
+    )
+    monkeypatch.setattr(places_service, "get_places_access_token", lambda: "tok")
+    monkeypatch.setattr(
+        places_service,
+        "request_trusted_content",
+        lambda *args, **kwargs: OutboundResult(
+            status=OutboundStatus.OK,
+            body=body,
+            http_status=200,
+            media_type="application/json",
+            size=len(body),
+            final_url="https://places.googleapis.com/v1/places:searchNearby",
+        ),
+    )
+    results = places_service.search_nearby_places(37.7615, -122.4117)
+    assert len(results) == 1
+    assert results[0]["name"] == "Tartine Manufactory"
+    assert results[0]["primary_type"] == "Bakery"
+    assert isinstance(results[0]["distance_m"], int)
+    assert 0 <= results[0]["distance_m"] <= 25
+
+
+def test_skip_if_empty_sentinel_strips_marker_and_skips_delivery(monkeypatch):
+    automation = _make_automation(
+        trigger="daily",
+        execution_mode="answer_only",
+        delivery={"notify": True, "email_self": True, "skip_if_empty": True},
+    )
+    user = SimpleNamespace(key="user-key", email="me@example.test")
+    report = SimpleNamespace(
+        urlsafe_key="rep-1",
+        origin="automation",
+        status="complete",
+        summary="[NOTHING_TO_REPORT] No overdue tasks.",
+        proposal={
+            "summary": "[NOTHING_TO_REPORT] No overdue tasks.",
+            "answer_markdown": "[NOTHING_TO_REPORT] You have no overdue tasks today.",
+            "actions": [],
+        },
+        automation_manifest={},
+        db={},
+        error=None,
+    )
+
+    monkeypatch.setattr(
+        automation_completion,
+        "_resolve_owner_and_automation",
+        lambda _r: (automation, user),
+    )
+    monkeypatch.setattr(automation_completion.Entities, "save_root", Mock())
+    monkeypatch.setattr(automation_completion, "prune_automation_history", Mock())
+    email_mock = Mock(return_value=True)
+    notify_mock = Mock()
+    monkeypatch.setattr(automation_completion, "send_automation_email", email_mock)
+    monkeypatch.setattr(
+        automation_completion.notification_service,
+        "create_ordinary_notification",
+        notify_mock,
+    )
+
+    automation_completion.on_report_settled(report)
+    assert automation.last_status == "skipped"
+    assert report.automation_manifest["skipped_empty"] is True
+    assert "[NOTHING_TO_REPORT]" not in report.proposal["answer_markdown"]
+    email_mock.assert_not_called()
+    notify_mock.assert_not_called()
+
+
+def test_skip_if_empty_strips_sentinel_from_rendered_answer_html_and_persists_process(
+    monkeypatch,
+):
+    automation = _make_automation(
+        trigger="manual",
+        execution_mode="answer_only",
+        delivery={"notify": True, "email_self": False, "skip_if_empty": True},
+    )
+    user = SimpleNamespace(key="user-key", email="me@example.test")
+    report = SimpleNamespace(
+        urlsafe_key="rep-html-1",
+        origin="automation",
+        status="complete",
+        summary="Only filler speech in the voice recording.",
+        proposal={
+            "summary": "Only filler speech in the voice recording.",
+            "answer_html": "<p>[NOTHING_TO_REPORT]</p><p>No actionable task found.</p>",
+            "actions": [],
+        },
+        automation_manifest={},
+        db={},
+        error=None,
+    )
+
+    monkeypatch.setattr(
+        automation_completion,
+        "_resolve_owner_and_automation",
+        lambda _r: (automation, user),
+    )
+    save_root_mock = Mock()
+    monkeypatch.setattr(automation_completion.Entities, "save_root", save_root_mock)
+    monkeypatch.setattr(automation_completion.Entities, "touch", Mock())
+    monkeypatch.setattr(automation_completion, "prune_automation_history", Mock())
+    notify_mock = Mock()
+    monkeypatch.setattr(
+        automation_completion.notification_service,
+        "create_ordinary_notification",
+        notify_mock,
+    )
+
+    automation_completion.on_report_settled(report)
+    assert automation.last_status == "skipped"
+    assert report.automation_manifest["skipped_empty"] is True
+    assert "[NOTHING_TO_REPORT]" not in report.proposal["answer_html"]
+    assert "<p>No actionable task found.</p>" in report.proposal["answer_html"]
+    notify_mock.assert_not_called()
+    report_save_call = next(
+        call for call in save_root_mock.call_args_list if call.args[0] is report
+    )
+    assert "process" in report_save_call.kwargs["property_mask"]
+    assert "automation_manifest" in report_save_call.kwargs["property_mask"]
+
+
+def test_clear_automation_history_deletes_needs_review_and_preserves_running(monkeypatch):
+    from lagniappe.core.tools.automations import runner as automation_runner
+
+    automation = _make_automation()
+    automation.last_status = "needs_review"
+    automation.last_report_key = "rep-ready"
+    reports = [
+        SimpleNamespace(
+            entity_kind="report", urlsafe_key="rep-running", status="running", pending=True
+        ),
+        SimpleNamespace(
+            entity_kind="report", urlsafe_key="rep-ready", status="ready", pending=False
+        ),
+        SimpleNamespace(
+            entity_kind="report", urlsafe_key="rep-done", status="complete", pending=False
+        ),
+    ]
+    monkeypatch.setattr(
+        automation_runner.database_automations,
+        "all_automation_reports",
+        lambda _k: reports,
+    )
+    monkeypatch.setattr(
+        automation_runner.Entities,
+        "fetch",
+        lambda *args, **_kw: list(args),
+    )
+    from lagniappe.core.tools.database import agent_api as agent_api_store
+
+    deleted_keys: list[str] = []
+    monkeypatch.setattr(
+        automation_runner,
+        "delete_report_record",
+        lambda rep: (
+            deleted_keys.append(rep.urlsafe_key)
+            or agent_api_store.PLAN_OPERATION_COMMITTED
+        ),
+    )
+    monkeypatch.setattr(automation_runner.Entities, "save_root", Mock())
+
+    deleted = automation_runner.clear_automation_history(automation)
+    assert deleted == 2
+    assert deleted_keys == ["rep-ready", "rep-done"]
+    assert automation.last_status == "idle"
+    assert automation.last_report_key is None
+
+
+def test_consecutive_failures_auto_pauses_scheduled_automation(monkeypatch):
+    automation = _make_automation(trigger="daily", enabled=True)
+    automation.consecutive_failures = 2
+    automation.scheduled_task_name = "projects/p/locations/l/queues/q/tasks/next"
+    user = SimpleNamespace(key="user-key", email="me@example.test")
+    report = SimpleNamespace(
+        urlsafe_key="rep-fail-3",
+        origin="automation",
+        status="failed",
+        automation_manifest={},
+        db={},
+    )
+
+    monkeypatch.setattr(
+        automation_completion,
+        "_resolve_owner_and_automation",
+        lambda _r: (automation, user),
+    )
+    monkeypatch.setattr(automation_completion.Entities, "save_root", Mock())
+    monkeypatch.setattr(automation_completion, "prune_automation_history", Mock())
+    cancel_mock = Mock()
+    notify_mock = Mock()
+    monkeypatch.setattr(
+        automation_completion.automation_scheduler, "cancel_scheduled_task", cancel_mock
+    )
+    monkeypatch.setattr(
+        automation_completion.notification_service,
+        "create_ordinary_notification",
+        notify_mock,
+    )
+
+    automation_completion.on_report_failed(report, "Provider timeout")
+    assert automation.enabled is False
+    assert automation.consecutive_failures == 3
+    assert automation.last_status == "failed"
+    assert automation.scheduled_task_name is None
+    cancel_mock.assert_called_once_with("projects/p/locations/l/queues/q/tasks/next")
+    notify_mock.assert_called_once()
+
+
+def test_prune_automation_history_preserves_needs_review_runs(monkeypatch):
+    automation = _make_automation()
+    fake_reports = []
+    # 22 completed runs + 1 ready (Needs review) run at the oldest position
+    for idx in range(22):
+        fake_reports.append(
+            SimpleNamespace(
+                entity_kind="report",
+                urlsafe_key=f"done-{idx}",
+                status="complete",
+                pending=False,
+            )
+        )
+    fake_reports.append(
+        SimpleNamespace(
+            entity_kind="report",
+            urlsafe_key="review-oldest",
+            status="ready",
+            pending=False,
+        )
+    )
+    monkeypatch.setattr(
+        automation_completion.database_automations,
+        "all_automation_reports",
+        lambda _k: fake_reports,
+    )
+    monkeypatch.setattr(
+        automation_completion.Entities,
+        "fetch",
+        lambda *rows, request: list(rows),
+    )
+    from lagniappe.core.tools.database import agent_api as agent_api_store
+
+    deleted_keys = []
+
+    def fake_delete(rep):
+        deleted_keys.append(rep.urlsafe_key)
+        return agent_api_store.PLAN_OPERATION_COMMITTED
+
+    monkeypatch.setattr(automation_completion, "delete_report_record", fake_delete)
+
+    count = automation_completion.prune_automation_history(automation, keep=20)
+    assert count == 2
+    assert deleted_keys == ["done-20", "done-21"]
+    assert "review-oldest" not in deleted_keys
+
+
+def test_build_automation_email_renders_links_and_summary():
+    automation = _make_automation()
+    report = SimpleNamespace(
+        urlsafe_key="rep-email",
+        status="complete",
+        summary="3 overdue tasks.",
+        proposal={
+            "summary": "3 overdue tasks.",
+            "answer_markdown": "- Replace HVAC filter\n- Renew registration",
+        },
+        result={
+            "actions": [
+                {
+                    "status": "complete",
+                    "target_name": "HVAC Filter",
+                    "url": "/tasks/t-1",
+                }
+            ]
+        },
+    )
+    subject, text_body, html_body = build_automation_email(
+        automation, report, base_url="https://lagniappe.example"
+    )
+    assert "Morning overdue check" in subject
+    assert "Replace HVAC filter" in text_body
+    assert "https://lagniappe.example/tasks/t-1" in text_body
+    assert "https://lagniappe.example/tools/reports/rep-email" in html_body
+
+
+def test_draft_automation_requests_uppercase_json_for_genai_cleanup(monkeypatch):
+    user = SimpleNamespace(
+        access=lambda perm: perm in (AI.ASK, AI.CREATE),
+        allow_auto_execute=True,
+    )
+    monkeypatch.setattr(ai_automations, "_compact_inventory", lambda _u: "{}")
+    monkeypatch.setattr(ai_automations, "can_auto_execute_onsite_plan", lambda _u: True)
+    monkeypatch.setattr(ai_automations, "automation_email_available", lambda: False)
+
+    captured_prompts = []
+
+    def fake_generate(prompt):
+        captured_prompts.append(prompt)
+        output_type = prompt.output_format["type"] if prompt.output_format else None
+        raw_json = (
+            '{"title": "Log current place", '
+            '"prompt": "Add a page about where I am now.", '
+            '"trigger": "manual", '
+            '"schedule": {}, '
+            '"inputs": {"types": ["location"]}, '
+            '"execution_mode": "auto_execute", '
+            '"delivery": {"notify": true, "email_self": false, "skip_if_empty": false}, '
+            '"unsupported_requests": []}'
+        )
+        return GenAI.cleanup(raw_json, output_type)
+
+    monkeypatch.setattr(ai_automations.ai_model, "generate_content", fake_generate)
+
+    draft = draft_automation("using my location, add a page about where I am now", user)
+    assert len(captured_prompts) == 1
+    assert captured_prompts[0].output_format["type"] == "JSON"
+    assert draft["name"] == "Log current place"
+    assert draft["inputs"]["types"] == ["location"]
+
+
+def test_automation_required_uses_owner_hash():
+    automation = _make_automation()
+    owner = SimpleNamespace(
+        key=Key("users", 99, project="test-project"),
+        hash="owner-hash-99",
+    )
+    automation.user = owner
+    assert automation.required == ["owner-hash-99"]
+    automation.properties["requires"].update()
+    assert automation.db["requires"] == ["owner-hash-99"]
+
+
+def test_scheduled_automation_allows_auto_execute_when_onsite_auto_execute_enabled(
+    monkeypatch,
+):
+    from lagniappe.core.tools.automations import runner as automation_runner
+
+    monkeypatch.setattr(
+        "lagniappe.core.tools.ai.automations.can_auto_execute_onsite_plan",
+        lambda _u: True,
+    )
+    monkeypatch.setattr(
+        "lagniappe.core.tools.automations.runner.can_auto_execute_onsite_plan",
+        lambda _u: True,
+    )
+    create_user = SimpleNamespace(
+        access=lambda tier: tier in (AI.ASK, AI.CREATE),
+        allow_auto_execute=False,
+    )
+    draft = _normalize_draft(
+        {
+            "title": "Daily 11:20 Home Note",
+            "prompt": "Add a Home note with the current time.",
+            "trigger": "daily",
+            "schedule": {"time": "11:20"},
+            "inputs": {"types": []},
+            "execution_mode": "auto_execute",
+            "delivery": {"notify": True, "email_self": False, "skip_if_empty": False},
+        },
+        create_user,
+        fallback_request="Daily 11:20 Home Note",
+    )
+    assert draft["execution_mode"] == "auto_execute"
+
+    automation = _make_automation(trigger="daily", execution_mode="auto_execute")
+    should_run, reason = automation_runner._resolve_auto_execute(
+        automation, create_user, trigger_source="scheduled"
+    )
+    assert should_run is True
+    assert reason is None
+
+
+def test_search_nearby_places_filters_public_types_with_unfiltered_fallback(monkeypatch):
+    seen_bodies: list[dict[str, object]] = []
+
+    def fake_request(method, endpoint, *, data=None, **_kwargs):
+        seen_bodies.append(dict(data or {}))
+        if len(seen_bodies) == 1:
+            return {"places": []}
+        return {
+            "places": [
+                {
+                    "id": "fallback-1",
+                    "displayName": {"text": "Lakeside Office"},
+                    "formattedAddress": "1901 Harrison St, Oakland, CA",
+                    "location": {"latitude": 37.806, "longitude": -122.265},
+                }
+            ]
+        }
+
+    monkeypatch.setattr(places_service, "_request_places_json", fake_request)
+    results = places_service.search_nearby_places(37.806, -122.265)
+    assert len(seen_bodies) == 2
+    assert "includedTypes" in seen_bodies[0]
+    assert "park" in seen_bodies[0]["includedTypes"]
+    assert "includedTypes" not in seen_bodies[1]
+    assert results[0]["name"] == "Lakeside Office"
+
+
+def test_delete_automation_run_commits_and_recalculates_last_status(monkeypatch):
+    import json
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.automations import runner as automation_runner
+    from lagniappe.core.tools.database import agent_api as agent_api_store
+
+    automation = _make_automation()
+    automation.last_status = "needs_review"
+
+    report_ds_key = Key("automation", 1, "activity", 10, project="test-project")
+    raw = DatastoreEntity(key=report_ds_key)
+    raw.update(
+        {
+            "type": "report",
+            "name": "Voice Note",
+            "origin": "automation",
+            "parent": automation.key,
+            "process": json.dumps({"report": {"status": "ready"}}),
+        }
+    )
+    report = Entities.REPORT(raw)
+    report_key = report.urlsafe_key
+    automation.last_report_key = report_key
+
+    monkeypatch.setattr(
+        automation_runner.Entities,
+        "fetch_one",
+        lambda _k, **_kw: report,
+    )
+    monkeypatch.setattr(
+        automation_runner,
+        "delete_report_record",
+        lambda _r: agent_api_store.PLAN_OPERATION_COMMITTED,
+    )
+    monkeypatch.setattr(
+        automation_runner.database_automations,
+        "automation_reports",
+        lambda _k, limit=5: SimpleNamespace(results=[]),
+    )
+    monkeypatch.setattr(automation_runner.Entities, "fetch", lambda *a, **_kw: [])
+    monkeypatch.setattr(automation_runner.Entities, "save_root", Mock())
+
+    assert automation_runner.delete_automation_run(automation, report_key) is True
+    assert automation.last_status == "idle"
+    assert automation.last_report_key is None
+
+
+def test_skip_if_empty_serializes_stripped_answer_html_into_db_process(monkeypatch):
+    import json
+    from google.cloud.datastore import Entity as DatastoreEntity
+    from lagniappe.core.entities import Entities
+
+    automation = _make_automation(
+        trigger="manual",
+        execution_mode="answer_only",
+        delivery={"notify": True, "email_self": True, "skip_if_empty": True},
+    )
+    user = SimpleNamespace(key="user-key", email="me@example.test")
+    report_ds_key = Key("automation", 1, "activity", 99, project="test-project")
+    raw = DatastoreEntity(key=report_ds_key)
+    raw.update(
+        {
+            "type": "report",
+            "name": "Check Tasks",
+            "origin": "automation",
+            "parent": automation.key,
+            "process": json.dumps(
+                {
+                    "report": {
+                        "status": "complete",
+                        "summary": "[NOTHING_TO_REPORT] No tasks found.",
+                        "proposal": {
+                            "summary": "[NOTHING_TO_REPORT] No tasks found.",
+                            "answer_html": "<p>[NOTHING_TO_REPORT] No open tasks found.</p>",
+                            "actions": [],
+                        },
+                    }
+                }
+            ),
+        }
+    )
+    report = Entities.REPORT(raw)
+
+    monkeypatch.setattr(
+        automation_completion,
+        "_resolve_owner_and_automation",
+        lambda _r: (automation, user),
+    )
+    monkeypatch.setattr(automation_completion.Entities, "save_root", Mock())
+    monkeypatch.setattr(automation_completion.Entities, "touch", Mock())
+    monkeypatch.setattr(automation_completion, "prune_automation_history", Mock())
+    notify_mock = Mock()
+    monkeypatch.setattr(
+        automation_completion.notification_service,
+        "create_ordinary_notification",
+        notify_mock,
+    )
+
+    automation_completion.on_report_settled(report)
+    stored_process = json.loads(str(report.db["process"]))
+    assert "[NOTHING_TO_REPORT]" not in stored_process["report"]["proposal"]["answer_html"]
+    assert "No open tasks found." in stored_process["report"]["proposal"]["answer_html"]
+    notify_mock.assert_not_called()
+
+
+def test_report_adapter_suppresses_deferred_notification_for_automations():
+    from lagniappe.core.definitions import DeferredJobSpec, DeferredJobType
+    from lagniappe.core.tools.deferred_jobs.adapters.reports import AIReportAdapter
+
+    adapter = AIReportAdapter()
+    user = SimpleNamespace(key="user-key")
+    auto_spec = DeferredJobSpec(
+        job_type=DeferredJobType.REPORT_AI,
+        actor=user,
+        inputs={"report": SimpleNamespace(origin="automation")},
+    )
+    web_spec = DeferredJobSpec(
+        job_type=DeferredJobType.REPORT_AI,
+        actor=user,
+        inputs={"report": SimpleNamespace(origin="web")},
+    )
+    assert adapter.notification_policy_for(auto_spec) == "none"
+    assert adapter.notification_policy_for(web_spec) == "pending"
+
+
+def test_build_automation_email_includes_created_note_bodies():
+    automation = _make_automation()
+    report = SimpleNamespace(
+        urlsafe_key="rep-note-email",
+        status="complete",
+        summary="Created a Home note.",
+        proposal={
+            "summary": "Created a Home note.",
+            "answer_html": "<p>Created a Home note.</p>",
+        },
+        result={
+            "actions": [
+                {
+                    "type": "create_note",
+                    "status": "complete",
+                    "body": "Daily Home Note — 1:40 PM PST",
+                }
+            ]
+        },
+    )
+    _subject, text_body, html_body = build_automation_email(
+        automation, report, base_url="https://lagniappe.example"
+    )
+    assert "Notes created:" in text_body
+    assert "Daily Home Note — 1:40 PM PST" in text_body
+    assert "Notes created" in html_body
+    assert "Daily Home Note — 1:40 PM PST" in html_body
+
+
+def test_search_nearby_places_text_query_uses_search_text_and_allowlist_drops_generic_store(
+    monkeypatch,
+):
+    from lagniappe.core.tools.services import places as places_service
+
+    assert "store" not in places_service.PUBLIC_NEARBY_PLACE_TYPES
+    assert "convenience_store" in places_service.PUBLIC_NEARBY_PLACE_TYPES
+    assert len(places_service.PUBLIC_NEARBY_PLACE_TYPES) <= 50
+
+    seen_calls: list[tuple[str, dict]] = []
+
+    def fake_request(_method, path, **kwargs):
+        seen_calls.append((path, dict(kwargs.get("data") or {})))
+        return {
+            "places": [
+                {
+                    "id": "p-corner",
+                    "displayName": {"text": "Webster Corner Market"},
+                    "formattedAddress": "1413 Webster St, Oakland, CA",
+                    "primaryTypeDisplayName": {"text": "Convenience Store"},
+                    "location": {"latitude": 37.8044, "longitude": -122.2711},
+                }
+            ]
+        }
+
+    monkeypatch.setattr(places_service, "_request_places_json", fake_request)
+    results = places_service.search_nearby_places(
+        37.8044, -122.2712, radius_meters=100.0, query="corner market"
+    )
+    assert len(seen_calls) == 1
+    path, body = seen_calls[0]
+    assert path == "v1/places:searchText"
+    assert body["textQuery"] == "corner market"
+    assert body["rankPreference"] == "DISTANCE"
+    assert body["locationBias"]["circle"]["radius"] == 250.0
+    assert "includedTypes" not in body
+    assert results[0]["name"] == "Webster Corner Market"
+
+
+def test_tool_reports_channel_resolves_reports_and_automation_fingerprints(monkeypatch):
+    from lagniappe.core.tools.database import utility as database_utility
+
+    monkeypatch.setattr(
+        database_utility,
+        "DATA",
+        SimpleNamespace(datastore=SimpleNamespace(key=lambda *parts: parts)),
+    )
+
+    assert database_utility.Fingerprint["report"].value == "reports"
+    assert database_utility.Fingerprint["reports"].value == "reports"
+    assert database_utility.Fingerprint["automation"].value == "reports"
+
+    keys = database_utility.site_fingerprint_keys(("/reports/index",))
+    assert keys == {"/reports/index": ("site", "reports")}

@@ -615,3 +615,315 @@ test("test_table_sorting_destroy_removes_controls_and_rejects_queued_toggles", a
 		replacement.destroy();
 	}
 });
+
+test("test_table_sorting_date_and_time_labels_and_mobile_status_states", async (t) => {
+	createBrowser(t);
+	const { TableSorting } = await esmock.strict(
+		"../../src/script/widgets/tables/sorting.ts",
+		{
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (commit) => {
+					commit();
+					return Promise.resolve();
+				},
+			},
+		},
+	);
+
+	document.body.innerHTML =
+		"<main><table><thead><tr>" +
+		'<th data-column="modified" data-ordering="date"><span data-role="title">Modified</span><button data-toggle="filter">Sort</button></th>' +
+		'<th data-column="start_time" data-ordering="time"><span data-role="title">Start</span><button data-toggle="filter">Sort</button></th>' +
+		'</tr><tr data-widget="TableSorting"></tr></thead><tbody>' +
+		'<tr data-key="old"><td data-column="modified" data-sort-value="100">Jan 1</td><td data-column="start_time" data-sort-value="60">09:00</td></tr>' +
+		'<tr data-key="new"><td data-column="modified" data-sort-value="200">Feb 1</td><td data-column="start_time" data-sort-value="120">10:00</td></tr>' +
+		"</tbody></table>" +
+		'<div id="mobile-controls">' +
+		'<div data-column="modified"><span data-role="sort-status" data-visible="false"></span><button data-toggle="filter" data-active="false" data-expanded="false" aria-expanded="false">Sort</button></div>' +
+		'<div data-column="start_time"><span data-role="sort-status" data-visible="false"></span><button data-toggle="filter" data-active="false" data-expanded="false" aria-expanded="false">Sort</button></div>' +
+		"</div></main>";
+
+	const view = {
+		elt: document.querySelector("main"),
+		hash: "date-time-sort",
+		mobile: true,
+	};
+	const component = {
+		elt: document.querySelector("table"),
+		preload: () => [],
+	};
+	const sorting = new TableSorting({
+		view,
+		component,
+		target: document.querySelector("[data-widget=TableSorting]"),
+	});
+	sorting.init();
+
+	const modToggle = document.querySelector(
+		'#mobile-controls [data-column="modified"] button[data-toggle="filter"]',
+	);
+	const modStatus = document.querySelector(
+		'#mobile-controls [data-column="modified"] [data-role="sort-status"]',
+	);
+	view.elt.dispatchEvent(
+		new CustomEvent("toggle-column-filter", { detail: { column: "modified" } }),
+	);
+	assert.equal(modToggle.dataset.expanded, "true");
+	assert.equal(modToggle.getAttribute("aria-expanded"), "true");
+	assert.equal(modToggle.dataset.active, "false");
+	assert.equal(modStatus.dataset.visible, "false");
+
+	const modLabels = Array.from(
+		document.querySelectorAll('#mobile-controls [data-sorts="modified"] label'),
+		(elt) => elt.textContent.trim(),
+	);
+	assert.deepEqual(modLabels, ["None", "Oldest → Newest", "Newest → Oldest"]);
+
+	const timeLabels = Array.from(
+		document.querySelectorAll(
+			'#mobile-controls [data-sorts="start_time"] label',
+		),
+		(elt) => elt.textContent.trim(),
+	);
+	assert.deepEqual(timeLabels, [
+		"None",
+		"Earliest → Latest",
+		"Latest → Earliest",
+	]);
+
+	const descRadio = document.querySelector(
+		'#mobile-controls [data-sorts="modified"] input[value="desc"]',
+	);
+	descRadio.checked = true;
+	descRadio.dispatchEvent(new Event("change", { bubbles: true }));
+
+	assert.equal(modToggle.dataset.active, "true");
+	assert.equal(modStatus.dataset.visible, "true");
+	assert.equal(modStatus.textContent, "Newest → Oldest");
+	assert.deepEqual(
+		Array.from(document.querySelectorAll("tbody tr"), (tr) => tr.dataset.key),
+		["new", "old"],
+	);
+
+	sorting.reset();
+	assert.equal(modToggle.dataset.active, "false");
+	assert.equal(modToggle.dataset.expanded, "false");
+	assert.equal(modStatus.dataset.visible, "false");
+	sorting.destroy();
+});
+
+test("test_table_sorting_disables_active_visibility_panel_when_opening", async (t) => {
+	createBrowser(t);
+	const { TableSorting } = await esmock.strict(
+		"../../src/script/widgets/tables/sorting.ts",
+		{
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (commit) => {
+					commit();
+					return Promise.resolve();
+				},
+			},
+		},
+	);
+
+	document.body.innerHTML =
+		"<main><table id='table' data-open='TableVisibility'><thead><tr>" +
+		'<th data-column="name" data-ordering="lexical"><span data-role="title">Name</span><button data-toggle="filter">Sort</button></th>' +
+		'</tr><tr data-widget="TableVisibility" data-visible="true"></tr>' +
+		'<tr data-widget="TableSorting" data-visible="false"></tr></thead>' +
+		`<tbody>${rowHtml("one")}</tbody></table></main>`;
+
+	const visibilityTarget = document.querySelector(
+		"[data-widget='TableVisibility']",
+	);
+	const sortingTarget = document.querySelector("[data-widget='TableSorting']");
+	const visibility = {
+		name: "TableVisibility",
+		target: visibilityTarget,
+		visible: true,
+		disable() {
+			this.visible = false;
+		},
+		reconcile() {
+			this.target.dataset.visible = this.visible ? "true" : "false";
+		},
+	};
+	const view = {
+		elt: document.querySelector("main"),
+		hash: "handoff-test",
+		mobile: false,
+	};
+	const component = {
+		elt: document.querySelector("#table"),
+		active: visibility,
+		widgets: { TableVisibility: visibility },
+		preload: () => [],
+		render(visible) {
+			Object.values(this.widgets).forEach((widget) => {
+				widget?.reconcile?.();
+			});
+			this.elt.dataset.open = visible ? this.active?.name || "true" : "false";
+		},
+	};
+	const sorting = new TableSorting({
+		view,
+		component,
+		target: sortingTarget,
+		name: "TableSorting",
+		visible: false,
+		modified: false,
+		enable() {
+			this.visible = true;
+		},
+		disable() {
+			this.visible = false;
+		},
+		reconcile() {
+			this.target.dataset.visible = this.visible ? "true" : "false";
+		},
+	});
+	component.widgets.TableSorting = sorting;
+	sorting.init();
+
+	view.elt.dispatchEvent(
+		new CustomEvent("toggle-column-filter", { detail: { column: "name" } }),
+	);
+	assert.equal(visibility.visible, false);
+	assert.equal(visibilityTarget.dataset.visible, "false");
+	assert.equal(component.active, sorting);
+	assert.equal(sorting.visible, true);
+	assert.equal(component.elt.dataset.open, "TableSorting");
+	sorting.destroy();
+});
+
+test("test_entity_index_syncs_table_scroll_overflow_attribute", async (t) => {
+	createBrowser(t, {
+		html: '<div lp-view data-index="tasks"><div data-role="table-scroll" data-overflow-x="false"><table id="table"></table></div></div>',
+	});
+	window.matchMedia = () => ({
+		matches: false,
+		addEventListener() {},
+		removeEventListener() {},
+	});
+	const { default: EntityIndex } = await import(
+		"../../src/script/views/base/index.ts"
+	);
+
+	const root = document.querySelector("[lp-view]");
+	const wrapper = document.querySelector("[data-role='table-scroll']");
+	const tableElt = document.querySelector("#table");
+	const wrapperWidth = 800;
+	let tableWidth = 800;
+	Object.defineProperty(wrapper, "clientWidth", {
+		configurable: true,
+		get: () => wrapperWidth,
+	});
+	Object.defineProperty(tableElt, "scrollWidth", {
+		configurable: true,
+		get: () => tableWidth,
+	});
+
+	const view = new EntityIndex(root);
+	const queued = [];
+	const canceled = [];
+	try {
+		view._syncTableScrollOverflow(tableElt);
+		assert.equal(wrapper.dataset.overflowX, "false");
+
+		tableWidth = 1120;
+		view._syncTableScrollOverflow(tableElt);
+		assert.equal(wrapper.dataset.overflowX, "true");
+		assert.equal(wrapper.dataset.scrolledX, "false");
+
+		wrapper.scrollLeft = 48;
+		view._syncTableScrolledX(wrapper);
+		assert.equal(wrapper.dataset.scrolledX, "true");
+
+		view.mobile = true;
+		view._syncTableScrollOverflow(tableElt);
+		assert.equal(wrapper.dataset.overflowX, "false");
+		assert.equal(wrapper.dataset.scrolledX, "false");
+
+		view.mobile = false;
+		tableWidth = 800;
+		view._syncTableScrollOverflow(tableElt);
+		assert.equal(wrapper.dataset.overflowX, "false");
+
+		globalThis.requestAnimationFrame = (callback) => {
+			queued.push(callback);
+			return queued.length;
+		};
+		globalThis.cancelAnimationFrame = (id) => {
+			canceled.push(id);
+		};
+		tableWidth = 1120;
+		view._scheduleTableScrollOverflow(tableElt);
+		view._scheduleTableScrollOverflow(tableElt);
+		assert.equal(queued.length, 1);
+		assert.equal(wrapper.dataset.overflowX, "false");
+		queued[0](0);
+		assert.equal(wrapper.dataset.overflowX, "true");
+
+		tableWidth = 800;
+		view._scheduleTableScrollOverflow(tableElt);
+		assert.equal(queued.length, 2);
+	} finally {
+		view.destroy();
+	}
+	assert.deepEqual(canceled, [2]);
+});
+
+test("test_toggle_reopens_mobile_controls_when_dom_target_is_hidden", async (t) => {
+	createBrowser(t, {
+		html:
+			'<div lp-view data-index="forms">' +
+			'<button type="button" lp-show="table:MobileTableControls" data-toggle="true">Controls</button>' +
+			'<div id="mobile-controls" data-widget="MobileTableControls" data-visible="false"></div>' +
+			'<div data-role="table-scroll" data-overflow-x="false"><table id="table" lp-component data-preload="{}"><thead><tr><th>Name</th></tr></thead><tbody></tbody></table></div>' +
+			"</div>",
+	});
+	window.matchMedia = () => ({
+		matches: true,
+		addEventListener() {},
+		removeEventListener() {},
+	});
+	const { default: Core } = await import("../../src/script/views/base/core.ts");
+
+	const root = document.querySelector("[lp-view]");
+	const trigger = document.querySelector(
+		"button[lp-show='table:MobileTableControls']",
+	);
+	const mobileControls = document.querySelector("#mobile-controls");
+	const view = new Core(root);
+	await view.init();
+
+	try {
+		const table = view.getComponent(document.querySelector("#table"));
+		const widget = {
+			name: "MobileTableControls",
+			target: mobileControls,
+			visible: true,
+			modified: false,
+			enable() {
+				this.modified = true;
+				this.visible = true;
+			},
+			disable() {
+				this.modified = true;
+				this.visible = false;
+			},
+			async prepareReconcile() {},
+			reconcile() {
+				this.target.dataset.visible = this.visible ? "true" : "false";
+			},
+		};
+		table.widgets.MobileTableControls = widget;
+		table.active = widget;
+
+		await view.renderComponent(trigger);
+		assert.equal(widget.visible, true);
+		assert.equal(mobileControls.dataset.visible, "true");
+	} finally {
+		view.destroy();
+	}
+});

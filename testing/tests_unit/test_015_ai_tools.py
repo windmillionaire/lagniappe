@@ -6,6 +6,7 @@ import zipfile
 
 from google.genai import errors as genai_errors
 import httpx
+import httpx2
 import pytest
 
 from config import ai_models as config_ai_models
@@ -564,6 +565,7 @@ def test_deferred_ai_config_uses_short_sdk_retry_profile():
 @pytest.mark.unit
 def test_ai_provider_transient_error_classification():
     assert ai_core.is_provider_transient_error(httpx.ReadTimeout("stalled"))
+    assert ai_core.is_provider_transient_error(httpx2.ReadTimeout("stalled"))
     assert ai_core.is_provider_transient_error(
         genai_errors.ServerError(
             503,
@@ -1418,10 +1420,10 @@ def test_get_form_instances_filters_permissions_status_and_truncates(monkeypatch
 
 @pytest.mark.unit
 def test_get_guidelines_returns_named_bundle():
-    assert "Request one bundle per call" in (
+    assert "Supply either task (one bundle) or tasks" in (
         ai_get_guidelines.GET_GUIDELINES.description
     )
-    assert "may be requested in parallel" in (
+    assert "tasks=[\"filing\", \"report_actions\"]" in (
         ai_get_guidelines.GET_GUIDELINES.description
     )
 
@@ -1493,6 +1495,15 @@ def test_get_guidelines_returns_named_bundle():
     assert "Markdown task lists" in page_document["guidelines"]
     assert "Do not hand-author" in page_document["guidelines"]
 
+    workspace_design = ai_get_guidelines.execute_get_guidelines(
+        {"task": "workspace_design"},
+        SimpleNamespace(),
+    )
+
+    assert workspace_design["task"] == "workspace_design"
+    assert "Workspace Design Guidelines" in workspace_design["guidelines"]
+    assert "list_workspace_resources" in workspace_design["guidelines"]
+
     unknown = ai_get_guidelines.execute_get_guidelines(
         {"task": "not-a-task"},
         SimpleNamespace(),
@@ -1503,6 +1514,7 @@ def test_get_guidelines_returns_named_bundle():
     assert "file_summary" in unknown["available"]
     assert "schema_evolution" in unknown["available"]
     assert "filing" in unknown["available"]
+    assert "workspace_design" in unknown["available"]
 
 
 @pytest.mark.unit
@@ -1533,6 +1545,32 @@ def test_get_guidelines_filters_actions_and_schema_field_types():
     assert "`input` Submission Value Guidelines" in selected_fields["guidelines"]
     assert "`table` Submission Value Guidelines" in selected_fields["guidelines"]
     assert "`checkbox` Submission Value Guidelines" not in selected_fields["guidelines"]
+
+    combined = ai_get_guidelines.execute_get_guidelines(
+        {
+            "tasks": ["filing", "report_actions", "form_autofill"],
+            "actions": ["create_task", "attach_file"],
+            "field_types": ["input"],
+        },
+        SimpleNamespace(),
+    )
+    assert combined["tasks"] == ["filing", "report_actions", "form_autofill"]
+    assert combined["task"] == "filing,report_actions,form_autofill"
+    assert "File Organization" in combined["guidelines"]
+    assert "`create_task`" in combined["guidelines"]
+    assert "`attach_file`" in combined["guidelines"]
+    assert "`input` Submission Value Guidelines" in combined["guidelines"]
+    assert "`checkbox` Submission Value Guidelines" not in combined["guidelines"]
+    assert "action_schema" in combined
+    assert combined["content_bytes"] == len(combined["guidelines"].encode("utf-8"))
+
+    assert "error" in ai_get_guidelines.execute_get_guidelines({}, SimpleNamespace())
+    assert "error" in ai_get_guidelines.execute_get_guidelines(
+        {"task": "filing", "tasks": ["filing"]}, SimpleNamespace()
+    )
+    assert "error" in ai_get_guidelines.execute_get_guidelines(
+        {"tasks": []}, SimpleNamespace()
+    )
 
 
 @pytest.mark.unit
@@ -4126,3 +4164,47 @@ def test_disabled_ai_never_resolves_models_or_calls_provider(monkeypatch):
     for operation in (generator.generate_content, generator.generate_image):
         with pytest.raises(ai_core.exceptions.AIException, match="disabled"):
             operation(Prompt("No provider call"))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("allowed,original", [(True, True), (True, False), (False, True)])
+def test_external_original_uses_the_authorized_file_once(monkeypatch, allowed, original):
+    from unittest.mock import Mock
+    from lagniappe.core.definitions.asset import FileAsset
+
+    actor = object()
+
+    class File:
+        properties = SimpleNamespace(
+            text=SimpleNamespace(asset=None),
+            file=SimpleNamespace(value=FileAsset({"path": "fixture/archive.zip"}), uri_to_ai=None),
+        )
+
+        def allowed(self, action, user):
+            assert action == ai_get_file.Action.VIEW and user is actor
+            return allowed
+
+        def to_ai(self, user):
+            return {"kind": "file"}
+
+    fetch = Mock(return_value=File())
+    sign = Mock(return_value="temporary-url")
+    monkeypatch.setattr(ai_get_file.Entities, "FILE", File)
+    monkeypatch.setattr(ai_get_file.Entities, "fetch_one", fetch)
+    monkeypatch.setattr(ai_get_file.storage_assets, "get_signed_url", sign)
+    result, parts = ai_functions.execute_registered_tool(
+        "get_file", {"id": "file-key", "include_original": original}, actor, external=True,
+    )
+    fetch.assert_called_once()
+    assert not parts
+    if allowed and original:
+        sign.assert_called_once_with("fixture/archive.zip", expires_in=300)
+        assert result["original_file"] == {
+            "supported": True, "attached": False, "download_url": "temporary-url", "expires_in": 300,
+        }
+    else:
+        sign.assert_not_called()
+        if allowed:
+            assert result["original_file"]["supported"] and "download_url" not in result["original_file"]
+        else:
+            assert result == {"error": "Access denied"}

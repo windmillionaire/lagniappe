@@ -372,9 +372,7 @@ export class SiteMaintenance extends SiteSetting<MaintenanceEndpoints> {
 				const attemptCount = attempts.length;
 				const detailAttempt =
 					migration.state === "complete"
-						? [...attempts]
-								.reverse()
-								.find((attempt) => attempt.status === "complete")
+						? attempts.findLast((attempt) => attempt.status === "complete")
 						: attempts.at(-1);
 				migrationItem.textContent = `${migration.id} — ${migration.label}: ${stateLabels[migration.state] || migration.state}`;
 				if (migration.completed_at) {

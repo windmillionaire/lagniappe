@@ -26,22 +26,17 @@ export default class Results extends ShellView {
 
 		this.updateSelectionState();
 		this.facets.forEach((facet) => {
-			if (facet.dataset.kind && this.selected.has(facet.dataset.kind)) {
-				facet.dataset.selected = "true";
-			}
+			const isSelected = Boolean(
+				facet.dataset.kind && this.selected.has(facet.dataset.kind),
+			);
+			facet.dataset.selected = isSelected ? "true" : "false";
+			facet.setAttribute("aria-pressed", isSelected ? "true" : "false");
 		});
 
 		this.reset?.addEventListener("click", (e) => this.handleResetClick(e));
 
 		this.facets.forEach((facet) => {
 			facet.addEventListener("click", (e) => this.handleFacetClick(e, facet));
-
-			facet.addEventListener("keydown", (e) => {
-				if (e.key === "Enter" || e.key === " ") {
-					e.preventDefault();
-					this.handleFacetClick(e, facet);
-				}
-			});
 
 			facet.addEventListener("mouseleave", () => {
 				facet.blur();
@@ -66,13 +61,24 @@ export default class Results extends ShellView {
 	}
 
 	updateSelectionState() {
-		if (!this.facetsContainer) return;
-		this.facetsContainer.dataset.hasSelection = (
-			this.selected.size > 0
-		).toString();
+		const hasSelection = this.selected.size > 0;
+		if (this.facetsContainer) {
+			this.facetsContainer.dataset.hasSelection = hasSelection.toString();
+		}
+		if (this.reset) {
+			const allSelected = !hasSelection;
+			this.reset.dataset.selected = allSelected.toString();
+			this.reset.setAttribute("aria-pressed", allSelected.toString());
+		}
 	}
 
 	updateResults(html: Document) {
+		const summary = html.querySelector("[data-role='search-summary']");
+		if (summary) {
+			document
+				.querySelector("[data-role='search-summary']")
+				?.replaceWith(summary);
+		}
 		const replacement = html.querySelector("[data-role='results']");
 		if (!replacement) return;
 		document.querySelector("[data-role='results']")?.replaceWith(replacement);
@@ -109,6 +115,7 @@ export default class Results extends ShellView {
 	async handleResetClick(e: Event) {
 		e.preventDefault();
 		e.stopPropagation();
+		if (this.selected.size === 0) return;
 
 		this.selected.clear();
 
@@ -123,6 +130,7 @@ export default class Results extends ShellView {
 			() => {
 				this.facets.forEach((facet) => {
 					facet.dataset.selected = "false";
+					facet.setAttribute("aria-pressed", "false");
 					delete facet.dataset.justSelected;
 				});
 				this.updateSelectionState();
@@ -162,6 +170,7 @@ export default class Results extends ShellView {
 			() => {
 				const selected = this.selected.has(kind);
 				facet.dataset.selected = selected ? "true" : "false";
+				facet.setAttribute("aria-pressed", selected ? "true" : "false");
 				if (selected && !wasSelected) facet.dataset.justSelected = "true";
 				this.updateSelectionState();
 				this.updateResults(html);

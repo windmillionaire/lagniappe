@@ -90,6 +90,15 @@ function publishNavigationTransitionReadiness() {
 publishNavigationTransitionReadiness();
 
 let __activeView: Promise<ActiveView | null> | null = null;
+const COLD_VIEW_TRIGGER_SELECTOR =
+	"[lp-show], [lp-close], [lp-control], [data-role='menu-trigger'], [data-role='flipper'], #filter-bar [data-role='add-trigger'], #filter-bar [data-role='saved-trigger'], #filter-bar [data-role='clear-filters']";
+let _pendingColdTrigger: HTMLElement | null = null;
+
+function _clearPendingColdTrigger() {
+	_pendingColdTrigger?.removeAttribute("aria-busy");
+	_pendingColdTrigger = null;
+}
+
 const getView = async () => {
 	const viewElt = document.querySelector<ViewRoot>("[lp-view]");
 	if (!viewElt) return null;
@@ -102,6 +111,7 @@ const getView = async () => {
 	__activeView = (async () => {
 		const viewModule = await loadView(viewElt.dataset.kind);
 		if (!viewModule) {
+			_clearPendingColdTrigger();
 			const { captureError } = await import("./shared/errors.ts");
 			captureError(
 				new Error(`Unknown view kind: ${viewElt.dataset.kind || "missing"}`),
@@ -111,11 +121,22 @@ const getView = async () => {
 			return null;
 		}
 
-		if (disconnected()) return null;
+		if (disconnected()) {
+			_clearPendingColdTrigger();
+			return null;
+		}
 		const view = new viewModule.default(viewElt);
 		await view.init();
-		if (view._destroyed || disconnected()) return null;
+		if (view._destroyed || disconnected()) {
+			_clearPendingColdTrigger();
+			return null;
+		}
 		view.publish?.();
+		const replay = _pendingColdTrigger;
+		_clearPendingColdTrigger();
+		if (replay?.isConnected && viewElt.dataset?.interactive === "true") {
+			replay.click();
+		}
 		return view;
 	})();
 
@@ -130,22 +151,16 @@ export async function pingServer() {
 	if (_ping) return _ping;
 
 	_ping = (async () => {
-		const controller = new AbortController();
-		const timeoutId = setTimeout(
-			() => controller.abort(),
-			SERVER_HEALTH_TIMEOUT_MS,
-		);
 		try {
 			const response = await fetch("/l/ping", {
 				method: "HEAD",
-				signal: controller.signal,
+				signal: AbortSignal.timeout(SERVER_HEALTH_TIMEOUT_MS),
 			});
 			applyNotificationStateHeader(response.headers);
 			return response.ok;
 		} catch {
 			return false;
 		} finally {
-			clearTimeout(timeoutId);
 			_ping = null;
 		}
 	})();
@@ -363,6 +378,7 @@ function startServiceWorker() {
 
 async function startAuthenticatedLifecycle() {
 	startErrorHandling();
+	void syncView();
 
 	const [{ initializeLogoutForms }, { updateUserData }] = await Promise.all([
 		import("./shared/logout.ts"),
@@ -370,7 +386,6 @@ async function startAuthenticatedLifecycle() {
 	]);
 	initializeLogoutForms();
 	void startAnalytics();
-	void syncView();
 
 	document.addEventListener("visibilitychange", () => {
 		document.hidden ? suspendCurrentView() : syncView();
@@ -393,11 +408,127 @@ async function startAuthenticatedLifecycle() {
 	updateUserData();
 }
 
+function installNavMenu() {
+	const MENU = "[data-role='nav-menu']";
+	const PANEL = "[data-role='nav-menu-panel']";
+	const TRIGGER = "[data-role='nav-menu-trigger']";
+	const ITEM = "[role='menuitem']";
+
+	const setOpen = (menu: HTMLElement, open: boolean) => {
+		const trigger = menu.querySelector<HTMLButtonElement>(TRIGGER);
+		const panel = menu.querySelector<HTMLElement>(PANEL);
+		if (!trigger || !panel) return;
+		if (!open) {
+			delete panel.dataset.navigating;
+			const busy = panel.querySelector<HTMLElement>("[data-navigating]");
+			if (busy) {
+				busy.removeAttribute("aria-busy");
+				delete busy.dataset.navigating;
+			}
+		}
+		panel.hidden = !open;
+		trigger.setAttribute("aria-expanded", String(open));
+	};
+
+	const closeOpenMenus = () => {
+		document.querySelectorAll<HTMLElement>(MENU).forEach((menu) => {
+			setOpen(menu, false);
+		});
+	};
+
+	window.addEventListener("pageshow", closeOpenMenus);
+	window.addEventListener("pagehide", closeOpenMenus);
+
+	document.addEventListener("click", (event) => {
+		const target = event.target instanceof Element ? event.target : null;
+		const trigger = target?.closest<HTMLButtonElement>(TRIGGER);
+		if (trigger) {
+			const menu = trigger.closest<HTMLElement>(MENU);
+			const panel = menu?.querySelector<HTMLElement>(PANEL);
+			if (!menu || !panel) return;
+			event.preventDefault();
+			event.stopPropagation();
+			const opening = Boolean(panel.hidden);
+			closeOpenMenus();
+			setOpen(menu, opening);
+			return;
+		}
+		const navLink = target?.closest<HTMLAnchorElement>(`${PANEL} a${ITEM}`);
+		if (
+			navLink &&
+			!event.defaultPrevented &&
+			event.button === 0 &&
+			!(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) &&
+			navLink.target !== "_blank"
+		) {
+			const panel = navLink.closest<HTMLElement>(PANEL);
+			if (panel) {
+				panel.dataset.navigating = "true";
+				navLink.dataset.navigating = "true";
+				navLink.setAttribute("aria-busy", "true");
+			}
+			return;
+		}
+		if (!target?.closest(MENU)) {
+			closeOpenMenus();
+		}
+
+		const viewElt = target?.closest<ViewRoot>("[lp-view]");
+		if (
+			viewElt &&
+			viewElt.dataset?.interactive !== "true" &&
+			!viewElt.hasAttribute("initialized")
+		) {
+			const coldTrigger = target?.closest<HTMLElement>(
+				COLD_VIEW_TRIGGER_SELECTOR,
+			);
+			if (coldTrigger && viewElt.contains(coldTrigger)) {
+				event.preventDefault();
+				if (_pendingColdTrigger && _pendingColdTrigger !== coldTrigger) {
+					_pendingColdTrigger.removeAttribute("aria-busy");
+				}
+				_pendingColdTrigger = coldTrigger;
+				coldTrigger.setAttribute("aria-busy", "true");
+			}
+		}
+	});
+
+	document.addEventListener("keydown", (event) => {
+		const openPanel = document.querySelector<HTMLElement>(
+			`${PANEL}:not([hidden])`,
+		);
+		if (!openPanel) return;
+		const menu = openPanel.closest<HTMLElement>(MENU);
+		const trigger = menu?.querySelector<HTMLButtonElement>(TRIGGER);
+		if (event.key === "Escape") {
+			event.preventDefault();
+			if (menu) setOpen(menu, false);
+			trigger?.focus();
+			return;
+		}
+		if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+		const items = Array.from(openPanel.querySelectorAll<HTMLElement>(ITEM));
+		if (!items.length) return;
+		event.preventDefault();
+		const current = items.indexOf(document.activeElement as HTMLElement);
+		let next = 0;
+		if (event.key === "ArrowDown") {
+			next = current < 0 ? 0 : (current + 1) % items.length;
+		} else if (event.key === "ArrowUp") {
+			next = current <= 0 ? items.length - 1 : current - 1;
+		} else if (event.key === "End") {
+			next = items.length - 1;
+		}
+		items[next]?.focus();
+	});
+}
+
 export function initialize() {
 	if (window.__INITIALIZED__) return;
 	window.__INITIALIZED__ = true;
 	setTestMode();
 	installUpstreamUnavailableBanner();
+	installNavMenu();
 	const mode = pageMode();
 	// Registration is fire-and-forget, but the controller/cache boundary is
 	// foundational infrastructure. Establish it before view startup instead of

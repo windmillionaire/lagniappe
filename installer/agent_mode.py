@@ -60,9 +60,44 @@ class AgentNeedsInputError(SetupError):
     category = "validation"
     exit_code = EXIT_NEEDS_INPUT
 
-    def __init__(self, message: str, missing_fields: list[MissingField]) -> None:
+    def __init__(
+        self,
+        message: str,
+        missing_fields: list[MissingField],
+        *,
+        context: Mapping[str, object] | None = None,
+    ) -> None:
         super().__init__(message)
         self.missing_fields = missing_fields
+        self.context = dict(context) if context else {}
+
+
+class AgentNeedsActionError(SetupError):
+    """Raised when an external browser or provider step must complete before resuming."""
+
+    category = "action_required"
+    exit_code = EXIT_NEEDS_INPUT
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        action: str,
+        instructions: tuple[str, ...] = (),
+        links: tuple[Mapping[str, str], ...] = (),
+        details: Mapping[str, object] | None = None,
+        resume_command: str = "",
+        resume_answers_hint: Mapping[str, object] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.action = action
+        self.instructions = instructions
+        self.links = links
+        self.details = dict(details) if details else {}
+        self.resume_command = resume_command
+        self.resume_answers_hint = (
+            dict(resume_answers_hint) if resume_answers_hint else {}
+        )
 
 _EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _PROJECT_PATTERN = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
@@ -91,6 +126,7 @@ _ALLOWED_NON_SECRET_KEYS = frozenset(
         "auth_email_sender_name",
         "ai_enabled",
         "external_ai_enabled",
+        "ai_observability",
         "mcp_name",
         "capture_errors",
         "sentry_mode",
@@ -150,7 +186,10 @@ def _normalized_key(key: object) -> str:
 
 
 def find_forbidden_answer_keys(
-    mapping: Mapping[str, object], *, prefix: str = ""
+    mapping: Mapping[str, object],
+    *,
+    prefix: str = "",
+    allowed_keys: frozenset[str] = _ALLOWED_NON_SECRET_KEYS,
 ) -> list[str]:
     """Return any key path in an answers file that looks like a secret."""
     forbidden: list[str] = []
@@ -159,16 +198,24 @@ def find_forbidden_answer_keys(
         lowered = str(raw_key).strip().casefold()
         normalized = _normalized_key(raw_key)
         compact = normalized.replace("_", "")
-        if lowered not in _ALLOWED_NON_SECRET_KEYS and any(
+        if lowered not in allowed_keys and any(
             marker.replace("_", "") in compact for marker in _FORBIDDEN_SECRET_MARKERS
         ):
             forbidden.append(dotted)
         elif isinstance(value, Mapping):
-            forbidden.extend(find_forbidden_answer_keys(value, prefix=dotted))
+            forbidden.extend(
+                find_forbidden_answer_keys(
+                    value, prefix=dotted, allowed_keys=allowed_keys
+                )
+            )
     return sorted(forbidden)
 
 
-def load_agent_answers(path: str | Path | None) -> dict[str, Any]:
+def load_agent_answers(
+    path: str | Path | None,
+    *,
+    allowed_keys: frozenset[str] = _ALLOWED_NON_SECRET_KEYS,
+) -> dict[str, Any]:
     """Load and validate a non-secret JSON/YAML answers file."""
     if path is None:
         return {}
@@ -192,7 +239,7 @@ def load_agent_answers(path: str | Path | None) -> dict[str, Any]:
         raise AgentAnswersError(
             "Answers file must contain a JSON or YAML object mapping."
         )
-    forbidden = find_forbidden_answer_keys(loaded)
+    forbidden = find_forbidden_answer_keys(loaded, allowed_keys=allowed_keys)
     if forbidden:
         raise AgentAnswersError(
             "Refusing answers file containing secret fields ("
@@ -200,7 +247,7 @@ def load_agent_answers(path: str | Path | None) -> dict[str, Any]:
             + "). Secrets must be entered only in the localhost browser vault."
         )
     unknown = sorted(
-        key for key in loaded if str(key).strip().casefold() not in _ALLOWED_NON_SECRET_KEYS
+        key for key in loaded if str(key).strip().casefold() not in allowed_keys
     )
     if unknown:
         raise AgentAnswersError(
@@ -389,7 +436,10 @@ def _build_non_secret_auth_email(
 
 
 def _apply_non_secret_answers(
-    answers: Mapping[str, Any], draft: SettingsDraft
+    answers: Mapping[str, Any],
+    draft: SettingsDraft,
+    *,
+    preserve_secrets_backend: bool = False,
 ) -> None:
     app = draft.APP
     gcloud_cfg = draft.GCLOUD_CONFIG
@@ -426,20 +476,26 @@ def _apply_non_secret_answers(
     app["ADMIN_EMAIL"] = admin_email
     app.setdefault("INSTALLER_EMAIL", account)
     app.setdefault("DEPLOYER_EMAIL", account)
-    app["APP_ENGINE_LOCATION"] = normalize_app_engine_location(
+    app_engine_location = normalize_app_engine_location(
         answers.get("app_engine_location")
         or app.get("APP_ENGINE_LOCATION")
         or constants.DEFAULT_APP_ENGINE_LOCATION
     )
+    app["APP_ENGINE_LOCATION"] = app_engine_location
     app["RESOURCE_REGION"] = normalize_resource_region(
         answers.get("resource_region")
         or app.get("RESOURCE_REGION")
-        or constants.DEFAULT_RESOURCE_REGION
+        or app_engine_location
+    )
+    default_ocr_location = (
+        "eu"
+        if app_engine_location.startswith("europe-")
+        else constants.DEFAULT_OCR_LOCATION
     )
     app["OCR_LOCATION"] = str(
         answers.get("ocr_location")
         or app.get("OCR_LOCATION")
-        or constants.DEFAULT_OCR_LOCATION
+        or default_ocr_location
     ).strip()
     app["GOOGLE_SIGNIN_ENABLED"] = _as_bool(
         answers.get("google_signin_enabled"),
@@ -458,6 +514,14 @@ def _apply_non_secret_answers(
         if ai_enabled
         else False
     )
+    app["AI_OBSERVABILITY"] = (
+        _as_bool(
+            answers.get("ai_observability"),
+            bool(app.get("AI_OBSERVABILITY", True)),
+        )
+        if ai_enabled
+        else False
+    )
     if answers.get("mcp_name"):
         app["MCP_NAME"] = mcp_connection_name(answers["mcp_name"])
 
@@ -468,7 +532,12 @@ def _apply_non_secret_answers(
     app["CAPTURE_ERRORS"] = capture_errors
     sentry_mode = str(answers.get("sentry_mode") or "maintainer").strip().casefold()
     if capture_errors:
-        if sentry_mode != "custom" and not str(app.get("SENTRY_DSN") or "").strip():
+        if sentry_mode == "custom":
+            if str(app.get("SENTRY_DSN") or "").strip() == constants.SENTRY_DSN:
+                app.pop("SENTRY_DSN", None)
+                if str(app.get("SENTRY_JS_DSN") or "").strip() == constants.SENTRY_JS_DSN:
+                    app.pop("SENTRY_JS_DSN", None)
+        elif not str(app.get("SENTRY_DSN") or "").strip():
             app["SENTRY_DSN"] = constants.SENTRY_DSN
             app.setdefault("SENTRY_JS_DSN", constants.SENTRY_JS_DSN)
     else:
@@ -489,14 +558,15 @@ def _apply_non_secret_answers(
         bool(app.get("PUBLIC_PAGE_INDEXING", constants.DEFAULT_PUBLIC_PAGE_INDEXING)),
     )
 
-    secret_name = str(
-        answers.get("secrets_secret_name")
-        or app.get("SECRETS_SECRET_NAME")
-        or DEFAULT_RUNTIME_SECRET_NAME
-    ).strip()
-    app["SECRETS_BACKEND"] = SECRETS_BACKEND_SECRET_MANAGER
-    app["SECRETS_SECRET_NAME"] = secret_name
-    app["SECRETS_VERSION"] = DEFAULT_RUNTIME_SECRET_VERSION
+    if not preserve_secrets_backend or str(app.get("SECRETS_BACKEND") or "").strip().casefold() == SECRETS_BACKEND_SECRET_MANAGER:
+        secret_name = str(
+            answers.get("secrets_secret_name")
+            or app.get("SECRETS_SECRET_NAME")
+            or DEFAULT_RUNTIME_SECRET_NAME
+        ).strip()
+        app["SECRETS_BACKEND"] = SECRETS_BACKEND_SECRET_MANAGER
+        app["SECRETS_SECRET_NAME"] = secret_name
+        app["SECRETS_VERSION"] = DEFAULT_RUNTIME_SECRET_VERSION
 
     # Generate internal application secrets in RAM (persisted only to Secret Manager).
     if not app.get("SECRET_KEY"):
@@ -901,7 +971,12 @@ def _default_deploy(draft: SettingsDraft) -> bool:
     monitoring.reconcile_memory_alert()
     _sync_settings_singleton(SETTINGS, draft)
     record_step("verify live site responds")
-    app_url = str(SETTINGS.APP.get("APP_URL") or "").strip()
+    custom_domain = str(SETTINGS.APP.get("CUSTOM_DOMAIN") or "").strip()
+    app_url = (
+        f"https://{custom_domain}"
+        if custom_domain
+        else str(SETTINGS.APP.get("APP_URL") or "").strip()
+    )
     return not app_url or _verify_live_site_responds(app_url)
 
 
@@ -931,8 +1006,20 @@ def build_vault_submit_handler(
 
         if flags.get("include_oauth"):
             try:
-                client_id, client_secret = parse_oauth_vault_inputs(values)
+                project_id = str(draft.APP.get("GOOGLE_CLOUD_PROJECT") or "").strip()
+                custom_domain = str(draft.APP.get("CUSTOM_DOMAIN") or "").strip()
+                javascript_origin = (
+                    f"https://{custom_domain}"
+                    if custom_domain
+                    else str(draft.APP.get("APP_URL") or "").strip()
+                )
                 redirect_uri = str(draft.APP.get("GOOGLE_LOGIN_URI") or "").strip()
+                client_id, client_secret = parse_oauth_vault_inputs(
+                    values,
+                    project_id=project_id,
+                    javascript_origin=javascript_origin,
+                    redirect_uri=redirect_uri,
+                )
                 validate_oauth(client_id, client_secret, redirect_uri)
             except Exception as error:
                 return VaultSubmitResult(
@@ -1060,7 +1147,42 @@ def build_vault_submit_handler(
     return on_submit
 
 
-def _emit(payload: Mapping[str, object], *, json_output: bool) -> None:
+def as_bool(value: object, default: bool) -> bool:
+    """Parse flexible boolean values from non-secret agent answer mappings."""
+    return _as_bool(value, default)
+
+
+def agent_stream_guard(json_output: bool) -> contextlib.AbstractContextManager[Any]:
+    """Redirect human stdout noise to stderr while emitting structured JSON on stdout."""
+    return (
+        contextlib.redirect_stdout(sys.stderr)
+        if json_output
+        else contextlib.nullcontext()
+    )
+
+
+def build_agent_vault_ready_callback(*, json_output: bool) -> Callable[[str], None]:
+    """Return a vault-ready callback that keeps stdout clean under ``--json``."""
+    return lambda url: print(
+        f"Open the local credential vault in your browser: {url}",
+        file=sys.stderr if json_output else sys.stdout,
+        flush=True,
+    )
+
+
+def verify_no_leaked_secrets_on_disk(
+    settings: Mapping[str, object],
+) -> list[str]:
+    """Check ``lagniappe_settings.yaml`` for leaked secrets when using Secret Manager."""
+    from config.secrets import uses_secret_manager
+
+    if not uses_secret_manager(settings):
+        return []
+    return find_leaked_secret_keys(File.APP_SETTINGS_YAML.load())
+
+
+def emit_agent_result(payload: Mapping[str, object], *, json_output: bool) -> None:
+    """Emit structured JSON or concise human text for an agent-mode command."""
     if json_output:
         print(json.dumps(payload, sort_keys=True))
         return
@@ -1074,6 +1196,18 @@ def _emit(payload: Mapping[str, object], *, json_output: bool) -> None:
             for item in missing:
                 if isinstance(item, Mapping):
                     print(f"  - {item.get('key')}: {item.get('label')}")
+    elif status == "needs_action":
+        instructions = payload.get("instructions")
+        if isinstance(instructions, list):
+            for step in instructions:
+                print(f"  - {step}")
+        resume_cmd = str(payload.get("resume_command") or "").strip()
+        if resume_cmd:
+            print(f"Resume with: {resume_cmd}")
+
+
+def _emit(payload: Mapping[str, object], *, json_output: bool) -> None:
+    emit_agent_result(payload, json_output=json_output)
 
 
 def run_agent_install(
@@ -1081,6 +1215,7 @@ def run_agent_install(
     answers_path: str | Path | None = None,
     json_output: bool = False,
     draft: SettingsDraft | None = None,
+    preserve_secrets_backend: bool = False,
     provision_fn: Callable[[SettingsDraft], None] = _default_provision_infrastructure,
     vault_runner: Callable[
         [tuple[VaultSection, ...], Callable[[dict[str, str]], VaultSubmitResult]],
@@ -1124,13 +1259,13 @@ def run_agent_install(
         return EXIT_NEEDS_INPUT
 
     record_step("apply non-secret agent answers")
-    _apply_non_secret_answers(answers, active_draft)
-
-    stream_guard = (
-        contextlib.redirect_stdout(sys.stderr)
-        if json_output
-        else contextlib.nullcontext()
+    _apply_non_secret_answers(
+        answers,
+        active_draft,
+        preserve_secrets_backend=preserve_secrets_backend,
     )
+
+    stream_guard = agent_stream_guard(json_output)
 
     record_step("provision cloud infrastructure")
     try:
@@ -1196,11 +1331,7 @@ def run_agent_install(
                     sections,
                     submit_handler,
                     open_browser=open_browser,
-                    on_ready=lambda url: print(
-                        f"Open the local credential vault in your browser: {url}",
-                        file=sys.stderr if json_output else sys.stdout,
-                        flush=True,
-                    ),
+                    on_ready=build_agent_vault_ready_callback(json_output=json_output),
                 )
         if not outcome.ok:
             _emit(
@@ -1223,7 +1354,7 @@ def run_agent_install(
 
         _sync_settings_singleton(active_draft, SETTINGS)
 
-    leaked = find_leaked_secret_keys(File.APP_SETTINGS_YAML.load())
+    leaked = verify_no_leaked_secrets_on_disk(active_draft.APP)
     if leaked:
         _emit(
             {
@@ -1255,11 +1386,19 @@ def run_agent_install(
     record_step("verify installation with doctor")
     with stream_guard:
         doctor_code = int(doctor_fn())
+    custom_domain = str(active_draft.APP.get("CUSTOM_DOMAIN") or "").strip()
+    effective_url = (
+        f"https://{custom_domain}"
+        if custom_domain
+        else str(active_draft.APP.get("APP_URL") or "")
+    )
     result_payload: dict[str, object] = {
         "status": "ok" if doctor_code == 0 else "error",
         "project_id": str(active_draft.APP.get("GOOGLE_CLOUD_PROJECT") or ""),
-        "app_url": str(active_draft.APP.get("APP_URL") or ""),
-        "secrets_backend": SECRETS_BACKEND_SECRET_MANAGER,
+        "app_url": effective_url,
+        "secrets_backend": str(
+            active_draft.APP.get("SECRETS_BACKEND") or SECRETS_BACKEND_SECRET_MANAGER
+        ),
         "vault_sections_completed": vault_summary,
         "deployed": deployed,
         "doctor_exit_code": doctor_code,

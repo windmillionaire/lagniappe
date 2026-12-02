@@ -1,0 +1,439 @@
+{% import 'controls.html' as controls %}
+
+{% macro automation_checkbox(role, label, value=None, checked=False, name=None) %}
+  <label class="{{ styles.checkbox.label }} cursor-pointer">
+    <div class="{{ styles.checkbox.container }}">
+      <input type="checkbox"
+             {% if name %}name="{{ name }}"{% endif %}
+             {% if value is not none %}value="{{ value }}"{% endif %}
+             data-role="{{ role }}"
+             {% if checked %}checked{% endif %}
+             class="{{ styles.checkbox.default }}" />
+      {{ render_icon("check", styles.checkbox.icon) }}
+    </div>
+    <span class="text-sm font-normal text-base-dark">{{ label }}</span>
+  </label>
+{% endmacro %}
+
+{% macro automation_time_options(selected="08:00") %}
+  {% set selected_str = selected or "08:00" %}
+  {% set custom = namespace(inserted=False, valid=False, value=selected_str, label=selected_str) %}
+  {% if selected_str and ":" in selected_str %}
+    {% set parts = selected_str.split(":") %}
+    {% if parts|length == 2 %}
+      {% set sh = parts[0]|int %}
+      {% set sm = parts[1]|int %}
+      {% set ssuffix = "PM" if sh >= 12 else "AM" %}
+      {% set sh12 = (sh % 12) or 12 %}
+      {% set custom.valid = True %}
+      {% set custom.value = "%02d:%02d"|format(sh, sm) %}
+      {% set custom.label = "%d:%02d %s"|format(sh12, sm, ssuffix) %}
+    {% endif %}
+  {% endif %}
+  {% for hour in range(24) %}
+    {% for minute in (0, 30) %}
+      {% set value = "%02d:%02d"|format(hour, minute) %}
+      {% if custom.valid and not custom.inserted and custom.value < value %}
+        {% set custom.inserted = True %}
+        <option value="{{ custom.value }}" selected>{{ custom.label }}</option>
+      {% endif %}
+      {% if custom.valid and custom.value == value %}{% set custom.inserted = True %}{% endif %}
+      {% set suffix = "PM" if hour >= 12 else "AM" %}
+      {% set hour12 = (hour % 12) or 12 %}
+      <option value="{{ value }}" {% if value == custom.value %}selected{% endif %}>{{ hour12 }}:{{ "%02d"|format(minute) }} {{ suffix }}</option>
+    {% endfor %}
+  {% endfor %}
+  {% if not custom.inserted and selected_str %}
+    <option value="{{ custom.value }}" selected>{{ custom.label }}</option>
+  {% endif %}
+{% endmacro %}
+
+{% macro automation_day_options(selected=1) %}
+  {% set selected_int = selected|int if selected else 1 %}
+  {% for day in range(1, 29) %}
+    {% set suffix = "th" if (11 <= day <= 13) else ({1: "st", 2: "nd", 3: "rd"}.get(day % 10, "th")) %}
+    <option value="{{ day }}" {% if day == selected_int %}selected{% endif %}>{{ day }}{{ suffix }}</option>
+  {% endfor %}
+{% endmacro %}
+
+{% macro automation_config_fields(
+  prefix,
+  can_create_plan,
+  can_auto_manual,
+  email_ready,
+  name_val="",
+  trigger_val="manual",
+  mode_val="review",
+  time_val="08:00",
+  weekdays_val=[],
+  day_val=1,
+  last_day_val=False,
+  inputs_val=[],
+  placeholder_val="",
+  notify_val=True,
+  email_val=False,
+  skip_val=False,
+  prompt_val="",
+  prompt_rows=8
+) %}
+  {% set is_scheduled = trigger_val != "manual" %}
+  <label class="{{ styles.label.column }}">
+    <span>Title</span>
+    <input type="text"
+           name="name"
+           value="{{ name_val }}"
+           maxlength="100"
+           data-role="{{ prefix }}-name"
+           class="{{ styles.input }}" />
+  </label>
+
+  <div class="{{ styles.task.schedule.root }}" data-kind="default">
+    <div class="flex flex-col gap-2">
+      <span class="{{ styles.label.default }}">Schedule</span>
+      <fieldset class="{{ styles.task.schedule.seg }}" data-role="{{ prefix }}-trigger-group">
+        {% for value, label in [("manual", "Manual"), ("daily", "Daily"), ("weekly", "Weekly"), ("monthly", "Monthly")] %}
+          <label class="{{ styles.task.schedule.segOption }}">
+            <input type="radio"
+                   name="{{ prefix }}_trigger"
+                   value="{{ value }}"
+                   data-role="{{ prefix }}-trigger"
+                   {% if trigger_val == value %}checked{% endif %}
+                   class="{{ styles.task.schedule.srInput }}" />
+            <span>{{ label }}</span>
+          </label>
+        {% endfor %}
+      </fieldset>
+    </div>
+
+    <div class="{{ styles.task.schedule.sub }}"
+         data-role="{{ prefix }}-schedule-fields"
+         {% if not is_scheduled %}hidden{% endif %}>
+      <div class="flex flex-col gap-2"
+           data-role="{{ prefix }}-weekly-fields"
+           {% if trigger_val != "weekly" %}hidden{% endif %}>
+        <span class="{{ styles.label.default }}">Days of week</span>
+        <div class="{{ styles.task.schedule.days }}">
+          {% for idx, short_label, full_label in [(0, "Mon", "Monday"), (1, "Tue", "Tuesday"), (2, "Wed", "Wednesday"), (3, "Thu", "Thursday"), (4, "Fri", "Friday"), (5, "Sat", "Saturday"), (6, "Sun", "Sunday")] %}
+            <label class="{{ styles.task.schedule.day }}" title="{{ full_label }}">
+              <input type="checkbox"
+                     name="weekday"
+                     value="{{ idx }}"
+                     aria-label="{{ full_label }}"
+                     data-role="{{ prefix }}-weekday"
+                     {% if idx in weekdays_val %}checked{% endif %}
+                     class="{{ styles.task.schedule.srInput }}" />
+              <span>{{ short_label }}</span>
+            </label>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="flex flex-col gap-3"
+           data-role="{{ prefix }}-monthly-fields"
+           {% if trigger_val != "monthly" %}hidden{% endif %}>
+        <label class="{{ styles.label.column }}"
+               data-role="{{ prefix }}-monthly-day-wrap"
+               {% if last_day_val %}hidden{% endif %}>
+          <span>Day of month</span>
+          <div class="{{ styles.select.wrapper }}" data-role="automation-select" lp-select>
+            <select name="day_of_month"
+                    data-kind="default"
+                    data-multiple="false"
+                    data-placeholder="Choose day"
+                    data-role="{{ prefix }}-day"
+                    class="{{ styles.select.default }}">
+              {{ automation_day_options(day_val) }}
+            </select>
+            {{ render_icon("dropdown", styles.select.icon) }}
+          </div>
+        </label>
+        <div data-role="{{ prefix }}-monthly-last">
+          {{ automation_checkbox(prefix ~ "-last-day", "Run on the last day of the month", checked=last_day_val, name="last_day_of_month") }}
+        </div>
+      </div>
+
+      <label class="{{ styles.label.column }}">
+        <span>Local time</span>
+        <div class="{{ styles.select.wrapper }}" data-role="automation-select" lp-select>
+          <select name="schedule_time"
+                  data-kind="default"
+                  data-multiple="false"
+                  data-placeholder="Choose time"
+                  data-role="{{ prefix }}-time"
+                  class="{{ styles.select.default }}">
+            {{ automation_time_options(time_val) }}
+          </select>
+          {{ render_icon("dropdown", styles.select.icon) }}
+        </div>
+      </label>
+    </div>
+  </div>
+
+  <label class="{{ styles.label.column }}">
+    <span>Run mode</span>
+    <div class="{{ styles.select.wrapper }}" data-role="automation-select" lp-select>
+      <select name="execution_mode"
+              data-kind="default"
+              data-multiple="false"
+              data-placeholder="Choose run mode"
+              data-role="{{ prefix }}-mode"
+              class="{{ styles.select.default }}">
+        {% if can_auto_manual %}
+          <option value="auto_execute" {% if mode_val == "auto_execute" %}selected{% endif %}>Auto-run safe changes</option>
+        {% endif %}
+        {% if can_create_plan %}
+          <option value="review" {% if mode_val == "review" %}selected{% endif %}>Review plan first</option>
+        {% endif %}
+        <option value="answer_only" {% if mode_val == "answer_only" %}selected{% endif %}>Answer only</option>
+      </select>
+      {{ render_icon("dropdown", styles.select.icon) }}
+    </div>
+  </label>
+
+  <div data-role="{{ prefix }}-input-fields"
+       class="flex flex-col gap-2"
+       {% if is_scheduled %}hidden{% endif %}>
+    <span class="{{ styles.label.default }}">Runtime inputs on Play</span>
+    <div class="flex flex-wrap items-center gap-x-5 gap-y-2">
+      {{ automation_checkbox(prefix ~ "-input-location", "Location", value="location", checked=("location" in inputs_val)) }}
+      {{ automation_checkbox(prefix ~ "-input-voice", "Voice memo", value="voice", checked=("voice" in inputs_val)) }}
+      {{ automation_checkbox(prefix ~ "-input-text", "Quick text", value="text", checked=("text" in inputs_val)) }}
+    </div>
+    <p data-role="{{ prefix }}-location-note"
+       class="rounded-md border border-base-light/60 bg-base-bg px-3 py-2 text-xs text-base-medium"
+       {% if "location" not in inputs_val %}hidden{% endif %}>
+      Uses your browser's current location when you tap Play. Works best on a phone with Precise Location enabled—desktop browsers often return an approximate IP-based location.
+    </p>
+    <input type="text"
+           name="text_placeholder"
+           value="{{ placeholder_val }}"
+           maxlength="160"
+           placeholder="Quick text placeholder (optional)"
+           data-role="{{ prefix }}-placeholder"
+           class="{{ styles.input }}"
+           {% if "text" not in inputs_val %}hidden{% endif %} />
+  </div>
+
+  <div class="flex flex-col gap-2">
+    <span class="{{ styles.label.default }}">Delivery</span>
+    <div class="flex flex-wrap items-center gap-x-5 gap-y-2">
+      {{ automation_checkbox(prefix ~ "-delivery-notify", "In-app notification", checked=notify_val) }}
+      {% if email_ready %}
+        {{ automation_checkbox(prefix ~ "-delivery-email", "Email me", checked=email_val) }}
+      {% endif %}
+      {{ automation_checkbox(prefix ~ "-delivery-skip", "Only if something to report", checked=skip_val) }}
+    </div>
+  </div>
+
+  <label class="{{ styles.label.column }}">
+    <span>Saved prompt</span>
+    <textarea name="prompt"
+              rows="{{ prompt_rows }}"
+              data-role="{{ prefix }}-prompt"
+              class="{{ styles.textarea }}">{{ prompt_val }}</textarea>
+  </label>
+{% endmacro %}
+
+{% macro create_automation() %}
+  {% set can_create_plan = current_user.access(AI.CREATE) %}
+  {% set can_auto_manual = can_create_plan and auto_execute_site_enabled() %}
+  {% set email_ready = automation_email_available() %}
+  <form data-widget="CreateAutomation"
+        data-kind="default"
+        data-draft-route="{{ url_for('automations.draft') }}"
+        data-create-route="{{ url_for('automations.create') }}"
+        data-destination="automations:AutomationList"
+        data-can-create="{{ can_create_plan|yesno }}"
+        data-can-auto="{{ can_auto_manual|yesno }}"
+        data-email-available="{{ email_ready|yesno }}"
+        data-visible="false"
+        class="{{ styles.home.form }}">
+    <div data-role="header" class="{{ styles.form.header.container }}">
+      <h2 class="{{ styles.form.header.title }}"
+          data-kind="default"
+          data-role="title">New Automation</h2>
+      <div class="{{ styles.form.header.controls }}" data-role="controls">
+        {{ controls.help("automations") }}
+        {{ controls.close("automations") }}
+      </div>
+    </div>
+
+    <div data-role="automation-step-1" class="flex flex-col gap-4">
+      <p class="-mt-2 text-sm text-base-medium">Describe what should happen, when it should run, and any live input it needs (location, voice, quick text, or email).</p>
+      <textarea name="description"
+                data-role="automation-description"
+                rows="4"
+                placeholder="Based on the movies I like, send me three recommendations every Friday"
+                class="{{ styles.textarea }}"></textarea>
+      <p data-role="automation-draft-error"
+         class="text-sm text-delete-default"
+         role="alert"
+         hidden></p>
+      <div class="{{ styles.form.submit.group }}">
+        <button type="button"
+                data-role="automation-draft-submit"
+                data-kind="default"
+                class="{{ styles.button.submit }}">
+          <span data-role="icon" data-visible="true" aria-hidden="true">{{ render_icon("generate") }}</span>
+          <span data-role="text">Draft Automation</span>
+        </button>
+      </div>
+    </div>
+
+    <div data-role="automation-step-2" class="flex flex-col gap-4" hidden>
+      <div data-role="automation-unsupported"
+           class="rounded-md border border-task-light bg-task-bg p-3 text-xs text-task-dark"
+           hidden>
+        <p class="font-semibold">Notes from draft</p>
+        <ul data-role="automation-unsupported-list" class="mt-1 list-disc pl-4 space-y-0.5"></ul>
+      </div>
+
+      {{ automation_config_fields(
+        prefix="automation-field",
+        can_create_plan=can_create_plan,
+        can_auto_manual=can_auto_manual,
+        email_ready=email_ready,
+        mode_val="auto_execute" if can_auto_manual else ("review" if can_create_plan else "answer_only"),
+        prompt_rows=8
+      ) }}
+
+      <p data-role="automation-save-error"
+         class="text-sm text-delete-default"
+         role="alert"
+         hidden></p>
+
+      <div class="{{ styles.form.submit.group }}">
+        <button type="submit"
+                data-role="automation-save-submit"
+                data-kind="default"
+                class="{{ styles.button.submit }}">
+          <span data-role="icon" data-visible="false" aria-hidden="true"></span>
+          <span data-role="text">Save Automation</span>
+        </button>
+        <button type="button"
+                data-role="automation-back-step"
+                data-kind="default"
+                class="{{ styles.button.secondary }}">Redraft</button>
+      </div>
+    </div>
+  </form>
+{% endmacro %}
+
+{% macro automation_status_pill(automation) %}
+  {% if automation.last_status == "running" %}
+    <span data-role="automation-status-pill"
+          class="mt-1 inline-flex w-fit items-center rounded-md border border-base-light/50 bg-base-bg px-2 py-0.5 text-xs font-semibold text-base-dark">
+      Running
+    </span>
+  {% elif automation.last_status == "needs_review" and automation.last_report_key %}
+    <a href="{{ url_for('tools.report', key=automation.last_report_key) }}"
+       data-role="automation-status-pill"
+       class="mt-1 inline-flex w-fit items-center rounded-md border border-task-light bg-task-bg px-2 py-0.5 text-xs font-semibold text-task-dark hover:underline">
+      Needs review →
+    </a>
+  {% elif automation.last_status == "failed" %}
+    <a href="{{ url_for('tools.report', key=automation.last_report_key) if automation.last_report_key else automation.url }}"
+       data-role="automation-status-pill"
+       class="mt-1 inline-flex w-fit items-center rounded-md border border-delete-light bg-delete-bg px-2 py-0.5 text-xs font-semibold text-delete-dark hover:underline">
+      {{ "Failed · Paused" if not automation.enabled else "Failed" }}
+    </a>
+  {% endif %}
+{% endmacro %}
+
+{% macro automation_item(automation) %}
+  <li data-role="automation-item"
+      data-automation-key="{{ automation.urlsafe_key }}"
+      data-inputs='{{ automation.input_types|tojson }}'
+      data-text-placeholder="{{ automation.text_placeholder }}"
+      data-status="{{ automation.last_status }}"
+      data-run-route="{{ url_for('automations.run', key=automation.urlsafe_key) }}"
+      data-status-route="{{ url_for('automations.status', key=automation.urlsafe_key) }}"
+      class="flex flex-col gap-2 p-3">
+    <div class="flex items-start justify-between gap-2">
+      <div class="min-w-0 flex-1 flex flex-col gap-1" data-role="automation-header">
+        <a href="{{ automation.url }}"
+           data-role="automation-title"
+           class="{{ styles.link.title }} text-base truncate">{{ automation.name }}</a>
+        <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-base-medium">
+          <span>{{ automation.schedule_label }}</span>
+          {% if "location" in automation.input_types %}
+            <span class="inline-flex items-center gap-0.5">{{ render_icon("location", "icon-sm") }} Location</span>
+          {% endif %}
+          {% if "voice" in automation.input_types %}
+            <span class="inline-flex items-center gap-0.5">{{ render_icon("voice", "icon-sm") }} Voice</span>
+          {% endif %}
+          {% if "text" in automation.input_types %}
+            <span class="inline-flex items-center gap-0.5">{{ render_icon("edit", "icon-sm") }} Quick text</span>
+          {% endif %}
+          {% if automation.delivery.email_self %}
+            <span class="inline-flex items-center gap-0.5">{{ render_icon("email", "icon-sm") }} Email</span>
+          {% endif %}
+          {% if not automation.enabled and automation.is_scheduled %}
+            <span class="font-semibold text-task-dark">Paused</span>
+          {% endif %}
+        </div>
+        {{ automation_status_pill(automation) }}
+      </div>
+      <button type="button"
+              data-role="automation-play"
+              data-kind="default"
+              aria-label="Run {{ automation.name }}"
+              title="Run now"
+              {% if automation.last_status == "running" %}aria-busy="true"{% endif %}
+              class="{{ styles.toggle.container }} shrink-0">
+        {{ render_icon("run.active", styles.icon.default) }}
+      </button>
+    </div>
+    <div data-role="automation-progress"
+         class="flex flex-col gap-1 text-xs text-base-medium"
+         {% if automation.last_status != "running" %}hidden{% endif %}>
+      <p aria-live="polite">
+        <span data-role="automation-phase">Waiting to start</span>
+        <span aria-hidden="true"> · </span>
+        <span data-role="automation-elapsed">just now</span>
+      </p>
+      <p class="flex items-center gap-1.5 text-sm text-base-default">
+        {{ render_icon("spinner", "icon-sm shrink-0") }}
+        <span data-role="automation-progress-note">Running automation…</span>
+      </p>
+    </div>
+    <div data-role="automation-capture" class="flex flex-col gap-2" hidden></div>
+    <div data-role="automation-feedback"
+         role="status"
+         aria-live="polite"
+         class="flex items-center justify-between gap-2 rounded-md border border-project-light bg-project-bg px-2.5 py-1.5 text-xs text-project-dark"
+         hidden>
+      <span data-role="automation-feedback-text" class="min-w-0 flex-1"></span>
+      <a href="#"
+         data-role="automation-feedback-link"
+         class="shrink-0 font-semibold underline">View</a>
+      <button type="button"
+              data-role="automation-feedback-dismiss"
+              aria-label="Dismiss"
+              title="Dismiss"
+              class="inline-grid size-5 shrink-0 place-items-center rounded text-project-dark/70 hover:text-project-dark cursor-pointer">
+        {{ render_icon("close", "icon-sm") }}
+      </button>
+    </div>
+  </li>
+{% endmacro %}
+
+{% macro automation_list(automations) %}
+  <div data-widget="AutomationList"
+       data-route='{{ url_for("internal.get", kind="automations") }}'
+       data-nearby-route='{{ url_for("automations.nearby_places") }}'
+       data-direct-upload-route='{{ url_for("automations.direct_upload") }}'
+       data-visible="false"
+       class="flex flex-col gap-2">
+    <div class="{{ styles.home.reportList }}">
+      <ul data-role="automation-items" class="divide-y divide-base-light/50">
+        {% if not automations.list %}
+          <li data-role="empty"
+              class="p-3 text-sm text-base-medium">No automations yet — use + to create one.</li>
+        {% else %}
+          {% for automation in automations.list %}{{ automation_item(automation) }}{% endfor %}
+        {% endif %}
+      </ul>
+    </div>
+  </div>
+{% endmacro %}

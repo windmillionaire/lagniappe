@@ -36,6 +36,7 @@ const _toggle = (
 	role: string,
 	kind = "form",
 	disabled = false,
+	label?: string,
 ) => {
 	const toggle = primitives.toggle({
 		icon: icon,
@@ -49,6 +50,10 @@ const _toggle = (
 	});
 	toggle.type = "button";
 	toggle.dataset.kind = kind;
+	if (label) {
+		toggle.setAttribute?.("aria-label", label);
+		toggle.title = label;
+	}
 	if (disabled) {
 		toggle.disabled = true;
 		toggle.classList.add("opacity-50", "pointer-events-none");
@@ -75,12 +80,18 @@ const _condition = (condition: FieldCondition, index: number) => {
 	text.textContent = condition.checked ? " is " : " has the value ";
 
 	const status = wrapper.appendChild(document.createElement("span"));
-	status.className = `font-semibold text-project-default`;
+	status.className = `font-semibold text-project-dark`;
 	status.textContent = condition.checked
 		? "checked"
 		: (condition.label ?? null);
 
-	const remove = _toggle("x", "remove", "delete");
+	const remove = _toggle(
+		"trash.inactive",
+		"remove",
+		"delete",
+		false,
+		"Remove condition",
+	);
 
 	elt.append(wrapper, remove);
 	return elt;
@@ -101,11 +112,15 @@ const _option = (option: FieldOption, index: number, length: number) => {
 	toggles.className = `flex shrink-0 flex-row items-center gap-1`;
 	if (length > 1) {
 		toggles.appendChild(
-			_toggle("down", "moveDown", "form", index === length - 1),
+			_toggle("down", "moveDown", "form", index === length - 1, "Move down"),
 		);
-		toggles.appendChild(_toggle("up", "moveUp", "form", index === 0));
+		toggles.appendChild(
+			_toggle("up", "moveUp", "form", index === 0, "Move up"),
+		);
 	}
-	toggles.appendChild(_toggle("x", "remove", "delete"));
+	toggles.appendChild(
+		_toggle("trash.inactive", "remove", "delete", false, "Remove item"),
+	);
 
 	wrapper.append(name, toggles);
 
@@ -133,11 +148,15 @@ const _column = (column: FormFieldSchema, index: number, length: number) => {
 	toggles.className = `flex shrink-0 flex-row items-center gap-1`;
 	if (length > 1) {
 		toggles.appendChild(
-			_toggle("down", "moveDown", "form", index === length - 1),
+			_toggle("down", "moveDown", "form", index === length - 1, "Move down"),
 		);
-		toggles.appendChild(_toggle("up", "moveUp", "form", index === 0));
+		toggles.appendChild(
+			_toggle("up", "moveUp", "form", index === 0, "Move up"),
+		);
 	}
-	toggles.appendChild(_toggle("x", "remove", "delete"));
+	toggles.appendChild(
+		_toggle("trash.inactive", "remove", "delete", false, "Remove item"),
+	);
 
 	wrapper.append(name, toggles);
 	return wrapper;
@@ -168,7 +187,13 @@ const visibility = (schema: FormFieldSchema) => {
 		label: "Visibility",
 		tag: "h3",
 	});
-	const toggle = _toggle("add", "add");
+	const toggle = _toggle(
+		"add",
+		"add",
+		"form",
+		false,
+		"Add visibility condition",
+	);
 	title.append(label, toggle);
 
 	if (schema.visibility) {
@@ -189,7 +214,7 @@ const status = (schema: FormFieldSchema) => {
 		label: "Status",
 		tag: "h3",
 	});
-	const toggle = _toggle("add", "add");
+	const toggle = _toggle("add", "add", "form", false, "Add status message");
 	title.append(label, toggle);
 
 	if (schema.status) {
@@ -211,7 +236,7 @@ const options = (schema: FormFieldSchema) => {
 		label: "Options",
 		tag: "h3",
 	});
-	const toggle = _toggle("add", "add");
+	const toggle = _toggle("add", "add", "form", false, "Add option");
 	title.append(label, toggle);
 
 	if (schema.options) {
@@ -234,7 +259,7 @@ const editor = () => {
 		label: "Editor",
 		tag: "h3",
 	});
-	const toggle = _toggle("edit", "edit");
+	const toggle = _toggle("edit", "edit", "form", false, "Edit HTML content");
 	title.append(label, toggle);
 	return _section("html", [title]);
 };
@@ -296,7 +321,7 @@ const columns = (schema: FormFieldSchema) => {
 		label: "Columns",
 		tag: "h3",
 	});
-	const toggle = _toggle("add", "add");
+	const toggle = _toggle("add", "add", "form", false, "Add column");
 	title.append(label, toggle);
 
 	if (schema.columns?.length) {
@@ -598,6 +623,7 @@ export class ElementSettings {
 		for (const section of sections) {
 			const setting = section.dataset.setting;
 			if (setting === "input") {
+				section.className = "px-1 py-0.5";
 				if (!section.querySelector("[data-role='saved-input-type']")) {
 					const notice = document.createElement("p");
 					notice.dataset.role = "saved-input-type";

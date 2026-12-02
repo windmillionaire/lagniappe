@@ -1,0 +1,320 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import esmock from "esmock";
+import { createBrowser } from "../utility/js/environment.mjs";
+
+test("test_voice_capture_mime_normalization_and_timer_formatting", async (t) => {
+	createBrowser(t);
+	const { canonicalAudioMimeType, formatRecordingDuration } = await import(
+		"../../src/script/shared/voiceCapture.ts"
+	);
+
+	assert.deepEqual(canonicalAudioMimeType("audio/webm;codecs=opus"), {
+		mimeType: "audio/webm",
+		extension: "webm",
+	});
+	assert.deepEqual(canonicalAudioMimeType("audio/mp4"), {
+		mimeType: "audio/mp4",
+		extension: "m4a",
+	});
+	assert.deepEqual(canonicalAudioMimeType("audio/ogg;codecs=opus"), {
+		mimeType: "audio/ogg",
+		extension: "ogg",
+	});
+
+	assert.equal(formatRecordingDuration(0), "0:00");
+	assert.equal(formatRecordingDuration(9), "0:09");
+	assert.equal(formatRecordingDuration(75), "1:15");
+	assert.equal(formatRecordingDuration(-5), "0:00");
+});
+
+test("test_inline_quick_text_capture_submits_and_cleans_up", async (t) => {
+	createBrowser(t);
+	const { openInlineCapture } = await import(
+		"../../src/script/shared/automationCapture.ts"
+	);
+
+	const container = document.createElement("div");
+	container.hidden = true;
+	document.body.appendChild(container);
+
+	let submitted = null;
+	let cancelled = false;
+	openInlineCapture({
+		container,
+		inputs: ["text"],
+		textPlaceholder: "Genre or mood (optional)",
+		nearbyRoute: "/automations/nearby-places",
+		directUploadRoute: "/automations/direct-upload",
+		onSubmit: async (payload) => {
+			submitted = payload;
+		},
+		onCancel: () => {
+			cancelled = true;
+		},
+	});
+
+	assert.equal(container.hidden, false);
+	const input = container.querySelector("input");
+	assert.ok(input);
+	assert.equal(input.placeholder, "Genre or mood (optional)");
+	input.value = "short cozy sci-fi";
+
+	const runBtn = [...container.querySelectorAll("button")].find(
+		(btn) =>
+			(btn.querySelector("[data-role='text']")?.textContent ??
+				btn.textContent) === "Run",
+	);
+	assert.ok(runBtn);
+	runBtn.click();
+	await new Promise((resolve) => setTimeout(resolve, 10));
+
+	assert.deepEqual(submitted, { quick_text: "short cozy sci-fi" });
+	assert.equal(cancelled, false);
+	assert.equal(container.hidden, true);
+});
+
+test("test_automation_list_stays_visible_when_empty", async (t) => {
+	createBrowser(t, {
+		html: `<div id="automations" lp-component>
+			<div lp-load data-widget="AutomationList" data-route="/l/get/automations" data-visible="false"></div>
+		</div>`,
+	});
+	const { AutomationList } = await import(
+		"../../src/script/widgets/automations.ts"
+	);
+	const componentElt = document.querySelector("#automations");
+	const target = componentElt.querySelector("[data-widget='AutomationList']");
+	const component = { elt: componentElt, name: "automations", active: null };
+	const list = new AutomationList({
+		target,
+		name: "AutomationList",
+		component,
+		view: { addFlash() {} },
+	});
+	component.active = list;
+	await list.init();
+
+	const responseDoc = new DOMParser().parseFromString(
+		`<div data-widget="AutomationList" data-visible="false">
+			<ul data-role="automation-items">
+				<li data-role="empty">No automations yet — use + to create one.</li>
+			</ul>
+		</div>`,
+		"text/html",
+	);
+	list.updated({ html: responseDoc });
+	list.postreconcile();
+
+	assert.equal(list.itemCount, 0);
+	assert.equal(list.target.dataset.visible, "true");
+	assert.match(list.target.textContent || "", /No automations yet/);
+	list.destroy();
+});
+
+test("test_automation_form_selects_and_busy_button_preserve_styling", async (t) => {
+	createBrowser(t, {
+		html: `<form>
+			<div data-role="automation-select" lp-select>
+				<select name="schedule_time" data-kind="default" data-multiple="false" data-placeholder="Choose time">
+					<option value="08:00" selected>8:00 AM</option>
+					<option value="09:00">9:00 AM</option>
+				</select>
+			</div>
+			<button type="button" data-role="draft-btn">
+				<span data-role="icon" data-visible="true"></span>
+				<span data-role="text">Draft Automation</span>
+			</button>
+		</form>`,
+	});
+	window.matchMedia = () => ({
+		matches: false,
+		addEventListener() {},
+		removeEventListener() {},
+	});
+	globalThis.IntersectionObserver = class {
+		observe() {}
+		disconnect() {}
+	};
+	const { initAutomationSelects, setActionButtonBusy, syncAutomationSelect } =
+		await import("../../src/script/shared/automationForm.ts");
+
+	const form = document.querySelector("form");
+	const selects = initAutomationSelects(form);
+	assert.equal(selects.length, 1);
+
+	const selectEl = form.querySelector("select");
+	const comboInput = form.querySelector("input[role='combobox']");
+	assert.ok(comboInput);
+	assert.equal(comboInput.placeholder, "8:00 AM");
+
+	syncAutomationSelect(selectEl, "07:15", { formatAsTime: true });
+	assert.equal(selectEl.value, "07:15");
+	assert.equal(comboInput.placeholder, "7:15 AM");
+
+	const btn = form.querySelector("[data-role='draft-btn']");
+	setActionButtonBusy(btn, true, {
+		busyText: "Drafting…",
+		idleText: "Draft Automation",
+		idleIcon: "generate",
+	});
+	assert.equal(btn.disabled, false);
+	assert.equal(btn.getAttribute("aria-busy"), "true");
+	assert.equal(
+		btn.querySelector("[data-role='text']").textContent,
+		"Drafting…",
+	);
+
+	setActionButtonBusy(btn, false, {
+		busyText: "Drafting…",
+		idleText: "Draft Automation",
+		idleIcon: "generate",
+	});
+	assert.equal(btn.disabled, false);
+	assert.equal(btn.getAttribute("aria-busy"), "false");
+	assert.equal(
+		btn.querySelector("[data-role='text']").textContent,
+		"Draft Automation",
+	);
+
+	for (const box of selects) box.destroy();
+});
+
+test("test_location_precision_classification_and_distance_formatting", async (t) => {
+	createBrowser(t);
+	const { classifyLocationPrecision, formatDistanceMeters } = await import(
+		"../../src/script/shared/locationCapture.ts"
+	);
+
+	assert.equal(classifyLocationPrecision(12), "precise");
+	assert.equal(classifyLocationPrecision(100), "precise");
+	assert.equal(classifyLocationPrecision(101), "approximate");
+	assert.equal(classifyLocationPrecision(3500), "approximate");
+	assert.equal(classifyLocationPrecision(null), "approximate");
+
+	assert.equal(formatDistanceMeters(32), "32 m");
+	assert.equal(formatDistanceMeters(999), "999 m");
+	assert.equal(formatDistanceMeters(1000), "1.0 km");
+	assert.equal(formatDistanceMeters(2450), "2.5 km");
+	assert.equal(formatDistanceMeters(15200), "15 km");
+	assert.equal(formatDistanceMeters(null), "");
+});
+
+test("test_direct_upload_route_does_not_double_suffix", async (t) => {
+	createBrowser(t);
+	const { directUpload } = await import(
+		"../../src/script/shared/directUpload.ts"
+	);
+
+	assert.equal(
+		directUpload.route("/automations/direct-upload"),
+		"/automations/direct-upload",
+	);
+	assert.equal(
+		directUpload.route("/automations"),
+		"/automations/direct-upload",
+	);
+	assert.equal(
+		directUpload.route("/tools/ai/direct-upload"),
+		"/tools/ai/direct-upload",
+	);
+});
+
+test("test_nearby_place_picker_refine_search_requeries_with_hint", async (t) => {
+	createBrowser(t, { html: '<div id="capture" hidden></div>' });
+	const queries = [];
+	const { openInlineCapture } = await esmock.strict(
+		"../../src/script/shared/automationCapture.ts",
+		{
+			"../../src/script/shared/locationCapture.ts": {
+				captureHighAccuracyLocation: async () => ({
+					latitude: 37.8044,
+					longitude: -122.2712,
+					accuracy: 25,
+				}),
+				classifyLocationPrecision: () => "precise",
+				formatDistanceMeters: (m) => (m == null ? "" : `${Math.round(m)} m`),
+				fetchNearbyPlaces: async (_route, _coords, query) => {
+					queries.push(query ?? null);
+					if (query === "market") {
+						return [
+							{
+								id: "p-2",
+								name: "Howden Market",
+								address: "1701 Webster St, Oakland, CA",
+								primary_type: "Grocery Store",
+								distance_m: 18,
+								website: "",
+								latitude: 37.8045,
+								longitude: -122.2711,
+							},
+						];
+					}
+					return [
+						{
+							id: "p-1",
+							name: "Wrong Spot A",
+							address: "1411 Webster St, Oakland, CA",
+							primary_type: "Cafe",
+							distance_m: 12,
+							website: "",
+							latitude: 37.8044,
+							longitude: -122.2712,
+						},
+						{
+							id: "p-3",
+							name: "Wrong Spot B",
+							address: "1415 Webster St, Oakland, CA",
+							primary_type: "Restaurant",
+							distance_m: 15,
+							website: "",
+							latitude: 37.8044,
+							longitude: -122.2712,
+						},
+					];
+				},
+			},
+		},
+	);
+
+	const container = document.getElementById("capture");
+	let submitted = null;
+	const handle = openInlineCapture({
+		container,
+		inputs: ["location"],
+		textPlaceholder: "",
+		nearbyRoute: "/automations/nearby-places",
+		directUploadRoute: "/automations/direct-upload",
+		onSubmit: async (payload) => {
+			submitted = payload;
+		},
+		onCancel: () => {},
+	});
+	t.after(() => handle.cancel());
+
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	assert.deepEqual(queries, [null]);
+
+	const toggle = container.querySelector(
+		"[data-role='location-search-toggle']",
+	);
+	assert.ok(toggle);
+	toggle.click();
+
+	const input = container.querySelector("[data-role='location-search-input']");
+	const form = container.querySelector("[data-role='location-search-form']");
+	assert.ok(input && form);
+	input.value = "market";
+	form.dispatchEvent(new window.Event("submit", { cancelable: true }));
+
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	assert.deepEqual(queries, [null, "market"]);
+	const refinedBtn = Array.from(container.querySelectorAll("button")).find(
+		(btn) => btn.textContent?.includes("Howden Market"),
+	);
+	assert.ok(refinedBtn);
+	refinedBtn.click();
+
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	assert.equal(submitted?.place?.name, "Howden Market");
+});

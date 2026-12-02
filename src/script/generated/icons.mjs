@@ -46,6 +46,10 @@ const ICONS = {
       "fill": 1
     }
   },
+  "automations": {
+    "glyph": "cycle",
+    "fill": 1
+  },
   "back": {
     "glyph": "arrow_back",
     "fill": 1
@@ -201,7 +205,7 @@ const ICONS = {
     "fill": 1
   },
   "expand": {
-    "glyph": "arrow_right",
+    "glyph": "keyboard_arrow_down",
     "fill": 1
   },
   "file": {
@@ -213,7 +217,7 @@ const ICONS = {
     "fill": 1
   },
   "files": {
-    "glyph": "work",
+    "glyph": "folder",
     "fill": 1
   },
   "filter": {
@@ -320,10 +324,6 @@ const ICONS = {
   },
   "increase": {
     "glyph": "add",
-    "fill": 1
-  },
-  "indexTools": {
-    "glyph": "build_circle",
     "fill": 1
   },
   "insert": {
@@ -771,6 +771,10 @@ const ICONS = {
       "glyph": "visibility_off",
       "fill": 1
     }
+  },
+  "voice": {
+    "glyph": "audio_capture",
+    "fill": 1
   },
   "weekend": {
     "glyph": "date_range",

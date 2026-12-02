@@ -1,14 +1,26 @@
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from html import escape
 import json
 import re
+from uuid import uuid4
 
 import pytest
 from playwright.sync_api import expect
 
-from testing.definitions import Pages, Tasks, Uploads
-from testing.elements import EditorGenerateText, EditorGenerateTextMode
-from testing.resources import File
+from lagniappe import CONFIG
+from lagniappe.core.definitions import DeferredJobStatus, Fetch
+from lagniappe.core.entities import Entities
+from lagniappe.core.tools.ai.core import ai_model
+from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
+from lagniappe.web import app as web_app
+from testing.definitions import Categories, Pages, Tasks, Uploads
+from testing.elements import (
+    EditorAddImage,
+    EditorGenerateText,
+    EditorGenerateTextMode,
+)
+from testing.resources import File, Page
+from testing.utility import hosted_deferred_jobs
 from testing.utility.network import (
     expect_successful_response,
     multipart_form_fields,
@@ -21,28 +33,41 @@ pytestmark = pytest.mark.e2e
 
 @contextmanager
 def _mock_generate_text(
-    browser_page, key, markers=None, error=None, expected_selected_text=None
+    browser_page, key, *, error=None, expected_selected_text=None, expected_mode=None
 ):
     path = f"/assets/{key}/document/generate"
-    remaining_markers = list(markers or ["Generated text marker"])
 
     def fulfill_generate_text(route):
         assert route.request.method == "POST"
         fields = multipart_form_fields(route.request)
         if expected_selected_text is not None:
             assert ("selected_text", expected_selected_text) in fields
+        if expected_mode is not None:
+            assert ("mode", expected_mode) in fields
 
         if error:
             route.fulfill(status=422, content_type="text/plain", body=error)
             return
 
-        marker = (
-            remaining_markers.pop(0)
-            if remaining_markers
-            else "Generated text marker"
-        )
-        body = {"markup": f"<p>{escape(marker)}</p>"}
-
+        body = {
+            "deferred": True,
+            "kind": "text",
+            "operation": "mock-doc-ai-op",
+            "revision": 0,
+            "status": {
+                "key": "mock-doc-ai-op",
+                "type": "document-ai",
+                "status": "queued",
+                "phase": "queued",
+                "phase_label": "Waiting to start",
+                "revision": 0,
+                "terminal": False,
+                "elapsed_seconds": 0,
+                "can_cancel": True,
+                "operation_id": "mock-op-id",
+                "source_widget": "document-ai:text",
+            },
+        }
         route.fulfill(
             status=200,
             content_type="application/json",
@@ -57,106 +82,37 @@ def _mock_generate_text(
         yield path
 
 
-def _submit_generated_text(editor, mode, prompt, path):
-    page = editor.editor.page
-    form = EditorGenerateText(editor)
-    form.set_mode(mode)
-    form.fill_prompt(prompt)
-    with expect_successful_response(
-        page,
-        method="POST",
-        path=path,
-    ):
-        form.submit()
-    editor.wait_for_render()
-
-
-def _assert_ordered(text, first, second):
-    assert first in text
-    assert second in text
-    assert text.index(first) < text.index(second)
-
-
-def test_generate_text_inserts_ai_markup_with_insert_modes(get_admin, get_user):
+def test_generate_text_queues_deferred_job_closes_form_and_shows_badge(
+    get_admin, get_user
+):
     user = get_admin()
     page = user.go(Pages.test_document_generation_page)
     editor = page.editor
 
-    markers = [
-        "Generated replace marker",
-        "Generated append marker",
-        "Generated prepend marker",
-        "Generated quote marker",
-        "Generated cursor marker",
-    ]
+    editor.clear_text()
+    editor.type_text("Original page text")
+
     with _mock_generate_text(
         user.page,
         page.key,
-        markers,
+        expected_mode="append",
     ) as path:
-        editor.clear_text()
-        editor.type_text("Original replace text")
-        _submit_generated_text(
-            editor,
-            EditorGenerateTextMode.REPLACE_DOCUMENT,
-            "Replace the document",
-            path,
-        )
-        expect(editor.text_entry).to_contain_text("Generated replace marker")
-        expect(editor.text_entry).not_to_contain_text("Original replace text")
+        form = EditorGenerateText(editor)
+        form.set_mode(EditorGenerateTextMode.APPEND_TO_DOCUMENT)
+        form.fill_prompt("Append a summary paragraph")
+        with expect_successful_response(user.page, method="POST", path=path):
+            form.submit()
 
-        editor.clear_text()
-        editor.type_text("Append base")
-        _submit_generated_text(
-            editor,
-            EditorGenerateTextMode.APPEND_TO_DOCUMENT,
-            "Append to the document",
-            path,
-        )
-        _assert_ordered(editor.get_text(), "Append base", "Generated append marker")
-
-        editor.clear_text()
-        editor.type_text("Prepend base")
-        _submit_generated_text(
-            editor,
-            EditorGenerateTextMode.PREPEND_TO_DOCUMENT,
-            "Prepend to the document",
-            path,
-        )
-        _assert_ordered(
-            editor.get_text(),
-            "Generated prepend marker",
-            "Prepend base",
-        )
-
-        editor.clear_text()
-        editor.type_text("Quote base")
-        _submit_generated_text(
-            editor,
-            EditorGenerateTextMode.ADD_AS_QUOTE,
-            "Quote this at the top",
-            path,
-        )
-        expect(editor.get_element("blockquote")).to_contain_text(
-            "Generated quote marker"
-        )
-
-        editor.clear_text()
-        editor.type_text("Cursor base ")
-        _submit_generated_text(
-            editor,
-            EditorGenerateTextMode.ADD_AT_CURSOR,
-            "Insert at the cursor",
-            path,
-        )
-        _assert_ordered(editor.get_text(), "Cursor base", "Generated cursor marker")
-
-    editor.blur()
-    user.go(page)
-    expect(page.editor.text_entry).to_contain_text("Generated cursor marker")
+    expect(form.form).not_to_be_visible()
+    badge = editor.toolbar.locator("[data-role='document-ai-status']")
+    expect(badge).to_be_visible()
+    expect(badge).to_contain_text("Generating text")
+    expect(badge.locator("[data-role='document-ai-cancel']")).to_be_visible()
 
 
-def test_generate_text_replaces_selection_and_posts_selected_text(get_admin, get_user):
+def test_generate_text_selection_chip_defaults_to_replace_and_posts_selected_text(
+    get_admin, get_user
+):
     user = get_admin()
     page = user.go(Pages.test_document_generation_selection_page)
     editor = page.editor
@@ -171,35 +127,215 @@ def test_generate_text_replaces_selection_and_posts_selected_text(get_admin, get
     expect(form.form.locator("input[name='selected_text']")).to_have_value(
         selected_text
     )
-    expect(form.form.locator('input[value="replace-selection"]')).to_be_checked()
+    expect(form.form.locator("[data-role='selection-context']")).to_be_visible()
+    expect(form.form.locator('input[name="mode"][value="replace"]')).to_be_checked()
     selection_highlight = editor.text_entry.locator(
         "[data-role='selection-highlight']"
     )
     expect(selection_highlight).to_have_text(selected_text)
     form.fill_prompt("Rewrite the selected text")
-    expect(selection_highlight).to_have_text(selected_text)
 
-    with _mock_generate_text(
-        user.page,
-        page.key,
-        ["Generated selection marker"],
-        expected_selected_text=selected_text,
-    ) as path:
-        with expect_successful_response(
+    with (
+        _mock_generate_text(
             user.page,
-            method="POST",
-            path=path,
-        ):
-            form.submit()
-        editor.wait_for_render()
+            page.key,
+            expected_selected_text=selected_text,
+            expected_mode="replace",
+        ) as path,
+        expect_successful_response(user.page, method="POST", path=path),
+    ):
+        form.submit()
 
-        expect(editor.text_entry).to_contain_text("Generated selection marker")
-        expect(editor.text_entry).not_to_contain_text(selected_text)
-        expect(selection_highlight).to_have_count(0)
+    expect(form.form).not_to_be_visible()
+    expect(selection_highlight).to_have_count(0)
+    expect(editor.toolbar.locator("[data-role='document-ai-status']")).to_be_visible()
+
+
+def test_document_toolbar_click_outside_and_mobile_saved_layout(get_admin, get_user):
+    user = get_admin()
+    base_category = Categories.test_create_page.get(user).entity
+    page_entity = Entities.PAGE.create(
+        {
+            "name": f"Mobile Toolbar Layout {uuid4().hex[:8]}",
+            "model": base_category,
+        }
+    )
+    page_entity.save()
+    page = Page(user=user)
+    page.entity = page_entity
+    user.go(page)
+    editor = page.editor
+
+    # Clicking in the editor prose dismisses Generate Text.
+    form = EditorGenerateText(editor)
+    expect(form.form).to_be_visible()
+    editor.text_entry.click()
+    expect(form.form).not_to_be_visible()
+
+    # Clicking outside the editor card entirely (page header) also dismisses it.
+    form = EditorGenerateText(editor)
+    expect(form.form).to_be_visible()
+    user.locate("[data-nav='view']").click()
+    expect(form.form).not_to_be_visible()
+
+    # On mobile width, Toggle Focus remains available, the toolbar buttons fit in
+    # <= 2 rows, and the floating Saved pill anchors cleanly below the toolbar
+    # before fading out automatically.
+    user.page.set_viewport_size({"width": 390, "height": 844})
+    save_status = editor.toolbar.locator("[data-role='save-status']")
+    expect(save_status).not_to_be_visible()
+
+    editor.clear_text()
+    editor.type_text("Mobile saved layout check")
+    editor.blur()
+
+    expect(save_status).to_be_visible()
+    expect(save_status).to_have_attribute("data-save-state", "saved")
+    expect(save_status.locator("[data-icon]")).to_have_count(0)
+    expect(save_status).to_have_text("Saved")
+    expect(
+        editor.toolbar.locator("button[title='Toggle Focus']")
+    ).to_be_visible()
+
+    layout = editor.toolbar.evaluate(
+        """(toolbar) => {
+            const toolbarRect = toolbar.getBoundingClientRect();
+            const statusEl = toolbar.querySelector('[data-role="save-status"]');
+            const statusRect = statusEl.getBoundingClientRect();
+            const items = Array.from(
+                toolbar.querySelectorAll(':scope > div:first-child button')
+            )
+                .map((el) => {
+                    const rect = el.getBoundingClientRect();
+                    return {
+                        label: el.getAttribute('title') || el.textContent?.trim() || '',
+                        top: Math.round(rect.top),
+                        left: Math.round(rect.left),
+                        width: Math.round(rect.width),
+                        height: Math.round(rect.height),
+                    };
+                })
+                .filter((item) => item.width > 0 && item.height > 0)
+                .sort((a, b) => a.top - b.top);
+            const rows = [];
+            for (const item of items) {
+                const existing = rows.find((row) => Math.abs(row.top - item.top) <= 10);
+                if (existing) existing.items.push(item);
+                else rows.push({ top: item.top, items: [item] });
+            }
+            return {
+                rowCount: rows.length,
+                rows,
+                toolbarBottom: Math.round(toolbarRect.bottom),
+                statusTop: Math.round(statusRect.top),
+                statusRight: Math.round(statusRect.right),
+                toolbarRight: Math.round(toolbarRect.right),
+            };
+        }"""
+    )
+    assert layout["rowCount"] <= 2, f"Expected mobile toolbar buttons to fit in <= 2 rows: {layout}"
+    assert layout["statusTop"] >= layout["toolbarBottom"], (
+        f"Expected floating save pill below toolbar: {layout}"
+    )
+    assert layout["statusRight"] <= layout["toolbarRight"], (
+        f"Expected floating save pill within toolbar right edge: {layout}"
+    )
+    expect(save_status).not_to_be_visible(timeout=5000)
+
+
+def test_generate_image_queues_deferred_job_closes_form_and_cancels(
+    get_admin, get_user
+):
+    user = get_admin()
+    page = user.go(Pages.test_document_generation_page)
+    editor = page.editor
+
+    image_path = f"/assets/{page.key}/document/image"
+    cancel_path = "/tools/operations/mock-doc-img-op/cancel"
+
+    def fulfill_generate_image(route):
+        fields = multipart_form_fields(route.request)
+        assert ("role", "generate") in fields
+        route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(
+                {
+                    "deferred": True,
+                    "kind": "image",
+                    "operation": "mock-doc-img-op",
+                    "revision": 0,
+                    "status": {
+                        "key": "mock-doc-img-op",
+                        "type": "document-ai",
+                        "status": "queued",
+                        "phase": "queued",
+                        "phase_label": "Waiting to start",
+                        "revision": 0,
+                        "terminal": False,
+                        "elapsed_seconds": 0,
+                        "can_cancel": True,
+                        "operation_id": "mock-img-op-id",
+                        "source_widget": "document-ai:image",
+                    },
+                }
+            ),
+        )
+
+    def fulfill_cancel(route):
+        route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps(
+                {
+                    "status": {
+                        "key": "mock-doc-img-op",
+                        "type": "document-ai",
+                        "status": "cancelled",
+                        "phase": "cancelled",
+                        "phase_label": "Cancelled",
+                        "revision": 2,
+                        "terminal": True,
+                        "elapsed_seconds": 1,
+                        "source_widget": "document-ai:image",
+                    }
+                }
+            ),
+        )
+
+    image_widget = EditorAddImage(editor)
+    generate_toggle = image_widget.form.get_by_role("button", name="Generate")
+    expect(generate_toggle).to_be_visible()
+    generate_toggle.click()
+
+    generate_panel = image_widget.form.locator("[data-role='generate-image']")
+    expect(generate_panel).to_be_visible()
+    generate_panel.locator(EditorAddImage.PROMPT).fill("A sunlit botanical diagram")
+
+    with (
+        scoped_browser_route(
+            user.page.context, f"**{image_path}", fulfill_generate_image
+        ),
+        scoped_browser_route(user.page.context, f"**{cancel_path}", fulfill_cancel),
+    ):
+        with expect_successful_response(user.page, method="POST", path=image_path):
+            generate_panel.locator(EditorAddImage.GENERATE_SUBMIT).click()
+
+        expect(image_widget.form).not_to_be_visible()
+        badge = editor.toolbar.locator("[data-role='document-ai-status']")
+        expect(badge).to_be_visible()
+        expect(badge).to_contain_text("Generating image")
+
+        cancel_btn = badge.locator("[data-role='document-ai-cancel']")
+        expect(cancel_btn).to_be_visible()
+        with expect_successful_response(user.page, method="POST", path=cancel_path):
+            cancel_btn.click()
+        expect(badge).to_contain_text("AI generation cancelled")
 
 
 def test_generate_text_provider_error_surfaces_in_form(
-    get_admin, get_user,
+    get_admin,
+    get_user,
     browser_failures,
 ):
     user = get_admin()
@@ -240,6 +376,7 @@ def test_generate_text_provider_error_surfaces_in_form(
             re.compile(error)
         )
 
+
 @pytest.mark.parametrize(
     "live_ai_quota",
     [
@@ -248,9 +385,11 @@ def test_generate_text_provider_error_surfaces_in_form(
     ],
     indirect=True,
 )
-def test_generate_text_live_page_context_with_tasks_and_files(get_admin, get_user, request, browser_failures, live_ai_quota):
+def test_generate_text_live_page_context_with_tasks_and_files(
+    get_admin, get_user, request, browser_failures, live_ai_quota
+):
     """
-    Exercise real generation with page context and bounded quota recovery.
+    Exercise real deferred document-AI generation with page context.
 
     The ``ai`` mark automatically attaches ``request.node.ai_results`` so prompt,
     response, and generated document output are saved under reports/test_reports/.
@@ -296,19 +435,30 @@ def test_generate_text_live_page_context_with_tasks_and_files(get_admin, get_use
     form.set_mode(EditorGenerateTextMode.APPEND_TO_DOCUMENT)
     form.fill_prompt(prompt)
     path = f"/assets/{page.key}/document/generate"
+
+    used_fallback = False
+
     def fallback():
-        marker = "Verified QA note: retain the existing document and review the page tasks and attached evidence."
-        with _mock_generate_text(user.page, page.key, [marker]):
+        nonlocal used_fallback
+        used_fallback = True
+        with _mock_generate_text(user.page, page.key, expected_mode="append"):
             with expect_successful_response(user.page, method="POST", path=path) as response:
                 form.submit()
-            expect(editor.text_entry).to_contain_text(marker)
-        report.record("alternate_verification", "Known markup exercises generated-text insertion and preservation; model content remains unverified.")
+            expect(editor.toolbar.locator("[data-role='document-ai-status']")).to_be_visible()
+        report.record(
+            "alternate_verification",
+            "Deferred document-AI start contract verified with mocked queue response.",
+        )
         return response.value
 
     with live_ai_quota(user, path):
         generated_response = submit_live_ai(
-            user, path=path, submit=form.submit, results=report,
-            browser_failures=browser_failures, fallback=fallback,
+            user,
+            path=path,
+            submit=form.submit,
+            results=report,
+            browser_failures=browser_failures,
+            fallback=fallback,
         )
     response_body = generated_response.text()
     report.record("response_status", generated_response.status)
@@ -316,10 +466,45 @@ def test_generate_text_live_page_context_with_tasks_and_files(get_admin, get_use
 
     assert generated_response.ok, response_body
 
-    expect(editor.text_entry).to_contain_text(source_text)
-    expect(editor.text_entry).not_to_have_text(source_text)
-    final_text = editor.get_text()
-    report.record("document_after", final_text)
+    if not used_fallback:
+        payload = json.loads(response_body)
+        operation_key = payload.get("operation")
+        assert operation_key, f"Document AI response did not include an operation key: {payload}"
+        job = Entities.fetch_one(operation_key, request=Fetch.direct())
+        assert job is not None, f"Deferred document AI job not found: {operation_key}"
+        if CONFIG.hosted_e2e_runner:
+            saved_job, attempts = hosted_deferred_jobs.dispatch_hosted_deferred_job(
+                user.page, job, attempt_limit=2
+            )
+        else:
+            def _run_local_worker(current):
+                ai_model.initialize()
+                records = []
+                for _ in range(2):
+                    run_at = (
+                        current.next_attempt_at
+                        if current.status == DeferredJobStatus.RETRY_WAIT.value
+                        else None
+                    )
+                    with web_app.test_request_context("/"):
+                        DeferredJobs.run(current.urlsafe_key, now=run_at)
+                    current = Entities.fetch_one(current.urlsafe_key, request=Fetch.direct())
+                    records.append(
+                        {"attempt": current.attempt, "status": current.status, "error": current.error}
+                    )
+                    if current.status != DeferredJobStatus.RETRY_WAIT.value:
+                        break
+                return current, records
 
-    assert source_text in final_text
-    assert len(final_text) > len(source_text)
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                saved_job, attempts = executor.submit(_run_local_worker, job).result()
+        report.record("deferred_job_attempts", attempts)
+        assert saved_job.status == DeferredJobStatus.SUCCEEDED.value, attempts
+
+        badge = editor.toolbar.locator("[data-role='document-ai-status']")
+        expect(badge).to_contain_text("AI edit applied", timeout=120_000)
+        expect(editor.text_entry).to_contain_text(source_text, timeout=15_000)
+        final_text = editor.get_text()
+        report.record("document_after", final_text)
+        assert source_text in final_text
+        assert len(final_text) > len(source_text)

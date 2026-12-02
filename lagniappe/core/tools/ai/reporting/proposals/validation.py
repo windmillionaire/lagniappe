@@ -11,13 +11,19 @@ if TYPE_CHECKING:
     from lagniappe.core.tools.cache.details import CachedDetail
 
 
+import json
 import re
 
+from config.form_schema import SchemaValidationError
 from lagniappe.core import exceptions
 from lagniappe.core.properties.schema import SchemaFields
 from lagniappe.core.tools import dates
+from lagniappe.core.tools.forms.drafts import validate_draft_schema
+from lagniappe.core.tools.files.artifacts import artifact_content
+from lagniappe.core.tools.files.constants import MAX_ARTIFACT_PROPOSAL_BYTES
 
 from ...debug import ai_debug
+from ...form_content import static_form_markdown
 from ...references import normalize_hash_references, render_ai_markdown
 from ..contracts.actions import ALLOWED_ACTIONS
 from ..schedules import validate_task_schedule
@@ -159,6 +165,10 @@ def validate_proposal(
             action_label,
             seen_actions,
         )
+        if action_type == "create_artifact":
+            target_action = _data_action_reference(action.get("data") or {}, "page")
+            if target_action and (seen_actions.get(target_action) or {}).get("type") != "create_page":
+                raise exceptions.AIException(f"Action {action_label} requires an earlier create_page action.")
         if validate_reference_kinds:
             raw_actions = (
                 raw_proposal.get("actions") if isinstance(raw_proposal, dict) else None
@@ -186,7 +196,7 @@ def validate_proposal(
             seen_ids.add(action_id)
             seen_actions[action_id] = action
 
-    if normal_refs:
+    if normal_refs or require_file_summaries:
         attached_file_refs = {
             action.get("data", {}).get("file")
             for action in actions
@@ -269,7 +279,20 @@ def validate_proposal(
         except exceptions.ValidationError as error:
             raise exceptions.AIException(f"update_form_schema: {error}") from error
 
+    validate_artifact_proposal_size(checked)
     return checked
+
+
+def validate_artifact_proposal_size(proposal: ReportProposal) -> None:
+    """Leave room in the Datastore entity for the Plan and its execution ledger."""
+    if not any(action["type"] == "create_artifact" for action in proposal["actions"]):
+        return
+    # Report processes are serialized with ASCII escapes before being saved.
+    if len(json.dumps(proposal).encode("utf-8")) > MAX_ARTIFACT_PROPOSAL_BYTES:
+        raise exceptions.AIException(
+            f"The serialized artifact proposal exceeds {MAX_ARTIFACT_PROPOSAL_BYTES // 1024} KiB. "
+            "Reduce the included data or split the work into smaller Plans."
+        )
 
 
 def _validate_existing_reference_kinds(action, action_label, resolved_details):
@@ -291,6 +314,8 @@ def _validate_existing_reference_kinds(action, action_label, resolved_details):
             ("model", {"model"}),
         ),
         "attach_file": (("entity", {"page", "task", "task_history"}),),
+        "create_artifact": (("page", {"page"}),),
+        "create_note": (("page", {"page"}),),
         "append_page_document": (("page", {"page"}),),
         "replace_page_document": (("page", {"page"}),),
         "summarize_file": (("file", {"file"}),),
@@ -403,6 +428,44 @@ def _validate_action_data_shape(
         "display_name",
     }:
         raise exceptions.AIException(f"Action {action_label} uses entity/entity_action for its attachment target.")
+    if action_type == "create_artifact":
+        page = _proposal_string(data.get("page"))
+        page_action = _proposal_string(data.get("page_action"))
+        if page == page_action:
+            raise exceptions.AIException(
+                f"Action {action_label} requires exactly one of data.page or data.page_action."
+            )
+        try:
+            artifact_content(data.get("name"), data.get("artifact_html"))
+        except exceptions.ValidationError as error:
+            raise exceptions.AIException(f"Action {action_label}: {error}") from error
+    if action_type == "create_note":
+        if not _proposal_string(data.get("body")):
+            raise exceptions.AIException(f"Action {action_label} requires non-empty data.body.")
+        page = _proposal_string(data.get("page"))
+        page_action = _proposal_string(data.get("page_action"))
+        if page and page_action:
+            raise exceptions.AIException(
+                f"Action {action_label} accepts at most one of data.page or data.page_action."
+            )
+        raw_visibility = data.get("visibility")
+        if raw_visibility is None or raw_visibility == "":
+            visibility = "private"
+        elif isinstance(raw_visibility, str):
+            visibility = raw_visibility.strip() or "private"
+        else:
+            visibility = ""
+        if visibility not in {"private", "everyone"}:
+            raise exceptions.AIException(
+                f"Action {action_label} visibility must be 'private' or 'everyone'."
+            )
+        if not page and not page_action and visibility == "everyone" and user is not None:
+            from lagniappe.core.definitions import Action, Resource
+
+            if not Resource.SITE.allowed(Action.EDIT, user):
+                raise exceptions.AIException(
+                    f"Action {action_label}: only site editors can create Home notes visible to everyone."
+                )
     if action_type == "update_form_schema":
         _validate_update_form_schema_action_data(data, action_label)
     if action_type == "create_page" and not _proposal_string(data.get("name")):
@@ -473,7 +536,7 @@ def _validate_create_form_action_data(data, action_label):
         raise exceptions.AIException(f"Action {action_label} requires data.name.")
 
     form_type = data.get("form_type") or data.get("form-type")
-    if form_type not in {"page", "task"}:
+    if form_type not in ("page", "task"):
         raise exceptions.AIException(f"Action {action_label} requires data.form_type.")
 
     schema = data.get("schema")
@@ -490,20 +553,18 @@ def _validate_create_form_action_data(data, action_label):
             f"data.schema[{index}]",
             used_ids,
         )
-        field_type = field.get("type") if isinstance(field, dict) else None
-        if field_type == "html":
-            if form_type != "task":
-                raise exceptions.AIException(
-                    f"Action {action_label} static HTML fields require a task form."
-                )
-            if "html" in field:
-                raise exceptions.AIException(
-                    f"Action {action_label} static HTML fields must use content_markdown."
-                )
-            if not _proposal_string(field.get("content_markdown")):
-                raise exceptions.AIException(
-                    f"Action {action_label} static HTML fields require content_markdown."
-                )
+
+    schema_label = f"Action {action_label} data.schema"
+    try:
+        canonical = validate_draft_schema(schema, form_type)
+    except (SchemaValidationError, exceptions.ValidationError) as error:
+        detail = " ".join((str(error), *getattr(error, "__notes__", ())))
+        raise exceptions.AIException(f"{schema_label} — {detail}") from error
+    for field in canonical:
+        try:
+            static_form_markdown(field, form_type=form_type)
+        except exceptions.ValidationError as error:
+            raise exceptions.AIException(f"{schema_label} field {field['id']!r} — {error}") from error
 
 
 def _validate_update_form_schema_action_data(data, action_label):

@@ -624,3 +624,156 @@ def test_verify_live_site_responds_retries_cold_start_and_fails_on_500():
         )
         is False
     )
+
+
+def test_cli_parser_accepts_agent_flags_before_and_after_subcommands():
+    parser = _parser()
+
+    before = parser.parse_args(["--agent", "--answers", "u.json", "--json", "url"])
+    assert (before.command, before.agent, before.answers, before.json_output) == (
+        "url",
+        True,
+        "u.json",
+        True,
+    )
+
+    after = parser.parse_args(["url", "--agent", "--answers", "u.json", "--json"])
+    assert (after.command, after.agent, after.answers, after.json_output) == (
+        "url",
+        True,
+        "u.json",
+        True,
+    )
+
+    nested_before = parser.parse_args(
+        ["--agent", "--json", "backup", "delete", "20260101-abc", "--answers", "d.json"]
+    )
+    assert (
+        nested_before.command,
+        nested_before.backup_action,
+        nested_before.backup_id,
+        nested_before.agent,
+        nested_before.answers,
+        nested_before.json_output,
+    ) == ("backup", "delete", "20260101-abc", True, "d.json", True)
+
+    nested_after = parser.parse_args(["secrets", "migrate", "--agent", "--json"])
+    assert (
+        nested_after.command,
+        nested_after.secrets_action,
+        nested_after.agent,
+        nested_after.json_output,
+    ) == ("secrets", "migrate", True, True)
+
+
+def test_cli_boundary_emits_structured_json_error_under_agent_json(monkeypatch, capsys):
+    from installer import __main__ as main_mod
+    from installer.errors import SetupError
+
+    def _boom(_argv):
+        raise SetupError("ADC credentials missing", repair_action="./setup.sh auth")
+
+    monkeypatch.setattr(main_mod, "main", _boom)
+    code = main_mod.cli(["--agent", "doctor", "--json"])
+    assert code == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload == {
+        "code": "setup",
+        "message": "ADC credentials missing",
+        "repair_action": "./setup.sh auth",
+        "status": "error",
+    }
+
+
+def test_agent_install_switching_from_maintainer_to_custom_sentry_opens_vault(
+    isolated_env,
+):
+    _, cfg, _, _ = isolated_env
+    cfg_constants = importlib.import_module("config.constants")
+    draft = cfg.SettingsDraft()
+    draft.APP.update(
+        {
+            "APP_NAME": "Demo",
+            "GOOGLE_CLOUD_PROJECT": "pilot-project-1",
+            "ADMIN_NAME": "Owner",
+            "ADMIN_EMAIL": "owner@example.com",
+            "CAPTURE_ERRORS": True,
+            "SENTRY_DSN": cfg_constants.SENTRY_DSN,
+            "SENTRY_JS_DSN": cfg_constants.SENTRY_JS_DSN,
+            "GOOGLE_SIGNIN_ENABLED": False,
+            "AUTH_EMAIL_CONFIG": {
+                "provider": "smtp",
+                "service": "Gmail",
+                "host": "smtp.gmail.com",
+                "port": 587,
+                "security": "starttls",
+                "username": "owner@example.com",
+                "password": "abcdefghijklmnop",
+                "senderEmail": "owner@example.com",
+                "senderName": "Demo",
+            },
+            "REDIS_HOST": "redis.example",
+            "REDIS_PORT": 6379,
+            "REDIS_PASSWORD": "secret",
+        }
+    )
+    agent_mode._apply_non_secret_answers(
+        {"capture_errors": True, "sentry_mode": "custom"},
+        draft,
+    )
+    flags = agent_mode._missing_vault_flags(draft)
+    assert flags["include_sentry"] is True
+    assert "SENTRY_DSN" not in draft.APP
+
+
+def test_agent_install_ai_observability_and_region_derivation(isolated_env):
+    _, cfg, _, _ = isolated_env
+
+    # Defaults on with AI enabled, independent of analytics, and derives EU region/OCR.
+    draft = cfg.SettingsDraft()
+    agent_mode._apply_non_secret_answers(
+        {
+            "app_name": "Euro Demo",
+            "project_id": "euro-demo-1",
+            "admin_name": "Owner",
+            "admin_email": "owner@example.com",
+            "app_engine_location": "europe-west",
+            "ai_enabled": True,
+            "analytics": False,
+        },
+        draft,
+    )
+    assert draft.APP["RESOURCE_REGION"] == "europe-west1"
+    assert draft.APP["OCR_LOCATION"] == "eu"
+    assert draft.APP["ANALYTICS"] is False
+    assert draft.APP["AI_OBSERVABILITY"] is True
+
+    # Explicit opt-out works while keeping AI enabled.
+    draft_opt_out = cfg.SettingsDraft()
+    agent_mode._apply_non_secret_answers(
+        {
+            "app_name": "Opt Out",
+            "project_id": "opt-out-1",
+            "admin_name": "Owner",
+            "admin_email": "owner@example.com",
+            "ai_enabled": True,
+            "ai_observability": False,
+        },
+        draft_opt_out,
+    )
+    assert draft_opt_out.APP["AI_OBSERVABILITY"] is False
+
+    # Disabled automatically when AI itself is disabled.
+    draft_no_ai = cfg.SettingsDraft()
+    agent_mode._apply_non_secret_answers(
+        {
+            "app_name": "No AI",
+            "project_id": "no-ai-1",
+            "admin_name": "Owner",
+            "admin_email": "owner@example.com",
+            "ai_enabled": False,
+            "ai_observability": True,
+        },
+        draft_no_ai,
+    )
+    assert draft_no_ai.APP["AI_OBSERVABILITY"] is False

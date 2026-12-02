@@ -1,5 +1,7 @@
+from concurrent.futures import ThreadPoolExecutor
 import datetime
 from io import BytesIO
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -656,6 +658,39 @@ def test_configure_bucket_retries_transient_patch_failure(monkeypatch):
     assert len(patch_attempts) == 2
     assert sleeps == [core.BUCKET_CONFIG_RETRY_DELAYS[0]]
     assert warnings[0][1]["exc_info"] is True
+
+
+@pytest.mark.unit
+def test_shared_storage_client_is_instrumented_before_first_use(monkeypatch):
+    from lagniappe.core.tools import measurements
+
+    data = core.DataServices()
+    client = object()
+    instrumenting, release = Event(), Event()
+    monkeypatch.setattr(type(core.CONFIG), "google_credentials", property(lambda self: None))
+    monkeypatch.setattr(core.CONFIG, "EXPERIMENTS_ENABLED", True)
+    monkeypatch.setattr(core.CONFIG, "EXPERIMENTS_DIAGNOSTICS", "summary")
+    monkeypatch.setattr(core.DataServices, "initialize", _DATA_SERVICES_INITIALIZE)
+    monkeypatch.setattr(core.datastore, "Client", lambda **kwargs: object())
+    monkeypatch.setattr(core.storage, "Client", lambda **kwargs: client)
+    monkeypatch.setattr(measurements, "instrument_datastore", lambda client: None)
+
+    def instrument_storage(_client):
+        instrumenting.set()
+        assert release.wait(5)
+
+    monkeypatch.setattr(measurements, "instrument_storage", instrument_storage)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(lambda: data.storage)
+        try:
+            assert instrumenting.wait(5)
+            concurrent = pool.submit(lambda: data.storage)
+            # A previously published client would skip initialization entirely.
+            with pytest.raises(TimeoutError):
+                concurrent.result(timeout=0.1)
+        finally:
+            release.set()
+        assert first.result() is concurrent.result() is client
 
 
 @pytest.mark.unit
@@ -1388,7 +1423,6 @@ def test_save_site_deployment_persists_canonical_payload_and_prunes_old_keys(
     assert saved == [
         {
             "DEPLOY_SCALING_TYPE": "basic",
-            "DEPLOY_WORKER_COUNT": "2",
             "DEPLOY_INSTANCE_CLASS": "B2",
             "DEPLOY_MAX_INSTANCES": "1",
             "DEPLOY_MIN_IDLE_INSTANCES": "0",

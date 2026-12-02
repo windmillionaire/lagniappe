@@ -23,11 +23,19 @@ export default class PermissionSections {
 		this._destroyed = false;
 		this._updated = this._updated.bind(this);
 		this._change = this._change.bind(this);
+		this._click = this._click.bind(this);
 	}
 
 	async init() {
 		this.setVisibility();
-		if (this.readonly) return;
+		if (this.readonly) {
+			for (const button of this.root.querySelectorAll<HTMLButtonElement>(
+				"button[data-role='remove-permission']",
+			)) {
+				button.hidden = true;
+			}
+			return;
+		}
 		for (const section of this.root.querySelectorAll<HTMLElement>(
 			"[data-section]",
 		)) {
@@ -45,6 +53,7 @@ export default class PermissionSections {
 		}
 		this.root.addEventListener("updated", this._updated);
 		this.root.addEventListener("change", this._change);
+		this.root.addEventListener("click", this._click);
 	}
 
 	_updated(event: Event) {
@@ -74,7 +83,14 @@ export default class PermissionSections {
 						throw new Error("Permission row template is missing");
 					const name = item.querySelector("[data-role='permission-name']");
 					if (!name) throw new Error("Permission name field is missing");
-					name.textContent = entry.label || entry.name;
+					const displayName = entry.label || entry.name;
+					name.textContent = displayName;
+					const removeButton = item.querySelector<HTMLButtonElement>(
+						"button[data-role='remove-permission']",
+					);
+					if (removeButton && displayName) {
+						removeButton.setAttribute("aria-label", `Remove ${displayName}`);
+					}
 					for (const input of item.querySelectorAll<HTMLInputElement>(
 						"input[type='radio']",
 					))
@@ -86,6 +102,25 @@ export default class PermissionSections {
 				this.setVisibility();
 			},
 			{ label: "permissions:add-entry" },
+		);
+	}
+
+	_click(event: MouseEvent) {
+		const target = event.target;
+		if (!(target instanceof Element)) return;
+		const removeButton = target.closest<HTMLButtonElement>(
+			"button[data-role='remove-permission']",
+		);
+		if (!removeButton || !this.root.contains(removeButton)) return;
+		event.preventDefault();
+		void withTransition(
+			() => {
+				if (this._destroyed) return;
+				removeButton.closest("li")?.remove();
+				this.onChange();
+				this.setVisibility();
+			},
+			{ label: "permissions:remove-entry" },
 		);
 	}
 
@@ -146,6 +181,7 @@ export default class PermissionSections {
 		this._destroyed = true;
 		this.root.removeEventListener("updated", this._updated);
 		this.root.removeEventListener("change", this._change);
+		this.root.removeEventListener("click", this._click);
 		for (const select of this.selects.values()) select.destroy();
 		this.selects.clear();
 	}

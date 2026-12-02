@@ -1,4 +1,4 @@
-{% from "manual/macros.html" import heading, card, callout, link, nav_buttons %}
+{% from "manual/macros.html" import chapter_header, heading, card, callout, link, nav_buttons %}
 
 {% macro guide_item(icon, title, description, kind="page") %}
   <div data-kind="{{ kind }}"
@@ -25,18 +25,19 @@
         </span>
       </span>
       <span aria-hidden="true"
-            class="shrink-0 text-base-default transition-transform group-open/disclosure:rotate-90">{{ render_icon("expand") }}</span>
+            class="shrink-0 text-base-default transition-transform group-open/disclosure:rotate-180">{{ render_icon("down", styles.disclosure.chevron) }}</span>
     </summary>
     <div class="border-t border-base-light/40 px-5 py-5">{{ caller() }}</div>
   </details>
 {% endmacro %}
 <div class="space-y-6">
+  {{ chapter_header("Quickstart", icon="launch", kind="page") }}
   {% call card() %}
     <p class="mb-3 text-lg leading-relaxed text-base-medium">
-      Lagniappe starts at Home, where you can open a recent list, create
-      something new, or jump into the workspace directory. Once you open a
-      record, colored icons switch between the information, documents, tasks,
-      and files that belong to it.
+      Lagniappe starts at Home, where you can open your starred or recent lists,
+      create something new, or open the top-left Navigation menu to move anywhere
+      in the workspace. Once you open a record, colored icons switch between the
+      information, documents, tasks, and files that belong to it.
     </p>
     {% call callout("tip", False) %}
       Controls only appear when they apply. If an icon described here is
@@ -102,7 +103,7 @@
   {% call disclosure(
     "Common controls",
     "The small actions that repeat throughout the app.",
-    "menu",
+    "configuration",
     "page"
     ) %}
     <div class="grid gap-3 sm:grid-cols-2">
@@ -111,7 +112,7 @@
       {{ guide_item("add", "Add", "Opens the creation form for the nearby list or active tab.") }}
       {{ guide_item("help", "Help", "Opens focused help for the form or tool you are using.", "help") }}
       {{ guide_item("close", "Close", "Closes the current form or panel without saving new changes.", "close") }}
-      {{ guide_item("reset", "Reset", "Returns a tool, filter, or nested panel to its starting view.") }}
+      {{ guide_item("back", "Back", "Returns a nested panel or filter results view to its previous screen.") }}
       {{ guide_item("trash.inactive", "Delete", "Opens a confirmation before removing the item.", "delete") }}
       {{ guide_item("offline", "Offline", "The server cannot be reached. Supported edits are queued; other save buttons stay disabled until reconnection.") }}
     </div>
@@ -123,26 +124,32 @@
     "page"
     ) %}
     <p class="mb-4 text-base-medium">
-      Select the main label for <strong>Starred, Directory, Plans &amp; Reports, Pages,
-      Notes, Tasks, Projects,</strong> or <strong>Categories</strong> to expand
-      its list on Home; select it again to collapse it. An adjacent
+      Select the main label for <strong>Pages, Notes, Tasks, Projects, Categories,
+      Starred, Plans &amp; Reports,</strong> or <strong>Automations</strong> to
+      expand its list on Home; select it again to collapse it. An adjacent
       <strong>plus</strong> opens that section's creation form instead. Select a
       result inside a list to leave Home and open the record.
     </p>
     <div class="grid gap-3 sm:grid-cols-2">
-      {{ guide_item("user", "My Page", "Goes directly to your user page and its related information.", "user") }}
-      {{ guide_item("directory", "Directory", "Expands links to Active Tasks, Forms, Users, Analytics, and Admin when you have access.") }}
+      {{ guide_item("menu", "Navigation menu", "Opens links to Home, My Page, Messages, Active Tasks, Forms, Users, Analytics, Admin, Manual, Account Settings, and Sign out.") }}
+      {{ guide_item("user", "My Page", "Goes directly to your personal page and its related information.", "user") }}
       {{ guide_item("page", "Pages", "Expands recent pages; plus starts a page by choosing its category.") }}
       {{ guide_item("notes", "Notes", "Expands workspace notes; plus opens a quick text or photo note.", "note") }}
       {{ guide_item("tasks", "Tasks", "Expands your active tasks; plus creates a personal task on My Page.", "task") }}
       {{ guide_item("project", "Projects", "Expands recent projects; plus creates a project that can gather work across pages.", "project") }}
       {{ guide_item("category", "Categories", "Expands recent categories; plus creates a new collection of pages.", "category") }}
       {{ guide_item("generate", "Plans & Reports", "Expands saved plans and answers; when AI is available, the plus opens Create a Plan for a request, files, or both.", "form") }}
+      {{ guide_item("automations", "Automations", "Expands saved manual and scheduled AI automations; plus creates a new automation.", "default") }}
     </div>
     <p class="mt-4 text-sm leading-relaxed text-base-medium">
       The logo in the top bar always returns Home. The search box searches the
       whole workspace, while <strong>Manual</strong> and <strong>My Page</strong>
-      are direct links rather than expandable lists.
+      are direct links rather than expandable lists. New installations also
+      start with a small set of empty example templates (<strong>Movies</strong>,
+      <strong>Vehicles</strong> + <strong>Vehicle Maintenance</strong>, and
+      <strong>Housecleaning</strong>) that you can edit or delete anytime, plus
+      a starter <strong>What would you like to keep track of?</strong> automation
+      when AI is enabled.
     </p>
   {% endcall %}
   {% call disclosure(
@@ -155,7 +162,7 @@
       A page is the thing you are keeping track of: a person, property, client,
       asset, event, or anything else. The category name above its title returns
       to the page list. The small actions control beside the title contains
-      Star, Add note, and Delete when available.
+      Rename, Add/Edit description, Star, Add note, and Delete when available.
     </p>
     <div class="grid gap-3 sm:grid-cols-2">
       {{ guide_item("image", "Image", "Shows or changes the page image. On desktop, the cloud toggles image upload and the eye shows or hides an existing image. On mobile, use the Image tab; image creation controls appear in Info when no image is set.") }}
@@ -186,13 +193,13 @@
     </p>
     <div class="grid gap-3 sm:grid-cols-2">
       {{ guide_item("selected", "Completion checkbox", "Marks the task complete immediately; clear it to reopen a completed task.", "task") }}
-      {{ guide_item("settings.page", "Task settings", "Edits the name, description, schedule, assignment, project, form, and attachments. Save with Update Task.", "task") }}
-      {{ guide_item("form", "Task form", "Opens the structured checklist or record attached to the task. Save with Update; it does not autosave.", "form") }}
+      {{ guide_item("add", "Add task details", "The inline + chip tray adds or edits Description, Schedule, Form, Project, Assignee, and File right inside the task.", "task") }}
+      {{ guide_item("form", "Task form", "Opens the structured checklist or record attached to the task. Save with the Save pill or Update button; it does not autosave.", "form") }}
       {{ guide_item("history", "History", "Shows earlier completions and their saved form values.", "task") }}
-      {{ guide_item("builder.unsaved", "Unsaved task", "Appears after changing settings or form values. Select the cloud alert or the form's Update button to save.", "task") }}
+      {{ guide_item("builder.unsaved", "Unsaved task", "Appears after changing task form values. Use Save or Update to persist your changes.", "task") }}
       {{ guide_item("snooze", "Postpone", "On Home, moves a task's due date without deleting its schedule.", "task") }}
       {{ guide_item("expand", "Completed tasks", "Expands or collapses the completed-task list on a page.", "task") }}
-      {{ guide_item("menu", "Task actions", "Provides Move to Page, Combine with Task, and Delete when permitted.", "task") }}
+      {{ guide_item("menu", "Task actions", "Provides Rename, Change Form, Move to Page, Combine with Task, and Delete when permitted.", "task") }}
     </div>
   {% endcall %}
   {% call disclosure(
@@ -207,11 +214,11 @@
       and Users use the same basic table layout, so these controls repeat.
     </p>
     <div class="grid gap-3 sm:grid-cols-2">
-      {{ guide_item("filter.active", "Column sort/filter", "Opens choices for sorting or filtering that column.") }}
-      {{ guide_item("column", "Visible columns", "Shows or hides table columns. On mobile it opens the combined table-controls panel.") }}
-      {{ guide_item("tableEdit", "Edit table", "Enables inline editing for supported cells.", "category") }}
-      {{ guide_item("indexTools", "Tools", "Opens actions such as New Page, settings, filters, saved filters, or creation forms.", "category") }}
-      {{ guide_item("filter.list", "Saved filters", "Opens reusable filters; the play button beside one runs it.") }}
+      {{ guide_item("filter.active", "Column sorting", "Click column headers to sort rows by field values, names, or dates.") }}
+      {{ guide_item("column", "Visible columns", "Shows or hides table columns (Choose visible columns on desktop, Table controls on mobile).") }}
+      {{ guide_item("tableEdit", "Edit table", "Enables inline editing for supported cells in Categories (Edit table inline) and Active Tasks (Edit table).", "category") }}
+      {{ guide_item("menu", "Category actions", "Menu beside the category title to Rename, edit description, set default form, edit table inline, Star, or Delete (with + for New Page).", "category") }}
+      {{ guide_item("filter.list", "Live filter bar", "Add + Filter chips that update matches automatically as you edit them, then Save filter or Clear.") }}
       {{ guide_item("trash.inactive", "Row delete", "Deletes that row after confirmation when you have permission.", "delete") }}
     </div>
   {% endcall %}
@@ -229,8 +236,8 @@
     <div class="grid gap-3 sm:grid-cols-2">
       {{ guide_item("model", "Model Tasks", "Shows the project's task templates. Plus creates another template.", "project") }}
       {{ guide_item("document", "Document", "Opens the project's collaborative, autosaving document.", "project") }}
-      {{ guide_item("info", "Info", "Edits the project name and description. Use the save button.", "project") }}
-      {{ guide_item("filter.list", "Task Filters", "Builds and saves cross-page views of tasks tracked by the project.", "task") }}
+      {{ guide_item("menu", "Project actions", "Menu beside the project title to Rename, Add/Edit description, Star, or Delete.", "project") }}
+      {{ guide_item("filter.list", "Tasks & Filters", "Tracks cross-page tasks for the project with live filter chips and saved filters.", "task") }}
     </div>
   {% endcall %}
   {% call disclosure(
@@ -264,7 +271,7 @@
     "file"
     ) %}
     <div class="grid gap-3 sm:grid-cols-2">
-      {{ guide_item("document", "Preview", "Displays a PDF, image, audio file, or video when a browser preview is available.", "file") }}
+      {{ guide_item("document", "Preview", "Displays a PDF, image, audio file, video, or sandboxed interactive HTML artifact when a browser preview is available.", "file") }}
       {{ guide_item("document", "Text Content", "Displays searchable text extracted from the file. The tab heading distinguishes it from Preview.", "file") }}
       {{ guide_item("info", "File Info", "Edits the file name, summary, processing options, and its page or task owner. Changing Owner moves the file. Use the save button.", "file") }}
       {{ guide_item("download", "Download", "Downloads the original file.", "file") }}
@@ -282,9 +289,9 @@
     ) %}
     <div class="grid gap-3 sm:grid-cols-2">
       {{ guide_item("search", "Search", "Type in the top bar for quick results; open All Results to filter matches by record kind.") }}
-      {{ guide_item("users", "Users", "User rows open user pages. Authorized administrators can use Tools for new users, groups, and permissions.", "user") }}
+      {{ guide_item("users", "Users", "User rows open user pages. Authorized administrators can use header icons for New User, User Groups, and Show public/regular users.", "user") }}
       {{ guide_item("public", "Public/regular users", "On the User Index, switches between public and regular accounts when public users are enabled.", "user") }}
-      {{ guide_item("siteSettings", "Admin", "Opens Administrator site settings, exports, imports, and deployment information; secret-bearing Configuration remains Owner-only.") }}
+      {{ guide_item("siteSettings", "Admin", "Opens Administrator Site Settings, Import Data, and Backups & Archives; secret-bearing Configuration remains Owner-only.") }}
     </div>
   {% endcall %}
   {% call callout("success") %}

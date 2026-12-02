@@ -437,6 +437,7 @@ DELETE_PLANNERS = {
     "job": STANDARD_DELETE,
     "job_lock": STANDARD_DELETE,
     "report": STANDARD_DELETE,
+    "automation": STANDARD_DELETE,
     "message_conversation": STANDARD_DELETE,
     "message": STANDARD_DELETE,
     "mention_marker": STANDARD_DELETE,
@@ -577,6 +578,8 @@ def plan_delete(
         builder.delete(entity, reason="delete-cascade")
         if kind == "page" and getattr(entity, "is_public", False):
             builder.invalidate_public_discovery(reason="public-page-delete")
+        elif kind == "file" and getattr(entity, "is_public", False):
+            builder.invalidate_public_discovery(reason="public-file-delete")
         elif kind == "category":
             builder.invalidate_public_discovery(reason="category-delete")
         if getattr(entity, "entity_kind", None) == "notification":

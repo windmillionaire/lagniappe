@@ -1,19 +1,22 @@
-{% from "manual/macros.html" import heading, subheading, card, callout, code, step, link, nav_buttons %}
+{% from "manual/macros.html" import chapter_header, heading, subheading, card, callout, code, step, link, nav_buttons %}
 <div class="space-y-6">
+  {{ chapter_header("Personalization", icon="personalization", kind="project") }}
   {% call card() %}
     <p class="text-base-medium">
-      After installation, most personalization happens from the Administrator
-      <strong>Admin</strong> page in <strong>Settings</strong>: site images,
+      After installation, most personalization happens under
+      <strong>Navigation &rarr; Admin &rarr; Site Settings</strong>: site images,
       public-page discovery, deployment preferences, AI models, and
-      links out to the service-provider dashboards. A custom domain still uses
-      the setup script because it has to coordinate App Engine, DNS, and auth
-      settings.
+      links out to the service-provider dashboards. Custom domains, email
+      providers, and upgrades use the setup script (or your AI setup assistant
+      via <code>./setup.sh --agent</code>) because they coordinate App Engine,
+      DNS, Secret Manager, and auth settings.
     </p>
   {% endcall %}
   {{ heading("Your Preferences", icon="user", kind="user") }}
   {% call card() %}
     <p class="text-base-medium">
-      Open <strong>My Page / User Settings</strong> for your account preferences.
+      Open <strong>Navigation &rarr; Account Settings</strong> (your personal
+      <strong>My Page &rarr; Settings</strong> tab) for your account preferences.
       Managed users can turn notification email off, receive it after five
       minutes, or choose a daily digest at 8:00 AM in their timezone. In-app
       notifications remain available whichever email option you choose.
@@ -42,11 +45,9 @@
       higher cost. Automatic scaling with Min Idle set to zero can still idle down.
     </p>
     <p class="text-base-medium mb-3">
-      This section also controls instance class, worker count, and instance
-      counts, without hand-editing YAML for ordinary changes. Saving deployment
-      settings in the app does not redeploy immediately; it saves the choices
-      with the instance. To apply them to the local deployment files and deploy,
-      run:
+      Choose an instance class and instance counts here. Lagniappe sets the
+      worker count for that class. To apply your saved choices and deploy
+      from your checkout, run
     </p>
     {{ code("./setup.sh update") }}
     {% call callout("warning", False) %}
@@ -135,8 +136,9 @@
       The command supports STARTTLS and implicit SSL/TLS, sends a real test
       message before changing the saved configuration, and offers to deploy
       the new settings. If validation fails, the current email service remains
-      active. The SMTP credential is stored in the private settings file, so
-      protect that file like any other application secret.
+      active. The SMTP credential is stored in Google Cloud Secret Manager when
+      Secret Manager is enabled (or in the private settings file on file-based
+      installs).
     </p>
     {% call callout("note", False) %}
       Delivery remains standard SMTP. The Resend shortcut only fills its

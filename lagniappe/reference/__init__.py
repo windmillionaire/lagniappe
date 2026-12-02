@@ -12,11 +12,46 @@ from bs4 import BeautifulSoup, Tag
 import yaml
 
 from lagniappe.core.definitions.manual import VALID_MANUAL_SECTIONS
-from lagniappe.core.tools.files.html import SafeHTML, render_markdown, sanitize_html, strip_tags
+from lagniappe.core.tools.files.html import SafeHTML, render_markdown, sanitize_html
 
 TOPIC_DIRECTORY = Path(__file__).parent
-PROJECTION_VERSION = "1"
+PROJECTION_VERSION = "2"
 TOPIC_ID = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*\Z")
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+HELP_CATEGORIES: tuple[tuple[str, str, str], ...] = (
+    (
+        "getting_started",
+        "Getting Started & Workspace",
+        "Moving around the workspace, personal pages, notes, and finding what you need.",
+    ),
+    (
+        "pages_and_forms",
+        "Pages, Forms & Projects",
+        "Organizing information with categories, projects, forms, tables, documents, and files.",
+    ),
+    (
+        "tasks_and_collaboration",
+        "Tasks & Activity",
+        "Managing repeatable work, schedules, submission history, and direct messages.",
+    ),
+    (
+        "permissions_and_users",
+        "Users, Permissions & Settings",
+        "Accounts, passwords and security, groups, restrictions, and public access.",
+    ),
+    (
+        "ai_and_automation",
+        "AI Assistant & Connections",
+        "On-site planning and answers, email submissions, and external AI integrations.",
+    ),
+    (
+        "site_administration",
+        "Site Administration",
+        "Owner configuration for site access, AI models, analytics, public discovery, backups, and operations.",
+    ),
+)
+VALID_HELP_CATEGORIES = frozenset(category_id for category_id, _, _ in HELP_CATEGORIES)
 
 
 class TopicRecord(TypedDict):
@@ -29,6 +64,14 @@ class TopicRecord(TypedDict):
     context: NotRequired[dict[str, str]]
 
 
+class TopicCatalogEntry(TypedDict):
+    id: str
+    title: str
+    category: str
+    url: str
+    summary: str
+
+
 @dataclass(frozen=True)
 class Topic:
     """One immutable article; installation-specific context is kept separate."""
@@ -39,6 +82,8 @@ class Topic:
     summary: str
     text: str
     related: tuple[str, ...]
+    category: str = "getting_started"
+    keywords: tuple[str, ...] = ()
 
     @property
     def url(self) -> str:
@@ -66,69 +111,141 @@ def help_version() -> str:
     return digest.hexdigest()
 
 
+@dataclass(frozen=True)
+class _ParsedTopic:
+    topic: Topic
+    html: SafeHTML
+    links: tuple[str, ...]
+
+
+def _collapse_text(node: Tag | BeautifulSoup) -> str:
+    return re.sub(r"\s+", " ", node.get_text(separator=" ")).strip()
+
+
+@lru_cache(maxsize=256)
+def _parse_topic(topic_id: str, source: bytes) -> _ParsedTopic:
+    if not TOPIC_ID.fullmatch(topic_id):
+        raise ValueError(f"Invalid help topic ID: {topic_id}")
+    parts = source.decode("utf-8").split("---\n", 2)
+    if len(parts) != 3 or parts[0]:
+        raise ValueError(f"Missing help metadata: {topic_id}")
+    metadata = yaml.load(parts[1], Loader=_YAML_LOADER)
+    if not isinstance(metadata, dict) or set(metadata) - {"title", "related", "category", "keywords"}:
+        raise ValueError(f"Invalid help metadata: {topic_id}")
+    title = metadata.get("title")
+    related = metadata.get("related", [])
+    category = metadata.get("category", "getting_started")
+    keywords = metadata.get("keywords", [])
+    body = parts[2].strip()
+    if not isinstance(title, str) or not title.strip():
+        raise ValueError(f"Missing help title: {topic_id}")
+    if not isinstance(related, list) or any(not isinstance(item, str) for item in related):
+        raise ValueError(f"Invalid related topics: {topic_id}")
+    if len(set(related)) != len(related) or topic_id in related:
+        raise ValueError(f"Duplicate or self-related help topic: {topic_id}")
+    if not isinstance(category, str) or category not in VALID_HELP_CATEGORIES:
+        raise ValueError(f"Invalid help category: {topic_id}")
+    if not isinstance(keywords, list) or any(not isinstance(item, str) or not item.strip() for item in keywords):
+        raise ValueError(f"Invalid help keywords: {topic_id}")
+    normalized_keywords = tuple(item.strip() for item in keywords)
+    if len(set(normalized_keywords)) != len(normalized_keywords):
+        raise ValueError(f"Duplicate help keywords: {topic_id}")
+    if not body or "{{" in body or "{%" in body:
+        raise ValueError(f"Help must be static Markdown: {topic_id}")
+    html = render_markdown(body)
+    soup = BeautifulSoup(html, "html.parser")
+    if soup.find("h1") or not soup.contents or not isinstance(soup.contents[0], Tag) or soup.contents[0].name != "p":
+        raise ValueError(f"Help must start with a summary paragraph and use level-two headings: {topic_id}")
+    links: list[str] = []
+    for link in soup.find_all("a", href=True):
+        href = link["href"]
+        if not isinstance(href, str):
+            raise ValueError(f"Invalid help link in {topic_id}")
+        links.append(href)
+    topic = Topic(
+        topic_id,
+        title.strip(),
+        body,
+        _collapse_text(soup.contents[0]),
+        _collapse_text(soup),
+        tuple(related),
+        category=category,
+        keywords=normalized_keywords,
+    )
+    return _ParsedTopic(topic=topic, html=html, links=tuple(links))
+
+
+def _get_parsed_topic(topic_id: str) -> _ParsedTopic:
+    if not isinstance(topic_id, str) or not TOPIC_ID.fullmatch(topic_id):
+        raise KeyError(topic_id)
+    for source_id, source in _sources():
+        if source_id == topic_id:
+            return _parse_topic(source_id, source)
+    raise KeyError(topic_id)
+
+
 @lru_cache(maxsize=1)
 def topics() -> MappingProxyType[str, Topic]:
     """Load and validate the complete corpus once, without Flask or Redis."""
-    loaded = {}
-    for topic_id, source in _sources():
-        if not TOPIC_ID.fullmatch(topic_id):
-            raise ValueError(f"Invalid help topic ID: {topic_id}")
-        parts = source.decode("utf-8").split("---\n", 2)
-        if len(parts) != 3 or parts[0]:
-            raise ValueError(f"Missing help metadata: {topic_id}")
-        metadata = yaml.safe_load(parts[1])
-        if not isinstance(metadata, dict) or set(metadata) - {"title", "related"}:
-            raise ValueError(f"Invalid help metadata: {topic_id}")
-        title = metadata.get("title")
-        related = metadata.get("related", [])
-        body = parts[2].strip()
-        if not isinstance(title, str) or not title.strip():
-            raise ValueError(f"Missing help title: {topic_id}")
-        if not isinstance(related, list) or any(not isinstance(item, str) for item in related):
-            raise ValueError(f"Invalid related topics: {topic_id}")
-        if len(set(related)) != len(related) or topic_id in related:
-            raise ValueError(f"Duplicate or self-related help topic: {topic_id}")
-        if not body or "{{" in body or "{%" in body:
-            raise ValueError(f"Help must be static Markdown: {topic_id}")
-        html = render_markdown(body)
-        soup = BeautifulSoup(html, "html.parser")
-        if soup.find("h1") or not soup.contents or not isinstance(soup.contents[0], Tag) or soup.contents[0].name != "p":
-            raise ValueError(f"Help must start with a summary paragraph and use level-two headings: {topic_id}")
-        loaded[topic_id] = Topic(
-            topic_id, title.strip(), body, strip_tags(str(soup.contents[0])),
-            strip_tags(html), tuple(related),
-        )
-    if not loaded:
+    parsed = {topic_id: _parse_topic(topic_id, source) for topic_id, source in _sources()}
+    if not parsed:
         raise ValueError("No help topics were packaged.")
-    for topic in loaded.values():
+    for item in parsed.values():
+        topic = item.topic
         for related_id in topic.related:
-            if related_id not in loaded:
+            if related_id not in parsed:
                 raise ValueError(f"Unknown related topic {related_id} in {topic.id}")
-        for link in BeautifulSoup(render_markdown(topic.markdown), "html.parser").find_all("a", href=True):
-            href = link["href"]
-            if not isinstance(href, str):
-                raise ValueError(f"Invalid help link in {topic.id}")
-            if href.startswith("/help/") and href.removeprefix("/help/") not in loaded:
+        for href in item.links:
+            if href.startswith("/help/") and href.removeprefix("/help/") not in parsed:
                 raise ValueError(f"Unknown help link {href} in {topic.id}")
             if href.startswith("/manual/") and href.removeprefix("/manual/").split("#")[0] not in VALID_MANUAL_SECTIONS:
                 raise ValueError(f"Unknown manual link {href} in {topic.id}")
-    return MappingProxyType(loaded)
+    return MappingProxyType({topic_id: item.topic for topic_id, item in parsed.items()})
 
 
 def get_topic(topic_id: str) -> Topic:
     """Resolve exactly one canonical ID, never a filename, alias or path."""
-    if not isinstance(topic_id, str) or not TOPIC_ID.fullmatch(topic_id):
-        raise KeyError(topic_id)
-    return topics()[topic_id]
+    return _get_parsed_topic(topic_id).topic
+
+
+def grouped_topics() -> list[tuple[str, str, str, list[Topic]]]:
+    """Return help topics grouped by canonical category for the help index."""
+    by_category: dict[str, list[Topic]] = {category_id: [] for category_id, _, _ in HELP_CATEGORIES}
+    for topic in topics().values():
+        by_category[topic.category].append(topic)
+    return [
+        (category_id, title, description, sorted(items, key=lambda topic: topic.title.casefold()))
+        for category_id, title, description in HELP_CATEGORIES
+        if (items := by_category[category_id])
+    ]
+
+
+def topic_catalog() -> list[TopicCatalogEntry]:
+    """Return a compact, category-ordered directory of help topics for discovery."""
+    entries: list[TopicCatalogEntry] = []
+    for category_id, _title, _description, items in grouped_topics():
+        for topic in items:
+            entries.append(
+                {
+                    "id": topic.id,
+                    "title": topic.title,
+                    "category": category_id,
+                    "url": topic.url,
+                    "summary": topic.summary,
+                }
+            )
+    return entries
 
 
 @lru_cache(maxsize=256)
 def topic_html(topic_id: str, *, embedded: bool = False) -> SafeHTML:
     """Render the reference body with headings appropriate to its wrapper."""
-    soup = BeautifulSoup(render_markdown(get_topic(topic_id).markdown), "html.parser")
-    if embedded:
-        for heading in soup.find_all(re.compile(r"h[2-5]")):
-            heading.name = f"h{int(heading.name[1]) + 1}"
+    rendered = _get_parsed_topic(topic_id).html
+    if not embedded:
+        return rendered
+    soup = BeautifulSoup(rendered, "html.parser")
+    for heading in soup.find_all(re.compile(r"h[2-5]")):
+        heading.name = f"h{int(heading.name[1]) + 1}"
     return sanitize_html(str(soup))
 
 

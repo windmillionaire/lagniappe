@@ -19,6 +19,313 @@ from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
 pytestmark = pytest.mark.unit
 
 
+@pytest.mark.parametrize("can_create", [True, False])
+def test_native_report_reads_originals_together_and_only_summarizes_filed_uploads(monkeypatch, can_create):
+    from lagniappe.core.tools.ai import references
+    from lagniappe.core.tools.ai.function_definitions.get_guidelines import execute_get_guidelines
+    from testing.utility.ai_report_fakes import _test_user
+    from testing.utility.test_entities import TestEntities
+
+    actor = _test_user("upload-owner")
+    monkeypatch.setattr(type(actor), "access", lambda self, level: can_create or level == AI.ASK)
+    # Distinct stored objects can share the same uploaded filename.
+    def upload(ref, path, mime):
+        file = TestEntities.get("FILE", {
+            "hash": ref, "assets": {"file": {"type": "file", "path": path, "size": 512}},
+        })
+        file.filename, file.mimetype, file.report_user = "records.txt", mime, actor
+        return file
+
+    first = upload("aaaaaaaaaaaa", "receipt.json", "application/json")
+    second = upload("bbbbbbbbbbbb", "account.md", "text/markdown")
+    report = SimpleNamespace(
+        input_files=[first, second], instructions="Compare both records, and file the receipt.",
+        upload_manifest=[], db={"originals_first": True},
+    )
+    stages = []
+    context = DeferredJobContext(
+        job=SimpleNamespace(attempt=1), actor=actor, notification=None, inputs={"report": report},
+        parameters={}, checkpoint={}, checkpoint_callback=lambda cp, **kw: stages.append(cp["stage"]),
+    )
+    refs = ["hash:aaaaaaaaaaaa", "hash:bbbbbbbbbbbb"]
+    monkeypatch.setattr(references.cache, "get_details_by_hash", lambda hashes: {
+        file.hash: {"id": file.urlsafe_key, "kind": "file"} for file in (first, second)
+    })
+    model = report_adapters.report_planner.ai_model
+    monkeypatch.setattr(model, "count_file_tokens", lambda *_: pytest.fail("Small text needs no provider count"))
+    calls = []
+
+    def generate(prompt, *, validator, validation_retries):
+        calls.append(prompt.prompt_type)
+        assert prompt.model_tier == "primary"
+        assert ("summarize_file" in prompt.allowed_actions) is can_create
+        _, label1, part1, label2, part2 = model._build_contents(prompt)
+        assert refs[0] in label1.text and refs[1] in label2.text
+        assert part1.file_data.file_uri == "gs://private-bucket/receipt.json"
+        assert part2.file_data.file_uri == "gs://private-bucket/account.md"
+        assert part1.file_data.mime_type == part2.file_data.mime_type == "text/plain"
+        usage = [{"file": ref, "usage": "evidence"} for ref in refs]
+        answer = {"summary": "Compared the records.", "confidence": 1, "issues": [], "actions": [], "file_usage": usage}
+        if can_create:
+            summary = {"id": "summary", "type": "summarize_file", "data": {
+                "file": refs[0], "summary": "A paid receipt.", "retrieval_terms": ["payment", "maintenance"],
+            }}
+            answer["actions"] = [summary]
+            with pytest.raises(report_adapters.exceptions.AIException, match="classified as organize"):
+                validator(answer)
+            usage[0]["usage"] = "organize"
+            attach = {"id": "attach", "type": "attach_file", "data": {"entity": "destination", "file": refs[0]}}
+            answer["actions"] = [attach]
+            with pytest.raises(report_adapters.exceptions.AIException, match="summarize every upload"):
+                validator(answer)
+            schema = execute_get_guidelines({"task": "report_actions", "actions": ["summarize_file"]}, actor)
+            assert "retrieval_terms" in schema["action_schema"]["anyOf"][0]["properties"]["data"]["required"]
+            answer["actions"].append(summary)
+        return validator(answer)
+
+    monkeypatch.setattr(model, "generate_content", generate)
+    report_adapters.AIReportAdapter().prepare(context)
+    assert calls == ["ai report"]
+    assert stages == ["uploads_finalized", "originals_ready", "ready_to_apply"]
+    assert context.checkpoint["status"] == ("ready" if can_create else "complete")
+    assert [action["type"] for action in context.checkpoint["proposal"]["actions"]] == (
+        ["attach_file", "summarize_file"] if can_create else []
+    )
+    assert first.summary is None and second.summary is None
+
+
+@pytest.mark.parametrize("can_create", [True, False])
+def test_native_report_batches_utility_summaries_before_primary_planning(monkeypatch, can_create):
+    from testing.utility.ai_report_fakes import _test_user
+    from testing.utility.test_entities import TestEntities
+
+    actor = _test_user("batch-upload-owner")
+    monkeypatch.setattr(type(actor), "access", lambda self, level: can_create or level == AI.ASK)
+
+    def upload(ref, name, mime):
+        file = TestEntities.get("FILE", {
+            "hash": ref, "assets": {"file": {"type": "file", "path": name, "size": 512}},
+        })
+        file.filename, file.mimetype, file.report_user = name, mime, actor
+        return file
+
+    first = upload("aaaaaaaaaaaa", "receipt.txt", "text/plain")
+    second = upload("bbbbbbbbbbbb", "service.md", "text/markdown")
+    report = SimpleNamespace(
+        input_files=[first, second], instructions="File these for the Civic.",
+        upload_manifest=[], db={},
+    )
+    stages = []
+    saved = []
+    context = DeferredJobContext(
+        job=SimpleNamespace(attempt=1), actor=actor, notification=None, inputs={"report": report},
+        parameters={"service_tier": "priority"}, checkpoint={},
+        checkpoint_callback=lambda cp, **kw: stages.append(cp["stage"]),
+    )
+    model = report_adapters.report_planner.ai_model
+    monkeypatch.setattr(report_adapters.Entities, "save", saved.append)
+    monkeypatch.setattr(model, "count_file_tokens", lambda *a, **k: pytest.fail("Small text needs no token count"))
+    calls = []
+
+    def generate(prompt, *, validator, validation_retries=0):
+        calls.append((prompt.prompt_type, prompt.model_tier, prompt.service_tier, len(prompt.files)))
+        if prompt.prompt_type == "file summary":
+            assert prompt.model_tier == "utility"
+            assert prompt.service_tier == "priority"
+            assert len(prompt.files) == 2
+            return validator({
+                "summaries": [
+                    {"file_id": "file-1", "summary": "Registration receipt.", "retrieval_terms": ["civic", "registration"]},
+                    {"file_id": "file-2", "summary": "Clutch repair invoice.", "retrieval_terms": ["civic", "clutch"]},
+                ]
+            })
+        assert prompt.prompt_type == "ai report"
+        assert prompt.model_tier == "primary"
+        assert prompt.service_tier == "priority"
+        assert prompt.files == []
+        assert "summarize_file" not in prompt.allowed_actions
+        usage = [
+            {"file": "hash:aaaaaaaaaaaa", "usage": "evidence"},
+            {"file": "hash:bbbbbbbbbbbb", "usage": "evidence"},
+        ]
+        return validator({
+            "summary": "Reviewed files.",
+            "confidence": 1,
+            "issues": [],
+            "actions": [],
+            "file_usage": usage,
+        })
+
+    monkeypatch.setattr(model, "generate_content", generate)
+    report_adapters.AIReportAdapter().prepare(context)
+    assert calls == [
+        ("file summary", "utility", "priority", 2),
+        ("ai report", "primary", "priority", 0),
+    ]
+    assert stages == ["uploads_finalized", "summaries_pending", "summaries_ready", "ready_to_apply"]
+    assert saved == [first, second]
+    assert first.summary == "Registration receipt."
+    assert second.summary == "Clutch repair invoice."
+    assert first.properties.summarize.search is can_create
+    assert second.properties.summarize.search is can_create
+
+
+def test_completed_final_provider_response_survives_soft_deadline(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+    from lagniappe.core.tools.ai import core
+    from lagniappe.core.tools.ai.observability import ai_execution_context
+    from lagniappe.core.tools.ai.prompt import Prompt
+    from lagniappe.core.tools.deferred_jobs import control as control_module
+    from lagniappe.core.tools.deferred_jobs.control import DeferredExecutionControl
+    from lagniappe.core.tools.deferred_jobs.errors import DeferredJobDeadlineError
+    from testing.utility.ai_report_fakes import _test_user
+
+    now = [datetime(2026, 11, 30, 17, 53, 16, tzinfo=UTC)]
+    monkeypatch.setattr(control_module, "_utc", lambda: now[0])
+    control = DeferredExecutionControl(
+        deadline_at=now[0] + timedelta(seconds=1),
+        active_check=lambda: True,
+        progress_callback=lambda _progress: None,
+    )
+    user = _test_user("deadline-grace-owner")
+    prompt = Prompt("Return JSON", user=user, type="ai report")
+    prompt.enable_tools("search_entities")
+    prompt.set_output_format("JSON")
+    prompt.set_response_schema({"type": "object", "properties": {"ok": {"type": "boolean"}}})
+
+    def final_response(**_kwargs):
+        now[0] += timedelta(seconds=2)  # Deadline expires just before response returns.
+        return SimpleNamespace(
+            candidates=[
+                SimpleNamespace(
+                    finish_reason="STOP",
+                    content=SimpleNamespace(parts=[SimpleNamespace(text='{"ok": true}')]),
+                )
+            ],
+            function_calls=[],
+            usage_metadata=None,
+        )
+
+    monkeypatch.setattr(core.ai_model, "_request_content", final_response)
+    with ai_execution_context(execution_control=control):
+        result = core.ai_model.generate_content(prompt, validator=lambda value: value, validation_retries=1)
+    assert result == {"ok": True}
+
+    # A tool-call response past the deadline must still stop before starting another round.
+    def tool_response(**_kwargs):
+        return SimpleNamespace(
+            candidates=[
+                SimpleNamespace(
+                    finish_reason="STOP",
+                    content=SimpleNamespace(parts=[]),
+                )
+            ],
+            function_calls=[SimpleNamespace(name="search_entities", args={"query": "civic"})],
+            usage_metadata=None,
+        )
+
+    now[0] = control.deadline_at - timedelta(milliseconds=100)
+
+    def tool_response_past_deadline(**_kwargs):
+        now[0] = control.deadline_at + timedelta(seconds=1)
+        return tool_response()
+
+    monkeypatch.setattr(core.ai_model, "_request_content", tool_response_past_deadline)
+    with (
+        ai_execution_context(execution_control=control),
+        pytest.raises(DeferredJobDeadlineError),
+    ):
+        core.ai_model.generate_content(prompt, validator=lambda value: value, validation_retries=1)
+
+
+@pytest.mark.parametrize("stage,force_summaries,expected", [
+    ("uploads_finalized", True, ["summary", "planner"]),
+    ("summaries_pending", False, ["summary", "planner"]),
+    ("summaries_ready", False, ["planner"]),
+    ("originals_ready", False, ["originals"]),
+])
+def test_report_reuses_file_preparation_choice_on_retry(monkeypatch, stage, force_summaries, expected):
+    from testing.utility.ai_report_fakes import _test_file, _test_user
+
+    actor = _test_user("retry-owner")
+    file = _test_file("invoice.txt", "text/plain")
+    file.report_user = actor
+    report = SimpleNamespace(input_files=[file], instructions="Read this.", db={"summaries_first": force_summaries})
+    context = DeferredJobContext(
+        job=SimpleNamespace(attempt=2), actor=actor, notification=None, inputs={"report": report},
+        parameters={}, checkpoint={"stage": stage},
+    )
+    events = []
+    monkeypatch.setattr(report_adapters.report_files, "use_original_report_files", lambda *_: pytest.fail("Rerouted"))
+
+    def summarize(report, *, service_tier, **kwargs):
+        assert service_tier == "priority"
+        events.append("summary")
+
+    def plan(prompt):
+        assert prompt.service_tier == "priority"
+        events.append("originals" if prompt.files else "planner")
+        return {"proposal": {"summary": "Compared.", "actions": []}, "file_usage": []}
+
+    monkeypatch.setattr(report_adapters.report_files, "summarize_report_input_files", summarize)
+    monkeypatch.setattr(report_adapters.report_planner, "generate_report", plan)
+    report_adapters.AIReportAdapter().prepare(context)
+    assert events == expected
+
+
+@pytest.mark.parametrize("failure", ["unreadable", "quota", "lost access"])
+def test_report_falls_back_only_for_rejected_originals(monkeypatch, failure):
+    from google.genai import errors
+    from lagniappe.core.tools.ai.summarize import UNREADABLE_PDF_SUMMARY_ERROR
+    from testing.utility.ai_report_fakes import _prompt_context_json, _test_file, _test_user
+
+    actor = _test_user("originals-owner")
+    file = _test_file("invoice.pdf")
+    file.report_user = actor
+    report = SimpleNamespace(input_files=[file], instructions="Read the invoice.", db={})
+    context = DeferredJobContext(
+        job=SimpleNamespace(attempt=1), actor=actor, notification=None, inputs={"report": report},
+        parameters={}, checkpoint={"stage": "originals_ready"},
+    )
+    events = []
+
+    def reject_original(**_request):
+        events.append("originals")
+        if failure == "quota":
+            raise errors.ClientError(429, {"error": {"message": "Quota exceeded"}})
+        raise errors.ClientError(400, {"error": {"message": "The document has no pages."}})
+
+    model = report_adapters.report_planner.ai_model
+    monkeypatch.setattr(model, "_request_content", reject_original)
+
+    def plan(prompt):
+        if prompt.files:
+            return model._generate_content_once(prompt, model="primary")
+        events.append("planner")
+        assert "encrypted" in _prompt_context_json(prompt, "Report Input Files")[0]["summary_warning"]
+        return {"proposal": {"summary": "Unreadable file", "actions": []}, "file_usage": []}
+
+    def summarize(file, **kwargs):
+        events.append("summary")
+        file.properties.summarize.error = UNREADABLE_PDF_SUMMARY_ERROR
+
+    monkeypatch.setattr(report_adapters.report_planner, "generate_report", plan)
+    monkeypatch.setattr(report_adapters.report_files, "generate_summary", summarize)
+    monkeypatch.setattr(report_adapters.Entities, "save", lambda f: events.append("save"))
+    if failure == "lost access":
+        monkeypatch.setattr(type(file), "allowed", lambda *a, **kw: False)
+        with pytest.raises(report_adapters.exceptions.ValidationError, match="access"):
+            report_adapters.AIReportAdapter().prepare(context)
+        assert events == []
+    elif failure == "quota":
+        with pytest.raises(report_adapters.exceptions.AIQuotaError):
+            report_adapters.AIReportAdapter().prepare(context)
+        assert events == ["originals"]
+    else:
+        report_adapters.AIReportAdapter().prepare(context)
+        assert events == ["originals", "summary", "save", "planner"]
+
+
 @pytest.mark.parametrize("tier", [AI.NONE, AI.ASK, AI.CREATE])
 @pytest.mark.parametrize("corrective", [False, True])
 def test_corrective_report_generation_requires_create_access(monkeypatch, tier, corrective):
@@ -690,11 +997,11 @@ def test_ai_report_resumes_prepared_proposal(monkeypatch, changes, revision):
     adapter = report_adapters.AIReportAdapter()
     adapter.prepare(context)
     assert calls[0].service_tier == "priority"
-    assert summaries[0]["service_tier"] == "priority"
+    assert summaries == []
     assert context.checkpoint["stage"] == "ready_to_apply"
     assert adapter.checkpoint_ready(context)
     adapter.prepare(context)
-    assert len(calls) == len(summaries) == 1
+    assert len(calls) == 1 and summaries == []
     result = adapter.apply(context)
     assert result["status"] == ("ready" if changes else "complete")
     assert report.file_usage == []

@@ -9,12 +9,14 @@ if TYPE_CHECKING:
     from lagniappe.web.auth import EntityContext
     from typing import Unpack
 
-from flask import request
+from types import SimpleNamespace
+from flask import redirect, request, url_for
 from flask_login import current_user
 
 from lagniappe.core import exceptions
-from lagniappe.core.definitions import Action, Fetch
+from lagniappe.core.definitions import Action, Comparator, Fetch
 from lagniappe.core.entities import Entities
+from lagniappe.core.mixins.date import DateMixin
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.filters import (
     FilterCache,
@@ -64,6 +66,31 @@ def _filter_results_response(entity, compiled):
     cache = FilterCache(new_filter.parent)
     cache.update(queue=False)
     results = cache.query(compiled)
+
+    if request.values.get("mode") == "rows":
+        if isinstance(entity, Entities.CATEGORY):
+            category_index = entity.index()
+            table_parent = SimpleNamespace(
+                table=category_index.table,
+                is_filter=True,
+                route=category_index.route,
+                append=None,
+            )
+            pages = [item for item in results if isinstance(item, Entities.PAGE)]
+            return responses.rows(pages, table_parent)
+        if isinstance(entity, Entities.PROJECT):
+            project_index = entity.index()
+            tasks = sort_tasks(
+                [item for item in results if isinstance(item, Entities.TASK)]
+            )
+            table_parent = SimpleNamespace(
+                table=project_index.table,
+                is_filter=True,
+                route=url_for("projects.tasks", key=entity.urlsafe_key),
+                append=None,
+            )
+            return responses.rows(tasks, table_parent)
+
     new_filter.table.embedded = True
 
     return responses.table(results, new_filter)
@@ -132,6 +159,8 @@ def save(key: str, **kwargs: Unpack[EntityContext[models.Category | models.Proje
     new_filter = Entities.FILTER.create(entity, compiled)
     Entities.save(new_filter, entity)
 
+    if request.values.get("format") == "bar":
+        return responses.saved_filter_bar_item(new_filter)
     return responses.new_filter(new_filter)
 
 
@@ -157,6 +186,8 @@ def get(
                 entity_filter.unavailable = True
                 filters.append(entity_filter)
 
+    if request.values.get("format") == "bar":
+        return responses.saved_filters_bar(filters)
     return responses.saved_filters(entity, filters)
 
 
@@ -172,21 +203,32 @@ def run(
         request=Fetch.direct(),
     )
     try:
-        compiled = filter.compile(current_user)
+        filter.compile(current_user)
     except exceptions.ValidationError:
         return responses.error("This saved filter is no longer available")
 
     if filter.parent is None:
         return responses.not_found("Filter parent not found")
-    cache = FilterCache(filter.parent)
 
-    cache.update(queue=False)
-    results = cache.query(compiled)
+    if request.args.get("format") == "bar":
+        return responses.filter_bar_conditions(filter)
 
     if isinstance(filter.parent, Entities.PROJECT):
-        tasks = sort_tasks([item for item in results if isinstance(item, Entities.TASK)])
-        return responses.filtered_task_index(tasks, filter)
-    return responses.filtered_page_index([item for item in results if isinstance(item, Entities.PAGE)], filter)
+        return redirect(
+            url_for(
+                "projects.view",
+                key=filter.parent.urlsafe_key,
+                tab="tasks",
+                filter=filter.urlsafe_key,
+            )
+        )
+    return redirect(
+        url_for(
+            "categories.index",
+            key=filter.parent.urlsafe_key,
+            filter=filter.urlsafe_key,
+        )
+    )
 
 
 def _condition_options_response(updates, condition):
@@ -310,18 +352,51 @@ def _options_values(condition, field, comparator):
 
 
 def _filter_options_response(updates, condition, values, comparator):
-    if comparator == "BETWEEN" and len(values) < 2:
-        return responses.error(f"{updates['field']} must have both a from and to value")
+    field_label = (
+        getattr(condition.field, "filter_label", None)
+        or getattr(condition.field, "label", None)
+        or updates["field"]
+    )
+    if comparator == "BETWEEN" and (len(values) < 2 or any(not v for v in values)):
+        return responses.error(f"{field_label} must have both a from and to value.")
     elif not values:
-        return responses.error(f"No value provided for {updates['field']}")
+        return responses.error(f"Enter a value for {field_label}.")
 
     try:
-        condition.set_value(values, default_comparator=comparator)
-        condition = _validated_display_condition(condition._contract_parent, condition)
+        if isinstance(condition.field, DateMixin):
+            # Compile raw ISO date strings so contract.py expands whole-day
+            # bounds in the acting user's timezone (e.g. EQUALS -> full local
+            # day BETWEEN, LESS_EQUAL -> end of local day).
+            try:
+                comparator_value = Comparator[comparator or "EQUALS"].value
+            except KeyError as error:
+                raise FilterContractError(f"Unknown comparator: {comparator}") from error
+            compiled = compile_filter_contract(
+                condition._contract_parent,
+                {
+                    "version": 1,
+                    "conditions": [
+                        {
+                            "source_id": condition.entity.hash,
+                            "field": updates["field"],
+                            "comparator": comparator_value,
+                            "values": values,
+                        }
+                    ],
+                },
+                current_user,
+            )
+            entity_map = {entity.hash: entity for entity in compiled.related}
+            condition = Entities.CONDITION.create(compiled.definitions[-1], entity_map)
+            if not condition:
+                raise FilterContractError("Filter condition is unavailable.")
+        else:
+            condition.set_value(values, default_comparator=comparator)
+            condition = _validated_display_condition(condition._contract_parent, condition)
     except FilterContractError as error:
         return _contract_error_response(error)
     except Exception as e:
-        return responses.error(f"Invalid value for {updates['field']}: {e}")
+        return responses.error(f"Invalid value for {field_label}: {e}")
 
     return responses.filter_condition(updates, condition, filter=True)
 
@@ -403,4 +478,6 @@ def delete(
     if parent is not None:
         Entities.save(parent)
 
+    if request.values.get("format") == "bar":
+        return responses.saved_filter_bar_deleted(parent)
     return responses.ok()

@@ -1,9 +1,12 @@
 import type { FormController } from "../forms/controller.ts";
+import { STYLES } from "../generated/styles.mjs";
 import { createIcon, setIcon } from "../shared/icons.ts";
 import { request } from "../shared/request.ts";
 import { withTransition } from "../shared/transitions.ts";
 import type { DeferredOperationStatus } from "../types/api.d.ts";
-import Core from "./base/core.ts";
+import type { SubcomponentEvent } from "./base/component.ts";
+import Entity from "./base/entity.ts";
+import type { ViewRoot } from "./base/shell.ts";
 
 const REPORT_FORM_SELECTOR =
 	"[data-role='run-report-form'], [data-role='retry-report-form'], [data-role='revise-report-form']";
@@ -14,7 +17,7 @@ interface ReportExecution {
 	operation?: string;
 }
 
-export default class Report extends Core {
+export default class Report extends Entity {
 	declare RunReportForm?: FormController;
 	declare ReviseReportForm?: FormController;
 	declare _runningReport?: boolean;
@@ -23,6 +26,41 @@ export default class Report extends Core {
 	declare _reportReloadScheduled?: boolean;
 	declare _reportFormsPromise?: Promise<this | null> | null;
 	declare _reportFormBootstrap?: ((event: SubmitEvent) => void) | null;
+
+	constructor(node: ViewRoot) {
+		super(node);
+		this._defaultTabId = node.dataset?.defaultTab || "plan";
+	}
+
+	_tabStorageKey() {
+		return `${this.hash || this.key || "report"}-${this._defaultTabId}-active`;
+	}
+
+	_initialTabId() {
+		const queryTab = this.querySlug(this.queryParam("tab"));
+		if (queryTab) return queryTab;
+		if (this.queryParam("schema_page")) return "plan";
+		const stored =
+			typeof localStorage !== "undefined"
+				? localStorage.getItem(this._tabStorageKey())
+				: null;
+		return stored || this._defaultTabId;
+	}
+
+	_tabChange(event: SubcomponentEvent) {
+		const { subcomponent } = event.detail;
+		if (subcomponent.elt.dataset.tab !== "true") return;
+		if (typeof localStorage !== "undefined") {
+			localStorage.setItem(this._tabStorageKey(), subcomponent.name);
+		}
+	}
+
+	async _renderLayout() {
+		if (!this.tabsCard) {
+			return { activeTabId: null, layoutChanged: false, result: null };
+		}
+		return await super._renderLayout();
+	}
 
 	async init() {
 		await super.init();
@@ -40,7 +78,6 @@ export default class Report extends Core {
 				this.reportStartupError(error, hasForms, "report-forms");
 			}
 		}
-		return this;
 	}
 
 	ensureReportForms(): Promise<this | null> {
@@ -108,6 +145,7 @@ export default class Report extends Core {
 		this.RunReportForm = new Controller({
 			target,
 			view: this,
+			mountFooter: false,
 			messages: {
 				submit: retrying ? "Retry Proposal" : "Execute Proposal",
 				submitting: retrying ? "Starting Retry" : "Starting Execution",
@@ -128,6 +166,7 @@ export default class Report extends Core {
 		this.ReviseReportForm = new Controller({
 			target,
 			view: this,
+			mountFooter: false,
 			messages: {
 				submit: target.dataset.submit || "Revise Plan",
 				submitting: target.dataset.submitting || "Revising Plan",
@@ -141,6 +180,21 @@ export default class Report extends Core {
 
 	_click(event?: MouseEvent) {
 		const target = event?.target as Element | null | undefined;
+		const reportAction = target?.closest?.<HTMLElement>("[data-report-action]");
+		if (
+			event &&
+			reportAction?.dataset.reportAction &&
+			this.elt.contains(reportAction)
+		) {
+			const action = reportAction.dataset.reportAction;
+			event.preventDefault();
+			event.stopPropagation();
+			if (action === "rename") {
+				this.startRename();
+				return;
+			}
+		}
+
 		const skipButton = target?.closest?.<HTMLButtonElement>(
 			"[data-role='skip-action']",
 		);
@@ -160,6 +214,116 @@ export default class Report extends Core {
 		}
 
 		super._click(event);
+	}
+
+	startRename() {
+		if (this.elt.dataset.canRename !== "true") return;
+		const anchor = this.elt.querySelector<HTMLElement>(
+			"[data-nav='view'] [data-menu-anchor]",
+		);
+		const titleSpan = anchor?.querySelector<HTMLElement>("[data-role='title']");
+		if (!anchor || !titleSpan) return;
+		if (anchor.querySelector("[data-role='rename-form']")) return;
+
+		const originalName = titleSpan.textContent?.trim() || "";
+		const menuWrap = anchor.querySelector<HTMLElement>("[lp-menu='title']");
+		titleSpan.hidden = true;
+		if (menuWrap) menuWrap.hidden = true;
+
+		const form = document.createElement("form");
+		form.dataset.role = "rename-form";
+		form.className = STYLES.page.rename.form;
+
+		const input = document.createElement("input");
+		input.type = "text";
+		input.name = "name";
+		input.maxLength = 120;
+		input.value = originalName;
+		input.setAttribute("aria-label", "Plan name");
+		input.className = STYLES.page.rename.input;
+		form.appendChild(input);
+
+		anchor.appendChild(form);
+		input.focus({ preventScroll: true });
+		input.select();
+
+		let finished = false;
+		const restore = () => {
+			form.remove();
+			titleSpan.hidden = false;
+			if (menuWrap) menuWrap.hidden = false;
+		};
+
+		const commit = async () => {
+			if (finished) return;
+			finished = true;
+			const nextName = input.value.replace(/\s+/g, " ").trim();
+			const route = this.elt.dataset.renameRoute;
+			if (!nextName || nextName === originalName || !route) {
+				restore();
+				return;
+			}
+			input.disabled = true;
+			try {
+				const response = await request.post<{
+					name?: string;
+					fingerprint?: string;
+				}>(route, { name: nextName });
+				if (response?.ok) {
+					const savedName = response.name || nextName;
+					titleSpan.textContent = savedName;
+					document.title = savedName;
+					if (response.fingerprint) {
+						this.elt.dataset.fingerprint = response.fingerprint;
+					}
+					this._showRenameError(null);
+				} else {
+					this._showRenameError(response?.error || "Could not rename plan.");
+					if (response?.reload) {
+						window.location.reload();
+					}
+				}
+			} finally {
+				restore();
+			}
+		};
+
+		form.addEventListener("submit", (event) => {
+			event.preventDefault();
+			void commit();
+		});
+		input.addEventListener("blur", () => {
+			void commit();
+		});
+		input.addEventListener("keydown", (event) => {
+			if (event.key === "Escape") {
+				event.preventDefault();
+				finished = true;
+				restore();
+			}
+		});
+	}
+
+	_showRenameError(message: string | null) {
+		const container = this.elt.querySelector<HTMLElement>(
+			"[data-role='report-banners']",
+		);
+		if (!container) return;
+		const existing = container.querySelector<HTMLElement>(
+			"[data-role='report-rename-error']",
+		);
+		if (!message) {
+			existing?.remove();
+			return;
+		}
+		const banner = existing || document.createElement("div");
+		banner.dataset.role = "report-rename-error";
+		banner.dataset.kind = "error";
+		banner.dataset.visible = "true";
+		banner.setAttribute("role", "alert");
+		banner.className = STYLES.message;
+		banner.textContent = message;
+		if (!existing) container.prepend(banner);
 	}
 
 	async _runReport(event: SubmitEvent) {
@@ -195,10 +359,14 @@ export default class Report extends Core {
 		}
 		this.RunReportForm?.success();
 		if (response.deferred) {
-			const operations = await this.ensureDeferredOperations();
+			const operationsPromise = this.ensureDeferredOperations();
+			await this._showDeferredReportStatus(
+				"running",
+				"Saving report changes...",
+			);
+			const operations = await operationsPromise;
 			if (response.operation)
 				operations?.track(response.operation, { node: this.elt });
-			this._showDeferredReportStatus("running", "Saving report changes...");
 			return;
 		}
 		window.setTimeout(() => window.location.reload(), 250);
@@ -231,33 +399,50 @@ export default class Report extends Core {
 		}
 		this.ReviseReportForm?.success();
 		if (response.deferred) {
-			const operations = await this.ensureDeferredOperations();
+			const operationsPromise = this.ensureDeferredOperations();
+			await this._showDeferredReportStatus("revising", "Revising report...");
+			const operations = await operationsPromise;
 			if (response.operation)
 				operations?.track(response.operation, { node: this.elt });
-			this._showDeferredReportStatus("revising", "Revising report...");
 			return;
 		}
 		window.setTimeout(() => window.location.reload(), 250);
 	}
 
-	_showDeferredReportStatus(
+	async _showDeferredReportStatus(
 		statusValue: "running" | "revising",
 		message: string,
 	) {
-		const section = this.elt.querySelector("#layout section");
-		if (!section) return;
-		void withTransition(
+		const container =
+			this.elt.querySelector<HTMLElement>("[data-role='report-banners']") ||
+			this.elt.querySelector<HTMLElement>("#layout");
+		if (!container) return;
+
+		let status: HTMLElement | null = null;
+		await withTransition(
 			() => {
 				this.elt.dataset.pending = "true";
 				this.elt.dataset.status = statusValue;
+				this.elt.dataset.canRename = "false";
+				const renameAction = this.elt.querySelector<HTMLElement>(
+					"[data-report-action='rename']",
+				);
+				if (renameAction) renameAction.dataset.visible = "false";
 
-				let status = section.querySelector<HTMLElement>(
+				for (const form of this.elt.querySelectorAll<HTMLElement>(
+					REPORT_FORM_SELECTOR,
+				)) {
+					form.hidden = true;
+					form.dataset.visible = "false";
+				}
+
+				status = this.elt.querySelector<HTMLElement>(
 					"[data-role='report-status']",
 				);
 				if (!status) {
 					status = document.createElement("div");
 					status.dataset.role = "report-status";
-					status.className = "flex flex-col gap-2";
+					status.className = `${STYLES.card.primary} scroll-mt-20 flex flex-col gap-2 p-4 max-sm:rounded-lg max-sm:border sm:px-6`;
 
 					const heading = document.createElement("h2");
 					heading.className = "text-base font-semibold text-base-dark";
@@ -267,7 +452,9 @@ export default class Report extends Core {
 					note.dataset.role = "report-status-note";
 					note.className = "flex items-center gap-1.5 text-base-dark";
 					status.append(heading, note);
-					section.prepend(status);
+					container.prepend(status);
+				} else if (status.parentElement !== container) {
+					container.prepend(status);
 				}
 
 				const note =
@@ -282,6 +469,7 @@ export default class Report extends Core {
 				const text = document.createElement("span");
 				text.textContent = message;
 				note.replaceChildren(spinner, text);
+
 				let progress = status.querySelector<HTMLElement>(
 					"[data-role='deferred-progress']",
 				);
@@ -289,6 +477,7 @@ export default class Report extends Core {
 					progress = document.createElement("p");
 					progress.dataset.role = "deferred-progress";
 					progress.className = "text-sm text-base-medium";
+					progress.setAttribute("aria-live", "polite");
 					const phase = document.createElement("span");
 					phase.dataset.role = "deferred-phase";
 					phase.textContent = "Waiting to start";
@@ -304,6 +493,18 @@ export default class Report extends Core {
 			},
 			{ label: "report:show-deferred-status" },
 		);
+
+		if (status) {
+			const banner = status as HTMLElement;
+			const reducedMotion =
+				typeof window !== "undefined" &&
+				typeof window.matchMedia === "function" &&
+				window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+			banner.scrollIntoView?.({
+				behavior: reducedMotion ? "auto" : "smooth",
+				block: "start",
+			});
+		}
 	}
 
 	_receiveDeferredOperation(event: CustomEvent<DeferredOperationStatus>) {

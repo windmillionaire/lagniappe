@@ -298,7 +298,7 @@ test("test_modal_owns_exact_node_and_rejects_late_attachment", async (t) => {
 		remove(type, callback, options);
 	});
 	let resolveLoad;
-	const { Modal, OfflineModal } = await esmock.strict(
+	const { DeleteModal, Modal, OfflineModal } = await esmock.strict(
 		"../../src/script/shared/modal.ts",
 		{
 			"../../src/script/generated/styles.mjs": {
@@ -370,6 +370,32 @@ test("test_modal_owns_exact_node_and_rejects_late_attachment", async (t) => {
 	assert.equal(await loading, null);
 	assert.equal(late.isConnected, false);
 	assert.equal(pending.modal, null);
+
+	// DeleteModal focuses the safe Cancel button instead of the destructive Delete button.
+	const host = document.createElement("div");
+	host.setAttribute("lp-entity", "");
+	host.dataset.key = "task-1";
+	const deleteTrigger = document.createElement("button");
+	host.append(deleteTrigger);
+	document.body.append(host);
+	const deleteDialog = document.createElement("div");
+	deleteDialog.id = "modal";
+	deleteDialog.innerHTML =
+		'<div id="modal-content" role="dialog" aria-modal="true" aria-labelledby="modal-title">' +
+		'<h2 id="modal-title">Delete Task</h2>' +
+		'<button type="button" lp-control="close">Cancel</button>' +
+		'<button type="button" data-role="delete" data-route="/delete">Delete</button>' +
+		"</div>";
+	const deleteModal = new DeleteModal({}, deleteTrigger);
+	const deleteInit = deleteModal.init();
+	resolveLoad({ html: deleteDialog });
+	await deleteInit;
+	assert.equal(
+		document.activeElement,
+		deleteDialog.querySelector("[lp-control='close']"),
+	);
+	deleteModal.destroy();
+	host.remove();
 });
 
 test("test_builder_destroys_owned_search_modal_and_panels_during_startup", async (t) => {
@@ -524,4 +550,78 @@ test("test_builder_destroys_owned_search_modal_and_panels_during_startup", async
 	);
 	assert.equal(documentListeners.has("click"), false);
 	assert.equal(builder.SearchBox, null);
+});
+
+test("test_delete_modal_binds_confirm_listener_before_mount", async (t) => {
+	createBrowser(t);
+	const deleteRoutes = [];
+	let finishTransition;
+	const { DeleteModal } = await esmock.strict(
+		"../../src/script/shared/modal.ts",
+		{
+			"../../src/script/generated/styles.mjs": {
+				STYLES: {
+					modal: { wrapper: "", content: "", header: "" },
+					button: { close: "" },
+				},
+			},
+			"../../src/script/shared/endpoints.ts": {
+				ENDPOINTS: { delete: (key) => `/l/delete/${key}`, help: () => "" },
+			},
+			"../../src/script/shared/errors.ts": {
+				captureError: (error) => {
+					throw error;
+				},
+			},
+			"../../src/script/shared/request.ts": {
+				request: {
+					get: async () => {
+						const modal = document.createElement("div");
+						modal.id = "modal";
+						modal.innerHTML =
+							'<div id="modal-content" role="dialog">' +
+							'<button type="button" lp-control="close">Cancel</button>' +
+							'<button type="button" data-role="delete" data-route="/pages/page-1/delete">' +
+							'<span id="spinner" data-visible="false"></span>Delete</button>' +
+							"</div>";
+						return { ok: true, html: modal };
+					},
+					delete: async (route) => {
+						deleteRoutes.push(route);
+						return { ok: true };
+					},
+				},
+			},
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (callback) => {
+					callback();
+					return new Promise((resolve) => {
+						finishTransition = () => resolve(true);
+					});
+				},
+			},
+		},
+	);
+
+	const host = document.createElement("div");
+	host.setAttribute("lp-entity", "");
+	host.dataset.key = "page-1";
+	const trigger = document.createElement("button");
+	host.append(trigger);
+	document.body.append(host);
+
+	const modal = new DeleteModal({}, trigger);
+	const initPromise = modal.init();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+
+	const confirm = document.querySelector("#modal [data-role='delete']");
+	assert.ok(confirm);
+	confirm.click();
+	assert.deepEqual(deleteRoutes, ["/pages/page-1/delete"]);
+
+	finishTransition();
+	await initPromise;
+	finishTransition?.();
+	modal.destroy();
+	host.remove();
 });

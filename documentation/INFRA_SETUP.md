@@ -25,7 +25,7 @@ environment exists is `venv/bin/python -m installer ...`.
 | Command | Purpose |
 | --- | --- |
 | no arguments | Install or recover a complete instance. |
-| `--agent --answers FILE [--json]` | Non-interactive agent-assisted install using GCP Secret Manager (`SECRETS_BACKEND: secret_manager`) and the localhost one-shot browser secret vault; see [INSTALL_WITH_AI.md](INSTALL_WITH_AI.md). |
+| `--agent [--answers FILE] [--json]` | Non-interactive agent-assisted mode for initial install and every setup subcommand (accepted before or after the subcommand), using GCP Secret Manager, structured `needs_input`/`needs_action` JSON, and the localhost one-shot browser secret vault; see [INSTALL_WITH_AI.md](INSTALL_WITH_AI.md). |
 | `--experiments` | Enable experiments mode during creation of a dedicated installation, with an admin agent, MCP execution and request measurements; see [INFRA_EXPERIMENTS.md](INFRA_EXPERIMENTS.md). |
 | `auth` | Refresh the saved gcloud account and align human ADC. |
 | `doctor` | Read-only local/provider audit. |
@@ -138,13 +138,14 @@ unchanged when that confirmation is declined.
 | Module/package | Responsibility |
 | --- | --- |
 | `installer/install.py` | Ordered installation orchestration. |
+| `agent_mode.py`, `secret_vault.py`, `agent_subcommands/` | Non-interactive `--agent` install/subcommand orchestration, structured JSON handoffs, and the one-shot localhost browser secret vault. |
 | `create_config.py` | Installation/recovery orchestration, settings persistence, regeneration, and configuration validation. |
 | `config_builders.py` | Deterministic application, deployment, development/test, index, and manifest documents from explicit inputs. |
 | `credentials.py` | Explicit ADC transaction, authentication, identity inspection, and quota-project alignment. |
 | `setup_target.py` | Account/project selection, immutable `SetupTarget`, and read-only CLI authority checks. |
 | `project_bootstrap.py` | Project/billing/API preflight and separately invoked, confirmed bootstrap mutations. |
 | `commands.py` | Generic gcloud execution, prerequisite checks, and provider-error translation. |
-| `gcloud.py` | Project, billing, APIs, App Engine, runtime IAM, buckets, Tasks, OCR. |
+| `gcloud/` | Required APIs, runtime service account, App Engine, buckets, Firestore protection, Tasks, Scheduler, and OCR. |
 | `identity.py`, `admin.py`, `auth_email.py` | Identity Platform, Owner/OAuth and delegated application bootstrap, authentication email. |
 | `domain/` | App Engine mapping and Cloudflare/manual DNS. |
 | `ai.py`, `ai_email.py` | AI settings and AI email provider setup. |
@@ -193,6 +194,12 @@ applies the results to the existing settings dictionaries in place, and saves
 through the normal atomic writer. During update/upgrade, `update_config()`
 reloads the builders and their shared manifest helper's deployment module so
 an older running upgrade process uses the replaced checkout's implementations.
+
+Ordinary setup and software upgrades install the production frontend using
+Python and GitHub Releases. An upgrade checks the exact target commit's bundle
+before replacing tracked source. Release tags and branches use the same ZIP
+format. A cached, pinned ZIP also supports offline frontend installation.
+See [Frontend build](INFRA_BUILD.md#release-boundary).
 
 ## Development installation
 

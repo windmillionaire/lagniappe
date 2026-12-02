@@ -56,7 +56,6 @@ def test_home_material_symbols_use_semantic_span_markup(get_admin, get_user):
 
     expected = {
         "category": "stacks",
-        "directory": "signpost",
         "generate": "memory",
         "manual": "help",
         "notes": "note_stack",
@@ -98,10 +97,9 @@ def test_home_material_symbols_use_semantic_span_markup(get_admin, get_user):
     assert spinner_presentation["boxShadow"] != "none"
 
     right_column_icons = user.page.locator(
-        "span.icon[data-icon='user'], "
-        "span.icon[data-icon='star.home'], "
-        "span.icon[data-icon='directory'], "
-        "span.icon[data-icon='manual']"
+        "main span.icon[data-icon='user'], "
+        "main span.icon[data-icon='star.home'], "
+        "main span.icon[data-icon='manual']"
     )
     geometry = right_column_icons.evaluate_all(
         """
@@ -116,7 +114,7 @@ def test_home_material_symbols_use_semantic_span_markup(get_admin, get_user):
         })
         """
     )
-    assert len(geometry) == 4
+    assert len(geometry) == 3
     assert len({round(item["iconWidth"], 2) for item in geometry}) == 1
     assert len({round(item["iconHeight"], 2) for item in geometry}) == 1
     assert len({round(item["controlHeight"], 2) for item in geometry}) == 1
@@ -154,6 +152,66 @@ def test_directory_list(get_admin, get_user):
 
     directory_toggle.click()
     expect(directory_list).to_be_hidden()
+
+
+# @template home/home.html::main
+def test_home_row_affordances_and_section_persistence(get_admin, get_user):
+    """
+    Verify Home distinguishes links from accordions and remembers open sections.
+
+    Direct links render a trailing right arrow, expandable sections render a
+    rotating disclosure chevron synchronized with aria-expanded, and the
+    user's open sections remain expanded after a reload.
+    """
+    user = get_admin()
+    home = user.go(SitePages.HOME)
+
+    for link_selector in (home.USER_PAGE_BUTTON, home.MANUAL_BUTTON):
+        link = user.locate(link_selector)
+        expect(link.locator("span.icon[data-icon='right']")).to_be_visible()
+        expect(link.locator("span.icon[data-icon='down']")).to_have_count(0)
+
+    accordion_toggles = (
+        home.PAGE_LIST_TOGGLE,
+        home.NOTE_LIST_TOGGLE,
+        home.TASK_LIST_TOGGLE,
+        home.PROJECT_LIST_TOGGLE,
+        home.CATEGORY_LIST_TOGGLE,
+        home.STARRED_LIST_TOGGLE,
+    )
+    for toggle_selector in accordion_toggles:
+        toggle = user.locate(toggle_selector)
+        expect(toggle.locator("span.icon[data-icon='down']")).to_be_visible()
+        expect(toggle.locator("span.icon[data-icon='right']")).to_have_count(0)
+
+    notes_toggle = user.locate(home.NOTE_LIST_TOGGLE)
+    notes_list = user.locate(home.NOTE_LIST)
+    expect(notes_toggle).to_have_attribute("aria-expanded", "false")
+    expect(notes_list).to_be_hidden()
+
+    notes_toggle.click()
+    expect(notes_list).to_be_visible()
+    expect(notes_toggle).to_have_attribute("aria-expanded", "true")
+
+    user.locate(home.USER_PAGE_BUTTON).click()
+    expect(user.page).to_have_url(re.compile(r"/pages/[^/]+$"))
+    user.page.go_back()
+    home.wait_for_interaction_readiness()
+    reloaded_toggle = user.locate(home.NOTE_LIST_TOGGLE)
+    reloaded_list = user.locate(home.NOTE_LIST)
+    expect(reloaded_list).to_be_visible()
+    expect(reloaded_toggle).to_have_attribute("aria-expanded", "true")
+
+    reloaded_toggle.click()
+    expect(reloaded_list).to_be_hidden()
+    expect(reloaded_toggle).to_have_attribute("aria-expanded", "false")
+
+    closed_home = user.go(SitePages.HOME)
+    closed_home.wait_for_interaction_readiness()
+    expect(user.locate(closed_home.NOTE_LIST)).to_be_hidden()
+    expect(user.locate(closed_home.NOTE_LIST_TOGGLE)).to_have_attribute(
+        "aria-expanded", "false"
+    )
 
 
 def test_tasks_prefetch(get_admin, get_user):

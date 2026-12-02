@@ -11,17 +11,29 @@ import { withTransition } from "../../shared/transitions.ts";
 import type Core from "../../views/base/core.ts";
 
 type ActivityListAttributes = ListAttributes & {
+	component: ListAttributes["component"] & {
+		elt?: HTMLElement;
+		name?: string;
+		active?: unknown;
+	};
 	view: Pick<Core, "addFlash" | "offlineQueue" | "ensureOfflineQueue"> & {
 		online: boolean;
+		syncHomeSectionState?(component: ActivityListAttributes["component"]): void;
+		syncNotesIndicator?(options?: { markSeen?: boolean }): void;
 	};
 };
 
 export class HomeActivityList extends BaseList {
+	declare component: ActivityListAttributes["component"];
 	declare view: ActivityListAttributes["view"];
 
 	constructor(attributes: ActivityListAttributes) {
 		super(attributes);
 		this._click = this._click.bind(this);
+	}
+
+	get itemCount() {
+		return this.target.querySelectorAll("li:not([data-role='empty'])").length;
 	}
 
 	init() {
@@ -165,23 +177,56 @@ export class HomeActivityList extends BaseList {
 		});
 	}
 
+	ensureEmptyState(list: HTMLElement | null = this.target) {
+		if (!list) return false;
+		if (list.querySelector("li:not([data-role='empty'])")) return false;
+		if (list.querySelector("li[data-role='empty']")) return false;
+		const empty = document.createElement("li");
+		empty.dataset.role = "empty";
+		empty.className = STYLES.note.empty;
+		empty.textContent = "No notes yet — use + to add a quick note.";
+		list.append(empty);
+		return true;
+	}
+
 	_commitRemoveItem(item: HTMLElement) {
 		const list = item.closest("ul");
 		item.remove();
 
-		if (list && list.querySelectorAll("li").length === 0) {
+		if (
+			list &&
+			list.querySelectorAll("li:not([data-role='empty'])").length === 0
+		) {
+			this.ensureEmptyState(list);
+			this.visible = false;
 			list.dataset.visible = "false";
+			if (this.component.active === this) {
+				this.component.active = null;
+				if (this.component.elt) this.component.elt.dataset.open = "false";
+			}
+			this.view.syncHomeSectionState?.(this.component);
 		}
+		this.view.syncNotesIndicator?.({
+			markSeen: Boolean(list?.dataset.visible === "true"),
+		});
 	}
 
 	postreconcile() {
 		const updated = this._updated;
 		super.postreconcile();
+		const isOpen = Boolean(this.visible || this.component.active === this);
+		if (this.itemCount === 0) {
+			this.ensureEmptyState();
+			if (isOpen) {
+				this.target.dataset.visible = "true";
+			}
+		}
 		if (updated) {
 			this.destroy();
 			this.init();
 		}
 		this.target.setAttribute("loaded", "");
+		this.view.syncNotesIndicator?.({ markSeen: isOpen });
 	}
 
 	destroy() {

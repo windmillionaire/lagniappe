@@ -1,54 +1,47 @@
-{% from "manual/macros.html" import heading, subheading, card, callout, code, step, link, nav_buttons %}
+{% from "manual/macros.html" import chapter_header, heading, subheading, card, callout, code, step, link, nav_buttons %}
 <div class="space-y-6">
+  {{ chapter_header("Installation", icon="installation", kind="task") }}
   {% call card() %}
-    <p class="text-base-medium mb-3">
-      Lagniappe installs into your own Google Cloud project. The setup script
-      guides you through connecting the services it needs and deploying the
-      app.
-    </p>
-    {% call callout("tip", False) %}
-      Setup is the most hands-on part of using Lagniappe, but the installer
-      explains each choice and opens the right provider pages along the way.
-      The steps below cover what to have ready before you begin.
-    {% endcall %}
-    <details data-role="ai-assisted-install"
-             data-kind="page"
-             class="mt-4 rounded-lg border border-base-light/50 bg-white shadow-sm">
-      <summary class="cursor-pointer px-5 py-4 text-base-dark marker:text-kind-default">
-        <span class="ml-1 text-lg font-semibold">Install with a local AI assistant (no terminal required)</span>
-        <span class="ml-5 block text-sm font-normal leading-relaxed text-base-medium">
-          Use Claude, Codex, Antigravity, or another local coding assistant with
-          <code>./setup.sh --agent</code> and the localhost browser Secret Vault
-          so passwords and API keys never enter chat history.
-        </span>
-      </summary>
-      <div class="border-t border-base-light/40 px-5 py-5 space-y-3 text-sm text-base-medium">
-        <p>
-          Open a fresh conversation in a local desktop or IDE assistant with
-          command execution and paste the prompt below. The assistant asks only
-          non-secret questions in chat and opens a one-shot
-          <code>127.0.0.1</code> browser vault whenever credentials are needed,
-          writing them straight into Google Cloud Secret Manager
-          (<code>lagniappe-runtime-secrets</code>).
-        </p>
-        {% set repo_url = CONFIG.SOURCE_URL.rstrip("/") if CONFIG.SOURCE_URL else "https://github.com/windmillionaire/lagniappe" %}
-        {{ code("Help me install and deploy Lagniappe to my own Google Cloud project. Clone " ~ repo_url ~ " into a local folder, read documentation/INSTALL_WITH_AI.md, and follow the Assistant Playbook to walk me through the install. Never ask me to paste passwords or API keys in chat.") }}
-        <p>
-          For the full reference (including <code>answers.json</code> fields,
-          resuming an interrupted run, and migrating an older install to Secret
-          Manager), see
-          {% if CONFIG.SOURCE_URL %}
-            {{ link(CONFIG.SOURCE_URL.rstrip("/") ~ "/blob/main/documentation/INSTALL_WITH_AI.md", "INSTALL_WITH_AI.md") }}
-          {% else %}
-            <code>documentation/INSTALL_WITH_AI.md</code>
-          {% endif %}.
+    <div data-role="ai-assisted-install"
+         data-kind="page"
+         class="rounded-lg border-2 border-page-light bg-page-bg/40 p-5 shadow-sm space-y-3">
+      <div class="space-y-1">
+        <h2 class="text-lg font-bold text-base-dark">Easiest way: install with an AI assistant</h2>
+        <p class="text-sm leading-relaxed text-base-dark">
+          By far the easiest way to install Lagniappe into your own Google Cloud
+          project is to download {{ link("https://claude.com/download", "Claude") }},
+          {{ link("https://chatgpt.com/download", "ChatGPT") }} (with Codex), or
+          {{ link("https://antigravity.google", "Antigravity") }} and paste this
+          prompt into a fresh conversation:
         </p>
       </div>
-    </details>
+      {% set repo_url = CONFIG.SOURCE_URL.rstrip("/") if CONFIG.SOURCE_URL else "https://github.com/windmillionaire/lagniappe" %}
+      {{ code("Help me install and deploy Lagniappe to my own Google Cloud project.\nClone " ~ repo_url ~ " into a local folder,\nread documentation/INSTALL_WITH_AI.md, and follow the Assistant Playbook\nto walk me through the install.\nNever ask me to paste passwords or API keys in chat.") }}
+      <p class="text-sm leading-relaxed text-base-medium">
+        The assistant walks you through each choice in plain English using
+        <code>./setup.sh --agent</code> and opens a one-shot
+        <code>127.0.0.1</code> browser vault whenever credentials are needed,
+        writing them straight into Google Cloud Secret Manager
+        (<code>lagniappe-runtime-secrets</code>) so passwords and API keys never
+        enter chat history or local files. You can also ask it to hook up a
+        custom domain, switch email providers, or run updates afterward. See
+        {% if CONFIG.SOURCE_URL %}
+          {{ link(CONFIG.SOURCE_URL.rstrip("/") ~ "/blob/main/documentation/INSTALL_WITH_AI.md", "the AI installation guide") }}
+        {% else %}
+          <code>documentation/INSTALL_WITH_AI.md</code>
+        {% endif %}
+        for the full reference.
+      </p>
+    </div>
+    {% call callout("tip", False) %}
+      Prefer to run the setup script yourself in a terminal? The rest of this
+      page walks through the services Lagniappe uses, what to have ready, and
+      the manual install steps.
+    {% endcall %}
   {% endcall %}
   {{ heading("Services Used") }}
   {% call card() %}
-    <ul class="text-base-medium space-y-2">
+    <ul class="list-disc pl-5 text-base-medium space-y-2">
       <li>
         <strong>App Engine</strong> for hosting the app.
       </li>
@@ -60,6 +53,10 @@
       </li>
       <li>
         <strong>Cloud Tasks</strong> for background work.
+      </li>
+      <li>
+        <strong>Secret Manager</strong> optionally (and by default with AI-guided
+        setup) to store runtime secrets outside local config files.
       </li>
       <li>
         <strong>Document AI</strong> for OCR when enabled.
@@ -90,7 +87,7 @@
   {{ heading("Prerequisites") }}
   {% call card() %}
     {{ subheading("Accounts") }}
-    <ul class="text-base-medium space-y-3 mb-6">
+    <ul class="list-disc pl-5 text-base-medium space-y-3 mb-6">
       <li>
         <strong>Google Cloud:</strong> a regular Gmail address is enough; you
         do not need to create a separate Google Cloud identity, project,
@@ -258,12 +255,15 @@
     {% endcall %}
     <details data-role="delegated-owner-checklist"
              data-kind="page"
-             class="rounded-lg border border-base-light/50 bg-white shadow-sm">
-      <summary class="cursor-pointer px-5 py-4 text-base-dark marker:text-kind-default">
-        <span class="ml-1 text-lg font-semibold">Business / permanent Owner</span>
-        <span class="ml-5 block text-sm font-normal leading-relaxed text-base-medium">
-          Create and fund the project, create the installer account, grant temporary access, and close the handoff.
+             class="group rounded-lg border border-base-light/50 bg-white shadow-sm">
+      <summary class="{{ styles.disclosure.summary }} px-5 py-4 text-base-dark">
+        <span class="min-w-0">
+          <span class="text-lg font-semibold">Business / permanent Owner</span>
+          <span class="mt-0.5 block text-sm font-normal leading-relaxed text-base-medium">
+            Create and fund the project, create the installer account, grant temporary access, and close the handoff.
+          </span>
         </span>
+        {{ render_icon("down", styles.disclosure.chevron) }}
       </summary>
       <div class="border-t border-base-light/40 px-5 py-5">
         <p class="mb-5 text-base-medium">
@@ -583,12 +583,15 @@
     </details>
     <details data-role="delegated-installer-checklist"
              data-kind="page"
-             class="rounded-lg border border-base-light/50 bg-white shadow-sm">
-      <summary class="cursor-pointer px-5 py-4 text-base-dark marker:text-kind-default">
-        <span class="ml-1 text-lg font-semibold">Installer</span>
-        <span class="ml-5 block text-sm font-normal leading-relaxed text-base-medium">
-          Activate the temporary account, run setup, verify the deployment, and return access.
+             class="group rounded-lg border border-base-light/50 bg-white shadow-sm">
+      <summary class="{{ styles.disclosure.summary }} px-5 py-4 text-base-dark">
+        <span class="min-w-0">
+          <span class="text-lg font-semibold">Installer</span>
+          <span class="mt-0.5 block text-sm font-normal leading-relaxed text-base-medium">
+            Activate the temporary account, run setup, verify the deployment, and return access.
+          </span>
         </span>
+        {{ render_icon("down", styles.disclosure.chevron) }}
       </summary>
       <div class="border-t border-base-light/40 px-5 py-5">
         <ol class="text-base-medium space-y-4 list-decimal ml-5">
@@ -883,7 +886,11 @@
     {{ code('$lagniappePath = Join-Path $env:USERPROFILE "Lagniappe"\ngit clone <lagniappe-source> $lagniappePath\nSet-Location $lagniappePath\nNew-Item -ItemType Directory -Force config/files\n# Save the owner download as:\n# config/files/lagniappe_settings.yaml\n.\\setup.cmd') }}
     <p class="text-base-medium mt-3">
       Setup recognizes the downloaded settings file and uses it to rebuild the
-      app without deleting or replacing its cloud data.
+      app without deleting or replacing its cloud data. For full workspace
+      backups and portable archives, check
+      <strong>Navigation &rarr; Admin &rarr; Backups &amp; Archives</strong> or
+      run <code>./setup.sh backup create</code> and <code>./setup.sh archive</code>
+      from your checkout (restores run from the CLI via <code>./setup.sh restore</code>).
     </p>
   {% endcall %}
   {{ heading("Check or Repair Setup") }}

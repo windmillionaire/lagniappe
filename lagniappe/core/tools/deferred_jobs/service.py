@@ -24,6 +24,7 @@ from lagniappe.core.definitions import (
     DeferredJobResult,
     DeferredJobSpec,
     DeferredJobStatus,
+    DeferredJobType,
     Fetch,
 )
 from lagniappe.core.entities import Entities
@@ -217,7 +218,7 @@ class DeferredJobService(DeferredJobDispatch, DeferredJobRecovery, DeferredJobRu
             return existing, existing.notification
 
         notification = None
-        if adapter.notification_policy == "pending":
+        if adapter.notification_policy_for(spec) == "pending":
             notification = Entities.NOTIFICATION.create(
                 {
                     "parent": spec.actor,
@@ -561,6 +562,8 @@ class DeferredJobService(DeferredJobDispatch, DeferredJobRecovery, DeferredJobRu
                 projection["can_cancel"] = not projection["terminal"] and (
                     owner or (job.parameters or {}).get("mode") != "revise"
                 )
+            elif job.job_type == DeferredJobType.DOCUMENT_AI.value:
+                projection["can_cancel"] = not projection["terminal"]
             if not owner:
                 projection.pop("error", None)
             statuses.append(projection)
