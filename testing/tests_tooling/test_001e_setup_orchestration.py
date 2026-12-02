@@ -740,6 +740,9 @@ def test_recovery_uses_saved_project_preserves_owner_and_verifies_before_dev_wri
     config_module.__path__ = [str(REPOSITORY_ROOT / "config")]
     config_module.SETTINGS = settings
     config_module.constants = constants
+    config_module.repository_adc_path = (
+        lambda: config_directory / "application_default_credentials.json"
+    )
     config_module.File = types.SimpleNamespace(
         APP_SETTINGS_YAML=types.SimpleNamespace(
             exists=lambda: True,

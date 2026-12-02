@@ -267,6 +267,7 @@
         "src/script/widgets/userSettings.ts",
         "src/script/widgets/userPermissions.ts",
         "src/script/forms/controls/permissionSections.ts",
+        "src/script/elements/editor/aiStatus.ts",
         "src/script/elements/editor/collaborative.ts",
         "src/script/elements/editor/config.ts",
         "src/script/elements/editor/dropdowns.ts",
@@ -664,6 +665,7 @@
         "lagniappe/web/routes/oauth/main.py"
       ],
       "templates": [
+        "public/file.html",
         "public/index.html",
         "public/nav.html",
         "public/public.html",
