@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import esmock from "esmock";
+import { createBrowser } from "../utility/js/environment.mjs";
 
 function replaceGlobal(t, name, value) {
 	const descriptor = Object.getOwnPropertyDescriptor(globalThis, name);
@@ -212,4 +213,56 @@ test("test_group_permissions_tracks_rename_draft_after_target_rebuild", async ()
 	widget._updated = true;
 	widget.postreconcile();
 	assert.equal(label.textContent, "Second rename");
+});
+
+test("test_permission_sections_remove_button_updates_rows_and_visibility", async (t) => {
+	createBrowser(t, {
+		html: `
+			<div data-form-control="permission-sections" class="lp-permissions">
+				<div data-section="users" data-kind="user">
+					<fieldset>
+						<label><input type="radio" name="users" value="NONE" checked><span>None</span></label>
+						<label><input type="radio" name="users" value="VIEW"><span>View</span></label>
+					</fieldset>
+				</div>
+				<div data-section="groups" data-kind="user">
+					<ul data-role="permission-list">
+						<li>
+							<span data-role="permission-name">Staff</span>
+							<fieldset>
+								<label><input type="radio" name="group-1" value="VIEW" checked><span>View</span></label>
+							</fieldset>
+							<button type="button" data-role="remove-permission" aria-label="Remove Staff">×</button>
+						</li>
+					</ul>
+				</div>
+			</div>`,
+	});
+
+	const { default: PermissionSections } = await import(
+		"../../src/script/forms/controls/permissionSections.ts"
+	);
+	const root = document.querySelector(
+		"[data-form-control='permission-sections']",
+	);
+	let changes = 0;
+	const control = new PermissionSections(root, {
+		onChange: () => {
+			changes += 1;
+		},
+	});
+	try {
+		await control.init();
+		const usersSection = root.querySelector("[data-section='users']");
+		assert.equal(usersSection.dataset.visible, "false");
+
+		root.querySelector("button[data-role='remove-permission']").click();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+
+		assert.equal(changes, 1);
+		assert.equal(root.querySelectorAll("[data-section='groups'] li").length, 0);
+		assert.equal(usersSection.dataset.visible, "true");
+	} finally {
+		control.destroy();
+	}
 });

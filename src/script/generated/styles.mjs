@@ -636,7 +636,24 @@ const STYLES = {
     "empty": "px-2.5 py-2 text-sm italic text-base-medium",
     "savedRow": "flex items-center justify-between gap-2 rounded-sm p-1.5 transition-colors hover:bg-base-bg",
     "savedApply": "flex min-w-0 flex-1 cursor-pointer flex-wrap items-center gap-1 text-left",
-    "savedDelete": "group/toggle action-icon-button size-7 shrink-0 cursor-pointer transition-colors duration-100 hover:bg-white"
+    "savedDelete": "group/toggle action-icon-button size-7 shrink-0 cursor-pointer transition-colors duration-100 hover:bg-white",
+    "seg": "lp-filter-seg",
+    "segOption": "lp-filter-seg-option",
+    "srInput": "lp-filter-sr-input"
+  },
+  "permissions": {
+    "root": "lp-permissions flex flex-col rounded-lg border border-base-light/50 bg-white px-4 py-1 shadow-2xs sm:px-5",
+    "section": {
+      "global": "flex w-full flex-col gap-2 py-3.5 sm:flex-row sm:items-center sm:gap-4",
+      "scoped": "flex w-full flex-col gap-2.5 py-3.5"
+    },
+    "heading": "flex items-center gap-2 text-sm font-semibold text-base-dark",
+    "dot": "inline-block size-2 shrink-0 rounded-full bg-kind-default",
+    "seg": "lp-permissions-seg",
+    "segOption": "lp-permissions-seg-option",
+    "srInput": "lp-permissions-sr-input",
+    "row": "flex flex-row flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-base-light/40 bg-base-bg/50 px-2.5 py-2 sm:px-3",
+    "remove": "order-2 ml-auto inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-base-medium transition-colors hover:bg-delete-bg hover:text-delete-default focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-delete-default sm:order-3"
   }
 };
 export { STYLES };

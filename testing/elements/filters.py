@@ -256,7 +256,9 @@ class Filters:
     def range(self, comparator, value, field=None):
         """Select a range comparator and fill the single-value input."""
         options = self.options
-        options.get_by_text(comparator, exact=True).click()
+        options.locator(f"label[title='{comparator}']").or_(
+            options.get_by_text(comparator, exact=True)
+        ).first.click()
 
         input_selector = (
             f"[name='{field}_value']" if field else "[data-role='single'] input"
@@ -275,7 +277,9 @@ class Filters:
 
     def between(self, comparator, value_from, value_to, field=None):
         options = self.options
-        options.get_by_text(comparator, exact=True).click()
+        options.locator(f"label[title='{comparator}']").or_(
+            options.get_by_text(comparator, exact=True)
+        ).first.click()
 
         from_selector = (
             f"[name='{field}_value_from']"

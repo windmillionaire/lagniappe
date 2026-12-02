@@ -1424,7 +1424,7 @@ radio:
     row:
       classes: flex flex-row items-center gap-4 sm:text-sm font-semibold
       intent: row presentation within radio fieldset
-      surfaces: [server, frontend]
+      surfaces: [frontend]
     column:
       classes: flex flex-col gap-1 sm:text-sm font-semibold
       intent: column presentation within radio fieldset
@@ -2126,3 +2126,72 @@ filterBar:
     surfaces: [frontend]
     hooks: [action-icon-button]
     css: [src/style/buttons.css]
+  seg:
+    classes: lp-filter-seg
+    intent: compact segmented pill track for filter boolean and comparator radio choices
+    surfaces: [server]
+    hooks: [lp-filter-seg]
+    css: [src/style/forms.css]
+  segOption:
+    classes: lp-filter-seg-option
+    intent: individual segmented pill option wrapping a filter comparator or boolean radio input
+    surfaces: [server]
+    hooks: [lp-filter-seg-option]
+    css: [src/style/forms.css]
+  srInput:
+    classes: lp-filter-sr-input
+    intent: visually hidden full-hit-area radio input inside a filter segmented pill
+    surfaces: [server]
+    hooks: [lp-filter-sr-input]
+    css: [src/style/forms.css]
+
+permissions:
+  root:
+    classes: lp-permissions flex flex-col rounded-lg border border-base-light/50 bg-white px-4 py-1 shadow-2xs sm:px-5
+    intent: white card container for permission sections with dividers only between visible sections
+    surfaces: [server]
+    hooks: [lp-permissions]
+    css: [src/style/forms.css]
+  section:
+    global:
+      classes: flex w-full flex-col gap-2 py-3.5 sm:flex-row sm:items-center sm:gap-4
+      intent: compact horizontal row for site-wide permission toggles and access levels
+      surfaces: [server]
+    scoped:
+      classes: flex w-full flex-col gap-2.5 py-3.5
+      intent: stacked section for searchable entity-specific permission rows
+      surfaces: [server]
+  heading:
+    classes: flex items-center gap-2 text-sm font-semibold text-base-dark
+    intent: section heading with kind accent dot inside the permissions card
+    surfaces: [server]
+  dot:
+    classes: inline-block size-2 shrink-0 rounded-full bg-kind-default
+    intent: entity-kind color indicator beside each permission section heading
+    surfaces: [server]
+  seg:
+    classes: lp-permissions-seg
+    intent: segmented pill track for permission level radio choices
+    surfaces: [server]
+    hooks: [lp-permissions-seg]
+    css: [src/style/forms.css]
+  segOption:
+    classes: lp-permissions-seg-option
+    intent: individual segmented pill option wrapping a permission level radio input
+    surfaces: [server]
+    hooks: [lp-permissions-seg-option]
+    css: [src/style/forms.css]
+  srInput:
+    classes: lp-permissions-sr-input
+    intent: visually hidden full-hit-area radio input inside a permission segmented pill
+    surfaces: [server]
+    hooks: [lp-permissions-sr-input]
+    css: [src/style/forms.css]
+  row:
+    classes: flex flex-row flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-base-light/40 bg-base-bg/50 px-2.5 py-2 sm:px-3
+    intent: aligned entity-specific permission row with segmented level pills and trailing remove button
+    surfaces: [server]
+  remove:
+    classes: order-2 ml-auto inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-base-medium transition-colors hover:bg-delete-bg hover:text-delete-default focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-delete-default sm:order-3
+    intent: trailing remove button for deleting an entity-specific permission row
+    surfaces: [server]

@@ -35,7 +35,7 @@
         data-visible="false"
         data-nav="false"
         data-controls="true"
-        class="{{ styles.form.default }}">
+        class="{{ styles.form.default }} gap-4">
     {% if sections is not none %}
       {{ permissions.sections(sections) }}
     {% endif %}
@@ -80,7 +80,7 @@
         data-nav="false"
         data-controls="true"
         data-help="permissions"
-        class="{{ styles.form.default }}">
+        class="{{ styles.form.default }} gap-4">
     {% if sections is not none %}
       <label class="{{ styles.form.elementLabel }} flex-col">
         <span>Group Name</span>
@@ -143,8 +143,8 @@
         <span class="text-default-dark" data-role="title"></span>
         <div class="{{ styles.form.header.controls }}" data-role="controls">
           {{ controls.help("user_groups") }}
+          {{ controls.reset("Back to groups") }}
           {{ controls.close("tools") }}
-          {{ controls.reset() }}
           {{ controls.delete() }}
         </div>
       </div>

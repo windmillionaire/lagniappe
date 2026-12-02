@@ -165,14 +165,14 @@
   </button>
 {% endmacro %}
 
-{% macro reset() %}
+{% macro reset(label="Back") %}
   <button class="{{ styles.toggle.container }}"
           lp-control="reset"
           data-controls="show"
           type="button"
-          aria-label="Reset"
-          title="Reset">
-    {{ render_icon("reset") }}
+          aria-label="{{ label }}"
+          title="{{ label }}">
+    {{ render_icon("back") }}
   </button>
 {% endmacro %}
 
