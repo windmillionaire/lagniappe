@@ -724,3 +724,56 @@ def test_agent_install_switching_from_maintainer_to_custom_sentry_opens_vault(
     flags = agent_mode._missing_vault_flags(draft)
     assert flags["include_sentry"] is True
     assert "SENTRY_DSN" not in draft.APP
+
+
+def test_agent_install_ai_observability_and_region_derivation(isolated_env):
+    _, cfg, _, _ = isolated_env
+
+    # Defaults on with AI enabled, independent of analytics, and derives EU region/OCR.
+    draft = cfg.SettingsDraft()
+    agent_mode._apply_non_secret_answers(
+        {
+            "app_name": "Euro Demo",
+            "project_id": "euro-demo-1",
+            "admin_name": "Owner",
+            "admin_email": "owner@example.com",
+            "app_engine_location": "europe-west",
+            "ai_enabled": True,
+            "analytics": False,
+        },
+        draft,
+    )
+    assert draft.APP["RESOURCE_REGION"] == "europe-west1"
+    assert draft.APP["OCR_LOCATION"] == "eu"
+    assert draft.APP["ANALYTICS"] is False
+    assert draft.APP["AI_OBSERVABILITY"] is True
+
+    # Explicit opt-out works while keeping AI enabled.
+    draft_opt_out = cfg.SettingsDraft()
+    agent_mode._apply_non_secret_answers(
+        {
+            "app_name": "Opt Out",
+            "project_id": "opt-out-1",
+            "admin_name": "Owner",
+            "admin_email": "owner@example.com",
+            "ai_enabled": True,
+            "ai_observability": False,
+        },
+        draft_opt_out,
+    )
+    assert draft_opt_out.APP["AI_OBSERVABILITY"] is False
+
+    # Disabled automatically when AI itself is disabled.
+    draft_no_ai = cfg.SettingsDraft()
+    agent_mode._apply_non_secret_answers(
+        {
+            "app_name": "No AI",
+            "project_id": "no-ai-1",
+            "admin_name": "Owner",
+            "admin_email": "owner@example.com",
+            "ai_enabled": False,
+            "ai_observability": True,
+        },
+        draft_no_ai,
+    )
+    assert draft_no_ai.APP["AI_OBSERVABILITY"] is False

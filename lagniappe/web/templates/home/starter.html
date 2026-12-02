@@ -38,19 +38,19 @@
       {% endif %}
       {% if starter.ai_enabled %}
         <div data-role="starter-ai-suggestions"
-             class="flex flex-col gap-2.5 border-t border-base-light/50 pt-3">
+             class="flex flex-col gap-3 border-t border-base-light/50 pt-3">
           {% if starter.plan_suggestions %}
-            <div class="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-              <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-base-dark">
-                {{ render_icon("generate", "icon-sm text-base-default") }}
+            <div class="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-2.5">
+              <span class="inline-flex items-center gap-1.5 text-sm font-semibold text-base-dark">
+                {{ render_icon("generate", "icon-sm shrink-0 text-base-default") }}
                 <span>Try filling one in with Plans:</span>
               </span>
-              <div class="flex flex-wrap gap-2">
+              <div class="flex flex-wrap items-center gap-2">
                 {% for suggestion in starter.plan_suggestions %}
                   <button type="button"
                           data-role="starter-plan-prompt"
                           data-prompt="{{ suggestion.prompt }}"
-                          class="cursor-pointer rounded-md border border-base-light/70 bg-white px-2.5 py-1 text-xs font-semibold text-base-dark shadow-2xs transition-colors hover:border-base-default hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-dark">
+                          class="cursor-pointer rounded-md border border-base-light/70 bg-white px-3 py-1.5 text-sm font-semibold leading-snug text-base-dark shadow-2xs transition-colors hover:border-base-default hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-dark">
                     {{ suggestion.label }}
                   </button>
                 {% endfor %}
@@ -58,21 +58,21 @@
             </div>
           {% endif %}
           {% if starter.automation_key %}
-            <div class="flex flex-wrap items-center gap-2 text-xs text-base-medium">
+            <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-base-medium">
               <span>Want to track something else?</span>
               <button type="button"
                       data-role="starter-open-automation"
                       data-automation-key="{{ starter.automation_key }}"
-                      class="inline-flex cursor-pointer items-center gap-1 font-semibold text-base-dark underline decoration-base-light underline-offset-2 hover:decoration-base-dark focus-visible:rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-dark">
-                {{ render_icon("automations", "icon-sm text-base-default") }}
-                <span>Run “{{ starter.automation_name }}”</span>
+                      class="group inline-flex cursor-pointer items-center gap-1.5 font-semibold text-base-dark focus-visible:rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-dark">
+                {{ render_icon("automations", "icon-sm shrink-0 text-base-default") }}
+                <span class="underline decoration-base-light underline-offset-2 group-hover:decoration-base-dark">Run “{{ starter.automation_name }}”</span>
               </button>
             </div>
           {% endif %}
         </div>
       {% else %}
         <p data-role="starter-manual-tip"
-           class="border-t border-base-light/50 pt-2.5 text-xs text-base-medium">
+           class="border-t border-base-light/50 pt-3 text-sm text-base-medium">
           Open any category or project above to add your first page or task, or use the actions menu to edit or remove it.
         </p>
       {% endif %}

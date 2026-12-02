@@ -352,9 +352,9 @@ def run_agent_url(
                 f"Google Cloud reports {raw_domain} is not yet verified for {account or 'the active account'}.",
                 action="verify_domain_ownership",
                 instructions=(
-                    f"Sign in to Google Search Console as {account or 'your gcloud account'}.",
-                    "Verify the registrable domain as a Domain property.",
-                    "Rerun this command once verification completes.",
+                    f"Sign in to Google Search Console as {account or 'your gcloud account'} and verify the registrable domain as a Domain property.",
+                    f"If the domain was verified under a different Google account, open its Domain property → Settings → Users and permissions and add {account or 'your gcloud account'} as an Owner.",
+                    "Rerun this command once Search Console lists that account as an Owner.",
                 ),
                 links=(
                     {
@@ -670,10 +670,15 @@ def run_agent_email(
                 MissingField(
                     key="auth_email_sender_email",
                     label="Verified Resend sender email",
-                    help_text=(
-                        f"Sender address on your verified Resend sending domain "
-                        f"(for example, noreply@{custom_domain or 'mail.example.com'})."
-                    ),
+                help_text=(
+                    f"Sender address on your verified Resend sending domain "
+                    f"(for example, noreply@mail.{custom_domain} — using a dedicated "
+                    f"sending subdomain like mail.{custom_domain} avoids colliding with "
+                    f"root-domain email, or use noreply@{custom_domain})."
+                    if custom_domain
+                    else "Sender address on your verified Resend sending domain "
+                    "(for example, noreply@mail.example.com)."
+                ),
                 )
             )
     elif provider == "custom_smtp":
@@ -1188,7 +1193,7 @@ def run_agent_ai_email(
             ]
             if cloudflare_hint:
                 instructions.append(
-                    "Use Resend's 'Sign in to Cloudflare' automatic DNS button if offered, or add the records in details.dns_records manually."
+                    "In Resend, click Configure (if needed to show DNS setup options) and use 'Sign in to Cloudflare' if offered, or add the records in details.dns_records manually."
                 )
             else:
                 instructions.append(

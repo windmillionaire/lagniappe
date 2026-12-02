@@ -126,6 +126,7 @@ _ALLOWED_NON_SECRET_KEYS = frozenset(
         "auth_email_sender_name",
         "ai_enabled",
         "external_ai_enabled",
+        "ai_observability",
         "mcp_name",
         "capture_errors",
         "sentry_mode",
@@ -475,20 +476,26 @@ def _apply_non_secret_answers(
     app["ADMIN_EMAIL"] = admin_email
     app.setdefault("INSTALLER_EMAIL", account)
     app.setdefault("DEPLOYER_EMAIL", account)
-    app["APP_ENGINE_LOCATION"] = normalize_app_engine_location(
+    app_engine_location = normalize_app_engine_location(
         answers.get("app_engine_location")
         or app.get("APP_ENGINE_LOCATION")
         or constants.DEFAULT_APP_ENGINE_LOCATION
     )
+    app["APP_ENGINE_LOCATION"] = app_engine_location
     app["RESOURCE_REGION"] = normalize_resource_region(
         answers.get("resource_region")
         or app.get("RESOURCE_REGION")
-        or constants.DEFAULT_RESOURCE_REGION
+        or app_engine_location
+    )
+    default_ocr_location = (
+        "eu"
+        if app_engine_location.startswith("europe-")
+        else constants.DEFAULT_OCR_LOCATION
     )
     app["OCR_LOCATION"] = str(
         answers.get("ocr_location")
         or app.get("OCR_LOCATION")
-        or constants.DEFAULT_OCR_LOCATION
+        or default_ocr_location
     ).strip()
     app["GOOGLE_SIGNIN_ENABLED"] = _as_bool(
         answers.get("google_signin_enabled"),
@@ -503,6 +510,14 @@ def _apply_non_secret_answers(
         _as_bool(
             answers.get("external_ai_enabled"),
             bool(app.get("EXTERNAL_AI_ENABLED", True)),
+        )
+        if ai_enabled
+        else False
+    )
+    app["AI_OBSERVABILITY"] = (
+        _as_bool(
+            answers.get("ai_observability"),
+            bool(app.get("AI_OBSERVABILITY", True)),
         )
         if ai_enabled
         else False

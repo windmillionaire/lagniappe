@@ -206,6 +206,12 @@ def run_agent_ai(
                     field_type="boolean",
                     default=bool(app.get("EXTERNAL_AI_ENABLED", False)),
                 ),
+                MissingField(
+                    key="ai_observability",
+                    label="Enable AI observability (model, token, duration, and tool summaries in Analytics)",
+                    field_type="boolean",
+                    default=bool(app.get("AI_OBSERVABILITY", True)),
+                ),
             ],
             context={
                 "ai_enabled": bool(app.get("AI_ENABLED", True)),

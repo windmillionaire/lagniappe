@@ -639,7 +639,6 @@ def test_manual_installation_commands_are_copyable_and_scroll_on_mobile(
     )
     assert dimensions["scrollWidth"] > dimensions["clientWidth"]
 
-    anonymous.locate("[data-role='ai-assisted-install'] summary").click()
     anonymous.locate("[data-role='delegated-owner-checklist'] summary").click()
     command_shells = anonymous.locate("[data-role='manual-command-shell']")
     shell_bounds = command_shells.evaluate_all(
@@ -647,6 +646,7 @@ def test_manual_installation_commands_are_copyable_and_scroll_on_mobile(
                 const shell = element.getBoundingClientRect();
                 const container =
                     element.closest("details")?.querySelector(":scope > div")
+                    || element.closest("[data-role='ai-assisted-install']")
                     || element.closest("[data-role='manual-card']");
                 const containerBounds = container.getBoundingClientRect();
                 const containerStyle = getComputedStyle(container);

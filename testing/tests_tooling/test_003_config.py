@@ -1943,7 +1943,7 @@ def test_deploy_modes_separate_dev_build_from_setup_publish(
                     "--project",
                     "demo-project",
                 ],
-                {"check": False, "capture_output": True},
+                {"check": False, "capture_output": True, "timeout": 1800},
             ),
         ]
         assert build_versions == []
@@ -1994,7 +1994,7 @@ def test_deploy_modes_separate_dev_build_from_setup_publish(
                     "--project",
                     "demo-project",
                 ],
-                {"check": False, "capture_output": False},
+                {"check": False, "capture_output": False, "timeout": 1800},
             ),
         ]
         capsys.readouterr()
@@ -2034,8 +2034,76 @@ def test_deploy_modes_separate_dev_build_from_setup_publish(
                     "--project",
                     "demo-project",
                 ],
-                {"check": False, "capture_output": False},
+                {"check": False, "capture_output": False, "timeout": 1800},
             )
+        ]
+
+        in_progress_commands = []
+        in_progress_calls = {"deploy": 0}
+
+        def in_progress_then_succeed(command, **kwargs):
+            in_progress_commands.append((command, kwargs))
+            if command[:3] == ["gcloud", "app", "deploy"]:
+                in_progress_calls["deploy"] += 1
+                if in_progress_calls["deploy"] == 1:
+                    return subprocess.CompletedProcess(
+                        command,
+                        1,
+                        stdout="",
+                        stderr=(
+                            "ERROR: (gcloud.app.deploy) ABORTED: Cannot operate on "
+                            "apps/demo-project/services/default because an operation "
+                            "is already in progress by operation-12345-abcdef"
+                        ),
+                    )
+            return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+        monkeypatch.setattr(deploy_module, "run_command", in_progress_then_succeed)
+        assert deploy_app(
+            build_assets=False,
+            quiet=True,
+            capture_output=True,
+            announce_progress=False,
+            announce_completion=False,
+        )
+        assert in_progress_commands == [
+            (
+                [
+                    "gcloud",
+                    "app",
+                    "deploy",
+                    str(app_dir / "lagniappe.yaml"),
+                    "--quiet",
+                    "--project",
+                    "demo-project",
+                ],
+                {"check": False, "capture_output": True, "timeout": 1800},
+            ),
+            (
+                [
+                    "gcloud",
+                    "app",
+                    "operations",
+                    "wait",
+                    "operation-12345-abcdef",
+                    "--quiet",
+                    "--project",
+                    "demo-project",
+                ],
+                {"check": False, "capture_output": True, "timeout": 1800},
+            ),
+            (
+                [
+                    "gcloud",
+                    "app",
+                    "deploy",
+                    str(app_dir / "lagniappe.yaml"),
+                    "--quiet",
+                    "--project",
+                    "demo-project",
+                ],
+                {"check": False, "capture_output": True, "timeout": 1800},
+            ),
         ]
 
         def failed_deploy(command, **kwargs):
