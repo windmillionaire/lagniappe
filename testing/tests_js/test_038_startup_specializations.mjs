@@ -387,7 +387,7 @@ test("test_report_loads_base_form_only_for_present_forms_and_in_parallel", async
 			);
 		}
 	}
-	class Core {
+	class Entity {
 		constructor(element) {
 			this.elt = element;
 		}
@@ -398,6 +398,9 @@ test("test_report_loads_base_form_only_for_present_forms_and_in_parallel", async
 	const { default: Report } = await esmock.strict.p(
 		"../../src/script/views/report.ts",
 		{
+			"../../src/script/generated/styles.mjs": {
+				STYLES: { card: { primary: "card-primary" } },
+			},
 			"../../src/script/shared/icons.ts": {
 				createIcon() {},
 				setIcon() {},
@@ -406,7 +409,7 @@ test("test_report_loads_base_form_only_for_present_forms_and_in_parallel", async
 			"../../src/script/shared/transitions.ts": {
 				withTransition: (callback) => callback(),
 			},
-			"../../src/script/views/base/core.ts": { default: Core },
+			"../../src/script/views/base/entity.ts": { default: Entity },
 			"../../src/script/forms/controller.ts": {
 				FormController: FakeBaseForm,
 			},

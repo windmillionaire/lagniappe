@@ -210,7 +210,7 @@ card:
   primary:
     classes: max-w-100% w-full min-w-0 grow-0 border-base-light/50 bg-white sm:rounded-lg sm:border sm:shadow-sm
     intent: primary presentation within card
-    surfaces: [server]
+    surfaces: [server, frontend]
 
 checkbox:
   container:
