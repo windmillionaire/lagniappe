@@ -456,11 +456,12 @@ def test_task_history_appears_after_completion_cycle(get_admin, get_user):
     group = history.locator("[data-role='history-group']")
     expect(group).to_have_css("border-top-width", "0px")
     expect(group).to_have_css("outline-style", "none")
-    card = group.locator("tbody > tr[data-key]").first
-    expect(card).to_have_css("border-top-width", "2px")
-    expect(card).to_have_css("border-top-style", "solid")
-    expect(card).to_have_css("border-top-left-radius", "6px")
-    expect(card).to_have_css("background-color", "rgb(255, 255, 255)")
+    frame = group.locator("[data-role='history-table-frame']")
+    expect(frame).to_have_css("border-top-width", "1px")
+    expect(frame).to_have_css("border-top-style", "solid")
+    expect(frame).to_have_css("border-top-left-radius", "6px")
+    expect(frame).to_have_css("background-color", "rgb(255, 255, 255)")
+    expect(group.locator("thead")).to_be_visible()
     expect(history.get_by_role("button", name=re.compile("View completion"))).to_have_count(0)
     expect(history.locator("[data-role='completion-detail']")).to_have_count(0)
 

@@ -568,15 +568,15 @@ def test_manual_security_section_loads(get_admin):
     assert response.ok
 
     content = user.page.locator("[data-role='manual-content']")
-    expect(content).to_contain_text("Security Model")
+    expect(content).to_contain_text("Protection at a Glance")
+    expect(content).to_contain_text("Server-Enforced Access")
     expect(content).to_contain_text("Redis Cloud Boundary")
-    expect(content).to_contain_text("App Engine alone does not automatically")
-    expect(content).to_contain_text("Free Essentials plans cannot")
-    expect(content).to_contain_text("HTTPS for the server-to-server connection")
-    expect(content).to_contain_text("password is still required")
+    expect(content).to_contain_text("Free Essentials plans do not")
+    expect(content).to_contain_text("HTTPS for the server-to-server link")
+    expect(content).to_contain_text("the password controls who may connect")
     expect(content).to_contain_text("./setup.sh security")
     expect(content).to_contain_text(".\\setup.cmd security")
-    expect(content).to_contain_text("unzip it")
+    expect(content).to_contain_text("Redis Cloud certificate ZIP")
     expect(content).to_contain_text("config/files/redis_ca.pem")
 
 
@@ -692,7 +692,7 @@ def test_public_manual_loads_without_login_or_auth_bootstrap(get_user):
         "data-readonly", "true"
     )
     expect(anonymous.locate("[data-role='manual-content']")).to_contain_text(
-        "Security Model"
+        "Protection at a Glance"
     )
     assert "/users/login" not in anonymous.page.url
     assert auth_bootstrap_paths == []

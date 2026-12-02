@@ -429,7 +429,7 @@ def test_owner_can_edit_user_settings_on_other_user_page(get_user):
     expect(settings_panel.locator("[data-role='restrict-access']")).to_be_visible()
     expect(settings_panel.locator("[data-role='visible-to']")).not_to_be_visible()
     expect(settings_panel.locator("[data-role='user-card'] button[type='submit']")).to_have_count(0)
-    expect(settings_panel.locator(":scope > [data-role='submit-group'] > button[type='submit']")).to_be_visible()
+    expect(settings_panel.locator("[data-role='submit-group'] > button[type='submit']")).to_be_visible()
 
     restrictions_help = controls.locator(Buttons.LP_HELP)
     restrictions_close = controls.locator(Buttons.LP_CLOSE)
@@ -633,7 +633,7 @@ def test_user_settings_submit_preserves_attached_form_and_categories(get_user):
 
     settings_panel = open_user_settings(owner, user_page)
     expect(settings_panel.locator("[data-role='user-card'] button[type='submit']")).to_have_count(0)
-    shared_submit = settings_panel.locator(":scope > [data-role='submit-group'] > button[type='submit']")
+    shared_submit = settings_panel.locator("[data-role='submit-group'] > button[type='submit']")
     expect(shared_submit).to_be_visible()
     updated_name = f"Updated Settings User {suffix}"
     updated_email = f"updated-settings-user-{suffix}@example.test"

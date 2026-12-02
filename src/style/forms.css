@@ -1000,10 +1000,13 @@ form.bg-note-bg.sm\:p-5 > .form-footer {
 /* @style permissions.root permissions.srInput */
 .lp-permissions .lp-permissions-sr-input {
 	position: absolute;
-	inset: 0;
+	top: 0;
+	left: 0;
+	width: 1px;
+	height: 1px;
 	margin: 0;
 	opacity: 0;
-	cursor: pointer;
+	overflow: hidden;
 }
 
 /* @style filterBar.seg */
@@ -1061,8 +1064,11 @@ form.bg-note-bg.sm\:p-5 > .form-footer {
 /* @style filterBar.srInput */
 .lp-filter-sr-input {
 	position: absolute;
-	inset: 0;
+	top: 0;
+	left: 0;
+	width: 1px;
+	height: 1px;
 	margin: 0;
 	opacity: 0;
-	cursor: pointer;
+	overflow: hidden;
 }

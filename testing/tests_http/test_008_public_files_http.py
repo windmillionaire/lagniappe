@@ -385,3 +385,37 @@ def test_public_pdf_range_streaming_download_robots_and_directory_discovery(
     page.db["restricted_to"] = ["admin"]
     restricted_snapshot = public_page_service.public_directory_snapshot()
     assert restricted_snapshot["groups"] == []
+
+
+def test_ingress_file_view_renders_without_publishable_attribute(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+):
+    from lagniappe.web import responses as web_responses
+
+    TestEntities.initialize(Entities)
+    ingress = TestEntities.get(
+        "INGRESS",
+        {
+            "name": "Import Batch.csv",
+            "filename": "import-batch.csv",
+            "mimetype": "text/csv",
+            "type": "ingress",
+            "stage": "process_csv",
+        },
+    )
+    ingress._key = _make_key("files", 505)
+    actor = TestEntities.get("USER", {"name": "Admin", "email": "admin@example.test"})
+    actor._key = _make_key("users", 1)
+    actor._db["email"] = "admin@example.test"
+    actor._db["admin"] = True
+
+    from flask_login import login_user
+
+    with flask_app.test_request_context("/files/ingress-key"):
+        login_user(actor)
+        body, status = web_responses.file_page(ingress)
+
+    assert status == 200
+    assert "Import Batch.csv" in body
+    assert 'data-default-tab="ingress"' in body

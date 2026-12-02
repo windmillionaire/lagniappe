@@ -368,7 +368,14 @@ def test_home_create_category_form_selector_quick_creates_form(get_admin, get_us
 # @template pages/info.html::info_form
 def test_page_info_category_multiselect_quick_creates_category(get_admin, get_user):
     user = get_admin()
-    page = user.go(Pages.test_category_edit_page)
+    base_category = Categories.test_create_page.get(user).entity
+    page_entity = Entities.PAGE.create(
+        {"name": _unique("page-info-owner"), "model": base_category}
+    )
+    page_entity.save()
+    page = Page(user=user)
+    page.entity = page_entity
+    user.go(page)
     page.wait_for_interaction_readiness()
     category_name = _unique("page-info-category")
     original_page = Entities.fetch_one(page.key, request=Fetch.direct())

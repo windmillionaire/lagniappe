@@ -614,10 +614,14 @@ def _public_file_settings_context(file: models.File) -> dict[str, object]:
     }
 
 
-def file_page(file: models.File) -> tuple[str, int]:
+def file_page(file: models.File | models.Ingress) -> tuple[str, int]:
+    from lagniappe.core.entities import Entities
+
     public_context = (
         _public_file_settings_context(file)
-        if file.is_publishable and file.allowed(Action.PUBLISH)
+        if isinstance(file, Entities.FILE)
+        and file.is_publishable
+        and file.allowed(Action.PUBLISH)
         else None
     )
     return render_template(

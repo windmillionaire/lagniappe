@@ -175,4 +175,11 @@ class SiteResource:
         self.user.mobile = True
         mobile_nav = MobileNav(self.user)
         expect(mobile_nav.nav).to_be_visible()
+        toggles = mobile_nav.nav.locator("nav[data-nav='mobile'] button[lp-show]")
+        if toggles.count() > 1:
+            expect(
+                mobile_nav.nav.locator(
+                    "nav[data-nav='mobile'] button[lp-show][data-visible='false']"
+                ).first
+            ).to_be_attached()
         return mobile_nav

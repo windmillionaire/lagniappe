@@ -417,7 +417,11 @@ def test_generate_text_live_page_context_with_tasks_and_files(
     form.fill_prompt(prompt)
     path = f"/assets/{page.key}/document/generate"
 
+    used_fallback = False
+
     def fallback():
+        nonlocal used_fallback
+        used_fallback = True
         with _mock_generate_text(user.page, page.key, expected_mode="append"):
             with expect_successful_response(user.page, method="POST", path=path) as response:
                 form.submit()
@@ -443,7 +447,7 @@ def test_generate_text_live_page_context_with_tasks_and_files(
 
     assert generated_response.ok, response_body
 
-    if not live_ai_quota.used_fallback:
+    if not used_fallback:
         badge = editor.toolbar.locator("[data-role='document-ai-status']")
         expect(badge).to_contain_text("AI edit applied", timeout=120_000)
         expect(editor.text_entry).to_contain_text(source_text, timeout=15_000)

@@ -35,7 +35,9 @@ from . import files
 
 @files.route("/<key>", methods=["GET"])
 @permission(Resource.FILE, Action.VIEW)
-def view(key: str, **kwargs: Unpack[EntityContext[models.File]]) -> ResponseReturnValue:
+def view(
+    key: str, **kwargs: Unpack[EntityContext[models.File | models.Ingress]]
+) -> ResponseReturnValue:
     file = kwargs["entity"]
 
     return responses.file_page(file)
