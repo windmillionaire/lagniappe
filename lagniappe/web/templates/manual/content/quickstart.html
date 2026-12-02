@@ -125,8 +125,8 @@
     ) %}
     <p class="mb-4 text-base-medium">
       Select the main label for <strong>Pages, Notes, Tasks, Projects, Categories,
-      Starred,</strong> or <strong>Plans &amp; Reports</strong> to expand its
-      list on Home; select it again to collapse it. An adjacent
+      Starred, Plans &amp; Reports,</strong> or <strong>Automations</strong> to
+      expand its list on Home; select it again to collapse it. An adjacent
       <strong>plus</strong> opens that section's creation form instead. Select a
       result inside a list to leave Home and open the record.
     </p>
@@ -139,6 +139,7 @@
       {{ guide_item("project", "Projects", "Expands recent projects; plus creates a project that can gather work across pages.", "project") }}
       {{ guide_item("category", "Categories", "Expands recent categories; plus creates a new collection of pages.", "category") }}
       {{ guide_item("generate", "Plans & Reports", "Expands saved plans and answers; when AI is available, the plus opens Create a Plan for a request, files, or both.", "form") }}
+      {{ guide_item("automations", "Automations", "Expands saved manual and scheduled AI automations; plus creates a new automation.", "default") }}
     </div>
     <p class="mt-4 text-sm leading-relaxed text-base-medium">
       The logo in the top bar always returns Home. The search box searches the
@@ -161,7 +162,7 @@
       A page is the thing you are keeping track of: a person, property, client,
       asset, event, or anything else. The category name above its title returns
       to the page list. The small actions control beside the title contains
-      Star, Add note, and Delete when available.
+      Rename, Add/Edit description, Star, Add note, and Delete when available.
     </p>
     <div class="grid gap-3 sm:grid-cols-2">
       {{ guide_item("image", "Image", "Shows or changes the page image. On desktop, the cloud toggles image upload and the eye shows or hides an existing image. On mobile, use the Image tab; image creation controls appear in Info when no image is set.") }}
@@ -235,8 +236,8 @@
     <div class="grid gap-3 sm:grid-cols-2">
       {{ guide_item("model", "Model Tasks", "Shows the project's task templates. Plus creates another template.", "project") }}
       {{ guide_item("document", "Document", "Opens the project's collaborative, autosaving document.", "project") }}
-      {{ guide_item("info", "Info", "Edits the project name and description. Use the save button.", "project") }}
-      {{ guide_item("filter.list", "Task Filters", "Builds and saves cross-page views of tasks tracked by the project.", "task") }}
+      {{ guide_item("menu", "Project actions", "Menu beside the project title to Rename, Add/Edit description, Star, or Delete.", "project") }}
+      {{ guide_item("filter.list", "Tasks & Filters", "Tracks cross-page tasks for the project with live filter chips and saved filters.", "task") }}
     </div>
   {% endcall %}
   {% call disclosure(
@@ -270,7 +271,7 @@
     "file"
     ) %}
     <div class="grid gap-3 sm:grid-cols-2">
-      {{ guide_item("document", "Preview", "Displays a PDF, image, audio file, or video when a browser preview is available.", "file") }}
+      {{ guide_item("document", "Preview", "Displays a PDF, image, audio file, video, or sandboxed interactive HTML artifact when a browser preview is available.", "file") }}
       {{ guide_item("document", "Text Content", "Displays searchable text extracted from the file. The tab heading distinguishes it from Preview.", "file") }}
       {{ guide_item("info", "File Info", "Edits the file name, summary, processing options, and its page or task owner. Changing Owner moves the file. Use the save button.", "file") }}
       {{ guide_item("download", "Download", "Downloads the original file.", "file") }}

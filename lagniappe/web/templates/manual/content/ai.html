@@ -3,8 +3,9 @@
   {{ chapter_header("AI Integration", icon="generate", kind="form") }}
   {% call card() %}
     <p class="text-base-medium mb-3">
-      Lagniappe can use Google Vertex AI for optional generation, extraction, and
-      summarization features. AI runs only when a user invokes an AI action.
+      Lagniappe can use Google Vertex AI for optional generation, extraction,
+      summarization, and automation features. Built-in AI runs only when a user
+      invokes an AI action or configures a scheduled automation.
     </p>
     <p class="text-base-medium">
       The goal is not to sprinkle AI everywhere, but to use it where the app
@@ -24,6 +25,7 @@
       <li>Look up permitted workspace records and application help while working on a request.</li>
       <li>Answer questions using only the records, files, and tasks the current user can access.</li>
       <li>Suggest workspace-native actions, such as adding pages, tasks, files, forms, or projects in the right place.</li>
+      <li>Build self-contained interactive HTML artifacts (charts, calculators, summaries, or dashboards) attached to a page and previewed inside a locked-down sandbox.</li>
     </ul>
   {% endcall %}
   {{ heading("Plans & Reports") }}
@@ -35,11 +37,14 @@
       One saved plan can contain both an answer and proposed workspace changes.
     </p>
     <p class="text-base-medium mb-3">
-      Read the answer and review proposed changes before applying them. Use
-      <strong>Revise Plan</strong> to correct the proposal, then
-      <strong>Execute Proposal</strong> when it is ready. A question that needs
-      no changes finishes with its answer. Files can stay with the plan as
-      supporting evidence; say when they should not be filed onto a page or task.
+      A saved plan organizes its output into <strong>Answer</strong>,
+      <strong>Plan</strong>, and <strong>Result</strong> tabs (showing only the
+      tabs that apply). Review proposed changes, skip individual actions you do
+      not want to apply, use <strong>Revise Plan</strong> to adjust the
+      proposal, or choose <strong>Execute Proposal</strong> when it is ready.
+      Use the actions menu beside the plan's title to <strong>Rename</strong>
+      or <strong>Delete</strong> it. Files can stay with the plan as supporting
+      evidence; say when they should not be filed onto a page or task.
     </p>
     <p class="text-base-medium mb-3">
       When an Administrator enables <strong>Allow automatic plan execution</strong>
@@ -62,6 +67,31 @@
       report-only uploads. Created pages, tasks, and other workspace changes
       remain. Your browser remembers your filter choices.
     </p>
+  {% endcall %}
+  {{ heading("Automations", icon="automations", kind="default") }}
+  {% call card() %}
+    <p class="text-base-medium mb-3">
+      <strong>Automations</strong> save reusable AI prompts that you can run on
+      demand from Home or schedule to run <strong>Daily</strong>,
+      <strong>Weekly</strong>, or <strong>Monthly</strong> at a chosen local
+      time. Each run produces a standard Plan under the automation's
+      <strong>Run History</strong> (and can optionally send an in-app
+      notification or email when something is ready).
+    </p>
+    <p class="text-base-medium mb-3">
+      Manual automations can also collect lightweight run-time inputs—such as
+      a <strong>quick text</strong> note, a <strong>voice memo</strong>, or
+      your <strong>nearby location</strong>—so recurring check-ins, field
+      notes, or trip logs take a single tap. You can pause or resume scheduled
+      automations, revise an automation's instructions with AI, or rename and
+      delete it from its title actions menu.
+    </p>
+    {% call callout("tip", False) %}
+      New installations with AI enabled include a starter
+      <strong>What would you like to keep track of?</strong> automation on Home
+      to help you spin up categories, forms, and starter pages quickly. Edit or
+      delete it anytime.
+    {% endcall %}
   {% endcall %}
   {{ heading("Per-User AI Access", icon="user", kind="user") }}
   {% call card() %}
