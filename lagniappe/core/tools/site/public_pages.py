@@ -407,15 +407,15 @@ def public_directory_snapshot() -> DirectorySnapshot:
                 "pages": [],
             },
         )
-        entry: DirectoryPage = {
+        page_entry: DirectoryPage = {
             "path": f"/pages/public/{public_id}",
             "title": settings["title"] or page.name or "",
             # Directory cards never derive an excerpt from document content.
             "description": settings["description"],
         }
         if settings["directory_order"] is not None:
-            entry["order"] = settings["directory_order"]
-        group["pages"].append(entry)
+            page_entry["order"] = settings["directory_order"]
+        group["pages"].append(page_entry)
 
     file_rows = database_get.discoverable_file_rows()
     files = (
@@ -470,14 +470,14 @@ def public_directory_snapshot() -> DirectorySnapshot:
                 "pages": [],
             },
         )
-        entry: DirectoryPage = {
+        file_entry: DirectoryPage = {
             "path": f"/files/public/{public_id}",
             "title": settings["title"] or file_entity.name or "",
             "description": settings["description"],
         }
         if settings["directory_order"] is not None:
-            entry["order"] = settings["directory_order"]
-        group["pages"].append(entry)
+            file_entry["order"] = settings["directory_order"]
+        group["pages"].append(file_entry)
 
     for group in groups.values():
         group["pages"].sort(key=directory_page_sort_key)

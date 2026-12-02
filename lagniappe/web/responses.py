@@ -604,7 +604,7 @@ def _public_file_settings_context(file: models.File) -> dict[str, object]:
             {"id": category.urlsafe_key, "name": category.name}
             for category in sorted(
                 categories,
-                key=lambda category: category.name.casefold(),
+                key=lambda category: (category.name or "").casefold(),
             )
         ],
         "site_indexing": public_pages.runtime_settings()[

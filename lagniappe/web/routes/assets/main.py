@@ -142,6 +142,8 @@ def get_image(
     elif isinstance(asset, FileAsset):
         if isinstance(entity, Entities.FILE) and entity.is_artifact:
             return responses.not_found("Content not found")
-        return serve_file_asset(asset, entity.mimetype)
+        raw_mimetype = getattr(entity, "mimetype", None)
+        mimetype = raw_mimetype if isinstance(raw_mimetype, str) else None
+        return serve_file_asset(asset, mimetype)
 
     return responses.error("Unsupported asset type")
