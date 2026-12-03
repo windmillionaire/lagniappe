@@ -130,21 +130,6 @@ def form_html(
     return responses.ok()
 
 
-@assets.route("<key>/document/state", methods=["GET"])
-@permission(requested=Action.VIEW)
-def get_document_state(
-    key: str, **kwargs: Unpack[EntityContext[models.Page | models.Project]]
-) -> ResponseReturnValue:
-    entity = load_route_entity(
-        kwargs["entity"],
-        request=Fetch.direct(),
-    )
-    state = entity.properties.document.state
-    if not isinstance(state, dict):
-        abort(404)
-    return responses.shared_document(**state)
-
-
 @assets.route("<key>/document/image", methods=["POST"])
 @permission(requested=Action.EDIT)
 def add_document_image(
@@ -312,7 +297,7 @@ def document_ai_result(
 
 
 @assets.route("<key>/document/history", methods=["GET"])
-@permission(requested=Action.VIEW)
+@permission(requested=Action.VIEW, no_store=True)
 def list_document_history(
     key: str, **kwargs: Unpack[EntityContext[models.Page | models.Project]]
 ) -> ResponseReturnValue:
@@ -398,7 +383,7 @@ def get_document_backup(
 
 
 @assets.route("<key>/document/history/unpinned", methods=["GET", "DELETE"])
-@permission(requested=Action.EDIT)
+@permission(requested=Action.EDIT, no_store=True)
 def unpinned_document_history(
     key: str, **kwargs: Unpack[EntityContext[models.Page | models.Project]]
 ) -> ResponseReturnValue:

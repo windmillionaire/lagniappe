@@ -737,3 +737,170 @@ def test_page_visibility_retries_once_on_mutation_conflict_and_returns_409_when_
         response = pages_main.visibility.__wrapped__(stale_page.urlsafe_key, entity=stale_page)
         assert response.status_code == 409
         assert "Please try again" in response.get_data(as_text=True)
+
+
+def test_task_view_etag_includes_rendered_page_fingerprint(http_client, monkeypatch):
+    from datetime import UTC, datetime
+    from google.cloud.datastore import Entity, Key
+    from lagniappe.web import auth
+    from lagniappe.web.routes.tasks import main as tasks_main
+
+    actor = SimpleNamespace(
+        is_authenticated=True,
+        is_public=False,
+        fingerprint="user-v1",
+        authorization_fingerprint="perm-v1",
+        page=None,
+    )
+    page_row = Entity(key=Key("pages", "parent-page", project="offline"))
+    page_row.update(
+        type="page",
+        name="Parent",
+        hash="page1",
+        modified=datetime(2026, 1, 1, tzinfo=UTC),
+        fingerprint="page-v1",
+    )
+    page = Entities.PAGE(page_row)
+    page.allowed = lambda *_args, **_kw: True
+
+    task_row = Entity(key=Key("instances", "focus-task", project="offline"))
+    task_row.update(
+        type="task",
+        name="Task",
+        hash="task1",
+        page=page_row.key,
+        modified=datetime(2026, 1, 1, tzinfo=UTC),
+        fingerprint="task-v1",
+    )
+    task = Entities.TASK(task_row)
+    task.properties.page._value = page
+    task.allowed = lambda *_args, **_kw: True
+
+    monkeypatch.setattr(auth, "_load_request_context", lambda *_a, **_kw: (actor, task))
+    monkeypatch.setattr(auth, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(tasks_main, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(tasks_main.Entities, "fetch_one", lambda *_a, **_kw: page)
+    monkeypatch.setattr(
+        tasks_main, "_load_page_settings_relations", lambda target, **_kw: target
+    )
+    monkeypatch.setattr(
+        tasks_main.deferred_autofill,
+        "form_fingerprint",
+        lambda entity, _user: entity.fingerprint,
+    )
+    monkeypatch.setattr(
+        tasks_main,
+        "_page_view_fingerprint",
+        lambda target, _user: target.db["fingerprint"],
+    )
+    monkeypatch.setattr(
+        tasks_main.responses,
+        "page",
+        lambda target, focus_task=None: (f"page:{target.db['fingerprint']}", 200),
+    )
+
+    url = f"/tasks/{task.urlsafe_key}"
+    first = http_client.get(url)
+    assert first.status_code == 200
+    assert first.headers["Cache-Control"] == "private, no-cache"
+    etag = first.headers["ETag"]
+
+    unchanged = http_client.get(url, headers={"If-None-Match": etag})
+    assert unchanged.status_code == 304
+
+    # Updating the rendered parent page must bust the Task view ETag.
+    page.db["fingerprint"] = "page-v2"
+    updated = http_client.get(url, headers={"If-None-Match": etag})
+    assert updated.status_code == 200
+    assert updated.headers["ETag"] != etag
+
+
+def test_document_history_and_asset_redirect_caching_headers(http_client, monkeypatch):
+    from google.cloud.datastore import Entity, Key
+    from lagniappe.core.definitions.asset import FileAsset, ImageAsset
+    from lagniappe.web import auth
+    from lagniappe.web.routes.assets import editor as assets_editor
+    from lagniappe.web.routes.assets import main as assets_main
+
+    actor = SimpleNamespace(
+        is_authenticated=True,
+        is_public=False,
+        fingerprint="user-v1",
+        authorization_fingerprint="perm-v1",
+    )
+    page_row = Entity(key=Key("pages", "doc-page", project="offline"))
+    page_row.update(type="page", name="Doc", hash="docpage", fingerprint="doc-v1")
+    page = Entities.PAGE(page_row)
+    page.allowed = lambda *_args, **_kw: True
+
+    monkeypatch.setattr(auth, "_load_request_context", lambda *_a, **_kw: (actor, page))
+    monkeypatch.setattr(assets_editor, "load_route_entity", lambda entity, **_kw: entity)
+    monkeypatch.setattr(assets_main, "load_route_entity", lambda entity, **_kw: entity)
+    monkeypatch.setattr(assets_editor.database_get, "document_history", lambda _entity: [])
+
+    # Dead /document/state route is removed.
+    assert "assets.get_document_state" not in app.view_functions
+
+    # Document history list & unpinned confirmation must be no-store without ETag.
+    history_resp = http_client.get(f"/assets/{page.urlsafe_key}/document/history")
+    assert history_resp.status_code == 200
+    assert history_resp.headers["Cache-Control"] == "no-store"
+    assert "ETag" not in history_resp.headers
+
+    unpinned_resp = http_client.get(
+        f"/assets/{page.urlsafe_key}/document/history/unpinned"
+    )
+    assert unpinned_resp.status_code == 200
+    assert unpinned_resp.headers["Cache-Control"] == "no-store"
+    assert "ETag" not in unpinned_resp.headers
+
+    # Large-asset signed-URL 302 and small FileAsset must emit no-store without ETag,
+    # while small ImageAsset keeps ETag validation.
+    large_image = ImageAsset(
+        {
+            "path": "private/hero.png",
+            "visibility": "private",
+            "large": True,
+        },
+        name="hero",
+    )
+    small_image = ImageAsset(
+        {
+            "path": "private/thumb.png",
+            "visibility": "private",
+            "large": False,
+        },
+        name="thumb",
+    )
+    small_file = FileAsset(
+        {
+            "path": "private/report.pdf",
+            "visibility": "private",
+            "large": False,
+        },
+        name="report",
+    )
+    monkeypatch.setattr(small_image, "get", lambda: b"png-bytes")
+    monkeypatch.setattr(small_file, "get", lambda: b"pdf-bytes")
+    monkeypatch.setattr(
+        assets_main.database_assets,
+        "get_signed_url",
+        lambda *_a, **_kw: "https://storage.example/signed?exp=1",
+    )
+    asset_map = {"hero": large_image, "thumb": small_image, "report": small_file}
+    monkeypatch.setattr(page, "get_asset", lambda name: asset_map.get(name))
+
+    redirect_resp = http_client.get(f"/assets/{page.urlsafe_key}/hero")
+    assert redirect_resp.status_code == 302
+    assert redirect_resp.headers["Cache-Control"] == "no-store"
+    assert "ETag" not in redirect_resp.headers
+
+    file_resp = http_client.get(f"/assets/{page.urlsafe_key}/report")
+    assert file_resp.status_code == 200
+    assert file_resp.headers["Cache-Control"] == "no-store"
+    assert "ETag" not in file_resp.headers
+
+    image_resp = http_client.get(f"/assets/{page.urlsafe_key}/thumb")
+    assert image_resp.status_code == 200
+    assert image_resp.headers["Cache-Control"] == "private, no-cache"
+    assert "ETag" in image_resp.headers

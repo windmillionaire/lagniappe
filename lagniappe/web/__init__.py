@@ -246,7 +246,7 @@ def add_lagniappe_headers(response: Response) -> Response:
                 "form-action 'self'", "form-action 'self' " + destinations
             )
 
-    if getattr(g, "fingerprint", False):
+    if not g.get("NO_CACHE") and getattr(g, "fingerprint", False):
         headers["ETag"] = f'"{g.fingerprint}"'
 
     entity_revisions = list(getattr(g, "ENTITY_RESPONSE_REVISIONS", {}).values())

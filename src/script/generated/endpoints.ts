@@ -5,7 +5,6 @@ export const ENDPOINTS = {
 	CollaborativeDocument: ({ key }: KeyedSettings) => ({
 		addImage: `/assets/${key}/document/image`,
 		generateText: `/assets/${key}/document/generate`,
-		getContent: `/assets/${key}/document/state`,
 		history: `/assets/${key}/document/history`,
 	}),
 	Filters: ({ key }: KeyedSettings) => ({

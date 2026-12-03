@@ -8,7 +8,7 @@ if TYPE_CHECKING:
     from lagniappe.web.auth import EntityContext
     from typing import Unpack
 
-from flask import redirect, request
+from flask import g, redirect, request
 
 from lagniappe.core.definitions.asset import FileAsset, ImageAsset
 from lagniappe.core.definitions import Action, Fetch
@@ -49,6 +49,7 @@ def _asset_metadata_response(asset, mimetype):
 
 
 def _asset_redirect(asset, mimetype):
+    g.NO_CACHE = True
     response_type = mimetype or asset.content_type or "application/octet-stream"
     filename = f"{asset.name}.{asset.extension}" if asset.extension else asset.name
     filename = (filename or asset.path.rsplit("/", 1)[-1]).replace('"', "")
