@@ -800,7 +800,7 @@ def test_email_ingest_notification_is_created_only_for_failure(monkeypatch):
     )
     assert failed_context.notification.target is report
     assert failed_context.notification.pending is False
-    assert failed_context.notification in saved
+    assert saved.count(failed_context.notification) == 1
     assert failed_job.delivery["notification"] is True
 
 

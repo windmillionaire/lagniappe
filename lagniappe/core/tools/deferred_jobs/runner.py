@@ -758,7 +758,7 @@ class DeferredJobRunner:
                 Entities.save(context.notification)
                 job.notification = context.notification
                 self._save_terminal_fields(job, notification=context.notification)
-            if inputs_available and context.notification is not None:
+            elif inputs_available and context.notification is not None:
                 message_error = error or (job.error or {}).get("message")
                 context.notification.body = adapter.terminal_message(
                     context,

@@ -160,7 +160,7 @@ def conversation_history(
     next_cursor = cursor
     exhausted = False
     while len(visible) < limit and not exhausted:
-        requested = max(limit, limit - len(visible))
+        requested = limit - len(visible)
         page = database_messaging.messages_page(conversation, next_cursor, requested)
         next_cursor = page.next_cursor
         for row in page:

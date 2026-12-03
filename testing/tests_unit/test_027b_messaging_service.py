@@ -280,3 +280,107 @@ def test_user_delete_preserves_or_purges_message_history_by_survivor(monkeypatch
     deleted_keys = {entity.key for entity in purging.to_delete}
     assert conversation_key in deleted_keys
     assert message_key in deleted_keys
+
+
+def test_conversation_history_does_not_skip_messages_after_hidden_rows(monkeypatch):
+    from datetime import UTC, datetime
+
+    from lagniappe.core.tools.messaging import views as messaging_views
+
+    viewer = managed_user("viewer", "Viewer")
+    peer = managed_user("peer", "Peer")
+    conversation_key = Key(
+        messaging_database.KINDS.message_conversations.value,
+        "conv-paginated",
+        project="messaging-test",
+    )
+    conversation = DatastoreEntity(key=conversation_key)
+    conversation.update(
+        {
+            "type": "message_conversation",
+            "participants": [viewer.key, peer.key],
+            "visible_to": [viewer.key, peer.key],
+            "participant_names": {
+                conversation_values.participant_id(viewer): viewer.name,
+                conversation_values.participant_id(peer): peer.name,
+            },
+            "last_sequence": 5,
+            "unread_counts": {},
+            "cleared_through": {},
+        }
+    )
+
+    def make_msg(seq: int, *, hidden: bool = False) -> DatastoreEntity:
+        row = DatastoreEntity(
+            key=Key(
+                messaging_database.KINDS.messages.value,
+                f"msg-{seq}",
+                parent=conversation_key,
+                project="messaging-test",
+            )
+        )
+        row.update(
+            {
+                "type": "message",
+                "sequence": seq,
+                "sender": peer.key,
+                "body": f"Message {seq}",
+                "created": datetime(2026, 12, 3, 12, seq, tzinfo=UTC),
+                "hidden_for": [viewer.key] if hidden else [],
+            }
+        )
+        return row
+
+    # Newest-first stream: 5, 4 (hidden), 3, 2, 1. Limit=2 should return [3, 5] on
+    # page 1 and [1, 2] on page 2 without dropping message 2.
+    all_rows = [
+        make_msg(5),
+        make_msg(4, hidden=True),
+        make_msg(3),
+        make_msg(2),
+        make_msg(1),
+    ]
+
+    class FakePage(list):
+        def __init__(self, items, next_cursor):
+            super().__init__(items)
+            self.next_cursor = next_cursor
+
+    def fake_messages_page(_conversation, cursor, requested):
+        start = int(cursor) if cursor is not None else 0
+        slice_rows = all_rows[start : start + requested]
+        end = start + len(slice_rows)
+        next_cursor = str(end) if end < len(all_rows) else None
+        return FakePage(slice_rows, next_cursor)
+
+    monkeypatch.setattr(
+        messaging_views.database_messaging,
+        "get_conversation",
+        lambda _key: conversation,
+    )
+    monkeypatch.setattr(
+        messaging_views.database_messaging, "messages_page", fake_messages_page
+    )
+    monkeypatch.setattr(
+        messaging_views,
+        "_peer_status",
+        lambda _convs, _user: {
+            peer.key: {
+                "peer_available": True,
+                "peer_replyable": True,
+                "peer_deleted": False,
+            }
+        },
+    )
+
+    page1 = messaging_views.conversation_history(
+        viewer, conversation_key, limit=2
+    )
+    assert [m["sequence"] for m in page1["messages"]] == [3, 5]
+    assert page1["cursor"] is not None
+
+    page2 = messaging_views.conversation_history(
+        viewer, conversation_key, cursor=page1["cursor"], limit=2
+    )
+    assert [m["sequence"] for m in page2["messages"]] == [1, 2]
+    assert page2["cursor"] is None

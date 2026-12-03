@@ -494,3 +494,30 @@ def test_location_validate_import_fallback():
     assert field.value == {"address": "No match here", "name": "No match here"}
     resolve_location_query.assert_called_once_with("No match here")
     assert field.errors == []
+
+
+@pytest.mark.unit
+def test_get_places_access_token_treats_naive_expiry_as_utc(monkeypatch):
+    from datetime import UTC, datetime
+
+    naive_utc_expiry = datetime(2030, 1, 1, 12, 0, 0)
+    expected_ts = datetime(2030, 1, 1, 12, 0, 0, tzinfo=UTC).timestamp()
+
+    class FakeCredentials:
+        token = "places-tok"
+        expiry = naive_utc_expiry
+
+        def before_request(self, *_args, **_kwargs):
+            pass
+
+    monkeypatch.setitem(loc._token_cache, "token", None)
+    monkeypatch.setitem(loc._token_cache, "expires_at", 0)
+    monkeypatch.setattr(
+        loc,
+        "CONFIG",
+        SimpleNamespace(google_credentials=FakeCredentials()),
+    )
+
+    with patch.object(loc, "Request", return_value=object()):
+        assert loc.get_places_access_token() == "places-tok"
+    assert loc._token_cache["expires_at"] == expected_ts
