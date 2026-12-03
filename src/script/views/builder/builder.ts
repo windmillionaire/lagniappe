@@ -155,11 +155,15 @@ class FormBuilder {
 		this.click = this._click.bind(this);
 		this.keydown = this._keydown.bind(this);
 		this.beforeUnload = (event) => {
-			if (this.draft?.dirty) {
+			if (!this.readOnly && this.draft?.dirty) {
 				event.preventDefault();
 				event.returnValue = "";
 			}
 		};
+	}
+
+	get readOnly(): boolean {
+		return this.elt.dataset.readonly === "true" || !this.header?.saveButton;
 	}
 
 	async init() {

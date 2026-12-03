@@ -11,14 +11,16 @@
   <nav class="{{ styles.layout.view.title }}" data-nav="view">
     <div>
       <span data-menu-anchor class="{{ styles.entity.name.anchor }}">
-        <span data-role="title">{{- project.name -}}</span>{%- call menus.title("Project actions") -%}
+        {% set can_star = not current_user.is_demo_guest %}
+        {% set has_project_menu = can_edit_project or can_star or project.allowed(Action.DELETE) %}
+        <span data-role="title">{{- project.name -}}</span>{%- if has_project_menu -%}{%- call menus.title("Project actions") -%}
           {% if can_edit_project %}
             {{ menus.project_action("Rename", "edit", "rename", "project") }}
             {{ menus.project_action("Edit description" if project.description else "Add description", "textarea", "description", "project", "description-action-label") }}
           {% endif %}
-          {{ menus.star(is_starred(project)) }}
+          {% if can_star %}{{ menus.star(is_starred(project)) }}{% endif %}
           {% if project.allowed(Action.DELETE) %}{{ menus.delete("/") }}{% endif %}
-        {% endcall %}
+        {% endcall %}{%- endif -%}
       </span>
     </div>
   </nav>

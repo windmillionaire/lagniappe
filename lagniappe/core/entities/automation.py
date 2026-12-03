@@ -144,6 +144,8 @@ class Automation(Entity):
             return False
         if getattr(actor, "is_public", False):
             return False
+        if getattr(actor, "is_demo_guest", False) and action.value > Action.VIEW.value:
+            return False
         owner_key = self.properties.user.key
         actor_key = getattr(actor, "key", None)
         return bool(owner_key and actor_key and owner_key == actor_key)

@@ -220,7 +220,8 @@ export class Notifications {
 		const hasOrdinary = this.notifications.some(
 			(item) => item.key && !item.key.startsWith("__"),
 		);
-		if (!hasOrdinary) return [...leading, ...remaining];
+		if (!hasOrdinary || this.button?.dataset?.readonly === "true")
+			return [...leading, ...remaining];
 		return [...leading, this._clearAllOption(), ...remaining];
 	}
 

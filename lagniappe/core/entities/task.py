@@ -239,6 +239,8 @@ class Task(AssetMixin, SubmitterMixin, Entity):
         user = current_context_user(user)
         if self.restricted_access(user):
             return False
+        if getattr(user, "is_demo_guest", False) and action.value > Action.VIEW.value:
+            return False
 
         page = cast("Page", permission_relation(self, "page", required=True))
         page_action = (

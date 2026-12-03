@@ -460,7 +460,7 @@
   {% set can_create_ai = current_user.access(AI.CREATE) %}
   {% set can_revise = report.proposal and not report.pending and not report.db.get("superseded_by") and not migration_pending and (can_create_ai if report.result or report.db.get("correction") else can_ask_ai) and ((report.result and report.status in ["complete", "failed"]) or (report.origin != "api" and not report.result and (report.status == "ready" or (is_ask and report.status == "complete")))) %}
   {% set completed_result_actions = report.result.actions|selectattr("status", "equalto", "complete")|list if report.result and report.result.actions else [] %}
-  {% set can_retry = not report.db.get("superseded_by") and report.status == "failed" and report.result and report.result.ledger_version == 1 and report.result.status == "failed" %}
+  {% set can_retry = report.allowed(Action.EDIT) and not report.db.get("superseded_by") and report.status == "failed" and report.result and report.result.ledger_version == 1 and report.result.status == "failed" %}
   {% set creates_correction = report.result %}
   {% set revise_button_label = "Create corrective plan" if creates_correction else ("Revise Response" if is_ask else "Revise Plan") %}
   {% set revise_heading = "Create a corrective plan" if creates_correction else ("Revise Response" if is_ask else "Revise Proposal") %}
@@ -761,7 +761,7 @@
                 {% if can_revise and not creates_correction %}
                   {{ revise_report_form(report, creates_correction, is_ask, revise_button_label, revise_heading) }}
                 {% endif %}
-                {% if report.status == "ready" and executable_actions %}
+                {% if report.status == "ready" and executable_actions and report.allowed(Action.EDIT) %}
                   {{ run_report_form(report, false) }}
                 {% endif %}
               </div>
@@ -806,9 +806,11 @@
                           {% elif action.status == "complete" and action.entity and action.type == "suggest_page_deletion" %}
                             Cleanup suggested:
                             {{ format_name(action.entity, parent=False) }}
-                            <span class="ml-2 inline-flex align-middle">
-                              {{ controls.delete(label='Delete ' ~ action.entity.name) }}
-                            </span>
+                            {% if not current_user.is_demo_guest %}
+                              <span class="ml-2 inline-flex align-middle">
+                                {{ controls.delete(label='Delete ' ~ action.entity.name) }}
+                              </span>
+                            {% endif %}
                           {% elif action.status == "complete" and action.entity and action.type == "update_form_schema" %}
                             Updated schema for {{ format_name(action.entity, parent=False) }}
                           {% elif action.status == "complete" and action.entity and action.type in ["append_page_document", "replace_page_document"] %}

@@ -5,7 +5,7 @@
 {% endmacro %}
 
 {% macro empty_note_item() %}
-  <li data-role="empty" class="{{ styles.note.empty }}">No notes yet — use + to add a quick note.</li>
+  <li data-role="empty" class="{{ styles.note.empty }}">{{ "No notes yet." if current_user.is_demo_guest else "No notes yet — use + to add a quick note." }}</li>
 {% endmacro %}
 
 {% macro list(notes, poll_revision=none) %}

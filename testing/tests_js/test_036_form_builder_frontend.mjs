@@ -835,3 +835,116 @@ test("test_restriction_save_submits_snapshot_and_releases_failed_submitter", asy
 	);
 	assert.equal(button.disabled, false);
 });
+
+test("test_readonly_builder_skips_beforeunload_and_title_rename", async (t) => {
+	const nameDisplay = {
+		textContent: "Hive",
+		dataset: { visible: "true" },
+	};
+	const nameInput = {
+		value: "Hive",
+		dataset: { visible: "false" },
+		focused: false,
+		selected: false,
+		addEventListener() {},
+		removeEventListener() {},
+		focus() {
+			this.focused = true;
+		},
+		select() {
+			this.selected = true;
+		},
+	};
+	const elementsById = {
+		"builder-draft": null,
+		"builder-conversions": null,
+		"form-name-display": nameDisplay,
+		"form-name-input": nameInput,
+		"form-name-hidden": { value: "Hive" },
+		"schema-form": null,
+		notification: {
+			dataset: {},
+			textContent: "",
+			setAttribute() {},
+		},
+		"preview-toggle": { dataset: {}, setAttribute() {} },
+		"preview-panel": { dataset: {} },
+	};
+	replaceGlobal(t, "document", {
+		hidden: false,
+		getElementById: (id) => elementsById[id] ?? null,
+		querySelector: (selector) => {
+			if (selector === 'input[name="schema"]') return { value: "[]" };
+			if (selector === "[data-saved]") return null;
+			return null;
+		},
+	});
+	replaceGlobal(t, "window", {});
+	const { default: FormBuilder } = await loadBuilder({
+		connectivity: { hidden: false, online: true },
+		generateElementId: (type) => `${type}-1`,
+		ModelElement: {},
+	});
+	const readonlyBuilder = new FormBuilder({
+		dataset: { key: "form-key", readonly: "true" },
+	});
+	readonlyBuilder.draft = { dirty: true };
+
+	let prevented = false;
+	const readonlyEvent = {
+		returnValue: undefined,
+		preventDefault() {
+			prevented = true;
+		},
+	};
+	readonlyBuilder.beforeUnload(readonlyEvent);
+	assert.equal(
+		prevented,
+		false,
+		"read-only builder must not trigger beforeunload",
+	);
+	assert.equal(readonlyEvent.returnValue, undefined);
+
+	// Editable builder (with saveButton and readonly != "true") still warns when dirty.
+	const editableBuilder = new FormBuilder({
+		dataset: { key: "form-key", readonly: "false" },
+	});
+	editableBuilder.header = { saveButton: {} };
+	editableBuilder.draft = { dirty: true };
+	let editablePrevented = false;
+	const editableEvent = {
+		returnValue: undefined,
+		preventDefault() {
+			editablePrevented = true;
+		},
+	};
+	editableBuilder.beforeUnload(editableEvent);
+	assert.equal(
+		editablePrevented,
+		true,
+		"editable dirty builder triggers beforeunload",
+	);
+	assert.equal(editableEvent.returnValue, "");
+
+	// Read-only Header.editFormName() is a no-op.
+	const { Header } = await esmock.strict(
+		"../../src/script/views/builder/panels/header.ts",
+		{
+			"../../src/script/forms/renderer.ts": { FormRenderer: emptyClass() },
+			"../../src/script/shared/index.ts": {
+				areEqual: () => true,
+				captureError() {},
+				request: {},
+			},
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (fn) => fn(),
+			},
+		},
+	);
+	const header = new Header({ readOnly: true, pendingChange: null });
+	header.editFormName();
+	assert.equal(nameDisplay.dataset.visible, "true");
+	assert.equal(nameInput.dataset.visible, "false");
+	assert.equal(nameInput.focused, false);
+	header.destroy();
+});

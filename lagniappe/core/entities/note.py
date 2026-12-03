@@ -76,6 +76,8 @@ class Note(AssetMixin, Entity):
         user = current_context_user(user._get_current_object() if isinstance(user, LocalProxy) else user)
         if not user or not user.is_authenticated:
             return False
+        if getattr(user, "is_demo_guest", False) and action.value > Action.VIEW.value:
+            return False
 
         if getattr(user, "is_admin", False) or getattr(user, "is_owner", False):
             return True

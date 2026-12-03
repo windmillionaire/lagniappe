@@ -429,8 +429,11 @@ class Restrictions(Property[list[str], "User"]):
             Restriction.UNRESTRICTED if can_view_models or "models" in value else value
         )
         page = self._page_restrictions(models)
+        is_demo_guest = bool(getattr(self.entity, "is_demo_guest", False))
         user_assign = (
-            Restriction.UNRESTRICTED
+            []
+            if is_demo_guest
+            else Restriction.UNRESTRICTED
             if can_assign_users
             else self._permission_hashes(
                 self._permission_details,
@@ -454,9 +457,10 @@ class Restrictions(Property[list[str], "User"]):
         )
         can_initiate_messages = bool(
             not self.entity.is_public
+            and not is_demo_guest
             and not Restriction.is_denied(user_message)
         )
-        if not can_initiate_messages and self._session_enabled():
+        if not can_initiate_messages and not is_demo_guest and self._session_enabled():
             owner = cache.get_owner_projection()
             can_initiate_messages = bool(
                 owner
@@ -464,7 +468,9 @@ class Restrictions(Property[list[str], "User"]):
                 and owner.get("key") != self.entity.urlsafe_key
             )
         category_edit = (
-            Restriction.UNRESTRICTED
+            []
+            if is_demo_guest
+            else Restriction.UNRESTRICTED
             if can_edit_models
             else self._permission_hashes(
                 self._permission_details,

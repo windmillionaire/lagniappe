@@ -84,6 +84,8 @@ class Resource(Enum):
             return False
         if not viewer.is_authenticated:
             return False
+        if getattr(viewer, "is_demo_guest", False) and action.value > Action.VIEW.value:
+            return False
         if self in [Resource.SITE, Resource.USER_GROUPS, Resource.INGRESS]:
             return self._admin_resource_allowed(viewer)
         elif self == Resource.MODELS:

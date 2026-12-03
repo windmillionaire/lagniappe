@@ -37,7 +37,7 @@
   <ul data-widget="HomeTaskList"
       data-route='{{ url_for("internal.get", kind="tasks") }}'
       data-visible="false"
-      data-if-empty="CreateUserTask"
+      data-if-empty="{{ '' if current_user.is_demo_guest else 'CreateUserTask' }}"
       class="{{ styles.home.card.list }}">
     {% for t in tasks.list %}{{ task(t) }}{% endfor %}
   </ul>

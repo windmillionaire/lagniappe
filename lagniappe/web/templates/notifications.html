@@ -7,23 +7,26 @@
   {% set report_tool = "AI" if is_report else none %}
   {% set report_name = target.name.split(":", 1) if report_tool and target.name.startswith(report_tool ~ ":") else [] %}
   {% set report_summary = target_entity.summary if is_report and target_entity.available and not notification.pending else none %}
+  {% set can_delete_notification = not current_user.is_demo_guest %}
   <div role="option"
        data-key="{{ notification.urlsafe_key }}"
        class="{{ styles.dropdown.search.result }} relative text-base-default">
-    <div class="absolute right-2 top-1 flex items-center">
-      <button class="{{ styles.toggle.container }} shrink-0"
-              data-kind="delete"
-              data-active="false"
-              data-action="delete-notification"
-              data-key="{{ notification.urlsafe_key }}"
-              type="button"
-              aria-label="Delete notification"
-              title="Delete notification">
-        {{ render_icon("trash.active", styles.toggle.icon.active) }}
-        {{ render_icon("trash.inactive", styles.toggle.icon.inactive) }}
-      </button>
-    </div>
-    <div class="whitespace-normal break-words pr-8 text-sm leading-snug [overflow-wrap:anywhere]">
+    {% if can_delete_notification %}
+      <div class="absolute right-2 top-1 flex items-center">
+        <button class="{{ styles.toggle.container }} shrink-0"
+                data-kind="delete"
+                data-active="false"
+                data-action="delete-notification"
+                data-key="{{ notification.urlsafe_key }}"
+                type="button"
+                aria-label="Delete notification"
+                title="Delete notification">
+          {{ render_icon("trash.active", styles.toggle.icon.active) }}
+          {{ render_icon("trash.inactive", styles.toggle.icon.inactive) }}
+        </button>
+      </div>
+    {% endif %}
+    <div class="whitespace-normal break-words {{ 'pr-8 ' if can_delete_notification }}text-sm leading-snug [overflow-wrap:anywhere]">
       {% if notification.pending %}{{ render_icon("spinner", "mr-1") }}{% endif %}
       {% if target %}
         <a href="{{ url(target) }}"

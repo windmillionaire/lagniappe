@@ -615,3 +615,73 @@ def test_help_index_and_article_navigation(
     assert "All help topics" in article_html
     assert 'href="/manual/"' in article_html
     assert 'content="private, internal, non-indexed"' in article_html
+
+
+def test_demo_guest_permissions_and_ui_surface_are_strictly_read_only(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from lagniappe.core.definitions import AI, Action, Resource
+    from lagniappe.core.entities.page import Page
+    from lagniappe.core.entities.user import User
+
+    demo_email = "demo@example.test"
+    monkeypatch.setattr(CONFIG, "DEMO_GUEST_EMAIL", demo_email)
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", True)
+
+    demo_user = User(testing=True)
+    demo_user._db = {
+        "email": demo_email,
+        "name": "Demo",
+        "admin": False,
+        "owner": False,
+        "public": False,
+        "ai_access": AI.CREATE.name,
+        "permissions": '{"models": "VIEW", "forms": "VIEW", "demo-page-hash": "ALL"}',
+    }
+
+    demo_page = Page(testing=True)
+    demo_page._db = {
+        "name": "Demo",
+        "hash": "demo-page-hash",
+        "kind": "page",
+        "requires": ["demo-page-hash"],
+    }
+    demo_page._related_entities = {}
+    demo_page.properties.user._value = demo_user
+
+    assert demo_user.is_demo_guest is True
+    assert demo_user.access(AI.ASK) is False
+    assert demo_user.access(AI.CREATE) is False
+    assert demo_user.has_permission(demo_page, Action.VIEW) is True
+    assert demo_user.has_permission(demo_page, Action.EDIT) is False
+    assert demo_user.has_permission(demo_page, Action.CREATE) is False
+    assert demo_page.allowed(Action.VIEW, user=demo_user) is True
+    assert demo_page.allowed(Action.EDIT, user=demo_user) is False
+    assert Resource.MODELS.allowed(Action.VIEW, user=demo_user) is True
+    assert Resource.MODELS.allowed(Action.EDIT, user=demo_user) is False
+    assert Resource.FORMS.allowed(Action.EDIT, user=demo_user) is False
+
+    # Task quick-add error box uses w-auto so horizontal margins never overflow the card.
+    with app.test_request_context("/demo-task-tab"):
+        fake_page = SimpleNamespace(
+            urlsafe_key="page-key",
+            allowed=lambda action: action == Action.EDIT,
+        )
+        rendered_tasks = render_template_string(
+            '{% from "pages/tasks.html" import task_tab %}{{ task_tab(page) }}',
+            page=fake_page,
+        )
+    assert 'data-role="quick-add-error"' in rendered_tasks
+    assert "w-auto mx-4 mt-2 sm:mx-6" in rendered_tasks
+
+    # Read-only demo page omits task quick-add entirely.
+    with app.test_request_context("/demo-task-tab-readonly"):
+        readonly_page = SimpleNamespace(
+            urlsafe_key="page-key",
+            allowed=lambda action: action == Action.VIEW,
+        )
+        rendered_readonly_tasks = render_template_string(
+            '{% from "pages/tasks.html" import task_tab %}{{ task_tab(page) }}',
+            page=readonly_page,
+        )
+    assert 'data-role="task-quick-add"' not in rendered_readonly_tasks

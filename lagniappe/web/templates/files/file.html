@@ -23,6 +23,8 @@
   <nav class="{{ styles.layout.view.title }}" data-nav="view">
     <div>
       <span data-menu-anchor class="{{ styles.entity.name.anchor }}">
+        {% set can_star = not current_user.is_demo_guest %}
+        {% set has_file_menu = can_star or file.allowed(Action.DELETE) %}
         {% if file.preview %}
           <a href="{{ file.preview }}"
              data-kind="file"
@@ -30,10 +32,10 @@
             <span data-role="title">{{- file.name -}}</span></a>
         {% else %}
           <span data-role="title">{{- file.name -}}</span>
-        {% endif %}{%- call menus.title("File actions") -%}
-          {{ menus.star(is_starred(file)) }}
+        {% endif %}{%- if has_file_menu -%}{%- call menus.title("File actions") -%}
+          {% if can_star %}{{ menus.star(is_starred(file)) }}{% endif %}
           {% if file.allowed(Action.DELETE) %}{{ menus.delete("/") }}{% endif %}
-        {% endcall %}
+        {% endcall %}{%- endif -%}
       </span>
     </div>
     <div class="{{ styles.layout.nav.group }}" data-role="actions">
@@ -99,7 +101,7 @@
   <div data-role="extract-reload"
        data-visible="false"
        aria-live="polite"
-       class="{{ styles.message }} mx-4 mt-4 flex flex-col gap-2 sm:mx-0 sm:flex-row sm:items-center sm:justify-between">
+       class="{{ styles.message }} mx-4 mt-4 max-sm:w-auto flex flex-col gap-2 sm:mx-0 sm:flex-row sm:items-center sm:justify-between">
     <span>Text extraction complete.</span>
     <button type="button"
             data-role="extract-reload-button"

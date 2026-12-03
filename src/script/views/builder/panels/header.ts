@@ -379,7 +379,7 @@ export class Header {
 	}
 
 	editFormName() {
-		if (this.builder.pendingChange) return;
+		if (this.builder.readOnly || this.builder.pendingChange) return;
 		this._originalName = this.nameDisplay.textContent ?? "";
 		this.nameDisplay.dataset.visible = "false";
 		this.nameInput.dataset.visible = "true";

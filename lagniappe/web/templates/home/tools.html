@@ -69,15 +69,17 @@
     </div>
     <p data-role="report-delete-result" role="status" class="text-sm text-base-dark" hidden></p>
     <div class="{{ styles.home.reportList }}">
-      <button type="button"
-              data-role="delete-executed-reports"
-              data-kind="delete"
-              data-route="{{ url_for('tools.delete_executed_reports') }}"
-              class="{{ styles.home.reportClear }}"
-              hidden>
-        {{ render_icon("trash.inactive", styles.icon.default) }}
-        <span data-role="delete-executed-label">Delete all executed proposals</span>
-      </button>
+      {% if not current_user.is_demo_guest %}
+        <button type="button"
+                data-role="delete-executed-reports"
+                data-kind="delete"
+                data-route="{{ url_for('tools.delete_executed_reports') }}"
+                class="{{ styles.home.reportClear }}"
+                hidden>
+          {{ render_icon("trash.inactive", styles.icon.default) }}
+          <span data-role="delete-executed-label">Delete all executed proposals</span>
+        </button>
+      {% endif %}
       <p data-role="report-empty" class="p-3 text-sm text-base-medium" hidden></p>
       <ul data-role="report-items" class="divide-y divide-base-light/50">
         {% for report in reports.list %}{{ report_item(report) }}{% endfor %}
@@ -204,7 +206,9 @@
            data-kind="report"
            data-role="title"
            href="{{ url_for('tools.report', key=report.urlsafe_key) }}">{{ report.name }}</a>
-        <div class="{{ styles.home.card.actions }}">{{ controls.delete(label='Delete ' ~ report.name) }}</div>
+        {% if report.allowed(Action.DELETE) %}
+          <div class="{{ styles.home.card.actions }}">{{ controls.delete(label='Delete ' ~ report.name) }}</div>
+        {% endif %}
       </div>
       {% if stage_label %}
         <span data-role="report-stage"
