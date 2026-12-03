@@ -140,8 +140,8 @@ def test_user_index_loads_users_groups_public_group_and_append_cursor():
         patch(
             "lagniappe.core.entities.index.cache.get_details_by_hash",
             return_value={
-                "grp001": {"kind": "group", "id": "grp-key-1"},
-                "usr001": {"kind": "user", "id": "usr-key-1"},
+                "grp001": {"kind": "group", "id": "grp-key-1", "hash": "grp001"},
+                "usr001": {"kind": "user", "id": "usr-key-1", "hash": "usr001"},
             },
         ) as details,
         patch(
@@ -171,7 +171,7 @@ def test_user_index_loads_users_groups_public_group_and_append_cursor():
         hashes=["grp001"],
         limit=5,
     )
-    group_query.assert_called_once_with(hashes=["grp-key-1"])
+    group_query.assert_called_once_with(hashes=["grp001"])
     details.assert_called_once_with(["grp001"])
     assert load.call_args_list[0].args == ("usr-key-1", "usr-key-2")
     assert load.call_args_list[1].args == ("grp-key-1", "grp-key-2")
