@@ -83,6 +83,8 @@ export class FormController {
 	declare private _offlineListener: EventListener | null;
 	declare private _unsavedStateListener: EventListener | null;
 	declare private _resetListener: EventListener | null;
+	declare private _submitListenerTarget: HTMLElement | null;
+	declare private _submitListenerEvent: "submit" | "click" | null;
 	declare _queued: boolean;
 
 	constructor(widget: FormControllerWidget) {
@@ -105,6 +107,8 @@ export class FormController {
 		this._offlineListener = null;
 		this._unsavedStateListener = null;
 		this._resetListener = null;
+		this._submitListenerTarget = null;
+		this._submitListenerEvent = null;
 		this._queued = false;
 
 		this.markUnsavedState = this.markUnsavedState.bind(this);
@@ -498,15 +502,37 @@ export class FormController {
 		this.syncOfflineState();
 	}
 
+	_detachSubmitListener() {
+		if (this._submitListenerTarget && this._submitListenerEvent) {
+			this._submitListenerTarget.removeEventListener(
+				this._submitListenerEvent,
+				this.submitting,
+			);
+		}
+		this._submitListenerTarget = null;
+		this._submitListenerEvent = null;
+	}
+
 	_initSubmitButton() {
 		const submitButton = this.submitButton;
 		if (!this.messages?.submit || !submitButton) return;
 
 		this.setSubmitButton({ message: "submit", icon: this.icon });
-		if (submitButton.__initialized || !this.messages?.submitting) return;
-		submitButton.__initialized = true;
+		this._detachSubmitListener();
+		if (!this.messages?.submitting) return;
 
-		submitButton.addEventListener("click", this.submitting);
+		const formTarget =
+			submitButton.form ??
+			(this.target.tagName === "FORM" ? this.target : null);
+		if (formTarget) {
+			this._submitListenerTarget = formTarget;
+			this._submitListenerEvent = "submit";
+			formTarget.addEventListener("submit", this.submitting);
+		} else {
+			this._submitListenerTarget = submitButton;
+			this._submitListenerEvent = "click";
+			submitButton.addEventListener("click", this.submitting);
+		}
 	}
 
 	syncOfflineState() {
@@ -629,11 +655,7 @@ export class FormController {
 	destroy() {
 		if (this._destroyed) return;
 		this._destroyed = true;
-		const submitButton = this.submitButton;
-		if (submitButton?.__initialized) {
-			submitButton.removeEventListener("click", this.submitting);
-			delete submitButton.__initialized;
-		}
+		this._detachSubmitListener();
 		if (this._offlineListener) {
 			this._widget.view?.elt?.removeEventListener(
 				"offline-status",

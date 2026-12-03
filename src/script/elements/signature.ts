@@ -76,8 +76,11 @@ export class SignatureElement extends BaseElement {
 		const reset = signatureContainer.appendChild(
 			document.createElement("button"),
 		);
+		reset.type = "button";
 		reset.className = STYLES.signature.reset;
 		reset.id = "reset-button";
+		reset.setAttribute("aria-label", "Clear signature");
+		reset.title = "Clear signature";
 
 		const resetIcon = reset.appendChild(document.createElement("span"));
 		setIcon(resetIcon, "reset");
@@ -133,7 +136,8 @@ export class Signature {
 		pointerUp?: () => void;
 		pointerLeave?: () => void;
 	};
-	declare debouncedSave: () => void;
+	declare debouncedSave: (() => void) & { cancel(): void };
+	declare _destroyed: boolean;
 
 	constructor(
 		container: HTMLElement,
@@ -153,6 +157,7 @@ export class Signature {
 		this.intersectionObserver = null;
 		this.resetButton = null;
 		this.boundHandlers = {};
+		this._destroyed = false;
 		this.debouncedSave = debounce(() => this.saveSignature(), 300);
 	}
 
@@ -295,12 +300,13 @@ export class Signature {
 	}
 
 	async saveSignature() {
+		if (this._destroyed) return;
 		const { canvas, fileInput } = this;
 		if (!canvas || !fileInput) return;
 		const blob = await new Promise<Blob | null>((resolve) => {
 			canvas.toBlob(resolve, "image/png", 1.0);
 		});
-		if (!blob) return;
+		if (!blob || this._destroyed) return;
 
 		const file = new File([blob], "signature.png", {
 			type: "image/png",
@@ -357,6 +363,8 @@ export class Signature {
 	}
 
 	destroy() {
+		this._destroyed = true;
+		this.debouncedSave.cancel();
 		// Disconnect observers
 		if (this.resizeObserver) {
 			this.resizeObserver.disconnect();

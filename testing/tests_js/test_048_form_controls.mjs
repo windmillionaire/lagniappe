@@ -460,3 +460,88 @@ test("test_form_footer_skips_nested_subforms_and_toolbar_option_forms", async (t
 	await optionController.init();
 	assert.equal(optionForm.querySelector("[data-role='form-footer']"), null);
 });
+
+test("test_form_controller_submitting_state_waits_for_submit_event_and_cleans_up", async (t) => {
+	createBrowser(t);
+	const { FormController } = await import(
+		"../../src/script/forms/controller.ts"
+	);
+	const form = document.body.appendChild(document.createElement("form"));
+	const required = form.appendChild(document.createElement("input"));
+	required.required = true;
+	const submitButton = form.appendChild(document.createElement("button"));
+	submitButton.type = "submit";
+
+	const controller = new FormController({
+		target: form,
+		submitButton,
+		messages: { submit: "Save", submitting: "Saving…" },
+	});
+	await controller.init();
+
+	// Raw click without a passing submit event (e.g. blocked by HTML5 validation)
+	// must not flip the button into a stuck "Saving…" state.
+	submitButton.dispatchEvent(
+		new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+	);
+	assert.equal(
+		submitButton.querySelector("[data-role='text']").textContent,
+		"Save",
+	);
+
+	form.dispatchEvent(
+		new window.Event("submit", { bubbles: true, cancelable: true }),
+	);
+	assert.equal(
+		submitButton.querySelector("[data-role='text']").textContent,
+		"Saving…",
+	);
+
+	controller.destroy();
+	controller.setSubmitButton({ message: "submit" });
+	form.dispatchEvent(
+		new window.Event("submit", { bubbles: true, cancelable: true }),
+	);
+	assert.equal(
+		submitButton.querySelector("[data-role='text']").textContent,
+		"Save",
+	);
+});
+
+test("test_signature_reset_button_is_non_submit_and_destroy_cancels_debounced_save", async (t) => {
+	createBrowser(t);
+	class StubObserver {
+		observe() {}
+		disconnect() {}
+	}
+	const prevIO = globalThis.IntersectionObserver;
+	const prevRO = globalThis.ResizeObserver;
+	globalThis.IntersectionObserver = StubObserver;
+	globalThis.ResizeObserver = StubObserver;
+	t.after(() => {
+		globalThis.IntersectionObserver = prevIO;
+		globalThis.ResizeObserver = prevRO;
+	});
+
+	const { SignatureElement } = await import(
+		"../../src/script/elements/signature.ts"
+	);
+	const element = new SignatureElement(
+		{ id: "sig-form", readonly: false },
+		{ id: "sig", type: "signature", title: "Signature" },
+		null,
+	);
+	const edit = document.body.appendChild(element.edit);
+	const resetButton = edit.querySelector("#reset-button");
+	assert.equal(resetButton.type, "button");
+	assert.equal(resetButton.getAttribute("aria-label"), "Clear signature");
+
+	let saveCalled = 0;
+	element.signature.saveSignature = async () => {
+		saveCalled += 1;
+	};
+	element.signature.debouncedSave();
+	element.destroy();
+	await new Promise((resolve) => setTimeout(resolve, 350));
+	assert.equal(saveCalled, 0);
+});

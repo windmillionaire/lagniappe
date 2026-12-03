@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import esmock from "esmock";
 import { createBrowser } from "../utility/js/environment.mjs";
 
 test("test_table_validation_uses_form_key_for_detached_preview", async (t) => {
@@ -121,4 +122,81 @@ test("test_table_touch_movement_threshold_distinguishes_tap_from_swipe", async (
 		0,
 		"Canceled gesture retained document listeners",
 	);
+});
+
+test("test_table_form_lifecycle_destroys_columns_guards_duplicate_open_and_commits_on_submit", async (t) => {
+	createBrowser(t);
+	let destroyedCount = 0;
+	let resolveColumn;
+	let columnCalls = 0;
+	const validatedCalls = [];
+	const { TableElement } = await esmock.strict(
+		"../../src/script/elements/table.ts",
+		{
+			"../../src/script/elements/loader.ts": {
+				getFormElement: async () => {
+					columnCalls += 1;
+					await new Promise((resolve) => {
+						resolveColumn = resolve;
+					});
+					const edit = document.createElement("div");
+					const input = edit.appendChild(document.createElement("input"));
+					input.name = "title";
+					input.value = "Row A";
+					return {
+						edit,
+						destroy() {
+							destroyedCount += 1;
+						},
+					};
+				},
+			},
+			"../../src/script/shared/request.ts": {
+				request: {
+					get: async (route, data) => {
+						validatedCalls.push({ route, title: data.get("title") });
+						return { ok: true, row: { title: data.get("title") } };
+					},
+				},
+			},
+		},
+	);
+
+	const table = new TableElement(
+		{ id: "tbl", readonly: false, form: { key: "form-1" } },
+		{
+			id: "items",
+			title: "Items",
+			type: "table",
+			columns: [{ id: "title", title: "Title", type: "input" }],
+		},
+		null,
+	);
+	const editRoot = document.body.appendChild(table.edit);
+	const createBtn = editRoot.querySelector("button[data-role='create']");
+
+	// Double-clicking Add Row while async form() is pending mounts only one form.
+	createBtn.click();
+	createBtn.click();
+	resolveColumn();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+
+	assert.equal(columnCalls, 1);
+	assert.equal(editRoot.querySelectorAll("form").length, 1);
+	const cancelBtn = editRoot.querySelector("button[data-role='cancel']");
+	const submitBtn = editRoot.querySelector("button[data-role='validate']");
+	assert.equal(cancelBtn.type, "button");
+	assert.equal(submitBtn.type, "submit");
+
+	// Submitting the row form (e.g. pressing Enter) validates and destroys column elements.
+	const rowForm = editRoot.querySelector("form");
+	rowForm.dispatchEvent(
+		new window.Event("submit", { bubbles: true, cancelable: true }),
+	);
+	await new Promise((resolve) => setTimeout(resolve, 0));
+
+	assert.equal(validatedCalls.length, 1);
+	assert.equal(destroyedCount, 1);
+	assert.equal(editRoot.querySelectorAll("form").length, 0);
+	table.destroy();
 });

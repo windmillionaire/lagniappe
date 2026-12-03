@@ -64,6 +64,9 @@ export class TableElement extends BaseElement {
 	declare _tbody: HTMLTableSectionElement | null;
 	declare _thead: HTMLTableSectionElement | null;
 	declare _form: HTMLFormElement | null;
+	declare _formElements: BaseElement[];
+	declare _formRequestId: number;
+	declare _destroyed: boolean;
 	declare _container: HTMLDivElement | null;
 	declare _createButton: HTMLButtonElement | null;
 	declare _actions: HTMLElement | null;
@@ -89,6 +92,9 @@ export class TableElement extends BaseElement {
 		this._tbody = null;
 		this._thead = null;
 		this._form = null;
+		this._formElements = [];
+		this._formRequestId = 0;
+		this._destroyed = false;
 		this._container = null;
 		this._createButton = null;
 		this._actions = null;
@@ -105,6 +111,7 @@ export class TableElement extends BaseElement {
 			if (key)
 				this._validate = ENDPOINTS.renderer.validateRow(key, this.schema.id);
 			this._click = this._click.bind(this);
+			this._submit = this._submit.bind(this);
 			this._rowPointerOver = this._rowPointerOver.bind(this);
 			this._rowPointerDown = this._rowPointerDown.bind(this);
 			this._rowPointerMove = this._rowPointerMove.bind(this);
@@ -203,7 +210,15 @@ export class TableElement extends BaseElement {
 		return this._redrawTable({ after, dispatchChange: true });
 	}
 
+	_destroyFormElements(elements: BaseElement[]) {
+		for (const element of elements) {
+			element.destroy();
+		}
+	}
+
 	_removeForm() {
+		this._destroyFormElements(this._formElements);
+		this._formElements = [];
 		this._form?.remove();
 		this._form = null;
 		if (this._container) {
@@ -253,18 +268,35 @@ export class TableElement extends BaseElement {
 		}
 
 		if (role === "create") {
-			if (this._form) return;
-			const form = await this.form();
+			if (this._form || this._formRequestId > 0) return;
+			const requestId = ++this._formRequestId;
+			const { form, elements } = await this.form();
+			if (this._destroyed || requestId !== this._formRequestId) {
+				this._destroyFormElements(elements);
+				return;
+			}
 			await withTransition(
 				() => {
-					if (!this._container || !this._edit) return;
+					if (
+						this._destroyed ||
+						requestId !== this._formRequestId ||
+						!this._container ||
+						!this._edit
+					) {
+						this._destroyFormElements(elements);
+						return;
+					}
+					this._removeForm();
 					this._container.dataset.visible = "false";
 					this._form = form;
+					this._formElements = elements;
 					this._edit.appendChild(this._form);
 				},
 				{ label: "embedded-form:create" },
 			);
+			if (requestId === this._formRequestId) this._formRequestId = 0;
 		} else if (role === "cancel") {
+			this._formRequestId = 0;
 			withTransition(() => {
 				this._removeForm();
 			});
@@ -272,16 +304,32 @@ export class TableElement extends BaseElement {
 			const index = this._actionRow(target)?.dataset.index;
 			if (index === undefined) return;
 			this._hideActions();
-			const form = await this.form(index);
+			const requestId = ++this._formRequestId;
+			const { form, elements } = await this.form(index);
+			if (this._destroyed || requestId !== this._formRequestId) {
+				this._destroyFormElements(elements);
+				return;
+			}
 			const success = await withTransition(
 				() => {
-					if (!this._container || !this._edit) return;
+					if (
+						this._destroyed ||
+						requestId !== this._formRequestId ||
+						!this._container ||
+						!this._edit
+					) {
+						this._destroyFormElements(elements);
+						return;
+					}
+					this._removeForm();
 					this._container.dataset.visible = "false";
 					this._form = form;
+					this._formElements = elements;
 					this._edit.appendChild(this._form);
 				},
 				{ label: "embedded-form:edit" },
 			);
+			if (requestId === this._formRequestId) this._formRequestId = 0;
 			if (success) this._scrollFormIntoView();
 		} else if (role === "delete") {
 			const index = Number.parseInt(
@@ -302,32 +350,46 @@ export class TableElement extends BaseElement {
 			this._moveRow(index, role);
 		} else if (role === "validate") {
 			const button = target.closest("button");
-			const form = this._form;
-			const route = this._validate;
-			if (!button || !form || !route) return;
+			await this._validateForm(button);
+		}
+	}
 
-			const index = form.dataset.index;
-			const formData = new FormData(form);
-			button.disabled = true;
-			try {
-				const response = await request.get<{ row: unknown }>(route, formData);
-				if (!response?.ok || this._form !== form) return;
+	_submit(e: Event) {
+		e.preventDefault();
+		e.stopPropagation();
+		if (!this._form || e.target !== this._form) return;
+		const button = this._form.querySelector<HTMLButtonElement>(
+			"button[data-role='validate']",
+		);
+		void this._validateForm(button);
+	}
 
-				const row = response.row;
-				if (!isRowSubmission(row)) return;
-				const rows = tableRows(this.submission) ?? [];
-				if (index !== undefined && index !== "") {
-					rows[Number.parseInt(index, 10)] = row;
-				} else {
-					rows.push(row);
-				}
+	async _validateForm(button: HTMLButtonElement | null) {
+		const form = this._form;
+		const route = this._validate;
+		if (!button || !form || !route || button.disabled) return;
 
-				await this._commitRows(rows, { after: () => this._removeForm() });
-			} catch (error) {
-				captureError(error);
-			} finally {
-				button.disabled = false;
+		const index = form.dataset.index;
+		const formData = new FormData(form);
+		button.disabled = true;
+		try {
+			const response = await request.get<{ row: unknown }>(route, formData);
+			if (!response?.ok || this._form !== form) return;
+
+			const row = response.row;
+			if (!isRowSubmission(row)) return;
+			const rows = tableRows(this.submission) ?? [];
+			if (index !== undefined && index !== "") {
+				rows[Number.parseInt(index, 10)] = row;
+			} else {
+				rows.push(row);
 			}
+
+			await this._commitRows(rows, { after: () => this._removeForm() });
+		} catch (error) {
+			captureError(error);
+		} finally {
+			button.disabled = false;
 		}
 	}
 
@@ -445,11 +507,7 @@ export class TableElement extends BaseElement {
 
 		if (!this.renderer.readonly) {
 			this._edit.addEventListener("click", this._click);
-
-			this._edit.addEventListener("submit", (e) => {
-				e.preventDefault();
-				e.stopPropagation();
-			});
+			this._edit.addEventListener("submit", this._submit);
 		}
 
 		return this._edit;
@@ -797,12 +855,14 @@ export class TableElement extends BaseElement {
 			form.dataset.index = index;
 		}
 
+		const elements: BaseElement[] = [];
 		for (const column of this.schema.columns ?? []) {
 			const element = await getFormElement(
 				this._rowRenderer(),
 				column,
 				submission?.[column.id],
 			);
+			elements.push(element);
 			if (element.edit) form.appendChild(element.edit);
 		}
 
@@ -810,12 +870,14 @@ export class TableElement extends BaseElement {
 		buttons.className = STYLES.button.group;
 
 		const cancel = buttons.appendChild(document.createElement("button"));
+		cancel.type = "button";
 		cancel.className = STYLES.button.submit;
 		cancel.dataset.kind = "cancel";
 		cancel.dataset.role = "cancel";
 		cancel.textContent = "Cancel";
 
 		const submit = buttons.appendChild(document.createElement("button"));
+		submit.type = "submit";
 		submit.className = STYLES.button.submit;
 		submit.textContent = hasIndex ? "Save Changes" : "Add Row";
 		submit.dataset.role = "validate";
@@ -827,10 +889,13 @@ export class TableElement extends BaseElement {
 		form.addEventListener("updated", (e) => {
 			e.stopPropagation();
 		});
-		return form;
+		return { form, elements };
 	}
 
 	destroy() {
+		this._destroyed = true;
+		this._formRequestId += 1;
+		this._removeForm();
 		this._clearPendingTouchAction();
 		this._hideActions();
 		if (!this.renderer.readonly && this._tbody) {
@@ -847,6 +912,7 @@ export class TableElement extends BaseElement {
 		}
 		if (!this.renderer.readonly && this._edit) {
 			this._edit.removeEventListener("click", this._click);
+			this._edit.removeEventListener("submit", this._submit);
 		}
 		this._actions = null;
 		super.destroy();

@@ -734,3 +734,44 @@ test("test_combobox_preserves_item_ids_and_opens_closed_listbox_on_arrow_down", 
 		`${combobox.panel.id}-opt-0`,
 	);
 });
+
+test("test_submitter_preserves_typed_query_on_focus_and_backspace", async (t) => {
+	const env = await setupFloating(t);
+	const parent = document.createElement("label");
+	parent.dataset.index = "people";
+	const input = document.createElement("input");
+	input.name = "people";
+	parent.appendChild(input);
+	document.body.appendChild(parent);
+
+	const SubmitterCombobox = Submitter(env.Combobox);
+	const combobox = new SubmitterCombobox(parent);
+	combobox.results = {
+		add() {},
+		create() {
+			return '<div role="option" data-id="p1">Alice</div><div role="option" data-id="p2">Bob</div>';
+		},
+	};
+	combobox.options = [
+		{ id: "p1", name: "Alice" },
+		{ id: "p2", name: "Bob" },
+	];
+	combobox.init();
+	combobox.addValue("p1", true);
+	combobox.panel.querySelectorAll('[role="option"]').forEach((opt) => {
+		opt.scrollIntoView = () => {};
+	});
+
+	input.value = "Bo";
+	combobox.focusOption(1);
+	assert.equal(input.value, "Bo");
+
+	const backspace = interactionEvent({ key: "Backspace" });
+	combobox.elementKeydown(backspace);
+	assert.deepEqual([...combobox.values], ["p1"]);
+
+	input.value = "";
+	const clearBackspace = interactionEvent({ key: "Backspace" });
+	combobox.elementKeydown(clearBackspace);
+	assert.deepEqual([...combobox.values], []);
+});

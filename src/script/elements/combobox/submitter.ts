@@ -123,7 +123,6 @@ export const Submitter = <Base extends ComboboxConstructor>(
 			} else {
 				this.element.dataset.kind = this.kind || "default";
 			}
-			this.element.value = "";
 			this.element.placeholder = names || this.placeholder;
 		}
 
@@ -154,6 +153,7 @@ export const Submitter = <Base extends ComboboxConstructor>(
 				if (option._checkbox) option._checkbox.checked = true;
 			}
 
+			this.element.value = "";
 			this.updateSelect();
 		}
 
@@ -171,6 +171,7 @@ export const Submitter = <Base extends ComboboxConstructor>(
 				}
 			} else if (
 				this.values.size > 0 &&
+				!this.element.value &&
 				(event.key === "Backspace" || event.key === "Delete")
 			) {
 				event.stopPropagation();
