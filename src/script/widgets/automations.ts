@@ -871,6 +871,21 @@ export class AutomationList extends BaseList {
 		const existing = this._pollTimers.get(key);
 		if (existing) clearTimeout(existing);
 		this._setRowProgress(row, true);
+		let consecutiveFailures = 0;
+		const MAX_POLL_FAILURES = 5;
+
+		const resetRow = (message?: string) => {
+			this._pollTimers.delete(key);
+			this._setRowProgress(row, false);
+			const playBtn = row.querySelector<HTMLButtonElement>(
+				"[data-role='automation-play']",
+			);
+			if (playBtn) {
+				playBtn.setAttribute("aria-busy", "false");
+				playBtn.classList.remove("pointer-events-none", "opacity-50");
+			}
+			if (message) this._showRowFeedback(row, message, null);
+		};
 
 		const poll = async () => {
 			if (!row.isConnected) {
@@ -878,42 +893,51 @@ export class AutomationList extends BaseList {
 				this._stopElapsedTimer(key);
 				return;
 			}
+			let response: StatusResponse | null | undefined;
 			try {
-				const response = await request.get<StatusResponse>(route);
-				const auto = response?.automation;
-				if (!auto) return;
-				row.dataset.status = auto.last_status;
-				if (auto.last_status === "running") {
-					this._setRowProgress(row, true, response.operation);
+				response = await request.get<StatusResponse>(route);
+			} catch {
+				response = null;
+			}
+			if (!row.isConnected) {
+				this._pollTimers.delete(key);
+				this._stopElapsedTimer(key);
+				return;
+			}
+			const auto = response?.ok ? response.automation : null;
+			if (!auto) {
+				consecutiveFailures += 1;
+				if (consecutiveFailures < MAX_POLL_FAILURES) {
 					const next = setTimeout(() => void poll(), 2500);
 					this._pollTimers.set(key, next);
 					return;
 				}
-				this._pollTimers.delete(key);
-				this._setRowProgress(row, false);
-				const playBtn = row.querySelector<HTMLButtonElement>(
-					"[data-role='automation-play']",
+				resetRow(
+					"Lost connection while checking automation status. Refresh to check progress.",
 				);
-				if (playBtn) {
-					playBtn.setAttribute("aria-busy", "false");
-					playBtn.classList.remove("pointer-events-none", "opacity-50");
-				}
-				this._renderStatusPill(
+				return;
+			}
+			consecutiveFailures = 0;
+			row.dataset.status = auto.last_status;
+			if (auto.last_status === "running") {
+				this._setRowProgress(row, true, response?.operation);
+				const next = setTimeout(() => void poll(), 2500);
+				this._pollTimers.set(key, next);
+				return;
+			}
+			resetRow();
+			this._renderStatusPill(
+				row,
+				auto.last_status,
+				response?.report_url || auto.url,
+				auto.enabled,
+			);
+			if (auto.last_status === "executed" || auto.last_status === "skipped") {
+				this._showRowFeedback(
 					row,
-					auto.last_status,
-					response.report_url || auto.url,
-					auto.enabled,
+					auto.last_summary || "Automation finished.",
+					response?.report_url || auto.url,
 				);
-				if (auto.last_status === "executed" || auto.last_status === "skipped") {
-					this._showRowFeedback(
-						row,
-						auto.last_summary || "Automation finished.",
-						response.report_url || auto.url,
-					);
-				}
-			} catch {
-				this._pollTimers.delete(key);
-				this._stopElapsedTimer(key);
 			}
 		};
 

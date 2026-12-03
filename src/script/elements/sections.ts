@@ -91,12 +91,15 @@ const generateImageForm = () => {
 	container.className = "flex flex-col gap-4";
 	container.dataset.visible = "false";
 
-	const usePageInfo: HTMLElement & { checked?: boolean } = primitives.checkbox({
+	const usePageInfo = primitives.checkbox({
 		label: "Use page info",
 		name: "info",
 		checked: true,
 		kind: "page",
 	});
+	const usePageInfoInput = usePageInfo.querySelector<HTMLInputElement>(
+		"input[type='checkbox']",
+	);
 
 	const prompt = primitives.textarea({
 		name: "prompt",
@@ -134,7 +137,7 @@ const generateImageForm = () => {
 		element: container,
 		submitGroup: submitGroup,
 		reset: () => {
-			usePageInfo.checked = false;
+			if (usePageInfoInput) usePageInfoInput.checked = true;
 			prompt.value = "";
 		},
 		visible: () => {

@@ -373,3 +373,60 @@ test("test_due_date_uses_compact_repeat_labels_and_mobile_nav_collapses_flipper_
 	assert.equal(flipContainer.dataset.flipped, "false");
 	assert.equal(flipper.getAttribute("aria-expanded"), "false");
 });
+
+test("test_component_destroy_modal_enter_and_generate_image_reset", async (t) => {
+	createBrowser(t, {
+		html: `<div data-key="page-1"><section id="tasks" lp-component></section></div>`,
+	});
+	const { default: ViewComponent } = await import(
+		"../../src/script/views/base/component.ts"
+	);
+	const { Modal } = await import("../../src/script/shared/modal.ts");
+	const { sections } = await import("../../src/script/elements/sections.ts");
+
+	// 1. ViewComponent.destroy() removes only its own registration entry, not ancestor key or newer replacement.
+	const section = document.querySelector("#tasks");
+	const pageSentinel = { sentinel: true };
+	const view = { components: { "page-1": pageSentinel } };
+	const first = new ViewComponent(section, view);
+	view.components.tasks = first;
+	const replacement = new ViewComponent(section, view);
+	view.components.tasks = replacement;
+	first.destroy();
+	assert.equal(view.components["page-1"], pageSentinel);
+	assert.equal(view.components.tasks, replacement);
+	replacement.destroy();
+	assert.equal("tasks" in view.components, false);
+	assert.equal(view.components["page-1"], pageSentinel);
+
+	// 2. Modal._keydown does not synthetically click <button> on Enter (avoiding double activation).
+	const modal = new Modal({});
+	const dialog = document.createElement("div");
+	dialog.id = "modal";
+	const modalBtn = dialog.appendChild(document.createElement("button"));
+	modalBtn.type = "button";
+	let clicks = 0;
+	modalBtn.addEventListener("click", () => {
+		clicks += 1;
+	});
+	await modal.attach(dialog);
+	const enterEvent = new window.KeyboardEvent("keydown", {
+		key: "Enter",
+		bubbles: true,
+	});
+	Object.defineProperty(enterEvent, "target", { value: modalBtn });
+	modal._keydown(enterEvent);
+	assert.equal(clicks, 0);
+	modal.destroy();
+
+	// 3. generateImageForm().reset() restores the underlying checkbox input to checked=true.
+	const genForm = sections.generateImageForm();
+	const checkbox = genForm.element.querySelector("input[type='checkbox']");
+	const textarea = genForm.element.querySelector("textarea");
+	assert.equal(checkbox.checked, true);
+	checkbox.checked = false;
+	textarea.value = "sunset";
+	genForm.reset();
+	assert.equal(checkbox.checked, true);
+	assert.equal(textarea.value, "");
+});

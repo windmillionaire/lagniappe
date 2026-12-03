@@ -207,3 +207,99 @@ test("test_home_task_list_updates_my_page_count_and_feedback_on_create", async (
 	assert.equal(feedback.dataset.visible, "false");
 	assert.equal(feedbackText.textContent, "");
 });
+
+test("test_home_task_list_restores_on_failure_destroys_dropdowns_and_unbinds_on_destroy", async (t) => {
+	createBrowser(t, {
+		html: `
+			<section id="tasks">
+				<ul data-widget="HomeTaskList" data-visible="true">
+					<li lp-entity data-key="task-1">
+						<input type="checkbox" data-role="complete">
+						<button type="button" data-role="change-due-date">Due</button>
+						<span data-role="notification"></span>
+					</li>
+				</ul>
+			</section>
+		`,
+	});
+	let putCalls = 0;
+	let destroyedDropdowns = 0;
+	const { HomeTaskList } = await esmock.strict(
+		"../../src/script/widgets/home/tasks.ts",
+		{
+			"../../src/script/shared/index.ts": {
+				request: {
+					put: async () => {
+						putCalls += 1;
+						return null;
+					},
+				},
+			},
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (cb) => cb(),
+			},
+			"../../src/script/elements/combobox/index.ts": {
+				Dropdown: class {
+					constructor(element) {
+						this.element = element;
+					}
+					init() {}
+					destroy() {
+						destroyedDropdowns += 1;
+					}
+				},
+			},
+		},
+	);
+
+	const section = document.querySelector("#tasks");
+	const target = section.querySelector("ul");
+	const widget = new HomeTaskList({
+		target,
+		component: { elt: section },
+		view: {
+			online: true,
+			syncHomeSectionState() {},
+		},
+		endpoints: {
+			completeTask: (k) => `/tasks/${k}/complete`,
+			changeDueDate: (k) => `/tasks/${k}/due`,
+		},
+	});
+	widget.init();
+	widget._initPostponeMenus(target);
+	assert.equal(widget.dropdowns.length, 1);
+
+	const li = target.querySelector("[lp-entity]");
+	const checkbox = li.querySelector("[data-role='complete']");
+	checkbox.checked = true;
+	checkbox.dispatchEvent(new window.Event("change", { bubbles: true }));
+	await new Promise((resolve) => setTimeout(resolve, 0));
+
+	// Network failure (null response) restores row opacity, disabled, and checked state.
+	assert.equal(putCalls, 1);
+	assert.equal(checkbox.disabled, false);
+	assert.equal(checkbox.checked, false);
+	assert.equal(li.classList.contains("opacity-50"), false);
+	assert.ok(li.querySelector("[data-role='notification']").textContent);
+
+	// Removing task destroys its Dropdown instance cleanly.
+	widget._removeTaskByKey("task-1");
+	assert.equal(destroyedDropdowns, 1);
+	assert.equal(widget.dropdowns.length, 0);
+
+	// destroy() detaches the change listener from target.
+	widget.destroy();
+	const newLi = document.createElement("li");
+	newLi.setAttribute("lp-entity", "");
+	newLi.dataset.key = "task-2";
+	const newCheckbox = document.createElement("input");
+	newCheckbox.type = "checkbox";
+	newCheckbox.dataset.role = "complete";
+	newLi.append(newCheckbox);
+	target.append(newLi);
+	newCheckbox.checked = true;
+	newCheckbox.dispatchEvent(new window.Event("change", { bubbles: true }));
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.equal(putCalls, 1);
+});

@@ -318,3 +318,84 @@ test("test_nearby_place_picker_refine_search_requeries_with_hint", async (t) => 
 	await new Promise((resolve) => setTimeout(resolve, 10));
 	assert.equal(submitted?.place?.name, "Howden Market");
 });
+
+test("test_automation_poll_retries_transient_failures_instead_of_reloading_or_leaking", async (t) => {
+	createBrowser(t, {
+		html: `
+			<div id="list">
+				<article data-automation-key="auto-1" data-status-route="/automations/auto-1/status" data-status="running">
+					<button type="button" data-role="automation-play" aria-busy="true" class="pointer-events-none opacity-50">Run</button>
+					<div data-role="automation-header"><span data-role="automation-title">Digest</span></div>
+				</article>
+			</div>
+		`,
+	});
+	const scheduledCallbacks = [];
+	const origSetTimeout = globalThis.setTimeout;
+	const origClearTimeout = globalThis.clearTimeout;
+	let nextTimerId = 1;
+	globalThis.setTimeout = (fn) => {
+		const id = nextTimerId++;
+		scheduledCallbacks.push({ id, fn });
+		return id;
+	};
+	globalThis.clearTimeout = () => {};
+	t.after(() => {
+		globalThis.setTimeout = origSetTimeout;
+		globalThis.clearTimeout = origClearTimeout;
+	});
+
+	let calls = 0;
+	const { AutomationList } = await esmock.strict(
+		"../../src/script/widgets/automations.ts",
+		{
+			"../../src/script/shared/request.ts": {
+				request: {
+					get: async () => {
+						calls += 1;
+						if (calls === 1) return null;
+						return {
+							ok: true,
+							automation: {
+								last_status: "executed",
+								last_summary: "Finished after retry",
+								enabled: true,
+								url: "/reports/r1",
+							},
+						};
+					},
+				},
+			},
+		},
+	);
+
+	const widget = Object.create(AutomationList.prototype);
+	widget._pollTimers = new Map();
+	widget._elapsedTimers = new Map();
+	widget._elapsedStarts = new Map();
+	const progressStates = [];
+	widget._setRowProgress = (_row, running) => {
+		progressStates.push(running);
+	};
+	widget._stopElapsedTimer = () => {};
+	widget._renderStatusPill = () => {};
+	let feedback = null;
+	widget._showRowFeedback = (_row, msg) => {
+		feedback = msg;
+	};
+
+	const row = document.querySelector("article");
+	widget._pollStatus(row);
+	assert.equal(scheduledCallbacks.length, 1);
+
+	// First poll gets transient null — schedules retry instead of stalling/leaking.
+	await scheduledCallbacks.shift().fn();
+	assert.equal(scheduledCallbacks.length, 1);
+	assert.equal(feedback, null);
+
+	// Second poll succeeds and finishes cleanly.
+	await scheduledCallbacks.shift().fn();
+	assert.equal(scheduledCallbacks.length, 0);
+	assert.equal(feedback, "Finished after retry");
+	assert.equal(progressStates.at(-1), false);
+});

@@ -181,12 +181,6 @@ export class Modal {
 
 		if (event.key === "Escape") {
 			this.remove();
-		} else if (
-			event.key === "Enter" &&
-			event.target instanceof HTMLElement &&
-			event.target.tagName === "BUTTON"
-		) {
-			event.target.click();
 		} else if (event.key === "Tab") {
 			const focusable = this._focusableElements(modal);
 			if (!focusable.length) return;

@@ -943,23 +943,59 @@ export default class AutomationView extends Entity {
 		const root = this.elt;
 		const route = root?.dataset.statusRoute;
 		if (!route) return;
+		if (this._pollTimer) clearTimeout(this._pollTimer);
+		let consecutiveFailures = 0;
+		const MAX_POLL_FAILURES = 5;
 		const check = async () => {
 			if (this._destroyed) return;
-			const response = await request.get<{
-				ok?: boolean;
-				report_url?: string | null;
-				automation?: { last_status?: string };
-				operation?: {
-					phase_label?: string;
-					elapsed_seconds?: number;
-				} | null;
-			}>(route);
-			const status = response?.automation?.last_status;
+			let response:
+				| {
+						ok?: boolean;
+						report_url?: string | null;
+						automation?: { last_status?: string };
+						operation?: {
+							phase_label?: string;
+							elapsed_seconds?: number;
+						} | null;
+				  }
+				| null
+				| undefined;
+			try {
+				response = await request.get<{
+					ok?: boolean;
+					report_url?: string | null;
+					automation?: { last_status?: string };
+					operation?: {
+						phase_label?: string;
+						elapsed_seconds?: number;
+					} | null;
+				}>(route);
+			} catch {
+				response = null;
+			}
+			if (this._destroyed) return;
+			if (!response?.ok || !response.automation) {
+				consecutiveFailures += 1;
+				if (consecutiveFailures < MAX_POLL_FAILURES) {
+					this._pollTimer = setTimeout(() => void check(), 2500);
+					return;
+				}
+				this._pollTimer = null;
+				this._setRunningState(false);
+				this._showBanner(
+					"error",
+					"Lost connection while checking automation status. Reload to check progress.",
+				);
+				return;
+			}
+			consecutiveFailures = 0;
+			const status = response.automation.last_status;
 			if (status === "running") {
-				this._setRunningState(true, response?.operation ?? null);
+				this._setRunningState(true, response.operation ?? null);
 				this._pollTimer = setTimeout(() => void check(), 2500);
 				return;
 			}
+			this._pollTimer = null;
 			const storageKey = this._justRanStorageKey();
 			if (storageKey) {
 				try {
@@ -967,7 +1003,7 @@ export default class AutomationView extends Entity {
 						storageKey,
 						JSON.stringify({
 							status: status || "executed",
-							reportUrl: response?.report_url ?? null,
+							reportUrl: response.report_url ?? null,
 						}),
 					);
 				} catch {
