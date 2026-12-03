@@ -31,11 +31,43 @@ const isReplacement = (
 			typeof value.name === "string",
 	);
 
+const hasCandidateReplacement = (
+	updates: readonly Uint8Array[],
+	known: ReadonlySet<string>,
+) => {
+	for (const update of updates) {
+		try {
+			const decoded = Y.decodeUpdate(update);
+			for (const struct of decoded.structs) {
+				const parent: unknown = "parent" in struct ? struct.parent : null;
+				if (parent !== "lagniappeReplacements") {
+					continue;
+				}
+				const sub = "parentSub" in struct ? struct.parentSub : null;
+				if (typeof sub !== "string" || !known.has(sub)) return true;
+			}
+		} catch {
+			return true;
+		}
+	}
+	return false;
+};
+
 export function incomingReplacements(
 	ydoc: Y.Doc,
 	remote: DocumentState | null,
 	offline: PersistedSyncRecord | null = null,
 ) {
+	const remoteBytes: Uint8Array[] = [];
+	if (remote?.ydoc) remoteBytes.push(base64ToUint8Array(remote.ydoc));
+	for (const change of remote?.updates ?? []) {
+		if (change.update) remoteBytes.push(base64ToUint8Array(change.update));
+	}
+	if (!remoteBytes.length) return [];
+
+	const localKnown = new Set(ydoc.getMap("lagniappeReplacements").keys());
+	if (!hasCandidateReplacement(remoteBytes, localKnown)) return [];
+
 	const candidate = new Y.Doc();
 	try {
 		Y.applyUpdate(candidate, Y.encodeStateAsUpdate(ydoc));
@@ -44,10 +76,8 @@ export function incomingReplacements(
 		if (offline?.update)
 			Y.applyUpdate(candidate, base64ToUint8Array(offline.update));
 		const known = new Set(candidate.getMap("lagniappeReplacements").keys());
-		if (remote?.ydoc) Y.applyUpdate(candidate, base64ToUint8Array(remote.ydoc));
-		for (const change of remote?.updates ?? []) {
-			if (change.update)
-				Y.applyUpdate(candidate, base64ToUint8Array(change.update));
+		for (const bytes of remoteBytes) {
+			Y.applyUpdate(candidate, bytes);
 		}
 		return [...candidate.getMap("lagniappeReplacements")].filter(
 			(entry): entry is [string, Pick<DocumentVersionEntry, "key" | "name">] =>
@@ -105,13 +135,13 @@ export class DocumentVersions {
 	async beforeSync(remote: DocumentState) {
 		const doc = this.doc;
 		if (doc._versionBusy) return false;
-		const changes = incomingReplacements(doc.ydoc, remote, doc.offlineRecord);
-		if (!changes.length) return true;
 		const hasDraft = Boolean(
 			doc._dirty || doc.offlineRecord?.ydoc || doc.offlineRecord?.update,
 		);
 		// New readers simply hydrate the current document, without historical notices.
 		if (!doc.initialized && !hasDraft) return true;
+		const changes = incomingReplacements(doc.ydoc, remote, doc.offlineRecord);
+		if (!changes.length) return true;
 		const editable = doc.editor.isEditable;
 		doc._versionBusy = true;
 		doc.editor.setEditable(false);

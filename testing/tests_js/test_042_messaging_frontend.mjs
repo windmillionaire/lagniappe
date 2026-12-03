@@ -257,6 +257,49 @@ test("test_mention_node_collection_insertion_and_keyboard_contract", async () =>
 	setEditorText("Hello @New");
 	await dismissed.search();
 	assert.deepEqual(searches.at(-1), ["/l/search-index/user", "New"]);
+
+	// Normal prose typing (no @ query) performs zero ARIA mutations and schedules no timers.
+	let ariaWrites = 0;
+	let debounceCalls = 0;
+	const proseEditor = {
+		state: {
+			selection: {
+				empty: true,
+				from: 12,
+				$from: {
+					parentOffset: 11,
+					parent: { textBetween: () => "Plain prose" },
+				},
+			},
+		},
+		view: {
+			dom: {
+				setAttribute() {
+					ariaWrites += 1;
+				},
+				removeAttribute() {
+					ariaWrites += 1;
+				},
+			},
+		},
+	};
+	const proseSuggestions = new MentionSuggestions(proseEditor, {
+		documentKey: "document-key",
+	});
+	proseSuggestions.popup = {
+		classList: { add() {} },
+		dataset: { visible: "false" },
+	};
+	const origDebounce = proseSuggestions._debouncedSearch;
+	proseSuggestions._debouncedSearch = Object.assign(
+		() => {
+			debounceCalls += 1;
+		},
+		{ cancel: () => origDebounce.cancel() },
+	);
+	proseSuggestions._refresh();
+	assert.equal(ariaWrites, 0);
+	assert.equal(debounceCalls, 0);
 });
 
 test("test_message_composer_prefills_peer_and_reuses_operation_on_submit", async (t) => {

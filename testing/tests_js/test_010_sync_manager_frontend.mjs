@@ -647,13 +647,26 @@ test("test_sync_manager_skips_offline_db_open_and_reuses_empty_snapshot", async 
 	};
 	const manager = new SyncManager(view).init();
 	await manager.ready;
-	await manager.state({
+	let acceptPending = false;
+	const payload = await manager.state({
 		component: { key: "p", visible: true, widgets: {} },
 		key: "p",
 		syncId: "p:document",
 		visible: true,
 		initialized: false,
+		readCache: {
+			accept() {
+				acceptPending = true;
+				return new Promise(() => {});
+			},
+		},
 	});
+	assert.equal(
+		payload?.generation,
+		"g1",
+		"state() does not block on readCache.accept()",
+	);
+	assert.equal(acceptPending, true);
 	assert.equal(
 		getAllCalls,
 		0,

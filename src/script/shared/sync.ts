@@ -196,7 +196,9 @@ export class SyncManager {
 				current.remote = result.payload;
 				if ((await current.sync()) === false) return false;
 				this._rememberCursor(widget.syncId);
-				await current.readCache?.accept(result.payload);
+				void Promise.resolve(current.readCache?.accept(result.payload)).catch(
+					() => undefined,
+				);
 				if (
 					!current.readonly &&
 					(result.payload.checkpoint_required ||
@@ -254,7 +256,9 @@ export class SyncManager {
 					result.id === `document:${widget.syncId}`,
 			);
 			if (result?.payload) {
-				await widget.readCache?.accept(result.payload);
+				void Promise.resolve(widget.readCache?.accept(result.payload)).catch(
+					() => undefined,
+				);
 				return result.payload;
 			}
 			if (!result || result.status === "error") {

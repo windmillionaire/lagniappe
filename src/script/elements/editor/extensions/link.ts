@@ -15,6 +15,7 @@ import {
 import { isAllowedUri, Link, type LinkOptions } from "@tiptap/extension-link";
 import type { MarkType } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
+import { AddMarkStep } from "@tiptap/pm/transform";
 import { ENDPOINTS } from "../../../shared/endpoints.ts";
 import { request } from "../../../shared/request.ts";
 import { normalizeLinkAttributes } from "./linkAttributes.ts";
@@ -62,6 +63,88 @@ const linkAttributesAllowed = (
 		defaultProtocol: extension.options.defaultProtocol,
 	});
 
+const mapRangeToFinalDoc = (
+	from: number,
+	to: number,
+	transactions: readonly Transaction[],
+	txIndex: number,
+	afterStepIndex: number,
+	docSize: number,
+): [number, number] | null => {
+	let start = from;
+	let end = to;
+	const currentMapping = transactions[txIndex].mapping;
+	if (afterStepIndex < currentMapping.maps.length) {
+		const slice = currentMapping.slice(afterStepIndex);
+		start = slice.map(start, -1);
+		end = slice.map(end, 1);
+	}
+	for (let i = txIndex + 1; i < transactions.length; i++) {
+		start = transactions[i].mapping.map(start, -1);
+		end = transactions[i].mapping.map(end, 1);
+	}
+	start = Math.max(0, Math.min(docSize, start));
+	end = Math.max(0, Math.min(docSize, end));
+	return end > start ? [start, end] : null;
+};
+
+const collectChangedLinkRanges = (
+	transactions: readonly Transaction[],
+	type: MarkType,
+	docSize: number,
+): [number, number][] => {
+	const raw: [number, number][] = [];
+	const pushRange = (
+		from: number,
+		to: number,
+		txIndex: number,
+		afterStepIndex: number,
+	) => {
+		const mapped = mapRangeToFinalDoc(
+			from,
+			to,
+			transactions,
+			txIndex,
+			afterStepIndex,
+			docSize,
+		);
+		if (mapped) raw.push(mapped);
+	};
+
+	for (let txIndex = 0; txIndex < transactions.length; txIndex++) {
+		const transaction = transactions[txIndex];
+		if (!transaction.docChanged) continue;
+		for (let stepIndex = 0; stepIndex < transaction.steps.length; stepIndex++) {
+			const step = transaction.steps[stepIndex];
+			if (step instanceof AddMarkStep) {
+				if (step.mark.type === type) {
+					pushRange(step.from, step.to, txIndex, stepIndex + 1);
+				}
+				continue;
+			}
+			step.getMap().forEach((_oldStart, _oldEnd, newStart, newEnd) => {
+				if (newEnd > newStart) {
+					pushRange(newStart, newEnd, txIndex, stepIndex + 1);
+				}
+			});
+		}
+	}
+
+	if (raw.length <= 1) return raw;
+	raw.sort((a, b) => a[0] - b[0]);
+	const merged: [number, number][] = [raw[0]];
+	for (let i = 1; i < raw.length; i++) {
+		const prev = merged[merged.length - 1];
+		const [start, end] = raw[i];
+		if (start <= prev[1]) {
+			if (end > prev[1]) prev[1] = end;
+		} else {
+			merged.push([start, end]);
+		}
+	}
+	return merged;
+};
+
 const normalizeLinkMarks = (type: MarkType) =>
 	new Plugin({
 		key: new PluginKey("normalizeLinkMarks"),
@@ -70,25 +153,34 @@ const normalizeLinkMarks = (type: MarkType) =>
 				return null;
 			}
 
+			const ranges = collectChangedLinkRanges(
+				transactions,
+				type,
+				newState.doc.content.size,
+			);
+			if (!ranges.length) return null;
+
 			let tr: Transaction | null = null;
-			newState.doc.descendants((node, pos) => {
-				if (!node.isText) return true;
+			for (const [rangeFrom, rangeTo] of ranges) {
+				newState.doc.nodesBetween(rangeFrom, rangeTo, (node, pos) => {
+					if (!node.isText) return true;
 
-				for (const mark of node.marks) {
-					if (mark.type !== type) continue;
+					for (const mark of node.marks) {
+						if (mark.type !== type) continue;
 
-					const attrs = normalizeLinkAttributes(mark.attrs);
-					if (equalLinkAttributes(mark.attrs, attrs)) continue;
+						const attrs = normalizeLinkAttributes(mark.attrs);
+						if (equalLinkAttributes(mark.attrs, attrs)) continue;
 
-					const from = pos;
-					const to = pos + node.nodeSize;
-					tr ??= newState.tr;
-					tr.removeMark(from, to, type);
-					tr.addMark(from, to, type.create(attrs));
-				}
+						const from = pos;
+						const to = pos + node.nodeSize;
+						tr ??= newState.tr;
+						tr.removeMark(from, to, type);
+						tr.addMark(from, to, type.create(attrs));
+					}
 
-				return true;
-			});
+					return true;
+				});
+			}
 
 			return tr;
 		},

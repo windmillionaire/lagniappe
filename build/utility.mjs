@@ -76,6 +76,7 @@ const DOCUMENT_MODULES = new Set([
 	"elements/editor/versions.mjs",
 	"elements/editor/editor.mjs",
 	"elements/editor/toolbar.mjs",
+	"elements/editor/aiStatus.mjs",
 	"elements/editor/users.mjs",
 	"elements/editor/config.mjs",
 	"elements/editor/dropdowns.mjs",
@@ -83,6 +84,7 @@ const DOCUMENT_MODULES = new Set([
 	"elements/editor/options/markdownPaste.mjs",
 	"elements/editor/options/menuItems.mjs",
 	"elements/editor/options/toolbarButtons.mjs",
+	"elements/editor/options/documentHistory.mjs",
 ]);
 const DOCUMENT_PACKAGES = new Set([
 	"lib0",

@@ -1,5 +1,4 @@
 import { STYLES } from "../../../generated/styles.mjs";
-import { Modal } from "../../../shared/modal.ts";
 import { request } from "../../../shared/request.ts";
 import { Dropdown, type DropdownItem } from "../../combobox/dropdown.ts";
 import type { ToolSettings } from "../config.ts";
@@ -111,6 +110,7 @@ class DocumentHistoryButton {
 		const endpoint = this.toolbar.endpoints?.history;
 		if (!endpoint) return;
 
+		const { Modal } = await import("../../../shared/modal.ts");
 		const modal = new Modal(this.toolbar.document.view, trigger);
 		await modal.load(`${endpoint}/unpinned?refresh=${Date.now()}`);
 		const deleteButton = modal.modal?.querySelector<HTMLButtonElement>(

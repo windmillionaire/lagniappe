@@ -312,7 +312,104 @@ test("test_custom_image_node_view_and_link_popover_tracked_range", async (t) => 
 		popover._removeLink();
 		assert.equal(editor.view.dom.querySelector("a"), null);
 		assert.equal(editor.getText().trim(), "PREFIX Hello link");
+
+		// 3. normalizeLinkMarks normalizes AddMarkStep links on changed ranges without walking untouched paragraphs.
+		const linkType = editor.schema.marks.link;
+		const internalHref = new URL("/pages/abc", window.location.href).href;
+		editor.view.dispatch(
+			editor.state.tr.addMark(
+				1,
+				7,
+				linkType.create({
+					href: internalHref,
+					target: "_blank",
+					rel: "noopener",
+					class: "text-page custom-link",
+				}),
+			),
+		);
+		const normalized = editor.view.dom.querySelector("a");
+		assert.ok(normalized);
+		assert.equal(normalized.getAttribute("href"), "/pages/abc");
+		assert.equal(normalized.getAttribute("target"), null);
+		assert.equal(normalized.getAttribute("rel"), null);
+		assert.equal(normalized.getAttribute("class"), "custom-link");
 	} finally {
 		editor.destroy();
 	}
+});
+
+test("test_toolbar_toggle_form_is_instant_and_deduplicates_inflight_loads", async (t) => {
+	createBrowser(t);
+	const { Toolbar } = await esmock.strict(
+		"../../src/script/elements/editor/toolbar.ts",
+		{
+			"../../src/script/shared/transitions.ts": {
+				withTransition: async (commit) => commit(),
+			},
+			"../../src/script/elements/editor/aiStatus.ts": {
+				DocumentAIStatus: class {
+					init() {}
+					destroy() {}
+				},
+			},
+			"../../src/script/elements/editor/options/markdownPaste.ts": {
+				MarkdownPastePrompt: class {
+					init() {}
+					destroy() {}
+				},
+			},
+			"../../src/script/elements/editor/users.ts": {
+				UserManager: class {
+					destroy() {}
+				},
+			},
+		},
+	);
+	let loadCalls = 0;
+	let resolveLoad;
+	const loadedForm = {
+		active: false,
+		init() {},
+		reset() {},
+		destroy() {},
+	};
+	const editor = {
+		on() {},
+		off() {},
+		view: { dom: document.createElement("div") },
+	};
+	const toolbar = new Toolbar({
+		editor,
+		target: document.createElement("div"),
+		container: document.createElement("div"),
+		kind: "page",
+	});
+	toolbar.element = document.createElement("div");
+	toolbar.element.dataset.openForm = "false";
+	toolbar._loadForm = () => {
+		if (!toolbar._loadingForms.addLink) {
+			loadCalls += 1;
+			toolbar._loadingForms.addLink = new Promise((resolve) => {
+				resolveLoad = () => resolve(loadedForm);
+			}).finally(() => {
+				delete toolbar._loadingForms.addLink;
+			});
+		}
+		return toolbar._loadingForms.addLink;
+	};
+
+	// Two rapid clicks share one load and settle immediately without a 100ms debounce wait.
+	const first = toolbar.toggleForm("addLink");
+	const second = toolbar.toggleForm("addLink");
+	assert.equal(loadCalls, 1);
+	resolveLoad();
+	await Promise.all([first, second]);
+	assert.equal(loadedForm.active, true);
+	assert.equal(toolbar.element.dataset.openForm, "addLink");
+
+	// Immediate second toggle closes synchronously inside withTransition (no timer).
+	await toolbar.toggleForm("addLink");
+	assert.equal(loadedForm.active, false);
+	assert.equal(toolbar.element.dataset.openForm, "false");
 });

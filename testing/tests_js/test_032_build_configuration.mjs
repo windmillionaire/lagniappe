@@ -329,6 +329,8 @@ test("test_interaction_preloads_have_stable_manual_chunks", () => {
 		"elements/editor/collaborative.ts",
 		"elements/editor/readCache.ts",
 		"elements/editor/toolbar.ts",
+		"elements/editor/aiStatus.ts",
+		"elements/editor/options/documentHistory.ts",
 		"elements/editor/editor.ts",
 	]) {
 		assert.equal(interactionFoundationChunk(`${root}${module}`), "document");
@@ -365,12 +367,6 @@ test("test_interaction_preloads_have_stable_manual_chunks", () => {
 			`${root}elements/editor/options/toolbarButtons.ts`,
 		),
 		"document",
-	);
-	assert.equal(
-		interactionFoundationChunk(
-			`${root}elements/editor/options/documentHistory.ts`,
-		),
-		undefined,
 	);
 	assert.equal(
 		interactionFoundationChunk(`${root}widgets/uploadFile.ts`),
