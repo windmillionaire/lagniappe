@@ -790,6 +790,10 @@ APP_HANDLERS = [
         "secure": "always",
         "static_files": "lagniappe/web/static/pdfjs/wasm/\\1",
         "upload": "lagniappe/web/static/pdfjs/wasm/(.*\\.wasm)",
+        "http_headers": {
+            "Cache-Control": "no-cache",
+        },
+        "expiration": "0s",
     },
     {
         "url": "/pdfjs/wasm/(.*\\.js)$",
@@ -797,6 +801,10 @@ APP_HANDLERS = [
         "secure": "always",
         "static_files": "lagniappe/web/static/pdfjs/wasm/\\1",
         "upload": "lagniappe/web/static/pdfjs/wasm/(.*\\.js)",
+        "http_headers": {
+            "Cache-Control": "no-cache",
+        },
+        "expiration": "0s",
     },
     {
         "url": "/(.*\\.m?js)$",

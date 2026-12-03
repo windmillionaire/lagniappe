@@ -904,3 +904,37 @@ def test_document_history_and_asset_redirect_caching_headers(http_client, monkey
     assert image_resp.status_code == 200
     assert image_resp.headers["Cache-Control"] == "private, no-cache"
     assert "ETag" in image_resp.headers
+
+
+def test_remote_mcp_envelope_rate_limit_allows_shared_broker_headroom(monkeypatch):
+    from config.remote_mcp import USER_TOKEN_HEADER
+    from lagniappe.core.tools.auth import remote_mcp as remote_auth
+    from lagniappe.web.routes.api import http as api_http
+
+    actor = SimpleNamespace(is_public=False, urlsafe_key="mcp-actor")
+    recorded_limits: list[tuple[str, int, int]] = []
+
+    def fake_rate_limit(scope, _key, limit, window):
+        recorded_limits.append((scope, limit, window))
+
+    monkeypatch.setattr(api_http, "rate_limit", fake_rate_limit)
+    monkeypatch.setattr(
+        remote_auth,
+        "authenticate_envelope",
+        lambda _w, _u: (actor, {"active": True}),
+    )
+
+    resp = _open_request(
+        "GET",
+        "/api/v1",
+        headers={
+            "Authorization": "Bearer workload-jwt",
+            USER_TOKEN_HEADER: "lgmo_a_" + "x" * 43,
+        },
+    )
+    assert resp.status_code == 200
+    assert recorded_limits == [
+        ("remote-mcp-envelope", *api_http.REMOTE_MCP_ENVELOPE_RATE_LIMIT),
+        ("agent-api-general", *api_http.GENERAL_RATE_LIMIT),
+    ]
+    assert api_http.REMOTE_MCP_ENVELOPE_RATE_LIMIT[0] > api_http.GENERAL_RATE_LIMIT[0]

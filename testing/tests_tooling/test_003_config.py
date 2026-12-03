@@ -909,7 +909,12 @@ def test_app_engine_pdfjs_wasm_handlers_precede_general_js():
     )
     general_js_handler = handlers[general_js_index]
 
+    pdfjs_js_handler = handlers[pdfjs_index]
     assert wasm_handler["mime_type"] == "application/wasm"
+    assert wasm_handler["http_headers"]["Cache-Control"] == "no-cache"
+    assert wasm_handler["expiration"] == "0s"
+    assert pdfjs_js_handler["http_headers"]["Cache-Control"] == "no-cache"
+    assert pdfjs_js_handler["expiration"] == "0s"
     assert pdfjs_index < general_js_index
     assert general_js_handler["mime_type"] == "text/javascript"
     assert re.fullmatch(general_js_handler["url"], "/pdf.worker.min.mjs")

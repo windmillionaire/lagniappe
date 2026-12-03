@@ -562,8 +562,9 @@ function isStatic(pathname: string) {
 		pathname.startsWith("/fonts/") ||
 		pathname.startsWith("/images/") ||
 		pathname.startsWith("/chunks/") ||
+		pathname.startsWith("/pdfjs/") ||
 		pathname.startsWith("/offline") ||
-		/\.(css|js|mjs|map|json|txt|ico)(\?|$)/.test(pathname)
+		/\.(css|js|mjs|wasm|map|json|txt|ico)(\?|$)/.test(pathname)
 	);
 }
 

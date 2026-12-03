@@ -1980,3 +1980,9 @@ test("test_mutation_upstream_failure_returns_uncertain_json_without_replay", asy
 		);
 	}
 });
+
+test("test_pdfjs_wasm_assets_match_static_cache_and_bust_on_deploy", () => {
+	const { context } = createServiceWorkerContext();
+	assert.equal(context.isStatic("/pdfjs/wasm/openjpeg.wasm"), true);
+	assert.equal(context.isStatic("/pdfjs/wasm/openjpeg.js"), true);
+});
