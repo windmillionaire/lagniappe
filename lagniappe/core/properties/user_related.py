@@ -179,6 +179,7 @@ class Starred(RelatedEntityListMixin["Entity"], DBProperty[list["Entity"], "User
     # Property Attributes
     _id = "starred"
     _label = "Starred"
+    _touch_members = False
 
     def toggle_star(self, entity: Entity) -> bool:
         if entity.key in [s.key for s in self.value]:

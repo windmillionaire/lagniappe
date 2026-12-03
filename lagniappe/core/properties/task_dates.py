@@ -123,7 +123,11 @@ class CompletedOn(DateMixin, AIMixin, ColumnMixin, DBProperty[datetime, TaskReco
 
     @property
     def column_value(self) -> datetime | None:
-        return dates.utc_datetime_to_user_datetime(self.value) if self.value else None
+        return (
+            dates.utc_datetime_to_user_datetime(self.value, user=self.user)
+            if self.value
+            else None
+        )
 
 
 class DueDate(DateMixin, AIMixin, ColumnMixin, FilterMixin, DBProperty[datetime, TaskRecord]):

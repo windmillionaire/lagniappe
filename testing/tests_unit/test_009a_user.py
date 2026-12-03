@@ -767,6 +767,21 @@ def test_user_starred_key_removal_preserves_order():
 
 
 @pytest.mark.unit
+def test_user_starred_add_does_not_touch_target_entity():
+    user = TestEntities.get("USER", {"name": "Viewer", "hash": "usrstar001"})
+    page = TestEntities.get("PAGE", {"name": "Shared Page", "hash": "pgstar001"})
+    user.properties.starred._value = []
+
+    assert user.properties.starred.toggle_star(page) is True
+    assert user.db["starred"] == [page.key]
+    assert user.mutation_intents == []
+
+    assert user.properties.starred.toggle_star(page) is False
+    assert "starred" not in user.db
+    assert user.mutation_intents == []
+
+
+@pytest.mark.unit
 def test_user_entity_create_save_load_owner_page_and_groups():
     """User create/save/load handles owner, page, groups, photo import, and reuse."""
     with (

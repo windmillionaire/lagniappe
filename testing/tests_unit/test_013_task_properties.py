@@ -1100,3 +1100,40 @@ def test_task_entity_lifecycle_readonly_and_save_relations():
         task.save()
 
     save_mock.assert_called_once_with(task)
+
+
+@pytest.mark.unit
+def test_ai_generated_setter_can_clear_flag():
+    category = TestEntities.get("CATEGORY", {"name": "Generated Cat", "hash": "catai01"})
+    category.ai_generated = True
+    assert category.ai_generated is True
+    assert category.db["ai_generated"] is True
+
+    category.ai_generated = False
+    assert category.ai_generated is False
+    assert "ai_generated" not in category.db
+
+
+@pytest.mark.unit
+def test_completed_on_column_value_uses_explicit_property_user_timezone():
+    task = TestEntities.get("TASK", {"name": "Completed Task", "hash": "tskcmp01"})
+    task.completed_on = datetime(2026, 6, 15, 2, 30, tzinfo=UTC)
+    tokyo_user = SimpleNamespace(
+        is_authenticated=True, timezone="Asia/Tokyo", db={"timezone": "Asia/Tokyo"}
+    )
+    la_user = SimpleNamespace(
+        is_authenticated=True,
+        timezone="America/Los_Angeles",
+        db={"timezone": "America/Los_Angeles"},
+    )
+
+    prop = task.properties.completed_on
+    prop.user = tokyo_user
+    tokyo_dt = prop.column_value
+    assert tokyo_dt is not None
+    assert (tokyo_dt.day, tokyo_dt.hour, tokyo_dt.minute) == (15, 11, 30)
+
+    prop.user = la_user
+    la_dt = prop.column_value
+    assert la_dt is not None
+    assert (la_dt.day, la_dt.hour, la_dt.minute) == (14, 19, 30)
