@@ -430,6 +430,12 @@ def test_completion_without_answers_pins_definition_and_reopen_archives_original
     assert task.submission == {}
 
 
+class _KeyedRow(dict):
+    def __init__(self, key, values):
+        super().__init__(values)
+        self.key = key
+
+
 @pytest.mark.unit
 @pytest.mark.parametrize("submission_source", [None, "original", "modified"])
 def test_uncomplete_archives_selected_raw_answers_and_their_generation(submission_source):
@@ -451,7 +457,7 @@ def test_uncomplete_archives_selected_raw_answers_and_their_generation(submissio
 
     with (
         patch("lagniappe.core.entities.entity.database_utility.create_key", return_value="history-key"),
-        patch.object(definitions.database_get, "entity", return_value=None),
+        patch.object(definitions.database_get, "entities", return_value=[]),
         patch.object(TaskHistory, "copy_assets", autospec=True) as copy_assets,
         patch.object(TaskHistory, "ai_submission", side_effect=AssertionError("Do not convert saved answers")),
         patch.object(definitions, "completed_envelope", wraps=definitions.completed_envelope) as read_original,
@@ -496,11 +502,11 @@ def test_modified_uncomplete_rejects_stale_current_answers_before_archiving(chan
         "submission": {"note": "Original"}, "generation": 0, "form_key": None,
     })
     before = deepcopy(dict(task.db))
-    persisted = {**before, changed_field: new_value}
+    persisted = _KeyedRow(task.key, {**before, changed_field: new_value})
     with (
         patch.object(
-            definitions.database_get, "entity",
-            side_effect=lambda key: persisted if key == task.key else None,
+            definitions.database_get, "entities",
+            side_effect=lambda *keys: [persisted] if task.key in keys else [],
         ),
         patch.object(task, "create_history_entry") as archive,
     ):
@@ -516,7 +522,7 @@ def test_uncomplete_rejects_invalid_submission_selection_before_mutation(submiss
     task = _task()
     task.completed = True
     before = deepcopy(dict(task.db))
-    with patch.object(definitions.database_get, "entity") as fetch:
+    with patch.object(definitions.database_get, "entities") as fetch:
         with pytest.raises(ValidationError, match="original or modified"):
             task.uncomplete(submission_source=submission_source)
         fetch.assert_not_called()
@@ -531,7 +537,7 @@ def test_completion_write_rejects_raw_changes_and_stages_original_guards():
     task.db["completed_submission"] = json.dumps({
         "submission": {"note": "Original"}, "generation": 0, "form_key": None,
     })
-    persisted = deepcopy(dict(task.db))
+    persisted = _KeyedRow(task.key, deepcopy(dict(task.db)))
     definitions.validate_completion_write(task, persisted)
     expected = task._completion_write_guards[0][1]
     assert expected["completed"] is True
@@ -545,7 +551,11 @@ def test_completion_write_rejects_raw_changes_and_stages_original_guards():
     with pytest.raises(ValidationError, match="cannot be changed"):
         definitions.validate_completion_write(task, persisted)
     with (
-        patch.object(definitions.database_get, "entity", return_value=persisted),
+        patch.object(
+            definitions.database_get,
+            "entities",
+            side_effect=lambda *keys: [persisted] if task.key in keys else [],
+        ),
         pytest.raises(ValidationError, match="cannot be changed"),
     ):
         task.uncomplete()
@@ -641,12 +651,16 @@ def test_completed_envelope_uses_matching_current_definition_without_history_rea
 @pytest.mark.unit
 def test_envelope_write_guard_rejects_raw_mutation_and_stale_active_overwrite():
     task = _task()
-    persisted = deepcopy(dict(task.db))
+    persisted = _KeyedRow(task.key, deepcopy(dict(task.db)))
     task.db["completed"] = True
     with pytest.raises(ValidationError, match="Complete the task"):
         definitions.validate_completion_write(task, persisted)
     task.db["completed"] = False
-    with patch.object(definitions.database_get, "entity", side_effect=lambda key: persisted if key == task.key else None):
+    with patch.object(
+        definitions.database_get,
+        "entities",
+        side_effect=lambda *keys: [persisted] if task.key in keys else [],
+    ):
         definitions.capture_completed_submission(task)
     task.completed = True
     definitions.validate_completion_write(task, persisted)

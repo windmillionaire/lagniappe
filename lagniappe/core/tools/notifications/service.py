@@ -56,13 +56,9 @@ def apply_ordinary_mutations(*, upserts: Iterable[Notification] = (), deletes: I
     aggregates = {}
     for user_id, delta in deltas.items():
         user = users[user_id]
-        existing = database_notifications.get_notification_aggregate(user)
-        aggregate = (
-            database_notifications.change_notification_aggregate(user, ordinary_delta=delta)
-            if existing is not None
-            else database_notifications.repair_notification_aggregate(user)
+        aggregates[user_id] = database_notifications.change_notification_aggregate(
+            user, ordinary_delta=delta
         )
-        aggregates[user_id] = aggregate
     return aggregates
 
 

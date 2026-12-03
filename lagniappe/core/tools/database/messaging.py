@@ -45,7 +45,7 @@ def require_participant(conversation: Row | None, user: User) -> None:
 
 
 @retry_aborted
-def send_message_record(
+def _send_message_tx(
     actor: User,
     recipient: User,
     body: str,
@@ -57,24 +57,23 @@ def send_message_record(
 
     current_conversation_key = conversation_key(actor, recipient)
     current_message_key = message_key(current_conversation_key, actor, operation_id)
+    recipient_agg_key = notifications.aggregate_key(recipient)
     now = datetime.now(UTC)
     with DATA.datastore.transaction() as transaction:
-        existing_message = DATA.datastore.get(
-            current_message_key, transaction=transaction
+        loaded = notifications.get_multi_by_key(
+            (current_message_key, current_conversation_key, recipient_agg_key),
+            transaction=transaction,
+            datastore=DATA.datastore,
         )
+        existing_message = loaded.get(current_message_key)
+        conversation = loaded.get(current_conversation_key)
         if existing_message is not None:
             if not message_values.payload_matches(
                 existing_message, actor, recipient, body, operation_id
             ):
                 raise MessageConflict("Operation ID was already used.")
-            conversation = DATA.datastore.get(
-                current_conversation_key, transaction=transaction
-            )
             return existing_message, conversation, None, False
 
-        conversation = DATA.datastore.get(
-            current_conversation_key, transaction=transaction
-        )
         if conversation is None and require_existing:
             raise PermissionError("Conversation is unavailable.")
         if conversation is None:
@@ -102,19 +101,47 @@ def send_message_record(
             now=now,
         ))
         aggregate = notifications.mutate_notification_aggregate(
-            transaction, recipient, message_delta=1
+            transaction,
+            recipient,
+            message_delta=1,
+            row=loaded.get(recipient_agg_key),
         )
         transaction.put(conversation)
         transaction.put(message)
     return message, conversation, aggregate, True
 
 
+def send_message_record(
+    actor: User,
+    recipient: User,
+    body: str,
+    operation_id: str,
+    *,
+    require_existing: bool = False,
+) -> tuple[Row, Row | None, Row | None, bool]:
+    return notifications.run_with_notification_aggregate(
+        lambda: _send_message_tx(
+            actor,
+            recipient,
+            body,
+            operation_id,
+            require_existing=require_existing,
+        )
+    )
+
+
 @retry_aborted
-def mark_conversation_read(
+def _mark_conversation_read_tx(
     user: User, key: Key, expected_revision: int | None = None
 ) -> tuple[Row, Row | None]:
+    user_agg_key = notifications.aggregate_key(user)
     with DATA.datastore.transaction() as transaction:
-        conversation = DATA.datastore.get(key, transaction=transaction)
+        loaded = notifications.get_multi_by_key(
+            (key, user_agg_key),
+            transaction=transaction,
+            datastore=DATA.datastore,
+        )
+        conversation = loaded.get(key)
         if conversation is None:
             raise PermissionError("Conversation is unavailable.")
         require_participant(conversation, user)
@@ -128,19 +155,43 @@ def mark_conversation_read(
         if not prior:
             return conversation, None
         aggregate = notifications.mutate_notification_aggregate(
-            transaction, user, message_delta=-prior
+            transaction,
+            user,
+            message_delta=-prior,
+            row=loaded.get(user_agg_key),
         )
         transaction.put(conversation)
     return conversation, aggregate
 
 
+def mark_conversation_read(
+    user: User, key: Key, expected_revision: int | None = None
+) -> tuple[Row, Row | None]:
+    return notifications.run_with_notification_aggregate(
+        lambda: _mark_conversation_read_tx(user, key, expected_revision)
+    )
+
+
 @retry_aborted
-def hide_message_for_user(user: User, key: Key) -> tuple[Row | None, Row | None]:
+def _hide_message_tx(user: User, key: Key) -> tuple[Row | None, Row | None]:
+    user_agg_key = notifications.aggregate_key(user)
+    parent_key = getattr(key, "parent", None)
     with DATA.datastore.transaction() as transaction:
-        message = DATA.datastore.get(key, transaction=transaction)
+        loaded = notifications.get_multi_by_key(
+            (key, parent_key, user_agg_key),
+            transaction=transaction,
+            datastore=DATA.datastore,
+        )
+        message = loaded.get(key)
         if message is None:
             return None, None
-        conversation = DATA.datastore.get(stored_key(message).parent, transaction=transaction)
+        conversation_ref = stored_key(message).parent
+        if conversation_ref is None:
+            conversation = None
+        elif conversation_ref in loaded:
+            conversation = loaded[conversation_ref]
+        else:
+            conversation = DATA.datastore.get(conversation_ref, transaction=transaction)
         if conversation is None:
             raise PermissionError("Conversation is unavailable.")
         require_participant(conversation, user)
@@ -153,17 +204,32 @@ def hide_message_for_user(user: User, key: Key) -> tuple[Row | None, Row | None]
         aggregate = None
         if conversation_values.apply_hidden_message(conversation, message, user):
             aggregate = notifications.mutate_notification_aggregate(
-                transaction, user, message_delta=-1
+                transaction,
+                user,
+                message_delta=-1,
+                row=loaded.get(user_agg_key),
             )
             transaction.put(conversation)
         transaction.put(message)
     return conversation, aggregate
 
 
+def hide_message_for_user(user: User, key: Key) -> tuple[Row | None, Row | None]:
+    return notifications.run_with_notification_aggregate(
+        lambda: _hide_message_tx(user, key)
+    )
+
+
 @retry_aborted
-def clear_message_conversation(user: User, key: Key) -> tuple[Row, Row | None]:
+def _clear_message_conversation_tx(user: User, key: Key) -> tuple[Row, Row | None]:
+    user_agg_key = notifications.aggregate_key(user)
     with DATA.datastore.transaction() as transaction:
-        conversation = DATA.datastore.get(key, transaction=transaction)
+        loaded = notifications.get_multi_by_key(
+            (key, user_agg_key),
+            transaction=transaction,
+            datastore=DATA.datastore,
+        )
+        conversation = loaded.get(key)
         if conversation is None:
             raise PermissionError("Conversation is unavailable.")
         require_participant(conversation, user)
@@ -173,10 +239,19 @@ def clear_message_conversation(user: User, key: Key) -> tuple[Row, Row | None]:
         aggregate = None
         if prior:
             aggregate = notifications.mutate_notification_aggregate(
-                transaction, user, message_delta=-prior
+                transaction,
+                user,
+                message_delta=-prior,
+                row=loaded.get(user_agg_key),
             )
         transaction.put(conversation)
     return conversation, aggregate
+
+
+def clear_message_conversation(user: User, key: Key) -> tuple[Row, Row | None]:
+    return notifications.run_with_notification_aggregate(
+        lambda: _clear_message_conversation_tx(user, key)
+    )
 
 
 def get_conversation(identifier: Identifier) -> Row | None:

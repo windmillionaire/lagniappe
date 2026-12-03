@@ -31,6 +31,11 @@ def operation_projection(monkeypatch):
         "update_operation_projection",
         lambda *jobs: published.extend(jobs),
     )
+    monkeypatch.setattr(
+        deferred_common.cache,
+        "update_notification_projection",
+        lambda **_kwargs: {},
+    )
     return published
 
 
@@ -67,6 +72,18 @@ class FakeDatastore:
         if isinstance(_key, tuple) and _key[-1] == "deferred-jobs-control":
             return None
         return self.transaction_instance.entity
+
+    def get_multi(self, keys, transaction=None):
+        assert transaction is self.transaction_instance
+        results = []
+        for key in keys:
+            row = self.get(key, transaction=transaction)
+            if row is None:
+                continue
+            if not hasattr(row, "key"):
+                row = KeyedEntity(key, **row)
+            results.append(row)
+        return results
 
 
 class KeyedEntity(dict):
@@ -109,6 +126,10 @@ class KeyedDatastore:
     def get(self, key, transaction=None):
         assert isinstance(transaction, KeyedTransaction)
         return self.entities.get(key)
+
+    def get_multi(self, keys, transaction=None):
+        assert isinstance(transaction, KeyedTransaction)
+        return [row for key in keys if (row := self.entities.get(key)) is not None]
 
 
 class ContendedTransaction:

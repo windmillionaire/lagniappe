@@ -82,6 +82,7 @@ class JobOutcome[Row = Entity](TypedDict):
 class JobCreate(JobOutcome[Entity | dict[str, object]]):
     created: bool
     lock: NotRequired[Entity | dict[str, object]]
+    notification_aggregate: NotRequired[Entity | dict[str, object]]
 
 
 class JobClaim(JobOutcome[Entity]):
@@ -415,7 +416,6 @@ def get_deferred_job_scheduler_control() -> SchedulerSnapshot:
     return _deferred_job_scheduler_snapshot(control)
 
 
-@retry_aborted
 def create_deferred_job_if_absent(
     job: DomainEntity,
     notification: DomainEntity | None = None,
@@ -429,15 +429,18 @@ def create_deferred_job_if_absent(
     if key is None:
         return {"created": False, "reason": "missing-key", "entity": None}
 
+    from . import notifications as notification_database
+
     notification_owner = getattr(notification, "parent", None)
     ordinary_notification = bool(
         notification_owner
         and getattr(notification, "notification_type", "ordinary") == "ordinary"
     )
-    if ordinary_notification and notification_owner is not None:
-        from . import notifications as notification_database
-
-        notification_database.ensure_notification_aggregate(notification_owner)
+    agg_key = (
+        notification_database.aggregate_key(notification_owner)
+        if ordinary_notification and notification_owner is not None
+        else None
+    )
 
     entities = [entity for entity in (job, notification, lock) if entity is not None]
     for entity in entities:
@@ -451,18 +454,27 @@ def create_deferred_job_if_absent(
         if isinstance(raw, _IndexedRow):
             raw.exclude_from_indexes = set(entity.exclude_from_index)
 
-    with DATA.datastore.transaction() as transaction:
-        existing = DATA.datastore.get(key, transaction=transaction)
-        current_lock = None
-        locked_job = None
-        if lock is not None:
-            current_lock = DATA.datastore.get(lock.key, transaction=transaction)
-            if current_lock is not None:
+    prepared_writes = list(writes)
+    prepared_guards = list(guards)
+
+    @retry_aborted
+    def _create_tx() -> JobCreate:
+        with DATA.datastore.transaction() as transaction:
+            loaded = notification_database.get_multi_by_key(
+                (key, lock.key if lock is not None else None, agg_key),
+                transaction=transaction,
+                datastore=DATA.datastore,
+            )
+            existing = loaded.get(key)
+            current_lock = loaded.get(lock.key) if lock is not None and lock.key is not None else None
+            locked_job = None
+            if lock is not None and current_lock is not None:
                 operation_key = _deferred_job_key(current_lock.get("operation"))
                 if operation_key is not None:
-                    locked_job = DATA.datastore.get(
-                        operation_key,
-                        transaction=transaction,
+                    locked_job = (
+                        existing
+                        if operation_key == key
+                        else DATA.datastore.get(operation_key, transaction=transaction)
                     )
                 if (
                     locked_job is not None
@@ -476,55 +488,59 @@ def create_deferred_job_if_absent(
                         "lock": current_lock,
                     }
 
-        if existing is not None:
-            if lock is not None:
-                if existing.get("status") in ACTIVE_DEFERRED_JOB_STATUSES:
-                    transaction.put(lock.db)
-                elif current_lock is not None:
-                    transaction.delete(lock.key)
+            if existing is not None:
+                if lock is not None:
+                    if existing.get("status") in ACTIVE_DEFERRED_JOB_STATUSES:
+                        transaction.put(lock.db)
+                    elif current_lock is not None:
+                        transaction.delete(lock.key)
+                result: JobCreate = {
+                    "created": False,
+                    "reason": "existing",
+                    "entity": existing,
+                }
+                if lock is not None:
+                    result["lock"] = lock.db
+                return result
+            from .utility import check_mutation_guards, _put_mutation
+
+            check_mutation_guards(transaction, prepared_guards)
+            scheduler_control = _update_deferred_job_scheduler_tracking(
+                transaction,
+                key,
+                None,
+                job.db,
+                datetime.now(UTC),
+            )
+            aggregate = None
+            if ordinary_notification and notification_owner is not None:
+                aggregate = notification_database.mutate_notification_aggregate(
+                    transaction,
+                    notification_owner,
+                    ordinary_delta=1,
+                    row=loaded.get(agg_key) if agg_key is not None else None,
+                )
+            for entity in entities:
+                transaction.put(entity.db)
+            for entity, mask in prepared_writes:
+                raw = entity.db
+                if isinstance(raw, _IndexedRow):
+                    raw.exclude_from_indexes = set(entity.exclude_from_index)
+                _put_mutation(transaction, raw, mask)
             result = {
-                "created": False,
-                "reason": "existing",
-                "entity": existing,
+                "created": True,
+                "reason": "created",
+                "entity": job.db,
             }
             if lock is not None:
                 result["lock"] = lock.db
+            if scheduler_control is not None:
+                result["scheduler_control"] = scheduler_control
+            if aggregate is not None:
+                result["notification_aggregate"] = aggregate
             return result
-        from .utility import check_mutation_guards, _put_mutation
 
-        check_mutation_guards(transaction, guards)
-        scheduler_control = _update_deferred_job_scheduler_tracking(
-            transaction,
-            key,
-            None,
-            job.db,
-            datetime.now(UTC),
-        )
-        if ordinary_notification and notification_owner is not None:
-            from . import notifications as notification_database
-
-            notification_database.mutate_notification_aggregate(
-                transaction,
-                notification_owner,
-                ordinary_delta=1,
-            )
-        for entity in entities:
-            transaction.put(entity.db)
-        for entity, mask in writes:
-            raw = entity.db
-            if isinstance(raw, _IndexedRow):
-                raw.exclude_from_indexes = set(entity.exclude_from_index)
-            _put_mutation(transaction, raw, mask)
-        result: JobCreate = {
-            "created": True,
-            "reason": "created",
-            "entity": job.db,
-        }
-        if lock is not None:
-            result["lock"] = lock.db
-        if scheduler_control is not None:
-            result["scheduler_control"] = scheduler_control
-        return result
+    return notification_database.run_with_notification_aggregate(_create_tx)
 
 
 @retry_aborted

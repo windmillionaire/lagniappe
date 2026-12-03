@@ -12,7 +12,6 @@ from ...properties import message_conversation as conversation_values
 from .. import collaboration
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.database import messaging as database_messaging
-from lagniappe.core.tools.database import notifications as database_notifications
 from ..email.notifications import capture as email_capture
 from ..notifications import service as notification_service
 from . import views
@@ -43,7 +42,6 @@ def send_message(
         raise PermissionError("Recipient is not eligible for messages.")
     body = message_values.normalize_body(body)
     operation_id = message_values.normalize_operation_id(operation_id)
-    database_notifications.ensure_notification_aggregate(recipient)
     message, conversation, aggregate, created = database_messaging.send_message_record(
         actor,
         recipient,
@@ -73,7 +71,6 @@ def mark_read(user: User, conversation_identifier: str | Key, expected_revision:
     key = database_get.datastore_key(conversation_identifier)
     if not key:
         raise ValueError("Conversation key is invalid.")
-    database_notifications.ensure_notification_aggregate(user)
     try:
         conversation, aggregate = database_messaging.mark_conversation_read(
             user, key, expected_revision
@@ -99,7 +96,6 @@ def hide_message(user: User, message_identifier: str | Key) -> bool:
     key = database_get.datastore_key(message_identifier)
     if not key:
         raise ValueError("Message key is invalid.")
-    database_notifications.ensure_notification_aggregate(user)
     conversation, aggregate = database_messaging.hide_message_for_user(user, key)
     if aggregate is not None:
         notification_service.publish_notification_aggregate(user, aggregate)
@@ -110,7 +106,6 @@ def clear_conversation(user: User, conversation_identifier: str | Key) -> views.
     key = database_get.datastore_key(conversation_identifier)
     if not key:
         raise ValueError("Conversation key is invalid.")
-    database_notifications.ensure_notification_aggregate(user)
     conversation, aggregate = database_messaging.clear_message_conversation(user, key)
     if aggregate is not None:
         notification_service.publish_notification_aggregate(user, aggregate)

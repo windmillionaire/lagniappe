@@ -54,11 +54,6 @@ def test_mentions_validate_saved_occurrences_dedupe_and_sanitize(monkeypatch):
     monkeypatch.setattr(
         mention_service.Entities, "fetch", lambda *_args, **_kwargs: [recipient]
     )
-    monkeypatch.setattr(
-        mention_service.database_notifications,
-        "ensure_notification_aggregate",
-        lambda _user: {},
-    )
     deliveries = []
     monkeypatch.setattr(
         mention_service.database_mentions,

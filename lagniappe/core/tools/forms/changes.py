@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from ...definitions.mutations import MutationEffect
     from ...entities.ai_report import AIReport
     from ...entities.deferred_job import DeferredJob
+    from ...entities.entity import Entity
     from ...entities.form import Form
     from ...entities.history import TaskHistory
     from ...entities.page import Page
@@ -428,14 +429,15 @@ def mutation_guards(
     writes: Sequence[MutationEffect], deletes: Collection[MutationEffect]
 ) -> list[tuple[Key, Mapping[str, object] | None]]:
     """Fence full and masked mutations without adding constructors or DB read hooks."""
-    guards: list[tuple[Key, Mapping[str, object] | None]] = []
+    eligible: list[tuple[MutationEffect, Entity, str, bool]] = []
+    delete_ids = {id(deletion) for deletion in deletes}
     for effect in [*writes, *deletes]:
         entity = effect.entity
         kind = getattr(entity, "entity_kind", None)
         if entity is None or kind not in {"page", "task", "form", "model", "category", "users"}:
             continue
         mask = effect.property_mask
-        deleting = any(effect is deletion for deletion in deletes)
+        deleting = id(effect) in delete_ids
         if (
             not deleting
             and mask is not None
@@ -444,8 +446,65 @@ def mutation_guards(
             continue
         if getattr(entity, "_form_change_write", False):
             continue
+        eligible.append((effect, entity, kind, deleting))
+
+    if not eligible:
+        return []
+
+    sentinel = object()
+    persisted_by_key: dict[Key, DatastoreEntity | None] = {}
+    initial_keys: set[Key] = set()
+    for _effect, entity, kind, _deleting in eligible:
+        staged_row = getattr(entity, "_mutation_persisted_row", sentinel)
+        if staged_row is not sentinel and entity.key is not None:
+            persisted_by_key[entity.key] = cast("DatastoreEntity | None", staged_row)
+        elif entity.key is not None:
+            initial_keys.add(entity.key)
+
+        staged_forms = getattr(entity, "_completion_persisted_forms", None)
+        if isinstance(staged_forms, Mapping):
+            for form_key, form_row in staged_forms.items():
+                persisted_by_key.setdefault(form_key, form_row)
+
+        if kind != "form":
+            attached_key = cast("Key | None", entity.db.get("form"))
+            for key in (attached_key, *cast("list[Key]", entity.db.get("forms", []))):
+                if key is not None and key not in persisted_by_key:
+                    initial_keys.add(key)
+
+    if initial_keys:
+        fetched = {
+            row.key: row
+            for row in database_get.entities(*initial_keys)
+            if row is not None and getattr(row, "key", None) is not None
+        }
+        for key in initial_keys:
+            persisted_by_key[key] = fetched.get(key)
+
+    extra_form_keys: set[Key] = set()
+    for _effect, entity, kind, _deleting in eligible:
+        if kind == "form" or entity.key is None:
+            continue
+        persisted = persisted_by_key.get(entity.key)
+        if not persisted:
+            continue
+        for key in (persisted.get("form"), *cast("list[Key]", persisted.get("forms", []))):
+            if key is not None and key not in persisted_by_key:
+                extra_form_keys.add(key)
+
+    if extra_form_keys:
+        fetched_extra = {
+            row.key: row
+            for row in database_get.entities(*extra_form_keys)
+            if row is not None and getattr(row, "key", None) is not None
+        }
+        for key in extra_form_keys:
+            persisted_by_key[key] = fetched_extra.get(key)
+
+    guards: list[tuple[Key, Mapping[str, object] | None]] = []
+    for _effect, entity, kind, deleting in eligible:
+        persisted = persisted_by_key.get(entity.key) if entity.key is not None else None
         if kind == "form":
-            persisted = database_get.entity(entity.key)
             if persisted and pending_change(persisted):
                 raise ValidationError(
                     "This Form is being updated. Wait for the update to finish."
@@ -453,7 +512,7 @@ def mutation_guards(
             if persisted:
                 guards.append((persisted_key(entity), {PENDING: persisted.get(PENDING)}))
             continue
-        persisted = database_get.entity(entity.key)
+
         attached_key = cast("Key | None", entity.db.get("form"))
         keys = {
             attached_key,
@@ -461,36 +520,41 @@ def mutation_guards(
             *cast("list[Key]", entity.db.get("forms", [])),
             *(persisted or {}).get("forms", []),
         } - {None}
-        forms = {form.key: cast("Form", form) for form in Entities.fetch(*keys, request=Fetch.root())}
-        for form in forms.values():
-            pending = pending_change(form.db)
+        forms: dict[Key, DatastoreEntity] = {
+            key: row
+            for key in keys
+            if (row := persisted_by_key.get(key)) is not None
+        }
+        for form_key, form_row in forms.items():
+            pending = pending_change(form_row)
             if pending:
                 raise ValidationError(
                     "This Form is being updated. These changes were not saved; try again when the update finishes."
                 )
             guards.append(
                 (
-                    persisted_key(form),
+                    form_key,
                     {
-                        PENDING: form.db.get(PENDING),
-                        "generation": form.db.get("generation"),
+                        PENDING: form_row.get(PENDING),
+                        "generation": form_row.get("generation"),
                     },
                 )
             )
-        form = forms.get(attached_key)
-        if kind in {"page", "task"} and form and not deleting:
+        form_row = forms.get(attached_key) if attached_key is not None else None
+        if kind in {"page", "task"} and form_row is not None and not deleting:
             entity = cast("Page | Task", entity)
-            attached = persisted is None or persisted.get("form") != form.key
+            form_generation = int(form_row.get("generation", 0) or 0)
+            attached = persisted is None or persisted.get("form") != attached_key
             if attached:
                 if (
                     entity.db.get("submission")
-                    and (entity.form is None or entity.form.generation != form.generation)
+                    and (entity.form is None or entity.form.generation != form_generation)
                 ):
                     raise MutationConflict(
                         "The form fields changed before these answers were prepared. Reload and try again."
                     )
-                entity.db["generation"] = form.generation
-            elif entity.generation != form.generation:
+                entity.db["generation"] = form_generation
+            elif entity.generation != form_generation:
                 raise MutationConflict(
                     "The form fields changed. Reload and reconcile your answers before saving."
                 )
@@ -498,7 +562,7 @@ def mutation_guards(
                 persisted
                 and not attached
                 and getattr(entity, "_submission_input_generation", entity.generation)
-                != form.generation
+                != form_generation
             ):
                 raise MutationConflict(
                     "The form fields changed. Your older answers were not saved."

@@ -289,7 +289,36 @@ class DeferredJobService(DeferredJobDispatch, DeferredJobRecovery, DeferredJobRu
             required=True,
             control=creation.get("scheduler_control"),
         )
-        Entities.save(*[entity for entity in (job, notification) if entity])
+        _publish_operation_projection(job, operation="start")
+        if (
+            notification is not None
+            and getattr(notification, "notification_type", "ordinary") == "ordinary"
+        ):
+            notification_owner = getattr(notification, "parent", None)
+            notification_aggregate = creation.get("notification_aggregate")
+            aggregates = (
+                {notification_owner.urlsafe_key: notification_aggregate}
+                if notification_owner is not None and notification_aggregate is not None
+                else None
+            )
+            try:
+                from lagniappe.core.tools import cache
+
+                cache.update_notification_projection(
+                    upserts=(notification,),
+                    aggregates=aggregates,
+                )
+            except Exception as error:
+                exceptions.capture(
+                    error,
+                    context={
+                        "deferred_job": {
+                            "id": getattr(job, "urlsafe_key", None),
+                            "operation": "start-notification-projection",
+                        }
+                    },
+                    level="warning",
+                )
 
         context = DeferredJobContext(
             job=job,
@@ -302,8 +331,11 @@ class DeferredJobService(DeferredJobDispatch, DeferredJobRecovery, DeferredJobRu
 
         try:
             adapter.started(context)
+            dispatch_revision = int(job.status_revision or 0) + 1
             job.start_completed = True
-            job.status_revision = int(job.status_revision or 0) + 1
+            job.dispatch_state = "dispatching"
+            job.dispatched_at = _utc()
+            job.status_revision = dispatch_revision
             Entities.save(job)
         except Exception as error:
             self._fail_unclaimed_start(
@@ -315,13 +347,6 @@ class DeferredJobService(DeferredJobDispatch, DeferredJobRecovery, DeferredJobRu
                 notification_error="The operation could not be initialized.",
             )
             raise
-
-        dispatch_revision = int(job.status_revision or 0) + 1
-        dispatch_started_at = _utc()
-        job.dispatch_state = "dispatching"
-        job.dispatched_at = dispatch_started_at
-        job.status_revision = dispatch_revision
-        Entities.save(job)
 
         try:
             task_identity = self.dispatch(

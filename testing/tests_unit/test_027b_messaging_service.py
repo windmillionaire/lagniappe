@@ -47,11 +47,6 @@ def test_message_transactions_are_idempotent_and_keep_exact_unread_counts(monkey
         "recipient_allowed",
         lambda *_args, **_kwargs: True,
     )
-    monkeypatch.setattr(
-        message_service.database_notifications,
-        "ensure_notification_aggregate",
-        lambda _user: recipient_aggregate,
-    )
     published = []
     monkeypatch.setattr(
         message_service.notification_service,
