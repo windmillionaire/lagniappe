@@ -880,6 +880,23 @@ def test_app_engine_chunk_handler_uses_immutable_cache_before_general_js():
         "public, max-age=31536000, immutable"
     )
     assert "expiration" not in chunk_handler
+    font_handler = next(
+        handler for handler in handlers if handler.get("url") == "/fonts/(.*\\.woff2)"
+    )
+    general_js_handler = handlers[general_js_index]
+    sw_index = next(
+        index
+        for index, handler in enumerate(handlers)
+        if handler.get("url") == "/sw.js"
+    )
+    assert font_handler["http_headers"]["Cache-Control"] == (
+        "public, max-age=31536000, immutable"
+    )
+    assert general_js_handler["http_headers"]["Cache-Control"] == (
+        "public, max-age=31536000, immutable"
+    )
+    assert sw_index < general_js_index
+    assert handlers[sw_index]["http_headers"]["Cache-Control"] == "no-cache"
 
 
 def test_app_engine_pdfjs_wasm_handlers_precede_general_js():

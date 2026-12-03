@@ -25,12 +25,17 @@
           type="image/png"
           sizes="32x32"
           href="/images/favicon-32x32.png?v={{ CONFIG.BUILD_ID }}">
-    <link rel="stylesheet" href="/style.css?v={{ CONFIG.BUILD_ID }}">
     <link rel="preload"
           href="{{ fonts['source-sans-latin'] }}"
           as="font"
           type="font/woff2"
           crossorigin>
+    <link rel="preload"
+          href="{{ fonts['material-symbols-rounded'] }}"
+          as="font"
+          type="font/woff2"
+          crossorigin>
+    <link rel="stylesheet" href="/style.css?v={{ CONFIG.BUILD_ID }}">
     <title>{{ metadata.title }}</title>
   </head>
   <body class="{{ styles.layout.body }}">

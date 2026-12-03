@@ -25,11 +25,12 @@ type ValidationConfirmation = CacheConfirmation & {
 	cacheRevision: CacheRevision;
 };
 
-// biome-ignore lint/correctness/noUnusedVariables: build input replaced with the release build ID
 const SW_VERSION = __BUILD_ID__;
-const CACHE = `static-cache`;
-const RESPONSE_CACHE = `response-cache`;
+const STATIC_CACHE_PREFIX = "static-cache";
+const CACHE = `${STATIC_CACHE_PREFIX}-${SW_VERSION}`;
+const RESPONSE_CACHE = "response-cache";
 const PRECACHE_URLS = __PRECACHE_URLS__;
+const PRECACHE_CONCURRENCY = 6;
 const UPDATED_HEADER = "X-Lagniappe-Updated";
 const UPSTREAM_UNAVAILABLE_HEADER = "X-Lagniappe-Upstream-Unavailable";
 const UPSTREAM_STATUS_HEADER = "X-Lagniappe-Upstream-Status";
@@ -52,28 +53,56 @@ function captureError(error: unknown, context: Record<string, unknown> = {}) {
 	}
 }
 
-async function updateCaches() {
-	await Promise.all([caches.delete(CACHE), caches.delete(RESPONSE_CACHE)]);
-
+async function installCaches() {
 	const cache = await caches.open(CACHE);
 	await cache.add("/offline");
+	await precacheStaticAssets();
+}
+
+async function updateCaches() {
+	const existingCaches = await caches.keys();
+	const obsoleteStaticCaches = existingCaches.filter(
+		(name) =>
+			(name === STATIC_CACHE_PREFIX ||
+				name.startsWith(`${STATIC_CACHE_PREFIX}-`)) &&
+			name !== CACHE,
+	);
+	await Promise.all([
+		caches.delete(RESPONSE_CACHE),
+		...obsoleteStaticCaches.map((name) => caches.delete(name)),
+	]);
+
+	const cache = await caches.open(CACHE);
+	const cachedOffline = await cache.match("/offline", { ignoreVary: true });
+	if (!cachedOffline) {
+		await cache.add("/offline");
+	}
 }
 
 async function precacheStaticAssets() {
 	const cache = await caches.open(CACHE);
-	await Promise.allSettled(
-		PRECACHE_URLS.map(async (url) => {
-			// Build-versioned URLs can reuse fresh HTTP-cached responses, including
-			// modules fetched by HTML preloads before this worker took control.
-			const request = new Request(new URL(url, self.location.origin).href);
-			const cached = await cache.match(request, { ignoreVary: true });
-			if (cached && !responsePreventsStorage(cached)) return;
-			const response = await fetchStaticAsset(request);
-			if (response.ok && !responsePreventsStorage(response)) {
-				await cache.put(request, response.clone());
+	let cursor = 0;
+	const workerCount = Math.min(PRECACHE_CONCURRENCY, PRECACHE_URLS.length);
+	const workers = Array.from({ length: workerCount }, async () => {
+		while (cursor < PRECACHE_URLS.length) {
+			const url = PRECACHE_URLS[cursor];
+			cursor += 1;
+			try {
+				// Build-versioned URLs can reuse fresh HTTP-cached responses, including
+				// modules fetched by HTML preloads before this worker took control.
+				const request = new Request(new URL(url, self.location.origin).href);
+				const cached = await cache.match(request, { ignoreVary: true });
+				if (cached && !responsePreventsStorage(cached)) continue;
+				const response = await fetchStaticAsset(request);
+				if (response.ok && !responsePreventsStorage(response)) {
+					await cache.put(request, response.clone());
+				}
+			} catch {
+				// Best-effort warming matches Promise.allSettled semantics.
 			}
-		}),
-	);
+		}
+	});
+	await Promise.all(workers);
 }
 
 async function fetchStaticAsset(request: Request) {
@@ -544,7 +573,12 @@ self.addEventListener("message", (event) => {
 });
 
 self.addEventListener("install", (event) => {
-	event.waitUntil(self.skipWaiting());
+	event.waitUntil(
+		(async () => {
+			await installCaches();
+			await self.skipWaiting();
+		})(),
+	);
 });
 
 self.addEventListener("activate", (event) => {
@@ -552,7 +586,6 @@ self.addEventListener("activate", (event) => {
 		(async () => {
 			await updateCaches();
 			await self.clients.claim();
-			await precacheStaticAssets();
 		})(),
 	);
 });

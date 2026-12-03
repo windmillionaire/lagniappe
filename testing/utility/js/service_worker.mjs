@@ -79,6 +79,7 @@ export function createServiceWorkerContext() {
 				listeners.set(type, listener);
 			},
 			clients: {
+				claim: async () => {},
 				matchAll: async () => [
 					{
 						postMessage(message) {

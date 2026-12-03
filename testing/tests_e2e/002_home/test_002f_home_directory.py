@@ -444,7 +444,7 @@ def test_ai_dashboard_diagnostics_and_clear_use_real_routes(
     )""")
     preload = owner.page.locator("link[rel='preload'][as='font']")
     expect(preload).to_have_count(2)
-    for family in ("source-sans-latin", "bitter-latin"):
+    for family in ("source-sans-latin", "material-symbols-rounded"):
         font = owner.page.locator(
             f'link[rel="preload"][as="font"][href^="/fonts/{family}."]'
         )

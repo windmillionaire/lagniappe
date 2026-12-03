@@ -74,7 +74,7 @@ test("test_sync_manager_uses_polling_subscriptions", async (t) => {
 	const offline = {
 		deleteSyncRecord: async (syncId) => deletedSyncIds.push(syncId),
 		deleteSyncRecords: async () => undefined,
-		getAllOfflineRecords: async () => ({ sync: offlineRecords }),
+		getAllSyncRecords: async () => offlineRecords,
 		getSyncRecord: async () => pendingRead,
 		updateSyncRecord: async (record) => offlineWrites.push(record),
 	};
@@ -577,5 +577,91 @@ test("test_sync_manager_uses_polling_subscriptions", async (t) => {
 		requestCalls.length,
 		requestsBeforeFailedReplay + 2,
 		"new connectivity generation retries retained replay",
+	);
+});
+
+test("test_sync_manager_skips_offline_db_open_and_reuses_empty_snapshot", async (t) => {
+	let getAllCalls = 0;
+	let getOneCalls = 0;
+	replaceGlobal(t, "window", {
+		addEventListener() {},
+		removeEventListener() {},
+	});
+	replaceGlobal(t, "indexedDB", {
+		databases: async () => [],
+	});
+	const { SyncManager } = await esmock.strict(
+		"../../src/script/shared/sync.ts",
+		{
+			"../../src/script/elements/editor/headless.ts": {
+				loadHeadlessWidget: async () => null,
+			},
+			"../../src/script/shared/endpoints.ts": {
+				ENDPOINTS: { sync: "/l/sync" },
+			},
+			"../../src/script/shared/offline.ts": {
+				deleteSyncRecord: async () => {},
+				deleteSyncRecords: async () => {},
+				getAllSyncRecords: async () => {
+					getAllCalls += 1;
+					return [];
+				},
+				getSyncRecord: async () => {
+					getOneCalls += 1;
+					return null;
+				},
+				updateSyncRecord: async () => {},
+			},
+			"../../src/script/shared/request.ts": {
+				request: { post: async () => ({ ok: true, updates: [] }) },
+			},
+			"../../src/script/shared/utilities.ts": {
+				waitForAttribute: async () => undefined,
+			},
+		},
+	);
+	const view = {
+		components: {},
+		hidden: false,
+		online: true,
+		PollingCoordinator: {
+			clientId: "client-1",
+			subscribe: () => () => {},
+			get: () => null,
+			update() {},
+			trigger: async () => [
+				{
+					id: "document:p:document",
+					status: "changed",
+					revision: 1,
+					payload: {
+						mode: "snapshot",
+						generation: "g1",
+						revision: 1,
+						ydoc: "y",
+					},
+				},
+			],
+			closeDocuments: async () => {},
+		},
+	};
+	const manager = new SyncManager(view).init();
+	await manager.ready;
+	await manager.state({
+		component: { key: "p", visible: true, widgets: {} },
+		key: "p",
+		syncId: "p:document",
+		visible: true,
+		initialized: false,
+	});
+	assert.equal(
+		getAllCalls,
+		0,
+		"skips IndexedDB open when offline-db does not exist",
+	);
+	assert.equal(
+		getOneCalls,
+		0,
+		"state() reuses empty offline snapshot without second open",
 	);
 });

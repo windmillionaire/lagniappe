@@ -29,10 +29,12 @@
           type="font/woff2"
           crossorigin>
     <link rel="preload"
-          href="{{ fonts['bitter-latin'] }}"
+          href="{{ fonts['material-symbols-rounded'] }}"
           as="font"
           type="font/woff2"
           crossorigin>
+    {% block font_preloads %}
+    {% endblock font_preloads %}
     <link rel="stylesheet" href="/style.css?v={{ CONFIG.BUILD_ID }}">
     {% if view_entry %}
       <link rel="modulepreload"

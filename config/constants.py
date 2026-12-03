@@ -762,6 +762,9 @@ APP_HANDLERS = [
         "secure": "always",
         "static_files": "lagniappe/web/static/fonts/\\1",
         "upload": "lagniappe/web/static/fonts/(.*\\.woff2)",
+        "http_headers": {
+            "Cache-Control": "public, max-age=31536000, immutable",
+        },
     },
     {
         "url": "/sw.js",
@@ -812,6 +815,9 @@ APP_HANDLERS = [
         "secure": "always",
         "static_files": "lagniappe/web/static/\\1",
         "upload": "lagniappe/web/static/(.*\\.m?js)",
+        "http_headers": {
+            "Cache-Control": "public, max-age=31536000, immutable",
+        },
     },
     {
         "url": "/(.*\\.map)",

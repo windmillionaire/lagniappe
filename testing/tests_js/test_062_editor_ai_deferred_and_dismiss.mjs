@@ -649,7 +649,7 @@ test("test_sync_manager_pull_updates_document_while_window_blurred_and_auto_hide
 			"../../src/script/shared/offline.ts": {
 				deleteSyncRecord: async () => {},
 				deleteSyncRecords: async () => {},
-				getAllOfflineRecords: async () => ({ sync: [] }),
+				getAllSyncRecords: async () => [],
 				getSyncRecord: async () => null,
 				updateSyncRecord: async () => {},
 			},

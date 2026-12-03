@@ -1,5 +1,12 @@
 {% extends "layouts/base.html" %}
 {% set view_entry = "project" %}
+{% block font_preloads %}
+  <link rel="preload"
+        href="{{ fonts['bitter-latin'] }}"
+        as="font"
+        type="font/woff2"
+        crossorigin>
+{% endblock font_preloads %}
 {% import 'controls.html' as controls %}
 {% import 'menus.html' as menus %}
 {% from 'projects/filters.html' import project_tasks_tab %}

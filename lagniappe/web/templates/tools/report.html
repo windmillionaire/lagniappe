@@ -1,5 +1,12 @@
 {% extends "layouts/base.html" %}
 {% set view_entry = "report" %}
+{% block font_preloads %}
+  <link rel="preload"
+        href="{{ fonts['bitter-latin'] }}"
+        as="font"
+        type="font/woff2"
+        crossorigin>
+{% endblock font_preloads %}
 {% from "common.html" import format_name %}
 {% import "controls.html" as controls %}
 {% import "menus.html" as menus %}

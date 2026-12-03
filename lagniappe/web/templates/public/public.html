@@ -38,14 +38,24 @@
           type="image/png"
           sizes="16x16"
           href="/images/favicon-16x16.png?v={{ CONFIG.BUILD_ID }}">
-    <link rel="stylesheet" href="/style.css?v={{ CONFIG.BUILD_ID }}">
-    <script type="module" src="/script.js?v={{ CONFIG.BUILD_ID }}"></script>
-    <script type="module" src="/chunks/views/public.js?v={{ CONFIG.BUILD_ID }}"></script>
     <link rel="preload"
           href="{{ fonts['source-sans-latin'] }}"
           as="font"
           type="font/woff2"
           crossorigin>
+    <link rel="preload"
+          href="{{ fonts['material-symbols-rounded'] }}"
+          as="font"
+          type="font/woff2"
+          crossorigin>
+    <link rel="preload"
+          href="{{ fonts['bitter-latin'] }}"
+          as="font"
+          type="font/woff2"
+          crossorigin>
+    <link rel="stylesheet" href="/style.css?v={{ CONFIG.BUILD_ID }}">
+    <script type="module" src="/script.js?v={{ CONFIG.BUILD_ID }}"></script>
+    <script type="module" src="/chunks/views/public.js?v={{ CONFIG.BUILD_ID }}"></script>
     <title>
 
       {% block title %}

@@ -1,5 +1,12 @@
 {% extends "layouts/base.html" %}
 {% set view_entry = "page" %}
+{% block font_preloads %}
+  <link rel="preload"
+        href="{{ fonts['bitter-latin'] }}"
+        as="font"
+        type="font/woff2"
+        crossorigin>
+{% endblock font_preloads %}
 {% from 'pages/photo.html' import card as photo_card, photo_menu %}
 {% from 'pages/document.html' import document_tab %}
 {% from 'pages/info.html' import info_tab %}

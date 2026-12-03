@@ -77,9 +77,14 @@ with their bases in either script. The common face is declared last to prefer
 its already-loaded accents on Latin pages.
 
 The browser loads extended characters and italics when content needs them.
-Only upright Source Sans 3 is preloaded. The two common upright faces total
-about 108 KiB, versus 277 KiB for their full WOFF2 counterparts. Loading every
-partition of all four faces costs about 18% more than four unsplit WOFF2 fonts.
+Upright Source Sans 3 and the Material Symbols Rounded icon font are preloaded
+globally before `style.css`, while upright Bitter is preloaded only on views
+that render `.html-content` (pages, projects, reports, and public pages). The
+content-hashed `/fonts/*.woff2` files and build-versioned root scripts are
+served with `Cache-Control: public, max-age=31536000, immutable`. The two common
+upright text faces total about 108 KiB, versus 277 KiB for their full WOFF2
+counterparts. Loading every partition of all four faces costs about 18% more
+than four unsplit WOFF2 fonts.
 This trades a smaller initial Latin-page download for one additional request
 when a face needs extended characters. It replaces the 24 hand-maintained
 Bitter/Source Sans language faces with eight generated declarations.

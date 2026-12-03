@@ -1986,3 +1986,60 @@ test("test_pdfjs_wasm_assets_match_static_cache_and_bust_on_deploy", () => {
 	assert.equal(context.isStatic("/pdfjs/wasm/openjpeg.wasm"), true);
 	assert.equal(context.isStatic("/pdfjs/wasm/openjpeg.js"), true);
 });
+
+test("test_install_precaches_with_bounded_concurrency_and_activate_stays_fast", async () => {
+	const { cacheNames, context, deletedCaches, listeners, staticCache, vm } =
+		createServiceWorkerContext();
+	cacheNames.add("static-cache-oldbuild");
+	let inFlight = 0;
+	let maxInFlight = 0;
+	const events = [];
+	context.self.skipWaiting = async () => {
+		events.push("skipWaiting");
+	};
+	context.self.clients.claim = async () => {
+		events.push("claim");
+	};
+	context.fetch = async (request) => {
+		inFlight += 1;
+		maxInFlight = Math.max(maxInFlight, inFlight);
+		await new Promise((resolve) => setTimeout(resolve, 2));
+		inFlight -= 1;
+		events.push(`fetch:${new URL(request.url).pathname}`);
+		return new Response("ok", { headers: { "Cache-Control": "no-cache" } });
+	};
+	vm.runInContext(
+		`PRECACHE_URLS.push(${Array.from({ length: 12 }, (_, i) => `"/chunks/c${i}.js?v=b1"`).join(", ")})`,
+		context,
+	);
+
+	const installWait = [];
+	listeners.get("install")({ waitUntil: (p) => installWait.push(p) });
+	await Promise.all(installWait);
+
+	assert.ok(
+		maxInFlight <= 6,
+		`expected <= 6 concurrent fetches, got ${maxInFlight}`,
+	);
+	assert.equal(events.at(-1), "skipWaiting");
+	assert.ok(staticCache.entries.has("/offline"));
+	assert.equal(staticCache.entries.size, 13);
+
+	const beforeActivateEvents = events.length;
+	const activateWait = [];
+	listeners.get("activate")({ waitUntil: (p) => activateWait.push(p) });
+	await Promise.all(activateWait);
+
+	assert.equal(
+		events.slice(beforeActivateEvents).filter((e) => e.startsWith("fetch:"))
+			.length,
+		0,
+		"activate must not run precache fetches",
+	);
+	assert.equal(events.at(-1), "claim");
+	assert.ok(deletedCaches.includes("static-cache"));
+	assert.ok(deletedCaches.includes("static-cache-oldbuild"));
+	assert.ok(deletedCaches.includes("response-cache"));
+	assert.ok(!deletedCaches.includes("third-party-cache"));
+	assert.ok(!deletedCaches.includes("static-cache-development"));
+});
