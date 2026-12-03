@@ -1,6 +1,10 @@
 import { buttons } from "../../elements/buttons.ts";
 import { request } from "../../shared/index.ts";
-import { type SiteActiveButton, SiteSetting } from "./base.ts";
+import {
+	type SiteActiveButton,
+	SiteSetting,
+	type SiteSettingAttributes,
+} from "./base.ts";
 
 const PUBLIC_PAGE_SETTINGS_ENDPOINT = "/l/site-settings/public-pages";
 
@@ -12,13 +16,13 @@ export class SitePublicPages extends SiteSetting {
 	declare form?: HTMLFormElement | null;
 	declare button?: SiteActiveButton;
 
-	constructor(attributes: { target: HTMLElement; kind?: string }) {
-		super({ ...attributes, endpoints: {} });
+	constructor(attributes: SiteSettingAttributes) {
+		super(attributes);
 		this._settings = null;
 		this._save = this._save.bind(this);
 	}
 
-	async init() {
+	init() {
 		this.form = this.target.querySelector<HTMLFormElement>(
 			"[data-role='public-page-settings']",
 		);
@@ -32,17 +36,6 @@ export class SitePublicPages extends SiteSetting {
 			completedIcon: "check",
 		});
 		this.form.addEventListener("submit", this._save);
-		const response = await request.get<PublicPagesResponse>(
-			PUBLIC_PAGE_SETTINGS_ENDPOINT,
-		);
-		if (response?.ok && response.public_pages) {
-			this._settings = response.public_pages;
-			this._render(response.public_pages);
-		} else {
-			this._showError(
-				response?.error || "Unable to load public page settings.",
-			);
-		}
 	}
 
 	updated(response: PublicPagesResponse) {

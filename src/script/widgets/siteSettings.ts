@@ -1,7 +1,7 @@
 import { withTransition } from "../shared/transitions.ts";
 import type { RequestResult } from "../types/api";
 import type { LoadedWidget } from "../types/widgets";
-import { SitePublicPages } from "./siteSettings/publicPages.ts";
+import type { SitePublicPages } from "./siteSettings/publicPages.ts";
 
 const SECTION_STORAGE_KEY = "lagniappe:site-settings-section";
 const DEFAULT_SECTION = "maintenance";
@@ -9,6 +9,7 @@ const SETTING_WIDGETS = {
 	maintenance: "SiteMaintenance",
 	administrators: "SiteAdministrators",
 	"installation-access": "SiteInstallationAccess",
+	"public-pages": "SitePublicPages",
 	deployment: "SiteDeployment",
 	"ai-models": "SiteAiModels",
 	"service-providers": "SiteServiceProviders",
@@ -81,14 +82,6 @@ export class SiteSettings {
 				if (widget) this.settingWidgets.set(section, widget);
 			}),
 		);
-		const target = this.sections
-			.get("public-pages")
-			?.querySelector<HTMLElement>("[data-widget='SitePublicPages']");
-		if (target) {
-			const widget = new SitePublicPages({ target, kind: "page" });
-			await widget.init();
-			this.settingWidgets.set("public-pages", widget);
-		}
 	}
 
 	updated(response: SiteSettingsResponse) {
@@ -177,6 +170,5 @@ export class SiteSettings {
 
 	destroy() {
 		this.target.removeEventListener("click", this._click);
-		this.settingWidgets.get("public-pages")?.destroy?.();
 	}
 }

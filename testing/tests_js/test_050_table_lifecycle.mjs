@@ -927,3 +927,60 @@ test("test_toggle_reopens_mobile_controls_when_dom_target_is_hidden", async (t) 
 		view.destroy();
 	}
 });
+
+test("test_index_table_apply_filtered_rows_initializes_sorting_lazily", async (t) => {
+	createBrowser(t, {
+		html: '<div lp-view><table id="project-tasks-table" data-kind="task"><thead><tr><th data-column="name">Name</th></tr></thead><tbody></tbody></table></div>',
+	});
+	const { IndexTable } = await import(
+		"../../src/script/widgets/tables/indexTable.ts"
+	);
+	const tbody = document.querySelector("tbody");
+	const tableEl = document.querySelector("#project-tasks-table");
+	const sortingEvents = [];
+	const sortingWidget = {
+		initialized: false,
+		async init() {
+			this.initialized = true;
+			sortingEvents.push("init");
+		},
+		refreshRows() {
+			sortingEvents.push("refreshRows");
+		},
+	};
+	const component = {
+		name: "table",
+		elt: tableEl,
+		widgets: {},
+		async loadWidget(name) {
+			assert.equal(name, "TableSorting");
+			sortingEvents.push("loadWidget");
+			this.widgets.TableSorting = sortingWidget;
+			return sortingWidget;
+		},
+		async load() {},
+	};
+	const indexTable = new IndexTable({
+		target: tbody,
+		component,
+		view: { elt: document.querySelector("[lp-view]"), addFlash() {} },
+	});
+	try {
+		const doc1 = new DOMParser().parseFromString(
+			'<table><tbody><tr lp-entity data-key="t1"><td data-column="name">One</td></tr></tbody></table>',
+			"text/html",
+		);
+		assert.equal(indexTable.applyFilteredRows(doc1), 1);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		assert.deepEqual(sortingEvents, ["loadWidget", "init"]);
+
+		const doc2 = new DOMParser().parseFromString(
+			'<table><tbody><tr lp-entity data-key="t2"><td data-column="name">Two</td></tr></tbody></table>',
+			"text/html",
+		);
+		assert.equal(indexTable.applyFilteredRows(doc2), 1);
+		assert.deepEqual(sortingEvents, ["loadWidget", "init", "refreshRows"]);
+	} finally {
+		indexTable.destroy();
+	}
+});

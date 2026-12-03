@@ -82,6 +82,7 @@ const WIDGETS = {
 	SiteInstallationAccess: () => import("./siteSettings/installationAccess.ts"),
 	SiteImage: () => import("./siteSettings/image.ts"),
 	SiteMaintenance: () => import("./siteSettings/maintenance.ts"),
+	SitePublicPages: () => import("./siteSettings/publicPages.ts"),
 	SiteServiceProviders: () => import("./siteSettings/providers.ts"),
 	SiteSettings: () => import("./siteSettings.ts"),
 	StarredList: () => import("./home/lists.ts"),

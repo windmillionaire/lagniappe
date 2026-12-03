@@ -20,9 +20,11 @@ interface IndexTableView {
 interface IndexTableComponent extends TableComponent {
 	name: string;
 	widgets: TableWidgets;
-	loadWidget(
-		name: "TableSorting",
-	): Promise<{ init?(): void | Promise<void> } | null>;
+	loadWidget(name: "TableSorting"): Promise<{
+		initialized?: boolean;
+		init?(): void | Promise<void>;
+		refreshRows?(): unknown;
+	} | null>;
 	load(widget: unknown, route?: string | null): Promise<unknown>;
 }
 
@@ -452,9 +454,30 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		this.loaded = true;
 		this.target.setAttribute("loaded", "");
 		this.setEmptyRowVisibility();
-		this.sortingWidget?.refreshRows?.();
+		this._syncSortingRows();
 		void editor?.refreshCheckboxes().catch(captureError);
 		return incomingRows.length;
+	}
+
+	_syncSortingRows() {
+		if (this.sortingWidget?.initialized) {
+			this.sortingWidget.refreshRows?.();
+			return;
+		}
+		void this._ensureSortingInitialized();
+	}
+
+	async _ensureSortingInitialized() {
+		try {
+			const sorting =
+				this.sortingWidget ||
+				(await this.component?.loadWidget?.("TableSorting"));
+			if (!this.target.isConnected || !sorting) return;
+			if (!sorting.initialized) await sorting.init?.();
+			else sorting.refreshRows?.();
+		} catch (error) {
+			captureError(error);
+		}
 	}
 
 	async clearFilteredRows() {
@@ -520,7 +543,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		this.loaded = true;
 		this.target.setAttribute("loaded", "");
 		this.setEmptyRowVisibility();
-		this.sortingWidget?.refreshRows?.();
+		this._syncSortingRows();
 		void editor?.refreshCheckboxes().catch(captureError);
 	}
 

@@ -10,6 +10,7 @@ export interface MessageConversation {
 	};
 	unread: number;
 	revision: number;
+	sequence?: number;
 }
 
 export interface MessageEntry {
@@ -17,8 +18,11 @@ export interface MessageEntry {
 	body: string;
 	mine: boolean;
 	created: string | null;
+	sequence?: number;
 }
 
 export interface MessageSendResponse {
 	conversation: MessageConversation;
+	message?: MessageEntry;
+	created?: boolean;
 }

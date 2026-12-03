@@ -685,3 +685,57 @@ def test_demo_guest_permissions_and_ui_surface_are_strictly_read_only(
             page=readonly_page,
         )
     assert 'data-role="task-quick-add"' not in rendered_readonly_tasks
+
+
+def test_site_settings_includes_public_pages_payload(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+):
+    from lagniappe.core.tools.database import migrations as database_migrations
+    from lagniappe.core.tools.database import site as site_database
+    from lagniappe.core.tools.site import public_pages as public_page_service
+    from lagniappe.web import auth
+    from lagniappe.web.routes.home import site as site_routes
+
+    owner = _FakeDemoUser(email="owner@example.com", is_admin=True, is_owner=True)
+    owner.has_permission = lambda *_args, **_kwargs: True  # type: ignore[attr-defined]
+    owner.authorization_fingerprint = "fp-owner"  # type: ignore[attr-defined]
+    monkeypatch.setattr(auth, "_load_request_context", lambda *_a, **_k: (owner, {}))
+    monkeypatch.setattr(auth, "authenticated_user", lambda: owner)
+    monkeypatch.setattr(site_routes, "current_user", owner)
+    with http_client.session_transaction() as client_session:
+        client_session[auth.LOGIN_USER_KEY] = owner.email
+
+    monkeypatch.setattr(site_database, "image", lambda: None)
+    monkeypatch.setattr(
+        site_routes,
+        "load_ai_settings_payload",
+        lambda **_kwargs: ({}, {}),
+    )
+    monkeypatch.setattr(
+        site_routes,
+        "load_deployment_settings",
+        lambda **_kwargs: {},
+    )
+    monkeypatch.setattr(
+        site_routes,
+        "_administrator_payload",
+        lambda: ([], []),
+    )
+    monkeypatch.setattr(
+        database_migrations,
+        "get_migration_status",
+        lambda: {"status": "current"},
+    )
+    monkeypatch.setattr(
+        public_page_service,
+        "runtime_settings",
+        lambda **_kwargs: {"PUBLIC_PAGE_INDEXING": True},
+    )
+
+    response = http_client.get(
+        "/l/site-settings",
+        headers={"X-Lagniappe-Request": "true"},
+    )
+    assert response.status_code == 200
+    assert response.json["public_pages"] == {"PUBLIC_PAGE_INDEXING": True}

@@ -231,6 +231,75 @@ test("test_task_history_fill_reports_incompatible_values_and_ignores_stale_respo
 	assert.equal(controls.length, 2);
 });
 
+test("test_task_form_init_and_reset_do_not_block_on_history_fill", async () => {
+	const controls = [];
+	const makeForm = (id) => ({
+		id,
+		renderer: {
+			addHistoryFillButtons: (values) =>
+				controls.push([id, Object.keys(values)]),
+		},
+	});
+	class FormWidget {
+		constructor(attributes) {
+			Object.assign(this, attributes);
+		}
+		async init() {
+			this.form = makeForm("initial");
+		}
+		async prepareReset() {
+			this._stagedForm = makeForm("reset");
+		}
+		commitReset() {
+			if (!this._stagedForm) return false;
+			this.form = this._stagedForm;
+			this._stagedForm = null;
+			return true;
+		}
+	}
+	const pending = [];
+	const request = {
+		get: () => new Promise((resolve) => pending.push(resolve)),
+	};
+	const { TaskForm } = await esmock.strict(
+		"../../src/script/widgets/taskForm.ts",
+		{
+			"../../src/script/elements/sections.ts": { sections: {} },
+			"../../src/script/forms/controller.ts": { FormController: class {} },
+			"../../src/script/shared/index.ts": {
+				captureError() {
+					throw new Error("unexpected request error");
+				},
+				request,
+			},
+			"../../src/script/widgets/base/formWidget.ts": { FormWidget },
+		},
+	);
+	const widget = new TaskForm({
+		target: { dataset: { history: "history" } },
+		endpoints: { latestHistorySubmission: "/history" },
+	});
+	// init() must resolve while the latest-submission fetch is still pending.
+	await widget.init();
+	assert.equal(pending.length, 1);
+	assert.deepEqual(controls, []);
+	pending.shift()({ history_fields: ["field_a"] });
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.deepEqual(controls, [["initial", ["field_a"]]]);
+
+	// prepareReset() + commitReset() must also resolve before the refreshed fetch finishes.
+	await widget.prepareReset();
+	assert.equal(pending.length, 0);
+	assert.equal(widget.commitReset(), true);
+	assert.equal(pending.length, 1);
+	pending.shift()({ history_fields: ["field_b"] });
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.deepEqual(controls, [
+		["initial", ["field_a"]],
+		["reset", ["field_b"]],
+	]);
+});
+
 test("test_history_fill_waits_without_overwriting_new_input", async (t) => {
 	const fakeDocument = {
 		createElement: () => ({

@@ -348,21 +348,21 @@ export class TaskForm extends FormWidget {
 	}
 
 	async init() {
+		if (this.historyFillEnabled) void this.latestHistorySubmission();
 		await super.init();
-		await this.loadHistoryFill();
+		void this.loadHistoryFill();
 	}
 
 	async prepareReset(options: FormResetOptions<this> = {}) {
 		this._clearOriginalCompletion();
 		this._resetHistoryFillCache();
-		const afterInit = options.afterInit;
-		await super.prepareReset({
-			...options,
-			afterInit: async (widget) => {
-				await afterInit?.(widget);
-				await widget.loadHistoryFill();
-			},
-		});
+		await super.prepareReset(options);
+	}
+
+	commitReset() {
+		const committed = super.commitReset();
+		if (committed) void this.loadHistoryFill();
+		return committed;
 	}
 
 	async reset() {
