@@ -161,8 +161,30 @@ class DeleteCollector:
             )
             if isinstance(entity, (self.entities.TASK, self.entities.TASK_HISTORY))
         ]
+        seen_history = {
+            entity.key
+            for entity in tasks
+            if isinstance(entity, self.entities.TASK_HISTORY)
+        }
+        extra_history_rows = [
+            row
+            for task in tasks
+            if isinstance(task, self.entities.TASK)
+            for row in database_get.task_history(task)
+            if row.key not in seen_history
+        ]
+        if extra_history_rows:
+            tasks.extend(
+                entity
+                for entity in self.entities.fetch(
+                    *extra_history_rows,
+                    request=Fetch.direct(),
+                )
+                if isinstance(entity, self.entities.TASK_HISTORY)
+            )
         for task in tasks:
             self.delete(task)
+            self.task_owners(task)
             self.task_files(task)
 
     def task_files(self, task: Task | TaskHistory) -> None:
@@ -297,18 +319,23 @@ class DeleteCollector:
 
     def model_forms(self, *models: ModelTask) -> list[Form]:
         forms = {model.form.key: model.form for model in models if model.form}
+        if not forms:
+            return []
         model_keys = {model.key for model in models}
         form_users = list(database_get.form_users(*forms.values()))
         used_by = {
             form_key: [
-                model.key for model in form_users if model.get("form") == form_key
+                model.key
+                for model in form_users
+                if model.get("form") == form_key
+                or form_key in (model.get("forms") or ())
             ]
             for form_key in forms
         }
         return [
             form
             for form_key, form in forms.items()
-            if set(used_by[form_key]) == model_keys
+            if used_by[form_key] and set(used_by[form_key]) <= model_keys
         ]
 
     def filters(self, entity: Entity) -> None:

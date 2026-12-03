@@ -929,3 +929,104 @@ def test_unsaved_document_checkpoint_keeps_noop_and_guards_dependents(monkeypatc
     )
     with pytest.raises(ValueError, match="persisted key"):
         Entities.save_document_checkpoint(document, expected_state={})
+
+
+def test_delete_collector_model_forms_handles_multi_model_project_and_category_secondary_forms(
+    monkeypatch,
+):
+    form_a = TestEntities.get("FORM", {"name": "Model A Form", "hash": "frmdel0a"})
+    form_b = TestEntities.get("FORM", {"name": "Shared Secondary Form", "hash": "frmdel0b"})
+    project_spec = {"name": "Multi Model Project", "hash": "prjdel00"}
+    model_a = TestEntities.get(
+        "MODEL_TASK", {"name": "Model A", "hash": "moddel0a", "project": project_spec}
+    )
+    model_b = TestEntities.get(
+        "MODEL_TASK", {"name": "Model B", "hash": "moddel0b", "project": project_spec}
+    )
+    category = TestEntities.get("CATEGORY", {"name": "Keeping Form B", "hash": "catdel0b"})
+    model_a.properties.form._value = form_a
+    model_a.db["form"] = form_a.key
+    model_b.properties.form._value = form_b
+    model_b.db["form"] = form_b.key
+    category.db["forms"] = [form_b.key]
+
+    class RawModel(dict):
+        def __init__(self, entity):
+            super().__init__(entity.db)
+            self.key = entity.key
+
+    monkeypatch.setattr(
+        "lagniappe.core.mutations.delete.database_get.form_users",
+        lambda *_forms: [RawModel(model_a), RawModel(model_b), RawModel(category)],
+    )
+
+    collector = DeleteCollector(Entities)
+    assert collector.model_forms(model_a, model_b) == [form_a]
+
+
+def test_delete_collector_page_tasks_touches_surviving_owners_and_deletes_moved_task_history(
+    monkeypatch,
+):
+    page = TestEntities.get("PAGE", {"name": "Deleted Page", "hash": "pgdel001"})
+    project = TestEntities.get("PROJECT", {"name": "Surviving Project", "hash": "prjdel01"})
+    linked_page = TestEntities.get("PAGE", {"name": "Linked Page", "hash": "pgdel002"})
+    task = TestEntities.get("TASK", {"name": "Moved Task", "hash": "tskdel01"})
+    task.properties.page._value = page
+    task.db["page"] = page.key
+    task.properties.project._value = project
+    task.db["project"] = project.key
+    task.properties.assigned_to._value = None
+    task.properties.linked_pages._value = [linked_page]
+    task.db["linked_pages"] = [linked_page.key]
+
+    moved_history = Entities.TASK_HISTORY(testing=True)
+    moved_history._key = "moved-history-key"
+    moved_history.kind = "task_history"
+    moved_history.created = datetime.now(UTC)
+    moved_history.task = task
+    moved_history.page = linked_page
+    moved_history.linked_pages = []
+
+    class RawRow(dict):
+        def __init__(self, entity):
+            super().__init__(entity.db)
+            self.key = entity.key
+
+    by_key = {task.key: task, moved_history.key: moved_history}
+    monkeypatch.setattr(
+        "lagniappe.core.mutations.delete.database_get.page_notes", lambda _page: []
+    )
+    monkeypatch.setattr(
+        "lagniappe.core.mutations.delete.database_get.page_files", lambda _key: []
+    )
+    monkeypatch.setattr(
+        "lagniappe.core.mutations.delete.database_get.task_files", lambda _key: []
+    )
+    monkeypatch.setattr(
+        "lagniappe.core.mutations.delete.database_get.page_tasks_with_history",
+        lambda _page: [RawRow(task)],
+    )
+    monkeypatch.setattr(
+        "lagniappe.core.mutations.delete.database_get.task_history",
+        lambda target: [RawRow(moved_history)] if target.key == task.key else [],
+    )
+    monkeypatch.setattr(
+        Entities,
+        "fetch",
+        lambda *items, request: [
+            by_key[getattr(item, "key", item)]
+            for item in items
+            if getattr(item, "key", item) in by_key
+        ],
+    )
+
+    plan = plan_mutation(MutationOperation.DELETE, page, registry=Entities)
+    deleted_keys = {
+        effect.entity.key
+        for effect in plan.effects
+        if effect.effect is MutationEffectType.DELETE
+    }
+    survivor_keys = {effect.entity.key for effect in _writes(plan)}
+
+    assert deleted_keys == {page.key, task.key, moved_history.key}
+    assert survivor_keys == {project.key, linked_page.key}
