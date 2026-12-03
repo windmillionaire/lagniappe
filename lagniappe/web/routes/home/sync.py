@@ -31,6 +31,10 @@ def _document_seed(entity):
     return document_seed(entity)
 
 
+def _document_fingerprint(entity) -> str | None:
+    return entity.properties.document.fingerprint
+
+
 @internal.route("/sync", methods=["POST"])
 @logged_in
 def sync() -> ResponseReturnValue:
@@ -66,26 +70,27 @@ def sync() -> ResponseReturnValue:
 
 
 def _sync_document(update, entity):
-    seed = _document_seed(entity)
-    documents.current_document_state(update["sync_id"], seed=seed)
+    durable_fingerprint = _document_fingerprint(entity)
     has_document_payload = any(
         update.get(name) is not None for name in ("update", "ydoc", "html")
     )
     if has_document_payload:
         acknowledgement = cache.apply_document_update(
             update["sync_id"],
-            seed=seed,
+            seed=lambda: _document_seed(entity),
             generation=update.get("generation"),
             revision=update.get("revision"),
             update=update.get("update"),
             ydoc=update.get("ydoc"),
             author=current_user.details,
+            reconcile=True,
+            durable_fingerprint=durable_fingerprint,
         )
     else:
         acknowledgement = {
             "generation": update.get("generation"),
             "revision": int(update.get("revision") or 0),
-            "fingerprint": seed.get("fingerprint"),
+            "fingerprint": durable_fingerprint,
             "checkpoint_accepted": False,
         }
 

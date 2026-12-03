@@ -1,7 +1,7 @@
 """Revisioned Redis state for collaborative documents and presence."""
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from typing import Literal, NotRequired, TypedDict, cast
+from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict, cast
 
 import hashlib
 import json
@@ -12,6 +12,16 @@ from redis import WatchError
 
 from .core import cache
 from .keys import Sync
+
+if TYPE_CHECKING:
+    from redis.client import Pipeline
+
+
+class _UnsetType:
+    pass
+
+
+_UNSET = _UnsetType()
 
 
 class DocumentSeed(TypedDict, total=False):
@@ -89,32 +99,70 @@ def document_write_lock(sync_id: str) -> Iterator[None]:
         yield
 
 
-def publish_document_checkpoint(sync_id: str, *, seed: DocumentSeed) -> DocumentState:
-    """Reconcile a committed checkpoint, retaining any uncheckpointed CRDT work."""
+def _resolve_seed(
+    seed: DocumentSeed | Callable[[], DocumentSeed],
+) -> Callable[[], DocumentSeed]:
+    if not callable(seed):
+        resolved = seed
+        return lambda: resolved
+    loaded: list[DocumentSeed] = []
+
+    def load() -> DocumentSeed:
+        if not loaded:
+            loaded.append(seed())
+        return loaded[0]
+
+    return load
+
+
+def _reconcile_state(state: DocumentState, seed: DocumentSeed) -> None:
     from lagniappe.core.tools.document_crdt import merge_documents
 
-    def transform(state):
-        state["ydoc"] = merge_documents(seed.get("ydoc"), state.get("ydoc"), *(item["update"] for item in state.get("updates", [])))
-        state["generation"] = str(uuid.uuid4())
-        state["revision"] = int(state["revision"]) + 1
-        state["base_revision"] = state["revision"]
-        state["fingerprint"] = seed.get("fingerprint")
-        state["markup"] = seed.get("markup")
-        state["updates"] = []
-        state["authors"] = {}
-        state["checkpoint_author_hash"] = None
+    state["ydoc"] = merge_documents(
+        seed.get("ydoc"),
+        state.get("ydoc"),
+        *(item["update"] for item in state.get("updates", [])),
+    )
+    state["generation"] = str(uuid.uuid4())
+    state["revision"] = int(state["revision"]) + 1
+    state["base_revision"] = state["revision"]
+    state["fingerprint"] = seed.get("fingerprint")
+    state["markup"] = seed.get("markup")
+    state["updates"] = []
+    state["authors"] = {}
+    state["checkpoint_author_hash"] = None
 
-    state, _result = _mutate(sync_id, seed, transform)
+
+def publish_document_checkpoint(sync_id: str, *, seed: DocumentSeed) -> DocumentState:
+    """Reconcile a committed checkpoint, retaining any uncheckpointed CRDT work."""
+    state, _result = _mutate(sync_id, seed, lambda current: _reconcile_state(current, seed))
     return state
 
 
 def current_document_state(
-    sync_id: str, *, seed: DocumentSeed, reconcile: bool = True
+    sync_id: str,
+    *,
+    seed: DocumentSeed | Callable[[], DocumentSeed],
+    reconcile: bool = True,
+    durable_fingerprint: str | None | _UnsetType = _UNSET,
 ) -> DocumentState:
     """Read under the write lock; only reconcile a freshly loaded durable seed."""
-    state = _read_document_state(sync_id, seed)
-    if reconcile and state.get("fingerprint") != seed.get("fingerprint") and seed.get("ydoc"):
-        state = publish_document_checkpoint(sync_id, seed=seed)
+    load_seed = _resolve_seed(seed)
+    expected_fingerprint = (
+        seed.get("fingerprint")
+        if durable_fingerprint is _UNSET and not callable(seed)
+        else durable_fingerprint
+    )
+    state = _read_document_state(sync_id, load_seed)
+    if reconcile:
+        if expected_fingerprint is _UNSET:
+            loaded = load_seed()
+            if state.get("fingerprint") != loaded.get("fingerprint") and loaded.get("ydoc"):
+                state = publish_document_checkpoint(sync_id, seed=loaded)
+        elif state.get("fingerprint") != expected_fingerprint:
+            loaded = load_seed()
+            if loaded.get("ydoc"):
+                state = publish_document_checkpoint(sync_id, seed=loaded)
     return state
 
 
@@ -155,17 +203,37 @@ def _author_projection(author: object) -> DocumentAuthor | None:
 
 
 def _mutate[T](
-    sync_id: str, seed: DocumentSeed, transform: Callable[[DocumentState], T]
+    sync_id: str,
+    seed: DocumentSeed | Callable[[], DocumentSeed],
+    transform: Callable[[DocumentState], T],
+    *,
+    reconcile: bool = False,
+    durable_fingerprint: str | None | _UnsetType = _UNSET,
 ) -> tuple[DocumentState, T]:
     """Apply ``transform`` under an isolated optimistic document transaction."""
     document_key = Sync.DOCUMENTS.key(sync_id)
+    load_seed = _resolve_seed(seed)
+    expected_fingerprint = (
+        seed.get("fingerprint")
+        if durable_fingerprint is _UNSET and not callable(seed)
+        else durable_fingerprint
+    )
     for _attempt in range(MAX_TRANSACTION_ATTEMPTS):
         with cache.redis.pipeline() as pipe:
             try:
                 pipe.watch(document_key)
                 state = cast(DocumentState | None, _decode(pipe.get(document_key)))  # The document key stores this schema.
                 if state is None:
-                    state = _new_state(seed)
+                    state = _new_state(load_seed())
+                elif reconcile:
+                    if expected_fingerprint is _UNSET:
+                        loaded = load_seed()
+                        if state.get("fingerprint") != loaded.get("fingerprint") and loaded.get("ydoc"):
+                            _reconcile_state(state, loaded)
+                    elif state.get("fingerprint") != expected_fingerprint:
+                        loaded = load_seed()
+                        if loaded.get("ydoc"):
+                            _reconcile_state(state, loaded)
                 result = transform(state)
                 pipe.multi()
                 pipe.set(
@@ -202,7 +270,7 @@ def _read_document_state(
     return state
 
 
-def _presence_payload(client_id, user):
+def _presence_payload(client_id: str, user: Mapping[str, object]) -> str:
     return json.dumps(
         {**dict(user or {}), "client_id": client_id},
         separators=(",", ":"),
@@ -210,35 +278,70 @@ def _presence_payload(client_id, user):
     )
 
 
-def _register_presence(sync_id, client_id, user):
+def _queue_presence_commands(
+    pipe: Pipeline, sync_id: str, client_id: str, self_payload: str
+) -> None:
     presence_key = Sync.PRESENCE.key(sync_id)
-    with cache.pipeline() as pipe:
-        pipe.sadd(presence_key, client_id)
-        pipe.expire(presence_key, DOCUMENT_TTL_SECONDS)
-        pipe.hset(
-            Sync.CLIENTS.value,
-            client_id,
-            _presence_payload(client_id, user),
-        )
-        pipe.hexpire(
-            Sync.CLIENTS.value,
-            PRESENCE_TTL_SECONDS,
-            client_id,
-        )
-        pipe.smembers(presence_key)
-        client_ids = pipe.execute()[-1]
+    pipe.sadd(presence_key, client_id)
+    pipe.expire(presence_key, DOCUMENT_TTL_SECONDS)
+    pipe.hset(Sync.CLIENTS.value, client_id, self_payload)
+    pipe.hexpire(Sync.CLIENTS.value, PRESENCE_TTL_SECONDS, client_id)
+    pipe.smembers(presence_key)
 
+
+def _finalize_presence(
+    client_id: str,
+    self_payload: str,
+    raw_members: Iterable[bytes | str],
+) -> tuple[list[PresentReader], str]:
     client_ids = sorted(
         value.decode("utf-8") if isinstance(value, bytes) else str(value)
-        for value in client_ids
+        for value in raw_members
     )
-    raw_users = cache.hmget(Sync.CLIENTS.value, client_ids) if client_ids else []
-    users = [json.loads(value) for value in raw_users if value]
+    other_ids = [member for member in client_ids if member != client_id]
+    raw_others = cache.hmget(Sync.CLIENTS.value, other_ids) if other_ids else []
+    users = [json.loads(value) for value in raw_others if value]
+    if client_id in client_ids:
+        users.append(json.loads(self_payload))
     users.sort(key=lambda value: value.get("client_id", ""))
     digest = hashlib.sha256(
         json.dumps(users, separators=(",", ":"), sort_keys=True).encode("utf-8")
     ).hexdigest()
     return users, digest
+
+
+def _register_presence(
+    sync_id: str, client_id: str, user: Mapping[str, object]
+) -> tuple[list[PresentReader], str]:
+    self_payload = _presence_payload(client_id, user)
+    with cache.pipeline() as pipe:
+        _queue_presence_commands(pipe, sync_id, client_id, self_payload)
+        client_ids = pipe.execute()[-1]
+    return _finalize_presence(client_id, self_payload, client_ids)
+
+
+def _poll_state_and_presence(
+    sync_id: str,
+    seed: DocumentSeed | Callable[[], DocumentSeed],
+    client_id: str,
+    user: Mapping[str, object],
+) -> tuple[DocumentState, list[PresentReader], str]:
+    document_key = Sync.DOCUMENTS.key(sync_id)
+    self_payload = _presence_payload(client_id, user)
+    with cache.pipeline() as pipe:
+        pipe.getex(document_key, ex=DOCUMENT_TTL_SECONDS)
+        _queue_presence_commands(pipe, sync_id, client_id, self_payload)
+        results = pipe.execute()
+
+    state = cast(DocumentState | None, _decode(results[0]))
+    if state is None:
+        # Load durable assets outside WATCH, once even if initialization retries.
+        # _mutate rechecks Redis so a concurrent generation wins over this seed.
+        resolved_seed = seed() if callable(seed) else seed
+        state, _result = _mutate(sync_id, resolved_seed, lambda current: None)
+
+    users, digest = _finalize_presence(client_id, self_payload, results[-1])
+    return state, users, digest
 
 
 def poll_document(
@@ -252,9 +355,9 @@ def poll_document(
     presence_digest: str | None = None,
 ) -> DocumentPoll:
     """Return changes after ``revision``; ``seed`` may be a lazy fallback factory."""
-    state = _read_document_state(sync_id, seed)
-    users, current_presence_digest = _register_presence(
+    state, users, current_presence_digest = _poll_state_and_presence(
         sync_id,
+        seed,
         client_id,
         user,
     )
@@ -312,12 +415,14 @@ def poll_document(
 def apply_document_update(
     sync_id: str,
     *,
-    seed: DocumentSeed,
+    seed: DocumentSeed | Callable[[], DocumentSeed],
     generation: str | None = None,
     revision: int | None = None,
     update: str | None = None,
     ydoc: str | None = None,
     author: Mapping[str, object] | None = None,
+    reconcile: bool = False,
+    durable_fingerprint: str | None | _UnsetType = _UNSET,
 ) -> DocumentAcknowledgement:
     """Append one Yjs update and compact only from a current client."""
     projected_author = _author_projection(author)
@@ -371,7 +476,16 @@ def apply_document_update(
             "checkpoint_accepted": bool(current_client and ydoc),
         }
 
-    _state, result = _mutate(sync_id, seed, transform)
+    if reconcile:
+        _state, result = _mutate(
+            sync_id,
+            seed,
+            transform,
+            reconcile=True,
+            durable_fingerprint=durable_fingerprint,
+        )
+    else:
+        _state, result = _mutate(sync_id, seed, transform)
     return result
 
 
