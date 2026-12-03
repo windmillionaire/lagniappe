@@ -95,8 +95,16 @@ def prepare_form_states(
         if isinstance(key, str) and key not in keys:
             keys.append(key)
     statuses = g.setdefault("autofill_bootstrap_statuses", {})
+    jobs = g.setdefault("autofill_bootstrap_jobs", {})
     for index in range(0, len(keys), 50):
-        statuses.update({status["key"]: status for status in DeferredJobs.statuses(keys[index:index + 50], user)})
+        statuses.update(
+            {
+                status["key"]: status
+                for status in DeferredJobs.statuses(
+                    keys[index : index + 50], user, jobs_out=jobs
+                )
+            }
+        )
 
 
 def form_state(
@@ -119,8 +127,15 @@ def form_state(
     key = descriptor.get("operation") if descriptor else last_job.get("key") if isinstance(last_job, dict) else None
     if not isinstance(key, str):
         key = None
+    bootstrap_jobs = g.setdefault("autofill_bootstrap_jobs", {})
     cached_status = g.get("autofill_bootstrap_statuses", {}).get(key)
-    statuses = [dict(cached_status)] if cached_status else DeferredJobs.statuses([key], user) if key else []
+    statuses = (
+        [dict(cached_status)]
+        if cached_status
+        else DeferredJobs.statuses([key], user, jobs_out=bootstrap_jobs)
+        if key
+        else []
+    )
     status = dict(statuses[0]) if statuses else None
     if status and descriptor:
         status.update(scope=descriptor["scope"], blocks_edit=descriptor.get("blocks_edit", False))
@@ -130,7 +145,11 @@ def form_state(
     stale_autofill = False
     if (status and status["type"] == "autofill" and status["status"] == "succeeded"
             and not any(candidate["operation"] == key for candidate in reviews)):
-        job = Entities.fetch_one(key, request=Fetch.direct())
+        job = (
+            bootstrap_jobs[key]
+            if key and key in bootstrap_jobs
+            else Entities.fetch_one(key, request=Fetch.direct())
+        )
         if isinstance(job, Entities.DEFERRED_JOB) and ((job.parameters or {}).get("mode") != "revise" or (job.actor is not None and job.actor.key == user.key)):
             snapshot = (job.parameters or {}).get("snapshot")
             stale_autofill = bool(snapshot) and (not isinstance(snapshot, dict) or not review.snapshot_matches_form(snapshot, entity))
@@ -145,7 +164,11 @@ def form_state(
     if status and status["type"] == "autofill":
         result["cancel_url"] = url_for("tools.cancel_generation", job_key=key)
         if status["status"] in {"failed", "cancelled"}:
-            job = Entities.fetch_one(key, request=Fetch.direct())
+            job = (
+                bootstrap_jobs[key]
+                if key and key in bootstrap_jobs
+                else Entities.fetch_one(key, request=Fetch.direct())
+            )
             if isinstance(job, Entities.DEFERRED_JOB) and job.actor is not None and job.actor.key == user.key and (job.parameters or {}).get("mode") != "revise":
                 result["retry_operation"] = key
     cache[cache_key] = result

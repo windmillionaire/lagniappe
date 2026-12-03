@@ -148,3 +148,43 @@ def test_sync_document_skips_eager_seed_on_warm_edit_and_touch_parent_only(monke
         "entity_touched": True,
     }
     assert advanced == [entity]
+
+
+@pytest.mark.http
+def test_document_ai_lock_is_memoized_per_request_and_auto_execute_checks_user_first(
+    monkeypatch,
+):
+    from lagniappe.core.tools.ai import auto_execute
+    from lagniappe.web import app, deferred_document_ai
+
+    lock_calls = []
+
+    def fake_active_lock(entity, *, scope):
+        lock_calls.append((entity.urlsafe_key, scope))
+        return None
+
+    monkeypatch.setattr(
+        deferred_document_ai, "active_deferred_job_lock", fake_active_lock
+    )
+    entity = SimpleNamespace(urlsafe_key="page-memo-1", allowed=lambda _a, user=None: True)
+    user = SimpleNamespace(
+        is_authenticated=True,
+        is_active=True,
+        is_public=False,
+        allow_auto_execute=False,
+        access=lambda _required: False,
+    )
+
+    with app.test_request_context("/pages/page-memo-1", method="GET"):
+        assert deferred_document_ai.document_ai_fingerprint(entity) == ""
+        assert deferred_document_ai.active_operation(entity, user) is None
+
+    assert lock_calls == [("page-memo-1", deferred_document_ai.DOCUMENT_AI_LOCK_SCOPE)]
+
+    monkeypatch.setattr(
+        auto_execute,
+        "site_auto_execute_enabled",
+        lambda **_kwargs: pytest.fail("Should not read site/ai when user flag is False"),
+    )
+    assert auto_execute.user_auto_execute_enabled(user) is False
+    assert auto_execute.can_auto_execute_onsite_plan(user) is False

@@ -566,7 +566,14 @@ class DeferredJobService(DeferredJobDispatch, DeferredJobRecovery, DeferredJobRu
         Entities.save(notification)
         return True
 
-    def statuses(self, job_keys: Iterable[str] | None, actor: User, *, now: datetime | None = None) -> list[JobStatus]:
+    def statuses(
+        self,
+        job_keys: Iterable[str] | None,
+        actor: User,
+        *,
+        now: datetime | None = None,
+        jobs_out: dict[str, DeferredJob] | None = None,
+    ) -> list[JobStatus]:
         """Project a bounded owner-safe status list for browser reconciliation."""
         actor_key = getattr(actor, "urlsafe_key", None)
         keys = list(dict.fromkeys(str(key) for key in (job_keys or ()) if key))
@@ -582,6 +589,8 @@ class DeferredJobService(DeferredJobDispatch, DeferredJobRecovery, DeferredJobRu
             owner = bool(actor_key and owner_key == actor_key)
             if not owner and not self.adapter(job.job_type).can_view_status(job, actor):
                 continue
+            if jobs_out is not None and job.urlsafe_key:
+                jobs_out[job.urlsafe_key] = job
             projection = _status_projection(job, now=_utc(now))
             if job.job_type == "autofill":
                 projection["can_cancel"] = not projection["terminal"] and (

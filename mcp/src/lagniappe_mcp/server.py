@@ -267,6 +267,7 @@ class _ToolMetadata:
     digest: str
     discovery: JsonObject
     tools: dict[str, ToolDefinition]
+    published_json: str
 
 
 @dataclass
@@ -301,22 +302,47 @@ class HostedAdapter(LagniappeAdapter):
                     if cached is None:
                         await self._load_tools()
                         if rest.metadata_verified and self.discovery is not None:
-                            cache.entries[execute] = _ToolMetadata(digest, self.discovery, self.tools.copy())
+                            published = self._published_metadata()
+                            self._screen_metadata(
+                                self.config.api_key,
+                                getattr(rest.client, "workload_token", None),
+                                published=published,
+                            )
+                            published_json = json.dumps(published, separators=(",", ":"))
+                            cache.entries[execute] = _ToolMetadata(
+                                digest,
+                                self.discovery,
+                                self.tools.copy(),
+                                published_json,
+                            )
             if cached is not None:
                 self.discovery = cached.discovery
                 self.tools = cached.tools.copy()
-                self._screen_metadata(self.config.api_key, getattr(rest.client, "workload_token", None))
+                self._screen_metadata(
+                    self.config.api_key,
+                    getattr(rest.client, "workload_token", None),
+                    published=cached.published_json,
+                )
         self._remote_initialized = True
 
-    def _screen_metadata(self, *bearers: str | None) -> None:
-        published = [
+    def _published_metadata(self) -> list[dict[str, object]]:
+        return [
             tool.as_mcp_tool().model_dump(by_alias=True, exclude_none=True)
             for tool in self.tools.values()
         ]
-        for bearer in bearers:
-            if bearer:
-                _reject_private_model_data(self.actor, bearer=bearer)
-                _reject_private_model_data(published, bearer=bearer)
+
+    def _screen_metadata(
+        self,
+        *bearers: str | None,
+        published: object | None = None,
+    ) -> None:
+        active_bearers = [bearer for bearer in bearers if bearer]
+        if not active_bearers:
+            return
+        screened = self._published_metadata() if published is None else published
+        for bearer in active_bearers:
+            _reject_private_model_data(self.actor, bearer=bearer)
+            _reject_private_model_data(screened, bearer=bearer)
 
     async def _load_tools(self) -> None:
         await super().initialize()

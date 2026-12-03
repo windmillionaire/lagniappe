@@ -29,7 +29,7 @@ from lagniappe.core.tools.ai.observability import (
 )
 from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
 from lagniappe.web import responses
-from lagniappe.web.auth import permission
+from lagniappe.web.auth import load_session_user_root, permission
 
 from . import analytics
 
@@ -525,18 +525,19 @@ def track() -> ResponseReturnValue:
 
     data = request.get_json(silent=True) or {}
     action = data.get("action") or "view"
+    user = load_session_user_root()
     if action in ("view", "public_view") and getattr(
-        current_user, "is_admin", getattr(current_user, "is_owner", False)
+        user, "is_admin", getattr(user, "is_owner", False)
     ):
         return responses.ok()
 
-    if getattr(current_user, "is_authenticated", False):
+    if getattr(user, "is_authenticated", False):
         data.update(
             {
-                "user_key": getattr(current_user, "urlsafe_key", ""),
-                "user_hash": getattr(current_user, "hash", ""),
-                "user_name": getattr(current_user, "name", ""),
-                "user_email": getattr(current_user, "email", ""),
+                "user_key": getattr(user, "urlsafe_key", ""),
+                "user_hash": getattr(user, "hash", ""),
+                "user_name": getattr(user, "name", ""),
+                "user_email": getattr(user, "email", ""),
             }
         )
 

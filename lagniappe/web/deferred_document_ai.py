@@ -11,7 +11,7 @@ if TYPE_CHECKING:
 
 from uuid import uuid4
 
-from flask import url_for
+from flask import g, has_request_context, url_for
 
 from lagniappe.core import exceptions
 from lagniappe.core.definitions import Action, DeferredJobSpec, DeferredJobType
@@ -37,6 +37,16 @@ def _enrich_status(status: dict[str, object]) -> dict[str, object]:
     return enriched
 
 
+def _active_lock(entity: Entity):
+    if not has_request_context():
+        return active_deferred_job_lock(entity, scope=DOCUMENT_AI_LOCK_SCOPE)
+    cache = g.setdefault("_document_ai_locks", {})
+    cache_key = entity.urlsafe_key
+    if cache_key not in cache:
+        cache[cache_key] = active_deferred_job_lock(entity, scope=DOCUMENT_AI_LOCK_SCOPE)
+    return cache[cache_key]
+
+
 def active_operation(
     entity: Entity | None, user: models.User | None
 ) -> dict[str, object] | None:
@@ -45,7 +55,7 @@ def active_operation(
         return None
     if not entity.allowed(Action.EDIT, user=user):
         return None
-    active = active_deferred_job_lock(entity, scope=DOCUMENT_AI_LOCK_SCOPE)
+    active = _active_lock(entity)
     if active is None:
         return None
     _, job = active
@@ -62,7 +72,7 @@ def document_ai_fingerprint(entity: Entity | None) -> str:
     """Include active document-AI job state in page/project ETags."""
     if entity is None:
         return ""
-    active = active_deferred_job_lock(entity, scope=DOCUMENT_AI_LOCK_SCOPE)
+    active = _active_lock(entity)
     if active is None:
         return ""
     _, job = active
@@ -114,6 +124,8 @@ def start_document_ai_job(
     )
 
     try:
+        if has_request_context():
+            g.get("_document_ai_locks", {}).pop(entity.urlsafe_key, None)
         job, notification = DeferredJobs.start(
             DeferredJobSpec(
                 job_type=DeferredJobType.DOCUMENT_AI,

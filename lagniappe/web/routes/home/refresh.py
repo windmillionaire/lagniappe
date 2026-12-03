@@ -7,10 +7,12 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from flask.typing import ResponseReturnValue
 
-from flask import get_template_attribute, request
+from flask import g, get_template_attribute, request
 
 from lagniappe.core import exceptions
+from lagniappe.core.tools.database import utility as database_utility
 from lagniappe.core.tools.polling.refresh import (
+    FINGERPRINTED_INDEXES,
     MAX_REFRESH_ROWS,
     RefreshFallback,
     load_refresh_collection,
@@ -86,8 +88,38 @@ def _refresh_target(view, target, refresh_view):
     }
 
 
+def _refresh_context():
+    """Share bounded refresh view entity and revision keys with session auth."""
+    payload = request.get_json(silent=True) or {}
+    view = payload.get("view") if isinstance(payload, dict) else None
+    targets = payload.get("targets") if isinstance(payload, dict) else None
+    if not isinstance(view, dict):
+        return {}
+
+    context: dict[str, object] = {}
+    key = view.get("key")
+    paths: list[str] = []
+    if isinstance(key, str) and key:
+        context["context_entity_keys"] = (key,)
+        if isinstance(targets, list) and any(
+            isinstance(target, dict) and target.get("id") == "tasks"
+            for target in targets
+        ):
+            paths.append("/tasks/index")
+    else:
+        view_index = view.get("index")
+        if isinstance(view_index, str) and view_index in FINGERPRINTED_INDEXES:
+            paths.append(f"/{view_index}/index")
+
+    if paths:
+        context["context_keys"] = tuple(
+            set(database_utility.site_fingerprint_keys(paths).values())
+        )
+    return context
+
+
 @internal.route("/refresh", methods=["POST"])
-@logged_in
+@logged_in(context=_refresh_context)
 def refresh() -> ResponseReturnValue:
     """Return permission-checked row deltas for supported mounted collections."""
     payload = request.get_json(silent=True) or {}
@@ -101,7 +133,12 @@ def refresh() -> ResponseReturnValue:
         return responses.error("Invalid refresh targets.")
 
     try:
-        refresh_view = load_refresh_view(view, authenticated_user())
+        refresh_view = load_refresh_view(
+            view,
+            authenticated_user(),
+            context_entities=g.get("request_context_entities"),
+            context_records=g.get("request_context_records"),
+        )
     except RefreshFallback:
         return responses.json_response(
             {"targets": [_fallback(target) for target in targets]}

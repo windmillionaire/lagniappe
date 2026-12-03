@@ -17,6 +17,7 @@ from lagniappe.core.properties.notification_aggregate import counts as aggregate
 from lagniappe.core.tools import cache, collaboration
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.database import notifications as database_notifications
+from lagniappe.core.tools.database import site as database_site
 from lagniappe.core.tools.notifications import service as notification_service
 from lagniappe.core.tools.polling.projections import (
     render_operation_statuses,
@@ -42,15 +43,31 @@ def _home_poll_channels(kind: str | None) -> tuple[str, ...]:
     )
 
 
+def _home_context_keys():
+    keys = list(home_ai_context_keys())
+    if not request.if_none_match:
+        starter_key = database_site.key("starter-templates")
+        g.home_starter_templates_key = starter_key
+        keys.append(starter_key)
+    return tuple(keys)
+
+
 @home.route("/")
 @home_permission(
     anonymous_endpoint="home.public_directory", poll_channels=_home_poll_channels,
-    context_keys=home_ai_context_keys,
+    context_keys=_home_context_keys,
 )
 def home_page(*, poll_revisions: dict[str, str]) -> ResponseReturnValue:
     user = authenticated_user()
     home = Entities.HOME(user=user)
-    starter_welcome = starter_templates.starter_welcome_context(user)
+    starter_key = g.get("home_starter_templates_key")
+    records = g.get("request_context_records")
+    if starter_key is not None and records is not None:
+        starter_welcome = starter_templates.starter_welcome_context(
+            user, marker=records.get(starter_key)
+        )
+    else:
+        starter_welcome = starter_templates.starter_welcome_context(user)
     return responses.home_page(
         home, poll_revisions, starter_welcome=starter_welcome
     )

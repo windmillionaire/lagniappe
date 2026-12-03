@@ -171,17 +171,22 @@ def notification_item(notification: models.Notification) -> str:
 
 
 def index(name: str, index: Index | Entity, **context: object) -> tuple[str, int]:
-    fingerprint = (
-        database_utility.site_fingerprint(f"/{name}/index")
-        if name in {"forms", "tasks", "users"}
-        else None
-    )
+    path = f"/{name}/index"
+    cached_fingerprints = g.get("_site_fingerprints")
+    if name in {"forms", "tasks", "users"}:
+        fingerprint = (
+            cached_fingerprints[path]
+            if isinstance(cached_fingerprints, dict) and path in cached_fingerprints
+            else database_utility.site_fingerprint(path)
+        )
+    else:
+        fingerprint = None
     poll_channel = "categories" if name == "categories" else name
     poll_revision = (
         channel_revision(
             poll_channel,
             auth.authenticated_user(),
-            site_fingerprints={f"/{name}/index": fingerprint},
+            site_fingerprints={path: fingerprint},
         )
         if fingerprint
         else channel_revisions((poll_channel,), auth.authenticated_user())[poll_channel]

@@ -251,6 +251,50 @@ def test_google_provider_enabled_reads_live_provider_state():
         )
 
 
+def test_google_provider_enabled_caches_default_calls_and_does_not_cache_errors(
+    monkeypatch,
+):
+    identity_platform.clear_google_provider_cache()
+    responses = [
+        FakeResponse({"enabled": True}),
+        FakeResponse({"enabled": False}),
+    ]
+    calls = []
+    clock = [100.0]
+
+    class CountingSession:
+        def get(self, url, **kwargs):
+            calls.append(url)
+            if not responses:
+                raise identity_platform.http_requests.Timeout("timed out")
+            return responses.pop(0)
+
+    monkeypatch.setattr(identity_platform.http_requests, "Session", CountingSession)
+    monkeypatch.setattr(identity_platform.time, "monotonic", lambda: clock[0])
+    from lagniappe import CONFIG
+
+    monkeypatch.setattr(CONFIG, "GOOGLE_CLOUD_PROJECT", "cache-project")
+    monkeypatch.setattr(CONFIG, "google_access_token", lambda: "token-1")
+
+    assert identity_platform.google_provider_enabled() is True
+    assert identity_platform.google_provider_enabled() is True
+    assert len(calls) == 1
+
+    # Advance past TTL -> refreshes cleanly.
+    clock[0] += identity_platform.GOOGLE_PROVIDER_CACHE_TTL_SECONDS + 1.0
+    assert identity_platform.google_provider_enabled() is False
+    assert len(calls) == 2
+
+    # Advance past TTL and hit an error -> does not cache the failure.
+    clock[0] += identity_platform.GOOGLE_PROVIDER_CACHE_TTL_SECONDS + 1.0
+    with pytest.raises(identity_platform.IdentityPlatformError, match="lookup failed"):
+        identity_platform.google_provider_enabled()
+    responses.append(FakeResponse({"enabled": True}))
+    assert identity_platform.google_provider_enabled() is True
+    assert len(calls) == 4
+    identity_platform.clear_google_provider_cache()
+
+
 def test_generate_email_action_code_returns_provider_code_without_sending():
     session = FakeSession([FakeResponse({"oobCode": "reset-code"})])
 

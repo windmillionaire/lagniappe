@@ -1,6 +1,6 @@
 """Remote MCP OAuth service, using opaque secrets and current User permissions."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 import base64
 from datetime import datetime, timedelta, UTC
 import hashlib
@@ -606,24 +606,58 @@ def revoke_token(token: str, client_id: str) -> None:
     store.atomic(transition)
 
 
+def _format_grant_status(
+    grant: dict[str, object] | None,
+    user: User,
+    now: datetime,
+    config: Mapping[str, object],
+) -> Mapping[str, object]:
+    if not grant or grant.get("user") != user.key:
+        return {"active": False}
+    return {
+        "active": _live(grant, now) and _bound(grant, config),
+        "issued_at": grant["issued_at"],
+        "expires_at": grant["expires_at"],
+    }
+
+
 def connection_status(user: User, *, client_id: str | None = None, revoke: bool = False, now: datetime | None = None) -> Mapping[str, object]:
     config = settings()
     client_id = client_id or CLIENT_ID
     if not client_allowed(client_id):
         raise OAuthError("invalid_client")
     name, now = _grant_name(user, client_id), _now(now)
+    if not revoke:
+        return _format_grant_status(store.read(name), user, now, config)
 
     def transition(records):
         grant = records.get(name)
         if not grant or grant.get("user") != user.key:
             return {"active": False}
-        if revoke:
-            grant = {**grant, "revoked": True}
-            records.put(name, grant)
-        return {
-            "active": _live(grant, now) and _bound(grant, config),
-            "issued_at": grant["issued_at"],
-            "expires_at": grant["expires_at"],
-        }
+        grant = {**grant, "revoked": True}
+        records.put(name, grant)
+        return _format_grant_status(grant, user, now, config)
 
     return store.atomic(transition)
+
+
+def connection_statuses(
+    user: User,
+    client_ids: Iterable[str],
+    *,
+    now: datetime | None = None,
+) -> dict[str, Mapping[str, object]]:
+    config = settings()
+    ordered = list(dict.fromkeys(client_ids))
+    for client_id in ordered:
+        if not client_allowed(client_id):
+            raise OAuthError("invalid_client")
+    if not ordered:
+        return {}
+    now = _now(now)
+    names = {client_id: _grant_name(user, client_id) for client_id in ordered}
+    grants = store.read_many(names.values())
+    return {
+        client_id: _format_grant_status(grants.get(name), user, now, config)
+        for client_id, name in names.items()
+    }

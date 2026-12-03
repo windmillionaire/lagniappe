@@ -1,6 +1,6 @@
 """Digest-addressed OAuth records; all multi-record transitions are atomic."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 
 from google.cloud.datastore import Entity as DatastoreEntity, Key
 from google.cloud.datastore.transaction import Transaction
@@ -38,6 +38,19 @@ def atomic[R](operation: Callable[[Records], R]) -> R:
 
 def read(name: str) -> DatastoreEntity | None:
     return Records().get(name)
+
+
+def read_many(names: Iterable[str]) -> dict[str, DatastoreEntity]:
+    ordered = list(dict.fromkeys(names))
+    if not ordered:
+        return {}
+    keys = [create_named_key("mcp_oauth", name) for name in ordered]
+    by_key = {row.key: row for row in DATA.datastore.get_multi(keys)}
+    return {
+        name: by_key[key]
+        for name, key in zip(ordered, keys, strict=True)
+        if key in by_key
+    }
 
 
 def read_grant_and_user(

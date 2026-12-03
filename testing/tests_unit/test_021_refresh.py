@@ -719,3 +719,29 @@ def test_user_index_revision_refreshes_user_fields_with_unchanged_page_fingerpri
     fetch.assert_not_called()
     assert unchanged.order == (page.urlsafe_key,)
     assert unchanged.upsert == unchanged.remove == ()
+
+
+@pytest.mark.unit
+def test_user_index_refresh_skips_unused_cache_and_form_reads(monkeypatch):
+    modified = datetime(2026, 1, 1, tzinfo=UTC)
+    page = TestEntities.get("PAGE", {
+        "name": "User Page", "hash": "skip-profile-page", "modified": modified,
+        "user": {"name": "Member", "hash": "skip-profile-user", "modified": modified},
+    })
+    page.user.allowed = lambda *_args, **_kwargs: True
+    monkeypatch.setattr(
+        "lagniappe.core.tools.polling.refresh._load_cached_details",
+        lambda *_args, **_kwargs: pytest.fail("user-index refresh should skip Redis cache read"),
+    )
+    monkeypatch.setattr(
+        "lagniappe.core.tools.polling.refresh._form_versions",
+        lambda *_args, **_kwargs: pytest.fail("user-index refresh should skip form-version reads"),
+    )
+    with patch.object(Entities, "fetch", return_value=[page]) as fetch:
+        delta = resolve_refresh_delta(
+            RefreshCollection("user-index", None, (page,)),
+            [_manifest(page)],
+            _viewer(),
+        )
+    fetch.assert_called_once()
+    assert delta.upsert == (page,)

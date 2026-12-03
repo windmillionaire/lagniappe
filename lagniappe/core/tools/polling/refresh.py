@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
+    from google.cloud.datastore import Entity as DatastoreEntity, Key
     from lagniappe.core.entities.entity import Entity
     from lagniappe.core.entities.user import User
     from lagniappe.core.entities.page import Page
@@ -77,7 +78,13 @@ def _view_entity(view):
     return Entities.fetch_one(key, request=Fetch.direct())
 
 
-def load_refresh_view(view: object, user: User | None = None) -> RefreshView:
+def load_refresh_view(
+    view: object,
+    user: User | None = None,
+    *,
+    context_entities: Mapping[str, Entity] | None = None,
+    context_records: Mapping[Key, DatastoreEntity] | None = None,
+) -> RefreshView:
     """Resolve a refresh view once, before any collection membership queries."""
     if not isinstance(view, dict):
         raise RefreshFallback("Unsupported refresh view")
@@ -85,7 +92,16 @@ def load_refresh_view(view: object, user: User | None = None) -> RefreshView:
     key = view.get("key")
     authorization = getattr(user, "authorization_fingerprint", None)
     reauthorize = authorization is not None and view.get("authorization") != authorization
-    entity = _view_entity(view)
+    entity = (
+        context_entities[key]
+        if context_entities is not None and isinstance(key, str) and key in context_entities
+        else _view_entity(view)
+    )
+    fingerprint_loader = (
+        (lambda paths: database_utility.site_fingerprints(paths, records=context_records))
+        if context_records is not None
+        else None
+    )
     if isinstance(key, str) and key and entity is None:
         raise RefreshFallback("Refresh view no longer exists")
     if entity is not None:
@@ -97,7 +113,13 @@ def load_refresh_view(view: object, user: User | None = None) -> RefreshView:
             entity, getattr(entity, "fingerprint", None),
             reauthorize=reauthorize, authorization=authorization,
             collection_revision=(
-                channel_revisions(("tasks",), user)["tasks"]
+                (
+                    channel_revisions(
+                        ("tasks",), user, fingerprint_loader=fingerprint_loader
+                    )
+                    if fingerprint_loader is not None
+                    else channel_revisions(("tasks",), user)
+                )["tasks"]
                 if isinstance(entity, Entities.PAGE) and user is not None else None
             ),
         )
@@ -107,11 +129,26 @@ def load_refresh_view(view: object, user: User | None = None) -> RefreshView:
         return RefreshView(None, None, reauthorize, authorization)
     if view_index == "tasks" and user is not None:
         return RefreshView(
-            None, channel_revisions(("tasks",), user)["tasks"], reauthorize, authorization,
+            None,
+            (
+                channel_revisions(
+                    ("tasks",), user, fingerprint_loader=fingerprint_loader
+                )
+                if fingerprint_loader is not None
+                else channel_revisions(("tasks",), user)
+            )["tasks"],
+            reauthorize,
+            authorization,
         )
+    path = f"/{view_index}/index"
+    site_fp = (
+        fingerprint_loader((path,)).get(path)
+        if fingerprint_loader is not None
+        else database_utility.site_fingerprint(path)
+    )
     return RefreshView(
         None,
-        database_utility.site_fingerprint(f"/{view_index}/index"),
+        site_fp,
         reauthorize, authorization,
     )
 
@@ -293,29 +330,31 @@ def resolve_refresh_delta(collection: RefreshCollection, rows: object, user: Use
         if collection.kind in {"page-index", "filtered-page-index", "user-index"}
         else "task"
     )
-    try:
-        details = _load_cached_details([h for h in hashes.values() if h])
-        form_versions = _form_versions(roots, hashes, details)
-    except Exception as error:
-        exceptions.capture(error, context={"operation": "refresh-fingerprints"})
-        details = {}
-        form_versions = {}
-
     # User account columns can change without changing their Page fingerprint.
     refresh_users = collection.kind == "user-index" and collection.roots is not None
-    changed_keys = {
-        key
-        for key, root in roots.items()
-        if refresh_users
-        or not hashes[key]
-        or key not in client
-        or client[key] != (
-            hashes[key], _cached_fingerprint(
-                key, kind, details.get(hashes[key] or "", {}), root,
-                form_version=form_versions.get(key),
+    if refresh_users:
+        changed_keys = set(roots)
+    else:
+        try:
+            details = _load_cached_details([h for h in hashes.values() if h])
+            form_versions = _form_versions(roots, hashes, details)
+        except Exception as error:
+            exceptions.capture(error, context={"operation": "refresh-fingerprints"})
+            details = {}
+            form_versions = {}
+
+        changed_keys = {
+            key
+            for key, root in roots.items()
+            if not hashes[key]
+            or key not in client
+            or client[key] != (
+                hashes[key], _cached_fingerprint(
+                    key, kind, details.get(hashes[key] or "", {}), root,
+                    form_version=form_versions.get(key),
+                )
             )
-        )
-    }
+        }
     candidates = [
         root if root is not None else key
         for key, root in roots.items()

@@ -58,12 +58,12 @@ def experiments_execution_allowed(
 def user_auto_execute_enabled(user: object, *, config: object = CONFIG) -> bool:
     """Return True when both site policy and this non-public user allow auto-execution."""
     return bool(
-        site_auto_execute_enabled(config=config)
-        and user
+        user
         and getattr(user, "is_authenticated", False)
         and getattr(user, "is_active", True)
         and not getattr(user, "is_public", False)
         and getattr(user, "allow_auto_execute", False)
+        and site_auto_execute_enabled(config=config)
     )
 
 
@@ -91,15 +91,16 @@ def can_auto_execute_onsite_plan(user: object, *, config: object = CONFIG) -> bo
     selection is honored whenever site auto-execution and ``AI.CREATE`` are active.
     """
     if not (
-        site_auto_execute_enabled(config=config)
-        and user
+        user
         and getattr(user, "is_authenticated", False)
         and getattr(user, "is_active", True)
         and not getattr(user, "is_public", False)
     ):
         return False
     access = getattr(user, "access", None)
-    return bool(callable(access) and access(AI.CREATE))
+    if not (callable(access) and access(AI.CREATE)):
+        return False
+    return site_auto_execute_enabled(config=config)
 
 
 def review_required_reason(proposal: Mapping[str, object] | None) -> str | None:

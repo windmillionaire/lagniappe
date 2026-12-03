@@ -246,6 +246,54 @@ def _session_protection_failed():
     return failed
 
 
+def load_session_user_root():
+    """Load the authenticated user's root row without relation fan-out."""
+    if hasattr(g, "_login_user"):
+        return g._login_user
+    remember_cookie = current_app.config.get(
+        "REMEMBER_COOKIE_NAME",
+        "remember_token",
+    )
+    if not session.get("_user_id"):
+        if not request.cookies.get(remember_cookie):
+            return None
+        if current_user.is_authenticated:
+            seed_login_session(authenticated_user())
+            return current_user
+        return None
+
+    if _session_protection_failed():
+        clear_login_session()
+        return None
+
+    user_identifier = session.get(LOGIN_USER_KEY)
+    user_page_identifier = session.get(LOGIN_USER_PAGE_KEY)
+    if not user_identifier or not user_page_identifier:
+        if current_user.is_authenticated:
+            seed_login_session(authenticated_user())
+            return current_user
+        return None
+
+    user = Entities.fetch_one(user_identifier, request=Fetch.root())
+    user_email = user.db.get("email") if isinstance(user, Entities.USER) else None
+    if not isinstance(user, Entities.USER) or not user_email or str(user_email) != session.get("_user_id"):
+        clear_login_session()
+        if current_user.is_authenticated:
+            seed_login_session(authenticated_user())
+            return current_user
+        return None
+
+    canonical_page_identifier = database_get.urlsafe_key(user.db.get("page"))
+    if canonical_page_identifier != user_page_identifier:
+        clear_login_session()
+        if current_user.is_authenticated:
+            seed_login_session(authenticated_user())
+            return current_user
+        return None
+
+    return user
+
+
 def _load_session_user_context(entity_identifier=None, *, context_keys=(), context_entity_keys=()):
     if not session.get("_user_id"):
         clear_login_session()
@@ -373,12 +421,16 @@ def permission[T](
                 abort(404)
 
             if request.method == "GET" and not no_store:
-                base_fingerprint = (
-                    fingerprint(cast("T", entity), cast("models.User", user)) if fingerprint else (
-                        entity.fingerprint if entity
-                        else database_utility.site_fingerprint(request.path)
+                if fingerprint:
+                    base_fingerprint = fingerprint(
+                        cast("T", entity), cast("models.User", user)
                     )
-                )
+                elif entity:
+                    base_fingerprint = entity.fingerprint
+                else:
+                    site_fp = database_utility.site_fingerprint(request.path)
+                    g.setdefault("_site_fingerprints", {})[request.path] = site_fp
+                    base_fingerprint = site_fp
                 g.fingerprint = _etag_fingerprint(base_fingerprint, user)
 
             if entity and requested is not None:

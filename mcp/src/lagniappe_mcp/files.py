@@ -49,7 +49,8 @@ class UploadFileDeclaration(TypedDict):
 
 
 class _RESTLike(Protocol):
-    storage_client: httpx.AsyncClient
+    @property
+    def storage_client(self) -> httpx.AsyncClient: ...
 
     async def request_json(
         self,

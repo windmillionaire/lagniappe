@@ -1080,3 +1080,27 @@ def test_workload_identity_uses_only_metadata_and_envelope_uses_fixed_api_origin
             assert len(seen) == 11
 
     asyncio.run(scenario())
+
+
+def test_rest_client_constructs_storage_client_lazily():
+    async def scenario():
+        from lagniappe_mcp.rest import RESTClient
+
+        config = ConnectionConfig(normalize_site_url(CONFIG.issuer), api_key=TOKEN_A)
+        rest = RESTClient(
+            config,
+            client=httpx.AsyncClient(
+                transport=httpx.MockTransport(lambda _request: httpx.Response(200, json={}))
+            ),
+        )
+        assert rest._storage_client is None
+        await rest.aclose()
+        assert rest._storage_client is None
+
+        # Accessing storage_client initializes it on demand and aclose closes it.
+        storage = rest.storage_client
+        assert isinstance(storage, httpx.AsyncClient)
+        await rest.aclose()
+        assert storage.is_closed
+
+    asyncio.run(scenario())
