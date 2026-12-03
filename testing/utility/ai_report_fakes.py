@@ -82,6 +82,18 @@ def _patch_fake_keys(monkeypatch):
     monkeypatch.setattr(entity_module.database_get, "datastore_key", lambda value: value if isinstance(value, FakeKey) else datastore_key(value))
     get_entity = entity_module.database_get.entity
     monkeypatch.setattr(entity_module.database_get, "entity", lambda value: None if isinstance(value, FakeKey) else get_entity(value))
+    get_entities = entity_module.database_get.entities
+
+    def fake_entities(*keys):
+        real_keys = []
+        for key in keys:
+            if isinstance(key, (list, set)):
+                real_keys.extend(item for item in key if item and not isinstance(item, FakeKey))
+            elif key and not isinstance(key, FakeKey):
+                real_keys.append(key)
+        return get_entities(*real_keys) if real_keys else []
+
+    monkeypatch.setattr(entity_module.database_get, "entities", fake_entities)
     monkeypatch.setattr(
         entity_module.database_get,
         "urlsafe_key",

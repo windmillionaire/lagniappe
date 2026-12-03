@@ -472,14 +472,21 @@ def mutation_guards(
                 if key is not None and key not in persisted_by_key:
                     initial_keys.add(key)
 
-    if initial_keys:
+    def _load_persisted(keys: set[Key]) -> dict[Key, DatastoreEntity | None]:
+        if not keys:
+            return {}
+        if len(keys) == 1:
+            only_key = next(iter(keys))
+            return {only_key: database_get.entity(only_key)}
         fetched = {
             row.key: row
-            for row in database_get.entities(*initial_keys)
+            for row in database_get.entities(*keys)
             if row is not None and getattr(row, "key", None) is not None
         }
-        for key in initial_keys:
-            persisted_by_key[key] = fetched.get(key)
+        return {key: fetched.get(key) for key in keys}
+
+    if initial_keys:
+        persisted_by_key.update(_load_persisted(initial_keys))
 
     extra_form_keys: set[Key] = set()
     for _effect, entity, kind, _deleting in eligible:
@@ -493,13 +500,7 @@ def mutation_guards(
                 extra_form_keys.add(key)
 
     if extra_form_keys:
-        fetched_extra = {
-            row.key: row
-            for row in database_get.entities(*extra_form_keys)
-            if row is not None and getattr(row, "key", None) is not None
-        }
-        for key in extra_form_keys:
-            persisted_by_key[key] = fetched_extra.get(key)
+        persisted_by_key.update(_load_persisted(extra_form_keys))
 
     guards: list[tuple[Key, Mapping[str, object] | None]] = []
     for _effect, entity, kind, deleting in eligible:
