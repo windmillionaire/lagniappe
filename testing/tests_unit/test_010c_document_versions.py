@@ -79,3 +79,52 @@ def test_empty_recovery_version_is_restorable_without_allowing_empty_manual_pins
     saved = history.Entities.DOCUMENT_HISTORY.create(page, name="Before replacement", html="", allow_empty=True)
     assert saved.pinned
     assert writes == [("<p></p>", "document", "html")]
+
+
+def test_isolated_document_paths_sort_newest_first_ahead_of_legacy_blobs(monkeypatch):
+    from lagniappe.core.mixins import assets as assets_mixin
+
+    page = TestEntities.get("PAGE", {"name": "Backup ordering", "hash": "doc-order"})
+    monkeypatch.setattr(assets_mixin.Assets, "create", lambda _t, name, owner: SimpleNamespace(
+        extension="html",
+        fingerprint=None,
+        definition={"type": "html", "path": ""},
+        save=lambda _content: True,
+    ))
+
+    # Capture two isolated paths saved at advancing timestamps.
+    timestamps = iter([1_700_000_000_000_000_000, 1_700_000_005_000_000_000])
+    monkeypatch.setattr(assets_mixin.time, "time_ns", lambda: next(timestamps))
+    older = page.save_asset("<p>v1</p>", "document", "html", isolated=True)
+    newer = page.save_asset("<p>v2</p>", "document", "html", isolated=True)
+    assert older is not None and newer is not None
+
+    legacy_bare = "doc-order_document.html"
+    legacy_uuid = "doc-order_document_" + "0" * 32 + ".html"
+    # GCS lexicographical listing order puts newest isolated path first, before older
+    # isolated paths and before both legacy bare and legacy random-UUID paths.
+    ordered = sorted([legacy_uuid, legacy_bare, older._path, newer._path])
+    assert ordered == [newer._path, older._path, legacy_bare, legacy_uuid]
+
+    now = datetime(2026, 12, 3, tzinfo=UTC)
+    blobs = [
+        SimpleNamespace(name=path, generation=index + 1, time_deleted=now, time_created=now)
+        for index, path in enumerate(ordered)
+    ]
+    monkeypatch.setattr(
+        history.assets.DATA,
+        "bucket",
+        lambda _vis: SimpleNamespace(
+            list_blobs=lambda **_kw: SimpleNamespace(pages=iter([blobs]), next_page_token=None)
+        ),
+    )
+    downloaded = []
+    monkeypatch.setattr(
+        history.assets,
+        "get_text",
+        lambda *args, **kwargs: downloaded.append((args, kwargs)) or "<p>ok</p>",
+    )
+    listing = history.list_backups(page)
+    assert len(listing["entries"]) == 4
+    assert history.read_backup(page, listing["entries"][0]["key"]) == "<p>ok</p>"
+    assert downloaded[0][0] == (newer._path, "private")

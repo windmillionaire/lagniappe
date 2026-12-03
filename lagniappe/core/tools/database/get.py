@@ -116,7 +116,12 @@ def entities(*keys: Identifier | list[Key] | set[Key]) -> list[Entity]:
     if not valid_keys:
         return []
 
-    return DATA.datastore.get_multi(valid_keys)
+    if len(valid_keys) <= 1000:
+        return DATA.datastore.get_multi(valid_keys)
+    results: list[Entity] = []
+    for offset in range(0, len(valid_keys), 1000):
+        results.extend(DATA.datastore.get_multi(valid_keys[offset : offset + 1000]))
+    return results
 
 
 # --- Users ---

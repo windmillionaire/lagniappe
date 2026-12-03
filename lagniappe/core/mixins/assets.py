@@ -2,6 +2,7 @@
 
 import json
 import hashlib
+import time
 from uuid import uuid4
 from typing import TYPE_CHECKING, Literal, Protocol, cast, overload
 
@@ -154,9 +155,13 @@ class AssetMixin(_AssetHost):
             if type == "html" and asset.fingerprint == hashlib.md5(cast(str, content).strip().encode()).hexdigest():
                 return asset
             asset = Assets.create(type, name, self)
-            # Never reuse a retired path: delayed cleanup from an older save
-            # must not delete a newer document that happens to have equal text.
-            asset._path = f"{self.hash}_{name}_{uuid4().hex}.{asset.extension}"
+            # Reverse-timestamp prefix with '-' (ASCII 45 < '.' 46 < '_' 95) so GCS
+            # lexicographical listing returns newest isolated backups first, ahead of
+            # legacy bare and random-UUID paths, without ever reusing a retired path.
+            inverted_us = (1 << 64) - 1 - (time.time_ns() // 1000)
+            asset._path = (
+                f"{self.hash}_{name}-{inverted_us:016x}{uuid4().hex[:16]}.{asset.extension}"
+            )
 
         if getattr(content, "lagniappe_direct_upload", False):
             asset._path = database_assets.direct_upload_destination_path(

@@ -159,12 +159,25 @@ class Fingerprint(Enum, metaclass=DefaultEnum):
     DEFAULT = None
 
 
+DATASTORE_BATCH_LIMIT = 500
+
+
+def _put_multi_chunked(rows: Sequence[object]) -> None:
+    if not rows:
+        return
+    if len(rows) <= DATASTORE_BATCH_LIMIT:
+        DATA.datastore.put_multi(list(rows))
+        return
+    for offset in range(0, len(rows), DATASTORE_BATCH_LIMIT):
+        DATA.datastore.put_multi(list(rows[offset : offset + DATASTORE_BATCH_LIMIT]))
+
+
 def save(*entities: DomainEntity | Site) -> None:
     """Persist entities to Datastore and update their site fingerprints."""
     to_save = {e.key: e.db for e in entities if getattr(e, "key", None)}
     to_update = update_site_fingerprints(*to_save.values())
 
-    DATA.datastore.put_multi(list(to_save.values()) + to_update)
+    _put_multi_chunked(list(to_save.values()) + to_update)
 
 
 def _advances_site_fingerprint(entity, mask):
@@ -259,14 +272,20 @@ def save_mutations(
     )
     if guards:
         return _save_guarded_mutations(writes, fingerprints, guards, deletes=deletes)
-    with DATA.datastore.batch() as batch:
-        for entity, mask in writes:
-            _put_mutation(batch, entity.db, mask)
-
-        for fingerprint in fingerprints:
-            batch.put(fingerprint)
-        for entity in deletes:
-            batch.delete(entity.key)
+    operations: list[tuple[str, object, tuple[str, ...] | None]] = [
+        ("write", entity.db, mask) for entity, mask in writes
+    ]
+    operations.extend(("fingerprint", fingerprint, None) for fingerprint in fingerprints)
+    operations.extend(("delete", entity.key, None) for entity in deletes)
+    for offset in range(0, len(operations), DATASTORE_BATCH_LIMIT):
+        with DATA.datastore.batch() as batch:
+            for op, target, mask in operations[offset : offset + DATASTORE_BATCH_LIMIT]:
+                if op == "write":
+                    _put_mutation(batch, target, mask)
+                elif op == "fingerprint":
+                    batch.put(target)
+                else:
+                    batch.delete(target)
 
 
 @retry_aborted
@@ -337,11 +356,11 @@ def save_raw(*entities: Entity) -> None:
 
     to_update = update_site_fingerprints(*to_save.values())
 
-    DATA.datastore.put_multi(list(to_save.values()) + to_update)
+    _put_multi_chunked(list(to_save.values()) + to_update)
 
 
 def delete_entities(entities: Iterable[DomainEntity]) -> None:
-    """Delete durable rows and update fingerprints in one Datastore batch."""
+    """Delete durable rows and update fingerprints in bounded Datastore batches."""
     to_delete = {e.key: e.db for e in entities if getattr(e, "key", None)}
     if not to_delete:
         return
@@ -353,11 +372,15 @@ def delete_entities(entities: Iterable[DomainEntity]) -> None:
         )
     )
 
-    with DATA.datastore.batch() as batch:
-        for entity in to_update:
-            batch.put(entity)
-        for key in to_delete:
-            batch.delete(key)
+    operations: list[tuple[str, object]] = [("put", entity) for entity in to_update]
+    operations.extend(("delete", key) for key in to_delete)
+    for offset in range(0, len(operations), DATASTORE_BATCH_LIMIT):
+        with DATA.datastore.batch() as batch:
+            for op, target in operations[offset : offset + DATASTORE_BATCH_LIMIT]:
+                if op == "put":
+                    batch.put(target)
+                else:
+                    batch.delete(target)
 
 
 def delete_blobs(
