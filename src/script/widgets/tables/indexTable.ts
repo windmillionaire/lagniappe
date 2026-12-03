@@ -145,7 +145,11 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 				}
 			}, 1200);
 			this._completedTimers.set(cell, timer);
-			this.sortingWidget?.refreshRows?.();
+			if (this.sortingWidget?.updateCell) {
+				this.sortingWidget.updateCell(cell);
+			} else {
+				this.sortingWidget?.refreshRows?.();
+			}
 		} catch (error) {
 			if (cell.isConnected && this.target.contains(cell)) {
 				input.checked = !checked;
@@ -384,17 +388,25 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 			newRows.map((row) => row.dataset.key).filter(Boolean),
 		);
 		const prepend = [];
+		const existingRows = Array.from(
+			this.target.querySelectorAll<HTMLTableRowElement>("tr[lp-entity]"),
+		);
+		const existingByKey = new Map<string, HTMLTableRowElement>();
+		for (const row of existingRows) {
+			const key = row.dataset.key;
+			if (key) existingByKey.set(key, row);
+		}
 		editor?.releaseRows(
-			Array.from(
-				this.target.querySelectorAll<HTMLTableRowElement>("tr[lp-entity]"),
-			).filter((row) => !this.prefetched || newKeys.has(row.dataset.key ?? "")),
+			existingRows.filter(
+				(row) => !this.prefetched || newKeys.has(row.dataset.key ?? ""),
+			),
 		);
 
 		for (const newRow of newRows) {
 			const key = newRow.dataset.key;
 			if (!key) continue;
 
-			const existing = this.target.querySelector(`tr[data-key="${key}"]`);
+			const existing = existingByKey.get(key);
 			if (existing) {
 				existing.replaceWith(newRow);
 			} else prepend.push(newRow);
@@ -408,13 +420,11 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		}
 
 		if (!this.prefetched) {
-			this.target
-				.querySelectorAll<HTMLTableRowElement>("tr[lp-entity]")
-				.forEach((row) => {
-					if (!newKeys.has(row.dataset.key ?? "")) {
-						row.remove();
-					}
-				});
+			for (const row of existingRows) {
+				if (!newKeys.has(row.dataset.key ?? "")) {
+					row.remove();
+				}
+			}
 		}
 
 		this.setEmptyRowVisibility();

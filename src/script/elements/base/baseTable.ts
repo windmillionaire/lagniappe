@@ -33,6 +33,7 @@ export interface TableComponent {
 			| (TablePanel & {
 					init?(): void | Promise<void>;
 					refreshRows?(): unknown;
+					updateCell?(cell: HTMLTableCellElement): unknown;
 			  })
 			| null;
 	};

@@ -563,6 +563,7 @@ test("test_table_sorting_destroy_removes_controls_and_rejects_queued_toggles", a
 		},
 	);
 	for (const mobile of [false, true]) {
+		sessionStorage.clear();
 		document.body.innerHTML =
 			'<main><table><thead><tr><th data-column="name" data-ordering="lexical">' +
 			'<button data-toggle="filter">Sort</button></th></tr><tr data-widget="TableSorting"></tr></thead>' +
@@ -591,7 +592,11 @@ test("test_table_sorting_destroy_removes_controls_and_rejects_queued_toggles", a
 			sorts: { name: { value: "asc" } },
 		});
 		sessionStorage.setItem("sorts-sort-test", saved);
-		assert.equal(document.querySelectorAll("[data-sorts]").length, 1);
+		assert.equal(
+			document.querySelectorAll("[data-sorts]").length,
+			0,
+			"does not eagerly build hidden sort bars before toggle or saved restore",
+		);
 		view.elt.dispatchEvent(
 			new CustomEvent("toggle-column-filter", { detail: { column: "name" } }),
 		);
@@ -678,6 +683,15 @@ test("test_table_sorting_date_and_time_labels_and_mobile_status_states", async (
 		(elt) => elt.textContent.trim(),
 	);
 	assert.deepEqual(modLabels, ["None", "Oldest → Newest", "Newest → Oldest"]);
+	assert.equal(
+		document.querySelector('#mobile-controls [data-sorts="start_time"]'),
+		null,
+	);
+	view.elt.dispatchEvent(
+		new CustomEvent("toggle-column-filter", {
+			detail: { column: "start_time" },
+		}),
+	);
 
 	const timeLabels = Array.from(
 		document.querySelectorAll(
@@ -982,5 +996,98 @@ test("test_index_table_apply_filtered_rows_initializes_sorting_lazily", async (t
 		assert.deepEqual(sortingEvents, ["loadWidget", "init", "refreshRows"]);
 	} finally {
 		indexTable.destroy();
+	}
+});
+
+test("test_table_sorting_lazy_categorical_toggles_and_targeted_cell_update", async (t) => {
+	createBrowser(t);
+	const { TableSorting } = await esmock.strict(
+		"../../src/script/widgets/tables/sorting.ts",
+		{
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (commit) => {
+					commit();
+					return Promise.resolve();
+				},
+			},
+		},
+	);
+	document.body.innerHTML =
+		"<main><table><thead><tr>" +
+		'<th data-column="completed" data-ordering="boolean"><span data-role="title">Completed</span><button data-toggle="filter">Sort</button></th>' +
+		'<th data-column="tags" data-ordering="categorical"><span data-role="title">Tags</span><button data-toggle="filter">Sort</button></th>' +
+		'<th data-column="empty_tags" data-ordering="categorical"><span data-role="title">Empty</span><button data-toggle="filter">Sort</button></th>' +
+		'</tr><tr data-widget="TableSorting"></tr></thead><tbody>' +
+		'<tr data-key="a"><td data-column="completed" data-sort-value="false">No</td><td data-column="tags" data-sort-value=\'{"ops":"Ops"}\'>Ops</td><td data-column="empty_tags" data-sort-value="{}"></td></tr>' +
+		'<tr data-key="b"><td data-column="completed" data-sort-value="true">Yes</td><td data-column="tags" data-sort-value="{}"></td><td data-column="empty_tags" data-sort-value="{}"></td></tr>' +
+		"</tbody></table></main>";
+	const view = {
+		elt: document.querySelector("main"),
+		hash: "lazy-sort",
+		mobile: false,
+	};
+	const component = {
+		elt: document.querySelector("table"),
+		preload: () => [],
+		render() {},
+	};
+	const sorting = new TableSorting({
+		view,
+		component,
+		target: document.querySelector("[data-widget='TableSorting']"),
+	});
+	sorting.init();
+	try {
+		// Toggles reflect empty vs non-empty categorical columns without building DOM.
+		assert.equal(document.querySelectorAll("[data-sorts]").length, 0);
+		assert.equal(
+			document.querySelector("th[data-column='tags'] button").dataset.visible,
+			"true",
+		);
+		assert.equal(
+			document.querySelector("th[data-column='empty_tags'] button").dataset
+				.visible,
+			"false",
+		);
+
+		// Open completed sort and filter to completed=true.
+		view.elt.dispatchEvent(
+			new CustomEvent("toggle-column-filter", {
+				detail: { column: "completed" },
+			}),
+		);
+		const completedContainer = document.querySelector(
+			"[data-sorts='completed']",
+		);
+		assert.ok(completedContainer);
+		const trueRadio = completedContainer.querySelector("input[value='true']");
+		trueRadio.checked = true;
+		trueRadio.dispatchEvent(new Event("change", { bubbles: true }));
+		assert.equal(
+			document.querySelector("tr[data-key='a']").dataset.visible,
+			"false",
+		);
+		assert.equal(
+			document.querySelector("tr[data-key='b']").dataset.visible,
+			"true",
+		);
+
+		// Targeted updateCell re-evaluates completed without replacing the container DOM.
+		const cellA = document.querySelector(
+			"tr[data-key='a'] td[data-column='completed']",
+		);
+		cellA.dataset.sortValue = "true";
+		sorting.updateCell(cellA);
+		assert.equal(
+			document.querySelector("[data-sorts='completed']"),
+			completedContainer,
+			"updateCell preserves sort container instead of rebuilding all columns",
+		);
+		assert.equal(
+			document.querySelector("tr[data-key='a']").dataset.visible,
+			"true",
+		);
+	} finally {
+		sorting.destroy();
 	}
 });

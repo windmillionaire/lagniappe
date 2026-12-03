@@ -222,34 +222,98 @@ export class TableEditor {
 		return null;
 	}
 
-	_editableCells() {
+	_editableCells({ checkboxOnly = false } = {}) {
+		if (
+			checkboxOnly &&
+			!Array.from(this.columns.values()).some(
+				(column) => column.schema?.type === "checkbox",
+			)
+		) {
+			return [];
+		}
 		const cells = this.rows?.target.querySelectorAll<Cell>(
 			'td[data-editable="true"]',
 		);
+		if (!cells?.length) return [];
 		const visibilityState =
 			this.view?.TableVisibilityState ??
 			this.component?.widgets?.TableVisibility?.state;
-		return Array.from(cells ?? []).filter((candidate) => {
-			if (!this._schema(candidate) || !this._route(candidate)) return false;
-			if (candidate.dataset.visible === "false" || candidate.hidden)
-				return false;
-			const row = candidate.closest("tr");
-			if (row?.dataset.visible === "false" || row?.hidden) return false;
-			const column = candidate.dataset.column;
-			if (visibilityState && column) {
+		const getStyle =
+			this.rows?.target.ownerDocument?.defaultView?.getComputedStyle ??
+			globalThis.getComputedStyle;
+		const headerByColumn = new Map<string, HTMLElement>();
+		this.component?.elt
+			?.querySelectorAll<HTMLElement>(
+				"thead > tr:first-child > th[data-column]",
+			)
+			.forEach((header) => {
+				const column = header.dataset.column;
+				if (column) headerByColumn.set(column, header);
+			});
+		const columnHidden = new Map<string, boolean>();
+		const rowHidden = new Map<HTMLTableRowElement, boolean>();
+		const isColumnHidden = (column: string, fallbackCell: Cell) => {
+			let hidden = columnHidden.get(column);
+			if (hidden !== undefined) return hidden;
+			const columnDef = this.columns.get(column);
+			if (
+				visibilityState &&
+				columnDef &&
+				!visibilityState.isColumnAvailable?.(columnDef)
+			) {
+				hidden = true;
+			} else if (visibilityState) {
 				const index = visibilityState.columnIndexes.get(column);
-				if (
+				hidden =
 					index !== undefined &&
 					visibilityState.hiddenColumns.includes(index) &&
-					!visibilityState.temporaryVisible.has(index)
-				) {
-					return false;
-				}
+					!visibilityState.temporaryVisible.has(index);
+			} else {
+				hidden = false;
 			}
-			const getStyle =
-				candidate.ownerDocument?.defaultView?.getComputedStyle ??
-				globalThis.getComputedStyle;
-			if (getStyle && getStyle(candidate).display === "none") return false;
+			if (!hidden && getStyle) {
+				const probe = headerByColumn.get(column) ?? fallbackCell;
+				hidden = getStyle(probe).display === "none";
+			}
+			columnHidden.set(column, hidden);
+			return hidden;
+		};
+		const isRowHidden = (row: HTMLTableRowElement | null) => {
+			if (!row) return false;
+			let hidden = rowHidden.get(row);
+			if (hidden !== undefined) return hidden;
+			hidden =
+				row.dataset.visible === "false" ||
+				Boolean(row.hidden) ||
+				Boolean(getStyle && getStyle(row).display === "none");
+			rowHidden.set(row, hidden);
+			return hidden;
+		};
+
+		return Array.from(cells).filter((candidate) => {
+			if (
+				checkboxOnly &&
+				(!this._isCheckboxCell(candidate) ||
+					this._isDirectCompletedCell(candidate))
+			) {
+				return false;
+			}
+			if (!this._schema(candidate) || !this._route(candidate)) return false;
+			if (
+				candidate.dataset.visible === "false" ||
+				candidate.hidden ||
+				candidate.style.display === "none"
+			) {
+				return false;
+			}
+			const row = candidate.closest("tr");
+			if (isRowHidden(row)) return false;
+			const column = candidate.dataset.column;
+			if (column) {
+				if (isColumnHidden(column, candidate)) return false;
+			} else if (getStyle && getStyle(candidate).display === "none") {
+				return false;
+			}
 			return true;
 		});
 	}
@@ -330,12 +394,9 @@ export class TableEditor {
 		};
 		this._preparedCheckboxes = batch;
 		const results = await Promise.allSettled(
-			this._editableCells()
-				.filter(
-					(cell) =>
-						this._isCheckboxCell(cell) && !this._isDirectCompletedCell(cell),
-				)
-				.map((cell) => this._prepareCheckbox(cell, batch)),
+			this._editableCells({ checkboxOnly: true }).map((cell) =>
+				this._prepareCheckbox(cell, batch),
+			),
 		);
 		const failure = results.find((result) => result.status === "rejected");
 		if (failure || !this._checkboxLifecycle.isCurrent(batch.token)) {

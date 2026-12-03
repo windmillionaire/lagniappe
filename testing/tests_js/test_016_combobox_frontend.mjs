@@ -775,3 +775,71 @@ test("test_submitter_preserves_typed_query_on_focus_and_backspace", async (t) =>
 	combobox.elementKeydown(clearBackspace);
 	assert.deepEqual([...combobox.values], []);
 });
+
+test("test_browseable_facets_box_deduplicates_inflight_focus_and_click_requests", async (t) => {
+	createBrowser(t, {
+		html: '<label data-index="pages"><input type="text" data-browse="true" /></label>',
+	});
+	window.matchMedia = () => ({ matches: false });
+	const previousObserver = globalThis.IntersectionObserver;
+	globalThis.IntersectionObserver = class {
+		observe() {}
+		disconnect() {}
+	};
+	t.after(() => {
+		if (previousObserver === undefined) delete globalThis.IntersectionObserver;
+		else globalThis.IntersectionObserver = previousObserver;
+	});
+	const requests = [];
+	const { FacetsBox } = await esmock.strict(
+		"../../src/script/elements/combobox/facets.ts",
+		{
+			"../../src/script/shared/request.ts": {
+				request: {
+					get(endpoint, params, options) {
+						return new Promise((resolve) => {
+							requests.push({
+								endpoint,
+								params: String(params),
+								options,
+								resolve,
+							});
+						});
+					},
+				},
+			},
+		},
+	);
+	const parent = document.querySelector("label");
+	const input = parent.querySelector("input");
+	const box = new FacetsBox(parent);
+	t.mock.method(box, "_startAutoUpdate", () => Promise.resolve(true));
+	box.init();
+	try {
+		// Clicking an empty browseable FacetsBox fires focus (mousedown) then click (mouseup).
+		input.dispatchEvent(new Event("focus"));
+		assert.equal(requests.length, 1);
+		assert.equal(box._queryPending, true);
+
+		box.elementClick({
+			preventDefault() {},
+			stopPropagation() {},
+		});
+		assert.equal(
+			requests.length,
+			1,
+			"elementClick must not abort and refire the in-flight browse GET",
+		);
+		assert.equal(requests[0].options.signal.aborted, false);
+
+		requests[0].resolve({
+			ok: true,
+			results: '<div role="option" data-id="p1">Alpha</div>',
+		});
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		assert.equal(box._queryPending, false);
+		assert.equal(box.panelOpen, true);
+	} finally {
+		box.destroy();
+	}
+});

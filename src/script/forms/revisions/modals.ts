@@ -198,21 +198,105 @@ export class FormRevisionModal extends Modal {
 				}),
 			),
 		];
+		const fields = [
+			...new Map(
+				this.sources
+					.flatMap((source) => source.schema ?? [])
+					.map((field) => [field.id, field]),
+			).values(),
+		];
+		const reviews = state.reviews ?? [];
+		const savedChangedSinceLaunch = (field: FormFieldSchema) =>
+			reviews.some(
+				(review) =>
+					review.saved_baseline &&
+					!this._sameValue(
+						this.sources[1].submission[field.id],
+						review.saved_baseline[field.id],
+						field,
+					),
+			);
+		const differingFields = fields.filter((field) => {
+			if (!field?.id) return false;
+			const suggestedChange = reviews.some(
+				(review) =>
+					review.fields?.includes(field.id) &&
+					!this._sameValue(
+						review.baseline?.[field.id],
+						review.submission?.[field.id],
+						field,
+					),
+			);
+			if (suggestedChange) return true;
+			if (reviews.length && !this.state.record) {
+				// An existing local draft is context, not a new AI or remote value.
+				const localField = this.sources[0].schema?.find(
+					(item) => item.id === field.id,
+				);
+				const savedField = this.sources[1].schema?.find(
+					(item) => item.id === field.id,
+				);
+				return (
+					savedChangedSinceLaunch(field) ||
+					!compatibleField(localField, savedField)
+				);
+			}
+			return this.sources.some(
+				(source) =>
+					(!source.fields || source.fields.includes(field.id)) &&
+					source.schema?.some((item) => item.id === field.id) &&
+					(!this._sameValue(
+						source.submission[field.id],
+						this.sources[1].submission[field.id],
+						field,
+					) ||
+						!compatibleField(
+							source.schema.find((item) => item.id === field.id),
+							this.sources[1].schema?.find((item) => item.id === field.id),
+						)),
+			);
+		});
+		if (!differingFields.length) return [];
+
+		const differingIds = new Set(differingFields.map((field) => field.id));
+		const sourceSchemas = this.sources.map((source) => {
+			if (!source.schema?.length) return source.schema;
+			const required = new Set(differingIds);
+			const byId = new Map(source.schema.map((item) => [item.id, item]));
+			const queue = Array.from(required);
+			while (queue.length) {
+				const id = queue.pop();
+				const item = id ? byId.get(id) : undefined;
+				if (!item) continue;
+				for (const list of [item.visibility, item.status]) {
+					for (const condition of list ?? []) {
+						if (condition?.id && !required.has(condition.id)) {
+							required.add(condition.id);
+							queue.push(condition.id);
+						}
+					}
+				}
+			}
+			return source.schema.filter((item) => required.has(item.id));
+		});
 		const previews = await Promise.all(
-			this.sources.map((source) =>
-				loadRevisionPreview(
+			this.sources.map((source, index) => {
+				const previewSchema = sourceSchemas[index];
+				if (!previewSchema?.length) return Promise.resolve(null);
+				return loadRevisionPreview(
 					this.widget,
 					{
 						...response,
-						schema: source.schema,
+						schema: previewSchema,
 						submission: source.submission,
 					},
 					{ readonly: true },
-				),
-			),
+				);
+			}),
 		);
 		try {
-			const rendered = previews.map((preview) => {
+			const rendered = previews.map((preview, index) => {
+				if (!sourceSchemas[index]?.length) return new Map();
 				if (!preview) throw new Error("Could not render form review values");
 				return new Map(
 					Array.from(preview.form?.renderer?.elements?.values?.() ?? []).map(
@@ -220,174 +304,111 @@ export class FormRevisionModal extends Modal {
 					),
 				);
 			});
-			const fields = [
-				...new Map(
-					this.sources
-						.flatMap((source) => source.schema ?? [])
-						.map((field) => [field.id, field]),
-				).values(),
-			];
-			const reviews = state.reviews ?? [];
-			const savedChangedSinceLaunch = (field: FormFieldSchema) =>
-				reviews.some(
-					(review) =>
-						review.saved_baseline &&
-						!this._sameValue(
-							this.sources[1].submission[field.id],
-							review.saved_baseline[field.id],
-							field,
-						),
-				);
-			return fields
-				.filter((field) => {
-					if (!field?.id) return false;
-					const suggestedChange = reviews.some(
-						(review) =>
-							review.fields?.includes(field.id) &&
-							!this._sameValue(
-								review.baseline?.[field.id],
-								review.submission?.[field.id],
-								field,
-							),
-					);
-					if (suggestedChange) return true;
-					if (reviews.length && !this.state.record) {
-						// An existing local draft is context, not a new AI or remote value.
-						const localField = this.sources[0].schema?.find(
-							(item) => item.id === field.id,
-						);
-						const savedField = this.sources[1].schema?.find(
-							(item) => item.id === field.id,
-						);
-						return (
-							savedChangedSinceLaunch(field) ||
-							!compatibleField(localField, savedField)
-						);
-					}
-					return this.sources.some(
-						(source) =>
-							(!source.fields || source.fields.includes(field.id)) &&
-							source.schema?.some((item) => item.id === field.id) &&
-							(!this._sameValue(
-								source.submission[field.id],
-								this.sources[1].submission[field.id],
-								field,
-							) ||
-								!compatibleField(
-									source.schema.find((item) => item.id === field.id),
-									this.sources[1].schema?.find((item) => item.id === field.id),
-								)),
-					);
-				})
-				.map((field) => ({
-					id: field.id,
-					label: field.title || field.label || "Untitled field",
-					choices: this.sources
-						.flatMap((source, index) => {
-							if (source.fields && !source.fields.includes(field.id)) return [];
-							if (
-								source.id === "server" &&
-								((reviews.length &&
-									!this.state.record &&
-									!savedChangedSinceLaunch(field) &&
+			return differingFields.map((field) => ({
+				id: field.id,
+				label: field.title || field.label || "Untitled field",
+				choices: this.sources
+					.flatMap((source, index) => {
+						if (source.fields && !source.fields.includes(field.id)) return [];
+						if (
+							source.id === "server" &&
+							((reviews.length &&
+								!this.state.record &&
+								!savedChangedSinceLaunch(field) &&
+								compatibleField(
+									this.sources[0].schema?.find((item) => item.id === field.id),
+									source.schema?.find((item) => item.id === field.id),
+								)) ||
+								(this._sameValue(
+									source.submission[field.id],
+									this.sources[0].submission[field.id],
+									field,
+								) &&
 									compatibleField(
 										this.sources[0].schema?.find(
 											(item) => item.id === field.id,
 										),
 										source.schema?.find((item) => item.id === field.id),
 									)) ||
-									(this._sameValue(
-										source.submission[field.id],
-										this.sources[0].submission[field.id],
-										field,
-									) &&
-										compatibleField(
-											this.sources[0].schema?.find(
-												(item) => item.id === field.id,
+								(!savedChangedSinceLaunch(field) &&
+									this.sources.some(
+										(candidate) =>
+											candidate.id.startsWith("ai:") &&
+											candidate.fields?.includes(field.id) &&
+											this._sameValue(
+												source.submission[field.id],
+												candidate.submission[field.id],
+												field,
+											) &&
+											compatibleField(
+												candidate.schema?.find((item) => item.id === field.id),
+												source.schema?.find((item) => item.id === field.id),
 											),
-											source.schema?.find((item) => item.id === field.id),
-										)) ||
-									(!savedChangedSinceLaunch(field) &&
-										this.sources.some(
-											(candidate) =>
-												candidate.id.startsWith("ai:") &&
-												candidate.fields?.includes(field.id) &&
-												this._sameValue(
-													source.submission[field.id],
-													candidate.submission[field.id],
-													field,
-												) &&
-												compatibleField(
-													candidate.schema?.find(
-														(item) => item.id === field.id,
-													),
-													source.schema?.find((item) => item.id === field.id),
-												),
-										)))
+									)))
+						)
+							return [];
+						const definition = source.schema?.find(
+							(item) => item.id === field.id,
+						);
+						if (!definition) return [];
+						if (
+							source.id.startsWith("ai:") &&
+							savedChangedSinceLaunch(field) &&
+							this._sameValue(
+								source.submission[field.id],
+								this.sources[1].submission[field.id],
+								field,
+							) &&
+							compatibleField(
+								definition,
+								this.sources[1].schema?.find((item) => item.id === field.id),
 							)
-								return [];
-							const definition = source.schema?.find(
-								(item) => item.id === field.id,
-							);
-							if (!definition) return [];
-							if (
-								source.id.startsWith("ai:") &&
-								savedChangedSinceLaunch(field) &&
-								this._sameValue(
-									source.submission[field.id],
-									this.sources[1].submission[field.id],
-									field,
-								) &&
-								compatibleField(
-									definition,
-									this.sources[1].schema?.find((item) => item.id === field.id),
-								)
+						)
+							return [];
+						if (
+							source.id.startsWith("ai:") &&
+							this._sameValue(
+								source.baseline?.[field.id],
+								source.submission[field.id],
+								field,
+							) &&
+							this._sameValue(
+								source.submission[field.id],
+								this.sources[0].submission[field.id],
+								field,
+							) &&
+							compatibleField(
+								definition,
+								this.sources[0].schema?.find((item) => item.id === field.id),
 							)
-								return [];
-							if (
-								source.id.startsWith("ai:") &&
-								this._sameValue(
-									source.baseline?.[field.id],
-									source.submission[field.id],
-									field,
-								) &&
-								this._sameValue(
-									source.submission[field.id],
-									this.sources[0].submission[field.id],
-									field,
-								) &&
-								compatibleField(
-									definition,
-									this.sources[0].schema?.find((item) => item.id === field.id),
-								)
-							)
-								return [];
-							return [
-								{
-									source: source.id,
-									label: source.label,
-									compatible:
-										source.id === "server" ||
-										compatibleField(
-											definition,
-											this.sources[1].schema?.find(
-												(item) => item.id === field.id,
-											),
+						)
+							return [];
+						return [
+							{
+								source: source.id,
+								label: source.label,
+								compatible:
+									source.id === "server" ||
+									compatibleField(
+										definition,
+										this.sources[1].schema?.find(
+											(item) => item.id === field.id,
 										),
-									value: this._value(rendered[index].get(field.id)),
-								},
-							];
-						})
-						.sort((left, right) => {
-							const rank = (source: FormRevisionSource) => {
-								if (source === "local") return 0;
-								if (source.startsWith("ai:")) return 1;
-								if (source === "server") return 2;
-								return 3;
-							};
-							return rank(left.source) - rank(right.source);
-						}),
-				}));
+									),
+								value: this._value(rendered[index].get(field.id)),
+							},
+						];
+					})
+					.sort((left, right) => {
+						const rank = (source: FormRevisionSource) => {
+							if (source === "local") return 0;
+							if (source.startsWith("ai:")) return 1;
+							if (source === "server") return 2;
+							return 3;
+						};
+						return rank(left.source) - rank(right.source);
+					}),
+			}));
 		} finally {
 			previews.forEach((preview) => {
 				preview?.destroy?.();
