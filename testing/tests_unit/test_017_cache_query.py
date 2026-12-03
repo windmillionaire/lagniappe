@@ -1355,3 +1355,48 @@ def test_search_facet_counts_aggregates_kinds_and_folds_models_into_tasks(monkey
         )
         == {}
     )
+
+
+@pytest.mark.unit
+def test_rate_limit_check_limit_runs_single_atomic_pipeline(monkeypatch):
+    from lagniappe.core.tools.cache import rate_limit
+
+    recorded = []
+    responses = iter([(1, True, 60), (2, False, 45), (3, True, -1)])
+
+    class Pipe:
+        def __init__(self):
+            self.commands = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def incr(self, key):
+            self.commands.append(("incr", key))
+
+        def expire(self, key, seconds, *, nx=False):
+            self.commands.append(("expire", key, seconds, nx))
+
+        def ttl(self, key):
+            self.commands.append(("ttl", key))
+
+        def execute(self):
+            recorded.append(list(self.commands))
+            return next(responses)
+
+    monkeypatch.setattr(rate_limit.cache, "pipeline", lambda: Pipe())
+
+    first = rate_limit.check_limit("api", "198.51.100.1", limit=2, window_seconds=60)
+    second = rate_limit.check_limit("api", "198.51.100.1", limit=2, window_seconds=60)
+    third = rate_limit.check_limit("api", "198.51.100.1", limit=2, window_seconds=60)
+
+    assert first == {"allowed": True, "count": 1, "remaining": 1, "retry_after": 60}
+    assert second == {"allowed": True, "count": 2, "remaining": 0, "retry_after": 45}
+    assert third == {"allowed": False, "count": 3, "remaining": 0, "retry_after": 60}
+    assert len(recorded) == 3
+    for commands in recorded:
+        assert [cmd[0] for cmd in commands] == ["incr", "expire", "ttl"]
+        assert commands[1][2:] == (60, True)

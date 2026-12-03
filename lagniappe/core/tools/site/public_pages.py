@@ -89,7 +89,6 @@ def _bounded_image_alt(value):
 
 def document_images(page: Page) -> list[DocumentImage]:
     """Return unique page-owned document images in their document order."""
-    soup = BeautifulSoup(page.properties.document.html or "", "html.parser")
     assets = {}
     for name, definition in page.assets.items():
         if not name.startswith("image_") or definition.get("type") != "image":
@@ -98,6 +97,10 @@ def document_images(page: Page) -> list[DocumentImage]:
         if asset:
             assets[name] = asset
 
+    if not assets:
+        return []
+
+    soup = BeautifulSoup(page.properties.document.html or "", "html.parser")
     candidates = []
     seen = set()
     for node in soup.find_all("img"):

@@ -350,15 +350,16 @@ def test_groups_with_denied_hashes_does_not_query_datastore(monkeypatch):
 @pytest.mark.unit
 def test_save_persists_user_and_users_fingerprint_record(monkeypatch):
     saved = []
-    missing_record = {"key": ("site", "users")}
 
     class Datastore:
         def key(self, *parts):
             return parts
 
+        def entity(self, key):
+            return {"key": key}
+
         def get_multi(self, keys, missing=None):
-            missing.append(missing_record)
-            return []
+            raise AssertionError("update_site_fingerprints must not pre-read Datastore")
 
         def put_multi(self, entities):
             saved.append(entities)
@@ -383,15 +384,16 @@ def test_save_raw_persists_datastore_entities_without_typed_save_hooks(
     monkeypatch,
 ):
     saved = []
-    missing_record = {"key": ("site", "tasks")}
 
     class Datastore:
         def key(self, *parts):
             return parts
 
+        def entity(self, key):
+            return {"key": key}
+
         def get_multi(self, keys, missing=None):
-            missing.append(missing_record)
-            return []
+            raise AssertionError("update_site_fingerprints must not pre-read Datastore")
 
         def put_multi(self, entities):
             saved.append(entities)
@@ -416,17 +418,17 @@ def test_save_raw_persists_datastore_entities_without_typed_save_hooks(
 
 @pytest.mark.unit
 def test_update_site_fingerprints_upserts_missing_users_fingerprint(monkeypatch):
-    missing_record = {"key": ("site", "users")}
     generated = iter(["users-fingerprint"])
 
     class Datastore:
         def key(self, *parts):
             return parts
 
+        def entity(self, key):
+            return {"key": key}
+
         def get_multi(self, keys, missing=None):
-            assert keys == [("site", "users")]
-            missing.append(missing_record)
-            return []
+            raise AssertionError("update_site_fingerprints must not pre-read Datastore")
 
     monkeypatch.setattr(utility, "DATA", SimpleNamespace(datastore=Datastore()))
     monkeypatch.setattr(utility.uuid, "uuid4", lambda: next(generated))

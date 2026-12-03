@@ -86,6 +86,21 @@ def test_public_document_images_only_include_embedded_page_assets():
     ]
 
 
+def test_public_document_images_skips_document_html_when_no_image_assets():
+    class ExplosiveDocument:
+        @property
+        def html(self):
+            raise AssertionError("document.html must not be downloaded when no image_* assets exist")
+
+    page = SimpleNamespace(
+        assets={"document": {"type": "html", "path": "doc.html"}},
+        get_asset=lambda _name: None,
+        properties=SimpleNamespace(document=ExplosiveDocument()),
+    )
+
+    assert public_pages.document_images(page) == []
+
+
 def test_public_document_rewrites_only_embedded_page_images():
     asset = SimpleNamespace(
         url="/assets/page/image_first.png",

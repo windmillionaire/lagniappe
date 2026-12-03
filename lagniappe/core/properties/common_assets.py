@@ -117,6 +117,7 @@ class Document(CacheMixin, FilterMixin, AIMixin, Property["Document", DocumentOw
 
         if self._html == "":
             # Keep tombstones so an offline editor cannot resurrect erased text.
+            self._source_html = None
             self.entity.assets.pop(self.id, None)
             if self._ydoc:
                 self.entity.save_asset(self._ydoc, self._ydoc_id, "ydoc", isolated=True)
@@ -124,10 +125,12 @@ class Document(CacheMixin, FilterMixin, AIMixin, Property["Document", DocumentOw
                 self.entity.assets.pop(self._ydoc_id, None)
             self.entity.db["assets"] = json.dumps(self.entity.assets)
         elif self._ydoc and self._html is None:
+            self._source_html = None
             self.entity.assets.pop(self.id, None)
             self.entity.save_asset(self._ydoc, self._ydoc_id, "ydoc", isolated=True)
         elif self._html:
-            self.entity.save_asset(self._html, self.id, "html", isolated=True)
+            saved = self.entity.save_asset(self._html, self.id, "html", isolated=True)
+            self._source_html = self._html.strip() if saved else None
             if self._ydoc:
                 self.entity.save_asset(self._ydoc, self._ydoc_id, "ydoc", isolated=True)
 

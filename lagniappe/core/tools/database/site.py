@@ -120,9 +120,7 @@ def bump_fingerprint(identifier: str) -> str:
     # utility.site_fingerprint_keys(), utility.update_site_fingerprints(), and
     # polling/task_lists.py even when CONFIG.testing prefixes other kinds.
     record_key = DATA.datastore.key("site", identifier)
-    entity = DATA.datastore.get(record_key)
-    if not entity:
-        entity = DATA.datastore.entity(key=record_key)
+    entity = DATA.datastore.entity(key=record_key)
     fingerprint = str(uuid.uuid4())
     entity["fingerprint"] = fingerprint
     DATA.datastore.put(entity)

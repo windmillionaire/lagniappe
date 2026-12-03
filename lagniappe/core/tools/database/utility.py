@@ -404,14 +404,18 @@ def delete_blobs(
 
 
 def update_site_fingerprints(*entities: Mapping[str, object]) -> list[Entity]:
-    fingerprints = {Fingerprint[kind].value for entity in entities if isinstance(kind := entity.get("type"), str)}
-    keys = [DATA.datastore.key("site", f) for f in fingerprints if f]
-
-    missing = []
-    records = DATA.datastore.get_multi(keys, missing=missing)
-    records = [r for r in records if r] + missing
-    for record in records:
+    fingerprints = {
+        Fingerprint[kind].value
+        for entity in entities
+        if isinstance(kind := entity.get("type"), str)
+    }
+    records: list[Entity] = []
+    for name in fingerprints:
+        if not name:
+            continue
+        record = DATA.datastore.entity(key=DATA.datastore.key("site", name))
         record["fingerprint"] = str(uuid.uuid4())
+        records.append(record)
 
     return records
 
