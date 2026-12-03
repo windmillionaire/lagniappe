@@ -13,6 +13,7 @@ import { posix as path } from "node:path";
 import * as yaml from "js-yaml";
 import MagicString from "magic-string";
 import { renderServiceWorker } from "./serviceWorker.mjs";
+import { viewPreloadMap } from "./startupBudget.mjs";
 
 const STYLE_PIPELINE = JSON.parse(
 	readFileSync("./src/style/pipeline.json", "utf8"),
@@ -801,11 +802,27 @@ const emitFonts = () => ({
 	},
 });
 
+const VIEW_PRELOADS_OUTPUT = "lagniappe/web/start/styles/view_preloads.py";
+
+const emitViewPreloads = (viewEntries) => ({
+	name: "emit-view-preloads",
+	generateBundle(_options, bundle) {
+		atomicWriteFileSync(
+			VIEW_PRELOADS_OUTPUT,
+			pythonStyleModuleSource(
+				"VIEW_PRELOADS",
+				viewPreloadMap(bundle, viewEntries),
+			),
+		);
+	},
+});
+
 export {
 	buildStyles,
 	emitFonts,
 	emitPdfWorker,
 	emitThirdPartyLicenses,
+	emitViewPreloads,
 	generateBuildId,
 	generateStyleModules,
 	interactionFoundationChunk,

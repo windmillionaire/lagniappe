@@ -1,5 +1,5 @@
 import type { Dropdown } from "../elements/combobox/dropdown.ts";
-import { ensureMessageComposer } from "../elements/messageComposer.ts";
+import type { ensureMessageComposer } from "../elements/messageComposer.ts";
 import { STYLES } from "../generated/styles.mjs";
 import { createIcon } from "../shared/icons.ts";
 import { ENDPOINTS, request } from "../shared/index.ts";
@@ -62,13 +62,47 @@ export default class Messages extends Core {
 	declare conversations: Map<string, Conversation>;
 	declare conversationStorageKey: string;
 	declare preferredConversation: string | null;
+	declare canCompose: boolean;
 	declare composer?: ReturnType<typeof ensureMessageComposer>;
+	declare _composerPromise?: Promise<
+		ReturnType<typeof ensureMessageComposer>
+	> | null;
 	declare conversationDropdown?: Dropdown | null;
 	declare replyOperationId?: string;
 	declare _conversationSelectorClick?: (event: MouseEvent) => void;
 	declare _messagesMobileResize?: EventListener;
 	declare _messageRefresh?: Promise<boolean> | null;
 	declare _conversationDropdownPromise?: Promise<Dropdown | null> | null;
+
+	async _ensureComposer() {
+		if (this.composer) return this.composer;
+		if (!this._composerPromise) {
+			this._composerPromise = import("../elements/messageComposer.ts")
+				.then(({ ensureMessageComposer }) => {
+					this.composer = ensureMessageComposer(this, {
+						onSent: (response) => this.handleMessageSent(response),
+					});
+					return this.composer;
+				})
+				.finally(() => {
+					this._composerPromise = null;
+				});
+		}
+		return this._composerPromise;
+	}
+
+	_openComposer(trigger: Element | null = null) {
+		if (this.composer) {
+			this.composer.open();
+			return;
+		}
+		void this.runColdAction(
+			trigger,
+			() => this._ensureComposer(),
+			(composer) => composer.open(),
+			trigger ?? this.elt,
+		);
+	}
 
 	_initPollingSubscription() {
 		if (!this.PollingCoordinator) return;
@@ -160,11 +194,11 @@ export default class Messages extends Core {
 		const composeButton = this.elt.querySelector(
 			"[data-action='compose-message']",
 		);
+		this.canCompose = Boolean(composeButton);
 		if (composeButton) {
-			this.composer = ensureMessageComposer(this, {
-				onSent: (response) => this.handleMessageSent(response),
-			});
-			composeButton.addEventListener("click", () => this.composer?.open());
+			composeButton.addEventListener("click", () =>
+				this._openComposer(composeButton),
+			);
 		}
 		this.list.addEventListener("click", (event) => {
 			const button = (
@@ -201,12 +235,11 @@ export default class Messages extends Core {
 		this.elt.addEventListener("mobile-resize", this._messagesMobileResize);
 		this.history.addEventListener("click", (event) => {
 			const target = event.target as Element | null;
-			if (
-				target?.closest?.<HTMLButtonElement>(
-					"[data-action='start-conversation']",
-				)
-			) {
-				this.composer?.open();
+			const startButton = target?.closest?.<HTMLButtonElement>(
+				"[data-action='start-conversation']",
+			);
+			if (startButton) {
+				this._openComposer(startButton);
 				return;
 			}
 			const button = target?.closest?.<HTMLButtonElement>(
@@ -632,7 +665,7 @@ export default class Messages extends Core {
 		if (hasConversations) {
 			body.textContent =
 				"Choose a conversation from the list to view messages.";
-		} else if (this.composer) {
+		} else if (this.canCompose) {
 			body.textContent =
 				"Start a direct message with someone in your workspace.";
 		} else {
@@ -641,7 +674,7 @@ export default class Messages extends Core {
 
 		container.append(title, body);
 
-		if (!hasConversations && this.composer) {
+		if (!hasConversations && this.canCompose) {
 			const button = document.createElement("button");
 			button.type = "button";
 			button.dataset.action = "start-conversation";

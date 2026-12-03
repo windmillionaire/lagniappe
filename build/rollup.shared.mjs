@@ -5,6 +5,7 @@ import { VIEW_ENTRIES } from "../src/script/viewRegistry.ts";
 import { recordBuildArtifacts } from "./publication.mjs";
 import {
 	buildStyles,
+	emitViewPreloads,
 	interactionFoundationChunk,
 	versionChunkImports,
 } from "./utility.mjs";
@@ -102,6 +103,7 @@ export const createRollupConfig = ({
 		plugins: [
 			...browserPlugins(),
 			versionChunkImports(buildId),
+			emitViewPreloads(VIEW_ENTRIES),
 			...mainPlugins,
 			recordBuildArtifacts({
 				final: true,
@@ -112,6 +114,7 @@ export const createRollupConfig = ({
 					"lagniappe/web/start/styles/icons.py",
 					"lagniappe/web/start/styles/fonts.py",
 					"lagniappe/web/start/styles/styles.py",
+					"lagniappe/web/start/styles/view_preloads.py",
 					"lagniappe/web/static/sw.js",
 				],
 			}),

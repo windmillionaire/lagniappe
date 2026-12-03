@@ -136,8 +136,12 @@ test("test_automation_form_selects_and_busy_button_preserve_styling", async (t) 
 		observe() {}
 		disconnect() {}
 	};
-	const { initAutomationSelects, setActionButtonBusy, syncAutomationSelect } =
-		await import("../../src/script/shared/automationForm.ts");
+	const { setActionButtonBusy, syncAutomationSelect } = await import(
+		"../../src/script/shared/automationForm.ts"
+	);
+	const { initAutomationSelects } = await import(
+		"../../src/script/shared/automationSelects.ts"
+	);
 
 	const form = document.querySelector("form");
 	const selects = initAutomationSelects(form);

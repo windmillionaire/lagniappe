@@ -6,12 +6,12 @@ import {
 	openInlineCapture,
 } from "../shared/automationCapture.ts";
 import {
-	initAutomationSelects,
 	readTriggerValue,
 	setActionButtonBusy,
 	setTriggerValue,
 	syncAutomationSelect,
 } from "../shared/automationForm.ts";
+import { initAutomationSelects } from "../shared/automationSelects.ts";
 import { request } from "../shared/request.ts";
 import { withTransition } from "../shared/transitions.ts";
 import type { WidgetSettings } from "../types/widgets.d.ts";

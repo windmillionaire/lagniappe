@@ -452,9 +452,13 @@ test("test_messages_empty_pane_prompts_and_opens_composer", async (t) => {
 		async init() {
 			return this;
 		}
+		async runColdAction(_trigger, load, run) {
+			const loaded = await load();
+			return run(loaded);
+		}
 		destroy() {}
 	}
-	const { default: Messages } = await esmock.strict(
+	const { default: Messages } = await esmock.strict.p(
 		"../../src/script/views/messages.ts",
 		{
 			"../../src/script/elements/messageComposer.ts": {
@@ -523,9 +527,12 @@ test("test_messages_empty_pane_prompts_and_opens_composer", async (t) => {
 	const cta = emptyPane.querySelector("[data-action='start-conversation']");
 	assert.ok(cta);
 	cta.click();
+	await view._composerPromise;
+	await new Promise((resolve) => setTimeout(resolve, 0));
 	assert.equal(composerOpened, 1);
 
 	// Without compose permission, empty pane renders read-only hint and no CTA.
+	view.canCompose = false;
 	view.composer = undefined;
 	view.renderEmptyHistory();
 	assert.equal(root.querySelector("[data-action='start-conversation']"), null);

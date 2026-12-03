@@ -26,6 +26,8 @@ export const CORE_VIEW_ENTRIES = Object.freeze([
 	"file",
 	"report",
 	"admin",
+	"messages",
+	"automation",
 ]);
 
 export const CORE_FORBIDDEN_MODULES = Object.freeze([
@@ -126,6 +128,24 @@ export const validateStartupBudgets = (bundle) => {
 			`Frontend startup budgets failed:\n- ${failures.join("\n- ")}`,
 		);
 	}
+};
+
+export const viewPreloadMap = (bundle, viewEntries) => {
+	const mainClosure = staticChunkClosure(bundle, ["main"]);
+	const preloads = {};
+	for (const entry of Object.keys(viewEntries).sort()) {
+		const closure = staticChunkClosure(bundle, [entry]);
+		const entryFile = `chunks/views/${entry}.js`;
+		preloads[entry] = [...new Set([...closure, ...mainClosure])]
+			.filter((fileName) => fileName !== "script.js")
+			.sort((left, right) => {
+				if (left === entryFile) return -1;
+				if (right === entryFile) return 1;
+				return left.localeCompare(right);
+			})
+			.map((fileName) => `/${fileName}`);
+	}
+	return preloads;
 };
 
 export const startupBudget = () => ({
