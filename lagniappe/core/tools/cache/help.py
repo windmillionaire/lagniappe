@@ -79,10 +79,15 @@ def help_clause(version: str) -> str:
     return f"(@kind:{{ help }} @help_version:{{ {version} }})"
 
 
+def help_ready_key() -> tuple[str, str]:
+    """Return the active help corpus version and its Redis readiness key."""
+    version = help_version()
+    return version, Keys.HELP_READY.value.format(version)
+
+
 def ensure_help() -> str:
     """Publish a complete source version once per Redis namespace."""
-    version = help_version()
-    ready_key = Keys.HELP_READY.value.format(version)
+    version, ready_key = help_ready_key()
     if cache.redis.get(ready_key):
         return version
     with cache.redis.lock(Keys.HELP_LOCK.value.format(version), timeout=60, blocking_timeout=READY_TIMEOUT):

@@ -45,8 +45,12 @@ def _append(pipe: Pipeline, history: str, affected: set[str]) -> bytes:
     return event
 
 
-def record_changes(entities: Collection[Entity], destinations: Mapping[str, Collection[str]] | None = None) -> None:
-    """Signal committed edits before discovering existing JSON parents."""
+def queue_changes(
+    pipe: Pipeline,
+    entities: Collection[Entity],
+    destinations: Mapping[str, Collection[str]] | None = None,
+) -> int:
+    """Queue LPUSH/LTRIM change-history signals on an existing pipeline."""
     changes: dict[str, set[str]] = {}
     for entity in entities:
         history = MEMBER_HISTORIES.get(entity.kind)
@@ -55,10 +59,17 @@ def record_changes(entities: Collection[Entity], destinations: Mapping[str, Coll
             affected.add(entity.hash)
             if destinations:
                 affected.update(destinations.get(entity.hash, ()))
-    if changes:
-        with filter_cache.redis.pipeline() as pipe:
-            for history, affected in changes.items():
-                _append(pipe, history, affected)
+    queued = 0
+    for history, affected in changes.items():
+        _append(pipe, history, affected)
+        queued += 2
+    return queued
+
+
+def record_changes(entities: Collection[Entity], destinations: Mapping[str, Collection[str]] | None = None) -> None:
+    """Signal committed edits before discovering existing JSON parents."""
+    with filter_cache.redis.pipeline() as pipe:
+        if queue_changes(pipe, entities, destinations):
             pipe.execute()
 
 

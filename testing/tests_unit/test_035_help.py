@@ -311,8 +311,17 @@ def test_help_search_unions_scope_before_pagination_and_keeps_its_details(monkey
     captured = []
     topic = reference.get_topic('create_form')
     doc = SimpleNamespace(id=f'{HELP_PREFIX}version:create_form', topic_id='create_form', kind='help', name=topic.title, desc='unhighlighted', doc='unhighlighted')
-    monkeypatch.setattr(query, 'ensure_help', lambda: 'version')
+    monkeypatch.setattr(query, 'help_ready_key', lambda: ('version', 'HELP:READY:version'))
     monkeypatch.setattr(query.cache, 'search', lambda q: captured.append(q) or SimpleNamespace(docs=[doc], total=21))
+    monkeypatch.setattr(
+        query.cache,
+        'search_pipeline',
+        lambda *, search_query=None, aggregate_request=None, check_key=None: (
+            captured.append(search_query) or SimpleNamespace(docs=[doc], total=21),
+            None,
+            True,
+        ),
+    )
     monkeypatch.setattr(query, 'hydrate_search_results', lambda results: results)
     monkeypatch.setattr(query.cache, 'delete', lambda *_a: pytest.fail('help is not a stale entity'))
     results, total = query.search('forms', ['visible'], ['group'], page=2, include_help=True)
@@ -396,8 +405,17 @@ def test_help_tool_rejects_invalid_requests_and_reports_search_failure(monkeypat
 
 def test_help_search_strips_conversational_stopwords_and_relaxes_to_or(monkeypatch):
     captured = []
-    monkeypatch.setattr(query, 'ensure_help', lambda: 'version')
+    monkeypatch.setattr(query, 'help_ready_key', lambda: ('version', 'HELP:READY:version'))
     monkeypatch.setattr(query.cache, 'search', lambda q: captured.append(q._query_string) or SimpleNamespace(docs=[], total=0))
+    monkeypatch.setattr(
+        query.cache,
+        'search_pipeline',
+        lambda *, search_query=None, aggregate_request=None, check_key=None: (
+            captured.append(search_query._query_string) or SimpleNamespace(docs=[], total=0),
+            None,
+            True,
+        ),
+    )
     assert query.help_search('the and !', limit=3) == ([], 0)
     assert captured == []
 

@@ -569,15 +569,15 @@ def test_cache_delete_removes_page_and_user_search_projections(monkeypatch):
         def execute(self):
             return None
 
+    def fake_discover(_hashes, *, before_search=None, **_kwargs):
+        if before_search:
+            before_search(FakePipe())
+        return {}, []
+
     monkeypatch.setattr(
         utility.filter_cache,
-        "get_existing_parents",
-        lambda _hashes: {},
-    )
-    monkeypatch.setattr(
-        utility.cache,
-        "pipeline",
-        lambda: FakePipe(),
+        "discover_parents",
+        fake_discover,
     )
     page = SimpleNamespace(
         hash="deleted-user-page-hash",
@@ -586,7 +586,11 @@ def test_cache_delete_removes_page_and_user_search_projections(monkeypatch):
     )
 
     signaled = []
-    monkeypatch.setattr(utility, "record_changes", lambda members: signaled.extend(members))
+    monkeypatch.setattr(
+        utility,
+        "queue_changes",
+        lambda _pipe, members: signaled.extend(members) or 2,
+    )
     utility.delete([page])
     assert signaled == [page]
 
@@ -1320,19 +1324,23 @@ def test_search_facet_counts_aggregates_kinds_and_folds_models_into_tasks(monkey
 
     captured = []
 
-    def fake_aggregate(request):
-        captured.append(request.build_args())
-        return SimpleNamespace(
-            rows=[
-                [b"kind", b"page", b"count", b"4"],
-                [b"kind", b"task", b"count", b"10"],
-                [b"kind", b"model", b"count", b"5"],
-                [b"kind", b"help", b"count", b"2"],
-            ]
+    def fake_pipeline(*, search_query=None, aggregate_request=None, check_key=None):
+        captured.append((aggregate_request.build_args(), check_key))
+        return (
+            None,
+            SimpleNamespace(
+                rows=[
+                    [b"kind", b"page", b"count", b"4"],
+                    [b"kind", b"task", b"count", b"10"],
+                    [b"kind", b"model", b"count", b"5"],
+                    [b"kind", b"help", b"count", b"2"],
+                ]
+            ),
+            True,
         )
 
-    monkeypatch.setattr(query.cache, "aggregate", fake_aggregate)
-    monkeypatch.setattr(query, "ensure_help", lambda: "v1")
+    monkeypatch.setattr(query.cache, "search_pipeline", fake_pipeline)
+    monkeypatch.setattr(query, "help_ready_key", lambda: ("v1", "HELP:READY:v1"))
 
     counts = query.search_facet_counts(
         "Hive",
@@ -1343,8 +1351,9 @@ def test_search_facet_counts_aggregates_kinds_and_folds_models_into_tasks(monkey
 
     assert counts == {"page": 4, "task": 15, "help": 2}
     assert len(captured) == 1
-    assert "GROUPBY" in captured[0]
-    assert "@kind" in captured[0]
+    assert captured[0][1] == "HELP:READY:v1"
+    assert "GROUPBY" in captured[0][0]
+    assert "@kind" in captured[0][0]
 
     assert (
         query.search_facet_counts(
@@ -1355,6 +1364,210 @@ def test_search_facet_counts_aggregates_kinds_and_folds_models_into_tasks(monkey
         )
         == {}
     )
+
+
+@pytest.mark.unit
+def test_hydrate_search_results_skips_grandparent_hmget_for_preloaded_parents(monkeypatch):
+    fake_cache = _FakeDetailsCache(
+        {
+            "task-1": {
+                "id": "task-key-1",
+                "kind": "task",
+                "hash": "task-1",
+                "name": "Inspect hive",
+                "parent_key": "page-1",
+            },
+            "page-1": {
+                "id": "page-key-1",
+                "kind": "page",
+                "hash": "page-1",
+                "name": "Yard A",
+                "parent_key": "category-1",
+            },
+            "category-1": {
+                "id": "cat-key-1",
+                "kind": "category",
+                "hash": "category-1",
+                "name": "Apiaries",
+            },
+        }
+    )
+    monkeypatch.setattr(cache_details, "cache", fake_cache)
+
+    # Task result preloads its parent page-1, but must NOT trigger a 2nd HMGET for grandparent category-1.
+    task_only = cache_details.hydrate_search_results(
+        [{"details_key": "task-1", "parent_key": "page-1"}]
+    )
+    assert fake_cache.hmget_calls == [["task-1", "page-1"]]
+    assert task_only[0]["details"]["parent"]["name"] == "Yard A"
+
+    # When page-1 is ALSO a direct search result, its parent category-1 IS fetched cleanly.
+    fake_cache.hmget_calls.clear()
+    both = cache_details.hydrate_search_results(
+        [
+            {"details_key": "task-1", "parent_key": "page-1"},
+            {"details_key": "page-1", "parent_key": None},
+        ]
+    )
+    assert fake_cache.hmget_calls == [["task-1", "page-1"], ["category-1"]]
+    assert both[1]["details"]["parent"]["name"] == "Apiaries"
+
+
+@pytest.mark.unit
+def test_search_with_facets_pipelines_help_ready_search_and_aggregate_with_cold_retry(monkeypatch):
+    calls = []
+    ensured = []
+
+    class FakePipe:
+        def __init__(self, responses):
+            self.commands = []
+            self._responses = responses
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def get(self, key):
+            self.commands.append(("get", key))
+
+        def ft(self, index):
+            pipe = self
+
+            class FT:
+                def search(self, q):
+                    pipe.commands.append(("search", index, q._query_string))
+
+                def aggregate(self, agg):
+                    pipe.commands.append(("aggregate", index, agg.build_args()))
+
+            return FT()
+
+        def execute(self, raise_on_error=True):
+            calls.append((list(self.commands), raise_on_error))
+            return next(self._responses)
+
+    # First call: HELP:READY missing & index error -> triggers ensure_help(), then retries cleanly.
+    responses = iter(
+        [
+            [None, ResponseError("Unknown index name"), ResponseError("Unknown index name")],
+            [
+                [1, b"SEARCH:help:v1:tasks", [b"kind", b"help", b"topic_id", b"tasks", b"name", b"Tasks", b"desc", b"Task docs", b"doc", b"Task docs"]],
+                [1, [b"kind", b"help", b"count", b"1"]],
+            ],
+        ]
+    )
+    monkeypatch.setattr(
+        query.cache,
+        "_redis",
+        SimpleNamespace(pipeline=lambda transaction=True: FakePipe(responses)),
+    )
+    monkeypatch.setattr(query, "help_ready_key", lambda: ("v1", "HELP:READY:v1"))
+    monkeypatch.setattr(query, "ensure_help", lambda: ensured.append("v1") or "v1")
+    monkeypatch.setattr(query, "hydrate_search_results", lambda rows: rows)
+
+    results, total, counts = query.search_with_facets(
+        "tasks",
+        [],
+        Restriction.BELONGS_TO_NONE,
+        kinds=None,
+        include_help=True,
+    )
+
+    assert ensured == ["v1"]
+    assert len(calls) == 2
+    assert [cmd[0] for cmd in calls[0][0]] == ["get", "search", "aggregate"]
+    assert [cmd[0] for cmd in calls[1][0]] == ["search", "aggregate"]
+    assert total == 1
+    assert len(results) == 1
+    assert counts == {"help": 1}
+
+
+@pytest.mark.unit
+def test_cache_update_combines_signal_discovery_and_json_plus_hash_writes_into_two_rtts(monkeypatch):
+    executed_batches = []
+
+    class FakePipe:
+        def __init__(self, transaction=True):
+            self.transaction = transaction
+            self.commands = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def lpush(self, key, value):
+            self.commands.append(("lpush", key, value))
+
+        def ltrim(self, key, start, end):
+            self.commands.append(("ltrim", key, start, end))
+
+        def delete(self, *keys):
+            self.commands.append(("delete", keys))
+
+        def hset(self, key, field=None, value=None, mapping=None):
+            self.commands.append(("hset", key, field, mapping))
+
+        def ft(self, index):
+            pipe = self
+
+            class FT:
+                def search(self, q):
+                    pipe.commands.append(("ft.search", index, q._query_string))
+
+            return FT()
+
+        def json(self):
+            pipe = self
+
+            class J:
+                def set(self, key, path, value, **_kw):
+                    pipe.commands.append(("json.set", key, path, value))
+
+                def delete(self, key, path):
+                    pipe.commands.append(("json.del", key, path))
+
+            return J()
+
+        def execute(self):
+            executed_batches.append((self.transaction, list(self.commands)))
+            # Discovery batch returns [lpush, ltrim, existing_search, new_search].
+            if any(cmd[0] == "ft.search" for cmd in self.commands):
+                return [1, True, [0], [1, b"JSON:proj-1:all-v4"]]
+            return [True] * len(self.commands)
+
+    fake_redis = SimpleNamespace(pipeline=lambda transaction=True: FakePipe(transaction))
+    monkeypatch.setattr(cache_add.cache, "_redis", fake_redis)
+    monkeypatch.setattr(cache_add.filter_cache, "_redis", fake_redis)
+
+    task = SimpleNamespace(
+        kind="task",
+        entity_kind="task",
+        hash="task-1",
+        urlsafe_key="task-key-1",
+        project=SimpleNamespace(hash="proj-1"),
+        db={"active": True},
+        details={"id": "task-key-1", "kind": "task", "name": "Do it", "hash": "task-1"},
+        fingerprint="fp-1",
+        form=None,
+        to_cache={"kind": "task", "name": "Do it", "details_key": "task-1"},
+    )
+
+    cache_add.update(task)
+
+    assert len(executed_batches) == 2
+    # RTT 1: LPUSH/LTRIM strictly ahead of both FT.SEARCH queries.
+    rtt1_ops = [cmd[0] for cmd in executed_batches[0][1]]
+    assert executed_batches[0][0] is False
+    assert rtt1_ops == ["lpush", "ltrim", "ft.search", "ft.search"]
+    # RTT 2: JSON refresh stub + search hash DEL/HSET + ENTITY_HASHES HSET in one pipeline.
+    rtt2_ops = [cmd[0] for cmd in executed_batches[1][1]]
+    assert "json.set" in rtt2_ops
+    assert "delete" in rtt2_ops
+    assert rtt2_ops.count("hset") == 2
 
 
 @pytest.mark.unit

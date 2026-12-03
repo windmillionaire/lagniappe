@@ -44,6 +44,7 @@ from .query import (
     kind_search,
     search,
     search_facet_counts,
+    search_with_facets,
 )
 from .utility import (
     check_hash,
@@ -70,6 +71,7 @@ __all__ = [
     "kind_search",
     "search",
     "search_facet_counts",
+    "search_with_facets",
     "check_hash",
     "Keys",
     "delete",
