@@ -276,7 +276,7 @@ export class TableEditor {
 
 		if (saved) {
 			const icon = row.appendChild(document.createElement("span"));
-			setIcon(icon, "check", "text-saved-default");
+			setIcon(icon, "check", "text-project-default");
 			icon.dataset.role = "quick-edit-saved";
 		}
 

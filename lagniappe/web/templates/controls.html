@@ -116,7 +116,7 @@
 {% endmacro %}
 
 {% macro run(filter) %}
-  <a class="{{ styles.toggle.container }} underline:none"
+  <a class="{{ styles.toggle.container }} no-underline"
      href="{{ url_for('filters.run', key=filter.urlsafe_key) }}"
      data-active="false"
      aria-label="Run saved filter"

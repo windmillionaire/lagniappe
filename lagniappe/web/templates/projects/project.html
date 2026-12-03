@@ -97,7 +97,7 @@
        class="{{ styles.card.secondary }} max-sm:border-b max-sm:border-base-light/50 sm:max-lg:border-0 sm:max-lg:shadow-none sm:max-lg:rounded-none sm:max-lg:basis-auto lg:group-data-[tasks-expanded=true]/view:hidden">
     <div lp-nav class="{{ styles.layout.nav.title }}" data-nav="model-tasks">
       <div data-role="header" class="{{ styles.layout.nav.header }}">
-        <span class="text-default-dark" data-role="title">Model Tasks</span>
+        <span class="text-base-dark" data-role="title">Model Tasks</span>
         {{ controls.page_controls() }}
       </div>
       <nav class="{{ styles.layout.nav.card }}">
@@ -155,7 +155,7 @@
              class="{{ styles.layout.nav.title }}"
              data-nav="tabs">
           <div data-role="header" class="{{ styles.layout.nav.header }}">
-            <span class="text-default-dark" data-role="title">{{ 'Document' if render_document else 'Tasks' }}</span>
+            <span class="text-base-dark" data-role="title">{{ 'Document' if render_document else 'Tasks' }}</span>
             <button type="button"
                     data-role="tasks-expand"
                     data-kind="task"
