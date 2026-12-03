@@ -500,7 +500,7 @@ def test_home_note_ingress_and_tool_lists_load_database_entities(monkeypatch):
 
     def load_entities(*keys, request):
         load_requests.append((keys, request))
-        return [SimpleNamespace(key=key) for key in keys]
+        return [key if key is user else SimpleNamespace(key=key) for key in keys]
 
     monkeypatch.setattr(home_properties.database_get, "notes", get_notes)
     monkeypatch.setattr(
@@ -522,7 +522,7 @@ def test_home_note_ingress_and_tool_lists_load_database_entities(monkeypatch):
     assert load_requests == [
         (("note-1", "note-2"), home_properties.Fetch.direct()),
         (("ingress-1",), home_properties.Fetch.direct()),
-        (("report-1",), home_properties.Fetch.direct()),
+        (("report-1", user), home_properties.Fetch.direct()),
     ]
     assert [note.key for note in notes] == ["note-1", "note-2"]
     assert [ingress.key for ingress in ingress_files] == ["ingress-1"]

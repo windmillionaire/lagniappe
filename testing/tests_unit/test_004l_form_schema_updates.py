@@ -100,6 +100,15 @@ def scope(monkeypatch):
         )
 
     monkeypatch.setattr(Entities, "fetch_one", fetch)
+    monkeypatch.setattr(
+        Entities,
+        "fetch",
+        lambda *identifiers, request: [
+            entity
+            for item in identifiers
+            if (entity := fetch(item, request=request)) is not None
+        ],
+    )
     monkeypatch.setattr(population, "target_batch", batch)
     monkeypatch.setattr(Entities.FORM, "allowed", lambda self, action, user=None: True)
     monkeypatch.setattr(

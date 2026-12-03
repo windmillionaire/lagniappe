@@ -112,25 +112,40 @@ class FormChangeAdapter(DeferredJobAdapter):
         while True:
             form, change = changes.owned_change(context)
             batch = population.target_batch(form, cursor)
-            for raw in batch:
+            raw_targets = [raw for raw in batch if raw.get("type") in {"page", "task"}]
+            if raw_targets:
                 context.ensure_active()
-                target = population.load_target(raw)
-                if target and target.db.get(contracts.RECEIPT) != change["id"]:
+            targets = (
+                [
+                    cast("Page | Task", entity)
+                    for entity in Entities.fetch(*raw_targets, request=Fetch.root())
+                    if isinstance(entity, (Entities.PAGE, Entities.TASK))
+                ]
+                if raw_targets
+                else []
+            )
+            candidates_by_entity: dict[str, dict[str, PreparedCandidate]] | None = None
+            if change.get("report") and targets:
+                candidates_by_entity = {}
+                for item in self.report_candidates(context, change):
+                    candidates_by_entity.setdefault(item["entity"], {})[item["schema_id"]] = item
+            default_placeholders: dict[str, Mapping[str, object]] = {
+                item["id"]: {"unresolved_reason": "preflight"}
+                for item in change["operations"]
+                if item["rule"] == "ai"
+            }
+            for target in targets:
+                context.ensure_active()
+                if target.db.get(contracts.RECEIPT) != change["id"]:
                     if target.generation != change["source_generation"]:
                         raise ValidationError(
                             "A submission has an unexpected form generation and needs repair."
                         )
-                    placeholders: dict[str, Mapping[str, object]] = {
-                        item["id"]: {"unresolved_reason": "preflight"}
-                        for item in change["operations"]
-                        if item["rule"] == "ai"
-                    }
-                    if change.get("report"):
-                        placeholders = {
-                            item["schema_id"]: item
-                            for item in self.report_candidates(context, change)
-                            if item["entity"] == target.urlsafe_key
-                        }
+                    placeholders = (
+                        candidates_by_entity.get(target.urlsafe_key or "", {})
+                        if candidates_by_entity is not None
+                        else default_placeholders
+                    )
                     changes.prepare_target(target, change, ai_values=placeholders)
             count += len(batch)
             cursor = batch.next_cursor
@@ -367,7 +382,7 @@ class FormChangeAdapter(DeferredJobAdapter):
                 "id": change["id"],
                 "digest": change["digest"],
                 "version": target.version,
-                "baseline": form_drafts.builder_draft(target)["baseline"],
+                "baseline": form_drafts.draft_baseline(target),
                 "image_urls": change["image_urls"],
             }
         )

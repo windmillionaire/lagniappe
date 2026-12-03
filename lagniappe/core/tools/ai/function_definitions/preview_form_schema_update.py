@@ -77,7 +77,7 @@ def execute_preview_form_schema_update(args: Mapping[str, object], user: User) -
         scope = form_schema_updates.inspect_scope(
             form, changes, user, include_values=args.get("include_values") is True
         )
-        baseline = form_drafts.builder_draft(form)["baseline"]
+        baseline = form_drafts.draft_baseline(form)
         identity = form_schema_updates.fingerprint(
             [baseline, schema, scope["scope_fingerprint"]]
         )
@@ -117,9 +117,11 @@ def execute_preview_form_schema_update(args: Mapping[str, object], user: User) -
                 break
             items.append(item)
             size += item_size
-        for item in items:
-            entity = Entities.fetch_one(item.pop("id"), request=Fetch.direct())
-            form_schema_updates.require_visible(entity, user)
+        entities = form_schema_updates.require_all_visible(
+            [item["id"] for item in items], user
+        )
+        for item, entity in zip(items, entities, strict=True):
+            item.pop("id")
             item.update(entity=hash_reference(entity), name=entity.name, url=entity.url)
             if isinstance(entity, Entities.TASK):
                 item["completed"] = bool(entity.completed)

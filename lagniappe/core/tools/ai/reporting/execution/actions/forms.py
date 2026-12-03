@@ -60,7 +60,7 @@ def _update_form_schema(action, report, user, created, context):
         )
     if (
         data.get("baseline")
-        and data["baseline"] != form_drafts.builder_draft(form)["baseline"]
+        and data["baseline"] != form_drafts.draft_baseline(form)
     ):
         raise exceptions.ValidationError(form_schema_updates.STALE_MESSAGE)
     previous = copy.deepcopy(form.schema)

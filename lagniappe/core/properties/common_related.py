@@ -357,7 +357,7 @@ class RelatedForms(RelatedEntityListMixin["Form"], DBProperty[list["Form"], "Cat
         if key in self.keys:
             return False
 
-        if not self.is_set:
+        if not self.is_set and self.keys:
             keys = [*self.keys, key]
             self.entity.db[self.id] = keys
             self.entity.add_mutation_intents(

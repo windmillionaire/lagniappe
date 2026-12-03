@@ -342,7 +342,7 @@ def create_schema() -> ResponseReturnValue:
         if set(html_fields) != html_ids:
             raise exceptions.ValidationError("Generation needs the complete current HTML draft.")
         baseline = request.form.get("baseline")
-        if baseline != form_drafts.builder_draft(form)["baseline"]:
+        if baseline != form_drafts.draft_baseline(form):
             raise form_drafts.FormDraftConflict("The saved Form changed. Your draft is preserved; reconcile it before generating.")
         request_id = request.form.get("request_id")
         revision = int(request.form.get("draft_revision", "-1"))
@@ -360,7 +360,7 @@ def create_schema() -> ResponseReturnValue:
         current = Entities.fetch_one(form.key, request=Fetch.direct())
         if not isinstance(current, Entities.FORM) or not current.allowed(Action.EDIT, user=current_user):
             raise exceptions.ValidationError("This Form is no longer editable.")
-        if form_drafts.builder_draft(current)["baseline"] != baseline:
+        if form_drafts.draft_baseline(current) != baseline:
             raise form_drafts.FormDraftConflict("The saved Form changed during generation. Your draft is preserved.")
     except form_drafts.FormDraftConflict as error:
         return _draft_conflict(error, form)

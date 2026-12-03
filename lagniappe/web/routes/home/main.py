@@ -127,7 +127,8 @@ def notifications() -> ResponseReturnValue:
         exceptions.capture(error, context={"operation": "notification-state-repair"})
     target_keys = [row.get("target") for row in page if row.get("target")]
     loaded = Entities.fetch(
-        *notification_keys,
+        *page,
+        authenticated_user(),
         *target_keys,
         request=Fetch.direct(),
     )

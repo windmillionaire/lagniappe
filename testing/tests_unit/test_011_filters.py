@@ -427,3 +427,57 @@ def test_timestamp_date_only_contract_expands_user_timezone_day_and_displays_is_
     le_def = compiled_le.definitions[0]
     assert le_def.comparator == Comparator.LESS_EQUAL
     assert late_nov_25 <= le_def.value
+
+
+def test_condition_details_batches_missing_entity_fetches(monkeypatch):
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.entities import condition as condition_module
+
+    project = TestEntities.get(
+        "PROJECT",
+        {"name": "Batch Project", "hash": "batch_proj"},
+    )
+    page_a = TestEntities.get("PAGE", {"name": "Page A", "hash": "page_a_h"})
+    page_b = TestEntities.get("PAGE", {"name": "Page B", "hash": "page_b_h"})
+
+    fetch_calls = []
+
+    def fake_fetch(*identifiers, request):
+        fetch_calls.append(identifiers)
+        by_id = {page_a.urlsafe_key: page_a, page_b.urlsafe_key: page_b}
+        return [by_id[identifier] for identifier in identifiers if identifier in by_id]
+
+    monkeypatch.setattr(
+        condition_module.cache,
+        "get_details_by_hash",
+        lambda hashes: {
+            h: {"id": page_a.urlsafe_key if h == page_a.hash else page_b.urlsafe_key}
+            for h in sorted(hashes)
+        },
+    )
+    monkeypatch.setattr(Entities, "fetch", fake_fetch)
+
+    condition = Condition()
+    condition.entity = project
+    condition.field = "assigned_to"
+    condition._condition_value = [page_a.hash, page_b.hash]
+
+    details = condition.details
+    assert len(fetch_calls) == 1
+    assert set(fetch_calls[0]) == {page_a.urlsafe_key, page_b.urlsafe_key}
+    assert page_a.hash in condition.entity_map
+    assert page_b.hash in condition.entity_map
+    assert details is not None
+
+    missing = Condition()
+    missing.entity = project
+    missing.field = "assigned_to"
+    missing._condition_value = ["missing_h"]
+    monkeypatch.setattr(
+        condition_module.cache,
+        "get_details_by_hash",
+        lambda _hashes: {"missing_h": {"id": "missing-urlsafe"}},
+    )
+    monkeypatch.setattr(Entities, "fetch", lambda *identifiers, request: [])
+    with pytest.raises(AttributeError, match="Missing referenced filter entity"):
+        _ = missing.details

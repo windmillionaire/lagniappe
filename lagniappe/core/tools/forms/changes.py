@@ -126,7 +126,7 @@ def start_change(
             "id": save_id,
             "digest": digest,
             "source_generation": form.generation,
-            "baseline": drafts.builder_draft(form)["baseline"],
+            "baseline": drafts.draft_baseline(form),
             "zone": str(dates.user_timezone(actor)),
             "operations": operations,
             "instructions": deepcopy(instructions),

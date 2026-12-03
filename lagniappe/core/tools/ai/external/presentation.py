@@ -162,13 +162,16 @@ def public_plan_proposal(report: AIReport, user: User | None = None) -> dict[str
     if user is not None:
         from lagniappe.core.tools.forms import schema_updates as form_schema_updates
 
-        for action in proposal.get("actions", []):
-            if action.get("type") == "update_form_schema":
-                for candidate in action.get("data", {}).get("conversions", []):
-                    entity = Entities.fetch_one(
-                        candidate["entity"], request=Fetch.direct()
-                    )
-                    form_schema_updates.require_visible(entity, user)
+        conversion_entities = list(
+            dict.fromkeys(
+                candidate["entity"]
+                for action in proposal.get("actions", [])
+                if action.get("type") == "update_form_schema"
+                for candidate in action.get("data", {}).get("conversions", [])
+            )
+        )
+        if conversion_entities:
+            form_schema_updates.require_all_visible(conversion_entities, user)
 
     manifest = getattr(report, "agent_manifest", None)
     replacements = {

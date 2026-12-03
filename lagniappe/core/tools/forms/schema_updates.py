@@ -13,6 +13,7 @@ from . import conversions, drafts, population
 from .contracts import json_value, needs_ai_value
 
 if TYPE_CHECKING:
+    from ...entities import Identifier
     from ...entities.form import Form
     from ...entities.page import Page
     from ...entities.task import Task
@@ -219,6 +220,42 @@ def require_visible(entity: Page | Task, actor: User) -> Page | Task:
     return loaded
 
 
+def require_all_visible(
+    targets: Sequence[Identifier], actor: User
+) -> list[Page | Task]:
+    """Batch-materialize permission graphs and verify every target is visible."""
+    if not targets:
+        return []
+    loaded = Entities.fetch(
+        *targets,
+        request=Fetch.nested(
+            because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION
+        ),
+    )
+    by_lookup: dict[object, Page | Task] = {}
+    for entity in loaded:
+        if isinstance(entity, (Entities.PAGE, Entities.TASK)):
+            if entity.key is not None:
+                by_lookup[entity.key] = entity
+            if entity.urlsafe_key:
+                by_lookup[entity.urlsafe_key] = entity
+
+    resolved: list[Page | Task] = []
+    for target in targets:
+        if isinstance(target, str):
+            entity = by_lookup.get(target)
+        else:
+            key = getattr(target, "key", None)
+            urlsafe = getattr(target, "urlsafe_key", None)
+            entity = by_lookup.get(key) if key is not None else None
+            if entity is None and urlsafe:
+                entity = by_lookup.get(urlsafe)
+        if entity is None or not entity.allowed(Action.VIEW, user=actor):
+            raise RestrictedFormChange(RESTRICTED_MESSAGE)
+        resolved.append(entity)
+    return resolved
+
+
 def inspect_scope(
     form: Form,
     changes: Sequence[conversions.FieldChange],
@@ -236,16 +273,17 @@ def inspect_scope(
     members = []
     if not changes:
         return {"scope_fingerprint": fingerprint([]), "instances": [], "total": 0}
+    zone = str(dates.user_timezone(actor))
     cursor = None
     while True:
         batch = population.target_batch(form, cursor)
-        for raw in batch:
+        raw_targets = [raw for raw in batch if raw.get("type") in {"page", "task"}]
+        if ensure_active and raw_targets:
+            ensure_active()
+        entities = require_all_visible(raw_targets, actor)
+        for entity in entities:
             if ensure_active:
                 ensure_active()
-            entity = population.load_target(raw)
-            if not entity:
-                continue
-            entity = require_visible(entity, actor)
             values = json_value(entity.db, "submission")
             fields: list[AffectedField] = []
             hashes = []
@@ -263,7 +301,7 @@ def inspect_scope(
                         change["source"],
                         change["target"],
                         mapping=change["map"],
-                        zone=str(dates.user_timezone(actor)),
+                        zone=zone,
                     )
                     if after is not conversions.MISSING and fingerprint(
                         before

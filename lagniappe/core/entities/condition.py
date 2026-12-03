@@ -180,12 +180,24 @@ class Condition:
         load_entities = set(self.value_list) - set(self.entity_map.keys())
         if self._selected_field.is_entity_valued and load_entities:
             details = cache.get_details_by_hash(cast("set[str]", load_entities))
-            entities = [
-                Entities.fetch_one(cast("Mapping[str, str]", d)["id"], request=Fetch.direct())
-                for d in details.values()
-            ]
+            detail_ids = list(
+                dict.fromkeys(
+                    cast("Mapping[str, str]", d)["id"] for d in details.values()
+                )
+            )
+            entities = (
+                Entities.fetch(*detail_ids, request=Fetch.direct())
+                if detail_ids
+                else []
+            )
+            loaded_by_id = {
+                entity.urlsafe_key: entity
+                for entity in entities
+                if entity is not None and entity.urlsafe_key
+            }
             loaded: dict[str, Entity] = {}
-            for entity in entities:
+            for entity_id in detail_ids:
+                entity = loaded_by_id.get(entity_id)
                 if entity is None:
                     raise AttributeError("Missing referenced filter entity")
                 loaded[entity.hash] = entity

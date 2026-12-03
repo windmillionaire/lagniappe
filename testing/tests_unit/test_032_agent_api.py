@@ -426,6 +426,9 @@ def test_plan_operation_claim_serializes_competing_workers(monkeypatch):
             assert isinstance(transaction, Transaction)
             return rows.get(requested)
 
+        def get_multi(self, keys, transaction=None):
+            return [row for key in keys if (row := self.get(key, transaction=transaction)) is not None]
+
     monkeypatch.setattr(
         credential_store,
         "plan_operation_claim_key",
@@ -701,6 +704,9 @@ def test_plan_operation_commit_rejects_a_replacement_owner(monkeypatch):
             assert isinstance(transaction, Transaction)
             return rows.get(requested)
 
+        def get_multi(self, keys, transaction=None):
+            return [row for key in keys if (row := self.get(key, transaction=transaction)) is not None]
+
     monkeypatch.setattr(
         credential_store,
         "plan_operation_claim_key",
@@ -844,6 +850,9 @@ def test_idle_plan_mutation_fences_api_claims_and_stale_browser_snapshots(
         def get(self, requested, transaction=None):
             assert isinstance(transaction, Transaction)
             return rows.get(requested)
+
+        def get_multi(self, keys, transaction=None):
+            return [row for key in keys if (row := self.get(key, transaction=transaction)) is not None]
 
     def put_mutation(_transaction, row, mask=None):
         applied.append((row.key, mask))
@@ -2149,6 +2158,9 @@ def test_credential_rotation_and_revocation_are_transactional(monkeypatch):
         def get(self, requested, transaction=None):
             assert transaction in transactions
             return rows.get(requested)
+
+        def get_multi(self, keys, transaction=None):
+            return [row for key in keys if (row := self.get(key, transaction=transaction)) is not None]
 
     monkeypatch.setattr(credential_store, "credential_key", lambda identifier: key)
     monkeypatch.setattr(credential_store.DATA, "_datastore_client", Datastore())

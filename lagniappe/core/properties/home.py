@@ -261,7 +261,15 @@ class ToolsList(HomeProperty):
             return self._list
 
         db = database_get.ai_reports(self._user, start_cursor=self.cursor)
-        self._list = Entities.fetch(*db.results, request=Fetch.direct())
+        self._list = (
+            [
+                entity
+                for entity in Entities.fetch(*db.results, self._user, request=Fetch.direct())
+                if entity is not self._user
+            ]
+            if db.results
+            else []
+        )
         self.cursor = db.next_cursor
         return self._list
 
@@ -278,5 +286,13 @@ class AutomationsList(HomeProperty):
         from ..tools.database import automations as database_automations
 
         rows = database_automations.user_automations(self._user)
-        self._list = Entities.fetch(*rows, request=Fetch.direct())
+        self._list = (
+            [
+                entity
+                for entity in Entities.fetch(*rows, self._user, request=Fetch.direct())
+                if entity is not self._user
+            ]
+            if rows
+            else []
+        )
         return self._list

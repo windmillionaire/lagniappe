@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 from copy import deepcopy
 import json
 
-from lagniappe.core.definitions import Action, Fetch
+from lagniappe.core.definitions import Action, Fetch, FetchReason
 from lagniappe.core.entities import Entities
 from lagniappe.core.exceptions import ValidationError
 from lagniappe.core.tools.forms import (
@@ -83,7 +83,7 @@ def prepare_schema_updates(
             form.schema, data["operations"], form.form_type
         )
         changes = form_conversions.classify_changes(form.schema, target)
-        baseline = form_drafts.builder_draft(form)["baseline"]
+        baseline = form_drafts.draft_baseline(form)
         if (verify or data.get("baseline")) and data.get("baseline") != baseline:
             raise ValidationError(updates.STALE_MESSAGE)
         from lagniappe.core.tools.auth.context import current_context_user
@@ -179,11 +179,14 @@ def _operation_review(source, target, operations):
 def _bind_dependencies(proposal, schema_actions):
     if not schema_actions:
         return
+    actions = proposal.get("actions", [])
     positions = {
         action.get("id"): index
-        for index, action in enumerate(proposal.get("actions", []))
+        for index, action in enumerate(actions)
     }
-    for index, action in enumerate(proposal.get("actions", [])):
+    action_references: list[tuple[int, dict, set[str]]] = []
+    all_references: list[str] = []
+    for index, action in enumerate(actions):
         if action.get("type") == "update_form_schema":
             continue
         data = action.get("data") or {}
@@ -197,8 +200,27 @@ def _bind_dependencies(proposal, schema_actions):
             if isinstance(row, dict)
             for root in ("page", "task")
         )
-        for reference in {value for value in references if isinstance(value, str)}:
-            entity = Entities.fetch_one(reference, request=Fetch.direct())
+        unique_refs = {value for value in references if isinstance(value, str)}
+        if unique_refs:
+            action_references.append((index, action, unique_refs))
+            all_references.extend(unique_refs)
+
+    if not all_references:
+        return
+
+    loaded_by_ref = {}
+    for entity in Entities.fetch(*dict.fromkeys(all_references), request=Fetch.root()):
+        if entity is None:
+            continue
+        if entity.urlsafe_key:
+            loaded_by_ref[entity.urlsafe_key] = entity
+        if entity.hash:
+            loaded_by_ref[f"hash:{entity.hash}"] = entity
+            loaded_by_ref[entity.hash] = entity
+
+    for index, action, unique_refs in action_references:
+        for reference in unique_refs:
+            entity = loaded_by_ref.get(reference)
             if entity is None:
                 continue
             form_key = (
@@ -248,14 +270,25 @@ def report_impact(
             (row["entity"], row["schema_id"]): row
             for row in action["data"].get("conversions", [])
         }
-        for entry in entries[(page - 1) * 25 : page * 25]:
-            entity = Entities.fetch_one(entry["id"], request=Fetch.direct())
-            if not entity:
-                output["items"].append({"unavailable": True})
-                continue
-            try:
-                entity = updates.require_visible(entity, user)
-            except ValidationError:
+        page_entries = entries[(page - 1) * 25 : page * 25]
+        page_ids = list(dict.fromkeys(entry["id"] for entry in page_entries if entry.get("id")))
+        loaded_by_id = {
+            entity.urlsafe_key: entity
+            for entity in (
+                Entities.fetch(
+                    *page_ids,
+                    request=Fetch.nested(
+                        because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION
+                    ),
+                )
+                if page_ids
+                else ()
+            )
+            if isinstance(entity, (Entities.PAGE, Entities.TASK)) and entity.urlsafe_key
+        }
+        for entry in page_entries:
+            entity = loaded_by_id.get(entry["id"])
+            if not entity or not entity.allowed(Action.VIEW, user=user):
                 output["items"].append({"unavailable": True})
                 continue
             fields = []
