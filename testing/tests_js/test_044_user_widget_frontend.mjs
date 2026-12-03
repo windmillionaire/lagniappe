@@ -266,3 +266,31 @@ test("test_permission_sections_remove_button_updates_rows_and_visibility", async
 		control.destroy();
 	}
 });
+
+test("test_create_form_and_create_user_init_return_super_init_promise", async () => {
+	const sentinel = Promise.resolve("initialized");
+	class StubFormWidget {
+		init() {
+			return sentinel;
+		}
+	}
+	const { CreateForm } = await esmock.strict(
+		"../../src/script/widgets/form.ts",
+		{
+			"../../src/script/widgets/base/formWidget.ts": {
+				FormWidget: StubFormWidget,
+			},
+		},
+	);
+	const { CreateUser } = await esmock.strict(
+		"../../src/script/widgets/user.ts",
+		{
+			"../../src/script/widgets/base/formWidget.ts": {
+				FormWidget: StubFormWidget,
+			},
+		},
+	);
+
+	assert.equal(new CreateForm().init(), sentinel);
+	assert.equal(new CreateUser().init(), sentinel);
+});

@@ -168,7 +168,6 @@ export class DueDate {
 	declare clearDueButton: HTMLButtonElement | null;
 	declare error: HTMLDivElement | null;
 	declare open: boolean;
-	declare closed?: boolean;
 	declare toggle?: SectionToggle;
 
 	constructor(
@@ -329,6 +328,9 @@ export class DueDate {
 			this.schedule.due = target.value || null;
 			this._syncClearDueButton();
 			return;
+		} else if (target.name === "start-date") {
+			this.schedule.start_date = target.value || null;
+			return;
 		} else if (target.name === "interval") {
 			this.schedule.recurring ??= {};
 			this.schedule.recurring.interval = target.value;
@@ -342,6 +344,10 @@ export class DueDate {
 		if (target.name === "due-date") {
 			this.schedule.due = target.value || null;
 			this._syncClearDueButton();
+			return;
+		}
+		if (target.name === "start-date") {
+			this.schedule.start_date = target.value || null;
 			return;
 		}
 		if (target.name === "recurring") {
@@ -397,6 +403,7 @@ export class DueDate {
 			if (!this.aiEnabled) return;
 			if (target.checked) {
 				this.schedule.periodic ??= {};
+				this.schedule.start_date ||= this.schedule.due || todayIsoDate();
 				this.container.appendChild(this.periodic);
 			} else {
 				this.clearGroup(this.groups.periodic);
@@ -430,7 +437,7 @@ export class DueDate {
 	}
 
 	_reconcile() {
-		if (this.closed) {
+		if (!this.open) {
 			const invalid = this.checkValidity();
 			if (invalid) {
 				this.showError(invalid);
@@ -487,7 +494,7 @@ export class DueDate {
 			) {
 				return "Periodic tasks must include a description of how often they repeat.";
 			}
-			if (!this.schedule.due) {
+			if (!this.schedule.start_date) {
 				return "Periodic tasks must have a start date.";
 			}
 		}
@@ -578,6 +585,7 @@ export class DueDate {
 			if (isRepeatGroup(group)) {
 				delete this.groups[group];
 				delete this.schedule[group];
+				if (group === "periodic") delete this.schedule.start_date;
 				const toggle = this.toggles[group]?.querySelector("input");
 				if (toggle) toggle.checked = false;
 			} else if (isScheduleGroup(group)) {
@@ -951,11 +959,12 @@ export class DueDate {
 			data: { visible: this.schedule.periodic ? "true" : "false" },
 		});
 
+		this.schedule.start_date ||= this.schedule.due || todayIsoDate();
 		const startDate = periodicOptions.appendChild(
 			primitives.input({
 				name: "start-date",
 				type: "date",
-				value: this.schedule.start_date || todayIsoDate(),
+				value: this.schedule.start_date,
 				label: "Start Date",
 			}),
 		);

@@ -125,7 +125,6 @@ export class BookmarkElement extends BaseElement {
 		);
 
 		inputs.classList.add("group-data-[mode=read]/element:hidden");
-		edit.appendChild(choices);
 
 		this._edit = edit;
 		return this._edit;

@@ -421,3 +421,67 @@ test("test_create_page_prepare_submit_honors_or_prompts_unselected_category", as
 	assert.equal(focused, 1);
 	assert.equal(panelShown, 1);
 });
+
+test("test_due_date_validates_on_close_and_tracks_periodic_start_date", async (t) => {
+	createBrowser(t, {
+		html: '<form><div data-role="section-toggle-row"><button type="button" data-ai-enabled="true" data-schedule="{}">Schedule</button></div></form>',
+	});
+	const { DueDate } = await import("../../src/script/elements/dueDate.ts");
+	const btn = document.querySelector("button");
+	const dueDate = new DueDate(btn);
+	dueDate.init();
+	dueDate.toggleVisibility(); // open
+	assert.equal(dueDate.open, true);
+
+	const periodicToggle = dueDate.toggles.periodic.querySelector("input");
+	periodicToggle.checked = true;
+	periodicToggle.dispatchEvent(new window.Event("change", { bubbles: true }));
+
+	const startInput = dueDate.container.querySelector(
+		"input[name='start-date']",
+	);
+	assert.ok(startInput);
+	assert.equal(dueDate.schedule.start_date, startInput.value);
+
+	// Closing without a periodic description must validate and keep the panel open with error.
+	dueDate.toggleVisibility();
+	assert.equal(dueDate.open, true);
+	assert.equal(dueDate.error?.dataset.visible, "true");
+
+	// Updating start-date and description passes validation cleanly without requiring due-date.
+	startInput.value = "2027-02-01";
+	startInput.dispatchEvent(new window.Event("change", { bubbles: true }));
+	assert.equal(dueDate.schedule.start_date, "2027-02-01");
+
+	const descInput = dueDate.container.querySelector(
+		"input[name='periodic-description']",
+	);
+	descInput.value = "Every 2 weeks";
+	descInput.dispatchEvent(new window.Event("input", { bubbles: true }));
+
+	dueDate.toggleVisibility();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.equal(dueDate.open, false);
+	assert.equal(dueDate.error?.dataset.visible, "false");
+});
+
+test("test_bookmark_choices_stay_inside_read_hidden_inputs_container", async (t) => {
+	createBrowser(t);
+	const { BookmarkElement } = await import(
+		"../../src/script/elements/bookmark.ts"
+	);
+	const bookmark = new BookmarkElement(
+		{ id: "bm", readonly: false },
+		{ id: "link", type: "bookmark", title: "Bookmark" },
+		{ url: "https://example.com", title: "Example" },
+	);
+	const edit = bookmark.edit;
+	const choices = edit.querySelector("[data-element='choices']");
+	assert.ok(choices);
+	assert.equal(
+		choices.parentElement.classList.contains(
+			"group-data-[mode=read]/element:hidden",
+		),
+		true,
+	);
+});

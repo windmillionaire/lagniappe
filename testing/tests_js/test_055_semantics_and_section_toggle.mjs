@@ -436,20 +436,52 @@ test("test_date_picker_popover_calendar_and_selection", async (t) => {
 	);
 
 	// Switch to custom month grid and pick March, then year grid and pick 2027.
-	popover.querySelector("[data-role='dp-month-btn']").click();
+	const monthToggle = popover.querySelector("[data-role='dp-month-btn']");
+	monthToggle.focus();
+	monthToggle.click();
+	assert.equal(
+		popover.contains(document.activeElement),
+		true,
+		"Switching to month grid retains keyboard focus inside popover",
+	);
 	const marchBtn = popover.querySelector(
 		"[data-role='dp-month-grid'] button[data-month='2']",
 	);
 	assert.ok(marchBtn);
 	marchBtn.click();
+	assert.equal(
+		popover.contains(document.activeElement),
+		true,
+		"Picking a month restores focus into the days grid",
+	);
 	assert.ok(popover.querySelector("button[data-date='2026-03-15']"));
 
+	const nextBtn = popover.querySelector("[data-role='dp-next']");
+	nextBtn.focus();
+	nextBtn.click();
+	assert.equal(
+		document.activeElement?.dataset.role,
+		"dp-next",
+		"Stepping month keeps keyboard focus on Next button",
+	);
+	popover.querySelector("[data-role='dp-prev']").click();
+
 	popover.querySelector("[data-role='dp-year-btn']").click();
+	assert.equal(
+		popover.contains(document.activeElement),
+		true,
+		"Switching to year grid retains keyboard focus inside popover",
+	);
 	const y2027 = popover.querySelector(
 		"[data-role='dp-year-grid'] button[data-year='2027']",
 	);
 	assert.ok(y2027);
 	y2027.click();
+	assert.equal(
+		popover.contains(document.activeElement),
+		true,
+		"Picking a year restores focus into the days grid",
+	);
 	const dayBtn = popover.querySelector("button[data-date='2027-03-18']");
 	assert.ok(dayBtn);
 	dayBtn.click();
