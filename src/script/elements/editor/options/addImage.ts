@@ -167,7 +167,9 @@ class Image extends BaseUpload {
 		if (submitter) submitter.disabled = false;
 
 		if (response?.ok && response.modal) {
-			const modal = new Modal(this.toolbar.builder);
+			const modal = new Modal(
+				this.toolbar.document.view ?? this.toolbar.builder,
+			);
 			void modal.attach(response.modal as Document, this);
 		} else if (response?.ok && response.src) {
 			this.toolbar.editor.chain().focus().setImage({ src: response.src }).run();

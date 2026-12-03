@@ -292,6 +292,9 @@ class LinkPopover {
 		this.isMention = link.matches('[data-type="lagniappe-mention"]');
 		this.link = link;
 		this.range = range;
+		if (range && this.editor.storage?.trackedRanges) {
+			this.editor.commands.setTrackedRange("editor-link-popover", range);
+		}
 		this.href = attrs.href;
 		this.panel = this._createPanel(link.textContent?.trim() || attrs.href);
 		document.body.appendChild(this.panel);
@@ -474,38 +477,48 @@ class LinkPopover {
 		}
 	}
 
+	_currentRange() {
+		if (this.editor.storage?.trackedRanges) {
+			return this.editor.commands.getTrackedRange("editor-link-popover");
+		}
+		return this.range;
+	}
+
 	_editLink() {
-		if (!this.range) return;
+		const range = this._currentRange();
+		if (!range) {
+			this.close();
+			return;
+		}
 
 		const event = new CustomEvent(LINK_EDIT_EVENT, {
 			bubbles: true,
-			detail: { range: this.range },
+			detail: { range },
 		});
 		this.editor.view.dom.dispatchEvent(event);
 		this.close();
 	}
 
 	_removeLink() {
-		if (!this.range) return;
+		const range = this._currentRange();
+		if (!range) {
+			this.close();
+			return;
+		}
 
 		if (this.isMention) {
 			const text = this.link?.textContent || "";
 			this.editor
 				.chain()
 				.focus()
-				.insertContentAt(this.range, text)
+				.insertContentAt(range, text)
 				.setTextSelection({
-					from: this.range.from,
-					to: this.range.from + text.length,
+					from: range.from,
+					to: range.from + text.length,
 				})
 				.run();
 		} else {
-			this.editor
-				.chain()
-				.focus()
-				.setTextSelection(this.range)
-				.unsetLink()
-				.run();
+			this.editor.chain().focus().setTextSelection(range).unsetLink().run();
 		}
 		this.close();
 	}
@@ -533,6 +546,9 @@ class LinkPopover {
 		this._removeHandlers();
 		this._cleanupAutoUpdate();
 		this._cleanupObserver();
+		if (this.editor.storage?.trackedRanges && !this.editor.isDestroyed) {
+			this.editor.commands.clearTrackedRange("editor-link-popover");
+		}
 		this.panel?.remove();
 		this.panel = null;
 		this.link = null;

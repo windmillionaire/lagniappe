@@ -37,5 +37,5 @@ export const toolbarDropdown = (
 		},
 	});
 
-	return menuButton;
+	return { button: menuButton, dropdown };
 };

@@ -88,6 +88,13 @@ export class UserManager {
 			(userHash ? this.knownUsers.get(userHash)?.name : undefined) ?? "";
 	}
 
+	clearRemoteUpdate() {
+		const storage = this.toolbar.editor.storage.flashRemoteChanges;
+		if (!storage) return;
+		storage.color = DEFAULT_USER_COLOR;
+		storage.author = "";
+	}
+
 	setUsers(users: PresenceUser[]) {
 		const menuRow = this.toolbar.element.querySelector(
 			'[data-role="toolbar-menus"]',

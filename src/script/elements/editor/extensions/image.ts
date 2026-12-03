@@ -82,22 +82,37 @@ export const CustomImage = Image.extend({
 	},
 
 	addNodeView() {
-		return ({ node }) => {
+		return ({ node, HTMLAttributes }) => {
 			const img = document.createElement("img");
-			img.src = node.attrs.src;
-			img.alt = node.attrs.alt || "";
-			if (node.attrs.title) img.title = node.attrs.title;
-			img.style.cssText = getImageStyles(node.attrs);
+			const configuredAttrs = mergeAttributes(
+				this.options.HTMLAttributes,
+				HTMLAttributes,
+			);
+			for (const [attr, value] of Object.entries(configuredAttrs)) {
+				if (value !== null && value !== undefined && value !== false) {
+					img.setAttribute(attr, String(value));
+				}
+			}
+			const syncNodeAttrs = (current: typeof node) => {
+				const nextSrc = current.attrs.src ?? "";
+				if (img.getAttribute("src") !== nextSrc) {
+					img.setAttribute("src", nextSrc);
+				}
+				img.alt = current.attrs.alt || "";
+				if (current.attrs.title) {
+					img.title = current.attrs.title;
+				} else {
+					img.removeAttribute("title");
+				}
+				img.style.cssText = getImageStyles(current.attrs);
+			};
+			syncNodeAttrs(node);
 
 			return {
 				dom: img,
 				update(updatedNode) {
 					if (updatedNode.type.name !== "image") return false;
-					// Update attributes in place without recreating DOM
-					img.src = updatedNode.attrs.src;
-					img.alt = updatedNode.attrs.alt || "";
-					if (updatedNode.attrs.title) img.title = updatedNode.attrs.title;
-					img.style.cssText = getImageStyles(updatedNode.attrs);
+					syncNodeAttrs(updatedNode);
 					return true;
 				},
 			};

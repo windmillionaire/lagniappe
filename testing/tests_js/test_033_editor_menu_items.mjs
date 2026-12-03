@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Editor } from "@tiptap/core";
 import { StarterKit } from "@tiptap/starter-kit";
+import esmock from "esmock";
 import {
 	toggleCode,
 	toggleCodeBlock,
@@ -96,6 +97,221 @@ test("test_editor_code_block_menu_item_restores_a_paragraph", (t) => {
 
 		assert.equal(editor.getHTML(), "<p>example</p>");
 		assert.equal(item.active, false);
+	} finally {
+		editor.destroy();
+	}
+});
+
+test("test_editor_toolbar_form_switching_destroy_and_add_youtube_focus", async (t) => {
+	createBrowser(t);
+	const { TOOLBAR_MENUS } = await import(
+		"../../src/script/elements/editor/config.ts"
+	);
+	const { Toolbar } = await import(
+		"../../src/script/elements/editor/toolbar.ts"
+	);
+	const { addYouTube: AddYouTube } = await import(
+		"../../src/script/elements/editor/options/addYouTube.ts"
+	);
+
+	// Insert menu codeBlock item uses active mark/node name "codeBlock".
+	const codeBlockItem = TOOLBAR_MENUS.insert.items.find(
+		(item) => item.command === "toggleCodeBlock",
+	);
+	assert.equal(codeBlockItem?.name, "codeBlock");
+
+	// Toolbar._toggleForm deactivates and resets the previous open form when switching.
+	const toolbar = Object.create(Toolbar.prototype);
+	toolbar._destroyed = false;
+	toolbar.element = document.createElement("div");
+	toolbar.element.dataset.openForm = "false";
+	const events = [];
+	const formA = {
+		active: false,
+		reset() {
+			events.push("resetA");
+		},
+		destroy() {
+			events.push("destroyA");
+		},
+	};
+	const formB = {
+		active: false,
+		destroy() {
+			events.push("destroyB");
+		},
+	};
+	toolbar.forms = { addLink: formA };
+	toolbar.toggles = {
+		addLink: {
+			enable() {
+				events.push("enableA");
+			},
+			disable() {
+				events.push("disableA");
+			},
+		},
+		addYouTube: {
+			enable() {
+				events.push("enableB");
+			},
+			disable() {
+				events.push("disableB");
+			},
+		},
+		documentHistory: {
+			destroy() {
+				events.push("destroyHistory");
+			},
+		},
+	};
+	toolbar.options = {};
+	toolbar._dropdowns = [
+		{
+			destroy() {
+				events.push("destroyDropdown");
+			},
+		},
+	];
+	toolbar._loadForm = async () => formB;
+	toolbar.editorState = { cancel() {} };
+	toolbar.toggleForm = { cancel() {} };
+	toolbar.editor = { off() {} };
+
+	await toolbar._toggleForm("addLink");
+	assert.equal(formA.active, true);
+	await toolbar._toggleForm("addYouTube");
+	assert.equal(formA.active, false);
+	assert.equal(formB.active, true);
+	assert.equal(toolbar.element.dataset.openForm, "addYouTube");
+	assert.ok(events.includes("disableA"));
+	assert.ok(events.includes("resetA"));
+
+	// Toolbar.destroy destroys dropdowns, toggles (DocumentHistoryButton), and forms.
+	toolbar.destroy();
+	assert.ok(events.includes("destroyDropdown"));
+	assert.ok(events.includes("destroyHistory"));
+	assert.ok(events.includes("destroyA"));
+	assert.ok(events.includes("destroyB"));
+
+	// AddYouTube only focuses link input when active=true and destroys FormController.
+	const yt = new AddYouTube({ element: document.createElement("div") });
+	let focuses = 0;
+	let formDestroyed = 0;
+	yt.link = {
+		focus() {
+			focuses += 1;
+		},
+	};
+	yt.form = {
+		destroy() {
+			formDestroyed += 1;
+		},
+	};
+	yt.active = false;
+	assert.equal(focuses, 0);
+	yt.active = true;
+	assert.equal(focuses, 1);
+	yt.destroy();
+	assert.equal(formDestroyed, 1);
+});
+
+test("test_custom_image_node_view_and_link_popover_tracked_range", async (t) => {
+	createBrowser(t);
+	const prevIO = globalThis.IntersectionObserver;
+	const prevRO = globalThis.ResizeObserver;
+	class StubObserver {
+		observe() {}
+		disconnect() {}
+	}
+	globalThis.IntersectionObserver = StubObserver;
+	globalThis.ResizeObserver = StubObserver;
+	t.after(() => {
+		globalThis.IntersectionObserver = prevIO;
+		globalThis.ResizeObserver = prevRO;
+	});
+	const { CustomImage } = await import(
+		"../../src/script/elements/editor/extensions/image.ts"
+	);
+	const { CustomLink } = await esmock.strict(
+		"../../src/script/elements/editor/extensions/link.ts",
+		{
+			"@floating-ui/dom": {
+				autoUpdate: () => () => {},
+				computePosition: async () => ({ x: 0, y: 0 }),
+				flip: () => ({}),
+				offset: () => ({}),
+				shift: () => ({}),
+			},
+			"../../src/script/shared/request.ts": {
+				request: {
+					get: async () => ({ ok: false }),
+				},
+			},
+		},
+	);
+	const { TrackedRanges } = await import(
+		"../../src/script/elements/editor/extensions/trackedRanges.ts"
+	);
+
+	// 1. CustomImage NodeView applies HTMLAttributes, clears title, and avoids redundant src writes.
+	const editor = new Editor({
+		element: document.body.appendChild(document.createElement("div")),
+		extensions: [
+			StarterKit.configure({ link: false }),
+			TrackedRanges,
+			CustomLink.configure({ openOnClick: false }),
+			CustomImage.configure({ HTMLAttributes: { loading: "lazy" } }),
+		],
+		content:
+			'<p>Hello <a href="https://example.com">link</a></p><img src="https://example.com/a.png" title="Old" />',
+	});
+	try {
+		const img = editor.view.dom.querySelector("img");
+		assert.ok(img);
+		assert.equal(img.getAttribute("loading"), "lazy");
+		assert.equal(img.title, "Old");
+
+		let srcWrites = 0;
+		const origSetAttr = img.setAttribute.bind(img);
+		img.setAttribute = (name, value) => {
+			if (name === "src") srcWrites += 1;
+			return origSetAttr(name, value);
+		};
+		// Update width & clear title without changing src.
+		let imagePos = -1;
+		editor.state.doc.descendants((node, pos) => {
+			if (node.type.name === "image") imagePos = pos;
+		});
+		assert.ok(imagePos >= 0);
+		editor.view.dispatch(
+			editor.state.tr.setNodeMarkup(imagePos, null, {
+				...editor.state.doc.nodeAt(imagePos).attrs,
+				title: null,
+				width: "50%",
+			}),
+		);
+		assert.equal(srcWrites, 0);
+		assert.equal(img.hasAttribute("title"), false);
+		assert.match(img.style.cssText, /width:\s*50%/);
+
+		// 2. LinkPopover tracks shifted range via TrackedRanges after concurrent prefix edit.
+		const anchor = editor.view.dom.querySelector("a");
+		assert.ok(anchor);
+		const clickEvent = new window.MouseEvent("click", {
+			button: 0,
+			bubbles: true,
+			cancelable: true,
+		});
+		Object.defineProperty(clickEvent, "target", { value: anchor });
+		editor.view.someProp("handleClick", (fn) => fn(editor.view, 8, clickEvent));
+		const popover = editor.storage.link.popover;
+		assert.ok(popover);
+		// Insert "PREFIX " at start of paragraph (shifts link range by +7).
+		editor.view.dispatch(editor.state.tr.insertText("PREFIX ", 1));
+		popover._removeLink();
+		assert.equal(editor.view.dom.querySelector("a"), null);
+		assert.equal(editor.getText().trim(), "PREFIX Hello link");
 	} finally {
 		editor.destroy();
 	}

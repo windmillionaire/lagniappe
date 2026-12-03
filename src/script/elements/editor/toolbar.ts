@@ -4,7 +4,7 @@ import type { Modal } from "../../shared/modal.ts";
 import { withTransition } from "../../shared/transitions.ts";
 import { debounce } from "../../shared/utilities.ts";
 import type { DocumentSaveState } from "../../types/sync.d.ts";
-import type { DropdownItem } from "../combobox/dropdown.ts";
+import type { Dropdown, DropdownItem } from "../combobox/dropdown.ts";
 import { DocumentAIStatus } from "./aiStatus.ts";
 import {
 	type EditorDocumentAttributes,
@@ -61,6 +61,7 @@ export type ToolbarOption = Pick<DropdownItem, "name" | "html" | "onClick"> & {
 	isAvailable?(): boolean;
 	show?(): void;
 	refresh?(): Promise<void>;
+	destroy?(): void;
 };
 
 interface ToolbarForm {
@@ -132,6 +133,7 @@ export class Toolbar {
 	declare saveStatus: HTMLSpanElement | null;
 	declare _saveState: DocumentSaveState;
 	declare _saveHideTimer: ReturnType<typeof setTimeout> | null;
+	declare _dropdowns: Dropdown[];
 
 	constructor(document: ToolbarDocument) {
 		this._destroyed = false;
@@ -155,6 +157,7 @@ export class Toolbar {
 		this.saveStatus = null;
 		this._saveState = "idle";
 		this._saveHideTimer = null;
+		this._dropdowns = [];
 		this.editorState = debounce(
 			this._editorState.bind(this),
 			DEBOUNCE_DELAY_MS,
@@ -471,6 +474,10 @@ export class Toolbar {
 		if (!this._toolAllowed(tool)) return null;
 
 		const option = await this._loadOption(tool.command, tool);
+		if (this._destroyed) {
+			option.destroy?.();
+			return null;
+		}
 		if (tool.name) {
 			this.options[tool.name] = option;
 		} else {
@@ -485,6 +492,12 @@ export class Toolbar {
 		const items = await Promise.all(
 			menuItems.map((item) => this._loadOption(item.command, item)),
 		);
+		if (this._destroyed) {
+			items.forEach((item) => {
+				item.destroy?.();
+			});
+			return null;
+		}
 
 		items.forEach((item) => {
 			if (item.name) {
@@ -494,24 +507,41 @@ export class Toolbar {
 			}
 		});
 
-		const dropdownButton = toolbarDropdown(menu, items, () =>
-			this._editorState(),
-		);
-		return dropdownButton;
+		const created = toolbarDropdown(menu, items, () => this._editorState());
+		if (!created) return null;
+		if ("dropdown" in created && created.dropdown) {
+			this._dropdowns.push(created.dropdown);
+			return created.button;
+		}
+		return created as unknown as HTMLButtonElement;
 	}
 
 	async _toggleForm(command: ToolbarFormCommand) {
 		const form = this.forms[command];
 		const toggle = this.toggles[command];
 		const loaded = form || (await this._loadForm(command));
+		if (this._destroyed) {
+			if (!form) loaded.destroy?.();
+			return;
+		}
 
 		return withTransition(
 			() => {
+				if (this._destroyed) return;
+				const nextActive = form ? !form.active : true;
+				if (nextActive) {
+					for (const [otherCmd, otherForm] of Object.entries(this.forms)) {
+						if (otherCmd === command || !otherForm?.active) continue;
+						otherForm.active = false;
+						this.toggles[otherCmd as ToolbarFormCommand]?.disable?.();
+						otherForm.reset?.();
+					}
+				}
 				if (form) {
-					form.active = !form.active;
-					this.element.dataset.openForm = form.active ? command : "false";
-					form.active ? toggle?.enable?.() : toggle?.disable?.();
-					if (!form.active && form.reset) form.reset();
+					form.active = nextActive;
+					this.element.dataset.openForm = nextActive ? command : "false";
+					nextActive ? toggle?.enable?.() : toggle?.disable?.();
+					if (!nextActive && form.reset) form.reset();
 				} else {
 					this.forms[command] = loaded;
 					this.element.dataset.openForm = command;
@@ -534,6 +564,19 @@ export class Toolbar {
 		this.toggleForm.cancel?.();
 		this.aiStatus?.destroy();
 		this.markdownPastePrompt?.destroy();
+		for (const dropdown of this._dropdowns ?? []) {
+			dropdown.destroy();
+		}
+		this._dropdowns = [];
+		const destroyedOptions = new Set<ToolbarOption>();
+		for (const option of [
+			...Object.values(this.options ?? {}),
+			...Object.values(this.toggles ?? {}),
+		]) {
+			if (!option || destroyedOptions.has(option)) continue;
+			destroyedOptions.add(option);
+			option.destroy?.();
+		}
 		Object.values(this.forms).forEach((form) => {
 			if (form.destroy) form.destroy();
 		});
