@@ -26,6 +26,8 @@ def absolute_entity_links(value: object, *, origin: str) -> object:
             for key, child in value.items()
         }
         reference = result.get("hash")
+        if not isinstance(reference, str):
+            reference = result.get("entity")
         url = result.get("url")
         if (
             isinstance(reference, str)

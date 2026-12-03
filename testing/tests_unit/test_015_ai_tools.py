@@ -3395,10 +3395,27 @@ def test_ai_generation_validators_reject_bad_payloads_and_clean_citations():
 
     periodic = {"unit": "week", "interval": 2, "text": "Every 2 weeks"}
     assert dates.validate_schedule(periodic, mode="periodic") is periodic
-    with pytest.raises(exceptions.AIException, match="Invalid unit"):
+    with pytest.raises(exceptions.AIException, match="Invalid unit generated: fortnight"):
         dates.validate_schedule(
             {"unit": "fortnight", "interval": 1, "text": "Every fortnight"},
             mode="periodic",
+        )
+    with pytest.raises(
+        exceptions.AIException, match="missing required field: interval"
+    ):
+        dates.validate_schedule({"unit": "week", "text": "Weekly"}, mode="periodic")
+    with pytest.raises(
+        exceptions.AIException, match="Invalid schedule type generated: lunar"
+    ):
+        dates.validate_schedule(
+            {
+                "type": "lunar",
+                "day": None,
+                "ordinal": None,
+                "weekday": None,
+                "text": "Every moon",
+            },
+            mode="monthly",
         )
     with pytest.raises(exceptions.AIException, match="Could not understand"):
         dates.validate_schedule(
