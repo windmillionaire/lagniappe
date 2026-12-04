@@ -256,7 +256,7 @@ class MutationIntent:
         cls,
         entity: Entity,
         *,
-        refresh_cache: bool = True,
+        refresh_cache: bool = False,
         reason: str,
         depends_on: Iterable[Entity] | None = None,
     ) -> Self:

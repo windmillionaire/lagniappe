@@ -533,12 +533,23 @@ def test_document_parent_touch_only_advances_parent_and_list_fingerprints(
     )
     page._db = SaveDB(page.db)
     saved = []
+    refreshed = []
+    invalidated = []
     monkeypatch.setattr(
         mutation_executor.database_utility,
         "save_mutations",
         lambda writes: saved.extend(writes),
     )
-    monkeypatch.setattr(mutation_executor.cache, "update", lambda *_entities: None)
+    monkeypatch.setattr(
+        mutation_executor.cache,
+        "update",
+        lambda *entities: refreshed.extend(entities),
+    )
+    monkeypatch.setattr(
+        mutation_executor.cache,
+        "invalidate_revisions",
+        lambda *entities: invalidated.extend(entities),
+    )
 
     plan = plan_document_parent_touch(page, registry=Entities)
     writes = {effect.entity.key: effect for effect in _writes(plan)}
@@ -554,6 +565,8 @@ def test_document_parent_touch_only_advances_parent_and_list_fingerprints(
         ("touched-document-page", ("modified",)),
         ("touched-document-category", ("modified",)),
     }
+    assert [entity.key for entity in refreshed] == ["touched-document-page"]
+    assert [entity.key for entity in invalidated] == ["touched-document-category"]
     assert outcome.complete is True
 
 

@@ -187,7 +187,7 @@ class FormMutation(StandardMutation["Form"]):
             if owner.entity_kind in {"category", "project"}
         }))
         for owner in owners:
-            builder.touch(owner, reason="form-user-invalidation")
+            builder.touch(owner, refresh_cache=True, reason="form-user-invalidation")
 
 
 class FileMutation(StandardMutation["File"]):
@@ -294,8 +294,7 @@ class NoteMutation(StandardMutation["Note"]):
         )
         for owner in cast("tuple[Entity | None, Entity | None]", (entity.parent, entity.user)):
             if owner:
-                builder.touch(owner, refresh_cache=False, reason="note-list-owner")
-                builder.cache_invalidate(owner, reason="note-list-owner")
+                builder.touch(owner, reason="note-list-owner")
 
 
 class NotificationMutation(StandardMutation["Notification"]):
