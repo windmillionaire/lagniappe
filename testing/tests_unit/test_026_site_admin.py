@@ -446,10 +446,17 @@ def test_deployment_settings_merge_live_values_over_runtime_defaults(monkeypatch
     monkeypatch.setattr(
         site_admin.site_database,
         "deployment",
-        lambda: {"DEPLOY_MAX_INSTANCES": "7", "DEPLOY_WORKER_COUNT": "12", "version": 2},
+        lambda: {
+            "DEPLOY_MAX_INSTANCES": "7",
+            "DEPLOY_MIN_IDLE_INSTANCES": "2",
+            "DEPLOY_WORKER_COUNT": "12",
+            "version": 2,
+        },
     )
     settings = site_admin.load_deployment_settings(config=config)
     assert settings["DEPLOY_MAX_INSTANCES"] == "7"
+    assert settings["DEPLOY_MIN_INSTANCES"] == "2"
+    assert "DEPLOY_MIN_IDLE_INSTANCES" not in settings
     assert "DEPLOY_WORKER_COUNT" not in settings
     assert "version" not in settings
 

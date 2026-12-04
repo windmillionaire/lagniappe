@@ -45,11 +45,11 @@ test("test_site_deployment_summarizes_class_and_instance_counts", async () => {
 		deployment._normalizeDeployment({
 			DEPLOY_SCALING_TYPE: "automatic",
 			DEPLOY_INSTANCE_CLASS: "F4",
-			DEPLOY_MIN_IDLE_INSTANCES: "0",
+			DEPLOY_MIN_INSTANCES: "0",
 			DEPLOY_MAX_INSTANCES: "2",
 		}),
 	);
-	assert.equal(summary, "Automatic · F4 · 0 min idle · 2 max instances");
+	assert.equal(summary, "Automatic · F4 · 0 min · 2 max instances");
 });
 
 test("test_site_settings_coordinates_section_widgets", async (t) => {

@@ -63,10 +63,25 @@ def apply_instance_profile(
     descriptor["instance_class"] = app_settings["DEPLOY_INSTANCE_CLASS"] = instance_class
     descriptor["entrypoint"] = gunicorn_entrypoint(instance_class)
     app_settings.pop("DEPLOY_WORKER_COUNT", None)
+    if "DEPLOY_MIN_IDLE_INSTANCES" in app_settings:
+        legacy_min = app_settings.pop("DEPLOY_MIN_IDLE_INSTANCES")
+        app_settings.setdefault("DEPLOY_MIN_INSTANCES", legacy_min)
 
 
-def _deployment_int(settings, defaults, key, label, min_value=1):
-    value = settings.get(key, defaults[key])
+def _deployment_int(
+    settings,
+    defaults,
+    key,
+    label,
+    min_value=1,
+    *,
+    legacy_key=None,
+):
+    value = settings.get(key)
+    if value is None and legacy_key is not None:
+        value = settings.get(legacy_key)
+    if value is None:
+        value = defaults[key]
     try:
         parsed = int(value)
     except (TypeError, ValueError):
@@ -103,12 +118,13 @@ def normalize_deployment_settings(
     instance_class = _deployment_class(
         deployment_settings.get("DEPLOY_INSTANCE_CLASS", defaults["DEPLOY_INSTANCE_CLASS"])
     )
-    min_idle_instances = _deployment_int(
+    min_instances = _deployment_int(
         deployment_settings,
         defaults,
-        "DEPLOY_MIN_IDLE_INSTANCES",
-        "Minimum idle instances",
+        "DEPLOY_MIN_INSTANCES",
+        "Minimum instances",
         min_value=0,
+        legacy_key="DEPLOY_MIN_IDLE_INSTANCES",
     )
     idle_timeout = deployment_settings.get(
         "DEPLOY_IDLE_TIMEOUT", defaults["DEPLOY_IDLE_TIMEOUT"]
@@ -124,16 +140,16 @@ def normalize_deployment_settings(
             f"{scaling_type.title()} scaling requires one of: {', '.join(valid_classes)}."
         )
 
-    if scaling_type == "automatic" and int(min_idle_instances) > int(max_instances):
+    if scaling_type == "automatic" and int(min_instances) > int(max_instances):
         raise DeploymentSettingsError(
-            "Minimum idle instances cannot exceed max instances."
+            "Minimum instances cannot exceed max instances."
         )
 
     return {
         "DEPLOY_SCALING_TYPE": scaling_type,
         "DEPLOY_INSTANCE_CLASS": instance_class,
         "DEPLOY_MAX_INSTANCES": max_instances,
-        "DEPLOY_MIN_IDLE_INSTANCES": min_idle_instances,
+        "DEPLOY_MIN_INSTANCES": min_instances,
         "DEPLOY_IDLE_TIMEOUT": idle_timeout,
     }
 
@@ -202,7 +218,7 @@ def apply_deployment_settings(
     if settings["DEPLOY_SCALING_TYPE"] == "automatic":
         target_app_config.pop("basic_scaling", None)
         target_app_config["automatic_scaling"] = {
-            "min_idle_instances": settings["DEPLOY_MIN_IDLE_INSTANCES"],
+            "min_instances": settings["DEPLOY_MIN_INSTANCES"],
             "max_instances": settings["DEPLOY_MAX_INSTANCES"],
             "max_concurrent_requests": gunicorn_concurrency(
                 str(settings["DEPLOY_INSTANCE_CLASS"])

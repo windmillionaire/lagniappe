@@ -200,7 +200,7 @@ def test_site_settings_deployment_form_saves_and_updates_summary(
     expect(form.locator("[data-role='automatic-instance-counts']")).to_be_visible()
     expect(form.locator("[name='DEPLOY_WORKER_COUNT']")).to_have_count(0)
     expect(form.locator("select[name='DEPLOY_INSTANCE_CLASS'] option:enabled")).to_have_text(["F2", "F4"])
-    form.locator("input[name='DEPLOY_MIN_IDLE_INSTANCES']").fill("1")
+    form.locator("input[name='DEPLOY_MIN_INSTANCES']").fill("1")
     form.locator(
         "[data-role='automatic-instance-counts'] input[name='DEPLOY_MAX_INSTANCES']"
     ).fill("2")
@@ -215,7 +215,7 @@ def test_site_settings_deployment_form_saves_and_updates_summary(
         "DEPLOY_SCALING_TYPE": "automatic",
         "DEPLOY_INSTANCE_CLASS": "F2",
         "DEPLOY_MAX_INSTANCES": "2",
-        "DEPLOY_MIN_IDLE_INSTANCES": "1",
+        "DEPLOY_MIN_INSTANCES": "1",
         "DEPLOY_IDLE_TIMEOUT": "15m",
     }
 
@@ -224,7 +224,7 @@ def test_site_settings_deployment_form_saves_and_updates_summary(
     )
     expect(deployment.locator("[data-role='section-summary']")).to_contain_text("F2")
     expect(deployment.locator("[data-role='section-summary']")).to_contain_text(
-        "1 min idle"
+        "1 min"
     )
     expect(deployment.locator("[data-role='section-summary']")).to_contain_text(
         "2 max instances"

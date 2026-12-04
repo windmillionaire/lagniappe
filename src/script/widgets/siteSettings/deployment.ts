@@ -20,6 +20,7 @@ interface DeploymentSettings {
 	DEPLOY_SCALING_TYPE?: string | null;
 	DEPLOY_INSTANCE_CLASS?: string | null;
 	DEPLOY_MAX_INSTANCES?: string | number | null;
+	DEPLOY_MIN_INSTANCES?: string | number | null;
 	DEPLOY_MIN_IDLE_INSTANCES?: string | number | null;
 	// The deployment endpoint passes this field through without normalizing it.
 	DEPLOY_IDLE_TIMEOUT?: unknown;
@@ -33,7 +34,7 @@ interface DeploymentFields {
 	scalingType: string;
 	instanceClass: string;
 	maxInstances: string | number;
-	minIdleInstances: string | number;
+	minInstances: string | number;
 	idleTimeout: unknown;
 }
 
@@ -97,10 +98,7 @@ export class SiteDeployment extends SiteSetting<DeploymentEndpoints> {
 		this._setDeploymentField("DEPLOY_SCALING_TYPE", data.scalingType);
 		this._setDeploymentField("DEPLOY_INSTANCE_CLASS", data.instanceClass);
 		this._setDeploymentField("DEPLOY_MAX_INSTANCES", data.maxInstances);
-		this._setDeploymentField(
-			"DEPLOY_MIN_IDLE_INSTANCES",
-			data.minIdleInstances,
-		);
+		this._setDeploymentField("DEPLOY_MIN_INSTANCES", data.minInstances);
 		this._setDeploymentField("DEPLOY_IDLE_TIMEOUT", String(data.idleTimeout));
 
 		this._syncInstanceClassOptions({ preserveCurrent: true });
@@ -115,7 +113,7 @@ export class SiteDeployment extends SiteSetting<DeploymentEndpoints> {
 			Number(deployment.maxInstances) === 1 ? "max instance" : "max instances";
 		const instanceText =
 			deployment.scalingType === "automatic"
-				? `${deployment.minIdleInstances} min idle · ${deployment.maxInstances} ${maxInstances}`
+				? `${deployment.minInstances} min · ${deployment.maxInstances} ${maxInstances}`
 				: `${deployment.maxInstances} ${maxInstances}`;
 		this.updateSummary(
 			`${scaling} · ${deployment.instanceClass} · ${instanceText}`,
@@ -129,7 +127,10 @@ export class SiteDeployment extends SiteSetting<DeploymentEndpoints> {
 			scalingType: first(deployment.DEPLOY_SCALING_TYPE, "basic"),
 			instanceClass: first(deployment.DEPLOY_INSTANCE_CLASS, "B2"),
 			maxInstances: first(deployment.DEPLOY_MAX_INSTANCES, 1),
-			minIdleInstances: first(deployment.DEPLOY_MIN_IDLE_INSTANCES, 1),
+			minInstances: first(
+				deployment.DEPLOY_MIN_INSTANCES ?? deployment.DEPLOY_MIN_IDLE_INSTANCES,
+				1,
+			),
 			idleTimeout: first(deployment.DEPLOY_IDLE_TIMEOUT, "15m"),
 		};
 	}
