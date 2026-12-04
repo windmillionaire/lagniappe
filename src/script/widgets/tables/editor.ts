@@ -766,6 +766,7 @@ export class TableEditor {
 				this._showError(cell, response?.error);
 				return false;
 			}
+			this.component.widgets?.IndexTable?.invalidateUnfilteredSnapshot?.();
 			const html =
 				typeof response.html === "string"
 					? response.html

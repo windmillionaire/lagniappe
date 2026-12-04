@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import esmock from "esmock";
-import { createBrowser, useClock } from "../utility/js/environment.mjs";
+import {
+	createBrowser,
+	mockFetch,
+	useClock,
+} from "../utility/js/environment.mjs";
 
 function deferred() {
 	let resolve;
@@ -1089,5 +1093,137 @@ test("test_table_sorting_lazy_categorical_toggles_and_targeted_cell_update", asy
 		);
 	} finally {
 		sorting.destroy();
+	}
+});
+
+test("test_index_table_clear_restores_detached_snapshot_in_zero_rtts_and_invalidates_on_dirty", async (t) => {
+	createBrowser(t);
+	const hadDocument = "Document" in globalThis;
+	const prevDocument = globalThis.Document;
+	globalThis.Document = window.Document;
+	t.after(() => {
+		if (hadDocument) globalThis.Document = prevDocument;
+		else delete globalThis.Document;
+	});
+	const getCalls = [];
+	mockFetch(t, ({ url }) => {
+		getCalls.push(url.pathname);
+		return new Response(
+			'<table><tbody><tr lp-entity data-key="r-fresh"><td>Fresh</td></tr></tbody></table>',
+			{
+				status: 200,
+				headers: { "content-type": "text/html" },
+			},
+		);
+	});
+	const { IndexTable } = await import(
+		"../../src/script/widgets/tables/indexTable.ts"
+	);
+
+	document.body.innerHTML =
+		'<main lp-view data-fingerprint="fp-1" data-collection-revision="rev-1">' +
+		'<span data-role="table-row-count" data-for="table"></span>' +
+		'<table id="table" data-kind="page"><thead><tr><th>Name</th></tr></thead>' +
+		'<tbody data-route="/categories/c1/rows" loaded="">' +
+		'<tr lp-entity data-key="p1"><td>Alpha 1</td></tr>' +
+		'<tr lp-entity data-key="p2"><td>Beta 2</td></tr>' +
+		'<tr lp-entity data-key="p3"><td>Beta 3</td></tr>' +
+		"</tbody></table></main>";
+
+	const viewElt = document.querySelector("[lp-view]");
+	const tableEl = document.querySelector("#table");
+	const tbody = tableEl.querySelector("tbody");
+	let sortRefreshes = 0;
+	let checkboxRefreshes = 0;
+	const sortingWidget = {
+		initialized: true,
+		refreshRows() {
+			sortRefreshes += 1;
+		},
+	};
+	const editorWidget = {
+		releaseRows() {},
+		async refreshCheckboxes() {
+			checkboxRefreshes += 1;
+		},
+	};
+	const component = {
+		name: "table",
+		elt: tableEl,
+		widgets: { TableSorting: sortingWidget, TableEditor: editorWidget },
+		async loadWidget() {
+			return sortingWidget;
+		},
+		async load() {},
+	};
+	const indexTable = new IndexTable({
+		target: tbody,
+		component,
+		view: { elt: viewElt, addFlash() {} },
+	});
+
+	const makeFiltered1 = () =>
+		new DOMParser().parseFromString(
+			'<table><tbody><tr lp-entity data-key="p1"><td>Alpha 1</td></tr></tbody></table>',
+			"text/html",
+		);
+	const makeFiltered2 = () =>
+		new DOMParser().parseFromString(
+			'<table><tbody><tr data-role="empty"><td>No matching pages</td></tr></tbody></table>',
+			"text/html",
+		);
+
+	try {
+		const originalFirstRow = tbody.querySelector("tr[data-key='p1']");
+
+		// 1. Apply filter 1, then filter 2 (stacked); Clear restores exact detached rows in 0 RTTs.
+		assert.equal(indexTable.applyFilteredRows(makeFiltered1()), 1);
+		assert.equal(indexTable.applyFilteredRows(makeFiltered2()), 0);
+
+		const sortBefore = sortRefreshes;
+		const cbBefore = checkboxRefreshes;
+		await indexTable.clearFilteredRows();
+		assert.deepEqual(getCalls, []);
+		assert.equal(tbody.querySelectorAll("tr[lp-entity]").length, 3);
+		assert.equal(tbody.querySelector("tr[data-key='p1']"), originalFirstRow);
+		assert.equal(tbody.hasAttribute("loaded"), true);
+		assert.equal(sortRefreshes, sortBefore + 1);
+		assert.equal(checkboxRefreshes, cbBefore + 1);
+
+		// 2. Poll revision change while filtered invalidates snapshot -> Clear reloads from server.
+		assert.equal(indexTable.applyFilteredRows(makeFiltered1()), 1);
+		viewElt.dataset.fingerprint = "fp-2";
+		await indexTable.clearFilteredRows();
+		assert.deepEqual(getCalls, ["/categories/c1/rows"]);
+		assert.deepEqual(
+			Array.from(tbody.querySelectorAll("tr[lp-entity]"), (r) => r.dataset.key),
+			["r-fresh"],
+		);
+
+		// 3. Local mutation invalidation while filtered forces server reload on Clear.
+		getCalls.length = 0;
+		assert.equal(indexTable.applyFilteredRows(makeFiltered1()), 1);
+		indexTable.invalidateUnfilteredSnapshot();
+		await indexTable.clearFilteredRows();
+		assert.deepEqual(getCalls, ["/categories/c1/rows"]);
+
+		// 4. Collection refresh check (refreshDescriptor) while filtered invalidates snapshot.
+		getCalls.length = 0;
+		assert.equal(indexTable.applyFilteredRows(makeFiltered1()), 1);
+		assert.equal(indexTable.refreshDescriptor(), null);
+		await indexTable.clearFilteredRows();
+		assert.deepEqual(getCalls, ["/categories/c1/rows"]);
+
+		// 5. Partially loaded unfiltered table (has tr[lp-load]) never captures a snapshot.
+		getCalls.length = 0;
+		const loadMore = document.createElement("tr");
+		loadMore.setAttribute("lp-load", "");
+		tbody.append(loadMore);
+		assert.equal(indexTable.applyFilteredRows(makeFiltered1()), 1);
+		await indexTable.clearFilteredRows();
+		assert.deepEqual(getCalls, ["/categories/c1/rows"]);
+	} finally {
+		indexTable.destroy();
+		assert.equal(indexTable._unfilteredSnapshot, null);
 	}
 });

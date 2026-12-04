@@ -1075,6 +1075,7 @@ export class FilterBar {
 		}
 		const indexTable = this._indexTable();
 		if (!indexTable) return;
+		indexTable.invalidateUnfilteredSnapshot();
 		const count = indexTable.applyFilteredRows(response.html);
 		this.matchStatus.textContent = count === 1 ? "1 match" : `${count} matches`;
 	}

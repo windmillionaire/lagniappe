@@ -35,6 +35,12 @@ interface IndexTableDelta {
 	empty?: string | null;
 }
 
+interface UnfilteredTableSnapshot {
+	rows: HTMLTableRowElement[];
+	emptyRow: HTMLTableRowElement | null;
+	signature: string;
+}
+
 export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 	declare refreshScope: "collection";
 	declare route?: string | null;
@@ -45,6 +51,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 	declare _created: HTMLTableRowElement[];
 	declare _finishLoading?: boolean;
 	declare _filtered: boolean;
+	declare _unfilteredSnapshot: UnfilteredTableSnapshot | null;
 	declare _completedSaves: Set<HTMLTableCellElement>;
 	declare _completedTimers: Map<
 		HTMLTableCellElement,
@@ -63,6 +70,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		this._updated = [];
 		this._created = [];
 		this._filtered = false;
+		this._unfilteredSnapshot = null;
 		this._completedSaves = new Set();
 		this._completedTimers = new Map();
 		this._onDirectCompletedChange = (event) =>
@@ -122,6 +130,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 			const serialized = JSON.stringify(checked);
 			cell.dataset.editValue = serialized;
 			cell.dataset.sortValue = serialized;
+			this.invalidateUnfilteredSnapshot();
 			const nameCell = row.querySelector<HTMLElement>("td[data-column='name']");
 			const taskName =
 				nameCell?.querySelector("[data-role='title']")?.textContent?.trim() ||
@@ -171,6 +180,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 	}
 
 	async updated(response: RequestResult) {
+		this.invalidateUnfilteredSnapshot();
 		const html = response.html || null;
 		const rows = html?.querySelectorAll<HTMLTableRowElement>("tr[lp-entity]");
 		if (rows?.length) this._updated.push(...rows);
@@ -180,8 +190,34 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 	}
 
 	async created(response: RequestResult) {
+		this.invalidateUnfilteredSnapshot();
 		const rows = (response.html || null)?.querySelectorAll("tr");
 		if (rows?.length) this._created.push(...rows);
+	}
+
+	_revisionSignature(): string {
+		const dataset = this.view?.elt?.dataset;
+		if (!dataset) return "";
+		return [
+			dataset.fingerprint || "",
+			dataset.collectionRevision || "",
+			dataset.pollRevision || "",
+			dataset.pollEntityRevision || "",
+		].join("|");
+	}
+
+	invalidateUnfilteredSnapshot() {
+		this._unfilteredSnapshot = null;
+	}
+
+	_canCaptureUnfilteredSnapshot(): boolean {
+		return (
+			!this._filtered &&
+			!this.loading &&
+			this.loaded &&
+			this.target.hasAttribute("loaded") &&
+			!this.target.querySelector("tr[lp-load]")
+		);
 	}
 
 	get selector() {
@@ -289,8 +325,11 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 	}
 
 	refreshDescriptor() {
+		if (this._filtered) {
+			this.invalidateUnfilteredSnapshot();
+			return null;
+		}
 		if (
-			this._filtered ||
 			this.component.name !== "table" ||
 			!this.target.hasAttribute("loaded")
 		) {
@@ -321,6 +360,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 	}
 
 	refreshDelta(delta: IndexTableDelta) {
+		this.invalidateUnfilteredSnapshot();
 		const editor = this.component?.widgets?.TableEditor;
 		const existing = new Map(
 			Array.from(
@@ -379,7 +419,12 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 	}
 
 	refresh(response: RequestResult | undefined) {
-		if (this._filtered || !response?.html) return;
+		if (this._filtered) {
+			this.invalidateUnfilteredSnapshot();
+			return;
+		}
+		if (!response?.html) return;
+		this.invalidateUnfilteredSnapshot();
 		const editor = this.component?.widgets?.TableEditor;
 		const newRows = [
 			...response.html.querySelectorAll<HTMLTableRowElement>("tr[lp-entity]"),
@@ -439,6 +484,21 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 			this.target.querySelectorAll<HTMLTableRowElement>("tr[lp-entity]"),
 		);
 		editor?.releaseRows(currentRows);
+
+		if (!this._filtered) {
+			if (this._canCaptureUnfilteredSnapshot()) {
+				const emptyRow = this.target.querySelector<HTMLTableRowElement>(
+					"tr[data-role='empty']",
+				);
+				this._unfilteredSnapshot = {
+					rows: currentRows,
+					emptyRow,
+					signature: this._revisionSignature(),
+				};
+			} else {
+				this._unfilteredSnapshot = null;
+			}
+		}
 
 		for (const row of this.target.querySelectorAll(
 			"tr[lp-entity], tr[data-role='empty'], tr[lp-load]",
@@ -505,6 +565,25 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 			"tr[lp-entity], tr[data-role='empty'], tr[lp-load]",
 		)) {
 			row.remove();
+		}
+
+		const snapshot = this._unfilteredSnapshot;
+		this._unfilteredSnapshot = null;
+		if (snapshot && snapshot.signature === this._revisionSignature()) {
+			if (snapshot.rows.length) {
+				this.target.append(...snapshot.rows);
+			}
+			if (snapshot.emptyRow) {
+				this.target.append(snapshot.emptyRow);
+			}
+			this._updated = [];
+			this.loading = false;
+			this.loaded = true;
+			this.target.setAttribute("loaded", "");
+			this.setEmptyRowVisibility();
+			this._syncSortingRows();
+			void editor?.refreshCheckboxes().catch(captureError);
+			return;
 		}
 
 		this._updated = [];
@@ -614,6 +693,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 	}
 
 	destroy() {
+		this._unfilteredSnapshot = null;
 		this.target.removeEventListener("change", this._onDirectCompletedChange);
 		for (const timer of this._completedTimers.values()) clearTimeout(timer);
 		this._completedTimers.clear();
