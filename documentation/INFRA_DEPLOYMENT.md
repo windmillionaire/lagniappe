@@ -298,8 +298,12 @@ and ten-second socket timeout. The GenAI client defaults to 120 seconds per
 request and SMTP uses 15 seconds. Deferred jobs also have an attempt deadline.
 
 Gunicorn uses the `gthread` worker with four request threads per process.
-B2 and F2 run two processes. B4, F4 and B8 run four. Threads can serve a page while another request waits
-on I/O. Each process shares one runtime Redis pool of up to eight connections.
+B2 and F2 run two processes (8 concurrent slots). B4, F4 and B8 run four
+(16 concurrent slots). Automatic scaling sets `max_concurrent_requests` to match
+the configured Gunicorn slot count (8 on F2, 16 on F4) so App Engine admission
+aligns with the instance's request threads. Threads can serve a page while
+another request waits on I/O. Each process shares one runtime Redis pool of up
+to eight connections.
 The application pool limit is 16 connections per B2/F2 instance and 32 per
 B4/F4/B8 instance. Budget for all running instances and other database clients.
 

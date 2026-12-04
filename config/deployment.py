@@ -22,16 +22,29 @@ def _deployment_class(value: object) -> str:
     return name
 
 
+GUNICORN_THREADS_PER_WORKER = 4
+
+
+def gunicorn_worker_count(instance_class: str) -> int:
+    """Return the managed Gunicorn worker count for a normalized App Engine class."""
+    return 4 if instance_class in ("B4", "F4", "B8") else 2
+
+
+def gunicorn_concurrency(instance_class: str) -> int:
+    """Return the total concurrent Gunicorn request slots for an App Engine class."""
+    return gunicorn_worker_count(instance_class) * GUNICORN_THREADS_PER_WORKER
+
+
 def gunicorn_entrypoint(instance_class: str) -> str:
     """Build the managed Gunicorn command for a normalized App Engine class."""
     from config import constants
 
-    workers = 4 if instance_class in ("B4", "F4", "B8") else 2
+    workers = gunicorn_worker_count(instance_class)
     # Disable HTTP/1.1 keep-alive on localhost loopback so gthread workers never
     # race App Engine's local nginx reverse proxy with 2s idle closes (502 on POST).
     return (
         f"gunicorn -t {constants.GUNICORN_TIMEOUT_SECONDS} "
-        f"--worker-class gthread -w {workers} --threads 4 --keep-alive 0 -b :$PORT main:app"
+        f"--worker-class gthread -w {workers} --threads {GUNICORN_THREADS_PER_WORKER} --keep-alive 0 -b :$PORT main:app"
     )
 
 
@@ -191,6 +204,9 @@ def apply_deployment_settings(
         target_app_config["automatic_scaling"] = {
             "min_idle_instances": settings["DEPLOY_MIN_IDLE_INSTANCES"],
             "max_instances": settings["DEPLOY_MAX_INSTANCES"],
+            "max_concurrent_requests": gunicorn_concurrency(
+                str(settings["DEPLOY_INSTANCE_CLASS"])
+            ),
         }
         for service in constants.AUTOMATIC_INBOUND_SERVICES:
             if service not in inbound_services:

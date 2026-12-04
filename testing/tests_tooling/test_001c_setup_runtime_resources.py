@@ -2740,6 +2740,7 @@ def test_deployment_settings_apply_automatic_scaling_preserves_unowned_app_confi
     assert app_yaml["automatic_scaling"] == {
         "min_idle_instances": "2",
         "max_instances": "2",
+        "max_concurrent_requests": 8,
     }
     assert app_yaml["inbound_services"] == ["mail", "warmup"]
 
@@ -2748,12 +2749,19 @@ def test_deployment_settings_apply_automatic_scaling_preserves_unowned_app_confi
         app_settings,
         {
             "DEPLOY_SCALING_TYPE": "automatic",
-            "DEPLOY_INSTANCE_CLASS": "F2",
+            "DEPLOY_INSTANCE_CLASS": "F4",
             "DEPLOY_MAX_INSTANCES": "2",
             "DEPLOY_MIN_IDLE_INSTANCES": "2",
         },
     )
 
+    assert app_yaml["entrypoint"] == "gunicorn -t 3600 --worker-class gthread -w 4 --threads 4 --keep-alive 0 -b :$PORT main:app"
+    assert app_yaml["instance_class"] == "F4"
+    assert app_yaml["automatic_scaling"] == {
+        "min_idle_instances": "2",
+        "max_instances": "2",
+        "max_concurrent_requests": 16,
+    }
     assert app_yaml["inbound_services"] == ["mail", "warmup"]
     assert "basic_scaling" not in app_yaml
     assert app_yaml["handlers"] is handlers
@@ -2966,6 +2974,7 @@ def test_upgrade_restore_deployment_settings_applies_saved_app_config(monkeypatc
     assert settings.DEPLOY["automatic_scaling"] == {
         "min_idle_instances": "2",
         "max_instances": "2",
+        "max_concurrent_requests": 8,
     }
     assert settings.DEPLOY["inbound_services"] == ["warmup"]
     assert "basic_scaling" not in settings.DEPLOY
