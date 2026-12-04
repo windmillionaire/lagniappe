@@ -18,6 +18,8 @@ export default class Page extends Entity {
 	declare _taskChannelUnsubscribe?: (() => void) | null;
 	declare _pendingTabWidget?: { tabId: string; widget: string } | null;
 	declare _photoDeferredCleanup?: (() => void) | null;
+	declare _documentPreloadCleanup?: (() => void) | null;
+	declare _documentWarmed?: boolean;
 
 	async reconcilePollingSubscriptions() {
 		await super.reconcilePollingSubscriptions();
@@ -86,6 +88,46 @@ export default class Page extends Entity {
 				this._schedulePhotoActivation(photo);
 			}
 		}
+
+		this._bindDocumentPreload();
+	}
+
+	_bindDocumentPreload() {
+		if (this._documentPreloadCleanup || this._documentWarmed) return;
+		if (this.components?.document?.widgets?.CollaborativeDocument) return;
+		const buttons = Array.from(
+			this.elt.querySelectorAll?.<HTMLButtonElement>(
+				"button[lp-show='document:active']",
+			) || [],
+		);
+		if (!buttons.length) return;
+
+		const cleanup = () => {
+			for (const button of buttons) {
+				button.removeEventListener("pointerenter", warm);
+				button.removeEventListener("focusin", warm);
+			}
+			if (this._documentPreloadCleanup === cleanup) {
+				this._documentPreloadCleanup = null;
+			}
+		};
+
+		const warm = () => {
+			cleanup();
+			if (this._destroyed || this._documentWarmed) return;
+			this._documentWarmed = true;
+			void this._loadDocumentChunk();
+		};
+
+		this._documentPreloadCleanup = cleanup;
+		for (const button of buttons) {
+			button.addEventListener("pointerenter", warm, { once: true });
+			button.addEventListener("focusin", warm, { once: true });
+		}
+	}
+
+	_loadDocumentChunk(): Promise<unknown> {
+		return import("../elements/editor/collaborative.ts").catch(() => null);
 	}
 
 	_schedulePhotoActivation(photo: HTMLElement) {
@@ -204,6 +246,8 @@ export default class Page extends Entity {
 	}
 
 	destroy() {
+		this._documentPreloadCleanup?.();
+		this._documentPreloadCleanup = null;
 		this._photoDeferredCleanup?.();
 		this._photoDeferredCleanup = null;
 		this._taskChannelUnsubscribe?.();

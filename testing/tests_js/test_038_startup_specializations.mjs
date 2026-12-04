@@ -466,3 +466,94 @@ test("test_report_loads_base_form_only_for_present_forms_and_in_parallel", async
 	for (const resolve of pending.values()) resolve();
 	await initializing;
 });
+
+test("test_page_document_tab_warms_editor_chunk_on_hover_or_focus_and_cleans_up", async (t) => {
+	replaceGlobal(t, "localStorage", {
+		getItem: () => null,
+		setItem() {},
+	});
+	replaceGlobal(t, "window", {
+		location: { pathname: "/pages/page-1", search: "" },
+	});
+	class Entity {
+		constructor(elt) {
+			this.elt = elt;
+			this.hash = "page-hash";
+			this.components = {};
+		}
+		async init() {}
+		getComponent() {
+			return null;
+		}
+		isSecondaryCardVisible() {
+			return false;
+		}
+		destroy() {
+			this._destroyed = true;
+		}
+	}
+	const { default: Page } = await esmock.strict(
+		"../../src/script/views/page.ts",
+		{
+			"../../src/script/shared/icons.ts": { setIcon() {} },
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (callback) => callback(),
+			},
+			"../../src/script/views/base/entity.ts": { default: Entity },
+		},
+	);
+	const makeButton = () => {
+		const listeners = new Map();
+		return {
+			listeners,
+			addEventListener(type, fn) {
+				listeners.set(type, fn);
+			},
+			removeEventListener(type, fn) {
+				if (listeners.get(type) === fn) listeners.delete(type);
+			},
+		};
+	};
+	const desktopBtn = makeButton();
+	const mobileBtn = makeButton();
+	const page = new Page({
+		dataset: {},
+		addEventListener() {},
+		querySelector: () => null,
+		querySelectorAll: (selector) =>
+			selector === "button[lp-show='document:active']"
+				? [desktopBtn, mobileBtn]
+				: [],
+	});
+	let loadCalls = 0;
+	page._loadDocumentChunk = () => {
+		loadCalls += 1;
+		return Promise.resolve(null);
+	};
+	await page.init();
+	assert.equal(desktopBtn.listeners.has("pointerenter"), true);
+	assert.equal(desktopBtn.listeners.has("focusin"), true);
+	assert.equal(mobileBtn.listeners.has("pointerenter"), true);
+
+	desktopBtn.listeners.get("pointerenter")();
+	assert.equal(loadCalls, 1);
+	assert.equal(desktopBtn.listeners.size, 0);
+	assert.equal(mobileBtn.listeners.size, 0);
+
+	const destroyedBtn = makeButton();
+	const second = new Page({
+		dataset: {},
+		addEventListener() {},
+		querySelector: () => null,
+		querySelectorAll: () => [destroyedBtn],
+	});
+	second._loadDocumentChunk = () => {
+		loadCalls += 1;
+		return Promise.resolve(null);
+	};
+	await second.init();
+	assert.equal(destroyedBtn.listeners.size, 2);
+	second.destroy();
+	assert.equal(destroyedBtn.listeners.size, 0);
+	assert.equal(loadCalls, 1);
+});

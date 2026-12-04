@@ -420,3 +420,33 @@ def test_preloaded_page_and_project_context_keys_skip_extra_datastore_reads(
     assert len(fetch_calls) == 1
     assert af_lock_key in fetch_calls[0]
     assert form_key in fetch_calls[0]
+
+
+@pytest.mark.http
+def test_page_template_gates_document_modulepreload_on_has_document():
+    from jinja2 import Template
+    from lagniappe.web import app
+
+    source = app.jinja_loader.get_source(app.jinja_env, "pages/page.html")[0]
+    assert "{% if has_document %}\n    <link rel=\"modulepreload\"\n          href=\"/chunks/document.js?v={{ CONFIG.BUILD_ID }}\">" in source
+    block_start = source.index("{% block extras %}")
+    block_end = source.index("{% endblock extras %}") + len("{% endblock extras %}")
+    snippet = Template(
+        "{% set render_document = has_document or can_edit_page %}"
+        + source[block_start:block_end]
+    )
+    without_doc = snippet.render(
+        has_document=None,
+        can_edit_page=True,
+        CONFIG=SimpleNamespace(BUILD_ID="btest"),
+    )
+    assert "/chunks/document.js" not in without_doc
+    assert "/chunks/page-tools.js?v=btest" in without_doc
+    assert "/chunks/forms.js?v=btest" in without_doc
+
+    with_doc = snippet.render(
+        has_document=SimpleNamespace(path="doc.html"),
+        can_edit_page=False,
+        CONFIG=SimpleNamespace(BUILD_ID="btest"),
+    )
+    assert "/chunks/document.js?v=btest" in with_doc
