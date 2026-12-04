@@ -101,6 +101,111 @@ def test_public_document_images_skips_document_html_when_no_image_assets():
     assert public_pages.document_images(page) == []
 
 
+def test_public_document_image_names_cache_avoids_repeated_html_reads_and_honors_changes(
+    monkeypatch,
+):
+    public_pages.clear_document_image_cache()
+    redis_store: dict[str, str] = {}
+
+    class FakeRedis:
+        def get(self, key):
+            value = redis_store.get(key)
+            return value.encode("utf-8") if value is not None else None
+
+        def setex(self, key, _ttl, value):
+            redis_store[key] = value
+
+    monkeypatch.setattr(public_pages.cache, "_redis", FakeRedis())
+
+    html_reads = 0
+    current_html = (
+        '<p><img src="/assets/page/image_first.png" alt="First">'
+        '<img src="/assets/page/image_second.png" alt="Second"></p>'
+    )
+    current_fingerprint = "doc-fp-v1"
+
+    class CountingDocument:
+        @property
+        def fingerprint(self):
+            return current_fingerprint
+
+        @property
+        def html(self):
+            nonlocal html_reads
+            html_reads += 1
+            return current_html
+
+    first = SimpleNamespace(
+        url="/assets/page/image_first.png",
+        content_type="image/png",
+        fingerprint="first",
+        extension="png",
+    )
+    second = SimpleNamespace(
+        url="/assets/page/image_second.png",
+        content_type="image/png",
+        fingerprint="second",
+        extension="png",
+    )
+    unused = SimpleNamespace(
+        url="/assets/page/image_unused.png",
+        content_type="image/png",
+        fingerprint="unused",
+        extension="png",
+    )
+    assets_map = {
+        "image_first": first,
+        "image_second": second,
+        "image_unused": unused,
+    }
+    page = SimpleNamespace(
+        urlsafe_key="page-public-cache-test",
+        assets={name: {"type": "image"} for name in assets_map},
+        get_asset=lambda name: assets_map.get(name),
+        properties=SimpleNamespace(document=CountingDocument()),
+    )
+
+    try:
+        # Initial page render parses HTML once and warms both local LRU and Redis.
+        assert [img.name for img in public_pages.document_images(page)] == [
+            "image_first",
+            "image_second",
+        ]
+        assert html_reads == 1
+
+        # Subsequent image requests hit local LRU with zero HTML reads.
+        assert public_pages.document_image_names(page) == frozenset(
+            {"image_first", "image_second"}
+        )
+        assert public_pages.document_image_names(page) == frozenset(
+            {"image_first", "image_second"}
+        )
+        assert html_reads == 1
+
+        # Another Gunicorn worker (empty local LRU) hits Redis with zero HTML reads.
+        public_pages.clear_document_image_cache()
+        assert public_pages.document_image_names(page) == frozenset(
+            {"image_first", "image_second"}
+        )
+        assert html_reads == 1
+
+        # Deleting an asset removes it immediately even before document fingerprint changes.
+        assets_map.pop("image_second")
+        page.assets.pop("image_second")
+        assert public_pages.document_image_names(page) == frozenset({"image_first"})
+        assert html_reads == 1
+
+        # Editing the document changes document.fingerprint and invalidates old allowlist.
+        current_html = "<p>No images left</p>"
+        current_fingerprint = "doc-fp-v2"
+        assert public_pages.document_image_names(page) == frozenset()
+        assert html_reads == 2
+        assert public_pages.document_image_names(page) == frozenset()
+        assert html_reads == 2
+    finally:
+        public_pages.clear_document_image_cache()
+
+
 def test_public_document_rewrites_only_embedded_page_images():
     asset = SimpleNamespace(
         url="/assets/page/image_first.png",

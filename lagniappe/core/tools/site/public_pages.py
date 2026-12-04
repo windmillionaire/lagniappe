@@ -1,14 +1,18 @@
 """Public-page discovery, document-image, and social metadata services."""
 
+from collections import OrderedDict
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
+import json
 import re
+import threading
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     from google.cloud.datastore import Entity as DatastoreEntity, Key
     from lagniappe import Config
     from ..files.html import SafeHTML
+    from lagniappe.core.definitions.asset import ImageAsset
     from lagniappe.core.entities.file import File
     from lagniappe.core.entities.page import Page
 from urllib.parse import urlsplit
@@ -23,6 +27,8 @@ from lagniappe.core.definitions.manual import MANUAL_SECTIONS
 from lagniappe.core.entities import Entities
 from lagniappe.core.exceptions import capture
 from lagniappe.core.properties.page_public import normalize_public_settings
+from lagniappe.core.tools.cache.core import cache
+from lagniappe.core.tools.cache.keys import Keys
 from lagniappe.core.tools.cache.public_discovery import (
     DirectoryGroup,
     DirectoryPage,
@@ -42,6 +48,11 @@ PUBLIC_DIRECTORY_FALLBACK_NAME = "Public Pages"
 PUBLIC_FILES_DIRECTORY_FALLBACK_ID = "public-files"
 PUBLIC_FILES_DIRECTORY_FALLBACK_NAME = "Public Files"
 MAX_PUBLIC_IMAGE_ALT = 500
+PUBLIC_DOCUMENT_IMAGES_CACHE_LIMIT = 256
+PUBLIC_DOCUMENT_IMAGES_TTL_SECONDS = 15 * 60
+
+_DOCUMENT_IMAGE_NAMES_LOCK = threading.Lock()
+_DOCUMENT_IMAGE_NAMES_CACHE: OrderedDict[tuple[str, str], frozenset[str]] = OrderedDict()
 
 
 class SitemapLimitError(RuntimeError):
@@ -100,16 +111,99 @@ def _bounded_image_alt(value):
     return value[:MAX_PUBLIC_IMAGE_ALT]
 
 
-def document_images(page: Page) -> list[DocumentImage]:
-    """Return unique page-owned document images in their document order."""
-    assets = {}
+def _page_image_assets(page: Page) -> dict[str, ImageAsset]:
+    assets: dict[str, ImageAsset] = {}
     for name, definition in page.assets.items():
         if not name.startswith("image_") or definition.get("type") != "image":
             continue
         asset = page.get_asset(name)
         if asset:
-            assets[name] = asset
+            assets[name] = cast("ImageAsset", asset)
+    return assets
 
+
+def _document_image_cache_key(page: Page) -> tuple[str, str] | None:
+    page_key = getattr(page, "urlsafe_key", None)
+    document = getattr(getattr(page, "properties", None), "document", None)
+    doc_fingerprint = getattr(document, "fingerprint", None)
+    if (
+        isinstance(page_key, str)
+        and page_key
+        and isinstance(doc_fingerprint, str)
+        and doc_fingerprint
+    ):
+        return (page_key, doc_fingerprint)
+    return None
+
+
+def clear_document_image_cache() -> None:
+    """Clear the in-process public document image allowlist cache."""
+    with _DOCUMENT_IMAGE_NAMES_LOCK:
+        _DOCUMENT_IMAGE_NAMES_CACHE.clear()
+
+
+def _store_local_image_names(
+    cache_key: tuple[str, str], names: frozenset[str]
+) -> None:
+    with _DOCUMENT_IMAGE_NAMES_LOCK:
+        _DOCUMENT_IMAGE_NAMES_CACHE[cache_key] = names
+        _DOCUMENT_IMAGE_NAMES_CACHE.move_to_end(cache_key)
+        while len(_DOCUMENT_IMAGE_NAMES_CACHE) > PUBLIC_DOCUMENT_IMAGES_CACHE_LIMIT:
+            _DOCUMENT_IMAGE_NAMES_CACHE.popitem(last=False)
+
+
+def _read_cached_image_names(cache_key: tuple[str, str]) -> frozenset[str] | None:
+    with _DOCUMENT_IMAGE_NAMES_LOCK:
+        cached = _DOCUMENT_IMAGE_NAMES_CACHE.get(cache_key)
+        if cached is not None:
+            _DOCUMENT_IMAGE_NAMES_CACHE.move_to_end(cache_key)
+            return cached
+
+    redis_client = cache._redis
+    if redis_client is None:
+        return None
+    redis_key = Keys.PUBLIC_DOCUMENT_IMAGES.value.format(*cache_key)
+    try:
+        raw = redis_client.get(redis_key)
+    except Exception:
+        return None
+    if not raw:
+        return None
+    try:
+        decoded = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
+        parsed = json.loads(decoded)
+    except (TypeError, ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(parsed, list) or not all(
+        isinstance(item, str) for item in parsed
+    ):
+        return None
+    names = frozenset(parsed)
+    _store_local_image_names(cache_key, names)
+    return names
+
+
+def _store_cached_image_names(
+    cache_key: tuple[str, str], names: frozenset[str]
+) -> None:
+    _store_local_image_names(cache_key, names)
+    redis_client = cache._redis
+    if redis_client is None:
+        return
+    redis_key = Keys.PUBLIC_DOCUMENT_IMAGES.value.format(*cache_key)
+    try:
+        redis_client.setex(
+            redis_key,
+            PUBLIC_DOCUMENT_IMAGES_TTL_SECONDS,
+            json.dumps(sorted(names)),
+        )
+    except Exception:
+        return
+
+
+def document_images(page: Page) -> list[DocumentImage]:
+    """Return unique page-owned document images in their document order."""
+    assets = _page_image_assets(page)
     if not assets:
         return []
 
@@ -133,14 +227,35 @@ def document_images(page: Page) -> list[DocumentImage]:
         candidates.append(
             DocumentImage(
                 name=name,
-                url=asset.url,
+                url=asset.url or "",
                 alt=_bounded_image_alt(node.get("alt")),
                 content_type=asset.content_type,
                 fingerprint=asset.fingerprint,
                 extension=asset.extension,
             )
         )
+    if cache_key := _document_image_cache_key(page):
+        _store_cached_image_names(
+            cache_key, frozenset(image.name for image in candidates)
+        )
     return candidates
+
+
+def document_image_names(page: Page) -> frozenset[str]:
+    """Return the set of page-owned image asset names referenced by the document.
+
+    Uses a content-addressed cache keyed by ``(page.urlsafe_key, document.fingerprint)``
+    (in-process LRU + Redis) so multi-image public page loads do not re-download
+    and BeautifulSoup-parse the full document HTML from GCS on every image request.
+    """
+    assets = _page_image_assets(page)
+    if not assets:
+        return frozenset()
+    if cache_key := _document_image_cache_key(page):
+        cached = _read_cached_image_names(cache_key)
+        if cached is not None:
+            return cached & assets.keys()
+    return frozenset(image.name for image in document_images(page))
 
 
 def _validated_public_image_url(page, candidate, image_url, public_origin):

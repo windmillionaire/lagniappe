@@ -826,13 +826,10 @@ def public_image(public_id: str, asset_name: str) -> ResponseReturnValue:
         abort(404)
 
     asset_key = asset_name.split(".", 1)[0]
-    referenced = {
-        image.name: image for image in public_page_service.document_images(page)
-    }
-    if asset_key not in referenced:
-        abort(404)
     asset = page.get_asset(asset_key)
     if not isinstance(asset, ImageAsset):
+        abort(404)
+    if asset_key not in public_page_service.document_image_names(page):
         abort(404)
 
     g.NO_CACHE = True
