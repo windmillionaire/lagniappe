@@ -1,4 +1,5 @@
 import type { Editor } from "@tiptap/core";
+import { closeHistory } from "@tiptap/pm/history";
 import { STYLES } from "../../generated/styles.mjs";
 import { captureError } from "../../shared/errors.ts";
 import { request } from "../../shared/request.ts";
@@ -371,6 +372,11 @@ export class IndependentDocument {
 
 	hide() {
 		this.target.classList.add("hidden");
+	}
+
+	closeUndoGroup() {
+		if (this._destroyed || !this.editor || this.editor.isDestroyed) return;
+		this.editor.view.dispatch(closeHistory(this.editor.state.tr));
 	}
 
 	show() {

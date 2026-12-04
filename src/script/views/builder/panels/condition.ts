@@ -130,6 +130,7 @@ export class ConditionPanel {
 	}
 
 	hide() {
+		this.condition?.document?.closeUndoGroup?.();
 		this.builder.model.sortable?.option("disabled", false);
 		this.builder.components.sortable?.option("disabled", false);
 		this.builder.model.blurItem();

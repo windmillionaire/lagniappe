@@ -250,8 +250,6 @@ def workspace_speculation_rules(eagerness: str = WORKSPACE_PREFETCH_EAGERNESS) -
                                 {"href_matches": "/tasks/*"},
                                 {"href_matches": "/forms/*"},
                                 {"href_matches": "/users/index"},
-                                {"href_matches": "/messages/"},
-                                {"href_matches": "/messages/*"},
                                 {"href_matches": "/files/*"},
                                 {"href_matches": "/tools/reports/*"},
                                 {"href_matches": "/automations/*"},

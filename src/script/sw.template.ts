@@ -30,7 +30,7 @@ const STATIC_CACHE_PREFIX = "static-cache";
 const CACHE = `${STATIC_CACHE_PREFIX}-${SW_VERSION}`;
 const RESPONSE_CACHE = "response-cache";
 const PRECACHE_URLS = __PRECACHE_URLS__;
-const PRECACHE_CONCURRENCY = 6;
+const PRECACHE_CONCURRENCY = 12;
 const UPDATED_HEADER = "X-Lagniappe-Updated";
 const UPSTREAM_UNAVAILABLE_HEADER = "X-Lagniappe-Upstream-Unavailable";
 const UPSTREAM_STATUS_HEADER = "X-Lagniappe-Upstream-Status";
@@ -51,12 +51,6 @@ function captureError(error: unknown, context: Record<string, unknown> = {}) {
 			self.Sentry.captureMessage(error, context);
 		}
 	}
-}
-
-async function installCaches() {
-	const cache = await caches.open(CACHE);
-	await cache.add("/offline");
-	await precacheStaticAssets();
 }
 
 async function updateCaches() {
@@ -573,12 +567,7 @@ self.addEventListener("message", (event) => {
 });
 
 self.addEventListener("install", (event) => {
-	event.waitUntil(
-		(async () => {
-			await installCaches();
-			await self.skipWaiting();
-		})(),
-	);
+	event.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener("activate", (event) => {
@@ -595,6 +584,7 @@ self.addEventListener("activate", (event) => {
 				}
 			}
 			await self.clients.claim();
+			await precacheStaticAssets();
 		})(),
 	);
 });

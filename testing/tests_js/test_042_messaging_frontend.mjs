@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import esmock from "esmock";
+import { createBrowser } from "../utility/js/environment.mjs";
 
 function replaceGlobal(t, name, value) {
 	const descriptor = Object.getOwnPropertyDescriptor(globalThis, name);
@@ -1219,4 +1220,80 @@ test("test_messages_reply_fast_path_and_parallel_boot_prefetch", async (t) => {
 		).length,
 		1,
 	);
+});
+
+test("test_message_composer_reopen_passes_trigger_and_notifications_avoids_duplicate_link_nav", async (t) => {
+	createBrowser(t);
+	const { Modal } = await import("../../src/script/shared/modal.ts");
+	const { MessageComposer } = await esmock.strict(
+		"../../src/script/elements/messageComposer.ts",
+		{
+			"../../src/script/generated/styles.mjs": {
+				STYLES: {
+					modal: { wrapper: "", content: "", header: "", actions: "" },
+					button: { close: "", submit: "" },
+					input: "",
+					textarea: "",
+				},
+			},
+			"../../src/script/shared/icons.ts": {
+				createIcon: () => ({ outerHTML: "" }),
+			},
+			"../../src/script/shared/index.ts": {
+				ENDPOINTS: { messages: { send: "/l/messages" } },
+				Modal,
+				request: { post: async () => ({ ok: true }) },
+			},
+			"../../src/script/elements/combobox/index.ts": {
+				FacetsBox: class {
+					init() {}
+					clear() {}
+					destroy() {}
+				},
+			},
+		},
+	);
+	const trigger = document.body.appendChild(document.createElement("button"));
+	trigger.type = "button";
+	const composer = new MessageComposer({
+		operationId: () => "op-reopen",
+	}).init();
+	await composer.open(null, trigger);
+	assert.equal(composer.modalController?.trigger, trigger);
+	// Simulate the opening trigger click bubbling to document right after attach.
+	trigger.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.ok(
+		document.querySelector("[data-role='message-composer']"),
+		"composer modal must not dismiss when opening trigger click bubbles to document",
+	);
+	await composer.close();
+	composer.destroy();
+
+	// Clicking directly on an <a> inside a notification option must not also assign window.location.href.
+	let assignedHref = null;
+	replaceGlobal(t, "window", {
+		location: {
+			set href(value) {
+				assignedHref = value;
+			},
+		},
+	});
+	const { Notifications } = await loadNotifications({
+		request: { get: async () => ({ ok: true }) },
+		renderNotificationBadge() {},
+		composer: () => ({ open() {} }),
+	});
+	const menu = Object.create(Notifications.prototype);
+	menu.view = {};
+	const anchor = { href: "https://example.test/messages/" };
+	const option = { dataset: {}, querySelector: () => anchor };
+	await menu._selectNotification(option, {
+		target: { closest: (sel) => (sel === "a[href]" ? anchor : null) },
+	});
+	assert.equal(assignedHref, null);
+	await menu._selectNotification(option, {
+		target: { closest: () => null },
+	});
+	assert.equal(assignedHref, "https://example.test/messages/");
 });

@@ -412,4 +412,19 @@ test("test_toolbar_toggle_form_is_instant_and_deduplicates_inflight_loads", asyn
 	await toolbar.toggleForm("addLink");
 	assert.equal(loadedForm.active, false);
 	assert.equal(toolbar.element.dataset.openForm, "false");
+
+	// Forms like setColor / setFontFamily set active=true inside init(); first toggle must still open them.
+	const preActiveForm = {
+		active: true,
+		init() {},
+		reset() {},
+		destroy() {},
+	};
+	toolbar._loadForm = () => Promise.resolve(preActiveForm);
+	await toolbar.toggleForm("setColor");
+	assert.equal(preActiveForm.active, true);
+	assert.equal(toolbar.element.dataset.openForm, "setColor");
+	await toolbar.toggleForm("setColor");
+	assert.equal(preActiveForm.active, false);
+	assert.equal(toolbar.element.dataset.openForm, "false");
 });

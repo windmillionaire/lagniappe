@@ -281,7 +281,7 @@ export class Notifications {
 		if (action === "message-user") {
 			event?.preventDefault();
 			const { ensureMessageComposer } = await import("./messageComposer.ts");
-			ensureMessageComposer(this.view).open();
+			void ensureMessageComposer(this.view).open(null, option);
 			return;
 		}
 		if (action === "load-notifications") {
@@ -299,9 +299,9 @@ export class Notifications {
 			return;
 		}
 
-		const link =
-			target?.closest<HTMLAnchorElement>("a[href]") ||
-			option.querySelector<HTMLAnchorElement>("a[href]");
+		if (target?.closest<HTMLAnchorElement>("a[href]")) return;
+
+		const link = option.querySelector<HTMLAnchorElement>("a[href]");
 		if (link) window.location.href = link.href;
 	}
 

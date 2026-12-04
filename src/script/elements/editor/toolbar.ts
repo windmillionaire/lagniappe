@@ -556,7 +556,7 @@ export class Toolbar {
 		return withTransition(
 			() => {
 				if (this._destroyed || token !== this._formToggleToken) return;
-				const nextActive = existing ? !existing.active : !loaded.active;
+				const nextActive = existing ? !existing.active : true;
 				if (nextActive) {
 					for (const [otherCmd, otherForm] of Object.entries(this.forms)) {
 						if (otherCmd === command || !otherForm?.active) continue;

@@ -431,6 +431,12 @@ def permission[T](
                     site_fp = database_utility.site_fingerprint(request.path)
                     g.setdefault("_site_fingerprints", {})[request.path] = site_fp
                     base_fingerprint = site_fp
+                if entity and base_fingerprint is not None and getattr(entity, "key", None) is not None:
+                    starred_prop = getattr(getattr(user, "properties", None), "starred", None)
+                    if starred_prop is not None:
+                        base_fingerprint = (
+                            f"{base_fingerprint}:starred={int(entity.key in starred_prop.keys)}"
+                        )
                 g.fingerprint = _etag_fingerprint(base_fingerprint, user)
 
             if entity and requested is not None:

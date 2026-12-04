@@ -379,7 +379,11 @@ class Task(SiteResource):
             entity_key=self.key,
         ):
             option.click()
-        if field == "form":
+        opens_form = field == "form" or (
+            field == "project"
+            and bool(getattr(getattr(resource, "entity", None), "form", None))
+        )
+        if opens_form:
             expect(drawer).not_to_be_visible()
         else:
             expect(drawer).to_be_visible()

@@ -45,6 +45,7 @@ class Actor:
     is_authenticated = True
     is_active = True
     is_public = False
+    is_demo_guest = False
 
     def __init__(self, db=None):
         self.db = db if db is not None else {"timezone": "UTC"}
@@ -90,6 +91,11 @@ def pilot(monkeypatch):
 
     monkeypatch.setattr(auth.store, "atomic", atomic)
     monkeypatch.setattr(auth.store, "read", lambda key: deepcopy(rows.get(key)))
+    monkeypatch.setattr(
+        auth.store,
+        "read_many",
+        lambda names: {name: deepcopy(rows[name]) for name in names if name in rows},
+    )
     monkeypatch.setattr(auth.store, "read_grant_and_user", lambda name, key: (deepcopy(rows.get(name)), key))
     monkeypatch.setattr(
         external_api,

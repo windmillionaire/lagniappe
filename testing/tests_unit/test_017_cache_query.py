@@ -1613,3 +1613,22 @@ def test_rate_limit_check_limit_runs_single_atomic_pipeline(monkeypatch):
     for commands in recorded:
         assert [cmd[0] for cmd in commands] == ["incr", "expire", "ttl"]
         assert commands[1][2:] == (60, True)
+
+
+@pytest.mark.unit
+def test_parse_aggregate_result_handles_resp3_bytes_keys():
+    from lagniappe.core.tools.cache.core import _parse_aggregate_result
+
+    raw_resp3 = {
+        b"results": [
+            {b"extra_attributes": {b"kind": b"project", b"count": b"1"}},
+            {b"extra_attributes": {b"kind": b"category", b"count": b"2"}},
+            {b"extra_attributes": {b"kind": b"model", b"count": b"3"}},
+        ]
+    }
+    parsed = _parse_aggregate_result(raw_resp3)
+    assert query._parse_facet_counts(parsed) == {
+        "project": 1,
+        "category": 2,
+        "task": 3,
+    }

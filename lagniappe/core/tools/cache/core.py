@@ -80,15 +80,22 @@ def _parse_search_result(raw: object, query: Query) -> Result:
     )
 
 
+def _str_if_bytes(value: object) -> object:
+    return value.decode("utf-8") if isinstance(value, bytes) else value
+
+
 def _parse_aggregate_result(raw: object) -> AggregateResult:
     if isinstance(raw, AggregateResult):
         return raw
     if isinstance(raw, dict):
+        # RESP3 responses with decode_responses=False use bytes map keys.
+        normalized = {_str_if_bytes(key): value for key, value in raw.items()}
         rows: list[list[object]] = []
-        for item in raw.get("results") or ():
+        for item in normalized.get("results") or ():
             if not isinstance(item, dict):
                 continue
-            attrs = item.get("extra_attributes") or {}
+            normalized_item = {_str_if_bytes(key): value for key, value in item.items()}
+            attrs = normalized_item.get("extra_attributes") or {}
             if not isinstance(attrs, dict):
                 continue
             row: list[object] = []

@@ -169,7 +169,7 @@ class User(AssetMixin, UserMixin, Entity):
         if (
             not getattr(CONFIG, "AI_ENABLED", True)
             or not self.is_authenticated
-            or self.is_demo_guest
+            or getattr(self, "is_demo_guest", False)
             or not isinstance(required, AI)
             or required is AI.NONE
         ):

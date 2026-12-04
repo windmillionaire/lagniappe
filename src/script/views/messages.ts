@@ -94,15 +94,15 @@ export default class Messages extends Core {
 		return this._composerPromise;
 	}
 
-	_openComposer(trigger: Element | null = null) {
+	_openComposer(trigger: HTMLElement | null = null) {
 		if (this.composer) {
-			this.composer.open();
+			void this.composer.open(null, trigger);
 			return;
 		}
 		void this.runColdAction(
 			trigger,
 			() => this._ensureComposer(),
-			(composer) => composer.open(),
+			(composer) => composer.open(null, trigger),
 			trigger ?? this.elt,
 		);
 	}
@@ -194,7 +194,7 @@ export default class Messages extends Core {
 		this.preferredConversation =
 			initialConversation || storedConversation || null;
 
-		const composeButton = this.elt.querySelector(
+		const composeButton = this.elt.querySelector<HTMLElement>(
 			"[data-action='compose-message']",
 		);
 		this.canCompose = Boolean(composeButton);
