@@ -309,6 +309,8 @@ OUTPUT_SCHEMAS = {
         "today",
         "total_count",
         "returned_count",
+        "has_more",
+        "next_cursor",
         "truncated",
         "tasks",
         properties={
@@ -319,6 +321,8 @@ OUTPUT_SCHEMAS = {
             "total_count": {"type": "integer"},
             "returned_count": {"type": "integer"},
             "overdue_count": {"type": "integer"},
+            "has_more": {"type": "boolean"},
+            "next_cursor": {"type": ["string", "null"]},
             "truncated": {"type": "boolean"},
             "tasks": ENTITY_LIST,
         },
@@ -392,6 +396,8 @@ RESULT_PATHS = {
     "get_my_tasks": {
         "primary_collection": "$.tasks",
         "pagination": {
+            "has_more": "$.has_more",
+            "next_cursor": "$.next_cursor",
             "truncated": "$.truncated",
             "returned": "$.returned_count",
             "total": "$.total_count",

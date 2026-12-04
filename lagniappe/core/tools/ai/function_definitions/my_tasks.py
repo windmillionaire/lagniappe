@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import base64
+import binascii
 from datetime import UTC, date, datetime, timedelta
+import hashlib
+import json
 from typing import TYPE_CHECKING, cast
 
 from google.genai import types
@@ -36,7 +40,8 @@ GET_MY_TASKS = types.FunctionDeclaration(
         "workload summaries. Supports scopes: 'overdue' (strictly before today in the "
         "user's timezone), 'due_today' (due today), 'due_soon' (overdue plus tasks due "
         "within days_ahead), and 'all_open' (all incomplete tasks). Defaults to tasks "
-        "assigned to the current user (assigned_only=true)."
+        "assigned to the current user (assigned_only=true). Follow next_cursor while "
+        "has_more is true to retrieve all matching tasks."
     ),
     parameters=types.Schema.model_validate(
         {
@@ -67,7 +72,14 @@ GET_MY_TASKS = types.FunctionDeclaration(
                 },
                 "limit": {
                     "type": "integer",
-                    "description": "Maximum tasks to return (1 to 50, default 30).",
+                    "description": "Maximum tasks to return per page (1 to 50, default 30).",
+                },
+                "cursor": {
+                    "type": "string",
+                    "description": (
+                        "Opaque next_cursor from a previous get_my_tasks response. "
+                        "Omit on the first call; restart without it if stale."
+                    ),
                 },
             },
         }
@@ -127,6 +139,14 @@ def execute_get_my_tasks(
     args: Mapping[str, object], user: User
 ) -> Mapping[str, object]:
     """Return permission-filtered open tasks for the user across the workspace."""
+    cursor = args.get("cursor")
+    if cursor is not None and (
+        not isinstance(cursor, str) or not cursor or len(cursor) > 512
+    ):
+        return {
+            "error": "Invalid task cursor. Restart get_my_tasks without a cursor."
+        }
+
     scope = str(args.get("scope") or "due_soon").strip().casefold()
     if scope not in MY_TASKS_SCOPES:
         scope = "due_soon"
@@ -224,13 +244,67 @@ def execute_get_my_tasks(
             item[0] is None,
             item[0] or date.max,
             (item[1].name or "").casefold(),
+            item[1].hash or "",
         )
     )
 
     total_count = len(filtered)
-    selected = filtered[:limit]
+    snapshot = hashlib.sha256(
+        json.dumps(
+            [
+                hash_reference(user),
+                scope,
+                days_ahead if scope == "due_soon" else None,
+                assigned_only,
+                today_local.isoformat(),
+                [
+                    (
+                        task.hash or "",
+                        due_local.isoformat() if due_local else None,
+                        (task.name or "").casefold(),
+                    )
+                    for due_local, task in filtered
+                ],
+            ],
+            separators=(",", ":"),
+        ).encode()
+    ).hexdigest()
+
+    offset = 0
+    if cursor:
+        try:
+            decoded = json.loads(
+                base64.b64decode(cursor, altchars=b"-_", validate=True)
+            )
+            if (
+                not isinstance(decoded, dict)
+                or set(decoded) != {"snapshot", "offset"}
+                or type(decoded["offset"]) is not int
+                or not 0 < decoded["offset"] < total_count
+                or decoded["snapshot"] != snapshot
+            ):
+                raise ValueError("stale cursor")
+            offset = decoded["offset"]
+        except (ValueError, TypeError, binascii.Error):
+            return {
+                "error": "Invalid or stale task cursor. Restart get_my_tasks without a cursor."
+            }
+
+    selected = filtered[offset : offset + limit]
     entries = [_task_entry(task, user, today_local, tz) for _, task in selected]
     overdue_count = sum(1 for entry in entries if entry["overdue"])
+    next_offset = offset + len(selected)
+    has_more = next_offset < total_count
+    next_cursor = (
+        base64.urlsafe_b64encode(
+            json.dumps(
+                {"snapshot": snapshot, "offset": next_offset},
+                separators=(",", ":"),
+            ).encode()
+        ).decode()
+        if has_more
+        else None
+    )
 
     return {
         "scope": scope,
@@ -240,6 +314,8 @@ def execute_get_my_tasks(
         "total_count": total_count,
         "returned_count": len(entries),
         "overdue_count": overdue_count,
-        "truncated": total_count > len(entries),
+        "has_more": has_more,
+        "next_cursor": next_cursor,
+        "truncated": has_more,
         "tasks": entries,
     }

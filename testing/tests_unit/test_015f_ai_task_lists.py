@@ -468,3 +468,130 @@ def test_get_my_tasks_enforces_assigned_only_hash_refs_ai_url_and_parent_visibil
         "Personal Task",
         "Unassigned Workspace Task",
     ]
+    assert all_result["has_more"] is False
+    assert all_result["next_cursor"] is None
+
+
+def test_get_my_tasks_cursor_pagination_and_stale_rejection(monkeypatch):
+    from lagniappe.core.definitions import Restriction
+    from lagniappe.core.tools.ai.function_definitions import my_tasks
+    from testing.utility.test_entities import TestEntities
+
+    viewer_page = TestEntities.get("PAGE", {"name": "Owner", "hash": "own000000009"})
+    viewer_page.allowed = lambda action, user=None: True
+
+    tasks = []
+    for index in range(5):
+        task = TestEntities.get(
+            "TASK",
+            {"name": f"Open Task {index:02d}", "hash": f"tsk00000001{index}"},
+        )
+        task.properties.page._value = viewer_page
+        task.db["page"] = viewer_page.key
+        task.db["completed"] = False
+        task.allowed = lambda action, user=None: True
+        tasks.append(task)
+
+    user = SimpleNamespace(
+        hash="usr000000009",
+        is_authenticated=True,
+        page=viewer_page,
+        properties=SimpleNamespace(
+            restrictions=SimpleNamespace(task=Restriction.UNRESTRICTED)
+        ),
+        db={"timezone": "UTC"},
+    )
+
+    class RawRow(dict):
+        def __init__(self, entity):
+            super().__init__(entity.db)
+            self.key = entity.key
+
+    by_key = {entity.key: entity for entity in (viewer_page, *tasks)}
+    active_tasks = list(tasks)
+
+    monkeypatch.setattr(
+        my_tasks.database_get,
+        "open_assigned_tasks",
+        lambda *, hashes, assigned_to: [RawRow(task) for task in active_tasks],
+    )
+    monkeypatch.setattr(my_tasks.database_get, "page_tasks", lambda page: [])
+    monkeypatch.setattr(
+        my_tasks.Entities,
+        "fetch",
+        lambda *items, request: [
+            by_key.get(getattr(item, "key", item), item) for item in items
+        ],
+    )
+
+    first = my_tasks.execute_get_my_tasks(
+        {"scope": "all_open", "assigned_only": False, "limit": 2}, user
+    )
+    assert [row["name"] for row in first["tasks"]] == ["Open Task 00", "Open Task 01"]
+    assert first["total_count"] == 5
+    assert first["returned_count"] == 2
+    assert first["has_more"] is True
+    assert first["truncated"] is True
+    assert isinstance(first["next_cursor"], str)
+
+    second = my_tasks.execute_get_my_tasks(
+        {
+            "scope": "all_open",
+            "assigned_only": False,
+            "limit": 2,
+            "cursor": first["next_cursor"],
+        },
+        user,
+    )
+    assert [row["name"] for row in second["tasks"]] == ["Open Task 02", "Open Task 03"]
+    assert second["has_more"] is True
+    assert second["truncated"] is True
+    assert isinstance(second["next_cursor"], str)
+
+    third = my_tasks.execute_get_my_tasks(
+        {
+            "scope": "all_open",
+            "assigned_only": False,
+            "limit": 2,
+            "cursor": second["next_cursor"],
+        },
+        user,
+    )
+    assert [row["name"] for row in third["tasks"]] == ["Open Task 04"]
+    assert third["total_count"] == 5
+    assert third["returned_count"] == 1
+    assert third["has_more"] is False
+    assert third["truncated"] is False
+    assert third["next_cursor"] is None
+
+    # Invalid cursor format rejected cleanly.
+    invalid = my_tasks.execute_get_my_tasks(
+        {"scope": "all_open", "assigned_only": False, "cursor": "not-valid-base64!"},
+        user,
+    )
+    assert "error" in invalid
+
+    # Switching query scope invalidates the previous cursor.
+    wrong_scope = my_tasks.execute_get_my_tasks(
+        {
+            "scope": "all_open",
+            "assigned_only": True,
+            "limit": 2,
+            "cursor": first["next_cursor"],
+        },
+        user,
+    )
+    assert "error" in wrong_scope
+
+    # Mutating the underlying task list invalidates the cursor.
+    active_tasks.pop()
+    stale = my_tasks.execute_get_my_tasks(
+        {
+            "scope": "all_open",
+            "assigned_only": False,
+            "limit": 2,
+            "cursor": first["next_cursor"],
+        },
+        user,
+    )
+    assert "error" in stale
