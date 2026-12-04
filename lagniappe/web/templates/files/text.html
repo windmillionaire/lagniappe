@@ -1,14 +1,14 @@
-{% macro text_tab(file) %}
+{% macro text_tab(file, is_default=False) %}
   <div id="text"
        lp-component
        data-title="Text Content"
        data-default="TextContent"
        data-tab="true"
-       data-visible="false"
+       data-visible="{{ is_default|yesno }}"
        data-kind="file">
     <div data-widget="TextContent"
          data-title="Text Content"
-         data-visible="false"
+         data-visible="{{ is_default|yesno }}"
          class="p-4 sm:p-6 border-t border-base-light/50 html-content">
       {% set markup = file.properties.text.markup %}
       {% if markup %}{{ markup|safe_html }}{% endif %}

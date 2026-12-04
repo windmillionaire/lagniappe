@@ -240,7 +240,7 @@
 
 {% from 'home/tools.html' import report_stage_label, report_stage_pill_classes %}
 
-{% macro report_toggles(nav, has_answer_tab, has_plan_tab, has_result_tab, tab_count, result_failed) %}
+{% macro report_toggles(nav, has_answer_tab, has_plan_tab, has_result_tab, tab_count, result_failed, default_tab=None) %}
   {% if tab_count > 1 %}
     <nav class="{{ styles.layout.nav.toggles }}"
          data-nav="{{ nav }}"
@@ -250,6 +250,7 @@
         <button type="button"
                 lp-show="answer:active"
                 data-kind="report"
+                data-selected="{{ (default_tab == 'answer')|yesno }}"
                 aria-label="Answer"
                 title="Answer"
                 class="{{ styles.entity.tabIcon }}">
@@ -260,6 +261,7 @@
         <button type="button"
                 lp-show="plan:active"
                 data-kind="report"
+                data-selected="{{ (default_tab == 'plan')|yesno }}"
                 aria-label="Plan"
                 title="Plan"
                 class="{{ styles.entity.tabIcon }}">
@@ -270,6 +272,7 @@
         <button type="button"
                 lp-show="result:active"
                 data-kind="{{ 'error' if result_failed else 'report' }}"
+                data-selected="{{ (default_tab == 'result')|yesno }}"
                 aria-label="Result"
                 title="Result"
                 class="{{ styles.entity.tabIcon }}">
@@ -285,7 +288,7 @@
   {% endif %}
 {% endmacro %}
 
-{% macro mobile_nav(has_answer_tab, has_plan_tab, has_result_tab, tab_count, default_tab_title, result_failed) %}
+{% macro mobile_nav(has_answer_tab, has_plan_tab, has_result_tab, tab_count, default_tab_title, result_failed, default_tab=None) %}
   <div lp-nav
        class="{{ styles.layout.nav.mobile }} mt-4"
        data-visible="false"
@@ -301,10 +304,10 @@
                 aria-label="Toggle tabs"
                 title="Toggle tabs"
                 class="{{ styles.layout.nav.flipper }} text-xl">{{ render_icon("flipper.left") }}</button>
-        {{ report_toggles('mobile', has_answer_tab, has_plan_tab, has_result_tab, tab_count, result_failed) }}
+        {{ report_toggles('mobile', has_answer_tab, has_plan_tab, has_result_tab, tab_count, result_failed, default_tab) }}
       </div>
     {% else %}
-      {{ report_toggles('mobile', has_answer_tab, has_plan_tab, has_result_tab, tab_count, result_failed) }}
+      {{ report_toggles('mobile', has_answer_tab, has_plan_tab, has_result_tab, tab_count, result_failed, default_tab) }}
     {% endif %}
   </div>
 {% endmacro %}
@@ -487,6 +490,7 @@
         data-status="{{ report.status }}"
         data-can-rename="{{ can_rename|yesno }}"
         data-rename-route="{{ url_for('tools.rename_report', key=report.urlsafe_key) }}"
+        {% if tab_count > 0 %}data-first-paint="true"{% endif %}
         {% if default_tab %}data-default-tab="{{ default_tab }}"{% endif %}
         {% if operation_key %}
           data-operation="{{ operation_key }}"
@@ -601,12 +605,12 @@
     </div>
 
     {% if tab_count > 0 %}
-      {{ mobile_nav(has_answer_tab, has_plan_tab, has_result_tab, tab_count, default_tab_title, result_failed) }}
+      {{ mobile_nav(has_answer_tab, has_plan_tab, has_result_tab, tab_count, default_tab_title, result_failed, default_tab) }}
 
-      <div id="layout" data-visible="false" class="sm:mt-4">
+      <div id="layout" data-visible="true" class="sm:mt-4">
         <div id="tabs"
              lp-component
-             data-visible="false"
+             data-visible="true"
              class="{{ styles.card.primary }} overflow-hidden">
           <div lp-nav
                class="{{ styles.layout.nav.title }} border-b border-base-light/50"
@@ -614,7 +618,7 @@
             <div data-role="header" class="{{ styles.layout.nav.header }}">
               <span class="text-base-dark" data-role="title">{{ default_tab_title }}</span>
             </div>
-            {{ report_toggles('tabs', has_answer_tab, has_plan_tab, has_result_tab, tab_count, result_failed) }}
+            {{ report_toggles('tabs', has_answer_tab, has_plan_tab, has_result_tab, tab_count, result_failed, default_tab) }}
           </div>
 
           {% if has_answer_tab %}

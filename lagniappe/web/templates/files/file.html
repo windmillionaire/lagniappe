@@ -11,13 +11,18 @@
 {% set has_text_tab = file.kind != "ingress" and file.properties.text.markup %}
 {% if file.kind == "ingress" %}
   {% set default_tab = "ingress" %}
+  {% set default_tab_title = "Import" %}
 {% elif has_preview_tab %}
   {% set default_tab = "preview" %}
+  {% set default_tab_title = "Preview" %}
 {% elif has_text_tab %}
   {% set default_tab = "text" %}
+  {% set default_tab_title = "Text Content" %}
 {% else %}
   {% set default_tab = "info" %}
+  {% set default_tab_title = "File Info" %}
 {% endif %}
+{% set first_paint = default_tab in ("preview", "text") %}
 
 {% macro view_header(file) %}
   <nav class="{{ styles.layout.view.title }}" data-nav="view">
@@ -69,6 +74,7 @@
         <button type="button"
                 lp-show="preview:active"
                 data-kind="file"
+                data-selected="{{ (default_tab == 'preview')|yesno }}"
                 aria-label="Preview"
                 title="Preview"
                 class="{{ styles.entity.tabIcon }}">
@@ -79,6 +85,7 @@
         <button type="button"
                 lp-show="text:active"
                 data-kind="file"
+                data-selected="{{ (default_tab == 'text')|yesno }}"
                 aria-label="Extracted text"
                 title="Extracted text"
                 class="{{ styles.entity.tabIcon }}">
@@ -89,6 +96,7 @@
     <button type="button"
             lp-show="info:active"
             data-kind="file"
+            data-selected="{{ (default_tab == 'info')|yesno }}"
             aria-label="File info"
             title="File info"
             class="{{ styles.entity.tabIcon }}">
@@ -142,7 +150,7 @@
     <button type="button"
             data-role="preview-expand"
             data-kind="file"
-            data-visible="false"
+            data-visible="{{ (default_tab == 'preview')|yesno }}"
             data-active="false"
             aria-pressed="false"
             aria-label="Expand preview"
@@ -163,7 +171,7 @@
        data-visible="false"
        data-nav="mobile">
     <div class="{{ styles.layout.nav.title }}" data-role="header">
-      <span class="text-kind-dark" data-kind="file" data-role="title"></span>
+      <span class="text-kind-dark" data-kind="file" data-role="title">{{ default_tab_title }}</span>
       {{ sub_toggles(file) }}
       {{ controls.page_controls() }}
     </div>
@@ -189,6 +197,7 @@
        data-hash="{{ file.hash }}"
        data-kind="file"
        data-default-tab="{{ default_tab }}"
+       {% if first_paint %}data-first-paint="true"{% endif %}
        class="group/view {{ 'max-w-7xl mx-auto' if file.kind == 'ingress' else 'max-w-5xl mx-auto' }}"
        data-readonly="{{ (file.readonly or current_user.is_public)|yesno }}">
     <div class="{{ styles.layout.view.header }}">
@@ -203,13 +212,13 @@
     </div>
     {{ mobile_nav(file) }}
     {{ extract_reload_notice() }}
-    <div id="layout" data-visible="false" class="sm:mt-4">
+    <div id="layout" data-visible="{{ first_paint|yesno }}" class="sm:mt-4">
       <div id="tabs"
            lp-component
            class="{{ styles.card.primary }}">
         <div lp-nav class="{{ styles.layout.nav.title }}" data-nav="tabs">
           <div data-role="header" class="{{ styles.layout.nav.header }}">
-            <span class="text-kind-dark" data-kind="file" data-role="title"></span>
+            <span class="text-kind-dark" data-kind="file" data-role="title">{{ default_tab_title }}</span>
             {{ sub_toggles(file) }}
             {{ controls.page_controls() }}
           </div>
@@ -218,8 +227,8 @@
         {% if file.kind == "ingress" %}
           {{ ingress_tab(file) }}
         {% else %}
-          {% if has_preview_tab %}{{ preview_tab(file, public_context) }}{% endif %}
-          {% if has_text_tab %}{{ text_tab(file) }}{% endif %}
+          {% if has_preview_tab %}{{ preview_tab(file, public_context, default_tab == 'preview') }}{% endif %}
+          {% if has_text_tab %}{{ text_tab(file, default_tab == 'text') }}{% endif %}
         {% endif %}
         {{ info_tab(file) }}
       </div>
