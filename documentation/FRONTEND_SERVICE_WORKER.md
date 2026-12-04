@@ -39,9 +39,14 @@ ending in `.css`, `.js`, `.mjs`, `.map`, `.json`, `.txt`, or `.ico`:
   responses marked `X-Lagniappe-Error` are not retried. Failed responses are never
   cached. Exhausted network failures return 503; exhausted HTTP failures follow
   the existing upstream-error handling.
-- On service-worker activation: current dynamic JS chunk URLs, including their
+- On service-worker activation: core shell, offline replay/sync, form, and
+  primary-view JS chunk URLs (and their transitive static imports), including
   build-ID query strings, are warmed into `static-cache` from the build-injected
-  precache list using the same retry policy. Warming remains best-effort: one
+  precache allowlist using the same retry policy (`PRECACHE_CONCURRENCY = 4`).
+  Heavy or specialized chunks (`document.js`, `filePdfPreview.js`, `builder.js`,
+  `admin-tools.js`, `automations.js`, `ingress.js`, and cold views such as
+  `views/public.js` and `views/analytics.js`) are cached on demand on first
+  visit via the cache-first static handler. Warming remains best-effort: one
   exhausted asset does not prevent other assets from being cached. Successful
   `no-store` responses are not cached, including after recovery.
 
@@ -246,6 +251,6 @@ HTML, and leaves mutation results visibly uncertain without replaying them.
 |---|---|---|
 | `__BUILD_ID__` | Build cache string | Embedded as `SW_VERSION` and recorded in `build.json` so the browser detects a new frontend generation |
 | `/* __BROWSER_PROTOCOL__ */ null` | `config/browser_protocol.json` | Gives the standalone worker the same versioned message/event and connectivity-state vocabulary as the main bundle and Python message producers |
-| `/* __PRECACHE_URLS__ */ []` | JSON array of versioned Rollup output chunk URLs | Lets activation warm the current build's exact dynamic JS cache keys into `static-cache` |
+| `/* __PRECACHE_URLS__ */ []` | JSON array of versioned core/offline Rollup output chunk URLs | Lets activation warm the current build's core shell, offline sync/replay, form, and primary-view JS cache keys into `static-cache` without fetching cold-path chunks |
 
 The `updateServiceWorker()` Rollup plugin in `build/utility.mjs` handles the replacements and writes the output to `lagniappe/web/static/sw.js`.
