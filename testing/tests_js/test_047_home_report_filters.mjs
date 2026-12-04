@@ -374,3 +374,51 @@ test("test_bulk_delete_recovers_from_partial_and_network_failures", async (t) =>
 		);
 	}
 });
+
+test("test_server_filtered_report_list_threads_filters_and_hides_empty_pagination", async (t) => {
+	createBrowser(t);
+	const state = await loadToolReportList();
+	const f = fixture(state.ToolReportList);
+	f.widget.route = "/l/get/tools";
+	f.target.dataset.serverFiltered = "true";
+	f.target.dataset.totalReports = "37";
+	f.buttons[0].dataset.totalCount = "0";
+	f.buttons[1].dataset.totalCount = "35";
+	f.buttons[2].dataset.totalCount = "2";
+	const pagination = { hidden: false };
+	const baseQuery = f.target.querySelector.bind(f.target);
+	f.target.querySelector = (selector) =>
+		selector === "[data-role='report-pagination']"
+			? pagination
+			: baseQuery(selector);
+
+	// Default route includes active + answers filters.
+	assert.equal(f.widget.route, "/l/get/tools?filters=active%2Canswers");
+	f.widget._renderFilters();
+	assert.deepEqual(
+		f.buttons.map((button) => button.count.textContent),
+		["0", "35", "2"],
+	);
+	assert.equal(pagination.hidden, false);
+
+	// Clearing all filters hides pagination immediately and keeps route clean.
+	f.widget.filters.clear();
+	f.widget._renderFilters();
+	assert.equal(pagination.hidden, true);
+	assert.equal(f.empty.textContent, "Select a report type to show.");
+	assert.equal(f.widget.route, "/l/get/tools?filters=");
+
+	// Selecting executed refreshes via view._refreshHomeWidget with updated filters.
+	let refreshedRoute = null;
+	f.widget.view.online = true;
+	f.widget.view._refreshHomeWidget = async (_component, widget) => {
+		refreshedRoute = widget.route;
+		return true;
+	};
+	const execBtn = document.createElement("button");
+	execBtn.dataset.role = "report-filter";
+	execBtn.dataset.filter = "executed";
+	f.target.contains = (node) => node === execBtn;
+	f.widget._click({ target: execBtn });
+	assert.equal(refreshedRoute, "/l/get/tools?filters=executed");
+});

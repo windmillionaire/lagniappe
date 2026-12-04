@@ -191,6 +191,7 @@ export class ToolReportList extends BaseList {
 	declare component: ReportListAttributes["component"];
 	declare view: ReportListAttributes["view"];
 	declare _listToggle: HTMLButtonElement | null;
+	declare _baseRoute?: string;
 	declare storageKey: string;
 	declare filters: Set<ReportFilter>;
 	declare _deleteMessage: string;
@@ -213,10 +214,36 @@ export class ToolReportList extends BaseList {
 		this._deleteMessage = "";
 	}
 
+	get route(): string | undefined {
+		const base = this._baseRoute ?? this.target?.dataset.route;
+		if (!base) return base;
+		const [pathname, query = ""] = base.split("?", 2);
+		const params = new URLSearchParams(query);
+		const selected = this.filters ? [...this.filters].sort().join(",") : "";
+		params.set("filters", selected);
+		return `${pathname}?${params.toString()}`;
+	}
+
+	set route(value: string | undefined) {
+		this._baseRoute = value;
+	}
+
+	get serverFiltered(): boolean {
+		return this.target.dataset.serverFiltered === "true";
+	}
+
+	get totalReportCount(): number {
+		const raw = this.target.dataset.totalReports;
+		if (raw !== undefined && /^\d+$/.test(raw)) {
+			return Number.parseInt(raw, 10);
+		}
+		return this.itemCount;
+	}
+
 	init() {
 		this.component.elt.addEventListener("click", this._click);
 		this._renderFilters();
-		_syncReportCount(this._listToggle, this.name, this.itemCount);
+		_syncReportCount(this._listToggle, this.name, this.totalReportCount);
 	}
 
 	get reportItems() {
@@ -246,7 +273,28 @@ export class ToolReportList extends BaseList {
 				"li[lp-entity][data-kind='report']",
 			) || [];
 		for (const item of items) this.filters.add(reportCategory(item.dataset));
-		if (items.length) localStore.setJSON(this.storageKey, [...this.filters]);
+		if (items.length) {
+			localStore.setJSON(this.storageKey, [...this.filters]);
+			if (this.serverFiltered && this._created.length) {
+				this.target.dataset.totalReports = String(
+					this.totalReportCount + this._created.length,
+				);
+				for (const item of this._created) {
+					const category = reportCategory(item.dataset);
+					const button = this.target.querySelector<HTMLButtonElement>(
+						`[data-role='report-filter'][data-filter='${category}']`,
+					);
+					if (
+						button?.dataset.totalCount &&
+						/^\d+$/.test(button.dataset.totalCount)
+					) {
+						button.dataset.totalCount = String(
+							Number.parseInt(button.dataset.totalCount, 10) + 1,
+						);
+					}
+				}
+			}
+		}
 	}
 
 	_click(event: Event) {
@@ -259,14 +307,45 @@ export class ToolReportList extends BaseList {
 			if (this.filters.has(value)) this.filters.delete(value);
 			else this.filters.add(value);
 			localStore.setJSON(this.storageKey, [...this.filters]);
-			void withTransition(() => this._renderFilters(), {
-				label: "reports:filter",
-			});
+			if (this.serverFiltered && this.filters.size > 0 && this.view.online) {
+				this._syncFilterButtons();
+				void this.view._refreshHomeWidget(this.component, this);
+			} else {
+				void withTransition(() => this._renderFilters(), {
+					label: "reports:filter",
+				});
+			}
 		}
 		const clear = event.target.closest<HTMLButtonElement>(
 			"[data-role='delete-executed-reports']",
 		);
 		if (clear && this.target.contains(clear)) void this._openDelete(clear);
+	}
+
+	_syncFilterButtons(counts?: Record<ReportFilter, number>) {
+		const useServerCounts = this.serverFiltered;
+		for (const button of this.target.querySelectorAll<HTMLButtonElement>(
+			"[data-role='report-filter']",
+		)) {
+			const filter = button.dataset.filter;
+			if (!isReportFilter(filter)) continue;
+			const selected = this.filters.has(filter).toString();
+			button.dataset.active = selected;
+			button.setAttribute("aria-pressed", selected);
+			const count = button.querySelector("[data-role='report-count']");
+			if (count) {
+				const serverCount = button.dataset.totalCount;
+				if (
+					useServerCounts &&
+					serverCount !== undefined &&
+					/^\d+$/.test(serverCount)
+				) {
+					count.textContent = serverCount;
+				} else if (counts) {
+					count.textContent = String(counts[filter]);
+				}
+			}
+		}
 	}
 
 	_renderFilters() {
@@ -278,18 +357,14 @@ export class ToolReportList extends BaseList {
 			item.hidden = !this.filters.has(category);
 			if (!item.hidden) visible++;
 		}
-		for (const button of this.target.querySelectorAll<HTMLButtonElement>(
-			"[data-role='report-filter']",
-		)) {
-			const filter = button.dataset.filter;
-			if (!isReportFilter(filter)) continue;
-			const selected = this.filters.has(filter).toString();
-			button.dataset.active = selected;
-			button.setAttribute("aria-pressed", selected);
-			const count = button.querySelector("[data-role='report-count']");
-			if (count) count.textContent = String(counts[filter]);
-		}
+		this._syncFilterButtons(counts);
 		const paginated = this.isPaginated;
+		const pagination = this.target.querySelector<HTMLElement>(
+			"[data-role='report-pagination']",
+		);
+		if (pagination) {
+			pagination.hidden = this.filters.size === 0;
+		}
 		const empty = this.target.querySelector<HTMLElement>(
 			"[data-role='report-empty']",
 		);
@@ -298,7 +373,7 @@ export class ToolReportList extends BaseList {
 			const suffix = paginated ? " on this page." : ".";
 			const [firstFilter] = this.filters;
 			empty.textContent =
-				this.itemCount === 0 && !paginated
+				this.totalReportCount === 0 && !paginated
 					? "No plans or answers yet."
 					: !firstFilter
 						? "Select a report type to show."
@@ -357,8 +432,8 @@ export class ToolReportList extends BaseList {
 		void this.view
 			.ensureDeferredOperations?.()
 			.then((manager) => manager?.scan(this.target));
-		_syncReportCount(this._listToggle, this.name, this.itemCount);
-		if (this.itemCount > 0 && this._listToggle) {
+		_syncReportCount(this._listToggle, this.name, this.totalReportCount);
+		if (this.totalReportCount > 0 && this._listToggle) {
 			this._listToggle.classList.remove("opacity-50", "pointer-events-none");
 		}
 		this.target.setAttribute("loaded", "");

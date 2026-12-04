@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from functools import partial
 from typing import TYPE_CHECKING, cast
 
@@ -44,6 +44,17 @@ class Home(Site):
         }
         return {name: partial(section, user=self._user) for name, section in sections.items()}
 
-    def section(self, name: str, *, cursor: str | None = None) -> home.HomeProperty:
+    def section(
+        self,
+        name: str,
+        *,
+        cursor: str | None = None,
+        filters: Iterable[str] | None = None,
+    ) -> home.HomeProperty:
         """Create a HomeProperty section (projects, categories, tasks, etc.) by name."""
+        if name == "tools" and filters is not None:
+            return cast(
+                home.HomeProperty,
+                self._properties[name](cursor=cursor, filters=filters),
+            )
         return cast(home.HomeProperty, self._properties[name](cursor=cursor))

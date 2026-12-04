@@ -103,7 +103,15 @@ def get(kind: str, *, poll_revisions: dict[str, str]) -> ResponseReturnValue:
     if kind == "ingress" and not Resource.SITE.allowed(Action.EDIT):
         abort(403)
     home = Entities.HOME(user=authenticated_user())
-    section = home.section(kind, cursor=request.args.get("cursor"))
+    raw_filters = request.args.get("filters") if kind == "tools" else None
+    filters = (
+        [item.strip() for item in raw_filters.split(",") if item.strip()]
+        if raw_filters is not None
+        else None
+    )
+    section = home.section(
+        kind, cursor=request.args.get("cursor"), filters=filters
+    )
     if isinstance(section, ToolsList):
         render_operation_statuses(section.list, authenticated_user())
 

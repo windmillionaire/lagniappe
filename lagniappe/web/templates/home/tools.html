@@ -50,9 +50,15 @@
 {% endmacro %}
 
 {% macro report_list(reports) %}
+  {% set report_filters_param = reports.filters_param if reports.filters_param is defined else none %}
+  {% set report_counts = reports.counts if reports.counts is defined else none %}
+  {% set report_total = reports.total_count if reports.total_count is defined else none %}
+  {% set server_filtered = reports.server_filtered if reports.server_filtered is defined else false %}
   <div data-widget="ToolReportList"
        data-route='{{ url_for("internal.get", kind="tools") }}'
        data-visible="false"
+       data-server-filtered="{{ server_filtered|yesno }}"
+       {% if report_total is not none %}data-total-reports="{{ report_total }}"{% endif %}
        class="flex flex-col gap-3">
     <div role="group" aria-label="Report types" class="flex flex-wrap gap-2">
       {% for value, label in [("active", "Active"), ("executed", "Executed"), ("answers", "Answers")] %}
@@ -61,9 +67,10 @@
                 data-filter="{{ value }}"
                 data-active="{{ (value != 'executed')|yesno }}"
                 aria-pressed="{{ (value != 'executed')|yesno }}"
+                {% if report_counts is not none %}data-total-count="{{ report_counts[value] }}"{% endif %}
                 class="{{ styles.home.reportFilter }}">
           <span>{{ label }}</span>
-          <span data-role="report-count" class="tabular-nums">0</span>
+          <span data-role="report-count" class="tabular-nums">{{ report_counts[value] if report_counts is not none else 0 }}</span>
         </button>
       {% endfor %}
     </div>
@@ -86,14 +93,14 @@
       </ul>
     </div>
     {% if reports.cursor or reports.back %}
-      <div class="{{ styles.home.pagination.container }}">
+      <div data-role="report-pagination" class="{{ styles.home.pagination.container }}">
         {% if reports.back %}
           <button type="button"
                   class="{{ styles.home.pagination.button }}"
                   lp-control="previous"
                   aria-label="First page of reports"
                   title="First page of reports"
-                  data-route='{{ url_for("internal.get", kind="tools", cursor=None) }}'>
+                  data-route='{{ url_for("internal.get", kind="tools", cursor=None, filters=report_filters_param) }}'>
             {{ render_icon("start") }}
           </button>
         {% endif %}
@@ -103,7 +110,7 @@
                   lp-control="next"
                   aria-label="Next page of reports"
                   title="Next page of reports"
-                  data-route='{{ url_for("internal.get", kind="tools", cursor=reports.cursor) }}'>
+                  data-route='{{ url_for("internal.get", kind="tools", cursor=reports.cursor, filters=report_filters_param) }}'>
             {{ render_icon("next") }}
           </button>
         {% endif %}
