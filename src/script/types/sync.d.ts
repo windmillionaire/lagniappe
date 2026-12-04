@@ -53,6 +53,7 @@ interface SyncAcknowledgement {
 	revision: number;
 	fingerprint: string | null;
 	checkpoint_accepted: boolean;
+	cursor_accepted?: boolean;
 	checkpoint_persisted: boolean;
 	entity_touched: boolean;
 }
@@ -112,6 +113,7 @@ export interface SyncWidget {
 	readCache?: DocumentReadCache;
 	readonly saveData: DocumentUpdateContent | null;
 	readonly syncData: DocumentUpdateContent | null;
+	_packageState?(): string | null;
 	init(): void | Promise<void>;
 	sync(): Promise<boolean | undefined>;
 	waitForRender(): Promise<unknown>;

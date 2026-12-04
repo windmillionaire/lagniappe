@@ -144,6 +144,7 @@ def test_sync_document_skips_eager_seed_on_warm_edit_and_touch_parent_only(monke
         "revision": 1,
         "fingerprint": "fp-1",
         "checkpoint_accepted": False,
+        "cursor_accepted": False,
         "checkpoint_persisted": False,
         "entity_touched": True,
     }

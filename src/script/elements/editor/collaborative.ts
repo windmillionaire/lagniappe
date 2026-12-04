@@ -368,7 +368,6 @@ export class CollaborativeDocument {
 
 		return {
 			update: this._packageUpdates(),
-			ydoc: this._packageState(),
 		};
 	}
 

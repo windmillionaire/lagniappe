@@ -224,7 +224,12 @@ export class SyncManager {
 
 	async _writeSyncRecord(update: SyncUpdate) {
 		this._offlineSnapshot = null;
-		await updateSyncRecord(update);
+		let record = update;
+		if (!update.ydoc && !update.touch_parent) {
+			const ydoc = this.widgets[update.sync_id]?._packageState?.();
+			if (ydoc) record = { ...update, ydoc };
+		}
+		await updateSyncRecord(record);
 	}
 
 	async _deleteSyncRecord(syncId: string) {
@@ -667,7 +672,10 @@ export class SyncManager {
 		const submitted = new Map(batch.map((update) => [update.sync_id, update]));
 		for (const acknowledgement of response?.updates ?? []) {
 			const update = submitted.get(acknowledgement.sync_id);
-			if (acknowledgement.checkpoint_accepted) {
+			if (
+				acknowledgement.checkpoint_accepted ||
+				acknowledgement.cursor_accepted
+			) {
 				const cursor = {
 					generation: acknowledgement.generation,
 					revision: acknowledgement.revision,
@@ -677,6 +685,8 @@ export class SyncManager {
 					cursor,
 				);
 				this._rememberCursor(acknowledgement.sync_id, cursor);
+			}
+			if (acknowledgement.checkpoint_accepted) {
 				this._checkpointRetries.delete(acknowledgement.sync_id);
 				this._checkpointPollFirst.delete(acknowledgement.sync_id);
 			}

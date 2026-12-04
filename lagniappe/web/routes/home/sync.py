@@ -92,6 +92,7 @@ def _sync_document(update, entity):
             "revision": int(update.get("revision") or 0),
             "fingerprint": durable_fingerprint,
             "checkpoint_accepted": False,
+            "cursor_accepted": False,
         }
 
     checkpoint_persisted = acknowledgement["checkpoint_accepted"] and "html" in update

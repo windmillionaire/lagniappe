@@ -68,6 +68,7 @@ class DocumentAcknowledgement(TypedDict):
     revision: int
     fingerprint: str | None
     checkpoint_accepted: bool
+    cursor_accepted: bool
 
 
 class DocumentPoll(TypedDict):
@@ -474,6 +475,7 @@ def apply_document_update(
             "revision": int(state["revision"]),
             "fingerprint": state.get("fingerprint"),
             "checkpoint_accepted": bool(current_client and ydoc),
+            "cursor_accepted": bool(current_client and (update or ydoc)),
         }
 
     if reconcile:
