@@ -136,7 +136,7 @@
 
 {% macro sub_toggles(file) %}
   {% if has_preview_tab %}
-    {% if public_context %}
+    {% if can_publish or public_context %}
       <button type="button"
               lp-show="preview:DocumentSettings"
               data-kind="default"
@@ -227,7 +227,7 @@
         {% if file.kind == "ingress" %}
           {{ ingress_tab(file) }}
         {% else %}
-          {% if has_preview_tab %}{{ preview_tab(file, public_context, default_tab == 'preview') }}{% endif %}
+          {% if has_preview_tab %}{{ preview_tab(file, public_context, default_tab == 'preview', can_publish|default(false)) }}{% endif %}
           {% if has_text_tab %}{{ text_tab(file, default_tab == 'text') }}{% endif %}
         {% endif %}
         {{ info_tab(file) }}

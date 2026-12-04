@@ -426,11 +426,6 @@ def _public_page_settings_context(page):
 def page(page: models.Page, focus_task: models.Task | None = None) -> tuple[str, int]:
     from lagniappe.web.deferred_document_ai import active_operation as active_document_ai
 
-    public_context = (
-        _public_page_settings_context(page)
-        if page.allowed(Action.PUBLISH)
-        else None
-    )
     document_ai_operation = active_document_ai(
         page, auth.authenticated_user() if current_user.is_authenticated else None
     )
@@ -438,7 +433,7 @@ def page(page: models.Page, focus_task: models.Task | None = None) -> tuple[str,
         "pages/page.html",
         page=page,
         focus_task=focus_task,
-        public_context=public_context,
+        public_context=None,
         document_ai_operation=document_ai_operation,
     ), 200
 
@@ -643,17 +638,16 @@ def _public_file_settings_context(file: models.File) -> dict[str, object]:
 def file_page(file: models.File | models.Ingress) -> tuple[str, int]:
     from lagniappe.core.entities import Entities
 
-    public_context = (
-        _public_file_settings_context(file)
-        if isinstance(file, Entities.FILE)
+    can_publish = (
+        isinstance(file, Entities.FILE)
         and file.is_publishable
         and file.allowed(Action.PUBLISH)
-        else None
     )
     return render_template(
         "files/file.html",
         file=file,
-        public_context=public_context,
+        public_context=None,
+        can_publish=can_publish,
     ), 200
 
 

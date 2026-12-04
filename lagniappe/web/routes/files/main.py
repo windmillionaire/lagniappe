@@ -19,6 +19,7 @@ from lagniappe.core.exceptions import ValidationError
 from lagniappe.core.tools.ai.reporting.completion import files as report_files
 from lagniappe.core.tools.auth.references import SubmittedReferenceResolver
 from lagniappe.core.tools.database import get as database_get
+from lagniappe.core.tools.database import site as site_database
 from lagniappe.core.tools.files.constants import MAX_ARTIFACT_BYTES
 from lagniappe.web.auth import (
     authenticated_user,
@@ -124,8 +125,12 @@ def _apply_file_visibility(file: models.File, form) -> ResponseReturnValue | Non
     return None
 
 
+def _public_pages_context_keys():
+    return (site_database.key("public_pages"),)
+
+
 @files.route("/<key>/visibility", methods=["GET", "PUT"])
-@permission(Resource.FILE, Action.PUBLISH)
+@permission(Resource.FILE, Action.PUBLISH, context_keys=_public_pages_context_keys)
 def visibility(
     key: str, **kwargs: Unpack[EntityContext[models.File]]
 ) -> ResponseReturnValue:

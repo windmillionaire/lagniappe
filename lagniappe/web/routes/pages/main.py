@@ -100,8 +100,11 @@ def _page_view_context_keys() -> tuple[Key, ...]:
                 keys.append(lock_key)
     if CONFIG.AI_ENABLED:
         keys.append(site_database.key("ai"))
-    keys.append(site_database.key("public_pages"))
     return tuple(dict.fromkeys(keys))
+
+
+def _public_pages_context_keys() -> tuple[Key, ...]:
+    return (site_database.key("public_pages"),)
 
 
 def _page_info_context_keys() -> tuple[Key, ...]:
@@ -186,7 +189,7 @@ def permissions(
 
 
 @pages.route("<key>/document-settings/replace", methods=["GET"])
-@permission(Resource.PAGE, Action.PUBLISH)
+@permission(Resource.PAGE, Action.PUBLISH, context_keys=_public_pages_context_keys)
 def document_settings(
     key: str, **kwargs: Unpack[EntityContext[models.Page]]
 ) -> ResponseReturnValue:
@@ -745,12 +748,14 @@ def _apply_page_visibility(page, form) -> ResponseReturnValue | None:
     return None
 
 
-@pages.route("<key>/visibility", methods=["PUT"])
-@permission(Resource.PAGE, Action.PUBLISH)
+@pages.route("<key>/visibility", methods=["GET", "PUT"])
+@permission(Resource.PAGE, Action.PUBLISH, context_keys=_public_pages_context_keys)
 def visibility(
     key: str, **kwargs: Unpack[EntityContext[models.Page]]
 ) -> ResponseReturnValue:
     page = kwargs["entity"]
+    if request.method == "GET":
+        return responses.page_document_settings(page)
     error_response = _apply_page_visibility(page, request.form)
     if error_response is not None:
         return error_response

@@ -419,3 +419,82 @@ def test_ingress_file_view_renders_without_publishable_attribute(
     assert status == 200
     assert "Import Batch.csv" in body
     assert 'data-default-tab="ingress"' in body
+
+
+def test_file_and_page_views_lazy_load_publishing_settings_on_demand(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from flask_login import login_user
+    from lagniappe.web import responses as web_responses
+
+    page, _task, file, _asset = _wire_page_and_file(
+        monkeypatch,
+        mimetype="application/pdf",
+        filename="guide.pdf",
+        content=b"%PDF-1.4\n%%EOF\n",
+    )
+    actor = TestEntities.get("USER", {"name": "Admin", "email": "admin@example.test"})
+    actor._key = _make_key("users", 1)
+    actor._db["email"] = "admin@example.test"
+    actor._db["admin"] = True
+    actor.properties.page._value = page
+
+    monkeypatch.setattr(
+        public_page_service,
+        "document_images",
+        lambda _p: pytest.fail("document_images() should not run on initial Page view"),
+    )
+    monkeypatch.setattr(
+        public_page_service,
+        "runtime_settings",
+        lambda **_kw: pytest.fail("runtime_settings() should not run on initial view"),
+    )
+
+    with flask_app.test_request_context("/files/file-key"):
+        login_user(actor)
+        file_body, file_status = web_responses.file_page(file)
+
+    assert file_status == 200
+    assert 'lp-show="preview:DocumentSettings"' in file_body
+    assert 'data-widget="DocumentSettings"' in file_body
+    assert "lp-load" in file_body
+    assert "data-public-settings=" not in file_body
+    assert "data-preview-images=" not in file_body
+
+    # On-demand settings endpoint hydrates the loaded form
+    monkeypatch.setattr(
+        public_page_service,
+        "runtime_settings",
+        lambda **_kw: {"PUBLIC_PAGE_INDEXING": True},
+    )
+    with flask_app.test_request_context("/files/file-key/visibility"):
+        login_user(actor)
+        vis_body, vis_status = web_responses.file_visibility_settings(file)
+
+    assert vis_status == 200
+    assert "loaded" in vis_body
+    assert "data-public-settings=" in vis_body
+    assert "data-directory-categories=" in vis_body
+
+    monkeypatch.setattr(
+        public_page_service,
+        "document_images",
+        lambda _p: [
+            public_page_service.DocumentImage(
+                name="image_1",
+                url="/assets/page/image_1.png",
+                alt="Diagram 1",
+                content_type="image/png",
+                fingerprint="fp1",
+                extension="png",
+            )
+        ],
+    )
+    with flask_app.test_request_context("/pages/page-key/visibility"):
+        login_user(actor)
+        page_vis_body, page_vis_status = web_responses.page_document_settings(page)
+
+    assert page_vis_status == 200
+    assert "loaded" in page_vis_body
+    assert "data-preview-images=" in page_vis_body
+    assert "Diagram 1" in page_vis_body
