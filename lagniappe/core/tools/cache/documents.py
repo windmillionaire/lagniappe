@@ -6,9 +6,10 @@ from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict, cast
 import hashlib
 import json
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 
 from redis import WatchError
+from redis.exceptions import LockError
 
 from .core import cache
 from .keys import Sync
@@ -94,10 +95,25 @@ MAX_TRANSACTION_ATTEMPTS = 8
 
 
 @contextmanager
-def document_write_lock(sync_id: str) -> Iterator[None]:
-    """Serialize checkpoint preparation; durable CAS still fences expired locks."""
-    with cache.redis.lock(f"{Sync.DOCUMENTS.key(sync_id)}:write", timeout=60, blocking_timeout=5):
-        yield
+def document_write_lock(sync_id: str) -> Iterator[bool]:
+    """Serialize checkpoint preparation; yield whether the lock was uncontended."""
+    lock = cache.redis.lock(
+        f"{Sync.DOCUMENTS.key(sync_id)}:write",
+        timeout=60,
+        blocking_timeout=5,
+    )
+    if not hasattr(lock, "acquire") or not hasattr(lock, "release"):
+        with lock:
+            yield False
+        return
+    uncontended = bool(lock.acquire(blocking=False))
+    if not uncontended and not lock.acquire(blocking=True):
+        raise LockError("Unable to acquire a lock")
+    try:
+        yield uncontended
+    finally:
+        with suppress(LockError):
+            lock.release()
 
 
 def _resolve_seed(

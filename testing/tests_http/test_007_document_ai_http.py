@@ -189,3 +189,155 @@ def test_document_ai_lock_is_memoized_per_request_and_auto_execute_checks_user_f
     )
     assert auto_execute.user_auto_execute_enabled(user) is False
     assert auto_execute.can_auto_execute_onsite_plan(user) is False
+
+
+@pytest.mark.http
+def test_sync_batches_auth_context_and_skips_fresh_document_on_uncontended_delta(
+    monkeypatch,
+):
+    from contextlib import contextmanager
+    from flask import g
+    from lagniappe.web import app
+    from lagniappe.web.routes.home import sync as sync_route
+
+    actor = SimpleNamespace(
+        is_authenticated=True,
+        is_active=True,
+        is_public=False,
+        details={"hash": "u1", "name": "Owner"},
+    )
+    entity = SimpleNamespace(
+        urlsafe_key="page-sync-1",
+        sync_ids={"document": {"id": "page-sync-1:document"}},
+        allowed=lambda _action, user=None: True,
+        properties=SimpleNamespace(
+            document=SimpleNamespace(fingerprint="fp-1", ydoc="ydoc-1", html="<p>1</p>")
+        ),
+    )
+
+    fresh_calls = []
+    apply_calls = []
+    lock_state = {"uncontended": True}
+
+    @contextmanager
+    def fake_lock(_sync_id):
+        yield lock_state["uncontended"]
+
+    def fake_fresh(target, user):
+        fresh_calls.append((target.urlsafe_key, user))
+        return target
+
+    def fake_apply(sync_id, **kwargs):
+        apply_calls.append((sync_id, kwargs))
+        return {
+            "generation": kwargs["generation"],
+            "revision": 2,
+            "fingerprint": kwargs["durable_fingerprint"],
+            "checkpoint_accepted": False,
+            "cursor_accepted": True,
+        }
+
+    def forbid_fetch(*_args, **_kwargs):
+        raise AssertionError("sync() should reuse g.request_context_entities when present")
+
+    monkeypatch.setattr(sync_route.documents, "document_write_lock", fake_lock)
+    monkeypatch.setattr(sync_route, "fresh_document", fake_fresh)
+    monkeypatch.setattr(sync_route.cache, "apply_document_update", fake_apply)
+    monkeypatch.setattr(sync_route.Entities, "fetch", forbid_fetch)
+    monkeypatch.setattr(sync_route, "current_user", actor)
+    monkeypatch.setattr(sync_route, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(sync_route, "_document_seed", lambda target: {"ydoc": target.properties.document.ydoc, "fingerprint": target.properties.document.fingerprint, "markup": None})
+
+    delta_payload = {
+        "client_id": "client-1",
+        "updates": [
+            {
+                "key": "page-sync-1",
+                "sync_id": "page-sync-1:document",
+                "generation": "gen-1",
+                "revision": 1,
+                "save": False,
+                "update": "delta-1",
+            }
+        ],
+    }
+
+    # 1. _sync_context preloads entity keys for valid payloads and skips invalid ones
+    with app.test_request_context("/l/sync", method="POST", json=delta_payload):
+        ctx = sync_route._sync_context()
+        assert ctx == {"context_entity_keys": ("page-sync-1",)}
+        assert g.sync_payload == delta_payload
+
+    with app.test_request_context("/l/sync", method="POST", json={"updates": "bad"}):
+        assert sync_route._sync_context() == {}
+
+    # 2. Uncontended delta-only sync skips fresh_document and passes reconcile=False
+    with app.test_request_context("/l/sync", method="POST", json=delta_payload):
+        g.sync_payload = delta_payload
+        g.request_context_entities = {"page-sync-1": entity}
+        response = app.make_response(sync_route.sync.__wrapped__())
+        assert response.status_code == 200
+
+    assert fresh_calls == []
+    assert len(apply_calls) == 1
+    assert apply_calls[0][1]["reconcile"] is False
+    # Cold-miss lazy seed still runs fresh_document inside the lock
+    seed_result = apply_calls[0][1]["seed"]()
+    assert seed_result["fingerprint"] == "fp-1"
+    assert len(fresh_calls) == 1
+
+    # 3. Contended lock forces fresh_document + reconcile=True even for save=False
+    fresh_calls.clear()
+    apply_calls.clear()
+    lock_state["uncontended"] = False
+    with app.test_request_context("/l/sync", method="POST", json=delta_payload):
+        g.sync_payload = delta_payload
+        g.request_context_entities = {"page-sync-1": entity}
+        response = app.make_response(sync_route.sync.__wrapped__())
+        assert response.status_code == 200
+
+    assert len(fresh_calls) == 1
+    assert apply_calls[0][1]["reconcile"] is True
+
+    # 4. save=True checkpoint forces fresh_document + reconcile=True even when uncontended
+    fresh_calls.clear()
+    apply_calls.clear()
+    lock_state["uncontended"] = True
+    save_payload = {
+        "client_id": "client-1",
+        "updates": [
+            {
+                "key": "page-sync-1",
+                "sync_id": "page-sync-1:document",
+                "generation": "gen-1",
+                "revision": 2,
+                "save": True,
+                "ydoc": "ydoc-2",
+                "html": "<p>2</p>",
+            }
+        ],
+    }
+    with app.test_request_context("/l/sync", method="POST", json=save_payload):
+        g.sync_payload = save_payload
+        g.request_context_entities = {"page-sync-1": entity}
+        response = app.make_response(sync_route.sync.__wrapped__())
+        assert response.status_code == 200
+
+    assert len(fresh_calls) == 1
+    assert apply_calls[0][1]["reconcile"] is True
+
+    # 5. Revoked EDIT permission fails immediately without touching lock/Redis
+    fresh_calls.clear()
+    apply_calls.clear()
+    revoked_entity = SimpleNamespace(
+        urlsafe_key="page-sync-1",
+        sync_ids={"document": {"id": "page-sync-1:document"}},
+        allowed=lambda _action, user=None: False,
+    )
+    with app.test_request_context("/l/sync", method="POST", json=delta_payload):
+        g.sync_payload = delta_payload
+        g.request_context_entities = {"page-sync-1": revoked_entity}
+        response = app.make_response(sync_route.sync.__wrapped__())
+        assert response.status_code == 422
+    assert fresh_calls == []
+    assert apply_calls == []

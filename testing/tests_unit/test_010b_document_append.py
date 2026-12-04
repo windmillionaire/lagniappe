@@ -247,14 +247,58 @@ def test_document_write_lock_is_scoped_and_bounded(monkeypatch):
             lock=lambda key, **options: calls.append((key, options)) or nullcontext()
         ),
     )
-    with documents.document_write_lock("one:document"):
-        pass
+    with documents.document_write_lock("one:document") as uncontended:
+        assert uncontended is False
     assert calls == [
         (
             f"{documents.Sync.DOCUMENTS.key('one:document')}:write",
             {"timeout": 60, "blocking_timeout": 5},
         )
     ]
+
+
+def test_document_write_lock_reports_uncontended_vs_contended(monkeypatch):
+    events = []
+
+    class FakeLock:
+        def __init__(self, acquire_results):
+            self._results = list(acquire_results)
+
+        def acquire(self, *, blocking=True):
+            events.append(("acquire", blocking))
+            return self._results.pop(0)
+
+        def release(self):
+            events.append(("release", None))
+
+    monkeypatch.setattr(
+        documents.cache,
+        "_redis",
+        SimpleNamespace(lock=lambda *_a, **_kw: FakeLock([True])),
+    )
+    with documents.document_write_lock("doc:document") as uncontended:
+        assert uncontended is True
+    assert events == [("acquire", False), ("release", None)]
+
+    events.clear()
+    monkeypatch.setattr(
+        documents.cache,
+        "_redis",
+        SimpleNamespace(lock=lambda *_a, **_kw: FakeLock([False, True])),
+    )
+    with documents.document_write_lock("doc:document") as uncontended:
+        assert uncontended is False
+    assert events == [("acquire", False), ("acquire", True), ("release", None)]
+
+    events.clear()
+    monkeypatch.setattr(
+        documents.cache,
+        "_redis",
+        SimpleNamespace(lock=lambda *_a, **_kw: FakeLock([False, False])),
+    )
+    with pytest.raises(documents.LockError), documents.document_write_lock("doc:document"):
+        pass
+    assert events == [("acquire", False), ("acquire", True)]
 
 
 def test_publish_checkpoint_preserves_live_updates(monkeypatch):
