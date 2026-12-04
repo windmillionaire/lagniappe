@@ -167,28 +167,84 @@ class UserPage(RelatedEntityMixin["Page"], DBProperty["Page", "User"]):
         page.categories = categories
 
 
-class Starred(RelatedEntityListMixin["Entity"], DBProperty[list["Entity"], "User"]):
-    """Entities the user has starred (bookmarked).
+class Starred(DBProperty[list["Key"], "User", Iterable["Entity | Key"] | None]):
+    """Stored Datastore keys of entities the user has starred (bookmarked).
 
-    Supports toggling and bulk deletion of stale keys.
-
-    Get:
-        value (list): Starred entities.
+    Kept as a lightweight key-list property (not a RelatedEntityListMixin) so
+    routine ``Fetch.direct()`` / ``Fetch.nested()`` loads on ``User`` do not
+    eagerly hydrate every starred entity. ``StarredList`` loads the current
+    page of starred entities on demand.
     """
 
     # Property Attributes
     _id = "starred"
     _label = "Starred"
-    _touch_members = False
+
+    @staticmethod
+    def _extract_key(item: Entity | Key) -> Key:
+        key = getattr(item, "key", item)
+        if not key:
+            raise ValueError("Value must have a key")
+        return cast("Key", key)
+
+    def _write_keys(self, keys: list[Key]) -> None:
+        if keys:
+            self.entity.db[self.id] = keys
+            self._value = keys
+        else:
+            self.entity.db.pop(self.id, None)
+            self.unset()
+        if hasattr(self.entity, "_details"):
+            self.entity._details = None
+        if hasattr(self.entity, "_to_cache"):
+            self.entity._to_cache = None
+
+    @property
+    def keys(self) -> list[Key]:
+        if not self.entity:
+            return []
+        stored = cast("list[Key] | None", self.entity.db.get(self.id))
+        return list(stored) if stored else []
+
+    @property
+    def value(self) -> list[Key]:
+        return self.keys
+
+    @value.setter
+    def value(self, value: Iterable[Entity | Key] | None) -> None:
+        if value is None:
+            self._write_keys([])
+            return
+        keys = [self._extract_key(item) for item in value]
+        self._write_keys(keys)
+
+    def add(self, value: Entity | Key) -> bool:
+        key = self._extract_key(value)
+        keys = self.keys
+        if key in keys:
+            return False
+        keys.insert(0, key)
+        self._write_keys(keys)
+        return True
+
+    def remove(self, value: Entity | Key) -> bool:
+        key = self._extract_key(value)
+        keys = self.keys
+        if key not in keys:
+            return False
+        self._write_keys([existing for existing in keys if existing != key])
+        return True
 
     def toggle_star(self, entity: Entity) -> bool:
-        if entity.key in [s.key for s in self.value]:
-            self.remove(entity)
+        key = self._extract_key(entity)
+        if key in self.keys:
+            self.remove(key)
             return False
-        else:
-            self.add(entity)
-            return True
+        self.add(key)
+        return True
 
     def delete_starred_keys(self, keys: Iterable[Key]) -> None:
-        for key in keys:
-            cast("list[Key]", self.entity.db[self.id]).remove(key)
+        remove_set = set(keys)
+        if not remove_set:
+            return
+        self._write_keys([existing for existing in self.keys if existing not in remove_set])
