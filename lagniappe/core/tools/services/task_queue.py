@@ -1,8 +1,12 @@
 """Google Cloud Tasks queue integration."""
 
+import atexit
+from contextlib import suppress
 import datetime
 import json
+import os
 import random
+import threading
 from typing import NotRequired, TypedDict
 
 from google.cloud import tasks_v2
@@ -12,6 +16,67 @@ from google.protobuf import duration_pb2, timestamp_pb2
 from lagniappe import CONFIG
 
 from ... import exceptions
+
+
+_client_lock = threading.Lock()
+_client: tasks_v2.CloudTasksClient | None = None
+_client_pid: int | None = None
+_client_factory: object = None
+_client_credentials: object = None
+
+
+def _get_client() -> tasks_v2.CloudTasksClient:
+    """Return a lazy, PID- and thread-safe CloudTasksClient per worker process."""
+    global _client, _client_pid, _client_factory, _client_credentials
+
+    pid = os.getpid()
+    factory = tasks_v2.CloudTasksClient
+    credentials = CONFIG.google_credentials
+    if (
+        _client is not None
+        and _client_pid == pid
+        and _client_factory is factory
+        and _client_credentials is credentials
+    ):
+        return _client
+
+    with _client_lock:
+        if (
+            _client is not None
+            and _client_pid == pid
+            and _client_factory is factory
+            and _client_credentials is credentials
+        ):
+            return _client
+        client = factory(credentials=credentials)
+        _client = client
+        _client_pid = pid
+        _client_factory = factory
+        _client_credentials = credentials
+        return client
+
+
+def reset_client(*, close: bool = True) -> None:
+    """Clear the cached CloudTasksClient, closing its transport when owned by this PID."""
+    global _client, _client_pid, _client_factory, _client_credentials
+
+    with _client_lock:
+        client = _client
+        owned = _client_pid == os.getpid()
+        _client = None
+        _client_pid = None
+        _client_factory = None
+        _client_credentials = None
+
+    if close and owned and client is not None:
+        transport = getattr(client, "transport", None)
+        closer = getattr(transport, "close", None)
+        if callable(closer):
+            with suppress(Exception):
+                closer()
+
+
+atexit.register(reset_client)
 
 class TaskRequest(TypedDict):
     http_request: dict[str, object]
@@ -52,7 +117,7 @@ def create_task(
     if not getattr(CONFIG, "TASK_QUEUE_ENABLED", CONFIG.production):
         return None
 
-    client = tasks_v2.CloudTasksClient(credentials=CONFIG.google_credentials)
+    client = _get_client()
 
     project = CONFIG.GOOGLE_CLOUD_PROJECT
     location = CONFIG.RESOURCE_REGION or "us-central1"
@@ -118,7 +183,7 @@ def delete_task(task_name: str) -> bool:
         return True
 
     try:
-        client = tasks_v2.CloudTasksClient(credentials=CONFIG.google_credentials)
+        client = _get_client()
         client.delete_task(request={"name": task_name})
         return True
     except google_exceptions.NotFound:

@@ -525,3 +525,84 @@ def test_cloud_task_dispatch_uses_key_payload_stable_id_and_deadline(monkeypatch
     assert task["http_request"]["oidc_token"] == {
         "service_account_email": "oidc-caller@example.test"
     }
+
+
+def test_cloud_tasks_client_reuses_singleton_and_resets_across_fork(monkeypatch):
+    import threading
+    from google.api_core import exceptions as google_exceptions
+
+    task_queue.reset_client(close=False)
+    created = []
+    closed = []
+
+    class TrackingClient(FakeTasksClient):
+        def __init__(self, credentials):
+            super().__init__()
+            self.credentials = credentials
+            self.deleted = []
+            self.transport = SimpleNamespace(close=lambda: closed.append(self))
+
+        def delete_task(self, request):
+            self.deleted.append(request["name"])
+            if request["name"].endswith("/missing"):
+                raise google_exceptions.NotFound("missing")
+
+    def fake_factory(*, credentials):
+        instance = TrackingClient(credentials)
+        created.append(instance)
+        return instance
+
+    monkeypatch.setattr(
+        task_queue,
+        "CONFIG",
+        SimpleNamespace(
+            TASK_QUEUE_ENABLED=True,
+            production=True,
+            google_credentials="creds-1",
+            GOOGLE_CLOUD_PROJECT="project",
+            RESOURCE_REGION="region",
+            TASK_QUEUE_NAME="jobs",
+            INTERNAL_CALLER_SERVICE_ACCOUNT_EMAIL="oidc-caller@example.test",
+        ),
+    )
+    monkeypatch.setattr(task_queue.tasks_v2, "CloudTasksClient", fake_factory)
+
+    # Concurrent calls initialize exactly one client per PID
+    barrier = threading.Barrier(4)
+    results = []
+
+    def worker(idx: int) -> None:
+        barrier.wait()
+        results.append(
+            task_queue.create_task(
+                "https://example.test/process/jobs",
+                {"idx": idx},
+                task_id=f"job-{idx}",
+            )
+        )
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert len(results) == 4
+    assert len(created) == 1
+
+    # delete_task reuses the same cached client and keeps NotFound idempotent
+    assert task_queue.delete_task("projects/project/locations/region/queues/jobs/tasks/existing") is True
+    assert task_queue.delete_task("projects/project/locations/region/queues/jobs/tasks/missing") is True
+    assert len(created) == 1
+    assert len(created[0].deleted) == 2
+
+    # Simulated fork (PID change) creates a fresh client without closing parent's transport
+    parent_pid = task_queue.os.getpid()
+    monkeypatch.setattr(task_queue.os, "getpid", lambda: parent_pid + 1)
+    assert task_queue.delete_task("projects/project/locations/region/queues/jobs/tasks/child") is True
+    assert len(created) == 2
+    assert closed == []
+
+    # reset_client closes the transport owned by the current PID
+    task_queue.reset_client()
+    assert closed == [created[1]]
