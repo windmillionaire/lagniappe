@@ -455,6 +455,7 @@ export class PollingCoordinator {
 			});
 			response = await request.post<PollResponse>(ENDPOINTS.poll, body, {
 				keepalive: true,
+				priority: "low",
 				replaceErrorPage: false,
 			});
 			if (response?.status === 422) {
@@ -662,6 +663,7 @@ export class PollingCoordinator {
 			seededNotification = notificationState?.seed === true;
 			if (seededNotification) this.notificationSeedActive = true;
 			this.inflight = request.post<PollResponse>(ENDPOINTS.poll, body, {
+				priority: "low",
 				replaceErrorPage: false,
 			});
 			const response = await this.inflight;

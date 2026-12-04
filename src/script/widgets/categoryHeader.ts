@@ -162,18 +162,11 @@ export function startCategoryDescriptionEdit(view: EntityIndex) {
 
 	const textarea = document.createElement("textarea");
 	textarea.name = "description";
-	textarea.rows = 1;
+	textarea.rows = 2;
 	textarea.value = original;
 	textarea.placeholder = "Describe this category...";
 	textarea.setAttribute("aria-label", "Category description");
 	textarea.className = STYLES.page.description.input;
-	const autoSize = () => {
-		textarea.style.height = "auto";
-		if (textarea.scrollHeight > 0) {
-			textarea.style.height = `${textarea.scrollHeight}px`;
-		}
-	};
-	textarea.addEventListener("input", autoSize);
 	form.appendChild(textarea);
 
 	const actions = document.createElement("div");
@@ -212,7 +205,6 @@ export function startCategoryDescriptionEdit(view: EntityIndex) {
 	actions.appendChild(buttonGroup);
 	form.appendChild(actions);
 	descEl.after(form);
-	autoSize();
 	textarea.focus({ preventScroll: true });
 	textarea.setSelectionRange(textarea.value.length, textarea.value.length);
 

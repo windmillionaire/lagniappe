@@ -11,6 +11,7 @@ import {
 	syncAutomationSelect,
 } from "../shared/automationForm.ts";
 import { request } from "../shared/request.ts";
+import { moveNode } from "../shared/utilities.ts";
 import type ViewComponent from "./base/component.ts";
 import type { SubcomponentEvent } from "./base/component.ts";
 import Entity from "./base/entity.ts";
@@ -81,12 +82,12 @@ export default class AutomationView extends Entity {
 		secondary.reconcile = () => {
 			if (this.secondaryInTabs) {
 				secondary.elt.dataset.persistent = "false";
-				this.tabsCard?.appendChild(secondary.elt);
+				moveNode(this.tabsCard, secondary.elt);
 				secondary.elt.dataset.visible =
 					tabId === secondary.name ? "true" : "false";
 			} else {
 				secondary.elt.dataset.persistent = "true";
-				this.elt.querySelector("#layout")?.append(secondary.elt);
+				moveNode(this.elt.querySelector("#layout"), secondary.elt);
 				secondary.elt.dataset.visible = "true";
 			}
 

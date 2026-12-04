@@ -102,8 +102,10 @@ class DocumentHistoryButton {
 	}
 
 	async refresh() {
+		if (!this._dropdown?.panelOpen) return;
 		const items = await this._loadEntries();
-		this._dropdown?.updateOptions(items);
+		if (!this._dropdown?.panelOpen) return;
+		this._dropdown.updateOptions(items);
 	}
 
 	async _confirmClear(trigger: HTMLElement) {

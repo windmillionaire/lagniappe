@@ -2191,3 +2191,42 @@ def test_recovery_preserves_ai_policy_without_implicitly_selecting_mcp():
     for field, value in (("AI_ENABLED", "false"), ("EXTERNAL_AI_ENABLED", 1), ("MCP_VERSION", "manual-version"), ("MCP_NAME", "bad;command")):
         with pytest.raises(recovery.RecoveryConfigurationError, match="AI configuration"):
             recovery.validate_recovery_document({**snapshot, field: value})
+
+
+def test_manifest_theme_color_and_split_maskable_icons():
+    from config import constants
+    from runner.deploy import update_manifest
+
+    assert constants.MANIFEST["theme_color"] == constants.THEME_COLOR
+    assert [icon["purpose"] for icon in constants.MANIFEST["icons"]] == [
+        "any",
+        "any",
+        "maskable",
+    ]
+
+    legacy_manifest = {
+        "name": "Old",
+        "short_name": "Old",
+        "icons": [
+            {"src": "/images/logo-192x192.png", "sizes": "192x192", "type": "image/png"},
+            {
+                "src": "/images/logo-512x512.png?v=1",
+                "sizes": "512x512",
+                "type": "image/png",
+                "purpose": "any maskable",
+            },
+        ],
+    }
+    update_manifest(
+        app_settings={"APP_NAME": "Updated", "SITE_IMAGE_VERSION": 42},
+        manifest=legacy_manifest,
+    )
+    assert legacy_manifest["theme_color"] == constants.THEME_COLOR
+    assert legacy_manifest["name"] == "Updated"
+    assert [
+        (icon.get("purpose"), icon["src"]) for icon in legacy_manifest["icons"]
+    ] == [
+        (None, "/images/logo-192x192.png?v=42"),
+        ("any", "/images/logo-512x512.png?v=42"),
+        ("maskable", "/images/logo-512x512.png?v=42"),
+    ]

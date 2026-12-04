@@ -670,8 +670,11 @@ REQUIRED_GOOGLE_CLOUD_APIS = {
     "places.googleapis.com": "Places API",
 }
 
+THEME_COLOR = "#005b9a"
+
 MANIFEST = {
     "background_color": "#FFFFFF",
+    "theme_color": THEME_COLOR,
     "display": "standalone",
     "scope": "/",
     "start_url": "/",
@@ -679,12 +682,23 @@ MANIFEST = {
     "short_name": "Lagniappe",
     "description": "a Lagniappe instance",
     "icons": [
-        {"src": "/images/logo-192x192.png", "sizes": "192x192", "type": "image/png"},
+        {
+            "src": "/images/logo-192x192.png",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "any",
+        },
         {
             "src": "/images/logo-512x512.png",
             "sizes": "512x512",
             "type": "image/png",
-            "purpose": "any maskable",
+            "purpose": "any",
+        },
+        {
+            "src": "/images/logo-512x512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "maskable",
         },
     ],
 }

@@ -198,10 +198,20 @@ export const FlashRemoteChanges = Extension.create<
 
 	onTransaction({ editor, transaction, appendedTransactions }) {
 		const storage = this.storage;
-		const transactions = [transaction, ...appendedTransactions];
+		if (
+			storage.flashes.length === 0 &&
+			!transaction.docChanged &&
+			appendedTransactions.length === 0
+		) {
+			return;
+		}
+		const transactions = appendedTransactions.length
+			? [transaction, ...appendedTransactions]
+			: [transaction];
 		let addedFlashes = false;
 
 		for (const tr of transactions) {
+			if (!tr.docChanged) continue;
 			storage.flashes = mapFlashes(storage.flashes, tr);
 			if (!tr.getMeta("y-sync$") || !storage.color) continue;
 

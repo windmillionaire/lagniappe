@@ -1955,7 +1955,7 @@ page:
       intent: borderless inline header editor wrapper for adding or editing a page description
       surfaces: [frontend]
     input:
-      classes: form-input block w-full resize-none overflow-hidden rounded-md px-4 py-3 text-sm disabled:opacity-60
+      classes: form-input block w-full resize-none overflow-y-auto rounded-md px-4 py-3 text-sm disabled:opacity-60
       intent: form-styled auto-sizing textarea matching read-mode description padding inside the inline page description editor
       surfaces: [frontend]
       hooks: [form-input]

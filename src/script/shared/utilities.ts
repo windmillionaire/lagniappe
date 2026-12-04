@@ -134,3 +134,32 @@ export const uint8ArrayToBase64 = (bytes: Uint8Array) => {
 		bin += String.fromCharCode(bytes[i]);
 	return btoa(bin);
 };
+
+type MovableParent = Node & {
+	moveBefore?: (node: Node, child: Node | null) => void;
+};
+
+export function moveNode(
+	parent: Node | null | undefined,
+	child: Node | null | undefined,
+	before: Node | null = null,
+) {
+	if (!parent || !child) return;
+	if (
+		child.parentNode === parent &&
+		(child === before || child.nextSibling === before)
+	) {
+		return;
+	}
+	const movableParent = parent as MovableParent;
+	if (
+		typeof movableParent.moveBefore === "function" &&
+		parent.isConnected &&
+		child.isConnected &&
+		parent.ownerDocument === child.ownerDocument
+	) {
+		movableParent.moveBefore(child, before);
+		return;
+	}
+	parent.insertBefore(child, before);
+}

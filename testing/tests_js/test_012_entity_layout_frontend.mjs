@@ -104,6 +104,7 @@ async function setupEntityLayout(t) {
 			this.element = element;
 		}
 	}
+	const { moveNode } = await import("../../src/script/shared/utilities.ts");
 	const { default: Entity } = await esmock.strict(
 		"../../src/script/views/base/entity.ts",
 		{
@@ -111,6 +112,7 @@ async function setupEntityLayout(t) {
 			"../../src/script/shared/transitions.ts": { withTransition },
 			"../../src/script/shared/utilities.ts": {
 				debounce: (callback) => callback,
+				moveNode,
 			},
 			"../../src/script/views/base/core.ts": { default: FakeCore },
 		},
@@ -229,4 +231,47 @@ test("test_overlapping_mobile_layout_updates_keep_secondary_nonpersistent", asyn
 	assert.equal(elements.photoElement.dataset.persistent, "false");
 	assert.equal(elements.photoElement.dataset.visible, "false");
 	assert.equal(elements.infoElement.dataset.visible, "true");
+});
+
+test("test_move_node_prefers_move_before_and_falls_back_to_insert_before", async (t) => {
+	createBrowser(t, { url: "https://lagniappe.test/pages/page-1" });
+	const { moveNode } = await import("../../src/script/shared/utilities.ts");
+
+	const source = document.createElement("div");
+	const target = document.createElement("div");
+	const first = document.createElement("span");
+	const child = document.createElement("section");
+	source.append(child);
+	target.append(first);
+	document.body.append(source, target);
+
+	// Fallback to insertBefore when moveBefore is unavailable.
+	moveNode(target, child, target.firstChild);
+	assert.equal(target.firstChild, child);
+	assert.equal(child.nextSibling, first);
+
+	// Prefer native moveBefore when available and both nodes are connected.
+	const moved = [];
+	target.moveBefore = function (node, before) {
+		moved.push({ node, before });
+		this.insertBefore(node, before);
+	};
+	source.append(child);
+	moveNode(target, child, first);
+	assert.equal(moved.length, 1);
+	assert.equal(moved[0].node, child);
+	assert.equal(moved[0].before, first);
+
+	// No-op move when already at the requested position.
+	moveNode(target, child, first);
+	moveNode(target, child, child);
+	assert.equal(moved.length, 1);
+
+	// Disconnected parent falls back to insertBefore instead of throwing.
+	const detached = document.createElement("div");
+	detached.moveBefore = () => {
+		throw new Error("moveBefore must not be called on disconnected nodes");
+	};
+	moveNode(detached, child);
+	assert.equal(child.parentNode, detached);
 });

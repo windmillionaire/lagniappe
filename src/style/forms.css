@@ -45,6 +45,18 @@
 			outline-width: 2px;
 			outline-color: var(--kind-default);
 		}
+		&:user-invalid,
+		&[aria-invalid="true"] {
+			outline-style: solid;
+			outline-width: 1.5px;
+			outline-color: var(--color-delete-default);
+			background-color: color-mix(in oklch, var(--color-delete-bg) 45%, white);
+			&:focus-visible,
+			&:hover {
+				outline-width: 2px;
+				outline-color: var(--color-delete-dark);
+			}
+		}
 	}
 	&[type="checkbox"],
 	&[type="radio"] {
@@ -56,6 +68,19 @@
 			outline-width: 2px;
 			outline-color: var(--kind-default);
 			outline-offset: 2px;
+		}
+		&:not(:disabled):user-invalid,
+		&:not(:disabled)[aria-invalid="true"] {
+			border-color: var(--color-delete-default);
+			background-color: white;
+			outline: none;
+			&:focus-visible,
+			&:hover {
+				outline-style: solid;
+				outline-width: 2px;
+				outline-color: var(--color-delete-dark);
+				outline-offset: 2px;
+			}
 		}
 	}
 	&[type="checkbox"] {
@@ -88,6 +113,15 @@
 			}
 		}
 	}
+}
+
+/* @style page.description.input */
+[data-role="description-editor"] textarea {
+	field-sizing: content;
+	width: 100%;
+	height: auto;
+	min-block-size: 2.75rem;
+	max-block-size: 40dvh;
 }
 
 /* @style input select.default */

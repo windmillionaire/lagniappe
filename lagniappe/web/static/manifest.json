@@ -4,12 +4,19 @@
   "display": "standalone",
   "icons": [
     {
+      "purpose": "any",
       "sizes": "192x192",
       "src": "/images/logo-192x192.png?v=139",
       "type": "image/png"
     },
     {
-      "purpose": "any maskable",
+      "purpose": "any",
+      "sizes": "512x512",
+      "src": "/images/logo-512x512.png?v=139",
+      "type": "image/png"
+    },
+    {
+      "purpose": "maskable",
       "sizes": "512x512",
       "src": "/images/logo-512x512.png?v=139",
       "type": "image/png"
@@ -18,5 +25,6 @@
   "name": "lagniappe-experiments",
   "scope": "/",
   "short_name": "lagniappe-experiments",
-  "start_url": "/"
+  "start_url": "/",
+  "theme_color": "#005b9a"
 }

@@ -590,7 +590,7 @@ const STYLES = {
     },
     "description": {
       "editor": "mt-4 flex w-full flex-col gap-2",
-      "input": "form-input block w-full resize-none overflow-hidden rounded-md px-4 py-3 text-sm disabled:opacity-60",
+      "input": "form-input block w-full resize-none overflow-y-auto rounded-md px-4 py-3 text-sm disabled:opacity-60",
       "actions": "flex flex-row items-center justify-between gap-2",
       "buttons": "ml-auto flex flex-row items-center gap-1.5",
       "remove": "cursor-pointer rounded px-2.5 py-1 text-xs font-medium text-base-medium transition-colors hover:bg-base-bg hover:text-delete-default focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-delete-default disabled:pointer-events-none disabled:opacity-50",

@@ -545,3 +545,91 @@ test("test_signature_reset_button_is_non_submit_and_destroy_cancels_debounced_sa
 	await new Promise((resolve) => setTimeout(resolve, 350));
 	assert.equal(saveCalled, 0);
 });
+
+test("test_form_controller_synchronizes_aria_invalid_and_describedby_without_premature_errors", async (t) => {
+	createBrowser(t, { url: "https://lagniappe.test/pages/page-1" });
+	const { FormController } = await import(
+		"../../src/script/forms/controller.ts"
+	);
+
+	const form = document.createElement("form");
+	form.innerHTML = `
+		<div class="form-field" data-field-id="email">
+			<input type="email" name="email" required aria-describedby="email-hint" />
+			<span id="email-hint">Work email</span>
+			<span data-role="field-error">Enter a valid email</span>
+		</div>
+		<div class="form-field" data-field-id="server-flagged">
+			<input type="text" name="code" aria-invalid="true" value="bad" />
+		</div>
+	`;
+	document.body.append(form);
+
+	const controller = new FormController({ target: form, readonly: false });
+	controller._initSubmitButton =
+		controller._initOfflineState =
+		controller._initUnsavedState =
+			() => {};
+	await controller.init();
+
+	const email = form.querySelector("input[name='email']");
+	const fieldError = form.querySelector("[data-role='field-error']");
+	const serverField = form.querySelector("input[name='code']");
+
+	// Initial load: required empty field is aria-invalid="false"; server-set aria-invalid="true" preserved.
+	assert.equal(email.getAttribute("aria-invalid"), "false");
+	assert.equal(email.getAttribute("aria-describedby"), "email-hint");
+	assert.equal(serverField.getAttribute("aria-invalid"), "true");
+
+	// Blurring an untouched empty required field does not prematurely flag invalid.
+	email.dispatchEvent(new window.Event("blur"));
+	assert.equal(email.getAttribute("aria-invalid"), "false");
+
+	// Typing an invalid value and blurring marks aria-invalid="true" and links field-error while keeping hint.
+	email.value = "not-an-email";
+	email.dispatchEvent(new window.Event("input", { bubbles: true }));
+	email.dispatchEvent(new window.Event("blur"));
+	assert.equal(email.getAttribute("aria-invalid"), "true");
+	assert.ok(fieldError.id);
+	assert.equal(
+		email.getAttribute("aria-describedby"),
+		`email-hint ${fieldError.id}`,
+	);
+
+	// Fixing the value clears aria-invalid and unlinks field-error live on input.
+	email.value = "user@example.com";
+	email.dispatchEvent(new window.Event("input", { bubbles: true }));
+	assert.equal(email.getAttribute("aria-invalid"), "false");
+	assert.equal(email.getAttribute("aria-describedby"), "email-hint");
+
+	// Native invalid event (e.g., failed submit) immediately marks aria-invalid="true".
+	email.value = "";
+	email.dispatchEvent(new window.Event("invalid", { cancelable: true }));
+	assert.equal(email.getAttribute("aria-invalid"), "true");
+	assert.equal(
+		email.getAttribute("aria-describedby"),
+		`email-hint ${fieldError.id}`,
+	);
+
+	// Server-flagged field stays invalid on blur, then clears once edited to a valid value.
+	serverField.dispatchEvent(new window.Event("blur"));
+	assert.equal(serverField.getAttribute("aria-invalid"), "true");
+	serverField.value = "fixed";
+	serverField.dispatchEvent(new window.Event("input", { bubbles: true }));
+	assert.equal(serverField.getAttribute("aria-invalid"), "false");
+
+	// Form reset clears invalid state and unlinks field-error.
+	form.dispatchEvent(new window.Event("reset", { bubbles: true }));
+	await Promise.resolve();
+	assert.equal(email.getAttribute("aria-invalid"), "false");
+	assert.equal(email.getAttribute("aria-describedby"), "email-hint");
+
+	// Form error container exposes polite live region semantics.
+	const errorBanner = controller.error;
+	assert.equal(errorBanner.getAttribute("role"), "status");
+	assert.equal(errorBanner.getAttribute("aria-live"), "polite");
+	assert.equal(errorBanner.getAttribute("aria-atomic"), "true");
+	assert.ok(errorBanner.id);
+
+	controller.destroy();
+});

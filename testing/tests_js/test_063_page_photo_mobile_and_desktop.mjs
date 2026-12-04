@@ -215,3 +215,74 @@ test("test_page_photo_controls_hide_prompt_on_mobile_and_toggle_mobile_header_me
 		"false",
 	);
 });
+
+test("test_page_photo_activation_defers_until_interaction_or_idle_and_skips_readonly", async (t) => {
+	createBrowser(t, { url: "https://lagniappe.test/pages/page-1" });
+	const { default: Page } = await import("../../src/script/views/page.ts");
+
+	const makePage = (readonly = false) => {
+		const root = document.createElement("div");
+		const photo = document.createElement("div");
+		photo.id = "photo";
+		if (readonly) photo.dataset.readonly = "true";
+		root.append(photo);
+		document.body.append(root);
+
+		const activations = [];
+		const component = {
+			active: null,
+			activate: async (widget) => {
+				activations.push(widget);
+				component.active = { name: widget };
+				return component.active;
+			},
+		};
+		const page = Object.create(Page.prototype);
+		page.elt = root;
+		page._destroyed = false;
+		page.getComponent = (el) => (el === photo ? component : null);
+		return { page, photo, component, activations };
+	};
+
+	let idleCallback = null;
+	let cancelledIdle = 0;
+	const testWindow = window;
+	const origRequestIdle = testWindow.requestIdleCallback;
+	const origCancelIdle = testWindow.cancelIdleCallback;
+	testWindow.requestIdleCallback = (cb) => {
+		idleCallback = cb;
+		return 77;
+	};
+	testWindow.cancelIdleCallback = (id) => {
+		if (id === 77) cancelledIdle += 1;
+	};
+	t.after(() => {
+		testWindow.requestIdleCallback = origRequestIdle;
+		testWindow.cancelIdleCallback = origCancelIdle;
+	});
+
+	// Readonly #photo does not schedule PagePhoto activation at all.
+	const ro = makePage(true);
+	ro.page._schedulePhotoActivation(ro.photo);
+	assert.equal(idleCallback, null);
+	assert.equal(ro.activations.length, 0);
+
+	// Editable #photo schedules deferred activation and activates on pointerenter (cancelling idle).
+	const editable = makePage(false);
+	editable.page._schedulePhotoActivation(editable.photo);
+	assert.equal(editable.activations.length, 0);
+	assert.equal(typeof idleCallback, "function");
+	editable.photo.dispatchEvent(new window.Event("pointerenter"));
+	await Promise.resolve();
+	assert.deepEqual(editable.activations, ["PagePhoto"]);
+	assert.equal(cancelledIdle, 1);
+
+	// Idle callback activates when no interaction occurs first.
+	idleCallback = null;
+	const idleCase = makePage(false);
+	idleCase.page._schedulePhotoActivation(idleCase.photo);
+	assert.equal(idleCase.activations.length, 0);
+	idleCallback();
+	await Promise.resolve();
+	assert.deepEqual(idleCase.activations, ["PagePhoto"]);
+});

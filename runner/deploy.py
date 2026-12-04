@@ -314,12 +314,32 @@ def increment_version() -> str:
     return new_version
 
 
+def _normalize_manifest_icons(icons: list[object]) -> list[object]:
+    normalized: list[object] = []
+    for icon in icons:
+        if not isinstance(icon, dict):
+            normalized.append(icon)
+            continue
+        purpose = str(icon.get("purpose") or "").strip()
+        purposes = purpose.split()
+        if len(purposes) > 1 and "any" in purposes and "maskable" in purposes:
+            for single_purpose in purposes:
+                entry = dict(icon)
+                entry["purpose"] = single_purpose
+                normalized.append(entry)
+        else:
+            normalized.append(icon)
+    return normalized
+
+
 def update_manifest(
     *,
     app_settings: Mapping[str, object] | None = None,
     manifest: dict[str, object] | None = None,
 ) -> None:
     """Update the supplied manifest, or the current settings for deployment."""
+    from config import constants
+
     if app_settings is None:
         app_settings = SETTINGS.APP
     if manifest is None:
@@ -330,14 +350,21 @@ def update_manifest(
 
     manifest["name"] = app_name
     manifest["short_name"] = app_name
+    manifest.setdefault("theme_color", constants.THEME_COLOR)
+
+    icons = manifest.get("icons")
+    if isinstance(icons, list):
+        icons = _normalize_manifest_icons(icons)
+        manifest["icons"] = icons
 
     image_version = app_settings.get("SITE_IMAGE_VERSION", 0)
     if image_version:
-        icons = manifest["icons"]
         if not isinstance(icons, list):
             raise ValueError("The web manifest must contain an icon list.")
         for icon in icons:
-            base_src = icon["src"].split("?", 1)[0]
+            if not isinstance(icon, dict):
+                continue
+            base_src = str(icon["src"]).split("?", 1)[0]
             icon["src"] = f"{base_src}?v={image_version}"
 
 

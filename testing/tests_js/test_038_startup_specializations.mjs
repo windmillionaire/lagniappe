@@ -317,7 +317,15 @@ test("test_page_photo_initializes_only_when_selected_or_visible", async (t) => {
 		getItem: (key) => storage.get(key) || null,
 		setItem: (key, value) => storage.set(key, value),
 	};
-	const window = { location: { pathname: "/pages/page-1", search: "" } };
+	const idleCallbacks = [];
+	const window = {
+		location: { pathname: "/pages/page-1", search: "" },
+		requestIdleCallback(callback) {
+			idleCallbacks.push(callback);
+			return idleCallbacks.length;
+		},
+		cancelIdleCallback() {},
+	};
 	replaceGlobal(t, "localStorage", localStorage);
 	replaceGlobal(t, "window", window);
 	class Entity {
@@ -344,7 +352,7 @@ test("test_page_photo_initializes_only_when_selected_or_visible", async (t) => {
 			"../../src/script/views/base/entity.ts": { default: Entity },
 		},
 	);
-	const photo = {};
+	const photo = { dataset: {}, isConnected: true };
 	const createPage = ({ active = null, visible = false } = {}) => {
 		const page = new Page({
 			dataset: {},
@@ -365,12 +373,18 @@ test("test_page_photo_initializes_only_when_selected_or_visible", async (t) => {
 	const hidden = createPage();
 	await hidden.page.init();
 	assert.equal(hidden.activations(), 0);
+	assert.equal(idleCallbacks.length, 0);
 	const visible = createPage({ visible: true });
 	await visible.page.init();
+	// Visible secondary #photo defers PagePhoto activation out of blocking Page.init().
+	assert.equal(visible.activations(), 0);
+	assert.equal(idleCallbacks.length, 1);
+	idleCallbacks.shift()();
 	assert.equal(visible.activations(), 1);
 	const selected = createPage({ active: { name: "PagePhoto" } });
 	await selected.page.init();
 	assert.equal(selected.activations(), 0);
+	assert.equal(idleCallbacks.length, 0);
 });
 
 test("test_report_loads_base_form_only_for_present_forms_and_in_parallel", async (t) => {

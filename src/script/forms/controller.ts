@@ -10,6 +10,46 @@ import { FormRenderer } from "./renderer.ts";
 type FormFragment = Node | string | false | null | undefined;
 type FormMessages = Record<string, string>;
 type SubmitButton = HTMLButtonElement & { __initialized?: boolean };
+type ValidatableControl =
+	| HTMLInputElement
+	| HTMLSelectElement
+	| HTMLTextAreaElement;
+
+const VALIDATABLE_CONTROL_SELECTOR =
+	'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]), select, textarea';
+
+let formErrorIdCounter = 0;
+
+const isValidatableControl = (
+	node: EventTarget | null,
+): node is ValidatableControl => {
+	if (!node || typeof node !== "object" || !("matches" in node)) return false;
+	const element = node as Element;
+	return (
+		typeof element.matches === "function" &&
+		element.matches(VALIDATABLE_CONTROL_SELECTOR)
+	);
+};
+
+const setDescribedByToken = (
+	control: HTMLElement,
+	token: string,
+	enabled: boolean,
+) => {
+	const existing = (control.getAttribute("aria-describedby") || "")
+		.split(/\s+/)
+		.filter(Boolean);
+	const next = enabled
+		? existing.includes(token)
+			? existing
+			: [...existing, token]
+		: existing.filter((id) => id !== token);
+	if (next.length > 0) {
+		control.setAttribute("aria-describedby", next.join(" "));
+	} else {
+		control.removeAttribute("aria-describedby");
+	}
+};
 
 export interface FormSubmitOptions {
 	route?: string | null;
@@ -85,6 +125,9 @@ export class FormController {
 	declare private _resetListener: EventListener | null;
 	declare private _submitListenerTarget: HTMLElement | null;
 	declare private _submitListenerEvent: "submit" | "click" | null;
+	declare private _dirtyControls: WeakSet<ValidatableControl>;
+	declare private _scriptFlaggedInvalid: WeakSet<ValidatableControl>;
+	declare private _validationAbort: AbortController | null;
 	declare _queued: boolean;
 
 	constructor(widget: FormControllerWidget) {
@@ -109,6 +152,9 @@ export class FormController {
 		this._resetListener = null;
 		this._submitListenerTarget = null;
 		this._submitListenerEvent = null;
+		this._dirtyControls = new WeakSet();
+		this._scriptFlaggedInvalid = new WeakSet();
+		this._validationAbort = null;
 		this._queued = false;
 
 		this.markUnsavedState = this.markUnsavedState.bind(this);
@@ -207,6 +253,22 @@ export class FormController {
 			this.target.querySelector<HTMLElement>("[data-role='error']") ??
 			primitives.error(undefined);
 
+		if (
+			typeof error.hasAttribute === "function" &&
+			typeof error.setAttribute === "function"
+		) {
+			if (!error.hasAttribute("role")) error.setAttribute("role", "status");
+			if (!error.hasAttribute("aria-live")) {
+				error.setAttribute("aria-live", "polite");
+			}
+			if (!error.hasAttribute("aria-atomic")) {
+				error.setAttribute("aria-atomic", "true");
+			}
+		}
+		if (!error.id) {
+			formErrorIdCounter += 1;
+			error.id = `lp-form-error-${formErrorIdCounter}`;
+		}
 		if (!this.target.contains(error)) {
 			const anchor = this.submitGroup || this.submitButton;
 			anchor ? anchor.before(error) : this.target.prepend(error);
@@ -283,6 +345,7 @@ export class FormController {
 		this._initSubmitButton();
 		this._initOfflineState();
 		this._initUnsavedState();
+		this._initValidationState();
 
 		this.target.setAttribute("rendered", "");
 	}
@@ -369,6 +432,139 @@ export class FormController {
 		this.target.addEventListener("change", this._unsavedStateListener);
 		this.target.addEventListener("reset", this._resetListener);
 		this.syncOfflineState();
+	}
+
+	_fieldErrorElement(control: ValidatableControl): HTMLElement | null {
+		const explicitId = control.dataset.errorId;
+		if (explicitId) {
+			return document.getElementById(explicitId);
+		}
+		const field = control.closest(
+			"[data-field-id], .form-field, [data-role='field']",
+		);
+		return (
+			field?.querySelector<HTMLElement>("[data-role='field-error']") ?? null
+		);
+	}
+
+	_syncControlValidity(
+		control: ValidatableControl,
+		{ fromEdit = false, force = false } = {},
+	) {
+		if (!control.willValidate || control.disabled) return;
+		const serverInvalid =
+			control.getAttribute("aria-invalid") === "true" &&
+			!this._scriptFlaggedInvalid.has(control);
+		if (serverInvalid && !fromEdit) return;
+		if (
+			!force &&
+			!fromEdit &&
+			!this._dirtyControls.has(control) &&
+			control.getAttribute("aria-invalid") !== "true"
+		) {
+			return;
+		}
+
+		const isInvalid = !control.validity.valid;
+		control.setAttribute("aria-invalid", isInvalid ? "true" : "false");
+		if (isInvalid) {
+			this._scriptFlaggedInvalid.add(control);
+		} else {
+			this._scriptFlaggedInvalid.delete(control);
+		}
+
+		const fieldError = this._fieldErrorElement(control);
+		if (fieldError) {
+			if (!fieldError.id) {
+				formErrorIdCounter += 1;
+				fieldError.id = `lp-field-error-${formErrorIdCounter}`;
+			}
+			setDescribedByToken(control, fieldError.id, isInvalid);
+		}
+	}
+
+	_resetValidationState() {
+		this._dirtyControls = new WeakSet();
+		this._scriptFlaggedInvalid = new WeakSet();
+		this.target
+			.querySelectorAll<ValidatableControl>(VALIDATABLE_CONTROL_SELECTOR)
+			.forEach((control) => {
+				control.setAttribute("aria-invalid", "false");
+				const fieldError = this._fieldErrorElement(control);
+				if (fieldError?.id) {
+					setDescribedByToken(control, fieldError.id, false);
+				}
+			});
+	}
+
+	_initValidationState() {
+		if (this.readonly || !this.target || this._validationAbort) return;
+
+		this.target
+			.querySelectorAll<ValidatableControl>(VALIDATABLE_CONTROL_SELECTOR)
+			.forEach((control) => {
+				if (!control.hasAttribute("aria-invalid")) {
+					control.setAttribute("aria-invalid", "false");
+				}
+			});
+
+		const abort = new AbortController();
+		this._validationAbort = abort;
+		const options: AddEventListenerOptions = {
+			capture: true,
+			signal: abort.signal,
+		};
+
+		this.target.addEventListener(
+			"invalid",
+			(event) => {
+				if (!isValidatableControl(event.target)) return;
+				this._dirtyControls.add(event.target);
+				this._syncControlValidity(event.target, { force: true });
+			},
+			options,
+		);
+
+		this.target.addEventListener(
+			"blur",
+			(event) => {
+				if (!isValidatableControl(event.target)) return;
+				this._syncControlValidity(event.target);
+			},
+			options,
+		);
+
+		this.target.addEventListener(
+			"input",
+			(event) => {
+				if (!isValidatableControl(event.target)) return;
+				this._dirtyControls.add(event.target);
+				if (event.target.getAttribute("aria-invalid") === "true") {
+					this._syncControlValidity(event.target, { fromEdit: true });
+				}
+			},
+			options,
+		);
+
+		this.target.addEventListener(
+			"change",
+			(event) => {
+				if (!isValidatableControl(event.target)) return;
+				this._dirtyControls.add(event.target);
+				this._syncControlValidity(event.target, { fromEdit: true });
+			},
+			options,
+		);
+
+		this.target.addEventListener(
+			"reset",
+			() => {
+				queueMicrotask(() => {
+					if (!this._destroyed) this._resetValidationState();
+				});
+			},
+			options,
+		);
 	}
 
 	markUnsavedState(event: Event | null = null) {
@@ -671,6 +867,10 @@ export class FormController {
 		if (this._resetListener) {
 			this.target?.removeEventListener("reset", this._resetListener);
 			this._resetListener = null;
+		}
+		if (this._validationAbort) {
+			this._validationAbort.abort();
+			this._validationAbort = null;
 		}
 		if (this.renderer) this.renderer.destroy();
 		this.destroyables.forEach((destroyable) => {

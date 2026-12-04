@@ -17,6 +17,7 @@ export default class Page extends Entity {
 	declare photoBusy?: boolean;
 	declare _taskChannelUnsubscribe?: (() => void) | null;
 	declare _pendingTabWidget?: { tabId: string; widget: string } | null;
+	declare _photoDeferredCleanup?: (() => void) | null;
 
 	async reconcilePollingSubscriptions() {
 		await super.reconcilePollingSubscriptions();
@@ -82,9 +83,132 @@ export default class Page extends Entity {
 			const initiallyVisible =
 				component?.active || this.isSecondaryCardVisible(photo);
 			if (initiallyVisible && component && !component.active) {
-				await component.activate("PagePhoto");
+				this._schedulePhotoActivation(photo);
 			}
 		}
+	}
+
+	_schedulePhotoActivation(photo: HTMLElement) {
+		const component = this.getComponent(photo);
+		if (!component || component.active || photo.dataset?.readonly === "true") {
+			return;
+		}
+		if (this._photoDeferredCleanup) return;
+
+		let idleId: number | null = null;
+		let timerId: ReturnType<typeof setTimeout> | null = null;
+
+		const cleanup = () => {
+			if (typeof photo.removeEventListener === "function") {
+				photo.removeEventListener("pointerenter", activateOnInteraction);
+				photo.removeEventListener("focusin", activateOnInteraction);
+				photo.removeEventListener("dragenter", activateOnDrag);
+				photo.removeEventListener("dragover", preventDragDefault);
+				photo.removeEventListener("drop", activateOnDrop);
+				photo.removeEventListener("click", activateOnClick);
+			}
+			if (idleId !== null && typeof window.cancelIdleCallback === "function") {
+				window.cancelIdleCallback(idleId);
+				idleId = null;
+			}
+			if (timerId !== null) {
+				clearTimeout(timerId);
+				timerId = null;
+			}
+			if (this._photoDeferredCleanup === cleanup) {
+				this._photoDeferredCleanup = null;
+			}
+		};
+
+		const activate = () => {
+			cleanup();
+			if (this._destroyed || photo.isConnected === false || component.active) {
+				return null;
+			}
+			return component.activate("PagePhoto");
+		};
+
+		const activateOnInteraction = () => {
+			void activate();
+		};
+		const preventDragDefault = (event: DragEvent) => {
+			event.preventDefault();
+			if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+		};
+		const activateOnDrag = (event: DragEvent) => {
+			event.preventDefault();
+			void activate();
+		};
+		const activateOnDrop = (event: DragEvent) => {
+			event.preventDefault();
+			const files = Array.from(event.dataTransfer?.files || []);
+			void Promise.resolve(activate()).then(async () => {
+				const widget = component.active as PagePhoto | null;
+				if (
+					widget &&
+					files.length > 0 &&
+					typeof widget._processNewFiles === "function"
+				) {
+					await widget._processNewFiles(files, { source: "drop" });
+				}
+			});
+		};
+		const activateOnClick = (event: MouseEvent) => {
+			const target = event.target as Element | null;
+			const clickedDropzone = Boolean(
+				target?.closest?.('[data-role="dropzone"]') &&
+					!target.closest('[data-role="upload-menu"]'),
+			);
+			if (clickedDropzone) {
+				event.preventDefault();
+				event.stopPropagation();
+			}
+			void Promise.resolve(activate()).then(() => {
+				const widget = component.active as PagePhoto | null;
+				if (
+					clickedDropzone &&
+					widget &&
+					typeof widget.replaceFile === "function"
+				) {
+					widget.replaceFile();
+				}
+			});
+		};
+
+		this._photoDeferredCleanup = cleanup;
+		if (typeof photo.addEventListener === "function") {
+			photo.addEventListener("pointerenter", activateOnInteraction, {
+				once: true,
+			});
+			photo.addEventListener("focusin", activateOnInteraction, { once: true });
+			photo.addEventListener("dragenter", activateOnDrag, { once: true });
+			photo.addEventListener("dragover", preventDragDefault);
+			photo.addEventListener("drop", activateOnDrop, { once: true });
+			photo.addEventListener("click", activateOnClick, { once: true });
+		}
+
+		if (typeof window.requestIdleCallback === "function") {
+			idleId = window.requestIdleCallback(
+				() => {
+					idleId = null;
+					void activate();
+				},
+				{ timeout: 1500 },
+			);
+		} else {
+			timerId = setTimeout(() => {
+				timerId = null;
+				void activate();
+			}, 1500);
+		}
+	}
+
+	destroy() {
+		this._photoDeferredCleanup?.();
+		this._photoDeferredCleanup = null;
+		this._taskChannelUnsubscribe?.();
+		this._taskChannelUnsubscribe = null;
+		super.destroy();
 	}
 
 	get secondaryCard() {
@@ -444,18 +568,11 @@ export default class Page extends Entity {
 
 		const textarea = document.createElement("textarea");
 		textarea.name = "description";
-		textarea.rows = 1;
+		textarea.rows = 2;
 		textarea.value = original;
 		textarea.placeholder = "Describe this page...";
 		textarea.setAttribute("aria-label", "Page description");
 		textarea.className = STYLES.page.description.input;
-		const autoSize = () => {
-			textarea.style.height = "auto";
-			if (textarea.scrollHeight > 0) {
-				textarea.style.height = `${textarea.scrollHeight}px`;
-			}
-		};
-		textarea.addEventListener("input", autoSize);
 		form.appendChild(textarea);
 
 		const actions = document.createElement("div");
@@ -494,7 +611,6 @@ export default class Page extends Entity {
 		actions.appendChild(buttonGroup);
 		form.appendChild(actions);
 		descEl.after(form);
-		autoSize();
 		textarea.focus({ preventScroll: true });
 		textarea.setSelectionRange(textarea.value.length, textarea.value.length);
 
@@ -564,6 +680,7 @@ export default class Page extends Entity {
 				this.elt.querySelector<HTMLElement>("#photo"),
 			);
 			if (!component) return;
+			this._photoDeferredCleanup?.();
 
 			if (action === "generate") {
 				this.setPhotoBusy(true);
@@ -636,6 +753,7 @@ export default class Page extends Entity {
 				this.elt.querySelector<HTMLElement>("#photo"),
 			);
 			if (!component) return;
+			this._photoDeferredCleanup?.();
 			const open = generate || this.mobile || !this.photoOpen;
 			if (open) await component.activate("PagePhoto");
 			if (generate) this.photoGenerationReturnOpen ??= this.photoOpen;

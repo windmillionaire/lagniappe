@@ -154,8 +154,9 @@ export async function pingServer() {
 		try {
 			const response = await fetch("/l/ping", {
 				method: "HEAD",
+				priority: "low",
 				signal: AbortSignal.timeout(SERVER_HEALTH_TIMEOUT_MS),
-			});
+			} as RequestInit & { priority: "low" });
 			applyNotificationStateHeader(response.headers);
 			return response.ok;
 		} catch {

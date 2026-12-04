@@ -428,3 +428,70 @@ test("test_toolbar_toggle_form_is_instant_and_deduplicates_inflight_loads", asyn
 	assert.equal(preActiveForm.active, false);
 	assert.equal(toolbar.element.dataset.openForm, "false");
 });
+
+test("test_document_history_refresh_skips_closed_dropdown", async (t) => {
+	createBrowser(t, { url: "https://lagniappe.test/pages/page-1" });
+	let fetches = 0;
+	let updatedWith = null;
+	const dropdownState = {
+		panelOpen: false,
+		init() {},
+		updateOptions(items) {
+			updatedWith = items;
+		},
+		destroy() {},
+	};
+	const { documentHistory: DocumentHistoryButton } = await esmock.strict(
+		"../../src/script/elements/editor/options/documentHistory.ts",
+		{
+			"../../src/script/shared/request.ts": {
+				request: {
+					get: async () => {
+						fetches += 1;
+						return { ok: true, entries: [], unpinned_count: 0 };
+					},
+					delete: async () => ({ ok: true }),
+				},
+			},
+			"../../src/script/elements/combobox/dropdown.ts": {
+				Dropdown: class {
+					init(menu) {
+						dropdownState.init(menu);
+					}
+					get panelOpen() {
+						return dropdownState.panelOpen;
+					}
+					updateOptions(items) {
+						dropdownState.updateOptions(items);
+					}
+					destroy() {
+						dropdownState.destroy();
+					}
+				},
+			},
+		},
+	);
+
+	const button = new DocumentHistoryButton({
+		endpoints: { history: "/documents/doc-1/history" },
+		openForm() {},
+		document: { versions: { preview() {}, notice() {} }, view: null },
+	});
+	button.init({
+		command: "documentHistory",
+		icon: "history",
+		title: "History",
+	});
+
+	// Closed dropdown: refresh is a no-op with zero network requests.
+	await button.refresh();
+	assert.equal(fetches, 0);
+	assert.equal(updatedWith, null);
+
+	// Open dropdown: refresh fetches and updates menu options.
+	dropdownState.panelOpen = true;
+	await button.refresh();
+	assert.equal(fetches, 1);
+	assert.ok(Array.isArray(updatedWith) && updatedWith.length >= 2);
+	button.destroy();
+});
