@@ -71,9 +71,12 @@ def runtime_settings(
         "PUBLIC_PAGE_INDEXING": getattr(config, "PUBLIC_PAGE_INDEXING", False)
     }
     try:
-        public_key = site_database.key("public_pages")
-        if records is not None and context_keys is not None and public_key in context_keys:
-            stored = records.get(public_key)
+        if records is not None and context_keys:
+            public_key = site_database.key("public_pages")
+            if public_key in context_keys:
+                stored = records.get(public_key)
+            else:
+                stored = site_database.public_pages()
         else:
             stored = site_database.public_pages()
         return normalize_public_page_settings(stored, current_settings=fallback)
