@@ -527,23 +527,21 @@ class LagniappeAdapter:
 
     async def _submit_plan(self, arguments: dict[str, object]) -> AdapterResult:
         plan_id = cast(str, arguments["plan_id"])
-        # The API validates the candidate against live permissions and state.
-        # Only fetch the transport contract here: interpreting every action's
-        # schema would add a second, potentially divergent rejection boundary.
-        contract = await self._load_contract(plan_id, view="summary")
-        submission = cast(_SubmissionFormat, contract["submission_format"])
-        body = deepcopy(submission["body"])
-        # Preserve the submitted version so the API can reject stale clients;
-        # copying the current template's version would silently upgrade them.
-        body["contract_version"] = arguments["contract_version"]
-        body["file_usage"] = deepcopy(arguments["file_usage"])
-        body["proposal"] = deepcopy(arguments["proposal"])
+        # The API validates contract version, proposal schema, live permissions,
+        # and plan state directly on POST /plans/{plan_id}/submit.
+        encoded = quote_path_segment(plan_id)
+        submit_url = self.config.authority.api_url(f"plans/{encoded}/submit")
+        body: dict[str, object] = {
+            "contract_version": arguments["contract_version"],
+            "file_usage": deepcopy(arguments["file_usage"]),
+            "proposal": deepcopy(arguments["proposal"]),
+        }
         for field in ("name", "instructions", "require_review", "execute", "operation_id"):
             if field in arguments:
                 body[field] = arguments[field]
         value, _request_id = await self.rest.request_json(
-            submission["method"],
-            submission["url"],
+            "POST",
+            submit_url,
             body=body,
         )
         return AdapterResult(self._safe_receipt(value, expected_plan_id=plan_id))

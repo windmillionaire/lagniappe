@@ -212,13 +212,18 @@ def openapi_document() -> ResponseReturnValue:
     )
 
 
+def remote_mcp_metadata_digest() -> str:
+    """Return the deployment-wide MCP discovery+catalog digest for this origin."""
+    discovery = json.dumps(_discovery_payload(), sort_keys=True, separators=(",", ":"))
+    return _metadata_digest(discovery)
+
+
 @api.get("/me")
 @api_route
 def me() -> ResponseReturnValue:
     actor = g.agent_api_user
     if getattr(g, "remote_mcp_authenticated", False):
-        discovery = json.dumps(_discovery_payload(), sort_keys=True, separators=(",", ":"))
-        g.mcp_metadata_digest = _metadata_digest(discovery)
+        g.mcp_metadata_digest = remote_mcp_metadata_digest()
     return {
         "user": {
             "name": actor.name,

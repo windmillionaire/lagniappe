@@ -388,9 +388,11 @@ class RESTClient:
                     "API returned an unexpected status.",
                     status=response.status_code,
                 )
-            if method == "GET" and target == "me":
-                digest = response.headers.get("X-Lagniappe-MCP-Metadata", "")
-                self.metadata_digest = digest if re.fullmatch("[0-9a-f]{64}", digest) else None
+            digest = response.headers.get("X-Lagniappe-MCP-Metadata", "")
+            if re.fullmatch("[0-9a-f]{64}", digest):
+                self.metadata_digest = digest
+            elif method == "GET" and target == "me":
+                self.metadata_digest = None
             return value, request_id
         except (TimeoutError, httpx.TimeoutException) as error:
             raise TransportError(

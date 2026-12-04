@@ -242,6 +242,14 @@ def annotate_response(response: Response) -> Response:
     )
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Lagniappe-Build-ID"] = CONFIG.BUILD_ID
+    if (
+        getattr(g, "remote_mcp_authenticated", False)
+        and 200 <= response.status_code < 300
+        and not getattr(g, "mcp_metadata_digest", None)
+    ):
+        from .main import remote_mcp_metadata_digest
+
+        g.mcp_metadata_digest = remote_mcp_metadata_digest()
     if digest := getattr(g, "mcp_metadata_digest", None):
         response.headers["X-Lagniappe-MCP-Metadata"] = digest
     return response

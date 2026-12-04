@@ -939,6 +939,16 @@ def test_remote_mcp_envelope_rate_limit_allows_shared_broker_headroom(monkeypatc
     ]
     assert api_http.REMOTE_MCP_ENVELOPE_RATE_LIMIT[0] > api_http.GENERAL_RATE_LIMIT[0]
 
+    # Remote MCP authenticated 2xx responses emit X-Lagniappe-MCP-Metadata on
+    # non-/me routes too so warm-cache tool calls detect deployment drift.
+    from lagniappe.web.routes.api.main import remote_mcp_metadata_digest
+
+    with app.test_request_context("/api/v1"):
+        expected_digest = remote_mcp_metadata_digest()
+    digest = resp.headers.get("X-Lagniappe-MCP-Metadata")
+    assert digest == expected_digest
+    assert digest is not None and len(digest) == 64
+
 
 def test_speculation_rules_header_endpoint_and_prefetch_activity_guard(monkeypatch):
     from flask import g
