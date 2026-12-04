@@ -225,3 +225,31 @@ def test_lazy_notification_aggregate_repair_and_dead_pipe_get_removed(monkeypatc
     notification_cache.update_notification_projection(
         upserts=[SimpleNamespace(parent=user, urlsafe_key="n1", notification_type="ordinary")]
     )
+
+
+def test_clear_and_delete_with_state_return_published_notification_state(monkeypatch):
+    user = SimpleNamespace(urlsafe_key="u-state")
+    published_state = {"generation": "g1", "revision": 5, "count": 0}
+    monkeypatch.setattr(
+        notification_database,
+        "clear_ordinary_notification_records",
+        lambda _u, keys: (len(list(keys)), {"ordinary": 0}),
+    )
+    monkeypatch.setattr(
+        notification_database,
+        "delete_ordinary_notification_record",
+        lambda _u, _key: (True, {"ordinary": 1}),
+    )
+    monkeypatch.setattr(
+        notification_service,
+        "publish_notification_aggregate",
+        lambda _u, _agg: published_state,
+    )
+
+    cleared, state = notification_service.clear_ordinary_notifications_with_state(user, ["k1", "k2"])
+    assert cleared == 2
+    assert state == published_state
+
+    deleted, state2 = notification_service.delete_ordinary_notification_with_state(user, "k1")
+    assert deleted is True
+    assert state2 == published_state

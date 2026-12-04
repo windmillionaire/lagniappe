@@ -175,7 +175,11 @@ def notifications() -> ResponseReturnValue:
 @logged_in
 def clear_notifications() -> ResponseReturnValue:
     notification_keys = database_notifications.notification_keys(authenticated_user())
-    notification_service.clear_ordinary_notifications(authenticated_user(), notification_keys)
+    _cleared, state = notification_service.clear_ordinary_notifications_with_state(
+        authenticated_user(), notification_keys
+    )
+    if state is not None:
+        responses.publish_notification_state(state)
 
     return responses.ok()
 
@@ -231,7 +235,11 @@ def delete_activity(key: str) -> ResponseReturnValue:
             abort(403)
         if activity.key is None:
             return responses.not_found("Activity item not found")
-        notification_service.delete_ordinary_notification(authenticated_user(), activity.key)
+        _deleted, state = notification_service.delete_ordinary_notification_with_state(
+            authenticated_user(), activity.key
+        )
+        if state is not None:
+            responses.publish_notification_state(state)
     else:
         Entities.delete(activity)
 

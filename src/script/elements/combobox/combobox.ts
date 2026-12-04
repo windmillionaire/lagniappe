@@ -354,7 +354,9 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 
 	_hasPanelContent(panel: HTMLElement | null = this.panel) {
 		return Boolean(
-			panel?.querySelector(`[role='${this.optionRole}'], [data-role='empty']`),
+			panel?.querySelector(
+				`[role='${this.optionRole}'], [data-role='empty'], [data-role='loading']`,
+			),
 		);
 	}
 
