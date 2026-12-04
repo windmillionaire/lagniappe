@@ -187,31 +187,43 @@ export class IngressList extends LoadedHomeList {
 	static unlockToggleWhenPopulated = true;
 }
 
+function parseSavedReportFilter(saved: unknown): ReportFilter {
+	if (isReportFilter(saved)) return saved;
+	if (Array.isArray(saved)) {
+		const valid = saved.filter(isReportFilter);
+		if (valid.length === 1) return valid[0];
+		if (valid.includes("active")) return "active";
+		if (valid.length > 0) return valid[0];
+	}
+	return "active";
+}
+
 export class ToolReportList extends BaseList {
 	declare component: ReportListAttributes["component"];
 	declare view: ReportListAttributes["view"];
 	declare _listToggle: HTMLButtonElement | null;
 	declare _baseRoute?: string;
 	declare storageKey: string;
-	declare filters: Set<ReportFilter>;
+	declare filter: ReportFilter;
 	declare _deleteMessage: string;
 	declare _deleteModal?: Modal;
 	declare _openingDelete?: boolean;
 	declare _deleting?: boolean;
 	declare _destroyed?: boolean;
+	declare _watchedPendingKeys: Set<string>;
+	declare _watchedAnswersBaseline: number;
 
 	constructor(attributes: ReportListAttributes) {
 		super(attributes);
 		this._listToggle = _listToggle(this.component, this.name);
 		this.storageKey = `home-report-filters:${this.component.elt.dataset.reportUser}`;
 		const saved = localStore.getJSON(this.storageKey);
-		this.filters = new Set<ReportFilter>(
-			Array.isArray(saved) && saved.every(isReportFilter)
-				? saved
-				: ["active", "answers"],
-		);
+		this.filter = parseSavedReportFilter(saved);
 		this._click = this._click.bind(this);
+		this._change = this._change.bind(this);
 		this._deleteMessage = "";
+		this._watchedPendingKeys = new Set();
+		this._watchedAnswersBaseline = 0;
 	}
 
 	get route(): string | undefined {
@@ -219,8 +231,7 @@ export class ToolReportList extends BaseList {
 		if (!base) return base;
 		const [pathname, query = ""] = base.split("?", 2);
 		const params = new URLSearchParams(query);
-		const selected = this.filters ? [...this.filters].sort().join(",") : "";
-		params.set("filters", selected);
+		params.set("filters", this.filter || "active");
 		return `${pathname}?${params.toString()}`;
 	}
 
@@ -242,6 +253,7 @@ export class ToolReportList extends BaseList {
 
 	init() {
 		this.component.elt.addEventListener("click", this._click);
+		this.component.elt.addEventListener("change", this._change);
 		this._renderFilters();
 		_syncReportCount(this._listToggle, this.name, this.totalReportCount);
 	}
@@ -272,24 +284,31 @@ export class ToolReportList extends BaseList {
 			listHtml(response)?.querySelectorAll<HTMLLIElement>(
 				"li[lp-entity][data-kind='report']",
 			) || [];
-		for (const item of items) this.filters.add(reportCategory(item.dataset));
 		if (items.length) {
-			localStore.setJSON(this.storageKey, [...this.filters]);
+			this.filter = reportCategory(items[0].dataset);
+			localStore.setJSON(this.storageKey, this.filter);
+			for (const item of items) {
+				if (item.dataset.status === "pending" && item.dataset.key) {
+					this._watchedPendingKeys.add(item.dataset.key);
+					this._watchedAnswersBaseline =
+						this._serverCategoryCount("answers") ?? 0;
+				}
+			}
 			if (this.serverFiltered && this._created.length) {
 				this.target.dataset.totalReports = String(
 					this.totalReportCount + this._created.length,
 				);
 				for (const item of this._created) {
 					const category = reportCategory(item.dataset);
-					const button = this.target.querySelector<HTMLButtonElement>(
+					const option = this.target.querySelector<HTMLElement>(
 						`[data-role='report-filter'][data-filter='${category}']`,
 					);
 					if (
-						button?.dataset.totalCount &&
-						/^\d+$/.test(button.dataset.totalCount)
+						option?.dataset.totalCount &&
+						/^\d+$/.test(option.dataset.totalCount)
 					) {
-						button.dataset.totalCount = String(
-							Number.parseInt(button.dataset.totalCount, 10) + 1,
+						option.dataset.totalCount = String(
+							Number.parseInt(option.dataset.totalCount, 10) + 1,
 						);
 					}
 				}
@@ -297,25 +316,88 @@ export class ToolReportList extends BaseList {
 		}
 	}
 
-	_click(event: Event) {
-		if (!(event.target instanceof Element)) return;
+	_serverCategoryCount(category: ReportFilter): number | null {
+		const option = this.target.querySelector<HTMLElement>(
+			`[data-role='report-filter'][data-filter='${category}']`,
+		);
+		const raw = option?.dataset.totalCount;
+		if (raw !== undefined && /^\d+$/.test(raw)) {
+			return Number.parseInt(raw, 10);
+		}
+		return null;
+	}
+
+	_followWatchedPending(): boolean {
+		if (!this._watchedPendingKeys.size || this.filter !== "active")
+			return false;
+		const itemsByKey = new Map<string, HTMLLIElement>();
+		for (const item of this.reportItems) {
+			if (item.dataset.key) itemsByKey.set(item.dataset.key, item);
+		}
+		let switchedInline = false;
+		let missingCount = 0;
+		for (const key of [...this._watchedPendingKeys]) {
+			const item = itemsByKey.get(key);
+			if (!item) {
+				missingCount += 1;
+				continue;
+			}
+			if (reportCategory(item.dataset) === "answers") {
+				this._watchedPendingKeys.delete(key);
+				switchedInline = true;
+			} else if (item.dataset.status !== "pending") {
+				this._watchedPendingKeys.delete(key);
+			}
+		}
+		if (switchedInline) {
+			this.filter = "answers";
+			localStore.setJSON(this.storageKey, this.filter);
+			return false;
+		}
+		if (missingCount > 0 && this.serverFiltered) {
+			const answersCount = this._serverCategoryCount("answers") ?? 0;
+			if (answersCount > this._watchedAnswersBaseline) {
+				for (const key of [...this._watchedPendingKeys]) {
+					if (!itemsByKey.has(key)) this._watchedPendingKeys.delete(key);
+				}
+				this.filter = "answers";
+				localStore.setJSON(this.storageKey, this.filter);
+				return true;
+			}
+		}
+		return false;
+	}
+
+	_selectFilter(value: ReportFilter) {
+		if (value === this.filter) return;
+		this._watchedPendingKeys.clear();
+		this.filter = value;
+		localStore.setJSON(this.storageKey, this.filter);
+		if (this.serverFiltered && this.view.online) {
+			this._syncFilterButtons();
+			void this.view._refreshHomeWidget(this.component, this);
+		} else {
+			void withTransition(() => this._renderFilters(), {
+				label: "reports:filter",
+			});
+		}
+	}
+
+	_change(event: Event) {
+		if (!(event.target instanceof HTMLInputElement)) return;
+		if (event.target.type !== "radio" || event.target.name !== "report-filter")
+			return;
 		const filter = event.target.closest<HTMLElement>(
 			"[data-role='report-filter']",
 		);
-		const value = filter?.dataset.filter;
+		const value = filter?.dataset.filter ?? event.target.value;
 		if (filter && this.target.contains(filter) && isReportFilter(value)) {
-			if (this.filters.has(value)) this.filters.delete(value);
-			else this.filters.add(value);
-			localStore.setJSON(this.storageKey, [...this.filters]);
-			if (this.serverFiltered && this.filters.size > 0 && this.view.online) {
-				this._syncFilterButtons();
-				void this.view._refreshHomeWidget(this.component, this);
-			} else {
-				void withTransition(() => this._renderFilters(), {
-					label: "reports:filter",
-				});
-			}
+			this._selectFilter(value);
 		}
+	}
+
+	_click(event: Event) {
+		if (!(event.target instanceof Element)) return;
 		const clear = event.target.closest<HTMLButtonElement>(
 			"[data-role='delete-executed-reports']",
 		);
@@ -324,17 +406,20 @@ export class ToolReportList extends BaseList {
 
 	_syncFilterButtons(counts?: Record<ReportFilter, number>) {
 		const useServerCounts = this.serverFiltered;
-		for (const button of this.target.querySelectorAll<HTMLButtonElement>(
+		for (const option of this.target.querySelectorAll<HTMLElement>(
 			"[data-role='report-filter']",
 		)) {
-			const filter = button.dataset.filter;
+			const filter = option.dataset.filter;
 			if (!isReportFilter(filter)) continue;
-			const selected = this.filters.has(filter).toString();
-			button.dataset.active = selected;
-			button.setAttribute("aria-pressed", selected);
-			const count = button.querySelector("[data-role='report-count']");
+			const isSelected = this.filter === filter;
+			option.dataset.active = String(isSelected);
+			const radio = option.querySelector<HTMLInputElement>(
+				"input[type='radio']",
+			);
+			if (radio) radio.checked = isSelected;
+			const count = option.querySelector("[data-role='report-count']");
 			if (count) {
-				const serverCount = button.dataset.totalCount;
+				const serverCount = option.dataset.totalCount;
 				if (
 					useServerCounts &&
 					serverCount !== undefined &&
@@ -354,48 +439,33 @@ export class ToolReportList extends BaseList {
 		for (const item of this.reportItems) {
 			const category = reportCategory(item.dataset);
 			counts[category]++;
-			item.hidden = !this.filters.has(category);
+			item.hidden = category !== this.filter;
 			if (!item.hidden) visible++;
 		}
 		this._syncFilterButtons(counts);
 		const paginated = this.isPaginated;
-		const pagination = this.target.querySelector<HTMLElement>(
-			"[data-role='report-pagination']",
-		);
-		if (pagination) {
-			pagination.hidden = this.filters.size === 0;
-		}
 		const empty = this.target.querySelector<HTMLElement>(
 			"[data-role='report-empty']",
 		);
 		if (empty) {
 			empty.hidden = visible > 0;
 			const suffix = paginated ? " on this page." : ".";
-			const [firstFilter] = this.filters;
 			empty.textContent =
 				this.totalReportCount === 0 && !paginated
 					? "No plans or answers yet."
-					: !firstFilter
-						? "Select a report type to show."
-						: this.filters.size === 1
-							? `${
-									{
-										active: "No active proposals",
-										executed: "No executed proposals",
-										answers: "No answers",
-									}[firstFilter]
-								}${suffix}`
-							: `No reports match the selected types${suffix}`;
+					: `${
+							{
+								active: "No active proposals",
+								executed: "No executed proposals",
+								answers: "No answers",
+							}[this.filter]
+						}${suffix}`;
 		}
 		const clear = this.target.querySelector<HTMLButtonElement>(
 			"[data-role='delete-executed-reports']",
 		);
 		if (clear) {
-			clear.hidden = !(
-				this.filters.size === 1 &&
-				this.filters.has("executed") &&
-				counts.executed > 0
-			);
+			clear.hidden = !(this.filter === "executed" && counts.executed > 0);
 			clear.disabled = Boolean(this._deleting);
 			const clearLabel = clear.querySelector?.(
 				"[data-role='delete-executed-label']",
@@ -428,7 +498,11 @@ export class ToolReportList extends BaseList {
 		this.target.dataset.visible = Boolean(
 			this.visible || this.component.active === this,
 		).toString();
+		const needsAnswerRefresh = this._followWatchedPending();
 		this._renderFilters();
+		if (needsAnswerRefresh && this.view.online) {
+			void this.view._refreshHomeWidget(this.component, this);
+		}
 		void this.view
 			.ensureDeferredOperations?.()
 			.then((manager) => manager?.scan(this.target));
@@ -442,7 +516,7 @@ export class ToolReportList extends BaseList {
 	async _openDelete(trigger: HTMLButtonElement) {
 		if (this._openingDelete || this._deleting || this._deleteModal?.modal)
 			return;
-		if (this.filters.size !== 1 || !this.filters.has("executed")) return;
+		if (this.filter !== "executed") return;
 		if (!this.view.online) {
 			this._deleteMessage = "Connect to the server to delete reports.";
 			this._renderFilters();
@@ -571,6 +645,7 @@ export class ToolReportList extends BaseList {
 	destroy() {
 		this._destroyed = true;
 		this.component.elt.removeEventListener("click", this._click);
+		this.component.elt.removeEventListener("change", this._change);
 		this._deleteModal?.destroy();
 	}
 }

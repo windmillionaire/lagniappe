@@ -202,6 +202,51 @@ tbody[data-editing="true"]
 }
 
 /* @style form.table.form */
+tbody[data-editing="true"] td [data-editing="true"][lp-select] {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 0.25rem;
+	height: 1.4em;
+	min-height: 0;
+	min-width: 6rem;
+	& > input[role="combobox"] {
+		grid-column: 1;
+		grid-row: 1;
+		padding-inline: 0;
+		text-overflow: ellipsis;
+	}
+	& > [data-role="cell-select-clear"] {
+		grid-column: 2;
+		grid-row: 1;
+		display: inline-grid;
+		place-items: center;
+		padding: 0;
+		border: 0;
+		border-radius: var(--radius-xs);
+		background: transparent;
+		color: var(--color-base-medium);
+		cursor: pointer;
+		&:hover,
+		&:focus-visible {
+			color: var(--color-delete-default);
+		}
+		&[hidden] {
+			display: none;
+		}
+	}
+	& > .select-icon {
+		grid-column: 2;
+		grid-row: 1;
+		margin-right: 0;
+		z-index: auto;
+	}
+	&:has(> [data-role="cell-select-clear"]:not([hidden])) > .select-icon {
+		display: none;
+	}
+}
+
+/* @style form.table.form */
 tbody[data-editing="true"] td [data-editing="true"][data-type="checkbox"] {
 	display: inline-grid;
 	width: 1.25rem;
@@ -236,6 +281,7 @@ tbody[data-editing="true"] td [data-editing="true"] select {
 	font: inherit;
 	font-weight: inherit;
 	line-height: inherit;
+	outline: 0;
 	box-shadow: none;
 }
 
@@ -315,7 +361,7 @@ tbody[data-editing="true"] td [data-role="quick-edit-result"] {
 tbody[data-editing="true"] td [data-role="quick-edit-value"] {
 	display: flex;
 	min-width: 0;
-	align-items: baseline;
+	align-items: center;
 	gap: 0.35rem;
 }
 

@@ -309,6 +309,58 @@ test("test_column_visibility_state_applies_before_lazy_panel", async (t) => {
 	);
 	assert.equal(filteredSheet.textContent.includes("nth-child(3)"), true);
 	filteredState.destroy();
+
+	// Legacy empty array ("0 hidden columns" in old format) must fall back to defaults, never an empty table.
+	storage.set("columns-forms", JSON.stringify([]));
+	const formsState = new TableVisibilityState({
+		component,
+		view: { ...view, hash: "forms" },
+		selected: ["name", "status"],
+		columns: [
+			{ field: "name", selected: true },
+			{ field: "status", selected: true },
+			{ field: "owner", selected: false },
+			{ field: "form-extra", selected: false },
+		],
+	}).init();
+	assert.deepEqual(formsState.visibleColumns, ["name", "status"]);
+	assert.equal(
+		storage.get("columns-forms"),
+		JSON.stringify(["name", "status"]),
+	);
+	formsState.destroy();
+
+	// Saved columns that are all currently unavailable fall back to defaults instead of hiding every column.
+	storage.set("columns-unavailable", JSON.stringify(["contractor-phone"]));
+	const unavailableState = new TableVisibilityState({
+		component: filteredComponent,
+		view: { ...view, hash: "unavailable" },
+		selected: ["name"],
+		columns: [
+			{ field: "name", selected: true },
+			{
+				field: "contractor-phone",
+				selected: false,
+				form_hash: "form-contractor",
+				default_form: false,
+			},
+		],
+	}).init();
+	assert.deepEqual(unavailableState.visibleColumns, ["name"]);
+	unavailableState.destroy();
+
+	// Tables with no selected defaults still show at least Name.
+	const unselectedState = new TableVisibilityState({
+		component,
+		view: { ...view, hash: "unselected" },
+		selected: [],
+		columns: [
+			{ field: "name", selected: false },
+			{ field: "status", selected: false },
+		],
+	}).init();
+	assert.deepEqual(unselectedState.visibleColumns, ["name"]);
+	unselectedState.destroy();
 });
 
 test("test_page_photo_initializes_only_when_selected_or_visible", async (t) => {

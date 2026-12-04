@@ -664,3 +664,64 @@ test("test_deferred_background_create_does_not_decorate_source_form", async (t) 
 	assert.deepEqual(tracked, [["operation-1", null]]);
 	assert.deepEqual(created, ["<table><tr></tr></table>"]);
 });
+
+test("test_submit_saves_closed_dirty_task_form_via_save_toggle", async (t) => {
+	const { SubmissionManager, request } = await setupSubmissionManager(t);
+	const form = document.body.appendChild(document.createElement("form"));
+	const cleared = [];
+	const updated = [];
+	const closedWidget = {
+		name: "TaskForm",
+		target: form,
+		unsavedState: true,
+		prepareSubmit: async () => true,
+		form: {
+			syncOfflineState: () => false,
+			clearUnsavedState: () => {
+				closedWidget.unsavedState = false;
+				cleared.push(true);
+			},
+		},
+	};
+	const component = {
+		active: null,
+		formData: new FormData(),
+		route: "/tasks/task-1/update",
+		widgets: { TaskForm: closedWidget },
+		async updated(response) {
+			updated.push(response);
+		},
+	};
+	const componentElement = createComponentElement(component);
+	const saveButton = {
+		isConnected: true,
+		closest: (selector) =>
+			selector === "[lp-component]" ? componentElement : null,
+	};
+	const manager = new SubmissionManager({
+		components: {},
+		getComponent: () => component,
+		online: true,
+	});
+	request.put.mock.mockImplementation(async (route, data) => {
+		assert.equal(route, "/tasks/task-1/update");
+		assert.equal(data.get("role"), "save-toggle");
+		return { ok: true, html: "<li></li>" };
+	});
+
+	await manager.submit(
+		createSubmitEvent({
+			detail: {
+				update: true,
+				role: "save-toggle",
+				route: "/tasks/task-1/update",
+			},
+			form: saveButton,
+		}),
+	);
+	await new Promise(setImmediate);
+
+	assert.equal(request.put.mock.callCount(), 1);
+	assert.equal(cleared.length, 1);
+	assert.equal(updated.length, 1);
+});

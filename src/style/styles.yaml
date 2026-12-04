@@ -571,7 +571,7 @@ form:
       intent: form presentation within form table
       surfaces: [frontend]
       hooks: [table-container]
-      css: [src/style/tables.css]
+      css: [src/style/tables.css, src/style/icons.css]
     cell:
       th:
         classes: "w-72 min-w-48 max-w-88 p-3 text-left font-medium whitespace-nowrap"
@@ -734,10 +734,24 @@ home:
     surfaces: [server]
     hooks: [home-generate-button]
     css: [src/style/interaction.css]
-  reportFilter:
-    classes: flex min-h-9 flex-1 items-center justify-center gap-2 rounded-md border border-base-light/50 bg-white px-3 py-1.5 text-sm font-semibold text-base-medium shadow-xs data-[active=true]:border-base-default data-[active=true]:bg-base-bg data-[active=true]:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-dark cursor-pointer
-    intent: independently pressed report category filter with total count
+  reportFilterSeg:
+    classes: lp-report-seg
+    intent: segmented pill track for Plans and Reports category radio choices
     surfaces: [server]
+    hooks: [lp-report-seg]
+    css: [src/style/forms.css]
+  reportFilter:
+    classes: lp-report-seg-option
+    intent: individual segmented pill option wrapping a Plans and Reports category radio input with count
+    surfaces: [server]
+    hooks: [lp-report-seg-option]
+    css: [src/style/forms.css]
+  reportFilterInput:
+    classes: lp-report-sr-input
+    intent: visually hidden radio input inside a Plans and Reports segmented pill
+    surfaces: [server]
+    hooks: [lp-report-sr-input]
+    css: [src/style/forms.css]
   reportList:
     classes: rounded-md bg-white border border-base-light/60 text-base-dark
     intent: report list outline around rows or an empty message, with dividers owned by the rows

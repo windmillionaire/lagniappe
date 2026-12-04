@@ -213,7 +213,9 @@ STYLES = {
 		"component": "flex flex-col gap-4 group",
 		"form": "home-form group/form flex flex-col gap-5 rounded-md bg-kind-bg p-3 sm:p-4 border-2 border-kind-light",
 		"generate": "home-generate-button flex w-full min-w-0 flex-row items-center justify-center gap-2 rounded-md bg-white p-2 px-3 font-semibold text-kind-default shadow-sm sm:grow data-[active=true]:bg-kind-light data-[active=true]:text-kind-dark",
-		"reportFilter": "flex min-h-9 flex-1 items-center justify-center gap-2 rounded-md border border-base-light/50 bg-white px-3 py-1.5 text-sm font-semibold text-base-medium shadow-xs data-[active=true]:border-base-default data-[active=true]:bg-base-bg data-[active=true]:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-dark cursor-pointer",
+		"reportFilterSeg": "lp-report-seg",
+		"reportFilter": "lp-report-seg-option",
+		"reportFilterInput": "lp-report-sr-input",
 		"reportList": "rounded-md bg-white border border-base-light/60 text-base-dark",
 		"reportClear": "flex w-full items-center gap-2 rounded-t-md border-b border-base-light/50 bg-base-bg px-3 py-2 text-left text-sm font-semibold text-delete-default hover:bg-delete-bg focus-visible:outline-2 focus-visible:outline-delete-default",
 		"ingress": {

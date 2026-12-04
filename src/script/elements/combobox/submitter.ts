@@ -179,11 +179,11 @@ export const Submitter = <Base extends ComboboxConstructor>(
 			}
 		}
 
-		deactivate() {
+		deactivate(reason?: string) {
 			this.hidePanel();
 			this.unfocusOption();
 			this.element.dispatchEvent(
-				new CustomEvent("deactivate", { bubbles: true }),
+				new CustomEvent("deactivate", { bubbles: true, detail: { reason } }),
 			);
 			this.element.value = "";
 			this.updatePlaceholder();
@@ -210,6 +210,13 @@ export const Submitter = <Base extends ComboboxConstructor>(
 			this.values.clear();
 			this.focusedIndex = -1;
 			this.element.value = "";
+			if (this.multiple && this.panel) {
+				this.panel
+					.querySelectorAll<HTMLInputElement>("input[type='checkbox']")
+					.forEach((checkbox) => {
+						checkbox.checked = false;
+					});
+			}
 			this.hidePanel();
 			this.updateSelect(!notify);
 		}

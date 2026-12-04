@@ -60,20 +60,24 @@
        data-server-filtered="{{ server_filtered|yesno }}"
        {% if report_total is not none %}data-total-reports="{{ report_total }}"{% endif %}
        class="flex flex-col gap-3">
-    <div role="group" aria-label="Report types" class="flex flex-wrap gap-2">
+    <fieldset class="{{ styles.home.reportFilterSeg }}">
+      <legend class="sr-only">Report types</legend>
       {% for value, label in [("active", "Active"), ("executed", "Executed"), ("answers", "Answers")] %}
-        <button type="button"
-                data-role="report-filter"
-                data-filter="{{ value }}"
-                data-active="{{ (value != 'executed')|yesno }}"
-                aria-pressed="{{ (value != 'executed')|yesno }}"
-                {% if report_counts is not none %}data-total-count="{{ report_counts[value] }}"{% endif %}
-                class="{{ styles.home.reportFilter }}">
+        <label data-role="report-filter"
+               data-filter="{{ value }}"
+               data-active="{{ (value == 'active')|yesno }}"
+               {% if report_counts is not none %}data-total-count="{{ report_counts[value] }}"{% endif %}
+               class="{{ styles.home.reportFilter }}">
+          <input type="radio"
+                 name="report-filter"
+                 value="{{ value }}"
+                 {% if value == 'active' %}checked{% endif %}
+                 class="{{ styles.home.reportFilterInput }}">
           <span>{{ label }}</span>
-          <span data-role="report-count" class="tabular-nums">{{ report_counts[value] if report_counts is not none else 0 }}</span>
-        </button>
+          <span data-role="report-count" class="tabular-nums text-xs opacity-80">{{ report_counts[value] if report_counts is not none else 0 }}</span>
+        </label>
       {% endfor %}
-    </div>
+    </fieldset>
     <p data-role="report-delete-result" role="status" class="text-sm text-base-dark" hidden></p>
     <div class="{{ styles.home.reportList }}">
       {% if not current_user.is_demo_guest %}

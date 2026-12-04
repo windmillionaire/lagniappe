@@ -498,7 +498,7 @@ test("test_table_editor_destroy_releases_fields_listeners_and_pending_work", asy
 	assert.equal(table.target.querySelector("input"), null);
 	assert.deepEqual(
 		remove.mock.calls.map(({ arguments: args }) => args[0]).sort(),
-		["change", "click", "keydown"],
+		["change", "click", "deactivate", "keydown"],
 	);
 	for (const field of fields) assert.equal(field.destroy.mock.callCount(), 1);
 	await editor.init();

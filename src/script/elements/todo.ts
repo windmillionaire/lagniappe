@@ -207,6 +207,7 @@ export class TodoElement extends BaseElement {
 			const input = row.appendChild(document.createElement("input"));
 			input.type = "text";
 			input.autocomplete = "off";
+			input.setAttribute("data-1p-ignore", "");
 			input.dataset.role = "todo-rename-input";
 			input.dataset.index = String(index);
 			input.value = this._renameValue;
@@ -256,6 +257,7 @@ export class TodoElement extends BaseElement {
 		const input = row.appendChild(document.createElement("input"));
 		input.type = "text";
 		input.autocomplete = "off";
+		input.setAttribute("data-1p-ignore", "");
 		input.dataset.role = "todo-draft";
 		input.value = this._draft;
 		input.className = STYLES.form.todo.inlineInput;

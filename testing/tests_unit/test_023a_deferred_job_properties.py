@@ -722,7 +722,7 @@ def test_deferred_job_lock_descriptor_is_browser_safe(monkeypatch):
     monkeypatch.setattr(
         deferred_locks,
         "active_deferred_job_lock",
-        lambda target, scope=AUTOFILL_FORM_LOCK_SCOPE: (lock, job),
+        lambda target, scope=AUTOFILL_FORM_LOCK_SCOPE, **_kwargs: (lock, job),
     )
 
     assert deferred_job_lock_descriptor("target-key") == {

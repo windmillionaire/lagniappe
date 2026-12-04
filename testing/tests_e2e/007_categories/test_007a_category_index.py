@@ -490,6 +490,108 @@ def test_category_index_quick_edit_renders_checkbox_cells(get_admin, get_user):
         expect(checkbox).to_be_checked()
 
 
+def test_category_index_quick_edit_edits_radio_and_select_cells(get_admin, get_user):
+    user = get_admin()
+    page = Pages.test_category_quick_edit_select.get(user)
+    category = page.definition.category.get(user)
+    user.go(category)
+
+    radio_field = "radio-priorityef"
+    single_field = "select-statusgh"
+    multi_field = "select-tagsij12"
+
+    panel = _open_visibility_panel(user, category)
+    for field in (radio_field, single_field, multi_field):
+        toggle = panel.locator(f"input[type='checkbox'][name='{field}']")
+        expect(toggle).to_be_visible()
+        toggle.set_checked(True)
+    user.locate(category.TABLE_VISIBILITY_TOGGLE).click()
+
+    row = user.locate(f"{category.TABLE} tbody tr[data-key='{page.key}']")
+    expect(row).to_be_visible()
+
+    _toggle_quick_edit(category)
+    body = user.locate(category.TABLE_BODY)
+    expect(body).to_have_attribute("data-editing", "true")
+
+    patch_path = f"/pages/{page.key}/patch"
+
+    # Radio renders as a single-select combobox in edit mode, auto-commits on pick,
+    # and clears back to null via the inline clear button.
+    radio_cell = row.locator(f"td[data-column='{radio_field}']")
+    expect(radio_cell).to_have_attribute("data-editable", "true")
+    radio_cell.scroll_into_view_if_needed()
+    radio_cell.click()
+    expect(radio_cell.locator("[lp-select] input[role='combobox']")).to_be_visible()
+    expect(radio_cell.locator("input[type='radio']")).to_have_count(0)
+
+    listbox = user.page.locator("[role='listbox'][data-visible='true']")
+    expect(listbox).to_be_visible()
+    with expect_successful_response(user.page, method="PATCH", path=patch_path):
+        listbox.locator("[role='option']", has_text="High").click()
+    expect(radio_cell).to_have_attribute("data-edit-value", '"high"')
+    expect(radio_cell).to_contain_text("High")
+
+    radio_cell.click()
+    clear_button = radio_cell.locator("[data-role='cell-select-clear']")
+    expect(clear_button).to_be_visible()
+    with expect_successful_response(user.page, method="PATCH", path=patch_path):
+        clear_button.click()
+    expect(radio_cell).to_have_attribute("data-edit-value", "null")
+
+    radio_cell.click()
+    expect(listbox).to_be_visible()
+    with expect_successful_response(user.page, method="PATCH", path=patch_path):
+        listbox.locator("[role='option']", has_text="Medium").click()
+    expect(radio_cell).to_have_attribute("data-edit-value", '"medium"')
+    expect(radio_cell).to_contain_text("Medium")
+
+    # Single select cancels cleanly on Escape and auto-commits on selection.
+    single_cell = row.locator(f"td[data-column='{single_field}']")
+    expect(single_cell).to_have_attribute("data-editable", "true")
+    single_cell.click()
+    expect(listbox).to_be_visible()
+    user.page.keyboard.press("Escape")
+    expect(single_cell.locator("[lp-select]")).to_have_count(0)
+    expect(single_cell).to_have_attribute("data-edit-value", "null")
+
+    single_cell.click()
+    expect(listbox).to_be_visible()
+    with expect_successful_response(user.page, method="PATCH", path=patch_path):
+        listbox.locator("[role='option']", has_text="Draft").click()
+    expect(single_cell).to_have_attribute("data-edit-value", '"draft"')
+    expect(single_cell).to_contain_text("Draft")
+
+    # Multi-select stays open while toggling checkboxes and commits on outside click.
+    multi_cell = row.locator(f"td[data-column='{multi_field}']")
+    expect(multi_cell).to_have_attribute("data-editable", "true")
+    multi_cell.click()
+    expect(listbox).to_be_visible()
+    listbox.locator("[role='option']", has_text="Featured").click()
+    expect(listbox).to_be_visible()
+    listbox.locator("[role='option']", has_text="New").click()
+    expect(listbox).to_be_visible()
+
+    with expect_successful_response(user.page, method="PATCH", path=patch_path):
+        user.locate("[data-nav='view'] [data-role='title']").click()
+    expect(multi_cell).to_have_attribute("data-edit-value", '["featured","new"]')
+    expect(multi_cell).to_contain_text("Featured")
+    expect(multi_cell).to_contain_text("New")
+
+    # Verify all three selections persisted across reload.
+    user.reload(category)
+    reloaded_row = user.locate(f"{category.TABLE} tbody tr[data-key='{page.key}']")
+    expect(reloaded_row.locator(f"td[data-column='{radio_field}']")).to_contain_text(
+        "Medium"
+    )
+    expect(reloaded_row.locator(f"td[data-column='{single_field}']")).to_contain_text(
+        "Draft"
+    )
+    reloaded_multi = reloaded_row.locator(f"td[data-column='{multi_field}']")
+    expect(reloaded_multi).to_contain_text("Featured")
+    expect(reloaded_multi).to_contain_text("New")
+
+
 # @template cell.html::table_cell
 # @template controls.html::expand
 def test_category_index_expands_table_submission_cell(get_admin, get_user):

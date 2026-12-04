@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, cast
 from thefuzz import process
 
 from ..definitions import FieldType, FilterOptions, Ordering
+from ..exceptions import ValidationError
 from ..mixins import AIMixin, ColumnMixin, FilterMixin
 from .base_schema import SchemaProperty, SchemaSource
 
@@ -69,6 +70,44 @@ class CategoricalElement(ColumnMixin, AIMixin, FilterMixin, SchemaProperty[str |
 
     # Column Attributes
     _ordering = Ordering.CATEGORICAL
+    _editable = True
+
+    # Form Attributes
+    def validate_submission(self, value: object) -> None:
+        """Validate browser-submitted option value(s) against schema choices."""
+        if value in (None, "", []):
+            self._value = None
+            return
+
+        if self.multiple:
+            raw_values = [value] if isinstance(value, str) else value
+            if not isinstance(raw_values, list):
+                raise ValidationError(f"Invalid option for '{self.label}'.")
+            normalized: list[str] = []
+            seen: set[str] = set()
+            for item in raw_values:
+                if item in (None, ""):
+                    continue
+                if not isinstance(item, str) or item not in self.choices:
+                    raise ValidationError(f"Invalid option for '{self.label}'.")
+                if item not in seen:
+                    seen.add(item)
+                    normalized.append(item)
+            self.value = normalized or None
+            return
+
+        if isinstance(value, list):
+            filtered = [item for item in value if item not in (None, "")]
+            if not filtered:
+                self._value = None
+                return
+            if len(filtered) != 1:
+                raise ValidationError(f"Invalid option for '{self.label}'.")
+            value = filtered[0]
+
+        if not isinstance(value, str) or value not in self.choices:
+            raise ValidationError(f"Invalid option for '{self.label}'.")
+        self.value = value
 
     @property
     def sort_value(self) -> dict[str, str] | None:

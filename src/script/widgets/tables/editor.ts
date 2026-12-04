@@ -48,6 +48,10 @@ interface CellEdit {
 		| (Pick<BaseElement, "schema" | "destroy"> & {
 				changed?(value: unknown): boolean;
 				readonly value?: unknown;
+				combobox?: {
+					showPanel(): Promise<boolean>;
+					panelOpen?: boolean;
+				} | null;
 		  })
 		| null;
 	editor: CellEditor | null;
@@ -100,6 +104,7 @@ export class TableEditor {
 	declare _listenerTarget: HTMLElement | null;
 	declare _onClick: (event: MouseEvent) => void;
 	declare _onChange: (event: Event) => void;
+	declare _onDeactivate: (event: Event) => void;
 	declare _onKeydown: (event: KeyboardEvent) => void;
 
 	constructor(attributes: TableEditorAttributes) {
@@ -131,6 +136,8 @@ export class TableEditor {
 		this._listenerTarget = null;
 		this._onClick = (event) => void this._click(event).catch(captureError);
 		this._onChange = (event) => void this._change(event).catch(captureError);
+		this._onDeactivate = (event) =>
+			void this._deactivate(event).catch(captureError);
 		this._onKeydown = (event) => void this._keydown(event).catch(captureError);
 	}
 
@@ -149,6 +156,7 @@ export class TableEditor {
 
 		this._listenerTarget.addEventListener("click", this._onClick);
 		this._listenerTarget.addEventListener("change", this._onChange);
+		this._listenerTarget.addEventListener("deactivate", this._onDeactivate);
 		this._listenerTarget.addEventListener("keydown", this._onKeydown);
 	}
 
@@ -320,6 +328,15 @@ export class TableEditor {
 
 	_isCheckboxCell(cell: Cell) {
 		return this._schema(cell)?.type === "checkbox";
+	}
+
+	_isSingleSelectCell(cell: Cell) {
+		const schema = this._schema(cell);
+		return Boolean(
+			schema &&
+				(schema.type === "radio" ||
+					(schema.type === "select" && !schema.multiple)),
+		);
 	}
 
 	_changed(edit: CellEdit) {
@@ -559,7 +576,13 @@ export class TableEditor {
 		if (!this.visible) return;
 
 		const cell = this._editableCell(e.target);
-		if (!cell || !this._isCheckboxCell(cell)) return;
+		if (!cell) return;
+		if (this.activeEdit?.cell === cell && this._isSingleSelectCell(cell)) {
+			e.stopPropagation();
+			await this._commit(cell);
+			return;
+		}
+		if (!this._isCheckboxCell(cell)) return;
 		if (this._isDirectCompletedCell(cell)) return;
 
 		e.stopPropagation();
@@ -582,6 +605,23 @@ export class TableEditor {
 		if (this._canEdit(cell) && this.checkboxEdits.get(cell) === edit) {
 			await this._commitCheckbox(cell);
 		}
+	}
+
+	async _deactivate(e: Event) {
+		if (!this.visible || !this.activeEdit) return;
+		const cell = this._editableCell(e.target);
+		if (!cell || this.activeEdit.cell !== cell) return;
+		const reason =
+			e instanceof CustomEvent
+				? (e.detail as { reason?: string } | null)?.reason
+				: undefined;
+		if (reason === "escape") {
+			this._openLifecycle.invalidate();
+			this._releaseEdit(this._preparedOpen);
+			this._cancel(cell);
+			return;
+		}
+		await this._commit(cell);
 	}
 
 	async _open(cell: Cell) {
@@ -642,6 +682,8 @@ export class TableEditor {
 				this._canEdit(cell)
 			) {
 				this._control(editor)?.focus({ preventScroll: true });
+				const combobox = edit.element?.combobox;
+				if (combobox) void combobox.showPanel();
 			}
 		} finally {
 			if (!edit) element.destroy();
@@ -655,6 +697,13 @@ export class TableEditor {
 
 		const { cell } = this.activeEdit;
 		if (!(e.target instanceof Node) || !cell.contains(e.target)) return;
+		if (
+			e.key === "Enter" &&
+			e.target instanceof Element &&
+			e.target.closest("button")
+		) {
+			return;
+		}
 
 		e.preventDefault();
 		e.stopPropagation();
@@ -1010,6 +1059,7 @@ export class TableEditor {
 		this._checkboxLifecycle.destroy();
 		this._listenerTarget?.removeEventListener("click", this._onClick);
 		this._listenerTarget?.removeEventListener("change", this._onChange);
+		this._listenerTarget?.removeEventListener("deactivate", this._onDeactivate);
 		this._listenerTarget?.removeEventListener("keydown", this._onKeydown);
 		this._listenerTarget = null;
 		for (const cell of this._saves.keys()) this._unlockCell(cell);

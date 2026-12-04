@@ -416,19 +416,33 @@ def test_adding_form_from_chip_and_editing_chips_preserves_open_task_form(get_ad
     task_form = task.task_form
     save_toggle = task.element.locator("[data-role='save-toggle']")
     expect(save_toggle).to_have_attribute("data-saved", "true")
+    expect(save_toggle).to_be_hidden()
 
     task_value = "Saved alongside chip edit"
     task_form.locator("[name='input-textab12']").fill(task_value)
     user.page.keyboard.press("Tab")
-    expect(save_toggle).to_be_visible()
     expect(save_toggle).to_have_attribute("data-saved", "false")
+    expect(save_toggle).to_be_hidden()
+
+    # Closing the form with unsaved edits surfaces the compact Save action on the row.
+    task.element.locator("[data-role='controls'] [lp-control='close']").click()
+    expect(task_form).to_be_hidden()
+    expect(save_toggle).to_be_visible()
+
+    # Reopening the form hides the header Save action while preserving unsaved input.
+    task.element.locator("[data-role='form-chip']").click()
+    expect(task_form).to_be_visible()
+    expect(save_toggle).to_be_hidden()
 
     # Renaming the task while TaskForm is open preserves unsaved form answers.
     updated_name = "Task Renamed While Form Open"
     task.rename(updated_name)
     expect(task_form).to_be_visible()
     expect(task_form.locator("[name='input-textab12']")).to_have_value(task_value)
-    expect(task.element.locator("[data-role='save-toggle']")).to_be_visible()
+    expect(task.element.locator("[data-role='save-toggle']")).to_have_attribute(
+        "data-saved", "false"
+    )
+    expect(task.element.locator("[data-role='save-toggle']")).to_be_hidden()
 
     with expect_successful_response(
         user.page,
@@ -438,13 +452,43 @@ def test_adding_form_from_chip_and_editing_chips_preserves_open_task_form(get_ad
     ):
         SpinnerButtons.UPDATE.click(task_form)
     assert SpinnerButtons.UPDATE_SUCCESS.successful(task_form)
+    expect(task.element.locator("[data-role='save-toggle']")).to_be_hidden()
+
+    # Editing, closing without clicking Update, and saving from the collapsed-row
+    # Save button persists the form, shows Saved, and auto-hides the notice.
+    collapsed_value = "Saved from collapsed task row"
+    text_field = task_form.locator("[id^='input-textab12'].form-element")
+    if text_field.get_attribute("data-mode") == "read":
+        text_field.click()
+    text_input = task_form.locator("[name='input-textab12']")
+    text_input.fill(collapsed_value)
+    user.page.keyboard.press("Tab")
+    expect(task.element.locator("[data-role='save-toggle']")).to_be_hidden()
+
+    task.element.locator("[data-role='controls'] [lp-control='close']").click()
+    expect(task_form).to_be_hidden()
+    collapsed_save = task.element.locator("[data-role='save-toggle']")
+    expect(collapsed_save).to_have_attribute("data-saved", "false")
+    expect(collapsed_save).to_be_visible()
+
+    with expect_successful_response(
+        user.page,
+        method="PUT",
+        path=f"/tasks/{task.key}/update",
+        entity_key=task.key,
+    ):
+        collapsed_save.click()
+
+    saved_notice = task.element.locator("[data-role='save-toggle']")
+    expect(saved_notice).to_have_attribute("data-saved", "true")
+    expect(saved_notice).to_be_hidden()
 
     user.reload()
     task.wait_for_load()
     expect(task.element.locator("[data-role='title']")).to_contain_text(updated_name)
     reloaded_task_form = task.task_form
     expect(reloaded_task_form.locator("[name='input-textab12']")).to_have_value(
-        task_value
+        collapsed_value
     )
 
 

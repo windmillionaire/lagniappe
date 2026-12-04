@@ -82,6 +82,8 @@
         <input id="form-name-input"
                type="text"
                value="{{ form.name }}"
+               autocomplete="off"
+               data-1p-ignore
                data-visible="false"
                class="{{ styles.builder.name }}" />
         {% if can_copy_form or can_delete_form %}

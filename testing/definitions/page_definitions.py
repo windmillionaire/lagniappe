@@ -105,6 +105,11 @@ selection_types_page = PageDefinition(
     category=Categories.test_selection_types_submission,
 )
 
+category_quick_edit_select_page = PageDefinition(
+    name="Category Quick Edit Select Page",
+    category=Categories.test_selection_types_submission,
+)
+
 link_external_page = PageDefinition(
     name="External Link Page",
     category=Categories.test_link_external_submission,

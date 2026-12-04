@@ -389,6 +389,8 @@ export default class AutomationView extends Entity {
 		const input = document.createElement("input");
 		input.type = "text";
 		input.name = "name";
+		input.autocomplete = "off";
+		input.setAttribute("data-1p-ignore", "");
 		input.maxLength = 100;
 		input.value = originalName;
 		input.setAttribute("aria-label", "Automation name");

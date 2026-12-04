@@ -71,6 +71,8 @@ export function startProjectRename(view: ProjectHeaderView) {
 	const input = document.createElement("input");
 	input.type = "text";
 	input.name = "name";
+	input.autocomplete = "off";
+	input.setAttribute("data-1p-ignore", "");
 	input.value = originalName;
 	input.setAttribute("aria-label", "Project name");
 	input.className = STYLES.page.rename.input;

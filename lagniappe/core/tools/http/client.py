@@ -21,7 +21,6 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 from PIL import Image
 import requests
 from requests.adapters import HTTPAdapter
-from urllib3.exceptions import ProtocolError
 
 from .models import (
     MAX_URL_BYTES,
@@ -609,7 +608,10 @@ def _is_stale_keepalive_error(error: BaseException) -> bool:
         seen.add(ident)
         if isinstance(
             current,
-            (RemoteDisconnected, ProtocolError, ConnectionResetError, BrokenPipeError),
+            (RemoteDisconnected, ConnectionResetError, BrokenPipeError),
+        ) or (
+            type(current).__name__ == "ProtocolError"
+            and type(current).__module__.startswith("urllib3.")
         ):
             return True
         for arg in getattr(current, "args", ()):

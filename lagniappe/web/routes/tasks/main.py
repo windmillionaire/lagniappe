@@ -564,6 +564,7 @@ def update(
             task.form_submission(request, actor=current_user)
         except exceptions.ValidationError as error:
             return responses.error(str(error))
+        task.updated = True
 
     if update_data is not None:
         try:
