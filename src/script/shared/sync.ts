@@ -255,6 +255,7 @@ export class SyncManager {
 			this._subscribe(widget, { force: true });
 			const results = await this.view.PollingCoordinator?.trigger(
 				`document:${widget.syncId}`,
+				{ bypassPing: true },
 			);
 			const result = results?.find(
 				(result): result is PollResult<"document"> =>

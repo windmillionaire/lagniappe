@@ -116,6 +116,7 @@ export class PollingCoordinator {
 	declare activeIds: Set<string>;
 	declare inflight: Promise<RequestResult<PollResponse> | undefined> | null;
 	declare followup: boolean;
+	declare bypassPingPending: boolean;
 	declare queuedIds: Set<string>;
 	declare destroyed: boolean;
 	declare blurredUntil: number | null;
@@ -135,6 +136,7 @@ export class PollingCoordinator {
 		this.activeIds = new Set();
 		this.inflight = null;
 		this.followup = false;
+		this.bypassPingPending = false;
 		this.queuedIds = new Set();
 		this.destroyed = false;
 		this.blurredUntil = null;
@@ -356,8 +358,9 @@ export class PollingCoordinator {
 
 	trigger(
 		ids: string | string[] | null = null,
-		{ fresh = false } = {},
+		{ fresh = false, bypassPing = false } = {},
 	): Promise<PollResult[]> {
+		if (bypassPing) this.bypassPingPending = true;
 		const requested =
 			ids === null
 				? new Set(this.subscriptions.keys())
@@ -625,6 +628,8 @@ export class PollingCoordinator {
 		const results: PollResult[] = [];
 		let seededNotification = false;
 		try {
+			const bypassPing = this.bypassPingPending;
+			this.bypassPingPending = false;
 			due = this._due();
 			const notificationOnly =
 				!this.view.hidden &&
@@ -637,7 +642,7 @@ export class PollingCoordinator {
 			}
 			const hooks = new Set(due.map(({ beforePoll }) => beforePoll));
 			for (const hook of hooks) if (hook) await hook();
-			await window.__PING_PENDING__;
+			if (!bypassPing) await window.__PING_PENDING__;
 			if (this.destroyed || !this.view.online) return [];
 			const notificationState = this._notificationRequest();
 			due = due.filter(
@@ -663,7 +668,7 @@ export class PollingCoordinator {
 			seededNotification = notificationState?.seed === true;
 			if (seededNotification) this.notificationSeedActive = true;
 			this.inflight = request.post<PollResponse>(ENDPOINTS.poll, body, {
-				priority: "low",
+				priority: bypassPing ? "high" : "low",
 				replaceErrorPage: false,
 			});
 			const response = await this.inflight;
