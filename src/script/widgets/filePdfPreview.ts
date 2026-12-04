@@ -235,7 +235,7 @@ export class PDFPreview {
 		toolbar.dataset.role = "toolbar";
 		toolbar.dataset.visible = "false";
 		toolbar.className =
-			"group/toolbar z-40 border-b sm:border-t border-base-light/50 bg-base-bg p-4 sm:px-6";
+			"group/toolbar z-40 border-b border-base-light/50 bg-base-bg p-4 sm:px-6";
 
 		const tools = document.createElement("div");
 		tools.className = STYLES.editor.toolbar.tools;

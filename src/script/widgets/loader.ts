@@ -193,8 +193,11 @@ export async function loadWidget(
 
 	if (widget.init) await widget.init();
 
+	let hasReconciled = false;
+
 	widget.enable = () => {
-		widget.modified = widget.modified || widget.visible !== true;
+		widget.modified =
+			widget.modified || !hasReconciled || widget.visible !== true;
 		widget.visible = true;
 	};
 
@@ -217,6 +220,7 @@ export async function loadWidget(
 
 		if (!widget.modified) return;
 		widget.modified = false;
+		if (!silent) hasReconciled = true;
 
 		if (widget.postreconcile && !silent) {
 			const result = widget.postreconcile();
