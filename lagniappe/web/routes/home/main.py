@@ -6,6 +6,8 @@ if TYPE_CHECKING:
     from flask.typing import ResponseReturnValue
     from lagniappe.core.entities.note import NoteCreation
 
+import json
+
 from flask import abort, request, g, make_response
 
 from flask_login import current_user
@@ -226,6 +228,76 @@ def delete_activity(key: str) -> ResponseReturnValue:
         Entities.delete(activity)
 
     return responses.ok()
+
+
+WORKSPACE_PREFETCH_EAGERNESS = "moderate"
+
+
+def workspace_speculation_rules(eagerness: str = WORKSPACE_PREFETCH_EAGERNESS) -> dict[str, object]:
+    """Return a prefetch-only Speculation Rules document for authenticated workspace navigation."""
+    return {
+        "tag": "workspace-nav-prefetch",
+        "prefetch": [
+            {
+                "where": {
+                    "and": [
+                        {
+                            "or": [
+                                {"href_matches": "/"},
+                                {"href_matches": "/pages/*"},
+                                {"href_matches": "/projects/*"},
+                                {"href_matches": "/categories/*"},
+                                {"href_matches": "/tasks/*"},
+                                {"href_matches": "/forms/*"},
+                                {"href_matches": "/users/index"},
+                                {"href_matches": "/messages/"},
+                                {"href_matches": "/messages/*"},
+                                {"href_matches": "/files/*"},
+                                {"href_matches": "/tools/reports/*"},
+                                {"href_matches": "/automations/*"},
+                                {"href_matches": "/manual"},
+                                {"href_matches": "/manual/*"},
+                            ]
+                        },
+                        {"not": {"href_matches": "/l"}},
+                        {"not": {"href_matches": "/l/*"}},
+                        {"not": {"href_matches": "/api"}},
+                        {"not": {"href_matches": "/api/*"}},
+                        {"not": {"href_matches": "/oauth"}},
+                        {"not": {"href_matches": "/oauth/*"}},
+                        {"not": {"href_matches": "/users/logout"}},
+                        {"not": {"href_matches": "/users/logout/*"}},
+                        {"not": {"href_matches": "/users/login"}},
+                        {"not": {"href_matches": "/users/login/*"}},
+                        {"not": {"href_matches": "/users/agent-login"}},
+                        {"not": {"href_matches": "/users/agent-login/*"}},
+                        {"not": {"href_matches": "/files/download/*"}},
+                        {"not": {"href_matches": "/files/preview/*"}},
+                        {"not": {"href_matches": "/files/*/download"}},
+                        {"not": {"href_matches": "/files/*/preview"}},
+                        {"not": {"href_matches": "/files/*/artifact"}},
+                        {"not": {"selector_matches": "[download]"}},
+                        {"not": {"selector_matches": "[rel~=nofollow]"}},
+                        {"not": {"selector_matches": "[target=_blank]"}},
+                        {"not": {"selector_matches": "[data-no-prefetch]"}},
+                    ]
+                },
+                "eagerness": eagerness,
+            }
+        ],
+    }
+
+
+@internal.route("/speculation-rules.json")
+def speculation_rules() -> ResponseReturnValue:
+    """Serve the static prefetch-only Speculation Rules ruleset."""
+    response = make_response(
+        json.dumps(workspace_speculation_rules(), separators=(",", ":")),
+        200,
+    )
+    response.mimetype = "application/speculationrules+json"
+    response.headers["Cache-Control"] = "public, max-age=3600"
+    return response
 
 
 @internal.route("/toggle-star/<key>", methods=["PATCH"])

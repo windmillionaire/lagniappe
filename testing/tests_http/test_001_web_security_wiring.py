@@ -938,3 +938,82 @@ def test_remote_mcp_envelope_rate_limit_allows_shared_broker_headroom(monkeypatc
         ("agent-api-general", *api_http.GENERAL_RATE_LIMIT),
     ]
     assert api_http.REMOTE_MCP_ENVELOPE_RATE_LIMIT[0] > api_http.GENERAL_RATE_LIMIT[0]
+
+
+def test_speculation_rules_header_endpoint_and_prefetch_activity_guard(monkeypatch):
+    from flask import g
+    from lagniappe.core.tools import cache as core_cache
+    from lagniappe.core.tools.email.notifications import presence
+
+    rules_resp = _open_request("GET", "/l/speculation-rules.json")
+    assert rules_resp.status_code == 200
+    assert rules_resp.mimetype == "application/speculationrules+json"
+    assert rules_resp.headers["Cache-Control"] == "public, max-age=3600"
+    payload = rules_resp.get_json(force=True)
+    assert payload["tag"] == "workspace-nav-prefetch"
+    assert "prerender" not in payload
+    assert len(payload["prefetch"]) == 1
+    assert payload["prefetch"][0]["eagerness"] in {"conservative", "moderate"}
+    clauses = payload["prefetch"][0]["where"]["and"]
+    assert {"not": {"href_matches": "/users/logout"}} in clauses
+    assert {"not": {"href_matches": "/l/*"}} in clauses
+    assert {"not": {"selector_matches": "[download]"}} in clauses
+
+    activity_calls: list[str] = []
+    notif_reads: list[str] = []
+    monkeypatch.setattr(presence, "record_site_activity", lambda key: activity_calls.append(key))
+    monkeypatch.setattr(
+        core_cache,
+        "take_recorded_notification_state",
+        lambda key: (notif_reads.append(key), None)[1],
+    )
+
+    # Authenticated HTML GET emits Speculation-Rules and records normal activity.
+    with app.test_request_context("/pages/sample", method="GET"):
+        session["_user_id"] = "user-1"
+        session[CONFIG.LOGIN_USER_KEY] = "user-key-1"
+        html_resp = app.process_response(
+            app.make_response(("<html></html>", 200, {"Content-Type": "text/html"}))
+        )
+    assert html_resp.headers["Speculation-Rules"] == f'"/l/speculation-rules.json?v={CONFIG.BUILD_ID}"'
+    assert activity_calls == ["user-key-1"]
+    assert notif_reads == ["user-key-1"]
+
+    # Sec-Purpose: prefetch skips both site activity and notification-state consumption.
+    activity_calls.clear()
+    notif_reads.clear()
+    with app.test_request_context(
+        "/pages/sample", method="GET", headers={"Sec-Purpose": "prefetch"}
+    ):
+        session["_user_id"] = "user-1"
+        session[CONFIG.LOGIN_USER_KEY] = "user-key-1"
+        prefetch_resp = app.process_response(
+            app.make_response(("<html></html>", 200, {"Content-Type": "text/html"}))
+        )
+    assert prefetch_resp.status_code == 200
+    assert activity_calls == []
+    assert notif_reads == []
+
+    # Anonymous HTML, NO_CACHE HTML, and JSON responses do not emit Speculation-Rules.
+    with app.test_request_context("/public", method="GET"):
+        anon_resp = app.process_response(
+            app.make_response(("<html></html>", 200, {"Content-Type": "text/html"}))
+        )
+    assert "Speculation-Rules" not in anon_resp.headers
+
+    with app.test_request_context("/pages/sample", method="GET"):
+        session["_user_id"] = "user-1"
+        session[CONFIG.LOGIN_USER_KEY] = "user-key-1"
+        g.NO_CACHE = True
+        no_cache_resp = app.process_response(
+            app.make_response(("<html></html>", 200, {"Content-Type": "text/html"}))
+        )
+    assert "Speculation-Rules" not in no_cache_resp.headers
+
+    with app.test_request_context("/l/poll", method="GET"):
+        session["_user_id"] = "user-1"
+        session[CONFIG.LOGIN_USER_KEY] = "user-key-1"
+        json_resp = app.process_response(
+            app.make_response(("{}", 200, {"Content-Type": "application/json"}))
+        )
+    assert "Speculation-Rules" not in json_resp.headers
