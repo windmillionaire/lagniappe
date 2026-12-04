@@ -1,11 +1,12 @@
 """Public-page discovery, document-image, and social metadata services."""
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 import re
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
+    from google.cloud.datastore import Entity as DatastoreEntity, Key
     from lagniappe import Config
     from ..files.html import SafeHTML
     from lagniappe.core.entities.file import File
@@ -59,13 +60,22 @@ class DocumentImage:
     extension: str | None
 
 
-def runtime_settings(config: Config = CONFIG) -> dict[str, bool]:
+def runtime_settings(
+    config: Config = CONFIG,
+    *,
+    records: Mapping[Key, DatastoreEntity] | None = None,
+    context_keys: Collection[Key] | None = None,
+) -> dict[str, bool]:
     """Read live site discovery settings, falling back to deployed config."""
     fallback = {
         "PUBLIC_PAGE_INDEXING": getattr(config, "PUBLIC_PAGE_INDEXING", False)
     }
     try:
-        stored = site_database.public_pages()
+        public_key = site_database.key("public_pages")
+        if records is not None and context_keys is not None and public_key in context_keys:
+            stored = records.get(public_key)
+        else:
+            stored = site_database.public_pages()
         return normalize_public_page_settings(stored, current_settings=fallback)
     except Exception as error:
         capture(error, context={"operation": "public-page-settings-read"})

@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, TypedDict
 
 if TYPE_CHECKING:
     from flask.typing import ResponseReturnValue
+    from google.cloud.datastore import Key
     from lagniappe.core.entities import types as models
     from lagniappe.web.auth import EntityContext
     from typing import Unpack
@@ -17,6 +18,12 @@ from flask import abort, jsonify, request
 from lagniappe.core.entities import Entities
 from lagniappe.core.tools import filters
 from lagniappe.core.tools.ai import project as ai_project
+from lagniappe.core.tools.database import utility as database_utility
+from lagniappe.core.tools.deferred_jobs.locks import (
+    DOCUMENT_AI_LOCK_SCOPE,
+    deferred_job_lock_key,
+)
+from lagniappe.core.tools.polling.projections import channel_paths
 from lagniappe.core.definitions import (
     AI,
     Action,
@@ -31,13 +38,30 @@ from lagniappe.web import responses
 from . import projects
 
 
+def _project_view_context_keys() -> tuple[Key, ...]:
+    """Preload deterministic Project document-AI lock and tasks revision in auth batch."""
+    key = (request.view_args or {}).get("key")
+    keys: list[Key] = []
+    if isinstance(key, str) and key:
+        lock_key = deferred_job_lock_key(key, DOCUMENT_AI_LOCK_SCOPE)
+        if lock_key is not None:
+            keys.append(lock_key)
+    keys.extend(database_utility.site_fingerprint_keys(channel_paths("tasks")).values())
+    return tuple(dict.fromkeys(keys))
+
+
 def _project_view_fingerprint(project, _user):
     doc_ai = deferred_document_ai.document_ai_fingerprint(project)
     return f"{project.fingerprint}:{doc_ai}" if doc_ai else project.fingerprint
 
 
 @projects.route("/<key>", methods=["GET"])
-@permission(Resource.PROJECT, Action.VIEW, fingerprint=_project_view_fingerprint)
+@permission(
+    Resource.PROJECT,
+    Action.VIEW,
+    fingerprint=_project_view_fingerprint,
+    context_keys=_project_view_context_keys,
+)
 def view(
     key: str, **kwargs: Unpack[EntityContext[models.Project]]
 ) -> ResponseReturnValue:

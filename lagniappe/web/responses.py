@@ -56,6 +56,7 @@ from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.database import utility as database_utility
 from lagniappe.core.tools import cache
 from lagniappe.core.tools.polling.projections import (
+    channel_paths,
     channel_revision,
     channel_revisions,
     render_operation_statuses,
@@ -414,9 +415,10 @@ def _public_page_settings_context(page):
                 key=lambda category: category.name.casefold(),
             )
         ],
-        "site_indexing": public_pages.runtime_settings()[
-            "PUBLIC_PAGE_INDEXING"
-        ],
+        "site_indexing": public_pages.runtime_settings(
+            records=g.get("request_context_records"),
+            context_keys=g.get("request_context_keys"),
+        )["PUBLIC_PAGE_INDEXING"],
         "site_image": f"/images/logo-512x512.png?v={CONFIG.BUILD_ID}",
     }
 
@@ -556,13 +558,31 @@ def project_view(project: models.Project) -> tuple[str, int]:
     document_ai_operation = active_document_ai(
         project, auth.authenticated_user() if current_user.is_authenticated else None
     )
+    records = g.get("request_context_records")
+    context_keys = g.get("request_context_keys")
+    task_paths = channel_paths("tasks")
+    task_keys = database_utility.site_fingerprint_keys(task_paths)
+    use_preloaded_tasks = (
+        records is not None
+        and context_keys is not None
+        and all(key in context_keys for key in task_keys.values())
+    )
+    poll_revision = channel_revisions(
+        ("tasks",),
+        auth.authenticated_user(),
+        fingerprint_loader=(
+            (lambda paths: database_utility.site_fingerprints(paths, records=records))
+            if use_preloaded_tasks
+            else None
+        ),
+    )["tasks"]
     return (
         render_template(
             "projects/project.html",
             project=project,
             tasks_index=tasks_index,
             poll_channel="tasks",
-            poll_revision=channel_revisions(("tasks",), auth.authenticated_user())["tasks"],
+            poll_revision=poll_revision,
             entity_revision=project.fingerprint,
             document_ai_operation=document_ai_operation,
         ),
@@ -612,9 +632,10 @@ def _public_file_settings_context(file: models.File) -> dict[str, object]:
                 key=lambda category: (category.name or "").casefold(),
             )
         ],
-        "site_indexing": public_pages.runtime_settings()[
-            "PUBLIC_PAGE_INDEXING"
-        ],
+        "site_indexing": public_pages.runtime_settings(
+            records=g.get("request_context_records"),
+            context_keys=g.get("request_context_keys"),
+        )["PUBLIC_PAGE_INDEXING"],
         "site_image": f"/images/logo-512x512.png?v={CONFIG.BUILD_ID}",
     }
 

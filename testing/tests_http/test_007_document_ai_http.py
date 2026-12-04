@@ -341,3 +341,82 @@ def test_sync_batches_auth_context_and_skips_fresh_document_on_uncontended_delta
         assert response.status_code == 422
     assert fresh_calls == []
     assert apply_calls == []
+
+
+@pytest.mark.http
+def test_preloaded_page_and_project_context_keys_skip_extra_datastore_reads(
+    monkeypatch,
+):
+    from flask import g
+    from google.cloud import datastore
+    from lagniappe.core.tools.database import site as site_database
+    from lagniappe.core.tools.deferred_jobs import locks as job_locks
+    from lagniappe.core.tools.site import public_pages
+    from lagniappe.web import ai_display, app, deferred_autofill, deferred_document_ai
+
+    monkeypatch.setattr(
+        site_database,
+        "key",
+        lambda name: datastore.Key("Site", name, project="test-project"),
+    )
+    monkeypatch.setattr(
+        job_locks.database_utility,
+        "create_named_key",
+        lambda kind, name: datastore.Key(kind, name, project="test-project"),
+    )
+
+    form_key = datastore.Key("Form", 123, project="test-project")
+    loaded_form = SimpleNamespace(key=form_key, db={})
+    page = SimpleNamespace(
+        urlsafe_key="page-batch-1",
+        entity_kind="page",
+        db={"form": form_key},
+        properties=SimpleNamespace(form=SimpleNamespace(is_set=True, value=loaded_form)),
+    )
+    doc_lock_key = job_locks.deferred_job_lock_key(page, job_locks.DOCUMENT_AI_LOCK_SCOPE)
+    af_lock_key = job_locks.deferred_job_lock_key(page, job_locks.AUTOFILL_FORM_LOCK_SCOPE)
+    ai_key = site_database.key("ai")
+    pub_key = site_database.key("public_pages")
+
+    fetch_calls = []
+
+    def tracking_fetch(*identifiers, request):
+        fetch_calls.append(identifiers)
+        return []
+
+    monkeypatch.setattr(job_locks.Entities, "fetch", tracking_fetch)
+    monkeypatch.setattr(
+        site_database,
+        "public_pages",
+        lambda: pytest.fail("public_pages() should use preloaded request_context_records"),
+    )
+    monkeypatch.setattr(
+        ai_display,
+        "site_auto_execute_enabled",
+        lambda: pytest.fail("site_auto_execute_enabled() should use preloaded request_context_records"),
+    )
+
+    with app.test_request_context("/pages/page-batch-1", method="GET"):
+        g.request_context_keys = frozenset({doc_lock_key, af_lock_key, ai_key, pub_key})
+        g.request_context_records = {
+            ai_key: {"AI_AUTO_EXECUTE": True},
+            pub_key: {"PUBLIC_PAGE_INDEXING": True},
+        }
+        assert deferred_document_ai.document_ai_fingerprint(page) == ""
+        assert deferred_autofill.active_lock(page) is None
+        assert ai_display.auto_execute_site_enabled() is True
+        assert public_pages.runtime_settings(
+            records=g.request_context_records, context_keys=g.request_context_keys
+        )["PUBLIC_PAGE_INDEXING"] is True
+
+    assert fetch_calls == []
+
+    # When request_context_keys is cleared (e.g. POST or stale-session fallback), live lookup runs
+    with app.test_request_context("/pages/page-batch-1", method="POST"):
+        g.request_context_keys = frozenset({doc_lock_key, af_lock_key})
+        g.request_context_records = {}
+        assert deferred_autofill.active_lock(page) is None
+
+    assert len(fetch_calls) == 1
+    assert af_lock_key in fetch_calls[0]
+    assert form_key in fetch_calls[0]

@@ -18,7 +18,7 @@ import hashlib
 import json
 from uuid import uuid4
 
-from flask import abort, g, request, url_for
+from flask import abort, g, has_request_context, request, url_for
 from collections.abc import Mapping
 from lagniappe.web.auth import authenticated_user
 
@@ -46,6 +46,17 @@ from lagniappe.web import direct_uploads, responses
 
 def active_lock(entity: Entity) -> dict[str, object] | None:
     """Return the browser-safe active autofill descriptor for ``entity``."""
+    preloaded_keys = (
+        g.get("request_context_keys")
+        if has_request_context() and request.method == "GET"
+        else None
+    )
+    if preloaded_keys is not None:
+        return deferred_job_lock_descriptor(
+            entity,
+            preloaded_records=g.get("request_context_records"),
+            preloaded_keys=preloaded_keys,
+        )
     return deferred_job_lock_descriptor(entity)
 
 

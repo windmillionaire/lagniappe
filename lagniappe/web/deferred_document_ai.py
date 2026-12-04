@@ -11,7 +11,7 @@ if TYPE_CHECKING:
 
 from uuid import uuid4
 
-from flask import g, has_request_context, url_for
+from flask import g, has_request_context, request, url_for
 
 from lagniappe.core import exceptions
 from lagniappe.core.definitions import Action, DeferredJobSpec, DeferredJobType
@@ -43,7 +43,18 @@ def _active_lock(entity: Entity):
     cache = g.setdefault("_document_ai_locks", {})
     cache_key = entity.urlsafe_key
     if cache_key not in cache:
-        cache[cache_key] = active_deferred_job_lock(entity, scope=DOCUMENT_AI_LOCK_SCOPE)
+        preloaded_keys = g.get("request_context_keys") if request.method == "GET" else None
+        if preloaded_keys is not None:
+            cache[cache_key] = active_deferred_job_lock(
+                entity,
+                scope=DOCUMENT_AI_LOCK_SCOPE,
+                preloaded_records=g.get("request_context_records"),
+                preloaded_keys=preloaded_keys,
+            )
+        else:
+            cache[cache_key] = active_deferred_job_lock(
+                entity, scope=DOCUMENT_AI_LOCK_SCOPE
+            )
     return cache[cache_key]
 
 

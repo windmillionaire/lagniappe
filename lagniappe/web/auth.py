@@ -312,11 +312,13 @@ def _load_session_user_context(entity_identifier=None, *, context_keys=(), conte
     if context_keys:
         # Route-specific raw revision records share the root lookup. Only
         # entity rows enter the typed loader; relations still load normally.
+        requested_context_keys = frozenset(context_keys)
         root_keys = {key for value in identifiers if (key := database_get.datastore_key(value)) is not None}
-        records = database_get.entities(list(root_keys | set(context_keys)))
+        records = database_get.entities(list(root_keys | requested_context_keys))
         g.request_context_records = {
-            row.key: row for row in records if row.key in context_keys
+            row.key: row for row in records if row.key in requested_context_keys
         }
+        g.request_context_keys = requested_context_keys
         identifiers = tuple(row for row in records if row.key in root_keys)
     loaded = Entities.fetch(*identifiers, request=Fetch.direct())
     user = next(
@@ -363,6 +365,7 @@ def _load_request_context(entity_identifier=None, *, context_keys=(), context_en
         # A stale session preload must not supply validation state for the
         # fallback identity. Its route resolves revisions normally instead.
         g.pop("request_context_records", None)
+        g.pop("request_context_keys", None)
         g.pop("request_context_entities", None)
         user = current_user
         if user.is_authenticated:

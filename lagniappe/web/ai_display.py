@@ -21,9 +21,19 @@ def auto_execute_site_enabled() -> bool:
     if not has_request_context():
         return site_auto_execute_enabled()
     if "_auto_execute_site_enabled" not in g:
-        key = g.get("home_ai_key")
+        home_ai_key = g.get("home_ai_key")
         records = g.get("request_context_records")
-        if key is not None and records is not None:
+        context_keys = g.get("request_context_keys")
+        key = (
+            home_ai_key
+            if home_ai_key is not None
+            else (site.key("ai") if records is not None and context_keys else None)
+        )
+        if (
+            records is not None
+            and key is not None
+            and (home_ai_key is not None or key in context_keys)
+        ):
             g._auto_execute_site_enabled = auto_execute_setting(records.get(key), CONFIG)
         else:
             g._auto_execute_site_enabled = site_auto_execute_enabled()

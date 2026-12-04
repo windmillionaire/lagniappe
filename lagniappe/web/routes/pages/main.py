@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from flask.typing import ResponseReturnValue
+    from google.cloud.datastore import Key
     from lagniappe.core.entities.page import PageData
     from lagniappe.core.entities.entity import Entity
     from werkzeug.datastructures import MultiDict
@@ -14,6 +15,7 @@ if TYPE_CHECKING:
 from flask import Response, abort, g, request
 from flask_login import current_user
 
+from lagniappe import CONFIG
 from lagniappe.core import exceptions
 from lagniappe.core.exceptions import ValidationError
 from lagniappe.core.properties.base_property import Property
@@ -25,6 +27,12 @@ from lagniappe.core.definitions import (
 )
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.database import assets as storage_assets
+from lagniappe.core.tools.database import site as site_database
+from lagniappe.core.tools.deferred_jobs.locks import (
+    AUTOFILL_FORM_LOCK_SCOPE,
+    DOCUMENT_AI_LOCK_SCOPE,
+    deferred_job_lock_key,
+)
 from lagniappe.core.tools.site import public_pages as public_page_service
 from lagniappe.core.tools.auth.references import (
     SubmittedReferenceResolver,
@@ -81,8 +89,43 @@ def _user_settings_fingerprint(page, user):
     return f"{page.fingerprint}:{int(auto_execute_site_enabled())}"
 
 
+def _page_view_context_keys() -> tuple[Key, ...]:
+    """Preload deterministic Page lock and site settings in the auth root batch."""
+    key = (request.view_args or {}).get("key")
+    keys: list[Key] = []
+    if isinstance(key, str) and key:
+        for scope in (DOCUMENT_AI_LOCK_SCOPE, AUTOFILL_FORM_LOCK_SCOPE):
+            lock_key = deferred_job_lock_key(key, scope)
+            if lock_key is not None:
+                keys.append(lock_key)
+    if CONFIG.AI_ENABLED:
+        keys.append(site_database.key("ai"))
+    keys.append(site_database.key("public_pages"))
+    return tuple(dict.fromkeys(keys))
+
+
+def _page_info_context_keys() -> tuple[Key, ...]:
+    key = (request.view_args or {}).get("key")
+    if isinstance(key, str) and key:
+        lock_key = deferred_job_lock_key(key, AUTOFILL_FORM_LOCK_SCOPE)
+        if lock_key is not None:
+            return (lock_key,)
+    return ()
+
+
+def _user_settings_context_keys() -> tuple[Key, ...]:
+    if CONFIG.AI_ENABLED:
+        return (site_database.key("ai"),)
+    return ()
+
+
 @pages.route("<key>", methods=["GET"])
-@permission(Resource.PAGE, Action.VIEW, fingerprint=_page_view_fingerprint)
+@permission(
+    Resource.PAGE,
+    Action.VIEW,
+    fingerprint=_page_view_fingerprint,
+    context_keys=_page_view_context_keys,
+)
 def view(key: str, **kwargs: Unpack[EntityContext[models.Page]]) -> ResponseReturnValue:
     page = _load_page_settings_relations(
         kwargs["entity"],
@@ -102,14 +145,24 @@ def view(key: str, **kwargs: Unpack[EntityContext[models.Page]]) -> ResponseRetu
 
 
 @pages.route("<key>/info/replace", methods=["GET"])
-@permission(Resource.PAGE, Action.VIEW, fingerprint=deferred_autofill.form_fingerprint)
+@permission(
+    Resource.PAGE,
+    Action.VIEW,
+    fingerprint=deferred_autofill.form_fingerprint,
+    context_keys=_page_info_context_keys,
+)
 def info(key: str, **kwargs: Unpack[EntityContext[models.Page]]) -> ResponseReturnValue:
     page = kwargs["entity"]
     return responses.page_info(page)
 
 
 @pages.route("<key>/user-settings/replace", methods=["GET"])
-@permission(Resource.PAGE, Action.VIEW, fingerprint=_user_settings_fingerprint)
+@permission(
+    Resource.PAGE,
+    Action.VIEW,
+    fingerprint=_user_settings_fingerprint,
+    context_keys=_user_settings_context_keys,
+)
 def user_settings(
     key: str, **kwargs: Unpack[EntityContext[models.Page]]
 ) -> ResponseReturnValue:
