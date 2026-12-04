@@ -129,6 +129,21 @@ def _etag_fingerprint(base_fingerprint, user):
     return hashlib.md5(value.encode("utf-8")).hexdigest()
 
 
+def entity_etag_fingerprint(base_fingerprint, entity, user):
+    """Hash an entity route fingerprint with viewer starred state consistently."""
+    if (
+        entity is not None
+        and base_fingerprint is not None
+        and getattr(entity, "key", None) is not None
+    ):
+        starred_prop = getattr(getattr(user, "properties", None), "starred", None)
+        if starred_prop is not None:
+            base_fingerprint = (
+                f"{base_fingerprint}:starred={int(entity.key in starred_prop.keys)}"
+            )
+    return _etag_fingerprint(base_fingerprint, user)
+
+
 def _fingerprint_matches_etag():
     """Check if the client's If-None-Match header matches the current fingerprint."""
     if session.get(LOGIN_INVALIDATE_CACHE_KEY):
@@ -434,13 +449,7 @@ def permission[T](
                     site_fp = database_utility.site_fingerprint(request.path)
                     g.setdefault("_site_fingerprints", {})[request.path] = site_fp
                     base_fingerprint = site_fp
-                if entity and base_fingerprint is not None and getattr(entity, "key", None) is not None:
-                    starred_prop = getattr(getattr(user, "properties", None), "starred", None)
-                    if starred_prop is not None:
-                        base_fingerprint = (
-                            f"{base_fingerprint}:starred={int(entity.key in starred_prop.keys)}"
-                        )
-                g.fingerprint = _etag_fingerprint(base_fingerprint, user)
+                g.fingerprint = entity_etag_fingerprint(base_fingerprint, entity, user)
 
             if entity and requested is not None:
                 allowed = entity.allowed(requested, user)

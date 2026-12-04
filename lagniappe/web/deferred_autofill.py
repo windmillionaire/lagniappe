@@ -200,7 +200,7 @@ def form_fingerprint(entity: models.Page | models.Task, user: models.User) -> st
 
 def page_tasks_fingerprint(page: models.Page, user: models.User) -> str:
     """Validate proven quiet fragments before loading their Task graph."""
-    from lagniappe.web.auth import _etag_fingerprint
+    from lagniappe.web.auth import entity_etag_fingerprint
     from lagniappe.core.tools.polling.projections import page_tasks_revision
     if not page.allowed(Action.VIEW, user=user):
         return page.fingerprint
@@ -208,7 +208,9 @@ def page_tasks_fingerprint(page: models.Page, user: models.User) -> str:
     fingerprint = None
     if snapshot is not None:
         fingerprint = task_lists.quiet_fingerprint(snapshot, page, user)
-        if fingerprint is not None and request.if_none_match.contains_weak(_etag_fingerprint(fingerprint, user)):
+        if fingerprint is not None and request.if_none_match.contains_weak(
+            entity_etag_fingerprint(fingerprint, page, user)
+        ):
             # Only a fully rendered and checked response can issue this ETag.
             # The permission wrapper still checks authorization and Range.
             g.task_list_snapshot = snapshot

@@ -7,6 +7,7 @@ async function setupSubmissionManager(t) {
 	createBrowser(t, { formData: "native" });
 	const capturedErrors = [];
 	const captureError = t.mock.fn((...args) => capturedErrors.push(args));
+	const connectivity = { online: true };
 	const request = {
 		get: t.mock.fn(),
 		post: t.mock.fn(),
@@ -19,12 +20,13 @@ async function setupSubmissionManager(t) {
 	const { SubmissionManager } = await esmock.strict(
 		"../../src/script/views/base/submission.ts",
 		{
+			"../../src/script/shared/connectivity.ts": { connectivity },
 			"../../src/script/shared/errors.ts": { captureError },
 			"../../src/script/shared/request.ts": { request },
 			"../../src/script/shared/transitions.ts": { withTransition },
 		},
 	);
-	return { capturedErrors, SubmissionManager, request };
+	return { capturedErrors, connectivity, SubmissionManager, request };
 }
 
 test("test_duplicate_autofill_start_keeps_draft_dirty", async (t) => {
@@ -724,4 +726,36 @@ test("test_submit_saves_closed_dirty_task_form_via_save_toggle", async (t) => {
 	assert.equal(request.put.mock.callCount(), 1);
 	assert.equal(cleared.length, 1);
 	assert.equal(updated.length, 1);
+});
+
+test("test_submit_queues_offline_immediately_when_connectivity_transitions_offline", async (t) => {
+	const { connectivity, SubmissionManager, request } =
+		await setupSubmissionManager(t);
+	connectivity.online = false;
+	const queuedCalls = [];
+	const formQueued = [];
+	const widget = {
+		target: document.body.appendChild(document.createElement("form")),
+		form: {
+			queued: () => formQueued.push(true),
+		},
+	};
+	const component = { active: widget, route: "/pages/p1/update" };
+	const manager = new SubmissionManager({
+		components: {},
+		online: true,
+		offlineQueue: {
+			queueSubmit: async (comp, _data, route, method) => {
+				queuedCalls.push([comp, route, method]);
+				return { queued: true };
+			},
+		},
+	});
+
+	await manager.update(component, new FormData(), "/pages/p1/update");
+
+	assert.equal(request.put.mock.callCount(), 0);
+	assert.equal(queuedCalls.length, 1);
+	assert.deepEqual(queuedCalls[0].slice(1), ["/pages/p1/update", "PUT"]);
+	assert.equal(formQueued.length, 1);
 });

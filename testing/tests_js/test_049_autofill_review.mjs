@@ -1575,3 +1575,44 @@ test("test_revision_preview_renders_once_and_modal_prefilters_differing_fields",
 		["trigger", "changed"],
 	]);
 });
+
+test("test_review_bar_keeps_loading_visible_when_refining_autofill_only_review", async (t) => {
+	createBrowser(t, { html: formHTML });
+	const { renderReviewBar } = await import(
+		"../../src/script/forms/reviewBar.ts"
+	);
+	const widget = widgetFixture();
+	const marker = widget.target.querySelector("[lp-edited-marker]");
+	const message = marker.querySelector("[data-role='edited-message']");
+	const progress = marker.querySelector("[data-role='form-operation']");
+	const review = marker.querySelector("[data-role='edited-reset']");
+
+	// Earlier autofill left an autofill-only revision response (no remote edit).
+	widget.reviewState.reviews = [{ operation: "first-job" }];
+	marker._lp_edited_state = {
+		response: { form_state: { reviews: [{ operation: "first-job" }] } },
+		autofillOnly: true,
+	};
+
+	// Private refinement succeeds before reconcileChange delivers its review.
+	renderReviewBar(widget, {
+		key: "revise-job",
+		type: "autofill",
+		status: "succeeded",
+		terminal: true,
+	});
+	assert.equal(progress.hidden, false);
+	assert.match(progress.textContent, /Loading values to review/);
+	assert.equal(review.hidden, true);
+	assert.equal(message.hidden, true);
+
+	// Once the probe delivers the revised review, progress hides and Review opens.
+	widget.reviewState.reviews = [
+		{ operation: "first-job" },
+		{ operation: "revise-job", private: true },
+	];
+	renderReviewBar(widget);
+	assert.equal(progress.hidden, true);
+	assert.equal(review.hidden, false);
+	assert.equal(message.textContent, "Autofill is complete.");
+});

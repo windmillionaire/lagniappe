@@ -126,6 +126,7 @@ def test_page_info_replay_reconciles_after_reload(get_admin, browser_failures):
         max_ping_count=3,
     ):
         owner.offline = True
+        expect(owner.locate(OFFLINE_INDICATOR)).to_be_visible()
         info_submit = _main_submit(info_form)
         info_submit.click()
         expect(info_submit).to_contain_text("Queued Sync")
@@ -193,6 +194,7 @@ def test_offline_submission_conflict_keeps_queue_until_choice(get_admin, get_use
     _fill_form_element(info, "[id^='sync-text-renderer-']", queued_value)
     with browser_failures.expect_offline(owner, max_ping_count=3):
         owner.offline = True
+        expect(owner.locate(OFFLINE_INDICATOR)).to_be_visible()
         _main_submit(info).click()
         expect(_main_submit(info)).to_contain_text("Queued Sync")
         wait_for_offline_mutations(owner, record_id=mutation_id, exact=1)

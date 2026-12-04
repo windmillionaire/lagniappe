@@ -622,6 +622,17 @@ self.addEventListener("fetch", (event) => {
 	if (requestUrl.includes("extension://")) return;
 	if (url.origin !== self.location.origin) return;
 	if (pathname === "/l/ping") return;
+	// Auth navigations commonly 302 with Set-Cookie; letting the browser handle
+	// them natively avoids replaying Navigation Preload redirects.
+	if (
+		event.request.mode === "navigate" &&
+		(pathname === "/users/login" ||
+			pathname.startsWith("/users/login/") ||
+			pathname === "/users/logout" ||
+			pathname.startsWith("/oauth/"))
+	) {
+		return;
+	}
 	if (pathname === "/l/token" && event.request.method === "GET") {
 		event.respondWith(handleNetworkOnlyGet(event));
 		return;

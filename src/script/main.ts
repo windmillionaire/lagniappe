@@ -412,13 +412,6 @@ async function startAuthenticatedLifecycle() {
 	startErrorHandling();
 	void syncView();
 
-	const [{ initializeLogoutForms }, { updateUserData }] = await Promise.all([
-		import("./shared/logout.ts"),
-		import("./shared/user.ts"),
-	]);
-	initializeLogoutForms();
-	void startAnalytics();
-
 	document.addEventListener("visibilitychange", () => {
 		document.hidden ? suspendCurrentView() : syncView();
 	});
@@ -438,6 +431,12 @@ async function startAuthenticatedLifecycle() {
 		syncView({ force: true });
 	});
 
+	const [{ initializeLogoutForms }, { updateUserData }] = await Promise.all([
+		import("./shared/logout.ts"),
+		import("./shared/user.ts"),
+	]);
+	initializeLogoutForms();
+	void startAnalytics();
 	updateUserData();
 }
 

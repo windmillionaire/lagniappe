@@ -1,3 +1,4 @@
+import { connectivity } from "../../shared/connectivity.ts";
 import { captureError } from "../../shared/errors.ts";
 import { request } from "../../shared/request.ts";
 import { withTransition } from "../../shared/transitions.ts";
@@ -325,7 +326,7 @@ export class SubmissionManager {
 	) {
 		const view = this.view;
 		if (!view) return;
-		if (!view.online) {
+		if (!view.online || !connectivity.online) {
 			const queue = view.offlineQueue || (await view.ensureOfflineQueue?.());
 			const response =
 				route &&
@@ -441,7 +442,7 @@ export class SubmissionManager {
 	) {
 		const view = this.view;
 		if (!view) return;
-		if (!view.online) {
+		if (!view.online || !connectivity.online) {
 			const queue = view.offlineQueue || (await view.ensureOfflineQueue?.());
 			const response =
 				route &&

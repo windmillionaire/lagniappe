@@ -2190,3 +2190,44 @@ test("test_navigation_preload_is_cancelled_on_stored_invalidation_and_falls_back
 	assert.equal(await resp2.text(), "fresh-network");
 	assert.equal(fetchCalls.length, 2);
 });
+
+test("test_auth_navigations_bypass_service_worker_interception", async () => {
+	const { listeners } = createServiceWorkerContext();
+	const fetchHandler = listeners.get("fetch");
+	assert.equal(typeof fetchHandler, "function");
+
+	for (const path of [
+		"/users/login?test_user=a@example.test",
+		"/users/login",
+		"/users/logout",
+		"/oauth/authorize?client_id=test",
+	]) {
+		const request = new Request(`https://example.test${path}`);
+		Object.defineProperty(request, "mode", { value: "navigate" });
+		let intercepted = false;
+		fetchHandler({
+			request,
+			respondWith() {
+				intercepted = true;
+			},
+			waitUntil() {},
+		});
+		assert.equal(
+			intercepted,
+			false,
+			`Expected auth navigation ${path} to bypass SW interception`,
+		);
+	}
+
+	const homeRequest = new Request("https://example.test/");
+	Object.defineProperty(homeRequest, "mode", { value: "navigate" });
+	let homeIntercepted = false;
+	fetchHandler({
+		request: homeRequest,
+		respondWith() {
+			homeIntercepted = true;
+		},
+		waitUntil() {},
+	});
+	assert.equal(homeIntercepted, true);
+});

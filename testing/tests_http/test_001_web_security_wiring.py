@@ -1027,3 +1027,77 @@ def test_speculation_rules_header_endpoint_and_prefetch_activity_guard(monkeypat
             app.make_response(("{}", 200, {"Content-Type": "application/json"}))
         )
     assert "Speculation-Rules" not in json_resp.headers
+
+
+def test_page_tasks_fingerprint_matches_permission_etag_with_starred_state(
+    http_client, monkeypatch
+):
+    from datetime import UTC, datetime
+    from google.cloud.datastore import Entity, Key
+    from lagniappe.core.tools.polling import task_lists
+    from lagniappe.web import auth, deferred_autofill
+    from lagniappe.web.routes.pages import main as pages_main
+
+    page_row = Entity(key=Key("pages", "quiet-page", project="offline"))
+    page_row.update(
+        type="page",
+        name="Quiet Page",
+        hash="quiet1",
+        modified=datetime(2026, 1, 1, tzinfo=UTC),
+        fingerprint="page-v1",
+    )
+    page = Entities.PAGE(page_row)
+    page.allowed = lambda *_args, **_kw: True
+
+    actor = SimpleNamespace(
+        is_authenticated=True,
+        is_public=False,
+        urlsafe_key="actor-key",
+        fingerprint="user-v1",
+        authorization_fingerprint="perm-v1",
+        properties=SimpleNamespace(starred=SimpleNamespace(keys=(page.key,))),
+    )
+
+    monkeypatch.setattr(auth, "_load_request_context", lambda *_a, **_kw: (actor, page))
+    monkeypatch.setattr(task_lists, "snapshot_keys", lambda: ())
+    monkeypatch.setattr(
+        task_lists,
+        "quiet_snapshot",
+        lambda *_a, **_kw: ("cat", "proj", "page", "task", "form", "user", 40),
+    )
+    monkeypatch.setattr(
+        task_lists,
+        "quiet_fingerprint",
+        lambda *_a, **_kw: "quiet-fp-v1",
+    )
+    monkeypatch.setattr(
+        deferred_autofill,
+        "prepare_form_states",
+        lambda *_a, **_kw: None,
+    )
+    monkeypatch.setattr(
+        deferred_autofill,
+        "finish_task_list_validation",
+        lambda *_a, **_kw: None,
+    )
+    monkeypatch.setattr(
+        pages_main.responses,
+        "page_tasks",
+        lambda _page: ("<ul><li>Task</li></ul>", 200),
+    )
+    # Initial GET renders full body and attaches the starred entity ETag.
+    page._tasks = []
+    page._completed = []
+    url = f"/pages/{page.urlsafe_key}/tasks"
+    first = http_client.get(url)
+    assert first.status_code == 200
+    etag = first.headers["ETag"]
+
+    # Repeat GET with If-None-Match must hit the quiet fast path without
+    # calling prepare_form_states or querying page.tasks.
+    def forbidden_prepare(*_a, **_kw):
+        raise AssertionError("Quiet 304 fell through to prepare_form_states")
+
+    monkeypatch.setattr(deferred_autofill, "prepare_form_states", forbidden_prepare)
+    unchanged = http_client.get(url, headers={"If-None-Match": etag})
+    assert unchanged.status_code == 304
