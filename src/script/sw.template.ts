@@ -585,10 +585,33 @@ self.addEventListener("activate", (event) => {
 	event.waitUntil(
 		(async () => {
 			await updateCaches();
+			if (self.registration?.navigationPreload) {
+				try {
+					await self.registration.navigationPreload.enable();
+				} catch (error) {
+					captureError(error, {
+						context: "navigation_preload_enable_failed",
+					});
+				}
+			}
 			await self.clients.claim();
 		})(),
 	);
 });
+
+function discardPreloadResponse(event: FetchEvent) {
+	if (!event.preloadResponse) return;
+	event.waitUntil(
+		Promise.resolve(event.preloadResponse).then(
+			(response) => {
+				if (response instanceof Response) {
+					void response.body?.cancel?.();
+				}
+			},
+			() => {},
+		),
+	);
+}
 
 function isStatic(pathname: string) {
 	return (
@@ -626,6 +649,7 @@ self.addEventListener("fetch", (event) => {
 });
 
 async function handleStatic(event: FetchEvent) {
+	discardPreloadResponse(event);
 	const cache = await caches.open(CACHE);
 	const cached = await cache.match(event.request, { ignoreVary: true });
 
@@ -716,6 +740,7 @@ function markResponseNotUpdated(response: Response) {
 }
 
 async function handleNetworkOnlyGet(event: FetchEvent) {
+	discardPreloadResponse(event);
 	const { request } = event;
 	const cache = await caches.open(RESPONSE_CACHE);
 	try {
@@ -753,6 +778,15 @@ async function handleCacheable(event: FetchEvent, pathname: string) {
 	const online =
 		_connectivity.browser !== "offline" && _connectivity.server !== "offline";
 
+	const canUsePreload =
+		online &&
+		!storedInvalidation &&
+		request.mode === "navigate" &&
+		Boolean(event.preloadResponse);
+	if (!canUsePreload) {
+		discardPreloadResponse(event);
+	}
+
 	if (!online && cachedResponse) return cachedResponse;
 
 	const storedETag = cachedResponse?.headers.get("ETag");
@@ -764,7 +798,22 @@ async function handleCacheable(event: FetchEvent, pathname: string) {
 
 	const networkPromise = (async () => {
 		try {
-			let response = await fetch(fetchRequest);
+			let response: Response | undefined;
+			if (canUsePreload) {
+				try {
+					const preloaded = (await event.preloadResponse) as
+						| Response
+						| undefined;
+					if (preloaded instanceof Response) {
+						response = preloaded;
+					}
+				} catch {
+					response = undefined;
+				}
+			}
+			if (!response) {
+				response = await fetch(fetchRequest);
+			}
 			if (isUpstreamUnavailableResponse(response)) {
 				return handleUpstreamUnavailable(
 					event,
@@ -834,11 +883,16 @@ async function handleCacheable(event: FetchEvent, pathname: string) {
 				}
 
 				const newETag = response.headers.get("ETag");
-				event.waitUntil(cache.put(request, response.clone()));
-				event.waitUntil(maybeEvictForQuota());
-				event.waitUntil(
-					clearSiblingCacheEntries(newETag, storedETag, url, pathname),
+				const sameETag = Boolean(
+					newETag && storedETag && newETag === storedETag,
 				);
+				if (!sameETag) {
+					event.waitUntil(cache.put(request, response.clone()));
+					event.waitUntil(maybeEvictForQuota());
+					event.waitUntil(
+						clearSiblingCacheEntries(newETag, storedETag, url, pathname),
+					);
+				}
 				event.waitUntil(checkForCacheInvalidation(response));
 			}
 
@@ -860,6 +914,7 @@ async function handleCacheable(event: FetchEvent, pathname: string) {
 }
 
 async function handleRequest(event: FetchEvent, pathname: string) {
+	discardPreloadResponse(event);
 	const request = event.request;
 	try {
 		const response = await fetch(request);
