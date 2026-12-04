@@ -3,7 +3,7 @@ import { test } from "node:test";
 import esmock from "esmock";
 import { createBrowser } from "../utility/js/environment.mjs";
 
-async function setupTransitions(t, { skipped = () => false } = {}) {
+async function setupTransitions(t) {
 	createBrowser(t);
 	const capturedErrors = [];
 	const captureError = t.mock.fn((...args) => capturedErrors.push(args));
@@ -12,7 +12,6 @@ async function setupTransitions(t, { skipped = () => false } = {}) {
 		{
 			"../../src/script/shared/errors.ts": {
 				captureError,
-				isSkippedViewTransitionError: skipped,
 			},
 		},
 	);
@@ -31,32 +30,13 @@ function installTransitionApi(t, implementation) {
 	});
 }
 
-function createPendingAnimation(callback) {
-	let finish;
-	const updateCallbackDone = Promise.resolve().then(callback);
-	const finished = new Promise((resolve) => {
-		finish = resolve;
-	});
-	return {
-		finish,
-		transition: {
-			finished,
-			ready: Promise.resolve(),
-			updateCallbackDone,
-		},
-	};
-}
-
-test("test_nested_transition_joins_active_transition_without_error_report", async (t) => {
+test("test_nested_transition_joins_active_batch_without_start_view_transition", async (t) => {
 	const { capturedErrors, withTransition } = await setupTransitions(t);
 	const events = [];
 	let transitionStarts = 0;
-	let finishTransition;
-	installTransitionApi(t, (callback) => {
+	installTransitionApi(t, () => {
 		transitionStarts += 1;
-		const pending = createPendingAnimation(callback);
-		finishTransition = pending.finish;
-		return pending.transition;
+		throw new Error("startViewTransition should not be called");
 	});
 
 	const result = await withTransition(() => {
@@ -66,20 +46,17 @@ test("test_nested_transition_joins_active_transition_without_error_report", asyn
 	});
 
 	assert.equal(result, true);
-	assert.equal(transitionStarts, 1);
+	assert.equal(transitionStarts, 0);
 	assert.equal(capturedErrors.length, 0);
 	assert.deepEqual(events, ["outer-start", "inner", "outer-end"]);
-	finishTransition();
 });
 
-test("test_transition_resolves_after_update_without_waiting_for_animation", async (t) => {
+test("test_transition_commits_directly_without_invoking_start_view_transition", async (t) => {
 	const { withTransition } = await setupTransitions(t);
 	const events = [];
-	let finishTransition;
-	installTransitionApi(t, (callback) => {
-		const pending = createPendingAnimation(callback);
-		finishTransition = pending.finish;
-		return pending.transition;
+	let transitionStarts = 0;
+	installTransitionApi(t, () => {
+		transitionStarts += 1;
 	});
 
 	let resolved = false;
@@ -89,20 +66,16 @@ test("test_transition_resolves_after_update_without_waiting_for_animation", asyn
 	});
 
 	assert.equal(resolved, true);
+	assert.equal(transitionStarts, 0);
 	assert.deepEqual(events, ["commit", "resolved"]);
-	finishTransition();
 });
 
-test("test_same_turn_commits_share_one_transition_and_run_once", async (t) => {
+test("test_same_turn_commits_batch_in_single_microtask_pass", async (t) => {
 	const { withTransition } = await setupTransitions(t);
 	const events = [];
 	let transitionStarts = 0;
-	let finishTransition;
-	installTransitionApi(t, (callback) => {
+	installTransitionApi(t, () => {
 		transitionStarts += 1;
-		const pending = createPendingAnimation(callback);
-		finishTransition = pending.finish;
-		return pending.transition;
 	});
 
 	const results = await Promise.all([
@@ -110,52 +83,61 @@ test("test_same_turn_commits_share_one_transition_and_run_once", async (t) => {
 		withTransition(() => events.push("second")),
 	]);
 
-	assert.equal(transitionStarts, 1);
+	assert.equal(transitionStarts, 0);
 	assert.deepEqual(events, ["first", "second"]);
 	assert.deepEqual(results, [true, true]);
-	finishTransition();
 });
 
-test("test_ready_rejection_does_not_replay_commit", async (t) => {
-	const skipped = new Error("Transition was skipped");
-	const { capturedErrors, withTransition } = await setupTransitions(t, {
-		skipped: (error) => /skipped/i.test(error?.message || ""),
-	});
-	installTransitionApi(t, (callback) => ({
-		finished: Promise.resolve(),
-		ready: Promise.reject(skipped),
-		updateCallbackDone: Promise.resolve().then(callback),
-	}));
-	let commits = 0;
+test("test_throwing_commit_is_isolated_within_same_batch", async (t) => {
+	const { capturedErrors, withTransition } = await setupTransitions(t);
+	const events = [];
 
-	const result = await withTransition(() => {
-		commits += 1;
-	});
-	await Promise.resolve();
+	const results = await Promise.all([
+		withTransition(() => {
+			events.push("failing");
+			throw new Error("commit boom");
+		}),
+		withTransition(() => {
+			events.push("healthy");
+		}),
+	]);
 
-	assert.equal(result, true);
-	assert.equal(commits, 1);
-	assert.equal(capturedErrors.length, 0);
+	assert.deepEqual(events, ["failing", "healthy"]);
+	assert.deepEqual(results, [false, true]);
+	assert.equal(capturedErrors.length, 1);
 });
 
-test("test_skipped_transition_before_update_still_commits_dom", async (t) => {
-	const skipped = new Error("Transition was skipped");
-	const { capturedErrors, withTransition } = await setupTransitions(t, {
-		skipped: (error) => /skipped/i.test(error?.message || ""),
+test("test_sequential_batches_serialize_behind_async_commit", async (t) => {
+	const { capturedErrors, withTransition } = await setupTransitions(t);
+	const events = [];
+	let releaseFirst;
+	const firstGate = new Promise((resolve) => {
+		releaseFirst = resolve;
 	});
-	installTransitionApi(t, () => ({
-		finished: Promise.reject(skipped),
-		ready: Promise.reject(skipped),
-		updateCallbackDone: Promise.reject(skipped),
-	}));
-	let commits = 0;
 
-	const result = await withTransition(() => {
-		commits += 1;
-	});
+	const first = withTransition(
+		() => {
+			events.push("first-start");
+			return firstGate.then(() => {
+				events.push("first-end");
+			});
+		},
+		{ label: "async-first" },
+	);
+
+	// Flush microtask so the first batch starts executing before scheduling the second batch.
 	await Promise.resolve();
+	const second = withTransition(() => {
+		events.push("second");
+	});
 
-	assert.equal(result, true);
-	assert.equal(commits, 1);
-	assert.equal(capturedErrors.length, 0);
+	await Promise.resolve();
+	assert.deepEqual(events, ["first-start"]);
+
+	releaseFirst();
+	const results = await Promise.all([first, second]);
+
+	assert.deepEqual(events, ["first-start", "first-end", "second"]);
+	assert.deepEqual(results, [true, true]);
+	assert.equal(capturedErrors.length, 1);
 });

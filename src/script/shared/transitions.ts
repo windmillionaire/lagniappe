@@ -1,4 +1,4 @@
-import { captureError, isSkippedViewTransitionError } from "./errors.ts";
+import { captureError } from "./errors.ts";
 
 type TransitionCommit = () => unknown;
 
@@ -117,51 +117,13 @@ const runTransitionBatch = (entries: TransitionEntry[]): TransitionBatch => {
 };
 
 const executeTransition = async (entries: TransitionEntry[]) => {
-	const updateState: { started: boolean; batch: TransitionBatch | null } = {
-		started: false,
-		batch: null,
-	};
-	const update = () => {
-		updateState.started = true;
-		updateState.batch = runTransitionBatch(entries);
-		return updateState.batch.pending || undefined;
-	};
-
-	let transition: ViewTransition | null = null;
-	if (document.startViewTransition) {
-		try {
-			transition = document.startViewTransition(update);
-		} catch (error) {
-			if (!isSkippedViewTransitionError(error)) captureError(error);
-		}
-	}
-
-	if (transition) {
-		const observeTransitionError = (error: unknown) => {
-			if (!isSkippedViewTransitionError(error)) captureError(error);
-		};
-		void transition.ready?.catch(observeTransitionError);
-
-		const updateDone = transition.updateCallbackDone || transition.finished;
-		if (transition.finished !== updateDone) {
-			void transition.finished?.catch(observeTransitionError);
-		}
-		try {
-			await updateDone;
-		} catch (error) {
-			observeTransitionError(error);
-		}
-	}
-
-	if (!updateState.started) {
-		update();
-	}
-	if (updateState.batch?.pending) {
-		await updateState.batch.pending;
+	const batch = runTransitionBatch(entries);
+	if (batch.pending) {
+		await batch.pending;
 	}
 
 	entries.forEach((entry, index) => {
-		entry.resolve(updateState.batch?.results[index] ?? false);
+		entry.resolve(batch.results[index] ?? false);
 	});
 };
 
@@ -170,7 +132,7 @@ export const withTransition = (
 	{ label = "unlabeled" } = {},
 ): Promise<boolean> => {
 	if (transitionDepth > 0) {
-		// Nested callers are already inside the browser's transition update.
+		// Nested callers are already inside the active transition batch.
 		return runWithoutTransition(callback, label);
 	}
 
