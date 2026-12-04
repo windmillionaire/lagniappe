@@ -321,3 +321,39 @@ def test_missing_or_corrupt_branch_bundle_preserves_installed_generation(tmp_pat
         bundle.sync(tmp_path, repo="owner/repo")
     assert json.loads(marker.read_bytes()) == original
     assert not (tmp_path / bundle.CACHE / target.name).exists()
+
+
+def test_frontend_bundle_api_requests_use_github_token_when_present(monkeypatch):
+    seen = []
+
+    class _Response:
+        def __init__(self, payload: bytes):
+            self._payload = payload
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def read(self, _limit: int) -> bytes:
+            return self._payload
+
+    def fake_urlopen(request, *, timeout):
+        seen.append((request.full_url, dict(request.header_items()), timeout))
+        return _Response(b"{}")
+
+    monkeypatch.setattr(bundle, "urlopen", fake_urlopen)
+    monkeypatch.setenv("GH_TOKEN", "ghs_test_token")
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+
+    bundle._read_url("https://api.github.com/repos/owner/repo/releases/tags/frontend-staging", 1024)
+    bundle._read_url("https://github.com/owner/repo/releases/download/frontend-staging/a.zip", 1024)
+
+    api_url, api_headers, _ = seen[0]
+    download_url, download_headers, _ = seen[1]
+    assert api_url.startswith("https://api.github.com/")
+    assert api_headers["Authorization"] == "Bearer ghs_test_token"
+    assert api_headers["Accept"] == "application/vnd.github+json"
+    assert download_url.startswith("https://github.com/")
+    assert "Authorization" not in download_headers
