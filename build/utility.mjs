@@ -49,6 +49,7 @@ const CORE_FOUNDATION_MODULES = new Set([
 	"elements/nav.mjs",
 	"views/base/component.mjs",
 	"views/base/core.mjs",
+	"views/base/keyedCollection.mjs",
 	"views/base/reconciliation.mjs",
 	"views/base/services.mjs",
 	"views/base/task.mjs",

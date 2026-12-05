@@ -12,6 +12,11 @@ import {
 	setOfflineMutation,
 } from "./offline.ts";
 import { request } from "./request.ts";
+import { withTransition } from "./transitions.ts";
+
+type FinalizableElement = Element & {
+	_lp_component?: { destroy?(): void };
+};
 
 type MutationFields = CapturedFormState["fields"];
 type MutationFile = Omit<CapturedFormState["files"][number], "type"> & {
@@ -520,7 +525,8 @@ export class OfflineQueue {
 			record.method === "PUT"
 				? this._mountedUpdateTargets(record, targets)
 				: [];
-		this._finalize(record, response);
+		await this._finalize(record, response);
+		if (this._destroyed) return { state: REPLAY_RESULT.COMPLETED };
 		await this._dispatch(
 			{
 				phase: "replayed",
@@ -717,25 +723,61 @@ export class OfflineQueue {
 		return request.post(record.route, data);
 	}
 
-	_finalize(record: OfflineMutationRecord, response: RequestResult) {
+	async _finalize(record: OfflineMutationRecord, response: RequestResult) {
 		const key =
 			record.action === "create" ? record.client_key : record.target_key;
 		if (!key) return;
-		const current = document.querySelector(`[data-key="${key}"]`);
+		const current = document.querySelector<FinalizableElement>(
+			`[data-key="${key}"]`,
+		);
+		if (!current) return;
 
 		if (record.action === "create") {
 			const html = response.html || undefined;
 			const replacement = html?.querySelector("li,[lp-entity]");
-			if (current && replacement) current.replaceWith(replacement);
-			else if (current && response.removed) current.remove();
+			if (replacement) {
+				await withTransition(
+					() => {
+						if (
+							this._destroyed ||
+							("isConnected" in current && !current.isConnected)
+						)
+							return;
+						current._lp_component?.destroy?.();
+						current.replaceWith(replacement);
+					},
+					{ label: "offline:finalize-replace" },
+				);
+			} else if (response.removed) {
+				await withTransition(
+					() => {
+						if (
+							this._destroyed ||
+							("isConnected" in current && !current.isConnected)
+						)
+							return;
+						current._lp_component?.destroy?.();
+						current.remove();
+					},
+					{ label: "offline:finalize-remove" },
+				);
+			}
 			return;
 		}
 
-		if (
-			(record.action === "complete" || record.action === "delete") &&
-			current
-		) {
-			current.remove();
+		if (record.action === "complete" || record.action === "delete") {
+			await withTransition(
+				() => {
+					if (
+						this._destroyed ||
+						("isConnected" in current && !current.isConnected)
+					)
+						return;
+					current._lp_component?.destroy?.();
+					current.remove();
+				},
+				{ label: `offline:finalize-${record.action}` },
+			);
 		}
 	}
 

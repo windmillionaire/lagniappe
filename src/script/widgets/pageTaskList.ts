@@ -1,15 +1,27 @@
 import { BaseList, type ListAttributes } from "../elements/base/baseList.ts";
 import { request } from "../shared/index.ts";
+import { QueryLifecycle, type QueryToken } from "../shared/queryLifecycle.ts";
 import { withTransition } from "../shared/transitions.ts";
 import type { RequestResult } from "../types/api";
 import type ViewComponent from "../views/base/component.ts";
 import type Core from "../views/base/core.ts";
+import {
+	diffRowsToDelta,
+	type KeyedCollectionPolicy,
+	type KeyedDelta,
+	prepareKeyedDelta,
+} from "../views/base/keyedCollection.ts";
 import type { Task } from "../views/base/task.ts";
 import {
 	setTaskTrayOpen,
 	TaskChipController,
 	type TaskChipField,
 } from "./taskChips.ts";
+
+const TASK_ROW_SELECTOR =
+	"li[lp-entity][data-kind='task'], li[lp-component][data-kind='task']";
+const OPEN_TASK_ROW_SELECTOR =
+	"li[lp-entity][data-kind='task'][data-open]:not([data-open='false']), li[lp-component][data-kind='task'][data-open]:not([data-open='false'])";
 
 export interface PageTaskDelta {
 	remove?: string[];
@@ -18,16 +30,16 @@ export interface PageTaskDelta {
 	empty?: string | null;
 }
 
-type TaskRowUpdate = { from: HTMLLIElement; to: HTMLLIElement };
-type StagedReplacement = TaskRowUpdate & {
+type StagedTaskSwap = {
 	current: ViewComponent | null;
 	replacement: ViewComponent | null;
+} | null;
+
+type PendingCommit = {
+	commit: () => void;
+	discard: () => void;
 };
-type StagedCreation = {
-	hasForm: boolean;
-	newTask: ViewComponent;
-	elt: HTMLLIElement;
-};
+
 type TaskListView = Pick<
 	Core,
 	| "key"
@@ -48,13 +60,11 @@ export class PageTaskList extends BaseList {
 	declare component: ViewComponent;
 	declare view: TaskListView;
 	declare route?: string;
-	declare _added: HTMLLIElement[];
-	declare _removed: HTMLLIElement[];
-	declare _replaced: TaskRowUpdate[];
 	declare _updated: HTMLElement[];
-	declare _replaceAll?: HTMLElement[] | null;
-	declare _preparedReplacements?: StagedReplacement[];
-	declare _preparedCreated?: StagedCreation[];
+	declare _refreshLifecycle?: QueryLifecycle;
+	declare _reconcileLifecycle?: QueryLifecycle;
+	declare _pendingRefreshDiscard?: (() => void) | null;
+	declare _pendingReconcile?: PendingCommit | null;
 	declare chips: TaskChipController;
 	declare _detachSubscribed: boolean;
 	declare _quickAddForm: HTMLFormElement | null;
@@ -73,10 +83,9 @@ export class PageTaskList extends BaseList {
 		this._setActiveTask = this._setActiveTask.bind(this);
 		this._scrollOpenedTask = this._scrollOpenedTask.bind(this);
 
-		this._added = [];
-		this._removed = [];
-		this._replaced = [];
 		this._updated = [];
+		this._pendingRefreshDiscard = null;
+		this._pendingReconcile = null;
 		this.chips = new TaskChipController(this.view);
 		this._detachSubscribed = false;
 		this._quickAddForm = null;
@@ -535,19 +544,11 @@ export class PageTaskList extends BaseList {
 
 	_existingTask(taskElt: HTMLLIElement) {
 		const key = taskElt?.dataset?.key;
-		const id = taskElt?.id;
-		if (!key && !id) return null;
+		if (!key) return null;
 
-		return Array.from(
-			this.target.querySelectorAll<HTMLLIElement>(
-				"li[lp-component][data-kind='task']",
-			),
-		).find((elt) => {
-			return (
-				elt !== taskElt &&
-				((key && elt.dataset.key === key) || (id && elt.id === id))
-			);
-		});
+		return this._queryTaskRows().find(
+			(elt) => elt !== taskElt && elt.dataset?.key === key,
+		);
 	}
 
 	async focusTask(taskId: string) {
@@ -618,7 +619,9 @@ export class PageTaskList extends BaseList {
 			createTask?.visible === false &&
 			createTask.target?.dataset.visible === "true";
 
-		return this._isEmpty && this._created.length === 0 && !createTaskClosing
+		return this._isEmpty &&
+			(this._created?.length ?? 0) === 0 &&
+			!createTaskClosing
 			? this.target.dataset.ifEmpty
 			: false;
 	}
@@ -645,16 +648,12 @@ export class PageTaskList extends BaseList {
 
 	get activeCount() {
 		if (!this.activeTasks) return 0;
-		return this.activeTasks.querySelectorAll(
-			"li[lp-component][data-kind='task']",
-		).length;
+		return this.activeTasks.querySelectorAll(TASK_ROW_SELECTOR).length;
 	}
 
 	get completedCount() {
 		if (!this.completedTasks) return 0;
-		return this.completedTasks.querySelectorAll(
-			"li[lp-component][data-kind='task']",
-		).length;
+		return this.completedTasks.querySelectorAll(TASK_ROW_SELECTOR).length;
 	}
 
 	refreshDescriptor() {
@@ -679,127 +678,231 @@ export class PageTaskList extends BaseList {
 		};
 	}
 
-	_parseRefreshTask(html: string) {
-		if (!html) return null;
-		const template = document.createElement("template");
-		template.innerHTML = html.trim();
-		return template.content.querySelector<HTMLLIElement>(
-			"li[lp-component][data-kind='task']",
+	_getRefreshLifecycle(): QueryLifecycle {
+		this._refreshLifecycle ??= new QueryLifecycle();
+		return this._refreshLifecycle;
+	}
+
+	_getReconcileLifecycle(): QueryLifecycle {
+		this._reconcileLifecycle ??= new QueryLifecycle();
+		return this._reconcileLifecycle;
+	}
+
+	_queryTaskRows(): HTMLLIElement[] {
+		return Array.from(
+			this.target.querySelectorAll<HTMLLIElement>(TASK_ROW_SELECTOR),
 		);
 	}
 
-	async prepareRefreshDelta(delta: PageTaskDelta) {
-		const existing = new Map(
-			Array.from(
-				this.target.querySelectorAll<HTMLLIElement>(
-					"li[lp-entity][data-kind='task']",
-				),
-				(task) => [task.dataset.key, task],
-			),
-		);
-		const known = new Set(existing.keys());
-		for (const key of delta.remove || []) known.delete(key);
-		for (const { key } of delta.upsert || []) known.add(key);
-		if ((delta.order || []).some((key) => !known.has(key))) {
-			// Mutation deltas contain only the affected rows. Another client may
-			// have added a task since this list loaded; reconcile the full list
-			// through the usual draft-preserving path before applying anything.
-			const response = await this.view.load(this.component, this.route);
-			return this.prepareRefresh(response ?? undefined);
+	_createDetachedTask(taskElt: HTMLLIElement): ViewComponent | null {
+		if (this.view?.createDetachedComponent) {
+			return this.view.createDetachedComponent(taskElt);
 		}
-		this._removed = (delta.remove || [])
-			.map((key) => existing.get(key))
-			.filter((task) => task !== undefined);
-		this._replaced = [];
-		this._added = [];
+		return this.view?.getComponent?.(taskElt) ?? null;
+	}
 
-		for (const update of delta.upsert || []) {
-			const task = this._parseRefreshTask(update.html);
-			if (!task || task.dataset.key !== update.key) {
-				throw new Error("Invalid page-task refresh row");
-			}
-			const current = existing.get(update.key);
-			if (current) this._replaced.push({ from: current, to: task });
-			else this._added.push(task);
-		}
+	_attachTaskComponent(component: ViewComponent | null) {
+		if (!component) return;
+		this.view?.attachComponent?.(component);
+	}
 
-		await this.prereconcile();
-		return () => {
-			this.postreconcile();
+	_parseTemplate<T extends Element>(
+		html: string | null | undefined,
+		selector: string,
+	): T | null {
+		if (!html) return null;
+		const template = document.createElement("template");
+		template.innerHTML = html.trim();
+		return template.content.querySelector<T>(selector);
+	}
 
-			const refreshed = new Map(
-				Array.from(
-					this.target.querySelectorAll<HTMLLIElement>(
-						"li[lp-entity][data-kind='task']",
-					),
-					(task) => [task.dataset.key, task],
+	_parseRefreshTask(html: string) {
+		return this._parseTemplate<HTMLLIElement>(html, TASK_ROW_SELECTOR);
+	}
+
+	_taskPolicy(): KeyedCollectionPolicy<HTMLLIElement, StagedTaskSwap> {
+		return {
+			queryRows: () => this._queryTaskRows(),
+			keyOf: (row) => row.dataset.key,
+			parseRow: (html) => this._parseRefreshTask(html ?? ""),
+			parseEmpty: (html) =>
+				this._parseTemplate<HTMLElement>(html, "li[data-role='empty']"),
+			bucketOf: (row) =>
+				row.dataset.completed === "true"
+					? this.completedTasks
+					: this.activeTasks,
+			matchesRow: (el) => el.matches(TASK_ROW_SELECTOR),
+			invalidRowMessage: "Invalid page-task refresh row",
+			canRemove: (row) =>
+				!this._hasPendingLocalFormState(
+					this.view?.getComponent?.(row) ?? null,
+					null,
+					row,
 				),
-			);
-			// Keep a viewed task at its current scroll position while its form is
-			// being reconciled. Saving it changes its modified timestamp and would
-			// otherwise move an open row to the top of the list.
-			const preserveActiveOrder = Boolean(
-				this.activeTasks?.querySelector(
-					"li[lp-entity][data-kind='task'][data-open]:not([data-open='false'])",
+			canReplace: (current, incoming) =>
+				!this._hasPendingLocalFormState(
+					this.view?.getComponent?.(current) ?? null,
+					incoming,
+					current,
 				),
-			);
-			const preserveCompletedOrder = Boolean(
-				this.completedTasks?.querySelector(
-					"li[lp-entity][data-kind='task'][data-open]:not([data-open='false'])",
-				),
-			);
-			const activeOrder: HTMLLIElement[] = [];
-			const completedOrder: HTMLLIElement[] = [];
-			for (const key of delta.order || []) {
-				const task = refreshed.get(key);
-				if (!task) {
-					throw new Error("Page-task refresh order references a missing row");
+			shouldDeferOrder: (bucket) =>
+				Boolean(bucket.querySelector(OPEN_TASK_ROW_SELECTOR)),
+			prepareSwap: async (current, incoming) => {
+				const currentComp = this.view?.getComponent?.(current) ?? null;
+				const open = this._restorableWidgetName(incoming, currentComp?.open);
+				const replacement = this._createDetachedTask(incoming);
+				if (replacement && open) {
+					try {
+						await replacement.activate(open);
+						await replacement.prepareRender(true);
+					} catch (error) {
+						replacement.destroy?.();
+						throw error;
+					}
 				}
-				const list =
-					task.dataset.completed === "true"
-						? this.completedTasks
-						: this.activeTasks;
-				const preserveOrder =
-					task.dataset.completed === "true"
-						? preserveCompletedOrder
-						: preserveActiveOrder;
-				if (preserveOrder) {
-					if (list && !list.contains(task)) list.append(task);
-				} else {
-					(task.dataset.completed === "true"
-						? completedOrder
-						: activeOrder
-					).push(task);
+				return { current: currentComp, replacement };
+			},
+			discardPrepared: (prepared) => {
+				prepared?.replacement?.destroy?.();
+			},
+			onBeforeDetach: (rows) => {
+				if (!rows.length) return;
+				this.component?.emitBeforeRowsDetach?.(rows);
+				if (!this._detachSubscribed) {
+					for (const row of rows) this.chips?.closeChip(row);
 				}
-			}
-			for (const [list, desired] of [
-				[this.activeTasks, activeOrder],
-				[this.completedTasks, completedOrder],
-			] as const) {
-				if (!list || !desired.length) continue;
-				const current = Array.from(list.children).filter((child) =>
-					child.matches("li[lp-entity][data-kind='task']"),
-				);
-				if (
-					current.length !== desired.length ||
-					current.some((task, index) => task !== desired[index])
-				) {
-					list.append(...desired);
+			},
+			onRemove: (row) => {
+				this.view?.getComponent?.(row)?.destroy?.();
+			},
+			onSwap: (_current, _incoming, prepared) => {
+				prepared?.current?.destroy?.();
+				if (prepared?.replacement) {
+					this._attachTaskComponent(prepared.replacement);
+					if (prepared.replacement.active) {
+						prepared.replacement.render(true);
+					}
 				}
-			}
-
-			this.target.querySelectorAll("li[data-role='empty']").forEach((empty) => {
-				empty.remove();
-			});
-			this._isEmpty = (delta.order || []).length === 0;
-			if (this._isEmpty && delta.empty) {
-				const template = document.createElement("template");
-				template.innerHTML = delta.empty.trim();
-				const empty = template.content.querySelector("li[data-role='empty']");
-				if (empty) this.activeTasks?.append(empty);
-			}
-			this._setListVisibility();
+			},
+			onInsert: (incoming) => {
+				this.view?.addFlash?.(incoming);
+			},
+			onEmpty: (isEmpty, emptyNode) => {
+				this.target
+					.querySelectorAll("li[data-role='empty']")
+					.forEach((empty) => {
+						empty.remove();
+					});
+				this._isEmpty = isEmpty;
+				if (isEmpty && emptyNode) {
+					this.activeTasks?.append(emptyNode);
+				}
+			},
+			onAfterCommit: () => {
+				this.target.setAttribute("loaded", "");
+				this._setListVisibility();
+			},
 		};
+	}
+
+	_discardPendingRefresh() {
+		const discard = this._pendingRefreshDiscard;
+		this._pendingRefreshDiscard = null;
+		discard?.();
+	}
+
+	_discardPendingReconcile() {
+		const pending = this._pendingReconcile;
+		this._pendingReconcile = null;
+		pending?.discard();
+	}
+
+	_startRefresh(token?: QueryToken<string>) {
+		const lifecycle = this._getRefreshLifecycle();
+		if (!token) this._discardPendingRefresh();
+		const activeToken =
+			token ?? lifecycle.begin("refresh", { cancelTransport: false });
+		if (!activeToken) return null;
+		return {
+			lifecycle,
+			token: activeToken,
+			isStale: () => !lifecycle.isCurrent(activeToken) || this._destroyed,
+		};
+	}
+
+	_trackRefreshCommit(
+		prepared: PendingCommit,
+		lifecycle: QueryLifecycle,
+		token: QueryToken<string>,
+	): PendingCommit {
+		const discard = () => {
+			if (this._pendingRefreshDiscard === discard) {
+				this._pendingRefreshDiscard = null;
+			}
+			prepared.discard();
+		};
+		this._pendingRefreshDiscard = discard;
+		return {
+			commit: () => {
+				if (this._pendingRefreshDiscard === discard) {
+					this._pendingRefreshDiscard = null;
+				}
+				if (this._destroyed || !lifecycle.isCurrent(token)) {
+					prepared.discard();
+					return;
+				}
+				prepared.commit();
+			},
+			discard,
+		};
+	}
+
+	async _prepareRefreshCommit(
+		response: TaskListResponse | undefined,
+		options: { token?: QueryToken<string> } = {},
+	): Promise<PendingCommit | null> {
+		if (!response?.html) return null;
+		const run = this._startRefresh(options.token);
+		if (!run) return null;
+
+		const delta: KeyedDelta<HTMLLIElement> = diffRowsToDelta(
+			this._queryTaskRows(),
+			Array.from(
+				response.html.querySelectorAll<HTMLLIElement>(TASK_ROW_SELECTOR),
+			),
+			{
+				keyOf: (row) => row.dataset.key,
+				fingerprintOf: (row) => row.dataset.fingerprint,
+				pruneMissing: true,
+				empty:
+					response.html.querySelector("li[data-role='empty']")?.outerHTML ??
+					null,
+			},
+		);
+
+		const prepared = await prepareKeyedDelta(delta, this._taskPolicy(), {
+			isStale: run.isStale,
+		});
+		if (prepared.fallbackRequired || prepared.cancelled) return null;
+		return this._trackRefreshCommit(prepared, run.lifecycle, run.token);
+	}
+
+	async prepareRefreshDelta(
+		delta: PageTaskDelta,
+	): Promise<(() => void) | null> {
+		const run = this._startRefresh();
+		if (!run) return null;
+
+		const prepared = await prepareKeyedDelta(delta, this._taskPolicy(), {
+			isStale: run.isStale,
+		});
+		if (prepared.fallbackRequired) {
+			const response = await this.view.load(this.component, this.route);
+			if (run.isStale() || !response) return null;
+			return await this.prepareRefresh(response, { token: run.token });
+		}
+		if (prepared.cancelled) return null;
+		return this._trackRefreshCommit(prepared, run.lifecycle, run.token).commit;
 	}
 
 	async refreshDelta(delta: PageTaskDelta) {
@@ -825,57 +928,19 @@ export class PageTaskList extends BaseList {
 		this._isEmpty = !response.html.querySelector("[data-key]");
 		this._updated = updated.filter((element) => element !== null);
 	}
-	async prepareRefresh(response: TaskListResponse | undefined) {
-		if (!this._queueRefresh(response)) return;
-		await this.prereconcile();
-		return () => this.postreconcile();
+
+	async prepareRefresh(
+		response: TaskListResponse | undefined,
+		options: { token?: QueryToken<string> } = {},
+	): Promise<(() => void) | null> {
+		return (
+			(await this._prepareRefreshCommit(response, options))?.commit ?? null
+		);
 	}
 
 	async refresh(response: RequestResult | undefined) {
 		const commit = await this.prepareRefresh(response);
 		commit?.();
-	}
-
-	_queueRefresh(response: TaskListResponse | undefined) {
-		if (!response?.html) return;
-		const existingTasks = new Map(
-			Array.from(
-				this.target.querySelectorAll<HTMLLIElement>(
-					"li[lp-component][data-kind='task']",
-				),
-			).map((elt) => [elt.id, elt]),
-		);
-
-		const newTasks = new Map(
-			Array.from(
-				response.html.querySelectorAll<HTMLLIElement>(
-					"li[lp-component][data-kind='task']",
-				),
-			).map((elt) => [elt.id, elt]),
-		);
-
-		this._added = [];
-		this._removed = [];
-		this._replaced = [];
-
-		existingTasks.forEach((elt, id) => {
-			if (!newTasks.has(id)) {
-				this._removed.push(elt);
-			}
-		});
-
-		newTasks.forEach((elt, id) => {
-			const existing = existingTasks.get(id);
-			if (existing) {
-				if (existing.dataset.fingerprint !== elt.dataset.fingerprint) {
-					this._replaced.push({ from: existing, to: elt });
-				}
-			} else {
-				this._added.push(elt);
-			}
-		});
-
-		return true;
 	}
 
 	_restorableWidgetName(taskElt: HTMLLIElement, open?: string) {
@@ -890,153 +955,170 @@ export class PageTaskList extends BaseList {
 	_hasPendingLocalFormState(
 		component: ViewComponent | null,
 		replacement: HTMLLIElement | null = null,
+		row: HTMLLIElement | null = null,
 	) {
 		return Boolean(
 			this.chips?.hasOpenEditor(
-				(component?.elt as HTMLLIElement | null) ?? null,
+				(component?.elt as HTMLLIElement | null) ?? row,
 			) || component?.hasProtectedState?.({ includeActive: true, replacement }),
 		);
 	}
 
-	_discardPrepared() {
-		for (const { replacement } of this._preparedReplacements || []) {
-			replacement?.destroy?.();
+	async _prepareCreated(
+		createdRows: HTMLLIElement[],
+		pendingKeys: Set<string>,
+		isStale: () => boolean,
+	): Promise<PendingCommit | null> {
+		if (!createdRows.length) return null;
+		const staged: {
+			hasForm: boolean;
+			newTask: ViewComponent;
+			elt: HTMLLIElement;
+		}[] = [];
+		const discardStaged = () => {
+			for (const { newTask } of staged) newTask.destroy?.();
+			staged.length = 0;
+		};
+
+		try {
+			for (const elt of createdRows) {
+				if (isStale()) {
+					discardStaged();
+					return null;
+				}
+				const key = elt.dataset?.key;
+				if ((key && pendingKeys.has(key)) || this._existingTask(elt)) continue;
+
+				const newTask = this._createDetachedTask(elt);
+				if (!newTask) continue;
+				const hasForm = newTask.elt.dataset.default === "TaskForm";
+				staged.push({ hasForm, newTask, elt });
+				if (hasForm) {
+					await newTask.activate("TaskForm");
+					await newTask.prepareRender(true);
+				}
+				if (isStale()) {
+					discardStaged();
+					return null;
+				}
+			}
+		} catch (error) {
+			discardStaged();
+			throw error;
 		}
-		this._preparedReplacements = [];
-		for (const { newTask } of this._preparedCreated || []) {
-			newTask.destroy?.();
-		}
-		this._preparedCreated = [];
+
+		if (!staged.length) return null;
+		let settled = false;
+		return {
+			commit: () => {
+				if (settled) return;
+				settled = true;
+				for (const { hasForm, newTask, elt } of staged) {
+					this.activeTasks?.prepend(elt);
+					this._attachTaskComponent(newTask);
+					this.view?.addFlash?.(elt);
+					if (hasForm) newTask.render(true);
+				}
+				staged.length = 0;
+			},
+			discard: () => {
+				if (settled) return;
+				settled = true;
+				discardStaged();
+			},
+		};
 	}
 
 	async prereconcile() {
-		this._discardPrepared();
-		const needsRefresh = this.activeCount > 0 || this.completedCount > 0;
-		const hasUpdated = this._updated.length > 0;
-		if (hasUpdated) {
-			if (needsRefresh) {
-				const html = document.createElement("div");
-				html.append(...this._updated);
-				this._queueRefresh({ html });
-			} else {
-				this._replaceAll = [...this._updated];
-			}
-		}
+		this._discardPendingReconcile();
+		const lifecycle = this._getReconcileLifecycle();
+		const token = lifecycle.begin("reconcile", { cancelTransport: false });
+		if (!token) return;
+		const isStale = () => !lifecycle.isCurrent(token) || this._destroyed;
+
+		const updated = this._updated || [];
 		this._updated = [];
-
-		this._removed = this._removed.filter((elt) => {
-			const component = this.view.getComponent(elt);
-			return !this._hasPendingLocalFormState(component);
-		});
-
-		this._preparedReplacements = [];
-		for (const { from, to } of this._replaced) {
-			const current = this.view.getComponent(from);
-			if (this._hasPendingLocalFormState(current, to)) continue;
-			const open = this._restorableWidgetName(to, current?.open);
-			const replacement = this.view.createDetachedComponent
-				? this.view.createDetachedComponent(to)
-				: this.view.getComponent(to);
-			if (replacement && open) {
-				await replacement.activate(open);
-				await replacement.prepareRender(true);
-			}
-			this._preparedReplacements.push({
-				current,
-				from,
-				replacement,
-				to,
-			});
-		}
-		this._replaced = [];
-
-		this._preparedCreated = [];
-		for (const elt of this._created) {
-			const pendingAdded = this._added.some((added) => {
-				return (
-					(elt.dataset.key && added.dataset.key === elt.dataset.key) ||
-					(elt.id && added.id === elt.id)
-				);
-			});
-			if (pendingAdded || this._existingTask(elt)) continue;
-
-			const newTask = this.view.createDetachedComponent
-				? this.view.createDetachedComponent(elt)
-				: this.view.getComponent(elt);
-			if (!newTask) continue;
-			const hasForm = newTask.elt.dataset.default === "TaskForm";
-			if (hasForm) {
-				await newTask.activate("TaskForm");
-				await newTask.prepareRender(true);
-			}
-			this._preparedCreated.push({ hasForm, newTask, elt });
-		}
+		const createdRows = this._created || [];
 		this._created = [];
+
+		const pendingKeys = new Set<string>();
+		for (const section of updated) {
+			if (typeof section.querySelectorAll !== "function") continue;
+			for (const row of section.querySelectorAll<HTMLLIElement>(
+				TASK_ROW_SELECTOR,
+			)) {
+				if (row.dataset?.key) pendingKeys.add(row.dataset.key);
+			}
+		}
+
+		let refreshCommit: PendingCommit | null = null;
+		if (updated.length > 0) {
+			if (this.activeCount > 0 || this.completedCount > 0) {
+				const html = document.createElement("div");
+				html.append(...updated);
+				refreshCommit = await this._prepareRefreshCommit({ html });
+			} else {
+				refreshCommit = {
+					commit: () => {
+						this.target.replaceChildren(...updated);
+					},
+					discard: () => {},
+				};
+			}
+		}
+
+		if (isStale()) {
+			refreshCommit?.discard();
+			return;
+		}
+
+		let createdCommit: PendingCommit | null = null;
+		try {
+			createdCommit = await this._prepareCreated(
+				createdRows,
+				pendingKeys,
+				isStale,
+			);
+		} catch (error) {
+			refreshCommit?.discard();
+			throw error;
+		}
+
+		if (isStale()) {
+			refreshCommit?.discard();
+			createdCommit?.discard();
+			return;
+		}
+
+		if (refreshCommit || createdCommit) {
+			this._pendingReconcile = {
+				commit: () => {
+					refreshCommit?.commit();
+					createdCommit?.commit();
+				},
+				discard: () => {
+					refreshCommit?.discard();
+					createdCommit?.discard();
+				},
+			};
+		}
 	}
 
 	postreconcile() {
-		if (this.component.active?.name === "CreateTask") {
+		if (this.component?.active?.name === "CreateTask") {
 			this._closeOpenTasks();
 		}
 
-		if (this._replaceAll) {
-			this.target.replaceChildren(...this._replaceAll);
-			this._replaceAll = null;
-		}
-
-		const detachingRows = [
-			...this._removed,
-			...(this._preparedReplacements || []).map(({ from }) => from),
-		];
-		if (detachingRows.length) {
-			this.component?.emitBeforeRowsDetach?.(detachingRows);
-			if (!this._detachSubscribed) {
-				for (const row of detachingRows) {
-					this.chips?.closeChip(row);
-				}
-			}
-		}
-
-		for (const elt of this._removed) {
-			const component = this.view.getComponent(elt);
-			component?.destroy?.();
-			elt.remove();
-		}
-		this._removed = [];
-
-		for (const { current, from, replacement, to } of this
-			._preparedReplacements || []) {
-			from.replaceWith(to);
-			current?.destroy?.();
-			if (replacement) {
-				this.view.attachComponent?.(replacement);
-				if (replacement.active) replacement.render(true);
-			}
-			this._moveTaskIfNecessary(to);
-		}
-		this._preparedReplacements = [];
-
-		for (const elt of this._added) {
-			this._moveTaskIfNecessary(elt);
-		}
-		this._added = [];
-
-		for (const { hasForm, newTask, elt } of this._preparedCreated || []) {
-			this.activeTasks?.prepend(elt);
-			this.view.attachComponent?.(newTask);
-			this.view.addFlash(elt);
-			if (hasForm) newTask.render(true);
-		}
-		this._preparedCreated = [];
+		const pending = this._pendingReconcile;
+		this._pendingReconcile = null;
+		pending?.commit();
 
 		this.target.setAttribute("loaded", "");
 		this._setListVisibility();
 	}
 
 	_closeOpenTasks() {
-		const openTasks = this.target.querySelectorAll(
-			"li[lp-component][data-kind='task'][data-open]:not([data-open='false'])",
-		);
+		const openTasks = this.target.querySelectorAll(OPEN_TASK_ROW_SELECTOR);
 		openTasks.forEach((elt) => {
 			const task = this.view.getComponent(elt) as Task | null;
 			task?.closeOpenWidget?.();
@@ -1045,7 +1127,10 @@ export class PageTaskList extends BaseList {
 
 	destroy() {
 		if (this._destroyed) return;
-		this._discardPrepared();
+		this._refreshLifecycle?.destroy();
+		this._reconcileLifecycle?.destroy();
+		this._discardPendingRefresh();
+		this._discardPendingReconcile();
 		this.chips?.closeAll();
 		this._detachSubscribed = false;
 		this._quickAddForm = null;

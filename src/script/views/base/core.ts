@@ -758,14 +758,30 @@ export default class Core extends ShellView {
 		} else if (button && (control === "previous" || control === "next")) {
 			e.preventDefault();
 			if (!this.online) return;
-			const widget = target.closest<HTMLElement>("[data-widget]");
-			const widgetName = widget?.dataset.widget;
+			const widgetElt = target.closest<HTMLElement>("[data-widget]");
+			const widgetName = widgetElt?.dataset.widget;
 			const route = button.dataset.route;
 			if (!widgetName || !route) return;
-			const component = this.getComponent(widget);
-			void request.get(route).then((response) => {
-				component?.widgets[widgetName]?.refresh?.(response);
-			});
+			const component = this.getComponent(widgetElt);
+			void (async () => {
+				const response = await request.get(route);
+				if (this._destroyed || !response || component?._destroyed) return;
+				const loaded = component?.widgets[widgetName];
+				if (!loaded) return;
+				if (loaded.prepareRefresh) {
+					const commit = await loaded.prepareRefresh(response);
+					if (!commit || this._destroyed || component._destroyed) return;
+					await withTransition(commit, { label: `${component.name}:paginate` });
+				} else if (loaded.refresh) {
+					await withTransition(
+						() => {
+							if (this._destroyed || component._destroyed) return;
+							loaded.refresh?.(response);
+						},
+						{ label: `${component.name}:paginate` },
+					);
+				}
+			})().catch((error) => captureError(error, button));
 			return;
 		} else if (control || button?.hasAttribute("lp-show")) {
 			e.preventDefault();

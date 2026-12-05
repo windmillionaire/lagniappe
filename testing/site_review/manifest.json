@@ -80,6 +80,7 @@
       "src/script/views/base/core.ts",
       "src/script/views/base/entity.ts",
       "src/script/views/base/index.ts",
+      "src/script/views/base/keyedCollection.ts",
       "src/script/views/base/offlineReplay.ts",
       "src/script/views/base/reconciliation.ts",
       "src/script/views/base/services.ts",

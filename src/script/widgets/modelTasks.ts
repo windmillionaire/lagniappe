@@ -219,20 +219,39 @@ export class ModelTaskList extends BaseList {
 		}
 	}
 
-	postreconcile() {
-		super.postreconcile();
+	_sortRows() {
 		const rows = this.rows;
 		const ordered = [...rows].sort(
 			(a, b) => Number(a.dataset.order) - Number(b.dataset.order),
 		);
 		if (ordered.some((row, index) => row !== rows[index]))
 			this.target.append(...ordered);
+	}
+
+	_syncRows() {
+		this._sortRows();
 		this._observeRows();
 		this.target.setAttribute("loaded", "");
 	}
 
+	onAfterSwap() {
+		this._sortRows();
+		this._observeRows();
+	}
+
+	onAfterCommitRefresh() {
+		this._syncRows();
+	}
+
+	postreconcile() {
+		super.postreconcile();
+		this._syncRows();
+	}
+
 	destroy() {
+		if (this._destroyed) return;
 		this.component.elt.removeEventListener("click", this._click);
 		this._observer?.disconnect();
+		super.destroy();
 	}
 }

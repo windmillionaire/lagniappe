@@ -595,7 +595,6 @@ export class AutomationList extends BaseList {
 		{ message: string; linkUrl: string | null }
 	>;
 	declare _clickBound: boolean;
-	declare _destroyed: boolean;
 	declare _onClick: (event: MouseEvent) => void;
 
 	constructor(attributes: AutomationListAttributes) {
@@ -607,7 +606,6 @@ export class AutomationList extends BaseList {
 		this._runStartedAt = new Map();
 		this._recentFeedback = new Map();
 		this._clickBound = false;
-		this._destroyed = false;
 		this._onClick = this._handleClick.bind(this);
 	}
 
@@ -624,8 +622,7 @@ export class AutomationList extends BaseList {
 		this._restoreRecentFeedback();
 	}
 
-	postreconcile() {
-		super.postreconcile();
+	_syncAutomationState() {
 		this.target.dataset.visible = Boolean(
 			this.visible || this.component.active === this,
 		).toString();
@@ -633,8 +630,22 @@ export class AutomationList extends BaseList {
 		this._restoreRecentFeedback();
 	}
 
+	onAfterSwap() {
+		this._activeCapture?.cancel();
+		this._activeCapture = null;
+	}
+
+	onAfterCommitRefresh() {
+		this._syncAutomationState();
+	}
+
+	postreconcile() {
+		super.postreconcile();
+		this._syncAutomationState();
+	}
+
 	destroy() {
-		this._destroyed = true;
+		if (this._destroyed) return;
 		if (this._clickBound) {
 			this.component.elt.removeEventListener("click", this._onClick);
 			this._clickBound = false;
@@ -655,6 +666,7 @@ export class AutomationList extends BaseList {
 		this._elapsedTimers.clear();
 		this._runStartedAt?.clear();
 		this._recentFeedback?.clear();
+		super.destroy();
 	}
 
 	_handleClick(event: MouseEvent) {

@@ -7,6 +7,12 @@ import { STYLES } from "../../generated/styles.mjs";
 import { captureError } from "../../shared/errors.ts";
 import type { RequestResult } from "../../types/api.d.ts";
 import type { RowsCommittedDetail } from "../../views/base/component.ts";
+import {
+	diffRowsToDelta,
+	type KeyedCollectionPolicy,
+	type KeyedDelta,
+	planKeyedDelta,
+} from "../../views/base/keyedCollection.ts";
 import { collapseEmbeddedTables } from "./visibilityState.ts";
 
 interface IndexTableView {
@@ -29,12 +35,7 @@ interface IndexTableComponent extends TableComponent {
 	emitCellUpdated?(cell: HTMLTableCellElement): void;
 }
 
-interface IndexTableDelta {
-	remove?: string[];
-	upsert?: { key: string; html?: string | null }[];
-	order?: string[];
-	empty?: string | null;
-}
+type IndexTableDelta = KeyedDelta<HTMLTableRowElement>;
 
 interface UnfilteredTableSnapshot {
 	rows: HTMLTableRowElement[];
@@ -360,116 +361,158 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		return template.content.querySelector<HTMLTableRowElement>("tr[lp-entity]");
 	}
 
-	refreshDelta(delta: IndexTableDelta) {
-		this.invalidateUnfilteredSnapshot();
-		const existing = new Map(
-			Array.from(
-				this.target.querySelectorAll<HTMLTableRowElement>("tr[lp-entity]"),
-				(row) => [row.dataset.key, row],
-			),
+	_parseEmptyRow(html: string | null | undefined) {
+		if (!html) return null;
+		const template = document.createElement("template");
+		template.innerHTML = html.trim();
+		return template.content.querySelector<HTMLTableRowElement>(
+			"tr[data-role='empty']",
 		);
-		this.component?.emitBeforeRowsDetach?.([
-			...(delta.remove || []).map((key) => existing.get(key)),
-			...(delta.upsert || []).map(({ key }) => existing.get(key)),
-		]);
-		for (const key of delta.remove || []) {
-			existing.get(key)?.remove();
-			existing.delete(key);
-		}
-
-		const added = [];
-		for (const update of delta.upsert || []) {
-			const row = this._parseRefreshRow(update.html);
-			if (!row || row.dataset.key !== update.key) {
-				throw new Error("Invalid table refresh row");
-			}
-			const current = existing.get(update.key);
-			if (current) {
-				current.replaceWith(row);
-			} else added.push(row);
-			existing.set(update.key, row);
-		}
-
-		const order = Array.isArray(delta.order) ? delta.order : [];
-		let next = this.target.querySelector("tr[lp-entity]");
-		for (const key of order) {
-			const row = existing.get(key);
-			if (!row) throw new Error("Table refresh order references a missing row");
-			if (row !== next) this.target.insertBefore(row, next);
-			else {
-				next = next.nextElementSibling;
-				while (next && !next.matches("tr[lp-entity]")) {
-					next = next.nextElementSibling;
-				}
-			}
-		}
-		for (const row of added) this.view.addFlash(row);
-
-		let empty = this.target.querySelector("tr[data-role='empty']");
-		if (!order.length && !empty && delta.empty) {
-			const template = document.createElement("template");
-			template.innerHTML = delta.empty.trim();
-			empty = template.content.querySelector("tr[data-role='empty']");
-			if (empty) this.target.append(empty);
-		}
-
-		this.setEmptyRowVisibility();
-		this.component?.emitRowsCommitted?.({ rowsChanged: true });
 	}
 
-	refresh(response: RequestResult | undefined) {
+	_rowPolicy(): KeyedCollectionPolicy<HTMLTableRowElement, void> {
+		return {
+			queryRows: () =>
+				Array.from(
+					this.target.querySelectorAll<HTMLTableRowElement>("tr[lp-entity]"),
+				),
+			keyOf: (row) => row.dataset.key,
+			parseRow: (html) => this._parseRefreshRow(html),
+			parseEmpty: (html) => this._parseEmptyRow(html),
+			bucketOf: () => this.target,
+			matchesRow: (el) => el.matches("tr[lp-entity]"),
+			invalidRowMessage: "Invalid table refresh row",
+			onBeforeDetach: (rows) => this.component?.emitBeforeRowsDetach?.(rows),
+			onEmpty: (isEmpty, emptyNode) => {
+				if (
+					isEmpty &&
+					emptyNode &&
+					!this.target.querySelector("tr[data-role='empty']")
+				) {
+					this.target.append(emptyNode);
+				}
+			},
+			onAfterCommit: ({ added }) => {
+				for (const row of added) this.view.addFlash(row);
+				this.setEmptyRowVisibility();
+				this.component?.emitRowsCommitted?.({ rowsChanged: true });
+			},
+		};
+	}
+
+	_planRefreshDelta(delta: IndexTableDelta): (() => void) | null {
 		if (this._filtered) {
 			this.invalidateUnfilteredSnapshot();
-			return;
+			return null;
 		}
-		if (!response?.html) return;
-		this.invalidateUnfilteredSnapshot();
-		const newRows = [
-			...response.html.querySelectorAll<HTMLTableRowElement>("tr[lp-entity]"),
-		];
-		const newKeys = new Set(
-			newRows.map((row) => row.dataset.key).filter(Boolean),
-		);
-		const prepend = [];
+		const plan = planKeyedDelta(delta, this._rowPolicy());
+		if (plan.fallbackRequired) return null;
+		return () => {
+			if (this._filtered) {
+				this.invalidateUnfilteredSnapshot();
+				return;
+			}
+			this.invalidateUnfilteredSnapshot();
+			plan.commit();
+		};
+	}
+
+	async prepareRefreshDelta(
+		delta: IndexTableDelta,
+	): Promise<(() => void) | null> {
+		return this._planRefreshDelta(delta);
+	}
+
+	refreshDelta(delta: IndexTableDelta): boolean {
+		const commit = this._planRefreshDelta(delta);
+		if (!commit) return false;
+		commit();
+		return true;
+	}
+
+	_planRefresh(response: RequestResult | undefined): (() => void) | null {
+		if (this._filtered) {
+			this.invalidateUnfilteredSnapshot();
+			return null;
+		}
+		if (!response?.html) return null;
 		const existingRows = Array.from(
 			this.target.querySelectorAll<HTMLTableRowElement>("tr[lp-entity]"),
 		);
-		const existingByKey = new Map<string, HTMLTableRowElement>();
-		for (const row of existingRows) {
-			const key = row.dataset.key;
-			if (key) existingByKey.set(key, row);
-		}
-		this.component?.emitBeforeRowsDetach?.(
-			existingRows.filter(
-				(row) => !this.prefetched || newKeys.has(row.dataset.key ?? ""),
-			),
+		const incomingRows = Array.from(
+			response.html.querySelectorAll<HTMLTableRowElement>("tr[lp-entity]"),
 		);
-
-		for (const newRow of newRows) {
-			const key = newRow.dataset.key;
-			if (!key) continue;
-
-			const existing = existingByKey.get(key);
-			if (existing) {
-				existing.replaceWith(newRow);
-			} else prepend.push(newRow);
-		}
-
-		if (prepend.length) {
-			const anchor = this.target.querySelector("tr[lp-entity]");
-			if (anchor) anchor.before(...prepend);
-			else this.target.append(...prepend);
-			for (const row of prepend) this.view.addFlash(row);
-		}
-
-		if (!this.prefetched) {
-			for (const row of existingRows) {
-				if (!newKeys.has(row.dataset.key ?? "")) {
-					row.remove();
-				}
+		const emptyHtml =
+			response.html.querySelector<HTMLTableRowElement>("tr[data-role='empty']")
+				?.outerHTML ?? null;
+		const delta = diffRowsToDelta(existingRows, incomingRows, {
+			keyOf: (row) => row.dataset.key,
+			pruneMissing: !this.prefetched,
+			preserveExistingOrder: true,
+			empty: emptyHtml,
+		});
+		const plan = planKeyedDelta(delta, this._rowPolicy());
+		if (plan.fallbackRequired) return null;
+		return () => {
+			if (this._filtered) {
+				this.invalidateUnfilteredSnapshot();
+				return;
 			}
+			this.invalidateUnfilteredSnapshot();
+			plan.commit();
+		};
+	}
+
+	async prepareRefresh(
+		response: RequestResult | undefined,
+	): Promise<(() => void) | null> {
+		return this._planRefresh(response);
+	}
+
+	refresh(response: RequestResult | undefined): boolean {
+		const commit = this._planRefresh(response);
+		if (!commit) return false;
+		commit();
+		return true;
+	}
+
+	replaceRows(
+		incoming: HTMLElement | Document,
+		{ route = null }: { route?: string | null } = {},
+	) {
+		collapseEmbeddedTables(this.target);
+		const currentRows = Array.from(
+			this.target.querySelectorAll<HTMLTableRowElement>("tr[lp-entity]"),
+		);
+		this.component?.emitBeforeRowsDetach?.(currentRows);
+
+		const source =
+			!("tagName" in incoming) || incoming.tagName === "TABLE"
+				? incoming.querySelector<HTMLElement>("tbody")
+				: incoming;
+		const nextChildren = source
+			? Array.from(source.children)
+			: Array.from(
+					incoming.querySelectorAll<HTMLTableRowElement>(
+						"tr[lp-entity], tr[data-role='empty'], tr[lp-load]",
+					),
+				);
+		this.target.replaceChildren(...nextChildren);
+
+		const nextRoute = route || source?.dataset.route;
+		if (nextRoute) {
+			this.route = nextRoute;
+			this.target.dataset.route = nextRoute;
 		}
 
+		this._filtered = false;
+		this._created = [];
+		this._updated = [];
+		this._finishLoading = false;
+		this.invalidateUnfilteredSnapshot();
+		this.loading = false;
+		this.loaded = true;
+		this.target.setAttribute("loaded", "");
 		this.setEmptyRowVisibility();
 		this.component?.emitRowsCommitted?.({ rowsChanged: true });
 	}

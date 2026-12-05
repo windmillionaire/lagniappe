@@ -77,12 +77,22 @@ test("test_user_mode_switch_loads_all_pages_and_preserves_current_mode_on_failur
 			},
 		},
 	);
+	const { IndexTable } = await import(
+		"../../src/script/widgets/tables/indexTable.ts"
+	);
 	const users = new Users();
 	const table = {
 		elt: root.querySelector("#table"),
-		widgets: { IndexTable: {} },
+		widgets: {},
 		render() {},
 	};
+	table.widgets.IndexTable = new IndexTable({
+		name: "IndexTable",
+		target: original,
+		component: table,
+		view: { elt: root, addFlash() {} },
+		visible: true,
+	});
 	Object.assign(users, {
 		elt: root,
 		getComponent: () => table,
@@ -95,6 +105,11 @@ test("test_user_mode_switch_loads_all_pages_and_preserves_current_mode_on_failur
 
 	failContinuation = false;
 	await users._loadUserMode("public", button);
+	assert.equal(
+		root.querySelector("tbody"),
+		original,
+		"Mode switch replaces rows in place without detaching IndexTable tbody",
+	);
 	assert.deepEqual(requests, [
 		"/users/rows?mode=public",
 		"/users/rows?mode=public&cursor=next",
@@ -498,10 +513,13 @@ test("test_index_delta_reorders_adds_removes_and_restores_sort", async (t) => {
 	});
 	assert.deepEqual(keys(), ["e"]);
 	assert.equal(empty.dataset.visible, "false");
-	assert.throws(
-		() => table.refreshDelta({ order: ["missing"] }),
-		/missing row/,
+	assert.equal(
+		table.refreshDelta({ order: ["missing"] }),
+		false,
+		"Unknown delta.order keys trigger graceful fallback without mutating DOM",
 	);
+	assert.equal(await table.prepareRefreshDelta({ order: ["missing"] }), null);
+	assert.deepEqual(keys(), ["e"]);
 });
 
 test("test_core_refresh_batches_supported_widgets_and_falls_back_per_target", async (t) => {

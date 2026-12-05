@@ -12,7 +12,7 @@ export interface ListAttributes {
 	loaded?: boolean;
 }
 
-type ListHtml = Pick<ParentNode, "querySelector" | "querySelectorAll">;
+export type ListHtml = Pick<ParentNode, "querySelector" | "querySelectorAll">;
 
 export function listHtml(response: unknown): ListHtml | undefined {
 	if (!response || typeof response !== "object" || !("html" in response)) {
@@ -42,6 +42,9 @@ export class BaseList extends Widget<
 	declare _updated: HTMLElement | HTMLElement[] | null;
 	declare _itemCount: number;
 	declare _isEmpty: boolean;
+
+	onAfterSwap?(nextTarget: HTMLElement, prevTarget: HTMLElement): void;
+	onAfterCommitRefresh?(html: ListHtml): void;
 
 	constructor(attributes: ListAttributes) {
 		super(attributes);
@@ -88,27 +91,14 @@ export class BaseList extends Widget<
 		this.modified = this.modified || this._created.length > 0;
 	}
 
-	refresh(response: unknown) {
-		this.updated(response);
-		this.postreconcile();
+	_swapTarget(nextTarget: HTMLElement) {
+		const prevTarget = this.target;
+		prevTarget.replaceWith(nextTarget);
+		this.rebindTarget(nextTarget);
+		this.onAfterSwap?.(nextTarget, prevTarget);
 	}
 
-	updateTarget() {
-		if (!this._updated || Array.isArray(this._updated)) return;
-		this.target.replaceWith(this._updated);
-		this.rebindTarget(this._updated);
-		this._updated = null;
-	}
-
-	postreconcile() {
-		this.updateTarget();
-
-		if (this._created && this._created.length > 0) {
-			this.target.prepend(...this._created);
-			for (const item of this._created) this.view.addFlash(item);
-			this._created = [];
-		}
-
+	_syncTargetState() {
 		const empty = this.target.querySelector("[data-role='empty']");
 		const items = this.target.querySelectorAll("li:not([data-role='empty'])");
 		if (items.length > 0) empty?.remove();
@@ -124,5 +114,55 @@ export class BaseList extends Widget<
 		this._itemCount = 0;
 		this.loaded = true;
 		this.target.setAttribute("loaded", "");
+	}
+
+	_prepareTargetSwap(response: unknown): (() => void) | null {
+		if (this._destroyed) return null;
+		const html = listHtml(response);
+		const nextTarget =
+			html?.querySelector<HTMLElement>(`[data-widget='${this.name}']`) ?? null;
+		if (!html || !nextTarget) return null;
+		return () => {
+			if (this._destroyed) return;
+			this._commitTargetSwap(nextTarget, html);
+		};
+	}
+
+	_commitTargetSwap(nextTarget: HTMLElement, html: ListHtml) {
+		this._itemCount = 0;
+		this._isEmpty = nextTarget.children?.length === 0;
+		this._swapTarget(nextTarget);
+		this._syncTargetState();
+		this.onAfterCommitRefresh?.(html);
+	}
+
+	async prepareRefresh(
+		response: unknown,
+	): Promise<(() => void) | null | undefined> {
+		return this._prepareTargetSwap(response);
+	}
+
+	refresh(response: unknown) {
+		const commit = this._prepareTargetSwap(response);
+		commit?.();
+	}
+
+	updateTarget() {
+		if (!this._updated || Array.isArray(this._updated)) return;
+		const nextTarget = this._updated;
+		this._updated = null;
+		this._swapTarget(nextTarget);
+	}
+
+	postreconcile() {
+		this.updateTarget();
+
+		if (this._created && this._created.length > 0) {
+			this.target.prepend(...this._created);
+			for (const item of this._created) this.view.addFlash(item);
+			this._created = [];
+		}
+
+		this._syncTargetState();
 	}
 }

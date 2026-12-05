@@ -147,10 +147,16 @@ export class CreateUserGroup extends FormWidget {
 
 		this._newGroupForm = html?.body.querySelector("form");
 		if (this._newGroupForm && this.component) {
-			this._newGroupForm.dataset.visible = "false";
-			this.component.elt.appendChild(this._newGroupForm);
-			const newGroupWidget = this._newGroupForm.dataset.widget;
-			await this.component.activate(newGroupWidget);
+			try {
+				this._newGroupForm.dataset.visible = "false";
+				this.component.elt.appendChild(this._newGroupForm);
+				const newGroupWidget = this._newGroupForm.dataset.widget;
+				await this.component.activate(newGroupWidget);
+			} finally {
+				this._newGroupForm = null;
+			}
+		} else {
+			this._newGroupForm = null;
 		}
 	}
 
@@ -167,5 +173,12 @@ export class CreateUserGroup extends FormWidget {
 			this._newGroupSelector = null;
 			if (this.component) this.component.nav = null;
 		}
+		this._newGroupForm = null;
+	}
+
+	destroy() {
+		this._newGroupSelector = null;
+		this._newGroupForm = null;
+		super.destroy();
 	}
 }

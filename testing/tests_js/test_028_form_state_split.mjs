@@ -1077,8 +1077,8 @@ test("test_visibility_sync_stages_remote_form_edits_without_waiting_for_offline_
 			events.push("register");
 		},
 	};
-	view.refresh = async (navigation, options) => {
-		events.push(`refresh:${navigation}:${options?.fingerprint}`);
+	view.reconcileChange = async (change) => {
+		events.push(`reconcile:${change?.type}`);
 	};
 	const outcome = await Promise.race([
 		view.sync({ hidden: false }).then(() => "synced"),
@@ -1090,7 +1090,7 @@ test("test_visibility_sync_stages_remote_form_edits_without_waiting_for_offline_
 	while (!events.includes("replay")) await new Promise(setImmediate);
 	resolveReplay();
 	await view.replayReady;
-	assert.equal(events.at(-1), "refresh:undefined:undefined");
+	assert.equal(events.at(-1), "reconcile:offline-replay");
 });
 
 test("test_component_refresh_only_loads_collection_widgets", async (t) => {
@@ -1151,42 +1151,29 @@ test("test_task_list_refresh_preserves_rows_with_local_form_state", async (t) =>
 			{ elt: { dataset: {} } },
 			state,
 		);
-	const removed = {
-		remove() {
-			throw new Error("Dirty row was discarded");
-		},
-	};
-	const replaced = {
-		replaceWith() {
-			throw new Error("Queued row was discarded");
-		},
-	};
-	const active = {
-		replaceWith() {
-			throw new Error("Active form row was replaced");
-		},
-	};
-	const activeReplacement = {
-		querySelector: (selector) =>
-			selector === "[data-widget='TaskForm']" ? {} : null,
-	};
-	let incompatibleReplaced = false;
-	const incompatible = {
-		replaceWith(node) {
-			incompatibleReplaced = node;
-		},
-	};
-	const incompatibleReplacement = {
-		dataset: { open: "false" },
-		querySelector: () => null,
-	};
+	const makeRow = (key, { open = "false", hasForm = false, text = key } = {}) =>
+		`<li lp-entity lp-component data-kind="task" data-key="${key}" data-completed="false" data-open="${open}" data-fingerprint="fp-${text}">${hasForm ? '<form data-widget="TaskForm"></form>' : ""}${text}</li>`;
+
+	const target = document.createElement("div");
+	target.innerHTML = `
+		<ul data-role="active-tasks">
+			${makeRow("removed", { text: "dirty" })}
+			${makeRow("replaced", { text: "queued" })}
+			${makeRow("active", { open: "TaskForm", hasForm: true, text: "active-old" })}
+			${makeRow("incompatible", { open: "TaskForm", hasForm: true, text: "incompat-old" })}
+			${makeRow("hidden", { text: "hidden-old" })}
+		</ul>
+		<ul data-role="completed-tasks"></ul>
+	`;
+	document.body.append(target);
+
+	const removed = target.querySelector("[data-key='removed']");
+	const replaced = target.querySelector("[data-key='replaced']");
+	const active = target.querySelector("[data-key='active']");
+	const incompatible = target.querySelector("[data-key='incompatible']");
+	const hidden = target.querySelector("[data-key='hidden']");
+
 	let incompatibleDestroyed = false;
-	let hiddenReplaced = false;
-	const hidden = {
-		replaceWith() {
-			hiddenReplaced = true;
-		},
-	};
 	const activeWidget = { name: "TaskForm", visible: true, unsavedState: false };
 	const incompatibleWidget = {
 		name: "TaskForm",
@@ -1203,6 +1190,7 @@ test("test_task_list_refresh_preserves_rows_with_local_form_state", async (t) =>
 		[
 			active,
 			wrapComponent({
+				elt: active,
 				active: activeWidget,
 				widgets: { TaskForm: activeWidget },
 			}),
@@ -1210,7 +1198,7 @@ test("test_task_list_refresh_preserves_rows_with_local_form_state", async (t) =>
 		[
 			incompatible,
 			wrapComponent({
-				elt: { dataset: { open: "TaskForm" } },
+				elt: incompatible,
 				active: incompatibleWidget,
 				widgets: { TaskForm: incompatibleWidget },
 				destroy() {
@@ -1221,38 +1209,67 @@ test("test_task_list_refresh_preserves_rows_with_local_form_state", async (t) =>
 		[
 			hidden,
 			wrapComponent({
+				elt: hidden,
 				active: hiddenWidget,
 				widgets: { TaskForm: hiddenWidget },
 				destroy() {},
 			}),
 		],
 	]);
+
 	const list = Object.create(PageTaskList.prototype);
 	list.component = { active: null };
-	list.view = { getComponent: (node) => components.get(node) };
-	list.target = { setAttribute() {} };
-	list._updated = [];
-	list._removed = [removed];
-	list._replaced = [
-		{ from: replaced, to: {} },
-		{ from: active, to: activeReplacement },
-		{ from: incompatible, to: incompatibleReplacement },
-		{ from: hidden, to: {} },
-	];
-	list._added = [];
-	list._created = [];
+	list.view = {
+		components: {},
+		addFlash() {},
+		getComponent: (node) => components.get(node) ?? null,
+		createDetachedComponent: () => null,
+		attachComponent: () => null,
+	};
+	list.target = target;
 	list._setListVisibility = () => {};
-	list._moveTaskIfNecessary = () => {};
-	Object.defineProperty(list, "activeCount", { value: 1 });
-	Object.defineProperty(list, "completedCount", { value: 0 });
-	await list.prereconcile();
-	list.postreconcile();
-	assert.deepEqual(list._removed, []);
-	assert.deepEqual(list._replaced, []);
-	assert.equal(hiddenReplaced, true);
-	assert.equal(incompatibleReplaced, incompatibleReplacement);
+
+	await list.refreshDelta({
+		remove: ["removed"],
+		upsert: [
+			{ key: "replaced", html: makeRow("replaced", { text: "queued-remote" }) },
+			{
+				key: "active",
+				html: makeRow("active", { hasForm: true, text: "active-remote" }),
+			},
+			{
+				key: "incompatible",
+				html: makeRow("incompatible", {
+					hasForm: false,
+					text: "incompat-remote",
+				}),
+			},
+			{ key: "hidden", html: makeRow("hidden", { text: "hidden-remote" }) },
+		],
+		order: ["replaced", "active", "incompatible", "hidden"],
+	});
+
+	assert.equal(target.querySelector("[data-key='removed']"), removed);
+	assert.equal(target.querySelector("[data-key='replaced']"), replaced);
+	assert.equal(target.querySelector("[data-key='active']"), active);
+	assert.notEqual(
+		target.querySelector("[data-key='incompatible']"),
+		incompatible,
+	);
+	assert.equal(
+		target.querySelector("[data-key='incompatible']").textContent,
+		"incompat-remote",
+	);
+	assert.equal(
+		target.querySelector("[data-key='incompatible']").dataset.open,
+		"false",
+	);
 	assert.equal(incompatibleDestroyed, true);
-	assert.equal(incompatibleReplacement.dataset.open, "false");
+	assert.notEqual(target.querySelector("[data-key='hidden']"), hidden);
+	assert.equal(
+		target.querySelector("[data-key='hidden']").textContent,
+		"hidden-remote",
+	);
 });
 
 test("test_task_list_refresh_keeps_open_task_in_place", async (t) => {
@@ -1389,48 +1406,62 @@ test("test_task_list_refresh_does_not_reinsert_unchanged_rows", async (t) => {
 	);
 });
 
-test("test_task_list_reconcile_deduplicates_created_row_already_added_by_refresh", async () => {
+test("test_task_list_reconcile_deduplicates_created_row_already_added_by_refresh", async (t) => {
+	createBrowser(t);
 	const { PageTaskList } = await loadPageTaskList();
-	const rows = [];
+	const target = document.createElement("div");
+	target.innerHTML = `
+		<ul data-role="active-tasks">
+			<li lp-entity lp-component data-kind="task" data-key="existing-key" data-fingerprint="fp-existing" data-completed="false">Existing</li>
+		</ul>
+		<div data-role="completed-header"></div>
+		<ul data-role="completed-tasks"></ul>
+	`;
+	document.body.append(target);
+
 	const flashes = [];
-	const refreshRow = { dataset: { key: "task-key", completed: "false" } };
-	const createdRow = { dataset: { key: "task-key", completed: "false" } };
-	const activeTasks = {
-		contains: (row) => rows.includes(row),
-		prepend: (row) => rows.unshift(row),
-	};
-	const completedTasks = {
-		contains: () => false,
-		prepend() {
-			throw new Error("Active task entered completed tasks");
-		},
-	};
 	const list = Object.create(PageTaskList.prototype);
 	list.component = { active: null };
+	list.target = target;
+	list._updated = [];
+	list._created = [];
 	list.view = {
-		addFlash: (row) => flashes.push(row),
-		getComponent() {
+		addFlash: (row) => flashes.push(row.dataset.key),
+		getComponent: () => null,
+		createDetachedComponent() {
 			throw new Error("Duplicate created row was initialized");
 		},
 	};
-	list.target = { querySelectorAll: () => rows, setAttribute() {} };
-	Object.defineProperties(list, {
-		activeTasks: { value: activeTasks },
-		completedTasks: { value: completedTasks },
-		activeCount: { value: 0 },
-		completedCount: { value: 0 },
-	});
-	list._updated = [];
-	list._removed = [];
-	list._replaced = [];
-	list._added = [refreshRow];
-	list._created = [createdRow];
 	list._setListVisibility = () => {};
+
+	const updatedDoc = new DOMParser().parseFromString(
+		`<div>
+			<ul data-role="active-tasks">
+				<li lp-entity lp-component data-kind="task" data-key="existing-key" data-fingerprint="fp-existing" data-completed="false">Existing</li>
+				<li lp-entity lp-component data-kind="task" data-key="task-key" data-fingerprint="fp-task" data-completed="false">From refresh</li>
+			</ul>
+			<div data-role="completed-header"></div>
+			<ul data-role="completed-tasks"></ul>
+		</div>`,
+		"text/html",
+	);
+	const createdDoc = new DOMParser().parseFromString(
+		`<ul><li lp-entity lp-component data-kind="task" data-key="task-key" data-completed="false">From create</li></ul>`,
+		"text/html",
+	);
+	list.updated({ html: updatedDoc });
+	list._created = [createdDoc.querySelector("li")];
 	await list.prereconcile();
 	list.postreconcile();
-	assert.deepEqual(rows, [refreshRow]);
-	assert.deepEqual(flashes, [refreshRow]);
-	assert.deepEqual(list._added, []);
+
+	assert.deepEqual(
+		Array.from(
+			target.querySelectorAll("li[data-kind='task']"),
+			(r) => r.dataset.key,
+		),
+		["existing-key", "task-key"],
+	);
+	assert.deepEqual(flashes, ["task-key"]);
 	assert.deepEqual(list._created, []);
 });
 

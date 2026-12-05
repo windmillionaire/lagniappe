@@ -272,8 +272,14 @@ export const refreshCollectionComponents = async (
 				const result = results.get(id);
 				if (!result || result.fallback) continue;
 				try {
-					if (deferCommit && widget.prepareRefreshDelta) {
-						commits.push(await widget.prepareRefreshDelta(result));
+					if (widget.prepareRefreshDelta) {
+						const commit = await widget.prepareRefreshDelta(result);
+						if (!commit) continue;
+						if (deferCommit) {
+							commits.push(commit);
+						} else {
+							commit();
+						}
 					} else if (deferCommit) {
 						commits.push(() => {
 							const pending = widget.refreshDelta(result);

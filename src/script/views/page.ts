@@ -46,9 +46,18 @@ export default class Page extends Entity {
 				mode: "periodic",
 				initial: "scheduled",
 				onResult: async (result) => {
-					if (result.status === "changed") {
-						await this._refreshCollectionComponents([component]);
-					}
+					if (result.status !== "changed" || this._destroyed) return;
+					const commit = await this._refreshCollectionComponents([component], {
+						deferCommit: true,
+					});
+					if (!commit || this._destroyed) return;
+					await withTransition(
+						() => {
+							if (this._destroyed) return;
+							commit();
+						},
+						{ label: "page:tasks-poll" },
+					);
 				},
 			},
 		);
