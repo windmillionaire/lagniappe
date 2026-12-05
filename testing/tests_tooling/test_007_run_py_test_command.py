@@ -14,626 +14,8 @@ import yaml
 
 import run
 from runner import pytest_routing
-from testing.utility import (
-    test_evidence,
-    evidence_results,
-)
 
 pytestmark = pytest.mark.tooling
-
-
-def test_traceability_result_plugin_defaults_to_clean_local_runs_and_supports_opt_in(
-    monkeypatch, tmp_path
-):
-    writes = []
-    monkeypatch.delenv("LAGNIAPPE_HOSTED_E2E", raising=False)
-    monkeypatch.delenv("LAGNIAPPE_WRITE_TEST_EVIDENCE", raising=False)
-    monkeypatch.setattr(
-        evidence_results,
-        "_write_manifest",
-        lambda *arguments: writes.append(arguments),
-    )
-
-    def invoke(*, write_flag=False, skip_flag=False):
-        config = types.SimpleNamespace(
-            rootpath=tmp_path,
-            getoption=lambda name, default=False: {
-                "write_test_evidence": write_flag,
-                "no_test_evidence": skip_flag,
-            }.get(name, default),
-        )
-        evidence_results.pytest_sessionfinish(
-            types.SimpleNamespace(config=config),
-            0,
-        )
-
-    # Ordinary local run leaves tracked testing/evidence/latest.json untouched.
-    invoke()
-    assert writes == []
-
-    # Explicit --write-test-evidence opts in.
-    invoke(write_flag=True)
-    assert len(writes) == 1
-
-    # Explicit --no-test-evidence always wins over opt-in flags and hosted env.
-    monkeypatch.setenv("LAGNIAPPE_HOSTED_E2E", "true")
-    invoke(write_flag=True, skip_flag=True)
-    assert len(writes) == 1
-
-    # Hosted E2E writes evidence automatically.
-    invoke()
-    assert len(writes) == 2
-
-    # LAGNIAPPE_WRITE_TEST_EVIDENCE=1 opts in locally.
-    monkeypatch.delenv("LAGNIAPPE_HOSTED_E2E")
-    monkeypatch.setenv("LAGNIAPPE_WRITE_TEST_EVIDENCE", "1")
-    invoke()
-    assert len(writes) == 3
-
-
-@pytest.mark.parametrize("phase", ["setup", "call", "teardown"])
-def test_traceability_result_plugin_records_failure_tracebacks(
-    monkeypatch, tmp_path, phase
-):
-    outcomes = {}
-    with monkeypatch.context() as patch:
-        patch.setattr(evidence_results, "_OUTCOMES", outcomes)
-        patch.setattr(
-            evidence_results,
-            "behavior_snapshot",
-            lambda repo_root: (
-                "snapshot",
-                {"testing/tests_unit/test_failure.py": "a"},
-            ),
-        )
-
-        evidence_results.pytest_runtest_logreport(
-            types.SimpleNamespace(
-                nodeid="tests_unit/test_failure.py::test_failure",
-                duration=0.25,
-                failed=True,
-                skipped=False,
-                when=phase,
-                longreprtext=f"{phase} failure traceback",
-            )
-        )
-        evidence_results._write_manifest(
-            tmp_path,
-            ["run.py", "test", "tests_unit/test_failure.py::test_failure"],
-            outcomes,
-            1,
-        )
-
-    payload = json.loads((tmp_path / "testing/evidence/latest.json").read_text())
-    result = payload["tests"]["tests_unit/test_failure.py::test_failure"]
-    assert result["outcome"] == "failed"
-    assert result["failed_phase"] == phase
-    assert result["traceback"] == f"{phase} failure traceback"
-    assert "traceback_truncated" not in result
-
-
-def test_traceability_result_plugin_bounds_failure_tracebacks(monkeypatch):
-    outcomes = {}
-    oversized = "begin\n" + ("x" * evidence_results.MAX_TRACEBACK_CHARS) + "\nend"
-
-    with monkeypatch.context() as patch:
-        patch.setattr(evidence_results, "_OUTCOMES", outcomes)
-        evidence_results.pytest_runtest_logreport(
-            types.SimpleNamespace(
-                nodeid="tests_unit/test_failure.py::test_failure",
-                duration=0.25,
-                failed=True,
-                skipped=False,
-                when="call",
-                longreprtext=oversized,
-            )
-        )
-
-    result = outcomes["tests_unit/test_failure.py::test_failure"]
-    assert len(result["traceback"]) == evidence_results.MAX_TRACEBACK_CHARS
-    assert result["traceback"].startswith("begin\n")
-    assert result["traceback"].endswith("\nend")
-    assert evidence_results.TRACEBACK_TRUNCATION_MARKER in result["traceback"]
-    assert result["traceback_truncated"] is True
-
-
-def test_traceability_snapshot_interning_round_trips_path_maps():
-    snapshots = {
-        "snapshot-one": {
-            "testing/tests_unit/test_a.py": "test-a",
-            "pkg/shared.py": "shared",
-        },
-        "snapshot-two": {
-            "testing/tests_unit/test_b.py": "test-b",
-            "pkg/shared.py": "shared",
-        },
-    }
-
-    fingerprint_pairs, encoded = test_evidence.encode_test_run_snapshots(
-        snapshots
-    )
-    manifest = {
-        "schema_version": test_evidence.TEST_RUN_SCHEMA_VERSION,
-        "fingerprint_pairs": fingerprint_pairs,
-        "snapshots": encoded,
-    }
-
-    assert fingerprint_pairs.count(["pkg/shared.py", "shared"]) == 1
-    assert test_evidence.decode_test_run_snapshots(manifest) == snapshots
-
-
-def test_behavior_snapshot_excludes_tracked_test_evidence(monkeypatch, tmp_path):
-    source = tmp_path / "src/example.py"
-    source.parent.mkdir(parents=True)
-    source.write_text("VALUE = 1\n")
-    workflow = tmp_path / ".github/workflows/release.yml"
-    workflow.parent.mkdir(parents=True)
-    workflow.write_text("name: CI\n")
-    evidence = tmp_path / test_evidence.LATEST_TEST_RUN
-    evidence.parent.mkdir(parents=True)
-    evidence.write_text('{"tests": {}}\n')
-
-    def fake_git(repo_root, *args, **kwargs):
-        del repo_root, kwargs
-        stdout = (
-            b".github/workflows/release.yml\0"
-            b"src/example.py\0"
-            b"testing/evidence/latest.json\0"
-            if args == ("ls-files", "-z")
-            else b""
-        )
-        return subprocess.CompletedProcess(args, 0, stdout=stdout, stderr=b"")
-
-    monkeypatch.setattr(test_evidence, "git_query", fake_git)
-
-    fingerprints = test_evidence.behavior_path_fingerprints(tmp_path)
-
-    assert "src/example.py" in fingerprints
-    assert ".github/workflows/release.yml" not in fingerprints
-    assert "testing/evidence/latest.json" not in fingerprints
-
-
-def test_source_archive_snapshot_excludes_installed_mcp_environment(monkeypatch, tmp_path):
-    source = tmp_path / "mcp/server.py"
-    installed = tmp_path / "mcp/.venv/lib/python/site-packages/dependency.py"
-    installed.parent.mkdir(parents=True)
-    source.write_text("VALUE = 1\n")
-    installed.write_text("VALUE = 2\n")
-    monkeypatch.setattr(test_evidence, "git_query", lambda *_a, **_kw:
-                        subprocess.CompletedProcess([], 1, stdout=b"", stderr=b"no git"))
-    fingerprints = test_evidence.behavior_path_fingerprints(tmp_path)
-    assert "mcp/server.py" in fingerprints
-    assert not any(path.startswith("mcp/.venv/") for path in fingerprints)
-    installed.write_text("VALUE = 3\n")
-    assert test_evidence.behavior_path_fingerprints(tmp_path) == fingerprints
-
-
-def test_traceability_result_plugin_merges_focused_results_without_session_history(
-    monkeypatch, tmp_path
-):
-    tests_root = tmp_path / "testing/tests_unit"
-    tests_root.mkdir(parents=True)
-    (tests_root / "test_a.py").write_text("def test_a():\n    pass\n")
-    (tests_root / "test_b.py").write_text("def test_b():\n    pass\n")
-    generated_at = "2026-01-01T00:00:00+00:00"
-    monkeypatch.setattr(
-        evidence_results,
-        "utc_now",
-        lambda: generated_at,
-    )
-    for nodeid in ("tests_unit/test_a.py::test_a", "tests_unit/test_b.py::test_b"):
-        command = ["run.py", "test", nodeid]
-        evidence_results._write_manifest(
-            tmp_path,
-            command,
-            {nodeid: {"outcome": "passed", "duration": 0.1}},
-            0,
-        )
-
-    payload = json.loads((tmp_path / "testing/evidence/latest.json").read_text())
-    assert sorted(payload["tests"]) == [
-        "tests_unit/test_a.py::test_a",
-        "tests_unit/test_b.py::test_b",
-    ]
-    assert payload["sessions"] == [
-        {
-            "generated_at": generated_at,
-            "command": [
-                "run.py",
-                "test",
-                "tests_unit/test_b.py::test_b",
-            ],
-            "exit_status": 0,
-            "tests": 1,
-            "snapshot": payload["tests"]["tests_unit/test_b.py::test_b"][
-                "snapshot"
-            ],
-        }
-    ]
-    assert payload["provenance"] == {
-        "generated_at": generated_at,
-        "command": [
-            "run.py",
-            "test",
-            "tests_unit/test_b.py::test_b",
-        ],
-        "behavior_snapshot": payload["sessions"][0]["snapshot"],
-    }
-
-
-def test_traceability_result_plugin_replaces_a_tests_previous_result(
-    monkeypatch, tmp_path
-):
-    snapshots = iter(
-        [
-            ("snapshot-one", {"testing/tests_unit/test_a.py": "a"}),
-            ("snapshot-two", {"testing/tests_unit/test_a.py": "b"}),
-        ]
-    )
-    monkeypatch.setattr(
-        evidence_results, "behavior_snapshot", lambda repo_root: next(snapshots)
-    )
-    nodeid = "tests_unit/test_a.py::test_a"
-    evidence_results._write_manifest(
-        tmp_path,
-        ["run.py", "test", nodeid],
-        {
-            nodeid: {
-                "outcome": "failed",
-                "duration": 0.2,
-                "traceback": "old failure",
-            }
-        },
-        1,
-    )
-    evidence_results._write_manifest(
-        tmp_path,
-        ["run.py", "test", nodeid],
-        {nodeid: {"outcome": "passed", "duration": 0.1}},
-        0,
-    )
-
-    payload = json.loads((tmp_path / "testing/evidence/latest.json").read_text())
-    assert payload["tests"] == {
-        nodeid: {
-            "outcome": "passed",
-            "duration": 0.1,
-            "snapshot": "snapshot-two",
-        }
-    }
-    assert set(payload["snapshots"]) == {"snapshot-two"}
-    assert payload["fingerprint_pairs"] == [
-        ["testing/tests_unit/test_a.py", "b"]
-    ]
-    assert test_evidence.decode_test_run_snapshots(payload) == {
-        "snapshot-two": {"testing/tests_unit/test_a.py": "b"}
-    }
-    assert len(payload["sessions"]) == 1
-    assert payload["sessions"][0]["exit_status"] == 0
-
-
-def test_traceability_result_plugin_replaces_a_completed_parameter_set(
-    monkeypatch, tmp_path
-):
-    snapshots = iter(
-        [
-            ("snapshot-one", {"testing/tests_unit/test_a.py": "old"}),
-            ("snapshot-two", {"testing/tests_unit/test_a.py": "current"}),
-        ]
-    )
-    monkeypatch.setattr(
-        evidence_results, "behavior_snapshot", lambda repo_root: next(snapshots)
-    )
-    base_nodeid = "tests_unit/test_a.py::test_a"
-    evidence_results._write_manifest(
-        tmp_path,
-        ["run.py", "test", base_nodeid],
-        {
-            f"{base_nodeid}[current]": {"outcome": "passed", "duration": 0.1},
-            f"{base_nodeid}[removed]": {"outcome": "passed", "duration": 0.1},
-        },
-        0,
-    )
-
-    evidence_results._write_manifest(
-        tmp_path,
-        ["run.py", "test", base_nodeid],
-        {
-            f"{base_nodeid}[current]": {"outcome": "passed", "duration": 0.1},
-        },
-        0,
-    )
-
-    payload = json.loads((tmp_path / "testing/evidence/latest.json").read_text())
-    assert set(payload["tests"]) == {f"{base_nodeid}[current]"}
-    assert set(payload["snapshots"]) == {"snapshot-two"}
-
-
-def test_traceability_result_plugin_keeps_other_tests_across_tree_changes(
-    monkeypatch, tmp_path
-):
-    tests_root = tmp_path / "testing/tests_unit"
-    tests_root.mkdir(parents=True)
-    (tests_root / "test_a.py").write_text("def test_a():\n    pass\n")
-    (tests_root / "test_b.py").write_text("def test_b():\n    pass\n")
-    generated_times = iter(
-        [
-            "2026-01-01T00:00:00+00:00",
-            "2026-01-01T00:01:00+00:00",
-        ]
-    )
-    snapshots = iter(
-        [
-            ("snapshot-one", {"testing/tests_unit/test_a.py": "a"}),
-            ("snapshot-two", {"testing/tests_unit/test_b.py": "b"}),
-        ]
-    )
-    monkeypatch.setattr(
-        evidence_results,
-        "utc_now",
-        lambda: next(generated_times),
-    )
-    monkeypatch.setattr(
-        evidence_results, "behavior_snapshot", lambda repo_root: next(snapshots)
-    )
-
-    for nodeid in ("tests_unit/test_a.py::test_a", "tests_unit/test_b.py::test_b"):
-        evidence_results._write_manifest(
-            tmp_path,
-            ["run.py", "test", nodeid],
-            {nodeid: {"outcome": "passed", "duration": 0.1}},
-            0,
-        )
-
-    payload = json.loads((tmp_path / "testing/evidence/latest.json").read_text())
-    assert sorted(payload["tests"]) == [
-        "tests_unit/test_a.py::test_a",
-        "tests_unit/test_b.py::test_b",
-    ]
-    assert set(payload["snapshots"]) == {"snapshot-one", "snapshot-two"}
-    assert test_evidence.decode_test_run_snapshots(payload) == {
-        "snapshot-one": {"testing/tests_unit/test_a.py": "a"},
-        "snapshot-two": {"testing/tests_unit/test_b.py": "b"},
-    }
-
-
-def test_traceability_result_plugin_prunes_deleted_test_modules(monkeypatch, tmp_path):
-    tests_root = tmp_path / "testing/tests_unit"
-    tests_root.mkdir(parents=True)
-    deleted_path = tests_root / "test_deleted.py"
-    retained_path = tests_root / "test_retained.py"
-    deleted_path.write_text("def test_deleted():\n    pass\n")
-    retained_path.write_text("def test_retained():\n    pass\n")
-    snapshots = iter(
-        [
-            (
-                "snapshot-one",
-                {
-                    "testing/tests_unit/test_deleted.py": "deleted",
-                    "testing/tests_unit/test_retained.py": "retained-old",
-                },
-            ),
-            (
-                "snapshot-two",
-                {"testing/tests_unit/test_retained.py": "retained-current"},
-            ),
-        ]
-    )
-    monkeypatch.setattr(
-        evidence_results, "behavior_snapshot", lambda repo_root: next(snapshots)
-    )
-    deleted_nodeid = "tests_unit/test_deleted.py::test_deleted"
-    retained_nodeid = "tests_unit/test_retained.py::test_retained"
-    evidence_results._write_manifest(
-        tmp_path,
-        ["run.py", "test", "testing/tests_unit"],
-        {
-            deleted_nodeid: {"outcome": "passed", "duration": 0.1},
-            retained_nodeid: {"outcome": "passed", "duration": 0.1},
-        },
-        0,
-    )
-
-    deleted_path.unlink()
-    evidence_results._write_manifest(
-        tmp_path,
-        ["run.py", "test", retained_nodeid],
-        {retained_nodeid: {"outcome": "passed", "duration": 0.1}},
-        0,
-    )
-
-    payload = json.loads((tmp_path / "testing/evidence/latest.json").read_text())
-    assert set(payload["tests"]) == {retained_nodeid}
-    assert set(payload["snapshots"]) == {"snapshot-two"}
-    assert test_evidence.decode_test_run_snapshots(payload) == {
-        "snapshot-two": {"testing/tests_unit/test_retained.py": "retained-current"}
-    }
-
-
-def test_traceability_result_plugin_prunes_deleted_test_functions(
-    monkeypatch, tmp_path
-):
-    tests_root = tmp_path / "testing/tests_unit"
-    tests_root.mkdir(parents=True)
-    module = tests_root / "test_example.py"
-    module.write_text(
-        "def test_removed():\n    pass\n\n"
-        "def test_retained():\n    pass\n"
-    )
-    snapshots = iter(
-        [
-            ("snapshot-one", {"testing/tests_unit/test_example.py": "old"}),
-            ("snapshot-two", {"testing/tests_unit/test_example.py": "current"}),
-        ]
-    )
-    monkeypatch.setattr(
-        evidence_results, "behavior_snapshot", lambda repo_root: next(snapshots)
-    )
-    removed = "tests_unit/test_example.py::test_removed"
-    retained = "tests_unit/test_example.py::test_retained"
-    evidence_results._write_manifest(
-        tmp_path,
-        ["run.py", "test", "testing/tests_unit"],
-        {
-            removed: {"outcome": "passed", "duration": 0.1},
-            retained: {"outcome": "passed", "duration": 0.1},
-        },
-        0,
-    )
-
-    module.write_text("def test_retained():\n    pass\n")
-    evidence_results._write_manifest(
-        tmp_path,
-        ["run.py", "test", retained],
-        {retained: {"outcome": "passed", "duration": 0.1}},
-        0,
-    )
-
-    payload = json.loads((tmp_path / "testing/evidence/latest.json").read_text())
-    assert set(payload["tests"]) == {retained}
-    assert set(payload["snapshots"]) == {"snapshot-two"}
-
-
-def test_traceability_result_plugin_migrates_legacy_snapshot_maps(
-    monkeypatch, tmp_path
-):
-    tests_root = tmp_path / "testing/tests_unit"
-    tests_root.mkdir(parents=True)
-    (tests_root / "test_a.py").write_text("def test_a():\n    pass\n")
-    (tests_root / "test_b.py").write_text("def test_b():\n    pass\n")
-    destination = tmp_path / "testing/evidence/latest.json"
-    destination.parent.mkdir(parents=True)
-    destination.write_text(
-        json.dumps(
-            {
-                "schema_version": 2,
-                "kind": "test-run",
-                "provenance": {},
-                "tests": {
-                    "tests_unit/test_a.py::test_a": {
-                        "outcome": "passed",
-                        "duration": 0.1,
-                        "snapshot": "snapshot-one",
-                    }
-                },
-                "snapshots": {
-                    "snapshot-one": {
-                        "paths": {
-                            "testing/tests_unit/test_a.py": "test-a",
-                            "pkg/shared.py": "shared",
-                        }
-                    }
-                },
-            }
-        )
-    )
-    monkeypatch.setattr(
-        evidence_results,
-        "behavior_snapshot",
-        lambda repo_root: (
-            "snapshot-two",
-            {
-                "testing/tests_unit/test_b.py": "test-b",
-                "pkg/shared.py": "shared",
-            },
-        ),
-    )
-
-    evidence_results._write_manifest(
-        tmp_path,
-        ["run.py", "test", "tests_unit/test_b.py::test_b"],
-        {
-            "tests_unit/test_b.py::test_b": {
-                "outcome": "passed",
-                "duration": 0.1,
-            }
-        },
-        0,
-    )
-
-    payload = json.loads(destination.read_text())
-    assert payload["schema_version"] == test_evidence.TEST_RUN_SCHEMA_VERSION
-    assert sorted(payload["tests"]) == [
-        "tests_unit/test_a.py::test_a",
-        "tests_unit/test_b.py::test_b",
-    ]
-    assert payload["fingerprint_pairs"].count(["pkg/shared.py", "shared"]) == 1
-    assert test_evidence.decode_test_run_snapshots(payload) == {
-        "snapshot-one": {
-            "testing/tests_unit/test_a.py": "test-a",
-            "pkg/shared.py": "shared",
-        },
-        "snapshot-two": {
-            "testing/tests_unit/test_b.py": "test-b",
-            "pkg/shared.py": "shared",
-        },
-    }
-
-
-def test_behavior_fingerprint_ignores_python_and_javascript_comments(tmp_path):
-    python_path = tmp_path / "sample.py"
-    python_path.write_text(
-        '"""first module note"""\n# @matrix old : behavior\ndef value():\n    """old note"""\n    return 1\n'
-    )
-    python_before = test_evidence.behavior_file_fingerprint(python_path)
-    python_path.write_text(
-        '"""new module note"""\n# @matrix new : behavior\ndef value():\n    """new note"""\n    return 1\n'
-    )
-
-    javascript_path = tmp_path / "sample.mjs"
-    javascript_path.write_text(
-        "/** @matrix old : behavior */\nexport function value() { return 'https://a.test'; }\n"
-    )
-    javascript_before = test_evidence.behavior_file_fingerprint(javascript_path)
-    javascript_path.write_text(
-        "// @matrix new : behavior\nexport function value() { return 'https://a.test'; }\n"
-    )
-
-    assert test_evidence.behavior_file_fingerprint(python_path) == python_before
-    assert (
-        test_evidence.behavior_file_fingerprint(javascript_path)
-        == javascript_before
-    )
-
-
-def test_behavior_fingerprint_ignores_generated_build_id(tmp_path):
-    constants_path = tmp_path / "config/constants.py"
-    constants_path.parent.mkdir(parents=True)
-    constants_path.write_text('BUILD_ID = "b0000000"\nVALUE = 1\n')
-    before = test_evidence.behavior_file_fingerprint(constants_path)
-
-    constants_path.write_text('BUILD_ID = "b1234567"\nVALUE = 1\n')
-    assert test_evidence.behavior_file_fingerprint(constants_path) == before
-
-    constants_path.write_text('BUILD_ID = "b1234567"\nVALUE = 2\n')
-    assert test_evidence.behavior_file_fingerprint(constants_path) != before
-
-
-def test_behavior_snapshot_fingerprints_style_records_independently(tmp_path):
-    styles = tmp_path / "src/style/styles.yaml"
-    styles.parent.mkdir(parents=True)
-    styles.write_text(
-        "button:\n"
-        "  submit:\n"
-        "    classes: flex\n"
-        "label:\n"
-        "  default:\n"
-        "    classes: font-semibold\n"
-    )
-
-    before = test_evidence.behavior_path_fingerprints(tmp_path)
-    styles.write_text(
-        "button:\n"
-        "  submit:\n"
-        "    classes: flex gap-2\n"
-        "label:\n"
-        "  default:\n"
-        "    classes: font-semibold\n"
-    )
-    after = test_evidence.behavior_path_fingerprints(tmp_path)
-
-    assert before["@style/button.submit"] != after["@style/button.submit"]
-    assert before["@style/label.default"] == after["@style/label.default"]
 
 
 @pytest.mark.parametrize(
@@ -702,12 +84,6 @@ def test_behavior_snapshot_fingerprints_style_records_independently(tmp_path):
                 "testing/tests_tooling/",
             ),
             ("testing/tests_unit/", "testing/tests_tooling/"),
-            False,
-        ),
-        (
-            ["--no-test-evidence", "tooling"],
-            ("--no-test-evidence", "testing/tests_tooling/"),
-            ("testing/tests_tooling/",),
             False,
         ),
     ),
@@ -858,7 +234,7 @@ def _configured_value_option_cases(tmp_path):
     repository_root = Path(run.__file__).parent
     config = _prepareconfig(
         ["-c", pytest_routing.PYTEST_CONFIG, "--noconftest"],
-        plugins=[pytest_routing, evidence_results],
+        plugins=[pytest_routing],
         prog="run.py test",
     )
     special_values = {
@@ -1123,23 +499,6 @@ def test_targets_include_repository_file():
     )
 
 
-def _transported_adapter_results(path, status=0):
-    path.write_text(
-        json.dumps(
-            {
-                "exit_status": status,
-                "outcomes": {
-                    "tests_unit/test_033_mcp_adapter.py::test_catalog": {
-                        "outcome": "passed",
-                        "duration": 0.01,
-                    }
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-
-
 @pytest.mark.parametrize(
     "selector",
     [
@@ -1167,16 +526,8 @@ def test_run_py_focused_adapter_uses_only_locked_package_bridge(
         "run_pytest",
         lambda arguments, **kwargs: (
             calls.append(("adapter", arguments, kwargs["prepared"])),
-            _transported_adapter_results(kwargs["result_path"]),
             0,
         )[-1],
-    )
-    monkeypatch.setattr(
-        run,
-        "_merge_mcp_test_evidence",
-        lambda path, command, adapter_status, combined_status: calls.append(
-            ("merge", adapter_status, combined_status, path.is_file())
-        ),
     )
     monkeypatch.setattr(
         run,
@@ -1195,16 +546,8 @@ def test_run_py_focused_adapter_uses_only_locked_package_bridge(
         ("adapter", [selector], True),
     ]
 
-    calls.clear()
-    assert run.run_tests(["--write-test-evidence", selector]) == 0
-    assert calls == [
-        "prepare",
-        ("adapter", ["--write-test-evidence", selector], True),
-        ("merge", 0, 0, True),
-    ]
 
-
-def test_run_py_unit_partitions_adapter_once_and_merges_results(monkeypatch):
+def test_run_py_unit_partitions_adapter_once(monkeypatch):
     from runner import mcp_environment
 
     calls = []
@@ -1218,7 +561,6 @@ def test_run_py_unit_partitions_adapter_once_and_merges_results(monkeypatch):
         "run_pytest",
         lambda arguments, **kwargs: (
             calls.append(("adapter", arguments, kwargs["prepared"])),
-            _transported_adapter_results(kwargs["result_path"]),
             0,
         )[-1],
     )
@@ -1231,13 +573,6 @@ def test_run_py_unit_partitions_adapter_once_and_merges_results(monkeypatch):
         run,
         "_run_pytest_subprocess",
         lambda command: calls.append(("root", command)) or 5,
-    )
-    monkeypatch.setattr(
-        run,
-        "_merge_mcp_test_evidence",
-        lambda path, command, adapter_status, combined_status: calls.append(
-            ("merge", adapter_status, combined_status)
-        ),
     )
 
     assert run.run_tests(["unit"]) == 0
@@ -1253,7 +588,6 @@ def test_run_py_unit_partitions_adapter_once_and_merges_results(monkeypatch):
             True,
         )
     ) == 1
-    assert ("merge", 0, 0) not in calls
     assert calls[0] == "prepare"
 
 
@@ -1283,7 +617,6 @@ def test_run_py_merges_partition_junit(monkeypatch, tmp_path, root_status, mcp_s
                         lambda args: write_report(args, "root", root_status))
     monkeypatch.setattr(mcp_environment, "run_pytest",
                         lambda args, **kwargs: write_report(args, "mcp", mcp_status))
-    monkeypatch.setattr(run, "_merge_mcp_test_evidence", lambda *args: None)
     assert run.run_tests(["unit", option, str(destination)]) == max(root_status, mcp_status)
     cases = ET.parse(destination).getroot().findall(".//testcase")
     assert [case.attrib["classname"] for case in cases] == ["root", "mcp"]
@@ -1364,11 +697,9 @@ def test_run_py_hosted_adapter_selection_checks_prebuilt_environment(monkeypatch
         "run_pytest",
         lambda arguments, **kwargs: (
             calls.append("adapter"),
-            _transported_adapter_results(kwargs["result_path"]),
             0,
         )[-1],
     )
-    monkeypatch.setattr(run, "_merge_mcp_test_evidence", lambda *args: None)
     monkeypatch.setattr(
         run,
         "activate_repository_gcloud",
@@ -1377,68 +708,6 @@ def test_run_py_hosted_adapter_selection_checks_prebuilt_environment(monkeypatch
 
     assert run.run_tests([pytest_routing.MCP_ADAPTER_TEST]) == 0
     assert calls == ["check", "adapter"]
-
-
-def test_merge_mcp_test_evidence_validates_and_forwards_outcomes(
-    monkeypatch, tmp_path
-):
-    writes = []
-    result_path = tmp_path / "results.json"
-    _transported_adapter_results(result_path, status=5)
-    payload = json.loads(result_path.read_text(encoding="utf-8"))
-    payload["outcomes"][
-        "../testing/tests_unit/test_033b_mcp_files.py::test_upload_honors_chunks_and_returns_authoritative_inventory"
-    ] = {"outcome": "passed", "duration": 0.02}
-    result_path.write_text(json.dumps(payload), encoding="utf-8")
-    monkeypatch.setattr(
-        evidence_results,
-        "_write_manifest",
-        lambda *arguments: writes.append(arguments),
-    )
-
-    run._merge_mcp_test_evidence(result_path, ["run.py", "test"], 5, 0)
-
-    assert writes[0][0] == Path(run.__file__).parent
-    assert writes[0][1] == ["run.py", "test"]
-    assert set(writes[0][2]) == {
-        "tests_unit/test_033_mcp_adapter.py::test_catalog",
-        "tests_unit/test_033b_mcp_files.py::test_upload_honors_chunks_and_returns_authoritative_inventory",
-    }
-    assert writes[0][3] == 0
-
-    result_path.write_text('{"exit_status": 0, "outcomes": []}', encoding="utf-8")
-    with pytest.raises(RuntimeError, match="inconsistent test evidence"):
-        run._merge_mcp_test_evidence(result_path, ["run.py", "test"], 0, 0)
-
-    unexpected = {
-        "exit_status": 0,
-        "outcomes": {
-            "tests_unit/test_unrelated.py::test_unrelated": {
-                "outcome": "passed",
-                "duration": 0.01,
-            }
-        },
-    }
-    result_path.write_text(json.dumps(unexpected), encoding="utf-8")
-    with pytest.raises(RuntimeError, match="unexpected test evidence"):
-        run._merge_mcp_test_evidence(result_path, ["run.py", "test"], 0, 0)
-
-    duplicate = {
-        "exit_status": 0,
-        "outcomes": {
-            "tests_unit/test_033_mcp_adapter.py::test_catalog": {
-                "outcome": "passed",
-                "duration": 0.01,
-            },
-            "../testing/tests_unit/test_033_mcp_adapter.py::test_catalog": {
-                "outcome": "passed",
-                "duration": 0.01,
-            },
-        },
-    }
-    result_path.write_text(json.dumps(duplicate), encoding="utf-8")
-    with pytest.raises(RuntimeError, match="unexpected test evidence"):
-        run._merge_mcp_test_evidence(result_path, ["run.py", "test"], 0, 0)
 
 
 def test_run_py_test_argument_errors_stop_before_preflight(monkeypatch, capsys):
@@ -1581,8 +850,6 @@ def test_run_py_test_invokes_pytest_subprocess_with_shared_config(monkeypatch, c
         "pytest",
         "-c",
         "testing/pytest.ini",
-        "-p",
-        "testing.utility.evidence_results",
         "-p",
         "runner.pytest_routing",
         "testing/tests_tooling/test_007_run_py_test_command.py",
@@ -1992,12 +1259,8 @@ def test_run_py_test_strict_sets_env_and_removes_runner_arg(monkeypatch):
     monkeypatch.setattr(
         mcp_environment,
         "run_pytest",
-        lambda arguments, **kwargs: (
-            _transported_adapter_results(kwargs["result_path"]),
-            0,
-        )[-1],
+        lambda arguments, **kwargs: 0,
     )
-    monkeypatch.setattr(run, "_merge_mcp_test_evidence", lambda *args: None)
 
     assert run.run_tests(["--strict", "unit"]) == 0
 
@@ -2041,12 +1304,8 @@ def test_run_py_test_forwards_signals_to_pytest_process_group(monkeypatch):
     monkeypatch.setattr(
         mcp_environment,
         "run_pytest",
-        lambda arguments, **kwargs: (
-            _transported_adapter_results(kwargs["result_path"]),
-            0,
-        )[-1],
+        lambda arguments, **kwargs: 0,
     )
-    monkeypatch.setattr(run, "_merge_mcp_test_evidence", lambda *args: None)
     monkeypatch.setattr(
         run.signal,
         "getsignal",
@@ -3094,8 +2353,12 @@ def test_main_release_workflow_contract():
 
     assert workflow["name"] == "Hosted release validation"
     assert workflow["on"]["pull_request"]["branches"] == ["main"]
-    assert workflow["on"]["pull_request"]["types"] == ["opened", "reopened"]
-    assert workflow["on"]["push"]["branches"] == ["next/**", "hotfix/**"]
+    assert workflow["on"]["pull_request"]["types"] == [
+        "opened",
+        "reopened",
+        "ready_for_review",
+    ]
+    assert "push" not in workflow["on"]
     assert list(workflow["jobs"]) == [
         "request",
         "execute",
@@ -3105,11 +2368,16 @@ def test_main_release_workflow_contract():
     assert workflow["jobs"]["request"]["permissions"] == {
         "pull-requests": "read"
     }
-    assert "Source quality and traceability" in workflow["jobs"]["quality"]["name"]
-    assert "Manual dispatch guard" in workflow["jobs"]["quality"]["name"]
+    assert workflow["jobs"]["execute"]["permissions"] == {
+        "id-token": "write"
+    }
+    assert workflow["jobs"]["quality"]["name"] == "Source quality and traceability"
     assert workflow["jobs"]["attest"]["permissions"] == {"statuses": "write"}
-    assert workflow["jobs"]["attest"]["needs"] == ["quality"]
-    assert '"next/**"' in workflow_text
+    assert workflow["jobs"]["attest"]["needs"] == [
+        "request",
+        "execute",
+        "quality",
+    ]
     assert "next/*|hotfix/*" in workflow_text
     assert "npm run check" in workflow_text
     assert "ruff check ." in workflow_text

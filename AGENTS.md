@@ -147,7 +147,7 @@ These instructions apply to the whole repository unless a more specific
   `npm run check`.
 - Check the contracts affected by your changes:
   - `venv/bin/python run.py template-contracts --changed --check` for Jinja and DOM selectors.
-  - `venv/bin/python run.py style-contracts --check` for styles, icons and test evidence.
+  - `venv/bin/python run.py style-contracts --check` for styles, icons, and contract links.
   - `venv/bin/python run.py mutation-contracts --check` for entity mutations.
 
 - Update `documentation/` when changing architecture, commands, invariants,

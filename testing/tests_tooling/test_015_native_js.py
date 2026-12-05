@@ -10,8 +10,6 @@ from testing.utility import (
     native_js,
     template_contracts,
     contract_common,
-    test_evidence,
-    evidence_results,
 )
 
 
@@ -63,68 +61,6 @@ def test_native_metadata_uses_existing_test_and_template_contracts(
         "data-role=saved" in evidence.matches
         for evidence in report.entries[0].selector_evidence
     )
-
-
-@pytest.mark.parametrize("changed", ["testing/utility/native_js.py", ".nvmrc", "package-lock.json"])
-def test_changed_native_runner_input_expires_contract_evidence(
-    tmp_path, monkeypatch, native_inventory, changed
-):
-    path, _ = native_inventory
-    case = "tests_js/test_example.mjs::test_example"
-    fingerprints = dict.fromkeys(native_js.execution_dependencies(path, tmp_path), "old")
-    monkeypatch.setattr(contract_common, "behavior_path_fingerprints", lambda _: fingerprints)
-    test_evidence.write_json(tmp_path / test_evidence.LATEST_TEST_RUN, {
-        "schema_version": 2,
-        "snapshots": {"run": {"paths": fingerprints}},
-        "tests": {case: {"outcome": "passed", "snapshot": "run"}},
-    })
-    tests = contract_common.collect_contract_tests(tmp_path)
-    contract_common.attach_contract_results(tmp_path, tests)
-    assert tests[case].execution_current
-    fingerprints[changed] = "new"
-    contract_common.attach_contract_results(tmp_path, tests)
-    assert not tests[case].execution_current
-
-
-@pytest.mark.parametrize(
-    "changed",
-    ["testing/utility/js/interop.mjs", "testing/utility/js/fixtures/value.mjs"],
-)
-def test_python_style_case_tracks_program_and_imported_helpers(tmp_path, monkeypatch, changed):
-    program = tmp_path / "testing/utility/js/interop.mjs"
-    child = program.parent / "fixtures/value.mjs"
-    child.parent.mkdir(parents=True)
-    program.write_text('import "./fixtures/value.mjs";')
-    child.write_text("export const value = 1;")
-    bridge = tmp_path / "testing/tests_js/test_bridge.py"
-    bridge.parent.mkdir(parents=True)
-    bridge.write_text("# @style button.submit\n# @node-program testing/utility/js/interop.mjs\ndef test_bridge(): pass\n")
-    monkeypatch.setattr(native_js, "inventory", lambda path: {
-        "cases": [], "imports": ["./fixtures/value.mjs"] if path == program else [],
-    })
-    tests = contract_common.collect_contract_tests(tmp_path)
-    case = tests["tests_js/test_bridge.py::test_bridge"]
-    dependencies = native_js.execution_dependencies(program, tmp_path) | {"testing/tests_js/test_bridge.py"}
-    fingerprints = dict.fromkeys(dependencies, "old")
-    monkeypatch.setattr(contract_common, "behavior_path_fingerprints", lambda _: fingerprints)
-    test_evidence.write_json(tmp_path / test_evidence.LATEST_TEST_RUN, {
-        "schema_version": 2,
-        "snapshots": {"run": {"paths": fingerprints}},
-        "tests": {case.nodeid: {"outcome": "passed", "snapshot": "run"}},
-    })
-    contract_common.attach_contract_results(tmp_path, tests)
-    assert case.execution_current
-    fingerprints[changed] = "new"
-    contract_common.attach_contract_results(tmp_path, tests)
-    assert not case.execution_current
-
-
-def test_native_evidence_prunes_removed_case(tmp_path, native_inventory):
-    _, rows = native_inventory
-    nodeid = "tests_js/test_example.mjs::test_example"
-    assert evidence_results._test_node_exists(tmp_path, nodeid, {})
-    rows.clear()
-    assert not evidence_results._test_node_exists(tmp_path, nodeid, {})
 
 
 def test_native_reporter_requires_one_result_and_rejects_late_failures():

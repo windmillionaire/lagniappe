@@ -17,7 +17,12 @@ from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
 from runner.context import REPOSITORY_ROOT
-from runner.e2e_inventory import duration_estimates, story_batches
+from runner.e2e_inventory import (
+    LOCAL_DURATIONS_PATH,
+    duration_estimates,
+    story_batches,
+    write_duration_estimates,
+)
 from runner.e2e_parallel import Batch, merge_results, schedule
 
 if TYPE_CHECKING:
@@ -166,16 +171,10 @@ def run_pilot(
     from lagniappe import CONFIG
     from lagniappe.core.entities import Entities
     from runner.test_session import capture_process_identity, load_session_state
-    from testing.utility.test_evidence import behavior_snapshot
-    from testing.utility.evidence_results import (
-        _write_manifest,
-        should_write_test_evidence,
-    )
 
     authority.assert_active()
     Entities.initialize()
     attempt = uuid4().hex
-    snapshot, _ = behavior_snapshot(REPOSITORY_ROOT)
     root = REPOSITORY_ROOT / "reports" / "e2e-pilot" / attempt
     root.mkdir(parents=True)
     shared = Entities.PAGE.create({"name": f"Pilot shared {attempt[:8]}"})
@@ -272,7 +271,7 @@ def run_pilot(
         def launch(batch):
             artifacts = root / batch.name
             artifacts.mkdir()
-            record = {"attempt": attempt, "snapshot": snapshot, "batch": batch.name,
+            record = {"attempt": attempt, "batch": batch.name,
                       "nodeid": batch.nodeid, "nodeids": batch.nodeids, "run_id": run_id, "owner": owner,
                       "base_url": CONFIG.BASE_URL, "fixtures": fixtures,
                       "browser_cookies": cookies,
@@ -288,7 +287,7 @@ def run_pilot(
             path.chmod(0o600)
             output = stack.enter_context((artifacts / "pytest.log").open("w", encoding="utf-8"))
             child_command = [sys.executable, "-m", "pytest", "-c", "testing/pytest.ini",
-                             "-p", "testing.utility.evidence_results", "-p", "runner.pytest_routing",
+                             "-p", "testing.utility.e2e_worker", "-p", "runner.pytest_routing",
                              "-p", "runner.e2e_claims",
                              "-o", f"cache_dir={artifacts / 'pytest-cache'}",
                              f"--junitxml={artifacts / 'junit.xml'}", "-m", "not unfinished", *batch.nodeids]
@@ -311,27 +310,23 @@ def run_pilot(
                 signal.signal(signum, handler)
 
     outcomes, errors = merge_results(batches, root, statuses, attempt=attempt,
-                                     snapshot=snapshot, destination=destination)
+                                     destination=destination)
     if scheduler_error:
         errors.append(scheduler_error)
-    if behavior_snapshot(REPOSITORY_ROOT)[0] != snapshot:
-        errors.append("Source changed during E2E pilot; results are not importable")
     status = int(bool(errors) or any(row["outcome"] == "failed" for row in outcomes.values()))
-    summary = {"attempt": attempt, "source_snapshot": snapshot,
+    summary = {"attempt": attempt,
                "hosted": CONFIG.hosted_e2e_runner, "workers": workers, "scope": scope,
                "selected": [nodeid for batch in batches for nodeid in batch.nodeids],
                "batches": [{"name": b.name, "selected": b.nodeids, "resources": sorted(b.resources),
                             "exclusive": b.exclusive} for b in batches], "events": events,
                "exit_status": status, "errors": errors}
     (root / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
-    if (
-        not any("Source changed" in error for error in errors)
-        and should_write_test_evidence(
-            write_flag="--write-test-evidence" in command,
-            skip_flag="--no-test-evidence" in command,
-        )
-    ):
-        _write_manifest(REPOSITORY_ROOT, command, outcomes, status)
+    if scope == "all" and status == 0:
+        durations_output = os.environ.get("LAGNIAPPE_E2E_DURATIONS_OUTPUT")
+        if durations_output:
+            write_duration_estimates(Path(durations_output), outcomes)
+        elif not CONFIG.hosted_e2e_runner:
+            write_duration_estimates(REPOSITORY_ROOT / LOCAL_DURATIONS_PATH, outcomes)
     print(f"Pilot: {sum(row['outcome'] == 'passed' for row in outcomes.values())}/{len(outcomes)} passed; {root}", flush=True)
     for error in errors:
         print(error, flush=True)

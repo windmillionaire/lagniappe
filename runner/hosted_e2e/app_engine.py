@@ -137,7 +137,6 @@ def _hosted_app_descriptor(
     *,
     version,
     source,
-    source_snapshot,
     build_id,
     base_url,
     session_key,
@@ -169,7 +168,6 @@ def _hosted_app_descriptor(
         "LAGNIAPPE_HOSTED_E2E_RUNTIME_SERVICE_ACCOUNT_EMAIL": infrastructure.runtime_email,
         "LAGNIAPPE_HOSTED_E2E_VERSION": version,
         "LAGNIAPPE_HOSTED_E2E_SOURCE": source,
-        "LAGNIAPPE_HOSTED_E2E_SOURCE_SNAPSHOT": source_snapshot,
         "LAGNIAPPE_HOSTED_E2E_BUILD_ID": build_id,
         "LAGNIAPPE_HOSTED_E2E_SERVICE": SERVICE,
         "LAGNIAPPE_HOSTED_E2E_CALLER_EMAIL": infrastructure.runtime_email,
@@ -267,7 +265,6 @@ def _wait_hosted_health(state, *, attempts=60):
         "service": state["service"],
         "version": state["version"],
         "source": state["source"],
-        "source_snapshot": state["source_snapshot"],
         "build_id": state["build_id"],
     }
     last_error = None
@@ -307,7 +304,6 @@ def _hosted_app_version_present(infrastructure, state):
     expected = {
         "LAGNIAPPE_HOSTED_E2E_VERSION": state["version"],
         "LAGNIAPPE_HOSTED_E2E_SOURCE": state["source"],
-        "LAGNIAPPE_HOSTED_E2E_SOURCE_SNAPSHOT": state["source_snapshot"],
         "LAGNIAPPE_HOSTED_E2E_BUILD_ID": state["build_id"],
     }
     if "experiments_workers" in state:

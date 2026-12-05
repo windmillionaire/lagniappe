@@ -19,7 +19,8 @@ from google.cloud import storage
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 REPORT_ROOT = REPOSITORY_ROOT / "reports"
 HOSTED_REPORT_ROOT = REPORT_ROOT / "hosted-e2e"
-EVIDENCE_PATH = REPOSITORY_ROOT / "testing/evidence/latest.json"
+DURATIONS_PATH = HOSTED_REPORT_ROOT / "durations.json"
+LATEST_DURATIONS_BLOB = "latest/durations.json"
 MAX_FOCUSED_TARGETS = 50
 HOSTED_E2E_ENVIRONMENTS = ("standard",)
 STANDARD_JOB = "lagniappe-e2e"
@@ -142,12 +143,8 @@ def _pytest_command(
 def _run_complete_suites(environment):
     """Keep non-browser suites serial, then coordinate the complete E2E suite."""
     from runner.pytest_reports import merge_junit_reports
-    from testing.utility.test_evidence import load_json
-    from testing.utility.evidence_results import _write_manifest
 
-    # Each hosted execution owns its container. Historical or partial evidence
-    # must never masquerade as part of this execution's complete selection.
-    EVIDENCE_PATH.unlink(missing_ok=True)
+    DURATIONS_PATH.unlink(missing_ok=True)
     destination = HOSTED_REPORT_ROOT / "junit.xml"
     destination.unlink(missing_ok=True)
     statuses, reports = [], []
@@ -159,17 +156,19 @@ def _run_complete_suites(environment):
         report.unlink(missing_ok=True)
         reports.append(report)
         print(f"Hosted suite phase: {name}", flush=True)
+        env = (
+            {**os.environ, "LAGNIAPPE_E2E_DURATIONS_OUTPUT": str(DURATIONS_PATH)}
+            if name == "e2e"
+            else None
+        )
         result = subprocess.run(
             _pytest_command(environment=environment, report=report.name, **options),
             cwd=REPOSITORY_ROOT,
+            env=env,
         )
         statuses.append(result.returncode)
     status = next((code for code in statuses if code), 0)
     merge_junit_reports(reports, destination)
-    evidence = load_json(EVIDENCE_PATH)
-    if not evidence or evidence.get("kind") != "test-run":
-        raise RuntimeError("Hosted phases did not produce test evidence")
-    _write_manifest(REPOSITORY_ROOT, _pytest_command(environment=environment), evidence["tests"], status)
     return status
 
 
@@ -200,9 +199,6 @@ def _artifact_manifest(
         "service": _required_environment("LAGNIAPPE_HOSTED_E2E_SERVICE"),
         "version": _required_environment("LAGNIAPPE_HOSTED_E2E_VERSION"),
         "source": _required_environment("LAGNIAPPE_HOSTED_E2E_SOURCE"),
-        "source_snapshot": _required_environment(
-            "LAGNIAPPE_HOSTED_E2E_SOURCE_SNAPSHOT"
-        ),
         "build_id": _required_environment("LAGNIAPPE_HOSTED_E2E_BUILD_ID"),
         "environment": environment,
         "suite": suite,
@@ -221,36 +217,6 @@ def _archive_reports(destination: Path) -> None:
                     archive.add(path, arcname=path.relative_to(REPOSITORY_ROOT))
 
 
-def _stamp_evidence(manifest: dict) -> None:
-    from testing.utility.test_evidence import load_json, write_json
-
-    evidence = load_json(EVIDENCE_PATH)
-    if not evidence or evidence.get("kind") != "test-run":
-        raise RuntimeError("pytest did not produce valid test evidence")
-    provenance = dict(evidence.get("provenance") or {})
-    provenance["hosted_e2e"] = {
-        key: manifest[key]
-        for key in (
-            "execution",
-            "job",
-            "service",
-            "source",
-            "source_snapshot",
-            "build_id",
-            "version",
-            "suite",
-            "suite_started_at",
-            "suite_finished_at",
-        )
-    }
-    if manifest.get("environment"):
-        provenance["hosted_e2e"]["environment"] = manifest["environment"]
-    if manifest.get("targets"):
-        provenance["hosted_e2e"]["targets"] = list(manifest["targets"])
-    evidence["provenance"] = provenance
-    write_json(EVIDENCE_PATH, evidence)
-
-
 def _upload_artifacts(manifest: dict) -> None:
     bucket_name = _required_environment("LAGNIAPPE_HOSTED_E2E_ARTIFACT_BUCKET")
     execution = manifest["execution"]
@@ -267,18 +233,23 @@ def _upload_artifacts(manifest: dict) -> None:
             encoding="utf-8",
         )
         _archive_reports(archive_path)
-        if not EVIDENCE_PATH.is_file():
-            raise RuntimeError("pytest did not produce test evidence")
         uploads = (
-            ("evidence.json", EVIDENCE_PATH),
             ("junit.xml", HOSTED_REPORT_ROOT / "junit.xml"),
             ("reports.tar.gz", archive_path),
+            ("durations.json", DURATIONS_PATH),
             # The manifest is the completion marker consumed by --latest.
             ("manifest.json", manifest_path),
         )
         for name, path in uploads:
             if path.is_file():
                 bucket.blob(f"{prefix}/{name}").upload_from_filename(path)
+        if (
+            manifest.get("suite") == "all"
+            and "targets" not in manifest
+            and manifest.get("exit_status") == 0
+            and DURATIONS_PATH.is_file()
+        ):
+            bucket.blob(LATEST_DURATIONS_BLOB).upload_from_filename(DURATIONS_PATH)
 
 
 def main(arguments=None) -> int:
@@ -323,7 +294,6 @@ def main(arguments=None) -> int:
         targets=targets,
     )
     try:
-        _stamp_evidence(manifest)
         _upload_artifacts(manifest)
     except Exception as error:
         print(f"Hosted E2E artifact upload failed: {error}", file=sys.stderr)

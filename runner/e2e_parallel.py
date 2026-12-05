@@ -131,10 +131,9 @@ def merge_results(
     statuses: Mapping[str, int],
     *,
     attempt: str,
-    snapshot: str,
     destination: str | Path,
 ) -> tuple[dict[str, dict[str, object]], list[str]]:
-    """Account for every selected nodeid without consulting earlier evidence."""
+    """Account for every selected nodeid without consulting earlier runs."""
     outcomes: dict[str, dict[str, object]] = {}
     errors = []
     combined = ET.Element("testsuites")
@@ -146,7 +145,7 @@ def merge_results(
             path = Path(directory) / batch.name
             payload = json.loads((path / "outcomes.json").read_text(encoding="utf-8"))
             status = statuses[batch.name]
-            if (payload["attempt"] != attempt or payload["snapshot"] != snapshot
+            if (payload["attempt"] != attempt
                     or payload["batch"] != batch.name or payload["exit_status"] != status
                     or payload["selected"] != expected
                     or set(payload["outcomes"]) != set(expected)):

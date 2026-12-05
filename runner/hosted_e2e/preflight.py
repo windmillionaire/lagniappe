@@ -149,7 +149,7 @@ def _run_create_preflight(source, *, base_ref=None):
         ),
         (
             "tooling tests",
-            [python, run_py, "test", "--no-test-evidence", "tooling"],
+            [python, run_py, "test", "tooling"],
         ),
         (
             "template contracts",

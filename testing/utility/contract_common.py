@@ -3,24 +3,62 @@
 from __future__ import annotations
 
 import ast
+from datetime import UTC, datetime
 import hashlib
+import json
 import re
+import subprocess
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 from testing.utility import native_js
-from testing.utility.test_evidence import (
-    git_query,
-    utc_now,
-    LATEST_TEST_RUN,
-    behavior_path_fingerprints,
-    decode_test_run_snapshots,
-    load_json,
-)
+
 
 CONTRACT_REPORT_SCHEMA_VERSION = 3
+
+
+def utc_now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def git_query(
+    repo_root: Path, *args: str, check: bool = False, text: bool = False
+) -> subprocess.CompletedProcess:
+    command = ["git", *args]
+    try:
+        return subprocess.run(
+            command,
+            cwd=repo_root,
+            check=check,
+            capture_output=True,
+            text=text,
+        )
+    except OSError as error:
+        if check:
+            raise
+        empty = "" if text else b""
+        detail = str(error) if text else str(error).encode()
+        return subprocess.CompletedProcess(command, 127, empty, detail)
+
+
+def write_json(path: Path, payload: dict[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(f"{path.suffix}.tmp")
+    temporary.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    temporary.replace(path)
+
+
+def load_json(path: Path) -> dict[str, object] | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return None
+    return data if isinstance(data, dict) else None
 
 _TAG = re.compile(r"^@([\w-]+)(?:\s*[:=]\s*|\s+)?(.*)$")
 _TAG_NAMES = {
@@ -49,9 +87,6 @@ class ContractTest:
     styles: list[str]
     todos: list[str]
     programs: list[str]
-    execution: str = "not_run"
-    execution_current: bool = False
-    snapshots: list[dict[str, str]] = field(default_factory=list)
 
     @property
     def nodeid(self) -> str:
@@ -60,13 +95,6 @@ class ContractTest:
     @property
     def location(self) -> str:
         return f"{self.nodeid}:{self.lineno}"
-
-    def matches(self, dependencies: Iterable[str], current: dict[str, str]) -> bool:
-        return bool(self.snapshots) and all(
-            path in current and snapshot.get(path) == current[path]
-            for path in dependencies
-            for snapshot in self.snapshots
-        )
 
 
 def _python_cases(path: Path) -> Iterator[tuple[str, int, str]]:
@@ -130,46 +158,6 @@ def collect_contract_tests(repo_root: Path) -> dict[str, ContractTest]:
                 )
                 tests[test.nodeid] = test
     return tests
-
-
-def attach_contract_results(repo_root: Path, tests: dict[str, ContractTest]) -> dict[str, str]:
-    """Check the test itself and native runner inputs before selecting style evidence."""
-    manifest = load_json(repo_root / LATEST_TEST_RUN) or {}
-    snapshots = decode_test_run_snapshots(manifest)
-    records = manifest.get("tests")
-    if not isinstance(records, dict) or not records:
-        return {}
-    by_test: dict[str, list[dict[str, object]]] = defaultdict(list)
-    for nodeid, row in records.items():
-        if isinstance(nodeid, str) and isinstance(row, dict):
-            by_test[base_nodeid(nodeid)].append(row)
-
-    current = behavior_path_fingerprints(repo_root)
-    for test in tests.values():
-        rows = by_test.get(test.nodeid, [])
-        if not rows:
-            continue
-        outcomes = [str(row.get("outcome", "not_run")) for row in rows]
-        if "failed" in outcomes:
-            test.execution = "failed"
-        elif "passed" in outcomes:
-            test.execution = "passed"
-        else:
-            test.execution = outcomes[0]
-        test.snapshots = [snapshots.get(str(row.get("snapshot")), {}) for row in rows]
-        path = repo_root / "testing" / test.path
-        dependencies = {f"testing/{test.path}"}
-        if path.suffix == ".mjs":
-            dependencies.update(native_js.execution_dependencies(path, repo_root))
-        for program in test.programs:
-            program_path = (repo_root / program).resolve()
-            if not program_path.is_relative_to(repo_root.resolve()) or program_path.suffix != ".mjs":
-                raise ValueError(f"Invalid @node-program in {test.nodeid}: {program}")
-            dependencies.add(program)
-            if program_path.is_file():
-                dependencies.update(native_js.execution_dependencies(program_path, repo_root))
-        test.execution_current = test.execution != "not_run" and test.matches(dependencies, current)
-    return current
 
 
 def git_head(repo_root: Path) -> str | None:

@@ -194,22 +194,70 @@ def story_batches(
     return batches, inventory
 
 
+LOCAL_DURATIONS_PATH = Path("reports/e2e-durations.json")
+
+
+def parse_duration_estimates(raw: object) -> dict[str, float]:
+    """Extract finite positive E2E durations from a nodeid-to-seconds mapping."""
+    if not isinstance(raw, Mapping):
+        return {}
+    estimates: dict[str, float] = {}
+    for node, value in raw.items():
+        if not isinstance(node, str):
+            continue
+        normalized = node.removeprefix("testing/")
+        if not normalized.startswith("tests_e2e/"):
+            continue
+        if (
+            isinstance(value, (float, int))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+            and value > 0
+        ):
+            estimates[normalized] = float(value)
+    return estimates
+
+
+def write_duration_estimates(
+    destination: Path,
+    outcomes: Mapping[str, Mapping[str, object]],
+) -> dict[str, float]:
+    """Write passed E2E test durations for future worker bin-packing."""
+    estimates: dict[str, float] = {}
+    for node, row in sorted(outcomes.items()):
+        if not isinstance(node, str) or not isinstance(row, Mapping):
+            continue
+        if row.get("outcome") != "passed":
+            continue
+        normalized = node.removeprefix("testing/")
+        if not normalized.startswith("tests_e2e/"):
+            continue
+        duration = row.get("duration")
+        if (
+            isinstance(duration, (float, int))
+            and not isinstance(duration, bool)
+            and math.isfinite(duration)
+            and duration > 0
+        ):
+            estimates[normalized] = round(float(duration), 3)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_suffix(f"{destination.suffix}.tmp")
+    temporary.write_text(
+        json.dumps(estimates, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    temporary.replace(destination)
+    return estimates
+
+
 def duration_estimates(root: Path) -> dict[str, float]:
     """Historical timings guide placement only; they never supply run outcomes."""
     hints = os.environ.get("LAGNIAPPE_E2E_DURATIONS")
-    if hints:
-        # The hosted image carries durations separately from prior test results.
-        rows = {node: {"duration": duration, "outcome": "passed"}
-                for node, duration in json.loads(Path(hints).read_text(encoding="utf-8")).items()}
-    else:
-        path = root / "testing/evidence/latest.json"
-        if not path.is_file():
-            return {}
-        rows = json.loads(path.read_text(encoding="utf-8")).get("tests", {})
-    return {node.removeprefix("testing/"): float(duration)
-            for node, row in rows.items()
-            if node.removeprefix("testing/").startswith("tests_e2e/")
-            and row.get("outcome") == "passed"
-            and isinstance(duration := row.get("duration"), (float, int))
-            and not isinstance(duration, bool)
-            and math.isfinite(duration) and duration > 0}
+    path = Path(hints) if hints else root / LOCAL_DURATIONS_PATH
+    if not path.is_file():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return parse_duration_estimates(raw)

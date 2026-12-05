@@ -239,7 +239,7 @@ def seed(root: Path, project: str) -> None:
 @contextmanager
 def lifecycle(hosted: ModuleType, args: Namespace) -> Generator[None]:
     project = os.environ.get("LAGNIAPPE_CLOUD_CHECKPOINT_PROJECT")
-    if not project or args.action in {"import-results", "validate-release-evidence"}:
+    if not project:
         if getattr(args, "recover_generation", None) is not None:
             raise RuntimeError(
                 "Checkpoint recovery requires a remote checkpoint project."

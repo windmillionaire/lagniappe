@@ -11,7 +11,6 @@ from testing.utility import (
     style_registry,
     style_traceability,
     contract_common,
-    test_evidence,
     template_contracts,
 )
 
@@ -32,7 +31,6 @@ def test_source_contracts_include_native_typescript_modules(tmp_path):
         modules, "javascript"
     )
     assert {relative for _, relative in icon_traceability._source_files(tmp_path)} == expected
-    assert expected <= test_evidence.behavior_path_fingerprints(tmp_path).keys()
 
 
 def test_icon_registry_schema_enforces_material_symbol_records():
@@ -584,27 +582,7 @@ def test_dropdown_panel():
         "tests_js/test_dropdown.py::test_dropdown_panel"
     ]
     assert manifest.styles["dropdown.panel"].evidence[0].kind == "explicit"
-    assert manifest.styles["dropdown.panel"].evidence[0].current is False
     assert manifest.styles["dropdown.panel"].fingerprint
-
-    nodeid = "tests_js/test_dropdown.py::test_dropdown_panel"
-    paths = test_evidence.behavior_path_fingerprints(tmp_path)
-    test_evidence.write_json(
-        tmp_path / test_evidence.LATEST_TEST_RUN,
-        {
-            "schema_version": 2,
-            "tests": {nodeid: {"snapshot": "run", "outcome": "passed"}},
-            "snapshots": {"run": {"paths": paths}},
-        },
-    )
-    passing = style_traceability.build_manifest(tmp_path)
-    assert passing.styles["dropdown.panel"].evidence[0].current is True
-
-    styles_path = tmp_path / "src/style/styles.yaml"
-    styles_path.write_text(styles_path.read_text().replace("absolute hidden", "relative hidden"))
-    stale = style_traceability.build_manifest(tmp_path)
-    assert stale.styles["dropdown.panel"].evidence[0].outcome == "passed"
-    assert stale.styles["dropdown.panel"].evidence[0].current is False
 
 
 def test_style_contracts_emits_manifest_json(capsys, tmp_path):

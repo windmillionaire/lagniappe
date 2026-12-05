@@ -68,13 +68,11 @@ system. Registry tokens must compile or be declared as a behavior marker or CSS
 hook. This catches misspelled and inert utility tokens without reading generated
 static output.
 
-## Evidence and handoff
+## Contract links and handoff
 
 Template-contract tests are linked to styles consumed inside their referenced
 macros. Use `@style semantic.id` on a test for a direct component, state,
-responsive, or JavaScript-created contract. Test-result snapshots contain
-per-style fingerprints, so changing one registry record invalidates only its
-declared evidence; owned CSS remains conservatively invalidated by stylesheet.
+responsive, or JavaScript-created contract.
 
 After a style change:
 

@@ -24,10 +24,8 @@ from runner.frontend_build import GitFrontendBuildReader, inspect_frontend_build
 from runner.pytest_routing import (
     PYTEST_CONFIG,
     PYTEST_ROUTING_PLUGIN,
-    TEST_RESULTS_PLUGIN,
     PytestRoutingError,
     normalize_pytest_invocation,
-    MCP_TEST_FILES,
     partition_mcp_adapter_tests,
     targets_include_repository_file,
 )
@@ -81,8 +79,6 @@ def pytest_command(pytest_args: list[str]) -> list[str]:
         "-c",
         PYTEST_CONFIG,
         "-p",
-        TEST_RESULTS_PLUGIN,
-        "-p",
         PYTEST_ROUTING_PLUGIN,
         *pytest_args,
     ]
@@ -125,53 +121,6 @@ def _combine_pytest_exit_statuses(*statuses: int) -> int:
         if status not in {0, 5}:
             return status
     return 0 if 0 in statuses else 5
-
-
-def _merge_mcp_test_evidence(
-    result_path: Path,
-    full_command: list[str],
-    adapter_status: int,
-    combined_status: int,
-) -> None:
-    """Validate and merge results transported from package-isolated pytest."""
-    try:
-        if result_path.stat().st_size > 10_000_000:
-            raise ValueError("result payload is too large")
-        payload = json.loads(result_path.read_text(encoding="utf-8"))
-        payload_status = payload["exit_status"]
-        outcomes = payload["outcomes"]
-    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
-        raise RuntimeError(
-            "The MCP adapter test process returned invalid test evidence."
-        ) from error
-    if payload_status != adapter_status or not isinstance(outcomes, dict):
-        raise RuntimeError(
-            "The MCP adapter test process returned inconsistent test evidence."
-        )
-    normalized_outcomes = {}
-    for nodeid, row in outcomes.items():
-        if not isinstance(nodeid, str) or not isinstance(row, dict):
-            raise RuntimeError(
-                "The MCP adapter test process returned inconsistent test evidence."
-            )
-        canonical_nodeid = nodeid.removeprefix("../").removeprefix("testing/")
-        test_path = canonical_nodeid.partition("::")[0]
-        if test_path not in {
-            path.removeprefix("testing/") for path in MCP_TEST_FILES
-        } or canonical_nodeid in normalized_outcomes:
-            raise RuntimeError(
-                "The MCP adapter test process returned unexpected test evidence."
-            )
-        normalized_outcomes[canonical_nodeid] = row
-
-    from testing.utility.evidence_results import _write_manifest
-
-    _write_manifest(
-        REPOSITORY_ROOT,
-        full_command,
-        normalized_outcomes,
-        combined_status,
-    )
 
 
 def run_tests(test_args: list[str]) -> int:
@@ -304,29 +253,12 @@ def run_tests(test_args: list[str]) -> int:
             if reports.mcp_args is not None:
                 from runner.mcp_environment import run_pytest as run_mcp_pytest
 
-                with tempfile.TemporaryDirectory(prefix="lagniappe-mcp-pytest-") as temp:
-                    result_path = Path(temp) / "results.json"
-                    adapter_status = run_mcp_pytest(
+                statuses.append(
+                    run_mcp_pytest(
                         list(reports.mcp_args),
                         prepared=True,
-                        result_path=result_path,
                     )
-                    statuses.append(adapter_status)
-                    combined_status = _combine_pytest_exit_statuses(*statuses)
-                    from testing.utility.evidence_results import (
-                        should_write_test_evidence,
-                    )
-
-                    if should_write_test_evidence(
-                        write_flag="--write-test-evidence" in invocation.pytest_args,
-                        skip_flag="--no-test-evidence" in invocation.pytest_args,
-                    ):
-                        _merge_mcp_test_evidence(
-                            result_path,
-                            full_command,
-                            adapter_status,
-                            combined_status,
-                        )
+                )
         return _combine_pytest_exit_statuses(*statuses)
     except RuntimeError as error:
         print(f"Test startup stopped: {error}")

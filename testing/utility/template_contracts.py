@@ -35,11 +35,12 @@ from testing.utility.artifacts import (
     write_markdown_report,
 )
 from testing.utility import contract_common, native_js
-from testing.utility.test_evidence import load_json, write_json
 from testing.utility.contract_common import (
     CONTRACT_REPORT_SCHEMA_VERSION,
     git_changed_paths,
+    load_json,
     provenance,
+    write_json,
 )
 
 

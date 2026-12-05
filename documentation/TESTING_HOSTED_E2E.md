@@ -136,8 +136,6 @@ ZIP, and installs it in the source tree shared by both hosted artifacts. It pres
 `lagniappe.yaml`, and deploys with `--no-promote`. Before gcloud activation or
 provider mutation, it runs npm source and type checks, Ruff, both Python type checks, tooling tests,
 template, style and mutation contracts, and the release check against the clean local HEAD.
-Creation does not require current local test evidence; the hosted job produces
-that evidence when it runs the candidate's suites.
 
 `--base` selects the comparison point and defaults to `origin/main`, then `main`.
 Interrupted create state is recorded under `reports/hosted-e2e/state.json`;
@@ -177,7 +175,7 @@ session. Direct fixtures execute from Cloud Run; browser requests target the
 exact App Engine version. The runner image includes Git and POSIX process
 inspection tools because repository and test-session contracts run in that
 same container. It also installs `libatomic1`, required by the Node runtime
-copied into the Python-based image. Local execution follows status and imports
+copied into the Python-based image. Local execution follows status and downloads
 results by default.
 
 ## MCP coverage
@@ -268,8 +266,9 @@ How the scheduler partitions and coordinates tests:
   parallel workers finish. Owner access alone does not require `e2e_serial`.
 - **Duration balancing:** Groups are placed first, then ungrouped cases balance
   across long-lived workers using recent passing durations from
-  `testing/evidence/latest.json` (falling back to median / 5 s). Hosted
-  creation exports only a duration map, never prior result records.
+  `gs://ARTIFACT_BUCKET/latest/durations.json` (falling back to local
+  `reports/e2e-durations.json`, then median / 5 s). Hosted creation exports
+  only a duration map, never prior result records.
 - **Conservative claims:** Each worker exclusively reserves a test's direct
   named resources across setup, call, and teardown (not traversing the related
   entity graph, so Pages sharing a Form or Category can run concurrently).
@@ -303,12 +302,12 @@ before outer cleanup on cancellation, timeout or lost authority. This cannot
 undo provider writes that were already in flight when authority was lost.
 
 Worker logs, browser diagnostics, HTML reports and JUnit have separate paths
-under `reports/e2e-pilot/ATTEMPT/`. The coordinator checks exact selected-nodeid,
-attempt and source identity, merges JUnit, then records test outcomes once. Missing/crashed workers become explicit failed selected results;
-old passing evidence cannot fill a missing worker. Explicit pilot and E2E-only
-invocations report `focused` and `e2e` scope respectively. The normal hosted
-job combines the support suites and coordinated E2E results into `all` scope,
-retaining failures from both phases. CI invokes this same default job.
+under `reports/e2e-pilot/ATTEMPT/`. The coordinator checks exact selected-nodeid
+and attempt identity, merges JUnit, and records failed results for any missing
+or crashed worker. Explicit pilot and E2E-only invocations report `focused` and
+`e2e` scope respectively. The normal hosted job combines the support suites and
+coordinated E2E results into `all` scope, retaining failures from both phases.
+CI invokes this same default job.
 
 `--experiments` here selects the harness trial; it does not enable application
 experiments mode or measurement diagnostics. Full coordinated runs automatically
@@ -323,49 +322,52 @@ additional server URLs.
 
 ## GitHub release path
 
-`.github/workflows/hosted-e2e.yml` accepts trusted manual dispatch and release
-pull-request candidates. It resolves the exact pull-request head commit,
-then enters the protected environment, verifies that the already-preflighted
-Cloud Run job was created from that source, invokes through WIF, and waits for
-the result bucket's last-uploaded `manifest.json` completion marker. Once the
-bundle is downloaded, the evidence importer runs locally with PyYAML as its
-only Python dependency.
+`.github/workflows/hosted-e2e.yml` triggers on non-draft release pull requests
+to `main` (`opened`, `reopened`, `ready_for_review`) and explicit
+`workflow_dispatch` (`mode: release` for re-validating an open release pull
+request, or `mode: manual` for diagnostic runs). It does not trigger on ordinary
+`push` events to `next/*` or `hotfix/*`.
 
-The workflow validates and merges evidence, confirms that no tracked file other
-than `testing/evidence/latest.json` changed, and non-force pushes an
-evidence-only child if the branch head is unchanged. It then dispatches a
-current-head continuation that verifies the parent source, semantic snapshot and production build ID and runs
-Ruff, Biome, both Python type checks, the template, style and mutation contracts, and release-tree checks without rerunning suites. A scoped final job
-publishes the required **Source quality and traceability** status on the exact
-evidence head.
+The workflow runs one linear pipeline on the exact `candidate_sha`:
+
+1. **Resolve (`request`):** Verifies the same-repository `next/*` or `hotfix/*`
+   pull request to `main` (skipping drafts) and pins `candidate_sha` and
+   `base_sha`.
+2. **Execute (`execute`):** Enters the protected `hosted-e2e` environment with
+   only `id-token: write` (no repository write or workflow dispatch
+   permissions), verifies the Cloud Run job targets `candidate_sha`, invokes
+   through WIF, waits for `manifest.json` in the artifact bucket, and checks
+   that `source`, `build_id`, `suite: "all"`, and `exit_status: 0` match.
+3. **Quality (`quality`):** Confirms the pull request head has not moved,
+   verifies ancestry and that the hosted `build_id` matches the committed
+   frontend release bundle, and runs Ruff, Biome, both Python type checks, the
+   template, style, and mutation contracts, and `release-check`.
+4. **Attest (`attest`):** Publishes the required **Source quality and
+   traceability** commit status directly on `candidate_sha`.
 
 Only the execution job enters the protected environment and can mint the GCP
-identity or write the branch. Resolver, continuation, and status jobs receive
-smaller job-specific permissions. Manual/local results remain diagnostic and
-cannot publish or replace the release-pull-request status.
+identity. Manual/local results remain diagnostic and cannot publish or replace
+the release pull-request status.
 
-## Artifacts and evidence
+## Artifacts and durations
 
 Every execution writes beneath
 `gs://ARTIFACT_BUCKET/executions/EXECUTION/`:
 
-- `evidence.json`;
 - `junit.xml`;
-- `reports.tar.gz`; and
+- `reports.tar.gz`;
+- `durations.json` (when coordinated E2E passes); and
 - `manifest.json`, uploaded last with source, version, build, suite, times, and
   exit status.
 
-Local downloads live under `reports/hosted-e2e/results/EXECUTION/`. Import
-requires the commit, semantic source snapshot and frontend build ID to match the checkout. A
-different result can be downloaded for diagnosis but cannot merge into tracked
-evidence. Failed results import their failures and bounded tracebacks as the
-latest selected evidence.
+Complete passing `all` runs also update `gs://ARTIFACT_BUCKET/latest/durations.json`
+so future `hosted-e2e create` builds pack E2E workers with current timings
+without committing files to Git. Execution directories under `executions/`
+expire after 7 days.
 
-A successful complete `all` run replaces the local test inventory, removing
-retired node IDs and old parameter variants. Failed or partial runs merge into
-existing evidence so unselected tests and earlier failures remain visible. Both
-the execution manifest and its evidence must report success before a complete
-import replaces prior results.
+Local downloads live under `reports/hosted-e2e/results/EXECUTION/`. Use
+`hosted-e2e results --latest` (or `--execution EXECUTION`) to download JUnit XML
+and failure reports for diagnosis.
 
 Use manifest start/end timestamps plus its exact App Engine service/version to
 query Cloud Logging after a failure. Logs can contain request paths, IPs, and
@@ -379,7 +381,7 @@ user agents; narrow and sanitize them before sharing.
 4. Teardown before abandoning the lifecycle or moving to another commit.
 
 Successful teardown removes downloaded execution bundles after provider and
-test-data cleanup. Imported evidence and reusable setup metadata remain.
+test-data cleanup. Reusable setup metadata remains.
 ## Resume from a fresh Cloud task
 
 The private experiments operator stores setup, candidate state, source commit, numeric settings version and execution name in its project-owned checkpoint bucket. A generation precondition excludes simultaneous lifecycle writers. Use the same hosted commands inside the operator shell. [Cloud setup and two-task rehearsal](INFRA_CLOUD_OPERATOR.md#rehearse-before-moving-the-release-gate)

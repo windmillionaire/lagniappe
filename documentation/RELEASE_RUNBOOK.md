@@ -46,13 +46,15 @@ Pull `main` first because GitHub creates a new squash commit for the release.
 ## During development
 
 - Commit directly to `next/X.Y.Z`.
-- Run focused tests and commit current `testing/evidence/latest.json` evidence.
+- Run focused tests for changed behavior.
 - Use `npm run dev` or `npm run watch` while changing frontend source.
 - Keep `documentation/releases/X.Y.Z.md` current.
 
-An ordinary `next/*` push without an open pull request is skipped by the release
-workflow. Manual hosted runs are useful for diagnosis but do not replace the
-release pull request's hosted gate.
+Ordinary pushes to `next/*` do not trigger hosted E2E. Release validation runs
+only when a non-draft pull request to `main` is opened, reopened, or marked
+ready for review, or when explicitly dispatched with `-f mode=release`. Manual
+diagnostic runs (`-f mode=manual`) do not publish the release pull request's
+required status.
 
 ### Promote a train when maintenance becomes required
 
@@ -94,8 +96,8 @@ rejects new migration catalog entries without a major increase, matching
   `hosted-e2e` environment matches its setup record. See
   [Hosted testing](TESTING_HOSTED_E2E.md#one-time-setup). Publishing source and
   tags does not deploy to other installations or change their saved modes.
-- Finalize release notes, migrations, dependency locks, privacy-notice
-  applicability, and test evidence.
+- Finalize release notes, migrations, dependency locks, and privacy-notice
+  applicability.
 - For a major release, include the owner-run maintenance instructions and
   verify the upgrade command's major-version notice.
 - Rehearse the installer against a non-personal test installation:
@@ -170,11 +172,6 @@ git push origin next/X.Y.Z
 The hosted lifecycle is tied to the exact committed source/build pair. Do not
 amend or replace that commit after creation.
 
-Before opening the PR, wait for **Resolve hosted release request** in the
-initial push run to finish and confirm that hosted execution was skipped.
-The resolver looks up open PRs when it runs. Opening the PR earlier can
-schedule the same hosted suite from both the push and the PR event.
-
 ### 6. Open the release pull request
 
 ```bash
@@ -182,19 +179,28 @@ gh pr create --base main --head next/X.Y.Z --title "Release X.Y.Z"
 gh pr checks next/X.Y.Z --watch
 ```
 
-Candidate creation runs the offline preflight before deployment. For a release
-PR, the protected job executes the complete hosted suite on that candidate
-and imports its results. The workflow can push one evidence-only child commit.
-The unprivileged quality job verifies the evidence, runs both type checks,
-Ruff, Biome and all three contract checks, and checks the release tree. The
-attestation job then posts **Source quality and traceability** on the exact
-release head. Manual diagnostic runs cannot publish this status. Leave evidence
-import to the workflow.
+Candidate creation runs the offline preflight before deployment. When a
+non-draft release pull request is opened, reopened, or marked ready for review,
+the protected job executes the complete hosted suite on that candidate and
+verifies its Cloud Storage manifest against the candidate commit and frontend
+build ID. The unprivileged quality job then verifies that the pull request head
+still matches, runs both type checks, Ruff, Biome, all three contract checks,
+and the release tree check. The attestation job posts **Source quality and
+traceability** directly on the candidate commit without pushing bot commits to
+the branch. Manual diagnostic runs (`-f mode=manual`) cannot publish this
+status.
 
-The hosted result and the recorded test evidence must agree on the build ID.
-The importer and the final validation each verify it against the production
-artifacts of the exact candidate commit. A new source commit needs its own
-hosted run even when it reuses the same frontend build.
+If the hosted run fails on an open pull request, push your fixes without
+triggering premature remote runs, tear down and recreate the hosted candidate on
+the new commit, then re-trigger release validation either by toggling draft ->
+ready for review or dispatching:
+
+```bash
+gh workflow run hosted-e2e.yml --ref next/X.Y.Z -f mode=release
+```
+
+A new source commit always needs its own hosted run even when it reuses the same
+frontend build.
 
 ### 7. Tear down hosted resources
 
@@ -300,8 +306,9 @@ Verify these only when repository settings or release automation change:
   creation bypass cannot move an existing tag.
 - To enable the protected publisher, install a private GitHub App on this repository only with **Contents — Read and write**. Add the App to the creation ruleset's bypass list. Keep the update/deletion ruleset independently enforced. Restrict the `release-publisher` environment to the `main` branch and store the App's client ID as `RELEASE_APP_CLIENT_ID` and private key as the environment secret `RELEASE_APP_PRIVATE_KEY`. The workflow mints a short-lived installation token for the publication job. Run a tagged release only when the Owner requests it.
 - The default `GITHUB_TOKEN` is read-only. The release workflow receives only
-  its scoped evidence, continuation, status, pull-request validation, hosted
-  invocation, and result-read permissions.
+  scoped job permissions: `pull-requests: read` for resolution/quality,
+  `id-token: write` for hosted invocation (no `contents: write` or
+  `actions: write`), and `statuses: write` for attestation.
 
 A direct push to `main` is reserved for a genuine GitHub outage or comparable
 incident. Record the reason and recreate the release, validation, and tagging

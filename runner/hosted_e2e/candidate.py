@@ -60,6 +60,33 @@ CLOUD_BUILD_ID_RE = re.compile(
 CLOUD_BUILD_PENDING_STATUSES = {"STATUS_UNKNOWN", "QUEUED", "WORKING", "PENDING"}
 
 
+LATEST_DURATIONS_BLOB = "latest/durations.json"
+
+
+def _hosted_duration_estimates(
+    infrastructure, *, repo_root: Path = APP_DIR
+) -> dict[str, float]:
+    """Load E2E worker duration hints from GCS, falling back to local cache."""
+    from runner.e2e_inventory import duration_estimates, parse_duration_estimates
+
+    try:
+        from google.cloud import storage
+
+        client = storage.Client(project=infrastructure.project)
+        blob = client.bucket(infrastructure.artifact_bucket).blob(
+            LATEST_DURATIONS_BLOB
+        )
+        if blob.exists(client=client):
+            parsed = parse_duration_estimates(
+                json.loads(blob.download_as_text(encoding="utf-8"))
+            )
+            if parsed:
+                return parsed
+    except Exception:
+        pass
+    return duration_estimates(repo_root)
+
+
 def _operator_build_staging_dir(infrastructure):
     """Select the operator's provisioned build bucket after a direct ownership check."""
     name = f"{infrastructure.project}_cloudbuild"
@@ -105,13 +132,14 @@ def _build_runner_image(
     ):
         raise HostedE2EError("The runner image's staged root .gcloudignore is invalid.")
     image = f"{selected.image_base(infrastructure)}:{source}"
-    # Old outcomes stay outside the image. Export only placement hints from the
-    # exact committed evidence; they cannot supply a result for the new run.
-    from runner.e2e_inventory import duration_estimates
+    # Export placement hints only; they guide worker bin-packing and never
+    # supply a result for the new run.
     timings = container_root / "durations.json"
     if timings.exists() or timings.is_symlink():
         raise HostedE2EError("The runner image's staged duration hints path is not clean.")
-    timings.write_text(json.dumps(duration_estimates(Path(source_root))), encoding="utf-8")
+    timings.write_text(
+        json.dumps(_hosted_duration_estimates(infrastructure)), encoding="utf-8"
+    )
     staging_args = []
     if cloud_checkpoints.ACTIVE.get() is not None:
         staging_dir = _operator_build_staging_dir(infrastructure)
@@ -238,7 +266,6 @@ def _update_job(infrastructure, state, *, environment="standard"):
         "LAGNIAPPE_HOSTED_E2E_BASE_URL": state["base_url"],
         "LAGNIAPPE_HOSTED_E2E_VERSION": state["version"],
         "LAGNIAPPE_HOSTED_E2E_SOURCE": state["source"],
-        "LAGNIAPPE_HOSTED_E2E_SOURCE_SNAPSHOT": state["source_snapshot"],
         "LAGNIAPPE_HOSTED_E2E_BUILD_ID": state["build_id"],
         "LAGNIAPPE_HOSTED_E2E_SERVICE": SERVICE,
         "LAGNIAPPE_HOSTED_E2E_JOB": selected.job,
@@ -340,7 +367,6 @@ def _resumable_create_state(
     infrastructure,
     *,
     source,
-    source_snapshot,
     build_id,
     environment="standard",
     experiments_workers=DEFAULT_BROWSER_WORKERS,
@@ -363,7 +389,6 @@ def _resumable_create_state(
     )
     expected = {
         "source": source,
-        "source_snapshot": source_snapshot,
         "build_id": build_id,
     }
     mismatches = [
@@ -411,9 +436,6 @@ def create(
     source = require_clean_source()
     build_id = _require_committed_production_build(source)
     _run_create_preflight(source, base_ref=base_ref)
-    from testing.utility.test_evidence import behavior_snapshot
-
-    source_snapshot, _source_paths = behavior_snapshot(APP_DIR)
     _activate(adc=True)
     infrastructure = _infrastructure()
     _require_current_setup(infrastructure)
@@ -424,7 +446,6 @@ def create(
         previous,
         infrastructure,
         source=source,
-        source_snapshot=source_snapshot,
         build_id=build_id,
         environment=selected.name,
         experiments_workers=experiments_workers,
@@ -444,7 +465,6 @@ def create(
             "environment": selected.name,
             "version": version,
             "source": source,
-            "source_snapshot": source_snapshot,
             "build_id": build_id,
             "base_url": base_url,
             "artifact_bucket": infrastructure.artifact_bucket,
@@ -500,7 +520,6 @@ def create(
                     infrastructure,
                     version=state["version"],
                     source=source,
-                    source_snapshot=source_snapshot,
                     build_id=build_id,
                     base_url=state["base_url"],
                     session_key=secrets.token_urlsafe(48),

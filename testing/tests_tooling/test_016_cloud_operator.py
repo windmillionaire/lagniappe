@@ -399,9 +399,6 @@ def test_checkpoint_is_opt_in(monkeypatch, tmp_path):
         checkpoints.lifecycle(SimpleNamespace(APP_DIR=tmp_path), args),
     ):
         pytest.fail("unconfigured checkout took remote lock")
-    args.action = "validate-release-evidence"
-    with checkpoints.lifecycle(None, args):
-        assert checkpoints.ACTIVE.get() is None
 
 
 def test_hosted_status_reads_the_restored_cloud_checkpoint(tmp_path, bundle, monkeypatch, capsys):

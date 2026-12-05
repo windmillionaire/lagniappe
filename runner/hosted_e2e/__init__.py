@@ -15,12 +15,8 @@ from .candidate import (
 )
 from .cli import run_hosted_e2e_command
 from .evidence import (
-    ReleaseEvidence as ReleaseEvidence,
     format_execute_summary as format_execute_summary,
-    import_result_directory as import_result_directory,
-    merge_remote_evidence,
     results,
-    validate_release_evidence,
 )
 from .execution import execute
 from .lifecycle import status, teardown
@@ -62,12 +58,10 @@ __all__ = [
     "HostedE2EError",
     "create",
     "execute",
-    "merge_remote_evidence",
     "require_clean_source",
     "results",
     "run_hosted_e2e_command",
     "setup",
     "status",
     "teardown",
-    "validate_release_evidence",
 ]

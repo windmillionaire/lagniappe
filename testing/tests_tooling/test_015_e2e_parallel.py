@@ -12,7 +12,14 @@ import pytest
 
 from runner.e2e_parallel import Batch, await_worker_file, merge_results, schedule
 from runner.e2e_pilot import TARGETS, pilot_arguments, resolve_pilot_targets
-from runner.e2e_inventory import discover_resources, duration_estimates, pytest_collection_finish, story_batches
+from runner.e2e_inventory import (
+    LOCAL_DURATIONS_PATH,
+    discover_resources,
+    duration_estimates,
+    pytest_collection_finish,
+    story_batches,
+    write_duration_estimates,
+)
 from runner.e2e_claims import reserve_resources
 
 
@@ -149,15 +156,13 @@ def test_quiet(): pass
 def test_duration_estimates_use_only_valid_passed_e2e_results(tmp_path, monkeypatch):
     monkeypatch.delenv("LAGNIAPPE_E2E_DURATIONS", raising=False)
     assert duration_estimates(tmp_path) == {}
-    evidence = tmp_path / "testing/evidence/latest.json"
-    evidence.parent.mkdir(parents=True)
     values = {"good": 3.2, "zero": 0, "negative": -1, "infinite": float("inf"),
               "string": "2", "missing": None, "boolean": True}
     rows = {f"tests_e2e/test_{name}.py::test_story": {"outcome": "passed", "duration": duration}
             for name, duration in values.items()}
     rows["tests_e2e/test_failed.py::test_story"] = {"outcome": "failed", "duration": 500}
     rows["tests_unit/test_other.py::test_story"] = {"outcome": "passed", "duration": 50}
-    evidence.write_text(json.dumps({"tests": rows}))
+    write_duration_estimates(tmp_path / LOCAL_DURATIONS_PATH, rows)
     assert duration_estimates(tmp_path) == {"tests_e2e/test_good.py::test_story": 3.2}
     hints = tmp_path / "durations.json"
     hints.write_text(json.dumps({"tests_e2e/test_hosted.py::test_story": 7.5,
@@ -317,24 +322,51 @@ def test_worker_progress_counts_cases_without_double_counting_phases(tmp_path, m
     assert not (tmp_path / "progress.tmp").exists()
 
 
+def test_worker_plugin_bounds_failure_tracebacks(monkeypatch):
+    from testing.utility import e2e_worker
+
+    outcomes = {}
+    oversized = "begin\n" + ("x" * e2e_worker.MAX_TRACEBACK_CHARS) + "\nend"
+    with monkeypatch.context() as patch:
+        patch.setenv("LAGNIAPPE_E2E_WORKER_CONTEXT", "/tmp/unused")
+        patch.setattr(e2e_worker, "_OUTCOMES", outcomes)
+        e2e_worker.pytest_runtest_logreport(
+            SimpleNamespace(
+                nodeid="tests_e2e/test_failure.py::test_failure",
+                duration=0.25,
+                failed=True,
+                skipped=False,
+                when="call",
+                longreprtext=oversized,
+            )
+        )
+
+    result = outcomes["tests_e2e/test_failure.py::test_failure"]
+    assert len(result["traceback"]) == e2e_worker.MAX_TRACEBACK_CHARS
+    assert result["traceback"].startswith("begin\n")
+    assert result["traceback"].endswith("\nend")
+    assert e2e_worker.TRACEBACK_TRUNCATION_MARKER in result["traceback"]
+    assert result["traceback_truncated"] is True
+
+
 def test_merge_preserves_each_parameter_and_reports_missing_batch_cases(tmp_path):
     targets = tuple(f"testing/tests_e2e/test_story.py::test_story[{i}]" for i in range(3))
     batch = Batch("stories", targets[0], additional_nodeids=targets[1:])
     folder = tmp_path / "stories"
     folder.mkdir()
     selected = [s.removeprefix("testing/") for s in targets]
-    payload = {"attempt": "a", "snapshot": "s", "batch": "stories", "exit_status": 0,
+    payload = {"attempt": "a", "batch": "stories", "exit_status": 0,
                "selected": selected, "outcomes": {n: {"outcome": "passed", "duration": 1} for n in selected}}
     (folder / "outcomes.json").write_text(json.dumps(payload), encoding="utf-8")
     suite = ET.Element("testsuite")
     for target in selected:
         ET.SubElement(suite, "testcase", name=target.split("::")[-1], classname="tests_e2e.test_story")
     ET.ElementTree(suite).write(folder / "junit.xml")
-    result, errors = merge_results([batch], tmp_path, {"stories": 0}, attempt="a", snapshot="s", destination=tmp_path / "combined.xml")
+    result, errors = merge_results([batch], tmp_path, {"stories": 0}, attempt="a", destination=tmp_path / "combined.xml")
     assert not errors and set(result) == set(selected)
     payload["outcomes"].pop(selected[-1])
     (folder / "outcomes.json").write_text(json.dumps(payload), encoding="utf-8")
-    result, errors = merge_results([batch], tmp_path, {"stories": 0}, attempt="a", snapshot="s", destination=tmp_path / "combined.xml")
+    result, errors = merge_results([batch], tmp_path, {"stories": 0}, attempt="a", destination=tmp_path / "combined.xml")
     assert errors and len(result) == 3 and all(row["outcome"] == "failed" for row in result.values())
 
 
@@ -347,7 +379,7 @@ def test_merge_checks_each_case_identity_and_outcome(tmp_path, variant):
     selected = [target.removeprefix("testing/") for target in targets]
     rows = {selected[0]: {"outcome": "failed", "duration": 1},
             selected[1]: {"outcome": "skipped", "duration": 0}}
-    payload = {"attempt": "a", "snapshot": "s", "batch": "stories", "exit_status": 1,
+    payload = {"attempt": "a", "batch": "stories", "exit_status": 1,
                "selected": selected, "outcomes": rows}
     (folder / "outcomes.json").write_text(json.dumps(payload), encoding="utf-8")
     suite = ET.Element("testsuite")
@@ -358,7 +390,7 @@ def test_merge_checks_each_case_identity_and_outcome(tmp_path, variant):
             outcome = "skipped" if outcome == "failure" else "failure"
         ET.SubElement(case, outcome)
     ET.ElementTree(suite).write(folder / "junit.xml")
-    outcomes, errors = merge_results([batch], tmp_path, {"stories": 1}, attempt="a", snapshot="s",
+    outcomes, errors = merge_results([batch], tmp_path, {"stories": 1}, attempt="a",
                                      destination=tmp_path / "combined.xml")
     if variant == "valid":
         assert not errors and outcomes == rows
@@ -509,7 +541,7 @@ def test_scheduler_reaps_a_crashed_workers_remaining_children(tmp_path):
 
 
 @pytest.mark.parametrize("variant", ["pass", "setup", "teardown", "missing", "corrupt", "duplicate",
-                                      "wrong-source", "wrong-selection", "incomplete", "crash", "missing-junit"])
+                                      "wrong-attempt", "wrong-selection", "incomplete", "crash", "missing-junit"])
 def test_merge_preserves_failures_and_rejects_missing_corrupt_or_duplicate_evidence(tmp_path, variant):
     batches = [Batch("a", "testing/tests_e2e/test_example.py::test_a"),
                Batch("b", "testing/tests_e2e/test_example.py::test_b")]
@@ -522,7 +554,7 @@ def test_merge_preserves_failures_and_rejects_missing_corrupt_or_duplicate_evide
         if batch.name == "b" and variant in {"setup", "teardown"}:
             row.update(outcome="failed", failed_phase=variant, traceback="Original failure")
             statuses["b"] = 1
-        payload = {"attempt": "attempt", "snapshot": "source", "batch": batch.name,
+        payload = {"attempt": "attempt", "batch": batch.name,
                    "exit_status": statuses[batch.name], "selected": [nodeid], "outcomes": {nodeid: row}}
         (folder / "outcomes.json").write_text(json.dumps(payload))
         suite = ET.Element("testsuite")
@@ -544,12 +576,12 @@ def test_merge_preserves_failures_and_rejects_missing_corrupt_or_duplicate_evide
         (tmp_path / "b" / "junit.xml").unlink()
     elif variant == "duplicate":
         batches.append(batches[0])
-    elif variant in {"wrong-source", "wrong-selection"}:
+    elif variant in {"wrong-attempt", "wrong-selection"}:
         payload = json.loads(path.read_text())
-        payload["snapshot" if variant == "wrong-source" else "selected"] = "different"
+        payload["attempt" if variant == "wrong-attempt" else "selected"] = "different"
         path.write_text(json.dumps(payload))
     destination = tmp_path / "combined.xml"
-    outcomes, errors = merge_results(batches, tmp_path, statuses, attempt="attempt", snapshot="source", destination=destination)
+    outcomes, errors = merge_results(batches, tmp_path, statuses, attempt="attempt", destination=destination)
     assert set(outcomes) == {batch.nodeid.removeprefix("testing/") for batch in batches}
     if variant != "duplicate":
         assert outcomes["tests_e2e/test_example.py::test_a"]["outcome"] == "passed"

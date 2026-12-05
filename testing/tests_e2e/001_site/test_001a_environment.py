@@ -71,7 +71,6 @@ def test_testing_health_identifies_the_exact_session(setup_test_server):
             "service": CONFIG.HOSTED_E2E_SERVICE,
             "version": CONFIG.HOSTED_E2E_VERSION,
             "source": CONFIG.HOSTED_E2E_SOURCE,
-            "source_snapshot": CONFIG.HOSTED_E2E_SOURCE_SNAPSHOT,
             "build_id": CONFIG.HOSTED_E2E_BUILD_ID,
         }
         return

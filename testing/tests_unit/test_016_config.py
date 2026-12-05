@@ -675,7 +675,6 @@ def test_hosted_e2e_overrides_require_exact_runtime_identity():
         ),
         "LAGNIAPPE_HOSTED_E2E_VERSION": "e2e-abcdef1234567890",
         "LAGNIAPPE_HOSTED_E2E_SOURCE": "a" * 40,
-        "LAGNIAPPE_HOSTED_E2E_SOURCE_SNAPSHOT": "b" * 64,
         "LAGNIAPPE_HOSTED_E2E_BUILD_ID": "b1234567",
         "LAGNIAPPE_HOSTED_E2E_SERVICE": "e2e",
         "LAGNIAPPE_HOSTED_E2E_CALLER_EMAIL": (
@@ -748,7 +747,6 @@ def test_hosted_e2e_server_rejects_wrong_app_engine_version():
         ),
         "LAGNIAPPE_HOSTED_E2E_VERSION": "e2e-abcdef1234567890",
         "LAGNIAPPE_HOSTED_E2E_SOURCE": "a" * 40,
-        "LAGNIAPPE_HOSTED_E2E_SOURCE_SNAPSHOT": "b" * 64,
         "LAGNIAPPE_HOSTED_E2E_BUILD_ID": "b1234567",
         "LAGNIAPPE_HOSTED_E2E_SERVICE": "e2e",
         "LAGNIAPPE_HOSTED_E2E_CALLER_EMAIL": (
