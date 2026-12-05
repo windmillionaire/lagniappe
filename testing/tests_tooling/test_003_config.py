@@ -2206,6 +2206,7 @@ def test_manifest_theme_color_and_split_maskable_icons():
     legacy_manifest = {
         "name": "Old",
         "short_name": "Old",
+        "theme_color": "#005b9a",
         "icons": [
             {"src": "/images/logo-192x192.png", "sizes": "192x192", "type": "image/png"},
             {

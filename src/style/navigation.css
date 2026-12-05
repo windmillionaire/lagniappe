@@ -19,6 +19,11 @@ button[data-role="flipper"] {
 		outline: 2px solid var(--kind-default);
 		outline-offset: 2px;
 	}
+	&::after {
+		content: "";
+		position: absolute;
+		inset: -0.25rem -0.125rem;
+	}
 }
 
 /* @style entity.tabIcon */
@@ -27,6 +32,11 @@ button[data-role="flipper"] {
 		min-width: 2.25rem;
 		min-height: 2.25rem;
 		border-radius: var(--radius-md);
+		&::after {
+			content: "";
+			position: absolute;
+			inset: -0.25rem -0.125rem;
+		}
 	}
 
 	[data-nav="mobile"]

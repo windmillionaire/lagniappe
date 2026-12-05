@@ -10,6 +10,7 @@ import logging
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+import weakref
 
 from .artifacts import TEST_RUNS_DIR
 
@@ -20,6 +21,7 @@ HTTP_DIAGNOSTIC_HEADERS = frozenset({
     "content-type", "server", "x-cloud-trace-context", "x-lagniappe-error",
     "x-lagniappe-upstream-status", "x-lagniappe-upstream-server",
 })
+_COLLECTORS_BY_CONTEXT_ID: dict[int, weakref.ref[BrowserFailureCollector]] = {}
 
 
 @dataclass
@@ -72,6 +74,20 @@ class BrowserFailureCollector:
         self._pages: set[int] = set()
         self._http_failures: dict[tuple[int, str], dict[str, str]] = {}
 
+    @classmethod
+    def for_page(cls, page: Any) -> BrowserFailureCollector | None:
+        """Return the active collector monitoring ``page``'s browser context, if any."""
+        context = getattr(page, "context", None)
+        if context is None:
+            return None
+        collector_ref = _COLLECTORS_BY_CONTEXT_ID.get(id(context))
+        if collector_ref is None:
+            return None
+        collector = collector_ref()
+        if collector is None:
+            _COLLECTORS_BY_CONTEXT_ID.pop(id(context), None)
+        return collector
+
     def monitor_context(
         self,
         context: Any,
@@ -81,6 +97,14 @@ class BrowserFailureCollector:
     ) -> None:
         """Attach listeners before a context creates or opens any pages."""
         context_id = id(context)
+        dead_ids = [
+            key
+            for key, ref in _COLLECTORS_BY_CONTEXT_ID.items()
+            if ref() is None
+        ]
+        for key in dead_ids:
+            _COLLECTORS_BY_CONTEXT_ID.pop(key, None)
+        _COLLECTORS_BY_CONTEXT_ID[context_id] = weakref.ref(self)
         if context_id in self._contexts:
             return
 

@@ -310,13 +310,13 @@ STYLES = {
 		"body": "h-full bg-white font-sans",
 		"main": "min-h-full pt-16 pb-16 text-slate-900 px-0 sm:px-6 lg:px-8 max-w-7xl mx-auto",
 		"nav": {
-			"mobile": "group/nav flex flex-row items-center justify-between gap-4 border-y border-base-light/50 bg-base-bg pr-4 py-1 text-lg",
-			"flipper": "inline-grid min-w-9 min-h-9 place-items-center text-kind-default sm:hidden text-lg",
+			"mobile": "group/nav flex flex-row items-center justify-between gap-2 border-y border-base-light/50 bg-base-bg pr-4 py-1 text-lg",
+			"flipper": "relative inline-grid min-w-8 min-h-9 place-items-center text-kind-default sm:hidden text-lg",
 			"group": "flex flex-row items-center",
 			"header": "min-h-8 gap-2 flex min-w-0 flex-1 flex-row items-center justify-start",
 			"title": "layout-nav-title gap-2 flex w-full flex-row items-center justify-between pl-4 py-3 sm:px-6 sm:py-5 text-lg font-semibold",
-			"toggles": "flex flex-row items-center gap-3 pl-2 slide-left",
-			"adminToggles": "flex flex-row items-center gap-3 pl-2 slide-left",
+			"toggles": "flex flex-row items-center gap-1 pl-0.5 sm:gap-3 sm:pl-2 slide-left",
+			"adminToggles": "flex flex-row items-center gap-1 pl-0.5 sm:gap-3 sm:pl-2 slide-left",
 			"card": "flex flex-row items-center"
 		}
 	},

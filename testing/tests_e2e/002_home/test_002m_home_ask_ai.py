@@ -175,7 +175,25 @@ def _run_ask_job(user, report, job, ai_results, *, quota_fallback):
         assert current_job.status == DeferredJobStatus.SUCCEEDED.value, attempt_records
         return current_job
 
-    saved_job = run_live_ai(attempt, results=ai_results, fallback=fallback)
+    def short_circuit_fallback():
+        proposal = quota_fallback()
+        checkpoint = inject_quota_fallback_checkpoint(
+            current_job, proposal, failed_job=None, allow_circuit_breaker=True
+        )
+        ai_results.record(
+            "provider_quota_fallback",
+            {"used": True, "circuit_breaker": True, "checkpoint": checkpoint},
+        )
+        deliver()
+        assert current_job.status == DeferredJobStatus.SUCCEEDED.value, attempt_records
+        return current_job
+
+    saved_job = run_live_ai(
+        attempt,
+        results=ai_results,
+        fallback=fallback,
+        short_circuit_fallback=short_circuit_fallback,
+    )
     saved_report = Entities.fetch_one(report.urlsafe_key, request=Fetch.direct())
     response = saved_report.proposal
     ai_results.record("validated_ask_response", response)

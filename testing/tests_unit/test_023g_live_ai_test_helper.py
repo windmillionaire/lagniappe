@@ -9,6 +9,14 @@ from config.ai_models import AI_REQUEST_TIMEOUT_MS, AI_RETRY_ATTEMPTS
 from lagniappe.core.definitions import DeferredJobStatus, DeferredJobType
 from lagniappe.core.exceptions import AIException
 from testing.utility import live_ai
+from testing.utility.browser_failures import BrowserFailureCollector
+
+
+@pytest.fixture(autouse=True)
+def _reset_live_ai_circuit_breaker():
+    live_ai.reset_provider_outage_state()
+    yield
+    live_ai.reset_provider_outage_state()
 
 
 def test_live_ai_response_timeout_covers_every_provider_attempt():
@@ -315,3 +323,260 @@ def test_job_timeout_classification_requires_provider_timeout_evidence(error, ex
         assert saved == [retry]
     failed.checkpoint = {"stage": "ready_to_apply"}
     assert live_ai.provider_timeout_blocked_job(failed) is False
+
+
+class _FakeEmitter:
+    def __init__(self):
+        self._listeners: dict[str, list] = {}
+
+    def on(self, event, callback):
+        self._listeners.setdefault(event, []).append(callback)
+
+    def remove_listener(self, event, callback):
+        listeners = self._listeners.get(event, [])
+        if callback in listeners:
+            listeners.remove(callback)
+
+    def emit(self, event, payload):
+        for callback in list(self._listeners.get(event, [])):
+            callback(payload)
+
+
+class _FakeContext(_FakeEmitter):
+    def __init__(self):
+        super().__init__()
+        self.pages = []
+
+
+class _FakePage(_FakeEmitter):
+    def __init__(self, context, url="https://example.test/"):
+        super().__init__()
+        self.context = context
+        self.url = url
+        self.waits = []
+        context.pages.append(self)
+
+    def wait_for_timeout(self, ms):
+        self.waits.append(ms)
+
+
+@pytest.mark.parametrize("failure,transient", [
+    ("net::ERR_FAILED", True),
+    ("net::ERR_CONNECTION_RESET", True),
+    ("net::ERR_BLOCKED_BY_CLIENT", False),
+])
+def test_submit_live_ai_handles_requestfailed_fast_and_preserves_non_transient_errors(
+    failure, transient
+):
+    context = _FakeContext()
+    page = _FakePage(context)
+    collector = BrowserFailureCollector()
+    collector.monitor_context(context, label="admin")
+    user = SimpleNamespace(page=page)
+    results, entries = _results()
+    path = "/categories/create"
+    url = f"https://example.test{path}"
+
+    def submit():
+        page.emit("requestfailed", SimpleNamespace(method="POST", url=url, failure=failure))
+        page.emit(
+            "console",
+            SimpleNamespace(
+                type="error",
+                text=f"Failed to load resource: {failure}",
+                location={"url": url, "lineNumber": 0},
+            ),
+        )
+
+    fallback_called = []
+
+    def fallback():
+        fallback_called.append(True)
+        return SimpleNamespace(ok=True, status=200)
+
+    if transient:
+        response = live_ai.submit_live_ai(
+            user,
+            path=path,
+            submit=submit,
+            results=results,
+            browser_failures=collector,
+            fallback=fallback,
+            timeout=660_000,
+        )
+        assert response.ok is True
+        assert fallback_called == [True]
+        assert page.waits == [200]
+        assert any(
+            name == "provider_response" and value == {"status": "requestfailed", "failure": failure}
+            for name, value in entries
+        )
+        collector.assert_clean()
+    else:
+        with pytest.raises(AssertionError, match="unexpected transport error"):
+            live_ai.submit_live_ai(
+                user,
+                path=path,
+                submit=submit,
+                results=results,
+                browser_failures=collector,
+                fallback=fallback,
+                timeout=660_000,
+            )
+        assert not fallback_called
+        with pytest.raises(AssertionError, match="Unexpected browser failures"):
+            collector.assert_clean()
+
+
+def test_worker_provider_outage_circuit_breaker_opens_resets_and_short_circuits(monkeypatch):
+    results, entries = _results()
+
+    # One timeout does not trip the threshold; a live success resets the streak.
+    assert live_ai.run_live_ai(
+        lambda _n: (_ for _ in ()).throw(live_ai.ProviderTimeoutBlocked("timeout 1")),
+        results=results,
+        fallback=lambda: "fallback-1",
+        short_circuit_fallback=lambda: pytest.fail("Circuit should still be closed"),
+    ) == "fallback-1"
+    assert live_ai.provider_outage_circuit_open() is False
+
+    assert live_ai.run_live_ai(
+        lambda _n: "live-ok",
+        results=results,
+        fallback=lambda: pytest.fail("Live succeeded"),
+        short_circuit_fallback=lambda: pytest.fail("Circuit should still be closed"),
+    ) == "live-ok"
+    assert live_ai.provider_outage_circuit_open() is False
+
+    # Two consecutive timeouts open the circuit breaker.
+    for idx in range(live_ai.LIVE_AI_WORKER_OUTAGE_THRESHOLD):
+        assert live_ai.run_live_ai(
+            lambda _n, idx=idx: (_ for _ in ()).throw(
+                live_ai.ProviderTimeoutBlocked(f"consecutive timeout {idx + 1}")
+            ),
+            results=results,
+            fallback=lambda idx=idx: f"timeout-fallback-{idx + 1}",
+        ) == f"timeout-fallback-{idx + 1}"
+    assert live_ai.provider_outage_circuit_open() is True
+
+    # Opt-in callers short-circuit directly to their verified non-live fallback.
+    attempts = []
+    short_result = live_ai.run_live_ai(
+        lambda n: attempts.append(n) or "should-not-run",
+        results=results,
+        fallback=lambda: pytest.fail("Should use short_circuit_fallback"),
+        short_circuit_fallback=lambda: "short-circuited-verified",
+    )
+    assert short_result == "short-circuited-verified"
+    assert attempts == []
+    assert entries[-1][1]["attempts"] == 0
+    assert entries[-1][1]["fallback_used"] is True
+    assert entries[-1][1]["circuit_breaker_open"] is True
+    assert "consecutive timeout 2" in entries[-1][1]["circuit_breaker_reason"]
+
+    # A failing short-circuit fallback still fails hard.
+    with pytest.raises(AssertionError, match="broken short-circuit"):
+        live_ai.run_live_ai(
+            lambda _n: pytest.fail("Should not call live"),
+            results=results,
+            fallback=lambda: None,
+            short_circuit_fallback=lambda: (_ for _ in ()).throw(AssertionError("broken short-circuit")),
+        )
+
+    # Callers without short_circuit_fallback still probe live (e.g. credential checks).
+    probe_attempts = []
+    assert live_ai.run_live_ai(
+        lambda n: probe_attempts.append(n) or "probe-ok",
+        results=results,
+        fallback=lambda: "fallback",
+    ) == "probe-ok"
+    assert probe_attempts == [1]
+    assert live_ai.provider_outage_circuit_open() is False
+
+    # Disabling CIRCUIT_BREAKER_ENABLED (used by forced quota-fallback fixtures)
+    # isolates synthetic runs from both tripping and consulting the circuit.
+    monkeypatch.setattr(live_ai, "CIRCUIT_BREAKER_ENABLED", False)
+    for _ in range(live_ai.LIVE_AI_WORKER_OUTAGE_THRESHOLD + 1):
+        live_ai.run_live_ai(
+            lambda _n: (_ for _ in ()).throw(live_ai.ProviderTimeoutBlocked("synthetic")),
+            results=results,
+            fallback=lambda: "synthetic-fallback",
+        )
+    assert live_ai.provider_outage_circuit_open() is False
+    monkeypatch.setattr(live_ai, "CIRCUIT_BREAKER_ENABLED", True)
+    assert live_ai.provider_outage_circuit_open() is False
+
+
+def test_circuit_breaker_report_and_autofill_fallbacks_require_open_circuit(monkeypatch):
+    from lagniappe.core import mutations
+    from lagniappe.core.tools.database import assets
+    from lagniappe.core.tools.deferred_jobs import locks
+    from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
+
+    _failed, queued_report = _jobs()
+    proposal = {"summary": "Verified", "confidence": 1, "answer_html": "<p>Verified</p>", "actions": []}
+    saved = []
+    monkeypatch.setattr(live_ai.Entities, "save", saved.append)
+
+    # Rejected while circuit is closed.
+    with pytest.raises(AssertionError, match="open provider-outage circuit"):
+        live_ai.inject_quota_fallback_checkpoint(
+            queued_report, proposal, failed_job=None, allow_circuit_breaker=True
+        )
+
+    # Open the circuit via consecutive provider timeouts.
+    results, _ = _results()
+    for _ in range(live_ai.LIVE_AI_WORKER_OUTAGE_THRESHOLD):
+        live_ai.run_live_ai(
+            lambda _n: (_ for _ in ()).throw(live_ai.ProviderTimeoutBlocked("outage")),
+            results=results,
+            fallback=lambda: None,
+        )
+    assert live_ai.provider_outage_circuit_open() is True
+
+    # Accepted on an unstarted queued report job when circuit is open.
+    checkpoint = live_ai.inject_quota_fallback_checkpoint(
+        queued_report, proposal, failed_job=None, allow_circuit_breaker=True
+    )
+    assert checkpoint["stage"] == "ready_to_apply"
+    assert saved == [queued_report]
+
+    # Still rejected if job already started or has a checkpoint.
+    with pytest.raises(AssertionError, match="open provider-outage circuit"):
+        live_ai.inject_quota_fallback_checkpoint(
+            queued_report, proposal, failed_job=None, allow_circuit_breaker=True
+        )
+
+    # Autofill circuit-breaker fallback still runs full authorization and guards.
+    schema = [{"id": "notes", "type": "textarea"}]
+    _failed_af, af_job = _jobs()
+    af_job.job_type = DeferredJobType.AUTOFILL.value
+    af_job.inputs = {"target": {"kind": "task", "id": "task"}}
+    af_job.parameters = {
+        "snapshot": {"form": None, "generation": 0, "revision": "saved", "prompt": {"schema": schema}},
+        "user_context": "Use evidence",
+        "mode": "fill",
+    }
+    af_job.key = af_job.urlsafe_key
+    af_job.db = {"status": af_job.status, "attempt": af_job.attempt}
+    target = SimpleNamespace(
+        key="task", db={"submission": "{}"}, form=None, generation=0,
+        submission_schema=schema, autofill_revision="saved",
+    )
+    context = SimpleNamespace(input=lambda _name: target, actor=af_job.actor)
+    authorized = []
+    mutated = []
+    adapter = SimpleNamespace(load=lambda value: value, authorize=lambda _c: authorized.append(True))
+    monkeypatch.setattr(DeferredJobs, "adapter", lambda _kind: adapter)
+    monkeypatch.setattr(DeferredJobs, "_context", lambda _job: context)
+    monkeypatch.setattr(assets, "verify_direct_upload", lambda *a, **k: None)
+    monkeypatch.setattr(locks, "deferred_job_lock_key", lambda _: "lock")
+    monkeypatch.setattr(mutations, "plan_root", lambda entity, **kwargs: entity)
+    monkeypatch.setattr(mutations, "execute_mutation", lambda plan, **kwargs: mutated.append(plan))
+
+    af_checkpoint = live_ai.prepare_autofill_fallback(
+        af_job, {"notes": "Grounded"}, failed_job=None, allow_circuit_breaker=True
+    )
+    assert af_checkpoint["submission"] == {"notes": "Grounded"}
+    assert authorized == [True]
+    assert mutated == [af_job]

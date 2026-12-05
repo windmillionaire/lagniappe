@@ -113,6 +113,7 @@ def live_ai_quota(request, monkeypatch):
             return
         calls = []
         monkeypatch.setattr(live_ai, "LIVE_AI_QUOTA_BACKOFF_SECONDS", 0)
+        monkeypatch.setattr(live_ai, "CIRCUIT_BREAKER_ENABLED", False)
         def quota(route):
             if route.request.method == "POST" and len(calls) < 2:
                 calls.append(route.request.url)
@@ -153,6 +154,7 @@ def live_ai_job_quota(request, monkeypatch):
     monkeypatch.setattr(report_planner, "generate_report", quota)
     monkeypatch.setattr(ai_autofill, "generate_autofilled_submission", quota)
     monkeypatch.setattr(live_ai, "LIVE_AI_QUOTA_BACKOFF_SECONDS", 0)
+    monkeypatch.setattr(live_ai, "CIRCUIT_BREAKER_ENABLED", False)
 
     def deliver(_page, job, **_kwargs):
         with app.test_request_context("/"):

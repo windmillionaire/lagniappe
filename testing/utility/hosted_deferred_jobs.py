@@ -1,7 +1,9 @@
 """Hosted E2E delivery helpers for real App Engine deferred jobs."""
 
+from contextlib import ExitStack
 from datetime import datetime, UTC
 import math
+from types import SimpleNamespace
 
 from lagniappe import CONFIG
 from lagniappe.core.definitions import (
@@ -13,12 +15,16 @@ from lagniappe.core.entities import Entities
 from lagniappe.core.properties.deferred_job_dispatch import TaskIdentity
 from lagniappe.core.tools.services import task_queue
 
+from .browser_failures import BrowserFailureCollector
+
 
 # A valid worker may consume the complete Cloud Tasks delivery window. Leave
 # one minute for queue dispatch and the terminal operation projection.
 HOSTED_JOB_TRANSITION_TIMEOUT_MS = (
     DEFERRED_JOB_DISPATCH_DEADLINE_SECONDS + 60
 ) * 1_000
+HOSTED_JOB_POLL_TRANSIENT_STATUSES = (502, 503, 504)
+HOSTED_JOB_POLL_TRANSIENT_LIMIT = 3
 
 
 def _ai_diagnostics(job):
@@ -43,11 +49,25 @@ def wait_for_hosted_job_transition(
     *,
     after_revision=0,
     timeout=HOSTED_JOB_TRANSITION_TIMEOUT_MS,
+    browser_failures=None,
 ):
     """Poll until a worker attempt newer than ``after_revision`` settles."""
     state_key = f"__lagniappeHostedJob{job_key[-24:]}"
-    page.evaluate(
-        """({ key, stateKey, afterRevision }) => {
+    collector = browser_failures or BrowserFailureCollector.for_page(page)
+    with ExitStack() as stack:
+        if collector is not None:
+            for status in HOSTED_JOB_POLL_TRANSIENT_STATUSES:
+                stack.enter_context(
+                    collector.expect_http_error(
+                        SimpleNamespace(page=page),
+                        status=status,
+                        path="/l/poll",
+                        count=0,
+                        max_count=HOSTED_JOB_POLL_TRANSIENT_LIMIT,
+                    )
+                )
+        page.evaluate(
+            """({ key, stateKey, afterRevision }) => {
             const state = { payload: null, error: null, stopped: false };
             window[stateKey] = state;
             const poll = async () => {
@@ -98,32 +118,32 @@ def wait_for_hosted_job_transition(
             };
             void poll();
         }""",
-        {
-            "key": job_key,
-            "stateKey": state_key,
-            "afterRevision": after_revision,
-        },
-    )
-    try:
-        handle = page.wait_for_function(
-            """stateKey => {
+            {
+                "key": job_key,
+                "stateKey": state_key,
+                "afterRevision": after_revision,
+            },
+        )
+        try:
+            handle = page.wait_for_function(
+                """stateKey => {
                 const state = window[stateKey];
                 if (state?.error) throw new Error(state.error);
                 return state?.payload || false;
             }""",
-            arg=state_key,
-            polling=250,
-            timeout=timeout,
-        )
-        return handle.json_value()
-    finally:
-        page.evaluate(
-            """stateKey => {
+                arg=state_key,
+                polling=250,
+                timeout=timeout,
+            )
+            return handle.json_value()
+        finally:
+            page.evaluate(
+                """stateKey => {
                 if (window[stateKey]) window[stateKey].stopped = true;
                 delete window[stateKey];
             }""",
-            state_key,
-        )
+                state_key,
+            )
 
 
 def dispatch_hosted_deferred_job(

@@ -350,7 +350,7 @@ def update_manifest(
 
     manifest["name"] = app_name
     manifest["short_name"] = app_name
-    manifest.setdefault("theme_color", constants.THEME_COLOR)
+    manifest["theme_color"] = constants.THEME_COLOR
 
     icons = manifest.get("icons")
     if isinstance(icons, list):

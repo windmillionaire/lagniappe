@@ -1018,12 +1018,12 @@ layout:
     surfaces: [server]
   nav:
     mobile:
-      classes: group/nav flex flex-row items-center justify-between gap-4 border-y border-base-light/50 bg-base-bg pr-4 py-1 text-lg
+      classes: group/nav flex flex-row items-center justify-between gap-2 border-y border-base-light/50 bg-base-bg pr-4 py-1 text-lg
       intent: mobile presentation within layout nav
       surfaces: [server]
       css: [src/style/navigation.css]
     flipper:
-      classes: inline-grid min-w-9 min-h-9 place-items-center text-kind-default sm:hidden text-lg
+      classes: relative inline-grid min-w-8 min-h-9 place-items-center text-kind-default sm:hidden text-lg
       intent: flipper presentation within layout nav
       surfaces: [server]
       css: [src/style/navigation.css]
@@ -1047,13 +1047,13 @@ layout:
       hooks: [layout-nav-title]
       css: [src/style/navigation.css, src/style/icons.css]
     toggles:
-      classes: flex flex-row items-center gap-3 pl-2 slide-left
+      classes: flex flex-row items-center gap-1 pl-0.5 sm:gap-3 sm:pl-2 slide-left
       intent: toggles presentation within layout nav
       surfaces: [server]
       hooks: [slide-left]
       css: [src/style/navigation.css]
     adminToggles:
-      classes: flex flex-row items-center gap-3 pl-2 slide-left
+      classes: flex flex-row items-center gap-1 pl-0.5 sm:gap-3 sm:pl-2 slide-left
       intent: admin toggles presentation within layout nav
       surfaces: [server]
       hooks: [slide-left]
