@@ -18,7 +18,7 @@ instruction in the shared guideline constant rather than only one entry point.
 Selected `create_task` guidance also supplies the same scheduling rules to native
 and external callers, including one-time due dates and recurrence semantics.
 
-`POST /tools/ai` and `/tools/ai/direct-upload` replace the three old routes.
+`POST /tools/ai` and `/tools/ai/direct-upload` are the on-site intake routes.
 `REPORT_AI` runs `AIReportAdapter` and `tools/ai/planner.py`.
 The report conversation has 17 common workspace read tools and Google Search.
 Its initial structured output contract is compact: summary, optional
@@ -72,18 +72,17 @@ planner's attachment count and each utility generation.
 A proposal contains summary, optional answer_markdown, confidence, issues, and
 actions. Markdown is sanitized by the server. `output_kind` is derived from
 actions: empty means answer, otherwise proposal. Answers complete immediately;
-proposals become ready for browser review. When the site setting
-`AI_AUTO_EXECUTE` is enabled in Admin → Site Settings → AI Models, non-public
-users may opt in via their Settings page (`User.allow_auto_execute`). The
-homepage **Create a Plan** form shows an **Automatically run safe plans**
-checkbox mirroring the user's saved default so it can be turned off or on per
-request; safe on-site web plans with that option enabled chain directly from
-`ready` into `REPORT_EXECUTION`. Proposals containing `update_form_schema`,
-`needs_review` actions, or non-empty `issues` always pause in `ready` state for
-browser review with an explicit reason banner. Inbound AI email plans never
-auto-execute and always remain review-required. Revisions may cross the
-answer/proposal boundary until execution begins. Approval, execution ledgers,
-and skip controls use the existing deterministic report runner.
+proposals become ready for browser review. When the site setting `AI_AUTO_EXECUTE` is enabled in Admin → Site Settings →
+AI Models, users with `AI.CREATE` see an **Automatically run safe plans**
+checkbox on the homepage **Create a Plan** form (defaulted from their saved
+`User.allow_auto_execute` preference in Settings). Safe on-site plans with that
+option enabled chain directly from `ready` into `REPORT_EXECUTION`. Proposals
+containing `update_form_schema`, any delete action (`delete_*`), `needs_review`
+actions, non-empty `issues`, or explicit `require_review: true` always pause in
+`ready` state for browser review with an explicit reason banner. Inbound AI
+email plans never auto-execute and always remain review-required. Revisions may
+cross the answer/proposal boundary until execution begins. Approval, execution
+ledgers, and skip controls use the existing deterministic report runner.
 
 Generation and revision can be cancelled from report list/detail views or AI
 Analytics. The control is bound to the exact operation; it requires the creator
@@ -102,22 +101,16 @@ final non-tool response that arrives right as the soft deadline expires is still
 validated and saved unless the job was cancelled or superseded. Interrupted jobs
 without a validated proposal require manual Retry. See [Backend Jobs](BACKEND_JOBS.md) for recovery.
 
-## Upgrade boundary
+## Report format compatibility
 
-Pause intake and drain deferred report/email jobs before upgrading. Do not
-migrate saved reports, proposals, or old job checkpoints. New reports carry
-format_version=2. Leftover old or structurally incompatible reports render
-`this plan is no longer available` in lists and details, with the normal Delete
-control and no polling, execution, or revision. Deleting a report preserves
-files that have workspace references.
+Current reports use `format_version=2` and external contract version `10`
+(requiring `file_usage`). Incompatible reports are never migrated; they render
+unavailable with only Delete enabled (deleting a report preserves files still
+referenced in the workspace). Keep the app and remote MCP service deployed on
+matching versions, and drain pending jobs before crossing a format cutover.
 
-Email routing uses the code-defined `ai` alias. Installation settings retain
-operator choices and provider credentials; workflow changes neither migrate
-their email envelope nor require rewriting generated settings. Runtime ignores
-saved workflow policy metadata and uses code-defined routing and limits.
-There are no old route, MCP starter, or worker aliases. External contract version
-10 requires file_usage and rejects old submission contracts. Upgrade the app and
-MCP service together.
+Email routing uses the code-defined `ai` alias; runtime ignores any persisted
+workflow policy metadata in settings.
 
 ## Autofill
 
@@ -161,10 +154,9 @@ and does not publish its candidate. Previously completed candidates from an olde
 schema are also withheld and cannot attach their staged File. Explicit Retry uses
 the latest form and current draft; there is no automatic remapping round.
 Ordinary Update saves the selected draft and, when an AI suggestion from the
-uploaded original was chosen,
-attaches that File; otherwise it removes the temporary upload. Collections are
-whole-field alternatives, not guessed row-by-row merges. Old queued jobs without
-snapshots retain their strict revision guard.
+uploaded original was chosen, attaches that File; otherwise it removes the
+temporary upload. Collections are whole-field alternatives, not guessed
+row-by-row merges.
 Each attachment save attempt copies to its own asset path. A rejected save
 cleans that copy by generation while retaining the temporary original for retry;
 successful persistence deletes the temporary original.
@@ -237,21 +229,11 @@ previous version and edits the existing CRDT, with the same checkpoint and retry
 guards as append. Inline changes still belong in the editor; there is no
 block-addressing or separate document replay protocol.
 
-The homepage Plans & Reports panel uses Datastore cursor pagination (10 reports
-per page, newest first) and has independent Active, Executed, and Answers
-filters. Active includes unfinished proposals and pending requests (including
-failed and revising states); Executed includes completed proposals.
-Saved answers appear under Answers. Counts reflect the current page, including
-hidden reports on that page. The browser remembers each user's choices,
-initially Active and Answers, and reveals a newly created report's category.
-Unavailable old reports remain visible under Active with their normal Delete
-control.
-
-List snippets flatten Markdown to plain text and show at most five lines at
-the current screen width. Full summaries remain available in each report.
-Document creation, append, and replacement details show plain-text previews limited to ten
-lines, with a control to expand the full text. The stored proposal retains the
-complete executable HTML; only its review display is shortened.
+The homepage Plans & Reports panel uses Datastore cursor pagination (10/page,
+newest first) with independent Active, Executed, and Answers filters (defaulting
+to Active and Answers; incompatible reports stay visible under Active for
+deletion). Markdown snippets and document previews are truncated for list/review
+display only; the stored proposal retains complete executable HTML.
 
 On-site and external schema plans carry exact converted values or explicit
 unresolved reasons in `conversions`. The planning model prepares these from the
@@ -286,10 +268,11 @@ They remain creator-bound browser operations, and every action rechecks current
 resource permissions. Generating or revising an internal report still calls the
 configured provider and therefore retains its Ask or Create entitlement.
 
-Supported action families include creation, cohesive `update_task`,
-`update_model_task`, `update_project`, `update_page`, schema migration,
-completion, document append, file attachment/movement, and explicit manual
-cleanup suggestions. Superseded atomic update contracts and Undo are removed.
+Supported action families include creation, cohesive updates (`update_task`,
+`update_model_task`, `update_project`, `update_page`, `update_category`,
+`update_file`), schema migration, completion, document append/replace, file
+attachment/movement, interactive artifacts, confirmation-gated deletes, and
+explicit manual cleanup notes (`needs_review`).
 
 Each action records its idempotency key, before-state, expected committed state,
 attempt count, and lifecycle status. Retry validates completed work and

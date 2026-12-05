@@ -108,56 +108,27 @@ index view and the lazy visibility panel, which shares the view's state instance
 
 ## Specialized views
 
-Project model-task rows have the same small up/down controls as Builder option
-lists, immediately before Delete. Moving a row saves the complete order through
-the Project's `reorder-models` endpoint, then moves the existing DOM rows without
-replacing open forms or discarding unsaved edits. Controls are disabled at the
-list boundaries, while saving and while offline, and are absent for viewers.
-The server validates exact Project membership and edit permissions through the
-shared entity patch service and saves changed models together.
-
-Help articles use `ShellView` directly through the shared view registry. Their
-server-rendered article has no entity polling or Report state. The report-style
-header's Close link returns Home; Markdown body rendering is shared with the
-reference modal. The manual has independently authored introductory chapters.
-
-The Form Builder owns an unsaved local schema and does not extend Core. It still
-implements the shared connectivity `sync()` lifecycle. See
-[FRONTEND_BUILDER.md](FRONTEND_BUILDER.md).
-
-Manual imports its section dropdown only in mobile mode. Report initializes
-forms only when present. Page activates its photo widget only when the card is
-visible or selected. These optimizations preserve the same published view and
-widget contracts.
-
-Report schema previews follow each action's saved skip selection. Skipping a
-schema action hides its conversion details, affected-submission list, warning
-and pagination, replacing them with an explicit unchanged-submissions message.
-Restoring the action brings its preview back. Both the initial template render
-and the successful skip response apply this state; a failed request leaves the
-preview unchanged.
-
-Before starting a ready report, schema approval checks that its reviewed form
-and submissions still match saved state. A stale review leaves the same plan
-ready without starting an execution job. The browser explains that another
-review is needed, directing external-plan users to the originating assistant
-and on-site users to Revise Plan. API validation retains its tool-specific
-guidance. The run/retry form reserves an accessible error slot with vertical
-spacing around the message; a rejected approval does not hide proposal actions.
-
-Page owns image visibility state, with the controls at the top of the Info form
-and absent from other tabs. Form rendering retains the controls before the
-fields and restores their current visibility state; revision comparison previews
-omit these controls. The desktop cloud toggles
-the empty upload panel; an existing image uses the visibility
-toggle, remembered per page in local storage. Mobile uses the Image tab and
-retains empty-image actions in Info. Desktop visibility does not change mobile
-tab availability. Readonly pages retain visibility controls without image
-editing controls. PagePhoto owns image mutations and only creates its generation
-form when AI creation is permitted.
-Before a Page publishes `initialized`, CSS keeps its photo card hidden on mobile
-so the server-rendered image cannot flash ahead of the saved tab selection.
-Desktop retains its server-rendered image while the view initializes.
+- **Project model-task reordering:** Moving a row posts the full order to the
+  Project's `reorder-models` endpoint (validated via the shared entity patch
+  service), then reorders existing DOM rows in place without replacing open
+  forms or discarding unsaved edits.
+- **Help and Manual:** Help articles use `ShellView` directly with no entity
+  polling or Report state; Markdown rendering is shared with the reference
+  modal. Manual imports its section dropdown only on mobile.
+- **Form Builder:** Owns an unsaved local schema and does not extend Core, but
+  implements the shared connectivity `sync()` lifecycle. See
+  [FRONTEND_BUILDER.md](FRONTEND_BUILDER.md).
+- **Report reviews:** Initialize forms only when present. Skipping/restoring a
+  schema action toggles its preview and pagination without mutating on failure.
+  Starting a ready report rechecks that reviewed forms and submissions still
+  match saved state; a stale review stays `ready` (leaving proposal actions
+  visible) rather than launching a job.
+- **Page photo:** Page owns image visibility state (persisted in local storage
+  for desktop; mobile uses the Image tab without coupling desktop visibility).
+  `PagePhoto` activates only when visible/selected, owns image mutations, and
+  only mounts its AI generation form when permitted. Before `initialized`, CSS
+  keeps the mobile photo card hidden so it does not flash ahead of saved tab
+  selection.
 
 ## ViewComponent
 

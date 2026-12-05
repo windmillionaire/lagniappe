@@ -182,18 +182,11 @@ results by default.
 
 ## MCP coverage
 
-Shared adapter tests run in the pinned internal package environment; remote HTTP,
-OAuth, attachment and terminal-upload tests remain in the normal test selections.
-`test_013b_agent_api_mcp.py` exercises the shared adapter against the live API
-without starting a local stdio server. Remote HTTP protocol behavior is covered
-by `testing/tests_unit/test_033c_mcp_server.py` and OAuth by `test_013d_remote_mcp_oauth.py`.
-
-The public-wheel installation suite, packaging container, `mcp-package` runner
-lifecycle and separate GitHub packaging job have been retired. The release gate
-now depends on the ordinary quality/evidence job. Previously created packaging
-jobs, service accounts and images are not automatically deleted by this source
-change; retire those exact obsolete resources separately. The active remote MCP
-service and ordinary hosted-E2E resources are independent of them.
+Shared adapter tests run in the locked `mcp/.venv` environment; remote HTTP,
+OAuth, attachment, and terminal-upload tests remain in the normal suites.
+`test_013b_agent_api_mcp.py` exercises the shared adapter against the live API,
+`testing/tests_unit/test_033c_mcp_server.py` covers remote HTTP protocol
+behavior, and `test_013d_remote_mcp_oauth.py` covers OAuth.
 
 ## Status and teardown
 
@@ -262,34 +255,25 @@ with multiple browser workers sharing the candidate URL. A worker override
 cannot exceed the hosted candidate's declared capacity. Capacity changes require
 a new candidate, and interrupted creation cannot resume with a different count.
 
-Pytest first collects exact parameter cases and fixtures. An AST inventory
-follows direct enum references, local and imported test helpers/constants and fixture functions.
-Markers provide the first partition: `e2e_serial` reserves a quiet phase;
-`e2e_group("owner")` (or another named group) keeps its cases together on one
-ordinary worker without blocking unrelated groups. Groups are placed first,
-then ungrouped cases fill the available capacity. Per-test resource claims
-still apply, including conflicts crossing group boundaries.
-Cases are balanced across the selected long-lived workers using the most
-recent passing E2E durations in `testing/evidence/latest.json`; unmeasured cases
-use the median duration (five seconds without history). Timings only guide
-placement and never count as current evidence. Hosted creation exports only a
-duration map from the committed evidence into the image, outside its source
-tree; old result records remain excluded. Each worker reserves a test's
-direct named resources through setup, call and teardown, releasing them before
-the next test. Overlapping claims wait; independent tests can run together even
-when an intermediate test references both resources. Claims are conservative
-exclusive reservations, not inferred read/write permissions. This does not traverse the related entity graph:
-Pages sharing a Form or Category can run together. Dynamic resource lookups still need review; use explicit enum members where
-possible. Import discovery follows named helpers under `testing/`, not arbitrary
-application calls or the related-entity graph.
-`@pytest.mark.e2e_serial` puts stories requiring whole-site quietness into an
-exclusive batch after the parallel workers finish. Owner access alone is not
-exclusive. Public-user, user-index, provider and site-settings stories are part
-of the concurrent trial; their directly named resources still reserve affected
-records. New tests do not choose a worker or batch manually.
-Environment-reset checks use `@pytest.mark.e2e_serial(phase="before")` and finish
-before protocol checks or ordinary stories create fixtures. Workers publish
-atomic progress counts; the coordinator prints those counts every 30 seconds.
+How the scheduler partitions and coordinates tests:
+
+- **AST resource inventory:** Pytest collects exact parameter cases and
+  fixtures, then an AST pass follows direct enum references, local/imported test
+  helpers and constants under `testing/`, and fixture functions. Prefer explicit
+  enum members over dynamic lookups so conflicts are visible.
+- **Phases and groups:** `@pytest.mark.e2e_serial(phase="before")` runs
+  environment-reset checks first; `e2e_group("owner")` (or another named group)
+  keeps its cases together on one ordinary worker without blocking unrelated
+  groups; `@pytest.mark.e2e_serial` reserves an exclusive quiet phase after
+  parallel workers finish. Owner access alone does not require `e2e_serial`.
+- **Duration balancing:** Groups are placed first, then ungrouped cases balance
+  across long-lived workers using recent passing durations from
+  `testing/evidence/latest.json` (falling back to median / 5 s). Hosted
+  creation exports only a duration map, never prior result records.
+- **Conservative claims:** Each worker exclusively reserves a test's direct
+  named resources across setup, call, and teardown (not traversing the related
+  entity graph, so Pages sharing a Form or Category can run concurrently).
+  Workers publish atomic progress counts every 30 seconds.
 
 A run-local locked registry shares enum keys between processes, making lazy
 prerequisite creation idempotent. Its lock covers fixture creation only; the

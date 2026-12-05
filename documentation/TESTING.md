@@ -1,14 +1,14 @@
 # Testing
 
-For native Node cases, shared fixtures, and the step-by-step migration recipe,
-see [TESTING_JAVASCRIPT.md](TESTING_JAVASCRIPT.md).
+For native Node cases, shared fixtures, and troubleshooting, see
+[TESTING_JAVASCRIPT.md](TESTING_JAVASCRIPT.md).
 
 This is the command and suite entry point. Read
 [TESTING_WRITING_TESTS.md](TESTING_WRITING_TESTS.md) before adding or reshaping
-tests, [TESTING_AI_PROCESS.md](TESTING_AI_PROCESS.md) before running a recorded
-live-model or paired before/after evaluation, and
-[TESTING_SERVER.md](TESTING_SERVER.md) before starting a managed Flask/browser
-session.
+tests, [TESTING_SERVER.md](TESTING_SERVER.md) before starting a managed
+Flask/browser session, and [INFRA_EXPERIMENTS.md](INFRA_EXPERIMENTS.md) when
+running live agent-driven experiments or fixture trials on an experiments
+installation.
 
 ## Suites
 

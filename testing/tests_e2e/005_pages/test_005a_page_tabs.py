@@ -21,7 +21,12 @@ from testing.elements import (
     Tabs,
 )
 from testing.utility.live_ai import (
-    LIVE_AI_RESPONSE_TIMEOUT_MS, ProviderQuotaBlocked, is_quota_message, run_live_ai,
+    LIVE_AI_RESPONSE_TIMEOUT_MS,
+    ProviderQuotaBlocked,
+    ProviderTimeoutBlocked,
+    is_provider_timeout_message,
+    is_quota_message,
+    run_live_ai,
 )
 from testing.utility.network import expect_successful_response
 from testing.utility.test_file import TestFile as UploadTestFile
@@ -331,6 +336,7 @@ def test_add_file_to_page(get_admin, get_user):
 # @template pages/files.html::files_form
 # @template pages/files.html::file_list_item
 @pytest.mark.ai
+@pytest.mark.e2e_group("live_ai")
 def test_add_multiple_files_to_page_without_existing_file_select(get_admin, get_user, request):
     user = get_admin()
     page = user.go(Pages.test_file_upload_page)
@@ -410,12 +416,17 @@ def test_add_multiple_files_to_page_without_existing_file_select(get_admin, get_
             Entities.save(*files)
             retried = True
         quota_errors = []
+        timeout_errors = []
         for file in files:
             summary = file.properties.summarize
             if summary.error and is_quota_message(summary.error):
                 quota_errors.append(summary.error)
+            elif summary.error and is_provider_timeout_message(summary.error):
+                timeout_errors.append(summary.error)
             else:
                 assert file.summary and summary.complete and not summary.error, dict(file.db)
+        if timeout_errors:
+            raise ProviderTimeoutBlocked(timeout_errors[0])
         if quota_errors:
             raise ProviderQuotaBlocked(quota_errors[0])
         return False
@@ -426,8 +437,11 @@ def test_add_multiple_files_to_page_without_existing_file_select(get_admin, get_
             assert saved.name in created_keys and saved.page.key == page.entity.key
             assert saved.file.get() == Path(UploadTestFile(saved.filename).path).read_bytes()
             if not saved.properties.summarize.complete:
-                assert is_quota_message(saved.properties.summarize.error)
-        report.record("alternate_verification", "Original uploaded bytes and identities are intact; quota-blocked summaries remain incomplete and are not fabricated.")
+                assert (
+                    is_quota_message(saved.properties.summarize.error)
+                    or is_provider_timeout_message(saved.properties.summarize.error)
+                )
+        report.record("alternate_verification", "Original uploaded bytes and identities are intact; provider-blocked summaries remain incomplete and are not fabricated.")
         return True
 
     quota_fallback = run_live_ai(check_summaries, results=report, fallback=fallback)
@@ -442,7 +456,14 @@ def test_add_multiple_files_to_page_without_existing_file_select(get_admin, get_
         file_entity = Entities.fetch_one(file_key, request=Fetch.direct())
         assert file_entity.name == expected_name
         processing = file_entity.properties.summarize
-        if not (quota_fallback and is_quota_message(processing.error)):
+        provider_blocked_summary = bool(
+            processing.error
+            and (
+                is_quota_message(processing.error)
+                or is_provider_timeout_message(processing.error)
+            )
+        )
+        if not (quota_fallback and provider_blocked_summary):
             expect(item.locator("p")).not_to_be_empty()
             assert file_entity.summary
             assert processing.enabled is True and processing.complete is True

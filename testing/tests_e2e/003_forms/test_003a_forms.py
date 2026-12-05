@@ -284,7 +284,11 @@ def test_add_inputs_to_form(get_admin, get_user):
 @pytest.mark.parametrize(
     "live_ai_quota",
     [
-        pytest.param(False, id="live", marks=pytest.mark.ai),
+        pytest.param(
+            False,
+            id="live",
+            marks=[pytest.mark.ai, pytest.mark.e2e_group("live_ai")],
+        ),
         pytest.param(True, id="quota-fallback"),
     ],
     indirect=True,

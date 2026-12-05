@@ -73,59 +73,34 @@ listener.
 
 **`selectElement(id)`** -- sets `selectedElement`, highlights the item in the model panel, and shows its settings.
 
-**`removeElement()`** -- stages removal of an element and repairs its conditions as an undoable draft change. The **Replace or Delete** action opens the existing options panel below Model. It uses the standard site combobox for deterministic and AI conversions, followed by side-by-side **Convert** and **Delete** buttons. Conversion retains the field ID. Removing saved options/columns also requires migration on Save. Reserved Page fields remain protected.
+**`removeElement()`** -- stages removal of an element and repairs its conditions as an undoable draft change via the **Replace or Delete** panel (help topic `form_element_changes`). Conversion retains the field ID; removing saved options/columns also triggers migration on Save; reserved Page fields remain protected. Delete commits in one transition and guards against selection changing before commit.
 
-The panel is titled **Replace or Delete** and uses the table column selector's
-type labels and icons. Its help button uses the shared help modal with the
-`form_element_changes` reference topic. The note explains draft Undo, conversion
-and clearing rules, preserved completed originals/history, and the informational
-notice shown after submission values change.
-Delete closes the options panel, removes the model element, clears its settings
-and reveals form settings in one view transition. A queued click cannot delete
-a different element if selection changes before the transition commits.
+**Replacement compatibility rules:**
+- Available conversions come from the backend's schema-only catalog against the
+  saved source field (never scanning submissions), so repeated draft edits
+  cannot offer a conversion Save would reject.
+- Deterministic conversions: Text input → any input subtype; typed inputs
+  (Number/Email/Phone/Date/Time) → Text/Textarea; Checkbox → Text/Radio (seeding
+  `True`/`False`); External link → Text/Bookmark; Location → Text; Radio ↔
+  Select (preserving option IDs) or Text; Table/Todo → Textarea (Markdown,
+  preserving Todo check state).
+- AI conversions (require Create AI access; accept optional per-field migration
+  instructions up to 4,000 chars that participate in Form Undo/Redo and travel
+  as migration intent without entering the schema): multiline Text → Todo List
+  or Table.
+- Non-convertible types (Delete only): Internal link, Signature, Document
+  (HTML), and Status.
 
-**Replace With** shows one Select choice; options and Multiple are configured on
-the replacement before Save. Available conversions come from the backend's
-schema-only rules against the saved source field, so repeated draft replacements
-cannot offer a conversion that the final Save would reject. Checkboxes offer Text
-and Radio; external links offer Text and Bookmark; locations offer Text. The
-multiline Text component offers Text, plus AI-only Todo List and Table. Radio and
-Select offer Text or the other choice component, retaining option identities.
-Table and Todo List export to Textarea with Markdown formatting; Todo List keeps
-every item and its checked state as `- [ ]` / `- [x]`. Save uses the final schema,
-including the replacement's options and Multiple setting.
-
-Saved Input components offer compatible input subtypes and Textarea. Text inputs
-can become any other input subtype; Number, Email, Phone Number, Date and Time
-can become Text or Textarea. Unrelated typed conversions, such as Number to Time,
-are not offered.
-
-A green description below the selector updates on selection without reading
-submissions. Each reviewed pair has its own explanation; checkbox → Radio seeds
-`True`/`False` options. Internal links, signatures, Documents and Status have no
-replacement controls: the replacement paragraph and selector are replaced by the
-red **This component type cannot be converted** message, with Delete as the only
-action. AI choices require Create AI access. Selecting one reveals optional
-per-field instructions (up to 4000 characters). Instructions participate in Form
-Undo/Redo and are sent as migration intent, never stored in the schema.
-
-`BuilderDraft` keeps at most 100 commands covering schema, name and field order,
-with selection restored alongside them. A generated schema change is one command.
-Document text, formatting and image layout belong to the editor's own Undo;
-these edits neither add Form history nor clear Form Redo. Generated HTML for
-existing Document fields also leaves Form history unchanged. Form Undo/Redo
-preserves their current content. Adding/removing a Document field is a schema change, so its
-snapshot retains content and image references for restoring that field.
-
-Dirty status includes all active HTML and form edits. Undo after Save creates a
-new draft; it never reverses saved submission values. Ordinary Save and draft
-rebuilds retain editors for surviving Document fields. Generated replacement HTML
-is applied through that editor's history, including when the editor had not yet
-been opened. Form Undo continues to affect schema rather than Document text.
-Generation is rejected if the draft changes while the response or editor load is
-pending.
-The toolbar Undo/Redo controls are hidden during Preview and return with their
-existing enabled/disabled states when Preview closes.
+**Undo/Redo boundary (`BuilderDraft`):**
+- Keeps up to 100 schema/name/order commands (restoring selection; generated
+  schemas are one command). Undo after Save creates a new draft and never
+  reverts saved submission values.
+- Document HTML text/formatting/image edits belong to the editor's own Undo
+  stack and neither add Form history nor clear Form Redo (only adding/removing a
+  Document field is a schema command). Generated replacement HTML applies
+  through the editor's history and is rejected if the draft changed while
+  pending. Ordinary Save and draft rebuilds retain editors for surviving
+  Document fields.
 
 ### Saved representation changes
 
@@ -139,39 +114,22 @@ requires Form edit access, site AI entitlement, and visibility of every attached
 live Page/Task for AI conversions. Manual deterministic migrations retain their
 Form-only authority.
 
-Save stages a durable `form-change` job. `FormChangeStatus` pauses editing and
-uses the shared PollingCoordinator to refresh authoritative status. Reload restores
-the pending draft; status routes are not cacheable. The builder's sync lifecycle
-pauses migration polling in hidden tabs or offline and immediately catches up on
-focus or reconnection, including when the builder was loaded in a background tab.
-A visible migration notice keeps the shared scheduler's bounded operation polling
-while the browser window is unfocused, for up to ten minutes. Detached or hidden
-notices do not qualify. Independent document sync remains suspended during blur.
-Returning requests a fresh poll cycle after any in-flight cycle, so a status read
-started before leaving cannot satisfy the return check with an older pending
-state. This also applies to later migrations saved in the same builder session.
-The existing notification
-slot shows **Schema migration in progress, Save temporarily disabled** until the
-job finishes. Save remains aria-disabled across acknowledgement and reload.
-There is no separate status panel or cancellation control. Failures after application starts retain
-the Form lock and show an inline Retry action in the same slot. An initial
-visibility/staleness rejection releases the unapplied change and preserves the
-local draft for correction.
-The saved source definition remains published until
-all live submissions have moved to the target generation. See
+Save stages a durable `form-change` job and pauses editing (`Save` stays
+`aria-disabled` across acknowledgement and reload; no cancellation control).
+`FormChangeStatus` polls authoritative status through `PollingCoordinator`:
+polling pauses when hidden/offline, keeps bounded 10-minute polling while
+visible in an unfocused window, and forces a fresh post-return poll so stale
+in-flight reads cannot mask completion. Reload restores the pending draft
+(status routes are non-cacheable). Failures after application starts retain the
+Form lock with inline Retry; initial visibility/staleness rejections release the
+lock and preserve the local draft. The prior definition stays published until
+all live submissions reach the target generation. See
 [BACKEND_JOBS.md](BACKEND_JOBS.md#form-changes).
 
-Page and active Task forms show an informational **View changes** modal for stored
-`pre_migration` values. It lists changed values/cells only, with no selection or
-restore action. Completed Tasks use the editor-only original-submission notice
-and inline archive choices described in [FRONTEND_ELEMENTS.md](FRONTEND_ELEMENTS.md).
-Viewing the modal does not acknowledge or save anything. A successful
-submission update, completion or reopening clears the notice. This is separate
-from the existing completed-original selection and concurrent-edit review.
-The modal shares the concurrent-edit review's padded header/body and before/after
-cards. Failed conversions display **Value not able to be converted** in red italic
-text, including cleared table cells. **Deleted from form** uses the same red
-italic treatment.
+Page and active Task forms show a read-only **View changes** modal for stored
+`pre_migration` values (changed values/cells only, cleared by a subsequent save,
+completion, or reopening). Completed Tasks use the editor-only
+original-submission flow in [FRONTEND_ELEMENTS.md](FRONTEND_ELEMENTS.md).
 
 ### Drag and Drop
 
@@ -230,48 +188,24 @@ of setting names, and each name maps to a `SettingsElement` factory function.
 | `editor` | Toggle to open the rich text editor |
 | `deleteButton` | Replace or Delete button opening the conversion/removal panel |
 
-New inputs can change subtype directly until their first Save. After Save, the
-Input Type selector becomes “Click **Replace or Delete** in order to change this
-input's type.” The button name is bold, without quotes. This refreshes immediately
-without rebuilding unrelated settings and also applies when reopening the builder
-or restoring a saved input with Undo.
-Protected page fields show **This input's type cannot be changed.** instead, since
-they have no Replace or Delete action.
-
-Settings changes update the element schema and model preview in real-time. The
-`input` and `change` event handlers on the settings panel delegate to `_set*`
-methods that update both the schema object and the model DOM. Existing
-conditions, options, and columns are rendered as compact button surfaces whose
-two-pixel outline appears only on hover or keyboard focus; their adjacent add,
-reorder, and remove controls use the shared centered icon-button interaction
-style.
+New inputs can change subtype directly until their first Save; saved inputs
+direct users to **Replace or Delete** (and protected Page fields disallow type
+changes). Settings changes delegate to `_set*` methods that update the schema
+and model DOM in real time.
 
 ### FormSettings (`panels/formSettings.ts`)
 
 The form-level settings panel handles AI schema generation and form access
 restrictions.
 
-**AI generation**: A `FormController` with a textarea prompt. Submits the current
-schema and HTML draft, saved baseline, draft revision and request identity to
-`ENDPOINTS.createSchema`. The response contains validated additions and exact-ID
-title, placeholder, option-label and column-title updates, plus HTML sidecars.
-Unmentioned fields and settings survive. The response is applied as one local
-command and remains unsaved; generation writes no Form or content assets.
-Generated instruction text may replace an HTML field's content. Existing images
-retain their attributes from the submitted draft before final sanitization,
-including unsaved size/alignment edits. The builder prompt requests ordinary
-Markdown image references; attribute suffixes are parsed instead of displayed
-as text. Reviewed Page document actions use their separate append/replacement
-workflow, including source/time attribution and pinned previous versions.
-Successful generation keeps the prompt open and uses the normal submitted
-checkmark, clearing the prompt's unsaved marker. The Form's Save icon still
-indicates that the generated schema is unsaved. Generation and Undo/Redo do not
-add success banners above the model.
-Generation is single-flight. Failure leaves its form error visible and releases
-the submitter for retry. A changed draft, canceled request or destroyed view
-cannot accept a late proposal. Stale-draft feedback retains the prompt for
-Regenerate. A no-op response uses the same success checkmark, without a notice,
-dirty state, Undo/Redo entry or rebuilding the form and its editors.
+**AI generation**: Single-flight `FormController` submitting the current schema,
+HTML draft, saved baseline, draft revision, and request identity to
+`ENDPOINTS.createSchema`. Validated additions, exact-ID edits, and HTML sidecars
+apply locally as one unsaved Undo command without writing Form/content assets;
+existing images keep their draft attributes before sanitization. A changed
+draft, canceled request, or destroyed view rejects late responses (preserving
+the prompt for retry); no-op responses leave dirty state, Undo history, and open
+editors untouched.
 
 Group restrictions and the owner checkbox are local drafts. Save Restrictions
 submits the complete snapshot in one PUT, using the standard `FormController` spinner
@@ -301,36 +235,20 @@ new toggle or Builder teardown destroys its detached resources and cannot
 reopen the preview.
 The Preview switch keeps keyboard focus and a visible outline in both states.
 
-**Save button**: Uses `aria-disabled` while the draft matches the saved Form, a
-Save is pending, or a schema migration remains unresolved. It remains focusable so keyboard focus survives acknowledgement;
-the clean-draft and in-flight guards prevent redundant publication. Calling Save
-with no changes returns without publishing or rebuilding the open editor.
-Save always stays at full opacity. While pending, the standard spinner replaces
-the cloud; once settled, the cloud/check reflects the saved state. Only Undo/Redo
-fade when disabled.
-Save stays visible and focusable through offline/reconnect transitions so a
-health check cannot discard its keyboard focus, including when a response
-settles during recovery. Offline state sets `aria-disabled` and prevents new
-publication attempts; an in-flight Save retains its single-flight guard.
-An edited draft publishes the complete name/schema/HTML/image snapshot, saved
-baseline and request identity through one single-flight promise. While pending,
-it is aria-disabled and exposes `aria-busy`. The backend recognizes a retry before
-consuming its image uploads and rejects a changed saved baseline.
-Only an explicit successful response can acknowledge the submitted snapshot;
-if the live draft changed in the meantime, later edits remain unsaved. When the
-acknowledged content matches the current display, Save retains the model,
-settings, preview and open condition/editor, refreshing newly saved restrictions in
-place. This preserves unsubmitted option/column buffers and focus. The existing
-restore path is used only when server normalization or saved image URLs change
-the displayed draft. Copy uses the complete current draft to create a separate
-Form with independently owned content, without saving its source.
-Failure leaves an error in the Builder's polite live region and releases the
-connected button in `finally`, including its accessibility and focus state, so
-the same action can be retried. Successful Save marks the button aria-disabled unless newer
-edits remain unsaved. Connectivity continues to own whether the save
-control is visible. Copy and restriction actions use the same retryable-failure
-rule, except successful copy navigation and successful row removal are terminal
-and do not restore the old control.
+**Save button**: Single-flight publication of the full name/schema/HTML/image
+snapshot, saved baseline, and request identity (the backend deduplicates retries
+before consuming image uploads and rejects stale baselines).
+- Stays focusable with `aria-disabled` (and `aria-busy` while pending) when
+  clean, in flight, offline, or migration-locked so keyboard focus survives
+  acknowledgements and offline/reconnect cycles.
+- Only an explicit success response acknowledges the submitted snapshot (newer
+  edits stay unsaved). When acknowledged content matches the live display, Save
+  preserves open editors/settings/buffers in place and refreshes restrictions,
+  falling back to full restore only when server normalization or saved image
+  URLs alter the draft.
+- Copy creates a separate Form from the current draft with independent assets
+  without saving the source. Failures report to the live region and release the
+  button for retry; terminal Copy navigation does not restore the old button.
 
 Readonly builders keep the component palette, settings, schema manipulation,
 and preview interactions available for exploration. Persistence controls are

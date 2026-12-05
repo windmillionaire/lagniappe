@@ -1,4 +1,4 @@
-# Native JavaScript Tests and Migration
+# Native JavaScript Tests
 
 JavaScript behavior tests live in `testing/tests_js/`. New tests are ordinary
 `test_*.mjs` modules using `node:test` and `node:assert/strict`. Pytest discovers
@@ -197,43 +197,18 @@ await the async operation whose outcome matters after advancing timers.
 Animation/layout APIs and all browser scheduling behavior are not implied by
 this helper. Keep fake time opt-in; do not make database tests depend on sleeps.
 
-## Migrate one file
+## Cross-language and service-worker boundaries
 
-1. Read the entire old file and its production owners. List every case,
-   scenario, assertion, error branch, and metadata tag. Run the original file
-   before changing it, or record any pre-existing failure.
-2. Create the matching `.mjs` file. Keep case names. Copy executable test logic
-   out of Python strings and replace manual `throw` comparisons with equivalent
-   strict assertions. Keep structured error details in assertion messages.
-3. Move shared test data into local functions or a `.mjs` helper. Reusable
-   infrastructure belongs in `testing/utility/js/`. Python-generated *data* can
-   be JSON fixtures; keep Python orchestration only when it is actually testing
-   a Python/Node boundary, as the runner tests do. Do not interpolate JS programs.
-4. Choose fixtures from the table. Set browser globals before imports. Import
-   the real owner and explicitly mock only the required external boundary.
-5. Remove import stripping, export rewriting, source concatenation, and VM
-   evaluation for ordinary modules. If a private helper was manufactured as an
-   export, exercise it through its exported owner. If that cannot preserve the
-   assertion, document the obstacle and make a deliberate extraction into a
-   production internal module; do not silently drop the assertion.
-6. Keep each case's `@template`, `@style` and relevant `@todo` comments
-   immediately above its declaration. Preserve its test name and macro identity.
+### Python-orchestrated Node programs (`@node-program`)
 
-7. Compare the assertion checklist against the new cases. Check both positive
-   and failure behavior. A mocked request's call count alone does not prove
-   persistence, reconciliation, or user-visible state.
-8. Run the new file and an exact nodeid. Run template and style checks
-   for any markup or styles the cases exercise.
+All JavaScript behavior tests in `testing/tests_js/` are native `.mjs` modules.
+The remaining Python modules in that directory are intentional: the
+native-runner bridge test, the Yjs server/Node interop orchestrator, and
+Python-only source/template contracts.
 
-9. Remove the Python wrapper and unused file-local harness. Preserve shared
-   legacy helpers still used elsewhere. Run the relevant suite and final checks.
-
-Native test declarations and literal selectors can be inspected statically.
-Tag a template when the test relies on its real DOM structure. Check dynamic
-selectors through behavioral tests.
-
-For a retained Python case that executes a separate Node program, declare that
-program immediately above the test:
+When a Python test executes a separate Node program via the `node_binary`
+fixture, declare that program immediately above the test so evidence freshness
+checks track it:
 
 ```python
 # @node-program testing/utility/js/document_append_interop.mjs
@@ -241,42 +216,22 @@ def test_server_append_round_trips_through_yjs_and_editor_schema(node_binary):
     ...
 ```
 
-Use a repository-relative `.mjs` file path and repeat the tag for multiple
-programs. The retained checkers use declared program files and shared harness
-inputs when evaluating the freshness of test evidence.
-
-### Pilot assertion equivalence
-
-| Original replay case | Native proof |
-| --- | --- |
-| Oldest failure blocks later records | Conflict, non-OK, and error-envelope scenarios preserve both records in memory and IndexedDB; only the oldest request is sent. |
-| Completed prefix, retry retained suffix | First record disappears from storage; the failed second record remains and is the next request on retry. |
-| Rebase before later record | Real `rebaseSubmit` persists the updated fingerprint while preserving ID/time; sends occur in original/rebased/later order. |
-| Handler errors release ownership | Conflict failure keeps both records; post-replay handler failure keeps only the suffix; subsequent replay succeeds. |
-| Added full round trip | Real queue submission persists, a new queue reloads it, failure preserves it, successful replay replaces the optimistic DOM and clears storage. |
-
-The old deletion spy became assertions on actual persisted records. Production
-`_send` and `_dispatch` now run. A supplied widget callback performs conflict
-rebasing through `rebaseSubmit`; its additional queued notification is excluded
-from the replay-phase log. This preserves the original ordering assertion while
-also exercising the existing public rebase path. All three new dependencies
-participate in the round-trip case.
+Use a repository-relative `.mjs` path and repeat the tag for multiple programs.
+Keep `@template`, `@style`, and `@todo` metadata comments immediately above
+native `test(...)` declarations when a test exercises real markup or styles.
 
 ### Service workers
 
-Keep the specialized boundary in `test_008_service_worker.mjs`: execute the
-rendered worker script in a context supplying self, caches, and worker events.
-Move test bodies and reusable sandbox code into `.mjs`, use the same named
-Node cases and pytest collector, and retain the existing production template
-substitutions. This is a script/worker boundary, so `node:vm` remains appropriate
-there. Do not introduce worker APIs into the ordinary jsdom fixture or turn
-worker tests into live-server tests solely to remove Python strings.
+`test_008_service_worker.mjs` runs the rendered worker script inside a `node:vm`
+sandbox supplying `self`, `caches`, and worker events with production template
+substitutions. Keep worker tests in that VM boundary rather than adding worker
+APIs to the ordinary jsdom fixture.
 
-## Troubleshooting and completion checks
+## Troubleshooting and verification
 
 | Symptom | Action |
 | --- | --- |
-| DOMParser/document/navigator unavailable | Establish createBrowser before dynamic production import. |
+| DOMParser/document/navigator unavailable | Establish `createBrowser` before dynamic production import. |
 | Missing module or export | Correct the real path/export or explicit strict mock. Never strip the import. |
 | Stale/missing generated styles or icons | Run `node build/generate-registries.mjs`; JS test setup and builds also generate them. Edit YAML, not generated files. |
 | File/Blob loses contents | Check constructor mode and assert actual bytes; see the binary persistence boundary above. |
@@ -291,19 +246,3 @@ venv/bin/python run.py test testing/tests_js/test_045_offline_queue.mjs
 venv/bin/python run.py test js
 npm run check
 ```
-
-For a template-tagged migration, also run `run.py template-contracts` with its
-path. Build when production imports or generated registries changed. State any
-affected E2E validation left to the release-wide run. A migration is complete
-when its assertion checklist is preserved, native cases pass, references point
-to the new cases, evidence is current, and the old executable Python strings
-are removed. Do not add production behavior changes merely to reduce retesting.
-
-## Completed migration inventory
-
-All executable JavaScript behavior cases in `testing/tests_js/` are native
-`.mjs` modules. The remaining Python modules are intentional: the native-runner
-bridge test, the Yjs server/Node interop orchestrator with an explicit
-`@node-program`, and Python-only source/template contracts. The shared
-`node_binary` fixture remains for genuine cross-language orchestration; the
-obsolete inline `run_node` fixture has been removed.

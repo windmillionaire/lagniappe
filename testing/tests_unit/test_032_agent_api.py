@@ -2378,3 +2378,231 @@ def test_generation_publication_checks_job_in_report_transaction(monkeypatch, st
     )
     assert outcome == expected
     assert writes == ([report] if expected == "committed" else [])
+
+
+@pytest.mark.unit
+def test_validate_external_proposal_validates_create_task_and_page_submission_field_ids(
+    monkeypatch,
+):
+    from copy import deepcopy
+
+    _patch_fake_keys(monkeypatch)
+    actor = _test_user("submission-validator")
+    page = TestEntities.get("PAGE", {"name": "Notebook", "hash": "notepage0001"})
+    task_form = TestEntities.get("FORM", {"name": "Bug details", "hash": "bugform00001"})
+    task_form.form_type = "task"
+    task_form.schema = [
+        {"id": "select-bugstate", "type": "select", "title": "State"},
+        {"id": "textarea-bugevide", "type": "textarea", "title": "Evidence"},
+    ]
+    project_spec = {"name": "Follow-up", "hash": "proj00000001"}
+    model_task = TestEntities.get(
+        "MODEL_TASK", {"name": "Bug", "hash": "bugmodel0001", "project": project_spec}
+    )
+    model_task.properties.form._value = task_form
+    model_task.db["form"] = task_form.key
+
+    page_form = TestEntities.get("FORM", {"name": "Spec form", "hash": "specform0001"})
+    page_form.form_type = "page"
+    page_form.schema = [
+        {"id": "input-owner", "type": "input", "input": "text", "title": "Owner"},
+    ]
+    category = TestEntities.get("CATEGORY", {"name": "Specs", "hash": "speccat00001"})
+    category.properties.form._value = page_form
+    category.db["form"] = page_form.key
+
+    hidden_form = TestEntities.get("FORM", {"name": "Secret form", "hash": "secform00001"})
+    hidden_form.form_type = "task"
+    hidden_form.schema = [{"id": "secret-field", "type": "textarea", "title": "Secret"}]
+    hidden_form.allowed = lambda action, user=None: False
+    hidden_model = TestEntities.get(
+        "MODEL_TASK",
+        {"name": "Hidden Bug", "hash": "hidmod000001", "project": project_spec},
+    )
+    hidden_model.properties.form._value = hidden_form
+    hidden_model.db["form"] = hidden_form.key
+
+    entities = [page, task_form, model_task, page_form, category, hidden_model]
+    by_id = {entity.urlsafe_key: entity for entity in entities}
+    details = {
+        entity.hash: {
+            "id": entity.urlsafe_key,
+            "name": entity.name,
+            "kind": entity.entity_kind,
+        }
+        for entity in entities
+    }
+    monkeypatch.setattr(external_validation.Entities, "save", lambda *items: None)
+    monkeypatch.setattr(
+        external_validation.cache,
+        "get_details_by_hash",
+        lambda hashes: {value: details[value] for value in hashes if value in details},
+    )
+    monkeypatch.setattr(
+        external_validation.Entities,
+        "fetch",
+        lambda *ids, request: [by_id[item] for item in ids if item in by_id],
+    )
+    report = external_api.create_plan(actor, instructions="Log bugs and specs.")
+
+    # Valid task submission resolved via model.form and valid page submission via category.form pass.
+    valid_proposal = {
+        "summary": "Create valid task and page.",
+        "confidence": 1,
+        "actions": [
+            {
+                "id": "log_bug",
+                "type": "create_task",
+                "data": {
+                    "name": "Fix bug",
+                    "page": f"hash:{page.hash}",
+                    "model": f"hash:{model_task.hash}",
+                    "submission": {
+                        "select-bugstate": "confirmed",
+                        "textarea-bugevide": "Confirmed in source.",
+                    },
+                },
+            },
+            {
+                "id": "log_spec",
+                "type": "create_page",
+                "data": {
+                    "name": "Design Spec",
+                    "category": f"hash:{category.hash}",
+                    "submission": {"input-owner": "Owner"},
+                },
+            },
+        ],
+    }
+    external_validation.validate_external_proposal(
+        valid_proposal, report, actor, file_usage=[]
+    )
+
+    # Malformed / quoted field IDs on create_task fail at submit_plan time.
+    bad_task = deepcopy(valid_proposal)
+    bad_task["actions"] = [
+        {
+            "id": "log_bug",
+            "type": "create_task",
+            "data": {
+                "name": "Fix bug",
+                "page": f"hash:{page.hash}",
+                "form": f"hash:{task_form.hash}",
+                "submission": {'"select-bugstate"': "confirmed"},
+            },
+        }
+    ]
+    with pytest.raises(
+        exceptions.AIException,
+        match=r"log_bug \(create_task\).*unknown form field id\(s\):.*select-bugstate",
+    ):
+        external_validation.validate_external_proposal(
+            bad_task, report, actor, file_usage=[]
+        )
+
+    # Unknown field IDs on create_page (resolved via category.form) also fail up front.
+    bad_page = deepcopy(valid_proposal)
+    bad_page["actions"] = [
+        {
+            "id": "log_spec",
+            "type": "create_page",
+            "data": {
+                "name": "Design Spec",
+                "category": f"hash:{category.hash}",
+                "submission": {"wrong-field": "Nope"},
+            },
+        }
+    ]
+    with pytest.raises(
+        exceptions.AIException,
+        match=r"log_spec \(create_page\).*unknown form field id\(s\): 'wrong-field'",
+    ):
+        external_validation.validate_external_proposal(
+            bad_page, report, actor, file_usage=[]
+        )
+
+    # Inline create_form + create_task validates against the inline schema.
+    inline_ok = {
+        "summary": "Create inline form and task.",
+        "confidence": 1,
+        "actions": [
+            {
+                "id": "new_form",
+                "type": "create_form",
+                "data": {
+                    "name": "Inline Form",
+                    "form_type": "task",
+                    "schema": [
+                        {"id": "notes-field", "type": "textarea", "title": "Notes"},
+                    ],
+                },
+            },
+            {
+                "id": "new_task",
+                "type": "create_task",
+                "depends_on": ["new_form"],
+                "data": {
+                    "name": "Task with inline form",
+                    "page": f"hash:{page.hash}",
+                    "form_action": "new_form",
+                    "submission": {"notes-field": "Valid"},
+                },
+            },
+        ],
+    }
+    external_validation.validate_external_proposal(
+        inline_ok, report, actor, file_usage=[]
+    )
+    inline_bad = deepcopy(inline_ok)
+    inline_bad["actions"][1]["data"]["submission"] = {"unknown-inline": "Bad"}
+    with pytest.raises(
+        exceptions.AIException,
+        match=r"new_task \(create_task\).*unknown form field id\(s\): 'unknown-inline'",
+    ):
+        external_validation.validate_external_proposal(
+            inline_bad, report, actor, file_usage=[]
+        )
+
+    # Inaccessible indirect form on a viewable model does not leak valid field IDs.
+    hidden_proposal = {
+        "summary": "Submit to inaccessible model form.",
+        "confidence": 1,
+        "actions": [
+            {
+                "id": "hidden_task",
+                "type": "create_task",
+                "data": {
+                    "name": "Hidden task",
+                    "page": f"hash:{page.hash}",
+                    "model": f"hash:{hidden_model.hash}",
+                    "submission": {"guess-field": "probe"},
+                },
+            }
+        ],
+    }
+    with pytest.raises(exceptions.AIException, match="inaccessible form") as caught:
+        external_validation.validate_external_proposal(
+            hidden_proposal, report, actor, file_usage=[]
+        )
+    assert "secret-field" not in str(caught.value)
+
+    # Non-empty submission with no attached form is rejected up front.
+    formless_proposal = {
+        "summary": "Submit answers without a form.",
+        "confidence": 1,
+        "actions": [
+            {
+                "id": "formless_task",
+                "type": "create_task",
+                "data": {
+                    "name": "No form task",
+                    "page": f"hash:{page.hash}",
+                    "submission": {"orphan-field": "value"},
+                },
+            }
+        ],
+    }
+    with pytest.raises(exceptions.AIException, match="no form is attached"):
+        external_validation.validate_external_proposal(
+            formless_proposal, report, actor, file_usage=[]
+        )

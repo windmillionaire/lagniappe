@@ -1,9 +1,11 @@
 # AI Pipeline
 
-Lagniappe treats model output as prepared data or a reviewed proposal, never as
-authority to mutate the workspace directly. AI requests use permission-filtered
+Lagniappe treats model output as prepared data or a validated proposal, never as
+unbounded authority to mutate the workspace. AI requests use permission-filtered
 read tools, application-owned validation, durable jobs, and deterministic
-application handlers.
+application handlers. By default, mutation proposals pause for authenticated
+browser review; safe proposals can optionally auto-execute when both site policy
+(`AI_AUTO_EXECUTE`) and the user opt in.
 
 Use the focused guides alongside this overview:
 
@@ -12,7 +14,8 @@ Use the focused guides alongside this overview:
 | [AI_CONTEXT.md](AI_CONTEXT.md) | Prompt construction, model calls, tools, context growth, validation, and observability. |
 | [AI_WORKFLOWS.md](AI_WORKFLOWS.md) | Unified reports, Autofill, file summary, and reviewed report execution. |
 | [AI_EMAIL.md](AI_EMAIL.md) | Resend setup, signed inbound email, unified intake, and feedback. |
-| [AI_EXTERNAL_API.md](AI_EXTERNAL_API.md) | Bearer credentials, shared read tools, uploads, and provider-free answers and proposals. |
+| [AI_EXTERNAL_API.md](AI_EXTERNAL_API.md) | Bearer credentials, shared read tools, uploads, opt-in auto-execution, and provider-free answers and proposals. |
+| [AI_EXTERNAL_API_MCP.md](AI_EXTERNAL_API_MCP.md) | Remote MCP adapter, tool projections, file transfers, artifacts, and schema/document actions. |
 | [BACKEND_JOBS.md](BACKEND_JOBS.md) | Durable job records, locks, leases, retries, recovery, and browser status. |
 
 ## End-to-end path
@@ -43,12 +46,39 @@ only bounded state, phase, retry timing, revision, and destination metadata.
 Terminal means the operation has reached an outcome; the refetched report or
 target determines whether that outcome succeeded.
 
-External clients can enter the report pipeline without invoking the configured
-provider. The external-agent API creates a draft report, exposes the shared
-read-tool registry, and validates one proposal contract. Empty actions publish a
-completed answer; nonempty actions publish at the ready-for-review boundary.
-Questions need no saved report unless the external client is asked to save.
-Mutations always require a proposal and authenticated browser approval.
+External clients enter the report pipeline without invoking the site's
+configured provider. The external-agent API (and remote MCP adapter) creates a
+draft report, exposes the shared read-tool registry, and validates one proposal
+contract. Questions need no saved report unless saving is requested. Empty
+actions publish a completed answer; nonempty actions publish a `ready` proposal
+for authenticated browser review unless opt-in automatic execution or an
+experiments installation's `execute_plan` authority applies.
+
+## Execution approval and auto-execute policy
+
+Policy and safety pauses are centralized in `tools/ai/auto_execute.py`:
+
+- **Default:** All mutation proposals stop in `ready` state until the report
+  creator reviews and executes them in an authenticated browser session.
+- **On-site plans & Personal Automations:** When an Administrator enables
+  `AI_AUTO_EXECUTE` (default `false`) and the user has `AI.CREATE`, an
+  explicitly opted-in Home request (checkbox defaulted from
+  `User.allow_auto_execute`) or an Automation with `execution_mode="auto_execute"`
+  chains safe plans directly from `ready` into `REPORT_EXECUTION`.
+- **External REST & remote MCP:** When `AI_AUTO_EXECUTE` is enabled and a
+  non-public user enables `User.allow_auto_execute` in Settings, their API key
+  and remote MCP connections receive `capabilities.execute_plan: true` to run
+  safe submitted proposals.
+- **Mandatory browser review (never auto-executed):** Proposals containing
+  `update_form_schema`, any delete action (`delete_page`, `delete_task`,
+  `delete_category`, `delete_project`, `delete_model_task`, `delete_file`),
+  `needs_review` actions, non-empty `issues`, or explicit `require_review: true`
+  always pause in `ready` state on standard auto-execution. Inbound AI email
+  plans never auto-execute.
+- **Experiments preset:** On an installation with `EXPERIMENTS_ENABLED` and
+  `EXPERIMENTS_EXECUTION_ENABLED`, the designated admin agent over verified
+  remote MCP may call `execute_plan` directly (still honoring explicit
+  `require_review: true`). See [INFRA_EXPERIMENTS.md](INFRA_EXPERIMENTS.md).
 
 ## Safety boundaries
 
@@ -65,11 +95,16 @@ Mutations always require a proposal and authenticated browser approval.
 - Model-authored prose uses Markdown contracts. Interactive editor text,
   static task-form content, answers, and created Page documents are
   converted and sanitized by application-owned policies before executable HTML
-  is returned or stored; raw model HTML is rejected.
-- Report application is a separate user-approved operation with its own
-  resumable per-action ledger and undo checkpoints.
-- Autofill and other direct mutations checkpoint generated values, reload
-  current state, and compare a workflow-specific target revision before apply.
+  is returned or stored; raw model HTML is rejected except for interactive HTML
+  artifacts (`create_artifact`), which render inside a locked-down File preview
+  sandbox.
+- Report application runs as a separate deterministic deferred job with a
+  resumable per-action ledger (`AIReport.result`), started either by browser
+  approval or an eligible opt-in auto-execution path. Post-execution follow-ups
+  use linked corrective plans (`revises_plan_id`), not automated undo.
+- Autofill checkpoints validated field suggestions and publishes a review
+  candidate receipt under revision/lease guards rather than overwriting saved
+  form answers directly.
 - Cloud Tasks carries only a durable key; actor, inputs, permissions, and
   request identity are reloaded from application data.
 - Redis accelerates status polling but never authorizes an operation or owns
@@ -88,7 +123,8 @@ Mutations always require a proposal and authenticated browser approval.
 | Proposal schema and validation | `tools/ai/reporting/contracts/`, `proposals/`, `completion/`. |
 | Durable request values | `properties/deferred_job_request.py`, `deferred_job_dispatch.py`, `deferred_job_lifecycle.py`. |
 | Job orchestration | `tools/deferred_jobs/` and `tools/database/deferred_jobs.py`. |
-| Deterministic report apply/undo | `tools/ai/reporting/execution/`. |
+| Auto-execute policy & safety pauses | `tools/ai/auto_execute.py`. |
+| Deterministic report execution | `tools/ai/reporting/execution/`. |
 | Reviewed proposal display | `tools/ai/reporting/display/`. |
 | Browser completion | `/l/poll`, `PollingCoordinator`, `DeferredOperationManager`, and destination widgets. |
 
@@ -98,8 +134,8 @@ Use precise names because the systems have different ownership:
 
 1. A deferred-job checkpoint stores prepared adapter output before final apply.
 2. `AIReport.upload_manifest` records per-file report ingestion progress.
-3. `AIReport.result` is the action-by-action execution and undo ledger after a
-   proposal is approved.
+3. `AIReport.result` is the action-by-action execution ledger once a proposal
+   runs.
 
 Do not use one checkpoint as authority for another stage.
 
@@ -129,12 +165,14 @@ Most adapters follow `prepare -> checkpoint -> inspect -> apply`:
 - `apply` performs an idempotent domain mutation after reauthorization, drift,
   lease, and lock checks.
 
-Report generation saves a proposal only. **Execute Proposal** creates another
-deferred job that applies the reviewed actions through `report.result`. Each
-action has a deterministic idempotency key, before-state, expected committed
-state, and applying/complete/failed checkpoint. Retry reconciles an interrupted
-action before invoking its handler again. Undo uses the same checkpointed model
-in reverse.
+Report generation saves a proposal (`ready`) and, when an eligible on-site or
+automation request opts into auto-execution with no safety-pause triggers,
+chains straight into `REPORT_EXECUTION`; otherwise execution begins on explicit
+browser approval (or an authorized `execute_plan` call). `REPORT_EXECUTION`
+applies actions deterministically through `report.result`, where each action
+records an idempotency key, before-state, expected committed state, and
+applying/complete/failed checkpoint so Retry reconciles interrupted writes
+without replaying completed creations.
 
 ## Browser completion
 

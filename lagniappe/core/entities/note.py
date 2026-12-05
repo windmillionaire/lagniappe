@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from contextlib import suppress
+import hashlib
+import json
 from typing import TYPE_CHECKING, TypedDict
 
 if TYPE_CHECKING:
@@ -13,11 +16,15 @@ if TYPE_CHECKING:
 
 
 from .entity import Entity
-from ..definitions import Action
+from ..definitions import Action, Fetch, MutationOperation
+from ..exceptions import MutationConflict, ValidationError
 from ..mixins import AssetMixin
 from ..properties import activity
 from ..tools.auth.context import current_context_user
+from ..tools.database import utility as database_utility
 from werkzeug.local import LocalProxy
+
+MAX_OFFLINE_NOTE_ID_LENGTH = 200
 
 
 class NoteCreation(TypedDict, total=False):
@@ -107,7 +114,11 @@ class Note(AssetMixin, Entity):
             raise ValueError("notes require a parent and author")
 
         new_note = cls(key) if key is not None else cls(parent=parent)
-        new_note.kind = cls.entity_kind
+        if not new_note._testing and not new_note._temporary and new_note.key is not None:
+            new_note._db = database_utility.create_entity(new_note.key)
+            new_note._db["type"] = cls.entity_kind
+        else:
+            new_note.kind = cls.entity_kind
         new_note.parent = parent
 
         new_note.user = user
@@ -121,3 +132,75 @@ class Note(AssetMixin, Entity):
             new_note.photo = photo
 
         return new_note
+
+    @classmethod
+    def offline_key(
+        cls,
+        parent: Entity,
+        user: models.User,
+        scope: str,
+        offline_id: str,
+    ) -> Key:
+        """Build a deterministic Datastore key scoped to one queued note replay."""
+        cleaned = offline_id.strip()
+        if not cleaned or len(cleaned) > MAX_OFFLINE_NOTE_ID_LENGTH:
+            raise ValidationError("Invalid offline request identity.")
+        digest = hashlib.sha256(
+            json.dumps(
+                [scope, parent.urlsafe_key, user.urlsafe_key, cleaned],
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        return database_utility.create_named_key(
+            cls.entity_kind, f"offline-{digest}", parent=parent
+        )
+
+    @classmethod
+    def save_idempotent(
+        cls,
+        data: NoteCreation,
+        *,
+        offline_id: str | None = None,
+    ) -> Self:
+        """Create and persist a Note, deduplicating replayed offline creates."""
+        from ..entities import Entities
+        from ..mutations import execute_mutation, plan_mutation
+
+        parent = data.get("parent") or data.get("user")
+        user = data.get("user")
+        if not parent or not user:
+            raise ValueError("notes require a parent and author")
+
+        cleaned_id = offline_id.strip() if isinstance(offline_id, str) else ""
+        if not cleaned_id:
+            note = cls.create(data)
+            Entities.save(note)
+            return note
+
+        scope = data.get("scope") or "home"
+        note_key = cls.offline_key(parent, user, scope, cleaned_id)
+        existing = Entities.fetch_one(note_key, request=Fetch.direct())
+        if (
+            isinstance(existing, cls)
+            and existing.properties.user.key == user.key
+            and existing.scope == scope
+        ):
+            return existing
+
+        note = cls.create(data, key=note_key)
+        plan = plan_mutation(MutationOperation.SAVE, note)
+        try:
+            execute_mutation(plan, guards=[(note_key, None)])
+        except MutationConflict:
+            if note.properties.photo.value:
+                with suppress(Exception):
+                    note.delete_asset("photo")
+            existing = Entities.fetch_one(note_key, request=Fetch.direct())
+            if (
+                isinstance(existing, cls)
+                and existing.properties.user.key == user.key
+                and existing.scope == scope
+            ):
+                return existing
+            raise
+        return note

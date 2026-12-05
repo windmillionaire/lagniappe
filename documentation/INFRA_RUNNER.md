@@ -91,27 +91,21 @@ venv/tools/uv/<version>/uv sync --project mcp --locked --group test \
   --python <current-project-python> --no-managed-python --no-python-downloads --no-config
 ```
 
-and invokes only `mcp/.venv/bin/python -I` for adapter code.
-The bridge removes inherited `UV_*` configuration, pins the current project
-interpreter explicitly, disables managed-Python downloads, and ignores ambient
-uv configuration files. Local preparation checks that the environment shares
-that interpreter's base prefix and that Python 3.14, the MCP SDK, pytest, `uv-build`, and
-the editable adapter source resolve from that isolated environment. The hosted check instead
-requires the adapter itself to be installed inside the prebuilt environment,
-so copied images do not depend on an editable source path. Both container builds
-first install the locked test group without the project, then install the copied
-first-party source offline with build isolation disabled. That second layer can
-therefore use only the exact `uv-build` backend installed from `uv.lock`.
-The production MCP image then synchronizes without the test group, removing
-pytest and the build backend. The hosted E2E image retains them to run tests.
-Adapter pytest runs use
-the shared `testing/pytest.ini` with `--noconftest`, disabled plugin
-autodiscovery, and only the explicit AnyIO plugin, keeping Lagniappe application
-imports and the root virtualenv out of the package suite. The sync also sets
-uv's no-build policy for third-party source distributions while still allowing
-the first-party editable project build. A stale lock, failed sync, unexpected
-interpreter, missing binary dependency, or ambient dependency resolution is a
-hard failure with development-setup repair guidance.
+and invokes only `mcp/.venv/bin/python -I` for adapter code. Environment rules:
+
+- Strips inherited `UV_*` variables, pins the current project interpreter,
+  disables managed-Python downloads, ignores ambient uv config, and blocks
+  third-party sdist builds while allowing the editable first-party package.
+- Local checks verify Python 3.14, the MCP SDK, pytest, `uv-build`, and the
+  editable adapter source inside `mcp/.venv`; hosted images require a
+  non-editable install (built offline in two layers so only the locked
+  `uv-build` backend is used, then synced without `--group test` for the
+  production MCP image).
+- Adapter pytest runs use `testing/pytest.ini` with `--noconftest`, disabled
+  plugin autodiscovery, and only the explicit AnyIO plugin so Lagniappe app
+  imports and the root virtualenv stay isolated.
+- A stale lock, failed sync, unexpected interpreter, or missing binary
+  dependency is a hard failure with development-setup repair guidance.
 
 The default and `unit` test selections split MCP coverage into that locked
 environment: the five `testing/tests_unit/test_033*.py` files cover the API
@@ -128,9 +122,8 @@ test suites at the requested path; a missing or malformed partition is an
 error, never a silently incomplete report. Single-process runs retain normal
 pytest report behavior.
 
-The package environment is an internal test/container dependency. The local
-`mcp` and `mcp-artifact` commands, public wheel ledger and release checks have
-been removed. Cloud Run deployment remains separate from this runner.
+The `mcp/.venv` environment is an internal test and container dependency; Cloud
+Run deployment remains separate from this runner.
 
 Testing commands and server concurrency rules are in [TESTING.md](TESTING.md).
 Hosted infrastructure is in [TESTING_HOSTED_E2E.md](TESTING_HOSTED_E2E.md).
@@ -234,8 +227,7 @@ Python resolution and `pip check` succeed. npm audit reports issues without
 silently running `npm audit fix`.
 
 Use `--only node`, `--only npm`, or `--only python` to resume a particular
-ecosystem. `./setup.sh upgrade` continues to own application source upgrades;
-the former maintainer command name `run.py upgrade` is no longer accepted.
+ecosystem. `./setup.sh upgrade` owns application source upgrades.
 
 ## Material Symbols
 

@@ -36,18 +36,12 @@ the MCP commands run non-interactively with captured output.
 
 `installer/deploy.py` owns the interactive deployment workflow and calls the
 same runner helper in publish-only mode for ordinary owner installations. Python
-installs the verified production archive from the local cache or GitHub Release.
-Branch upgrades can retrieve a candidate archive by its full frontend input digest.
-Manifest verification finishes before deployment. Every App Engine deploy command also names the saved target project
-explicitly. Interactive setup replaces gcloud's verbose successful-deployment
-transcript with one long-running progress line, retains the provider output on
-failure, and finishes with Lagniappe's exact saved application URL.
-MCP build/deploy messages respect that quiet progress mode; its ready/disabled
-summary is printed only after the deployment spinner has finished. Success is
-a standard green checked “MCP server is ready” line, without the endpoint URL;
-connection details remain available in the app's external-AI instructions. Routine
-service-account reconciliation and individual restored-image filenames are
-silent; provider retries and restore warnings remain visible.
+installs the verified production archive from the local cache or GitHub Release
+(branch upgrades can fetch a candidate archive by full frontend input digest)
+and completes manifest verification before deploying. Every App Engine deploy
+command passes the saved target project explicitly. Interactive setup collapses
+successful gcloud transcripts to a single progress line, retains provider output
+on failure, and prints the saved application URL when done.
 
 The installer workflow also reconciles monitoring, verifies custom-domain TLS,
 and prints the requested completion summary and upgrade maintenance steps.
@@ -284,9 +278,6 @@ and startup. `required = true` makes missing initialization visible; it does not
 force the model to choose MCP tools. Restart a client after changing its tool
 catalog. See the [official MCP guide](https://learn.chatgpt.com/docs/extend/mcp?surface=cli).
 
-The [implementation overview](EXTERNAL_AI_IMPLEMENTATION.md) records the
-development history and remaining verification boundary.
-
 ## Scaling and runtime settings
 
 `config/deployment.py` normalizes values shared by setup-generated YAML and the
@@ -415,15 +406,3 @@ successful application deployment.
 - Do not rebuild inside hosted test creation.
 - Keep setup update and source replacement as distinct commands.
 - Document any command, generated-file, handler, or release workflow change.
-
-
-## Report contract 10 cutover
-
-For `next/2.2.1`, pause report/email intake and drain existing work before
-`upgrade --branch next/2.2.1`. Deploy the application and MCP service from the
-same candidate. Report format 2 makes older reports unavailable and deletable;
-it does not delete or migrate their workspace records. No legacy execution or
-Undo compatibility path remains. Resume intake after the coordinated upgrade,
-then validate native/MCP planning, approval, cancellation, linked corrections,
-and retry against isolated live fixtures. Inline document editing remains an
-editor operation; AI/MCP document append is unchanged.
