@@ -446,45 +446,102 @@ function installNavMenu() {
 	const TRIGGER = "[data-role='nav-menu-trigger']";
 	const ITEM = "[role='menuitem']";
 
-	const setOpen = (menu: HTMLElement, open: boolean) => {
-		const trigger = menu.querySelector<HTMLButtonElement>(TRIGGER);
-		const panel = menu.querySelector<HTMLElement>(PANEL);
-		if (!trigger || !panel) return;
-		if (!open) {
-			delete panel.dataset.navigating;
-			const busy = panel.querySelector<HTMLElement>("[data-navigating]");
-			if (busy) {
-				busy.removeAttribute("aria-busy");
-				delete busy.dataset.navigating;
-			}
+	const isOpen = (panel: HTMLElement) => {
+		try {
+			return panel.matches(":popover-open");
+		} catch {
+			return false;
 		}
-		panel.hidden = !open;
-		trigger.setAttribute("aria-expanded", String(open));
+	};
+
+	const positionPanel = (trigger: HTMLElement, panel: HTMLElement) => {
+		const rect = trigger.getBoundingClientRect();
+		const vw = document.documentElement.clientWidth || window.innerWidth || 0;
+		const width =
+			panel.getBoundingClientRect().width || panel.offsetWidth || 240;
+		const left = vw
+			? Math.max(8, Math.min(rect.left, vw - width - 8))
+			: Math.max(8, rect.left);
+		panel.style.left = `${Math.round(left)}px`;
+		panel.style.top = `${Math.round(rect.bottom + 8)}px`;
+	};
+
+	const clearNavigationState = (panel: HTMLElement) => {
+		delete panel.dataset.navigating;
+		const busy = panel.querySelector<HTMLElement>("[data-navigating]");
+		if (busy) {
+			busy.removeAttribute("aria-busy");
+			delete busy.dataset.navigating;
+		}
+	};
+
+	const repositionOpenMenus = () => {
+		document.querySelectorAll<HTMLElement>(PANEL).forEach((panel) => {
+			if (!isOpen(panel)) return;
+			const trigger = panel
+				.closest<HTMLElement>(MENU)
+				?.querySelector<HTMLButtonElement>(TRIGGER);
+			if (trigger) positionPanel(trigger, panel);
+		});
+	};
+
+	let resizeAttached = false;
+	const syncResizeListener = () => {
+		const anyOpen = Array.from(
+			document.querySelectorAll<HTMLElement>(PANEL),
+		).some((panel) => isOpen(panel));
+		if (anyOpen && !resizeAttached) {
+			window.addEventListener("resize", repositionOpenMenus, { passive: true });
+			resizeAttached = true;
+		} else if (!anyOpen && resizeAttached) {
+			window.removeEventListener("resize", repositionOpenMenus);
+			resizeAttached = false;
+		}
 	};
 
 	const closeOpenMenus = () => {
-		document.querySelectorAll<HTMLElement>(MENU).forEach((menu) => {
-			setOpen(menu, false);
+		document.querySelectorAll<HTMLElement>(PANEL).forEach((panel) => {
+			clearNavigationState(panel);
+			if (isOpen(panel)) {
+				try {
+					panel.hidePopover();
+				} catch {
+					// Ignore if already dismissed.
+				}
+			}
+			const trigger = panel
+				.closest<HTMLElement>(MENU)
+				?.querySelector<HTMLButtonElement>(TRIGGER);
+			trigger?.setAttribute("aria-expanded", "false");
 		});
+		syncResizeListener();
 	};
+
+	document.addEventListener(
+		"toggle",
+		(event) => {
+			const panel = event.target;
+			if (!(panel instanceof HTMLElement) || !panel.matches(PANEL)) return;
+			const open = (event as ToggleEvent).newState === "open";
+			const trigger = panel
+				.closest<HTMLElement>(MENU)
+				?.querySelector<HTMLButtonElement>(TRIGGER);
+			trigger?.setAttribute("aria-expanded", String(open));
+			if (open && trigger) {
+				positionPanel(trigger, panel);
+			} else if (!open) {
+				clearNavigationState(panel);
+			}
+			syncResizeListener();
+		},
+		true,
+	);
 
 	window.addEventListener("pageshow", closeOpenMenus);
 	window.addEventListener("pagehide", closeOpenMenus);
 
 	document.addEventListener("click", (event) => {
 		const target = event.target instanceof Element ? event.target : null;
-		const trigger = target?.closest<HTMLButtonElement>(TRIGGER);
-		if (trigger) {
-			const menu = trigger.closest<HTMLElement>(MENU);
-			const panel = menu?.querySelector<HTMLElement>(PANEL);
-			if (!menu || !panel) return;
-			event.preventDefault();
-			event.stopPropagation();
-			const opening = Boolean(panel.hidden);
-			closeOpenMenus();
-			setOpen(menu, opening);
-			return;
-		}
 		const navLink = target?.closest<HTMLAnchorElement>(`${PANEL} a${ITEM}`);
 		if (
 			navLink &&
@@ -500,9 +557,6 @@ function installNavMenu() {
 				navLink.setAttribute("aria-busy", "true");
 			}
 			return;
-		}
-		if (!target?.closest(MENU)) {
-			closeOpenMenus();
 		}
 
 		const viewElt = target?.closest<ViewRoot>("[lp-view]");
@@ -526,19 +580,11 @@ function installNavMenu() {
 	});
 
 	document.addEventListener("keydown", (event) => {
-		const openPanel = document.querySelector<HTMLElement>(
-			`${PANEL}:not([hidden])`,
-		);
-		if (!openPanel) return;
-		const menu = openPanel.closest<HTMLElement>(MENU);
-		const trigger = menu?.querySelector<HTMLButtonElement>(TRIGGER);
-		if (event.key === "Escape") {
-			event.preventDefault();
-			if (menu) setOpen(menu, false);
-			trigger?.focus();
-			return;
-		}
 		if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+		const openPanel = Array.from(
+			document.querySelectorAll<HTMLElement>(PANEL),
+		).find((panel) => isOpen(panel));
+		if (!openPanel) return;
 		const items = Array.from(openPanel.querySelectorAll<HTMLElement>(ITEM));
 		if (!items.length) return;
 		event.preventDefault();

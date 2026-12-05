@@ -331,16 +331,31 @@ test("test_modal_owns_exact_node_and_rejects_late_attachment", async (t) => {
 			},
 		},
 	);
-	const first = document.createElement("div");
+	const first = document.createElement("dialog");
 	first.id = "modal";
+	const modalListeners = new Map();
+	const addOnModal = first.addEventListener.bind(first);
+	const removeOnModal = first.removeEventListener.bind(first);
+	first.addEventListener = (type, callback, options) => {
+		modalListeners.set(type, callback);
+		addOnModal(type, callback, options);
+	};
+	first.removeEventListener = (type, callback, options) => {
+		if (modalListeners.get(type) === callback) modalListeners.delete(type);
+		removeOnModal(type, callback, options);
+	};
 	const modal = new Modal({}, null);
 	assert.equal(await modal.attach(first), first);
 	assert.equal(modal.modal, first);
-	assert.equal(listeners.size, 2);
+	assert.equal(first.open, true);
+	assert.equal(first.matches(":modal"), true);
+	assert.equal(listeners.size, 0);
+	assert.equal(modalListeners.size, 2);
 	await modal.remove();
+	assert.equal(first.open, false);
 	assert.equal(first.isConnected, false);
 	assert.equal(modal.modal, null);
-	assert.equal(listeners.size, 0);
+	assert.equal(modalListeners.size, 0);
 	const triggerListeners = new Set();
 	const trigger = {
 		addEventListener(type, callback) {
@@ -361,7 +376,7 @@ test("test_modal_owns_exact_node_and_rejects_late_attachment", async (t) => {
 	offline.destroy();
 	offline.destroy();
 	assert.equal(triggerListeners.size, 0);
-	const late = document.createElement("div");
+	const late = document.createElement("dialog");
 	late.id = "modal";
 	const pending = new Modal({}, { disabled: false });
 	const loading = pending.load("/late");
@@ -378,10 +393,12 @@ test("test_modal_owns_exact_node_and_rejects_late_attachment", async (t) => {
 	const deleteTrigger = document.createElement("button");
 	host.append(deleteTrigger);
 	document.body.append(host);
-	const deleteDialog = document.createElement("div");
+	const deleteDialog = document.createElement("dialog");
 	deleteDialog.id = "modal";
+	deleteDialog.setAttribute("closedby", "any");
+	deleteDialog.setAttribute("aria-labelledby", "modal-title");
 	deleteDialog.innerHTML =
-		'<div id="modal-content" role="dialog" aria-modal="true" aria-labelledby="modal-title">' +
+		'<div id="modal-content">' +
 		'<h2 id="modal-title">Delete Task</h2>' +
 		'<button type="button" lp-control="close">Cancel</button>' +
 		'<button type="button" data-role="delete" data-route="/delete">Delete</button>' +
@@ -576,10 +593,10 @@ test("test_delete_modal_binds_confirm_listener_before_mount", async (t) => {
 			"../../src/script/shared/request.ts": {
 				request: {
 					get: async () => {
-						const modal = document.createElement("div");
+						const modal = document.createElement("dialog");
 						modal.id = "modal";
 						modal.innerHTML =
-							'<div id="modal-content" role="dialog">' +
+							'<div id="modal-content">' +
 							'<button type="button" lp-control="close">Cancel</button>' +
 							'<button type="button" data-role="delete" data-route="/pages/page-1/delete">' +
 							'<span id="spinner" data-visible="false"></span>Delete</button>' +
@@ -647,10 +664,13 @@ test("test_offline_and_revision_modals_expose_dialog_aria_semantics", async (t) 
 
 	const offline = new OfflineModal({}, trigger);
 	await offline.attach();
-	const dialog = document.querySelector("#modal-content");
-	assert.ok(dialog);
-	assert.equal(dialog.getAttribute("role"), "dialog");
-	assert.equal(dialog.getAttribute("aria-modal"), "true");
+	const dialog = document.querySelector("dialog#modal");
+	assert.ok(dialog instanceof HTMLDialogElement);
+	assert.equal(dialog.open, true);
+	assert.equal(dialog.matches(":modal"), true);
+	assert.equal(dialog.getAttribute("closedby"), "any");
+	assert.equal(dialog.getAttribute("role"), null);
+	assert.equal(dialog.getAttribute("aria-modal"), null);
 	assert.equal(dialog.getAttribute("aria-labelledby"), "modal-title");
 	assert.equal(dialog.querySelector("#modal-title")?.textContent, "Offline");
 	assert.equal(
@@ -686,10 +706,13 @@ test("test_offline_and_revision_modals_expose_dialog_aria_semantics", async (t) 
 		{ kind: "page" },
 	);
 	await revisionModal.init();
-	const revDialog = document.querySelector("#modal-content");
-	assert.ok(revDialog);
-	assert.equal(revDialog.getAttribute("role"), "dialog");
-	assert.equal(revDialog.getAttribute("aria-modal"), "true");
+	const revDialog = document.querySelector("dialog#modal");
+	assert.ok(revDialog instanceof HTMLDialogElement);
+	assert.equal(revDialog.open, true);
+	assert.equal(revDialog.matches(":modal"), true);
+	assert.equal(revDialog.getAttribute("closedby"), "any");
+	assert.equal(revDialog.getAttribute("role"), null);
+	assert.equal(revDialog.getAttribute("aria-modal"), null);
 	assert.equal(revDialog.getAttribute("aria-labelledby"), "modal-title");
 	assert.equal(
 		revDialog.querySelector("#modal-title")?.textContent,

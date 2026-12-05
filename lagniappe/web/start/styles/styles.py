@@ -80,14 +80,14 @@ STYLES = {
 		"chevron": "shrink-0 text-base-medium transition-transform duration-150 motion-reduce:transition-none group-open:rotate-180"
 	},
 	"dropdown": {
-		"menu": "absolute z-101 flex min-w-37.5 flex-col gap-1 rounded-md bg-white p-1 shadow-lg outline outline-base-light/50",
+		"menu": "lp-popover-panel lp-popover-menu min-w-37.5 flex-col gap-1 rounded-md bg-white p-1 shadow-lg outline outline-base-light/50",
 		"icon": "dropdown-option-icon",
 		"option": {
 			"action": "dropdown-option dropdown-option-action cursor-default",
 			"flow": "dropdown-option dropdown-option-flow cursor-default",
 			"multiple": "dropdown-option-multiple"
 		},
-		"panel": "p-1 scrollbar-thin scrollbar-thumb-base-light scrollbar-track-transparent absolute z-50 hidden max-h-96 min-w-64 overflow-y-auto rounded-md bg-white shadow-lg outline outline-base-light/50",
+		"panel": "lp-popover-panel p-1 scrollbar-thin scrollbar-thumb-base-light scrollbar-track-transparent max-h-96 min-w-64 overflow-y-auto rounded-md bg-white shadow-lg outline outline-base-light/50",
 		"empty": "px-3 py-2 text-sm italic text-base-medium",
 		"emptyWithAction": "mt-1 border-t border-base-light/50 px-3 pt-2.5 pb-1.5 text-sm italic text-base-medium",
 		"history": "text-left px-3 py-1.5 rounded-sm hover:bg-base-bg w-full",
@@ -375,7 +375,7 @@ STYLES = {
 		"codeToolbar": "flex justify-end px-2 pt-2",
 		"copyButton": "min-h-9 min-w-9 rounded-md border border-base-light/50 px-2 py-1 text-xs font-semibold text-white hover:bg-base-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:min-h-0 sm:min-w-0",
 		"code": "text-project-light px-4 pb-4 pt-2 font-mono text-sm block w-full min-w-0 max-w-full overflow-x-auto whitespace-pre",
-		"mobilePanel": "p-1 scroll-py-1 scrollbar-thin scrollbar-thumb-base-light scrollbar-track-transparent absolute z-50 hidden max-h-[min(30rem,68vh)] min-w-64 overflow-y-auto rounded-md bg-white shadow-lg outline outline-base-light/50",
+		"mobilePanel": "lp-popover-panel p-1 scroll-py-1 scrollbar-thin scrollbar-thumb-base-light scrollbar-track-transparent max-h-[min(30rem,68vh)] min-w-64 overflow-y-auto rounded-md bg-white shadow-lg outline outline-base-light/50",
 		"content": "sm:rounded-lg sm:shadow-sm w-full sm:border bg-white sm:border-base-light/50 sm:p-6",
 		"heading": "flex items-center gap-3 text-2xl font-semibold text-base-dark mb-4",
 		"conceptTitle": "flex items-center gap-2.5 text-lg font-semibold mb-2",
@@ -400,10 +400,10 @@ STYLES = {
 		}
 	},
 	"modal": {
-		"wrapper": "fixed inset-0 p-4 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-50 transition-opacity duration-100",
-		"content": "bg-white rounded-lg shadow-xl max-w-4xl max-h-[90vh] overflow-y-auto relative",
-		"header": "sticky top-0 z-50 bg-white border-b border-base-light/50 px-6 py-4 flex justify-between items-center",
-		"dialog": "bg-white rounded-lg shadow-xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden relative",
+		"wrapper": "lp-modal",
+		"content": "bg-white rounded-lg shadow-xl max-w-4xl max-h-[90dvh] overflow-y-auto overscroll-contain relative",
+		"header": "sticky top-0 z-10 bg-white border-b border-base-light/50 px-6 py-4 flex justify-between items-center",
+		"dialog": "bg-white rounded-lg shadow-xl w-[min(56rem,calc(100vw-2rem))] max-h-[90dvh] flex flex-col overflow-hidden relative",
 		"dialogHeader": "shrink-0 bg-white border-b border-base-light/50 px-4 py-3.5 sm:px-6 sm:py-4 flex justify-between items-center gap-3",
 		"dialogBody": "min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6",
 		"actions": "flex flex-row gap-3"
@@ -426,7 +426,7 @@ STYLES = {
 		"menu": {
 			"trigger": "group/navmenu inline-flex h-10 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-white transition-colors hover:bg-white/15 aria-expanded:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white",
 			"chevron": "icon-sm text-white/90 transition-transform duration-150 group-aria-expanded/navmenu:rotate-180",
-			"panel": "absolute left-0 top-full z-50 mt-2 w-60 rounded-lg border border-base-light bg-white p-1.5 shadow-lg",
+			"panel": "nav-menu-panel w-60 rounded-lg border border-base-light bg-white p-1.5 shadow-lg",
 			"item": "flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm font-semibold text-base-dark transition-colors hover:bg-kind-bg hover:text-kind-dark focus-visible:bg-kind-bg focus-visible:text-kind-dark focus-visible:outline-none",
 			"divider": "my-1.5 border-t border-base-light/60"
 		}
@@ -623,8 +623,8 @@ STYLES = {
 		"status": "text-xs font-medium text-base-medium",
 		"saveButton": "inline-flex cursor-pointer items-center gap-1 rounded-md border border-kind-light bg-white px-2.5 py-1 text-xs font-semibold text-kind-dark transition-colors hover:bg-kind-bg disabled:pointer-events-none disabled:opacity-50",
 		"clearButton": "cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-base-medium transition-colors hover:bg-white hover:text-base-dark disabled:pointer-events-none disabled:opacity-50",
-		"savedPopover": "absolute left-0 top-full z-40 mt-1.5 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-1 rounded-md bg-white p-1.5 shadow-lg outline outline-base-light/60",
-		"addPopover": "absolute left-0 top-full z-40 mt-1.5 flex w-88 max-w-[calc(100vw-2rem)] flex-col gap-2.5 rounded-md bg-white p-3 shadow-lg outline outline-base-light/60",
+		"savedPopover": "lp-filter-popover w-80 max-w-[calc(100vw-2rem)] flex-col gap-1 rounded-md bg-white p-1.5 shadow-lg outline outline-base-light/60",
+		"addPopover": "lp-filter-popover w-88 max-w-[calc(100vw-2rem)] flex-col gap-2.5 rounded-md bg-white p-3 shadow-lg outline outline-base-light/60",
 		"chip": "lp-filter-chip",
 		"chipRemove": "ml-1.5 -my-1 inline-grid w-7 self-stretch cursor-pointer place-items-center border-l border-kind-light text-base-medium transition-colors hover:bg-delete-bg hover:text-delete-default focus-visible:bg-delete-bg focus-visible:text-delete-default focus-visible:outline-none",
 		"searchInput": "form-input w-full rounded-md px-2.5 py-1.5 text-sm",

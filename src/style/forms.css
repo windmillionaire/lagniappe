@@ -365,8 +365,8 @@ button[lp-select]:disabled {
 
 /* @style datePicker.popover */
 .lp-dp-popover {
-	position: fixed;
-	z-index: 120;
+	inset: auto;
+	margin: 0;
 	width: 17.5rem;
 	padding: 0.625rem;
 	border-radius: 0.625rem;
@@ -376,9 +376,13 @@ button[lp-select]:disabled {
 	box-shadow:
 		0 10px 25px -5px rgb(0 0 0 / 0.12),
 		0 4px 10px -4px rgb(0 0 0 / 0.08);
-	display: flex;
 	flex-direction: column;
 	gap: 0.5rem;
+}
+
+/* @style datePicker.popover */
+.lp-dp-popover:popover-open {
+	display: flex;
 }
 
 /* @style datePicker.popover */
@@ -779,6 +783,18 @@ button[lp-select]:disabled {
 		outline: 2px solid var(--kind-default);
 		outline-offset: 1px;
 	}
+}
+
+/* @style filterBar.savedPopover filterBar.addPopover */
+.lp-filter-popover {
+	inset: auto;
+	margin: 0;
+	border: 0;
+}
+
+/* @style filterBar.savedPopover filterBar.addPopover */
+.lp-filter-popover:popover-open {
+	display: flex;
 }
 
 /* @style filterBar.stepBody */

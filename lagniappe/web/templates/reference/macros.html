@@ -1,11 +1,10 @@
 {% macro modal(title, action_href=None, action_label=None, action_kind='page') %}
-  <div id="modal"
-       class="{{ styles.modal.wrapper }}">
+  <dialog id="modal"
+          closedby="any"
+          aria-labelledby="modal-title"
+          class="{{ styles.modal.wrapper }}">
     <div class="{{ styles.modal.dialog }}"
-         id="modal-content"
-         role="dialog"
-         aria-modal="true"
-         aria-labelledby="modal-title">
+         id="modal-content">
       <div class="{{ styles.modal.dialogHeader }}">
         <div class="flex min-w-0 items-center gap-2">
           <button type="button"
@@ -35,7 +34,7 @@
         <div class="space-y-4">{{ caller() }}</div>
       </div>
     </div>
-  </div>
+  </dialog>
 {% endmacro %}
 
 {% macro feature(title, icon=None, kind=None) %}

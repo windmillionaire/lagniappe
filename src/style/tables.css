@@ -490,8 +490,8 @@ tr[data-widget="TableSorting"] .table-sort-option:has(> input:checked) {
 
 /* @style table.visibility.popover */
 .table-visibility-popover {
-	position: fixed;
-	z-index: 40;
+	inset: auto;
+	margin: 0;
 	width: 15rem;
 	max-width: calc(100vw - 2rem);
 	border-radius: var(--radius-lg);
@@ -504,9 +504,6 @@ tr[data-widget="TableSorting"] .table-sort-option:has(> input:checked) {
 	font-weight: 400;
 	color: var(--color-base-dark);
 	box-shadow: var(--shadow-lg);
-	&[data-visible="false"] {
-		display: none;
-	}
 }
 
 /* @style table.visibility.popover */

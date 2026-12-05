@@ -597,8 +597,10 @@ export class FormRevisionModal extends Modal {
 			if (defaultSource) this.selections.set(field.id, defaultSource);
 		}
 
-		const modal = document.createElement("div");
+		const modal = document.createElement("dialog");
 		modal.id = "modal";
+		modal.setAttribute("closedby", "any");
+		modal.setAttribute("aria-labelledby", "modal-title");
 		modal.className = STYLES.modal.wrapper;
 		modal.dataset.kind =
 			this.widget.kind ||
@@ -607,10 +609,7 @@ export class FormRevisionModal extends Modal {
 			"default";
 		const content = modal.appendChild(document.createElement("div"));
 		content.id = "modal-content";
-		content.setAttribute("role", "dialog");
-		content.setAttribute("aria-modal", "true");
-		content.setAttribute("aria-labelledby", "modal-title");
-		content.className = `${STYLES.modal.content} w-full sm:max-w-3xl`;
+		content.className = `${STYLES.modal.content} w-[min(48rem,calc(100vw-2rem))]`;
 
 		const header = content.appendChild(document.createElement("header"));
 		header.className = STYLES.modal.header;
@@ -843,8 +842,10 @@ export class WholeFormRevisionModal extends Modal {
 	}
 
 	async init() {
-		const modal = document.createElement("div");
+		const modal = document.createElement("dialog");
 		modal.id = "modal";
+		modal.setAttribute("closedby", "any");
+		modal.setAttribute("aria-labelledby", "modal-title");
 		modal.className = STYLES.modal.wrapper;
 		modal.dataset.kind =
 			this.widget.kind ||
@@ -853,10 +854,7 @@ export class WholeFormRevisionModal extends Modal {
 			"default";
 		const content = modal.appendChild(document.createElement("div"));
 		content.id = "modal-content";
-		content.setAttribute("role", "dialog");
-		content.setAttribute("aria-modal", "true");
-		content.setAttribute("aria-labelledby", "modal-title");
-		content.className = `${STYLES.modal.content} w-full sm:max-w-lg`;
+		content.className = `${STYLES.modal.content} w-[min(32rem,calc(100vw-2rem))]`;
 
 		const header = content.appendChild(document.createElement("header"));
 		header.className = STYLES.modal.header;

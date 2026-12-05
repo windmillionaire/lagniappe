@@ -176,11 +176,11 @@ def test_help_modal_navigation_back_cache_and_dismissal(get_admin):
 
     modal = Modal(user.page)
     expect(modal.element).to_be_visible()
-    expect(modal.element).to_have_attribute("role", "dialog")
-    expect(modal.element).to_have_attribute("aria-modal", "true")
+    expect(
+        user.page.get_by_role("dialog", name="Create a Plan")
+    ).to_be_visible()
+    assert modal.element.evaluate("el => el.matches('dialog:modal')") is True
     expect(modal.element.locator("#modal-title")).to_have_text("Create a Plan")
-    expect(user.locate("body > main")).to_have_attribute("inert", "")
-    expect(user.locate("body > nav.main-nav")).to_have_attribute("inert", "")
 
     back_button = modal.element.locator("[data-role='help-modal-back']")
     expect(back_button).to_be_hidden()
@@ -224,19 +224,17 @@ def test_help_modal_navigation_back_cache_and_dismissal(get_admin):
     assert help_requests == []
 
     modal.dismiss_escape()
-    expect(user.locate("body > main")).not_to_have_attribute("inert", re.compile(r".*"))
     expect(help_trigger).to_be_focused()
 
     user.page.context.on("request", record_help_request)
     try:
         help_trigger.click()
         expect(modal.element).to_be_visible()
+        assert modal.element.evaluate("el => el.matches('dialog:modal')") is True
         expect(modal.element.locator("#modal-title")).to_have_text("Create a Plan")
-        expect(user.locate("body > main")).to_have_attribute("inert", "")
     finally:
         user.page.context.remove_listener("request", record_help_request)
     assert help_requests == []
 
     modal.dismiss_backdrop()
-    expect(user.locate("body > main")).not_to_have_attribute("inert", re.compile(r".*"))
     expect(help_trigger).to_be_focused()

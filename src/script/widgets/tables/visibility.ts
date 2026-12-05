@@ -1,4 +1,10 @@
 import { primitives } from "../../elements/primitives.ts";
+import {
+	createTriggerToggleGuard,
+	hidePopover,
+	isPopoverOpen,
+	showPopover,
+} from "../../shared/popover.ts";
 import type ViewComponent from "../../views/base/component.ts";
 import { Widget } from "../base/widget.ts";
 import { attachPopoverPositioning } from "./columnPopover.ts";
@@ -29,6 +35,8 @@ export class TableVisibility extends Widget<
 	declare _list: HTMLDivElement | null;
 	declare _cleanupPopover: (() => void) | null;
 	declare _lastTrigger: HTMLElement | null;
+	declare _toggleGuard: ReturnType<typeof createTriggerToggleGuard>;
+	declare _onTriggerPointerDown: (event: Event) => void;
 	declare _onTriggerClick: (event: MouseEvent) => void;
 
 	constructor(attributes: VisibilityAttributes) {
@@ -60,17 +68,36 @@ export class TableVisibility extends Widget<
 		this._list = null;
 		this._cleanupPopover = null;
 		this._lastTrigger = null;
+		this._toggleGuard = createTriggerToggleGuard(() => this._popover);
+		this._onTriggerPointerDown = (event: Event) => {
+			if (!(event.target instanceof Element)) return;
+			const trigger = event.target.closest<HTMLElement>(
+				`button[lp-show='${this.component.name}:TableVisibility']`,
+			);
+			if (trigger) this._toggleGuard.onPointerDown();
+		};
 		this._onTriggerClick = (event: MouseEvent) => {
 			if (!(event.target instanceof Element)) return;
 			const trigger = event.target.closest<HTMLElement>(
 				`button[lp-show='${this.component.name}:TableVisibility']`,
 			);
-			if (trigger) this._lastTrigger = trigger;
+			if (!trigger) return;
+			this._lastTrigger = trigger;
+			if (this._toggleGuard.shouldSuppressOpen()) {
+				event.preventDefault();
+				event.stopPropagation();
+			}
 		};
 	}
 
 	init() {
 		this.state.init();
+		this.disposables.listen(
+			this.view?.elt,
+			"pointerdown",
+			this._onTriggerPointerDown,
+			true,
+		);
 		this.disposables.listen(
 			this.view?.elt,
 			"click",
@@ -143,9 +170,12 @@ export class TableVisibility extends Widget<
 		if (this.visible && this._popover) {
 			this.syncColumns();
 			const anchor = this._resolveAnchor();
+			showPopover(this._popover, anchor);
 			if (anchor) {
 				this._cleanupPopover = attachPopoverPositioning(anchor, this._popover);
 			}
+		} else if (this._popover && isPopoverOpen(this._popover)) {
+			hidePopover(this._popover);
 		}
 	}
 
@@ -160,6 +190,7 @@ export class TableVisibility extends Widget<
 		const popover = cell.appendChild(document.createElement("div"));
 		popover.className = "table-visibility-popover";
 		popover.dataset.role = "columns-popover";
+		popover.popover = "auto";
 		this._popover = popover;
 
 		const heading = popover.appendChild(document.createElement("div"));
@@ -171,6 +202,16 @@ export class TableVisibility extends Widget<
 		container.dataset.role = "columns-list";
 		this._list = container;
 		this._renderColumns(container);
+
+		this.disposables.listen(popover, "toggle", (event) => {
+			const toggleEvent = event as ToggleEvent;
+			if (toggleEvent.newState !== "closed") return;
+			this._cleanupPopover?.();
+			this._cleanupPopover = null;
+			if (this.visible) {
+				this.component.deactivateOverlay?.(this, { reconcile: true });
+			}
+		});
 
 		this.disposables.listen(popover, "change", (e) => {
 			if (
@@ -237,8 +278,10 @@ export class TableVisibility extends Widget<
 
 	destroy() {
 		if (this._destroyed) return;
+		this._toggleGuard.reset();
 		this._cleanupPopover?.();
 		this._cleanupPopover = null;
+		hidePopover(this._popover);
 		if (this._ownsState) this.state.destroy();
 		super.destroy();
 	}

@@ -14,6 +14,11 @@ import {
 } from "@tiptap/core";
 import { STYLES } from "../../../generated/styles.mjs";
 import { captureError } from "../../../shared/errors.ts";
+import {
+	hidePopover,
+	overlayHostFor,
+	showPopover,
+} from "../../../shared/popover.ts";
 import { QueryLifecycle } from "../../../shared/queryLifecycle.ts";
 import { request } from "../../../shared/request.ts";
 import { debounce, generateElementId } from "../../../shared/utilities.ts";
@@ -153,14 +158,14 @@ export class MentionSuggestions {
 		if (this._destroyed) return this;
 		this.popup = document.createElement("div");
 		this.popup.id = generateElementId("mention-suggestions");
+		this.popup.popover = "manual";
 		this.popup.dataset.role = "mention-suggestions";
 		this.popup.dataset.kind = "user";
 		this.popup.dataset.visible = "false";
 		this.popup.setAttribute("role", "listbox");
 		this.popup.setAttribute("aria-label", "Mention a user");
 		this.popup.className = `${STYLES.dropdown.panel} w-72`;
-		this.popup.style.position = "fixed";
-		document.body.appendChild(this.popup);
+		overlayHostFor(this.editor.view.dom).appendChild(this.popup);
 		this.editor.view.dom.setAttribute("aria-controls", this.popup.id);
 		this.editor.view.dom.setAttribute("aria-expanded", "false");
 		this.editor.view.dom.setAttribute("aria-haspopup", "listbox");
@@ -259,8 +264,13 @@ export class MentionSuggestions {
 				return rendered;
 			}),
 		);
+		const host = overlayHostFor(this.editor.view.dom);
+		if (popup.parentElement !== host) {
+			host.appendChild(popup);
+		}
 		popup.classList.remove("hidden");
 		popup.dataset.visible = "true";
+		showPopover(popup);
 		this.editor.view.dom.setAttribute("aria-expanded", "true");
 		const focused = popup.querySelector(`[data-index='${this.focused}']`);
 		if (focused) {
@@ -387,6 +397,7 @@ export class MentionSuggestions {
 	hide() {
 		this.queries.invalidate();
 		this._cleanupPositioning();
+		hidePopover(this.popup);
 		this.popup?.classList.add("hidden");
 		if (this.popup) this.popup.dataset.visible = "false";
 		this.editor.view.dom.setAttribute("aria-expanded", "false");
@@ -406,6 +417,7 @@ export class MentionSuggestions {
 		this.editor.off("selectionUpdate", this._refresh);
 		this.editor.view.dom.removeEventListener("keydown", this._keydown, true);
 		this.popup?.removeEventListener("click", this._click);
+		hidePopover(this.popup);
 		this.popup?.remove();
 		this.popup = null;
 		this.editor.view.dom.removeAttribute("aria-controls");

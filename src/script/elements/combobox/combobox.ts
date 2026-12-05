@@ -9,6 +9,12 @@ import {
 } from "@floating-ui/dom";
 import { STYLES } from "../../generated/styles.mjs";
 import { captureError } from "../../shared/errors.ts";
+import {
+	createTriggerToggleGuard,
+	hidePopover,
+	overlayHostFor,
+	showPopover,
+} from "../../shared/popover.ts";
 import { generateElementId } from "../../shared/utilities.ts";
 import { primitives } from "../primitives.ts";
 
@@ -49,6 +55,7 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 	declare panelReady: Promise<boolean>;
 	declare popupRole: string;
 	declare optionRole: string;
+	declare popoverMode: "auto" | "manual";
 	declare triggerRole: string | null | undefined;
 	declare positionReference: ReferenceElement | null | undefined;
 	declare matchReferenceWidth: boolean;
@@ -72,6 +79,9 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 	declare _observer?: IntersectionObserver | null;
 	declare _panelKeydown: (event: KeyboardEvent) => void;
 	declare _elementFocusOut: (event: FocusEvent) => void;
+	declare _panelToggle: (event: Event) => void;
+	declare _elementPointerDown: () => void;
+	declare _toggleGuard: ReturnType<typeof createTriggerToggleGuard>;
 
 	constructor(element: HTMLElement) {
 		this._destroyed = false;
@@ -89,6 +99,7 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 		this.panelReady = Promise.resolve(false);
 		this.popupRole = "listbox";
 		this.optionRole = "option";
+		this.popoverMode = "manual";
 		this.triggerRole = "combobox";
 		// Resolve the default at positioning time because some adapters replace
 		// the constructor element during init(). Only menus that deliberately float
@@ -101,6 +112,21 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 		this._elementFocusOut = this.elementFocusOut.bind(this);
 		this._documentClick = this._documentClick.bind(this);
 		this._documentKeydown = this._documentKeydown.bind(this);
+		this._toggleGuard = createTriggerToggleGuard(() => this.panel);
+		this._elementPointerDown = () => {
+			if (this.popoverMode === "auto") {
+				this._toggleGuard.onPointerDown();
+			}
+		};
+		this._panelToggle = (event: Event) => {
+			if (
+				this.popoverMode === "auto" &&
+				(event as ToggleEvent).newState === "closed" &&
+				this.panelOpen
+			) {
+				this.deactivate("outside-click");
+			}
+		};
 
 		this._panelPointerMove = this._panelPointerMove.bind(this);
 		this._panelPointerDown = this._panelPointerDown.bind(this);
@@ -163,6 +189,7 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 	_addElementHandlers() {
 		if (this._elementHandlersAdded) return;
 
+		this.element.addEventListener("pointerdown", this._elementPointerDown);
 		this.element.addEventListener("keydown", this.elementKeydown);
 		this.element.addEventListener("click", this.elementClick);
 		this.element.addEventListener("focusout", this._elementFocusOut);
@@ -172,6 +199,7 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 	_removeElementHandlers() {
 		if (!this._elementHandlersAdded) return;
 
+		this.element.removeEventListener("pointerdown", this._elementPointerDown);
 		this.element.removeEventListener("keydown", this.elementKeydown);
 		this.element.removeEventListener("click", this.elementClick);
 		this.element.removeEventListener("focusout", this._elementFocusOut);
@@ -179,7 +207,7 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 	}
 
 	_addDocumentHandlers() {
-		if (this._documentHandlersAdded) return;
+		if (this._documentHandlersAdded || this.popoverMode === "auto") return;
 
 		document.addEventListener("click", this._documentClick, { capture: true });
 		document.addEventListener("keydown", this._documentKeydown, {
@@ -218,6 +246,7 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 	_addPanelHandlers() {
 		if (this._panelHandlersAdded || !this.panel) return;
 
+		this.panel.addEventListener("toggle", this._panelToggle);
 		this.panel.addEventListener("pointermove", this._panelPointerMove);
 		this.panel.addEventListener("pointerdown", this._panelPointerDown);
 		this.panel.addEventListener("click", this._optionClick);
@@ -231,6 +260,7 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 	_removePanelHandlers() {
 		if (!this._panelHandlersAdded) return;
 
+		this.panel?.removeEventListener("toggle", this._panelToggle);
 		this.panel?.removeEventListener("pointermove", this._panelPointerMove);
 		this.panel?.removeEventListener("pointerdown", this._panelPointerDown);
 		this.panel?.removeEventListener("click", this._optionClick);
@@ -244,6 +274,7 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 
 		this.panel = document.createElement("div");
 		this.panel.id = `${this.id}-panel`;
+		this.panel.popover = this.popoverMode;
 		this.panel.setAttribute("role", this.popupRole);
 		this.panel.setAttribute("aria-labelledby", this.id);
 		this.panel.className = this.styles.panel;
@@ -252,7 +283,7 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 
 		this.element.setAttribute("aria-controls", this.panel.id);
 
-		document.body.appendChild(this.panel);
+		overlayHostFor(this.element).appendChild(this.panel);
 	}
 
 	_startAutoUpdate() {
@@ -299,6 +330,7 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 			computePosition(reference, panel, {
 				// Reconsider the preferred placement after each resize or move.
 				placement: this.placement,
+				strategy: "fixed",
 				middleware: middleware,
 			})
 				.then(({ x, y }) => {
@@ -418,6 +450,10 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 		}
 		if (this.panelOpen) return this.panelReady;
 
+		const host = overlayHostFor(this.element);
+		if (panel.parentElement !== host) {
+			host.appendChild(panel);
+		}
 		this.panelOpen = true;
 		panel.classList.remove("hidden");
 		panel.dataset.visible = "true";
@@ -427,6 +463,7 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 
 		this._addPanelHandlers();
 		this._addDocumentHandlers();
+		showPopover(panel, this.element);
 
 		const panelReady = Promise.resolve(this._startAutoUpdate())
 			.then((positioned) => {
@@ -466,6 +503,10 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 
 		this.panelOpen = false;
 		this.panelReady = Promise.resolve(false);
+		this._removePanelHandlers();
+		this._removeDocumentHandlers();
+		this._cleanupAutoUpdate();
+		hidePopover(this.panel);
 		this.panel?.classList.add("hidden");
 		if (this.panel) {
 			this.panel.dataset.visible = "false";
@@ -475,9 +516,6 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 		this.element.setAttribute("aria-expanded", "false");
 		this.element.dataset.panel = "closed";
 		this.unfocusOption();
-		this._removePanelHandlers();
-		this._removeDocumentHandlers();
-		this._cleanupAutoUpdate();
 
 		if (wasOpen) return true;
 	}
@@ -727,6 +765,7 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 	destroy() {
 		if (this._destroyed) return;
 		this._destroyed = true;
+		this._toggleGuard.reset();
 		this._removeElementHandlers();
 		this._removePanelHandlers();
 		this._removeDocumentHandlers();

@@ -646,3 +646,13 @@ img.ProseMirror-separator {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+
+[data-role="editor-link-popover"] {
+	inset: auto;
+	margin: 0;
+	border: 0;
+}
+
+[data-role="editor-link-popover"]:popover-open {
+	display: flex;
+}

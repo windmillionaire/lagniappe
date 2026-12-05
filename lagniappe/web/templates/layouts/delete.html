@@ -11,12 +11,12 @@
   </button>
 {%- endmacro %}
 
-<div id="modal" class="{{ styles.modal.wrapper }}">
-  <div class="{{ styles.modal.content }} max-w-sm"
-       id="modal-content"
-       role="dialog"
-       aria-modal="true"
-       aria-labelledby="modal-title">
+<dialog id="modal"
+        closedby="any"
+        aria-labelledby="modal-title"
+        class="{{ styles.modal.wrapper }}">
+  <div class="{{ styles.modal.content }} w-[min(24rem,calc(100vw-2rem))]"
+       id="modal-content">
     <div class="{{ styles.modal.header }}">
       <h2 id="modal-title" class="text-xl font-bold text-base-dark">
         {{ render_icon("error", "text-delete-default mr-2") }}
@@ -43,4 +43,4 @@
       </div>
     </div>
   </div>
-</div>
+</dialog>

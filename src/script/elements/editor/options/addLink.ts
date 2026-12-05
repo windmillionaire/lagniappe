@@ -31,7 +31,7 @@ class LinkSearchBox extends RemoteQueryCombobox {
 	}
 
 	init() {
-		this.styles.panel = `${STYLES.dropdown.panel} ${STYLES.editor.toolbar.portalIconContext} w-64 sm:w-96 mt-2`;
+		this.styles.panel = `${STYLES.dropdown.panel} ${STYLES.editor.toolbar.portalIconContext} w-64 sm:w-96`;
 		super.init();
 	}
 

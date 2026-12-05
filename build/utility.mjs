@@ -40,6 +40,7 @@ const INTERACTION_FOUNDATION_MODULES = new Set([
 	"shared/endpoints.mjs",
 	"shared/errors.mjs",
 	"shared/notificationState.mjs",
+	"shared/popover.mjs",
 	"shared/request.mjs",
 	"shared/transitions.mjs",
 	"shared/utilities.mjs",

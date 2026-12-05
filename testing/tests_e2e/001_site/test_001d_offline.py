@@ -436,8 +436,10 @@ def test_offline_modal_opens_from_button_and_dismisses_with_focus_return(
 
             modal = Modal(user.page)
             modal.open(indicator)
-            expect(modal.element).to_have_attribute("role", "dialog")
-            expect(modal.element).to_have_attribute("aria-modal", "true")
+            expect(
+                user.page.get_by_role("dialog", name="Offline")
+            ).to_be_visible()
+            assert modal.element.evaluate("el => el.matches('dialog:modal')") is True
             expect(
                 modal.element.get_by_role("heading", name="Offline", exact=True)
             ).to_be_visible()
@@ -448,15 +450,12 @@ def test_offline_modal_opens_from_button_and_dismisses_with_focus_return(
             expect(modal.element).not_to_contain_text(
                 re.compile(r"read[- ]only", re.IGNORECASE)
             )
-            expect(user.locate("body > main")).to_have_attribute("inert", "")
 
             modal.dismiss_escape()
-            expect(user.locate("body > main")).not_to_have_attribute("inert", "")
             expect(indicator).to_be_focused()
 
             modal.open(indicator)
             modal.close()
-            expect(user.locate("body > main")).not_to_have_attribute("inert", "")
             expect(indicator).to_be_focused()
     finally:
         user.offline = False

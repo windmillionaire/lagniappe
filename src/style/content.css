@@ -520,3 +520,62 @@ li[lp-component][data-open="false"]:not([data-kind="task"]) {
 	color: #6b7280;
 	margin-top: 0.5rem;
 }
+
+/* ==========================================================================
+   MODALS & TOP-LAYER OVERLAYS
+   ========================================================================== */
+
+/* @style dropdown.panel dropdown.menu manual.mobilePanel */
+.lp-popover-panel {
+	inset: auto;
+	margin: 0;
+	border: 0;
+}
+
+/* @style dropdown.menu */
+.lp-popover-menu:popover-open {
+	display: flex;
+}
+
+/* @style modal.wrapper */
+dialog.lp-modal {
+	margin: auto;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	max-width: calc(100vw - 2rem);
+	max-height: calc(100dvh - 2rem);
+	overflow: visible;
+}
+
+/* @style modal.wrapper */
+dialog.lp-modal:modal {
+	overscroll-behavior: contain;
+}
+
+/* @style modal.wrapper */
+dialog.lp-modal::backdrop {
+	background-color: rgb(15 23 42 / 0.5);
+	backdrop-filter: blur(4px);
+	overflow: hidden;
+	overscroll-behavior: contain;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	/* @style modal.wrapper */
+	dialog.lp-modal[open] {
+		transition: opacity 100ms ease-out;
+		@starting-style {
+			opacity: 0;
+		}
+	}
+
+	/* @style modal.wrapper */
+	dialog.lp-modal[open]::backdrop {
+		transition: opacity 100ms ease-out;
+		@starting-style {
+			opacity: 0;
+		}
+	}
+}

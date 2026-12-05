@@ -112,6 +112,7 @@
   <div data-role="nav-menu" class="relative inline-flex items-center">
     <button type="button"
             data-role="nav-menu-trigger"
+            popovertarget="nav-menu-panel"
             class="{{ styles.nav.menu.trigger }}"
             aria-label="Navigation menu"
             title="Navigation menu"
@@ -124,10 +125,11 @@
            height="32">
       {{ render_icon("menu", styles.nav.menu.chevron) }}
     </button>
-    <div data-role="nav-menu-panel"
+    <div id="nav-menu-panel"
+         data-role="nav-menu-panel"
+         popover="auto"
          role="menu"
          aria-label="Workspace directory"
-         hidden
          class="{{ styles.nav.menu.panel }}">
       <a href="{{ url_for('home.home_page') }}"
          role="menuitem"

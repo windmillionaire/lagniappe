@@ -532,6 +532,11 @@ def test_task_index_due_date_completed_quick_edit_cross_view_sync_and_columns_es
         home_item = home.task_list.get_item(task)
         expect(home_item).to_be_visible()
         expect(home_item).to_have_attribute("data-due-date", today_iso)
+        tasks_button = user.page.get_by_role("button", name=re.compile(r"^Tasks \d+$"))
+        expect(tasks_button).to_be_visible()
+        tasks_match = re.search(r"(\d+)", tasks_button.text_content() or "")
+        assert tasks_match is not None
+        tasks_before = int(tasks_match.group(1))
 
         # Toggle completed in TaskIndex and verify persistence + cross-view sync on Home & Page.
         user.go(SitePages.TASK_INDEX)
@@ -559,7 +564,9 @@ def test_task_index_due_date_completed_quick_edit_cross_view_sync_and_columns_es
         expect(
             user.locate(f"#tasks ul[data-widget='HomeTaskList'] li[data-key='{task.key}']")
         ).to_have_count(0)
-        expect(user.page.get_by_role("button", name="Tasks 0")).to_be_visible()
+        expect(
+            user.page.get_by_role("button", name=f"Tasks {tasks_before - 1}")
+        ).to_be_visible()
 
         user.go(page)
         completed_row = page.completed_task_list.get_item(task)
@@ -582,6 +589,9 @@ def test_task_index_due_date_completed_quick_edit_cross_view_sync_and_columns_es
         ).not_to_be_checked()
     finally:
         for key in (task.key, page.key):
-            saved = Entities.fetch_one(key, request=Fetch.direct())
+            saved = Entities.fetch_one(
+                key,
+                request=Fetch.nested(because=FetchReason.CASCADE_SAVE_REQUIREMENTS),
+            )
             if saved is not None:
                 Entities.delete(saved)

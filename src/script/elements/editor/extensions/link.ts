@@ -17,6 +17,11 @@ import type { MarkType } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
 import { AddMarkStep } from "@tiptap/pm/transform";
 import { ENDPOINTS } from "../../../shared/endpoints.ts";
+import {
+	hidePopover,
+	overlayHostFor,
+	showPopover,
+} from "../../../shared/popover.ts";
 import { request } from "../../../shared/request.ts";
 import { normalizeLinkAttributes } from "./linkAttributes.ts";
 
@@ -389,8 +394,9 @@ class LinkPopover {
 		}
 		this.href = attrs.href;
 		this.panel = this._createPanel(link.textContent?.trim() || attrs.href);
-		document.body.appendChild(this.panel);
+		overlayHostFor(link).appendChild(this.panel);
 		this._addHandlers();
+		showPopover(this.panel);
 		this._startAutoUpdate();
 		this._startObserver();
 		this._loadPreview();
@@ -399,6 +405,9 @@ class LinkPopover {
 
 	_createPanel(title: string) {
 		const panel = document.createElement("div");
+		// ProseMirror invokes handleClick during mousedown; popover="manual" keeps
+		// top-layer promotion without the subsequent pointerup light-dismissing it.
+		panel.popover = "manual";
 		panel.dataset.role = "editor-link-popover";
 		panel.dataset.linkType = this.isMention ? "mention" : "link";
 		panel.setAttribute("role", "dialog");
@@ -407,7 +416,7 @@ class LinkPopover {
 			this.isMention ? "Mention options" : "Link options",
 		);
 		panel.className =
-			"absolute z-101 flex flex-col gap-2 rounded-md bg-white p-3 text-sm shadow-lg outline outline-base-light/50";
+			"flex-col gap-2 rounded-md bg-white p-3 text-sm shadow-lg outline outline-base-light/50";
 		panel.style.width = "min(22rem, calc(100vw - 1rem))";
 
 		const header = panel.appendChild(document.createElement("div"));
@@ -474,6 +483,7 @@ class LinkPopover {
 		this.cleanup = autoUpdate(link, panel, () => {
 			computePosition(link, panel, {
 				placement: "top-start",
+				strategy: "fixed",
 				middleware: [offset(8), shift({ padding: 5 }), flip({ padding: 5 })],
 			}).then(({ x, y, placement }) => {
 				if (!this.panel) return;
@@ -629,6 +639,7 @@ class LinkPopover {
 	_documentKeydown(event: KeyboardEvent) {
 		if (event.key === "Escape") {
 			event.preventDefault();
+			event.stopPropagation();
 			this.close();
 			if (!this.editor.isDestroyed) {
 				this.editor.commands.focus();
@@ -644,8 +655,12 @@ class LinkPopover {
 		if (this.editor.storage?.trackedRanges && !this.editor.isDestroyed) {
 			this.editor.commands.clearTrackedRange("editor-link-popover");
 		}
-		this.panel?.remove();
+		const panel = this.panel;
 		this.panel = null;
+		if (panel) {
+			hidePopover(panel);
+			panel.remove();
+		}
 		this.link = null;
 		this.range = null;
 		this.href = null;

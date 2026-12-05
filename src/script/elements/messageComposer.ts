@@ -30,6 +30,12 @@ class ComposerModal extends Modal {
 		this.composer = composer;
 	}
 
+	_detach(restoreFocus = true) {
+		const hadModal = Boolean(this._modal);
+		super._detach(restoreFocus);
+		if (hadModal) this.composer._releaseModal(this);
+	}
+
 	destroy() {
 		this.composer._releaseModal(this);
 		super.destroy();
@@ -47,7 +53,7 @@ export class MessageComposer {
 	declare confirmation?: HTMLElement | null;
 	declare confirmationTimer?: ReturnType<typeof setTimeout>;
 	declare modalController?: ComposerModal | null;
-	declare dialog?: HTMLDivElement | null;
+	declare dialog?: HTMLDialogElement | null;
 	declare form?: HTMLFormElement | null;
 	declare input?: HTMLInputElement | null;
 	declare body?: HTMLTextAreaElement | null;
@@ -80,16 +86,15 @@ export class MessageComposer {
 
 	_buildModal() {
 		const spinner = createIcon("spinner").outerHTML;
-		const modal = document.createElement("div");
+		const modal = document.createElement("dialog");
 		modal.id = "modal";
+		modal.setAttribute("closedby", "any");
 		modal.dataset.role = "message-composer";
 		modal.dataset.kind = "user";
 		modal.className = STYLES.modal.wrapper;
-		modal.setAttribute("role", "dialog");
-		modal.setAttribute("aria-modal", "true");
 		modal.setAttribute("aria-labelledby", "message-composer-title");
 		modal.innerHTML = `
-			<div id="modal-content" class="${STYLES.modal.content} w-full max-w-lg">
+			<div id="modal-content" class="${STYLES.modal.content} w-[min(32rem,calc(100vw-2rem))]">
 				<div class="${STYLES.modal.header}">
 					<h2 id="message-composer-title" class="text-xl font-bold text-base-dark">New message</h2>
 					<button type="button" lp-control="close" class="${STYLES.button.close}">Close</button>

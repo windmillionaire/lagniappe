@@ -7,6 +7,13 @@ import {
 } from "@floating-ui/dom";
 import { STYLES } from "../generated/styles.mjs";
 import { setIcon } from "../shared/icons.ts";
+import {
+	createTriggerToggleGuard,
+	hidePopover,
+	isPopoverOpen,
+	overlayHostFor,
+	showPopover,
+} from "../shared/popover.ts";
 
 const WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"] as const;
 const MONTHS = [
@@ -153,9 +160,11 @@ export class DatePicker {
 	declare viewYear: number;
 	declare viewMonth: number;
 	declare mode: PickerMode;
+	declare _toggleGuard: ReturnType<typeof createTriggerToggleGuard>;
+	declare _onTriggerPointerDown: () => void;
 	declare _onTriggerClick: (e: MouseEvent) => void;
-	declare _onDocPointerDown: (e: Event) => void;
-	declare _onDocKeydown: (e: KeyboardEvent) => void;
+	declare _onPopoverToggle: (e: Event) => void;
+	declare _onPopoverKeydown: (e: KeyboardEvent) => void;
 	declare _onExternalClose: () => void;
 
 	constructor(
@@ -172,18 +181,23 @@ export class DatePicker {
 		this.viewMonth = now.getMonth();
 		this.mode = "days";
 
+		this._toggleGuard = createTriggerToggleGuard(() => this.popover);
+		this._onTriggerPointerDown = () => {
+			this._toggleGuard.onPointerDown();
+		};
 		this._onTriggerClick = this._handleTriggerClick.bind(this);
-		this._onDocPointerDown = this._handleDocPointerDown.bind(this);
-		this._onDocKeydown = this._handleDocKeydown.bind(this);
+		this._onPopoverToggle = this._handlePopoverToggle.bind(this);
+		this._onPopoverKeydown = this._handlePopoverKeydown.bind(this);
 		this._onExternalClose = () => this.close();
 
 		if (options.bindTrigger !== false) {
+			this.trigger.addEventListener("pointerdown", this._onTriggerPointerDown);
 			this.trigger.addEventListener("click", this._onTriggerClick);
 		}
 	}
 
 	get isOpen() {
-		return Boolean(this.popover?.isConnected);
+		return Boolean(this.popover?.isConnected && isPopoverOpen(this.popover));
 	}
 
 	toggle() {
@@ -198,17 +212,18 @@ export class DatePicker {
 	_handleTriggerClick(e: MouseEvent) {
 		e.preventDefault();
 		e.stopPropagation();
+		if (this._toggleGuard.shouldSuppressOpen()) return;
 		this.toggle();
 	}
 
-	_handleDocPointerDown(e: Event) {
-		const target = e.target as Node | null;
-		if (!target) return;
-		if (this.popover?.contains(target) || this.trigger.contains(target)) return;
-		this.close();
+	_handlePopoverToggle(e: Event) {
+		if ((e as ToggleEvent).newState !== "closed") return;
+		if (this.popover) {
+			this.close();
+		}
 	}
 
-	_handleDocKeydown(e: KeyboardEvent) {
+	_handlePopoverKeydown(e: KeyboardEvent) {
 		if (e.key !== "Escape" || !this.isOpen) return;
 		e.preventDefault();
 		e.stopPropagation();
@@ -229,6 +244,7 @@ export class DatePicker {
 
 		const popover = document.createElement("div");
 		popover.className = STYLES.datePicker.popover;
+		popover.popover = "auto";
 		popover.setAttribute("role", "dialog");
 		popover.setAttribute("aria-label", "Choose date");
 		popover.dataset.role = "date-picker-popover";
@@ -238,11 +254,12 @@ export class DatePicker {
 		this.popover = popover;
 
 		this._renderPopover();
-		document.body.appendChild(popover);
+		overlayHostFor(this.trigger).appendChild(popover);
+		popover.addEventListener("toggle", this._onPopoverToggle);
+		popover.addEventListener("keydown", this._onPopoverKeydown);
+		showPopover(popover, this.trigger);
 		this.trigger.setAttribute("aria-expanded", "true");
 
-		document.addEventListener("pointerdown", this._onDocPointerDown, true);
-		document.addEventListener("keydown", this._onDocKeydown, true);
 		document.addEventListener("lp:close-date-picker", this._onExternalClose);
 
 		const anchor =
@@ -279,13 +296,18 @@ export class DatePicker {
 
 	close(returnFocus = false) {
 		if (activePicker === this) activePicker = null;
+		this._toggleGuard.reset();
 		this.cleanupPosition?.();
 		this.cleanupPosition = null;
-		this.popover?.remove();
+		const popover = this.popover;
 		this.popover = null;
+		if (popover) {
+			popover.removeEventListener("toggle", this._onPopoverToggle);
+			popover.removeEventListener("keydown", this._onPopoverKeydown);
+			hidePopover(popover);
+			popover.remove();
+		}
 		this.trigger.setAttribute("aria-expanded", "false");
-		document.removeEventListener("pointerdown", this._onDocPointerDown, true);
-		document.removeEventListener("keydown", this._onDocKeydown, true);
 		document.removeEventListener("lp:close-date-picker", this._onExternalClose);
 		if (returnFocus && this.trigger.isConnected) {
 			this.trigger.focus({ preventScroll: true });

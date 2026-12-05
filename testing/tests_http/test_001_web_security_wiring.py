@@ -1466,4 +1466,10 @@ def test_offline_indicator_and_api_key_modal_use_accessible_markup():
         / "pages"
         / "info.html"
     ).read_text(encoding="utf-8")
-    assert 'id="modal-content"\n                         role="dialog"\n                         aria-modal="true"' in info_template
+    assert (
+        '<dialog id="modal"\n'
+        '                          closedby="any"\n'
+        '                          data-kind="user"\n'
+        '                          aria-labelledby="api-key-confirmation-title"'
+        in info_template
+    )

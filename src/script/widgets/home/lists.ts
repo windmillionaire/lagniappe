@@ -569,9 +569,6 @@ export class ToolReportList extends BaseList {
 			this._deleteModal?.destroy();
 			const modal = new Modal(this.view, trigger);
 			this._deleteModal = modal;
-			content.setAttribute("role", "dialog");
-			content.setAttribute("aria-modal", "true");
-			content.setAttribute("aria-labelledby", "report-delete-title");
 			const noun = keys.length === 1 ? "proposal" : "proposals";
 			description.textContent = `Delete ${keys.length} executed ${noun}? Their reports, undo history, and report-only uploads will be deleted. Pages, tasks, and other workspace changes will remain.`;
 			confirmLabel.textContent = `Delete ${keys.length} ${noun}`;

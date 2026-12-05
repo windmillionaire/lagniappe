@@ -111,7 +111,7 @@ export class Notifications {
 			},
 			placement: "bottom-end",
 			styles: {
-				panel: `${STYLES.dropdown.panel} mt-2 w-80 max-w-[calc(100vw-1rem)] sm:w-96`,
+				panel: `${STYLES.dropdown.panel} w-80 max-w-[calc(100vw-1rem)] sm:w-96`,
 			},
 		});
 		this._updateCount();

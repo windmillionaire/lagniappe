@@ -243,9 +243,16 @@ editor retains its draft for retry. Settlement cannot close a newer editor or
 move its focus; removed rows and destroyed widgets reject late UI publication.
 Opening the column-visibility picker continues to preserve Quick Edit.
 
-Body portals are owned by exact instance references, never rediscovered by a
-global ID during teardown. `Modal.remove()` detaches a reusable modal instance;
-`destroy()` permanently rejects late attachment. `OfflineModal` stores one
-trigger callback so enable/disable/destroy are idempotent. Core and standalone
-Builder views retain their SearchBox and modal services, and destroy any manager
-whose initialization finishes after its view is gone.
+Top-layer overlays are owned by exact instance references, never rediscovered by
+a global ID during teardown. Modals render as native `<dialog id="modal" closedby="any">`
+elements via `showModal()` (with a Safari `closedBy` backdrop fallback and pure-CSS
+scroll containment); `Modal.remove()` detaches a reusable modal instance, while
+`destroy()` permanently rejects late attachment. Floating overlays use the native
+Popover API (`popover="auto"` for light-dismiss menus, `NavMenu`, `FilterBar`,
+`TableVisibility`, `EmbeddedTableVisibility`, `DatePicker`, and `Dropdown`;
+`popover="manual"` for text-input `Combobox` and editor `LinkPopover`/`Mention`
+overlays) mounted into `overlayHostFor(anchor)` (`[popover]:popover-open` →
+`dialog[open]` → `document.body`) so nested overlays stay interactive and stack in
+top-layer order. `OfflineModal` stores one trigger callback so enable/disable/destroy
+are idempotent. Core and standalone Builder views retain their SearchBox and modal
+services, and destroy any manager whose initialization finishes after its view is gone.

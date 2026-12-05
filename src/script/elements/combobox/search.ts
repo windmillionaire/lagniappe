@@ -33,7 +33,7 @@ export class SearchBox extends RemoteQueryCombobox {
 	}
 
 	init() {
-		this.styles.panel = `${STYLES.dropdown.panel} right-0 w-64 sm:w-96 mt-2`;
+		this.styles.panel = `${STYLES.dropdown.panel} w-64 sm:w-96`;
 		super.init();
 		this.clearButton?.addEventListener("click", this._clearClick);
 		this._syncClearButton();
