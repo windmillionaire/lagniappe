@@ -1,7 +1,7 @@
 # Testing Writing Tests
 
-For native Node cases, shared fixtures, and the step-by-step migration recipe,
-see [TESTING_JAVASCRIPT.md](TESTING_JAVASCRIPT.md).
+For native Node cases, shared fixtures, and troubleshooting, see
+[TESTING_JAVASCRIPT.md](TESTING_JAVASCRIPT.md).
 
 Use this guide when adding, reshaping, or reviewing tests.
 Commands and suite setup live in [TESTING.md](TESTING.md).

@@ -30,8 +30,9 @@ is an optional mode described in [INFRA_EXPERIMENTS.md](INFRA_EXPERIMENTS.md).
 | [AI_CONTEXT.md](AI_CONTEXT.md) | Context assembly, prompt inputs, tool schemas, and privacy boundaries. |
 | [AI_WORKFLOWS.md](AI_WORKFLOWS.md) | Autofill, summarize, create, organize, and form-generation workflows. |
 | [AI_EMAIL.md](AI_EMAIL.md) | Inbound email webhooks, attachment retrieval, reports, review, and feedback. |
-| [AI_EXTERNAL_API.md](AI_EXTERNAL_API.md) | REST API keys, the remote MCP service, and permission-bounded external plans. |
-| [EXTERNAL_AI_IMPLEMENTATION.md](EXTERNAL_AI_IMPLEMENTATION.md) | API-to-skill-to-MCP development history, trial findings and the retained design. |
+| [AI_EXTERNAL_API.md](AI_EXTERNAL_API.md) | REST API policy, security model, workflow, proposals, and code ownership. |
+| [AI_EXTERNAL_API_MCP.md](AI_EXTERNAL_API_MCP.md) | Remote MCP adapter tools, file transfers, artifacts, and schema/document actions. |
+| [AI_EXTERNAL_API_EXAMPLES.md](AI_EXTERNAL_API_EXAMPLES.md) | End-to-end cURL and Python client examples for the external API. |
 
 ## Backend
 
@@ -86,6 +87,8 @@ is an optional mode described in [INFRA_EXPERIMENTS.md](INFRA_EXPERIMENTS.md).
 | [INFRA_CONFIG.md](INFRA_CONFIG.md) | Configuration sources, validation, secrets, browser protocol, and runtime access. |
 | [INFRA_SETUP.md](INFRA_SETUP.md) | Installer phases, focused commands, reruns, and setup ownership. |
 | [INFRA_EXPERIMENTS.md](INFRA_EXPERIMENTS.md) | Optional experiments mode, admin agent execution, measurement coverage, and installation-local notebooks. |
+| [INFRA_CLOUD_OPERATOR.md](INFRA_CLOUD_OPERATOR.md) | Running an experiments installation and hosted tests from a private Cloud operator environment. |
+| [RELEASE_RUNBOOK.md](RELEASE_RUNBOOK.md) | Release branch preparation, frontend bundle pinning, hosted validation, and publishing. |
 | [INFRA_SETUP_CLOUD.md](INFRA_SETUP_CLOUD.md) | GCP, Identity Platform, OAuth, domains, email, Redis, and integrations. |
 | [INFRA_SETUP_DEVELOPMENT.md](INFRA_SETUP_DEVELOPMENT.md) | Local dependencies, environment, frontend, tests, and emulator assumptions. |
 | [INFRA_SETUP_RECOVERY.md](INFRA_SETUP_RECOVERY.md) | Recovery state, validation, repair, and safe reruns. |
@@ -101,9 +104,8 @@ is an optional mode described in [INFRA_EXPERIMENTS.md](INFRA_EXPERIMENTS.md).
 | Guide | Covers |
 | --- | --- |
 | [TESTING.md](TESTING.md) | Suites, commands, markers, strict checks, layout, and evidence. |
-| [TESTING_JAVASCRIPT.md](TESTING_JAVASCRIPT.md) | Native Node cases, pytest integration, fixtures, and legacy-test migration recipe. |
+| [TESTING_JAVASCRIPT.md](TESTING_JAVASCRIPT.md) | Native Node cases, pytest integration, fixtures, and troubleshooting. |
 | [TESTING_WRITING_TESTS.md](TESTING_WRITING_TESTS.md) | Test design and placement; read before adding or reshaping tests. |
-| [TESTING_AI_PROCESS.md](TESTING_AI_PROCESS.md) | Recorded live-model cases, paired before/after evaluation, scoring, and entry-point parity. |
 | [TESTING_SERVER.md](TESTING_SERVER.md) | Managed local server, seed packs, agent login, browser review, and teardown. |
 | [TESTING_HOSTED_E2E.md](TESTING_HOSTED_E2E.md) | Cloud Run test job, exact-source candidate, artifacts, evidence, and teardown. |
 | [TESTING_TEMPLATE_CONTRACTS.md](TESTING_TEMPLATE_CONTRACTS.md) | Macro, DOM, selector, and route evidence tracking. |

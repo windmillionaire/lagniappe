@@ -150,8 +150,17 @@ These instructions apply to the whole repository unless a more specific
   - `venv/bin/python run.py style-contracts --check` for styles, icons and test evidence.
   - `venv/bin/python run.py mutation-contracts --check` for entity mutations.
 
-- Update `documentation/` when changing commands, setup behavior, test layout,
-  or other workflows another developer/agent would need to know.
+- Update `documentation/` when changing architecture, commands, invariants,
+  ownership boundaries, setup behavior, or workflows another developer/agent
+  needs to know.
+- Keep documentation guides focused (~150–350 lines) and architectural:
+  document boundaries, ownership, invariants, failure modes, and change
+  checklists; let tests own UI copy, icon placement, CSS spacing, and one-off
+  bug regressions.
+- Describe what is true today in live reference guides rather than appending
+  migration or retired-feature notes (keep history in `documentation/releases/`
+  or dedicated history docs). Split guides that grow past ~450 lines, remove
+  guides for retired workflows, and keep `documentation/OVERVIEW.md` in sync.
 - Prefer updating an existing focused doc over creating a new one unless the
   topic clearly needs its own page.
 
