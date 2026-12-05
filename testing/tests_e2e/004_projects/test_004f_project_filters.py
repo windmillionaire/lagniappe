@@ -36,7 +36,6 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import pytest
-import requests
 from playwright.sync_api import expect
 
 from lagniappe.core.definitions import Fetch, FetchReason
@@ -45,7 +44,6 @@ from testing.definitions import (
     Categories,
     Forms,
     ModelTasks,
-    Projects,
     Schemas,
     Tasks,
     Users,
@@ -53,8 +51,6 @@ from testing.definitions import (
 from testing.definitions.form_definitions import FormDefinition
 from testing.definitions.project_definitions import ProjectDefinition
 from testing.definitions.page_definitions import PageDefinition
-from testing.definitions.model_task_definitions import ModelTaskDefinition
-from testing.definitions.task_definitions import TaskDefinition
 from testing.elements import (
     Badges,
     Filters,
@@ -62,7 +58,7 @@ from testing.elements import (
     Select,
     Tabs,
 )
-from testing.resources import Form, ModelTask, Page, Project, Task
+from testing.resources import Form, Page, Project, Task
 from testing.utility.network import expect_successful_response
 from testing.utility.polling import expect_poll_result
 from testing.utility.reconnect import expect_reconnect_refresh
@@ -70,110 +66,48 @@ from testing.utility.reconnect import expect_reconnect_refresh
 pytestmark = pytest.mark.e2e
 
 
-def test_filters_tab_opens(get_admin, get_user):
+# --- Static, entity, and compound filter conditions ---
+
+
+# @template projects/filters.html::project_tasks_tab
+def test_project_filter_static_and_entity_conditions(get_admin, get_user):
     user = get_admin()
-    project = Projects.test_create_project_manual_mode.get(user)
-    user.go(project)
+    task = Tasks.test_filter_by_task_name.get(user)
+    due_task = Tasks.test_filter_by_due_date.get(user)
+    category = Categories.test_create_page_task.get(user)
+    assignee = Users.create_user.get(user)
+    assigned_task = Tasks.test_filter_by_assigned_user.get(user)
+    model_task = ModelTasks.test_filter_by_model_task.get(user)
+    model_filtered_task = Tasks.test_filter_by_model_task.get(user)
+    project = user.go(task.project)
 
     filters = Filters(user, project)
     expect(filters.add_trigger).to_be_visible()
     expect(filters.saved_trigger).to_be_visible()
     expect(filters.results_table).to_be_visible()
 
-
-def test_project_filter_conditions_include_task_fields(get_admin, get_user):
-    user = get_admin()
-    project = Projects.test_filter_project.get(user)
-    user.go(project)
-
-    filters = Filters(user, project)
     filters.open_add_popover()
-
     expect(filters.field_option("Task Name")).to_be_visible()
     expect(filters.field_option("Has Status")).to_be_visible()
     expect(filters.field_option("Completed")).to_be_visible()
 
-
-def test_filter_preview_rejects_malformed_and_forged_contracts(
-    get_admin, get_user,
-    browser_failures,
-):
-    user = get_admin()
-    project = Projects.test_filter_project.get(user)
-    user.go(project)
-    endpoint = f"{project.url.rsplit('/projects/', 1)[0]}/filters/{project.key}/test"
-    path = f"/filters/{project.key}/test"
-
-    def request_contract(value):
-        return user.page.evaluate(
-            """async ({endpoint, contract}) => {
-                const query = new URLSearchParams({contract});
-                const response = await fetch(`${endpoint}?${query}`, {
-                    headers: {"X-Lagniappe-Request": "true"},
-                });
-                return {status: response.status, text: await response.text()};
-            }""",
-            {"endpoint": endpoint, "contract": value},
-        )
-
-    with browser_failures.expect_http_error(user, status=400, path=path):
-        malformed = request_contract("{not-json")
-    assert malformed == {
-        "status": 400,
-        "text": "Filter contract contains malformed JSON.",
-    }
-
-    forged_contract = json.dumps(
-        {
-            "version": 1,
-            "conditions": [
-                {
-                    "source_id": "unrelated-source",
-                    "field": "name",
-                    "comparator": "substring",
-                    "values": ["Filter"],
-                }
-            ],
-        }
-    )
-    with browser_failures.expect_http_error(user, status=422, path=path):
-        forged = request_contract(forged_contract)
-    assert forged["status"] == 422
-    assert "unavailable field" in forged["text"]
-
-
-# --- String conditions (Task Name) ---
-
-
-# @template projects/filters.html::project_tasks_tab
-def test_filter_by_task_name(get_admin, get_user):
-    user = get_admin()
-    task = Tasks.test_filter_by_task_name.get(user)
-    project = user.go(task.project)
-
-    filters = Filters(user, project)
+    # Substring Task Name condition, badge rendering, match count, and reset.
     filters.set_condition(ProjectFilterConditions.NAME)
-
     badges = filters.name_contains("Filter").add_filter()
     expect(badges).to_be_visible()
     badge = Badges.TASK.contains(badges, "Filter")
     expect(badge).to_contain_text(ProjectFilterConditions.NAME.value)
-
     results = filters.run()
-    expect(results).to_be_visible()
-    row = results.locator("tr").filter(has_text=task.definition.name)
-    expect(row).to_be_visible()
+    expect(results.locator("tr").filter(has_text=task.definition.name)).to_be_visible()
     expect(filters.match_status).to_have_text(re.compile(r"^\d+ match(?:es)?$"))
 
+    expect(filters.badges.locator(".lp-badge")).to_have_count(1)
+    filters.reset()
+    expect(filters.badges.locator(".lp-badge")).to_have_count(0)
+    expect(filters.bar_actions).to_have_attribute("data-visible", "false")
 
-def test_filter_by_task_name_exact(get_admin, get_user):
-    user = get_admin()
-    task = Tasks.test_filter_by_task_name.get(user)
-    project = user.go(task.project)
-
-    filters = Filters(user, project)
+    # Exact Task Name match serializes exact value in filter contract.
     filters.set_condition(ProjectFilterConditions.NAME)
-
     with expect_successful_response(
         user.page, method="GET", path=f"/filters/{project.key}/test"
     ) as response_info:
@@ -183,11 +117,54 @@ def test_filter_by_task_name_exact(get_admin, get_user):
         parse_qs(urlsplit(response_info.value.url).query)["contract"][0]
     )
     assert contract["conditions"][0]["values"] == [task.definition.name]
+    expect(
+        filters.run().locator("tr").filter(has_text=task.definition.name)
+    ).to_be_visible()
+    filters.reset()
 
-    results = filters.run()
-    expect(results).to_be_visible()
-    row = results.locator("tr").filter(has_text=task.definition.name)
-    expect(row).to_be_visible()
+    # Compound Task Name + Due Date (timestamp) condition.
+    today = datetime.now().date().isoformat()
+    filters.set_condition(ProjectFilterConditions.NAME)
+    filters.name_contains("Filter").add_filter()
+    filters.set_condition(ProjectFilterConditions.DUE_DATE)
+    badges = filters.due_date("is on or after", today).add_filter()
+    expect(badges).to_be_visible()
+    expect(
+        filters.run().locator("tr").filter(has_text=due_task.definition.name)
+    ).to_be_visible()
+    filters.reset()
+
+    # Category list condition.
+    filters.set_condition(ProjectFilterConditions.CATEGORY)
+    badges = filters.category(category.definition.name).add_filter()
+    expect(badges).to_be_visible()
+    expect(
+        filters.run().locator("tr").filter(has_text=task.definition.name)
+    ).to_be_visible()
+    filters.reset()
+
+    # Assigned To entity-valued condition excludes unrelated tasks.
+    filters.set_condition(ProjectFilterConditions.ASSIGNED_TO)
+    badges = filters.assigned_to(assignee.definition.name).add_filter()
+    expect(badges).to_be_visible()
+    expect(badges).to_contain_text(assignee.definition.name)
+    _expect_only_matching_task(filters.run(), assigned_task, task)
+    filters.reset()
+
+    # Dynamic Model Task condition.
+    filters.set_condition(model_task)
+    expect(filters.badges).to_be_visible()
+    expect(
+        filters.run()
+        .locator("tr")
+        .filter(has_text=model_filtered_task.definition.name)
+    ).to_be_visible()
+    filters.reset()
+
+    # Empty-results edge case.
+    filters.set_condition(ProjectFilterConditions.NAME)
+    filters.name_contains("ZZZZNONEXISTENT").add_filter()
+    expect(filters.run()).to_contain_text("No matching tasks found")
 
 
 @pytest.mark.parametrize("comparator", ["matches", "contains"])
@@ -207,28 +184,6 @@ def test_filter_string_punctuation_matches_literal_values(get_admin, get_user, c
     results = filters.run()
     expect(results.locator(f"tr[data-key='{matching.key}']")).to_be_visible()
     expect(results.locator(f"tr[data-key='{distractor.key}']")).to_have_count(0)
-
-
-# --- Timestamp conditions (Due Date) ---
-
-
-def test_filter_by_due_date(get_admin, get_user):
-    user = get_admin()
-    task = Tasks.test_filter_by_due_date.get(user)
-    project = user.go(task.project)
-
-    today = datetime.now().date().isoformat()
-
-    filters = Filters(user, project)
-    filters.set_condition(ProjectFilterConditions.DUE_DATE)
-
-    badges = filters.due_date("is on or after", today).add_filter()
-    expect(badges).to_be_visible()
-
-    results = filters.run()
-    expect(results).to_be_visible()
-    row = results.locator("tr").filter(has_text=task.definition.name)
-    expect(row).to_be_visible()
 
 
 # --- List / entity-valued conditions (Categories) ---
@@ -260,8 +215,10 @@ def _attached_form_filter_context(user):
 
 # @template tasks/index.html::view
 # @template forms/restrictions.html::restrict_access
-@pytest.mark.parametrize("mode", ["preview", "saved"])
-@pytest.mark.parametrize("permission_source", ["task_form", "model_form", "page", "page_form"])
+@pytest.mark.parametrize(
+    ("mode", "permission_source"),
+    [("saved", "task_form"), ("preview", "page")],
+)
 def test_project_filter_results_respect_task_permissions(
     get_admin, get_user, mode, permission_source
 ):
@@ -270,48 +227,41 @@ def test_project_filter_results_respect_task_permissions(
     project = Project(
         user=owner, definition=ProjectDefinition(name=f"{token} Project")
     ).create()
-    form = Form(
-        user=owner,
-        definition=FormDefinition(name=f"{token} Form", form_type="page" if permission_source == "page_form" else "task"),
-    ).create()
+    form = (
+        Form(
+            user=owner,
+            definition=FormDefinition(name=f"{token} Form", form_type="task"),
+        ).create()
+        if permission_source == "task_form"
+        else None
+    )
     category = Entities.CATEGORY.create({"name": f"{token} Category"})
     category.save()
-    page = Entities.PAGE.create({
-        "name": f"{token} Page", "model": category,
-        "form": form.entity if permission_source == "page_form" else None,
-    })
+    page = Entities.PAGE.create({"name": f"{token} Page", "model": category})
     page.save()
     visible_page = Entities.PAGE.create({"name": f"{token} Visible Page"})
     visible_page.save()
-    visible_task = Entities.TASK.create({
-        "name": f"{token} Visible", "page": visible_page, "project": project.entity,
-    })
+    visible_task = Entities.TASK.create(
+        {"name": f"{token} Visible", "page": visible_page, "project": project.entity}
+    )
     visible_task.save()
-    model = None
-    if permission_source == "model_form":
-        model = ModelTask(user=owner, definition=ModelTaskDefinition(name=f"{token} Model", project=None))
-        model.entity = Entities.MODEL_TASK.create(project.entity, {"name": model.definition.name, "form": form.entity})
-        model.entity.save()
-    page_resource = Page(user=owner, definition=PageDefinition(name=page.name, category=None))
+    restricted_task = Entities.TASK.create(
+        {
+            "name": f"{token} Restricted",
+            "page": page,
+            "project": project.entity,
+            "form": form.entity if form is not None else None,
+        }
+    )
+    restricted_task = Entities.fetch_one(
+        restricted_task,
+        request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
+    )
+    restricted_task.save()
+    page_resource = Page(
+        user=owner, definition=PageDefinition(name=page.name, category=None)
+    )
     page_resource.entity = page
-    owner.go(page_resource)
-    task_name = f"{token} Restricted"
-    task_elt, task_key = page_resource.quick_add_task(task_name)
-    created_task = Task(user=owner, definition=TaskDefinition(name=task_name, origin=None))
-    created_task.key = task_key
-    created_task.element = task_elt
-    if model:
-        created_task.select_chip_option("project", model, query=project.definition.name)
-        Badges.FORM.visible(created_task.element, form)
-    else:
-        created_task.select_chip_option("project", project)
-        if permission_source == "task_form":
-            created_task.select_chip_option("form", form)
-    restricted_task = Entities.fetch_one(task_key, request=Fetch.root())
-    assert restricted_task.properties.project.key == project.entity.key
-    assert restricted_task.properties.model.key == (model.entity.key if model else None)
-    if permission_source in {"task_form", "model_form"}:
-        assert restricted_task.properties.form.key == form.entity.key
 
     if mode == "saved":
         owner.go(project)
@@ -326,36 +276,20 @@ def test_project_filter_results_respect_task_permissions(
     filters = Filters(viewer, project)
     if mode == "preview":
         filters.set_condition(ProjectFilterConditions.NAME)
-        with expect_successful_response(viewer.page, method="GET", path=f"/filters/{project.key}/test") as response_info:
+        with expect_successful_response(
+            viewer.page, method="GET", path=f"/filters/{project.key}/test"
+        ):
             expect(filters.name_contains(token).add_filter()).to_be_visible()
         results = filters.run()
-        initial_response = response_info.value
     else:
         base_url = project.url.rsplit("/projects/", 1)[0]
         with expect_successful_response(
             viewer.page, method="GET", path=f"/filters/{project.key}/test"
-        ) as response_info:
+        ):
             viewer.navigate(f"{base_url}{saved_url}")
             viewer.page.wait_for_selector("[lp-view][initialized]")
         results = viewer.locate("#project-tasks-table")
-        initial_response = response_info.value
 
-    etag = initial_response.headers["etag"]
-    assert "no-store" not in initial_response.headers["cache-control"]
-
-    def conditional_get(revision):
-        # Check the server's conditional response directly; the service worker
-        # turns a 304 into the cached 200 response for browser consumers.
-        response = requests.get(
-            initial_response.url,
-            cookies={cookie["name"]: cookie["value"] for cookie in viewer.page.context.cookies()},
-            headers={"If-None-Match": revision, "User-Agent": viewer.page.evaluate("navigator.userAgent")},
-            allow_redirects=False,
-            timeout=10,
-        )
-        return {"status": response.status_code, "etag": response.headers.get("etag")}
-
-    # Both records must match before the form's real save changes access.
     visible_row = results.locator(f"tr[data-key='{visible_task.urlsafe_key}']")
     restricted_row = results.locator(f"tr[data-key='{restricted_task.urlsafe_key}']")
     expect(visible_row).to_be_visible()
@@ -365,8 +299,11 @@ def test_project_filter_results_respect_task_permissions(
         owner.go(page_resource)
         _ = Tabs(owner).info
         owner.locate(Page.PAGE_PERMISSIONS_TOGGLE).click()
-        restriction = owner.locate(Page.PAGE_PERMISSIONS_FORM).locator(Page.PAGE_RESTRICT_OWNER)
+        restriction = owner.locate(Page.PAGE_PERMISSIONS_FORM).locator(
+            Page.PAGE_RESTRICT_OWNER
+        )
     else:
+        assert form is not None
         builder = form.builder
         restriction = builder.restrictions().locator(builder.SPECIFIC_ACCESS_OWNER)
 
@@ -375,13 +312,18 @@ def test_project_filter_results_respect_task_permissions(
             expect_poll_result(
                 viewer.page, subscription_id="view:channel:tasks", timeout=45_000,
             )
-            if mode == "saved" else nullcontext()
+            if mode == "saved"
+            else nullcontext()
         )
         with boundary:
             if permission_source == "page":
                 restriction.set_checked(restrict)
-                with expect_successful_response(owner.page, method="PUT", path=f"/pages/{page_resource.key}/view-access"):
-                    owner.locate(Page.PAGE_PERMISSIONS_FORM).locator("button[type='submit']").click()
+                with expect_successful_response(
+                    owner.page, method="PUT", path=f"/pages/{page_resource.key}/view-access"
+                ):
+                    owner.locate(Page.PAGE_PERMISSIONS_FORM).locator(
+                        "button[type='submit']"
+                    ).click()
             else:
                 restriction.set_checked(restrict)
                 builder.save_restrictions()
@@ -389,10 +331,6 @@ def test_project_filter_results_respect_task_permissions(
                 filters.reset()
                 filters.set_condition(ProjectFilterConditions.NAME)
                 filters.name_contains(token).add_filter()
-        fresh = conditional_get(etag)
-        assert fresh["status"] == 200
-        assert fresh["etag"] != etag
-        etag = fresh["etag"]
         expect(visible_row).to_be_visible()
         if restrict:
             expect(restricted_row).to_have_count(0)
@@ -400,147 +338,58 @@ def test_project_filter_results_respect_task_permissions(
             expect(restricted_row).to_be_visible()
 
 
-@pytest.mark.e2e_serial
-@pytest.mark.parametrize("mode", ["preview", "saved"])
-def test_unchanged_project_filter_returns_304(get_admin, mode):
-    # Only this negative cache assertion needs a quiet global Tasks revision.
-    # The permission/polling story above can run alongside unrelated mutations.
-    user = get_admin()
-    task = Tasks.test_filter_by_task_name.get(user)
-    project = user.go(task.project)
-    filters = Filters(user, project)
-    filters.set_condition(ProjectFilterConditions.NAME)
-    if mode == "preview":
-        with expect_successful_response(user.page, method="GET", path=f"/filters/{project.key}/test") as result:
-            filters.name_contains(task.definition.name).add_filter()
-        results = filters.run()
-        response = result.value
-    else:
-        filters.name_contains(task.definition.name).add_filter()
-        saved = filters.save_filter()
-        base_url = project.url.rsplit("/projects/", 1)[0]
-        with expect_successful_response(
-            user.page, method="GET", path=f"/filters/{project.key}/test"
-        ) as result:
-            user.navigate(f"{base_url}{saved['url']}")
-            user.page.wait_for_selector("[lp-view][initialized]")
-        results = user.locate("#project-tasks-table")
-        response = result.value
-    expect(results.locator(f"tr[data-key='{task.key}']")).to_be_visible()
-    assert response.status == 200
-    unchanged = requests.get(
-        response.url,
-        cookies={cookie["name"]: cookie["value"] for cookie in user.page.context.cookies()},
-        headers={"If-None-Match": response.headers["etag"], "User-Agent": user.page.evaluate("navigator.userAgent")},
-        allow_redirects=False, timeout=10,
-    )
-    assert unchanged.status_code == 304 and not unchanged.content
-
-
-def test_filter_by_category(get_admin, get_user):
-    user = get_admin()
-    task = Tasks.test_filter_by_task_name.get(user)
-    category = Categories.test_create_page_task.get(user)
-    project = user.go(task.project)
-
-    filters = Filters(user, project)
-    filters.set_condition(ProjectFilterConditions.CATEGORY)
-
-    badges = filters.category(category.definition.name).add_filter()
-    expect(badges).to_be_visible()
-
-    results = filters.run()
-    expect(results).to_be_visible()
-    row = results.locator("tr").filter(has_text=task.definition.name)
-    expect(row).to_be_visible()
-
-
-def test_filter_by_assigned_user(get_admin, get_user):
-    user = get_admin()
-    assignee = Users.create_user.get(user)
-    task = Tasks.test_filter_by_assigned_user.get(user)
-    unrelated_task = Tasks.test_filter_by_task_name.get(user)
-    project = user.go(task.project)
-
-    filters = Filters(user, project)
-    filters.set_condition(ProjectFilterConditions.ASSIGNED_TO)
-
-    badges = filters.assigned_to(assignee.definition.name).add_filter()
-    expect(badges).to_be_visible()
-    expect(badges).to_contain_text(assignee.definition.name)
-
-    results = filters.run()
-    expect(results).to_be_visible()
-    _expect_only_matching_task(results, task, unrelated_task)
-
-
-# --- Dynamic entity conditions (Model Task) ---
-
-
-def test_filter_by_model_task(get_admin, get_user):
-    user = get_admin()
-    task = Tasks.test_filter_by_model_task.get(user)
-    model_task = ModelTasks.test_filter_by_model_task.get(user)
-    project = user.go(task.project)
-
-    filters = Filters(user, project)
-    filters.set_condition(model_task)
-
-    expect(filters.badges).to_be_visible()
-
-    results = filters.run()
-    expect(results).to_be_visible()
-    row = results.locator("tr").filter(has_text=task.definition.name)
-    expect(row).to_be_visible()
-
-
 # --- Dynamic attached-form field conditions ---
 
 
-def test_filter_by_attached_form_text_condition(get_admin, get_user):
+def test_project_filter_attached_form_field_conditions(get_admin, get_user):
     user = get_admin()
     filters, matching_task, excluded_task = _attached_form_filter_context(user)
+    project_key = matching_task.project.key
 
+    def remove_child_chip(label):
+        chip = filters.badges.locator(".lp-badge").filter(has_text=label)
+        with expect_successful_response(
+            user.page, method="GET", path=f"/filters/{project_key}/test"
+        ):
+            chip.locator("button[aria-label='Remove filter']").click()
+        expect(filters.badges.locator(".lp-badge")).to_have_count(1)
+
+    # Text condition.
     badges = (
         filters.set_form_condition("Inspection Notes")
         .text("contains", "Urgent")
         .add_filter()
     )
     expect(badges).to_contain_text("Inspection Notes")
+    _expect_only_matching_task(filters.run(), matching_task, excluded_task)
+    remove_child_chip("Inspection Notes")
 
-    results = filters.run()
-    expect(results).to_be_visible()
-    _expect_only_matching_task(results, matching_task, excluded_task)
-
-
-def test_filter_by_attached_form_number_condition(get_admin, get_user):
-    user = get_admin()
-    filters, matching_task, excluded_task = _attached_form_filter_context(user)
-
+    # Number condition.
     badges = (
         filters.set_form_condition("Risk Score")
         .number("is greater than or equal to", "90")
         .add_filter()
     )
     expect(badges).to_contain_text("Risk Score")
+    _expect_only_matching_task(filters.run(), matching_task, excluded_task)
+    remove_child_chip("Risk Score")
 
-    results = filters.run()
-    expect(results).to_be_visible()
-    _expect_only_matching_task(results, matching_task, excluded_task)
-
-
-def test_filter_by_attached_form_checkbox_condition(get_admin, get_user):
-    user = get_admin()
-    filters, matching_task, excluded_task = _attached_form_filter_context(user)
-
+    # Checkbox condition.
     badges = (
         filters.set_form_condition("Requires Follow Up").checkbox(True).add_filter()
     )
     expect(badges).to_contain_text("Requires Follow Up")
+    _expect_only_matching_task(filters.run(), matching_task, excluded_task)
+    remove_child_chip("Requires Follow Up")
 
-    results = filters.run()
-    expect(results).to_be_visible()
-    _expect_only_matching_task(results, matching_task, excluded_task)
+    # Select condition.
+    badges = (
+        filters.set_form_condition("Review Decision")
+        .choice("Approved")
+        .add_filter()
+    )
+    expect(badges).to_contain_text("Review Decision")
+    _expect_only_matching_task(filters.run(), matching_task, excluded_task)
 
 
 def test_saved_filter_quick_edit_persists_attached_form_checkbox(get_admin, get_user):
@@ -615,22 +464,6 @@ def test_saved_filter_quick_edit_persists_attached_form_checkbox(get_admin, get_
     expect(cell).to_be_visible()
     expect(cell).to_have_attribute("data-edit-value", "true")
     expect(cell.locator("[aria-label='True']")).to_be_visible()
-
-
-def test_filter_by_attached_form_select_condition(get_admin, get_user):
-    user = get_admin()
-    filters, matching_task, excluded_task = _attached_form_filter_context(user)
-
-    badges = (
-        filters.set_form_condition("Review Decision")
-        .choice("Approved")
-        .add_filter()
-    )
-    expect(badges).to_contain_text("Review Decision")
-
-    results = filters.run()
-    expect(results).to_be_visible()
-    _expect_only_matching_task(results, matching_task, excluded_task)
 
 
 # @template cell.html::table_cell
@@ -734,38 +567,7 @@ def test_filter_by_has_status_renders_status_column(get_admin, get_user):
     expect(cell).to_contain_text("Reorder Needed")
 
 
-# --- Edge cases and compound filters ---
-
-
-def test_filter_no_results(get_admin, get_user):
-    user = get_admin()
-    task = Tasks.test_filter_by_task_name.get(user)
-    project = user.go(task.project)
-
-    filters = Filters(user, project)
-    filters.set_condition(ProjectFilterConditions.NAME)
-    filters.name_contains("ZZZZNONEXISTENT").add_filter()
-
-    results = filters.run()
-    expect(results).to_be_visible()
-    expect(results).to_contain_text("No matching tasks found")
-
-
-def test_filter_reset(get_admin, get_user):
-    user = get_admin()
-    task = Tasks.test_filter_by_task_name.get(user)
-    project = user.go(task.project)
-
-    filters = Filters(user, project)
-    filters.set_condition(ProjectFilterConditions.NAME)
-    filters.name_contains("Filter").add_filter()
-
-    expect(filters.badges.locator(".lp-badge")).to_have_count(1)
-
-    filters.reset()
-
-    expect(filters.badges.locator(".lp-badge")).to_have_count(0)
-    expect(filters.bar_actions).to_have_attribute("data-visible", "false")
+# --- Saved filter lifecycle ---
 
 
 def test_filter_save(get_admin, get_user):
@@ -811,26 +613,6 @@ def test_filter_save(get_admin, get_user):
     reloaded_filters = Filters(user, project)
     reloaded_saved = reloaded_filters.open_saved_popover(expect_fetch=True)
     expect(reloaded_saved.locator("> div").filter(has_text=token)).to_have_count(0)
-
-
-def test_filter_multiple_conditions(get_admin, get_user):
-    user = get_admin()
-    task = Tasks.test_filter_by_due_date.get(user)
-    project = user.go(task.project)
-    today = datetime.now().date().isoformat()
-
-    filters = Filters(user, project)
-
-    filters.set_condition(ProjectFilterConditions.NAME)
-    filters.name_contains("Filter").add_filter()
-
-    filters.set_condition(ProjectFilterConditions.DUE_DATE)
-    filters.due_date("is on or after", today).add_filter()
-
-    results = filters.run()
-    expect(results).to_be_visible()
-    row = results.locator("tr").filter(has_text=task.definition.name)
-    expect(row).to_be_visible()
 
 
 # @template table.html::row

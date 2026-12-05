@@ -98,23 +98,7 @@ def test_page_task_add_due_date(get_admin, get_user):
     expect(assigned_user.locate(f"[data-key='{task.key}']")).to_be_visible()
 
 
-def test_page_task_remove_due_date(get_admin, get_user):
-    user = get_admin()
-    task = Tasks.test_page_task_remove_due_date.get(user)
-    user.go(task)
-
-    drawer = _open_schedule_drawer(task)
-    drawer.get_by_role("button", name="Clear").click()
-    _save_schedule(task, drawer)
-
-    expect(task.element.locator(DUE_DATE_BADGE)).not_to_be_attached()
-
-    user.reload()
-    task.wait_for_load()
-    expect(task.element.locator(DUE_DATE_BADGE)).not_to_be_attached()
-
-
-def test_page_task_due_today(get_admin, get_user):
+def test_page_task_due_today_and_clear_due_date(get_admin, get_user):
     user = get_admin()
     task = Tasks.test_page_task_due_today.get(user)
     user.go(task)
@@ -128,6 +112,16 @@ def test_page_task_due_today(get_admin, get_user):
     user.reload()
     task.wait_for_load()
     expect(task.element.locator(DUE_DATE_BADGE)).to_contain_text("Today")
+
+    drawer = _open_schedule_drawer(task)
+    drawer.get_by_role("button", name="Clear").click()
+    _save_schedule(task, drawer)
+
+    expect(task.element.locator(DUE_DATE_BADGE)).not_to_be_attached()
+
+    user.reload()
+    task.wait_for_load()
+    expect(task.element.locator(DUE_DATE_BADGE)).not_to_be_attached()
 
 
 def test_page_task_repeats_when_completed(get_admin, get_user):
@@ -161,7 +155,7 @@ def test_page_task_repeats_when_completed(get_admin, get_user):
     )
 
 
-def test_page_task_add_schedule(get_admin, get_user):
+def test_page_task_add_and_remove_weekly_schedule(get_admin, get_user):
     user = get_admin()
     task = Tasks.test_page_task_add_schedule.get(user)
     user.go(task)
@@ -173,14 +167,6 @@ def test_page_task_add_schedule(get_admin, get_user):
     user.reload()
     task.wait_for_load()
     expect(task.element.locator(SCHEDULE_BADGE)).to_contain_text("weekly")
-
-
-def test_page_task_remove_schedule(get_admin, get_user):
-    user = get_admin()
-    task = Tasks.test_page_task_remove_schedule.get(user)
-    user.go(task)
-
-    _add_weekly_schedule(task)
 
     drawer = _open_schedule_drawer(task)
     drawer.locator("input[name='scheduled']").uncheck()

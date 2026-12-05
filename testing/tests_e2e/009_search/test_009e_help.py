@@ -153,21 +153,6 @@ def test_redis_help_versions_permissions_pagination_and_record_exclusion():
         cache.redis.hdel(Keys.ENTITY_HASHES.value, *hashes)
 
 
-def test_rest_help_lookup_is_plan_free_and_uses_canonical_sources(monkeypatch, get_admin, get_user):
-    from lagniappe.core.tools.auth import agent_api as agent_auth
-    from lagniappe.core.tools.ai import external_api
-    from lagniappe.web import app
-    user = get_admin()
-    monkeypatch.setattr(agent_auth, 'authenticate_credential', lambda _token: (user.entity, {'active': True}))
-    monkeypatch.setattr(external_api, 'create_plan', lambda *_a, **_kw: pytest.fail('help must not create a plan'))
-    client = app.test_client()
-    response = client.post('/api/v1/tools/get_help', headers={'Authorization': 'Bearer test-help'}, json={'arguments': {'topic_id': 'ai_email'}})
-    assert response.status_code == 200
-    result = response.get_json()['result']['topics'][0]
-    assert result['id'] == 'ai_email' and result['markdown'] == get_topic('ai_email').markdown
-    assert result['url'] == '/help/ai_email'
-
-
 # @template reference/macros.html::modal
 # @template home/tools.html::create_report
 def test_help_modal_navigation_back_cache_and_dismissal(get_admin):

@@ -132,30 +132,20 @@ def test_tasks_table_columns(get_admin, get_user):
         if title:
             expect(header.locator("[data-role='title']")).to_have_text(title)
 
-def test_task_index_name_sort_ascending_reorders_rows(get_admin, get_user):
+def test_task_index_name_and_due_date_sorting_reorders_and_filters_rows(get_admin, get_user):
     user = get_admin()
     personal = Tasks.test_task_index_personal_today.get(user)
     page_active = Tasks.test_task_index_page_active.get(user)
     future = Tasks.test_task_index_due_future.get(user)
     user.go(SitePages.TASK_INDEX)
 
+    expect(_row_for(user, page_active)).to_be_visible()
     _select_sort(user, "name", "asc")
-
     _assert_visible_task_order(user, [future, page_active, personal])
 
-
-def test_task_index_due_date_sort_filters_to_dated_rows(get_admin, get_user):
-    user = get_admin()
-    today = Tasks.test_task_index_personal_today.get(user)
-    undated = Tasks.test_task_index_page_active.get(user)
-    future = Tasks.test_task_index_due_future.get(user)
-    user.go(SitePages.TASK_INDEX)
-
-    expect(_row_for(user, undated)).to_be_visible()
     _select_sort(user, "due_date", "asc")
-
-    expect(_row_for(user, undated)).not_to_be_visible()
-    _assert_visible_task_order(user, [today, future])
+    expect(_row_for(user, page_active)).not_to_be_visible()
+    _assert_visible_task_order(user, [personal, future])
 
 
 def test_task_index_title_link_opens_backing_page_task(get_admin, get_user):
@@ -227,7 +217,9 @@ def test_task_index_delete_task_from_row(get_admin, get_user):
     expect(user.locate(f"{TASK_ROW}[data-key='{task.key}']")).not_to_be_attached()
 
 
-def test_task_index_quick_edit_updates_editable_cell(get_admin, get_user):
+def test_task_index_quick_edit_updates_cell_and_preserves_edit_mode_across_columns(
+    get_admin, get_user
+):
     user = get_admin()
     task = Tasks.test_task_index_page_active.get(user)
     task_original_name = task.entity.name
@@ -235,7 +227,9 @@ def test_task_index_quick_edit_updates_editable_cell(get_admin, get_user):
         user.go(SitePages.TASK_INDEX)
 
         row = user.locate(f"{TASK_ROW}[data-key='{task.key}']")
+        completed = row.locator("td[data-column='completed']")
         expect(row).to_be_visible()
+        expect(completed).to_be_visible()
 
         edit_toggle = user.locate("button[lp-show='table:TableEditor']")
         expect(edit_toggle).to_be_visible()
@@ -243,6 +237,40 @@ def test_task_index_quick_edit_updates_editable_cell(get_admin, get_user):
 
         body = user.locate("#table tbody")
         expect(body).to_have_attribute("data-editing", "true")
+        expect(completed).to_be_visible()
+        expect(
+            completed.locator("input[type='checkbox'][name='completed']")
+        ).to_be_visible()
+        expect(user.locate("[data-role='table-edit-status']")).to_be_visible()
+
+        # Toggling another column in visibility popover keeps edit mode and completed column editable.
+        visibility_toggle = user.locate(
+            "button[lp-show='table:TableVisibility'][aria-label='Choose visible columns']"
+        )
+        visibility_toggle.click()
+        visibility = user.locate("[data-role='columns-popover']")
+        expect(visibility).to_be_visible()
+
+        completed_toggle = visibility.locator(
+            "input[type='checkbox'][name='completed']"
+        )
+        expect(completed_toggle).to_be_checked()
+
+        description_toggle = visibility.locator(
+            "input[type='checkbox'][name='description']"
+        )
+        description_toggle.set_checked(True)
+
+        expect(completed).to_be_visible()
+        expect(body).to_have_attribute("data-editing", "true")
+        expect(
+            completed.locator("input[type='checkbox'][name='completed']")
+        ).to_be_visible()
+
+        visibility_toggle.click()
+        expect(visibility).to_be_hidden()
+        expect(body).to_have_attribute("data-editing", "true")
+        expect(edit_toggle).to_have_attribute("data-editing", "true")
 
         cell = row.locator("td[data-column='name']")
         expect(cell).to_have_attribute("data-editable", "true")
@@ -261,6 +289,11 @@ def test_task_index_quick_edit_updates_editable_cell(get_admin, get_user):
         assert patch_response.value.ok, patch_response.value.text()
 
         expect(cell).to_contain_text(updated_name)
+
+        edit_toggle.click()
+        expect(body).to_have_attribute("data-editing", "false")
+        expect(completed).to_be_visible()
+        expect(user.locate("[data-role='table-edit-status']")).to_have_count(0)
 
         user.page.reload()
         expect(user.locate("[lp-view]")).to_have_attribute("initialized", "")
@@ -354,61 +387,6 @@ def test_task_index_quick_edit_background_save_preserves_newer_edit(get_admin, g
         restored.name = first_original_name
         restored.save()
         Entities.delete(second.entity)
-
-
-def test_task_index_quick_edit_keeps_revealed_completed_column_editable(get_admin, get_user):
-    user = get_admin()
-    task = Tasks.test_task_index_page_active.get(user)
-    user.go(SitePages.TASK_INDEX)
-
-    row = user.locate(f"{TASK_ROW}[data-key='{task.key}']")
-    completed = row.locator("td[data-column='completed']")
-    expect(row).to_be_visible()
-    expect(completed).to_be_visible()
-
-    edit_toggle = user.locate("button[lp-show='table:TableEditor']")
-    edit_toggle.click()
-
-    body = user.locate("#table tbody")
-    expect(body).to_have_attribute("data-editing", "true")
-    expect(completed).to_be_visible()
-    expect(
-        completed.locator("input[type='checkbox'][name='completed']")
-    ).to_be_visible()
-    expect(user.locate("[data-role='table-edit-status']")).to_be_visible()
-
-    visibility_toggle = user.locate(
-        "button[lp-show='table:TableVisibility'][aria-label='Choose visible columns']"
-    )
-    visibility_toggle.click()
-    visibility = user.locate("[data-role='columns-popover']")
-    expect(visibility).to_be_visible()
-
-    completed_toggle = visibility.locator(
-        "input[type='checkbox'][name='completed']"
-    )
-    expect(completed_toggle).to_be_checked()
-
-    description_toggle = visibility.locator(
-        "input[type='checkbox'][name='description']"
-    )
-    description_toggle.set_checked(True)
-
-    expect(completed).to_be_visible()
-    expect(body).to_have_attribute("data-editing", "true")
-    expect(
-        completed.locator("input[type='checkbox'][name='completed']")
-    ).to_be_visible()
-
-    visibility_toggle.click()
-    expect(visibility).to_be_hidden()
-    expect(body).to_have_attribute("data-editing", "true")
-    expect(edit_toggle).to_have_attribute("data-editing", "true")
-
-    edit_toggle.click()
-    expect(body).to_have_attribute("data-editing", "false")
-    expect(completed).to_be_visible()
-    expect(user.locate("[data-role='table-edit-status']")).to_have_count(0)
 
 
 def test_task_index_shows_delayed_loading_skeleton_when_rows_are_slow(get_admin, get_user):

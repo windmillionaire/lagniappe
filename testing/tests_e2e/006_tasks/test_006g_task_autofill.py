@@ -74,6 +74,8 @@ def test_autofill_start_snapshots_draft_and_stages_file_without_saving_them(get_
     field = form.locator(f"[name='{FIELD_ID}']")
     field.fill("Current unsaved answer")
     form.locator("[data-role='show-autofill']").click()
+    prompt = "Use the original staged evidence and leave unsupported fields unchanged."
+    form.locator("textarea[name='autofill-description']").fill(prompt)
     form.locator("input[name='autofill-file']").set_input_files({
         "name": "current-evidence.txt", "mimeType": "text/plain", "buffer": b"New original evidence, not a summary",
     })
@@ -82,11 +84,14 @@ def test_autofill_start_snapshots_draft_and_stages_file_without_saving_them(get_
     response = started.value.json()
     assert started.value.ok, response
     job = Entities.fetch_one(response["operation"], request=Fetch.direct())
+    assert job.parameters["user_context"] == prompt
+    assert job.parameters["snapshot"]["prompt"]["user_context"] == prompt
     assert job.parameters["snapshot"]["prompt"]["submission"][FIELD_ID] == "Current unsaved answer"
     stored = Entities.fetch_one(task.entity.key, request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS))
     assert FIELD_ID not in stored.properties.submission.value
     assert not stored.files
-    assert job.parameters["upload_record"]
+    upload_record = job.parameters["upload_record"]
+    assert upload_record
     expect(field).to_have_value("Current unsaved answer")
     expect(field).to_be_enabled()
     expect(form.locator("[data-role='submit-group']")).to_be_visible()
@@ -107,54 +112,31 @@ def test_autofill_start_snapshots_draft_and_stages_file_without_saving_them(get_
     stored = Entities.fetch_one(task.entity.key, request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS))
     assert FIELD_ID not in stored.properties.submission.value
     assert not stored.files
-    with user.page.expect_response("**/tasks/*/update") as saved_response:
-        form.locator("[data-role='submit-group'] button[type='submit']").click()
-    assert saved_response.value.ok, saved_response.value.text()
-    stored = Entities.fetch_one(task.entity.key, request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS))
-    assert stored.properties.submission.value[FIELD_ID] == "Edit while autofill runs"
-    assert not stored.files
 
-
-# @template pages/tasks.html::task_form
-def test_cancelled_autofill_retry_reuses_prompt_and_file_with_current_draft(get_admin, get_user):
-    user = get_admin()
-    page, task = _create_autofill_fixture(user)
-    user.go(page, query_params={"tab": "tasks"})
-    form = task.task_form
-    field = form.locator(f"[name='{FIELD_ID}']")
-    field.fill("First draft")
-    form.locator("[data-role='show-autofill']").click()
-    prompt = "Use the original staged evidence and leave unsupported fields unchanged."
-    form.locator("textarea[name='autofill-description']").fill(prompt)
-    form.locator("input[name='autofill-file']").set_input_files({
-        "name": "retry-evidence.txt", "mimeType": "text/plain", "buffer": b"Original retry evidence",
-    })
-    with user.page.expect_response("**/tasks/*/update") as started:
-        form.locator("[data-role='autofill-submit']").click()
-    first_response = started.value.json()
-    assert started.value.ok, first_response
-    first = Entities.fetch_one(first_response["operation"], request=Fetch.direct())
-    assert first.parameters["user_context"] == prompt
-    assert first.parameters["snapshot"]["prompt"]["user_context"] == prompt
-    upload_record = first.parameters["upload_record"]
-    assert upload_record
-
-    with user.page.expect_response("**/operations/*/cancel") as cancelled:
-        form.locator("[data-role='autofill-cancel']").click()
-    assert cancelled.value.ok, cancelled.value.text()
-    field.fill("Current retry draft")
+    # Retrying after cancel reuses the prompt and staged upload with the current draft.
     retry = form.locator("[data-role='autofill-retry']")
     expect(retry).to_be_visible()
     with user.page.expect_response("**/tasks/*/update") as restarted:
         retry.click()
     retry_response = restarted.value.json()
     assert restarted.value.ok, retry_response
-    assert retry_response["operation"] != first_response["operation"]
+    assert retry_response["operation"] != response["operation"]
     second = Entities.fetch_one(retry_response["operation"], request=Fetch.direct())
     assert second.parameters["user_context"] == prompt
     assert second.parameters["snapshot"]["prompt"]["user_context"] == prompt
     assert second.parameters["upload_record"] == upload_record
-    assert second.parameters["snapshot"]["prompt"]["submission"][FIELD_ID] == "Current retry draft"
+    assert second.parameters["snapshot"]["prompt"]["submission"][FIELD_ID] == "Edit while autofill runs"
+
+    with user.page.expect_response("**/operations/*/cancel") as cancelled_retry:
+        form.locator("[data-role='autofill-cancel']").click()
+    assert cancelled_retry.value.ok, cancelled_retry.value.text()
+    assert Entities.fetch_one(second.key, request=Fetch.direct()).status == "cancelled"
+    with user.page.expect_response("**/tasks/*/update") as saved_response:
+        form.locator("[data-role='submit-group'] button[type='submit']").click()
+    assert saved_response.value.ok, saved_response.value.text()
+    stored = Entities.fetch_one(task.entity.key, request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS))
+    assert stored.properties.submission.value[FIELD_ID] == "Edit while autofill runs"
+    assert not stored.files
 
 
 # @template pages/tasks.html::task_form

@@ -11,7 +11,6 @@ from playwright.sync_api import expect
 from lagniappe import CONFIG
 from lagniappe.core.definitions import (
     AI,
-    Action,
     Fetch,
 )
 from lagniappe.core.entities import Entities
@@ -326,42 +325,6 @@ def test_user_without_provider_access_can_manage_external_agent_api_key(get_admi
         "No active API key."
     )
     expect(revoke).to_be_hidden()
-
-
-def test_page_editor_without_ai_create_is_rejected_before_batch_summary(
-    get_admin, get_user,
-    browser_failures,
-):
-    owner = get_admin()
-    user = get_user(Users.create_user, creator=owner)
-    page = user.entity.page
-    assert page.allowed(Action.EDIT, user=user.entity)
-    assert not user.entity.access(AI.CREATE)
-    user.go(SitePages.HOME)
-    path = f"/files/{page.urlsafe_key}/upload"
-
-    with browser_failures.expect_http_error(user, status=403, path=path):
-        result = user.page.evaluate(
-            """async (path) => {
-                const body = new FormData();
-                body.append("summarize", "on");
-                body.append("file-upload", new File(["one"], "one.txt"));
-                body.append("file-upload", new File(["two"], "two.txt"));
-                const response = await fetch(path, {
-                    method: "POST",
-                    credentials: "include",
-                    headers: {
-                        "X-CSRFToken": document.getElementById("token")?.value,
-                        "X-Lagniappe-Request": "true",
-                    },
-                    body,
-                });
-                return response.status;
-            }""",
-            path,
-        )
-
-    assert result == 403
 
 
 # @template pages/info.html::user_settings

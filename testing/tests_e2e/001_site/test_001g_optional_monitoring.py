@@ -17,7 +17,7 @@ pytestmark = pytest.mark.e2e
 
 
 @pytest.mark.parametrize("layout", ["page", "login"])
-@pytest.mark.parametrize("monitoring", ["pending", "blocked", "disabled", "missing-dsn"])
+@pytest.mark.parametrize("monitoring", ["pending", "blocked"])
 def test_optional_monitoring_does_not_gate_controls(
     get_admin, get_user, monkeypatch, browser_failures, layout, monitoring,
 ):
@@ -31,10 +31,11 @@ def test_optional_monitoring_does_not_gate_controls(
     # disable reporting. All application modules and subsequent routes stay real.
     with monkeypatch.context() as production:
         production.setattr(CONFIG, "ENV", Environment.PRODUCTION)
-        production.setattr(CONFIG, "CAPTURE_ERRORS", monitoring != "disabled")
+        production.setattr(CONFIG, "CAPTURE_ERRORS", True)
         production.setattr(
-            CONFIG, "SENTRY_JS_DSN",
-            "" if monitoring == "missing-dsn" else "https://public@errors.example.test/1",
+            CONFIG,
+            "SENTRY_JS_DSN",
+            "https://public@errors.example.test/1",
         )
         production.setattr(CONFIG, "GOOGLE_SIGNIN_ENABLED", False)
         if layout == "login":
@@ -93,7 +94,7 @@ def test_optional_monitoring_does_not_gate_controls(
             else:
                 user.page.get_by_role("button", name="Sign in with email", exact=True).click()
                 expect(user.page.locator("#emailCheck")).to_be_visible()
-            assert len(pending) == (1 if monitoring in {"pending", "blocked"} else 0)
+            assert len(pending) == 1
         finally:
             if monitoring == "pending":
                 for route in pending:

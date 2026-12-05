@@ -457,6 +457,8 @@ def test_readonly_page_and_project_templates_hide_empty_document_tab(
             is_public=False,
             public_id=None,
             db={},
+            autofill_revision="rev-1",
+            deferred_job=None,
             sync_ids={
                 "document": {
                     "id": "hash12345678:document",
@@ -468,6 +470,7 @@ def test_readonly_page_and_project_templates_hide_empty_document_tab(
         )
 
     fake_user = SimpleNamespace(
+        urlsafe_key="viewer-user-key",
         page=SimpleNamespace(key="other-user-page"),
         is_public=False,
         is_owner=False,
@@ -483,20 +486,14 @@ def test_readonly_page_and_project_templates_hide_empty_document_tab(
         ),
         access=lambda _tier: False,
     )
+    from lagniappe.web import deferred_autofill
+    from lagniappe.web.start import jinja as web_jinja
+
     monkeypatch.setattr(Resource, "allowed", lambda self, _action, **_kw: False)
-    monkeypatch.setitem(app.jinja_env.globals, "owner_allows_assignments", lambda: False)
-    monkeypatch.setitem(
-        app.jinja_env.globals,
-        "form_state",
-        lambda *_a, **_k: SimpleNamespace(
-            is_locked=False,
-            review=None,
-            active_job=None,
-            failed_job=None,
-            has_review=False,
-            banner_state=None,
-        ),
-    )
+    monkeypatch.setattr(web_jinja.cache, "get_owner_projection", lambda: {})
+    monkeypatch.setattr(deferred_autofill, "authenticated_user", lambda: fake_user)
+    monkeypatch.setattr(deferred_autofill, "active_lock", lambda _entity: None)
+    monkeypatch.setattr(deferred_autofill.DeferredJobs, "statuses", lambda *_a, **_k: {})
 
     with app.test_request_context("/"):
         g._login_user = fake_user

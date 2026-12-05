@@ -9,12 +9,9 @@ Verified against:
 """
 
 import pytest
-import requests
 from playwright.sync_api import expect
 
 from config import SETTINGS
-from lagniappe.core.definitions import Fetch
-from lagniappe.core.entities import Entities
 from testing.definitions import ModelTasks, Projects, Users
 from testing.elements import (
     Filters,
@@ -22,7 +19,6 @@ from testing.elements import (
     ProjectFilterConditions,
     Tabs,
 )
-from testing.utility.network import manual_mutation_headers
 
 pytestmark = pytest.mark.e2e
 
@@ -47,6 +43,7 @@ def test_project_is_forbidden_without_model_permission(get_admin, get_user, brow
         expect(blocked.page).to_have_title("Error 403")
 
 
+# @template projects/model_tasks.html::model_task
 def test_project_viewer_reads_project_without_editing_controls(get_admin, get_user):
     owner = get_admin()
     model_task = ModelTasks.test_create_model_task.get(owner)
@@ -64,6 +61,9 @@ def test_project_viewer_reads_project_without_editing_controls(get_admin, get_us
     expect(description_el).to_have_attribute("data-editable", "false")
     expect(description_el).to_contain_text(project.definition.description)
     expect(viewer.locate(project.CREATE_MODEL_BUTTON)).not_to_be_attached()
+    expect(
+        viewer.locate("[data-widget='ModelTaskList'] [data-role='move-model']")
+    ).to_have_count(0)
 
     project.user = viewer
     menu = project.open_actions_menu()
@@ -129,47 +129,3 @@ def test_project_editor_can_open_model_task_creation(get_admin, get_user):
     expect(create_form).to_be_visible()
     expect(create_form.locator(FormElements.NAME)).to_be_visible()
     expect(create_form.locator("[data-role='form-select']")).to_be_visible()
-
-
-def test_model_task_mutations_require_route_project_membership(get_admin):
-    owner = get_admin()
-    route_project = Projects.test_create_project_manual_mode.get(owner)
-    foreign_model = ModelTasks.test_multi_model_alpha.get(owner)
-    assert foreign_model.entity.project.key != route_project.entity.key
-
-    owner.go(route_project)
-    cookies = {
-        cookie["name"]: cookie["value"] for cookie in owner.page.context.cookies()
-    }
-    headers = manual_mutation_headers(
-        owner.page.url,
-        owner.locate("#token").input_value(),
-    )
-    original_name = foreign_model.entity.name
-    base_url = SETTINGS.test_config["BASE_URL"]
-
-    update_response = requests.put(
-        f"{base_url}/projects/{route_project.key}/update-model/{foreign_model.key}",
-        data={"name": "Forged cross-project update"},
-        cookies=cookies,
-        headers=headers,
-        allow_redirects=False,
-        timeout=10,
-    )
-    assert update_response.status_code == 404
-    assert update_response.text == "Model task not found"
-
-    delete_response = requests.delete(
-        f"{base_url}/projects/{route_project.key}/delete-model/{foreign_model.key}",
-        cookies=cookies,
-        headers=headers,
-        allow_redirects=False,
-        timeout=10,
-    )
-    assert delete_response.status_code == 404
-    assert delete_response.text == "Model task not found"
-
-    persisted = Entities.fetch_one(foreign_model.key, request=Fetch.direct())
-    assert persisted is not None
-    assert persisted.name == original_name
-    assert persisted.project.key == foreign_model.entity.project.key

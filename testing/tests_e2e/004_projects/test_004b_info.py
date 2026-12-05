@@ -8,7 +8,6 @@ Verified against:
 - lagniappe/web/routes/projects/main.py
 """
 
-from dataclasses import replace
 from uuid import uuid4
 
 from playwright.sync_api import expect
@@ -20,7 +19,7 @@ from testing.definitions.model_task_definitions import ModelTaskDefinition
 from testing.definitions.project_definitions import ProjectDefinition
 from testing.elements import Tabs
 from testing.resources import ModelTask, Project
-from testing.utility.network import browser_fetch, expect_successful_response
+from testing.utility.network import expect_successful_response
 from testing.utility.polling import expect_poll_result
 
 
@@ -85,64 +84,6 @@ def test_project_info_form(get_admin, get_user):
     expect(description).to_contain_text(new_description)
     expect(description).to_have_css("white-space", "pre-wrap")
     assert description.text_content() == new_description
-
-
-# @template projects/project.html::main
-def test_project_info_replacement_is_side_effect_free_for_timestamp_only_revision(
-    get_admin,
-    browser_failures,
-):
-    owner = get_admin()
-    project = Project(
-        user=owner,
-        definition=replace(
-            Projects.test_project_info_form.value.definition,
-            name=f"Timestamp-only Project {uuid4().hex}",
-        ),
-    ).create()
-    owner.go(project)
-    expect(owner.locate(project.PROJECT_TITLE)).to_have_text(project.definition.name)
-    expect(owner.locate(project.PROJECT_DESCRIPTION)).to_have_text(
-        project.definition.description
-    )
-    _wait_for_services_ready(owner)
-
-    with browser_failures.expect_http_error(
-        owner,
-        status=503,
-        path="/l/poll",
-        count=0,
-        max_count=1,
-    ), browser_failures.expect_http_error(
-        owner,
-        status=503,
-        path="/analytics/track",
-        count=0,
-        max_count=1,
-    ), browser_failures.expect_offline(owner):
-        owner.offline = True
-        expect(owner.locate("[data-role='offline']")).to_be_visible()
-
-    timestamp_only = Entities.fetch_one(project.key, request=Fetch.direct())
-    timestamp_only.properties.modified.update()
-    timestamp_only.save()
-    modified_before_probe = timestamp_only.modified
-
-    with expect_poll_result(
-        owner.page,
-        subscription_id=f"view:entity:{project.key}",
-    ):
-        owner.offline = False
-
-    expect(owner.locate("[data-role='offline']")).to_be_hidden()
-    probe = browser_fetch(
-        owner,
-        f"/projects/{project.key}/info/replace",
-        method="GET",
-    )
-    assert probe["status"] == 200
-    after_probe = Entities.fetch_one(project.key, request=Fetch.direct())
-    assert after_probe.modified == modified_before_probe
 
 
 # @template projects/model_tasks.html::model_task

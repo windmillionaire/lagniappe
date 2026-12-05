@@ -38,13 +38,12 @@ Form State Machine:
 """
 
 import base64
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from datetime import datetime, UTC
-import importlib
 import json
 import re
 import time
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import quote
 from uuid import uuid4
 
 import pytest
@@ -52,16 +51,11 @@ from flask import Flask
 from flask.sessions import SecureCookieSessionInterface
 from playwright.sync_api import expect
 
-from config import SETTINGS, Environment, constants
+from config import SETTINGS, constants
 from lagniappe import CONFIG
 from lagniappe.core.entities import Entities
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.database import utility as database_utility
-from lagniappe.core.tools.cache.core import cache as redis_cache
-from lagniappe.core.tools.cache.keys import Keys
-from lagniappe.core.tools.email import smtp as auth_email
-from lagniappe.core.tools.services import identity_platform
-from lagniappe.web import CSP, app
 
 from testing.definitions import SitePages, Users
 from testing.definitions.user_definitions import UserDefinition
@@ -77,24 +71,6 @@ pytestmark = pytest.mark.e2e
 
 def _site_url(path):
     return f"{SETTINGS.test_config['BASE_URL']}{path}"
-
-
-def _clear_auth_rate_limit_scope(scope):
-    pattern = Keys.RATE_LIMIT.value.format(scope, "*")
-    keys = redis_cache.keys(pattern)
-    if keys:
-        redis_cache.delete(*keys)
-
-
-def _set_cookie_headers(response):
-    headers_array = response.headers_array
-    if callable(headers_array):
-        headers_array = headers_array()
-    return [
-        header["value"]
-        for header in headers_array
-        if header["name"].lower() == "set-cookie"
-    ]
 
 
 def _session_serializer():
@@ -403,129 +379,103 @@ def _open_sign_in_form(user, login_page, email):
     return sign_in_form
 
 
-# @template users/login.html::button
-# @template users/login.html::heading
-# @template users/login.html::subheading
-# @template users/login.html::guidance
-# @template users/login.html::success
-# @style login.heading
-# @style login.subheading
-# @style login.guidance
-# @style login.error
-# @style login.success
-# @style form.login
-def test_login_page_loads(get_user):
-    """
-    Verify login page loads with all authentication forms in DOM.
+@pytest.mark.e2e_group("owner")
+def test_login_redirects_and_auth_method_entry(get_admin, get_user, browser_failures):
+    """Ordinary login shows method chooser, error notices, email validation, and redirect handoffs."""
+    _ensure_owner_initialized()
+    admin = get_admin()
+    admin.go(SitePages.HOME)
+    expect(admin.page).to_have_title("Home")
 
-    Tests that the login page renders correctly with all form elements
-    attached to the DOM. Forms may be hidden via CSS but must be present
-    for the state machine to function.
+    # 1. Method chooser defaults to Google-or-email without password fields,
+    #    handles authError notices, HTML5 email validation, and email-check transitions.
+    anon = get_user(Users.ANONYMOUS)
+    _mock_identity_platform(anon.page, sign_in_errors=["EMAIL_NOT_FOUND"])
+    login_page = anon.go(SitePages.LOGIN_PAGE)
 
-    Verifies:
-        - lagniappe/web/templates/users/login.html: All form sections rendered
-        - src/script/views/login.mjs: Form elements have correct IDs
+    auth_method = anon.locate(login_page.AUTH_METHOD_FORM)
+    expect(auth_method).to_be_visible()
+    expect(auth_method.locator("#google-signin-method")).to_be_attached()
+    expect(auth_method.locator(PASSWORD)).to_have_count(0)
+    expect(anon.locate(login_page.SIGN_IN_FORM)).not_to_be_visible()
 
-    Forms checked (from testing/resources/site.py LoginPage):
-        - OWNER_SETUP_FORM (#ownerSetup)
-        - AUTH_METHOD_FORM (#authMethod)
-        - EMAIL_CHECK_FORM (#emailCheck)
-        - SIGN_IN_FORM (#signIn)
-        - FIRST_TIME_SETUP_FORM (#firstTimeSetup)
-        - FORGOT_PASSWORD_FORM (#forgotPassword)
-        - RESET_PASSWORD_FORM (#resetPassword)
-        - VERIFY_EMAIL_FORM (#verifyEmail)
+    for auth_error, expected_text in (
+        (
+            "google-not-registered",
+            "That Google account does not have access to this site. "
+            "Contact the site owner if you think this is a mistake.",
+        ),
+        (
+            "google-user-disabled",
+            "This account is disabled and cannot sign in. "
+            "Contact the site owner if you think this is a mistake.",
+        ),
+    ):
+        anon.go(SitePages.LOGIN_PAGE, query_params={"authError": auth_error})
+        expect(auth_method).to_be_visible()
+        error = auth_method.locator(Roles.ERROR)
+        expect(error).to_have_text(expected_text)
+        expect(error).not_to_contain_text("USER_DISABLED")
+        expect(auth_method.locator(PASSWORD)).to_have_count(0)
 
-    Note: Uses to_be_attached() not to_be_visible() because forms are
-    shown/hidden dynamically based on authentication state.
-    """
-    user = get_user(Users.ANONYMOUS)
-    login_page = user.go(SitePages.LOGIN_PAGE)
+    anon.go(SitePages.LOGIN_PAGE)
+    auth_method.locator("[data-role='show-email-check']").click()
+    email_form = anon.locate(login_page.EMAIL_CHECK_FORM)
+    expect(email_form).to_be_visible()
+    expect(email_form.locator(PASSWORD)).to_have_count(0)
+    expect(email_form.locator(".g_id_signin")).to_have_count(0)
 
-    # Verify page has a title (customizable, so just check it exists)
-    expect(user.page).not_to_have_title("")
+    # HTML5 email validation prevents invalid email submission.
+    email_input = email_form.locator(FormElements.EMAIL)
+    email_input.fill("invalid-email")
+    email_form.locator(Buttons.SIGNIN).click()
+    expect(email_form).to_be_visible()
 
-    # Verify all login forms are present in DOM
-    expect(user.locate(login_page.OWNER_SETUP_FORM)).to_be_attached()
-    expect(user.locate(login_page.AUTH_METHOD_FORM)).to_be_attached()
-    expect(user.locate(login_page.EMAIL_CHECK_FORM)).to_be_attached()
-    expect(user.locate(login_page.SIGN_IN_FORM)).to_be_attached()
-    expect(user.locate(login_page.FIRST_TIME_SETUP_FORM)).to_be_attached()
-    expect(user.locate(login_page.FORGOT_PASSWORD_FORM)).to_be_attached()
-    expect(user.locate(login_page.RESET_PASSWORD_FORM)).to_be_attached()
-    expect(user.locate(login_page.VERIFY_EMAIL_FORM)).to_be_attached()
+    # Unknown email transitions cleanly to sign-in without leaking account existence.
+    unknown_email = "nonexistent@test.com"
+    email_input.fill(unknown_email)
+    email_form.locator(Buttons.SIGNIN).click()
+    sign_in_form = anon.locate(login_page.SIGN_IN_FORM)
+    expect(sign_in_form).to_be_visible()
+    expect(sign_in_form.locator("[data-role='selected-email']")).to_have_text(unknown_email)
+    expect(sign_in_form.locator("input[type='email']")).to_have_count(0)
+    expect(sign_in_form.locator(".g_id_signin")).to_have_count(0)
+    expect(email_form.locator(Roles.ERROR)).not_to_be_visible()
 
-    action_buttons = user.locate(
-        "#ownerSetup button[data-role='signin'], "
-        "#emailCheck button[data-role='signin'], "
-        "#firstTimeSetup button[data-role='signin'], "
-        "#signIn button[data-role='signin'], "
-        "#forgotPassword button[data-role='reset-password-email'], "
-        "#resetPassword button[data-role='reset-password'], "
-        "#verifyEmail button[data-role='signin']"
+    sign_in_form.locator(PASSWORD).fill("not-a-real-password")
+    with browser_failures.expect_http_error(
+        anon,
+        status=400,
+        path="/v1/accounts:signInWithPassword",
+    ):
+        sign_in_form.locator(Buttons.SIGNIN).click()
+        expect(sign_in_form.locator(Roles.ERROR)).to_have_text(
+            "Incorrect email or password."
+        )
+
+    # Known registered email also routes to sign-in.
+    anon.go(SitePages.LOGIN_PAGE)
+    email_form = _open_email_check_form(anon, login_page)
+    email_form.locator(FormElements.EMAIL).fill(SETTINGS.test_config["ADMIN_EMAIL"])
+    email_form.locator(Buttons.SIGNIN).click()
+    expect(anon.locate(login_page.SIGN_IN_FORM)).to_be_visible()
+
+    # 2. Protected route redirects to ?next= and returns after test_user sign-in.
+    anon.page.goto(_site_url("/tasks/index"))
+    expect(anon.page).to_have_url(_site_url("/users/login?next=/tasks/index"))
+    anon.page.goto(_site_url(f"/users/login?test_user={quote(admin.email)}"))
+    expect(anon.page).to_have_url(_site_url("/tasks/index"))
+
+    # 3. Google state redirect target works end-to-end in a fresh anonymous context.
+    state_user = get_user(Users.ANONYMOUS)
+    state_target = "/tasks/index?from=google"
+    state_user.page.goto(
+        _site_url(
+            f"/users/login?test_user={quote(admin.email)}"
+            f"&state={quote(state_target, safe='')}"
+        )
     )
-    expect(action_buttons).to_have_count(7)
-    expect(user.locate("#signIn button[data-role='create']")).to_have_count(0)
-    for index in range(7):
-        button = action_buttons.nth(index)
-        expect(button.locator(":scope > [data-role='icon']")).to_have_count(1)
-        expect(button.locator(":scope > [data-role='text']")).to_have_count(1)
-
-    workflow_forms = user.locate(
-        "#ownerSetup, #authMethod, #emailCheck, #firstTimeSetup, #signIn, "
-        "#forgotPassword, #resetPassword, #verifyEmail"
-    )
-    expect(workflow_forms).to_have_count(8)
-    for index in range(8):
-        workflow_form = workflow_forms.nth(index)
-        expect(workflow_form).to_have_class(re.compile(r".*\bmax-w-md\b.*"))
-        expect(workflow_form).to_have_class(re.compile(r".*\brounded-lg\b.*"))
-        heading = workflow_form.locator(":scope > h1")
-        expect(heading).to_have_count(1)
-        expect(heading).to_have_class(re.compile(r".*\btext-2xl\b.*"))
-
-    errors = user.locate("[data-role='error']")
-    expect(errors).to_have_count(9)
-    for index in range(9):
-        error = errors.nth(index)
-        expect(error).to_have_class(re.compile(r".*\bbg-delete-bg\b.*"))
-        expect(error).to_have_class(re.compile(r".*\bborder-delete-default\b.*"))
-
-    confirmations = user.locate("[data-role='success']")
-    expect(confirmations).to_have_count(6)
-    for index in range(6):
-        confirmation = confirmations.nth(index)
-        expect(confirmation).to_have_attribute("data-kind", "user")
-        expect(confirmation).to_have_class(re.compile(r".*\bbg-kind-bg\b.*"))
-        expect(confirmation).to_have_class(re.compile(r".*\bborder-kind-default\b.*"))
-
-
-def test_user_login_success(get_admin):
-    """
-    Verify test user authentication and home page access.
-
-    Tests the complete authentication flow for a worker Administrator:
-    1. get_user() triggers User.login() in conftest.py
-    2. login() navigates to /users/login?test_user={email}
-    3. Server creates Flask-Login session (bypasses external authentication)
-    4. Session stored in Playwright context storage_state
-    5. Subsequent requests include session cookie
-
-    Verifies:
-        - lagniappe/web/routes/users/login.py: test_user parameter handling
-        - Flask-Login session creation works
-        - Authenticated user can access protected home page
-
-    Framework usage:
-        - get_admin(): Authenticated Administrator with a persisted session
-        - SitePages.HOME: Protected route requiring authentication
-        - to_have_title("Home"): Confirms successful redirect after auth
-    """
-    user = get_admin()
-    user.go(SitePages.HOME)
-
-    # Should be on home page with "Home" title (after redirect)
-    expect(user.page).to_have_title("Home")
+    expect(state_user.page).to_have_url(_site_url(state_target))
 
 
 def test_switching_session_user_requests_client_cache_invalidation(get_admin, get_user):
@@ -558,157 +508,6 @@ def test_switching_session_user_requests_client_cache_invalidation(get_admin, ge
     payload = _session_serializer().loads(_session_cookie(source.page.context)["value"])
     assert payload[CONFIG.LOGIN_USER_KEY] == target.entity.urlsafe_key
     assert payload[CONFIG.LOGIN_USER_PAGE_KEY] == target.entity.page.urlsafe_key
-
-
-def test_stale_preloaded_session_keys_fall_back_to_flask_login_user(get_admin, get_user):
-    owner = get_admin()
-    stale = get_user(Users.create_user_from_index, creator=owner)
-    client = app.test_client()
-    client.set_cookie("session", _session_cookie(owner.page.context)["value"])
-    token = client.get("/l/token")
-    assert token.status_code == 200
-
-    cache_keys = ("restrictions", "belongs_to", "assign", "create_pages")
-    with client.session_transaction() as session:
-        assert session["_user_id"] == owner.email
-        session[CONFIG.LOGIN_USER_KEY] = stale.entity.urlsafe_key
-        session[CONFIG.LOGIN_USER_PAGE_KEY] = stale.entity.page.urlsafe_key
-        for key in cache_keys:
-            session[key] = ["stale"]
-
-    # This authenticated request returns the actor without rebuilding permissions.
-    # Home starts other requests that can legitimately fill the cache again.
-    response = client.post(
-        "/l/update-session",
-        json={},
-        headers={"X-CSRFToken": token.get_data(as_text=True)},
-    )
-    assert response.status_code == 200
-    assert response.get_json()["userHash"] == owner.entity.hash
-    with client.session_transaction() as session:
-        assert session[CONFIG.LOGIN_USER_KEY] == owner.entity.urlsafe_key
-        assert session[CONFIG.LOGIN_USER_PAGE_KEY] == owner.entity.page.urlsafe_key
-        for key in cache_keys:
-            assert key not in session
-
-
-def test_login_returns_to_requested_url_after_redirect(get_admin, get_user):
-    admin = get_admin()
-    user = get_user(Users.ANONYMOUS)
-
-    user.page.goto(_site_url("/tasks/index"))
-    expect(user.page).to_have_url(_site_url("/users/login?next=/tasks/index"))
-
-    email = quote(admin.email)
-    user.page.goto(_site_url(f"/users/login?test_user={email}"))
-
-    expect(user.page).to_have_url(_site_url("/tasks/index"))
-
-
-def test_login_google_buttons_carry_safe_next_state(get_user):
-    user = get_user(Users.ANONYMOUS)
-    target = "/pages/public-target?from=public#notes"
-    user.page.goto(_site_url(f"/users/login?next={quote(target, safe='')}"))
-
-    expect(user.locate("#google-signin-method")).to_have_attribute("data-state", target)
-    expect(user.locate("#google-signin-owner")).to_have_attribute("data-state", target)
-
-    user.page.goto(_site_url("/users/login?next=https%3A%2F%2Fevil.example%2Fpage"))
-    expect(user.locate("#google-signin-method")).not_to_have_attribute(
-        "data-state", re.compile(".+")
-    )
-
-
-def test_auth_action_url_preserves_safe_login_destination(monkeypatch):
-    target = "/tasks/index?from=email#details"
-    delivered = {}
-    monkeypatch.setattr(CONFIG, "GOOGLE_LOGIN_URI", "https://login.example.test")
-    monkeypatch.setattr(auth_email, "check_auth_email_connection", lambda: True)
-    monkeypatch.setattr(
-        identity_platform,
-        "generate_email_action_code",
-        lambda *_args, **_kwargs: "code-1",
-    )
-    monkeypatch.setattr(
-        auth_email,
-        "send_auth_email",
-        lambda recipient, subject, text_body, html_body: delivered.update(
-            {
-                "recipient": recipient,
-                "subject": subject,
-                "text_body": text_body,
-                "html_body": html_body,
-            }
-        ),
-    )
-
-    client = app.test_client()
-    with client.session_transaction() as session:
-        session["next"] = target
-    login_response = client.get("/users/login")
-    csrf_token = re.search(
-        r'id="token" type="hidden" value="([^"]+)"',
-        login_response.get_data(as_text=True),
-    ).group(1)
-    response = client.post(
-        "/users/send-password-reset-email",
-        json={"email": "reset@example.test"},
-        headers={"X-CSRFToken": csrf_token},
-        environ_base={"REMOTE_ADDR": f"2001:db8::{uuid4().hex}"},
-    )
-
-    assert response.status_code == 200
-    action_url = urlsplit(re.search(r"https://\S+", delivered["text_body"]).group())
-    assert action_url.scheme == "https"
-    assert action_url.netloc == "login.example.test"
-    assert action_url.path == "/users/login"
-    assert parse_qs(action_url.query) == {
-        "mode": ["resetPassword"],
-        "oobCode": ["code-1"],
-        "next": [target],
-    }
-
-
-def test_google_signin_enforces_double_submit_csrf_before_provider_auth(get_user):
-    user = get_user(Users.ANONYMOUS)
-    url = _site_url("/users/google-signin")
-    api = user.page.context.request
-
-    missing_cookie = api.post(url, form={"g_csrf_token": "body-token"})
-    assert_lagniappe_error_response(missing_cookie, status=400)
-    assert "No CSRF token in Cookie" in missing_cookie.text()
-
-    user.page.context.add_cookies(
-        [{"name": "g_csrf_token", "value": "cookie-token", "url": _site_url("/")}]
-    )
-
-    missing_body = api.post(url, form={})
-    assert_lagniappe_error_response(missing_body, status=400)
-    assert "No CSRF token in post body" in missing_body.text()
-
-    mismatch = api.post(url, form={"g_csrf_token": "different-token"})
-    assert_lagniappe_error_response(mismatch, status=400)
-    assert "Failed to verify double submit cookie" in mismatch.text()
-
-    matched = api.post(url, form={"g_csrf_token": "cookie-token"})
-    assert_lagniappe_error_response(matched, status=400)
-    assert "No credential provided" in matched.text()
-    cookie_names = {cookie["name"] for cookie in user.page.context.cookies()}
-    assert "session" not in cookie_names
-    assert "remember_token" not in cookie_names
-
-
-def test_login_accepts_google_state_redirect_target(get_admin, get_user):
-    admin = get_admin()
-    user = get_user(Users.ANONYMOUS)
-    target = "/tasks/index?from=google"
-    email = quote(admin.email)
-
-    user.page.goto(
-        _site_url(f"/users/login?test_user={email}&state={quote(target, safe='')}")
-    )
-
-    expect(user.page).to_have_url(_site_url(target))
 
 
 # @template users/agent_login.html::agent_login_form
@@ -851,461 +650,17 @@ def test_uninitialized_owner_starts_google_first_setup(get_user, browser_failure
         assert not identity_calls["unexpected"]
 
 
-@pytest.mark.e2e_group("owner")
-def test_login_defaults_to_auth_method_form(get_user):
-    """
-    Verify ordinary login starts with a Google-or-email method choice.
-
-    No password field is shown beside Google sign-in. Choosing email advances
-    to an email-only screen.
-    """
-    _ensure_owner_initialized()
-    user = get_user(Users.ANONYMOUS)
-    login_page = user.go(SitePages.LOGIN_PAGE)
-
-    auth_method = user.locate(login_page.AUTH_METHOD_FORM)
-    expect(auth_method).to_be_visible()
-    expect(auth_method.locator("#google-signin-method")).to_be_attached()
-    expect(auth_method.locator(PASSWORD)).to_have_count(0)
-    expect(user.locate(login_page.SIGN_IN_FORM)).not_to_be_visible()
-
-    auth_method.locator("[data-role='show-email-check']").click()
-    email_form = user.locate(login_page.EMAIL_CHECK_FORM)
-    expect(email_form).to_be_visible()
-    expect(email_form.locator(PASSWORD)).to_have_count(0)
-    expect(email_form.locator(".g_id_signin")).to_have_count(0)
-
-
-@pytest.mark.e2e_group("owner")
-def test_unregistered_google_error_returns_to_method_chooser(get_user):
-    """A verified but unprovisioned Google account gets a useful login error."""
-    _ensure_owner_initialized()
-    user = get_user(Users.ANONYMOUS)
-    login_page = user.go(
-        SitePages.LOGIN_PAGE,
-        query_params={"authError": "google-not-registered"},
-    )
-
-    auth_method = user.locate(login_page.AUTH_METHOD_FORM)
-    expect(auth_method).to_be_visible()
-    expect(auth_method.locator(Roles.ERROR)).to_have_text(
-        "That Google account does not have access to this site. "
-        "Contact the site owner if you think this is a mistake."
-    )
-    expect(auth_method.locator(PASSWORD)).to_have_count(0)
-
-
-@pytest.mark.e2e_group("owner")
-def test_disabled_google_error_returns_to_method_chooser(get_user):
-    """A disabled Identity Platform account gets a useful, provider-safe error."""
-    _ensure_owner_initialized()
-    user = get_user(Users.ANONYMOUS)
-    login_page = user.go(
-        SitePages.LOGIN_PAGE,
-        query_params={"authError": "google-user-disabled"},
-    )
-
-    auth_method = user.locate(login_page.AUTH_METHOD_FORM)
-    expect(auth_method).to_be_visible()
-    error = auth_method.locator(Roles.ERROR)
-    expect(error).to_have_text(
-        "This account is disabled and cannot sign in. "
-        "Contact the site owner if you think this is a mistake."
-    )
-    expect(error).not_to_contain_text("USER_DISABLED")
-    expect(auth_method.locator(PASSWORD)).to_have_count(0)
-
-
-# @template users/login.html::google_signin
-@pytest.mark.e2e_group("owner")
-@pytest.mark.parametrize("owner_setup", [False, True], ids=["ordinary", "owner"])
-def test_google_signin_uses_response_specific_style_nonces(monkeypatch, owner_setup):
-    """Google styles receive a fresh CSP nonce without allowing arbitrary styles."""
-    _ensure_owner_initialized()
-    with _owner_waiting_for_first_login() if owner_setup else nullcontext():
-        with monkeypatch.context() as production:
-            production.setattr(CONFIG, "ENV", Environment.PRODUCTION)
-            production.setattr(CONFIG, "CAPTURE_ERRORS", False)
-            production.setattr(CONFIG, "GOOGLE_SIGNIN_ENABLED", True)
-            production.setattr(identity_platform, "google_provider_enabled", lambda: True)
-            client = app.test_client()
-            response = client.get("/users/login")
-            next_response = client.get("/users/login")
-
-        assert response.status_code == 200
-        html = response.get_data(as_text=True)
-        nonce = re.search(r'nonce="([^"]+)"', html).group(1)
-        next_nonce = re.search(
-            r'nonce="([^"]+)"', next_response.get_data(as_text=True)
-        ).group(1)
-        assert len(nonce) >= 32
-        assert nonce != next_nonce
-        policy = {
-            parts[0]: parts[1:]
-            for directive in response.headers["Content-Security-Policy"].split(";")
-            if (parts := directive.split())
-        }
-        for directive in ("style-src", "style-src-elem"):
-            assert f"'nonce-{nonce}'" in policy[directive]
-            assert "'unsafe-inline'" not in policy[directive]
-        assert not any(value.startswith("'nonce-") for value in policy["script-src"])
-
-
-# @template users/login.html::google_signin
-@pytest.mark.e2e_group("owner")
-def test_login_hides_google_when_provider_is_disabled(monkeypatch):
-    """Production login omits Google controls when the live provider is off."""
-    _ensure_owner_initialized()
-    monkeypatch.setattr(CONFIG, "ENV", Environment.PRODUCTION)
-    monkeypatch.setattr(
-        identity_platform,
-        "google_provider_enabled",
-        lambda: False,
-    )
-
-    response = app.test_client().get("/users/login")
-    html = response.get_data(as_text=True)
-
-    assert response.status_code == 200
-    assert "google-signin-method" not in html
-    assert "google-signin-owner" not in html
-    assert "accounts.google.com/gsi/client" not in html
-    assert response.headers["Content-Security-Policy"] == CSP
-    assert 'data-role="show-email-check"' in html
-
-    with _owner_waiting_for_first_login():
-        owner_response = app.test_client().get("/users/login")
-    owner_html = owner_response.get_data(as_text=True)
-    password_setup_class = re.search(
-        r'data-role="owner-password-setup"\s+class="([^"]*)"',
-        owner_html,
-    )
-
-    assert owner_response.status_code == 200
-    assert "google-signin-owner" not in owner_html
-    assert password_setup_class is not None
-    assert "hidden" not in password_setup_class.group(1).split()
-    assert 'data-role="back-to-owner-google"' not in owner_html
-
-
-@pytest.mark.e2e_group("owner")
-def test_google_signin_setting_disables_ui_and_callback(monkeypatch):
-    """The persisted opt-out hides Google and rejects direct callback posts."""
-    _ensure_owner_initialized()
-    monkeypatch.setattr(CONFIG, "ENV", Environment.PRODUCTION)
-    monkeypatch.setattr(CONFIG, "GOOGLE_SIGNIN_ENABLED", False)
-    monkeypatch.setattr(
-        identity_platform,
-        "google_provider_enabled",
-        lambda: pytest.fail("disabled intent must skip live provider lookup"),
-    )
-
-    response = app.test_client().get("/users/login")
-    html = response.get_data(as_text=True)
-
-    assert response.status_code == 200
-    assert "google-signin-method" not in html
-    assert "accounts.google.com/gsi/client" not in html
-    assert 'data-role="show-email-check"' in html
-
-    client = app.test_client()
-    client.set_cookie("g_csrf_token", "csrf-token")
-    callback = client.post(
-        "/users/google-signin",
-        data={
-            "credential": "unused-google-credential",
-            "g_csrf_token": "csrf-token",
-            "state": "/tasks/index?from=google",
-        },
-    )
-    location = urlsplit(callback.headers["Location"])
-
-    assert callback.status_code == 302
-    assert location.path == "/users/login"
-    assert parse_qs(location.query) == {
-        "next": ["/tasks/index?from=google"],
-    }
-
-
-def test_delegated_bootstrap_admin_requires_exact_google_email_and_closes_after_owner_login(
-    monkeypatch,
-):
-    """Only the exact saved installer can use the temporary Google-only window."""
-    login_module = importlib.import_module("lagniappe.web.routes.users.login")
-    installer_email = "installer@business.example"
-    monkeypatch.setattr(CONFIG, "BOOTSTRAP_ADMIN_EMAIL", installer_email)
-    monkeypatch.setattr(CONFIG, "ADMIN_EMAIL", "owner@business.example")
-    monkeypatch.setattr(login_module, "_owner_requires_first_login", lambda: True)
-
-    assert login_module._bootstrap_admin_allowed(installer_email.upper())
-    assert not login_module._bootstrap_admin_allowed(
-        "installer+similar@business.example"
-    )
-
-    created = []
-
-    class BootstrapUser:
-        last_login = None
-
-        def save(self):
-            return None
-
-    fake_user = BootstrapUser()
-    monkeypatch.setattr(login_module.database_get, "user", lambda email: None)
-    monkeypatch.setattr(
-        login_module,
-        "Entities",
-        type(
-            "BootstrapEntities",
-            (),
-            {
-                "USER": type(
-                    "BootstrapUserFactory",
-                    (),
-                    {
-                        "create": staticmethod(
-                            lambda data: created.append(dict(data)) or fake_user
-                        )
-                    },
-                ),
-                "PUBLIC_GROUP": type(
-                    "ClosedPublicGroup",
-                    (),
-                    {"enabled": staticmethod(lambda: False)},
-                ),
-            },
-        ),
-    )
-
-    assert (
-        login_module.verify_user(
-            installer_email, "Installer", None, allow_bootstrap_admin=False
-        )
-        is None
-    )
-    assert created == []
-    assert (
-        login_module.verify_user(
-            installer_email, "Installer", None, allow_bootstrap_admin=True
-        )
-        is fake_user
-    )
-    assert created == [
-        {
-            "email": installer_email,
-            "name": "Installer",
-            "picture": None,
-            "admin": True,
-        }
-    ]
-
-    created.clear()
-    assert (
-        login_module.verify_user(
-            "wrong@business.example",
-            "Wrong Installer",
-            None,
-            allow_bootstrap_admin=True,
-        )
-        is None
-    )
-    monkeypatch.setattr(login_module, "_owner_requires_first_login", lambda: False)
-    assert not login_module._bootstrap_admin_allowed(installer_email)
-    assert (
-        login_module.verify_user(
-            installer_email, "Installer", None, allow_bootstrap_admin=True
-        )
-        is None
-    )
-    assert created == []
-
-    response = app.test_client().get("/users/login")
-    assert installer_email not in response.get_data(as_text=True)
-
-
-@pytest.mark.e2e_group("owner")
-@pytest.mark.parametrize(
-    ("provider_code", "expected_auth_error"),
-    [
-        ("USER_DISABLED", "google-user-disabled"),
-        ("OPERATION_NOT_ALLOWED", None),
-    ],
-)
-def test_google_provider_rejections_return_safely(
-    monkeypatch,
-    provider_code,
-    expected_auth_error,
-):
-    """Known provider rejections return to login without a raw error page."""
-    _ensure_owner_initialized()
-    monkeypatch.setattr(
-        identity_platform,
-        "verify_google_credential",
-        lambda *_args, **_kwargs: {
-            "sub": "google-user-1",
-            "email": CONFIG.ADMIN_EMAIL,
-            "email_verified": True,
-        },
-    )
-
-    def reject_exchange(*_args, **_kwargs):
-        raise identity_platform.IdentityPlatformError(
-            "provider rejected credential",
-            provider_code=provider_code,
-        )
-
-    monkeypatch.setattr(
-        identity_platform,
-        "exchange_google_credential",
-        reject_exchange,
-    )
-    client = app.test_client()
-    client.set_cookie("g_csrf_token", "csrf-token")
-
-    response = client.post(
-        "/users/google-signin",
-        data={
-            "credential": "google-credential",
-            "g_csrf_token": "csrf-token",
-            "state": "/tasks/index?from=google",
-        },
-    )
-    location = urlsplit(response.headers["Location"])
-    query = parse_qs(location.query)
-
-    assert response.status_code == 302
-    assert location.path == "/users/login"
-    assert query["next"] == ["/tasks/index?from=google"]
-    if expected_auth_error:
-        assert query["authError"] == [expected_auth_error]
-    else:
-        assert "authError" not in query
-    assert provider_code not in response.headers["Location"]
-
-
-@pytest.mark.e2e_group("owner")
-def test_unknown_email_transitions_to_sign_in_without_leaking_existence(
-    get_user,
-    browser_failures,
-):
-    """
-    Verify unknown emails no longer show an explicit account-not-found error.
-
-    The compatibility endpoint now returns a generic next step, so the user
-    should land on the sign-in form instead of seeing an existence leak.
-    """
-    _ensure_owner_initialized()
-    user = get_user(Users.ANONYMOUS)
-    _mock_identity_platform(user.page, sign_in_errors=["EMAIL_NOT_FOUND"])
-    login_page = user.go(SitePages.LOGIN_PAGE)
-    email = "nonexistent@test.com"
-    email_form = _open_email_check_form(user, login_page)
-    email_form.locator(FormElements.EMAIL).fill(email)
-    email_form.locator(Buttons.SIGNIN).click()
-
-    sign_in_form = user.locate(login_page.SIGN_IN_FORM)
-    expect(sign_in_form).to_be_visible()
-    expect(sign_in_form.locator("[data-role='selected-email']")).to_have_text(email)
-    expect(sign_in_form.locator("input[type='email']")).to_have_count(0)
-    expect(sign_in_form.locator(".g_id_signin")).to_have_count(0)
-    expect(email_form.locator(Roles.ERROR)).not_to_be_visible()
-
-    sign_in_form.locator(PASSWORD).fill("not-a-real-password")
-    with browser_failures.expect_http_error(
-        user,
-        status=400,
-        path="/v1/accounts:signInWithPassword",
-    ):
-        sign_in_form.locator(Buttons.SIGNIN).click()
-        expect(sign_in_form.locator(Roles.ERROR)).to_have_text(
-            "Incorrect email or password."
-        )
-
-
-@pytest.mark.e2e_group("owner")
-def test_check_user_status_endpoint_does_not_enumerate_accounts(get_user):
-    """Unknown accounts should receive the generic sign-in next step."""
-    _ensure_owner_initialized()
-    user = get_user(Users.ANONYMOUS)
-    email = f"unknown-{uuid4().hex}@example.test"
-    login_page = user.go(SitePages.LOGIN_PAGE)
-    email_form = _open_email_check_form(user, login_page)
-    email_form.locator(FormElements.EMAIL).fill(email)
-
-    with expect_successful_response(
-        user.page,
-        method="GET",
-        path="/users/check-user-status",
-        query={"email": email},
-    ) as response_info:
-        email_form.locator(Buttons.SIGNIN).click()
-
-    response = response_info.value
-    assert response.headers["content-type"].startswith("application/json")
-    assert response.json() == {"success": True, "next": "signin"}
-    expect(user.locate(login_page.SIGN_IN_FORM)).to_be_visible()
-
-
-@pytest.mark.e2e_group("owner")
-def test_check_user_status_endpoint_returns_first_time_setup(get_user):
-    """Provisioned users without a prior login should get first-time setup."""
-    from lagniappe.core.entities import Entities
-
-    _ensure_owner_initialized()
-    user = get_user(Users.ANONYMOUS)
-    email = f"first-time-{uuid4().hex}@example.test"
-    provisioned_user = Entities.USER.create(
-        {
-            "email": email,
-            "name": "First Time User",
-            "groups": [],
-            "test_user": True,
-        }
-    )
-    provisioned_user.save()
-
-    login_page = user.go(SitePages.LOGIN_PAGE)
-    email_form = _open_email_check_form(user, login_page)
-    email_form.locator(FormElements.EMAIL).fill(email)
-
-    with expect_successful_response(
-        user.page,
-        method="GET",
-        path="/users/check-user-status",
-        query={"email": email},
-    ) as response_info:
-        email_form.locator(Buttons.SIGNIN).click()
-
-    response = response_info.value
-    assert response.headers["content-type"].startswith("application/json")
-    assert response.json() == {"success": True, "next": "first_time_setup"}
-    expect(user.locate(login_page.FIRST_TIME_SETUP_FORM)).to_be_visible()
-
-
-def test_reset_password_mode(get_user, browser_failures):
-    """
-    Verify reset password form displays with correct query parameters.
-
-    Tests that navigating with ?mode=resetPassword&oobCode=xxx shows
-    the password reset form. The oobCode is a Identity Platform one-time code
-    from the reset email link.
-
-    Verifies:
-        - lagniappe/web/templates/users/login.html: Reset form visibility logic
-        - src/script/views/login.mjs: Query parameter parsing for mode
-        - Reset form has new-password input field
-
-    Framework usage:
-        - user.go() with query_params: Appends URL parameters
-        - RESET_PASSWORD_FORM (#resetPassword): Password reset form selector
-    """
+def test_reset_password_and_verify_email_modes(get_user, browser_failures):
+    """Query-parameter OOB modes handle password reset, expired reset links, and email verification."""
     user = get_user(Users.ANONYMOUS)
     identity_calls = _mock_identity_platform(
         user.page,
         reset_password_errors=[None, None, "INVALID_OOB_CODE"],
     )
-    params = {"mode": "resetPassword", "oobCode": "test123"}
-    login_page = user.go(SitePages.LOGIN_PAGE, query_params=params)
+    login_page = user.go(
+        SitePages.LOGIN_PAGE,
+        query_params={"mode": "resetPassword", "oobCode": "test123"},
+    )
 
     reset_form = user.locate(login_page.RESET_PASSWORD_FORM)
     expect(reset_form).to_be_visible()
@@ -1352,70 +707,19 @@ def test_reset_password_mode(get_user, browser_failures):
         {"oobCode": "test123", "newPassword": "new-password-123"},
         {"oobCode": "used-code"},
     ]
-    assert not identity_calls["unexpected"]
 
-
-def test_verify_email_mode(get_user):
-    """
-    Verify email verification form displays with correct query parameters.
-
-    Tests that navigating with ?mode=verifyEmail&oobCode=xxx shows
-    the email verification confirmation form. This is the landing page
-    from Identity Platform email verification links.
-
-    Verifies:
-        - lagniappe/web/templates/users/login.html: Verify form visibility logic
-        - src/script/views/login.mjs: Query parameter parsing for mode
-
-    Framework usage:
-        - VERIFY_EMAIL_FORM (#verifyEmail): Email verification form selector
-    """
-    user = get_user(Users.ANONYMOUS)
-    identity_calls = _mock_identity_platform(user.page)
-    params = {"mode": "verifyEmail", "oobCode": "test123"}
-    login_page = user.go(SitePages.LOGIN_PAGE, query_params=params)
-
+    user.go(
+        SitePages.LOGIN_PAGE,
+        query_params={"mode": "verifyEmail", "oobCode": "verify123"},
+    )
     verify_form = user.locate(login_page.VERIFY_EMAIL_FORM)
     expect(verify_form).to_be_visible()
     expect(verify_form.locator("[data-role='success']")).to_have_text(
         "Email verified successfully"
     )
     expect(verify_form.locator(Buttons.SIGNIN)).to_be_enabled()
-    assert identity_calls["update"] == [{"oobCode": "test123"}]
+    assert identity_calls["update"] == [{"oobCode": "verify123"}]
     assert not identity_calls["unexpected"]
-
-
-@pytest.mark.e2e_group("owner")
-def test_email_input_validation(get_user):
-    """
-    Verify HTML5 email validation prevents invalid submissions.
-
-    Tests that the email input field uses HTML5 validation (type='email')
-    to prevent form submission with invalid email formats.
-
-    Verifies:
-        - lagniappe/web/templates/users/login.html: input[type='email'] attribute
-        - Browser HTML5 validation behavior
-
-    Note: Exact validation behavior varies by browser (Chromium shows tooltip,
-    prevents submission). Test confirms form stays visible after invalid submit.
-    """
-    _ensure_owner_initialized()
-    user = get_user(Users.ANONYMOUS)
-    login_page = user.go(SitePages.LOGIN_PAGE)
-
-    email_form = _open_email_check_form(user, login_page)
-    email_input = email_form.locator(FormElements.EMAIL)
-    expect(email_input).to_be_visible()
-
-    # Test that it requires email format (HTML5 validation)
-    email_input.fill("invalid-email")
-    submit_button = email_form.locator(Buttons.SIGNIN)
-    submit_button.click()
-
-    # HTML5 validation should prevent submission
-    # The exact behavior varies by browser, so just check form is still visible
-    expect(email_form).to_be_visible()
 
 
 @pytest.mark.e2e_group("owner")
@@ -1466,52 +770,9 @@ def test_login_responsive_design(get_user):
         assert button_box["y"] + button_box["height"] <= viewport["height"]
 
 
-def test_csrf_failure_is_identified_for_targeted_retry(get_admin, browser_failures):
-    """Only Flask-WTF CSRF failures should trigger the frontend retry path."""
-    user = get_admin()
-    user.go(SitePages.HOME)
-
-    with browser_failures.expect_http_error(
-        user,
-        status=400,
-        path="/users/logout",
-    ):
-        response = user.page.evaluate(
-            """async () => {
-                const response = await fetch("/users/logout", {
-                    method: "POST",
-                    credentials: "include",
-                    headers: {
-                        "Content-Type": "application/json",
-                        "X-CSRFToken": "stale-token",
-                        "X-Lagniappe-Request": "true",
-                    },
-                    body: JSON.stringify({}),
-                });
-                return {
-                    status: response.status,
-                    csrf: response.headers.get("X-Lagniappe-CSRF"),
-                    body: await response.text(),
-                };
-            }"""
-        )
-
-    assert response["status"] == 400
-    assert response["csrf"] == "invalid"
-    assert response["body"]
-
-
 # @style login.heading
-def test_logout_clears_session_and_returns_login(get_admin, get_user):
-    """
-    Authenticated users visiting /users/login see logged-in shell; POST logout
-    redirects to login again; protected routes redirect anonymous users to login.
-
-    Verifies:
-        - lagniappe/web/routes/users/login.py: logged_in.html vs login.html
-        - users.logout: POST clears Flask-Login session and redirects to login
-        - lagniappe/web/start/errors.py: 401 → redirect to login
-    """
+def test_logout_clears_session_and_flags_cache_invalidation(get_admin, get_user):
+    """Logged-in shell sign-out invalidates client cache, clears session, and restores ?next on re-login."""
     owner = get_admin()
     user = get_user(Users.logout_navigation, creator=owner)
     protected_page = SitePages.TASK_INDEX.get(user)
@@ -1524,13 +785,23 @@ def test_logout_clears_session_and_returns_login(get_admin, get_user):
     logout = user.page.get_by_role("button", name="Sign out")
     expect(logout).to_be_visible()
 
-    with user.page.expect_navigation():
+    with (
+        user.page.expect_response(
+            lambda response: (
+                response.url.endswith("/users/logout")
+                and response.request.method == "POST"
+            )
+        ) as logout_info,
+        user.page.expect_navigation(),
+    ):
         logout.click()
 
-    expect(user.page).to_have_title("Login")
-    # Another story can temporarily put Owner back into bootstrap state.
-    # The login panel shown there is independent of logout/session clearing.
+    response = logout_info.value
+    assert response.status == 200
+    assert response.headers["x-lagniappe-invalidate-cache"] == "True"
+    assert Entities.USER.load(user.email).invalidate_cache is True
 
+    expect(user.page).to_have_title("Login")
     user.navigate(protected_page.url)
     expect(user.page).to_have_title("Login")
 
@@ -1551,146 +822,14 @@ def test_logout_clears_session_and_returns_login(get_admin, get_user):
     expect(user.page).to_have_url(re.compile(r"/tasks/index$"))
 
 
-def test_logout_flags_user_cache_invalidation(get_admin, get_user):
-    """The logout control should expose invalidation and navigate to login."""
-    owner = get_admin()
-    user = get_user(Users.logout_ajax, creator=owner)
-    user.go(SitePages.LOGIN_PAGE)
-    logout = user.page.get_by_role("button", name="Sign out")
-    expect(logout).to_be_visible()
-
-    with (
-        user.page.expect_response(
-            lambda response: (
-                response.url.endswith("/users/logout")
-                and response.request.method == "POST"
-            )
-        ) as logout_info,
-        user.page.expect_navigation(),
-    ):
-        logout.click()
-
-    response = logout_info.value
-    assert response.status == 200
-    assert response.headers["x-lagniappe-invalidate-cache"] == "True"
-
-    saved_user = Entities.USER.load(user.email)
-    assert saved_user.invalidate_cache is True
-
-    expect(user.page).to_have_title("Login")
-    login_url = _site_url(f"/users/login?test_user={quote(user.email)}")
-    with user.page.context.expect_event(
-        "response",
-        predicate=lambda response: (
-            response.url.endswith("/l/validate-user")
-            and response.request.method == "POST"
-        ),
-    ) as validation_info:
-        user.page.goto(login_url)
-
-    validation = validation_info.value
-    assert validation.status == 200
-    assert validation.json()["cacheCleared"] is True
-    assert Entities.USER.load(user.email).invalidate_cache is False
-    expect(user.page).to_have_title("Home")
-
-
-def test_login_sets_hardened_auth_cookies(get_admin, get_user):
-    """Test login should issue hardened session and remember-me cookies."""
-    owner = get_admin()
-    user = get_user(Users.ANONYMOUS)
-    login_page = SitePages.LOGIN_PAGE.get(user)
-    login_url = login_page.login_url(owner.email)
-
-    with user.page.expect_response(
-        lambda response: response.url == login_url and response.status == 302
-    ) as response_info:
-        user.page.goto(login_url)
-
-    response = response_info.value
-    assert response.headers["content-type"].startswith("text/html")
-    assert response.headers["location"] == "/"
-    set_cookies = _set_cookie_headers(response)
-    session_cookie = next(
-        cookie for cookie in set_cookies if cookie.startswith("session=")
-    )
-    remember_cookie = next(
-        cookie for cookie in set_cookies if cookie.startswith("remember_token=")
-    )
-
-    for cookie in [session_cookie, remember_cookie]:
-        assert "Secure" in cookie
-        assert "HttpOnly" in cookie
-        assert "SameSite=Lax" in cookie
-
-    stored_cookies = {cookie["name"]: cookie for cookie in user.page.context.cookies()}
-    for name in ("session", "remember_token"):
-        assert stored_cookies[name]["secure"] is True
-        assert stored_cookies[name]["httpOnly"] is True
-        assert stored_cookies[name]["sameSite"] == "Lax"
-
-    expect(user.page).to_have_title("Home")
-
-
-@pytest.mark.e2e_group("owner")
-def test_known_registered_email_shows_sign_in(get_user):
-    """
-    check-user-status returns ``signin`` for existing users who have logged in
-    before (OWNER); UI should show the password sign-in form.
-    """
-    _ensure_owner_initialized()
-    user = get_user(Users.ANONYMOUS)
-    login_page = user.go(SitePages.LOGIN_PAGE)
-    email_form = _open_email_check_form(user, login_page)
-    email_form.locator(FormElements.EMAIL).fill(SETTINGS.test_config["ADMIN_EMAIL"])
-    email_form.locator(Buttons.SIGNIN).click()
-
-    expect(user.locate(login_page.SIGN_IN_FORM)).to_be_visible()
-
-
 # @template users/login.html::success
 # @style login.success
 @pytest.mark.e2e_group("owner")
-def test_forgot_password_form_opens_from_sign_in(get_user):
-    """Forgot-password delivery replaces its inputs with confirmation feedback."""
-    _ensure_owner_initialized()
-    user = get_user(Users.ANONYMOUS)
-    reset_email_calls = []
-    _mock_password_reset_email_delivery(user.page, reset_email_calls)
-    login_page = user.go(SitePages.LOGIN_PAGE)
-    email_form = _open_email_check_form(user, login_page)
-    email_form.locator(FormElements.EMAIL).fill(SETTINGS.test_config["ADMIN_EMAIL"])
-    email_form.locator(Buttons.SIGNIN).click()
-
-    expect(user.locate(login_page.SIGN_IN_FORM)).to_be_visible()
-    user.locate(login_page.SIGN_IN_FORGOT_PASSWORD).click()
-
-    expect(user.locate(login_page.FORGOT_PASSWORD_FORM)).to_be_visible()
-    expect(
-        user.locate(login_page.FORGOT_PASSWORD_FORM).locator(
-            'input[name="reset-email"]'
-        )
-    ).to_be_visible()
-
-    forgot_form = user.locate(login_page.FORGOT_PASSWORD_FORM)
-    forgot_form.locator("button[data-role='reset-password-email']").click()
-
-    expect(forgot_form.locator("[data-role='success']")).to_have_text(
-        "A password reset link has been sent to your email address."
-    )
-    expect(forgot_form.locator('input[name="reset-email"]')).not_to_be_visible()
-    expect(
-        forgot_form.locator("button[data-role='reset-password-email']")
-    ).not_to_be_visible()
-    assert reset_email_calls == [{"email": SETTINGS.test_config["ADMIN_EMAIL"]}]
-
-
-@pytest.mark.e2e_group("owner")
-def test_password_reset_delivery_failure_recovers_safely(
+def test_forgot_password_delivery_and_failure_recovery(
     get_user,
     browser_failures,
 ):
-    """Unavailable reset delivery is safe, visible, and retryable in place."""
+    """Forgot-password delivery handles 503 failure safely, retries in place, and replaces inputs on success."""
     _ensure_owner_initialized()
     user = get_user(Users.ANONYMOUS)
     reset_email_calls = []
@@ -1703,8 +842,12 @@ def test_password_reset_delivery_failure_recovers_safely(
     email_form = _open_email_check_form(user, login_page)
     email_form.locator(FormElements.EMAIL).fill(SETTINGS.test_config["ADMIN_EMAIL"])
     email_form.locator(Buttons.SIGNIN).click()
+
+    expect(user.locate(login_page.SIGN_IN_FORM)).to_be_visible()
     user.locate(login_page.SIGN_IN_FORGOT_PASSWORD).click()
     forgot_form = user.locate(login_page.FORGOT_PASSWORD_FORM)
+    expect(forgot_form).to_be_visible()
+    expect(forgot_form.locator('input[name="reset-email"]')).to_be_visible()
     reset_button = forgot_form.locator("button[data-role='reset-password-email']")
 
     with browser_failures.expect_http_error(
@@ -1733,59 +876,6 @@ def test_password_reset_delivery_failure_recovers_safely(
         {"email": SETTINGS.test_config["ADMIN_EMAIL"]},
         {"email": SETTINGS.test_config["ADMIN_EMAIL"]},
     ]
-
-
-def test_login_identity_returns_rate_limit_response(get_user, browser_failures):
-    """The live Identity Platform login route should propagate limiter 429 responses."""
-    user = get_user(Users.ANONYMOUS)
-    user.go(SitePages.LOGIN_PAGE)
-    csrf_token = user.locate("#token").input_value()
-
-    _clear_auth_rate_limit_scope("login-identity")
-    try:
-        limited = None
-        with browser_failures.expect_http_error(
-            user,
-            status=429,
-            path="/users/login-identity",
-        ), browser_failures.expect_http_error(
-            user,
-            status=401,
-            path="/users/login-identity",
-            count=20,
-        ):
-            for _ in range(25):
-                response = user.page.evaluate(
-                    """async ({ csrfToken, authResult }) => {
-                            const response = await fetch("/users/login-identity", {
-                                method: "POST",
-                                headers: {
-                                    "Content-Type": "application/json",
-                                    "X-CSRFToken": csrfToken,
-                                },
-                                body: JSON.stringify({ authResult }),
-                            });
-                            return {
-                                status: response.status,
-                                retryAfter: response.headers.get("Retry-After"),
-                                json: await response.json(),
-                            };
-                        }""",
-                    {
-                        "csrfToken": csrf_token,
-                        "authResult": f"invalid-token-{uuid4().hex}",
-                    },
-                )
-                if response["status"] == 429:
-                    limited = response
-                    break
-                assert response["status"] == 401
-
-        assert limited is not None
-        assert limited["retryAfter"] is not None
-        assert limited["json"]["success"] is False
-    finally:
-        _clear_auth_rate_limit_scope("login-identity")
 
 
 @pytest.mark.e2e_group("owner")

@@ -81,7 +81,7 @@ def _attached_form_filter_context(user):
     expect(filters.badges).to_contain_text(attached_form.definition.name)
     expect(filters.add_popover).to_be_visible()
 
-    return filters, matching_page, excluded_page
+    return filters, attached_form, matching_page, excluded_page
 
 
 def test_category_filter_select_includes_form_from_created_page(get_admin):
@@ -110,26 +110,20 @@ def test_category_filter_select_includes_form_from_created_page(get_admin):
     expect(filters.field_option("Inspection Notes")).to_be_visible()
 
 
-def test_category_filters_form_opens(get_admin):
+def test_category_filter_popovers_validation_tool_toggle_and_url_open(get_admin):
     user = get_admin()
-    category = Categories.test_create_page.get(user)
-    user.go(category)
-    filters = Filters(user, category)
+    category = Categories.test_empty_category.get(user)
+    user.go(category, query_params={"tool": "filters"})
 
+    filters = Filters(user, category)
     expect(filters.add_trigger).to_be_visible()
     expect(filters.saved_trigger).to_be_visible()
-    filters.open_add_popover()
+    expect(filters.add_popover).to_be_visible()
     expect(filters.field_option(CategoryFilterConditions.NAME.value)).to_be_visible()
     expect(
         filters.field_option(CategoryFilterConditions.DESCRIPTION.value)
     ).to_be_visible()
-
-
-def test_category_filters_require_at_least_one_condition(get_admin):
-    user = get_admin()
-    category = Categories.test_create_page.get(user)
-    user.go(category)
-    filters = Filters(user, category)
+    expect(user.locate("#tools")).to_be_hidden()
 
     expect(filters.bar_actions).to_be_hidden()
     expect(filters.save_button).to_be_hidden()
@@ -142,26 +136,12 @@ def test_category_filters_require_at_least_one_condition(get_admin):
     expect(filters.add_popover).to_be_visible()
     expect(filters.bar_actions).to_be_hidden()
 
-
-def test_category_saved_filters_empty_state(get_admin):
-    user = get_admin()
-    category = Categories.test_empty_category.get(user)
-    user.go(category)
-
-    filters = Filters(user, category)
-    saved = filters.open_saved_popover(expect_fetch=True)
-    expect(saved).to_contain_text("No saved filters yet")
-
-
-def test_category_filter_popovers_and_create_page_tool_toggle(get_admin):
-    user = get_admin()
-    category = Categories.test_empty_category.get(user)
-    user.go(category)
+    user.page.keyboard.press("Escape")
+    expect(filters.add_popover).to_be_hidden()
 
     create_page = category.new_page_form()
     expect(create_page).to_be_visible()
 
-    filters = Filters(user, category)
     saved = filters.open_saved_popover(expect_fetch=True)
     expect(saved).to_be_visible()
     expect(saved).to_contain_text("No saved filters yet")
@@ -176,27 +156,41 @@ def test_category_filter_popovers_and_create_page_tool_toggle(get_admin):
     expect(filters.add_popover).to_be_hidden()
 
 
-def test_category_url_tool_opens_filters(get_admin):
+def test_category_built_in_filter_conditions(get_admin):
     user = get_admin()
-    category = Categories.test_empty_category.get(user)
-    user.go(category, query_params={"tool": "filters"})
-
-    filters = Filters(user, category)
-    expect(filters.add_popover).to_be_visible()
-    expect(filters.field_option(CategoryFilterConditions.NAME.value)).to_be_visible()
-    expect(user.locate("#tools")).to_be_hidden()
-
-
-def test_category_filter_by_page_name(get_admin):
-    user = get_admin()
-    category, matching_page, excluded_page, _, _ = _category_filter_context(user)
+    category, matching_page, excluded_page, public_document_page, extra_category = (
+        _category_filter_context(user)
+    )
     user.go(category)
 
     filters = Filters(user, category)
     filters.set_condition(CategoryFilterConditions.NAME)
     filters.name_contains("Urgent").add_filter()
-    results = filters.run()
-    _expect_result_includes_excludes(results, matching_page, excluded_page)
+    _expect_result_includes_excludes(filters.run(), matching_page, excluded_page)
+    filters.reset()
+
+    filters.set_condition(CategoryFilterConditions.DESCRIPTION)
+    filters.text("contains", "permit", field="description").add_filter()
+    _expect_result_includes_excludes(filters.run(), matching_page, excluded_page)
+    filters.reset()
+
+    filters.set_condition(CategoryFilterConditions.CATEGORY)
+    filters.category(extra_category.definition.name).add_filter()
+    _expect_result_includes_excludes(filters.run(), matching_page, excluded_page)
+    filters.reset()
+
+    filters.set_condition(CategoryFilterConditions.PUBLIC)
+    filters.boolean("public").add_filter()
+    _expect_result_includes_excludes(
+        filters.run(), public_document_page, excluded_page
+    )
+    filters.reset()
+
+    filters.set_condition(CategoryFilterConditions.DOCUMENT)
+    filters.boolean("document").add_filter()
+    _expect_result_includes_excludes(
+        filters.run(), public_document_page, excluded_page
+    )
 
 
 def test_category_filter_results_respect_page_permissions(get_admin, get_user):
@@ -218,112 +212,37 @@ def test_category_filter_results_respect_page_permissions(get_admin, get_user):
     _expect_result_includes_excludes(results, visible, hidden)
 
 
-def test_category_filter_by_page_description(get_admin):
+def test_category_attached_form_filter_conditions(get_admin):
     user = get_admin()
-    category, matching_page, excluded_page, _, _ = _category_filter_context(user)
-    user.go(category)
-
-    filters = Filters(user, category)
-    filters.set_condition(CategoryFilterConditions.DESCRIPTION)
-    filters.text("contains", "permit", field="description").add_filter()
-    results = filters.run()
-    _expect_result_includes_excludes(results, matching_page, excluded_page)
-
-
-def test_category_filter_by_additional_category(get_admin):
-    user = get_admin()
-    category, matching_page, excluded_page, _, extra_category = (
-        _category_filter_context(user)
+    filters, attached_form, matching_page, excluded_page = (
+        _attached_form_filter_context(user)
     )
-    user.go(category)
-
-    filters = Filters(user, category)
-    filters.set_condition(CategoryFilterConditions.CATEGORY)
-    filters.category(extra_category.definition.name).add_filter()
-    results = filters.run()
-    _expect_result_includes_excludes(results, matching_page, excluded_page)
-
-
-def test_category_filter_by_public_page(get_admin):
-    user = get_admin()
-    category, _, excluded_page, public_document_page, _ = (
-        _category_filter_context(user)
-    )
-    user.go(category)
-
-    filters = Filters(user, category)
-    filters.set_condition(CategoryFilterConditions.PUBLIC)
-    filters.boolean("public").add_filter()
-    results = filters.run()
-    _expect_result_includes_excludes(results, public_document_page, excluded_page)
-
-
-def test_category_filter_by_document_asset(get_admin):
-    user = get_admin()
-    category, _, excluded_page, public_document_page, _ = (
-        _category_filter_context(user)
-    )
-    user.go(category)
-
-    filters = Filters(user, category)
-    filters.set_condition(CategoryFilterConditions.DOCUMENT)
-    filters.boolean("document").add_filter()
-    results = filters.run()
-    _expect_result_includes_excludes(results, public_document_page, excluded_page)
-
-
-def test_category_filter_by_attached_form_text_condition(get_admin):
-    user = get_admin()
-    filters, matching_page, excluded_page = _attached_form_filter_context(user)
 
     (
         filters.set_form_condition("Inspection Notes")
         .text("contains", "Urgent")
         .add_filter()
     )
+    _expect_result_includes_excludes(filters.run(), matching_page, excluded_page)
 
-    results = filters.run()
-    _expect_result_includes_excludes(results, matching_page, excluded_page)
-
-
-def test_category_filter_by_attached_form_number_condition(get_admin):
-    user = get_admin()
-    filters, matching_page, excluded_page = _attached_form_filter_context(user)
-
+    filters.reset()
+    filters.set_condition(attached_form)
     (
         filters.set_form_condition("Risk Score")
         .number("is greater than or equal to", "90")
         .add_filter()
     )
+    _expect_result_includes_excludes(filters.run(), matching_page, excluded_page)
 
-    results = filters.run()
-    _expect_result_includes_excludes(results, matching_page, excluded_page)
+    filters.reset()
+    filters.set_condition(attached_form)
+    filters.set_form_condition("Requires Follow Up").checkbox(True).add_filter()
+    _expect_result_includes_excludes(filters.run(), matching_page, excluded_page)
 
-
-def test_category_filter_by_attached_form_checkbox_condition(get_admin):
-    user = get_admin()
-    filters, matching_page, excluded_page = _attached_form_filter_context(user)
-
-    (
-        filters.set_form_condition("Requires Follow Up").checkbox(True).add_filter()
-    )
-
-    results = filters.run()
-    _expect_result_includes_excludes(results, matching_page, excluded_page)
-
-
-def test_category_filter_by_attached_form_select_condition(get_admin):
-    user = get_admin()
-    filters, matching_page, excluded_page = _attached_form_filter_context(user)
-
-    (
-        filters.set_form_condition("Review Decision")
-        .choice("Approved")
-        .add_filter()
-    )
-
-    results = filters.run()
-    _expect_result_includes_excludes(results, matching_page, excluded_page)
+    filters.reset()
+    filters.set_condition(attached_form)
+    filters.set_form_condition("Review Decision").choice("Approved").add_filter()
+    _expect_result_includes_excludes(filters.run(), matching_page, excluded_page)
 
 
 # @template categories/index.html::view

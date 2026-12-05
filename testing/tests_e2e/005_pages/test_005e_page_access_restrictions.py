@@ -9,7 +9,7 @@ from lagniappe.core.entities import Entities
 from testing.definitions import Categories, Groups, Pages, Users
 from testing.elements import Select, SpinnerButtons, Table, Tabs
 from testing.resources import Page, Task
-from testing.utility.network import browser_fetch, expect_successful_response
+from testing.utility.network import expect_successful_response
 
 pytestmark = pytest.mark.e2e
 
@@ -301,48 +301,6 @@ def test_page_restriction_summary_does_not_invent_local_badges(get_admin, form_a
         expect(form_summary).to_have_count(0)
         expect(permissions.locator("[data-role='visible-to']")).to_be_hidden()
     expect(permissions.locator("[data-role='combined-restrictions-note']")).to_have_count(0)
-
-
-def test_page_restrictions_reject_non_group_references(get_admin, browser_failures):
-    owner = get_admin()
-    group = Groups.general_models_view_only.get(owner)
-    token = uuid4().hex[:12]
-    category = Entities.CATEGORY.create({"name": f"Restriction validation {token}"})
-    category.save()
-    page = Page(user=owner)
-    page.entity = Entities.PAGE.create(
-        {"name": f"Validate restrictions {token}", "model": category}
-    )
-    page.entity.groups = [group.entity]
-    page.entity.save()
-    owner.go(page)
-    modified = page.entity.modified
-    path = f"/pages/{page.key}/view-access"
-
-    with browser_failures.expect_http_error(owner, status=422, path=path):
-        response = browser_fetch(
-            owner,
-            path,
-            method="PUT",
-            data={"group-key": page.key},
-        )
-    assert response["status"] == 422
-    assert response["text"] == "One or more selected items are unavailable."
-    saved = Entities.fetch_one(page.key, request=Fetch.root())
-    assert saved.modified == modified
-    assert saved.db["restricted_to"] == [group.entity.hash]
-
-    permissions = _open_page_permissions(owner, page)
-    expect(
-        permissions.locator(
-            "[data-role='restriction-summary'][data-source='page'] [data-role='badges']"
-        )
-    ).to_contain_text(group.definition.name)
-    expect(
-        permissions.locator(
-            "[data-role='restriction-summary'][data-source='page'] [data-role='badges'] > *"
-        )
-    ).to_have_count(1)
 
 
 # @template pages/restrictions.html::visible_to

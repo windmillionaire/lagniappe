@@ -297,15 +297,32 @@ def test_public_user_creates_task_with_reduced_schedule_options(
 
 
 @pytest.mark.e2e_group("public_users")
-def test_public_user_ai_actions_are_forbidden(limited_public_user, browser_failures):
+def test_public_user_forbidden_ai_file_photo_and_schedule_routes(
+    limited_public_user, browser_failures
+):
     scenario = limited_public_user
     page_key = scenario.entity.page.urlsafe_key
     task_key = scenario.task.urlsafe_key
     page_state = json.loads(scenario.page.info_form.get_attribute("data-form-state"))
     task = Entities.fetch_one(scenario.task.key, request=Fetch.direct())
+
+    metadata_update = browser_fetch(
+        scenario.user,
+        f"/pages/{page_key}/update",
+        method="PUT",
+        data={
+            "name": scenario.entity.page.name,
+            "form-revision": page_state["revision"],
+        },
+    )
+    assert metadata_update["status"] == 200
+    saved_page = Entities.fetch_one(scenario.entity.page.key, request=Fetch.direct())
+    assert saved_page.name == scenario.entity.page.name
+
     _assert_routes_forbidden(
         scenario.user,
         [
+            # AI document, image, and autofill actions
             (
                 "POST",
                 f"/assets/{page_key}/document/generate",
@@ -326,13 +343,12 @@ def test_public_user_ai_actions_are_forbidden(limited_public_user, browser_failu
                 f"/assets/{page_key}/generate-page-image",
                 {"prompt": "A page image"},
             ),
-            ("POST", f"/assets/{page_key}/add-page-image", {}),
-            ("DELETE", f"/assets/{page_key}/remove-page-image", {}),
             (
                 "PUT",
                 f"/pages/{page_key}/update",
                 {
-                    "role": "autofill-submit", "name": scenario.entity.page.name,
+                    "role": "autofill-submit",
+                    "name": scenario.entity.page.name,
                     "form-revision": page_state["revision"],
                 },
             ),
@@ -340,25 +356,12 @@ def test_public_user_ai_actions_are_forbidden(limited_public_user, browser_failu
                 "PUT",
                 f"/tasks/{task_key}/update",
                 {
-                    "role": "autofill-submit", "name": task.name,
+                    "role": "autofill-submit",
+                    "name": task.name,
                     "form-revision": task.autofill_revision,
                 },
             ),
-        ],
-        browser_failures,
-    )
-
-
-@pytest.mark.e2e_group("public_users")
-def test_public_user_file_and_photo_actions_are_forbidden(
-    limited_public_user, browser_failures
-):
-    scenario = limited_public_user
-    page_key = scenario.entity.page.urlsafe_key
-    task_key = scenario.task.urlsafe_key
-    _assert_routes_forbidden(
-        scenario.user,
-        [
+            # File and photo upload/removal surfaces
             (
                 "POST",
                 f"/assets/{page_key}/document/image",
@@ -369,35 +372,7 @@ def test_public_user_file_and_photo_actions_are_forbidden(
             ("GET", f"/pages/{page_key}/files", {}),
             ("POST", f"/files/{page_key}/upload", {}),
             ("POST", f"/tasks/{task_key}/upload-file", {}),
-        ],
-        browser_failures,
-    )
-
-
-@pytest.mark.e2e_group("public_users")
-def test_public_user_restricted_schedules_are_forbidden(
-    limited_public_user, browser_failures
-):
-    scenario = limited_public_user
-    page_key = scenario.entity.page.urlsafe_key
-    task_key = scenario.task.urlsafe_key
-    form_state = json.loads(scenario.page.info_form.get_attribute("data-form-state"))
-    metadata_update = browser_fetch(
-        scenario.user,
-        f"/pages/{page_key}/update",
-        method="PUT",
-        data={
-            "name": scenario.entity.page.name,
-            "form-revision": form_state["revision"],
-        },
-    )
-    assert metadata_update["status"] == 200
-    saved_page = Entities.fetch_one(scenario.entity.page.key, request=Fetch.direct())
-    assert saved_page.name == scenario.entity.page.name
-
-    _assert_routes_forbidden(
-        scenario.user,
-        [
+            # Restricted/AI-backed schedules
             (
                 "PUT",
                 f"/tasks/{task_key}/update",

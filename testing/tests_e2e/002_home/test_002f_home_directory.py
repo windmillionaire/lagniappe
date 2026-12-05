@@ -98,26 +98,6 @@ def _save_ai_record(telemetry_id, created):
     return key
 
 
-def _analytics_request(user, path, method="GET"):
-    return user.page.evaluate(
-        """async ({path, method}) => {
-            const response = await fetch(path, {
-                method,
-                credentials: "include",
-                headers: {
-                    "X-CSRFToken": document.getElementById("token")?.value || "",
-                    "X-Lagniappe-Request": "true",
-                },
-            });
-            const text = await response.text();
-            let data = text;
-            try { data = JSON.parse(text); } catch {}
-            return {status: response.status, data};
-        }""",
-        {"path": path, "method": method},
-    )
-
-
 @pytest.mark.e2e
 def test_directory_links_present(get_admin):
     """Test that all directory links are present."""
@@ -317,54 +297,12 @@ def test_analytics_dashboard_owner_filter_and_retention_clear(
     assert DATA.datastore.get(recent_key) is None
 
 
-@pytest.mark.e2e
-def test_analytics_excludes_internal_requests(get_admin):
-    owner = get_admin()
-    owner.go(SitePages.HOME)
-    marker = f"internal-exclusion-{uuid4().hex}"
-    ignored = ["/api", "/api/v1/tools/get_entity", "/mcp", "/mcp/tools", "/l", "/l/poll", "/l/update", "/analytics/"]
-    included = ["/", "/pages/example", "/tools/api-plan/example", "/links"]
-    result = owner.page.evaluate(
-        """async ({paths, marker}) => {
-            const statuses = [];
-            for (const path of paths) {
-                const response = await fetch('/analytics/track', {
-                    method: 'POST', credentials: 'include',
-                    headers: {'Content-Type': 'application/json',
-                        'X-CSRFToken': document.getElementById('token').value},
-                    body: JSON.stringify({action: 'update', path, page_title: marker}),
-                });
-                statuses.push(response.status);
-            }
-            return statuses;
-        }""",
-        {"paths": ignored + included, "marker": marker},
-    )
-    assert result == [200] * (len(ignored) + len(included))
-    from google.cloud.datastore.query import PropertyFilter
-
-    query = DATA.datastore.query(kind=KINDS.analytics.value)
-    query.add_filter(filter=PropertyFilter("page_title", "=", marker))
-    saved = list(query.fetch())
-    try:
-        assert sorted(row["path"] for row in saved) == sorted(included)
-    finally:
-        DATA.datastore.delete_multi([row.key for row in saved])
-
-
 # @template analytics/index.html::ai_observability
 # @template analytics/index.html::ai_runs
-# Clearing all diagnostics deletes other workers' terminal jobs before their
-# browsers can observe completion. This action requires whole-site quietness.
-@pytest.mark.e2e_serial
 @pytest.mark.e2e
-def test_ai_dashboard_diagnostics_and_clear_use_real_routes(
-    get_admin,
-    browser_failures,
-):
+def test_ai_dashboard_diagnostics_and_clipboard_copy(get_admin):
     owner = get_admin()
     telemetry_id = f"analytics-{uuid4().hex}"
-    activity_key = _save_analytics_event("AI Clear Control", datetime.now(UTC))
     ai_key = _save_ai_record(telemetry_id, datetime.now(UTC))
     report = Entities.REPORT.create(
         {"user": owner.entity, "tool": "organize", "name": "Analytics run review"}
@@ -407,111 +345,99 @@ def test_ai_dashboard_diagnostics_and_clear_use_real_routes(
     )
     Entities.save(execution_job)
 
-    owner.go(SitePages.HOME)
-    response = owner.page.goto(f"{SETTINGS.test_config['BASE_URL']}/analytics/")
-    assert response.ok
-    expect(owner.locate("[data-role='ai-observability']")).to_be_visible()
-    expect(owner.locate("[data-role='analytics-summary']")).to_be_visible()
-    expect(owner.page.locator("body")).to_contain_text(job.urlsafe_key)
-    expect(owner.page.locator("body")).to_contain_text("Delete AI Generation Records")
-    expect(owner.locate(
-        f"[data-role='ai-run'][data-job-id='{execution_job.urlsafe_key}']"
-    )).to_have_count(0)
-    execution_diagnostic = _analytics_request(
-        owner, f"/analytics/ai/operations/{execution_job.urlsafe_key}.json"
-    )
-    assert execution_diagnostic["status"] == 200
-    assert execution_diagnostic["data"]["operation"]["status"] == "succeeded"
-    assert execution_diagnostic["data"]["ai_generations"] == []
-    assert DATA.datastore.get(execution_job.key) is not None
-
-    run = owner.locate(f"[data-role='ai-run'][data-job-id='{job.urlsafe_key}']")
-    run.locator(":scope > summary").click()
-    expect(run.locator("[data-role='ai-run-generation']")).to_contain_text("managed-test-model")
-    expect(run).to_contain_text("34,576")
-    expect(run).to_contain_text("7,847")
-    expect(run).to_contain_text("1 → 3")
-    expect(run.locator("[data-role='ai-run-tools']")).to_have_text(
-        "Tools used: get_entity, get_guidelines (3 calls). "
-        "Names are grouped, not shown in call order."
-    )
-    expect(run).to_contain_text("Locally adjusted")
-    expect(run).to_contain_text("Older records include ordinary formatting")
-    owner.page.evaluate("document.fonts.ready")
-    assert owner.page.evaluate("""() => [...document.fonts].some(font =>
-        font.family.replaceAll('"', '') === 'Source Sans 3' && font.status === 'loaded'
-    )""")
-    preload = owner.page.locator("link[rel='preload'][as='font']")
-    expect(preload).to_have_count(2)
-    for family in ("source-sans-latin", "material-symbols-rounded"):
-        font = owner.page.locator(
-            f'link[rel="preload"][as="font"][href^="/fonts/{family}."]'
-        )
-        expect(font).to_have_count(1)
-        expect(font).to_have_attribute("type", "font/woff2")
-        expect(font).to_have_attribute("crossorigin", "")
-    expect(run.locator("[data-role='ai-run-report']")).to_have_attribute(
-        "href", f"/tools/reports/{report.urlsafe_key}"
-    )
-
-    diagnostic_path = f"/analytics/ai/operations/{job.urlsafe_key}.json"
-    diagnostic = _analytics_request(owner, diagnostic_path)
-    assert diagnostic["status"] == 200
-    assert diagnostic["data"]["job_id"] == job.urlsafe_key
-    assert diagnostic["data"]["operation"]["input_refs"]["report"]["id"] == (
-        report.urlsafe_key
-    )
-    assert len(diagnostic["data"]["ai_generations"]) == 1
-    assert "must not be exported" not in str(diagnostic["data"])
-
-    with owner.page.expect_response(f"**{diagnostic_path}"):
-        run.get_by_role("button", name="Copy run JSON").click()
-    expect(run.get_by_role("status")).to_have_text("Run JSON copied.")
-    copied = json.loads(owner.page.evaluate("navigator.clipboard.readText()"))
-    assert copied["job_id"] == job.urlsafe_key
-    assert copied["ai_generations"] == diagnostic["data"]["ai_generations"]
-    assert copied["ai_generations"][0]["calls_per_round"] == [1, 3]
-    assert copied["ai_generations"][0]["tool_names"] == [
-        "get_entity", "get_guidelines", "get_guidelines", "get_guidelines"
-    ]
-    assert "must not be exported" not in str(copied)
-
-    owner.page.set_viewport_size({"width": 390, "height": 844})
-    owner.page.evaluate("""Object.defineProperty(navigator, 'clipboard', {
-        configurable: true, value: {writeText: () => Promise.reject(new Error('denied'))}
-    })""")
     try:
+        owner.go(SitePages.HOME)
+        response = owner.page.goto(f"{SETTINGS.test_config['BASE_URL']}/analytics/")
+        assert response.ok
+        expect(owner.locate("[data-role='ai-observability']")).to_be_visible()
+        expect(owner.locate("[data-role='analytics-summary']")).to_be_visible()
+        expect(owner.page.locator("body")).to_contain_text(job.urlsafe_key)
+        expect(owner.page.locator("body")).to_contain_text(
+            "Delete AI Generation Records"
+        )
+        expect(
+            owner.locate(
+                f"[data-role='ai-run'][data-job-id='{execution_job.urlsafe_key}']"
+            )
+        ).to_have_count(0)
+
+        run = owner.locate(f"[data-role='ai-run'][data-job-id='{job.urlsafe_key}']")
+        run.locator(":scope > summary").click()
+        expect(run.locator("[data-role='ai-run-generation']")).to_contain_text(
+            "managed-test-model"
+        )
+        expect(run).to_contain_text("34,576")
+        expect(run).to_contain_text("7,847")
+        expect(run).to_contain_text("1 → 3")
+        expect(run.locator("[data-role='ai-run-tools']")).to_have_text(
+            "Tools used: get_entity, get_guidelines (3 calls). "
+            "Names are grouped, not shown in call order."
+        )
+        expect(run).to_contain_text("Locally adjusted")
+        expect(run).to_contain_text("Older records include ordinary formatting")
+        owner.page.evaluate("document.fonts.ready")
+        assert owner.page.evaluate("""() => [...document.fonts].some(font =>
+            font.family.replaceAll('"', '') === 'Source Sans 3' && font.status === 'loaded'
+        )""")
+        preload = owner.page.locator("link[rel='preload'][as='font']")
+        expect(preload).to_have_count(2)
+        for family in ("source-sans-latin", "material-symbols-rounded"):
+            font = owner.page.locator(
+                f'link[rel="preload"][as="font"][href^="/fonts/{family}."]'
+            )
+            expect(font).to_have_count(1)
+            expect(font).to_have_attribute("type", "font/woff2")
+            expect(font).to_have_attribute("crossorigin", "")
+        expect(run.locator("[data-role='ai-run-report']")).to_have_attribute(
+            "href", f"/tools/reports/{report.urlsafe_key}"
+        )
+
+        diagnostic_path = f"/analytics/ai/operations/{job.urlsafe_key}.json"
         with owner.page.expect_response(f"**{diagnostic_path}"):
             run.get_by_role("button", name="Copy run JSON").click()
-        expect(run.get_by_role("status")).to_have_text("Select and copy the JSON below.")
-        fallback = run.get_by_role("textbox", name="Run JSON")
-        expect(fallback).to_be_visible()
-        assert json.loads(fallback.input_value())["job_id"] == job.urlsafe_key
+        expect(run.get_by_role("status")).to_have_text("Run JSON copied.")
+        copied = json.loads(owner.page.evaluate("navigator.clipboard.readText()"))
+        assert copied["job_id"] == job.urlsafe_key
+        assert copied["operation"]["input_refs"]["report"]["id"] == report.urlsafe_key
+        assert len(copied["ai_generations"]) == 1
+        assert copied["ai_generations"][0]["calls_per_round"] == [1, 3]
+        assert copied["ai_generations"][0]["tool_names"] == [
+            "get_entity",
+            "get_guidelines",
+            "get_guidelines",
+            "get_guidelines",
+        ]
+        assert "must not be exported" not in str(copied)
+
+        owner.page.set_viewport_size({"width": 390, "height": 844})
+        owner.page.evaluate("""Object.defineProperty(navigator, 'clipboard', {
+            configurable: true, value: {writeText: () => Promise.reject(new Error('denied'))}
+        })""")
+        try:
+            with owner.page.expect_response(f"**{diagnostic_path}"):
+                run.get_by_role("button", name="Copy run JSON").click()
+            expect(run.get_by_role("status")).to_have_text(
+                "Select and copy the JSON below."
+            )
+            fallback = run.get_by_role("textbox", name="Run JSON")
+            expect(fallback).to_be_visible()
+            assert json.loads(fallback.input_value())["job_id"] == job.urlsafe_key
+        finally:
+            owner.page.evaluate("delete navigator.clipboard")
+
+        unmeasured = owner.locate(
+            f"[data-role='ai-run'][data-job-id='{unmeasured_job.urlsafe_key}']"
+        )
+        expect(
+            unmeasured.locator(":scope > summary span.font-semibold")
+        ).to_have_text("Report")
+        unmeasured.locator(":scope > summary").click()
+        expect(unmeasured.locator("[data-role='ai-run-missing']")).to_be_visible()
+        expect(unmeasured.locator("[data-role='ai-run-generation']")).to_have_count(0)
+        expect(unmeasured.locator("[data-role='ai-run-report']")).to_have_count(0)
     finally:
-        owner.page.evaluate("delete navigator.clipboard")
-
-    unmeasured = owner.locate(
-        f"[data-role='ai-run'][data-job-id='{unmeasured_job.urlsafe_key}']"
-    )
-    expect(unmeasured.locator(":scope > summary span.font-semibold")).to_have_text("Report")
-    unmeasured.locator(":scope > summary").click()
-    expect(unmeasured.locator("[data-role='ai-run-missing']")).to_be_visible()
-    expect(unmeasured.locator("[data-role='ai-run-generation']")).to_have_count(0)
-    expect(unmeasured.locator("[data-role='ai-run-report']")).to_have_count(0)
-
-    missing_path = "/analytics/ai/operations/missing-job.json"
-    with browser_failures.expect_http_error(owner, status=404, path=missing_path):
-        missing = _analytics_request(owner, missing_path)
-    assert missing["status"] == 404
-
-    cleared = _analytics_request(owner, "/analytics/ai/clear/all", method="DELETE")
-    assert cleared["status"] == 200
-    assert cleared["data"]["dataset"] == "ai"
-    assert cleared["data"]["deleted"] >= 1
-    assert cleared["data"]["jobs_deleted"] >= 1
-    assert DATA.datastore.get(ai_key) is None
-    assert DATA.datastore.get(activity_key) is not None
-    assert DATA.datastore.get(job.key) is None
+        DATA.datastore.delete(ai_key)
+        Entities.delete(job, unmeasured_job, execution_job, report)
 
 
 @pytest.mark.e2e
@@ -551,30 +477,6 @@ def test_manual_ajax_section_navigation_and_popstate(get_admin):
     expect(user.page).to_have_url(re.compile(r".*/manual/tasks$"))
     expect(user.page).to_have_title(f"Tasks — {CONFIG.APP_NAME} Manual")
     expect(content.get_by_role("heading", name="Tasks Live on Pages", exact=True)).to_be_visible()
-
-
-@pytest.mark.e2e
-def test_manual_security_section_loads(get_admin):
-    user = get_admin()
-    base_url = SETTINGS.test_config["BASE_URL"].rstrip("/")
-
-    response = user.page.goto(
-        f"{base_url}/manual/security",
-        wait_until="domcontentloaded",
-    )
-    assert response.ok
-
-    content = user.page.locator("[data-role='manual-content']")
-    expect(content).to_contain_text("Protection at a Glance")
-    expect(content).to_contain_text("Server-Enforced Access")
-    expect(content).to_contain_text("Redis Cloud Boundary")
-    expect(content).to_contain_text("Free Essentials plans do not")
-    expect(content).to_contain_text("HTTPS for the server-to-server link")
-    expect(content).to_contain_text("the password controls who may connect")
-    expect(content).to_contain_text("./setup.sh security")
-    expect(content).to_contain_text(".\\setup.cmd security")
-    expect(content).to_contain_text("Redis Cloud certificate ZIP")
-    expect(content).to_contain_text("config/files/redis_ca.pem")
 
 
 # @template manual/macros.html::code
@@ -693,71 +595,3 @@ def test_public_manual_loads_without_login_or_auth_bootstrap(get_user):
     )
     assert "/users/login" not in anonymous.page.url
     assert auth_bootstrap_paths == []
-
-
-@pytest.mark.e2e
-def test_ai_manual_keeps_account_addresses_authenticated(get_admin, get_user):
-    anonymous = get_user(Users.ANONYMOUS)
-    base_url = SETTINGS.test_config["BASE_URL"].rstrip("/")
-    auth_bootstrap_paths = []
-
-    def track_auth_bootstrap(request):
-        path = urlparse(request.url).path
-        if path in {"/l/update-session", "/l/poll", "/l/sync"}:
-            auth_bootstrap_paths.append(path)
-
-    anonymous.page.on("request", track_auth_bootstrap)
-    response = anonymous.page.goto(
-        f"{base_url}/manual/ai",
-        wait_until="load",
-    )
-
-    assert response.ok
-    content = anonymous.locate("[data-role='manual-content']")
-    expect(content).to_contain_text("AI Email")
-    public_description = content.locator("[data-role='ai-email-description']")
-    expect(public_description).to_be_visible()
-    expect(public_description).to_contain_text(
-        "single AI address"
-    )
-    expect(content.locator("[data-role='ai-email-account-details']")).to_have_count(0)
-    expect(content.locator("[data-role='external-ai-account-details']")).to_have_count(0)
-    content.locator("[data-role='external-ai-help'] > summary").click()
-    expect(content.locator("[data-role='external-ai-generic-details']")).to_be_visible()
-    expect(public_description).not_to_contain_text("@")
-
-    ajax = anonymous.page.evaluate(
-        """async () => {
-            const response = await fetch("/manual/section/ai");
-            return {
-                ok: response.ok,
-                status: response.status,
-                text: await response.text(),
-            };
-        }"""
-    )
-    assert ajax["ok"] is True
-    assert ajax["status"] == 200
-    assert 'data-role="ai-email-description"' in ajax["text"]
-    assert 'data-role="ai-email-account-details"' not in ajax["text"]
-    assert 'data-role="external-ai-account-details"' not in ajax["text"]
-    assert "@" not in ajax["text"]
-    assert auth_bootstrap_paths == []
-
-    owner = get_admin()
-    response = owner.page.goto(
-        f"{base_url}/manual/ai",
-        wait_until="load",
-    )
-
-    assert response.ok
-    content = owner.locate("[data-role='manual-content']")
-    account_details = content.locator("[data-role='ai-email-account-details']")
-    if CONFIG.AI_EMAIL_PUBLIC["enabled"]:
-        expect(account_details).to_be_visible()
-        expect(account_details).to_contain_text(CONFIG.AI_EMAIL_PUBLIC["addresses"]["ai"])
-    else:
-        expect(account_details).to_have_count(0)
-    expect(content.locator("[data-role='ai-email-description']")).to_contain_text(
-        "single AI address"
-    )

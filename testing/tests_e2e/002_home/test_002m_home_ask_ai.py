@@ -208,18 +208,28 @@ def _quota_fallback_answer(answer):
     }
 
 
-def _receipt_fallback(owner, page, file, results):
-    from lagniappe.core.tools.ai.function_definitions.get_page_details import execute_get_page_details
+def _verify_receipt_lookup(owner, results):
+    from lagniappe.core.tools.ai.function_definitions.get_page_details import (
+        execute_get_page_details,
+    )
 
-    details = execute_get_page_details(normalize_hash_references({"id": f"hash:{page.hash}", "exclude_tasks": True}), owner)
+    page, file = _receipt_workspace(owner, RECEIPT_CASE, _slug("receipt"))
+    details = execute_get_page_details(
+        normalize_hash_references({"id": f"hash:{page.hash}", "exclude_tasks": True}),
+        owner,
+    )
     assert "error" not in details, details
-    evidence = next(item for item in details["files"] if item["hash"] == f"hash:{file.hash}")
+    evidence = next(
+        item for item in details["files"] if item["hash"] == f"hash:{file.hash}"
+    )
     text = json.dumps(evidence)
     assert all(value in text for value in ("Acme Hardware", "2026-07-10", "42")), evidence
-    results.record("independent_workspace_verification", evidence)
-    return _quota_fallback_answer(
-        "The attached receipt shows merchant Acme Hardware, purchase date 2026-07-10, and total $42.00."
+    results.record("corpus_case", RECEIPT_CASE)
+    results.record(
+        "source_file",
+        {"name": file.name, "hash": file.hash, "summary": file.summary},
     )
+    results.record("receipt_workspace_verification", evidence)
 
 
 def _filter_fallback(owner, project, matching, distractor, results):
@@ -370,64 +380,6 @@ def _medical_project(owner, case, slug):
 @pytest.mark.parametrize(
     "live_ai_job_quota",
     [
-        pytest.param(True, id="quota-fallback"),
-    ],
-    indirect=True,
-)
-def test_ask_answers_from_attached_corpus_receipt(get_admin, get_user, request, live_ai_job_quota):
-    user = get_admin()
-    owner = _owner(user)
-    slug = _slug("receipt")
-    page, file = _receipt_workspace(owner, RECEIPT_CASE, slug)
-
-    def fallback():
-        with web_app.test_request_context("/"):
-            login_user(owner)
-            return _receipt_fallback(owner, page, file, request.node.ai_results)
-
-    question = (
-        f"Use workspace tools to inspect the page named {page.name} and its "
-        "attached receipt. What merchant, purchase date, and total does the "
-        "receipt show? Return those exact values and no suggested actions."
-    )
-    item, report, job = _start_ask_report(user, question)
-
-    response, report = _run_ask_job(
-        user,
-        report,
-        job,
-        request.node.ai_results,
-        quota_fallback=fallback,
-    )
-    failures = _answer_usability_failures(
-        response,
-        required_terms=("Acme Hardware", "2026-07-10", "42"),
-    )
-    request.node.ai_results.record("corpus_case", RECEIPT_CASE)
-    request.node.ai_results.record(
-        "source_file",
-        {"name": file.name, "hash": file.hash, "summary": file.summary},
-    )
-    request.node.ai_results.record("ask_response", response)
-    request.node.ai_results.record("usability_failures", failures)
-    assert not failures, "\n".join(failures)
-    assert report.status == "complete"
-    expect(item.locator("[data-role='report-stage']")).to_have_text(
-        "Answer ready",
-        timeout=45_000,
-    )
-
-    report_page = user.go(Report.for_entity(user, report))
-    expect(report_page.answer).to_be_visible()
-    expect(report_page.answer).to_contain_text("Acme Hardware")
-    expect(report_page.answer).to_contain_text("2026-07-10")
-    expect(report_page.answer).to_contain_text(re.compile(r"\$?42(?:\.00)?"))
-    expect(report_page.execute_button).not_to_be_visible()
-
-
-@pytest.mark.parametrize(
-    "live_ai_job_quota",
-    [
         pytest.param(
             False,
             id="live",
@@ -448,6 +400,8 @@ def test_ask_uses_structured_filter_for_form_submission_query(
     def fallback():
         with web_app.test_request_context("/"):
             login_user(owner)
+            if live_ai_job_quota:
+                _verify_receipt_lookup(owner, request.node.ai_results)
             return _filter_fallback(
                 owner, project, matching, distractor, request.node.ai_results
             )

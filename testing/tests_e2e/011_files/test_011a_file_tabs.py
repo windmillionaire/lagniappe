@@ -9,6 +9,7 @@ Verified against:
 - src/script/widgets/fileInfo.ts
 """
 
+from io import BytesIO
 import re
 from pathlib import Path
 from uuid import uuid4
@@ -16,6 +17,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import expect
 import pytest
+from werkzeug.datastructures import FileStorage
 
 from lagniappe.core.definitions import Fetch
 from lagniappe.core.entities import Entities
@@ -53,6 +55,50 @@ def _upload_file(user, upload):
     )
     page.entity = page_entity
     return page, File.upload_from_page(user, page, upload)
+
+
+def _seed_file(user, upload):
+    suffix = uuid4().hex
+    category = Entities.CATEGORY.create(
+        {
+            "name": f"File Seed Category {suffix}",
+        }
+    )
+    category.save()
+    page_entity = Entities.PAGE.create(
+        {
+            "name": f"File Seed Page {suffix}",
+            "model": category,
+        }
+    )
+    page_entity.save()
+    file_def = upload.definition.file
+    storage = FileStorage(
+        stream=BytesIO(file_def.content),
+        filename=file_def.name,
+        content_type=file_def.mime_type,
+    )
+    file_entity = Entities.FILE.create(
+        page=page_entity,
+        upload=storage,
+        data={
+            "filename": file_def.name,
+            "mimetype": file_def.mime_type,
+        },
+    )
+    Entities.save(file_entity, page_entity)
+    page = Page(
+        user=user,
+        definition=PageDefinition(
+            name=page_entity.name,
+            category=Pages.test_file_upload_page.value.definition.category,
+        ),
+    )
+    page.entity = page_entity
+    file = File(user=user)
+    file.entity = file_entity
+    file.key = file_entity.urlsafe_key
+    return page, file
 
 
 def _fill_file_info_field(info_form, field_selector, input_selector, value):
@@ -98,70 +144,59 @@ def _select_file_page_link(info_form, file, page):
     select.input.press("Escape")
 
 
-# @template files/file.html::main
-# @template files/text.html::text_tab
-def test_file_text_tab_renders_uploaded_text_content(get_admin, get_user):
-    user = get_admin()
-    _, file = _upload_file(user, Uploads.csv_file_input)
-
-    user.go(file)
-
-    expect(user.locate(file.FILE_TITLE)).to_contain_text("sample_data")
-    expect(user.page).to_have_title(re.compile("^sample_data$"))
-    expect(user.locate(file.DOWNLOAD_LINK)).to_be_visible()
-    expect(Tabs(user).info.locator(file.INFO_FORM)).to_have_attribute("rendered", "")
-
-    text_content = file.text_content
-    expect(text_content).to_contain_text("alice.johnson@example.com")
-    expect(text_content).to_contain_text("Engineering")
-
-
 # @template pages/files.html::files_form
 # @template pages/files.html::file_list_item
 # @template files/file.html::main
 # @template files/text.html::text_tab
-def test_page_uploaded_text_file_renders_original_content_in_text_tab(get_admin, get_user):
+def test_file_text_tab_renders_uploaded_text_content(get_admin, get_user):
     user = get_admin()
-    _, file = _upload_file(user, Uploads.plain_text_file)
+    _, csv_file = _upload_file(user, Uploads.csv_file_input)
 
-    user.go(file)
+    user.go(csv_file)
 
-    expect(user.locate(file.FILE_TITLE)).to_contain_text("sample_notes")
-    expect(user.locate(file.PREVIEW_CARD)).not_to_be_attached()
+    expect(user.locate(csv_file.FILE_TITLE)).to_contain_text("sample_data")
+    expect(user.page).to_have_title(re.compile("^sample_data$"))
+    expect(user.locate(csv_file.DOWNLOAD_LINK)).to_be_visible()
+    expect(Tabs(user).info.locator(csv_file.INFO_FORM)).to_have_attribute("rendered", "")
+
+    text_content = csv_file.text_content
+    expect(text_content).to_contain_text("alice.johnson@example.com")
+    expect(text_content).to_contain_text("Engineering")
+
+    upload = Uploads.plain_text_file
+    _, text_file = _seed_file(user, upload)
+    user.go(text_file)
+
+    expect(user.locate(text_file.FILE_TITLE)).to_contain_text("sample_notes")
+    expect(user.locate(text_file.PREVIEW_CARD)).not_to_be_attached()
     expect(user.locate(Tabs.PREVIEW_TOGGLE_DESKTOP)).not_to_be_attached()
     expect(user.locate(Tabs.TEXT_TOGGLE_DESKTOP)).to_be_visible()
 
-    info_form = file.info_form
+    info_form = text_file.info_form
     expect(info_form).to_contain_text("sample_notes.txt")
     expect(info_form).to_contain_text("text/plain")
 
-    text_content = file.text_content
-    expect(text_content).to_contain_text("Page upload text fixture")
-    expect(text_content).to_contain_text("not through the ingress import flow")
+    plain_content = text_file.text_content
+    expect(plain_content).to_contain_text("Page upload text fixture")
+    expect(plain_content).to_contain_text("not through the ingress import flow")
 
+    expect(user.locate(text_file.DOWNLOAD_LINK)).to_be_visible()
+    with (
+        user.page.expect_download() as download_info,
+        user.page.expect_response("**/download") as response_info,
+    ):
+        user.locate(text_file.DOWNLOAD_LINK).click()
 
-# @template files/file.html::main
-# @template files/file.html::linked_badges
-# @template badge.html::entity_badge
-def test_file_page_shows_linked_page_and_task_badges(get_admin, get_user):
-    user = get_admin()
-    page, file = _upload_file(user, Uploads.plain_text_file)
-    file_entity = Entities.fetch_one(file.key, request=Fetch.direct())
-    task_entity = Entities.TASK.create(
-        {
-            "name": "File Link Badge Task",
-            "page": page.entity,
-        }
+    download = download_info.value
+    response = response_info.value
+
+    assert response.status == 200
+    assert response.headers["content-disposition"] == (
+        'attachment; filename="sample_notes.txt"'
     )
-    file_entity.move_to(task_entity)
-    Entities.save(task_entity, file_entity)
-
-    user.go(file)
-
-    linked = user.locate(file.LINKED_ENTITIES)
-    expect(linked).to_be_visible()
-    expect(linked.locator("a[href*='/pages/']")).to_have_count(1)
-    expect(linked.locator("a[href*='/tasks/']")).to_contain_text(task_entity.name)
+    assert response.headers["content-type"].startswith("text/plain")
+    assert download.suggested_filename == "sample_notes.txt"
+    assert Path(download.path()).read_bytes() == upload.definition.file.content
 
 
 # @template files/file.html::view_header
@@ -172,7 +207,7 @@ def test_file_page_shows_linked_page_and_task_badges(get_admin, get_user):
 @pytest.mark.parametrize("pending_navigation_ping", [False, True])
 def test_delete_file_removes_attached_task_badge(get_admin, get_user, pending_navigation_ping):
     user = get_admin()
-    page, file = _upload_file(user, Uploads.plain_text_file)
+    page, file = _seed_file(user, Uploads.plain_text_file)
     file_entity = Entities.fetch_one(file.key, request=Fetch.direct())
     task_entity = Entities.TASK.create(
         {
@@ -238,11 +273,13 @@ def test_delete_file_removes_attached_task_badge(get_admin, get_user, pending_na
     expect(task_item).not_to_contain_text(file_entity.name)
 
 
+# @template files/file.html::main
 # @template files/info.html::info_form
 # @template files/file.html::linked_badges
+# @template badge.html::entity_badge
 def test_file_info_moves_between_page_and_task(get_admin, get_user):
     user = get_admin()
-    source_page, file = _upload_file(user, Uploads.plain_text_file)
+    source_page, file = _seed_file(user, Uploads.plain_text_file)
     target_page = Pages.test_category_edit_page.get(user)
 
     user.go(file)
@@ -267,6 +304,8 @@ def test_file_info_moves_between_page_and_task(get_admin, get_user):
     with expect_successful_response(user.page, method="PUT", path=f"/files/{file.key}/update"):
         SpinnerButtons.UPDATE.click(info_form)
     linked = user.locate(file.LINKED_ENTITIES)
+    expect(linked).to_be_visible()
+    expect(linked.locator("a[href*='/pages/']")).to_have_count(1)
     expect(linked.locator("a[href*='/tasks/']")).to_contain_text(task.name)
     expect(linked.locator("a[href*='/pages/']")).to_contain_text(target_page.definition.name)
     file_entity = Entities.fetch_one(file.key, request=Fetch.direct())
@@ -280,6 +319,7 @@ def test_file_info_moves_between_page_and_task(get_admin, get_user):
 # @template pages/files.html::files_form
 # @template pages/files.html::file_list_item
 # @template files/file.html::main
+# @template files/file.html::mobile_nav
 # @template files/preview.html::preview_tab
 def test_page_uploaded_image_shows_desktop_preview(get_admin, get_user):
     user = get_admin()
@@ -298,6 +338,37 @@ def test_page_uploaded_image_shows_desktop_preview(get_admin, get_user):
     expect(user.locate(Tabs.TEXT_TAB)).not_to_be_attached()
     expect(user.locate(file.TEXT_CONTENT)).not_to_be_attached()
 
+    user.mobile = True
+    try:
+        mobile_nav = MobileNav(user)
+        expect(mobile_nav.nav).to_be_visible()
+        expect(user.locate(file.DESKTOP_TAB_NAV)).to_be_hidden()
+        expect(user.locate(Tabs.PREVIEW_TOGGLE_MOBILE)).to_be_visible()
+
+        expect(user.locate(file.PREVIEW_EXPAND_MOBILE)).to_be_visible()
+        user.locate(file.PREVIEW_EXPAND_MOBILE).click()
+        expect(user.locate(file.PREVIEW_CARD)).to_have_attribute(
+            "data-fullscreen", "true"
+        )
+        user.locate(file.PREVIEW_FULLSCREEN_EXIT).click()
+        expect(user.locate(file.PREVIEW_CARD)).to_have_attribute(
+            "data-fullscreen", "false"
+        )
+
+        mobile_nav.open_tab_slider()
+        expect(user.locate(Tabs.PREVIEW_TOGGLE_MOBILE)).to_be_visible()
+
+        mobile_nav.select_section("info")
+        expect(user.locate(file.PREVIEW_EXPAND_MOBILE)).to_be_hidden()
+        expect(user.locate(file.INFO_FORM)).to_be_visible()
+
+        mobile_nav.select_section("preview")
+        expect(user.locate(file.PREVIEW_CARD)).to_be_visible()
+        expect(user.locate(file.PREVIEW_IMAGE)).to_be_visible()
+        assert mobile_nav.get_section_title() == "Preview"
+    finally:
+        user.mobile = False
+
     info_form = file.info_form
     expect(info_form).to_contain_text("editor_test_image.jpeg")
     expect(info_form).to_contain_text("image/jpeg")
@@ -306,6 +377,7 @@ def test_page_uploaded_image_shows_desktop_preview(get_admin, get_user):
 # @template pages/files.html::files_form
 # @template pages/files.html::file_list_item
 # @template files/file.html::main
+# @template files/file.html::mobile_nav
 # @template files/preview.html::preview_tab
 def test_page_uploaded_pdf_renders_pdf_preview_widget(get_admin, get_user):
     user = get_admin()
@@ -328,18 +400,34 @@ def test_page_uploaded_pdf_renders_pdf_preview_widget(get_admin, get_user):
     expect(user.locate(Tabs.TEXT_TAB)).not_to_be_attached()
     expect(user.locate(file.TEXT_CONTENT)).not_to_be_attached()
 
+    user.mobile = True
+    try:
+        mobile_nav = MobileNav(user)
+        expect(mobile_nav.nav).to_be_visible()
+        expect(user.locate(file.DESKTOP_TAB_NAV)).to_be_hidden()
+        expect(preview).to_be_visible()
+        expect(first_page).to_be_visible()
+
+        mobile_nav.select_section("info")
+        expect(user.locate(file.INFO_FORM)).to_be_visible()
+
+        mobile_nav.select_section("preview")
+        expect(preview).to_be_visible()
+        expect(first_page).to_be_visible()
+        assert mobile_nav.get_section_title() == "Preview"
+    finally:
+        user.mobile = False
+
     info_form = file.info_form
     expect(info_form).to_contain_text("sample_document.pdf")
     expect(info_form).to_contain_text("application/pdf")
 
 
-# @template pages/files.html::files_form
-# @template pages/files.html::file_list_item
 # @template files/file.html::main
 # @template files/preview.html::preview_tab
 def test_pdf_preview_loading_state_paints_before_document_render(get_admin, get_user):
     user = get_admin()
-    _, uploaded_file = _upload_file(user, Uploads.pdf_file)
+    _, uploaded_file = _seed_file(user, Uploads.pdf_file)
 
     held_ranges = []
     release_ranges = False
@@ -387,13 +475,11 @@ def test_pdf_preview_loading_state_paints_before_document_render(get_admin, get_
             while held_ranges:
                 held_ranges.pop(0).continue_()
 
-# @template pages/files.html::files_form
-# @template pages/files.html::file_list_item
 # @template files/file.html::main
 # @template files/preview.html::preview_tab
 def test_page_uploaded_pdf_toolbar_navigates_pages(get_admin, get_user):
     user = get_admin()
-    _, file = _upload_file(user, Uploads.pdf_two_page_file)
+    _, file = _seed_file(user, Uploads.pdf_two_page_file)
 
     user.go(file)
 
@@ -462,70 +548,11 @@ def test_page_uploaded_pdf_toolbar_navigates_pages(get_admin, get_user):
     expect(exit_focus).to_be_hidden()
 
 
-# @template files/file.html::mobile_nav
-# @template files/preview.html::preview_tab
-def test_file_mobile_preview_uses_preview_tab(get_admin, get_user):
-    user = get_admin()
-    _, file = _upload_file(user, Uploads.editor_test_image)
-
-    user.go(file)
-    expect(user.locate(file.PREVIEW_CARD)).to_be_visible()
-    expect(user.locate(file.PREVIEW_IMAGE)).to_be_visible()
-
-    user.mobile = True
-    mobile_nav = MobileNav(user)
-    expect(mobile_nav.nav).to_be_visible()
-    expect(user.locate(file.DESKTOP_TAB_NAV)).to_be_hidden()
-    expect(user.locate(Tabs.PREVIEW_TOGGLE_MOBILE)).to_be_visible()
-
-    expect(user.locate(file.PREVIEW_EXPAND_MOBILE)).to_be_visible()
-    user.locate(file.PREVIEW_EXPAND_MOBILE).click()
-    expect(user.locate(file.PREVIEW_CARD)).to_have_attribute("data-fullscreen", "true")
-    user.locate(file.PREVIEW_FULLSCREEN_EXIT).click()
-    expect(user.locate(file.PREVIEW_CARD)).to_have_attribute("data-fullscreen", "false")
-
-    mobile_nav.open_tab_slider()
-    expect(user.locate(Tabs.PREVIEW_TOGGLE_MOBILE)).to_be_visible()
-
-    mobile_nav.select_section("info")
-    expect(user.locate(file.PREVIEW_EXPAND_MOBILE)).to_be_hidden()
-    expect(user.locate(file.INFO_FORM)).to_be_visible()
-
-    mobile_nav.select_section("preview")
-    expect(user.locate(file.PREVIEW_CARD)).to_be_visible()
-    expect(user.locate(file.PREVIEW_IMAGE)).to_be_visible()
-    assert mobile_nav.get_section_title() == "Preview"
-
-
-# @template files/file.html::mobile_nav
-# @template files/preview.html::preview_tab
-def test_file_mobile_pdf_preview_renders_canvas(get_admin, get_user):
-    user = get_admin()
-    _, file = _upload_file(user, Uploads.pdf_file)
-
-    user.go(file)
-    user.mobile = True
-    mobile_nav = MobileNav(user)
-    first_page = user.locate(file.PREVIEW_PDF_CANVAS).first
-
-    expect(mobile_nav.nav).to_be_visible()
-    expect(user.locate(file.DESKTOP_TAB_NAV)).to_be_hidden()
-    expect(user.locate(file.PREVIEW_PDF)).to_be_visible()
-    expect(first_page).to_be_visible()
-
-    mobile_nav.select_section("info")
-    expect(user.locate(file.INFO_FORM)).to_be_visible()
-
-    mobile_nav.select_section("preview")
-    expect(user.locate(file.PREVIEW_PDF)).to_be_visible()
-    expect(first_page).to_be_visible()
-    assert mobile_nav.get_section_title() == "Preview"
-
-
 # @template files/file.html::view_header
+# @template files/info.html::info_form
 def test_file_info_update_persists_name_and_summary(get_admin, get_user):
     user = get_admin()
-    _, file = _upload_file(user, Uploads.plain_text_file)
+    _, file = _seed_file(user, Uploads.plain_text_file)
     updated_name = "Updated page upload notes"
     updated_summary = "A saved summary for a page-uploaded text file."
 
@@ -560,29 +587,3 @@ def test_file_info_update_persists_name_and_summary(get_admin, get_user):
     expect(reloaded_info.locator(file.INFO_DESCRIPTION)).to_have_value(
         updated_summary
     )
-
-
-def test_file_download_uses_original_filename_and_mimetype(get_admin, get_user):
-    user = get_admin()
-    upload = Uploads.plain_text_file
-    _, file = _upload_file(user, upload)
-
-    user.go(file)
-    expect(user.locate(file.DOWNLOAD_LINK)).to_be_visible()
-
-    with (
-        user.page.expect_download() as download_info,
-        user.page.expect_response("**/download") as response_info,
-    ):
-        user.locate(file.DOWNLOAD_LINK).click()
-
-    download = download_info.value
-    response = response_info.value
-
-    assert response.status == 200
-    assert response.headers["content-disposition"] == (
-        'attachment; filename="sample_notes.txt"'
-    )
-    assert response.headers["content-type"].startswith("text/plain")
-    assert download.suggested_filename == "sample_notes.txt"
-    assert Path(download.path()).read_bytes() == upload.definition.file.content

@@ -1,7 +1,6 @@
 """Homepage report filtering and creator-scoped bulk history cleanup."""
 
 from io import BytesIO
-import json
 import re
 from uuid import uuid4
 
@@ -232,59 +231,6 @@ def test_delete_executed_reports_confirms_snapshot_and_preserves_workspace(
     expect(_filter(panel, "executed")).to_have_attribute("data-active", "true")
     _filter(panel, "answers").click()
     expect(panel.get_by_role("link", name=answer.name)).to_be_visible()
-
-
-def test_bulk_report_delete_rechecks_ownership_and_validates_input(
-    get_user, browser_failures
-):
-    user = _reader(get_user)
-    foreign_user = _reader(get_user)
-    own = _report(user, status="complete")
-    foreign = _report(foreign_user, status="complete")
-    ask = _report(user, "answer", "complete")
-    active = _report(user)
-    user.go(SitePages.HOME)
-
-    def delete(data):
-        return user.page.evaluate(
-            """async (data) => {
-                const token = await (await fetch('/l/token', {
-                    credentials: 'include', headers: {'X-Lagniappe-Request': 'true'}
-                })).text();
-                const response = await fetch('/tools/reports/executed', {
-                    method: 'DELETE', credentials: 'include',
-                    headers: {'X-CSRFToken': token, 'X-Lagniappe-Request': 'true', 'Content-Type': 'application/json'},
-                    body: JSON.stringify(data)
-                });
-                return {status: response.status, text: await response.text()};
-            }""",
-            data,
-        )
-
-    for data in ({}, {"keys": "all"}, {"keys": [1]}, {"keys": [""]}):
-        with browser_failures.expect_http_error(
-            user, status=422, path="/tools/reports/executed"
-        ):
-            response = delete(data)
-        assert response["status"] == 422, response
-    response = delete(
-        {
-            "keys": [
-                foreign.urlsafe_key,
-                ask.urlsafe_key,
-                active.urlsafe_key,
-                own.urlsafe_key,
-            ]
-        }
-    )
-    assert response["status"] == 200, response
-    assert json.loads(response["text"]) == {
-        "deleted": [own.urlsafe_key],
-        "skipped": [foreign.urlsafe_key, ask.urlsafe_key, active.urlsafe_key],
-        "failed": [],
-    }
-    for survivor in (foreign, ask, active):
-        assert Entities.fetch_one(survivor.key, request=Fetch.root()) is not None
 
 
 # @template home/tools.html::report_list

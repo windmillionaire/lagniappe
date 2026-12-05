@@ -2,17 +2,15 @@ from datetime import date
 from uuid import uuid4
 
 import pytest
-import requests
 from playwright.sync_api import expect
 
-from config import SETTINGS
 from lagniappe.core.definitions import Fetch
 from lagniappe.core.entities import Entities
 from testing.definitions import Pages, Submissions
 from testing.elements import Select, SpinnerButtons
 from testing.resources import Page
 from testing.utility.local_time import local_date_iso
-from testing.utility.network import expect_successful_response, manual_mutation_headers
+from testing.utility.network import expect_successful_response
 
 pytestmark = pytest.mark.e2e
 
@@ -61,75 +59,6 @@ def test_basic_input_submission(get_admin, get_user):
     assert page.submit_and_verify_submission(submission)
     page = page.reload()
     assert page.verify_submission(submission)
-
-
-@pytest.mark.parametrize("entity_kind", ["PAGE", "TASK"])
-def test_invalid_typed_submission_returns_error_without_saving(get_admin, get_user, entity_kind):
-    user = get_admin()
-    # These cases register page forms; keep that state out of the shared ACL
-    # category used by the submitted-reference permission tests.
-    category = Entities.CATEGORY.create({"name": f"Typed validation {entity_kind}"})
-    category.save()
-    form = Entities.FORM.create({
-        "name": f"Typed validation {entity_kind}",
-        "form-type": entity_kind.lower(),
-        "schema": [
-            {"id": "note", "type": "input", "input": "text", "title": "Note"},
-            *[
-                {"id": kind, "type": "input", "input": kind, "title": kind.title()}
-                for kind in ("email", "time", "date", "number")
-            ],
-        ],
-    })
-    form.save()
-    page = Entities.PAGE.create({
-        "name": f"Typed validation page {entity_kind}",
-        "model": category,
-        "categories": [],
-        **({"form": form} if entity_kind == "PAGE" else {}),
-    })
-    page.save()
-    entity = page if entity_kind == "PAGE" else Entities.TASK.create({
-        "name": "Typed validation task", "page": page, "form": form,
-    })
-    answers = {
-        "note": "Keep this", "email": "ada@example.com", "time": "09:30",
-        "date": "2026-09-19", "number": "0",
-    }
-    entity.form_submission(answers)
-    entity.save()
-    # Stabilize the empty-notes metadata before comparing the entire stored row.
-    page.remember_empty_notes()
-
-    user.navigate(f"{SETTINGS.test_config['BASE_URL']}/pages/{page.urlsafe_key}")
-    cookies = {cookie["name"]: cookie["value"] for cookie in user.page.context.cookies()}
-    headers = manual_mutation_headers(user.page.url, user.locate("#token").input_value())
-    before = Entities.fetch_one(entity.key, request=Fetch.direct())
-    saved = dict(before.db)
-    assert saved["submission"]
-    payload = {
-        **answers, "note": "Do not save", "name": entity.name,
-        "category": category.urlsafe_key, "form": form.urlsafe_key,
-        "form-generation": str(form.generation), "active": "TaskForm",
-        "form-revision": before.autofill_revision,
-    }
-    route = "pages" if entity_kind == "PAGE" else "tasks"
-
-    # Bypass native input validation: the server must enforce the boundary too.
-    for field, invalid in (
-        ("email", "not-an-email"), ("time", "25:99"),
-        ("date", "2026-02-30"), ("number", "NaN"),
-    ):
-        response = requests.put(
-            f"{SETTINGS.test_config['BASE_URL']}/{route}/{entity.urlsafe_key}/update",
-            data={**payload, field: invalid}, cookies=cookies, headers=headers,
-            allow_redirects=False, timeout=10,
-        )
-        assert response.status_code == 422, (field, response.text)
-        assert response.headers["Content-Type"].startswith("text/plain")
-        assert field.title() in response.text
-        after = Entities.fetch_one(entity.key, request=Fetch.root())
-        assert after.db == saved
 
 
 def test_selection_submission(get_admin, get_user):

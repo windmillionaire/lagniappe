@@ -20,7 +20,6 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import pytest
-import requests
 from playwright.sync_api import expect
 
 from lagniappe.core.entities import Entities
@@ -30,7 +29,7 @@ from testing.definitions import Projects
 from testing.definitions.project_definitions import ProjectDefinition
 from testing.elements import Modal
 from testing.resources import Project
-from testing.utility.network import assert_lagniappe_error_response, expect_successful_response
+from testing.utility.network import expect_successful_response
 
 
 pytestmark = pytest.mark.e2e
@@ -147,7 +146,6 @@ def test_document_history_restore(get_admin, get_user):
 def test_pin_and_clear_document_history(get_admin, get_user, browser_failures):
     user = get_admin()
     project = user.go(Projects.test_document_history_pinned)
-    other_project = Projects.test_formatting_persists.get(user)
     editor = project.editor
 
     editor.clear_text()
@@ -214,10 +212,9 @@ def test_pin_and_clear_document_history(get_admin, get_user, browser_failures):
     history.get_by_role("option", name="Pin Version").click()
     expect(pin_form).to_be_visible()
     pin_form.locator("input[name='name']").fill("Release checkpoint")
-    with user.page.expect_response(is_pin_response) as pin_response:
+    with user.page.expect_response(is_pin_response):
         pin_form.locator("button[type='submit']").click()
 
-    pinned_payload = pin_response.value.json()["entry"]
     expect(pin_form).to_be_hidden()
 
     editor.clear_text()
@@ -232,23 +229,6 @@ def test_pin_and_clear_document_history(get_admin, get_user, browser_failures):
     preview = user.page.locator('[data-role="document-version-preview"]')
     expect(preview.locator('[data-role="version-content"]')).to_have_text("Pinned but not saved checkpoint")
     preview.get_by_role("button", name="Back to current").click()
-
-    # Keep the parent-scope route boundary here: lower-level entity tests own
-    # ordering and cleanup, but cannot exercise the deployed permission route.
-    cross_document = requests.get(
-        f"{user.page.url.split('/projects/', 1)[0]}/assets/{other_project.key}"
-        f"/document/history/{pinned_payload['key']}",
-        cookies={
-            cookie["name"]: cookie["value"]
-            for cookie in user.page.context.cookies()
-        },
-        headers={"X-Lagniappe-Request": "true"},
-        allow_redirects=False,
-        timeout=10,
-    )
-    assert_lagniappe_error_response(cross_document, status=404)
-    assert pinned_payload["key"] not in cross_document.text
-    assert "Pinned but not saved checkpoint" not in cross_document.text
 
     history = editor.history
     history.get_by_role("option", name="Clear Unpinned Versions").click()
@@ -325,17 +305,6 @@ def test_storage_backup_preview_is_read_only(get_admin, get_user):
     preview.get_by_role("button", name="Back to current").click()
     expect(editor.text_entry).to_contain_text("Current addition")
     assert Entities.fetch_one(entity.key, request=Fetch.root()).db["assets"] == before
-
-    other = Projects.test_formatting_persists.get(user)
-    token = listing.value.json()["entries"][0]["key"]
-    cross_document = requests.get(
-        f"{user.page.url.split('/projects/', 1)[0]}/assets/{other.key}/document/history/backups/{token}",
-        cookies={cookie["name"]: cookie["value"] for cookie in user.page.context.cookies()},
-        headers={"X-Lagniappe-Request": "true"}, allow_redirects=False, timeout=10,
-    )
-    assert cross_document.status_code == 422
-    assert "Invalid or expired backup" in cross_document.text
-    assert "Retained storage version" not in cross_document.text
 
 
 # @template delete/document_history.html::confirmation

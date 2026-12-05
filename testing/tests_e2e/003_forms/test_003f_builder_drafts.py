@@ -4,20 +4,15 @@ from copy import deepcopy
 import json
 import re
 from types import SimpleNamespace
-from urllib.parse import urljoin
 from uuid import uuid4
 
-from bs4 import BeautifulSoup
 import pytest
-import requests
 from playwright.sync_api import expect
 from werkzeug.datastructures import FileStorage
 
 from lagniappe.core.definitions import Action, Fetch, FetchReason
 from lagniappe.core.entities import Entities
 from lagniappe.core.tools.ai.form_draft import prepare_generated_changes
-from lagniappe.core.tools.forms.definitions import rendered_html_fields, resolve_form_generation
-from lagniappe.core.tools.forms.drafts import archive_form_generation
 from testing.definitions import Pages, SitePages, Uploads
 from testing.definitions.form_definitions import FormDefinition
 from testing.definitions.schema_fields import SchemaFields
@@ -25,7 +20,11 @@ from testing.definitions.user_definitions import UserDefinition
 from testing.elements import EditorAddImage, SpinnerButtons
 from testing.resources.form import Builder, Form
 from testing.resources.task import Task as TaskResource
-from testing.utility.network import expect_successful_response, manual_mutation_headers, multipart_form_fields, scoped_browser_route
+from testing.utility.network import (
+    expect_successful_response,
+    multipart_form_fields,
+    scoped_browser_route,
+)
 
 pytestmark = pytest.mark.e2e
 
@@ -53,13 +52,11 @@ def _generation_reply(route, operations):
     }))
 
 
-def _http(user, method, path, **kwargs):
-    return requests.request(
-        method, urljoin(user.page.url, path), timeout=20,
-        cookies={cookie["name"]: cookie["value"] for cookie in user.page.context.cookies()},
-        headers=manual_mutation_headers(user.page.url, user.locate("#token").input_value()),
-        allow_redirects=False, **kwargs,
-    )
+def _set_forms_permission(user, action):
+    entity = Entities.USER.load(user.email)
+    entity.permissions = {**entity.permissions, "forms": action.name}
+    entity.save()
+    user.entity = entity
 
 
 # @template forms/builder.html::header
@@ -147,9 +144,8 @@ def test_preview_toggle_retains_keyboard_focus(get_admin, get_user):
 
 # @template forms/builder.html::header
 # @style nav.button
-@pytest.mark.parametrize("reconnect_during_save", [False, True])
 def test_save_feedback_retains_keyboard_focus(
-    get_admin, get_user, browser_failures, reconnect_during_save,
+    get_admin, get_user, browser_failures,
 ):
     user = get_admin()
     form, notes = _form(user, "Save keyboard focus")
@@ -167,15 +163,14 @@ def test_save_feedback_retains_keyboard_focus(
             expect(save.locator("[data-icon='spinner']")).to_be_visible()
             expect(save.locator("[data-icon='builder.unsaved']")).to_be_hidden()
             expect(save.locator("[data-icon='builder.saved']")).to_be_hidden()
-            if reconnect_during_save:
-                with browser_failures.expect_offline(user, max_ping_count=3):
-                    try:
-                        user.offline = True
-                        expect(user.locate("[data-role='offline']")).to_be_visible()
-                        expect(save).to_be_focused()
-                    finally:
-                        user.offline = False
-                expect(user.locate("[data-role='offline']")).to_be_hidden()
+            with browser_failures.expect_offline(user, max_ping_count=3):
+                try:
+                    user.offline = True
+                    expect(user.locate("[data-role='offline']")).to_be_visible()
+                    expect(save).to_be_focused()
+                finally:
+                    user.offline = False
+            expect(user.locate("[data-role='offline']")).to_be_hidden()
             expect(save).to_be_focused()
             expect(save).to_have_css("opacity", "1")
             assert save.bounding_box() == before
@@ -695,95 +690,67 @@ def test_stale_save_preserves_local_draft_after_another_editor_saves(get_admin, 
     assert persisted.schema[0]["title"] == "First editor saved"
 
 
-def test_builder_publication_rejects_incompatible_payload_and_reuses_receipt(get_admin, get_user):
-    user = get_admin()
-    form, _ = _form(user, "BSU publication contract")
-    _ = form.builder
-    bootstrap = json.loads(user.locate("#builder-draft").text_content())
-    request = {**bootstrap, "save_id": uuid4().hex, "image_manifest": []}
-    incompatible = deepcopy(request)
-    incompatible["schema"][0]["type"] = "textarea"
-    response = _http(user, "PUT", f"/forms/{form.key}/update", json=incompatible)
-    assert response.status_code == 422
-    assert "migration" in response.text
-    assert Entities.fetch_one(form.key, request=Fetch.root()).schema[0]["type"] == "input"
+# @template forms/builder.html::header
+def test_builder_save_failure_releases_control_for_retry(
+    get_admin, get_user, browser_failures
+):
+    owner = get_admin()
+    form = Form(
+        user=owner,
+        definition=FormDefinition(
+            name="Builder Retryable Save",
+            form_type="page",
+        ),
+    ).create()
+    user = get_user(
+        UserDefinition(
+            name="Builder Retryable Save Editor",
+            email=f"builder-retry-{uuid4().hex}@example.test",
+        ),
+        creator=owner,
+    )
+    user.go(SitePages.HOME).wait_for_interaction_readiness()
+    _set_forms_permission(user, Action.EDIT)
+    form.user = user
+    builder = form.builder
+    field = SchemaFields.TEXT_INPUT.get(title="Retryable Save Field")
+    builder.add_field(field)
 
-    request["schema"][0]["title"] = "Accepted label"
-    accepted = _http(user, "PUT", f"/forms/{form.key}/update", json=request)
-    repeated = _http(user, "PUT", f"/forms/{form.key}/update", json=request)
-    assert accepted.status_code == repeated.status_code == 200
-    assert accepted.json()["baseline"] == repeated.json()["baseline"]
+    save_button = user.locate(builder.SAVE_BUTTON)
+    notification = user.locate("#notification")
+    route = user.locate("#schema-form").get_attribute("data-route")
+    expect(user.locate(builder.UNSAVED)).to_be_visible()
+
+    _set_forms_permission(user, Action.VIEW)
+    with browser_failures.expect_http_error(user, status=403, path=route):
+        with user.page.context.expect_event(
+            "response",
+            predicate=lambda response: response.url.endswith(route)
+            and response.request.method == "PUT"
+            and response.status == 403,
+        ):
+            save_button.click()
+
+        expect(notification).to_be_visible()
+        expect(notification).to_have_text("Error 403")
+        expect(save_button).to_be_enabled()
+        expect(save_button).not_to_have_attribute("aria-busy", "true")
+        expect(save_button).to_be_focused()
+        expect(user.locate(builder.UNSAVED)).to_be_visible()
+
+    _set_forms_permission(user, Action.EDIT)
+    with user.page.context.expect_event(
+        "response",
+        predicate=lambda response: response.url.endswith(route)
+        and response.request.method == "PUT"
+        and response.status == 200,
+    ):
+        save_button.click()
+    expect(user.locate(builder.SAVED)).to_be_visible()
+    expect(notification).not_to_be_visible()
+
     form.reload()
-    assert Builder(user).schema_field("notes")["title"] == "Accepted label"
-
-
-def test_historical_images_are_bound_to_the_authorized_completion(get_admin, get_user):
-    user = get_admin()
-    page = Pages.test_create_page_task.get(user)
-    field = SchemaFields.HTML.get(_id="instructions", title="Instructions")
-    form = Form(user=user, definition=FormDefinition(
-        name=f"BSU historical image {uuid4().hex[:8]}", form_type="task", schema=(field,),
-    )).create()
-    image = Uploads.editor_test_image.value.file
-    with image.path.open("rb") as stream:
-        source_url = form.entity.add_html_field_image(field.id, FileStorage(
-            stream=stream, filename=image.name, content_type=image.mime_type,
-        ))
-    form.entity.set_html_field(field.id, f'<p>Original instructions</p><img src="{source_url}">')
-    form.entity.save()
-    task = Entities.TASK.create({"name": "BSU completed image", "page": page.entity, "form": form.entity})
-    task.save()
-    task.complete(user=user.entity)
-    task.save()
-    archive_form_generation(form.entity).save()
-    form.entity.set_html_field(field.id, f'<p>New active instructions</p><img src="{source_url}">')
-    form.entity.save()
-    # Supply a later-generation fixture; conversion itself is outside step 1.
-    form.entity.generation = 1
-    Entities.save_root(form.entity, property_mask=("generation",))
-    html = rendered_html_fields(task, original=True)[field.id]
-    image_url = BeautifulSoup(html, "html.parser").find("img")["src"]
-    user.go(page)
-    response = _http(user, "GET", image_url)
-    assert response.status_code == 200
-    assert response.headers["Cache-Control"] == "no-store"
-    assert response.headers["Content-Type"].startswith("image/")
-    metadata = _http(user, "HEAD", image_url)
-    assert metadata.status_code == 200
-    assert int(metadata.headers["Content-Length"]) == len(response.content)
-    assert metadata.content == b""
-    snapshot = resolve_form_generation(task.properties.form.key, 0)
-    image_name = next(name for name in snapshot.assets if name.startswith(f"image_{field.id}_"))
-    assert _http(user, "GET", snapshot.get_asset(image_name).url).status_code == 403
-    wrong_version = image_url.replace("/form-generation/0/", "/form-generation/99/")
-    assert _http(user, "GET", wrong_version).status_code == 404
-    outsider = get_user(UserDefinition(
-        name="BSU unrelated viewer", email=f"bsu-viewer-{uuid4().hex}@example.test",
-    ), creator=user)
-    outsider.go(SitePages.HOME)
-    assert _http(outsider, "GET", image_url).status_code == 403
-
-    assert "New active instructions" in rendered_html_fields(task)[field.id]
-    assert "Original instructions" in rendered_html_fields(task, original=True)[field.id]
-    # Arrange the current migrated generation; the original completion stays at 0.
-    task._form_change_write = True
-    task.db["generation"] = 1
-    Entities.save_root(task, property_mask=("generation",))
-    Entities.delete(form.entity)
-    restored = Entities.fetch_one(task.key, request=Fetch.root())
-    assert "Original instructions" in rendered_html_fields(restored, original=True)[field.id]
-    assert _http(user, "GET", image_url).status_code == 200
-    assert _http(outsider, "GET", image_url).status_code == 403
-    archived = _http(user, "GET", f"/tasks/{task.urlsafe_key}/archived-submission")
-    assert archived.status_code == 200
-    assert _http(outsider, "GET", f"/tasks/{task.urlsafe_key}/archived-submission").status_code == 403
-    assert archived.json()["generation"] == 1
-    archived_html = archived.json()["html_fields"][field.id]
-    assert "New active instructions" in archived_html
-    current_image_url = BeautifulSoup(archived_html, "html.parser").find("img")["src"]
-    assert "/form-generation/1/" in current_image_url
-    assert _http(user, "GET", current_image_url).status_code == 200
-    assert _http(outsider, "GET", current_image_url).status_code == 403
+    assert Builder(user).schema_field(title=field.title) is not None
 
 
 # @template forms/builder.html::header

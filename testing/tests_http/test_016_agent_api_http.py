@@ -6,6 +6,7 @@ import re
 from uuid import uuid4
 
 import pytest
+from google.cloud import datastore
 
 from lagniappe import CONFIG
 from lagniappe.core import exceptions
@@ -26,11 +27,13 @@ from lagniappe.core.tools.database import agent_api as agent_api_store
 from lagniappe.core.tools.database import assets as storage_assets
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.database import utility as database_utility
+from lagniappe.core.tools.database.core import KINDS
 from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
+from lagniappe.core.tools.email.notifications import presence
 from lagniappe.web import app
 
 
-pytestmark = pytest.mark.e2e
+pytestmark = pytest.mark.http
 
 
 class FakeProperties(SimpleNamespace):
@@ -80,6 +83,7 @@ class Actor:
 
 def _authenticated_client(monkeypatch, actor):
     client = app.test_client()
+    monkeypatch.setattr(presence, "record_site_activity", lambda *_args, **_kwargs: False)
     monkeypatch.setattr(Entities, "USER", Actor)
     monkeypatch.setattr(
         app.login_manager,
@@ -2213,7 +2217,14 @@ def test_api_report_delete_rejects_active_execution_without_side_effects(monkeyp
 
 def test_api_report_run_start_error_does_not_save_stale_report(monkeypatch):
     actor = Actor()
-    actor.key = database_utility.create_named_key("user", actor.urlsafe_key)
+    actor.key = datastore.Key(KINDS.users.value, actor.urlsafe_key, project="test-project")
+    monkeypatch.setattr(
+        database_utility,
+        "create_named_key",
+        lambda kind, identifier, parent=None: datastore.Key(
+            KINDS[kind].value, identifier, project="test-project"
+        ),
+    )
     report = _report(actor)
     report.status = "ready"
     report.proposal = {"summary": "Ready", "actions": []}

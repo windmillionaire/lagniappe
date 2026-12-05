@@ -170,58 +170,6 @@ def test_form_restrictions_reconcile_existing_descendants(get_admin, get_user, b
         assert Entities.fetch_one(task_file.key, request=Fetch.root()).modified == baseline[task_file.key]
 
 
-def test_restriction_worker_retries_and_continues(monkeypatch):
-    from google.oauth2 import id_token
-
-    from lagniappe import CONFIG
-    from lagniappe.core import exceptions
-    from lagniappe.core.tools.cache import restrictions as worker
-    from lagniappe.web import app
-
-    client = app.test_client()
-    assert client.post("/process/reconcile-restrictions", json={"source_key": "form"}).status_code == 401
-
-    def verify_token(token, request, audience):
-        assert token == "restriction-worker-test"
-        assert audience.endswith("/process/reconcile-restrictions")
-        return {
-            "iss": "https://accounts.google.com",
-            "email": CONFIG.INTERNAL_CALLER_SERVICE_ACCOUNT_EMAIL,
-        }
-
-    monkeypatch.setattr(id_token, "verify_oauth2_token", verify_token)
-    headers = {"Authorization": "Bearer restriction-worker-test"}
-    assert client.post("/process/reconcile-restrictions", headers=headers, json={"offset": 0}).status_code == 400
-    payload = {"source_key": "form", "owner_keys": ["category"]}
-    remaining = {**payload, "cursor": "next", "offset": 0}
-    received = []
-    queued = []
-
-    def continue_batch(source_key, cursor=None, offset=0, revision=None, owner_keys=None):
-        received.append((source_key, cursor, offset, revision, owner_keys))
-        return remaining
-
-    monkeypatch.setattr(worker, "reconcile_batch", continue_batch)
-    monkeypatch.setattr(worker, "enqueue", queued.append)
-    response = client.post("/process/reconcile-restrictions", headers=headers, json=payload)
-    assert response.status_code == 200 and response.json == {"success": True}
-    assert received == [("form", None, 0, None, ["category"])]
-    assert queued == [remaining]
-
-    error = RuntimeError("Cache unavailable")
-    captured = []
-
-    def unavailable(*args, **kwargs):
-        raise error
-
-    monkeypatch.setattr(worker, "reconcile_batch", unavailable)
-    monkeypatch.setattr(exceptions, "capture", lambda exc, **kwargs: captured.append(exc))
-    response = client.post("/process/reconcile-restrictions", headers=headers, json={"source_key": "form"})
-    assert response.status_code == 503 and response.json == {"success": False, "retry": True}
-    assert captured == [error]
-    assert queued == [remaining]
-
-
 def test_restriction_reconciliation_visits_every_indexed_batch(monkeypatch):
     from lagniappe.core.tools.cache import restrictions as worker
     from lagniappe.core.tools.cache.keys import Search

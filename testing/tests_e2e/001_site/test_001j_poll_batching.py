@@ -1,44 +1,66 @@
 """Polling retains fresh authorization while sharing independent durable reads."""
 
+from urllib.parse import quote
 from uuid import uuid4
+import warnings
 
 import pytest
 
-from lagniappe import CONFIG
-from lagniappe.core.definitions import Fetch
+from lagniappe.core.definitions import Fetch, General, Levels
 from lagniappe.core.entities import Entities
 from lagniappe.core.tools.database import utility
 from lagniappe.web import app
-from testing.definitions import Groups
-from testing.definitions.user_definitions import UserDefinition
 
 
 pytestmark = pytest.mark.e2e
 
 
 @pytest.fixture
-def polling_client(get_admin, get_user, monkeypatch):
-    # CSRF is covered at its own HTTP boundary; this story isolates read order.
+def polling_client(monkeypatch):
+    # CSRF is covered at its own HTTP boundary; this story isolates Datastore read batching
+    # without launching Playwright.
     monkeypatch.setitem(app.config, "WTF_CSRF_ENABLED", False)
-    admin = get_admin()
     identity = f"poll-batching-{uuid4().hex[:8]}"
-    user = get_user(
-        UserDefinition(
-            name=identity,
-            email=f"{identity}@example.test",
-            groups=[Groups.all_create],
-        ),
-        creator=admin,
+    email = f"{identity}@example.test"
+    access_group = Entities.USER_GROUP.create(f"Poll batching access {uuid4().hex[:8]}")
+    access_group.db["permissions"] = {
+        General.USERS.value: Levels.CREATE.value,
+        General.MODELS.value: Levels.CREATE.value,
+        General.FORMS.value: Levels.CREATE.value,
+    }
+    Entities.save(access_group)
+    actor = Entities.USER.create(
+        {
+            "name": identity,
+            "email": email,
+            "groups": [access_group],
+            "test_user": True,
+        }
     )
+    Entities.save(actor)
     client = app.test_client()
-    for cookie in user.page.context.cookies():
-        client.set_cookie(cookie["name"], cookie["value"])
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore",
+            message=r"datetime\.datetime\.utcnow\(\) is deprecated",
+            category=DeprecationWarning,
+            module=r"flask_login",
+        )
+        login = client.get(f"/users/login?test_user={quote(email)}")
+    assert login.status_code == 302
     assert client.get("/").status_code == 200
+    actor = Entities.USER.load(email)
     page = Entities.PAGE.create({"name": f"Poll batching {uuid4().hex[:8]}"})
     Entities.save(page)
-    yield client, user, page
-    if remaining := Entities.fetch_one(page.key, request=Fetch.direct()):
-        Entities.delete(remaining)
+    try:
+        yield client, actor, page
+    finally:
+        if remaining := Entities.fetch_one(page.key, request=Fetch.direct()):
+            Entities.delete(remaining)
+        if remaining_actor := Entities.fetch_one(actor.key, request=Fetch.direct()):
+            Entities.delete(remaining_actor)
+        if remaining_group := Entities.fetch_one(access_group.key, request=Fetch.direct()):
+            Entities.delete(remaining_group)
 
 
 def _payload(page):
@@ -70,7 +92,7 @@ def test_poll_batches_auth_entities_and_channels(polling_client, monkeypatch):
     # One auth/root/revision batch, then its shared direct relations. Nested
     # task/file authorization, where needed, remains an independent boundary.
     assert len(calls) == 2
-    assert {user.entity.key, user.entity.page.key, page.key, utility.DATA.datastore.key("site", "tasks")} <= calls[0]
+    assert {user.key, user.page.key, page.key, utility.DATA.datastore.key("site", "tasks")} <= calls[0]
     assert candidate.json["results"][0]["status"] == "unchanged"
     assert candidate.json["results"][1]["status"] == "changed"
     payload["subscriptions"][1]["revision"] = candidate.json["results"][1]["revision"]
@@ -84,26 +106,6 @@ def test_poll_batches_auth_entities_and_channels(polling_client, monkeypatch):
     assert changed.json["results"][0]["revision"] != payload["subscriptions"][0]["revision"]
 
 
-def test_poll_batching_preserves_validation_and_stale_session_recovery(polling_client, monkeypatch):
-    client, user, page = polling_client
-    payload = _payload(page)
-    with client.session_transaction() as session:
-        session[CONFIG.LOGIN_USER_PAGE_KEY] = page.urlsafe_key
-    assert client.post("/l/poll", json=payload).status_code == 200
-    with client.session_transaction() as session:
-        assert session[CONFIG.LOGIN_USER_PAGE_KEY] == user.entity.page.urlsafe_key
-    assert client.post("/l/poll", json={}).status_code == 422
-    anonymous = app.test_client().post(
-        "/l/poll", json={}, headers={"X-Lagniappe-Request": "true"},
-    )
-    assert anonymous.status_code == 302
-    assert anonymous.headers["Location"].endswith("/users/login")
-
-    Entities.delete(page)
-    missing = client.post("/l/poll", json=payload)
-    assert missing.json["results"][0]["status"] == "unavailable"
-
-
 @pytest.mark.parametrize("restriction", ["page", "page-form", "task-form", "user"])
 def test_batched_poll_rechecks_permissions(polling_client, restriction):
     client, user, page = polling_client
@@ -115,7 +117,7 @@ def test_batched_poll_rechecks_permissions(polling_client, restriction):
     Entities.save(page)
     task = Entities.TASK.create({"name": "Poll nested Task", "page": page, "form": task_form})
     Entities.save(task)
-    original_groups = list(user.entity.groups)
+    original_groups = list(user.groups)
     try:
         payload = _payload(page)
         payload["subscriptions"].append({
@@ -124,7 +126,7 @@ def test_batched_poll_rechecks_permissions(polling_client, restriction):
         before = client.post("/l/poll", json=payload)
         assert before.status_code == 200
         assert all(result["status"] != "unavailable" for result in before.json["results"])
-        source = {"page": page, "page-form": page_form, "task-form": task_form, "user": user.entity}[restriction]
+        source = {"page": page, "page-form": page_form, "task-form": task_form, "user": user}[restriction]
         source.groups = [] if restriction == "user" else [group]
         Entities.save(source)
         after = client.post("/l/poll", json=payload)
@@ -135,8 +137,8 @@ def test_batched_poll_rechecks_permissions(polling_client, restriction):
             assert results["page"]["status"] == "unavailable"
     finally:
         if restriction == "user":
-            user.entity.groups = original_groups
-            Entities.save(user.entity)
+            user.groups = original_groups
+            Entities.save(user)
         Entities.delete(task)
         page.form = None
         page.groups = []

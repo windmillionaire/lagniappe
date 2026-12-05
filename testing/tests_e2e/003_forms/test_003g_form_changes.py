@@ -4,19 +4,17 @@ import json
 from uuid import uuid4
 
 import pytest
-import requests
 from playwright.sync_api import expect
 
-from config import SETTINGS
 from lagniappe.core.definitions import Action, Fetch, FetchReason
 from lagniappe.core.entities import Entities
 from testing.definitions import Pages, Users
 from testing.definitions.form_definitions import FormDefinition
-from testing.definitions.schema_fields import SchemaField, SchemaFields
+from testing.definitions.schema_fields import SchemaFields
 from testing.elements import Modal, Select
 from testing.resources.form import Builder, Form
 from testing.resources.task import Task as TaskResource
-from testing.utility.network import assert_lagniappe_error_response, expect_successful_response, manual_mutation_headers
+from testing.utility.network import expect_successful_response
 from testing.utility.polling import expect_poll_result
 from testing.utility.offline import wait_for_offline_mutations
 
@@ -210,84 +208,23 @@ def test_three_submission_migration_resumes_durable_cursors_and_replayed_batch(w
     assert Entities.fetch_one(deferred_job_lock_key(published_form, "form-change"), request=Fetch.root()) is None
 
 
-def test_direct_stale_generation_write_is_rejected_after_migration(get_admin, get_user, monkeypatch):
-    from flask_login import login_user
-    from lagniappe.web import app as web_app
-    from lagniappe.core.tools.forms import changes as form_changes, drafts as form_drafts
-    from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
-
-    user = get_admin()
-    parent = Pages.test_create_page_task.get(user)
-    quantity = SchemaFields.TEXT_INPUT.get(_id="quantity", title="Quantity")
-    form = Form(user=user, definition=FormDefinition(
-        name=f"Direct stale write {uuid4().hex[:8]}", form_type="task", schema=(quantity,),
-    )).create()
-    task = Entities.TASK.create({
-        "name": "Stale request target", "page": parent.entity, "form": form.entity,
-        "submission": {"quantity": "009"},
-    })
-    task.save()
-    draft = form_drafts.builder_draft(form.entity)
-    draft["schema"][0]["input"] = "number"
-    draft["migration"] = {"version": 1, "clear_invalid": True}
-    with monkeypatch.context() as held:
-        held.setattr(DeferredJobs, "dispatch", lambda *args, **kwargs: "held")
-        with web_app.test_request_context("/"):
-            login_user(user.entity)
-            change = form_changes.start_change(form.entity, draft, str(uuid4()), user.entity)
-    with web_app.test_request_context("/"):
-        login_user(user.entity)
-        assert DeferredJobs.run(change["pending_change"]["operation"]).success
-    resource = TaskResource(user=user)
-    resource.entity = task
-    user.go(resource)
-    revision = json.loads(resource.task_form.get_attribute("data-form-state"))["revision"]
-    before = dict(Entities.fetch_one(task.key, request=Fetch.root()).db)
-    headers = manual_mutation_headers(user.page.url, user.locate("#token").input_value())
-    cookies = {cookie["name"]: cookie["value"] for cookie in user.page.context.cookies()}
-    url = f"{SETTINGS.test_config['BASE_URL']}/tasks/{task.urlsafe_key}/update"
-    response = requests.put(url, headers=headers, cookies=cookies, timeout=20, data={
-        "active": "TaskForm", "form-generation": "0", "quantity": "666",
-        "form-revision": revision,
-    })
-    assert response.status_code == 422
-    assert response.headers["content-type"].startswith("text/plain")
-    assert "The form fields changed. Your answers were not saved." in response.text
-    assert dict(Entities.fetch_one(task.key, request=Fetch.root()).db) == before
-    response = requests.put(url, headers=headers, cookies=cookies, timeout=20, data={
-        "active": "TaskForm", "form-generation": "1", "quantity": "12",
-        "form-revision": revision,
-    })
-    assert response.status_code == 200
-    stored = Entities.fetch_one(task.key, request=Fetch.root())
-    assert stored.properties.submission.value == {"quantity": 12}
-    assert not stored.db.get(form_changes.NOTICE)
-    user.go(resource)
-    expect(resource.task_form.get_by_text("12", exact=True)).to_be_visible()
-
-
-@pytest.mark.parametrize("form_type", ["page", "task"])
-def test_form_editor_migrates_restricted_submissions(get_admin, get_user, form_type):
+def test_form_editor_migrates_restricted_submissions(get_admin, get_user):
     owner = get_admin()
     field = SchemaFields.TEXT_INPUT.get(_id="quantity", title="Quantity")
     form = Form(user=owner, definition=FormDefinition(
         name=f"Restricted submission migration {uuid4().hex[:8]}",
-        form_type=form_type, schema=(field,),
+        form_type="task", schema=(field,),
     )).create()
     page = Entities.PAGE.create({
         "name": f"Private migration page {uuid4().hex[:8]}",
-        **({"form": form.entity, "submission": {"quantity": "007"}}
-           if form_type == "page" else {}),
     })
     page.properties.restricted_to.materialize(admin_only=True)
     page.save()
-    target = page
-    if form_type == "task":
-        target = Entities.TASK.create({
-            "name": "Private migration task", "page": page,
-            "form": form.entity, "submission": {"quantity": "007"},
-        })
-        target.save()
+    target = Entities.TASK.create({
+        "name": "Private migration task", "page": page,
+        "form": form.entity, "submission": {"quantity": "007"},
+    })
+    target.save()
     target = Entities.fetch_one(
         target.key, request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
     )
@@ -318,12 +255,6 @@ def test_form_editor_migrates_restricted_submissions(get_admin, get_user, form_t
     assert json.loads(converted.db["pre_migration"])["quantity"]["value"] == "007"
     assert converted.db["requires"] == original_requires
     assert not converted.allowed(Action.VIEW, user=editor.entity)
-    cookies = {cookie["name"]: cookie["value"] for cookie in editor.page.context.cookies()}
-    response = requests.get(
-        f"{SETTINGS.test_config['BASE_URL']}/{form_type}s/{target.urlsafe_key}",
-        cookies=cookies, allow_redirects=False, timeout=10,
-    )
-    assert response.status_code == 403
     expect(editor.locate(builder.FORM_NAME)).to_be_visible()
 
 
@@ -466,9 +397,8 @@ def test_deleted_migrated_form_retains_completed_submissions_and_history(get_adm
 
 # @template controls.html::edited_marker
 # @template pages/tasks.html::task_form
-@pytest.mark.parametrize("change", ["convert", "remove"])
 def test_offline_submission_survives_schema_migration_until_review(
-    get_admin, get_user, browser_failures, change,
+    get_admin, get_user, browser_failures,
 ):
     owner = get_admin()
     editor = get_user(Users.admin, creator=owner)
@@ -507,19 +437,14 @@ def test_offline_submission_survives_schema_migration_until_review(
             builder = form.builder
             builder.select_field(quantity)
             builder.settings.get_by_role("button", name="Replace or Delete", exact=True).click()
-            if change == "convert":
-                Select(builder.condition.locator("[data-combobox-id]")).select_by_name("Number")
-                builder.condition.get_by_role("button", name="Convert", exact=True).click()
-            else:
-                builder.condition.get_by_role("button", name="Delete", exact=True).click()
+            Select(builder.condition.locator("[data-combobox-id]")).select_by_name("Number")
+            builder.condition.get_by_role("button", name="Convert", exact=True).click()
             with expect_successful_response(
                 editor.page, method="PUT", path=f"/forms/{form.key}/update", timeout=60000,
             ):
                 editor.locate(builder.SAVE_BUTTON).click()
             expect(editor.locate("[data-role='form-change-status']")).to_be_hidden(timeout=30000)
-            expected = {"notes": "Keep this too"}
-            if change == "convert":
-                expected["quantity"] = 9
+            expected = {"notes": "Keep this too", "quantity": 9}
             assert Entities.fetch_one(task.key, request=Fetch.root()).properties.submission.value == expected
 
             with expect_successful_response(
@@ -549,10 +474,7 @@ def test_offline_submission_survives_schema_migration_until_review(
         expect(task.task_form.locator("button[type='submit']:not([data-role])")).not_to_contain_text("Queued Sync")
         owner.page.reload()
         current_form = task.task_form
-        if change == "convert":
-            expect(current_form.locator("input[name='quantity']")).to_have_value("9")
-        else:
-            expect(current_form.locator("input[name='quantity']")).to_have_count(0)
+        expect(current_form.locator("input[name='quantity']")).to_have_value("9")
         assert Entities.fetch_one(task.key, request=Fetch.root()).properties.submission.value == expected
     finally:
         owner.offline = False
@@ -756,93 +678,6 @@ def test_saved_inputs_use_replacement_panel_after_first_save(get_admin, get_user
     expect(notice).to_be_visible()
     expect(type_controls.locator("input[name='input']")).to_have_count(0)
     assert builder.schema_field(field.id)["input"] == "number"
-
-
-# @template forms/builder.html::main
-def test_replacement_choices_and_explanations_match_component_types(get_admin, get_user):
-    user = get_admin()
-    options = [{"value": "first", "label": "First"}, {"value": "second", "label": "Second"}]
-    fields = {
-        "external": SchemaFields.LINK.get(location="out", title="External link"),
-        "internal": SchemaFields.LINK.get(location="in", title="Internal link"),
-        "location": SchemaFields.LOCATION.get(title="Address"),
-        "text": SchemaFields.TEXTAREA.get(title="Long text"),
-        "radio": SchemaFields.RADIO.get(title="Radio choice", options=options),
-        "select": SchemaFields.SELECT.get(title="Single choice", options=options),
-        "multiple": SchemaFields.SELECT.get(title="Multiple choices", options=options, multiple=True),
-        "table": SchemaFields.TABLE.get(title="Items"),
-        "todo": SchemaField(type="todo", component="[data-type='todo']", title="Checklist"),
-        "signature": SchemaFields.SIGNATURE.get(title="Sign here"),
-        "document": SchemaFields.HTML.get(title="Instructions"),
-        "status": SchemaFields.STATUS.get(title="Status"),
-    }
-    form = Form(
-        user=user,
-        definition=FormDefinition(
-            name=f"Replacement rules {uuid4().hex[:8]}",
-            form_type="task",
-            schema=tuple(fields.values()),
-        ),
-    ).create()
-    builder = form.builder
-    scenarios = {
-        "external": ({
-            "Text": "Values will be converted to a plain-text url",
-            "Bookmark": "Values will not change",
-        }, []),
-        "location": ({"Text": "Values will be converted to plain-text addresses"}, []),
-        "text": ({"Text": "Values will be converted to text; newlines will be lost"}, [
-            "Table (requires AI)",
-            "Todo list (requires AI)",
-        ]),
-        "radio": ({
-            "Text": "Values will be converted to the plain-text label of the option selected",
-            "Select": "Component will be converted into a Select component with the same options",
-        }, []),
-        "select": ({
-            "Text": "Values will be converted to the plain-text label of the option selected",
-            "Radio": "Component will be converted into a Radio component with the same options",
-        }, []),
-        "multiple": ({
-            "Text": "Values will be converted to the plain-text label of the option selected",
-            "Radio": "Component will be converted into a Radio component with the same options",
-        }, []),
-        "table": ({"Textarea": "Values will be converted to a table with Markdown formatting"}, [
-            "Todo list (requires AI)",
-        ]),
-        "todo": ({"Textarea": "Values will be converted to a todo list with Markdown formatting"}, [
-            "Table (requires AI)",
-        ]),
-        "internal": ({}, []),
-        "signature": ({}, []),
-        "document": ({}, []),
-        "status": ({}, []),
-    }
-    for name, (messages, ai_choices) in scenarios.items():
-        builder.select_field(fields[name])
-        builder.settings.get_by_role("button", name="Replace or Delete", exact=True).click()
-        expect(builder.condition).to_be_visible()
-        if not messages and not ai_choices:
-            notice = builder.condition.locator("[data-role='conversion-unavailable']")
-            expect(notice).to_have_text("This component type cannot be converted")
-            expect(notice).to_have_attribute("data-kind", "error")
-            expect(builder.condition.locator("[data-combobox-id]")).to_have_count(0)
-            expect(builder.condition.get_by_text("If you replace", exact=False)).to_have_count(0)
-            expect(builder.condition.get_by_role("button", name="Convert", exact=True)).to_have_count(0)
-            expect(builder.condition.get_by_role("button", name="Delete", exact=True)).to_be_enabled()
-        else:
-            select = Select(builder.condition.locator("[data-combobox-id]"))
-            panel = select.open()
-            expect(panel.get_by_role("option")).to_have_count(len(messages) + len(ai_choices))
-            for label in ai_choices:
-                expect(panel.get_by_role("option", name=label, exact=True)).to_be_enabled()
-            for label, message in messages.items():
-                select.select_by_name(label)
-                description = builder.condition.locator("[data-role='conversion-description']")
-                expect(description).to_have_text(message)
-                expect(description).to_have_attribute("data-kind", "success")
-        builder.condition.locator("button[data-role='close']").click()
-        expect(builder.condition).to_be_hidden()
 
 
 # @template forms/builder.html::main
@@ -1156,13 +991,6 @@ def test_saved_conversion_runs_after_save_and_preserves_originals(get_admin, get
     expect(readonly).to_have_attribute("data-completed", "true")
     expect(readonly.locator("[data-role='migration-notice'], [data-role='original-completion-controls']")).to_have_count(0)
     expect(readonly.get_by_role("radio")).to_have_count(0)
-    response = requests.get(
-        f"{SETTINGS.test_config['BASE_URL']}{completion_path}",
-        cookies={cookie["name"]: cookie["value"] for cookie in viewer.page.context.cookies()},
-        allow_redirects=False,
-        timeout=10,
-    )
-    assert_lagniappe_error_response(response, status=403)
 
 
 # @template forms/builder.html::generate

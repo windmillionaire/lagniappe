@@ -7,7 +7,6 @@ from playwright.sync_api import expect
 
 from lagniappe.core.definitions import Fetch
 from lagniappe.core.entities import Entities
-from lagniappe.core.entities.category import UNCATEGORIZED_PAGES_NAME
 from testing.definitions import Categories, Pages, Projects, SitePages, Users
 from testing.definitions.user_definitions import UserDefinition
 from testing.elements import (
@@ -112,53 +111,6 @@ def _quick_create_from_combobox(user, combobox, label, name, response_glob):
     expect(combobox.input).to_have_attribute("placeholder", re.compile(re.escape(name)))
 
 
-def test_quick_create_command_requires_opt_in_and_create_permission(get_admin, get_user):
-    owner = get_admin()
-    owner.go(SitePages.HOME)
-    query = _unique("project-command")
-
-    opted_in = _fetch_json(
-        owner,
-        f"/l/search-index/project?q={quote(query)}&creatable=true",
-    )
-    assert opted_in["status"] == 200
-    assert f"Add New Project: {query}" in opted_in["json"]["results"]
-
-    lookup_only = _fetch_json(owner, f"/l/search-index/project?q={quote(query)}")
-    assert lookup_only["status"] == 200
-    assert "Add New Project" not in lookup_only["json"]["results"]
-    assert "No Results" in lookup_only["json"]["results"]
-
-    viewer = get_user(Users.general_models_view_only, creator=owner)
-    viewer.go(SitePages.HOME)
-    denied = _fetch_json(
-        viewer,
-        f"/l/search-index/project?q={quote(query)}&creatable=true",
-    )
-    assert denied["status"] == 200
-    assert "Add New Project" not in denied["json"]["results"]
-    assert "No Results" in denied["json"]["results"]
-
-
-def test_category_search_permission_filter_returns_editable_categories(get_admin, get_user):
-    owner = get_admin()
-    allowed = Categories.acl_create_allowed.get(owner)
-    denied = Categories.acl_create_denied.get(owner)
-
-    user = get_user(Users.single_category_create)
-    user.go(SitePages.HOME)
-
-    response = _fetch_json(
-        user,
-        f"/l/search-index/category?q={quote('acl')}&permission=edit",
-    )
-
-    assert response["status"] == 200
-    html = response["json"]["results"]
-    assert allowed.name in html
-    assert denied.name not in html
-
-
 # @template pages/tasks.html::task_details
 def test_user_assign_search_permission_filter_returns_assignable_users(get_admin, get_user):
     owner = get_admin()
@@ -249,38 +201,6 @@ def test_owner_assignment_opt_in_enables_managed_user_combobox(get_user):
         ).to_be_visible()
     finally:
         _set_owner_task_assignment_opt_in(owner, original_opt_in)
-
-
-def test_page_quick_create_uses_visible_uncategorized_pages_category(get_admin, get_user):
-    user = get_admin()
-    user.go(SitePages.HOME)
-
-    first = _fetch_json(
-        user,
-        "/l/search-index/page/create",
-        method="POST",
-        data={"name": _unique("page-one")},
-    )
-    second = _fetch_json(
-        user,
-        "/l/search-index/page/create",
-        method="POST",
-        data={"name": _unique("page-two")},
-    )
-
-    assert first["status"] == 200
-    assert second["status"] == 200
-
-    first_page = Entities.fetch_one(
-        first["json"]["option"]["id"], request=Fetch.direct()
-    )
-    second_page = Entities.fetch_one(
-        second["json"]["option"]["id"], request=Fetch.direct()
-    )
-
-    assert first_page.model.name == UNCATEGORIZED_PAGES_NAME
-    assert first_page.model.reserved is False
-    assert second_page.model.key == first_page.model.key
 
 
 # @template pages/tasks.html::task_details

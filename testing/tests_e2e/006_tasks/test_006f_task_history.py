@@ -479,48 +479,6 @@ def test_task_history_appears_after_completion_cycle(get_admin, get_user):
 
 
 # @template pages/tasks.html::task
-def test_uncomplete_from_loaded_task_history_closes_task(get_admin, get_user):
-    user = get_admin()
-    task_name = f"History Uncomplete Task {uuid4().hex}"
-    task = _create_combine_task(
-        user,
-        Pages.test_create_page_task.get(user).entity,
-        task_name,
-    )
-    task.definition = replace(
-        Tasks.test_history_task.value.definition,
-        name=task_name,
-    )
-    try:
-        user.go(task)
-
-        _complete_then_uncomplete(task)
-        history = _open_history(task)
-        expect(history.locator("tbody tr[lp-entity]")).to_have_count(1)
-        task._close_task()
-        task.complete()
-        expect(task.element).to_have_attribute("data-open", "false")
-        history = _open_history(task)
-        expect(history.locator("tbody tr[lp-entity]")).to_have_count(1)
-        controller = _open_history_visibility(history)
-        expect(controller.get_by_role("checkbox", name="Completed On", exact=True)).to_be_visible()
-        history.locator("[data-role='embedded-table-visibility']").click()
-        expect(controller).to_be_hidden()
-
-        task.uncomplete()
-
-        expect(task.element).to_have_attribute("data-completed", "false")
-        expect(task.element).to_have_attribute("data-open", "false")
-        expect(task.element.locator(Task.CHIP_TRAY)).not_to_have_attribute("data-tray-open", "true")
-        expect(task.element.locator("[data-role='chip-drawer']:visible")).to_have_count(0)
-        expect(task.element.locator(Task.TASK_HISTORY)).to_be_hidden()
-
-        refreshed_history = _open_history(task)
-        expect(refreshed_history.locator("tbody tr[lp-entity]")).to_have_count(2)
-    finally:
-        _delete_entities(task)
-
-
 # @template pages/tasks.html::task_form
 # @template pages/tasks.html::task_history
 def test_reopening_discards_inactive_history_until_next_click(get_admin, get_user):
@@ -541,6 +499,12 @@ def test_reopening_discards_inactive_history_until_next_click(get_admin, get_use
         parent.uncomplete_task(task)
         history = _open_history(task)
         expect(history.locator("tbody tr[lp-entity]")).to_have_count(1)
+        controller = _open_history_visibility(history)
+        expect(
+            controller.get_by_role("checkbox", name="Completed On", exact=True)
+        ).to_be_visible()
+        history.locator("[data-role='embedded-table-visibility']").click()
+        expect(controller).to_be_hidden()
 
         task.task_form.locator("input[name='answer']").fill("Second completion")
         parent.complete_task(task)
@@ -561,7 +525,12 @@ def test_reopening_discards_inactive_history_until_next_click(get_admin, get_use
         user.page.on("request", track_history)
         try:
             parent.uncomplete_task(task)
+            expect(task.element).to_have_attribute("data-completed", "false")
             expect(task.element).to_have_attribute("data-open", "false")
+            expect(task.element.locator(Task.CHIP_TRAY)).not_to_have_attribute(
+                "data-tray-open", "true"
+            )
+            expect(task.element.locator("[data-role='chip-drawer']:visible")).to_have_count(0)
             expect(task.element.locator(Task.TASK_FORM)).to_be_hidden()
             expect(task.task_form.locator("input[name='answer']")).to_have_value("")
             expect(history).to_be_hidden()
@@ -575,6 +544,27 @@ def test_reopening_discards_inactive_history_until_next_click(get_admin, get_use
             expect(refreshed.locator("td[data-column='answer']")).to_have_text(
                 ["Second completion", "First completion"]
             )
+            refreshed.locator("[data-role='embedded-table-visibility']").click()
+            expect(controller).to_be_hidden()
+
+            # Uncompleting directly while History is open closes the row and hides History.
+            task._close_task()
+            parent.complete_task(task)
+            expect(task.element).to_have_attribute("data-open", "false")
+            open_history = _open_history(task)
+            expect(open_history.locator("tbody tr[lp-entity]")).to_have_count(2)
+
+            parent.uncomplete_task(task)
+            expect(task.element).to_have_attribute("data-completed", "false")
+            expect(task.element).to_have_attribute("data-open", "false")
+            expect(task.element.locator(Task.CHIP_TRAY)).not_to_have_attribute(
+                "data-tray-open", "true"
+            )
+            expect(task.element.locator("[data-role='chip-drawer']:visible")).to_have_count(0)
+            expect(task.element.locator(Task.TASK_HISTORY)).to_be_hidden()
+
+            final_history = _open_history(task)
+            expect(final_history.locator("tbody tr[lp-entity]")).to_have_count(3)
         finally:
             user.page.remove_listener("request", track_history)
     finally:
@@ -664,7 +654,7 @@ def test_task_history_visibility_persists_after_reload(get_admin, get_user):
     task.entity.save()
     user.go(task)
 
-    _complete_then_uncomplete(task)
+    _complete_then_uncomplete(task, reload=False)
 
     history = _open_history(task)
     form_column = history.locator("td[data-column='input-textab12']")
@@ -1040,7 +1030,7 @@ def test_task_history_expands_table_submission_cell(get_admin, get_user):
     task = Tasks.test_history_table_task.get(user)
     user.go(task)
 
-    _complete_then_uncomplete(task)
+    _complete_then_uncomplete(task, reload=False)
     history = _open_history(task)
 
     cell = history.locator("td[data-column='items']")

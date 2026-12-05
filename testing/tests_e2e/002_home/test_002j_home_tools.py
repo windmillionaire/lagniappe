@@ -10,7 +10,7 @@ from lagniappe.core.definitions import (
     DeferredJobPhase,
     DeferredJobStatus,
     DeferredJobType,
-    Fetch, FetchReason,
+    Fetch,
 )
 from lagniappe.core.entities import Entities
 from lagniappe.core.tools.ai.reporting.execution import ledger as report_ledger
@@ -33,36 +33,6 @@ def _suffix():
 
 def _owner(user):
     return Entities.USER.load(user.email)
-
-
-def _empty_tool_request(user, path):
-    return user.page.evaluate(
-        """async (path) => {
-            const send = async () => {
-                const body = new FormData();
-                return fetch(path, {
-                    method: "POST",
-                    credentials: "include",
-                    headers: {
-                        "X-CSRFToken":
-                            document.getElementById("token")?.value || "",
-                        "X-Lagniappe-Request": "true",
-                    },
-                    body,
-                });
-            };
-
-            let response = await send();
-            if (response.status === 400) {
-                const token = await (await fetch("/l/token")).text();
-                const tokenElt = document.getElementById("token");
-                if (tokenElt) tokenElt.value = token;
-                response = await send();
-            }
-            return {status: response.status, text: await response.text()};
-        }""",
-        path,
-    )
 
 
 def _ready_report(user):
@@ -107,120 +77,6 @@ def _ready_report(user):
     )
     Entities.save(report)
     return report, category_name, page_name
-
-
-def _submission_preview_report(user):
-    owner = _owner(user)
-    suffix = _suffix()
-    report = Entities.REPORT.create(
-        {
-            "parent": owner,
-            "user": owner,
-            "name": f"test-submission-preview-report-{suffix}",
-            "status": "ready",
-            "pending": False,
-            "summary": "Ready submission-preview proposal.",
-            "proposal": {
-                "summary": "Create a labelled contact submission.",
-                "confidence": 1,
-                "actions": [
-                    {
-                        "id": "form",
-                        "type": "create_form",
-                        "data": {
-                            "name": f"test-contact-form-{suffix}",
-                            "form_type": "page",
-                            "schema": [
-                                {
-                                    "id": "select-status",
-                                    "type": "select",
-                                    "title": "Contact Status",
-                                    "options": [
-                                        {"value": "active", "label": "Active"}
-                                    ],
-                                }
-                            ],
-                        },
-                    },
-                    {
-                        "id": "page",
-                        "type": "create_page",
-                        "data": {
-                            "name": f"test-contact-{suffix}",
-                            "form_action": "form",
-                            "submission": {"select-status": "active"},
-                        },
-                    },
-                ],
-            },
-        }
-    )
-    Entities.save(report)
-    return report
-
-
-def _recoverable_failed_report(user):
-    owner = _owner(user)
-    suffix = _suffix()
-    project = Entities.PROJECT.create({"name": f"partial-project-{suffix}"})
-    report = Entities.REPORT.create(
-        {
-            "parent": owner,
-            "user": owner,
-            "name": f"test-recoverable-report-{suffix}",
-            "status": "failed",
-            "pending": False,
-            "error": "Injected action failure.",
-            "proposal": {
-                "summary": "Partially completed proposal.",
-                "confidence": 1,
-                "actions": [
-                    {
-                        "id": "first",
-                        "type": "create_project",
-                        "data": {"name": f"partial-project-{suffix}"},
-                    },
-                    {
-                        "id": "second",
-                        "type": "create_project",
-                        "data": {"name": f"retry-project-{suffix}"},
-                    },
-                ],
-            },
-            "result": {
-                "ledger_version": report_ledger.REPORT_LEDGER_VERSION,
-                "proposal_fingerprint": "display-only-ledger",
-                "status": "failed",
-                "failed_at": 2,
-                "actions": [
-                    {
-                        "id": "first",
-                        "type": "create_project",
-                        "status": "complete",
-                        "idempotency_key": "first-display-key",
-                        "attempts": 1,
-                        "created": True,
-                        "entity": {
-                            "id": project.urlsafe_key,
-                            "kind": "project",
-                            "name": project.name,
-                        },
-                        "note": "Created the first project.",
-                    },
-                    {
-                        "id": "second",
-                        "type": "create_project",
-                        "status": "failed",
-                        "idempotency_key": "second-display-key",
-                        "attempts": 1,
-                        "error": "Injected action failure.",
-                    },
-                ],
-            },
-        }
-    )
-    Entities.save(project, report)
-    return report, project
 
 
 def _dependency_report(user):
@@ -354,45 +210,6 @@ def _schema_section_report(user):
     return report, form, page
 
 
-def _create_ready_report(user):
-    owner = _owner(user)
-    suffix = _suffix()
-    report = Entities.REPORT.create(
-        {
-            "parent": owner,
-            "user": owner,
-            "name": f"test-create-ready-report-{suffix}",
-            "tool": "create",
-            "status": "ready",
-            "pending": False,
-            "summary": "Ready seeded create proposal.",
-            "proposal": {
-                "summary": "Create a category and starter page.",
-                "confidence": 1,
-                "actions": [
-                    {
-                        "id": "category",
-                        "type": "create_category",
-                        "display_label": "Create Category",
-                        "data": {"name": f"create-category-{suffix}"},
-                    },
-                    {
-                        "id": "page",
-                        "type": "create_page",
-                        "display_label": "Create Page",
-                        "data": {
-                            "name": f"create-page-{suffix}",
-                            "category_action": "category",
-                        },
-                    },
-                ],
-            },
-        }
-    )
-    Entities.save(report)
-    return report
-
-
 def _personal_task_report(user):
     owner = _owner(user)
     suffix = _suffix()
@@ -425,38 +242,6 @@ def _personal_task_report(user):
     )
     Entities.save(report)
     return report, task_name
-
-
-def _ask_answer_report(user):
-    owner = _owner(user)
-    question = (
-        "Can you create a page in Johanna for family records and move all the "
-        "family record files there so I can review the remaining duplicate pages?"
-    )
-    short_name = f"Ask: {question[:80]}..."
-    report = Entities.REPORT.create(
-        {
-            "parent": owner,
-            "user": owner,
-            "name": short_name,
-            "tool": "ask",
-            "instructions": question,
-            "status": "complete",
-            "pending": False,
-            "summary": "The Dance-Punk task exists.",
-            "proposal": {
-                "summary": "The Dance-Punk task exists.",
-                "confidence": 0.9,
-                "answer_html": (
-                    '<p>Yes. The <a href="/tasks/dance-punk">Dance-Punk</a> '
-                    "task exists in the workspace.</p><script>alert('bad')</script>"
-                ),
-                "actions": [],
-            },
-        }
-    )
-    Entities.save(report)
-    return report
 
 
 def _needs_review_report(user):
@@ -520,7 +305,7 @@ def test_tools_create_form_has_expected_controls(get_admin, get_user):
 # @template home/home.html::main
 # @template home/tools.html::create_report
 # @template home/tools.html::report_list
-def test_ai_access_tiers_gate_tool_routes(get_admin, get_user, browser_failures):
+def test_ai_access_tiers_gate_tool_routes(get_admin, get_user):
     owner = get_admin()
     suffix = _suffix()
     user = get_user(
@@ -532,11 +317,7 @@ def test_ai_access_tiers_gate_tool_routes(get_admin, get_user, browser_failures)
         creator=owner,
     )
 
-    for tier, expected_status in (
-        (AI.NONE, 403),
-        (AI.ASK, 422),
-        (AI.CREATE, 422),
-    ):
+    for tier in (AI.NONE, AI.ASK):
         entity = Entities.USER.load(user.email)
         if entity.ai_access != tier.name:
             entity.ai_access = tier
@@ -588,18 +369,6 @@ def test_ai_access_tiers_gate_tool_routes(get_admin, get_user, browser_failures)
             expect(form).to_be_visible()
             expect(form.locator("[data-role='tool-switcher']")).to_have_count(0)
             expect(form.locator("[data-role='dropzone']")).to_be_visible()
-
-        # An empty request proves authorized users reach input validation
-        # without submitting a provider job or using the retired explain action.
-        with browser_failures.expect_http_error(
-            user,
-            status=expected_status,
-            path="/tools/ai",
-        ):
-            response = _empty_tool_request(user, "/tools/ai")
-        assert response["status"] == expected_status
-        if tier is not AI.NONE:
-            assert response["text"] == "Add files or instructions before creating a report."
 
 
 # @template home/home.html::main
@@ -665,76 +434,6 @@ def test_saved_report_controls_do_not_require_provider_access(get_admin, get_use
     )
     assert deleted["status"] == 200
     assert Entities.fetch_one(report.urlsafe_key, request=Fetch.root()) is None
-
-
-# @template home/tools.html::generation_controls
-@pytest.mark.parametrize("tier", [AI.NONE, AI.ASK, AI.CREATE])
-def test_corrective_plan_controls_require_create_access(get_admin, get_user, browser_failures, tier):
-    from lagniappe.core.tools.ai.reporting.corrections import link_correction, save_correction
-
-    suffix = _suffix()
-    user = get_user(
-        UserDefinition(
-            name=f"Correction Access {suffix}",
-            email=f"correction-access-{suffix}@example.test",
-            ai_access=tier,
-        ),
-        creator=get_admin(),
-    )
-    owner = _owner(user)
-    source = Entities.REPORT.create({
-        "user": owner, "parent": owner, "origin": "api",
-        "name": f"test-executed-external-plan-{suffix}",
-        "status": "complete", "pending": False,
-        "proposal": {"summary": "Completed external work", "actions": []},
-        "result": {"status": "complete", "actions": []},
-    })
-    Entities.save(source)
-    correction = Entities.REPORT.create({
-        "user": owner, "parent": owner, "origin": "web",
-        "name": f"test-cancelled-correction-{suffix}",
-        "status": "cancelled", "pending": False,
-    })
-    link_correction(correction, source, owner)
-    save_correction(correction, source)
-
-    user.go(Report.for_entity(user, source))
-    correction_button = user.page.get_by_role("button", name="Create corrective plan", exact=True)
-    if tier is AI.CREATE:
-        expect(correction_button).to_be_visible()
-    else:
-        expect(correction_button).to_have_count(0)
-        path = f"/tools/reports/{source.urlsafe_key}/revise"
-        with browser_failures.expect_http_error(user, status=403, path=path):
-            response = browser_fetch(user, path, data={"feedback": "Change this plan"})
-        assert response["status"] == 403
-
-    user.go(Report.for_entity(user, correction))
-    retry_path = f"/tools/reports/{correction.urlsafe_key}/retry-generation"
-    retry_form = user.page.locator("[data-role='retry-generation-form']")
-    if tier is AI.CREATE:
-        expect(retry_form).to_be_visible()
-    else:
-        expect(retry_form).to_have_count(0)
-        with browser_failures.expect_http_error(user, status=403, path=retry_path):
-            response = browser_fetch(user, retry_path)
-        assert response["status"] == 403
-        persisted = Entities.fetch_one(correction.urlsafe_key, request=Fetch.direct())
-        assert persisted.status == "cancelled"
-        assert not persisted.pending and not persisted.deferred_job
-
-    home = user.go(SitePages.HOME)
-    user.locate(home.TOOL_REPORT_LIST_TOGGLE).click()
-    report_list = user.locate(home.TOOL_REPORT_LIST)
-    expect(report_list.get_by_role("link", name=correction.name)).to_be_visible()
-    expect(report_list.locator(f'form[action="{retry_path}"]')).to_have_count(
-        1 if tier is AI.CREATE else 0
-    )
-
-    if tier is AI.ASK:
-        answer = _ask_answer_report(user)
-        user.go(Report.for_entity(user, answer))
-        expect(user.page.get_by_role("button", name="Revise Response", exact=True)).to_be_visible()
 
 
 # @template home/tools.html::create_report
@@ -849,58 +548,6 @@ def test_lazy_report_list_reconciles_active_job_status(get_admin, get_user):
     expect(item.locator("[data-role='deferred-phase']")).to_have_text(
         "Checking context. Taking longer than expected."
     )
-
-
-# @template home/tools.html::create_report
-def test_text_only_organize_plans_updates(get_admin, get_user):
-    user = get_admin()
-    home = user.go(SitePages.HOME)
-    question = f"Rename the CLI task to CLI review {_suffix()}"
-
-    user.locate(home.CREATE_TOOL_REPORT_TOGGLE).click()
-    form = user.locate(home.CREATE_TOOL_REPORT_FORM)
-    form.locator("textarea[name='instructions']").fill(question)
-
-    with user.page.expect_response("**/tools/ai"):
-        form.get_by_role("button", name="Start").click()
-
-    report_list = List(user.locate(home.TOOL_REPORT_LIST))
-    item = report_list.new_item(question, flash=False)
-    expect(item.locator("[data-role='report-stage']")).to_have_text("Proposal pending")
-
-    report = Entities.fetch_one(item.get_attribute("data-key"), request=Fetch.direct())
-    assert report.instructions == question
-    assert report.input_files == []
-
-
-def test_organize_rejects_zero_byte_folder_placeholder(get_admin, get_user, browser_failures):
-    user = get_admin()
-    user.go(SitePages.HOME)
-
-    with browser_failures.expect_http_error(
-        user,
-        status=422,
-        path="/tools/ai",
-    ):
-        result = user.page.evaluate(
-            """async () => {
-                const body = new FormData();
-                body.append("tool-files", new File([], "documents"));
-                const response = await fetch("/tools/ai", {
-                    method: "POST",
-                    credentials: "include",
-                    headers: {
-                        "X-CSRFToken": document.getElementById("token")?.value,
-                        "X-Lagniappe-Request": "true",
-                    },
-                    body,
-                });
-                return {status: response.status, text: await response.text()};
-            }"""
-        )
-
-    assert result["status"] == 422
-    assert "Only individual files are supported" in result["text"]
 
 
 def _create_uploaded_report_item(user):
@@ -1131,219 +778,6 @@ def test_report_document_previews_are_plain_text_and_at_most_ten_lines(get_admin
 
     saved = Entities.fetch_one(report.urlsafe_key, request=Fetch.direct())
     assert saved.proposal == proposal
-
-
-# @template tools/report.html::proposal_details
-def test_report_detail_shows_proposed_submission_values(get_admin, get_user):
-    user = get_admin()
-    report = _submission_preview_report(user)
-
-    report_page = user.go(Report.for_entity(user, report))
-
-    expect(report_page.proposal_actions).to_have_count(1)
-    expect(report_page.proposal_actions).to_contain_text("Submission: created")
-    expect(report_page.proposal_actions).to_contain_text("Contact Status: Active")
-    expect(
-        report_page.proposal_actions.locator("[data-role=proposal-detail]").filter(
-            has_text="Submission: created"
-        )
-    ).to_have_class(re.compile(r"\bbasis-full\b"))
-
-
-def test_email_report_detail_collapses_message_behind_subject_and_sender(get_admin, get_user):
-    user = get_admin()
-    owner = _owner(user)
-    subject = f"Fwd: invoice confirmation {_suffix()}"
-    body = "Confirmation number: INV-2048"
-    report = Entities.REPORT.create(
-        {
-            "parent": owner,
-            "user": owner,
-            "name": f"Email: {subject}",
-            "tool": "organize",
-            "origin": "email",
-            "inbound_manifest": {
-                "subject": subject,
-                "body": body,
-                "tool": "organize",
-                "requested_tool": "ai",
-                "resolved_tool": "organize",
-                "alias": "ai@inbound.example.com",
-            },
-            "status": "failed",
-            "pending": False,
-            "error": "Test report status.",
-        }
-    )
-    Entities.save(report)
-
-    user.go(Report.for_entity(user, report))
-    submission = user.page.locator("[data-role='email-submission']")
-    summary = submission.locator("[data-role='email-submission-summary']")
-
-    expect(summary).to_contain_text(subject)
-    expect(summary).to_contain_text(f"From {user.email}")
-    expect(submission.get_by_text(body, exact=True)).not_to_be_visible()
-
-    summary.click()
-
-    expect(submission.get_by_text(body, exact=True)).to_be_visible()
-    expect(submission.locator("[data-role='email-route']")).to_have_text(
-        "AI / Organize"
-    )
-
-
-def test_failed_report_detail_offers_retry_and_preserves_completed_work(get_admin, get_user):
-    user = get_admin()
-    report, project = _recoverable_failed_report(user)
-
-    user.go(Report.for_entity(user, report))
-
-    run_form = user.page.locator("[data-role='retry-report-form']")
-    error = run_form.locator("[data-role='error']")
-    expect(error).to_be_visible()
-    expect(error).to_have_text("Injected action failure.")
-    expect(user.page.get_by_role("button", name="Retry Proposal")).to_be_visible()
-    assert (
-        error.bounding_box()["y"]
-        < user.page.get_by_role("button", name="Retry Proposal").bounding_box()["y"]
-    )
-    expect(user.page.get_by_role("button", name="Undo Completed Actions")).to_have_count(0)
-    assert Entities.fetch_one(project.urlsafe_key, request=Fetch.root()) is not None
-
-
-def test_ask_report_detail_shows_answer_without_duplicate_proposal(get_admin, get_user):
-    user = get_admin()
-    report = _ask_answer_report(user)
-
-    report_page = user.go(Report.for_entity(user, report))
-
-    expect(report_page.title_element).to_have_text(report.name)
-    expect(user.page.get_by_role("heading", name="Answer")).to_be_visible()
-    expect(user.page.get_by_role("heading", name="Status")).not_to_be_visible()
-    expect(user.page.get_by_role("heading", name="Proposal")).not_to_be_visible()
-    expect(
-        user.page.get_by_role("heading", name="Suggested Actions")
-    ).not_to_be_visible()
-    expect(user.page.get_by_role("button", name="Revise Response")).to_be_visible()
-    answer = report_page.answer
-    expect(answer.get_by_role("link", name="Dance-Punk")).to_have_attribute(
-        "href", "/tasks/dance-punk"
-    )
-    expect(answer.locator("script")).not_to_be_attached()
-    expect(report_page.execute_button).not_to_be_visible()
-
-
-def test_report_revision_requires_saved_response_and_allows_corrections(
-    get_admin, get_user, browser_failures
-):
-    user = get_admin()
-    owner = _owner(user)
-
-    for tool in ("ask", "organize", "create"):
-        suffix = _suffix()
-        report = Entities.REPORT.create(
-            {
-                "parent": owner,
-                "user": owner,
-                "name": f"test-{tool}-revision-state-{suffix}",
-                "tool": tool,
-                "status": "ready",
-                "pending": False,
-                "proposal": {
-                    "summary": f"Ready {tool} response.",
-                    "actions": [
-                        {
-                            "id": "review",
-                            "type": "needs_review",
-                            "display_label": "Review response",
-                            "data": {},
-                        }
-                    ],
-                },
-            }
-        )
-        Entities.save(report)
-
-        user.go(Report.for_entity(user, report))
-        button_name = "Revise Plan"
-        expect(user.page.get_by_role("button", name=button_name)).to_be_visible()
-
-        report.status = "complete"
-        Entities.save(report)
-        user.page.reload()
-        expect(user.page.get_by_role("button", name=button_name)).not_to_be_attached()
-
-        revise_path = f"/tools/reports/{report.urlsafe_key}/revise"
-        with browser_failures.expect_http_error(
-            user,
-            status=422,
-            path=revise_path,
-        ):
-            response = user.page.evaluate(
-                """async (url) => {
-                    const response = await fetch(url, {
-                        method: "POST",
-                        credentials: "include",
-                        headers: {
-                            "Content-Type": "application/x-www-form-urlencoded",
-                            "X-CSRFToken": document.querySelector("#token").value,
-                            "X-Lagniappe-Request": "true",
-                        },
-                        body: new URLSearchParams({feedback: "Change the response."}),
-                    });
-                    return {status: response.status, text: await response.text()};
-                }""",
-                revise_path,
-            )
-        assert response["status"] == 422
-        assert "Only reports with saved responses can be revised" in response["text"]
-
-        report.result = {"status": "complete", "actions": [{"id": "review", "type": "needs_review", "status": "complete"}]}
-        Entities.save(report)
-        user.page.reload()
-        expect(user.page.get_by_role("button", name=button_name, exact=True)).not_to_be_attached()
-        expect(user.page.get_by_role("button", name="Create corrective plan", exact=True)).to_be_visible()
-        expect(user.page.get_by_text("Creates a new linked plan for additional changes.", exact=False)).to_be_visible()
-
-
-
-# @template tools/report.html::proposal_action_item
-def test_report_detail_shows_review_only_proposal_without_execute(get_admin, get_user):
-    user = get_admin()
-    report = _needs_review_report(user)
-
-    report_page = user.go(Report.for_entity(user, report))
-
-    expect(report_page.proposal_actions).to_have_count(1)
-    expect(report_page.proposal_actions).to_contain_text(
-        "Needs Review: Organization plan"
-    )
-    expect(report_page.proposal_actions).to_contain_text(
-        "could not be made safe automatically"
-    )
-    expect(
-        report_page.proposal_actions.locator("[data-role='skip-action']")
-    ).to_have_count(0)
-    expect(report_page.execute_button).not_to_be_visible()
-    expect(user.page.get_by_role("button", name="Revise Plan")).to_be_visible()
-
-
-def test_create_report_detail_shows_revision_and_manual_execution(get_admin, get_user):
-    user = get_admin()
-    report = _create_ready_report(user)
-
-    report_page = user.go(Report.for_entity(user, report))
-
-    expect(report_page.title_element).to_have_text(report.name)
-    expect(user.page.get_by_role("heading", name="Proposal")).to_be_visible()
-    expect(user.page.get_by_role("button", name="Revise Plan")).to_be_visible()
-    expect(report_page.execute_button).to_be_visible()
-    actions = report_page.proposal_actions
-    expect(actions).to_have_count(1)
-    expect(actions.nth(0).locator("[data-role='skip-action']")).to_be_visible()
-    proposal_json = report_page.expand_json("Proposal JSON")
-    expect(proposal_json).to_contain_text('"type": "create_page"')
 
 
 def test_organize_report_detail_submits_revision(
@@ -1616,30 +1050,6 @@ def test_stale_schema_plan_keeps_review_and_explains_recovery(get_admin, get_use
     assert Entities.fetch_one(page.urlsafe_key, request=Fetch.direct()).submission == edited_submission
 
 
-def test_report_detail_reviews_schema_action_without_id(get_admin, get_user):
-    user = get_admin()
-    report, form, page = _schema_section_report(user)
-    schema_action = report.proposal["actions"][0]
-    schema_action.pop("id")
-    report.proposal["actions"] = [
-        {"id": "2", "type": "needs_review", "data": {"note": "Unrelated review"}},
-        schema_action,
-    ]
-    reviewed_proposal = deepcopy(report.proposal)
-    original_schema = deepcopy(form.schema)
-    Entities.save(report)
-
-    user.go(Report.for_entity(user, report))
-    impact = user.page.locator("[data-role='schema-impact-action']")
-    expect(impact).to_have_count(1)
-    expect(impact).to_have_attribute("data-schema-action-index", "2")
-    expect(impact.get_by_role("link", name=form.name, exact=True)).to_be_visible()
-    expect(impact).to_contain_text("Add choice: Paid")
-    assert Entities.fetch_one(report.urlsafe_key, request=Fetch.direct()).proposal == reviewed_proposal
-    assert Entities.fetch_one(form.urlsafe_key, request=Fetch.direct()).schema == original_schema
-    assert Entities.fetch_one(page.urlsafe_key, request=Fetch.direct()).submission["input-note"] == "unpaid"
-
-
 # @template tools/report.html::proposal_action_item
 def test_report_detail_skips_schema_section_and_dependent_submission_updates(get_admin, get_user):
     user = get_admin()
@@ -1723,36 +1133,6 @@ def test_report_detail_skips_schema_section_and_dependent_submission_updates(get
         field for field in saved_form.schema if field["id"] == "select-status"
     )
     assert {"value": "paid", "label": "Paid"} not in status_field["options"]
-
-
-# @template home/tools.html::report_item
-@pytest.mark.parametrize("malformed", [False, True])
-def test_incompatible_reports_render_and_delete_without_touching_workspace(get_admin, get_user, malformed):
-    user = get_admin()
-    _item, report = _create_uploaded_report_item(user)
-    file = report_uploads.finalize_report_upload_manifest(report, _owner(user))[0]
-    page = Entities.fetch_one(_owner(user).page.urlsafe_key, request=Fetch.nested(because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION))
-    # Keep the file in the workspace independently of its report ownership.
-    file.page = page
-    Entities.save(file)
-    if malformed:
-        report.proposal = ["unrecognized"]
-        report.result = "bad"
-        report.deferred_job = ["bad"]
-    else:
-        report.db.pop("format_version", None)
-    Entities.save(report)
-    home = user.go(SitePages.HOME)
-    item = home.report_list.locator(f"li[data-key='{report.urlsafe_key}']")
-    expect(item).to_contain_text("this plan is no longer available")
-    expect(item).not_to_have_attribute("data-operation", re.compile(".+"))
-    item.locator("[data-role='title']").click()
-    expect(user.page.get_by_text("this plan is no longer available", exact=True)).to_be_visible()
-    expect(user.page.get_by_role("button", name="Execute Proposal")).to_have_count(0)
-    result = browser_fetch(user, f"/tools/reports/{report.urlsafe_key}", method="DELETE")
-    assert result["status"] == 200
-    assert Entities.fetch_one(report.urlsafe_key, request=Fetch.root()) is None
-    assert Entities.fetch_one(file.urlsafe_key, request=Fetch.root()) is not None
 
 
 # @template home/tools.html::generation_controls

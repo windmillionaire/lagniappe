@@ -222,45 +222,20 @@ def test_empty_page_task_list_shows_quick_add_and_empty_marker(get_admin, get_us
     expect(empty).not_to_be_visible()
 
 
+# @template pages/tasks.html::task_details
 def test_create_page_task_with_form(get_admin, get_user):
     user = get_admin()
 
     task = Tasks.test_create_page_task_with_form.get(user, create=False)
     page = Pages.test_create_page_task.get(user)
     form = task.definition.form.get(user)
-    user.go(page)
-
-    _quick_add_page_task(page, task)
-    task.select_chip_option("form", form)
-
-    Badges.FORM.visible(task.element, form)
-    expect(task.element.locator(task.TASK_FORM)).to_be_visible()
-
-
-def test_complete_page_task(get_admin, get_user):
-    user = get_admin()
-
-    task = Tasks.test_complete_page_task.get(user)
-    user.go(task)
-
-    task.complete()
-    assert task.completed
-    task.uncomplete()
-    assert not task.completed
-
-
-# @template pages/tasks.html::task_details
-def test_create_page_task_with_project(get_admin, get_user):
-    user = get_admin()
-
-    task = Tasks.test_create_page_task_with_project.get(user, create=False)
     project = Projects.test_attach_project_to_task.get(user)
-    page = Pages.test_create_page_task_with_project.get(user)
+    due_date = Tasks.test_create_page_task_with_due_date.value.definition.due_date
     user.go(page)
 
     _quick_add_page_task(page, task)
-    task.select_chip_option("project", project)
 
+    task.select_chip_option("project", project)
     Badges.PROJECT.visible(task.element, project)
     drawer = task.element.locator(task.CHIP_DRAWER)
     expect(drawer).to_be_visible()
@@ -271,6 +246,42 @@ def test_create_page_task_with_project(get_admin, get_user):
     combobox = drawer.locator("input[role='combobox']")
     expect(combobox).to_be_visible()
     expect(_combobox_listbox(user.page, combobox)).to_be_hidden()
+
+    task.set_due_date(due_date)
+    expect(task.element.locator("[data-role='change-due-date']")).to_be_visible()
+
+    task.select_chip_option("form", form)
+    Badges.FORM.visible(task.element, form)
+    expect(task.element.locator(task.TASK_FORM)).to_be_visible()
+
+    page = page.reload()
+    task.wait_for_load()
+    Badges.PROJECT.visible(task.element, project)
+    Badges.FORM.visible(task.element, form)
+    expect(task.element.locator("[data-role='change-due-date']")).to_be_visible()
+    expect(task.task_form).to_be_visible()
+
+
+def test_complete_page_task(get_admin, get_user):
+    user = get_admin()
+
+    task = Tasks.test_complete_page_task.get(user)
+    page = Pages.test_create_page_task.get(user)
+    user.go(task)
+
+    task.complete()
+    assert task.completed
+
+    page = page.reload()
+    task.element = page.completed_task_list.get_item(task)
+    expect(task.element.locator(task.COMPLETE_TASK_CHECKBOX)).to_be_checked()
+
+    task.uncomplete()
+    assert not task.completed
+
+    page = page.reload()
+    task.element = page.active_task_list.get_item(task)
+    expect(task.element.locator(task.COMPLETE_TASK_CHECKBOX)).not_to_be_checked()
 
 
 # @template pages/tasks.html::task_details
@@ -423,19 +434,6 @@ def test_create_page_task_with_assigned_to(get_admin, get_user):
     expect(assignment.locator("[data-role='target']")).to_have_attribute(
         "href", f"/tasks/{task.key}"
     )
-
-
-def test_create_page_task_with_due_date(get_admin, get_user):
-    user = get_admin()
-
-    task = Tasks.test_create_page_task_with_due_date.get(user, create=False)
-    page = Pages.test_create_page_task.get(user)
-    user.go(page)
-
-    _quick_add_page_task(page, task)
-    task.set_due_date(task.definition.due_date)
-
-    expect(task.element.locator("[data-role='change-due-date']")).to_be_visible()
 
 
 # @template pages/tasks.html::task_title

@@ -114,141 +114,109 @@ def test_site_administrator_roster_and_owner_controls(get_user, browser_failures
 
     admin_url = f"{SETTINGS.test_config['BASE_URL'].rstrip('/')}/admin"
     managed.entity = promoted
-    response = acknowledge_user_cache_invalidation(managed, admin_url)
-    assert response.status == 200
-    expect(managed.locate("button[data-role='configuration']")).to_have_count(0)
-    admin_section = open_site_settings_section(
-        managed.locate("[data-widget='SiteSettings']"), "administrators"
-    )
-    expect(admin_section.locator("[data-role='administrator-form']")).to_have_attribute(
-        "data-visible", "false"
-    )
-    expect(admin_section.locator("[data-role='demote-administrator']")).to_have_count(
-        0
-    )
-
-    protected_path = f"/users/{owner.entity.urlsafe_key}/delete"
-    with browser_failures.expect_http_error(managed, status=403, path=protected_path):
-        protected_delete = browser_fetch(managed, protected_path, "DELETE")
-    assert protected_delete["status"] == 403
-    self_demote_path = f"/l/site-administrators/{managed.entity.urlsafe_key}"
-    with browser_failures.expect_http_error(managed, status=403, path=self_demote_path):
-        self_demote = browser_fetch(managed, self_demote_path, "DELETE")
-    assert self_demote["status"] == 403
-
-    administrator_row = roster.locator(
-        f"[data-role='administrator']:has(button[data-key='{managed.entity.urlsafe_key}'])"
-    )
-    expect(administrator_row).to_have_class(re.compile(r".*\bsm:flex-row\b.*"))
-    demote_button = administrator_row.locator("[data-role='demote-administrator']")
-    modal = Modal(owner.page).open(demote_button)
-    expect(
-        modal.element.get_by_role("heading", name="Remove Administrator", exact=True)
-    ).to_be_visible()
-    expect(modal.element).to_contain_text(
-        f"Remove Administrator access from {managed.entity.name}?"
-    )
-    expect(modal.element).to_contain_text("Their account and content will be kept.")
-    modal.close()
-    expect(administrator_row).to_contain_text(managed.email)
-    assert Entities.USER(database_get.user(managed.email)).is_admin
-
-    modal.open(demote_button)
-    with owner.page.expect_response(
-        lambda response: (
-            response.url.endswith(
-                f"/l/site-administrators/{managed.entity.urlsafe_key}"
-            )
-            and response.request.method == "DELETE"
-        )
-    ) as demotion:
-        modal.element.get_by_role("button", name="Remove Administrator").click()
-    assert demotion.value.status == 200
-    expect(modal.element).to_be_hidden()
-    expect(roster).not_to_contain_text(managed.email)
-    demoted = Entities.USER(database_get.user(managed.email))
-    assert not demoted.is_admin
-    assert demoted.invalidate_cache
-    managed.entity = demoted
-
-    with browser_failures.expect_http_error(managed, status=403, path=admin_url):
-        response = acknowledge_user_cache_invalidation(managed, admin_url)
-    assert response.status == 403
-
-
-@pytest.mark.e2e_group("owner")
-def test_additional_admin_cannot_access_owner_configuration(get_user, browser_failures):
-    owner = get_user(Users.OWNER)
-    suffix = uuid4().hex
-    administrator = get_user(
-        UserDefinition(
-            name=f"Restricted Administrator {suffix[:8]}",
-            email=f"restricted-administrator-{suffix}@example.test",
-        ),
-        creator=owner,
-    )
-    owner.go(SitePages.HOME)
-    administrator.go(SitePages.HOME)
-    promotion = browser_fetch(
-        owner,
-        "/l/site-administrators",
-        "POST",
-        {"user_key": administrator.entity.urlsafe_key},
-    )
-    assert promotion["status"] == 200
-
+    demoted_in_ui = False
     try:
-        persisted_administrator = Entities.USER(database_get.user(administrator.email))
-        assert persisted_administrator.is_admin
-        administrator.entity = persisted_administrator
-        acknowledge_user_cache_invalidation(administrator)
-        admin = administrator.go(SitePages.ADMIN)
-        settings_panel = administrator.locate(admin.SITE_SETTINGS_FORM)
-        expect(settings_panel).to_be_visible()
+        response = acknowledge_user_cache_invalidation(managed, admin_url)
+        assert response.status == 200
+        managed_settings = managed.locate("[data-widget='SiteSettings']")
+        expect(managed_settings).to_be_visible()
+        expect(managed_settings.locator("button[data-role='configuration']")).to_have_count(
+            0
+        )
         expect(
-            settings_panel.locator("button[data-role='configuration']")
+            managed_settings.locator(
+                "[data-role='site-settings-section'][data-section='installation-access']"
+            )
+        ).to_have_count(0)
+        admin_section = open_site_settings_section(managed_settings, "administrators")
+        expect(
+            admin_section.locator("[data-role='administrator-form']")
+        ).to_have_attribute("data-visible", "false")
+        expect(
+            admin_section.locator("[data-role='demote-administrator']")
         ).to_have_count(0)
 
-        site_settings = browser_fetch(administrator, "/l/site-settings", "GET")
+        site_settings = browser_fetch(managed, "/l/site-settings", "GET")
         assert site_settings["status"] == 200
         assert site_settings["data"]["can_manage_administrators"] is False
         assert site_settings["data"]["can_view_sensitive_configuration"] is False
         assert "installation_access" not in site_settings["data"]
-        expect(
-            settings_panel.locator(
-                "[data-role='site-settings-section'][data-section='installation-access']"
-            )
-        ).to_have_count(0)
         assert (
-            browser_fetch(
-                administrator, "/reference/environment-variables", "GET"
-            )["status"]
+            browser_fetch(managed, "/reference/environment-variables", "GET")["status"]
             == 200
         )
         with browser_failures.expect_http_error(
-            administrator, status=403, path="/l/site-configuration"
+            managed, status=403, path="/l/site-configuration"
         ):
-            configuration = browser_fetch(
-                administrator, "/l/site-configuration", "GET"
-            )
+            configuration = browser_fetch(managed, "/l/site-configuration", "GET")
         assert configuration["status"] == 403
         with browser_failures.expect_http_error(
-            administrator, status=403, path="/reference/download-settings"
+            managed, status=403, path="/reference/download-settings"
         ):
-            recovery = browser_fetch(
-                administrator, "/reference/download-settings", "GET"
-            )
+            recovery = browser_fetch(managed, "/reference/download-settings", "GET")
         assert recovery["status"] == 403
-    finally:
-        demotion = browser_fetch(
-            owner,
-            f"/l/site-administrators/{administrator.entity.urlsafe_key}",
-            "DELETE",
+
+        protected_path = f"/users/{owner.entity.urlsafe_key}/delete"
+        with browser_failures.expect_http_error(
+            managed, status=403, path=protected_path
+        ):
+            protected_delete = browser_fetch(managed, protected_path, "DELETE")
+        assert protected_delete["status"] == 403
+        self_demote_path = f"/l/site-administrators/{managed.entity.urlsafe_key}"
+        with browser_failures.expect_http_error(
+            managed, status=403, path=self_demote_path
+        ):
+            self_demote = browser_fetch(managed, self_demote_path, "DELETE")
+        assert self_demote["status"] == 403
+
+        administrator_row = roster.locator(
+            f"[data-role='administrator']:has(button[data-key='{managed.entity.urlsafe_key}'])"
         )
-        assert demotion["status"] == 200
-        administrator.entity = Entities.USER.load(administrator.email)
-        assert not administrator.entity.is_admin
-        acknowledge_user_cache_invalidation(administrator)
+        expect(administrator_row).to_have_class(re.compile(r".*\bsm:flex-row\b.*"))
+        demote_button = administrator_row.locator("[data-role='demote-administrator']")
+        modal = Modal(owner.page).open(demote_button)
+        expect(
+            modal.element.get_by_role(
+                "heading", name="Remove Administrator", exact=True
+            )
+        ).to_be_visible()
+        expect(modal.element).to_contain_text(
+            f"Remove Administrator access from {managed.entity.name}?"
+        )
+        expect(modal.element).to_contain_text("Their account and content will be kept.")
+        modal.close()
+        expect(administrator_row).to_contain_text(managed.email)
+        assert Entities.USER(database_get.user(managed.email)).is_admin
+
+        modal.open(demote_button)
+        with owner.page.expect_response(
+            lambda response: (
+                response.url.endswith(
+                    f"/l/site-administrators/{managed.entity.urlsafe_key}"
+                )
+                and response.request.method == "DELETE"
+            )
+        ) as demotion:
+            modal.element.get_by_role("button", name="Remove Administrator").click()
+        assert demotion.value.status == 200
+        demoted_in_ui = True
+        expect(modal.element).to_be_hidden()
+        expect(roster).not_to_contain_text(managed.email)
+        demoted = Entities.USER(database_get.user(managed.email))
+        assert not demoted.is_admin
+        assert demoted.invalidate_cache
+        managed.entity = demoted
+
+        with browser_failures.expect_http_error(managed, status=403, path=admin_url):
+            response = acknowledge_user_cache_invalidation(managed, admin_url)
+        assert response.status == 403
+    finally:
+        if not demoted_in_ui:
+            saved = Entities.USER(database_get.user(managed.email))
+            if saved.is_admin:
+                saved.is_admin = False
+                saved.save()
+                acknowledge_user_cache_invalidation(managed)
 
 
 # @template home/site_settings.html::site_settings

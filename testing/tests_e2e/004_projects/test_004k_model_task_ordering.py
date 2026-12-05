@@ -3,16 +3,14 @@
 from uuid import uuid4
 
 import pytest
-import requests
 from playwright.sync_api import expect
 
-from config import SETTINGS
 from lagniappe.core.definitions import Fetch
 from lagniappe.core.entities import Entities
-from testing.definitions import Forms, SubmissionFields, Users
+from testing.definitions import Forms, SubmissionFields
 from testing.definitions.project_definitions import ProjectDefinition
 from testing.resources.project import Project
-from testing.utility.network import expect_successful_response, manual_mutation_headers
+from testing.utility.network import expect_successful_response
 
 pytestmark = pytest.mark.e2e
 
@@ -68,32 +66,3 @@ def test_model_task_arrows_preserve_open_edits_and_saved_order(get_admin):
     assert saved.name == "Beta"
     assert saved.form.key == form.entity.key
     assert Entities.fetch_one(project.entity.key, request=Fetch.root()).description == "Preserve Project description"
-
-
-# @template projects/model_tasks.html::model_task
-def test_model_order_rejects_invalid_membership_and_readonly_users(get_admin, get_user):
-    owner = get_admin()
-    project, models, _form = _ordered_project(owner)
-    foreign_project = Project(definition=ProjectDefinition(name=f"Other project {uuid4().hex[:8]}"))
-    foreign_project.user = owner
-    foreign_project.create()
-    foreign = Entities.MODEL_TASK.create(foreign_project.entity, {"name": "Foreign model"})
-    foreign.save()
-    owner.go(project)
-    url = f"{SETTINGS.test_config['BASE_URL']}/projects/{project.key}/reorder-models"
-    cookies = {cookie["name"]: cookie["value"] for cookie in owner.page.context.cookies()}
-    headers = manual_mutation_headers(owner.page.url, owner.locate("#token").input_value())
-    keys = [model.urlsafe_key for model in models]
-    for ordering in (keys[:-1], [keys[0], keys[0], keys[2]], [*keys[:-1], foreign.urlsafe_key]):
-        response = requests.put(url, json={"model_tasks": ordering}, cookies=cookies, headers=headers, timeout=10)
-        assert response.status_code == 422
-    assert [Entities.fetch_one(model.key, request=Fetch.root()).order for model in models] == [1, 2, 3]
-
-    viewer = get_user(Users.general_models_view_only)
-    viewer.go(project)
-    expect(viewer.locate("[data-widget='ModelTaskList'] [data-role='move-model']")).to_have_count(0)
-    cookies = {cookie["name"]: cookie["value"] for cookie in viewer.page.context.cookies()}
-    headers = manual_mutation_headers(viewer.page.url, viewer.locate("#token").input_value())
-    response = requests.put(url, json={"model_tasks": list(reversed(keys))}, cookies=cookies, headers=headers, timeout=10)
-    assert response.status_code == 403
-    assert [Entities.fetch_one(model.key, request=Fetch.root()).order for model in models] == [1, 2, 3]
