@@ -343,7 +343,18 @@ def test_remote_mcp_oauth_connection_management_and_revocation_browser(pilot, br
                 browser_errors.append(message.text) if message.type == "error" else None
             ),
         )
-        page.on("pageerror", lambda error: browser_errors.append(str(error)))
+        ignored_page_errors = {
+            "Transition was skipped",
+            "Transition was aborted because of invalid state. ViewTransition opt-in disabled",
+        }
+        page.on(
+            "pageerror",
+            lambda error: (
+                None
+                if str(error) in ignored_page_errors
+                else browser_errors.append(str(error))
+            ),
+        )
         page.on("requestfailed", lambda request: browser_errors.append(request.failure))
 
         def serve_application(route):

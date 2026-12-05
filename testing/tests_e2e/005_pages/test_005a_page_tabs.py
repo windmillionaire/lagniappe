@@ -120,7 +120,7 @@ def test_switch_page_form(get_admin, get_user):
         for field in new_form.definition.schema:
             expect(field.locate(reloaded_form)).to_be_visible()
     finally:
-        saved = Entities.fetch_one(page.key, request=Fetch.root())
+        saved = Entities.fetch_one(page.key, request=Fetch.direct())
         if saved is not None:
             Entities.delete(saved)
 

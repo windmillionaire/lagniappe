@@ -133,8 +133,11 @@ def test_search_returns_results(get_admin, get_user):
         project.definition.name
     )
     expect(user.locate(SEARCH_RESULTS)).to_contain_text(project.definition.name)
-    title = _result_titles(user).filter(has_text=project.definition.name)
+    title = user.locate(
+        f"{SEARCH_RESULTS} a[data-role='title'][href='/projects/{project.key}']"
+    )
     expect(title).to_be_visible()
+    expect(title).to_have_text(project.definition.name)
     expect(title).to_have_attribute("data-kind", "project")
     expect(user.locate(SEARCH_FACETS)).to_be_visible()
     expect(user.locate(SEARCH_FACET)).not_to_have_count(0)

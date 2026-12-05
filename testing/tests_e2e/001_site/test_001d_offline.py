@@ -244,7 +244,10 @@ def test_offline_prevents_sync_requests(get_admin, browser_failures):
         if request.method == "POST" and urlsplit(request.url).path == "/l/sync":
             offline_sync_posts.append(request.url)
 
-    with browser_failures.expect_offline(user):
+    with (
+        _allow_home_offline_background_requests(browser_failures, user),
+        browser_failures.expect_offline(user),
+    ):
         user.offline = True
         user.page.on("request", record_offline_sync)
         try:

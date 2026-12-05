@@ -114,7 +114,9 @@ class SchemaField:
 
     @element.setter
     def element(self, value: Locator):
-        self.id = value.get_attribute("id")
+        raw_id = value.get_attribute("id")
+        if raw_id:
+            self.id = raw_id.split("-renderer-")[0]
         self._element = value
 
     def select(self):

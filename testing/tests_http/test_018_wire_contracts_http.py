@@ -451,8 +451,10 @@ def test_user_settings_omits_unused_schema_and_submission_and_refresh_drops_filt
         name="Wire Member",
         email="wire-member@example.test",
     )
-    member.page.form = page_form
-    member.page.save()
+    member_page = Entities.fetch_one(member.page, request=Fetch.direct())
+    assert member_page is not None
+    member_page.form = page_form
+    member_page.save()
 
     client = offline_env.client_for(owner)
     headers = offline_env.csrf_headers(client)
