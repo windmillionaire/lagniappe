@@ -561,7 +561,7 @@ def test_adding_form_from_chip_and_editing_chips_preserves_open_task_form(get_ad
         saved_notice = task.element.locator("[data-role='save-toggle']")
         expect(saved_notice).to_have_attribute("data-saved", "true")
         expect(saved_notice).to_be_visible()
-        expect(saved_notice).to_have_text("Saved")
+        expect(saved_notice.locator("[data-state='saved']")).to_be_visible()
         expect(saved_notice).to_be_hidden()
 
         user.reload()
