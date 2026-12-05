@@ -141,6 +141,23 @@ export class Modal {
 		this._listenersAttached = true;
 	}
 
+	_resolveFocusTarget(
+		element: HTMLElement | null | undefined,
+	): HTMLElement | null {
+		if (!element?.isConnected) return null;
+		const menu = element.closest<HTMLElement>("[lp-menu]");
+		if (menu && element.closest("[data-role='menu-items']")) {
+			const menuTrigger = menu.querySelector<HTMLElement>(
+				":scope > [data-role='menu-trigger']",
+			);
+			if (menuTrigger?.isConnected) return menuTrigger;
+		}
+		if (element.hidden || element.closest("[hidden], [data-visible='false']")) {
+			return null;
+		}
+		return element;
+	}
+
 	_detach(restoreFocus = true) {
 		if (this._listenersAttached) {
 			document.removeEventListener("keydown", this.keydown);
@@ -154,11 +171,9 @@ export class Modal {
 		this._unlockScroll();
 		if (this.trigger) this.trigger.disabled = false;
 		if (restoreFocus) {
-			const previousFocus = this._previousFocus?.isConnected
-				? this._previousFocus
-				: this.trigger?.isConnected
-					? this.trigger
-					: null;
+			const previousFocus =
+				this._resolveFocusTarget(this._previousFocus) ||
+				this._resolveFocusTarget(this.trigger);
 			this._previousFocus = null;
 			previousFocus?.focus({ preventScroll: true });
 		}
@@ -237,13 +252,27 @@ export class Modal {
 		);
 	}
 
+	_capturePreviousFocus() {
+		const active = document.activeElement;
+		if (
+			!this._previousFocus &&
+			active instanceof HTMLElement &&
+			active !== document.body &&
+			!this._modal?.contains(active)
+		) {
+			this._previousFocus = this._resolveFocusTarget(active);
+		}
+	}
+
 	async load(route: string, beforeAttach?: BeforeModalAttach) {
 		if (this._destroyed || this.view?._destroyed) return null;
+		this._capturePreviousFocus();
 		if (this.trigger) this.trigger.disabled = true;
 		try {
 			const modal = await request.get(route);
 			if (this._destroyed || this.view?._destroyed) {
 				if (this.trigger) this.trigger.disabled = false;
+				this._previousFocus = null;
 				return null;
 			}
 			if (!modal?.html) {
@@ -253,14 +282,17 @@ export class Modal {
 					modal,
 				});
 				if (this.trigger) this.trigger.disabled = false;
+				this._previousFocus = null;
 				return null;
 			}
 			const attached = await this.attach(modal.html, undefined, beforeAttach);
 			if (this.trigger && !attached) this.trigger.disabled = false;
+			if (!attached) this._previousFocus = null;
 			return attached;
 		} catch (error) {
 			captureError(error, this.trigger, this.view?.dataset);
 			if (this.trigger) this.trigger.disabled = false;
+			this._previousFocus = null;
 		}
 	}
 
@@ -279,13 +311,7 @@ export class Modal {
 				if (this.trigger) this.trigger.disabled = false;
 				return null;
 			}
-			if (
-				!this._previousFocus &&
-				document.activeElement instanceof HTMLElement &&
-				!this._modal?.contains(document.activeElement)
-			) {
-				this._previousFocus = document.activeElement;
-			}
+			this._capturePreviousFocus();
 			if (this.trigger) this.trigger.disabled = true;
 			await withTransition(
 				() => {

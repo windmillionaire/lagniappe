@@ -22,7 +22,7 @@ class CategoryFilterConditions(Enum):
     DOCUMENT = "Has Document"
     IMAGE = "Has Image"
     PUBLIC = "Is Public"
-    MODIFIED = "Modified"
+    MODIFIED = "Last Modified"
 
 
 class Filters:

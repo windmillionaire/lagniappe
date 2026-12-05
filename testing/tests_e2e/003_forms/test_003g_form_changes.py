@@ -14,7 +14,7 @@ from testing.definitions import Pages, Users
 from testing.definitions.form_definitions import FormDefinition
 from testing.definitions.schema_fields import SchemaField, SchemaFields
 from testing.elements import Modal, Select
-from testing.resources.form import Form
+from testing.resources.form import Builder, Form
 from testing.resources.task import Task as TaskResource
 from testing.utility.network import assert_lagniappe_error_response, expect_successful_response, manual_mutation_headers
 from testing.utility.polling import expect_poll_result
@@ -1298,3 +1298,176 @@ def test_failed_preflight_recovers_after_reload(get_admin, get_user):
         json.loads(changed.db["pre_migration"])["notes"]["value"]
         == "Keep this value"
     )
+
+
+# @template forms/builder.html::main
+def test_saved_field_edit_locks_and_table_column_conversion(get_admin):
+    user = get_admin()
+    suffix = uuid4().hex[:8]
+    qty = SchemaFields.TEXT_INPUT.get(_id="qty", title="Quantity")
+    tags = SchemaFields.SELECT.get(
+        _id="tags",
+        title="Tags",
+        multiple=True,
+        options=[
+            {"value": "one", "label": "One"},
+            {"value": "two", "label": "Two"},
+        ],
+    )
+    website = SchemaFields.LINK.get(_id="website", title="Website", location="out")
+    col_count = SchemaFields.TEXT_INPUT.get(_id="col-count", title="Count")
+    col_note = SchemaFields.TEXT_INPUT.get(_id="col-note", title="Note")
+    items = SchemaFields.TABLE.get(
+        _id="items",
+        title="Line Items",
+        columns=[col_count, col_note],
+    )
+    form = Form(
+        user=user,
+        definition=FormDefinition(
+            name=f"Saved Locks Column Convert {suffix}",
+            form_type="task",
+            schema=(qty, tags, website, items),
+        ),
+    ).create()
+    page_entity = Entities.PAGE.create(
+        {"name": f"Saved Locks Column Page {suffix}"}
+    )
+    page_entity.save()
+    task_entity = Entities.TASK.create(
+        {
+            "name": f"Saved Locks Column Task {suffix}",
+            "page": page_entity,
+            "form": form.entity,
+            "submission": {
+                "qty": "10",
+                "tags": ["one"],
+                "items": {
+                    "rows": [
+                        {"col-count": "42", "col-note": "Valid"},
+                        {"col-count": "bad", "col-note": "Invalid"},
+                    ]
+                },
+            },
+        }
+    )
+    task_entity = Entities.fetch_one(
+        task_entity,
+        request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
+    )
+    task_entity.save()
+
+    try:
+        builder = form.builder
+
+        # Saved Input hides inline type radios behind the Replace or Delete lock notice.
+        builder.select_field(qty)
+        expect(builder.settings.locator("[data-role='saved-input-type']")).to_have_text(
+            "Click Replace or Delete in order to change this input's type."
+        )
+        expect(
+            builder.settings.locator("[data-setting='input'] input[name='input']")
+        ).to_have_count(0)
+
+        # Saved Select disables the Multiple toggle and annotates saved option removal.
+        builder.select_field(tags)
+        expect(
+            builder.settings.locator("[data-setting='multiple'] input[name='multiple']")
+        ).to_be_disabled()
+        expect(
+            builder.settings.locator(
+                "[data-setting='options'] li[data-index='0'] button[data-role='remove']"
+            )
+        ).to_have_attribute(
+            "title", "Save will clear values for this removed choice or column."
+        )
+
+        # Saved Link disables switching between External and Internal link types.
+        builder.select_field(website)
+        expect(
+            builder.settings.locator(
+                "[data-setting='location'] input[name='location'][value='out']"
+            )
+        ).to_be_disabled()
+        expect(
+            builder.settings.locator(
+                "[data-setting='location'] input[name='location'][value='in']"
+            )
+        ).to_be_disabled()
+
+        # Saved Table column conversion (Text -> Number) runs migration and persists across reload.
+        builder.select_field(items)
+        expect(
+            builder.settings.locator(
+                "[data-setting='columns'] li[data-index='0'] button[data-role='remove']"
+            )
+        ).to_have_attribute(
+            "title", "Save will clear values for this removed choice or column."
+        )
+
+        builder.settings.locator("[data-setting='columns'] li").filter(
+            has_text="Count"
+        ).locator("[data-role='open']").click()
+        expect(builder.condition).to_be_visible()
+        expect(builder.condition).to_contain_text(
+            "Save will convert this column. Values that cannot be converted will be cleared."
+        )
+
+        col_type = Select(builder.condition.locator("[data-combobox-id]"))
+        panel = col_type.open()
+        expect(panel.get_by_role("option", name="Number", exact=True)).to_be_visible()
+        expect(panel.get_by_role("option", name="Checkbox", exact=True)).to_have_count(
+            0
+        )
+        col_type.select_by_name("Number")
+        builder.save_condition()
+        builder.condition.locator("button[data-role='close']").click()
+        expect(builder.condition).to_be_hidden()
+
+        count_col = builder.settings.locator(
+            "[data-setting='columns'] [data-role='open']"
+        ).filter(has_text="Count")
+        expect(count_col.locator("[data-icon='number']")).to_be_visible()
+        assert builder.schema_field("items")["columns"][0]["input"] == "number"
+
+        with expect_successful_response(
+            user.page, method="PUT", path=f"/forms/{form.key}/update", timeout=60_000
+        ) as saved_resp:
+            user.locate(builder.SAVE_BUTTON).click()
+        assert saved_resp.value.json().get("error") is None, saved_resp.value.json()
+        expect(user.locate("[data-role='form-change-status']")).to_be_hidden(
+            timeout=30_000
+        )
+
+        migrated_form = Entities.fetch_one(form.key, request=Fetch.direct())
+        assert migrated_form is not None
+        assert migrated_form.generation == 1
+        items_schema = next(
+            field for field in migrated_form.schema if field["id"] == "items"
+        )
+        assert items_schema["columns"][0]["input"] == "number"
+
+        migrated_task = Entities.fetch_one(task_entity.key, request=Fetch.direct())
+        assert migrated_task is not None
+        assert migrated_task.generation == 1
+        assert migrated_task.properties.submission.value["items"] == {
+            "rows": [
+                {"col-count": 42, "col-note": "Valid"},
+                {"col-note": "Invalid"},
+            ]
+        }
+
+        form.reload()
+        reloaded = Builder(user)
+        reloaded.select_field(items)
+        reloaded_count = reloaded.settings.locator(
+            "[data-setting='columns'] [data-role='open']"
+        ).filter(has_text="Count")
+        expect(reloaded_count).to_be_visible()
+        expect(reloaded_count.locator("[data-icon='number']")).to_be_visible()
+        assert reloaded.schema_field("items")["columns"][0]["input"] == "number"
+    finally:
+        for key in (task_entity.key, page_entity.key, form.key):
+            saved = Entities.fetch_one(key, request=Fetch.direct())
+            if saved is not None:
+                Entities.delete(saved)

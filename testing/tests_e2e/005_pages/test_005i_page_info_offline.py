@@ -187,80 +187,97 @@ def test_offline_submission_conflict_keeps_queue_until_choice(get_admin, get_use
             name=_unique("Offline conflict page"),
         ),
     ).create()
-    page = owner.go(page)
-    mutation_id = f"update:page:{page.key}"
-    queued_value = _unique("Queued conflict value")
-    saved_value = _unique("Intervening saved value")
+    try:
+        page = owner.go(page)
+        mutation_id = f"update:page:{page.key}"
+        queued_value = _unique("Queued conflict value")
+        saved_value = _unique("Intervening saved value")
 
-    info = page.info_form
-    _fill_form_element(info, "[id^='sync-text-renderer-']", queued_value)
-    with browser_failures.expect_offline(owner, max_ping_count=3):
-        owner.offline = True
-        expect(owner.locate(OFFLINE_INDICATOR)).to_be_visible()
-        _main_submit(info).click()
-        expect(_main_submit(info)).to_contain_text("Queued Sync")
+        info = page.info_form
+        _fill_form_element(info, "[id^='sync-text-renderer-']", queued_value)
+        with browser_failures.expect_offline(owner, max_ping_count=3):
+            owner.offline = True
+            expect(owner.locate(OFFLINE_INDICATOR)).to_be_visible()
+            _main_submit(info).click()
+            expect(_main_submit(info)).to_contain_text("Queued Sync")
+            wait_for_offline_mutations(owner, record_id=mutation_id, exact=1)
+
+            collaborator.page.goto(page.url)
+            expect(collaborator.locate("[lp-view]")).to_have_attribute("initialized", "")
+            collaborator_info = collaborator.locate(Page.INFO_FORM)
+            expect(collaborator_info).to_have_attribute("rendered", "")
+            _fill_form_element(
+                collaborator_info,
+                "[id^='sync-text-renderer-']",
+                saved_value,
+            )
+            with expect_successful_response(
+                collaborator.page,
+                method="PUT",
+                path=f"/pages/{page.key}/update",
+                entity_key=page.key,
+            ):
+                _main_submit(collaborator_info).click()
+            expect(collaborator_info.locator("input[name='sync-text']")).to_have_value(
+                saved_value
+            )
+
+            with owner.page.expect_response("**/pages/*/update", timeout=15000):
+                owner.offline = False
+
+        marker = info.locator("[lp-edited-marker]")
+        expect(marker).to_be_visible()
+        expect(marker.locator("[data-role='edited-message']")).to_contain_text(
+            "Another user has edited this form"
+        )
         wait_for_offline_mutations(owner, record_id=mutation_id, exact=1)
 
-        collaborator.page.goto(page.url)
-        expect(collaborator.locate("[lp-view]")).to_have_attribute("initialized", "")
-        collaborator_info = collaborator.locate(Page.INFO_FORM)
-        expect(collaborator_info).to_have_attribute("rendered", "")
-        _fill_form_element(
-            collaborator_info,
-            "[id^='sync-text-renderer-']",
-            saved_value,
-        )
-        with expect_successful_response(
-            collaborator.page,
-            method="PUT",
-            path=f"/pages/{page.key}/update",
-            entity_key=page.key,
+        # Verify Close button, Escape, and backdrop dismissal all close FormRevisionModal,
+        # return focus to the review trigger, and preserve the unapplied draft/marker/queue.
+        review_trigger = marker.locator("[data-role='edited-reset']")
+        revision_modal = Modal(owner.page)
+        modal = revision_modal.element
+        for dismiss in (
+            revision_modal.close,
+            revision_modal.dismiss_escape,
+            revision_modal.dismiss_backdrop,
         ):
-            _main_submit(collaborator_info).click()
-        expect(collaborator_info.locator("input[name='sync-text']")).to_have_value(
-            saved_value
-        )
+            review_trigger.click()
+            expect(modal).to_be_visible()
+            expect(modal.get_by_text(queued_value, exact=True)).to_be_visible()
+            expect(modal.get_by_text(saved_value, exact=True)).to_be_visible()
+            dismiss()
+            expect(modal).to_be_hidden()
+            expect(review_trigger).to_be_focused()
+            expect(marker).to_be_visible()
+            expect(info.locator("input[name='sync-text']")).to_have_value(queued_value)
+            wait_for_offline_mutations(owner, record_id=mutation_id, exact=1)
 
         with owner.page.expect_response("**/pages/*/update", timeout=15000):
-            owner.offline = False
+            page = page.reload()
+        wait_for_offline_mutations(owner, record_id=mutation_id, exact=1)
+        marker = page.info_form.locator("[lp-edited-marker]")
+        expect(marker).to_be_visible()
+        marker.locator("[data-role='edited-reset']").click()
+        modal = Modal(owner.page).element
+        expect(modal).to_be_visible()
+        expect(modal.get_by_text(queued_value, exact=True)).to_be_visible()
+        expect(modal.get_by_text(saved_value, exact=True)).to_be_visible()
+        saved_choice = modal.locator("[data-revision-source='server']").filter(
+            has_text=saved_value
+        )
+        queued_choice = modal.locator("[data-revision-source='local']").filter(
+            has_text=queued_value
+        )
+        expect(queued_choice).to_have_attribute("aria-checked", "true")
+        saved_choice.click()
+        expect(saved_choice).to_have_attribute("aria-checked", "true")
+        modal.get_by_role("button", name="Use selected values").click()
 
-    marker = info.locator("[lp-edited-marker]")
-    expect(marker).to_be_visible()
-    expect(marker.locator("[data-role='edited-message']")).to_contain_text(
-        "Another user has edited this form"
-    )
-    wait_for_offline_mutations(owner, record_id=mutation_id, exact=1)
-
-    marker.locator("[data-role='edited-reset']").click()
-    modal = Modal(owner.page).element
-    expect(modal).to_be_visible()
-    expect(modal.get_by_text(queued_value, exact=True)).to_be_visible()
-    expect(modal.get_by_text(saved_value, exact=True)).to_be_visible()
-    modal.get_by_role("button", name="Close").click()
-    expect(modal).to_be_hidden()
-    wait_for_offline_mutations(owner, record_id=mutation_id, exact=1)
-
-    with owner.page.expect_response("**/pages/*/update", timeout=15000):
-        page = page.reload()
-    wait_for_offline_mutations(owner, record_id=mutation_id, exact=1)
-    marker = page.info_form.locator("[lp-edited-marker]")
-    expect(marker).to_be_visible()
-    marker.locator("[data-role='edited-reset']").click()
-    modal = Modal(owner.page).element
-    expect(modal).to_be_visible()
-    expect(modal.get_by_text(queued_value, exact=True)).to_be_visible()
-    expect(modal.get_by_text(saved_value, exact=True)).to_be_visible()
-    saved_choice = modal.locator("[data-revision-source='server']").filter(
-        has_text=saved_value
-    )
-    queued_choice = modal.locator("[data-revision-source='local']").filter(
-        has_text=queued_value
-    )
-    expect(queued_choice).to_have_attribute("aria-checked", "true")
-    saved_choice.click()
-    expect(saved_choice).to_have_attribute("aria-checked", "true")
-    modal.get_by_role("button", name="Use selected values").click()
-
-    expect(modal).to_be_hidden()
-    wait_for_offline_mutations(owner, record_id=mutation_id, exact=0)
-    expect(page.info_form.locator("input[name='sync-text']")).to_have_value(saved_value)
+        expect(modal).to_be_hidden()
+        wait_for_offline_mutations(owner, record_id=mutation_id, exact=0)
+        expect(page.info_form.locator("input[name='sync-text']")).to_have_value(saved_value)
+    finally:
+        saved = Entities.fetch_one(page.key, request=Fetch.direct())
+        if saved is not None:
+            Entities.delete(saved)

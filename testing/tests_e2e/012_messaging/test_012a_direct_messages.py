@@ -8,7 +8,13 @@ import pytest
 from playwright.sync_api import expect
 
 from config import SETTINGS
-from lagniappe.core.definitions import Action
+from lagniappe.core.definitions import Action, Fetch
+from lagniappe.core.entities import Entities
+from lagniappe.core.tools.database import notifications as database_notifications
+from lagniappe.core.tools.notifications.service import (
+    create_ordinary_notification,
+    publish_notification_aggregate,
+)
 from testing.definitions import Groups, Projects, SitePages, Users
 from testing.definitions.user_definitions import UserDefinition
 from testing.elements import Dropdown, Modal, notifications_panel
@@ -578,3 +584,121 @@ def test_inbound_message_allows_reply_without_compose_permission(get_admin, get_
     expect(owner.locate("[data-role='message-history']")).to_contain_text(
         response_body
     )
+
+
+# @template notifications.html::list
+# @template notifications.html::aggregate_item
+def test_notifications_clear_all_keeps_unread_dm_aggregate(get_admin, get_user):
+    owner = get_admin()
+    sender = get_user(_managed_definition("ClearAllSender"), creator=owner)
+    recipient = get_user(_managed_definition("ClearAllRecipient"), creator=owner)
+
+    ordinary_body = f"Mixed ordinary notification {uuid4().hex[:8]}"
+    ordinary, created = create_ordinary_notification(
+        recipient.entity,
+        identifier=f"mixed-clear-all-{uuid4().hex}",
+        body=ordinary_body,
+    )
+    assert created
+    publish_notification_aggregate(
+        recipient.entity,
+        database_notifications.get_notification_aggregate(recipient.entity),
+    )
+
+    try:
+        _go_messages(sender)
+        _send_from_modal(sender, recipient, f"Unread DM before clear {uuid4().hex}")
+
+        recipient.go(SitePages.HOME)
+        notifications = recipient.locate("[data-role='notifications']")
+        expect(notifications).to_have_attribute(
+            "aria-label", "Notifications: 2", timeout=15000
+        )
+
+        notifications.click()
+        panel = notifications_panel(recipient.page)
+        expect(panel).to_be_visible()
+
+        message_user = panel.locator("[data-action='message-user']")
+        dm_aggregate = panel.locator("[data-action='open-messages']")
+        ordinary_item = panel.locator("[role='group']").filter(has_text=ordinary_body)
+        clear_all = panel.locator("[data-action='clear-notifications']")
+
+        expect(message_user).to_be_visible()
+        expect(message_user).to_contain_text("Message a user")
+        expect(dm_aggregate).to_be_visible()
+        expect(dm_aggregate).to_contain_text("1 new message")
+        expect(ordinary_item).to_be_visible()
+        expect(clear_all).to_be_visible()
+
+        with expect_successful_response(
+            recipient.page,
+            method="DELETE",
+            path="/l/notifications",
+        ):
+            clear_all.get_by_role("button", name="Clear all notifications").click()
+
+        expect(panel).to_be_visible()
+        expect(ordinary_item).not_to_be_attached()
+        expect(clear_all).to_have_count(0)
+        expect(dm_aggregate).to_be_visible()
+        expect(dm_aggregate).to_contain_text("1 new message")
+        expect(message_user).to_be_visible()
+        expect(message_user).to_contain_text("Message a user")
+        expect(notifications).to_have_attribute(
+            "aria-label", "Notifications: 1", timeout=15000
+        )
+        expect(recipient.locate("[data-role='notification-count']")).to_have_text("1")
+        assert Entities.fetch_one(ordinary.key, request=Fetch.direct()) is None
+    finally:
+        saved_ordinary = Entities.fetch_one(ordinary.key, request=Fetch.direct())
+        if saved_ordinary:
+            Entities.delete(saved_ordinary)
+
+
+def test_message_composer_nested_escape_and_backdrop_dismiss_return_focus(
+    get_admin,
+    get_user,
+):
+    owner = get_admin()
+    sender = get_user(_managed_definition("EscapeSender"), creator=owner)
+    peer = get_user(_managed_definition("EscapePeer"), creator=owner)
+
+    view = _go_messages(sender)
+    trigger = view.locator("[data-action='start-conversation']")
+    expect(trigger).to_be_visible()
+
+    modal = Modal(sender.page).open(trigger)
+    expect(modal.element).to_have_attribute("data-role", "message-composer")
+
+    recipient_input = modal.element.locator("input[data-permission='message']")
+    expect(recipient_input).to_be_focused()
+    expect(recipient_input).to_have_attribute("id", re.compile(r".+"))
+    recipient_id = recipient_input.get_attribute("id")
+
+    recipient_input.fill(peer.name)
+    results = sender.page.locator(
+        f"[role='listbox'][aria-labelledby='{recipient_id}'][data-kind='user']"
+    )
+    expect(results).to_be_visible()
+    expect(results.locator("[role='option']").filter(has_text=peer.name)).to_be_visible()
+
+    # First Escape closes the nested recipient listbox without closing ComposerModal.
+    sender.page.keyboard.press("Escape")
+    expect(results).to_be_hidden()
+    expect(modal.element).to_be_visible()
+
+    # Second Escape dismisses ComposerModal without sending and restores trigger focus.
+    modal.dismiss_escape()
+    expect(trigger).to_be_focused()
+    expect(
+        view.locator("[data-role='message-history'] [data-role='empty']")
+    ).to_contain_text("No conversations yet")
+
+    # Reopen and verify backdrop click dismisses ComposerModal cleanly.
+    modal.open(trigger)
+    expect(modal.element).to_have_attribute("data-role", "message-composer")
+    modal.dismiss_backdrop()
+    expect(
+        view.locator("[data-role='message-history'] [data-role='empty']")
+    ).to_contain_text("No conversations yet")

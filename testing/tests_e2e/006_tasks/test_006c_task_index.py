@@ -9,9 +9,11 @@ from playwright.sync_api import expect
 from lagniappe.core.definitions import Fetch, FetchReason
 from lagniappe.core.entities import Entities
 
-from testing.definitions import SitePages, Tasks, Users
+from testing.definitions import Pages, SitePages, Tasks, Users
+from testing.definitions.task_definitions import TaskDefinition
 from testing.elements import Buttons, Modal
-from testing.resources import Task
+from testing.resources import Page, Task
+from testing.utility.local_time import local_date_iso
 from testing.utility.network import expect_successful_response, scoped_browser_route
 
 """
@@ -438,3 +440,170 @@ def test_task_index_shows_delayed_loading_skeleton_when_rows_are_slow(get_admin,
     expect(user.locate("#table tbody tr[data-role='loading']")).to_have_count(0)
     expect(user.locate("#table tbody")).to_have_attribute("loaded", "")
     expect(_row_for(user, task)).to_be_visible()
+
+
+# @template tasks/index.html::view_header
+# @template table.html::row
+# @template home/tasks.html::task
+def test_task_index_due_date_completed_quick_edit_cross_view_sync_and_columns_escape(
+    get_admin,
+):
+    user = get_admin()
+    token = uuid4().hex[:8]
+    page = Page(
+        user=user,
+        definition=replace(
+            Pages.test_create_page_task.value.definition,
+            name=f"Task Index Sync Page {token}",
+        ),
+    ).create()
+    user_page = Entities.fetch_one(
+        user.entity.properties.page.key, request=Fetch.direct()
+    )
+    task_entity = Entities.TASK.create(
+        {
+            "name": f"Task Index Sync {token}",
+            "page": page.entity,
+            "assigned_to": user_page,
+        }
+    )
+    task_entity = Entities.fetch_one(
+        task_entity,
+        request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
+    )
+    task_entity.save()
+    task = Task(
+        user=user,
+        definition=TaskDefinition(
+            name=task_entity.name, origin=Pages.test_create_page_task
+        ),
+    )
+    task.entity = task_entity
+    today_iso = local_date_iso()
+    patch_path = f"/tasks/{task.key}/patch"
+
+    try:
+        user.go(SitePages.TASK_INDEX)
+        expect(user.locate("#table tbody")).to_have_attribute("loaded", "")
+        row = user.locate(f"{TASK_ROW}[data-key='{task.key}']")
+        expect(row).to_be_visible()
+
+        # TableVisibility (Columns): Escape returns focus & syncs aria-expanded; outside click hides.
+        visibility_toggle = user.locate(
+            "button[lp-show='table:TableVisibility'][aria-label='Choose visible columns']"
+        )
+        columns_popover = user.locate("[data-role='columns-popover']")
+        expect(visibility_toggle).to_have_attribute("aria-expanded", "false")
+
+        visibility_toggle.click()
+        expect(columns_popover).to_be_visible()
+        expect(visibility_toggle).to_have_attribute("aria-expanded", "true")
+        columns_popover.locator("input[type='checkbox']").first.focus()
+        user.page.keyboard.press("Escape")
+        expect(columns_popover).to_be_hidden()
+        expect(visibility_toggle).to_have_attribute("aria-expanded", "false")
+        expect(visibility_toggle).to_be_focused()
+
+        visibility_toggle.click()
+        expect(columns_popover).to_be_visible()
+        expect(visibility_toggle).to_have_attribute("aria-expanded", "true")
+        user.locate("[data-role='page-header'] [data-role='title']").click()
+        expect(columns_popover).to_be_hidden()
+        expect(visibility_toggle).to_have_attribute("aria-expanded", "false")
+
+        # Quick-edit due_date via DatePicker and verify persistence after reload + Home sync.
+        edit_toggle = user.locate("button[lp-show='table:TableEditor']")
+        edit_toggle.click()
+        expect(user.locate("#table tbody")).to_have_attribute("data-editing", "true")
+
+        due_cell = row.locator("td[data-column='due_date']")
+        expect(due_cell).to_have_attribute("data-editable", "true")
+        due_cell.click()
+        due_input = due_cell.locator("input[name='due_date']")
+        dp_trigger = due_cell.locator("[data-role='date-picker-trigger']")
+        expect(due_input).to_be_visible()
+        expect(dp_trigger).to_be_visible()
+
+        dp_trigger.click()
+        dp_popover = user.page.locator("[data-role='date-picker-popover']")
+        expect(dp_popover).to_be_visible()
+        dp_popover.locator("[data-role='dp-today']").click()
+        expect(dp_popover).to_have_count(0)
+        expect(due_input).to_have_value(today_iso)
+
+        # Refocus the date input after DatePicker returns focus to its trigger button.
+        due_input.focus()
+        with expect_successful_response(user.page, method="PATCH", path=patch_path):
+            due_input.press("Enter")
+        expect(due_cell).to_have_attribute("data-edit-value", f'"{today_iso}"')
+        expect(due_cell).not_to_have_text("")
+
+        edit_toggle.click()
+        expect(user.locate("#table tbody")).to_have_attribute("data-editing", "false")
+
+        user.page.reload()
+        expect(user.locate("[lp-view]")).to_have_attribute("initialized", "")
+        expect(user.locate("#table tbody")).to_have_attribute("loaded", "")
+        row = user.locate(f"{TASK_ROW}[data-key='{task.key}']")
+        expect(row).to_be_visible()
+        reloaded_due = row.locator("td[data-column='due_date']")
+        expect(reloaded_due).to_have_attribute("data-edit-value", f'"{today_iso}"')
+        expect(reloaded_due).not_to_have_text("")
+
+        home = user.go(SitePages.HOME)
+        home_item = home.task_list.get_item(task)
+        expect(home_item).to_be_visible()
+        expect(home_item).to_have_attribute("data-due-date", today_iso)
+
+        # Toggle completed in TaskIndex and verify persistence + cross-view sync on Home & Page.
+        user.go(SitePages.TASK_INDEX)
+        expect(user.locate("#table tbody")).to_have_attribute("loaded", "")
+        row = user.locate(f"{TASK_ROW}[data-key='{task.key}']")
+        expect(row).to_be_visible()
+        completed_checkbox = row.locator(
+            "td[data-column='completed'] input[type='checkbox'][name='completed']"
+        )
+        expect(completed_checkbox).to_be_visible()
+        expect(completed_checkbox).not_to_be_checked()
+        with expect_successful_response(user.page, method="PATCH", path=patch_path):
+            completed_checkbox.check()
+        expect(completed_checkbox).to_be_checked()
+
+        user.page.reload()
+        expect(user.locate("[lp-view]")).to_have_attribute("initialized", "")
+        expect(user.locate("#table tbody")).to_have_attribute("loaded", "")
+        expect(user.locate(f"{TASK_ROW}[data-key='{task.key}']")).not_to_be_attached()
+
+        home = user.go(SitePages.HOME)
+        expect(user.locate("#tasks ul[data-widget='HomeTaskList']")).to_have_attribute(
+            "loaded", ""
+        )
+        expect(
+            user.locate(f"#tasks ul[data-widget='HomeTaskList'] li[data-key='{task.key}']")
+        ).to_have_count(0)
+        expect(user.page.get_by_role("button", name="Tasks 0")).to_be_visible()
+
+        user.go(page)
+        completed_row = page.completed_task_list.get_item(task)
+        expect(completed_row).to_be_visible()
+        expect(completed_row).to_have_attribute("data-completed", "true")
+
+        # Reopen the task on its owning Page and verify TaskIndex reflects the reopened state.
+        task.element = completed_row
+        page.uncomplete_task(task)
+        expect(task.element).to_have_attribute("data-completed", "false")
+
+        user.go(SitePages.TASK_INDEX)
+        expect(user.locate("#table tbody")).to_have_attribute("loaded", "")
+        reopened_row = user.locate(f"{TASK_ROW}[data-key='{task.key}']")
+        expect(reopened_row).to_be_visible()
+        expect(
+            reopened_row.locator(
+                "td[data-column='completed'] input[type='checkbox'][name='completed']"
+            )
+        ).not_to_be_checked()
+    finally:
+        for key in (task.key, page.key):
+            saved = Entities.fetch_one(key, request=Fetch.direct())
+            if saved is not None:
+                Entities.delete(saved)

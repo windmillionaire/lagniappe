@@ -17,6 +17,8 @@ from lagniappe.core.definitions import Fetch
 from lagniappe.core.entities import Entities
 from testing.definitions import Projects, SubmissionFields, Users
 from testing.definitions.model_task_definitions import ModelTaskDefinition
+from testing.definitions.project_definitions import ProjectDefinition
+from testing.elements import Tabs
 from testing.resources import ModelTask, Project
 from testing.utility.network import browser_fetch, expect_successful_response
 from testing.utility.polling import expect_poll_result
@@ -231,3 +233,126 @@ def test_project_revision_notice_only_resets_changed_form(
         assert owner.page.evaluate("window.__revisionResetSentinel") == "mounted"
     finally:
         Entities.delete(model_task.entity)
+
+
+# @template projects/project.html::view_header
+# @template projects/project.html::main
+# @style entity.description
+def test_project_tasks_expand_collapse_and_header_edit_escape_remove(get_admin):
+    user = get_admin()
+    suffix = uuid4().hex[:8]
+    initial_name = f"Header Expand Project {suffix}"
+    initial_description = f"Initial project summary {suffix}"
+    project = Project(
+        user=user,
+        definition=ProjectDefinition(
+            name=initial_name,
+            description=initial_description,
+        ),
+    ).create()
+
+    try:
+        user.go(project)
+        tabs = Tabs(user)
+        expect(tabs.tasks).to_be_visible()
+
+        view = user.locate("[lp-view][data-kind='project']")
+        model_tasks = user.locate(project.MODEL_TASKS_CARD)
+        expand_btn = user.locate("button[data-role='tasks-expand']")
+
+        # Tasks Expand / Collapse toggle hides and restores the Model Tasks rail on desktop.
+        expect(expand_btn).to_be_visible()
+        expect(expand_btn).to_contain_text("Expand")
+        expect(expand_btn).to_have_attribute("aria-pressed", "false")
+        expect(expand_btn).to_have_attribute("aria-label", "Expand tasks")
+        expect(view).to_have_attribute("data-tasks-expanded", "false")
+        expect(model_tasks).to_be_visible()
+
+        expand_btn.click()
+        expect(view).to_have_attribute("data-tasks-expanded", "true")
+        expect(model_tasks).to_be_hidden()
+        expect(expand_btn).to_contain_text("Collapse")
+        expect(expand_btn).to_have_attribute("aria-pressed", "true")
+        expect(expand_btn).to_have_attribute("aria-label", "Show Model Tasks")
+
+        expand_btn.click()
+        expect(view).to_have_attribute("data-tasks-expanded", "false")
+        expect(model_tasks).to_be_visible()
+        expect(expand_btn).to_contain_text("Expand")
+        expect(expand_btn).to_have_attribute("aria-pressed", "false")
+        expect(expand_btn).to_have_attribute("aria-label", "Expand tasks")
+
+        # Inline rename: Escape cancels without saving; Enter persists.
+        title = user.locate(project.PROJECT_TITLE)
+        menu = project.open_actions_menu()
+        menu.locator("[data-project-action='rename']").click()
+        rename_input = user.locate("[data-role='rename-form'] input[name='name']")
+        expect(rename_input).to_be_visible()
+        rename_input.fill(f"Discarded Project {suffix}")
+        rename_input.press("Escape")
+        expect(user.locate("[data-role='rename-form']")).to_have_count(0)
+        expect(title).to_have_text(initial_name)
+
+        updated_name = f"Renamed Project {suffix}"
+        menu = project.open_actions_menu()
+        menu.locator("[data-project-action='rename']").click()
+        rename_input = user.locate("[data-role='rename-form'] input[name='name']")
+        expect(rename_input).to_be_visible()
+        rename_input.fill(updated_name)
+        with expect_successful_response(
+            user.page, method="PATCH", path=f"/projects/{project.key}/patch"
+        ):
+            rename_input.press("Enter")
+        expect(title).to_have_text(updated_name)
+
+        # Direct-click description edit: Escape cancels; Save persists across reload; Remove clears across reload.
+        description = user.locate(project.PROJECT_DESCRIPTION)
+        expect(description).to_have_text(initial_description)
+        description.click()
+        desc_editor = user.locate("[data-role='description-editor']")
+        expect(desc_editor).to_be_visible()
+        desc_textarea = desc_editor.locator("textarea[name='description']")
+        desc_textarea.fill("Discarded description edit")
+        desc_textarea.press("Escape")
+        expect(desc_editor).to_have_count(0)
+        expect(description).to_have_text(initial_description)
+
+        updated_description = f"Persisted project notes {suffix}"
+        description.click()
+        expect(desc_editor).to_be_visible()
+        desc_textarea.fill(updated_description)
+        with expect_successful_response(
+            user.page, method="PATCH", path=f"/projects/{project.key}/patch"
+        ):
+            desc_editor.get_by_role("button", name="Save", exact=True).click()
+        expect(desc_editor).to_have_count(0)
+        expect(description).to_have_text(updated_description)
+
+        user.reload(project)
+        expect(user.locate(project.PROJECT_TITLE)).to_have_text(updated_name)
+        description = user.locate(project.PROJECT_DESCRIPTION)
+        expect(description).to_have_text(updated_description)
+
+        description.click()
+        expect(desc_editor).to_be_visible()
+        remove_btn = desc_editor.locator("button[data-role='description-remove']")
+        expect(remove_btn).to_be_visible()
+        with expect_successful_response(
+            user.page, method="PATCH", path=f"/projects/{project.key}/patch"
+        ):
+            remove_btn.click()
+        expect(desc_editor).to_have_count(0)
+        expect(description).to_have_text("")
+
+        user.reload(project)
+        expect(user.locate(project.PROJECT_TITLE)).to_have_text(updated_name)
+        expect(user.locate(project.PROJECT_DESCRIPTION)).to_have_text("")
+        menu = project.open_actions_menu()
+        expect(
+            menu.locator("[data-project-action='description']")
+        ).to_contain_text("Add description")
+        user.page.keyboard.press("Escape")
+    finally:
+        saved = Entities.fetch_one(project.key, request=Fetch.direct())
+        if saved is not None:
+            Entities.delete(saved)

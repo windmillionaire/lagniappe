@@ -730,6 +730,169 @@ def test_codex_native_consent_reaches_loopback_and_shows_submit_progress(
             assert pilot.rows.keys() == before.keys()
 
 
+def test_remote_mcp_oauth_connection_management_and_revocation_browser(pilot, browser):
+    from playwright.sync_api import expect
+    from config.remote_mcp import CODEX_CLIENT_ID
+
+    _login(pilot)
+
+    def _mint_tokens(client_id, redirect_uri):
+        pilot.parameters.update(client_id=client_id, redirect_uri=redirect_uri)
+        form = _consent_page(pilot)
+        allowed = _open(
+            pilot, "POST", "/oauth/authorize", data={**form, "decision": "allow"}
+        )
+        assert allowed.status_code == 303
+        code = parse_qs(urlsplit(allowed.location).query)["code"][0]
+        token_response = _open(
+            pilot,
+            "POST",
+            "/oauth/token",
+            data={
+                "grant_type": "authorization_code",
+                "client_id": client_id,
+                "resource": pilot.config["resource"],
+                "redirect_uri": redirect_uri,
+                "code": code,
+                "code_verifier": VERIFIER,
+            },
+        )
+        assert token_response.status_code == 200, token_response.text
+        return (
+            token_response.json["access_token"],
+            token_response.json["refresh_token"],
+        )
+
+    chatgpt_access, chatgpt_refresh = _mint_tokens(
+        pilot.config["client_id"], pilot.config["redirect_uri"]
+    )
+    codex_access, codex_refresh = _mint_tokens(
+        CODEX_CLIENT_ID, "http://127.0.0.1:54321/callback"
+    )
+    assert auth.authenticate_access(chatgpt_access)[0] is pilot.actor
+    assert auth.authenticate_access(codex_access)[0] is pilot.actor
+
+    revocations, browser_errors = [], []
+    with browser.new_context(service_workers="block") as context:
+        page = context.new_page()
+        page.on(
+            "console",
+            lambda message: (
+                browser_errors.append(message.text) if message.type == "error" else None
+            ),
+        )
+        page.on("pageerror", lambda error: browser_errors.append(str(error)))
+        page.on("requestfailed", lambda request: browser_errors.append(request.failure))
+
+        def serve_application(route):
+            request = route.request
+            parsed = urlsplit(request.url)
+            if request.method == "POST" and parsed.path == "/oauth/connection":
+                revocations.append(parse_qs(request.post_data).get("client_id"))
+            kwargs = {}
+            if request.post_data is not None:
+                kwargs.update(
+                    data=request.post_data,
+                    content_type=request.headers.get("content-type"),
+                )
+            response = _open(
+                pilot,
+                request.method,
+                parsed.path + ("?" + parsed.query if parsed.query else ""),
+                **kwargs,
+            )
+            try:
+                route.fulfill(
+                    status=response.status_code,
+                    headers=dict(response.headers),
+                    body=response.data,
+                )
+            finally:
+                response.close()
+
+        context.route(ISSUER + "/**", serve_application)
+        page.goto(ISSUER + "/oauth/connection")
+
+        expect(
+            page.get_by_role("heading", name="AI connections", exact=True)
+        ).to_be_visible()
+        expect(page.locator("body")).to_contain_text(pilot.actor.email)
+        expect(page.locator("body")).to_contain_text("ChatGPT is connected.")
+        expect(page.locator("body")).to_contain_text("Codex is connected.")
+        revoke_codex = page.get_by_role(
+            "button", name="Revoke Codex access", exact=True
+        )
+        revoke_chatgpt = page.get_by_role(
+            "button", name="Revoke ChatGPT access", exact=True
+        )
+        expect(revoke_codex).to_be_visible()
+        expect(revoke_chatgpt).to_be_visible()
+        expect(
+            page.get_by_role("link", name="Return to Lagniappe", exact=True)
+        ).to_be_visible()
+
+        # Revoke Codex in the browser UI; ChatGPT stays active.
+        with page.expect_navigation():
+            revoke_codex.click()
+        expect(page.locator("body")).to_contain_text("Codex is not connected.")
+        expect(revoke_codex).to_have_count(0)
+        expect(page.locator("body")).to_contain_text("ChatGPT is connected.")
+        expect(revoke_chatgpt).to_be_visible()
+
+        # Reload with a fresh GET to confirm persisted revoked state.
+        page.goto(ISSUER + "/oauth/connection")
+        expect(page.locator("body")).to_contain_text("Codex is not connected.")
+        expect(revoke_codex).to_have_count(0)
+        expect(revoke_chatgpt).to_be_visible()
+
+        with pytest.raises(auth.OAuthError):
+            auth.authenticate_access(codex_access)
+        codex_refresh_rejected = _open(
+            pilot,
+            "POST",
+            "/oauth/token",
+            data={
+                "grant_type": "refresh_token",
+                "client_id": CODEX_CLIENT_ID,
+                "resource": pilot.config["resource"],
+                "refresh_token": codex_refresh,
+            },
+        )
+        assert codex_refresh_rejected.status_code == 400
+        assert codex_refresh_rejected.json == {"error": "invalid_grant"}
+        assert auth.authenticate_access(chatgpt_access)[0] is pilot.actor
+
+        # Revoke ChatGPT as well and verify reload + token/refresh rejection.
+        with page.expect_navigation():
+            revoke_chatgpt.click()
+        expect(page.locator("body")).to_contain_text("ChatGPT is not connected.")
+        expect(revoke_chatgpt).to_have_count(0)
+
+        page.goto(ISSUER + "/oauth/connection")
+        expect(page.locator("body")).to_contain_text("ChatGPT is not connected.")
+        expect(page.locator("body")).to_contain_text("Codex is not connected.")
+        expect(revoke_chatgpt).to_have_count(0)
+        expect(revoke_codex).to_have_count(0)
+
+        with pytest.raises(auth.OAuthError):
+            auth.authenticate_access(chatgpt_access)
+        chatgpt_refresh_rejected = _open(
+            pilot,
+            "POST",
+            "/oauth/token",
+            data={
+                "grant_type": "refresh_token",
+                "client_id": pilot.config["client_id"],
+                "resource": pilot.config["resource"],
+                "refresh_token": chatgpt_refresh,
+            },
+        )
+        assert chatgpt_refresh_rejected.status_code == 400
+        assert chatgpt_refresh_rejected.json == {"error": "invalid_grant"}
+        assert revocations == [[CODEX_CLIENT_ID], [pilot.config["client_id"]]]
+        assert browser_errors == []
+
+
 @pytest.mark.parametrize("flag", ["AI_ENABLED", "EXTERNAL_AI_ENABLED"])
 def test_site_policy_closes_oauth_discovery_and_external_routes(pilot, monkeypatch, flag):
     monkeypatch.setattr(CONFIG, flag, False)

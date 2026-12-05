@@ -7,6 +7,12 @@ import type { FORM_REGISTRY, OPTION_REGISTRY } from "./options/registry.ts";
 type EditorSyncManager = Pick<SyncManager, "state" | "sendUpdates"> &
 	Partial<Pick<SyncManager, "pull">>;
 
+type EditorPollingCoordinator = Pick<
+	PollingCoordinator,
+	"subscribe" | "trigger"
+> &
+	Partial<Pick<PollingCoordinator, "enqueue">>;
+
 export interface EditorView {
 	_destroyed?: boolean;
 	dataset?: DOMStringMap;
@@ -18,9 +24,10 @@ export interface EditorView {
 		| null;
 	syncReady?: Promise<EditorSyncManager | null> | null;
 	SyncManager?: EditorSyncManager | null;
-	PollingCoordinator?:
-		| (Pick<PollingCoordinator, "subscribe" | "trigger"> &
-				Partial<Pick<PollingCoordinator, "enqueue">>)
+	PollingCoordinator?: EditorPollingCoordinator | null;
+	ensurePollingCoordinator?():
+		| Promise<EditorPollingCoordinator | null>
+		| EditorPollingCoordinator
 		| null;
 	ensureNotifications?(): Promise<{
 		upsertNotification?: (notification: unknown) => void;

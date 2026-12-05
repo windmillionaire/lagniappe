@@ -602,3 +602,155 @@ def test_remove_category_from_page(get_admin, get_user):
     expect(user.locate("[data-nav='view']")).to_contain_text(
         re.compile("|".join(re.escape(category.definition.name) for category in added))
     )
+
+
+# @template pages/page.html::view_header
+# @template menus.html::title
+# @template menus.html::page_action
+def test_page_title_menu_rename_description_and_escape_focus_return(get_admin):
+    user = get_admin()
+    token = uuid4().hex[:8]
+    original_name = f"Title Menu Page {token}"
+    renamed_title = f"Renamed Menu Page {token}"
+    first_description = f"Initial description for page {token}"
+    updated_description = f"Updated description for page {token}"
+
+    page = Page(
+        user=user,
+        definition=replace(
+            Pages.test_page_loads.value.definition,
+            name=original_name,
+            description="",
+        ),
+    ).create()
+    try:
+        user.go(page)
+        page.wait_for_interaction_readiness()
+
+        trigger = user.page.get_by_role("button", name="Page actions")
+        menu = user.page.get_by_role("menu", name="Page actions")
+        patch_path = f"/pages/{page.key}/patch"
+
+        # Open Page actions menu, move focus into it, Escape closes and restores trigger focus.
+        trigger.click()
+        expect(menu).to_be_visible()
+        expect(trigger).to_have_attribute("aria-expanded", "true")
+        user.page.keyboard.press("ArrowDown")
+        user.page.keyboard.press("Escape")
+        expect(menu).to_be_hidden()
+        expect(trigger).to_have_attribute("aria-expanded", "false")
+        expect(trigger).to_be_focused()
+
+        # Reopen and click outside the menu to dismiss.
+        trigger.click()
+        expect(menu).to_be_visible()
+        user.locate("#tabs [data-nav='tabs'] [data-role='title']").click()
+        expect(menu).to_be_hidden()
+        expect(trigger).to_have_attribute("aria-expanded", "false")
+
+        # Inline rename: Escape cancels without changing title, Enter commits and persists.
+        trigger.click()
+        expect(menu).to_be_visible()
+        menu.get_by_role("menuitem", name="Rename", exact=True).click()
+        rename_input = user.locate("[data-role='rename-form'] input[name='name']")
+        expect(rename_input).to_be_visible()
+        expect(rename_input).to_be_focused()
+        rename_input.fill(f"Cancelled Rename {token}")
+        rename_input.press("Escape")
+        expect(rename_input).to_have_count(0)
+        expect(user.locate(page.PAGE_TITLE)).to_have_text(original_name)
+
+        trigger.click()
+        expect(menu).to_be_visible()
+        menu.get_by_role("menuitem", name="Rename", exact=True).click()
+        rename_input = user.locate("[data-role='rename-form'] input[name='name']")
+        expect(rename_input).to_be_visible()
+        rename_input.fill(renamed_title)
+        with expect_successful_response(user.page, method="PATCH", path=patch_path):
+            rename_input.press("Enter")
+        expect(rename_input).to_have_count(0)
+        expect(user.locate(page.PAGE_TITLE)).to_have_text(renamed_title)
+
+        page = page.reload()
+        page.wait_for_interaction_readiness()
+        expect(user.locate(page.PAGE_TITLE)).to_have_text(renamed_title)
+
+        # Description lifecycle: Escape cancels, Add saves & persists, Edit updates, Remove clears.
+        trigger = user.page.get_by_role("button", name="Page actions")
+        menu = user.page.get_by_role("menu", name="Page actions")
+        description = user.locate("[data-role='description']")
+        expect(description).to_have_text("")
+
+        trigger.click()
+        expect(menu).to_be_visible()
+        menu.get_by_role("menuitem", name="Add description", exact=True).click()
+        desc_editor = user.locate("[data-role='description-editor']")
+        desc_input = desc_editor.locator("textarea[name='description']")
+        expect(desc_editor).to_be_visible()
+        expect(desc_input).to_be_focused()
+        expect(desc_editor.locator("[data-role='description-remove']")).to_have_count(0)
+        desc_input.fill("Discarded description")
+        desc_input.press("Escape")
+        expect(desc_editor).to_have_count(0)
+        expect(description).to_have_text("")
+
+        trigger.click()
+        expect(menu).to_be_visible()
+        menu.get_by_role("menuitem", name="Add description", exact=True).click()
+        desc_editor = user.locate("[data-role='description-editor']")
+        desc_editor.locator("textarea[name='description']").fill(first_description)
+        with expect_successful_response(user.page, method="PATCH", path=patch_path):
+            desc_editor.get_by_role("button", name="Save", exact=True).click()
+        expect(desc_editor).to_have_count(0)
+        expect(description).to_have_text(first_description)
+
+        page = page.reload()
+        page.wait_for_interaction_readiness()
+        description = user.locate("[data-role='description']")
+        expect(description).to_have_text(first_description)
+
+        trigger = user.page.get_by_role("button", name="Page actions")
+        menu = user.page.get_by_role("menu", name="Page actions")
+        trigger.click()
+        expect(menu).to_be_visible()
+        menu.get_by_role("menuitem", name="Edit description", exact=True).click()
+        desc_editor = user.locate("[data-role='description-editor']")
+        desc_editor.locator("textarea[name='description']").fill(updated_description)
+        with expect_successful_response(user.page, method="PATCH", path=patch_path):
+            desc_editor.get_by_role("button", name="Save", exact=True).click()
+        expect(desc_editor).to_have_count(0)
+        expect(description).to_have_text(updated_description)
+
+        page = page.reload()
+        page.wait_for_interaction_readiness()
+        description = user.locate("[data-role='description']")
+        expect(description).to_have_text(updated_description)
+
+        trigger = user.page.get_by_role("button", name="Page actions")
+        menu = user.page.get_by_role("menu", name="Page actions")
+        trigger.click()
+        expect(menu).to_be_visible()
+        menu.get_by_role("menuitem", name="Edit description", exact=True).click()
+        desc_editor = user.locate("[data-role='description-editor']")
+        remove_btn = desc_editor.locator("[data-role='description-remove']")
+        expect(remove_btn).to_be_visible()
+        with expect_successful_response(user.page, method="PATCH", path=patch_path):
+            remove_btn.click()
+        expect(desc_editor).to_have_count(0)
+        expect(description).to_have_text("")
+
+        page = page.reload()
+        page.wait_for_interaction_readiness()
+        expect(user.locate("[data-role='description']")).to_have_text("")
+        trigger = user.page.get_by_role("button", name="Page actions")
+        menu = user.page.get_by_role("menu", name="Page actions")
+        trigger.click()
+        expect(
+            menu.get_by_role("menuitem", name="Add description", exact=True)
+        ).to_be_visible()
+        user.page.keyboard.press("Escape")
+        expect(menu).to_be_hidden()
+    finally:
+        saved = Entities.fetch_one(page.key, request=Fetch.direct())
+        if saved is not None:
+            Entities.delete(saved)

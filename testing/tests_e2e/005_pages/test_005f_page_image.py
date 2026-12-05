@@ -492,3 +492,77 @@ def test_failed_image_replacement_preserves_existing_image(get_admin, get_user, 
         expect(image).to_be_visible()
         expect(image).to_have_attribute("src", original_src)
         expect(user.locate("[data-photo-menu='true']")).to_be_enabled()
+
+
+# @template pages/page.html::mobile_nav
+# @template pages/photo.html::photo_menu
+def test_mobile_page_photo_menu_open_escape_outside_click_and_action(get_admin):
+    user = get_admin()
+    page = Page(
+        user=user,
+        definition=replace(
+            Pages.test_add_image_page.value.definition,
+            name=f"Mobile Photo Menu {uuid4().hex[:8]}",
+        ),
+    ).create()
+    try:
+        user.go(page)
+        _upload_image_from_prompt(user, page)
+        expect(user.locate(page.PHOTO_EXISTING_IMAGE).locator("img")).to_be_visible()
+
+        user.mobile = True
+        user.page.set_viewport_size({"width": 390, "height": 844})
+
+        photo_tab = page.mobile_nav.select_section("photo")
+        expect(photo_tab).to_be_visible()
+
+        mobile_menu_wrap = user.locate("[data-role='mobile-photo-menu']")
+        expect(mobile_menu_wrap).to_be_visible()
+        trigger = user.locate("button[data-photo-menu='mobile']")
+        expect(trigger).to_be_visible()
+        expect(trigger).to_have_attribute("aria-expanded", "false")
+
+        menu = user.page.get_by_role("menu", name="Image actions")
+
+        # Open mobile photo menu, navigate with keyboard, Escape closes & returns focus.
+        trigger.click()
+        expect(menu).to_be_visible()
+        expect(trigger).to_have_attribute("aria-expanded", "true")
+        user.page.keyboard.press("ArrowDown")
+        user.page.keyboard.press("Escape")
+        expect(menu).to_be_hidden()
+        expect(trigger).to_have_attribute("aria-expanded", "false")
+        expect(trigger).to_be_focused()
+
+        # Reopen and click outside the menu to dismiss.
+        trigger.click()
+        expect(menu).to_be_visible()
+        user.locate(page.PAGE_TITLE).click()
+        expect(menu).to_be_hidden()
+        expect(trigger).to_have_attribute("aria-expanded", "false")
+
+        # Reopen and trigger a real Remove action.
+        trigger.click()
+        expect(menu).to_be_visible()
+        with expect_successful_response(
+            user.page,
+            method="DELETE",
+            path=f"/assets/{page.key}/remove-page-image",
+        ):
+            menu.get_by_role("menuitem", name="Remove", exact=True).click()
+
+        expect(menu).to_be_hidden()
+        expect(user.locate(page.PHOTO_EXISTING_IMAGE).locator("img")).not_to_be_attached()
+        expect(mobile_menu_wrap).to_be_hidden()
+        expect(user.locate(page.PHOTO_NEW_IMAGE)).to_be_visible()
+
+        page = page.reload()
+        photo_tab = page.mobile_nav.select_section("photo")
+        expect(photo_tab).to_be_visible()
+        expect(user.locate(page.PHOTO_EXISTING_IMAGE).locator("img")).not_to_be_attached()
+        expect(user.locate("[data-role='mobile-photo-menu']")).to_be_hidden()
+    finally:
+        user.mobile = False
+        saved = Entities.fetch_one(page.key, request=Fetch.direct())
+        if saved is not None:
+            Entities.delete(saved)

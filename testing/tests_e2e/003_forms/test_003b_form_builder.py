@@ -14,6 +14,7 @@ from testing.definitions.user_definitions import UserDefinition
 from testing.elements import EditorAddImage, Select, SpinnerButtons
 from testing.resources.form import Builder, Form
 from testing.resources.task import Task as TaskResource
+from testing.utility.network import expect_successful_response
 
 pytestmark = pytest.mark.e2e
 
@@ -679,3 +680,251 @@ def test_drag_component(get_admin, get_user):
         "checkbox",
         "textarea",
     ]
+
+
+# @template forms/builder.html::header
+# @template forms/builder.html::main
+def test_builder_option_and_column_reorder_and_condition_repair_banner(get_admin):
+    user = get_admin()
+    suffix = uuid4().hex[:8]
+    priority = SchemaFields.RADIO.get(
+        _id="priority",
+        title="Priority",
+        options=[
+            {"value": "low", "label": "Low"},
+            {"value": "medium", "label": "Medium"},
+            {"value": "high", "label": "High"},
+        ],
+    )
+    tags = SchemaFields.SELECT.get(
+        _id="tags",
+        title="Tags",
+        options=[
+            {"value": "alpha", "label": "Alpha"},
+            {"value": "beta", "label": "Beta"},
+            {"value": "gamma", "label": "Gamma"},
+        ],
+    )
+    items = SchemaFields.TABLE.get(
+        _id="items",
+        title="Items",
+        columns=[
+            SchemaFields.TEXT_INPUT.get(_id="col-name", title="Item Name"),
+            SchemaFields.NUMBER_INPUT.get(_id="col-qty", title="Qty"),
+            SchemaFields.CHECKBOX.get(_id="col-done", title="Done"),
+        ],
+    )
+    escalation = SchemaFields.TEXTAREA.get(
+        _id="escalation",
+        title="Escalation Notes",
+        visibility=[
+            {
+                "id": "priority",
+                "name": "Priority",
+                "type": "radio",
+                "value": "high",
+                "label": "High",
+            }
+        ],
+    )
+    status_field = SchemaFields.STATUS.get(
+        _id="status-msg",
+        title="Alert Status",
+        status=[
+            {
+                "id": "tags",
+                "name": "Tags",
+                "type": "select",
+                "value": "alpha",
+                "label": "Alpha",
+                "text": "Alpha selected",
+            }
+        ],
+    )
+    form = Form(
+        user=user,
+        definition=FormDefinition(
+            name=f"Reorder Repair Form {suffix}",
+            form_type="task",
+            schema=(priority, tags, items, escalation, status_field),
+        ),
+    ).create()
+
+    try:
+        builder = form.builder
+
+        # Reorder radio options and verify boundary move controls.
+        builder.select_field(priority)
+        option_rows = builder.settings.locator("[data-setting='options'] li")
+        option_labels = builder.settings.locator(
+            "[data-setting='options'] li button[data-role='open']"
+        )
+        expect(option_labels).to_have_text(["Low", "Medium", "High"])
+        expect(option_rows.nth(0).locator("button[data-role='moveUp']")).to_be_disabled()
+        expect(
+            option_rows.nth(2).locator("button[data-role='moveDown']")
+        ).to_be_disabled()
+
+        option_rows.nth(0).locator("button[data-role='moveDown']").click()
+        expect(option_labels).to_have_text(["Medium", "Low", "High"])
+        option_rows.nth(2).locator("button[data-role='moveUp']").click()
+        expect(option_labels).to_have_text(["Medium", "High", "Low"])
+        assert _option_labels(builder.schema_field("priority")) == [
+            "Medium",
+            "High",
+            "Low",
+        ]
+
+        # Reorder select options.
+        builder.select_field(tags)
+        expect(option_labels).to_have_text(["Alpha", "Beta", "Gamma"])
+        option_rows.nth(2).locator("button[data-role='moveUp']").click()
+        expect(option_labels).to_have_text(["Alpha", "Gamma", "Beta"])
+        assert _option_labels(builder.schema_field("tags")) == [
+            "Alpha",
+            "Gamma",
+            "Beta",
+        ]
+
+        # Reorder table columns.
+        builder.select_field(items)
+        column_rows = builder.settings.locator("[data-setting='columns'] li")
+        column_labels = builder.settings.locator(
+            "[data-setting='columns'] li [data-role='open'] > span:not([data-icon])"
+        )
+        expect(column_labels).to_have_text(["Item Name", "Qty", "Done"])
+        column_rows.nth(0).locator("button[data-role='moveDown']").click()
+        expect(column_labels).to_have_text(["Qty", "Item Name", "Done"])
+        column_rows.nth(2).locator("button[data-role='moveUp']").click()
+        expect(column_labels).to_have_text(["Qty", "Done", "Item Name"])
+        assert [col["title"] for col in builder.schema_field("items")["columns"]] == [
+            "Qty",
+            "Done",
+            "Item Name",
+        ]
+
+        # Save + reload confirms reordered options and columns persist.
+        builder.save()
+        form.reload()
+        builder = Builder(user)
+        assert _option_labels(builder.schema_field("priority")) == [
+            "Medium",
+            "High",
+            "Low",
+        ]
+        assert _option_labels(builder.schema_field("tags")) == [
+            "Alpha",
+            "Gamma",
+            "Beta",
+        ]
+        assert [col["title"] for col in builder.schema_field("items")["columns"]] == [
+            "Qty",
+            "Done",
+            "Item Name",
+        ]
+
+        # Removing a referenced option repairs the broken visibility condition and shows the repair banner.
+        notification = user.locate("#notification")
+        repair_message = (
+            "Conditions that depended on removed or incompatible choices were removed from this draft."
+        )
+        builder.select_field(priority)
+        builder.settings.locator("[data-setting='options'] li").filter(
+            has_text="High"
+        ).locator("button[data-role='remove']").click()
+        expect(notification).to_be_visible()
+        expect(notification).to_contain_text(repair_message)
+        assert builder.schema_field("escalation").get("visibility") == []
+
+        # Deleting a referenced field repairs the broken status condition too.
+        builder.select_field(tags)
+        builder.settings.get_by_role(
+            "button", name="Replace or Delete", exact=True
+        ).click()
+        builder.condition.get_by_role("button", name="Delete", exact=True).click()
+        expect(notification).to_be_visible()
+        expect(notification).to_contain_text(repair_message)
+        assert builder.schema_field("status-msg").get("status") == []
+
+        # Saving persists the repaired schema and clears the condition-repair banner.
+        with expect_successful_response(
+            user.page, method="PUT", path=f"/forms/{form.key}/update", timeout=60_000
+        ):
+            user.locate(builder.SAVE_BUTTON).click()
+        expect(user.locate("[data-role='form-change-status']")).to_be_hidden(
+            timeout=30_000
+        )
+        expect(user.locate(builder.SAVED)).to_be_visible(timeout=30_000)
+        expect(notification).not_to_contain_text(repair_message)
+
+        form.reload()
+        reloaded = Builder(user)
+        expect(user.locate("#notification")).to_be_hidden()
+        assert reloaded.schema_field("escalation").get("visibility") == []
+        assert reloaded.schema_field("status-msg").get("status") == []
+        assert reloaded.schema_field("tags") is None
+    finally:
+        saved = Entities.fetch_one(form.key, request=Fetch.direct())
+        if saved is not None:
+            Entities.delete(saved)
+
+
+# @template forms/builder.html::mobile_preview
+# @template forms/builder.html::main
+def test_builder_mobile_readonly_preview(get_admin):
+    user = get_admin()
+    suffix = uuid4().hex[:8]
+    form = Form(
+        user=user,
+        definition=FormDefinition(
+            name=f"Mobile Preview Form {suffix}",
+            form_type="page",
+            schema=(
+                SchemaFields.TEXT_INPUT.get(_id="full-name", title="Full Name"),
+                SchemaFields.RADIO.get(
+                    _id="urgency",
+                    title="Urgency",
+                    options=[
+                        {"value": "normal", "label": "Normal"},
+                        {"value": "urgent", "label": "Urgent"},
+                    ],
+                ),
+                SchemaFields.CHECKBOX.get(_id="approved", title="Approved"),
+            ),
+        ),
+    ).create()
+
+    viewport = user.page.viewport_size
+    try:
+        user.page.set_viewport_size({"width": 390, "height": 844})
+        user.navigate(form.url)
+        expect(user.locate("[lp-view][data-kind='builder']")).to_have_attribute(
+            "initialized", ""
+        )
+
+        mobile_preview = user.locate("#mobile-builder-preview")
+        expect(mobile_preview).to_be_visible()
+        expect(mobile_preview).to_contain_text(form.definition.name)
+
+        notice = mobile_preview.locator("[data-role='desktop-only-notice']")
+        expect(notice).to_be_visible()
+        expect(notice).to_contain_text("Editing is desktop-only")
+
+        preview_panel = mobile_preview.locator("#mobile-preview-panel")
+        expect(preview_panel).to_be_visible()
+        expect(preview_panel).to_have_attribute("inert", "")
+        expect(preview_panel).to_have_attribute("rendered", "")
+        for title in ("Full Name", "Urgency", "Approved"):
+            expect(preview_panel).to_contain_text(title)
+
+        # Desktop builder editing panels and save/preview controls are hidden on mobile.
+        expect(user.locate("#components-column")).to_be_hidden()
+        expect(user.locate("#settings-column")).to_be_hidden()
+        expect(user.locate(Builder.SAVE_BUTTON)).to_be_hidden()
+        expect(user.locate(Builder.PREVIEW_TOGGLE)).to_be_hidden()
+    finally:
+        if viewport is not None:
+            user.page.set_viewport_size(viewport)
+        saved = Entities.fetch_one(form.key, request=Fetch.direct())
+        if saved is not None:
+            Entities.delete(saved)

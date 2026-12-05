@@ -532,3 +532,75 @@ def test_delete_user_can_preserve_page(get_admin):
         preserved_page = Entities.fetch_one(page_key, request=Fetch.direct())
         if preserved_page:
             Entities.delete(preserved_page)
+
+
+# @template users/index.html::view_header
+# @template table.html::row
+# @template controls.html::delete
+def test_user_index_columns_popover_and_delete_modal_dismissal(get_admin):
+    owner = get_admin()
+    suffix = uuid4().hex
+    disposable_user = Entities.USER.create(
+        {
+            "name": f"Dismiss Modal User {suffix}",
+            "email": f"dismiss-modal-user-{suffix}@example.test",
+            "test_user": True,
+        }
+    )
+    disposable_user.save()
+    user_key = disposable_user.key
+    page_key = disposable_user.page.key
+
+    try:
+        owner.go(SitePages.USER_INDEX)
+
+        columns_button = owner.page.get_by_role(
+            "button", name="Choose visible columns"
+        )
+        popover = owner.locate("[data-role='columns-popover']")
+        expect(columns_button).to_be_visible()
+        expect(columns_button).to_have_attribute("aria-expanded", "false")
+
+        columns_button.click()
+        expect(columns_button).to_have_attribute("aria-expanded", "true")
+        expect(popover).to_be_visible()
+
+        owner.page.keyboard.press("Escape")
+        expect(popover).to_be_hidden()
+        expect(columns_button).to_have_attribute("aria-expanded", "false")
+        expect(columns_button).to_be_focused()
+
+        columns_button.click()
+        expect(popover).to_be_visible()
+        expect(columns_button).to_have_attribute("aria-expanded", "true")
+
+        owner.locate("[data-nav='view'] [data-role='title']").click()
+        expect(popover).to_be_hidden()
+        expect(columns_button).to_have_attribute("aria-expanded", "false")
+
+        row = Table(owner).get_row(disposable_user.name)
+        expect(row).to_be_visible()
+        delete_trigger = row.locator("td[data-column='delete'] button[lp-delete]")
+
+        modal = Modal(owner.page).open(delete_trigger)
+        expect(modal.element.get_by_role("button", name="Cancel")).to_be_focused()
+        modal.dismiss_escape()
+        expect(row).to_be_visible()
+        assert Entities.fetch_one(user_key, request=Fetch.direct()) is not None
+
+        modal.open(delete_trigger)
+        modal.dismiss_backdrop()
+        expect(row).to_be_visible()
+        assert Entities.fetch_one(user_key, request=Fetch.direct()) is not None
+
+        modal.open(delete_trigger)
+        modal.close()
+        expect(row).to_be_visible()
+        assert Entities.fetch_one(user_key, request=Fetch.direct()) is not None
+    finally:
+        saved_page = Entities.fetch_one(page_key, request=Fetch.direct())
+        if saved_page:
+            Entities.delete(saved_page)
+        saved_user = Entities.fetch_one(user_key, request=Fetch.direct())
+        if saved_user:
+            Entities.delete(saved_user)

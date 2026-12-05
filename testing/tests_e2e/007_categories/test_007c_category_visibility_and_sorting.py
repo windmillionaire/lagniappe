@@ -381,3 +381,33 @@ def test_clearing_sort_restores_default_order(get_admin, get_user):
     filter_button.click()
 
     expect(_visible_sortable_titles(user)).to_have_text(initial_order)
+
+
+# @template table.html::table
+def test_category_table_visibility_escape_returns_focus_and_syncs_aria_expanded(
+    get_admin,
+):
+    user = get_admin()
+    user.go(Categories.test_create_page)
+
+    toggle = user.locate(Category.TABLE_VISIBILITY_TOGGLE)
+    panel = user.locate("[data-role='columns-popover']")
+    expect(toggle).to_be_visible()
+    expect(toggle).to_have_attribute("aria-expanded", "false")
+
+    toggle.click()
+    expect(panel).to_be_visible()
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+
+    user.page.keyboard.press("Escape")
+    expect(panel).to_be_hidden()
+    expect(toggle).to_have_attribute("aria-expanded", "false")
+    expect(toggle).to_be_focused()
+
+    toggle.click()
+    expect(panel).to_be_visible()
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+
+    user.locate(Category.CATEGORY_TITLE).click()
+    expect(panel).to_be_hidden()
+    expect(toggle).to_have_attribute("aria-expanded", "false")

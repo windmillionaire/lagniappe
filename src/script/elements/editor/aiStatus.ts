@@ -183,28 +183,9 @@ export class DocumentAIStatus {
 
 		const polling = this._pollingCoordinator();
 		if (polling) {
-			this._unsubscribe = polling.subscribe(
-				{
-					id: `operation:${status.key}`,
-					type: "operation",
-					key: status.key,
-					revision: this._activeRevision,
-				},
-				{
-					mode: "periodic",
-					initial: "scheduled",
-					whileBlurred: () => Boolean(this.element?.isConnected),
-					onResult: async (result) => {
-						if (this._destroyed || this._activeKey !== status.key) return;
-						if (result.status === "changed" && result.payload) {
-							await this._receive(result.payload as DocumentAIOperationStatus);
-						} else if (result.status === "unchanged") {
-							this._render();
-						}
-					},
-				},
-			);
-			polling.trigger(`operation:${status.key}`);
+			this._subscribePolling(polling, status.key);
+		} else {
+			void this._ensurePollingSubscription(status.key);
 		}
 
 		this._tickTimer = setInterval(() => {
@@ -214,6 +195,48 @@ export class DocumentAIStatus {
 			}
 			this._updateElapsedOnly();
 		}, 1000);
+	}
+
+	_subscribePolling(
+		polling: NonNullable<ReturnType<DocumentAIStatus["_pollingCoordinator"]>>,
+		key: string,
+	) {
+		if (this._destroyed || this._activeKey !== key || this._status?.terminal) {
+			return;
+		}
+		this._unsubscribe?.();
+		this._unsubscribe = polling.subscribe(
+			{
+				id: `operation:${key}`,
+				type: "operation",
+				key,
+				revision: this._activeRevision,
+			},
+			{
+				mode: "periodic",
+				initial: "scheduled",
+				whileBlurred: () => Boolean(this.element?.isConnected),
+				onResult: async (result) => {
+					if (this._destroyed || this._activeKey !== key) return;
+					if (result.status === "changed" && result.payload) {
+						await this._receive(result.payload as DocumentAIOperationStatus);
+					} else if (result.status === "unchanged") {
+						this._render();
+					}
+				},
+			},
+		);
+		polling.trigger(`operation:${key}`);
+	}
+
+	async _ensurePollingSubscription(key: string) {
+		const view = this.toolbar.document.view;
+		const polling =
+			this._pollingCoordinator() ||
+			(await view?.ensurePollingCoordinator?.()) ||
+			this._pollingCoordinator();
+		if (!polling) return;
+		this._subscribePolling(polling, key);
 	}
 
 	async _receive(incoming: DocumentAIOperationStatus) {

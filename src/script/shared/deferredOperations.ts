@@ -81,7 +81,11 @@ function elapsedLabel(value: unknown) {
 function operationNodes(key: string) {
 	return Array.from(
 		document.querySelectorAll<DeferredOperationNode>("[data-operation]"),
-	).filter((node) => node.dataset.operation === key);
+	).filter(
+		(node) =>
+			node.dataset.operation === key &&
+			node.dataset.role !== "document-ai-status",
+	);
 }
 
 function operationNodeVisible(node: DeferredOperationNode) {
@@ -149,6 +153,7 @@ export class DeferredOperationManager {
 		const terminalKeys = new Set<string>();
 		const scannedKeys = new Set<string>();
 		for (const node of nodes) {
+			if (node.dataset.role === "document-ai-status") continue;
 			// Task forms in the page's initial HTML are cold until opened. Their
 			// operation state is already rendered, and opening the form scans it.
 			if (

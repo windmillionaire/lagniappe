@@ -721,3 +721,111 @@ test("test_sync_manager_pull_updates_document_while_window_blurred_and_auto_hide
 		statusWidget.destroy();
 	}
 });
+
+test("test_document_ai_status_awaits_polling_coordinator_and_deferred_monitor_skips_badge", async (t) => {
+	createBrowser(t, { url: "https://lagniappe.test/pages/page-1" });
+	installMatchMedia();
+
+	const { DocumentAIStatus } = await import(
+		"../../src/script/elements/editor/aiStatus.ts"
+	);
+	const { DeferredOperationManager } = await import(
+		"../../src/script/shared/deferredOperations.ts"
+	);
+
+	const subscribed = [];
+	const pollHandlers = new Map();
+	const polling = {
+		subscribe(descriptor, handlers) {
+			subscribed.push(descriptor.id);
+			pollHandlers.set(descriptor.id, handlers);
+			return () => pollHandlers.delete(descriptor.id);
+		},
+		trigger() {},
+	};
+
+	const target = document.createElement("div");
+	target.dataset.documentAiOperation = JSON.stringify({
+		key: "job-reload-1",
+		type: "document-ai",
+		status: "running",
+		phase: "running",
+		phase_label: "Generating",
+		revision: 1,
+		terminal: false,
+		elapsed_seconds: 2,
+		can_cancel: true,
+		source_widget: "document-ai:text",
+	});
+	const toolbarEl = document.createElement("div");
+	document.body.append(target, toolbarEl);
+
+	let pullCount = 0;
+	let resolvePolling;
+	const pollingReady = new Promise((resolve) => {
+		resolvePolling = resolve;
+	});
+	const view = {
+		PollingCoordinator: null,
+		ensurePollingCoordinator: async () => {
+			const coordinator = await pollingReady;
+			view.PollingCoordinator = coordinator;
+			return coordinator;
+		},
+		SyncManager: {
+			pull: async () => {
+				pullCount += 1;
+				return true;
+			},
+		},
+	};
+
+	const statusWidget = new DocumentAIStatus({
+		element: toolbarEl,
+		document: { syncId: "page-1:document", target, view },
+		toggles: {},
+	});
+	statusWidget.init();
+
+	try {
+		// Status badge carries data-operation for markup discoverability,
+		// but DeferredOperationManager must ignore document-ai-status nodes.
+		assert.equal(statusWidget.element.dataset.role, "document-ai-status");
+		assert.equal(statusWidget.element.dataset.operation, "job-reload-1");
+
+		const manager = new DeferredOperationManager({
+			PollingCoordinator: polling,
+			online: true,
+		});
+		manager.scan(document);
+		assert.equal(manager.operations.size, 0);
+		assert.deepEqual(subscribed, []);
+		manager.destroy();
+
+		// Once PollingCoordinator mounts asynchronously, DocumentAIStatus subscribes
+		// and applies the terminal completion status cleanly.
+		resolvePolling(polling);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		assert.deepEqual(subscribed, ["operation:job-reload-1"]);
+
+		pollHandlers.get("operation:job-reload-1").onResult({
+			status: "changed",
+			payload: {
+				key: "job-reload-1",
+				type: "document-ai",
+				status: "succeeded",
+				phase: "complete",
+				phase_label: "Complete",
+				revision: 2,
+				terminal: true,
+				elapsed_seconds: 5,
+				source_widget: "document-ai:text",
+			},
+		});
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		assert.equal(pullCount, 1);
+		assert.equal(statusWidget.element.textContent, "AI edit applied");
+	} finally {
+		statusWidget.destroy();
+	}
+});

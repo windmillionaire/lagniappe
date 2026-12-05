@@ -39,9 +39,17 @@ import pytest
 import requests
 from playwright.sync_api import expect
 
-from lagniappe.core.definitions import Fetch
+from lagniappe.core.definitions import Fetch, FetchReason
 from lagniappe.core.entities import Entities
-from testing.definitions import Categories, Forms, ModelTasks, Projects, Tasks, Users
+from testing.definitions import (
+    Categories,
+    Forms,
+    ModelTasks,
+    Projects,
+    Schemas,
+    Tasks,
+    Users,
+)
 from testing.definitions.form_definitions import FormDefinition
 from testing.definitions.project_definitions import ProjectDefinition
 from testing.definitions.page_definitions import PageDefinition
@@ -51,6 +59,7 @@ from testing.elements import (
     Badges,
     Filters,
     ProjectFilterConditions,
+    Select,
     Tabs,
 )
 from testing.resources import Form, ModelTask, Page, Project, Task
@@ -917,3 +926,416 @@ def test_saved_in_progress_filter_refreshes_after_reconnect(
 
     expect(filtered_row).not_to_be_attached()
     expect(user.locate("#project-tasks-table tbody")).to_have_attribute("loaded", "")
+
+
+def _delete_entities_by_key(*keys):
+    for key in keys:
+        if key is None:
+            continue
+        saved = Entities.fetch_one(key, request=Fetch.direct())
+        if saved is not None:
+            Entities.delete(saved)
+
+
+# @template projects/filters.html::project_tasks_tab
+def test_filter_bar_nested_escape_range_comparators_zero_rtt_clear_and_mobile_clamping(
+    get_admin,
+):
+    user = get_admin()
+    assignee = Users.create_user.get(user)
+    matching_task = Tasks.test_filter_by_attached_form_match.get(user)
+    excluded_task = Tasks.test_filter_by_attached_form_nonmatch.get(user)
+    attached_form = Forms.test_project_filter_task_form.get(user)
+    project = user.go(matching_task.project)
+
+    filters = Filters(user, project)
+    table_body = filters.results_table.locator("tbody")
+    expect(table_body).to_have_attribute("loaded", "")
+    matching_row = table_body.locator(f"tr[data-key='{matching_task.key}']")
+    excluded_row = table_body.locator(f"tr[data-key='{excluded_task.key}']")
+    expect(matching_row).to_be_visible()
+    expect(excluded_row).to_be_visible()
+
+    # Nested Escape #1: DatePicker inside add-popover closes first; second Escape closes popover and restores trigger focus.
+    filters.set_condition(ProjectFilterConditions.DUE_DATE)
+    expect(filters.add_trigger).to_have_attribute("aria-expanded", "true")
+    date_trigger = filters.add_popover.locator("[data-role='date-picker-trigger']").first
+    expect(date_trigger).to_be_visible()
+    date_trigger.click()
+    date_popover = user.page.locator("[data-role='date-picker-popover']")
+    expect(date_popover).to_be_visible()
+
+    user.page.keyboard.press("Escape")
+    expect(date_popover).to_have_count(0)
+    expect(filters.add_popover).to_be_visible()
+
+    user.page.keyboard.press("Escape")
+    expect(filters.add_popover).to_be_hidden()
+    expect(filters.add_trigger).to_have_attribute("aria-expanded", "false")
+    expect(filters.add_trigger).to_be_focused()
+
+    # Nested Escape #2: FacetsBox listbox inside add-popover closes first; second Escape closes popover and restores focus.
+    filters.set_condition(ProjectFilterConditions.ASSIGNED_TO)
+    assignee_select = Select(filters.options.locator("[lp-select]"))
+    assignee_select.input.fill(assignee.definition.name)
+    expect(assignee_select.panel).to_be_visible()
+
+    user.page.keyboard.press("Escape")
+    expect(assignee_select.panel).to_be_hidden()
+    expect(filters.add_popover).to_be_visible()
+
+    user.page.keyboard.press("Escape")
+    expect(filters.add_popover).to_be_hidden()
+    expect(filters.add_trigger).to_have_attribute("aria-expanded", "false")
+    expect(filters.add_trigger).to_be_focused()
+
+    # Compact range comparators (<, ≤, =, >, ≥, Between) and inverted date range validation error.
+    filters.set_condition(ProjectFilterConditions.DUE_DATE)
+    expect(filters.options.locator("fieldset label span")).to_have_text(
+        ["<", "≤", "=", ">", "≥", "Between"]
+    )
+    filters.options.get_by_text("Between", exact=True).click()
+    expect(filters.options.locator("[data-role='single']")).to_have_attribute(
+        "data-visible", "false"
+    )
+    expect(filters.options.locator("[data-role='range']")).to_have_attribute(
+        "data-visible", "true"
+    )
+    filters.options.locator("input[name='due_date_value_from']").fill("2026-12-31")
+    filters.options.locator("input[name='due_date_value_to']").fill("2026-01-01")
+    filters.add_popover.locator(filters.ADD_FILTER_BUTTON).click()
+    expect(filters.error).to_be_visible()
+    expect(filters.error).to_contain_text("Please provide a valid range for Due Date.")
+    expect(filters.add_popover).to_be_visible()
+
+    filters.options.get_by_text("≥", exact=True).click()
+    expect(filters.options.locator("[data-role='single']")).to_have_attribute(
+        "data-visible", "true"
+    )
+    expect(filters.options.locator("[data-role='range']")).to_have_attribute(
+        "data-visible", "false"
+    )
+    user.page.keyboard.press("Escape")
+    expect(filters.add_popover).to_be_hidden()
+
+    # Form-root chip + child number range condition (including inverted number range validation) and cascade removal.
+    filters.set_condition(attached_form)
+    expect(filters.badges.locator(".lp-badge")).to_have_count(1)
+    expect(filters.badges).to_contain_text(attached_form.definition.name)
+
+    filters.set_form_condition("Risk Score")
+    expect(filters.options.locator("fieldset label span")).to_have_text(
+        ["<", "≤", "=", ">", "≥", "Between"]
+    )
+    filters.between("is between", 100, 10)
+    filters.add_popover.locator(filters.ADD_FILTER_BUTTON).click()
+    expect(filters.error).to_be_visible()
+    expect(filters.error).to_contain_text("Please provide a valid range for Risk Score.")
+    expect(filters.add_popover).to_be_visible()
+
+    filters.between("is between", 80, 100).add_filter()
+    expect(filters.badges.locator(".lp-badge")).to_have_count(2)
+    expect(filters.badges).to_contain_text("Risk Score")
+    _expect_only_matching_task(filters.run(), matching_task, excluded_task)
+
+    form_chip = filters.badges.locator(".lp-badge").filter(
+        has_text=attached_form.definition.name
+    )
+    form_chip.locator("button[aria-label='Remove filter']").click()
+    expect(filters.badges.locator(".lp-badge")).to_have_count(0)
+    expect(filters.bar_actions).to_have_attribute("data-visible", "false")
+    expect(matching_row).to_be_visible()
+    expect(excluded_row).to_be_visible()
+
+    # 0-RTT Clear All restores unfiltered rows from the client snapshot with zero /tasks requests.
+    filters.set_condition(ProjectFilterConditions.NAME)
+    filters.name_contains(matching_task.definition.name).add_filter()
+    _expect_only_matching_task(filters.run(), matching_task, excluded_task)
+
+    task_requests = []
+
+    def track_task_requests(req):
+        if urlsplit(req.url).path.endswith("/tasks"):
+            task_requests.append(req.url)
+
+    user.page.on("request", track_task_requests)
+    try:
+        filters.reset()
+        expect(filters.badges.locator(".lp-badge")).to_have_count(0)
+        expect(matching_row).to_be_visible()
+        expect(excluded_row).to_be_visible()
+    finally:
+        user.page.remove_listener("request", track_task_requests)
+    assert task_requests == []
+
+    # Mobile 390x844 viewport clamping keeps add-popover strictly within [0, 390].
+    viewport = user.page.viewport_size
+    try:
+        user.page.set_viewport_size({"width": 390, "height": 844})
+        filters.open_add_popover()
+        expect(filters.add_popover).to_be_visible()
+        box = filters.add_popover.bounding_box()
+        assert box is not None
+        assert box["x"] >= 0 and box["x"] + box["width"] <= 390, box
+        user.page.keyboard.press("Escape")
+        expect(filters.add_popover).to_be_hidden()
+    finally:
+        if viewport is not None:
+            user.page.set_viewport_size(viewport)
+
+
+# @template projects/filters.html::project_tasks_tab
+# @template table.html::table
+def test_project_table_visibility_escape_outside_click_and_editor_coexistence(
+    get_admin,
+):
+    user = get_admin()
+    suffix = uuid4().hex[:8]
+    project = Project(
+        user=user,
+        definition=ProjectDefinition(name=f"Table Visibility Project {suffix}"),
+    ).create()
+    page_entity = Entities.PAGE.create({"name": f"Table Visibility Page {suffix}"})
+    page_entity.save()
+    initial_name = f"Editable Task {suffix}"
+    task_entity = Entities.TASK.create(
+        {
+            "name": initial_name,
+            "page": page_entity,
+            "project": project.entity,
+        }
+    )
+    task_entity = Entities.fetch_one(
+        task_entity,
+        request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
+    )
+    task_entity.save()
+
+    try:
+        user.go(project)
+        _ = project.filter_section
+
+        visibility_toggle = user.locate(
+            "button[lp-show='project-tasks-table:TableVisibility'][aria-label='Choose visible columns']"
+        )
+        popover = user.locate("[data-role='columns-popover']")
+        expect(visibility_toggle).to_be_visible()
+        expect(visibility_toggle).to_have_attribute("aria-expanded", "false")
+
+        # Escape dismisses Columns popover, syncs aria-expanded, and restores trigger focus.
+        visibility_toggle.click()
+        expect(visibility_toggle).to_have_attribute("aria-expanded", "true")
+        expect(popover).to_be_visible()
+
+        user.page.keyboard.press("Escape")
+        expect(popover).to_be_hidden()
+        expect(visibility_toggle).to_have_attribute("aria-expanded", "false")
+        expect(visibility_toggle).to_be_focused()
+
+        # Reopen and dismiss via outside click.
+        visibility_toggle.click()
+        expect(popover).to_be_visible()
+        expect(visibility_toggle).to_have_attribute("aria-expanded", "true")
+
+        user.locate(project.PROJECT_TITLE).click()
+        expect(popover).to_be_hidden()
+        expect(visibility_toggle).to_have_attribute("aria-expanded", "false")
+
+        # Coexistence with TableEditor: opening and closing Columns does not wedge an active cell edit.
+        edit_toggle = user.locate("button[lp-show='project-tasks-table:TableEditor']")
+        tbody = user.locate("#project-tasks-table tbody")
+        edit_toggle.click()
+        expect(tbody).to_have_attribute("data-editing", "true")
+        expect(user.locate("[data-role='table-edit-status']")).to_have_text("Editable")
+
+        row = tbody.locator(f"tr[data-key='{task_entity.urlsafe_key}']")
+        name_cell = row.locator("td[data-column='name']")
+        expect(name_cell).to_have_attribute("data-editable", "true")
+        name_cell.click()
+        name_input = name_cell.locator("input[name='name']")
+        expect(name_input).to_be_visible()
+
+        visibility_toggle.click()
+        expect(popover).to_be_visible()
+        expect(tbody).to_have_attribute("data-editing", "true")
+        description_toggle = popover.locator(
+            "input[type='checkbox'][name='description']"
+        )
+        expect(description_toggle).to_be_visible()
+        description_toggle.set_checked(True)
+        expect(
+            user.locate("#project-tasks-table th[data-column='description']")
+        ).to_be_visible()
+
+        user.page.keyboard.press("Escape")
+        expect(popover).to_be_hidden()
+        expect(visibility_toggle).to_have_attribute("aria-expanded", "false")
+        expect(tbody).to_have_attribute("data-editing", "true")
+
+        updated_name = f"Edited After Columns {suffix}"
+        expect(name_input).to_be_visible()
+        name_input.click()
+        name_input.fill(updated_name)
+        with expect_successful_response(
+            user.page,
+            method="PATCH",
+            path=f"/tasks/{task_entity.urlsafe_key}/patch",
+        ):
+            name_input.press("Enter")
+
+        expect(name_cell).to_contain_text(updated_name)
+        expect(tbody).to_have_attribute("data-editing", "true")
+
+        edit_toggle.click()
+        expect(tbody).to_have_attribute("data-editing", "false")
+    finally:
+        _delete_entities_by_key(task_entity.key, page_entity.key, project.key)
+
+
+# @template projects/filters.html::project_tasks_tab
+# @template table.html::table
+def test_project_task_table_quick_edit_radio_and_multiselect_outside_click(get_admin):
+    user = get_admin()
+    suffix = uuid4().hex[:8]
+    task_form = Form(
+        user=user,
+        definition=FormDefinition(
+            name=f"Task Quick Edit Form {suffix}",
+            form_type="task",
+            schema=Schemas.selection_types.get(),
+        ),
+    ).create()
+    project = Project(
+        user=user,
+        definition=ProjectDefinition(name=f"Task Quick Edit Project {suffix}"),
+    ).create()
+    model_entity = Entities.MODEL_TASK.create(
+        project.entity,
+        {"name": f"Quick Edit Model {suffix}", "form": task_form.entity},
+    )
+    model_entity.save()
+    page_entity = Entities.PAGE.create({"name": f"Task Quick Edit Page {suffix}"})
+    page_entity.save()
+    task_entity = Entities.TASK.create(
+        {
+            "name": f"Quick Edit Choices Task {suffix}",
+            "page": page_entity,
+            "project": project.entity,
+            "model": model_entity,
+            "form": task_form.entity,
+        }
+    )
+    task_entity = Entities.fetch_one(
+        task_entity,
+        request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
+    )
+    task_entity.save()
+
+    saved_filter_key = None
+    try:
+        user.go(project)
+        filters = Filters(user, project)
+        filters.set_condition(task_form)
+        expect(filters.badges).to_contain_text(task_form.definition.name)
+
+        saved_filter = filters.save_filter()
+        saved_filter_key = saved_filter["key"]
+        base_url = project.url.rsplit("/projects/", 1)[0]
+        with expect_successful_response(
+            user.page, method="GET", path=f"/filters/{project.key}/test"
+        ):
+            user.navigate(f"{base_url}{saved_filter['url']}")
+
+        view = user.locate("[lp-view][data-kind='project']")
+        expect(view).to_have_attribute("initialized", "")
+        table = view.locator("#project-tasks-table")
+
+        radio_field = "radio-priorityef"
+        multi_field = "select-tagsij12"
+
+        visibility_toggle = view.locator(
+            "button[lp-show='project-tasks-table:TableVisibility'][aria-label='Choose visible columns']"
+        )
+        visibility_toggle.click()
+        popover = user.locate("[data-role='columns-popover']")
+        expect(popover).to_be_visible()
+        for field in (radio_field, multi_field):
+            toggle = popover.locator(f"input[type='checkbox'][name='{field}']")
+            expect(toggle).to_be_visible()
+            toggle.set_checked(True)
+        visibility_toggle.click()
+        expect(popover).to_be_hidden()
+
+        row = table.locator(f"tbody tr[data-key='{task_entity.urlsafe_key}']")
+        expect(row).to_be_visible()
+
+        edit_toggle = view.locator("button[lp-show='project-tasks-table:TableEditor']")
+        edit_toggle.click()
+        expect(table.locator("tbody")).to_have_attribute("data-editing", "true")
+
+        patch_path = f"/tasks/{task_entity.urlsafe_key}/patch"
+
+        def cell_listbox(cell):
+            combobox = cell.locator("[lp-select] input[role='combobox']")
+            expect(combobox).to_be_visible()
+            expect(combobox).to_have_attribute("aria-controls", re.compile(r".+"))
+            panel_id = combobox.get_attribute("aria-controls")
+            listbox = user.page.locator(f"[role='listbox'][id='{panel_id}']")
+            expect(listbox).to_be_visible()
+            return listbox
+
+        # Radio field edits via single-select dropdown and auto-commits on pick.
+        radio_cell = row.locator(f"td[data-column='{radio_field}']")
+        expect(radio_cell).to_have_attribute("data-editable", "true")
+        radio_cell.scroll_into_view_if_needed()
+        radio_cell.click()
+        listbox = cell_listbox(radio_cell)
+        expect(radio_cell.locator("input[type='radio']")).to_have_count(0)
+        with expect_successful_response(user.page, method="PATCH", path=patch_path):
+            listbox.locator("[role='option']", has_text="High").click()
+        expect(radio_cell).to_have_attribute("data-edit-value", '"high"')
+        expect(radio_cell).to_contain_text("High")
+
+        # Multi-select combobox stays open while toggling options and commits on outside click.
+        multi_cell = row.locator(f"td[data-column='{multi_field}']")
+        expect(multi_cell).to_have_attribute("data-editable", "true")
+        multi_cell.scroll_into_view_if_needed()
+        multi_cell.click()
+        listbox = cell_listbox(multi_cell)
+        listbox.locator("[role='option']", has_text="Featured").click()
+        expect(listbox).to_be_visible()
+        listbox.locator("[role='option']", has_text="New").click()
+        expect(listbox).to_be_visible()
+
+        with expect_successful_response(user.page, method="PATCH", path=patch_path):
+            user.locate(project.PROJECT_TITLE).click()
+        expect(multi_cell).to_have_attribute("data-edit-value", '["featured","new"]')
+        expect(multi_cell).to_contain_text("Featured")
+        expect(multi_cell).to_contain_text("New")
+
+        # Both values persist across reload.
+        with expect_successful_response(
+            user.page, method="GET", path=f"/filters/{project.key}/test"
+        ):
+            user.reload()
+        expect(view).to_have_attribute("initialized", "")
+
+        reloaded_row = table.locator(f"tbody tr[data-key='{task_entity.urlsafe_key}']")
+        reloaded_radio = reloaded_row.locator(f"td[data-column='{radio_field}']")
+        expect(reloaded_radio).to_have_attribute("data-edit-value", '"high"')
+        expect(reloaded_radio).to_contain_text("High")
+        reloaded_multi = reloaded_row.locator(f"td[data-column='{multi_field}']")
+        expect(reloaded_multi).to_have_attribute(
+            "data-edit-value", re.compile(r'^\["featured",\s*"new"\]$')
+        )
+        expect(reloaded_multi).to_contain_text("Featured")
+        expect(reloaded_multi).to_contain_text("New")
+    finally:
+        _delete_entities_by_key(
+            saved_filter_key,
+            task_entity.key,
+            model_entity.key,
+            page_entity.key,
+            project.key,
+            task_form.key,
+        )

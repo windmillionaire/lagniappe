@@ -8,9 +8,14 @@ import pytest
 from playwright.sync_api import expect
 
 from lagniappe import CONFIG
+from lagniappe.core import exceptions
 from lagniappe.core.definitions import DeferredJobStatus, Fetch
 from lagniappe.core.entities import Entities
+from lagniappe.core.properties.deferred_job_lifecycle import ACTIVE_STATUSES
 from lagniappe.core.tools.ai.core import ai_model
+from lagniappe.core.tools.deferred_jobs.adapters import (
+    document_ai as document_ai_adapter,
+)
 from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
 from lagniappe.web import app as web_app
 from testing.definitions import Categories, Pages, Tasks, Uploads
@@ -537,3 +542,234 @@ def test_generate_text_live_page_context_with_tasks_and_files(
             report.record("document_after", final_text)
             assert source_text in final_text
             assert len(final_text) > len(source_text)
+
+
+def _create_document_ai_page(user, name_prefix):
+    base_category = Categories.test_create_page.get(user).entity
+    page_entity = Entities.PAGE.create(
+        {
+            "name": f"{name_prefix} {uuid4().hex[:8]}",
+            "model": base_category,
+        }
+    )
+    page_entity.save()
+    page = Page(user=user)
+    page.entity = page_entity
+    return page
+
+
+def _cleanup_document_ai(page_key, operation_key=None):
+    if operation_key:
+        saved_job = Entities.fetch_one(operation_key, request=Fetch.direct())
+        if saved_job is not None:
+            if saved_job.status in ACTIVE_STATUSES:
+                with web_app.test_request_context("/"):
+                    DeferredJobs.cancel(saved_job)
+                saved_job = Entities.fetch_one(operation_key, request=Fetch.direct())
+            if saved_job is not None:
+                notification_key = saved_job.properties.notification.key
+                if notification_key is not None:
+                    saved_notification = Entities.fetch_one(
+                        notification_key, request=Fetch.direct()
+                    )
+                    if saved_notification is not None:
+                        Entities.delete(saved_notification)
+                Entities.delete(saved_job)
+    saved_page = Entities.fetch_one(page_key, request=Fetch.direct())
+    if saved_page is not None:
+        Entities.delete(saved_page)
+
+
+# @template pages/document.html::document_tab
+def test_document_ai_mid_job_reload_recovers_badge_and_applies_result(
+    get_admin, monkeypatch
+):
+    user = get_admin()
+    token = uuid4().hex[:8]
+    page = _create_document_ai_page(user, "Document AI Reload Recovery")
+    operation_key = None
+    initial_text = f"Initial document prose {token}"
+    generated_text = f"Appended durable AI paragraph {token}"
+
+    try:
+        user.go(page)
+        editor = page.editor
+        editor.clear_text()
+        editor.type_text(initial_text)
+        editor.wait_for_render()
+        editor.blur()
+        expect(editor.text_entry).to_contain_text(initial_text)
+
+        generate_path = f"/assets/{page.key}/document/generate"
+        form = EditorGenerateText(editor)
+        form.set_mode(EditorGenerateTextMode.APPEND_TO_DOCUMENT)
+        form.fill_prompt("Append a deterministic follow-up paragraph")
+        with expect_successful_response(
+            user.page, method="POST", path=generate_path
+        ) as started:
+            form.submit()
+
+        payload = started.value.json()
+        assert payload.get("deferred") is True, payload
+        operation_key = payload.get("operation")
+        assert operation_key, payload
+
+        expect(form.form).not_to_be_visible()
+        badge = editor.toolbar.locator("[data-role='document-ai-status']")
+        expect(badge).to_be_visible()
+        expect(badge).to_have_attribute("data-operation", operation_key)
+        expect(badge).to_contain_text("Generating text")
+        expect(badge.locator("[data-role='document-ai-cancel']")).to_be_visible()
+
+        # Reload mid-flight and confirm SSR data-document-ai-operation restores the badge.
+        page = page.reload()
+        editor = page.editor
+        expect(
+            user.locate("[data-widget='CollaborativeDocument']")
+        ).to_have_attribute(
+            "data-document-ai-operation", re.compile(re.escape(operation_key))
+        )
+        badge = editor.toolbar.locator("[data-role='document-ai-status']")
+        expect(badge).to_be_visible()
+        expect(badge).to_have_attribute("data-operation", operation_key)
+        expect(badge).to_contain_text("Generating text")
+        expect(badge.locator("[data-role='document-ai-cancel']")).to_be_visible()
+
+        # Complete the real deferred worker deterministically without calling live Gemini.
+        monkeypatch.setattr(
+            document_ai_adapter.ai_text,
+            "generate_ai_text",
+            lambda *_args, **_kwargs: generated_text,
+        )
+        with web_app.test_request_context("/"):
+            result = DeferredJobs.run(operation_key)
+        assert result.success, result.error
+
+        # Live editor content updates via polling/sync without a manual reload.
+        expect(editor.text_entry).to_contain_text(initial_text, timeout=25_000)
+        expect(editor.text_entry).to_contain_text(generated_text, timeout=25_000)
+        expect(badge).to_be_hidden(timeout=10_000)
+
+        # Second reload confirms durable persistence and cleared active operation state.
+        page = page.reload()
+        editor = page.editor
+        expect(editor.text_entry).to_contain_text(initial_text)
+        expect(editor.text_entry).to_contain_text(generated_text)
+        expect(
+            editor.toolbar.locator("[data-role='document-ai-status']")
+        ).to_be_hidden()
+        expect(
+            user.locate("[data-widget='CollaborativeDocument']")
+        ).not_to_have_attribute(
+            "data-document-ai-operation", re.compile(re.escape(operation_key))
+        )
+    finally:
+        _cleanup_document_ai(page.key, operation_key)
+
+
+# @template pages/document.html::document_tab
+def test_document_ai_failure_dismiss_escape_and_clear_selection_context(
+    get_admin, monkeypatch
+):
+    user = get_admin()
+    token = uuid4().hex[:8]
+    page = _create_document_ai_page(user, "Document AI Failure Dismiss")
+    operation_key = None
+    initial_text = f"Original untouched prose {token}"
+    failure_message = f"Synthetic document AI worker failure {token}."
+
+    try:
+        user.go(page)
+        editor = page.editor
+        editor.clear_text()
+        editor.type_text(initial_text)
+        editor.wait_for_render()
+        editor.blur()
+        expect(editor.text_entry).to_have_text(initial_text)
+
+        # Verify selection context capture, clear-selection-context, and Escape close.
+        editor.select_text()
+        form = EditorGenerateText(editor)
+        selection_context = form.form.locator("[data-role='selection-context']")
+        selection_highlight = editor.text_entry.locator(
+            "[data-role='selection-highlight']"
+        )
+        expect(selection_context).to_be_visible()
+        expect(form.form.locator("input[name='selected_text']")).to_have_value(
+            initial_text
+        )
+        expect(selection_highlight).to_have_text(initial_text)
+        expect(
+            form.form.locator('input[name="mode"][value="replace"]')
+        ).to_be_checked()
+
+        form.form.locator("[data-role='clear-selection-context']").click()
+        expect(selection_context).to_be_hidden()
+        expect(form.form.locator("input[name='selected_text']")).to_have_value("")
+        expect(selection_highlight).to_have_count(0)
+        expect(
+            form.form.locator('input[name="mode"][value="append"]')
+        ).to_be_checked()
+        prompt_input = form.form.locator(EditorGenerateText.TEXT_AREA)
+        expect(prompt_input).to_be_focused()
+
+        prompt_input.press("Escape")
+        expect(form.form).not_to_be_visible()
+        expect(editor.text_entry).to_be_focused()
+
+        # Queue a real deferred document AI job and fail it deterministically.
+        generate_path = f"/assets/{page.key}/document/generate"
+        form = EditorGenerateText(editor)
+        form.set_mode(EditorGenerateTextMode.APPEND_TO_DOCUMENT)
+        form.fill_prompt("Trigger a deterministic deferred worker failure")
+        with expect_successful_response(
+            user.page, method="POST", path=generate_path
+        ) as started:
+            form.submit()
+
+        payload = started.value.json()
+        assert payload.get("deferred") is True, payload
+        operation_key = payload.get("operation")
+        assert operation_key, payload
+
+        badge = editor.toolbar.locator("[data-role='document-ai-status']")
+        expect(badge).to_be_visible()
+        expect(badge).to_contain_text("Generating text")
+
+        def fail_generate_text(*_args, **_kwargs):
+            raise exceptions.ValidationError(failure_message)
+
+        monkeypatch.setattr(
+            document_ai_adapter.ai_text,
+            "generate_ai_text",
+            fail_generate_text,
+        )
+        with web_app.test_request_context("/"):
+            result = DeferredJobs.run(operation_key)
+        assert not result.success
+
+        expect(badge).to_be_visible(timeout=25_000)
+        expect(badge).to_have_attribute(
+            "data-operation-status", "failed", timeout=25_000
+        )
+        expect(badge.locator("[data-role='document-ai-label']")).to_have_text(
+            "AI text failed"
+        )
+        expect(badge.locator("[data-role='document-ai-error']")).to_contain_text(
+            failure_message
+        )
+        dismiss_btn = badge.locator("[data-role='document-ai-dismiss']")
+        expect(dismiss_btn).to_be_visible()
+
+        dismiss_btn.click()
+        expect(badge).to_be_hidden()
+        expect(editor.text_entry).to_have_text(initial_text)
+
+        page = page.reload()
+        editor = page.editor
+        expect(editor.text_entry).to_have_text(initial_text)
+        expect(
+            editor.toolbar.locator("[data-role='document-ai-status']")
+        ).to_be_hidden()
+    finally:
+        _cleanup_document_ai(page.key, operation_key)

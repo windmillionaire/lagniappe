@@ -27,7 +27,7 @@ from testing.elements import (
     SpinnerButtons,
     Tabs,
 )
-from testing.utility.network import browser_fetch
+from testing.utility.network import browser_fetch, expect_successful_response
 from testing.utility.user_settings import (
     go_to_my_page,
     open_user_settings,
@@ -742,3 +742,111 @@ def test_user_settings_submit_preserves_attached_form_and_categories(get_admin, 
     updated_submission[0].submission_value = f"PageInfo still saves {suffix}"
     user_page.set_submission(updated_submission)
     user_page.submit_and_verify_submission(updated_submission)
+
+
+# @template pages/info.html::user_settings
+def test_user_settings_self_service_display_name_auto_execute_and_api_key_copy(
+    get_admin,
+    get_user,
+):
+    owner = get_admin()
+    suffix = uuid4().hex
+    user = get_user(
+        UserDefinition(
+            name=f"Self Service Initial {suffix[:8]}",
+            email=f"self-service-{suffix}@example.test",
+            ai_access=AI.ASK,
+        ),
+        creator=owner,
+    )
+    user.go(SitePages.HOME)
+    go_to_my_page(user)
+
+    user_page = Page(user=user, definition=user.definition)
+    user_page.entity = user.entity.page
+    settings_panel = open_user_settings(user, user_page)
+
+    updated_name = f"Self Service Renamed {suffix[:8]}"
+    name_input = settings_panel.locator("input[name='name']")
+    expect(name_input).to_be_visible()
+    name_input.fill(updated_name)
+
+    auto_execute_available = site_auto_execute_enabled()
+    expected_auto_execute = None
+    if auto_execute_available:
+        auto_execute = settings_panel.locator("input[name='allow_auto_execute']")
+        expect(auto_execute).to_be_visible()
+        expected_auto_execute = not auto_execute.is_checked()
+        auto_execute.set_checked(expected_auto_execute)
+
+    with expect_successful_response(
+        user.page,
+        method="PUT",
+        path=f"/pages/{user.entity.page.urlsafe_key}/update",
+    ):
+        SpinnerButtons.UPDATE.click(settings_panel)
+    assert SpinnerButtons.UPDATE_SUCCESS.successful(settings_panel)
+
+    saved_user = Entities.USER.load(user.email)
+    assert saved_user.name == updated_name
+    if auto_execute_available:
+        assert saved_user.allow_auto_execute is expected_auto_execute
+
+    user_page.reload()
+    expect(user.page).to_have_title(re.compile(re.escape(updated_name)))
+    expect(user.locate(Page.PAGE_TITLE)).to_contain_text(updated_name)
+
+    settings_panel = open_user_settings(user, user_page)
+    expect(settings_panel.locator("input[name='name']")).to_have_value(updated_name)
+    if auto_execute_available:
+        reloaded_auto_execute = settings_panel.locator(
+            "input[name='allow_auto_execute']"
+        )
+        if expected_auto_execute:
+            expect(reloaded_auto_execute).to_be_checked()
+        else:
+            expect(reloaded_auto_execute).not_to_be_checked()
+
+    api_key_settings = settings_panel.locator("[data-role='api-key-settings']")
+    expect(api_key_settings).to_be_visible()
+    expect(api_key_settings.locator("[data-role='api-key-status']")).to_have_text(
+        "No active API key."
+    )
+
+    issue = api_key_settings.locator("[data-action='issue-api-key']")
+    revoke = api_key_settings.locator("[data-action='revoke-api-key']")
+    secret = api_key_settings.locator("[data-role='api-key-secret']")
+    value = api_key_settings.locator("[data-role='api-key-value']")
+    copy_button = api_key_settings.locator("[data-role='manual-command-copy']")
+
+    with expect_successful_response(
+        user.page,
+        method="POST",
+        path="/users/me/api-key",
+    ):
+        issue.click()
+
+    expect(secret).to_be_visible()
+    expect(value).not_to_be_empty()
+    issued_token = value.text_content()
+
+    expect(copy_button).to_be_visible()
+    expect(copy_button).to_have_attribute("aria-label", "Copy API key")
+    copy_button.click()
+    expect(copy_button).to_have_text("Copied!")
+    expect(copy_button).to_have_attribute("aria-label", "Command copied")
+    assert (
+        user.page.evaluate("() => navigator.clipboard.readText()") == issued_token
+    )
+
+    modal = Modal(user.page).open(revoke)
+    with expect_successful_response(
+        user.page,
+        method="DELETE",
+        path="/users/me/api-key",
+    ):
+        modal.click("Revoke API key")
+    expect(api_key_settings.locator("[data-role='api-key-status']")).to_have_text(
+        "No active API key."
+    )
+    expect(revoke).to_be_hidden()

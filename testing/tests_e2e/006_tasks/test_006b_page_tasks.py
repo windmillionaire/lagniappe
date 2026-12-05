@@ -48,7 +48,7 @@ from testing.elements import (
 )
 from testing.resources import Page
 from testing.resources.task import Task
-from testing.utility.network import expect_successful_response
+from testing.utility.network import expect_successful_response, scoped_browser_route
 
 
 SIGNATURE_FIELD_ID = "task-signature-field"
@@ -95,7 +95,11 @@ def _create_isolated_task(user, name, *, description=""):
     entity.save()
     task = Task(
         user=user,
-        definition=TaskDefinition(name=entity.name, description=description),
+        definition=TaskDefinition(
+            name=entity.name,
+            origin=Pages.test_create_page_task,
+            description=description,
+        ),
     )
     task.entity = entity
     return page, task
@@ -948,3 +952,115 @@ def test_create_page_task_with_file(get_admin, get_user):
     expect(task.element.locator("[data-role='task-chips']")).not_to_contain_text(
         filename
     )
+
+
+# @template controls.html::task_save
+# @template pages/tasks.html::task
+# @template pages/tasks.html::task_details
+# @template pages/tasks.html::task_form
+def test_task_chip_combobox_nested_escape_and_collapsed_save_422_recovery(
+    get_admin, browser_failures
+):
+    user = get_admin()
+    page, task = _create_isolated_task(
+        user,
+        "Task Combobox Escape Save",
+        description="Guard nested Escape and collapsed save recovery.",
+    )
+    form = Forms.test_task_history_form.get(user)
+    try:
+        user.go(task)
+
+        # Guards B3: nested Escape closes the body-portaled combobox listbox first,
+        # keeping the chip drawer open until a second Escape closes the drawer.
+        drawer = task.open_chip("form")
+        combobox = drawer.locator("input[role='combobox']")
+        expect(combobox).to_be_visible()
+        expect(combobox).to_have_attribute("id", re.compile(r".+"))
+        combobox.fill(form.definition.name)
+        panel = _combobox_listbox(user.page, combobox)
+        expect(panel).to_be_visible()
+        expect(panel).to_contain_text(form.definition.name)
+
+        combobox.press("Escape")
+        expect(panel).to_be_hidden()
+        expect(drawer).to_be_visible()
+        expect(combobox).to_be_focused()
+        expect(task.element).to_have_attribute("data-chip-open", "true")
+
+        combobox.press("Escape")
+        expect(drawer).to_be_hidden()
+        expect(task.element).not_to_have_attribute("data-chip-open", "true")
+
+        # Attach form, edit a field, collapse the row, and verify 422 save recovery.
+        task.select_chip_option("form", form)
+        task_form = task.task_form
+        expect(task_form).to_be_visible()
+
+        updated_value = f"Recovered collapsed save {uuid4().hex[:8]}"
+        task_form.locator("[name='input-textab12']").fill(updated_value)
+        user.page.keyboard.press("Tab")
+
+        task.element.locator("[data-role='controls'] [lp-control='close']").click()
+        expect(task_form).to_be_hidden()
+
+        save_toggle = task.element.locator("[data-role='save-toggle']")
+        expect(save_toggle).to_be_visible()
+        expect(save_toggle).to_have_attribute("data-saved", "false")
+        expect(save_toggle.get_by_text("Save", exact=True)).to_be_visible()
+
+        update_path = f"/tasks/{task.key}/update"
+        error_message = "Collapsed task save rejected; review before retrying."
+
+        def reject_save(route):
+            route.fulfill(
+                status=422,
+                content_type="text/plain",
+                body=error_message,
+            )
+
+        with (
+            scoped_browser_route(
+                user.page.context, f"**{update_path}", reject_save
+            ),
+            browser_failures.expect_http_error(
+                user, status=422, path=update_path
+            ),
+        ):
+            with user.page.expect_response(
+                lambda response: response.request.method == "PUT"
+                and response.url.endswith(update_path)
+            ) as rejected:
+                save_toggle.click()
+            assert rejected.value.status == 422
+
+            error_banner = task.element.locator("[data-role='error']:visible")
+            expect(error_banner).to_be_visible()
+            expect(error_banner).to_contain_text(error_message)
+            expect(save_toggle).to_be_visible()
+            expect(save_toggle).to_have_attribute("data-saved", "false")
+            expect(save_toggle.get_by_text("Save", exact=True)).to_be_visible()
+            expect(save_toggle).not_to_have_attribute("aria-busy", "true")
+
+        # Unrouted retry succeeds, shows Saved notice, auto-hides, and persists across reload.
+        with expect_successful_response(
+            user.page,
+            method="PUT",
+            path=update_path,
+            entity_key=task.key,
+        ):
+            save_toggle.click()
+
+        saved_notice = task.element.locator("[data-role='save-toggle']")
+        expect(saved_notice).to_have_attribute("data-saved", "true")
+        expect(saved_notice).to_be_visible()
+        expect(saved_notice.get_by_text("Saved", exact=True)).to_be_visible()
+        expect(saved_notice).to_be_hidden()
+
+        user.reload()
+        task.wait_for_load()
+        expect(task.task_form.locator("[name='input-textab12']")).to_have_value(
+            updated_value
+        )
+    finally:
+        _delete_entities(task, page)

@@ -2,6 +2,7 @@
 
 from io import BytesIO
 import json
+import re
 from uuid import uuid4
 
 import pytest
@@ -12,7 +13,9 @@ from lagniappe.core.definitions import AI, Fetch
 from lagniappe.core.entities import Entities
 from testing.definitions import SitePages
 from testing.definitions.user_definitions import UserDefinition
+from testing.elements import Modal
 from testing.resources import Report
+from testing.utility.network import expect_successful_response
 from testing.utility.polling import expect_poll_result
 
 pytestmark = pytest.mark.e2e
@@ -282,3 +285,158 @@ def test_bulk_report_delete_rechecks_ownership_and_validates_input(
     }
     for survivor in (foreign, ask, active):
         assert Entities.fetch_one(survivor.key, request=Fetch.root()) is not None
+
+
+# @template home/tools.html::report_list
+# @template home/tools.html::report_item
+# @template layouts/delete.html::delete_action
+def test_home_plans_pagination_filter_reset_and_bulk_delete_refill(
+    get_admin, get_user
+):
+    suffix = uuid4().hex[:8]
+    user = get_user(
+        UserDefinition(
+            name=f"Report pagination {suffix}",
+            email=f"report-pagination-{suffix}@example.test",
+            ai_access=AI.NONE,
+        ),
+        creator=get_admin(),
+    )
+    created_reports = []
+    try:
+        for index in range(12):
+            created_reports.append(
+                _report(
+                    user,
+                    tool="organize",
+                    status="complete",
+                    name=f"Executed plan {index + 1:02d} {suffix}",
+                )
+            )
+        for index in range(2):
+            created_reports.append(
+                _report(
+                    user,
+                    tool="create",
+                    status="ready",
+                    name=f"Active plan {index + 1:02d} {suffix}",
+                )
+            )
+        answer = _report(
+            user,
+            tool="answer",
+            status="complete",
+            name=f"Saved answer {suffix}",
+        )
+        created_reports.append(answer)
+
+        panel = _open_reports(user)
+        visible_items = panel.locator("li[lp-entity][data-kind='report']:not([hidden])")
+        next_button = panel.locator("[data-role='report-pagination'] button[lp-control='next']")
+        previous_button = panel.locator(
+            "[data-role='report-pagination'] button[lp-control='previous']"
+        )
+        clear_button = panel.locator("[data-role='delete-executed-reports']")
+
+        expect(panel).to_have_attribute("data-server-filtered", "true")
+        expect(_filter(panel, "active").locator("[data-role='report-count']")).to_have_text("2")
+        expect(_filter(panel, "executed").locator("[data-role='report-count']")).to_have_text("12")
+        expect(_filter(panel, "answers").locator("[data-role='report-count']")).to_have_text("1")
+        expect(visible_items).to_have_count(2)
+        expect(next_button).to_have_count(0)
+
+        # Switch to Executed: page 1 renders 10 items with pagination and page-scoped bulk delete.
+        with expect_successful_response(
+            user.page,
+            method="GET",
+            path="/l/get/tools",
+            query={"filters": "executed"},
+        ):
+            _filter(panel, "executed").click()
+
+        expect(_filter_radio(panel, "executed")).to_be_checked()
+        expect(visible_items).to_have_count(10)
+        expect(next_button).to_be_visible()
+        expect(next_button).to_have_attribute("data-route", re.compile(r"cursor=10"))
+        expect(next_button).to_have_attribute("data-route", re.compile(r"filters=executed"))
+        expect(previous_button).to_have_count(0)
+        expect(clear_button).to_be_visible()
+        expect(clear_button).to_contain_text("Delete executed proposals on this page")
+
+        # Advance to page 2 (remaining 2 executed proposals).
+        with expect_successful_response(
+            user.page,
+            method="GET",
+            path="/l/get/tools",
+            query={"cursor": "10", "filters": "executed"},
+        ):
+            next_button.click()
+
+        expect(visible_items).to_have_count(2)
+        expect(previous_button).to_be_visible()
+        expect(next_button).to_have_count(0)
+
+        # Switching filter tabs resets pagination back to page 1.
+        with expect_successful_response(
+            user.page,
+            method="GET",
+            path="/l/get/tools",
+            query={"filters": "answers"},
+        ):
+            _filter(panel, "answers").click()
+
+        expect(_filter_radio(panel, "answers")).to_be_checked()
+        expect(visible_items).to_have_count(1)
+        expect(panel.get_by_role("link", name=answer.name)).to_be_visible()
+
+        with expect_successful_response(
+            user.page,
+            method="GET",
+            path="/l/get/tools",
+            query={"filters": "executed"},
+        ):
+            _filter(panel, "executed").click()
+
+        expect(_filter_radio(panel, "executed")).to_be_checked()
+        expect(visible_items).to_have_count(10)
+        expect(next_button).to_be_visible()
+        expect(previous_button).to_have_count(0)
+
+        # Bulk delete the 10 executed proposals on page 1 and verify clean refill of the remaining 2.
+        clear_button.click()
+        modal = Modal(user.page)
+        expect(modal.element).to_be_visible()
+        expect(modal.element).to_contain_text("Delete 10 executed proposals?")
+        confirm = modal.element.get_by_role(
+            "button", name="Delete 10 proposals", exact=True
+        )
+        expect(confirm).to_be_visible()
+
+        with (
+            expect_successful_response(
+                user.page,
+                method="GET",
+                path="/l/get/tools",
+                query={"filters": "executed"},
+            ),
+            expect_successful_response(
+                user.page,
+                method="DELETE",
+                path="/tools/reports/executed",
+            ) as delete_response,
+        ):
+            confirm.click()
+
+        assert len(delete_response.value.json()["deleted"]) == 10
+        expect(modal.element).to_be_hidden()
+        expect(visible_items).to_have_count(2)
+        expect(panel.locator("[data-role='report-empty']")).to_be_hidden()
+        expect(_filter(panel, "executed").locator("[data-role='report-count']")).to_have_text("2")
+        expect(panel.locator("[data-role='report-pagination']")).to_have_count(0)
+        expect(clear_button).to_be_visible()
+        expect(clear_button).to_contain_text("Delete all executed proposals")
+    finally:
+        for report in created_reports:
+            saved = Entities.fetch_one(report.key, request=Fetch.direct())
+            if saved is not None:
+                Entities.delete(saved)

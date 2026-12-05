@@ -1,8 +1,16 @@
+from dataclasses import replace
+from uuid import uuid4
+
 from playwright.sync_api import expect
 
-from testing.definitions import SitePages, Tasks, Users
-from testing.elements import Badges
+from lagniappe.core.definitions import Fetch, FetchReason
+from lagniappe.core.entities import Entities
+from testing.definitions import Pages, SitePages, Tasks, Users
+from testing.definitions.task_definitions import TaskDefinition
+from testing.elements import Badges, PostponeDropdown
+from testing.resources import Page, Task
 from testing.utility.local_time import (
+    local_date_iso,
     local_date_plus_days_iso,
 )
 from testing.utility.network import expect_successful_response
@@ -201,3 +209,100 @@ def test_page_task_add_recurring(get_admin, get_user):
     expect(task.element.locator(SCHEDULE_BADGE)).to_contain_text(
         "2 weeks after completion"
     )
+
+
+# @template pages/tasks.html::task_details
+# @template home/tasks.html::task
+def test_task_chip_drawer_nested_escape_and_postpone_submenu_reset(get_admin):
+    user = get_admin()
+    token = uuid4().hex[:8]
+    page = Page(
+        user=user,
+        definition=replace(
+            Pages.test_create_page_task.value.definition,
+            name=f"Task Nested Escape Page {token}",
+        ),
+    ).create()
+    user_page = Entities.fetch_one(
+        user.entity.properties.page.key, request=Fetch.direct()
+    )
+    task_entity = Entities.TASK.create(
+        {
+            "name": f"Task Nested Escape {token}",
+            "page": page.entity,
+            "assigned_to": user_page,
+            "due_date": local_date_iso(),
+        }
+    )
+    task_entity = Entities.fetch_one(
+        task_entity,
+        request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
+    )
+    task_entity.save()
+    task = Task(
+        user=user,
+        definition=TaskDefinition(
+            name=task_entity.name, origin=Pages.test_create_page_task
+        ),
+    )
+    task.entity = task_entity
+
+    try:
+        user.go(task)
+        drawer = _open_schedule_drawer(task)
+        expect(task.element).to_have_attribute("data-chip-open", "true")
+
+        # Open DatePicker inside the schedule chip drawer.
+        dp_trigger = drawer.locator(
+            "[data-role='due-date'] [data-role='date-picker-trigger']"
+        )
+        expect(dp_trigger).to_be_visible()
+        dp_trigger.click()
+        popover = user.page.locator("[data-role='date-picker-popover']")
+        expect(popover).to_be_visible()
+        expect(dp_trigger).to_have_attribute("aria-expanded", "true")
+
+        # Escape #1 closes DatePicker and returns focus to trigger while drawer stays open.
+        user.page.keyboard.press("Escape")
+        expect(popover).to_have_count(0)
+        expect(dp_trigger).to_have_attribute("aria-expanded", "false")
+        expect(dp_trigger).to_be_focused()
+        expect(drawer).to_be_visible()
+        expect(task.element).to_have_attribute("data-chip-open", "true")
+
+        # Escape #2 closes the schedule chip drawer.
+        user.page.keyboard.press("Escape")
+        expect(drawer).to_be_hidden()
+        expect(task.element).not_to_have_attribute("data-chip-open", "true")
+
+        # On Home, open PostponeDropdown -> Next Week submenu, press Escape, and verify reset.
+        home = user.go(SitePages.HOME)
+        task_item = home.task_list.get_item(task)
+        expect(task_item).to_be_visible()
+
+        _dropdown, panel = PostponeDropdown.open_next_week(task_item)
+        expect(panel.get_by_role("option", name="Back", exact=True)).to_be_visible()
+        expect(panel.get_by_role("option", name="Tomorrow", exact=True)).to_have_count(
+            0
+        )
+
+        user.page.keyboard.press("Escape")
+        expect(panel).to_be_hidden()
+
+        _dropdown, panel = PostponeDropdown.open(task_item)
+        expect(panel.get_by_role("option", name="Back", exact=True)).to_have_count(0)
+        expect(panel.get_by_role("option", name="Tomorrow", exact=True)).to_be_visible()
+        expect(
+            panel.get_by_role("option", name="Next Week…", exact=True)
+        ).to_be_visible()
+        expect(
+            panel.get_by_role("option", name="No Due Date", exact=True)
+        ).to_be_visible()
+
+        user.page.keyboard.press("Escape")
+        expect(panel).to_be_hidden()
+    finally:
+        for key in (task.key, page.key):
+            saved = Entities.fetch_one(key, request=Fetch.direct())
+            if saved is not None:
+                Entities.delete(saved)

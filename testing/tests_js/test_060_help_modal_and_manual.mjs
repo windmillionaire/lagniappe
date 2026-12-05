@@ -513,3 +513,74 @@ test("test_shell_view_routes_help_button_click_to_help_modal", async (t) => {
 	assert.deepEqual(inits, ["analytics"]);
 	view.destroy();
 });
+
+test("test_modal_restores_focus_after_async_disable_and_resolves_menu_trigger", async (t) => {
+	createBrowser(t, {
+		url: "https://lagniappe.test/pages/page-1",
+		html: `
+			<main>
+				<button id="help-btn" type="button" lp-help="analytics">Help</button>
+				<div lp-menu>
+					<button id="menu-trigger" type="button" data-role="menu-trigger">Page actions</button>
+					<div data-role="menu-items">
+						<button id="menu-delete" type="button" lp-key="page-1">Delete</button>
+					</div>
+				</div>
+			</main>
+		`,
+	});
+
+	const modalHtml = (id) =>
+		parseDocument(
+			`<div id="modal"><div id="modal-content" role="dialog"><button id="close-${id}" lp-control="close">Close</button></div></div>`,
+		);
+
+	const { Modal } = await esmock.strict("../../src/script/shared/modal.ts", {
+		"../../src/script/generated/styles.mjs": {
+			STYLES: {
+				modal: { wrapper: "", content: "", header: "" },
+				button: { close: "" },
+			},
+		},
+		"../../src/script/shared/endpoints.ts": {
+			ENDPOINTS: { delete: () => "/delete", help: () => "/help" },
+		},
+		"../../src/script/shared/errors.ts": {
+			captureError: (error) => {
+				throw error;
+			},
+		},
+		"../../src/script/shared/request.ts": {
+			request: {
+				get: async (route) => ({ html: modalHtml(route.slice(1)) }),
+			},
+		},
+		"../../src/script/shared/transitions.ts": {
+			withTransition: async (callback) => {
+				callback();
+				return true;
+			},
+		},
+	});
+
+	// Async load disables the trigger while fetching; focus must still return to it on close.
+	const helpBtn = document.querySelector("#help-btn");
+	helpBtn.focus();
+	const helpModal = new Modal({}, helpBtn);
+	await helpModal.load("/help");
+	assert.equal(helpBtn.disabled, false);
+	await helpModal.remove();
+	assert.equal(document.activeElement, helpBtn);
+
+	// A modal opened from an item inside [lp-menu] [data-role='menu-items'] returns focus to menu-trigger
+	// even after the menu collapses while the modal is open.
+	const menuTrigger = document.querySelector("#menu-trigger");
+	const menuItems = document.querySelector("[data-role='menu-items']");
+	const menuDelete = document.querySelector("#menu-delete");
+	menuDelete.focus();
+	const deleteModal = new Modal({}, menuDelete);
+	await deleteModal.load("/delete");
+	menuItems.hidden = true;
+	await deleteModal.remove();
+	assert.equal(document.activeElement, menuTrigger);
+});

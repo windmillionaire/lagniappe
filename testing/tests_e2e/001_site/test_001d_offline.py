@@ -16,12 +16,14 @@ Related Files:
 """
 
 from contextlib import ExitStack, contextmanager
+import re
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 import pytest
 
 from testing.definitions import Projects, SitePages
+from testing.elements import Modal
 from testing.utility.network import (
     expect_successful_response,
     scoped_browser_route,
@@ -391,3 +393,73 @@ def test_upstream_unavailable_preserves_current_form_state(
     # The current form remains live after the unavailable result.
     search.fill(f"{entered} still editable")
     expect(search).to_have_value(f"{entered} still editable")
+
+
+def test_offline_modal_opens_from_button_and_dismisses_with_focus_return(
+    get_admin,
+    browser_failures,
+):
+    """Clicking the offline indicator opens an accessible modal and restores focus."""
+    user = get_admin()
+    user.go(SitePages.HOME)
+
+    # Wait until the active Service Worker finishes precaching modal.js so the
+    # lazy OfflineModal import succeeds while the browser context is offline.
+    user.page.wait_for_function(
+        """async () => {
+            if (!navigator.serviceWorker?.controller) return false;
+            await navigator.serviceWorker.ready;
+            const names = await caches.keys();
+            for (const name of names) {
+                if (!name.startsWith("static-cache")) continue;
+                const cache = await caches.open(name);
+                const keys = await cache.keys();
+                if (keys.some((req) => new URL(req.url).pathname === "/chunks/modal.js")) {
+                    return true;
+                }
+            }
+            return false;
+        }""",
+        timeout=30000,
+    )
+
+    indicator = user.locate(f"button{OFFLINE_INDICATOR}")
+    expect(indicator).to_be_hidden()
+
+    try:
+        with (
+            _allow_home_offline_background_requests(browser_failures, user),
+            browser_failures.expect_offline(user, max_ping_count=3),
+        ):
+            user.offline = True
+            expect(indicator).to_be_visible()
+
+            modal = Modal(user.page)
+            modal.open(indicator)
+            expect(modal.element).to_have_attribute("role", "dialog")
+            expect(modal.element).to_have_attribute("aria-modal", "true")
+            expect(
+                modal.element.get_by_role("heading", name="Offline", exact=True)
+            ).to_be_visible()
+            expect(modal.element).to_contain_text("Cached pages remain available")
+            expect(modal.element).to_contain_text(
+                "saved locally and sync when you reconnect"
+            )
+            expect(modal.element).not_to_contain_text(
+                re.compile(r"read[- ]only", re.IGNORECASE)
+            )
+            expect(user.locate("body > main")).to_have_attribute("inert", "")
+
+            modal.dismiss_escape()
+            expect(user.locate("body > main")).not_to_have_attribute("inert", "")
+            expect(indicator).to_be_focused()
+
+            modal.open(indicator)
+            modal.close()
+            expect(user.locate("body > main")).not_to_have_attribute("inert", "")
+            expect(indicator).to_be_focused()
+    finally:
+        user.offline = False
+
+    expect(indicator).to_be_hidden()
+

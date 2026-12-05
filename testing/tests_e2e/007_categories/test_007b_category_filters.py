@@ -1,14 +1,18 @@
 from dataclasses import replace
 import re
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from playwright.sync_api import expect
 import pytest
 
+from lagniappe.core.definitions import Fetch
+from lagniappe.core.entities import Entities
 from testing.definitions import Categories, Forms, Pages, Users
 from testing.resources import Page
-from testing.elements import FormElements, FormSelect, SpinnerButtons, Table
+from testing.elements import FormElements, FormSelect, Select, SpinnerButtons, Table
 from testing.elements.filters import CategoryFilterConditions, Filters
+from testing.utility.network import expect_successful_response
 from testing.utility.polling import expect_poll_result
 from testing.utility.reconnect import expect_reconnect_refresh
 
@@ -394,3 +398,111 @@ def test_category_saved_filter_save_and_run(get_admin, browser_failures):
         user.offline = False
 
     expect(refreshed_row).to_be_visible()
+
+
+# @template categories/index.html::view
+def test_category_filter_bar_nested_escape_zero_rtt_clear_and_saved_apply(get_admin):
+    user = get_admin()
+    category, matching_page, excluded_page, _, extra_category = _category_filter_context(
+        user
+    )
+    user.go(category)
+
+    filters = Filters(user, category)
+    table_body = filters.results_table.locator("tbody")
+    expect(table_body).to_have_attribute("loaded", "")
+    matching_row = table_body.locator(f"tr[data-key='{matching_page.key}']")
+    excluded_row = table_body.locator(f"tr[data-key='{excluded_page.key}']")
+    expect(matching_row).to_be_visible()
+    expect(excluded_row).to_be_visible()
+
+    # Nested Escape #1: DatePicker inside add-popover closes first; second Escape closes popover and restores trigger focus.
+    filters.set_condition(CategoryFilterConditions.MODIFIED)
+    expect(filters.add_trigger).to_have_attribute("aria-expanded", "true")
+    date_trigger = filters.add_popover.locator("[data-role='date-picker-trigger']").first
+    expect(date_trigger).to_be_visible()
+    date_trigger.click()
+    date_popover = user.page.locator("[data-role='date-picker-popover']")
+    expect(date_popover).to_be_visible()
+
+    user.page.keyboard.press("Escape")
+    expect(date_popover).to_have_count(0)
+    expect(filters.add_popover).to_be_visible()
+
+    user.page.keyboard.press("Escape")
+    expect(filters.add_popover).to_be_hidden()
+    expect(filters.add_trigger).to_have_attribute("aria-expanded", "false")
+    expect(filters.add_trigger).to_be_focused()
+
+    # Nested Escape #2: FacetsBox listbox inside add-popover closes first; second Escape closes popover and restores focus.
+    filters.set_condition(CategoryFilterConditions.CATEGORY)
+    category_select = Select(filters.options.locator("[lp-select]"))
+    category_select.input.fill(extra_category.definition.name)
+    expect(category_select.panel).to_be_visible()
+
+    user.page.keyboard.press("Escape")
+    expect(category_select.panel).to_be_hidden()
+    expect(filters.add_popover).to_be_visible()
+
+    user.page.keyboard.press("Escape")
+    expect(filters.add_popover).to_be_hidden()
+    expect(filters.add_trigger).to_have_attribute("aria-expanded", "false")
+    expect(filters.add_trigger).to_be_focused()
+
+    # 0-RTT Clear All restores unfiltered category rows with zero /rows network requests.
+    filters.set_condition(CategoryFilterConditions.NAME)
+    filters.name_contains("Urgent").add_filter()
+    _expect_result_includes_excludes(filters.run(), matching_page, excluded_page)
+
+    rows_requests = []
+
+    def track_rows_requests(req):
+        if urlsplit(req.url).path.endswith("/rows"):
+            rows_requests.append(req.url)
+
+    user.page.on("request", track_rows_requests)
+    try:
+        filters.reset()
+        expect(filters.badges.locator(".lp-badge")).to_have_count(0)
+        expect(matching_row).to_be_visible()
+        expect(excluded_row).to_be_visible()
+    finally:
+        user.page.remove_listener("request", track_rows_requests)
+    assert rows_requests == []
+
+    # Save a filter, clear active chips, then apply it from the saved-filters popover.
+    saved_filter_key = None
+    try:
+        filters.set_condition(CategoryFilterConditions.DESCRIPTION)
+        filters.text("contains", "permit", field="description").add_filter()
+        _expect_result_includes_excludes(filters.run(), matching_page, excluded_page)
+
+        saved_filter = filters.save_filter()
+        saved_filter_key = saved_filter["key"]
+        expect(filters.save_button).to_be_disabled()
+        expect(filters.save_button).to_contain_text("Saved")
+
+        filters.reset()
+        expect(matching_row).to_be_visible()
+        expect(excluded_row).to_be_visible()
+
+        saved_popover = filters.open_saved_popover(expect_fetch=True)
+        apply_btn = saved_popover.locator(
+            "button:not([data-role='saved-delete'])"
+        ).filter(has_text="permit").first
+        expect(apply_btn).to_be_visible()
+        with expect_successful_response(
+            user.page, method="GET", path=f"/filters/{category.key}/test"
+        ):
+            apply_btn.click()
+
+        expect(saved_popover).to_be_hidden()
+        expect(filters.badges).to_contain_text("permit")
+        expect(filters.save_button).to_be_disabled()
+        expect(filters.save_button).to_contain_text("Saved")
+        _expect_result_includes_excludes(filters.run(), matching_page, excluded_page)
+    finally:
+        if saved_filter_key is not None:
+            saved = Entities.fetch_one(saved_filter_key, request=Fetch.direct())
+            if saved is not None:
+                Entities.delete(saved)

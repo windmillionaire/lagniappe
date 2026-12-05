@@ -20,7 +20,7 @@ from lagniappe.core.tools.ai.reporting.schema_updates import prepare_schema_upda
 from lagniappe.web import app
 from testing.definitions import SitePages, Uploads
 from testing.definitions.user_definitions import UserDefinition
-from testing.elements import List, Modal
+from testing.elements import List, MobileNav, Modal
 from testing.resources import Report
 from testing.utility.network import browser_fetch, expect_successful_response
 
@@ -1813,3 +1813,302 @@ def test_cancel_report_generation_restores_terminal_view(get_admin, get_user, re
             DeferredJobs.cancel(retry_job)
             Entities.delete(retry_job)
         Entities.delete(report, job)
+
+
+def _delete_direct(*keys):
+    for key in keys:
+        if not key:
+            continue
+        saved = Entities.fetch_one(key, request=Fetch.direct())
+        if saved is not None:
+            Entities.delete(saved)
+
+
+# @template tools/report.html::report_toggles
+# @template tools/report.html::mobile_nav
+def test_report_detail_tabs_memory_and_post_execute_result(get_admin):
+    user = get_admin()
+    owner = _owner(user)
+    suffix = _suffix()
+    three_tab_report = Entities.REPORT.create(
+        {
+            "parent": owner,
+            "user": owner,
+            "name": f"Tabbed Plan {suffix}",
+            "tool": "create",
+            "status": "complete",
+            "pending": False,
+            "summary": "Completed plan with answer and result.",
+            "proposal": {
+                "summary": "Create a follow-up task.",
+                "confidence": 1,
+                "answer_html": f"<p>Tabbed answer {suffix}.</p>",
+                "actions": [
+                    {
+                        "id": "task",
+                        "type": "create_task",
+                        "display_label": f"Follow up {suffix}",
+                        "data": {
+                            "name": f"Follow up {suffix}",
+                            "page": owner.page.urlsafe_key,
+                        },
+                    }
+                ],
+            },
+            "result": {
+                "ledger_version": report_ledger.REPORT_LEDGER_VERSION,
+                "status": "complete",
+                "actions": [
+                    {
+                        "id": "task",
+                        "type": "create_task",
+                        "status": "complete",
+                        "note": "Completed follow up.",
+                    }
+                ],
+            },
+        }
+    )
+    Entities.save(three_tab_report)
+
+    ready_report, task_name = _personal_task_report(user)
+    ready_proposal = deepcopy(ready_report.proposal)
+    ready_proposal["answer_html"] = f"<p>Pre-execution answer {suffix}.</p>"
+    ready_report.proposal = ready_proposal
+    Entities.save(ready_report)
+    created_task_key = None
+
+    try:
+        # Desktop tab switching and persistence across reload.
+        report_page = user.go(Report.for_entity(user, three_tab_report))
+        expect(user.locate(Report.RESULT_TAB)).to_be_visible()
+        expect(user.locate(Report.PLAN_TAB)).to_be_hidden()
+        expect(user.locate(Report.ANSWER_TAB)).to_be_hidden()
+
+        report_page.open_tab("plan")
+        expect(user.locate(Report.PLAN_TAB)).to_be_visible()
+        expect(user.locate(Report.RESULT_TAB)).to_be_hidden()
+        expect(user.locate(Report.ANSWER_TAB)).to_be_hidden()
+
+        user.page.reload()
+        report_page.initialize_view()
+        expect(user.locate(Report.PLAN_TAB)).to_be_visible()
+        expect(user.locate(Report.RESULT_TAB)).to_be_hidden()
+
+        report_page.open_tab("answer")
+        expect(user.locate(Report.ANSWER_TAB)).to_be_visible()
+        expect(user.locate(Report.ANSWER)).to_contain_text(f"Tabbed answer {suffix}.")
+        expect(user.locate(Report.PLAN_TAB)).to_be_hidden()
+
+        user.page.reload()
+        report_page.initialize_view()
+        expect(user.locate(Report.ANSWER_TAB)).to_be_visible()
+
+        # Mobile flipper switches tabs and persists selected tab across reload.
+        user.mobile = True
+        mobile_nav = MobileNav(user)
+        expect(mobile_nav.nav).to_be_visible()
+        mobile_nav.select_section("result")
+        expect(user.locate(Report.RESULT_TAB)).to_be_visible()
+        expect(user.locate(Report.ANSWER_TAB)).to_be_hidden()
+        expect(user.page.get_by_text("Work done.", exact=True)).to_be_visible()
+
+        user.page.reload()
+        report_page.initialize_view()
+        expect(user.locate(Report.RESULT_TAB)).to_be_visible()
+        expect(user.locate(Report.ANSWER_TAB)).to_be_hidden()
+
+        mobile_nav.select_section("plan")
+        expect(user.locate(Report.PLAN_TAB)).to_be_visible()
+        user.mobile = False
+
+        # Executing a ready proposal automatically lands on the Result tab.
+        ready_page = user.go(Report.for_entity(user, ready_report))
+        expect(user.locate(Report.PLAN_TAB)).to_be_visible()
+        expect(user.locate(Report.ANSWER_TAB)).to_be_hidden()
+
+        ready_page.open_tab("answer")
+        expect(user.locate(Report.ANSWER_TAB)).to_be_visible()
+        user.page.reload()
+        ready_page.initialize_view()
+        expect(user.locate(Report.ANSWER_TAB)).to_be_visible()
+
+        ready_page.open_tab("plan")
+        expect(ready_page.execute_button).to_be_visible()
+        ready_page.execute()
+
+        expect(user.locate(Report.VIEW)).to_have_attribute("data-default-tab", "result")
+        expect(user.locate(Report.RESULT_TAB)).to_be_visible()
+        expect(user.page.get_by_text("Work done.", exact=True)).to_be_visible()
+        expect(user.locate(Report.PLAN_TAB)).to_be_hidden()
+        expect(user.locate(Report.ANSWER_TAB)).to_be_hidden()
+
+        saved_ready = Entities.fetch_one(ready_report.key, request=Fetch.direct())
+        created_task_key = next(
+            (
+                action["entity"]["id"]
+                for action in (saved_ready.result or {}).get("actions", [])
+                if action.get("entity", {}).get("kind") == "task"
+            ),
+            None,
+        )
+        assert created_task_key is not None
+        assert Entities.fetch_one(created_task_key, request=Fetch.direct()).name == task_name
+    finally:
+        user.mobile = False
+        _delete_direct(created_task_key, three_tab_report.key, ready_report.key)
+
+
+# @template menus.html::title
+# @template menus.html::report_action
+# @template menus.html::delete
+def test_report_plan_actions_rename_and_delete_redirects(get_admin):
+    user = get_admin()
+    owner = _owner(user)
+    suffix = _suffix()
+    home_report = _needs_review_report(user)
+    original_name = home_report.name
+
+    automation = Entities.AUTOMATION.create(
+        user=owner,
+        name=f"Report Redirect Automation {suffix}",
+        prompt="Summarize notes.",
+        trigger="manual",
+        execution_mode="answer_only",
+        delivery={"notify": False, "email_self": False, "skip_if_empty": False},
+        enabled=True,
+    )
+    Entities.save(automation)
+    automation_report = Entities.REPORT.create(
+        {
+            "parent": automation,
+            "user": owner,
+            "name": f"Automation Run {suffix}",
+            "instructions": automation.prompt,
+            "origin": "automation",
+            "automation_manifest": {
+                "automation_key": automation.urlsafe_key,
+                "automation_name": automation.name,
+                "trigger_source": "manual",
+                "execution_mode": "answer_only",
+            },
+            "status": "complete",
+            "pending": False,
+            "summary": "Automation completed.",
+            "proposal": {
+                "summary": "Automation completed.",
+                "confidence": 1,
+                "answer_html": "<p>Automation run answer.</p>",
+                "actions": [],
+            },
+        }
+    )
+    Entities.save(automation_report)
+
+    def open_plan_actions():
+        trigger = user.page.get_by_role("button", name="Plan actions", exact=True)
+        expect(trigger).to_be_visible()
+        trigger.click()
+        menu = user.page.get_by_role("menu")
+        expect(menu).to_be_visible()
+        return menu
+
+    try:
+        report_page = user.go(Report.for_entity(user, home_report))
+        expect(report_page.title_element).to_have_text(original_name)
+
+        # Inline Rename: Escape cancels without mutating UI or Datastore.
+        menu = open_plan_actions()
+        menu.get_by_role("menuitem", name="Rename", exact=True).click()
+        rename_input = user.locate("input[aria-label='Plan name']")
+        expect(rename_input).to_be_visible()
+        expect(rename_input).to_be_focused()
+        rename_input.fill(f"Discarded Plan Name {suffix}")
+        rename_input.press("Escape")
+        expect(rename_input).to_have_count(0)
+        expect(report_page.title_element).to_have_text(original_name)
+        assert (
+            Entities.fetch_one(home_report.key, request=Fetch.direct()).name
+            == original_name
+        )
+
+        # Inline Rename: Enter persists across heading, document title, Datastore, and reload.
+        renamed = f"Renamed Saved Plan {suffix}"
+        menu = open_plan_actions()
+        menu.get_by_role("menuitem", name="Rename", exact=True).click()
+        rename_input = user.locate("input[aria-label='Plan name']")
+        expect(rename_input).to_be_visible()
+        rename_input.fill(renamed)
+        with expect_successful_response(
+            user.page,
+            method="POST",
+            path=f"/tools/reports/{home_report.urlsafe_key}/rename",
+        ):
+            rename_input.press("Enter")
+
+        expect(report_page.title_element).to_have_text(renamed)
+        expect(user.page).to_have_title(renamed)
+        assert (
+            Entities.fetch_one(home_report.key, request=Fetch.direct()).name == renamed
+        )
+
+        user.page.reload()
+        report_page.initialize_view()
+        expect(report_page.title_element).to_have_text(renamed)
+        expect(user.page).to_have_title(renamed)
+
+        # Delete via Modal: Escape and Cancel leave the report intact; Delete redirects to /.
+        modal = Modal(user.page)
+        menu = open_plan_actions()
+        menu.get_by_role("menuitem", name="Delete", exact=True).click()
+        expect(modal.element).to_be_visible()
+        modal.dismiss_escape()
+        assert Entities.fetch_one(home_report.key, request=Fetch.direct()) is not None
+
+        menu = open_plan_actions()
+        menu.get_by_role("menuitem", name="Delete", exact=True).click()
+        expect(modal.element).to_be_visible()
+        modal.close()
+        assert Entities.fetch_one(home_report.key, request=Fetch.direct()) is not None
+
+        menu = open_plan_actions()
+        menu.get_by_role("menuitem", name="Delete", exact=True).click()
+        expect(modal.element).to_be_visible()
+        with (
+            user.page.expect_navigation(),
+            expect_successful_response(
+                user.page,
+                method="DELETE",
+                path=f"/tools/reports/{home_report.urlsafe_key}",
+            ),
+        ):
+            modal.delete()
+
+        expect(user.page).to_have_url(re.compile(r"/$"))
+        expect(user.page).to_have_title("Home")
+        assert Entities.fetch_one(home_report.key, request=Fetch.direct()) is None
+
+        # Deleting an automation-backed run report redirects to /automations/<key>.
+        user.go(Report.for_entity(user, automation_report))
+        menu = open_plan_actions()
+        menu.get_by_role("menuitem", name="Delete", exact=True).click()
+        expect(modal.element).to_be_visible()
+        with (
+            user.page.expect_navigation(),
+            expect_successful_response(
+                user.page,
+                method="DELETE",
+                path=f"/tools/reports/{automation_report.urlsafe_key}",
+            ),
+        ):
+            modal.delete()
+
+        expect(user.page).to_have_url(
+            re.compile(rf"/automations/{re.escape(automation.urlsafe_key)}$")
+        )
+        expect(user.locate("[lp-view][data-kind='automation']")).to_have_attribute(
+            "initialized", "", timeout=15_000
+        )
+        assert Entities.fetch_one(automation_report.key, request=Fetch.direct()) is None
+    finally:
+        _delete_direct(home_report.key, automation_report.key, automation.key)

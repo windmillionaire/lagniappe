@@ -7,11 +7,13 @@ from playwright.sync_api import expect
 
 from config import SETTINGS
 from lagniappe import CONFIG
+from lagniappe.core.definitions import AI, Fetch
 from lagniappe.core.entities import Entities
 from lagniappe.core.tools.database import get as database_get
 from testing.definitions import SitePages, Users
 from testing.definitions.user_definitions import UserDefinition
-from testing.elements import Modal
+from testing.elements import Modal, Tabs
+from testing.resources import Page
 from testing.utility.network import browser_fetch
 from testing.utility.site_settings import (
     open_owner_site_settings,
@@ -19,6 +21,7 @@ from testing.utility.site_settings import (
     site_settings_section,
 )
 from testing.utility.user_cache import acknowledge_user_cache_invalidation
+from testing.utility.user_settings import open_user_settings
 
 pytestmark = pytest.mark.e2e
 
@@ -355,3 +358,130 @@ def test_owner_installation_access_distinguishes_handoff_from_provider_cleanup(
         "uses_installer": installer_controls_email,
     }
     assert "password" not in json.dumps(payload).casefold()
+
+
+# @template home/site_settings.html::site_settings
+# @template pages/info.html::user_settings
+def test_admin_cannot_demote_or_modify_another_admin_in_ui(
+    get_admin,
+    get_user,
+    browser_failures,
+):
+    owner = get_admin()
+    suffix = uuid4().hex
+    admin_actor = get_user(
+        UserDefinition(
+            name=f"Peer Admin Actor {suffix[:8]}",
+            email=f"peer-admin-actor-{suffix}@example.test",
+            ai_access=AI.ASK,
+        ),
+        creator=owner,
+    )
+    peer_admin = get_user(
+        UserDefinition(
+            name=f"Peer Admin Target {suffix[:8]}",
+            email=f"peer-admin-target-{suffix}@example.test",
+            ai_access=AI.ASK,
+        ),
+        creator=owner,
+    )
+
+    admin_actor_entity = Entities.fetch_one(
+        admin_actor.entity.key, request=Fetch.direct()
+    )
+    admin_actor_entity.is_admin = True
+    admin_actor_entity.save()
+    peer_admin_entity = Entities.fetch_one(
+        peer_admin.entity.key, request=Fetch.direct()
+    )
+    peer_admin_entity.is_admin = True
+    peer_admin_entity.save()
+
+    try:
+        acknowledge_user_cache_invalidation(admin_actor)
+        acknowledge_user_cache_invalidation(peer_admin)
+
+        # 1) On /admin, a non-owner Administrator sees the peer admin in the
+        # roster, has no promote/demote controls, and cannot demote via API.
+        admin_view = admin_actor.go(SitePages.ADMIN)
+        settings_panel = admin_actor.locate(admin_view.SITE_SETTINGS_FORM)
+        expect(settings_panel).to_be_visible()
+
+        section = open_site_settings_section(settings_panel, "administrators")
+        roster = section.locator("[data-role='administrator-list']")
+        expect(roster).to_contain_text(peer_admin.email)
+        expect(section.locator("[data-role='administrator-form']")).to_have_attribute(
+            "data-visible", "false"
+        )
+        expect(section.locator("[data-role='demote-administrator']")).to_have_count(0)
+
+        demote_path = f"/l/site-administrators/{peer_admin.entity.urlsafe_key}"
+        with browser_failures.expect_http_error(
+            admin_actor, status=403, path=demote_path
+        ):
+            demote_result = browser_fetch(admin_actor, demote_path, "DELETE")
+        assert demote_result["status"] == 403
+        assert (
+            Entities.fetch_one(peer_admin.entity.key, request=Fetch.direct()).is_admin
+            is True
+        )
+
+        # 2) Visiting the peer admin's User Settings hides management controls
+        # and direct update/delete requests return 403 without mutating state.
+        peer_page = Page(user=admin_actor, definition=peer_admin.definition)
+        peer_page.entity = peer_admin.entity.page
+        admin_actor.go(peer_page)
+        _ = Tabs(admin_actor).info
+
+        peer_settings = open_user_settings(admin_actor, peer_page)
+        expect(peer_settings).to_have_attribute("data-can-edit-name", "false")
+        expect(peer_settings).to_have_attribute("data-can-edit-email", "false")
+        expect(peer_settings).to_have_attribute("data-can-edit-groups", "false")
+        expect(peer_settings).to_have_attribute("data-can-edit-ai", "false")
+        expect(peer_settings.locator("input[name='email']")).to_have_attribute(
+            "readonly", ""
+        )
+        expect(peer_settings.locator("[data-role='user-groups']")).to_have_count(0)
+        expect(peer_settings.locator("input[name='ai_access']")).to_have_count(0)
+        expect(peer_settings.locator("fieldset[data-role='user-page']")).to_have_count(
+            0
+        )
+        expect(peer_settings.locator("[data-role='restrict-access']")).to_have_count(0)
+
+        update_path = f"/pages/{peer_admin.entity.page.urlsafe_key}/update"
+        with browser_failures.expect_http_error(
+            admin_actor, status=403, path=update_path
+        ):
+            forged_update = browser_fetch(
+                admin_actor,
+                update_path,
+                method="PUT",
+                data={
+                    "role": "user-settings",
+                    "name": f"Tampered Admin {suffix[:8]}",
+                    "ai_access": "NONE",
+                },
+            )
+        assert forged_update["status"] == 403
+
+        delete_path = f"/users/{peer_admin.entity.urlsafe_key}/delete"
+        with browser_failures.expect_http_error(
+            admin_actor, status=403, path=delete_path
+        ):
+            forged_delete = browser_fetch(admin_actor, delete_path, method="DELETE")
+        assert forged_delete["status"] == 403
+
+        persisted_peer = Entities.fetch_one(
+            peer_admin.entity.key, request=Fetch.direct()
+        )
+        assert persisted_peer is not None
+        assert persisted_peer.is_admin is True
+        assert persisted_peer.name == peer_admin.definition.name
+        assert persisted_peer.ai_access == AI.ASK.name
+    finally:
+        for managed_admin in (admin_actor, peer_admin):
+            saved = Entities.fetch_one(managed_admin.entity.key, request=Fetch.direct())
+            if saved and saved.is_admin:
+                saved.is_admin = False
+                saved.save()
+                acknowledge_user_cache_invalidation(managed_admin)

@@ -1269,3 +1269,119 @@ def test_combine_tasks_migrates_history_and_reconciles_task_delta(get_admin, get
             expect(history.get_by_role("link", name=attachment)).to_be_visible()
     finally:
         _delete_entities(*created, page_resource)
+
+
+# @template tasks/history.html::completion_history
+# @template tasks/history.html::history_pager
+# @template pages/tasks.html::task_history
+def test_task_history_paginates_beyond_ten_entries_and_columns_escape(get_admin):
+    user = get_admin()
+    token = uuid4().hex[:8]
+    page_resource = Page(
+        user=user,
+        definition=replace(
+            Pages.test_create_page_task.value.definition,
+            name=f"History Pagination Page {token}",
+        ),
+    ).create()
+    task = _create_combine_task(
+        user,
+        page_resource.entity,
+        f"History Pagination Task {token}",
+    )
+    extra_records = []
+    try:
+        base_time = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+        task.entity.description = "Completion entry 01"
+        task.entity.complete(user=user.entity)
+        task.entity.completed_on = base_time
+        task.entity.uncomplete()
+        task.entity.description = f"Active task after pagination seed {token}"
+        task.entity.save()
+
+        task_entity = Entities.fetch_one(
+            task.key,
+            request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
+        )
+        extra_records = [
+            Entities.TASK_HISTORY.create(
+                task_entity,
+                {
+                    "description": f"Completion entry {index:02d}",
+                    "completed_on": base_time + timedelta(minutes=index),
+                    "created": base_time + timedelta(minutes=index),
+                },
+            )
+            for index in range(2, 13)
+        ]
+        Entities.save(*extra_records)
+
+        user.go(task)
+        history = _open_history(task)
+
+        expect(history).to_contain_text("Showing 1–10 of 12 completions")
+        pager = history.locator("[data-role='history-pagination']")
+        expect(pager).to_be_visible()
+        expect(pager).to_contain_text("1 / 2")
+        prev_btn = pager.get_by_role("button", name="Previous history page")
+        next_btn = pager.get_by_role("button", name="Next history page")
+        expect(prev_btn).to_be_disabled()
+        expect(next_btn).to_be_enabled()
+        expect(history.locator("tbody > tr[lp-entity]")).to_have_count(10)
+        expect(history.locator("td[data-column='description']")).to_have_text(
+            [f"Completion entry {index:02d}" for index in range(12, 2, -1)]
+        )
+
+        # EmbeddedTableVisibility (Columns): Escape returns focus & syncs aria-expanded; outside click hides.
+        vis_toggle = history.locator("[data-role='embedded-table-visibility']")
+        columns_popover = history.locator("[data-role='columns-popover']")
+        expect(vis_toggle).to_have_attribute("aria-expanded", "false")
+
+        vis_toggle.click()
+        expect(columns_popover).to_be_visible()
+        expect(vis_toggle).to_have_attribute("aria-expanded", "true")
+        columns_popover.locator("input[type='checkbox']").first.focus()
+        user.page.keyboard.press("Escape")
+        expect(columns_popover).to_be_hidden()
+        expect(vis_toggle).to_have_attribute("aria-expanded", "false")
+        expect(vis_toggle).to_be_focused()
+
+        vis_toggle.click()
+        expect(columns_popover).to_be_visible()
+        expect(vis_toggle).to_have_attribute("aria-expanded", "true")
+        user.locate(Page.PAGE_TITLE).click()
+        expect(columns_popover).to_be_hidden()
+        expect(vis_toggle).to_have_attribute("aria-expanded", "false")
+
+        # Load page 2 via Next history page and verify remaining 2 entries render.
+        history_path = f"/tasks/{task.key}/history"
+        with expect_successful_response(
+            user.page, method="GET", path=history_path, query={"page": "2"}
+        ):
+            next_btn.click()
+
+        expect(history).to_contain_text("Showing 11–12 of 12 completions")
+        pager = history.locator("[data-role='history-pagination']")
+        expect(pager).to_contain_text("2 / 2")
+        expect(history.locator("tbody > tr[lp-entity]")).to_have_count(2)
+        expect(history.locator("td[data-column='description']")).to_have_text(
+            ["Completion entry 02", "Completion entry 01"]
+        )
+        expect(
+            pager.get_by_role("button", name="Next history page")
+        ).to_be_disabled()
+        prev_btn = pager.get_by_role("button", name="Previous history page")
+        expect(prev_btn).to_be_enabled()
+
+        # Return to page 1 and confirm the 10-entry slice renders cleanly again.
+        with expect_successful_response(
+            user.page, method="GET", path=history_path, query={"page": "1"}
+        ):
+            prev_btn.click()
+        expect(history).to_contain_text("Showing 1–10 of 12 completions")
+        expect(history.locator("[data-role='history-pagination']")).to_contain_text(
+            "1 / 2"
+        )
+        expect(history.locator("tbody > tr[lp-entity]")).to_have_count(10)
+    finally:
+        _delete_entities(task, *extra_records, page_resource)

@@ -457,3 +457,51 @@ def test_add_fields_to_form(get_admin, get_user):
     for field in schema:
         element = field.locate(builder.model)
         expect(element).to_be_visible()
+
+
+# @template forms/builder.html::header
+def test_builder_delete_modal_cancel_escape_backdrop_and_focus_return(get_admin):
+    user = get_admin()
+    form = Form(
+        user=user,
+        definition=FormDefinition(
+            name=f"Builder Delete Cancel {uuid4().hex[:8]}",
+            form_type="page",
+        ),
+    ).create()
+
+    try:
+        _ = form.builder
+        actions = user.page.get_by_role("button", name="Form actions", exact=True)
+        expect(actions).to_be_visible()
+
+        def open_delete_modal():
+            actions.click()
+            menu = user.page.get_by_role("menu", name="Form actions")
+            expect(menu).to_be_visible()
+            with expect_successful_response(
+                user.page, method="GET", path=f"/l/delete/{form.key}"
+            ):
+                menu.get_by_role("menuitem", name="Delete Form", exact=True).click()
+            modal = Modal(user.page)
+            expect(modal.element).to_be_visible()
+            expect(modal.element).to_contain_text(form.definition.name)
+            expect(modal.element.locator("[lp-control='close']")).to_be_focused()
+            return modal
+
+        # Cancel, Escape, and backdrop click each close the modal, return focus, and preserve the form.
+        for dismiss in (
+            lambda modal: modal.close(),
+            lambda modal: modal.dismiss_escape(),
+            lambda modal: modal.dismiss_backdrop(),
+        ):
+            modal = open_delete_modal()
+            dismiss(modal)
+            expect(actions).to_be_focused()
+            expect(user.locate(Builder.FORM_NAME)).to_have_text(form.definition.name)
+
+        assert Entities.fetch_one(form.key, request=Fetch.direct()) is not None
+    finally:
+        saved = Entities.fetch_one(form.key, request=Fetch.direct())
+        if saved is not None:
+            Entities.delete(saved)

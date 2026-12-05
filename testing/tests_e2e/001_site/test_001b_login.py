@@ -64,7 +64,9 @@ from lagniappe.core.tools.services import identity_platform
 from lagniappe.web import CSP, app
 
 from testing.definitions import SitePages, Users
+from testing.definitions.user_definitions import UserDefinition
 from testing.elements import Buttons, FormElements, Roles
+from testing.resources.core import SiteResource
 from testing.utility.network import (
     assert_lagniappe_error_response,
     expect_successful_response,
@@ -2184,3 +2186,135 @@ def test_login_auth_error_messages_are_user_safe(get_user, browser_failures):
     assert identity_calls["sign_in"][0]["email"] == email
     assert login_identity_calls[0]["email"] == email
     assert not identity_calls["unexpected"]
+
+
+# @template nav.html::nav_menu
+@pytest.mark.e2e_group("owner")
+def test_navbar_logout_purges_sw_cache_and_isolates_private_pages(
+    get_admin,
+    get_user,
+    browser_failures,
+):
+    """Signing out from the navbar clears cached private HTML and blocks subsequent access."""
+    _ensure_owner_initialized()
+    suffix = uuid4().hex[:8]
+    admin = get_admin()
+    private_title = f"Private Logout Page {suffix}"
+    secret_note = f"Private logout secret {suffix}"
+
+    user_a = get_user(
+        UserDefinition(
+            name=private_title,
+            email=f"logout-a-{suffix}@test.com",
+        ),
+        creator=admin,
+    )
+    user_b = get_user(
+        UserDefinition(
+            name=f"Other Logout User {suffix}",
+            email=f"logout-b-{suffix}@test.com",
+        ),
+        creator=admin,
+    )
+
+    page_key = user_a.entity.page.urlsafe_key
+    private_path = f"/pages/{page_key}"
+    private_url = _site_url(private_path)
+
+    user_a.go(SiteResource(url=private_path.lstrip("/"), user=user_a))
+    expect(user_a.locate("[lp-view]")).to_have_attribute("initialized", "")
+    expect(user_a.locate("[data-nav='view'] [data-role='title']")).to_have_text(
+        private_title
+    )
+
+    # Save private text onto User A's personal page, wait for SW control, and
+    # reload under SW control so response-cache stores the private page HTML.
+    user_a.page.get_by_role("button", name="Page actions", exact=True).click()
+    user_a.page.locator("[data-page-action='description']:visible").click()
+    description_editor = user_a.locate("[data-role='description-editor']")
+    description_input = description_editor.locator("textarea[name='description']")
+    expect(description_input).to_be_visible()
+    description_input.fill(secret_note)
+    with expect_successful_response(
+        user_a.page,
+        method="PATCH",
+        path=f"{private_path}/patch",
+    ):
+        description_editor.get_by_role("button", name="Save", exact=True).click()
+    expect(user_a.locate("[data-role='description']")).to_have_text(secret_note)
+
+    user_a.page.wait_for_function("Boolean(navigator.serviceWorker.controller)")
+    user_a.page.reload(wait_until="load")
+    expect(user_a.locate("[lp-view]")).to_have_attribute("initialized", "")
+    expect(user_a.locate("[data-role='description']")).to_have_text(secret_note)
+
+    user_a.page.wait_for_function(
+        """async (secret) => {
+            const cache = await caches.open("response-cache");
+            const cached = await cache.match(location.href, { ignoreVary: true });
+            if (!cached) return false;
+            const html = await cached.text();
+            return html.includes(secret);
+        }""",
+        arg=secret_note,
+        timeout=30000,
+    )
+
+    # Open the navbar workspace menu and click Sign out.
+    menu_trigger = user_a.locate("[data-role='nav-menu-trigger']")
+    menu_panel = user_a.locate("[data-role='nav-menu-panel']")
+    expect(menu_trigger).to_be_visible()
+    menu_trigger.click()
+    expect(menu_panel).to_be_visible()
+
+    sign_out = menu_panel.locator("[data-role='sign-out'][data-action='logout']")
+    expect(sign_out).to_be_visible()
+    with (
+        user_a.page.expect_navigation(url=re.compile(r"/users/login(?:\?.*)?$")),
+        expect_successful_response(
+            user_a.page,
+            method="POST",
+            path="/users/logout",
+        ) as logout_response,
+    ):
+        sign_out.click()
+
+    logout_headers = {
+        k.lower(): v for k, v in logout_response.value.headers.items()
+    }
+    assert logout_headers.get("x-lagniappe-invalidate-cache") == "True"
+    expect(user_a.page).to_have_title("Login")
+
+    # Wait until the SW cache invalidation purges User A's private page HTML.
+    user_a.page.wait_for_function(
+        """async (privateUrl) => {
+            if (!(await caches.has("response-cache"))) return true;
+            const cache = await caches.open("response-cache");
+            const match = await cache.match(privateUrl, { ignoreVary: true });
+            return !match;
+        }""",
+        arg=private_url,
+        timeout=15000,
+    )
+
+    # Navigating back to User A's private page after sign-out redirects to login
+    # instead of serving cached private HTML.
+    user_a.navigate(private_url)
+    expect(user_a.page).to_have_url(re.compile(r"/users/login(?:\?.*)?$"))
+    expect(user_a.page).to_have_title("Login")
+    expect(user_a.locate("body")).not_to_contain_text(secret_note)
+    expect(user_a.locate("body")).not_to_contain_text(private_title)
+
+    # A second user without access to User A's personal page receives 403.
+    with browser_failures.expect_http_error(
+        user_b,
+        status=403,
+        path=private_path,
+    ):
+        denied = user_b.navigate(private_url)
+
+    assert denied is not None
+    assert_lagniappe_error_response(denied, status=403)
+    expect(user_b.locate("body")).not_to_contain_text(secret_note)
+    expect(user_b.locate("body")).not_to_contain_text(private_title)
+

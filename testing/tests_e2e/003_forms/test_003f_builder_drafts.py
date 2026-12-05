@@ -897,3 +897,109 @@ def test_saved_relabels_preserve_active_task_answers_and_conditions(get_admin, g
     for field_id, value in answers.items():
         assert persisted_task.submission[field_id] == value
     assert_active_answers("Email delivery", "Cleared for dispatch", "Equipment")
+
+
+# @template forms/builder.html::generate
+# @template forms/builder.html::header
+def test_builder_ai_generation_error_and_stale_409_draft_recovery(
+    get_admin, browser_failures
+):
+    user = get_admin()
+    form, field = _form(user, "AI error and 409")
+
+    try:
+        builder = form.builder
+        _rename(builder, field, "Local unsaved notes")
+        draft_schema_before = builder.schema
+        expect(user.locate(builder.UNSAVED)).to_be_visible()
+
+        user.locate("button[data-role='form-settings']").click()
+        user.locate("button[data-role='generate']").click()
+        generate = user.locate("form#generate")
+        expect(generate).to_be_visible()
+        generate.locator("textarea[name='description']").fill(
+            "Add an address field to this form"
+        )
+        submit = generate.locator("button[type='submit']")
+        error_box = generate.locator("[data-role='error']")
+
+        # (a) Server error surfaces visible error feedback without corrupting the current draft.
+        def server_error(route):
+            route.fulfill(
+                status=500,
+                content_type="application/json",
+                body=json.dumps({"error": "AI generation is temporarily unavailable."}),
+            )
+
+        with (
+            scoped_browser_route(
+                user.page.context, "**/forms/create-schema", server_error
+            ),
+            browser_failures.expect_http_error(
+                user, status=500, path="/forms/create-schema"
+            ),
+        ):
+            with user.page.expect_response(
+                lambda response: response.request.method == "POST"
+                and response.url.endswith("/forms/create-schema")
+            ) as error_response:
+                submit.click()
+            assert error_response.value.status == 500
+            expect(error_box).to_be_visible()
+            expect(error_box).to_contain_text("AI generation is temporarily unavailable.")
+
+        expect(submit).to_be_enabled()
+        assert builder.schema == draft_schema_before
+        expect(builder.model).to_contain_text("Local unsaved notes")
+        expect(user.locate(builder.UNSAVED)).to_be_visible()
+
+        # (b) 409 stale-draft response surfaces stale-draft recovery UX with Open saved form link.
+        stale_message = "The saved form changed. Your draft is preserved."
+        saved_url = f"/forms/{form.key}"
+
+        def stale_conflict(route):
+            route.fulfill(
+                status=409,
+                content_type="application/json",
+                body=json.dumps(
+                    {
+                        "code": "stale_form_draft",
+                        "error": stale_message,
+                        "saved_url": saved_url,
+                    }
+                ),
+            )
+
+        with (
+            scoped_browser_route(
+                user.page.context, "**/forms/create-schema", stale_conflict
+            ),
+            browser_failures.expect_http_error(
+                user, status=409, path="/forms/create-schema"
+            ),
+        ):
+            with user.page.expect_response(
+                lambda response: response.request.method == "POST"
+                and response.url.endswith("/forms/create-schema")
+            ) as conflict_response:
+                submit.click()
+            assert conflict_response.value.status == 409
+            expect(error_box).to_be_visible()
+            expect(error_box).to_contain_text(stale_message)
+
+            notification = user.locate("#notification")
+            expect(notification).to_be_visible()
+            expect(notification).to_contain_text(stale_message)
+            open_saved = notification.locator("a[data-role='open-saved-form']")
+            expect(open_saved).to_be_visible()
+            expect(open_saved).to_have_text("Open saved form")
+            expect(open_saved).to_have_attribute("href", saved_url)
+
+        expect(submit).to_be_enabled()
+        assert builder.schema == draft_schema_before
+        expect(builder.model).to_contain_text("Local unsaved notes")
+        expect(user.locate(builder.UNSAVED)).to_be_visible()
+    finally:
+        saved = Entities.fetch_one(form.key, request=Fetch.direct())
+        if saved is not None:
+            Entities.delete(saved)
