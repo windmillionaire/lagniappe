@@ -209,7 +209,6 @@ export class ToolReportList extends BaseList {
 	declare _deleteModal?: Modal;
 	declare _openingDelete?: boolean;
 	declare _deleting?: boolean;
-	declare _destroyed?: boolean;
 	declare _watchedPendingKeys: Set<string>;
 	declare _watchedAnswersBaseline: number;
 
@@ -643,10 +642,11 @@ export class ToolReportList extends BaseList {
 	}
 
 	destroy() {
-		this._destroyed = true;
+		if (this._destroyed) return;
 		this.component.elt.removeEventListener("click", this._click);
 		this.component.elt.removeEventListener("change", this._change);
 		this._deleteModal?.destroy();
+		super.destroy();
 	}
 }
 

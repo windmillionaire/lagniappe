@@ -455,6 +455,19 @@ test("test_component_open_event_follows_delegated_toggle", async (t) => {
 		name: "task",
 		active: null,
 		visible: true,
+		isWidgetOpen(widgetName) {
+			return Boolean(
+				this.active &&
+					this.active.name === widgetName &&
+					this.active.visible === true,
+			);
+		},
+		deactivateWidget(widgetName) {
+			if (this.active?.name === widgetName) {
+				this.active = null;
+			}
+			return false;
+		},
 		async activate(show) {
 			this.active = show ? { name: "TaskForm", visible: true } : null;
 			return Boolean(show);
@@ -743,12 +756,25 @@ test("test_static_component_without_default_widget_activates", async () => {
 	assert.equal(component.active, null);
 });
 
-test("test_task_form_operation_subscription_follows_component_visibility", async () => {
+test("test_task_form_operation_subscription_follows_component_visibility", async (t) => {
+	createBrowser(t);
 	const ViewComponent = await loadViewComponent();
+	const { TaskForm } = await import("../../src/script/widgets/taskForm.ts");
 	const events = [];
-	const widget = {
+	const deferredOps = {
+		suspendTaskForm(target) {
+			events.push(`suspend:${target.dataset.widget}`);
+		},
+		resumeTaskForm(target) {
+			events.push(`resume:${target.dataset.widget}`);
+		},
+	};
+	const view = { DeferredOperations: deferredOps };
+	const widget = Object.create(TaskForm.prototype);
+	Object.assign(widget, {
 		name: "TaskForm",
 		target: { dataset: { widget: "TaskForm" } },
+		view,
 		visible: true,
 		disable() {
 			this.visible = false;
@@ -759,7 +785,7 @@ test("test_task_form_operation_subscription_follows_component_visibility", async
 			events.push("enable");
 		},
 		reconcile() {},
-	};
+	});
 	const component = Object.create(ViewComponent.prototype);
 	Object.assign(component, {
 		active: widget,
@@ -767,22 +793,18 @@ test("test_task_form_operation_subscription_follows_component_visibility", async
 		_nav: null,
 		elt: { dataset: {}, querySelector: () => null },
 		name: "task",
-		view: {
-			DeferredOperations: {
-				suspendTaskForm() {
-					events.push("suspend");
-				},
-				resumeTaskForm() {
-					events.push("resume");
-				},
-			},
-		},
+		view,
 	});
 	component.loadWidget = async () => widget;
 	assert.equal(await component.activate("TaskForm"), true);
-	assert.deepEqual(events, ["suspend", "disable", "enable", "resume"]);
+	assert.deepEqual(events, [
+		"suspend:TaskForm",
+		"disable",
+		"enable",
+		"resume:TaskForm",
+	]);
 	component.deactivate();
-	assert.deepEqual(events.slice(-2), ["suspend", "disable"]);
+	assert.deepEqual(events.slice(-2), ["suspend:TaskForm", "disable"]);
 });
 
 test("test_component_render_does_not_wait_for_polling_reconciliation", async (t) => {

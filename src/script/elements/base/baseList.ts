@@ -1,3 +1,5 @@
+import { Widget } from "../../widgets/base/widget.ts";
+
 export interface ListAttributes {
 	[key: string]: unknown;
 	target: HTMLElement;
@@ -29,15 +31,12 @@ export function listHtml(response: unknown): ListHtml | undefined {
 	}
 }
 
-export class BaseList {
+export class BaseList extends Widget<
+	ListAttributes["component"],
+	ListAttributes["view"]
+> {
 	declare target: ListAttributes["target"];
 	declare name: ListAttributes["name"];
-	declare component: ListAttributes["component"];
-	declare view: ListAttributes["view"];
-	declare readonly?: boolean;
-	declare visible?: boolean;
-	declare modified?: boolean;
-	declare loaded?: boolean;
 	declare refreshScope: "collection";
 	declare _created: HTMLLIElement[];
 	declare _updated: HTMLElement | HTMLElement[] | null;
@@ -45,7 +44,7 @@ export class BaseList {
 	declare _isEmpty: boolean;
 
 	constructor(attributes: ListAttributes) {
-		Object.assign(this, attributes);
+		super(attributes);
 		this.refreshScope = "collection";
 		this._created = [];
 		this._updated = null;
@@ -97,7 +96,7 @@ export class BaseList {
 	updateTarget() {
 		if (!this._updated || Array.isArray(this._updated)) return;
 		this.target.replaceWith(this._updated);
-		this.target = this._updated;
+		this.rebindTarget(this._updated);
 		this._updated = null;
 	}
 

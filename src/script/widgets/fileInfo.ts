@@ -26,7 +26,9 @@ export class FileInfo extends FormWidget {
 	declare options?: FileTaskOptions;
 	declare _taskSettings: Record<FileTaskRole, FileTaskSettings>;
 	declare _refreshExtractOnReconcile: boolean;
-	declare view?: FormWidget["view"] & { showExtractReloadNotice?(): void };
+	declare view:
+		| (FormWidget["view"] & { showExtractReloadNotice?(): void })
+		| undefined;
 
 	constructor(attributes: FormWidgetSettings) {
 		super(attributes);

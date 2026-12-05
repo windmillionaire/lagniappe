@@ -1,6 +1,7 @@
 import { request } from "../shared/request.ts";
 import { localStore } from "../shared/storage.ts";
 import { withTransition } from "../shared/transitions.ts";
+import { parseTargetSpec } from "../shared/utilities.ts";
 import type { LoadedWidget } from "../types/widgets.d.ts";
 import type ViewComponent from "./base/component.ts";
 import Core, { type ReconcileChange } from "./base/core.ts";
@@ -228,7 +229,7 @@ export default class Home extends Core {
 			trigger?.getAttribute("lp-show") ||
 			trigger?.getAttribute("lp-close") ||
 			"";
-		const [componentId] = attribute.split(":");
+		const componentId = parseTargetSpec(attribute)?.componentId;
 		if (isHomeSectionId(componentId)) {
 			this._interactedSections.add(componentId);
 			this._restoringSections.delete(componentId);

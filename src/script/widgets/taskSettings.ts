@@ -31,7 +31,7 @@ type TaskSettingsSelection = CustomEvent<{
 }>;
 
 export class BaseTaskSettings extends FormWidget {
-	declare component?: TaskSettingsComponent | null;
+	declare component: TaskSettingsComponent | null | undefined;
 	declare buttons: TaskButtons;
 	declare _actions: HTMLElement | null;
 

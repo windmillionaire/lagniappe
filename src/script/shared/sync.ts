@@ -116,8 +116,17 @@ export class SyncManager {
 		return Object.fromEntries(entries);
 	}
 
-	_componentVisible(component: SyncComponent | null | undefined) {
-		if (component?.visible !== true) return false;
+	_componentVisible(
+		component:
+			| (SyncComponent & { isVisibleInTree?(): boolean })
+			| null
+			| undefined,
+	) {
+		if (!component) return false;
+		if (typeof component.isVisibleInTree === "function") {
+			return component.isVisibleInTree();
+		}
+		if (component.visible !== true) return false;
 		let ancestor =
 			component.elt?.parentElement?.closest?.<HTMLElement>("[lp-component]");
 		while (ancestor) {

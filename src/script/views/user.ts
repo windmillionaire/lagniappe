@@ -1,5 +1,6 @@
 import { request } from "../shared/request.ts";
 import { withTransition } from "../shared/transitions.ts";
+import { parseTargetSpec } from "../shared/utilities.ts";
 import type { LoadedWidget } from "../types/widgets.d.ts";
 import type ViewComponent from "./base/component.ts";
 import type { SubcomponentEvent } from "./base/component.ts";
@@ -100,10 +101,12 @@ export default class Users extends EntityIndex {
 
 	_defaultToolTarget(tools: HTMLElement) {
 		const selector = this._groupSelector(this.queryParam("group"));
-		const action = selector?.getAttribute("lp-show");
-		if (action) {
-			const [componentId, widgetName] = action.split(":");
-			return { componentId, widgetName };
+		const parsed = parseTargetSpec(selector?.getAttribute("lp-show"));
+		if (parsed) {
+			return {
+				componentId: parsed.componentId,
+				widgetName: parsed.widgetName || undefined,
+			};
 		}
 
 		return super._defaultToolTarget(tools);

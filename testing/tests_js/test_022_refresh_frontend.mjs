@@ -285,25 +285,31 @@ test("test_index_table_row_updates_rebuild_active_sort", async (t) => {
 		target.append(...rows);
 		const table = Object.create(IndexTable.prototype);
 		let refreshCalls = 0;
+		const rowCommitted = new Set();
+		const component = {
+			onRowsCommitted(cb) {
+				rowCommitted.add(cb);
+				return () => rowCommitted.delete(cb);
+			},
+			emitRowsCommitted(detail) {
+				for (const cb of rowCommitted) cb(detail);
+			},
+		};
+		component.onRowsCommitted(() => {
+			refreshCalls += 1;
+			[...target.querySelectorAll("tr[lp-entity]")]
+				.sort((a, b) => Number(b.dataset.modified) - Number(a.dataset.modified))
+				.forEach((item) => {
+					target.append(item);
+				});
+		});
 		Object.assign(table, {
 			target,
 			loaded: true,
 			_created: [],
 			_updated: [],
 			view: { mobile: false, addFlash() {} },
-			sortingWidget: {
-				initialized: true,
-				refreshRows() {
-					refreshCalls += 1;
-					[...target.querySelectorAll("tr[lp-entity]")]
-						.sort(
-							(a, b) => Number(b.dataset.modified) - Number(a.dataset.modified),
-						)
-						.forEach((item) => {
-							target.append(item);
-						});
-				},
-			},
+			component,
 			setEmptyRowVisibility() {},
 		});
 		return { table, target, refreshCalls: () => refreshCalls };
@@ -337,20 +343,34 @@ async function deltaTable(t, html) {
 	const target = document.querySelector("tbody");
 	const released = [];
 	const flashed = [];
+	const beforeDetach = new Set();
+	const rowsCommitted = new Set();
+	const component = {
+		widgets: {},
+		onBeforeRowsDetach(cb) {
+			beforeDetach.add(cb);
+			return () => beforeDetach.delete(cb);
+		},
+		emitBeforeRowsDetach(rows) {
+			const filtered = rows.filter(Boolean);
+			for (const cb of beforeDetach) cb(filtered);
+		},
+		onRowsCommitted(cb) {
+			rowsCommitted.add(cb);
+			return () => rowsCommitted.delete(cb);
+		},
+		emitRowsCommitted(detail) {
+			for (const cb of rowsCommitted) cb(detail);
+		},
+	};
+	component.onBeforeRowsDetach((rows) => released.push(...rows));
 	const table = Object.create(IndexTable.prototype);
 	Object.assign(table, {
 		target,
 		view: { mobile: false, addFlash: (row) => flashed.push(row) },
-		component: {
-			widgets: {
-				TableEditor: {
-					releaseRows: (rows) => released.push(...rows),
-					async refreshCheckboxes() {},
-				},
-			},
-		},
+		component,
 	});
-	return { table, target, released, flashed };
+	return { table, target, released, flashed, component };
 }
 
 test("test_index_delta_preserves_unchanged_rows_and_focus", async (t) => {
@@ -449,13 +469,11 @@ test("test_index_delta_reorders_adds_removes_and_restores_sort", async (t) => {
 		["d"],
 	);
 	let refreshed = 0;
-	table.sortingWidget = {
-		refreshRows() {
-			refreshed += 1;
-			assert.deepEqual(keys(), ["d", "c", "b"]);
-			target.prepend(target.querySelector('[data-key="b"]'));
-		},
-	};
+	const unsubscribeSort = table.component.onRowsCommitted(() => {
+		refreshed += 1;
+		assert.deepEqual(keys(), ["d", "c", "b"]);
+		target.prepend(target.querySelector('[data-key="b"]'));
+	});
 	table.refreshDelta({ order: ["d", "c", "b"] });
 	assert.equal(refreshed, 1);
 	assert.deepEqual(
@@ -463,7 +481,7 @@ test("test_index_delta_reorders_adds_removes_and_restores_sort", async (t) => {
 		["b", "d", "c"],
 		"Active sorting still owns final order",
 	);
-	table.sortingWidget = null;
+	unsubscribeSort();
 	table.refreshDelta({
 		remove: ["b", "c", "d"],
 		order: [],
@@ -560,6 +578,12 @@ test("test_core_refresh_batches_supported_widgets_and_falls_back_per_target", as
 		},
 		getComponent() {
 			return null;
+		},
+		resolveTarget(spec) {
+			if (!spec) return null;
+			const [componentId, widgetName = ""] = spec.split(":");
+			const component = this.getComponent(document.getElementById(componentId));
+			return component ? { component, componentId, widgetName } : null;
 		},
 		async refresh() {
 			return refreshCollectionComponents(this, Object.values(this.components));

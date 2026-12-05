@@ -30,7 +30,13 @@ type StagedCreation = {
 };
 type TaskListView = Pick<
 	Core,
-	"key" | "getComponent" | "addFlash" | "update" | "load" | "components"
+	| "key"
+	| "getComponent"
+	| "createDetachedComponent"
+	| "attachComponent"
+	| "addFlash"
+	| "update"
+	| "load"
 >;
 type TaskListResponse = { html?: Document | HTMLElement | "" | null };
 type TaskListSettings = ListAttributes & {
@@ -50,6 +56,7 @@ export class PageTaskList extends BaseList {
 	declare _preparedReplacements?: StagedReplacement[];
 	declare _preparedCreated?: StagedCreation[];
 	declare chips: TaskChipController;
+	declare _detachSubscribed: boolean;
 	declare _quickAddForm: HTMLFormElement | null;
 	declare _quickAddInput: HTMLInputElement | null;
 	declare _quickAddSubmit: HTMLButtonElement | null;
@@ -71,6 +78,7 @@ export class PageTaskList extends BaseList {
 		this._replaced = [];
 		this._updated = [];
 		this.chips = new TaskChipController(this.view);
+		this._detachSubscribed = false;
 		this._quickAddForm = null;
 		this._quickAddInput = null;
 		this._quickAddSubmit = null;
@@ -78,14 +86,37 @@ export class PageTaskList extends BaseList {
 	}
 
 	init() {
-		this.target.addEventListener("input", this._change);
-		this.target.addEventListener("change", this._change);
-		this.target.addEventListener("updated", this._change);
-		this.target.addEventListener("click", this._click);
-		this.target.addEventListener("dblclick", this._dblclick);
-		this.target.addEventListener("keydown", this._keydown);
-		this.target.addEventListener("set-subcomponent", this._setActiveTask);
-		this.target.addEventListener("component-opened", this._scrollOpenedTask);
+		this.disposables.listen(this.target, "input", this._change);
+		this.disposables.listen(this.target, "change", this._change);
+		this.disposables.listen(this.target, "updated", this._change);
+		this.disposables.listen(this.target, "click", this._click as EventListener);
+		this.disposables.listen(
+			this.target,
+			"dblclick",
+			this._dblclick as EventListener,
+		);
+		this.disposables.listen(
+			this.target,
+			"keydown",
+			this._keydown as EventListener,
+		);
+		this.disposables.listen(
+			this.target,
+			"set-subcomponent",
+			this._setActiveTask,
+		);
+		this.disposables.listen(
+			this.target,
+			"component-opened",
+			this._scrollOpenedTask,
+		);
+		const unsubscribe = this.component.onBeforeRowsDetach?.((rows) => {
+			for (const row of rows) this.chips?.closeChip(row as HTMLLIElement);
+		});
+		if (unsubscribe) {
+			this.disposables.add(unsubscribe);
+			this._detachSubscribed = true;
+		}
 		this._initQuickAdd();
 	}
 
@@ -105,8 +136,12 @@ export class PageTaskList extends BaseList {
 		this._quickAddError = container.querySelector<HTMLElement>(
 			"[data-role='quick-add-error']",
 		);
-		this._quickAddInput?.addEventListener("input", this._quickAddInputChanged);
-		form.addEventListener("submit", this._quickAddSubmitted);
+		this.disposables.listen(
+			this._quickAddInput,
+			"input",
+			this._quickAddInputChanged,
+		);
+		this.disposables.listen(form, "submit", this._quickAddSubmitted);
 		this._quickAddInputChanged();
 	}
 
@@ -856,39 +891,26 @@ export class PageTaskList extends BaseList {
 		component: ViewComponent | null,
 		replacement: HTMLLIElement | null = null,
 	) {
-		if (
+		return Boolean(
 			this.chips?.hasOpenEditor(
 				(component?.elt as HTMLLIElement | null) ?? null,
-			)
-		) {
-			return true;
+			) || component?.hasProtectedState?.({ includeActive: true, replacement }),
+		);
+	}
+
+	_discardPrepared() {
+		for (const { replacement } of this._preparedReplacements || []) {
+			replacement?.destroy?.();
 		}
-		return Object.values(component?.widgets ?? {}).some((widget) => {
-			if (
-				widget.unsavedState === true ||
-				widget.form?._queued === true ||
-				widget.target?.querySelector?.(
-					"[lp-edited-marker][data-visible='true']",
-				)
-			) {
-				return true;
-			}
-
-			if (
-				component?.active !== widget ||
-				widget.visible !== true ||
-				!widget.name
-			) {
-				return false;
-			}
-
-			return Boolean(
-				replacement?.querySelector?.(`[data-widget='${widget.name}']`),
-			);
-		});
+		this._preparedReplacements = [];
+		for (const { newTask } of this._preparedCreated || []) {
+			newTask.destroy?.();
+		}
+		this._preparedCreated = [];
 	}
 
 	async prereconcile() {
+		this._discardPrepared();
 		const needsRefresh = this.activeCount > 0 || this.completedCount > 0;
 		const hasUpdated = this._updated.length > 0;
 		if (hasUpdated) {
@@ -912,8 +934,9 @@ export class PageTaskList extends BaseList {
 			const current = this.view.getComponent(from);
 			if (this._hasPendingLocalFormState(current, to)) continue;
 			const open = this._restorableWidgetName(to, current?.open);
-			const replacement = this.view.getComponent(to);
-			if (current?.key) this.view.components[current.key] = current;
+			const replacement = this.view.createDetachedComponent
+				? this.view.createDetachedComponent(to)
+				: this.view.getComponent(to);
 			if (replacement && open) {
 				await replacement.activate(open);
 				await replacement.prepareRender(true);
@@ -937,7 +960,9 @@ export class PageTaskList extends BaseList {
 			});
 			if (pendingAdded || this._existingTask(elt)) continue;
 
-			const newTask = this.view.getComponent(elt);
+			const newTask = this.view.createDetachedComponent
+				? this.view.createDetachedComponent(elt)
+				: this.view.getComponent(elt);
 			if (!newTask) continue;
 			const hasForm = newTask.elt.dataset.default === "TaskForm";
 			if (hasForm) {
@@ -959,8 +984,20 @@ export class PageTaskList extends BaseList {
 			this._replaceAll = null;
 		}
 
+		const detachingRows = [
+			...this._removed,
+			...(this._preparedReplacements || []).map(({ from }) => from),
+		];
+		if (detachingRows.length) {
+			this.component?.emitBeforeRowsDetach?.(detachingRows);
+			if (!this._detachSubscribed) {
+				for (const row of detachingRows) {
+					this.chips?.closeChip(row);
+				}
+			}
+		}
+
 		for (const elt of this._removed) {
-			this.chips?.closeChip(elt);
 			const component = this.view.getComponent(elt);
 			component?.destroy?.();
 			elt.remove();
@@ -969,12 +1006,10 @@ export class PageTaskList extends BaseList {
 
 		for (const { current, from, replacement, to } of this
 			._preparedReplacements || []) {
-			this.chips?.closeChip(from);
 			from.replaceWith(to);
 			current?.destroy?.();
 			if (replacement) {
-				if (replacement.key)
-					this.view.components[replacement.key] = replacement;
+				this.view.attachComponent?.(replacement);
 				if (replacement.active) replacement.render(true);
 			}
 			this._moveTaskIfNecessary(to);
@@ -988,6 +1023,7 @@ export class PageTaskList extends BaseList {
 
 		for (const { hasForm, newTask, elt } of this._preparedCreated || []) {
 			this.activeTasks?.prepend(elt);
+			this.view.attachComponent?.(newTask);
 			this.view.addFlash(elt);
 			if (hasForm) newTask.render(true);
 		}
@@ -1008,23 +1044,14 @@ export class PageTaskList extends BaseList {
 	}
 
 	destroy() {
+		if (this._destroyed) return;
+		this._discardPrepared();
 		this.chips?.closeAll();
-		this.target.removeEventListener("input", this._change);
-		this.target.removeEventListener("change", this._change);
-		this.target.removeEventListener("updated", this._change);
-		this.target.removeEventListener("click", this._click);
-		this.target.removeEventListener("dblclick", this._dblclick);
-		this.target.removeEventListener("keydown", this._keydown);
-		this.target.removeEventListener("set-subcomponent", this._setActiveTask);
-		this.target.removeEventListener("component-opened", this._scrollOpenedTask);
-		this._quickAddInput?.removeEventListener(
-			"input",
-			this._quickAddInputChanged,
-		);
-		this._quickAddForm?.removeEventListener("submit", this._quickAddSubmitted);
+		this._detachSubscribed = false;
 		this._quickAddForm = null;
 		this._quickAddInput = null;
 		this._quickAddSubmit = null;
 		this._quickAddError = null;
+		super.destroy();
 	}
 }

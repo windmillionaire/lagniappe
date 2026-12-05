@@ -1,5 +1,6 @@
 import type { SelectBox } from "../../elements/combobox/index.ts";
 import type { Modal } from "../../shared/index.ts";
+import { Widget, type WidgetComponentRef } from "../base/widget.ts";
 
 export interface SiteSettingAttributes<Endpoints extends object = object> {
 	target: HTMLElement;
@@ -18,15 +19,15 @@ export interface SiteActiveButton {
 /**
  * Shared lifecycle and section helpers for site-settings child widgets.
  */
-export class SiteSetting<Endpoints extends object = object> {
+export class SiteSetting<Endpoints extends object = object> extends Widget<
+	WidgetComponentRef | null | undefined,
+	SiteSettingAttributes<Endpoints>["view"]
+> {
 	declare target: HTMLElement;
-	declare view: SiteSettingAttributes<Endpoints>["view"];
 	declare endpoints: Endpoints;
-	declare destroyables: { destroy?(): void }[];
 
 	constructor(attributes: SiteSettingAttributes<Endpoints>) {
-		Object.assign(this, attributes);
-		this.destroyables = [];
+		super(attributes as unknown as Record<string, unknown>);
 	}
 
 	updateSummary(text?: string | null) {
@@ -44,12 +45,5 @@ export class SiteSetting<Endpoints extends object = object> {
 		combobox.values.clear();
 		if (value) combobox.values.add(value);
 		combobox.updateSelect(true);
-	}
-
-	destroy() {
-		this.destroyables.forEach((destroyable) => {
-			destroyable.destroy?.();
-		});
-		this.destroyables = [];
 	}
 }

@@ -9,8 +9,12 @@ import { withTransition } from "./transitions.ts";
 type RevisionInput = number | string | null | undefined;
 interface DeferredOperationWidget extends ReviewBarWidget {
 	visible?: boolean;
+	isVisibleInTree?(): boolean;
 	component?:
-		| (NonNullable<ReviewBarWidget["component"]> & { active?: unknown })
+		| (NonNullable<ReviewBarWidget["component"]> & {
+				active?: unknown;
+				isVisibleInTree?(): boolean;
+		  })
 		| null;
 }
 
@@ -107,8 +111,36 @@ function operationNodes(key: string) {
 	);
 }
 
+function isWidgetVisible(
+	widget: DeferredOperationWidget | null | undefined,
+): widget is DeferredOperationWidget {
+	if (!widget) return false;
+	if (typeof widget.isVisibleInTree === "function") {
+		return widget.isVisibleInTree();
+	}
+	if (widget.visible !== true) return false;
+	const component = widget.component;
+	if (typeof component?.isVisibleInTree === "function") {
+		return component.isVisibleInTree();
+	}
+	return true;
+}
+
 function operationNodeVisible(node: DeferredOperationNode) {
 	if (!node || node.isConnected === false) return false;
+	const widget = node._lp_widget;
+	if (widget && !isWidgetVisible(widget)) return false;
+	const component = (
+		node.closest?.("[lp-component]") as
+			| (HTMLElement & { _lp_component?: { isVisibleInTree?(): boolean } })
+			| null
+	)?._lp_component;
+	if (
+		typeof component?.isVisibleInTree === "function" &&
+		!component.isVisibleInTree()
+	) {
+		return false;
+	}
 	if (node.closest?.("[hidden], .hidden, [data-visible='false']")) return false;
 	const rects = node.getClientRects?.();
 	return rects ? rects.length > 0 : true;
@@ -164,7 +196,7 @@ export const FORM_REVIEW_ADAPTER: DeferredOperationAdapter = {
 		if (
 			root === document &&
 			node.dataset.widget === "TaskForm" &&
-			node._lp_widget?.visible !== true
+			!isWidgetVisible(node._lp_widget)
 		) {
 			return false;
 		}
@@ -262,8 +294,8 @@ export const FORM_REVIEW_ADAPTER: DeferredOperationAdapter = {
 		return !operationNodes(key).some((node) => {
 			const widget = node._lp_widget;
 			return (
-				widget?.visible === true &&
-				widget.component?.active === widget &&
+				isWidgetVisible(widget) &&
+				widget?.component?.active === widget &&
 				!widget._reviewedOperations?.has(key) &&
 				!widget.reviewState?.stale_autofill &&
 				!widget.reviewState?.reviews?.some((review) => review.operation === key)
@@ -383,7 +415,7 @@ export class DeferredOperationManager {
 		if (
 			!key ||
 			operationNodes(key).some(
-				(other) => other !== node && other._lp_widget?.visible === true,
+				(other) => other !== node && isWidgetVisible(other._lp_widget),
 			)
 		)
 			return;

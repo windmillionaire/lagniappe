@@ -8,6 +8,7 @@ import { QueryLifecycle } from "../shared/queryLifecycle.ts";
 import type { RequestResult } from "../types/api";
 import type ViewComponent from "../views/base/component.ts";
 import type Core from "../views/base/core.ts";
+import { Widget } from "./base/widget.ts";
 import type { IndexTable } from "./tables/indexTable.ts";
 
 interface FilterConditionOption {
@@ -111,12 +112,9 @@ function contractSignature(conditions: unknown[]): string {
 	return JSON.stringify(normalized);
 }
 
-export class FilterBar {
+export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 	declare target: HTMLElement;
-	declare component: ViewComponent;
-	declare view: FilterBarView;
 	declare key: string;
-	declare kind?: string;
 	declare refreshScope: "collection";
 	declare conditions: FilterConditionOption[];
 	declare endpoints: ReturnType<typeof ENDPOINTS.Filters>;
@@ -150,11 +148,7 @@ export class FilterBar {
 	declare _onRangeInput: (event: Event) => void;
 
 	constructor(attributes: FilterBarSettings) {
-		const assignable = { ...attributes } as FilterBarSettings & {
-			route?: unknown;
-		};
-		delete assignable.route;
-		Object.assign(this, assignable);
+		super(attributes as unknown as Record<string, unknown>);
 		this.refreshScope = "collection";
 		this.conditions = this.conditions ?? [];
 		this.endpoints = ENDPOINTS.Filters({ key: this.key });
@@ -199,29 +193,37 @@ export class FilterBar {
 	}
 
 	init() {
-		this.savedTrigger.addEventListener("click", (e) => {
+		this.disposables.listen(this.savedTrigger, "click", (e) => {
 			e.preventDefault();
 			e.stopPropagation();
 			void this.toggleSavedPopover();
 		});
-		this.addTrigger.addEventListener("click", (e) => {
+		this.disposables.listen(this.addTrigger, "click", (e) => {
 			e.preventDefault();
 			e.stopPropagation();
 			this.toggleAddPopover();
 		});
-		this.clearButton.addEventListener("click", (e) => {
+		this.disposables.listen(this.clearButton, "click", (e) => {
 			e.preventDefault();
 			e.stopPropagation();
 			void this.clearAll();
 		});
-		this.saveButton?.addEventListener("click", (e) => {
+		this.disposables.listen(this.saveButton, "click", (e) => {
 			e.preventDefault();
 			e.stopPropagation();
 			void this.saveCurrentFilter();
 		});
 
-		document.addEventListener("click", this._onDocClick);
-		document.addEventListener("keydown", this._onDocKeydown);
+		this.disposables.listen(
+			document,
+			"click",
+			this._onDocClick as EventListener,
+		);
+		this.disposables.listen(
+			document,
+			"keydown",
+			this._onDocKeydown as EventListener,
+		);
 	}
 
 	_indexTable(): IndexTable | null {
@@ -1187,8 +1189,10 @@ export class FilterBar {
 	destroy() {
 		this._runLifecycle.destroy();
 		this.closePopovers();
-		if (this._saveFeedbackTimer) clearTimeout(this._saveFeedbackTimer);
-		document.removeEventListener("click", this._onDocClick);
-		document.removeEventListener("keydown", this._onDocKeydown);
+		if (this._saveFeedbackTimer) {
+			clearTimeout(this._saveFeedbackTimer);
+			this._saveFeedbackTimer = null;
+		}
+		super.destroy();
 	}
 }

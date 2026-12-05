@@ -1,4 +1,5 @@
 import { STYLES } from "../generated/styles.mjs";
+import { Disposables } from "../shared/disposables.ts";
 import { setIcon } from "../shared/icons.ts";
 import { withTransition } from "../shared/transitions.ts";
 import type { PagePhoto } from "../widgets/pagePhoto.ts";
@@ -20,6 +21,7 @@ export default class Page extends Entity {
 	declare _photoDeferredCleanup?: (() => void) | null;
 	declare _documentPreloadCleanup?: (() => void) | null;
 	declare _documentWarmed?: boolean;
+	declare _pageDisposables?: Disposables;
 
 	async reconcilePollingSubscriptions() {
 		await super.reconcilePollingSubscriptions();
@@ -59,9 +61,10 @@ export default class Page extends Entity {
 			localStorage.getItem(`${this.hash}-photo-visible`) !== "false";
 		this.photoToolsOpen = false;
 		this.photoGenerationReturnOpen = null;
-		this.elt.addEventListener("click", (event) => {
-			if (this._handleHeaderClick(event)) return;
-			void this._photoClick(event);
+		this._pageDisposables = new Disposables();
+		this._pageDisposables.listen(this.elt, "click", (event) => {
+			if (this._handleHeaderClick(event as MouseEvent)) return;
+			void this._photoClick(event as MouseEvent);
 		});
 		const taskId =
 			new URLSearchParams(window.location.search).get("task") ||
@@ -246,6 +249,7 @@ export default class Page extends Entity {
 	}
 
 	destroy() {
+		this._pageDisposables?.dispose();
 		this._documentPreloadCleanup?.();
 		this._documentPreloadCleanup = null;
 		this._photoDeferredCleanup?.();

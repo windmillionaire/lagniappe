@@ -21,6 +21,10 @@ import type {
 import { request } from "../../shared/request.ts";
 import type { SyncManager } from "../../shared/sync.ts";
 import { withTransition } from "../../shared/transitions.ts";
+import {
+	type ParsedTargetSpec,
+	parseTargetSpec,
+} from "../../shared/utilities.ts";
 import type { RequestResult } from "../../types/api";
 import ViewComponent from "./component.ts";
 import {
@@ -115,6 +119,12 @@ export interface ResponseEnvelopeView {
 export interface ResponseEnvelopeOptions {
 	failOnNotOk?: boolean;
 	defaultError?: string;
+}
+
+export { type ParsedTargetSpec, parseTargetSpec };
+
+export interface ResolvedTarget extends ParsedTargetSpec {
+	component: ViewComponent;
 }
 
 export function handleResponseEnvelope(
@@ -803,26 +813,62 @@ export default class Core extends ShellView {
 		);
 	}
 
+	createDetachedComponent(itemElt?: Element | null): ViewComponent | null {
+		const target = itemElt?.closest<ComponentElement>("[lp-component]");
+		if (!target) return null;
+		if (target._lp_component) return target._lp_component;
+
+		const id = target.id || target.dataset?.key;
+		if (!id || !target.hasAttribute("lp-component")) return null;
+
+		const ComponentClass = target.matches("li[lp-component][data-kind='task']")
+			? Task
+			: ViewComponent;
+		const component = new ComponentClass(target, this);
+		target._lp_component = component;
+		target.setAttribute("initialized", "");
+		return component;
+	}
+
+	attachComponent(
+		component: ViewComponent | null | undefined,
+	): ViewComponent | null {
+		if (!component || component._destroyed) return null;
+		const id = component.registrationId || component.name || component.key;
+		if (id) {
+			this.components[id] = component;
+		}
+		const target = component.elt as ComponentElement | null | undefined;
+		if (target) {
+			target._lp_component = component;
+			target.setAttribute("initialized", "");
+		}
+		return component;
+	}
+
 	getComponent(itemElt?: Element | null): ViewComponent | null {
 		const target = itemElt?.closest<ComponentElement>("[lp-component]");
 		if (target?._lp_component) return target._lp_component;
 
-		const id = target?.id || target?.dataset?.key;
+		const component = this.createDetachedComponent(target);
+		if (!component) return null;
+		return this.attachComponent(component);
+	}
 
-		if (id && target?.hasAttribute("lp-component")) {
-			const ComponentClass = target.matches(
-				"li[lp-component][data-kind='task']",
-			)
-				? Task
-				: ViewComponent;
-			const component = new ComponentClass(target, this);
-			this.components[id] = component;
-			target._lp_component = component;
-			target.setAttribute("initialized", "");
-			return component;
-		}
-
-		return null;
+	resolveTarget(
+		spec: string | null | undefined,
+		{
+			currentComponent = null,
+		}: { currentComponent?: ViewComponent | null } = {},
+	): ResolvedTarget | null {
+		const parsed = parseTargetSpec(spec);
+		if (!parsed) return null;
+		const component =
+			currentComponent && currentComponent.name === parsed.componentId
+				? currentComponent
+				: this.getComponent(document.getElementById(parsed.componentId));
+		if (!component) return null;
+		return { ...parsed, component };
 	}
 
 	successfulResponse(
@@ -893,57 +939,53 @@ export default class Core extends ShellView {
 		const attribute =
 			trigger.getAttribute("lp-show") || trigger.getAttribute("lp-close") || "";
 
-		const [componentId, requestedWidget] = attribute.split(":");
-
-		if (!componentId) {
+		const parsed = parseTargetSpec(attribute);
+		if (!parsed) {
 			captureError(new Error("No component ID found"), trigger);
 			return;
 		}
 
-		const targetElt = document.getElementById(componentId);
-		const component = this.getComponent(targetElt);
-		if (!component) {
-			captureError(new Error("No component found"), trigger, { componentId });
+		const resolved = this.resolveTarget(attribute);
+		if (!resolved) {
+			captureError(new Error("No component found"), trigger, {
+				componentId: parsed.componentId,
+			});
 			return;
 		}
 
+		const { component, widgetName: requestedWidget } = resolved;
 		const activeWidget = component.active?.name;
 		let widgetName: string | null | undefined =
 			requestedWidget === "active" && activeWidget
 				? activeWidget
 				: requestedWidget;
 
-		const editor = component.widgets?.TableEditor;
-		const toggleEditorOff =
-			trigger.dataset.toggle === "true" &&
-			requestedWidget === "TableEditor" &&
-			editor?.visible === true;
-		const toggleWidget =
-			(trigger.dataset.toggle === "true" && activeWidget === widgetName) ||
-			toggleEditorOff;
+		const isToggle = trigger.dataset.toggle === "true";
 		const toggleComponent = component.visible && widgetName === "default";
 		const showActiveWidget = widgetName === "active" && component.active;
 
-		if (toggleWidget || toggleComponent) {
-			const active = component.active;
-			const activeTarget =
-				active && "target" in active && active.target instanceof HTMLElement
-					? active.target
-					: null;
-			const activeVisible =
-				Boolean(active && "visible" in active && active.visible) &&
-				activeTarget?.dataset.visible !== "false";
-			widgetName = activeVisible ? null : activeWidget;
-		} else if (showActiveWidget) {
-			widgetName = activeWidget;
+		let loadingTrigger: HTMLElement | null = null;
+		let action: Promise<boolean>;
+
+		if (isToggle && widgetName && component.isWidgetOpen(widgetName)) {
+			action = Promise.resolve(component.deactivateWidget(widgetName));
+		} else {
+			if (toggleComponent) {
+				widgetName =
+					activeWidget && component.isWidgetOpen(activeWidget)
+						? null
+						: activeWidget;
+			} else if (showActiveWidget) {
+				widgetName = activeWidget;
+			}
+
+			loadingTrigger = widgetName
+				? this._setLoadingTrigger(trigger, component, widgetName)
+				: null;
+			action = component.activate(widgetName);
 		}
 
-		const loadingTrigger = widgetName
-			? this._setLoadingTrigger(trigger, component, widgetName)
-			: null;
-
-		const pending = component
-			.activate(widgetName)
+		const pending = action
 			.then(async (activated) => {
 				if (this._destroyed || trigger.isConnected === false) return null;
 				await component.prepareRender(activated);
@@ -1008,6 +1050,7 @@ export default class Core extends ShellView {
 		this.EditWatcher?.destroy();
 		this.Notifications?.destroy?.();
 		this.PollingCoordinator?.destroy();
+		this.offlineQueue?.destroy?.();
 		this.SearchBox?.destroy?.();
 		this.offlineModal?.destroy?.();
 		this._componentActions.clear();

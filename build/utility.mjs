@@ -34,6 +34,7 @@ const BOOT_CONNECTIVITY_MODULE = "shared/connectivity.mjs";
 const INTERACTION_FOUNDATION_MODULES = new Set([
 	"generated/endpoints.mjs",
 	"shared/coalescingRunner.mjs",
+	"shared/disposables.mjs",
 	"shared/storage.mjs",
 	"shared/queryLifecycle.mjs",
 	"shared/endpoints.mjs",
@@ -51,6 +52,7 @@ const CORE_FOUNDATION_MODULES = new Set([
 	"views/base/reconciliation.mjs",
 	"views/base/services.mjs",
 	"views/base/task.mjs",
+	"widgets/base/widget.mjs",
 	"widgets/loader.mjs",
 ]);
 const INDEX_FOUNDATION_MODULES = new Set([

@@ -31,7 +31,9 @@ type FormSelection = CustomEvent<{
 export class PageForm extends FormWidget {
 	declare formSelect: ReturnType<typeof SectionToggle.facet> | null;
 	declare categorySelect: ReturnType<typeof SectionToggle.facet> | null;
-	declare view?: FormWidget["view"] & Partial<Pick<Page, "_syncPhotoControls">>;
+	declare view:
+		| (FormWidget["view"] & Partial<Pick<Page, "_syncPhotoControls">>)
+		| undefined;
 
 	constructor(attributes: FormWidgetSettings) {
 		super(attributes);
@@ -200,7 +202,7 @@ export class PageForm extends FormWidget {
 
 export class PageInfo extends PageForm {
 	declare view: PageForm["view"] & Pick<Core, "successfulResponse">;
-	declare component?: ViewComponent | null;
+	declare component: ViewComponent | null | undefined;
 
 	constructor(attributes: FormWidgetSettings) {
 		super(attributes);

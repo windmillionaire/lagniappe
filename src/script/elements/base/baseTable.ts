@@ -1,4 +1,5 @@
 import { withTransition } from "../../shared/transitions.ts";
+import { Widget } from "../../widgets/base/widget.ts";
 import {
 	EmbeddedTableVisibility,
 	type ExpandedTableButton,
@@ -28,13 +29,15 @@ interface TablePanel {
 export interface TableComponent {
 	elt: HTMLElement;
 	active?: TablePanel | null;
+	deactivateOverlay?(
+		widget: TablePanel | null | undefined,
+		options?: { reconcile?: boolean },
+	): boolean;
 	widgets: {
 		TableVisibility?: TablePanel | null;
 		TableSorting?:
 			| (TablePanel & {
 					init?(): void | Promise<void>;
-					refreshRows?(): unknown;
-					updateCell?(cell: HTMLTableCellElement): unknown;
 			  })
 			| null;
 	};
@@ -53,23 +56,19 @@ export interface ToggleColumnFilterDetail {
 export class EmbeddedTable<
 	View extends ExpandedTableView = ExpandedTableView,
 	Component = unknown,
-> {
+> extends Widget<Component, View> {
 	declare target: HTMLElement;
-	declare view: View;
-	declare component: Component;
-	declare visible?: boolean;
-	declare modified?: boolean;
 	declare click: (event: MouseEvent) => void;
 	declare _visibility: EmbeddedTableVisibility | null;
 
 	constructor(attributes: EmbeddedTableAttributes<View, Component>) {
-		Object.assign(this, attributes);
+		super(attributes as unknown as Record<string, unknown>);
 		this.click = this._click.bind(this);
 		this._visibility = null;
 	}
 
 	init() {
-		document.addEventListener("click", this.click);
+		this.disposables.listen(document, "click", this.click as EventListener);
 		this.modified = true;
 		this.visible = true;
 	}
@@ -112,7 +111,7 @@ export class EmbeddedTable<
 	destroy() {
 		this._visibility?.destroy();
 		this._visibility = null;
-		document.removeEventListener("click", this.click);
+		super.destroy();
 	}
 }
 
@@ -129,7 +128,7 @@ export class BaseTable<
 
 	init() {
 		super.init();
-		document.addEventListener("keydown", this.keydown);
+		this.disposables.listen(document, "keydown", this.keydown as EventListener);
 	}
 
 	get header() {
@@ -137,11 +136,39 @@ export class BaseTable<
 	}
 
 	get visibilityWidget() {
-		return this.component.widgets.TableVisibility;
+		return this.component?.widgets?.TableVisibility;
 	}
 
 	get sortingWidget() {
-		return this.component.widgets.TableSorting;
+		return this.component?.widgets?.TableSorting;
+	}
+
+	_closeTablePanels(
+		visibility: TablePanel | null | undefined,
+		sorting: TablePanel | null | undefined,
+	) {
+		if (typeof this.component.deactivateOverlay === "function") {
+			if (visibility) {
+				this.component.deactivateOverlay(visibility, { reconcile: true });
+			}
+			if (sorting) {
+				this.component.deactivateOverlay(sorting, { reconcile: true });
+			}
+			return;
+		}
+		for (const widget of [visibility, sorting]) {
+			if (widget) {
+				widget.disable();
+				widget.reconcile();
+			}
+		}
+		if (
+			this.component.active === visibility ||
+			this.component.active === sorting
+		) {
+			this.component.active = null;
+			this.component.elt.dataset.open = "false";
+		}
 	}
 
 	_click(e: MouseEvent) {
@@ -163,17 +190,7 @@ export class BaseTable<
 		) {
 			open &&
 				withTransition(() => {
-					[visibility, sorting].forEach((widget) => {
-						if (widget) widget.disable();
-						if (widget) widget.reconcile();
-					});
-					if (
-						this.component.active === visibility ||
-						this.component.active === sorting
-					) {
-						this.component.active = null;
-						this.component.elt.dataset.open = "false";
-					}
+					this._closeTablePanels(visibility, sorting);
 				});
 			return;
 		}
@@ -210,27 +227,12 @@ export class BaseTable<
 			e.stopPropagation();
 
 			withTransition(() => {
-				[visibility, sorting].forEach((widget) => {
-					if (widget) widget.disable();
-					if (widget) widget.reconcile();
-				});
-				if (
-					this.component.active === visibility ||
-					this.component.active === sorting
-				) {
-					this.component.active = null;
-					this.component.elt.dataset.open = "false";
-				}
+				this._closeTablePanels(visibility, sorting);
 			});
 
 			if (focusTarget?.isConnected) {
 				focusTarget.focus({ preventScroll: true });
 			}
 		}
-	}
-
-	destroy() {
-		super.destroy();
-		document.removeEventListener("keydown", this.keydown);
 	}
 }

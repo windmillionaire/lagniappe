@@ -27,13 +27,17 @@ import type {
 	FormSubmission,
 } from "../../types/forms";
 import type { WidgetSettings } from "../../types/widgets";
+import { type ProtectionState, Widget, type WidgetTarget } from "./widget.ts";
 
 interface FormWidgetComponent {
 	active?: object | null;
 	elt?: HTMLElement | null;
 	formData?: FormData | null;
+	key?: string | null;
 	kind?: string | null;
+	readonly?: boolean;
 	visible?: boolean;
+	isVisibleInTree?(): boolean;
 	showEmptyFields?: boolean;
 	showError?(message: string): void;
 }
@@ -44,12 +48,19 @@ type FormDeferredOperations = Pick<
 	DeferredOperationManager,
 	"receive" | "scan" | "track"
 >;
+type FormTaskDeferredOperations = Partial<
+	Pick<
+		DeferredOperationManager,
+		"receive" | "scan" | "track" | "resumeTaskForm" | "suspendTaskForm"
+	>
+>;
 
 type FormWidgetView = NonNullable<ConstructorParameters<typeof Modal>[0]> & {
 	elt?: HTMLElement | null;
 	kind?: string | null;
 	offline?: boolean;
 	offlineQueue?: Pick<OfflineQueue, "presentFor"> | null;
+	DeferredOperations?: FormTaskDeferredOperations | null;
 	EditWatcher?: FormEditWatcher | null;
 	ensureEditWatcher?(): Promise<FormEditWatcher | null | undefined>;
 	ensureDeferredOperations?(): Promise<
@@ -113,7 +124,6 @@ type FormCombobox = {
 	values?: ReadonlySet<string>;
 };
 
-type WidgetTarget = HTMLElement & { _lp_widget?: FormWidget };
 type FormFieldTarget = HTMLElement & {
 	_lp_element?: { clear?(): void; refreshRead?(): HTMLElement | null };
 };
@@ -138,24 +148,18 @@ interface PreparedReset {
 	version?: number;
 }
 
-export interface FormResetOptions<Widget extends FormWidget> {
+export interface FormResetOptions<TWidget extends FormWidget> {
 	nextTarget?: HTMLElement;
 	staged?: Partial<ResetState>;
-	beforeInit?: ((widget: Widget) => void | Promise<void>) | null;
-	afterInit?: ((widget: Widget) => void | Promise<void>) | null;
+	beforeInit?: ((widget: TWidget) => void | Promise<void>) | null;
+	afterInit?: ((widget: TWidget) => void | Promise<void>) | null;
 }
 
-export class FormWidget {
+export class FormWidget extends Widget<
+	FormWidgetComponent | null | undefined,
+	FormWidgetView | null | undefined
+> {
 	declare target: HTMLElement;
-	declare component?: FormWidgetComponent | null;
-	declare view?: FormWidgetView | null;
-	declare name: string;
-	declare key?: string | null;
-	declare kind?: string;
-	declare visible?: boolean;
-	declare modified?: boolean;
-	declare readonly?: boolean;
-	declare loaded?: boolean;
 	declare headless?: boolean;
 	declare revisionPreview?: boolean;
 	declare htmlFields?: FormWidgetSettings["htmlFields"];
@@ -177,7 +181,6 @@ export class FormWidget {
 	declare _skipQueuedRestore?: boolean;
 	declare _baselineSubmission?: FormSubmission;
 
-	declare destroyables: Destroyable[];
 	declare messages: Record<string, string>;
 	declare schema: FormSchema | null;
 	declare submission: FormSubmission | null;
@@ -202,8 +205,7 @@ export class FormWidget {
 	declare _reviewBar: ResetState["_reviewBar"];
 
 	constructor(attributes: FormWidgetSettings) {
-		Object.assign(this, attributes);
-		this.destroyables = [];
+		super(attributes);
 		this.messages = {};
 		this.schema = attributes.schema || null;
 		this.submission = attributes.submission || null;
@@ -252,6 +254,18 @@ export class FormWidget {
 		return Boolean(
 			this._deferredOperation && this.target?.dataset?.deferredLock,
 		);
+	}
+
+	protectionState(): ProtectionState {
+		if (
+			this._offlineConflict ||
+			this.target?.querySelector?.("[lp-edited-marker][data-visible='true']")
+		) {
+			return "conflict";
+		}
+		if (this.form?._queued === true) return "queued";
+		if (this.unsavedState === true) return "dirty";
+		return super.protectionState();
 	}
 
 	lockDeferredOperation(descriptor: DeferredOperationDescriptor = {}) {
@@ -673,7 +687,7 @@ export class FormWidget {
 				this.initialTarget.dataset.visible = visible;
 			}
 			this.target.replaceWith(this.initialTarget);
-			this.target = this.initialTarget;
+			this.rebindTarget(this.initialTarget);
 			this.initialTarget = this.target.cloneNode(true) as HTMLElement;
 		} else if (!this.initialTarget) {
 			this.initialTarget = this.target.cloneNode(true) as HTMLElement;
@@ -930,10 +944,13 @@ export class FormWidget {
 		if (previousTarget !== state.target)
 			previousTarget.replaceWith(state.target);
 		const widget = this as FormWidget & Record<string, unknown>;
-		for (const property of adopt) widget[property] = state[property];
+		for (const property of adopt) {
+			if (property === "target") continue;
+			widget[property] = state[property];
+		}
+		this.rebindTarget(state.target);
 		if (previousInert != null) this.target.inert = previousInert;
 		activate?.();
-		(this.target as WidgetTarget)._lp_widget = this;
 		this._revisionBaseline = revisionBaseline;
 		this._baselineSubmission = baselineSubmission;
 		return true;
@@ -956,6 +973,10 @@ export class FormWidget {
 			destroyable.destroy?.();
 		});
 		state.destroyables = [];
+		const target = state.target as WidgetTarget | null | undefined;
+		if (target && target !== this.target) {
+			delete target._lp_widget;
+		}
 	}
 
 	async reset() {
@@ -1110,21 +1131,27 @@ export class FormWidget {
 
 	destroy() {
 		this.discardPreparedReset();
-		if (!this._committingReset) {
-			this._resetLifecycle.destroy();
-			this._prereconcileRunner.destroy();
-		}
 		this._restoreInteractivity();
+		this.target?.removeEventListener?.("click", this._click);
+		this.target?.removeEventListener?.("input", this._syncFieldClearEvent);
+		this.target?.removeEventListener?.("change", this._syncFieldClearEvent);
+		this.target?.removeEventListener?.("updated", this._syncFieldClearEvent);
 		this._reviewBar?.destroy();
 		this._reviewBar = null;
 		this._migrationNotice?.destroy();
 		this._migrationNotice = null;
 		this.form?.destroy();
-		this.destroyables.forEach((destroyable) => {
-			if (destroyable.destroy) destroyable.destroy();
-		});
-		this.destroyables = [];
 		this.form = null;
+		if (this._committingReset) {
+			this.destroyables.forEach((destroyable) => {
+				if (destroyable.destroy) destroyable.destroy();
+			});
+			this.destroyables = [];
+			return;
+		}
+		this._resetLifecycle.destroy();
+		this._prereconcileRunner.destroy();
+		super.destroy();
 	}
 
 	showError(error: string) {

@@ -1,8 +1,7 @@
 import { primitives } from "../../elements/primitives.ts";
-import type { LoadedWidget } from "../../types/widgets.d.ts";
 import type ViewComponent from "../../views/base/component.ts";
+import { Widget } from "../base/widget.ts";
 import { attachPopoverPositioning } from "./columnPopover.ts";
-import type { TableEditor } from "./editor.ts";
 import { type TableColumn, TableVisibilityState } from "./visibilityState.ts";
 
 interface VisibilityAttributes {
@@ -17,22 +16,15 @@ interface VisibilityAttributes {
 	visible?: boolean;
 }
 
-export class TableVisibility {
-	declare component: ViewComponent;
-	declare view: VisibilityAttributes["view"];
+export class TableVisibility extends Widget<
+	ViewComponent,
+	VisibilityAttributes["view"]
+> {
 	declare target: HTMLElement;
-	declare kind: string | undefined;
-	declare visible: boolean | undefined;
-	declare name: LoadedWidget["name"];
-	declare enable: LoadedWidget["enable"];
-	declare disable: LoadedWidget["disable"];
-	declare prepareReconcile: LoadedWidget["prepareReconcile"];
-	declare reconcile: LoadedWidget["reconcile"];
 	declare selected: string[];
 	declare columns: TableColumn[];
 	declare state: TableVisibilityState;
 	declare _ownsState: boolean;
-	declare _preservedEditor: TableEditor | null;
 	declare _popover: HTMLDivElement | null;
 	declare _list: HTMLDivElement | null;
 	declare _cleanupPopover: (() => void) | null;
@@ -40,7 +32,8 @@ export class TableVisibility {
 	declare _onTriggerClick: (event: MouseEvent) => void;
 
 	constructor(attributes: VisibilityAttributes) {
-		Object.assign(this, attributes);
+		super(attributes as unknown as Record<string, unknown>);
+		this.widgetLayer = "overlay";
 		const selected = this.component.preload("selected");
 		const columns = this.component.preload("columns");
 		this.selected = Array.isArray(selected)
@@ -63,7 +56,6 @@ export class TableVisibility {
 				columns: this.columns,
 			});
 		this._ownsState = !this.view.TableVisibilityState;
-		this._preservedEditor = null;
 		this._popover = null;
 		this._list = null;
 		this._cleanupPopover = null;
@@ -79,7 +71,12 @@ export class TableVisibility {
 
 	init() {
 		this.state.init();
-		this.view?.elt?.addEventListener("click", this._onTriggerClick, true);
+		this.disposables.listen(
+			this.view?.elt,
+			"click",
+			this._onTriggerClick as EventListener,
+			true,
+		);
 		this._createController();
 	}
 
@@ -107,14 +104,6 @@ export class TableVisibility {
 			.forEach((checkbox) => {
 				checkbox.checked = visibleColumns.includes(checkbox.name);
 			});
-	}
-
-	/**
-	 * Keep quick edit active while the column picker is temporarily displayed.
-	 *
-	 */
-	preserveEditor(editor: TableEditor) {
-		this._preservedEditor = editor;
 	}
 
 	_resolveAnchor(): HTMLElement | null {
@@ -157,17 +146,6 @@ export class TableVisibility {
 			if (anchor) {
 				this._cleanupPopover = attachPopoverPositioning(anchor, this._popover);
 			}
-			return;
-		}
-
-		if (this.visible || !this._preservedEditor) return;
-
-		const editor = this._preservedEditor;
-		this._preservedEditor = null;
-		if (!editor.visible) return;
-
-		if (!this.component.active || this.component.active === this) {
-			this.component.active = editor;
 		}
 	}
 
@@ -194,7 +172,7 @@ export class TableVisibility {
 		this._list = container;
 		this._renderColumns(container);
 
-		popover.addEventListener("change", (e) => {
+		this.disposables.listen(popover, "change", (e) => {
 			if (
 				!(e.target instanceof HTMLInputElement) ||
 				e.target.type !== "checkbox"
@@ -258,9 +236,10 @@ export class TableVisibility {
 	}
 
 	destroy() {
+		if (this._destroyed) return;
 		this._cleanupPopover?.();
 		this._cleanupPopover = null;
-		this.view?.elt?.removeEventListener("click", this._onTriggerClick, true);
 		if (this._ownsState) this.state.destroy();
+		super.destroy();
 	}
 }

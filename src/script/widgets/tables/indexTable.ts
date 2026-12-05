@@ -6,7 +6,7 @@ import {
 import { STYLES } from "../../generated/styles.mjs";
 import { captureError } from "../../shared/errors.ts";
 import type { RequestResult } from "../../types/api.d.ts";
-import type { TableWidgets } from "./types.d.ts";
+import type { RowsCommittedDetail } from "../../views/base/component.ts";
 import { collapseEmbeddedTables } from "./visibilityState.ts";
 
 interface IndexTableView {
@@ -19,13 +19,14 @@ interface IndexTableView {
 
 interface IndexTableComponent extends TableComponent {
 	name: string;
-	widgets: TableWidgets;
 	loadWidget(name: "TableSorting"): Promise<{
 		initialized?: boolean;
 		init?(): void | Promise<void>;
-		refreshRows?(): unknown;
 	} | null>;
 	load(widget: unknown, route?: string | null): Promise<unknown>;
+	emitBeforeRowsDetach?(rows: readonly (HTMLElement | undefined)[]): void;
+	emitRowsCommitted?(detail?: RowsCommittedDetail): void;
+	emitCellUpdated?(cell: HTMLTableCellElement): void;
 }
 
 interface IndexTableDelta {
@@ -75,7 +76,11 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		this._completedTimers = new Map();
 		this._onDirectCompletedChange = (event) =>
 			void this._handleCompletedToggle(event).catch(captureError);
-		this.target.addEventListener("change", this._onDirectCompletedChange);
+		this.disposables.listen(
+			this.target,
+			"change",
+			this._onDirectCompletedChange,
+		);
 	}
 
 	async _handleCompletedToggle(event: Event) {
@@ -154,11 +159,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 				}
 			}, 1200);
 			this._completedTimers.set(cell, timer);
-			if (this.sortingWidget?.updateCell) {
-				this.sortingWidget.updateCell(cell);
-			} else {
-				this.sortingWidget?.refreshRows?.();
-			}
+			this.component?.emitCellUpdated?.(cell);
 		} catch (error) {
 			if (cell.isConnected && this.target.contains(cell)) {
 				input.checked = !checked;
@@ -361,14 +362,13 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 
 	refreshDelta(delta: IndexTableDelta) {
 		this.invalidateUnfilteredSnapshot();
-		const editor = this.component?.widgets?.TableEditor;
 		const existing = new Map(
 			Array.from(
 				this.target.querySelectorAll<HTMLTableRowElement>("tr[lp-entity]"),
 				(row) => [row.dataset.key, row],
 			),
 		);
-		editor?.releaseRows([
+		this.component?.emitBeforeRowsDetach?.([
 			...(delta.remove || []).map((key) => existing.get(key)),
 			...(delta.upsert || []).map(({ key }) => existing.get(key)),
 		]);
@@ -414,8 +414,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		}
 
 		this.setEmptyRowVisibility();
-		this.sortingWidget?.refreshRows?.();
-		void editor?.refreshCheckboxes().catch(captureError);
+		this.component?.emitRowsCommitted?.({ rowsChanged: true });
 	}
 
 	refresh(response: RequestResult | undefined) {
@@ -425,7 +424,6 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		}
 		if (!response?.html) return;
 		this.invalidateUnfilteredSnapshot();
-		const editor = this.component?.widgets?.TableEditor;
 		const newRows = [
 			...response.html.querySelectorAll<HTMLTableRowElement>("tr[lp-entity]"),
 		];
@@ -441,7 +439,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 			const key = row.dataset.key;
 			if (key) existingByKey.set(key, row);
 		}
-		editor?.releaseRows(
+		this.component?.emitBeforeRowsDetach?.(
 			existingRows.filter(
 				(row) => !this.prefetched || newKeys.has(row.dataset.key ?? ""),
 			),
@@ -473,17 +471,15 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		}
 
 		this.setEmptyRowVisibility();
-		this.sortingWidget?.refreshRows?.();
-		void editor?.refreshCheckboxes().catch(captureError);
+		this.component?.emitRowsCommitted?.({ rowsChanged: true });
 	}
 
 	applyFilteredRows(html: Document): number {
 		collapseEmbeddedTables(this.target);
-		const editor = this.component?.widgets?.TableEditor;
 		const currentRows = Array.from(
 			this.target.querySelectorAll<HTMLTableRowElement>("tr[lp-entity]"),
 		);
-		editor?.releaseRows(currentRows);
+		this.component?.emitBeforeRowsDetach?.(currentRows);
 
 		if (!this._filtered) {
 			if (this._canCaptureUnfilteredSnapshot()) {
@@ -524,17 +520,16 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		this.loaded = true;
 		this.target.setAttribute("loaded", "");
 		this.setEmptyRowVisibility();
-		this._syncSortingRows();
-		void editor?.refreshCheckboxes().catch(captureError);
+		this._notifyRowsCommitted({ rowsChanged: true });
 		return incomingRows.length;
 	}
 
-	_syncSortingRows() {
-		if (this.sortingWidget?.initialized) {
-			this.sortingWidget.refreshRows?.();
-			return;
+	_notifyRowsCommitted(detail: RowsCommittedDetail) {
+		const sortingInitialized = Boolean(this.sortingWidget?.initialized);
+		this.component?.emitRowsCommitted?.(detail);
+		if (!sortingInitialized) {
+			void this._ensureSortingInitialized();
 		}
-		void this._ensureSortingInitialized();
 	}
 
 	async _ensureSortingInitialized() {
@@ -544,7 +539,6 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 				(await this.component?.loadWidget?.("TableSorting"));
 			if (!this.target.isConnected || !sorting) return;
 			if (!sorting.initialized) await sorting.init?.();
-			else sorting.refreshRows?.();
 		} catch (error) {
 			captureError(error);
 		}
@@ -555,11 +549,10 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		this._filtered = false;
 		collapseEmbeddedTables(this.target);
 
-		const editor = this.component?.widgets?.TableEditor;
 		const currentRows = Array.from(
 			this.target.querySelectorAll<HTMLTableRowElement>("tr[lp-entity]"),
 		);
-		editor?.releaseRows(currentRows);
+		this.component?.emitBeforeRowsDetach?.(currentRows);
 
 		for (const row of this.target.querySelectorAll(
 			"tr[lp-entity], tr[data-role='empty'], tr[lp-load]",
@@ -581,8 +574,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 			this.loaded = true;
 			this.target.setAttribute("loaded", "");
 			this.setEmptyRowVisibility();
-			this._syncSortingRows();
-			void editor?.refreshCheckboxes().catch(captureError);
+			this._notifyRowsCommitted({ rowsChanged: true });
 			return;
 		}
 
@@ -632,8 +624,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		this.loaded = true;
 		this.target.setAttribute("loaded", "");
 		this.setEmptyRowVisibility();
-		this._syncSortingRows();
-		void editor?.refreshCheckboxes().catch(captureError);
+		this._notifyRowsCommitted({ rowsChanged: true });
 	}
 
 	async prereconcile() {
@@ -648,7 +639,6 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 	postreconcile() {
 		const target = this.target;
 		let rowsChanged = false;
-		const sortingWasInitialized = this.sortingWidget?.initialized === true;
 
 		if (this._created.length > 0) {
 			target.prepend(...this._created);
@@ -679,14 +669,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 
 		if (rowsChanged || finishedLoading) {
 			this.setEmptyRowVisibility();
-			if (sortingWasInitialized || finishedLoading) {
-				this.sortingWidget?.refreshRows?.();
-			}
-			if (rowsChanged) {
-				void this.component?.widgets?.TableEditor?.refreshCheckboxes().catch(
-					captureError,
-				);
-			}
+			this.component?.emitRowsCommitted?.({ rowsChanged, finishedLoading });
 		} else if (this.target.hasAttribute("loaded")) {
 			this._clearLoadingState();
 		}
@@ -694,7 +677,6 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 
 	destroy() {
 		this._unfilteredSnapshot = null;
-		this.target.removeEventListener("change", this._onDirectCompletedChange);
 		for (const timer of this._completedTimers.values()) clearTimeout(timer);
 		this._completedTimers.clear();
 		this._completedSaves.clear();

@@ -101,11 +101,9 @@ const loadChangeDestination = async (
 	view: Core,
 	destination: ReconcileChange["destination"],
 ) => {
-	if (!destination) return null;
-	const [componentId, widgetName] = destination.split(":");
-	if (!componentId || !widgetName) return null;
-	const component = view.getComponent(document.getElementById(componentId));
-	return component ? await component.loadWidget(widgetName) : null;
+	const resolved = view.resolveTarget(destination);
+	if (!resolved?.widgetName) return null;
+	return await resolved.component.loadWidget(resolved.widgetName);
 };
 
 const loadMountedCollectionOwners = async (view: Core, keys: string[]) => {

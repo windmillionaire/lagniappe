@@ -7,6 +7,7 @@ import {
 	type QueryToken,
 } from "../../shared/queryLifecycle.ts";
 import { withTransition } from "../../shared/transitions.ts";
+import { parseTargetSpec } from "../../shared/utilities.ts";
 import type { LoadedWidget } from "../../types/widgets";
 import {
 	type TableColumn,
@@ -123,19 +124,17 @@ export default class EntityIndex extends Core {
 			await withTransition(
 				() => {
 					if (!this.mobile) {
-						if (table.active?.name === "MobileTableControls") {
-							table.deactivate(false);
+						if (table.isWidgetOpen("MobileTableControls")) {
+							table.deactivateOverlay(table.widgets.MobileTableControls);
 						} else if (mobileControls) {
 							mobileControls.dataset.visible = "false";
 						}
 						this._setMobileControlsDropdownOpen(false);
 						toolsNav?.removeAttribute("style");
 					} else {
-						if (
-							table.active?.name === "TableVisibility" ||
-							table.active?.name === "TableSorting"
-						) {
-							table.deactivate(false);
+						table.deactivateOverlays(null, { reconcile: true });
+						if (table.active?.name === "TableSorting") {
+							table.deactivateOverlay(table.widgets.TableSorting);
 						}
 						if (tools) this.getComponent(tools)?.deactivate(false);
 						if (toolsNav) toolsNav.style.display = "none";
@@ -326,8 +325,8 @@ export default class EntityIndex extends Core {
 			const mobileControls =
 				this.elt.querySelector<HTMLElement>("#mobile-controls");
 			const table = this.getComponent(this.elt.querySelector("#table"));
-			if (table?.active?.name === "MobileTableControls") {
-				table.deactivate(false);
+			if (table?.isWidgetOpen("MobileTableControls")) {
+				table.deactivateOverlay(table.widgets.MobileTableControls);
 			} else if (mobileControls) {
 				mobileControls.dataset.visible = "false";
 			}
@@ -384,8 +383,9 @@ export default class EntityIndex extends Core {
 		);
 		for (const button of buttons) {
 			const attribute = button.getAttribute("lp-show");
-			if (!attribute) continue;
-			const [componentId, widgetName] = attribute.split(":");
+			const parsed = parseTargetSpec(attribute);
+			if (!attribute || !parsed) continue;
+			const { componentId, widgetName } = parsed;
 			const candidates = [
 				componentId,
 				widgetName,
@@ -397,7 +397,7 @@ export default class EntityIndex extends Core {
 			if (
 				candidates.some((candidate) => this._matchesToolSlug(candidate, tool))
 			) {
-				return { componentId, widgetName };
+				return { componentId, widgetName: widgetName || undefined };
 			}
 		}
 
@@ -476,8 +476,8 @@ export default class EntityIndex extends Core {
 								const table = this.getComponent(
 									this.elt.querySelector("#table"),
 								);
-								if (table?.active?.name === "MobileTableControls") {
-									table.deactivate(false);
+								if (table?.isWidgetOpen("MobileTableControls")) {
+									table.deactivateOverlay(table.widgets.MobileTableControls);
 								} else if (mobileControls) {
 									mobileControls.dataset.visible = "false";
 								}

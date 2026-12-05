@@ -108,6 +108,10 @@ interface QueueView {
 	components: Record<string, Pick<QueueComponent, "widgets">>;
 	elt?: HTMLElement | null;
 	getComponent(element: HTMLElement | null): QueueComponent | null;
+	resolveTarget?(
+		spec: string | null | undefined,
+		options?: { currentComponent?: QueueComponent | null },
+	): { component: QueueComponent; widgetName: string } | null;
 	EditWatcher?: QueueWatcher | null;
 	ensureEditWatcher?(): Promise<QueueWatcher | null>;
 }
@@ -269,16 +273,21 @@ export class OfflineQueue {
 	declare records: OfflineMutationRecord[];
 	declare _replaying: boolean;
 	declare _replayPromise: Promise<number> | null;
+	declare _destroyed: boolean;
 
 	constructor(view: QueueView) {
 		this.view = view;
 		this.records = [];
 		this._replaying = false;
 		this._replayPromise = null;
+		this._destroyed = false;
 	}
 
 	async init() {
-		this.records = (await getOfflineMutations()).filter(isOfflineMutation);
+		if (this._destroyed) return;
+		const records = (await getOfflineMutations()).filter(isOfflineMutation);
+		if (this._destroyed) return;
+		this.records = records;
 	}
 
 	get widgets() {
@@ -299,6 +308,7 @@ export class OfflineQueue {
 		context: QueueContext,
 		targets: (QueueWidget | Handler)[] = this.targets,
 	) {
+		if (this._destroyed) return [];
 		return Promise.all(
 			[...new Set(targets)].filter(Boolean).map(async (target) => {
 				if (typeof target === "function") return target(context);
@@ -313,7 +323,12 @@ export class OfflineQueue {
 	 *
 	 */
 	async presentFor(target?: QueueWidget | null) {
-		if (!target?.key || typeof target.handleOfflineQueue !== "function") return;
+		if (
+			this._destroyed ||
+			!target?.key ||
+			typeof target.handleOfflineQueue !== "function"
+		)
+			return;
 		const record = this._sortedRecords().find(
 			(candidate) => candidate.target_key === target.key,
 		);
@@ -410,15 +425,26 @@ export class OfflineQueue {
 		const destination = component.active?.target?.dataset.destination;
 		if (!destination) return null;
 
-		const [componentId, widgetName] = destination.split(":");
-		if (!widgetName) return null;
-
-		const componentElt =
-			componentId === component.name
-				? component.elt
-				: document.getElementById(componentId);
-		const destinationComponent = this.view.getComponent(componentElt);
-		if (!destinationComponent) return null;
+		let destinationComponent: QueueComponent | null = null;
+		let widgetName = "";
+		if (typeof this.view.resolveTarget === "function") {
+			const resolved = this.view.resolveTarget(destination, {
+				currentComponent: component,
+			});
+			destinationComponent = resolved?.component ?? null;
+			widgetName = resolved?.widgetName ?? "";
+		} else {
+			const [componentId, targetWidget] = destination.split(":");
+			widgetName = targetWidget ?? "";
+			if (componentId && widgetName) {
+				const componentElt =
+					componentId === component.name
+						? component.elt
+						: document.getElementById(componentId);
+				destinationComponent = this.view.getComponent(componentElt);
+			}
+		}
+		if (!destinationComponent || !widgetName) return null;
 
 		return (
 			destinationComponent.widgets[widgetName] ||
@@ -427,7 +453,7 @@ export class OfflineQueue {
 	}
 
 	replay(): Promise<number> {
-		if (!this.view.online) return Promise.resolve(0);
+		if (this._destroyed || !this.view.online) return Promise.resolve(0);
 		if (this._replayPromise) return this._replayPromise;
 
 		this._replaying = true;
@@ -442,9 +468,12 @@ export class OfflineQueue {
 	async _runReplay(): Promise<number> {
 		let completed = 0;
 		for (const record of this._sortedRecords()) {
+			if (this._destroyed) return completed;
 			let current = record;
 			while (current) {
+				if (this._destroyed) return completed;
 				const result = await this._replayRecord(current);
+				if (this._destroyed) return completed;
 				if (result.state === REPLAY_RESULT.REBASED) {
 					current = result.record;
 					continue;
@@ -463,6 +492,7 @@ export class OfflineQueue {
 	async _replayRecord(record: OfflineMutationRecord): Promise<ReplayResult> {
 		const response = await this._send(record);
 		if (response?.conflict) {
+			if (this._destroyed) return { state: REPLAY_RESULT.BLOCKED };
 			const attemptedFingerprint = record.fingerprint;
 			record.conflictResponse = response;
 			await this._dispatch({
@@ -471,6 +501,7 @@ export class OfflineQueue {
 				record,
 				response,
 			});
+			if (this._destroyed) return { state: REPLAY_RESULT.BLOCKED };
 			const rebased = this.records.find((queued) => queued.id === record.id);
 			if (!rebased || rebased.fingerprint === attemptedFingerprint) {
 				return { state: REPLAY_RESULT.BLOCKED };
@@ -483,6 +514,7 @@ export class OfflineQueue {
 
 		await deleteOfflineMutations([record.id]);
 		this.records = this.records.filter((queued) => queued.id !== record.id);
+		if (this._destroyed) return { state: REPLAY_RESULT.COMPLETED };
 		const targets = this.targets;
 		const mountedUpdateTargets =
 			record.method === "PUT"
@@ -705,5 +737,13 @@ export class OfflineQueue {
 		) {
 			current.remove();
 		}
+	}
+
+	destroy() {
+		if (this._destroyed) return;
+		this._destroyed = true;
+		this._replaying = false;
+		this._replayPromise = null;
+		this.records = [];
 	}
 }

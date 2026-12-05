@@ -1,5 +1,6 @@
 import { FormController } from "../../forms/controller.ts";
 import { directUpload } from "../../shared/directUpload.ts";
+import { Widget } from "../../widgets/base/widget.ts";
 import { uploadElement } from "../upload.ts";
 
 const PASTE_ERROR =
@@ -161,11 +162,10 @@ function resolvedClipboardFileName(blob: Blob, typeHint: string) {
 	return defaultClipboardFilename(mime);
 }
 
-export class BaseUpload {
+export class BaseUpload extends Widget {
 	// Standalone subclasses can supply these attributes before init().
 	declare target: HTMLElement;
 	declare inputName: string;
-	declare readonly?: boolean;
 	declare dropzone?: UploadAttributes["dropzone"];
 	declare uploadMenu?: UploadAttributes["uploadMenu"];
 	declare uploadType?: string;
@@ -188,16 +188,14 @@ export class BaseUpload {
 	declare maxHeight: number;
 	declare keyboardPaste: (event: ClipboardEvent) => void;
 	declare windowFocus: () => void;
-	declare destroyables: { destroy?(): void }[];
 	declare directUploads: DirectUploadRecord[];
 	declare directUploadSignature: string | null;
 	declare directUploadSelectionSignature: string | null;
 
 	constructor(attributes?: UploadAttributes) {
-		Object.assign(this, attributes);
+		super(attributes ?? {});
 		this.maxWidth = 1280;
 		this.maxHeight = 720;
-		this.destroyables = [];
 		this.keyboardPaste = this._keyboardPaste.bind(this);
 		this.windowFocus = this._windowFocus.bind(this);
 		this.directUploads = [];
@@ -206,7 +204,11 @@ export class BaseUpload {
 	}
 
 	async init() {
-		this.form = new FormController(this);
+		this.form = new FormController(
+			this as BaseUpload & {
+				view?: { elt?: EventTarget | null; offline?: boolean } | null;
+			},
+		);
 		await this.form.init();
 
 		if (this.readonly) {
@@ -218,8 +220,12 @@ export class BaseUpload {
 		this._initFileInput();
 		if (this.uploadMenu) this.uploadMenu.create();
 
-		window.addEventListener("focus", this.windowFocus);
-		window.addEventListener("paste", this.keyboardPaste);
+		this.disposables.listen(window, "focus", this.windowFocus);
+		this.disposables.listen(
+			window,
+			"paste",
+			this.keyboardPaste as EventListener,
+		);
 	}
 
 	get formData() {
@@ -765,11 +771,6 @@ export class BaseUpload {
 	destroy() {
 		this.uploadMenu?.destroy();
 		this.form?.destroy();
-		window.removeEventListener("focus", this.windowFocus);
-		window.removeEventListener("paste", this.keyboardPaste);
-		this.destroyables.forEach((destroyable) => {
-			if (destroyable.destroy) destroyable.destroy();
-		});
-		this.destroyables = [];
+		super.destroy();
 	}
 }

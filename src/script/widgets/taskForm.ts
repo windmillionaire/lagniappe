@@ -318,6 +318,14 @@ export class TaskForm extends FormWidget {
 		this._archivedSubmissionForm = null;
 	}
 
+	onActivated() {
+		this.view?.DeferredOperations?.resumeTaskForm?.(this.target);
+	}
+
+	onDeactivated() {
+		this.view?.DeferredOperations?.suspendTaskForm?.(this.target);
+	}
+
 	destroy() {
 		this._clearOriginalCompletion();
 		if (!this._committingReset) {

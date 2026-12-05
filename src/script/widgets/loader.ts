@@ -14,6 +14,7 @@
 import { ENDPOINTS } from "../shared/endpoints.ts";
 import { captureError } from "../shared/errors.ts";
 import type { LoadedWidget, WidgetSettings } from "../types/widgets";
+import { Widget } from "./base/widget.ts";
 
 interface LoaderView {
 	key?: string | null;
@@ -159,12 +160,11 @@ const _defineReadonly = (widget: LoadedWidget, component: LoaderComponent) => {
 	});
 };
 
-class DefaultWidget {
-	declare name: string;
+class DefaultWidget extends Widget {
 	declare DEFAULT: true;
 
 	constructor(attributes: LoaderSettings) {
-		Object.assign(this, attributes);
+		super(attributes);
 		this.DEFAULT = true;
 	}
 }
@@ -181,65 +181,70 @@ export async function loadWidget(
 	if (name in WIDGETS) {
 		const module = await WIDGETS[name as keyof typeof WIDGETS]();
 		// The selected template widget owns the shape of its dataset and endpoints.
-		const Widget = (module as unknown as Record<string, WidgetConstructor>)[
-			name
-		];
-		widget = new Widget(attributes);
+		const WidgetClass = (
+			module as unknown as Record<string, WidgetConstructor>
+		)[name];
+		widget = new WidgetClass(attributes);
 	} else {
-		widget = new DefaultWidget(attributes) as LoadedWidget;
+		widget = new DefaultWidget(attributes) as unknown as LoadedWidget;
 	}
 
-	_defineReadonly(widget, component);
+	const isBaseWidget = widget instanceof Widget;
+	if (!isBaseWidget) {
+		_defineReadonly(widget, component);
+	}
 
 	if (widget.init) await widget.init();
 
-	let hasReconciled = false;
+	if (!isBaseWidget) {
+		let hasReconciled = false;
 
-	widget.enable = () => {
-		widget.modified =
-			widget.modified || !hasReconciled || widget.visible !== true;
-		widget.visible = true;
-	};
+		widget.enable = () => {
+			widget.modified =
+				widget.modified || !hasReconciled || widget.visible !== true;
+			widget.visible = true;
+		};
 
-	widget.disable = (force = false) => {
-		widget.modified = force || widget.visible !== false;
-		widget.visible = false;
-	};
+		widget.disable = (force = false) => {
+			widget.modified = force || widget.visible !== false;
+			widget.visible = false;
+		};
 
-	widget.prepareReconcile = async (silent = false) => {
-		if (!widget.modified || silent) return;
-		await widget.prereconcile?.();
-	};
+		widget.prepareReconcile = async (silent = false) => {
+			if (!widget.modified || silent) return;
+			await widget.prereconcile?.();
+		};
 
-	// Connected-DOM manipulation is committed here inside the component's
-	// transition. Long-running work belongs in prereconcile().
-	widget.reconcile = (silent = false) => {
-		if (widget.target && !widget.persistent) {
-			widget.target.dataset.visible = widget.visible ? "true" : "false";
-		}
-
-		if (!widget.modified) return;
-		widget.modified = false;
-		if (!silent) hasReconciled = true;
-
-		if (widget.postreconcile && !silent) {
-			const result = widget.postreconcile();
-			if (
-				result &&
-				typeof result === "object" &&
-				"then" in result &&
-				result.then
-			) {
-				captureError(
-					new TypeError(
-						`${widget.name}.postreconcile() must commit synchronously. Move awaited work to prereconcile().`,
-					),
-					widget.target,
-				);
-				void (result as Promise<unknown>).catch(captureError);
+		// Connected-DOM manipulation is committed here inside the component's
+		// transition. Long-running work belongs in prereconcile().
+		widget.reconcile = (silent = false) => {
+			if (widget.target && !widget.persistent) {
+				widget.target.dataset.visible = widget.visible ? "true" : "false";
 			}
-		}
-	};
+
+			if (!widget.modified) return;
+			widget.modified = false;
+			if (!silent) hasReconciled = true;
+
+			if (widget.postreconcile && !silent) {
+				const result = widget.postreconcile();
+				if (
+					result &&
+					typeof result === "object" &&
+					"then" in result &&
+					result.then
+				) {
+					captureError(
+						new TypeError(
+							`${widget.name}.postreconcile() must commit synchronously. Move awaited work to prereconcile().`,
+						),
+						widget.target,
+					);
+					void (result as Promise<unknown>).catch(captureError);
+				}
+			}
+		};
+	}
 
 	if (widget.target) {
 		const target: HTMLElement & { _lp_widget?: LoadedWidget } = widget.target;

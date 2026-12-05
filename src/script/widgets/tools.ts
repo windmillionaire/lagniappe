@@ -16,7 +16,6 @@ export class CreateToolReport extends BaseUpload {
 	declare dropzone: NonNullable<BaseUpload["dropzone"]> & { show(): void };
 	declare menuOptions: string[];
 	declare createdReport?: boolean;
-	declare visible?: boolean;
 
 	constructor(
 		attributes: ConstructorParameters<typeof BaseUpload>[0] & {

@@ -87,6 +87,7 @@
       "src/script/views/base/submission.ts",
       "src/script/views/base/task.ts",
       "src/script/widgets/base/formWidget.ts",
+      "src/script/widgets/base/widget.ts",
       "src/script/widgets/loader.ts",
       "src/script/widgets/tools.ts",
       "src/script/widgets/tables/columnPopover.ts",

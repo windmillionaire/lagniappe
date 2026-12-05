@@ -106,6 +106,8 @@ async function setup(t, { load, patch, transition, expectedErrors = [] } = {}) {
 		{ field: "description", schema: { type: "input", input: "text" } },
 		{ field: "flag", schema: { type: "checkbox" } },
 	];
+	const beforeDetach = new Set();
+	const rowsCommitted = new Set();
 	const component = {
 		elt: document.querySelector("table"),
 		view,
@@ -113,6 +115,21 @@ async function setup(t, { load, patch, transition, expectedErrors = [] } = {}) {
 		widgets: {},
 		preload: () => columns,
 		loadWidget: async (name) => component.widgets[name],
+		onBeforeRowsDetach(cb) {
+			beforeDetach.add(cb);
+			return () => beforeDetach.delete(cb);
+		},
+		emitBeforeRowsDetach(rows) {
+			const filtered = rows.filter(Boolean);
+			for (const cb of beforeDetach) cb(filtered);
+		},
+		onRowsCommitted(cb) {
+			rowsCommitted.add(cb);
+			return () => rowsCommitted.delete(cb);
+		},
+		emitRowsCommitted(detail) {
+			for (const cb of rowsCommitted) cb(detail);
+		},
 	};
 	table = new IndexTable({
 		component,
@@ -955,12 +972,14 @@ test("test_index_table_apply_filtered_rows_initializes_sorting_lazily", async (t
 	);
 	const tbody = document.querySelector("tbody");
 	const tableEl = document.querySelector("#project-tasks-table");
+	const rowsCommitted = new Set();
 	const sortingEvents = [];
 	const sortingWidget = {
 		initialized: false,
 		async init() {
 			this.initialized = true;
 			sortingEvents.push("init");
+			component.onRowsCommitted(() => this.refreshRows());
 		},
 		refreshRows() {
 			sortingEvents.push("refreshRows");
@@ -970,6 +989,13 @@ test("test_index_table_apply_filtered_rows_initializes_sorting_lazily", async (t
 		name: "table",
 		elt: tableEl,
 		widgets: {},
+		onRowsCommitted(cb) {
+			rowsCommitted.add(cb);
+			return () => rowsCommitted.delete(cb);
+		},
+		emitRowsCommitted(detail) {
+			for (const cb of rowsCommitted) cb(detail);
+		},
 		async loadWidget(name) {
 			assert.equal(name, "TableSorting");
 			sortingEvents.push("loadWidget");
@@ -1135,6 +1161,8 @@ test("test_index_table_clear_restores_detached_snapshot_in_zero_rtts_and_invalid
 	const tbody = tableEl.querySelector("tbody");
 	let sortRefreshes = 0;
 	let checkboxRefreshes = 0;
+	const beforeDetach = new Set();
+	const rowsCommitted = new Set();
 	const sortingWidget = {
 		initialized: true,
 		refreshRows() {
@@ -1151,11 +1179,31 @@ test("test_index_table_clear_restores_detached_snapshot_in_zero_rtts_and_invalid
 		name: "table",
 		elt: tableEl,
 		widgets: { TableSorting: sortingWidget, TableEditor: editorWidget },
+		onBeforeRowsDetach(cb) {
+			beforeDetach.add(cb);
+			return () => beforeDetach.delete(cb);
+		},
+		emitBeforeRowsDetach(rows) {
+			const filtered = rows.filter(Boolean);
+			for (const cb of beforeDetach) cb(filtered);
+		},
+		onRowsCommitted(cb) {
+			rowsCommitted.add(cb);
+			return () => rowsCommitted.delete(cb);
+		},
+		emitRowsCommitted(detail) {
+			for (const cb of rowsCommitted) cb(detail);
+		},
 		async loadWidget() {
 			return sortingWidget;
 		},
 		async load() {},
 	};
+	component.onBeforeRowsDetach((rows) => editorWidget.releaseRows(rows));
+	component.onRowsCommitted(() => {
+		sortingWidget.refreshRows();
+		void editorWidget.refreshCheckboxes();
+	});
 	const indexTable = new IndexTable({
 		target: tbody,
 		component,

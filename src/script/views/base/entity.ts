@@ -1,4 +1,5 @@
 import { NavElement } from "../../elements/nav.ts";
+import { Disposables } from "../../shared/disposables.ts";
 import { withTransition } from "../../shared/transitions.ts";
 import { debounce, moveNode } from "../../shared/utilities.ts";
 import type ViewComponent from "./component.ts";
@@ -46,6 +47,8 @@ export default class Entity extends Core {
 	declare collaborating: Record<string, unknown>;
 	declare _defaultTabId: string;
 	declare _mobileNav: NavElement | null;
+	declare _entityDisposables: Disposables;
+	declare _debouncedRenderLayout: ReturnType<typeof debounce> | null;
 	declare postRender?: (() => unknown) | null;
 
 	constructor(node: ViewRoot) {
@@ -55,16 +58,26 @@ export default class Entity extends Core {
 		this._tabChange = this._tabChange.bind(this);
 		this._defaultTabId = "info";
 		this._mobileNav = null;
+		this._entityDisposables = new Disposables();
+		this._debouncedRenderLayout = null;
 	}
 
 	async init() {
 		await super.init();
 
-		this.elt.addEventListener("set-subcomponent", this._tabChange);
-		this.elt.addEventListener(
-			"mobile-resize",
-			debounce(this._renderLayout, 100),
+		this._entityDisposables ??= new Disposables();
+		this._debouncedRenderLayout = debounce(this._renderLayout, 100);
+		this._entityDisposables.listen(
+			this.elt,
+			"set-subcomponent",
+			this._tabChange as EventListener,
 		);
+		this._entityDisposables.listen(
+			this.elt,
+			"mobile-resize",
+			this._debouncedRenderLayout as EventListener,
+		);
+		this._entityDisposables.add(() => this._debouncedRenderLayout?.cancel());
 
 		// Keep tab selection and widget enhancement atomic. Polling, offline replay,
 		// and other private services do not begin until this view publishes.
@@ -350,5 +363,14 @@ export default class Entity extends Core {
 		}
 
 		return [tabs, secondary, tabId];
+	}
+
+	destroy() {
+		this._entityDisposables?.dispose();
+		this._debouncedRenderLayout?.cancel();
+		this._debouncedRenderLayout = null;
+		this._mobileNav?.destroy();
+		this._mobileNav = null;
+		super.destroy();
 	}
 }

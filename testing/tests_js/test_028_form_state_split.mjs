@@ -1139,8 +1139,18 @@ test("test_component_refresh_only_loads_collection_widgets", async (t) => {
 	assert.deepEqual(events, ["load:/clean", "refresh:clean"]);
 });
 
-test("test_task_list_refresh_preserves_rows_with_local_form_state", async () => {
+test("test_task_list_refresh_preserves_rows_with_local_form_state", async (t) => {
+	createBrowser(t);
+	const { default: ViewComponent } = await import(
+		"../../src/script/views/base/component.ts"
+	);
 	const { PageTaskList } = await loadPageTaskList();
+	const wrapComponent = (state) =>
+		Object.assign(
+			Object.create(ViewComponent.prototype),
+			{ elt: { dataset: {} } },
+			state,
+		);
 	const removed = {
 		remove() {
 			throw new Error("Dirty row was discarded");
@@ -1185,27 +1195,36 @@ test("test_task_list_refresh_preserves_rows_with_local_form_state", async () => 
 	};
 	const hiddenWidget = { visible: false, unsavedState: false };
 	const components = new Map([
-		[removed, { widgets: { TaskForm: { unsavedState: true } } }],
-		[replaced, { widgets: { TaskForm: { form: { _queued: true } } } }],
-		[active, { active: activeWidget, widgets: { TaskForm: activeWidget } }],
+		[removed, wrapComponent({ widgets: { TaskForm: { unsavedState: true } } })],
+		[
+			replaced,
+			wrapComponent({ widgets: { TaskForm: { form: { _queued: true } } } }),
+		],
+		[
+			active,
+			wrapComponent({
+				active: activeWidget,
+				widgets: { TaskForm: activeWidget },
+			}),
+		],
 		[
 			incompatible,
-			{
+			wrapComponent({
+				elt: { dataset: { open: "TaskForm" } },
 				active: incompatibleWidget,
-				open: "TaskForm",
 				widgets: { TaskForm: incompatibleWidget },
 				destroy() {
 					incompatibleDestroyed = true;
 				},
-			},
+			}),
 		],
 		[
 			hidden,
-			{
+			wrapComponent({
 				active: hiddenWidget,
 				widgets: { TaskForm: hiddenWidget },
 				destroy() {},
-			},
+			}),
 		],
 	]);
 	const list = Object.create(PageTaskList.prototype);
@@ -1297,7 +1316,10 @@ test("test_task_delta_loads_unknown_rows_without_discarding_local_edits", async 
 			addFlash() {},
 			getComponent: (node) =>
 				node === dirty
-					? { widgets: { TaskForm: { unsavedState: true } } }
+					? {
+							widgets: { TaskForm: { unsavedState: true } },
+							hasProtectedState: () => true,
+						}
 					: null,
 			async load(component, route) {
 				assert.equal(component, list.component);

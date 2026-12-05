@@ -118,13 +118,13 @@ export class Task extends ViewComponent {
 			await withTransition(
 				() => {
 					if (this._destroyed || this.view._destroyed) return;
-					const replacement = this.view.getComponent(update);
+					const replacement = this.view.createDetachedComponent(update);
 					if (!replacement)
 						throw new Error("Task response requires a replacement component");
 					update.dataset.open = "false";
 					this.elt.replaceWith(update);
 					this.destroy();
-					this.view.components[replacement.name] = replacement;
+					this.view.attachComponent(replacement);
 					replacement.render(false);
 				},
 				{ label: `${this.name}:completion` },
@@ -190,6 +190,9 @@ export class Task extends ViewComponent {
 		const target = this.nav?.element;
 		if (!elt || !target) return;
 
+		if (this._nav && this._nav.component === this) {
+			this._nav.destroy?.();
+		}
 		target.replaceWith(elt);
 		this._nav = null;
 	}

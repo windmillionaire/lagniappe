@@ -1,8 +1,11 @@
 import type { FormController } from "../forms/controller.ts";
 import type { FormWidget } from "../widgets/base/formWidget.ts";
+import type { ProtectionState } from "../widgets/base/widget.ts";
 import type { RequestResult } from "./api";
 import type { FormSchema, FormSubmission } from "./forms";
 import type { SyncWidget } from "./sync";
+
+export type WidgetLayer = "primary" | "mode" | "overlay";
 
 declare global {
 	/** Replaced by Rollup in the main frontend bundle. */
@@ -45,7 +48,7 @@ interface WidgetLifecycle {
 	} | null;
 	key?: string | null;
 	target?: HTMLElement;
-	route?: string;
+	route?: string | null;
 	readonly?: boolean;
 	visible?: boolean;
 	modified?: boolean;
@@ -53,6 +56,8 @@ interface WidgetLifecycle {
 	loaded?: boolean;
 	loading?: boolean;
 	initialized?: boolean;
+	_destroyed?: boolean;
+	widgetLayer?: WidgetLayer;
 	DEFAULT?: boolean;
 	ifEmpty?: string | false | null;
 	refreshScope?: "collection";
@@ -70,6 +75,11 @@ interface WidgetLifecycle {
 	reconcile(silent?: boolean): void;
 	prereconcile?(): unknown;
 	postreconcile?(): unknown;
+	onActivated?(): void;
+	onDeactivated?(): void;
+	isVisibleInTree?(): boolean;
+	protectionState?(): ProtectionState;
+	rebindTarget?(nextTarget: HTMLElement | null | undefined): void;
 	updated?(
 		response: RequestResult,
 	): void | HTMLElement | null | Promise<void> | Promise<HTMLElement | null>;
