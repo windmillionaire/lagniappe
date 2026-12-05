@@ -5,7 +5,11 @@ import { TextareaElement } from "../elements/textarea.ts";
 import { STYLES } from "../generated/styles.mjs";
 import { setIcon } from "../shared/icons.ts";
 import type { FormRevisionResponse } from "../types/forms";
-import { FormWidget, type FormWidgetSettings } from "./base/formWidget.ts";
+import {
+	FormWidget,
+	type FormWidgetSettings,
+	type MountedFormState,
+} from "./base/formWidget.ts";
 
 type FileTaskRole = "extract" | "summarize";
 interface FileTaskSettings {
@@ -153,7 +157,16 @@ export class FileInfo extends FormWidget {
 	}
 
 	_taskStatus(taskSettings: FileTaskSettings) {
-		const taskOptions = this.options?.[taskSettings.role];
+		let currentOptions = this.options;
+		const datasetOptions = this.target?.dataset?.options;
+		if (datasetOptions) {
+			try {
+				currentOptions = JSON.parse(datasetOptions) as FileTaskOptions;
+			} catch {
+				// Fall back to cached options.
+			}
+		}
+		const taskOptions = currentOptions?.[taskSettings.role];
 		if (
 			taskSettings.role === "summarize" &&
 			!this.aiCreate &&
@@ -221,6 +234,18 @@ export class FileInfo extends FormWidget {
 		const hasTextTab = Boolean(document.getElementById("text"));
 		this._refreshExtractOnReconcile =
 			fileOptions.extract?.complete === true && !hasTextTab;
+	}
+
+	onAfterMountCommit(mount: MountedFormState) {
+		const options = mount.target?.dataset?.options;
+		if (options) {
+			try {
+				this.options = JSON.parse(options) as FileTaskOptions;
+			} catch {
+				// Keep existing options if dataset JSON is malformed.
+			}
+		}
+		this.setEntityMetadata();
 	}
 
 	postreconcile() {

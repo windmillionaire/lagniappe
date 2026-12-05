@@ -42,6 +42,21 @@ export class GroupPermissions extends FormWidget {
 		return super.prepareRevision(response);
 	}
 
+	_syncGroupLabel() {
+		if (this.revisionPreview) return;
+		const selector = Array.from(
+			this.component?.elt?.querySelectorAll<HTMLButtonElement>(
+				"[data-role='group-selectors'] button[data-key]",
+			) ?? [],
+		).find((button) => button.dataset.key === this.key);
+		const label = selector?.querySelector("[data-role='group-name']");
+		if (label) label.textContent = this.target.dataset.name ?? "";
+	}
+
+	onAfterMountCommit() {
+		this._syncGroupLabel();
+	}
+
 	postreconcile() {
 		const updated = this._updated;
 		const localName =
@@ -53,15 +68,7 @@ export class GroupPermissions extends FormWidget {
 		super.postreconcile();
 		if (!updated || this._updated) return;
 		this._submittedName = null;
-		if (!this.revisionPreview) {
-			const selector = Array.from(
-				this.component?.elt?.querySelectorAll<HTMLButtonElement>(
-					"[data-role='group-selectors'] button[data-key]",
-				) ?? [],
-			).find((button) => button.dataset.key === this.key);
-			const label = selector?.querySelector("[data-role='group-name']");
-			if (label) label.textContent = this.target.dataset.name ?? "";
-		}
+		this._syncGroupLabel();
 		if (newerDraft && localName !== undefined) {
 			const input =
 				this.target.querySelector<HTMLInputElement>("[name='name']");

@@ -4,7 +4,12 @@ import { SectionToggle } from "../elements/sectionToggle.ts";
 import { TextareaElement } from "../elements/textarea.ts";
 import { withTransition } from "../shared/transitions.ts";
 import type { LoadedWidget } from "../types/widgets";
-import { FormWidget, type FormWidgetSettings } from "./base/formWidget.ts";
+import {
+	FormWidget,
+	type FormWidgetSettings,
+	type InitFormOptions,
+	type MountedFormState,
+} from "./base/formWidget.ts";
 
 const TASK_BUTTONS = {
 	selectUser: "facet",
@@ -32,14 +37,52 @@ type TaskSettingsSelection = CustomEvent<{
 
 export class BaseTaskSettings extends FormWidget {
 	declare component: TaskSettingsComponent | null | undefined;
-	declare buttons: TaskButtons;
-	declare _actions: HTMLElement | null;
+	declare private _fallbackButtons?: TaskButtons;
+	declare private _fallbackActions?: HTMLElement | null;
 
 	constructor(attributes: FormWidgetSettings) {
 		super(attributes);
 		this.buttons = {};
 		this._actions = null;
 		this._formUpdatedListener = this._formUpdatedListener.bind(this);
+	}
+
+	get buttons(): TaskButtons {
+		if (this._mount) {
+			let buttons = this._mount.handles.buttons as TaskButtons | undefined;
+			if (!buttons) {
+				buttons = {};
+				this._mount.handles.buttons = buttons;
+			}
+			return buttons;
+		}
+		if (!this._fallbackButtons) {
+			this._fallbackButtons = {};
+		}
+		return this._fallbackButtons;
+	}
+
+	set buttons(value: TaskButtons) {
+		if (this._mount) {
+			this._mount.handles.buttons = value;
+		} else {
+			this._fallbackButtons = value;
+		}
+	}
+
+	get _actions(): HTMLElement | null {
+		if (this._mount) {
+			return (this._mount.handles._actions as HTMLElement | null) ?? null;
+		}
+		return this._fallbackActions ?? null;
+	}
+
+	set _actions(value: HTMLElement | null) {
+		if (this._mount) {
+			this._mount.handles._actions = value;
+		} else {
+			this._fallbackActions = value;
+		}
 	}
 
 	_formUpdatedListener(e: Event) {
@@ -91,13 +134,16 @@ export class BaseTaskSettings extends FormWidget {
 		);
 	}
 
-	async _initForm() {
-		await super._initForm();
-		await this._initActions();
+	async _initForm(options?: InitFormOptions) {
+		await super._initForm(options);
+		await this._initActions(options?.mount);
 	}
 
-	async _initActions() {
-		const actions = this.actions;
+	async _initActions(mount: MountedFormState | undefined = this._mount) {
+		const target = mount?.target ?? this.target;
+		const actions =
+			target?.querySelector<HTMLElement>("[data-role='action-buttons']") ??
+			null;
 		if (!actions) return;
 
 		const buttons = Array.from(
@@ -105,7 +151,13 @@ export class BaseTaskSettings extends FormWidget {
 		);
 		if (buttons.length === 0) return;
 
-		this.buttons = {};
+		const buttonsMap: TaskButtons = {};
+		if (mount) {
+			mount.handles.buttons = buttonsMap;
+		} else {
+			this.buttons = buttonsMap;
+		}
+		const destroyables = mount?.destroyables ?? this.destroyables;
 
 		for (const button of buttons) {
 			const action = button.dataset.action;
@@ -118,14 +170,25 @@ export class BaseTaskSettings extends FormWidget {
 			if (!control) continue;
 
 			await control.init();
-			this.buttons[action] = control;
+			if (mount?.disposables?.disposed) {
+				if ("destroy" in control && typeof control.destroy === "function") {
+					(control as { destroy(): void }).destroy();
+				}
+				return;
+			}
+			buttonsMap[action] = control;
 			if ("destroy" in control && typeof control.destroy === "function") {
-				this.destroyables.push(control as { destroy(): void });
+				destroyables.push(control as { destroy(): void });
 			}
 		}
 
-		actions.addEventListener("updated", this._formUpdatedListener);
-		this._actions = actions;
+		if (mount?.disposables) {
+			mount.disposables.listen(actions, "updated", this._formUpdatedListener);
+			mount.handles._actions = actions;
+		} else {
+			actions.addEventListener("updated", this._formUpdatedListener);
+			this._actions = actions;
+		}
 	}
 
 	get pageElement() {
@@ -185,7 +248,9 @@ export class BaseTaskSettings extends FormWidget {
 	}
 
 	destroy() {
-		this._actions?.removeEventListener("updated", this._formUpdatedListener);
+		if (!this._mount?.disposables) {
+			this._actions?.removeEventListener("updated", this._formUpdatedListener);
+		}
 		this._actions = null;
 		super.destroy();
 		this.buttons = {};

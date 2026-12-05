@@ -1,17 +1,24 @@
 import {
 	FormController,
+	type FormControllerMountOptions,
+	type FormFragment,
 	type FormSubmitOptions,
 } from "../../forms/controller.ts";
 import { installMigrationNotice } from "../../forms/migrationNotice.ts";
 import { compatibleField } from "../../forms/representation.ts";
-import {
-	currentReviewOperation,
-	installReviewBar,
-	renderReviewBar,
-} from "../../forms/reviewBar.ts";
+import { installReviewBar, renderBanner } from "../../forms/reviewBar.ts";
 import type { EditWatcher } from "../../forms/revisions/watcher.ts";
+import {
+	createFormSyncState,
+	currentReviewOperation,
+	type FormSyncState,
+	getFormSyncState,
+	hydrateFormSyncState,
+} from "../../forms/syncState.ts";
 import { CoalescingRunner } from "../../shared/coalescingRunner.ts";
 import type { DeferredOperationManager } from "../../shared/deferredOperations.ts";
+import { Disposables } from "../../shared/disposables.ts";
+import { captureError } from "../../shared/errors.ts";
 import type { Modal } from "../../shared/modal.ts";
 import type { OfflineQueue } from "../../shared/offlineQueue.ts";
 import { QueryLifecycle } from "../../shared/queryLifecycle.ts";
@@ -27,7 +34,12 @@ import type {
 	FormSubmission,
 } from "../../types/forms";
 import type { WidgetSettings } from "../../types/widgets";
-import { type ProtectionState, Widget, type WidgetTarget } from "./widget.ts";
+import {
+	type ProtectionState,
+	Widget,
+	type WidgetDestroyable,
+	type WidgetTarget,
+} from "./widget.ts";
 
 interface FormWidgetComponent {
 	active?: object | null;
@@ -91,10 +103,6 @@ export interface FormWidgetSettings
 	[attribute: string]: unknown;
 }
 
-interface Destroyable {
-	destroy?(): void;
-}
-
 interface DeferredOperationDescriptor {
 	operation?: string | null;
 	key?: string | null;
@@ -128,31 +136,59 @@ type FormFieldTarget = HTMLElement & {
 	_lp_element?: { clear?(): void; refreshRead?(): HTMLElement | null };
 };
 
-type ResetState = {
+export interface MountedFormState {
 	target: HTMLElement;
 	initialTarget: HTMLElement | null;
 	form: FormController | null;
+	disposables: Disposables;
+	destroyables: WidgetDestroyable[];
 	initialized: boolean;
 	loaded: boolean | undefined;
-	destroyables: Destroyable[];
-	_migrationNotice: { destroy(): void } | null;
-	_reviewBar: { destroy(): void } | null;
-} & Record<PropertyKey, unknown>;
-
-interface PreparedReset {
-	adopt: string[];
-	state: ResetState;
-	revisionBaseline: string;
+	reviewBar: { destroy(): void } | null;
+	migrationNotice: { destroy(): void } | null;
+	revisionBaseline: string | null;
 	baselineSubmission: FormSubmission;
-	activate(): void;
+	schema: FormSchema | null;
+	submission: FormSubmission | null;
+	handles: Record<string, unknown>;
+}
+
+export interface PreparedFormMount {
+	mount: MountedFormState;
 	version?: number;
+	commit: () => boolean;
+	discard: () => void;
+}
+
+export interface InitFormOptions {
+	replace?: boolean;
+	mount?: MountedFormState;
 }
 
 export interface FormResetOptions<TWidget extends FormWidget> {
 	nextTarget?: HTMLElement;
-	staged?: Partial<ResetState>;
-	beforeInit?: ((widget: TWidget) => void | Promise<void>) | null;
-	afterInit?: ((widget: TWidget) => void | Promise<void>) | null;
+	staged?: Partial<Record<PropertyKey, unknown>>;
+	beforeInit?:
+		| ((widget: TWidget, mount?: MountedFormState) => void | Promise<void>)
+		| null;
+	afterInit?:
+		| ((widget: TWidget, mount?: MountedFormState) => void | Promise<void>)
+		| null;
+	schema?: FormSchema | null;
+	submission?: FormSubmission | null;
+	afterMount?: ((mount: MountedFormState) => void | Promise<void>) | null;
+}
+
+interface ParsedResponseMount {
+	updatedTarget: HTMLElement | null;
+	nextTarget: HTMLElement | null;
+	ownsRendererState: boolean;
+	hasSchema: boolean;
+	schema: FormSchema | null;
+	hasSubmission: boolean;
+	submission: FormSubmission | null;
+	deferredOperation: string | null;
+	operationToLock: FormReviewOperation | null;
 }
 
 export class FormWidget extends Widget<
@@ -172,14 +208,12 @@ export class FormWidget extends Widget<
 	handleOfflineQueue?(
 		...args: Parameters<NonNullable<FormQueueWidget["handleOfflineQueue"]>>
 	): ReturnType<NonNullable<FormQueueWidget["handleOfflineQueue"]>>;
-	declare reviewState?: FormReviewState | null;
-	declare _reviewedOperations?: Set<string>;
-	declare _usedAutofillOperations?: Set<string>;
 	declare _autofillRetry?: string | null;
-	declare _autofillRetryPending?: boolean;
 	declare _offlineConflict?: FormRevisionConflict | null;
 	declare _skipQueuedRestore?: boolean;
 	declare _baselineSubmission?: FormSubmission;
+	declare _mount: MountedFormState;
+	declare private _syncState?: FormSyncState;
 
 	declare messages: Record<string, string>;
 	declare schema: FormSchema | null;
@@ -196,13 +230,13 @@ export class FormWidget extends Widget<
 	declare _resetLifecycle: QueryLifecycle;
 	declare _replacementVersion: number;
 	declare _deferredOperation: string | null;
-	declare _preparedReset: PreparedReset | null;
+	declare _preparedReset: PreparedFormMount | null;
 	declare _preparingReset: Promise<void> | null;
-	declare _preparingState: ResetState | null;
+	declare _preparingMount: MountedFormState | null;
 	declare _prereconcileRunner: CoalescingRunner<number>;
 	declare _replacementInert: boolean | null;
-	declare _migrationNotice: ResetState["_migrationNotice"];
-	declare _reviewBar: ResetState["_reviewBar"];
+	declare _migrationNotice: { destroy(): void } | null;
+	declare _reviewBar: { destroy(): void } | null;
 
 	constructor(attributes: FormWidgetSettings) {
 		super(attributes);
@@ -216,6 +250,7 @@ export class FormWidget extends Widget<
 		this.initialized = false;
 		this.unsavedState = false;
 		this._revisionBaseline = null;
+		this._baselineSubmission = {};
 
 		this._created = false;
 		this._updated = false;
@@ -223,7 +258,7 @@ export class FormWidget extends Widget<
 		this._committingReset = false;
 		this._preparedReset = null;
 		this._preparingReset = null;
-		this._preparingState = null;
+		this._preparingMount = null;
 		this._resetLifecycle = new QueryLifecycle();
 		this._replacementVersion = 0;
 		this._prereconcileRunner = new CoalescingRunner<number>(
@@ -244,10 +279,110 @@ export class FormWidget extends Widget<
 		this._migrationNotice = null;
 		this._reviewBar = null;
 
+		this._mount = {
+			target: this.target,
+			initialTarget: this.initialTarget,
+			form: this.form,
+			disposables: this.disposables,
+			destroyables: this.destroyables,
+			initialized: this.initialized,
+			loaded: this.loaded,
+			reviewBar: this._reviewBar,
+			migrationNotice: this._migrationNotice,
+			revisionBaseline: this._revisionBaseline,
+			baselineSubmission: this._baselineSubmission,
+			schema: this.schema,
+			submission: this.submission,
+			handles: {},
+		};
+
+		if (!this._syncState) {
+			this._syncState = createFormSyncState(this.target);
+		} else if (this.target) {
+			if (!Object.hasOwn(attributes, "reviewState")) {
+				hydrateFormSyncState(this._syncState, this.target, {
+					preserveOperation: true,
+				});
+			} else if (this.target.dataset?.migrationNotice !== undefined) {
+				this._syncState.migrationNotice = createFormSyncState(
+					this.target,
+				).migrationNotice;
+			}
+		}
+
 		this._deferredOperation = this.target?.dataset?.operation || null;
 
 		this._click = this._click.bind(this);
 		this._syncFieldClearEvent = this._syncFieldClearEvent.bind(this);
+	}
+
+	_ensureMount(): MountedFormState {
+		if (!this._mount) {
+			this.disposables ??= new Disposables();
+			this.destroyables ??= [];
+			this._mount = {
+				target: this.target,
+				initialTarget: this.initialTarget ?? null,
+				form: this.form ?? null,
+				disposables: this.disposables,
+				destroyables: this.destroyables,
+				initialized: Boolean(this.initialized),
+				loaded: this.loaded,
+				reviewBar: this._reviewBar ?? null,
+				migrationNotice: this._migrationNotice ?? null,
+				revisionBaseline: this._revisionBaseline ?? null,
+				baselineSubmission: this._baselineSubmission ?? {},
+				schema: this.schema ?? null,
+				submission: this.submission ?? null,
+				handles: {},
+			};
+		}
+		return this._mount;
+	}
+
+	get syncState(): FormSyncState {
+		if (!this._syncState) {
+			this._syncState = createFormSyncState(this.target);
+		}
+		return this._syncState;
+	}
+
+	set syncState(value: FormSyncState) {
+		this._syncState = value;
+	}
+
+	get reviewState(): FormReviewState {
+		return this.syncState.reviewState;
+	}
+
+	set reviewState(value: FormReviewState | null | undefined) {
+		const state = this.syncState;
+		state.reviewState = value ?? {};
+		state.operation = state.reviewState.operation ?? null;
+	}
+
+	get _reviewedOperations(): Set<string> {
+		return this.syncState.reviewedOperations;
+	}
+
+	set _reviewedOperations(value: Set<string> | undefined) {
+		this.syncState.reviewedOperations = value ?? new Set<string>();
+	}
+
+	get _usedAutofillOperations(): Set<string> {
+		return this.syncState.usedAutofillOperations;
+	}
+
+	set _usedAutofillOperations(value: Set<string> | undefined) {
+		this.syncState.usedAutofillOperations = value ?? new Set<string>();
+	}
+
+	get _autofillRetryPending(): boolean {
+		return this.syncState.ui.retrying;
+	}
+
+	set _autofillRetryPending(value: boolean | undefined) {
+		this.syncState.ui.retrying = Boolean(value);
 	}
 
 	get deferredLocked() {
@@ -257,10 +392,7 @@ export class FormWidget extends Widget<
 	}
 
 	protectionState(): ProtectionState {
-		if (
-			this._offlineConflict ||
-			this.target?.querySelector?.("[lp-edited-marker][data-visible='true']")
-		) {
+		if (this._offlineConflict || this.syncState.remoteConflict) {
 			return "conflict";
 		}
 		if (this.form?._queued === true) return "queued";
@@ -271,14 +403,31 @@ export class FormWidget extends Widget<
 	lockDeferredOperation(descriptor: DeferredOperationDescriptor = {}) {
 		const operation = descriptor.operation || descriptor.key;
 		if (!operation) return false;
+		const isFormChange =
+			descriptor.blocks_edit === true || descriptor.scope === "form-change";
+		const nextStatus: FormReviewOperation =
+			descriptor.status && typeof descriptor.status === "object"
+				? descriptor.status
+				: {
+						key: operation,
+						revision: descriptor.revision ?? 0,
+						type: isFormChange ? "form-change" : "autofill",
+						scope: descriptor.scope ?? null,
+						blocks_edit: isFormChange,
+						status: "queued",
+						phase_label: isFormChange
+							? "Schema migration in progress"
+							: "Queued",
+						elapsed_seconds: 0,
+						terminal: false,
+					};
 		this._deferredOperation = operation;
 		for (const target of [this.target, this.initialTarget]) {
 			if (!target) continue;
 			target.dataset.operation = operation;
 			target.dataset.operationRevision = String(descriptor.revision ?? 0);
 			target.dataset.operationScope = descriptor.scope || "";
-			if (descriptor.blocks_edit === true || descriptor.scope === "form-change")
-				target.dataset.deferredLock = "form";
+			if (isFormChange) target.dataset.deferredLock = "form";
 			else delete target.dataset.deferredLock;
 			if (descriptor.status && typeof descriptor.status === "object") {
 				target.dataset.operationBootstrap = JSON.stringify(descriptor.status);
@@ -294,12 +443,17 @@ export class FormWidget extends Widget<
 				}
 			}
 		}
-		if (descriptor.status && typeof descriptor.status === "object") {
-			this.reviewState = { ...this.reviewState, operation: descriptor.status };
-			if (descriptor.status.type === "autofill" && !descriptor.status.terminal)
-				this.reviewState.stale_autofill = false;
-			renderReviewBar(this, descriptor.status);
+		const syncState = getFormSyncState(this);
+		syncState.operation = nextStatus;
+		syncState.reviewState = {
+			...syncState.reviewState,
+			operation: nextStatus,
+		};
+		if (nextStatus.type === "autofill" && !nextStatus.terminal) {
+			syncState.reviewState.stale_autofill = false;
 		}
+		this.reviewState = syncState.reviewState;
+		renderBanner(this, nextStatus);
 		return true;
 	}
 
@@ -311,8 +465,11 @@ export class FormWidget extends Widget<
 			this.target instanceof HTMLFormElement
 				? new FormData(this.target)
 				: new FormData();
-		const state: FormReviewState =
-			this.reviewState ?? JSON.parse(this.target?.dataset?.formState || "{}");
+		const targetState =
+			!this.reviewState?.revision && this.target?.dataset?.formState
+				? createFormSyncState(this.target).reviewState
+				: null;
+		const state: FormReviewState = targetState ?? this.reviewState;
 		if (state.revision) data.set("form-revision", state.revision);
 		for (const operation of this._reviewedOperations ?? [])
 			data.append("reviewed-operation", operation);
@@ -370,6 +527,10 @@ export class FormWidget extends Widget<
 		this._baselineSubmission = structuredClone(
 			this.form?.renderer?._packageSubmission?.() ?? this.submission ?? {},
 		);
+		if (this._mount) {
+			this._mount.revisionBaseline = this._revisionBaseline;
+			this._mount.baselineSubmission = this._baselineSubmission;
+		}
 		if (clearUnsaved) this.clearUnsavedState();
 		return this._revisionBaseline;
 	}
@@ -470,12 +631,26 @@ export class FormWidget extends Widget<
 	}
 
 	async prepareRevision(response: FormRevisionResponse) {
-		await this.updated(response);
-		this._success = false;
-		await this.prereconcile();
+		const parsed = this._parseResponseMount(response, { clone: true });
+		const prepared = await this.prepareMount({
+			nextTarget: parsed.nextTarget ?? undefined,
+			schema: parsed.schema,
+			submission: parsed.submission,
+			lifecycle: new QueryLifecycle(),
+		});
 		return () => {
-			this.postreconcile();
+			if (!prepared?.commit()) return;
+			if (parsed.operationToLock?.key) {
+				this.lockDeferredOperation({
+					operation: parsed.operationToLock.key,
+					revision: parsed.operationToLock.revision,
+					scope: parsed.operationToLock.scope,
+					blocks_edit: parsed.operationToLock.blocks_edit,
+					status: parsed.operationToLock,
+				});
+			}
 			this.commitRevisionBaseline({ clearUnsaved: true });
+			if (this.visible) this.target.dataset.visible = "true";
 		};
 	}
 
@@ -498,14 +673,29 @@ export class FormWidget extends Widget<
 		if (selectedSubmission !== undefined) {
 			local.response.submission = selectedSubmission;
 		}
-		await this.updated(local.response);
-		this._success = false;
-		await this.prereconcile();
+		const parsed = this._parseResponseMount(local.response, { clone: true });
+		const prepared = await this.prepareMount({
+			nextTarget: parsed.nextTarget ?? undefined,
+			schema: parsed.schema,
+			submission: parsed.submission,
+			lifecycle: new QueryLifecycle(),
+		});
 
 		return () => {
 			this._skipQueuedRestore = true;
 			try {
-				this.postreconcile();
+				if (prepared?.commit()) {
+					if (parsed.operationToLock?.key) {
+						this.lockDeferredOperation({
+							operation: parsed.operationToLock.key,
+							revision: parsed.operationToLock.revision,
+							scope: parsed.operationToLock.scope,
+							blocks_edit: parsed.operationToLock.blocks_edit,
+							status: parsed.operationToLock,
+						});
+					}
+					if (this.visible) this.target.dataset.visible = "true";
+				}
 				this._restoreQueuedFiles(local.state);
 			} finally {
 				this._skipQueuedRestore = false;
@@ -513,6 +703,10 @@ export class FormWidget extends Widget<
 
 			if (remoteSnapshot !== null) this._revisionBaseline = remoteSnapshot;
 			this._baselineSubmission = structuredClone(response.submission ?? {});
+			if (this._mount) {
+				this._mount.revisionBaseline = this._revisionBaseline;
+				this._mount.baselineSubmission = this._baselineSubmission;
+			}
 			if (wasQueued) {
 				this.form?.queued();
 			} else if (wasUnsaved || markUnsaved) {
@@ -558,6 +752,7 @@ export class FormWidget extends Widget<
 		await this._initForm();
 		this.commitRevisionBaseline();
 		this.initialized = true;
+		if (this._mount) this._mount.initialized = true;
 		this.target.setAttribute("initialized", "");
 		const queue = this.view?.offlineQueue;
 		if (
@@ -680,48 +875,157 @@ export class FormWidget extends Widget<
 		}
 	}
 
-	async _initForm({ replace = true } = {}) {
-		if (replace && this.initialTarget) {
-			const visible = this.target?.dataset.visible;
-			if (visible !== undefined) {
-				this.initialTarget.dataset.visible = visible;
-			}
-			this.target.replaceWith(this.initialTarget);
-			this.rebindTarget(this.initialTarget);
-			this.initialTarget = this.target.cloneNode(true) as HTMLElement;
-		} else if (!this.initialTarget) {
-			this.initialTarget = this.target.cloneNode(true) as HTMLElement;
+	_withMountSync<T>(mount: MountedFormState, fn: () => T): T {
+		const liveMount = this._ensureMount();
+		if (mount === liveMount) return fn();
+
+		const prevMount = this._mount;
+		const prevTarget = this.target;
+		const prevDisposables = this.disposables;
+		const prevDestroyables = this.destroyables;
+		const prevSchema = this.schema;
+		const prevSubmission = this.submission;
+
+		this._mount = mount;
+		this.target = mount.target;
+		this.disposables = mount.disposables;
+		this.destroyables = mount.destroyables;
+		this.schema = mount.schema;
+		this.submission = mount.submission;
+		try {
+			return fn();
+		} finally {
+			this._mount = prevMount;
+			this.target = prevTarget;
+			this.disposables = prevDisposables;
+			this.destroyables = prevDestroyables;
+			this.schema = prevSchema;
+			this.submission = prevSubmission;
 		}
-		(this.target as WidgetTarget)._lp_widget = this;
-		this.form = new FormController(this);
-		await this.form.init();
-		if (this.target.dataset.formState) installReviewBar(this);
+	}
+
+	afterMount(_mount: MountedFormState): void | Promise<void> {}
+
+	onAfterMountCommit(_mount: MountedFormState): void {}
+
+	async _initForm({
+		replace = true,
+		mount = this._ensureMount(),
+	}: InitFormOptions = {}) {
+		const liveMount = this._ensureMount();
+		const isLive = mount === liveMount;
+
+		if (isLive) {
+			if (replace && this.initialTarget) {
+				const visible = this.target?.dataset?.visible;
+				if (visible !== undefined) {
+					this.initialTarget.dataset.visible = visible;
+				}
+				this.target.replaceWith(this.initialTarget);
+				this.rebindTarget(this.initialTarget);
+				this.initialTarget = this.target.cloneNode(true) as HTMLElement;
+			} else if (!this.initialTarget) {
+				this.initialTarget = this.target.cloneNode(true) as HTMLElement;
+			}
+			mount.target = this.target;
+			mount.initialTarget = this.initialTarget;
+			mount.schema = this.schema;
+			mount.submission = this.submission;
+			mount.disposables = this.disposables;
+			mount.destroyables = this.destroyables;
+			(mount.target as WidgetTarget)._lp_widget = this;
+		} else {
+			mount.initialTarget = mount.target.cloneNode(true) as HTMLElement;
+			(mount.target as WidgetTarget)._lp_widget = this;
+		}
+
+		const mountForm = this._withMountSync(mount, () => {
+			const fragmentHost = this as FormWidget & {
+				html?: FormFragment[] | null;
+				prepend?: FormFragment[] | null;
+				append?: FormFragment[] | null;
+			};
+			const header = this.header ?? null;
+			const submitGroup = this.submitGroup ?? null;
+			const submitButton = this.submitButton ?? null;
+			const error = this.error ?? null;
+			const prepend = fragmentHost.prepend;
+			const append = fragmentHost.append;
+			const html = fragmentHost.html;
+			const options: FormControllerMountOptions = {
+				target: mount.target,
+				schema: mount.schema,
+				submission: mount.submission,
+				header,
+				submitGroup,
+				submitButton,
+				error,
+				...(html !== undefined ? { html } : {}),
+				...(prepend !== undefined ? { prepend } : {}),
+				...(append !== undefined ? { append } : {}),
+			};
+			return new FormController(this, options);
+		});
+		mount.form = mountForm;
+		if (isLive) this.form = mountForm;
+
+		await mountForm.init();
+
+		if (mount.target.dataset?.formState) {
+			mount.reviewBar = installReviewBar(this, {
+				target: mount.target,
+				attach: isLive,
+			});
+			if (isLive) this._reviewBar = mount.reviewBar;
+		}
 		if (
-			this.target.dataset.migrationNotice &&
-			this.target.dataset.migrationNotice !== "[]"
-		)
-			installMigrationNotice(this);
-		if (this.target.dataset.formGeneration !== undefined) {
+			mount.target.dataset?.migrationNotice &&
+			mount.target.dataset.migrationNotice !== "[]"
+		) {
+			mount.migrationNotice = installMigrationNotice(this, {
+				target: mount.target,
+				attach: isLive,
+			});
+			if (isLive) this._migrationNotice = mount.migrationNotice;
+		}
+		if (mount.target.dataset?.formGeneration !== undefined) {
 			const generation = document.createElement("input");
 			generation.type = "hidden";
 			generation.name = "form-generation";
-			generation.value = this.target.dataset.formGeneration;
-			this.target.append(generation);
+			generation.value = mount.target.dataset.formGeneration;
+			mount.target.append(generation);
 		}
-		this.target.addEventListener("click", this._click);
-		this.target.addEventListener("input", this._syncFieldClearEvent);
-		this.target.addEventListener("change", this._syncFieldClearEvent);
-		this.target.addEventListener("updated", this._syncFieldClearEvent);
-		const hasDeferredOperation =
-			this.target.matches?.("[data-operation]") ||
-			this.target.querySelector?.("[data-operation]");
-		if (hasDeferredOperation) {
-			const manager = await this.view?.ensureDeferredOperations?.();
-			manager?.scan(this.target);
+		mount.disposables.listen(
+			mount.target,
+			"click",
+			this._click as EventListener,
+		);
+		mount.disposables.listen(mount.target, "input", this._syncFieldClearEvent);
+		mount.disposables.listen(mount.target, "change", this._syncFieldClearEvent);
+		mount.disposables.listen(
+			mount.target,
+			"updated",
+			this._syncFieldClearEvent,
+		);
+		if (isLive) {
+			const hasDeferredOperation =
+				mount.target.matches?.("[data-operation]") ||
+				mount.target.querySelector?.("[data-operation]");
+			if (hasDeferredOperation) {
+				const manager = await this.view?.ensureDeferredOperations?.();
+				manager?.scan(mount.target);
+			}
 		}
-		this.initialized = true;
-		this.loaded = this.target.hasAttribute("loaded");
-		this.target.setAttribute("initialized", "");
+		await this.afterMount(mount);
+		mount.initialized = true;
+		mount.loaded = mount.target.hasAttribute?.("loaded");
+		mount.target.setAttribute?.("initialized", "");
+		if (isLive) {
+			this.initialized = mount.initialized;
+			this.loaded = mount.loaded;
+			this.destroyables = mount.destroyables;
+			this.disposables = mount.disposables;
+		}
 	}
 
 	_hasFieldValue(element: FormFieldTarget) {
@@ -825,19 +1129,187 @@ export class FormWidget extends Widget<
 	}
 
 	get header() {
-		return this.target?.querySelector<HTMLElement>("[data-role='header']");
+		return this.target?.querySelector?.<HTMLElement>("[data-role='header']");
 	}
 
 	get submitGroup() {
-		return this.target?.querySelector<HTMLElement>(
+		return this.target?.querySelector?.<HTMLElement>(
 			"[data-role='submit-group']",
 		);
 	}
 
 	get submitButton() {
-		return this.target?.querySelector<HTMLButtonElement>(
+		return this.target?.querySelector?.<HTMLButtonElement>(
 			'button[type="submit"]:not([data-role])',
 		);
+	}
+
+	async prepareMount({
+		nextTarget,
+		staged,
+		beforeInit = null,
+		afterInit = null,
+		afterMount = null,
+		schema,
+		submission,
+		lifecycle = new QueryLifecycle(),
+	}: FormResetOptions<this> & {
+		lifecycle?: QueryLifecycle;
+	} = {}): Promise<PreparedFormMount | null> {
+		const target =
+			nextTarget ??
+			((this.initialTarget || this.target).cloneNode(true) as HTMLElement);
+		const token = lifecycle.begin(target, { cancelTransport: false });
+		if (!token) return null;
+
+		const visible = this.target?.dataset?.visible;
+		if (visible !== undefined && target.dataset) {
+			target.dataset.visible = visible;
+		}
+
+		const nextMount: MountedFormState = {
+			target,
+			initialTarget: null,
+			form: null,
+			disposables: new Disposables(),
+			destroyables: [],
+			initialized: false,
+			loaded: this.loaded,
+			reviewBar: null,
+			migrationNotice: null,
+			revisionBaseline: null,
+			baselineSubmission: {},
+			schema: schema !== undefined ? schema : this.schema,
+			submission: submission !== undefined ? submission : this.submission,
+			handles: staged ? { ...(staged as Record<string, unknown>) } : {},
+		};
+
+		let finalized = false;
+		let committed = false;
+		let discarded = false;
+		const cleanup = () => {
+			if (discarded || committed) return;
+			discarded = true;
+			this._destroyMount(nextMount);
+		};
+
+		if (lifecycle === this._resetLifecycle) {
+			this._preparingMount = nextMount;
+		}
+		try {
+			await beforeInit?.(this, nextMount);
+			if (!lifecycle.isCurrent(token) || this._destroyed) return null;
+
+			await this._initForm({ replace: false, mount: nextMount });
+			if (!lifecycle.isCurrent(token) || this._destroyed) return null;
+
+			await afterMount?.(nextMount);
+			if (!lifecycle.isCurrent(token) || this._destroyed) return null;
+
+			await afterInit?.(this, nextMount);
+			if (!lifecycle.isCurrent(token) || this._destroyed) return null;
+
+			nextMount.revisionBaseline = this._withMountSync(nextMount, () =>
+				this.revisionSnapshot(),
+			);
+			nextMount.baselineSubmission = structuredClone(
+				nextMount.form?.renderer?._packageSubmission?.() ??
+					nextMount.submission ??
+					{},
+			);
+
+			finalized = true;
+			return {
+				mount: nextMount,
+				commit: () => {
+					if (committed || discarded || this._destroyed) return false;
+					committed = true;
+					return this.commitMount(nextMount);
+				},
+				discard: cleanup,
+			};
+		} finally {
+			if (!finalized) cleanup();
+			if (
+				lifecycle === this._resetLifecycle &&
+				this._preparingMount === nextMount
+			) {
+				this._preparingMount = null;
+			}
+		}
+	}
+
+	commitMount(nextMount: MountedFormState): boolean {
+		if (this._destroyed) return false;
+		const previousTarget = this.target;
+		const previousInert = this._replacementInert;
+		this._replacementInert = null;
+		const visible = previousTarget?.dataset?.visible;
+		if (visible !== undefined && nextMount.target?.dataset) {
+			nextMount.target.dataset.visible = visible;
+		}
+
+		this.clearUnsavedState();
+		this._committingReset = true;
+		try {
+			this.destroy();
+		} finally {
+			this._committingReset = false;
+		}
+
+		if (previousTarget && previousTarget !== nextMount.target) {
+			if (previousInert != null) previousTarget.inert = previousInert;
+			previousTarget.replaceWith(nextMount.target);
+		}
+
+		this._mount = nextMount;
+		this.initialTarget = nextMount.initialTarget;
+		this.form = nextMount.form;
+		this.initialized = nextMount.initialized;
+		this.loaded = nextMount.loaded;
+		this.schema = nextMount.schema;
+		this.submission = nextMount.submission;
+		this.disposables = nextMount.disposables;
+		this.destroyables = nextMount.destroyables;
+		this._reviewBar = nextMount.reviewBar;
+		this._migrationNotice = nextMount.migrationNotice;
+		this._revisionBaseline = nextMount.revisionBaseline;
+		this._baselineSubmission = nextMount.baselineSubmission;
+		this._deferredOperation = nextMount.target?.dataset?.operation || null;
+
+		this.rebindTarget(nextMount.target);
+		nextMount.form?.releaseMountOverrides?.();
+		if (previousInert != null) this.target.inert = previousInert;
+
+		if (this.target?.dataset?.migrationNotice === undefined) {
+			this.syncState.migrationNotice = [];
+		}
+		hydrateFormSyncState(this.syncState, this.target, {
+			preserveOperation: true,
+		});
+		if (this.target?.querySelector?.("[lp-edited-marker]")) {
+			renderBanner(this);
+		}
+
+		const hasDeferredOperation = Boolean(
+			this.target?.matches?.("[data-operation]") ||
+				this.target?.querySelector?.("[data-operation]"),
+		);
+		if (hasDeferredOperation) {
+			const liveTarget = this.target;
+			if (this.view?.DeferredOperations?.scan) {
+				this.view.DeferredOperations.scan(liveTarget);
+			} else {
+				void this.view?.ensureDeferredOperations?.().then((manager) => {
+					if (!this._destroyed && this.target === liveTarget) {
+						manager?.scan(liveTarget);
+					}
+				});
+			}
+		}
+
+		this.onAfterMountCommit(nextMount);
+		return true;
 	}
 
 	async prepareReset(options: FormResetOptions<this> = {}) {
@@ -852,129 +1324,60 @@ export class FormWidget extends Widget<
 		}
 	}
 
-	async _prepareReset({
-		nextTarget = (this.initialTarget || this.target).cloneNode(
-			true,
-		) as HTMLElement,
-		staged = {},
-		beforeInit = null,
-		afterInit = null,
-	}: FormResetOptions<this> = {}) {
+	async _prepareReset(options: FormResetOptions<this> = {}) {
 		if (this._preparedReset) return;
-		const token = this._resetLifecycle.begin(nextTarget, {
-			cancelTransport: false,
+		const prepared = await this.prepareMount({
+			...options,
+			lifecycle: this._resetLifecycle,
 		});
-		if (!token) return;
-
-		const visible = this.target?.dataset.visible;
-		if (visible !== undefined) nextTarget.dataset.visible = visible;
-
-		const stagedState: ResetState = {
-			target: nextTarget,
-			initialTarget: null,
-			form: null,
-			initialized: false,
-			loaded: this.loaded,
-			destroyables: [],
-			_migrationNotice: null,
-			_reviewBar: null,
-			...staged,
-		};
-		let adopted = false;
-		const stagedWidget = new Proxy(this, {
-			get(target, property, receiver) {
-				if (!adopted && Object.hasOwn(stagedState, property)) {
-					return stagedState[property];
-				}
-				return Reflect.get(target, property, receiver);
-			},
-			set(target, property, value) {
-				if (!adopted) {
-					stagedState[property] = value;
-					return true;
-				}
-				return Reflect.set(target, property, value);
-			},
-		});
-		this._preparingState = stagedState;
-		try {
-			await beforeInit?.(stagedWidget);
-			if (!this._resetLifecycle.isCurrent(token)) return;
-			await stagedWidget._initForm({ replace: false });
-			if (!this._resetLifecycle.isCurrent(token)) return;
-			await afterInit?.(stagedWidget);
-			if (!this._resetLifecycle.isCurrent(token)) return;
-			this._preparedReset = {
-				adopt: Object.keys(stagedState),
-				state: stagedState,
-				revisionBaseline: stagedWidget.revisionSnapshot(),
-				baselineSubmission: structuredClone(
-					stagedWidget.form?.renderer?._packageSubmission?.() ??
-						stagedWidget.submission ??
-						{},
-				),
-				activate: () => {
-					adopted = true;
-				},
-			};
-		} finally {
-			if (this._preparedReset?.state !== stagedState)
-				this._destroyFormState(stagedState);
-			if (this._preparingState === stagedState) this._preparingState = null;
+		if (prepared) {
+			this._preparedReset = prepared;
 		}
 	}
 
 	commitReset() {
-		if (!this._preparedReset) return false;
-		const { adopt, state, revisionBaseline, baselineSubmission, activate } =
-			this._preparedReset;
+		const prepared = this._preparedReset;
+		if (!prepared) return false;
 		this._preparedReset = null;
-		const previousTarget = this.target;
-		const previousInert = this._replacementInert;
-		const visible = previousTarget?.dataset.visible;
-		if (visible !== undefined) state.target.dataset.visible = visible;
-
-		this.clearUnsavedState();
-		this._committingReset = true;
-		try {
-			this.destroy();
-		} finally {
-			this._committingReset = false;
-		}
-		if (previousTarget !== state.target)
-			previousTarget.replaceWith(state.target);
-		const widget = this as FormWidget & Record<string, unknown>;
-		for (const property of adopt) {
-			if (property === "target") continue;
-			widget[property] = state[property];
-		}
-		this.rebindTarget(state.target);
-		if (previousInert != null) this.target.inert = previousInert;
-		activate?.();
-		this._revisionBaseline = revisionBaseline;
-		this._baselineSubmission = baselineSubmission;
-		return true;
+		return prepared.commit();
 	}
 
 	discardPreparedReset() {
 		this._resetLifecycle.invalidate();
-		if (this._preparingState) this._destroyFormState(this._preparingState);
-		if (this._preparedReset) this._destroyFormState(this._preparedReset.state);
-		this._preparedReset = null;
+		if (this._preparingMount) {
+			const preparing = this._preparingMount;
+			this._preparingMount = null;
+			this._destroyMount(preparing);
+		}
+		if (this._preparedReset) {
+			const prepared = this._preparedReset;
+			this._preparedReset = null;
+			prepared.discard();
+		}
 	}
 
-	_destroyFormState(state: ResetState) {
-		state._reviewBar?.destroy();
-		state._reviewBar = null;
-		state._migrationNotice?.destroy();
-		state._migrationNotice = null;
-		state.form?.destroy?.();
-		state.destroyables?.forEach((destroyable) => {
-			destroyable.destroy?.();
-		});
-		state.destroyables = [];
-		const target = state.target as WidgetTarget | null | undefined;
-		if (target && target !== this.target) {
+	_destroyMount(mount: MountedFormState) {
+		mount.disposables?.dispose();
+		mount.reviewBar?.destroy();
+		mount.reviewBar = null;
+		mount.migrationNotice?.destroy();
+		mount.migrationNotice = null;
+		mount.form?.destroy?.();
+		mount.form = null;
+		if (Array.isArray(mount.destroyables)) {
+			const items = mount.destroyables;
+			mount.destroyables = [];
+			for (const destroyable of items) {
+				try {
+					destroyable?.destroy?.();
+				} catch (error) {
+					captureError(error);
+				}
+			}
+		}
+		mount.handles = {};
+		const target = mount.target as WidgetTarget | null | undefined;
+		if (target && target !== this.target && target._lp_widget === this) {
 			delete target._lp_widget;
 		}
 	}
@@ -1016,10 +1419,14 @@ export class FormWidget extends Widget<
 		this._success = true;
 	}
 
-	updated(response: FormRevisionResponse) {
-		const updatedTarget = (response.html || null)?.querySelector<HTMLElement>(
-			`[data-widget='${this.name}']`,
-		);
+	_parseResponseMount(
+		response: FormRevisionResponse,
+		{ clone = true }: { clone?: boolean } = {},
+	): ParsedResponseMount {
+		const updatedTarget =
+			(response.html || null)?.querySelector<HTMLElement>(
+				`[data-widget='${this.name}']`,
+			) ?? null;
 		const ownsRendererState =
 			!updatedTarget ||
 			[updatedTarget, this.target, this.initialTarget].some(
@@ -1027,52 +1434,113 @@ export class FormWidget extends Widget<
 					target?.hasAttribute?.("data-schema") ||
 					target?.hasAttribute?.("data-submission"),
 			);
-		if (updatedTarget) {
-			this.initialTarget = updatedTarget;
-			this._deferredOperation = updatedTarget.dataset.operation || null;
-			this._updated = true;
-			this._replacementVersion = (this._replacementVersion || 0) + 1;
-		}
-		if (ownsRendererState && Object.hasOwn(response, "schema")) {
-			this.schema = response.schema as FormSchema | null;
-		}
-		if (ownsRendererState && Object.hasOwn(response, "submission")) {
-			this.submission = response.submission as FormSubmission | null;
-		}
-		if (
-			ownsRendererState &&
-			Object.hasOwn(response, "form_state") &&
-			this.initialTarget
-		) {
-			const formState = response.form_state as FormReviewState;
-			const operation = currentReviewOperation(this, formState.operation);
-			this.initialTarget.dataset.formState = JSON.stringify({
+		const baseTarget = updatedTarget ?? this.initialTarget ?? this.target;
+		const nextTarget = baseTarget
+			? clone
+				? (baseTarget.cloneNode(true) as HTMLElement)
+				: baseTarget
+			: null;
+
+		const hasSchema = ownsRendererState && Object.hasOwn(response, "schema");
+		const schema = hasSchema
+			? (response.schema as FormSchema | null)
+			: this.schema;
+		const hasSubmission =
+			ownsRendererState && Object.hasOwn(response, "submission");
+		const submission = hasSubmission
+			? (response.submission as FormSubmission | null)
+			: this.submission;
+
+		let operationToLock: FormReviewOperation | null = null;
+		let formStateJson: string | null = null;
+		if (ownsRendererState && Object.hasOwn(response, "form_state")) {
+			const formState = (response.form_state ?? {}) as FormReviewState;
+			const operation =
+				currentReviewOperation(this, formState.operation) ?? null;
+			formStateJson = JSON.stringify({
 				...formState,
 				operation,
 			});
-			if (operation?.key)
-				this.lockDeferredOperation({
-					operation: operation.key,
-					revision: operation.revision,
-					scope: operation.scope,
-					blocks_edit: operation.blocks_edit,
-					status: operation,
-				});
+			if (operation?.key) {
+				operationToLock = operation;
+			}
 		}
-		if (
-			ownsRendererState &&
-			Object.hasOwn(response, "generation") &&
-			this.initialTarget
-		)
-			this.initialTarget.dataset.formGeneration = String(response.generation);
-		if (
-			ownsRendererState &&
-			Object.hasOwn(response, "migration_notice") &&
-			this.initialTarget
-		)
-			this.initialTarget.dataset.migrationNotice = JSON.stringify(
-				response.migration_notice,
-			);
+
+		const generation =
+			ownsRendererState && Object.hasOwn(response, "generation")
+				? String(response.generation)
+				: null;
+		const migrationNoticeJson =
+			ownsRendererState && Object.hasOwn(response, "migration_notice")
+				? JSON.stringify(response.migration_notice)
+				: null;
+
+		if (nextTarget?.dataset) {
+			if (formStateJson !== null) {
+				nextTarget.dataset.formState = formStateJson;
+			}
+			if (operationToLock?.key) {
+				const isFormChange =
+					operationToLock.blocks_edit === true ||
+					operationToLock.scope === "form-change" ||
+					operationToLock.type === "form-change";
+				nextTarget.dataset.operation = operationToLock.key;
+				nextTarget.dataset.operationRevision = String(
+					operationToLock.revision ?? 0,
+				);
+				nextTarget.dataset.operationScope = operationToLock.scope || "";
+				if (isFormChange) nextTarget.dataset.deferredLock = "form";
+				else delete nextTarget.dataset.deferredLock;
+				nextTarget.dataset.operationBootstrap = JSON.stringify(operationToLock);
+			}
+			if (generation !== null) {
+				nextTarget.dataset.formGeneration = generation;
+			}
+			if (migrationNoticeJson !== null) {
+				nextTarget.dataset.migrationNotice = migrationNoticeJson;
+			}
+		}
+
+		return {
+			updatedTarget,
+			nextTarget,
+			ownsRendererState,
+			hasSchema,
+			schema,
+			hasSubmission,
+			submission,
+			deferredOperation:
+				operationToLock?.key ??
+				updatedTarget?.dataset?.operation ??
+				nextTarget?.dataset?.operation ??
+				null,
+			operationToLock,
+		};
+	}
+
+	updated(response: FormRevisionResponse) {
+		const parsed = this._parseResponseMount(response, { clone: false });
+		if (parsed.updatedTarget) {
+			this.initialTarget = parsed.updatedTarget;
+			this._deferredOperation = parsed.updatedTarget.dataset?.operation || null;
+			this._updated = true;
+			this._replacementVersion = (this._replacementVersion || 0) + 1;
+		}
+		if (parsed.hasSchema) {
+			this.schema = parsed.schema;
+		}
+		if (parsed.hasSubmission) {
+			this.submission = parsed.submission;
+		}
+		if (parsed.operationToLock?.key) {
+			this.lockDeferredOperation({
+				operation: parsed.operationToLock.key,
+				revision: parsed.operationToLock.revision,
+				scope: parsed.operationToLock.scope,
+				blocks_edit: parsed.operationToLock.blocks_edit,
+				status: parsed.operationToLock,
+			});
+		}
 	}
 
 	async prereconcile() {
@@ -1130,25 +1598,48 @@ export class FormWidget extends Widget<
 	}
 
 	destroy() {
-		this.discardPreparedReset();
-		this._restoreInteractivity();
-		this.target?.removeEventListener?.("click", this._click);
-		this.target?.removeEventListener?.("input", this._syncFieldClearEvent);
-		this.target?.removeEventListener?.("change", this._syncFieldClearEvent);
-		this.target?.removeEventListener?.("updated", this._syncFieldClearEvent);
-		this._reviewBar?.destroy();
-		this._reviewBar = null;
-		this._migrationNotice?.destroy();
-		this._migrationNotice = null;
-		this.form?.destroy();
-		this.form = null;
+		const liveMount = this._mount;
 		if (this._committingReset) {
-			this.destroyables.forEach((destroyable) => {
-				if (destroyable.destroy) destroyable.destroy();
-			});
+			if (liveMount) {
+				liveMount.form = this.form;
+				liveMount.reviewBar = this._reviewBar;
+				liveMount.migrationNotice = this._migrationNotice;
+				liveMount.destroyables = this.destroyables;
+				liveMount.disposables = this.disposables;
+				this._destroyMount(liveMount);
+			} else {
+				this.disposables?.dispose();
+				this._reviewBar?.destroy();
+				this._migrationNotice?.destroy();
+				this.form?.destroy();
+				for (const destroyable of this.destroyables ?? []) {
+					destroyable?.destroy?.();
+				}
+			}
+			this._reviewBar = null;
+			this._migrationNotice = null;
+			this.form = null;
 			this.destroyables = [];
 			return;
 		}
+		this.discardPreparedReset();
+		this._restoreInteractivity();
+		if (liveMount) {
+			liveMount.form = this.form;
+			liveMount.reviewBar = this._reviewBar;
+			liveMount.migrationNotice = this._migrationNotice;
+			liveMount.destroyables = this.destroyables;
+			liveMount.disposables = this.disposables;
+			this._destroyMount(liveMount);
+		} else {
+			this._reviewBar?.destroy();
+			this._migrationNotice?.destroy();
+			this.form?.destroy();
+		}
+		this._reviewBar = null;
+		this._migrationNotice = null;
+		this.form = null;
+		this.destroyables = [];
 		this._resetLifecycle.destroy();
 		this._prereconcileRunner.destroy();
 		super.destroy();

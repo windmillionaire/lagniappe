@@ -1,6 +1,7 @@
 import { STYLES } from "../generated/styles.mjs";
 import { Modal } from "../shared/modal.ts";
 import type { FormMigrationNotice } from "../types/forms.d.ts";
+import type { FormSyncState } from "./syncState.ts";
 
 type MigrationNoticeWidget = {
 	target?: HTMLElement | null;
@@ -12,18 +13,37 @@ type MigrationNoticeWidget = {
 	component?: { kind?: string | null } | null;
 	kind?: string | null;
 	revisionPreview?: boolean;
+	syncState?: FormSyncState;
 	_migrationNotice?: { destroy(): void } | null;
 };
 
-export function installMigrationNotice(widget: MigrationNoticeWidget) {
-	widget._migrationNotice?.destroy();
-	const target = widget.target;
+function readMigrationValues(
+	target: HTMLElement,
+	widget: MigrationNoticeWidget,
+): FormMigrationNotice[] {
+	if (target.dataset.migrationNotice !== undefined) {
+		try {
+			const parsed = JSON.parse(target.dataset.migrationNotice || "[]");
+			return Array.isArray(parsed) ? parsed : [];
+		} catch {
+			return [];
+		}
+	}
+	return widget.syncState?.migrationNotice ?? [];
+}
+
+export function installMigrationNotice(
+	widget: MigrationNoticeWidget,
+	{
+		target = widget.target,
+		attach = true,
+	}: { target?: HTMLElement | null; attach?: boolean } = {},
+): { destroy(): void } | null {
+	if (attach) widget._migrationNotice?.destroy();
 	if (!target || widget.revisionPreview || target.dataset.completed === "true")
-		return;
-	const values: FormMigrationNotice[] = JSON.parse(
-		target.dataset.migrationNotice || "[]",
-	);
-	if (!values.length) return;
+		return null;
+	const values = readMigrationValues(target, widget);
+	if (!values.length) return null;
 	let trigger = target.querySelector<HTMLButtonElement>(
 		"[data-role='migration-changes']",
 	);
@@ -40,13 +60,6 @@ export function installMigrationNotice(widget: MigrationNoticeWidget) {
 		target.prepend(banner);
 	}
 	const modal = new Modal(widget.view, trigger);
-	widget._migrationNotice = {
-		destroy: () => {
-			modal.destroy();
-			trigger.removeEventListener("click", click);
-			banner?.remove();
-		},
-	};
 	const click = async () => {
 		const root = document.createElement("div");
 		root.id = "modal";
@@ -113,4 +126,13 @@ export function installMigrationNotice(widget: MigrationNoticeWidget) {
 		close.focus();
 	};
 	trigger.addEventListener("click", click);
+	const handle = {
+		destroy: () => {
+			modal.destroy();
+			trigger.removeEventListener("click", click);
+			banner?.remove();
+		},
+	};
+	if (attach) widget._migrationNotice = handle;
+	return handle;
 }

@@ -99,7 +99,7 @@ const DOCUMENT_PACKAGES = new Set([
 	"rope-sequence",
 ]);
 // Form infrastructure, small fields and picker adapters are used together by
-// Page Info and Task forms. Complex fields and upload UI remain lazy.
+// Builder, Page Info, and Task forms. Complex fields and upload UI remain lazy.
 const FORM_MODULES = new Set([
 	"elements/select.mjs",
 	"elements/link.mjs",
@@ -108,14 +108,9 @@ const FORM_MODULES = new Set([
 	"elements/combobox/submitter.mjs",
 	"elements/combobox/facets.mjs",
 	"elements/combobox/select.mjs",
-	"widgets/form.mjs",
 	"forms/controller.mjs",
 	"forms/renderer.mjs",
 	"forms/controls/loader.mjs",
-	"forms/migrationNotice.mjs",
-	"forms/representation.mjs",
-	"forms/reviewBar.mjs",
-	"widgets/base/formWidget.mjs",
 	"elements/loader.mjs",
 	"elements/base/baseElement.mjs",
 	"elements/input.mjs",
@@ -132,6 +127,14 @@ const FEATURE_CHUNK_MODULES = {
 		"generated/styles.mjs",
 		"generated/icons.mjs",
 		"shared/icons.mjs",
+	],
+	"form-widgets": [
+		"widgets/base/formWidget.mjs",
+		"widgets/form.mjs",
+		"forms/migrationNotice.mjs",
+		"forms/representation.mjs",
+		"forms/reviewBar.mjs",
+		"forms/syncState.mjs",
 	],
 	"form-sections": [
 		"elements/sectionToggle.mjs",
@@ -693,6 +696,7 @@ const PRECACHE_CORE_CHUNKS = new Set([
 	"chunks/watcher.js",
 	"chunks/notifications.js",
 	"chunks/forms.js",
+	"chunks/form-widgets.js",
 	"chunks/form-sections.js",
 	"chunks/form-complex.js",
 	"chunks/submission.js",

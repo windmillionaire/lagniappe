@@ -144,7 +144,9 @@ export default class ViewComponent {
 		if (widget.unsavedState === true) return "dirty";
 		if (widget.form?._queued === true) return "queued";
 		if (
-			widget.target?.querySelector?.("[lp-edited-marker][data-visible='true']")
+			"syncState" in widget &&
+			(widget as { syncState?: { remoteConflict?: unknown } }).syncState
+				?.remoteConflict
 		) {
 			return "conflict";
 		}

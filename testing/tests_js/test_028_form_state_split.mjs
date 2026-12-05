@@ -717,8 +717,12 @@ test("test_edit_watcher_separates_schema_and_renderer_value_changes", async (t) 
 		events.some(({ type }) => type === "apply-schema"),
 		false,
 	);
-	assert.equal(schema.state.submissionChoice, true);
 	assert.equal(schema.state.mode, "review");
+	assert.equal(schema.marker.dataset.visible, "true");
+	assert.equal(
+		schema.marker.querySelector("[data-role='edited-reset']").textContent,
+		"Review values",
+	);
 
 	const values = await stage(
 		makeWidget([{ id: "same" }], { same: "local" }),
@@ -732,8 +736,8 @@ test("test_edit_watcher_separates_schema_and_renderer_value_changes", async (t) 
 			modified: "2026-07-22T11:00:00+00:00",
 		},
 	);
-	assert.equal(values.state.submissionChoice, true);
 	assert.equal(values.state.mode, "review");
+	assert.equal(values.marker.dataset.visible, "true");
 	assert.equal(events.length, 0);
 
 	const equivalent = await stage(
@@ -748,7 +752,7 @@ test("test_edit_watcher_separates_schema_and_renderer_value_changes", async (t) 
 			modified: "2026-07-22T11:10:00+00:00",
 		},
 	);
-	assert.equal(equivalent.state.submissionChoice, false);
+	assert.equal(equivalent.state.response, null);
 	assert.notEqual(equivalent.state.mode, "review");
 	assert.equal(equivalent.marker.dataset.visible, "false");
 
@@ -768,7 +772,6 @@ test("test_edit_watcher_separates_schema_and_renderer_value_changes", async (t) 
 			modified: "2026-07-22T11:15:00+00:00",
 		},
 	);
-	assert.equal(active.state.submissionChoice, true);
 	assert.equal(active.state.mode, "review");
 	assert.equal(active.marker.dataset.visible, "true");
 	assert.equal(events.length, 0);
@@ -785,7 +788,7 @@ test("test_edit_watcher_separates_schema_and_renderer_value_changes", async (t) 
 			modified: "2026-07-22T11:30:00+00:00",
 		},
 	);
-	assert.equal(matching.state.submissionChoice, false);
+	assert.equal(matching.state.response, null);
 	assert.notEqual(matching.state.mode, "review");
 	assert.equal(matching.marker.dataset.visible, "false");
 
@@ -805,7 +808,11 @@ test("test_edit_watcher_separates_schema_and_renderer_value_changes", async (t) 
 		},
 	);
 	assert.equal(queued.state.mode, "whole-review");
-	assert.equal(queued.state.submissionChoice, true);
+	assert.equal(queued.marker.dataset.visible, "true");
+	assert.equal(
+		queued.marker.querySelector("[data-role='edited-reset']").textContent,
+		"Review versions",
+	);
 });
 
 test("test_edit_watcher_reconciles_independent_field_selections", async (t) => {

@@ -70,6 +70,7 @@ export class TaskForm extends FormWidget {
 	declare _originalCompletionForm: FormController | null;
 	declare _archivedSubmissionForm: FormController | null;
 	declare _originalCompletionLifecycle: QueryLifecycle;
+	declare private _historyFillCommitted?: boolean;
 
 	constructor(attributes: FormWidgetSettings) {
 		super(attributes);
@@ -372,6 +373,12 @@ export class TaskForm extends FormWidget {
 		void this.loadHistoryFill();
 	}
 
+	onAfterMountCommit() {
+		this._historyFillCommitted = true;
+		this._resetHistoryFillCache();
+		void this.loadHistoryFill();
+	}
+
 	async prepareReset(options: FormResetOptions<this> = {}) {
 		this._clearOriginalCompletion();
 		this._resetHistoryFillCache();
@@ -379,8 +386,10 @@ export class TaskForm extends FormWidget {
 	}
 
 	commitReset() {
+		this._historyFillCommitted = false;
 		const committed = super.commitReset();
-		if (committed) void this.loadHistoryFill();
+		if (committed && !this._historyFillCommitted) void this.loadHistoryFill();
+		this._historyFillCommitted = false;
 		return committed;
 	}
 

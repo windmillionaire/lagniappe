@@ -51,6 +51,10 @@ export class ProjectInfo extends ProjectForm {
 		return [this.nameElement, this.descriptionElement];
 	}
 
+	onAfterMountCommit() {
+		this.setEntityMetadata();
+	}
+
 	postreconcile() {
 		super.postreconcile();
 		this.setEntityMetadata();

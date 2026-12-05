@@ -29,7 +29,6 @@ VIEW_PRELOADS = {
 		"/chunks/builder.js",
 		"/chunks/combobox.js",
 		"/chunks/connectivity.js",
-		"/chunks/core-foundation.js",
 		"/chunks/directUpload.js",
 		"/chunks/forms.js",
 		"/chunks/foundation.js",

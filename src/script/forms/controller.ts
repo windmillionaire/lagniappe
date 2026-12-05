@@ -7,13 +7,26 @@ import type { FormSchema, FormSubmission } from "../types/forms.d.ts";
 import { initFormControls } from "./controls/loader.ts";
 import { FormRenderer } from "./renderer.ts";
 
-type FormFragment = Node | string | false | null | undefined;
+export type FormFragment = Node | string | false | null | undefined;
 type FormMessages = Record<string, string>;
 type SubmitButton = HTMLButtonElement & { __initialized?: boolean };
 type ValidatableControl =
 	| HTMLInputElement
 	| HTMLSelectElement
 	| HTMLTextAreaElement;
+
+export interface FormControllerMountOptions {
+	target?: HTMLElement;
+	schema?: FormSchema | null;
+	submission?: FormSubmission | null;
+	html?: FormFragment[] | null;
+	prepend?: FormFragment[] | null;
+	append?: FormFragment[] | null;
+	header?: HTMLElement | null;
+	submitGroup?: HTMLElement | null;
+	submitButton?: HTMLButtonElement | null;
+	error?: HTMLElement | null;
+}
 
 const VALIDATABLE_CONTROL_SELECTOR =
 	'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]), select, textarea';
@@ -108,6 +121,12 @@ const presentFragment = (fragment: FormFragment): fragment is Node | string =>
 
 export class FormController {
 	declare private _widget: FormControllerWidget;
+	declare private _mountTarget: HTMLElement | null;
+	declare private _mountSchema?: FormSchema | null;
+	declare private _mountSubmission?: FormSubmission | null;
+	declare private _mountHtml?: FormFragment[] | null;
+	declare private _mountPrepend?: FormFragment[] | null;
+	declare private _mountAppend?: FormFragment[] | null;
 	declare _destroyed: boolean;
 	declare private _submitGroup: HTMLElement | null;
 	declare private _submitButton: HTMLButtonElement | null;
@@ -130,18 +149,35 @@ export class FormController {
 	declare private _validationAbort: AbortController | null;
 	declare _queued: boolean;
 
-	constructor(widget: FormControllerWidget) {
+	constructor(
+		widget: FormControllerWidget,
+		options?: FormControllerMountOptions,
+	) {
 		this._widget = widget;
+		this._mountTarget = options?.target ?? null;
+		this._mountSchema = options?.schema;
+		this._mountSubmission = options?.submission;
+		this._mountHtml = options?.html;
+		this._mountPrepend = options?.prepend;
+		this._mountAppend = options?.append;
 		this._destroyed = false;
 
-		this._submitGroup = widget.submitGroup ?? null;
-		this._submitButton = widget.submitButton ?? null;
-		this._header = widget.header ?? null;
+		this._submitGroup =
+			(options?.submitGroup !== undefined
+				? options.submitGroup
+				: widget.submitGroup) ?? null;
+		this._submitButton =
+			(options?.submitButton !== undefined
+				? options.submitButton
+				: widget.submitButton) ?? null;
+		this._header =
+			(options?.header !== undefined ? options.header : widget.header) ?? null;
 		this._messages = widget.messages ?? {};
 		this._icon = widget.icon ?? null;
-		this._error = widget.error ?? null;
+		this._error =
+			(options?.error !== undefined ? options.error : widget.error) ?? null;
 		this._editedMarker =
-			widget.target?.querySelector<HTMLElement>("[lp-edited-marker]") ?? null;
+			this.target?.querySelector<HTMLElement>("[lp-edited-marker]") ?? null;
 		this._subForm = null;
 
 		this.renderer = null;
@@ -163,8 +199,13 @@ export class FormController {
 		this.syncOfflineState = this.syncOfflineState.bind(this);
 	}
 
+	releaseMountOverrides() {
+		this._mountSchema = undefined;
+		this._mountSubmission = undefined;
+	}
+
 	get target() {
-		return this._widget.target;
+		return this._mountTarget ?? this._widget.target;
 	}
 
 	get key() {
@@ -172,7 +213,7 @@ export class FormController {
 	}
 
 	get html() {
-		return this._widget.html;
+		return this._mountHtml !== undefined ? this._mountHtml : this._widget.html;
 	}
 
 	get readonly() {
@@ -220,11 +261,15 @@ export class FormController {
 	}
 
 	get schema() {
-		return this._widget.schema ?? [];
+		return this._mountSchema !== undefined
+			? (this._mountSchema ?? [])
+			: (this._widget.schema ?? []);
 	}
 
 	get submission() {
-		return this._widget.submission ?? {};
+		return this._mountSubmission !== undefined
+			? (this._mountSubmission ?? {})
+			: (this._widget.submission ?? {});
 	}
 
 	get htmlFields() {
@@ -294,60 +339,72 @@ export class FormController {
 	}
 
 	async _initialize() {
-		const prepend = this._widget.prepend;
-		const append = this._widget.append;
+		const prepend =
+			this._mountPrepend !== undefined
+				? this._mountPrepend
+				: this._widget.prepend;
+		const append =
+			this._mountAppend !== undefined ? this._mountAppend : this._widget.append;
 		const html = this.html ?? [];
 		const schema = this.schema ?? [];
 
-		if (schema.length > 0) {
-			this.renderer = new FormRenderer(this);
-			await this.renderer.render();
-		} else if (html.length > 0) {
-			this.target.replaceChildren(...html.filter(presentFragment));
-		}
+		try {
+			if (schema.length > 0) {
+				this.renderer = new FormRenderer(this);
+				await this.renderer.render();
+			} else if (html.length > 0) {
+				this.target.replaceChildren(...html.filter(presentFragment));
+			}
 
-		this.target.setAttribute("autocomplete", "off");
+			this.target.setAttribute("autocomplete", "off");
 
-		if (this._header && !this.target.contains(this._header)) {
-			this.target.prepend(this._header);
-		}
+			if (this._header && !this.target.contains(this._header)) {
+				this.target.prepend(this._header);
+			}
 
-		if (Array.isArray(prepend)) {
-			this.target.prepend(...prepend.filter(presentFragment));
-		}
+			if (Array.isArray(prepend)) {
+				this.target.prepend(...prepend.filter(presentFragment));
+			}
 
-		const submitGroup = this.submitGroup ?? this.submitButton;
-		if (Array.isArray(append)) {
-			this.target.append(...append.filter(presentFragment));
-			if (submitGroup) this.target.append(submitGroup);
-		} else if (submitGroup && !this.target.contains(submitGroup)) {
-			this.target.append(submitGroup);
-		}
+			const submitGroup = this.submitGroup ?? this.submitButton;
+			if (Array.isArray(append)) {
+				this.target.append(...append.filter(presentFragment));
+				if (submitGroup) this.target.append(submitGroup);
+			} else if (submitGroup && !this.target.contains(submitGroup)) {
+				this.target.append(submitGroup);
+			}
 
-		if (this._editedMarker) {
-			const autofillPanel = this.target.querySelector("[data-role='autofill']");
-			if (autofillPanel) {
-				autofillPanel.before(this._editedMarker);
-			} else if (!this.target.contains(this._editedMarker)) {
-				const markerAnchor = this.submitGroup ?? this.submitButton;
-				if (markerAnchor) {
-					markerAnchor.before(this._editedMarker);
-				} else {
-					this.target.append(this._editedMarker);
+			if (this._editedMarker) {
+				const autofillPanel = this.target.querySelector(
+					"[data-role='autofill']",
+				);
+				if (autofillPanel) {
+					autofillPanel.before(this._editedMarker);
+				} else if (!this.target.contains(this._editedMarker)) {
+					const markerAnchor = this.submitGroup ?? this.submitButton;
+					if (markerAnchor) {
+						markerAnchor.before(this._editedMarker);
+					} else {
+						this.target.append(this._editedMarker);
+					}
 				}
 			}
+
+			this._mountFooter();
+
+			await initFormControls(this);
+			if (this._destroyed) return;
+			this._initSubmitButton();
+			this._initOfflineState();
+			this._initUnsavedState();
+			this._initValidationState();
+
+			this.target.setAttribute("rendered", "");
+		} finally {
+			this._mountHtml = undefined;
+			this._mountPrepend = undefined;
+			this._mountAppend = undefined;
 		}
-
-		this._mountFooter();
-
-		await initFormControls(this);
-		if (this._destroyed) return;
-		this._initSubmitButton();
-		this._initOfflineState();
-		this._initUnsavedState();
-		this._initValidationState();
-
-		this.target.setAttribute("rendered", "");
 	}
 
 	_mountFooter() {

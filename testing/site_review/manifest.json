@@ -72,6 +72,7 @@
       "src/script/forms/renderer.ts",
       "src/script/forms/representation.ts",
       "src/script/forms/reviewBar.ts",
+      "src/script/forms/syncState.ts",
       "src/script/forms/revisions/modals.ts",
       "src/script/forms/revisions/preview.ts",
       "src/script/forms/revisions/reconciler.ts",

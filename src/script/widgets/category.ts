@@ -91,6 +91,10 @@ export class CategoryInfo extends CategoryForm {
 		return [this.nameElement, this.descriptionElement, this.formSelectElement];
 	}
 
+	onAfterMountCommit() {
+		this.setEntityMetadata();
+	}
+
 	postreconcile() {
 		super.postreconcile();
 		this.setEntityMetadata();

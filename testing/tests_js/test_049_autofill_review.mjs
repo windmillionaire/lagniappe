@@ -251,7 +251,17 @@ test("test_review_bar_keeps_success_visible_until_review_arrives", async (t) => 
 		marker.querySelector("[data-role='form-operation']").textContent,
 		/Loading values to review/,
 	);
-	marker._lp_edited_state = { response: {} };
+	widget.syncState.remoteConflict = {
+		kind: "review",
+		response: {},
+		fingerprint: null,
+		modified: null,
+		record: null,
+		remoteSnapshot: null,
+		schemaChanged: false,
+		autofillOnly: false,
+		message: null,
+	};
 	renderReviewBar(widget);
 	assert.equal(
 		marker.querySelector("[data-role='edited-message']").textContent,
@@ -279,7 +289,7 @@ test("test_review_bar_keeps_success_visible_until_review_arrives", async (t) => 
 		marker.querySelector("[data-role='edited-message']").textContent,
 		"Another user has edited this form.",
 	);
-	marker._lp_edited_state.response = null;
+	widget.syncState.remoteConflict = null;
 	renderReviewBar(widget);
 	assert.equal(marker.dataset.visible, "false");
 	assert.equal(
@@ -300,7 +310,21 @@ test("test_running_autofill_defers_remote_review_without_discarding_it", async (
 	const review = marker.querySelector("[data-role='edited-reset']");
 	const cancel = marker.querySelector("[data-role='autofill-cancel']");
 	widget.reviewState.reviews = [{ operation: "old-job" }];
-	marker._lp_edited_state = { response: { conflict: true } };
+	const { getFormSyncState } = await import(
+		"../../src/script/forms/syncState.ts"
+	);
+	const syncState = getFormSyncState(widget);
+	syncState.remoteConflict = {
+		kind: "review",
+		response: { conflict: true },
+		fingerprint: null,
+		modified: null,
+		record: null,
+		remoteSnapshot: null,
+		schemaChanged: false,
+		autofillOnly: false,
+		message: null,
+	};
 	renderReviewBar(widget, {
 		key: "new-job",
 		type: "autofill",
@@ -315,7 +339,7 @@ test("test_running_autofill_defers_remote_review_without_discarding_it", async (
 	assert.match(progress.textContent, /Autofill is running.*Preparing inputs/);
 	assert.equal(review.hidden, true);
 	assert.equal(cancel.hidden, false);
-	assert.equal(marker._lp_edited_state.response.conflict, true);
+	assert.equal(syncState.remoteConflict.response.conflict, true);
 	assert.equal(widget.reviewState.reviews[0].operation, "old-job");
 	for (const status of ["cancelled", "failed", "succeeded"]) {
 		renderReviewBar(widget, {
@@ -326,7 +350,7 @@ test("test_running_autofill_defers_remote_review_without_discarding_it", async (
 		});
 		assert.equal(review.hidden, false, `Review returns after ${status}`);
 		assert.equal(cancel.hidden, true);
-		assert.equal(marker._lp_edited_state.response.conflict, true);
+		assert.equal(syncState.remoteConflict.response.conflict, true);
 	}
 	widget.reviewState.reviews = [{ operation: "new-job" }];
 	renderReviewBar(widget);
@@ -598,7 +622,8 @@ test("test_active_autofill_completion_stages_review_even_when_values_match", asy
 			reviews: [{ operation: "job", submission: { title: "Candidate" } }],
 		},
 	});
-	assert.equal(marker._lp_edited_state.mode, "review");
+	assert.equal(widget.syncState.remoteConflict.kind, "review");
+	assert.equal(marker._lp_edited_state, undefined);
 	assert.equal(marker.dataset.visible, "true");
 	assert.equal(
 		widget.reviewState.revision,
@@ -1589,9 +1614,19 @@ test("test_review_bar_keeps_loading_visible_when_refining_autofill_only_review",
 
 	// Earlier autofill left an autofill-only revision response (no remote edit).
 	widget.reviewState.reviews = [{ operation: "first-job" }];
-	marker._lp_edited_state = {
+	const { getFormSyncState } = await import(
+		"../../src/script/forms/syncState.ts"
+	);
+	getFormSyncState(widget).remoteConflict = {
+		kind: "review",
 		response: { form_state: { reviews: [{ operation: "first-job" }] } },
+		fingerprint: null,
+		modified: null,
+		record: null,
+		remoteSnapshot: null,
+		schemaChanged: false,
 		autofillOnly: true,
+		message: null,
 	};
 
 	// Private refinement succeeds before reconcileChange delivers its review.

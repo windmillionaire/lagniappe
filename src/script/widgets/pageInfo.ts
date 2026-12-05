@@ -14,10 +14,12 @@ import type ViewComponent from "../views/base/component.ts";
 import type Core from "../views/base/core.ts";
 import type Page from "../views/page.ts";
 import {
-	type FormResetOptions,
 	FormWidget,
 	type FormWidgetSettings,
+	type MountedFormState,
 } from "./base/formWidget.ts";
+
+type PageFacet = ReturnType<typeof SectionToggle.facet>;
 
 type OfflineContext = Parameters<NonNullable<FormWidget["offline"]>>[0];
 type QueueContext = Parameters<
@@ -29,8 +31,8 @@ type FormSelection = CustomEvent<{
 }>;
 
 export class PageForm extends FormWidget {
-	declare formSelect: ReturnType<typeof SectionToggle.facet> | null;
-	declare categorySelect: ReturnType<typeof SectionToggle.facet> | null;
+	declare private _fallbackFormSelect?: PageFacet | null;
+	declare private _fallbackCategorySelect?: PageFacet | null;
 	declare view:
 		| (FormWidget["view"] & Partial<Pick<Page, "_syncPhotoControls">>)
 		| undefined;
@@ -39,6 +41,36 @@ export class PageForm extends FormWidget {
 		super(attributes);
 		this.formSelect = null;
 		this.categorySelect = null;
+	}
+
+	get formSelect(): PageFacet | null {
+		if (this._mount) {
+			return (this._mount.handles.formSelect as PageFacet | null) ?? null;
+		}
+		return this._fallbackFormSelect ?? null;
+	}
+
+	set formSelect(value: PageFacet | null) {
+		if (this._mount) {
+			this._mount.handles.formSelect = value;
+		} else {
+			this._fallbackFormSelect = value;
+		}
+	}
+
+	get categorySelect(): PageFacet | null {
+		if (this._mount) {
+			return (this._mount.handles.categorySelect as PageFacet | null) ?? null;
+		}
+		return this._fallbackCategorySelect ?? null;
+	}
+
+	set categorySelect(value: PageFacet | null) {
+		if (this._mount) {
+			this._mount.handles.categorySelect = value;
+		} else {
+			this._fallbackCategorySelect = value;
+		}
 	}
 
 	get submitGroup() {
@@ -215,25 +247,8 @@ export class PageInfo extends PageForm {
 		this._changeForm = this._changeForm.bind(this);
 	}
 
-	async init() {
-		await super.init();
-		this.target.addEventListener("updated", this._changeForm);
-	}
-
-	async prepareReset(options: FormResetOptions<this> = {}) {
-		const afterInit = options.afterInit;
-		await super.prepareReset({
-			...options,
-			afterInit: async (widget) => {
-				await afterInit?.(widget);
-				widget.target.addEventListener("updated", widget._changeForm);
-			},
-		});
-	}
-
-	async reset() {
-		await this.prepareReset();
-		this.commitReset();
+	afterMount(mount: MountedFormState) {
+		mount.disposables.listen(mount.target, "updated", this._changeForm);
 	}
 
 	offline({ data, method, route }: OfflineContext) {
@@ -327,8 +342,7 @@ export class PageInfo extends PageForm {
 		);
 	}
 
-	postreconcile() {
-		super.postreconcile();
+	_syncEntityPresentation() {
 		this.setEntityMetadata();
 		this.target
 			.querySelectorAll<HTMLElement>("[data-role='empty-info']")
@@ -360,6 +374,15 @@ export class PageInfo extends PageForm {
 				this.target.append(empty);
 			}
 		}
+	}
+
+	onAfterMountCommit() {
+		this._syncEntityPresentation();
+	}
+
+	postreconcile() {
+		super.postreconcile();
+		this._syncEntityPresentation();
 	}
 }
 

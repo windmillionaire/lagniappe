@@ -6,8 +6,23 @@ import type ViewComponent from "../views/base/component.ts";
 import { FormWidget, type FormWidgetSettings } from "./base/formWidget.ts";
 
 export class CreateUser extends FormWidget {
-	declare nameElement: InputElement;
+	declare private _fallbackNameElement?: InputElement;
 	declare _focusNameAfterReconcile?: boolean;
+
+	get nameElement(): InputElement {
+		if (this._mount) {
+			return this._mount.handles.nameElement as InputElement;
+		}
+		return this._fallbackNameElement as InputElement;
+	}
+
+	set nameElement(value: InputElement) {
+		if (this._mount) {
+			this._mount.handles.nameElement = value;
+		} else {
+			this._fallbackNameElement = value;
+		}
+	}
 
 	init() {
 		this.messages = {
@@ -177,8 +192,10 @@ export class CreateUserGroup extends FormWidget {
 	}
 
 	destroy() {
-		this._newGroupSelector = null;
-		this._newGroupForm = null;
+		if (!this._committingReset) {
+			this._newGroupSelector = null;
+			this._newGroupForm = null;
+		}
 		super.destroy();
 	}
 }

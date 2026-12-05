@@ -15,7 +15,7 @@ import type {
 } from "../../types/forms.d.ts";
 import type { FormWidget } from "../../widgets/base/formWidget.ts";
 import { compatibleField } from "../representation.ts";
-import { renderReviewBar } from "../reviewBar.ts";
+import { renderBanner } from "../reviewBar.ts";
 import { loadRevisionPreview } from "./preview.ts";
 import type {
 	EditReconciler,
@@ -758,7 +758,7 @@ export class FormRevisionModal extends Modal {
 				const status =
 					typeof response.status === "object" ? response.status : undefined;
 				this.widget.lockDeferredOperation({ ...response, status });
-				renderReviewBar(this.widget, status);
+				renderBanner(this.widget, status);
 				const manager = await this.widget.view?.ensureDeferredOperations?.();
 				if (response.operation)
 					manager?.track(response.operation, {
