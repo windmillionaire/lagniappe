@@ -190,6 +190,7 @@ def test_create_category_manual_mode(get_admin, get_user):
 
 
 @pytest.mark.ai
+@pytest.mark.e2e_group("live_ai")
 def test_create_category_ai_mode(get_admin, get_user, results, browser_failures):
     """
     Verify category creation in AI mode.

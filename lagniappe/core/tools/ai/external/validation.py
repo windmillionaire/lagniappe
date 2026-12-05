@@ -3,20 +3,27 @@
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from google.cloud.datastore import Key
     from ..reporting.contracts.actions import ReportProposal
     from ....entities.ai_report import AIReport
+    from ....entities.entity import Entity
     from ....entities.user import User
 
+from typing import cast
 import json
 from copy import deepcopy
 
+from config.form_schema import normalize_form_schema
 from lagniappe.core import exceptions
 from lagniappe.core.definitions import Action, Fetch, FetchReason
 from lagniappe.core.entities import Entities
+from lagniappe.core.properties.schema import SchemaFields
 from lagniappe.core.report_contracts import MAX_PROPOSAL_ACTIONS as MAX_PROPOSAL_ACTIONS
 from lagniappe.core.tools import cache
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.files.html import render_markdown, strip_tags
+from lagniappe.core.tools.forms import schema_updates as form_schema_updates
 
 from ..planner import file_usage_schema, validate_file_usage
 from ..references import HASH_PREFIXED_ID_REGEX, HASH_REFERENCE_REGEX
@@ -489,14 +496,14 @@ def _validate_reference_notation(proposal):
         )
 
 
-def _validate_reference_visibility(proposal, report, user):
+def _validate_reference_visibility(proposal, report, user) -> dict[str, Entity]:
     hashes = {
         match
         for text in _walk_strings(proposal)
         for match in HASH_REFERENCE_REGEX.findall(text)
     }
     if not hashes:
-        return
+        return {}
     details = cache.get_details_by_hash(sorted(hashes))
     if (
         not isinstance(details, dict)
@@ -517,6 +524,7 @@ def _validate_reference_visibility(proposal, report, user):
         ),
     )
     by_hash = {entity.hash: entity for entity in entities if entity}
+    by_id: dict[str, Entity] = {}
     report_files = {file.hash for file in report.input_files}
     for value in hashes:
         entity = by_hash.get(value)
@@ -526,6 +534,11 @@ def _validate_reference_visibility(proposal, report, user):
             raise exceptions.AIException(
                 "Proposal contains an inaccessible or unknown entity reference."
             )
+        entity_id = details[value].get("id")
+        if isinstance(entity_id, str) and entity_id:
+            by_id[entity_id] = entity
+        if getattr(entity, "key", None) is not None:
+            by_id[entity.urlsafe_key] = entity
     for action in proposal.get("actions") or []:
         if not isinstance(action, dict) or action.get("type") != "create_artifact":
             continue
@@ -536,6 +549,287 @@ def _validate_reference_visibility(proposal, report, user):
             entity = by_hash[match[1]]
             if not isinstance(entity, Entities.PAGE) or not entity.allowed(Action.EDIT, user=user):
                 raise exceptions.AIException("Creating an artifact requires an editable Page.")
+    return by_id
+
+
+def _strip_proposal_action_ref(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if cleaned.startswith("$"):
+        return cleaned[1:] or None
+    if cleaned.startswith("action:"):
+        return cleaned.split(":", 1)[1] or None
+    return None
+
+
+def _first_str(data: Mapping[str, object], *keys: str) -> str | None:
+    for key in keys:
+        value = data.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def _loaded_or_key_form(
+    entity: Entity,
+) -> tuple[Entity | None, Key | str | None]:
+    props = getattr(entity, "properties", None)
+    form_prop = getattr(props, "form", None) if props is not None else None
+    if form_prop is not None:
+        if getattr(form_prop, "is_set", False):
+            return form_prop.value, None
+        form_key = getattr(form_prop, "key", None)
+        return None, cast("Key | str | None", form_key)
+    return getattr(entity, "form", None), None
+
+
+def _schema_submission_field_ids(schema: object) -> set[str]:
+    if not isinstance(schema, list):
+        return set()
+    field_ids: set[str] = set()
+    for definition in schema:
+        if not isinstance(definition, dict):
+            continue
+        field_id = definition.get("id")
+        if not isinstance(field_id, str) or not field_id:
+            continue
+        field_type = definition.get("input") or definition.get("type")
+        if not isinstance(field_type, str):
+            continue
+        if field_type.strip().upper() in SchemaFields.__members__:
+            field_ids.add(field_id)
+    return field_ids
+
+
+def _validate_creation_submissions(
+    proposal: ReportProposal,
+    user: User,
+    loaded_by_id: Mapping[str, Entity],
+) -> None:
+    """Validate create_task/create_page submission field IDs before accepting a plan."""
+    actions = proposal.get("actions") or []
+    needs_validation = any(
+        isinstance(action, dict)
+        and action.get("skip") is not True
+        and action.get("type") in {"create_task", "create_page"}
+        and isinstance(action_data := action.get("data"), dict)
+        and "submission" in action_data
+        and action_data.get("submission") is not None
+        for action in actions
+    )
+    if not needs_validation:
+        return
+
+    # Batch-fetch any unloaded indirect forms attached to referenced models/categories/tasks.
+    indirect_form_keys: list[Key | str] = []
+    seen_form_keys: set[object] = set()
+    for action in actions:
+        if not isinstance(action, dict) or action.get("skip") is True:
+            continue
+        action_type = action.get("type")
+        data = action.get("data")
+        if not isinstance(data, dict) or action_type not in {"create_task", "create_page"}:
+            continue
+        if not data.get("submission"):
+            continue
+        owner_ref = (
+            _first_str(data, "model", "model_id", "model_ref", "task", "task_id", "task_ref")
+            if action_type == "create_task"
+            else _first_str(data, "category", "category_id", "category_ref", "model", "model_id")
+        )
+        if owner_ref and owner_ref in loaded_by_id:
+            loaded_form, form_key = _loaded_or_key_form(loaded_by_id[owner_ref])
+            if loaded_form is None and form_key is not None and form_key not in seen_form_keys:
+                seen_form_keys.add(form_key)
+                indirect_form_keys.append(form_key)
+
+    forms_by_key: dict[object, Entity] = {}
+    for entity in loaded_by_id.values():
+        if getattr(entity, "entity_kind", None) == "form" and getattr(entity, "key", None) is not None:
+            forms_by_key[entity.key] = entity
+    if indirect_form_keys:
+        fetched = Entities.fetch(*indirect_form_keys, request=Fetch.direct())
+        for entity in fetched:
+            if entity is not None and getattr(entity, "key", None) is not None:
+                forms_by_key[entity.key] = entity
+
+    virtual_forms: dict[str, tuple[str | None, list[dict[str, object]]]] = {}
+    updated_existing_forms: dict[str, tuple[str | None, list[dict[str, object]]]] = {}
+    virtual_model_forms: dict[str, str | None] = {}
+    virtual_category_forms: dict[str, str | None] = {}
+
+    def _resolve_form_target(
+        form_ref: str | None,
+    ) -> tuple[Entity | None, tuple[str | None, object] | None]:
+        if not form_ref:
+            return None, None
+        action_ref = _strip_proposal_action_ref(form_ref)
+        if action_ref and action_ref in virtual_forms:
+            return None, virtual_forms[action_ref]
+        if form_ref in virtual_forms:
+            return None, virtual_forms[form_ref]
+        entity = loaded_by_id.get(form_ref)
+        if entity is not None and getattr(entity, "entity_kind", None) == "form":
+            if form_ref in updated_existing_forms:
+                return entity, updated_existing_forms[form_ref]
+            entity_id = entity.urlsafe_key if getattr(entity, "key", None) is not None else form_ref
+            if entity_id in updated_existing_forms:
+                return entity, updated_existing_forms[entity_id]
+            return entity, (getattr(entity, "form_type", None), getattr(entity, "schema", []))
+        return None, None
+
+    def _resolve_owner_form(
+        owner_ref: str | None,
+        virtual_map: Mapping[str, str | None],
+    ) -> tuple[Entity | None, tuple[str | None, object] | None]:
+        if not owner_ref:
+            return None, None
+        action_ref = _strip_proposal_action_ref(owner_ref)
+        lookup_id = action_ref or owner_ref
+        if lookup_id in virtual_map:
+            return _resolve_form_target(virtual_map[lookup_id])
+        owner = loaded_by_id.get(owner_ref)
+        if owner is None:
+            return None, None
+        loaded_form, form_key = _loaded_or_key_form(owner)
+        if loaded_form is None and form_key is not None:
+            loaded_form = forms_by_key.get(form_key)
+        if loaded_form is None or getattr(loaded_form, "entity_kind", None) != "form":
+            return None, None
+        entity_id = (
+            loaded_form.urlsafe_key
+            if getattr(loaded_form, "key", None) is not None
+            else None
+        )
+        if entity_id and entity_id in updated_existing_forms:
+            return loaded_form, updated_existing_forms[entity_id]
+        return loaded_form, (
+            getattr(loaded_form, "form_type", None),
+            getattr(loaded_form, "schema", []),
+        )
+
+    for index, action in enumerate(actions, 1):
+        if not isinstance(action, dict) or action.get("skip") is True:
+            continue
+        action_type = action.get("type")
+        data = action.get("data")
+        if not isinstance(data, dict):
+            continue
+        action_id = action.get("id")
+        action_label = f"{action_id or index} ({action_type})"
+
+        if action_type == "create_form" and isinstance(action_id, str) and action_id:
+            form_type = _first_str(data, "form_type", "form-type")
+            raw_schema = data.get("schema")
+            if isinstance(raw_schema, list) and form_type in {"page", "task"}:
+                normalized_schema = normalize_form_schema(raw_schema, form_type=form_type)
+                virtual_forms[action_id] = (form_type, normalized_schema)
+            continue
+
+        if action_type == "update_form_schema":
+            form_ref = _first_str(data, "form_action", "form")
+            operations = data.get("operations")
+            if not form_ref or not isinstance(operations, list):
+                continue
+            action_ref = _strip_proposal_action_ref(form_ref) or form_ref
+            if action_ref in virtual_forms:
+                v_type, v_schema = virtual_forms[action_ref]
+                if v_type in {"page", "task"}:
+                    virtual_forms[action_ref] = (
+                        v_type,
+                        form_schema_updates.apply_operations(v_schema, operations, v_type),
+                    )
+            else:
+                entity = loaded_by_id.get(form_ref)
+                if entity is not None and getattr(entity, "entity_kind", None) == "form":
+                    e_type = getattr(entity, "form_type", None)
+                    e_schema = getattr(entity, "schema", [])
+                    if e_type in {"page", "task"} and isinstance(e_schema, list):
+                        entity_id = (
+                            entity.urlsafe_key
+                            if getattr(entity, "key", None) is not None
+                            else form_ref
+                        )
+                        updated_existing_forms[entity_id] = (
+                            e_type,
+                            form_schema_updates.apply_operations(e_schema, operations, e_type),
+                        )
+            continue
+
+        if action_type == "create_model_task" and isinstance(action_id, str) and action_id:
+            virtual_model_forms[action_id] = _first_str(
+                data, "form", "form_id", "form_ref", "form_action"
+            )
+            continue
+
+        if action_type == "create_category" and isinstance(action_id, str) and action_id:
+            virtual_category_forms[action_id] = _first_str(
+                data, "form", "form_id", "form_ref", "form_action"
+            )
+            continue
+
+        if action_type not in {"create_task", "create_page"} or "submission" not in data:
+            continue
+
+        submission = data.get("submission")
+        if submission is None:
+            continue
+        if not isinstance(submission, dict):
+            raise exceptions.AIException(
+                f"Action {action_label} data.submission must be an object."
+            )
+        if not submission:
+            continue
+
+        direct_form_ref = _first_str(data, "form", "form_id", "form_ref", "form_action")
+        existing_form, resolved_schema = _resolve_form_target(direct_form_ref)
+        if resolved_schema is None:
+            if action_type == "create_task":
+                model_ref = _first_str(data, "model", "model_id", "model_ref", "model_action")
+                existing_form, resolved_schema = _resolve_owner_form(
+                    model_ref, virtual_model_forms
+                )
+                if resolved_schema is None:
+                    task_ref = _first_str(data, "task", "task_id", "task_ref")
+                    existing_form, resolved_schema = _resolve_owner_form(task_ref, {})
+            else:
+                category_ref = _first_str(
+                    data,
+                    "category",
+                    "category_id",
+                    "category_ref",
+                    "category_action",
+                    "model",
+                    "model_id",
+                    "model_action",
+                )
+                existing_form, resolved_schema = _resolve_owner_form(
+                    category_ref, virtual_category_forms
+                )
+
+        if existing_form is not None and not existing_form.allowed(Action.VIEW, user=user):
+            raise exceptions.AIException(
+                f"Action {action_label} cannot submit answers for an inaccessible form."
+            )
+        if resolved_schema is None:
+            raise exceptions.AIException(
+                f"Action {action_label} includes data.submission, but no form is attached."
+            )
+        form_type, schema = resolved_schema
+        if action_type == "create_task" and form_type is not None and form_type != "task":
+            raise exceptions.AIException(
+                f"Action {action_label} requires a task form."
+            )
+        valid_ids = _schema_submission_field_ids(schema)
+        unknown = sorted(key for key in submission if key not in valid_ids)
+        if unknown:
+            formatted = ", ".join(repr(key) for key in unknown)
+            raise exceptions.AIException(
+                f"Action {action_label} data.submission contains unknown form field id(s): {formatted}."
+            )
 
 
 def _validate_top_level(proposal):
@@ -610,7 +904,7 @@ def validate_external_proposal(
         ).strip(),
     )
     _validate_reference_notation(proposal)
-    _validate_reference_visibility(proposal, report, user)
+    loaded_by_id = _validate_reference_visibility(proposal, report, user)
     allowed = _external_allowed_report_actions(user)
     resolved_details = {}
     normalized = validate_proposal(
@@ -631,6 +925,7 @@ def validate_external_proposal(
     prepare_schema_updates(normalized, user)
     from ..reporting.entity_updates import prepare_entity_updates
     prepare_entity_updates(normalized, user)
+    _validate_creation_submissions(normalized, user, loaded_by_id)
     validate_artifact_proposal_size(normalized)
     if resolved_references is not None:
         resolved_references.update(

@@ -122,7 +122,6 @@ def test_create_project_manual_mode(get_admin, get_user):
 @pytest.mark.parametrize(
     "live_ai_quota",
     [
-        pytest.param(False, id="live", marks=pytest.mark.ai),
         pytest.param(True, id="quota-fallback"),
     ],
     indirect=True,

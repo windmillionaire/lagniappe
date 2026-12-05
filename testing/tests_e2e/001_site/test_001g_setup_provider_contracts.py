@@ -31,13 +31,21 @@ from lagniappe.core.entities import Entities
 from lagniappe.core.tools.services import identity_platform
 from lagniappe.core.tools.services import places as location
 from lagniappe.core.tools.services import task_queue
-from lagniappe.core.tools.ai.core import GenAI, is_provider_quota_error
+from lagniappe.core.tools.ai.core import (
+    GenAI,
+    is_provider_quota_error,
+    is_provider_transient_error,
+)
 from lagniappe.core.tools.database import assets
 from lagniappe.core.tools.database.core import DATA
 
 from testing.definitions import SitePages, Users
 from testing.elements import Buttons, FormElements
-from testing.utility.live_ai import ProviderQuotaBlocked, run_live_ai
+from testing.utility.live_ai import (
+    ProviderQuotaBlocked,
+    ProviderTimeoutBlocked,
+    run_live_ai,
+)
 
 pytestmark = [pytest.mark.e2e, pytest.mark.setup_provider]
 
@@ -367,6 +375,8 @@ def test_runtime_document_ai_vertex_ai_and_places_operations(results):
         except Exception as error:
             if is_provider_quota_error(error):
                 raise ProviderQuotaBlocked(str(error)) from error
+            if isinstance(error, TimeoutError) or is_provider_transient_error(error):
+                raise ProviderTimeoutBlocked(str(error)) from error
             raise
         assert response.text and response.text.strip()
         return response

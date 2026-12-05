@@ -82,7 +82,11 @@ def _attach_evidence(page):
 @pytest.mark.parametrize(
     "live_ai_job_quota",
     [
-        pytest.param(False, id="live", marks=pytest.mark.ai),
+        pytest.param(
+            False,
+            id="live",
+            marks=[pytest.mark.ai, pytest.mark.e2e_group("live_ai")],
+        ),
         pytest.param(True, id="quota-fallback"),
     ],
     indirect=True,

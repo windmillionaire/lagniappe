@@ -241,3 +241,77 @@ def test_autofill_fallback_retains_preparation_and_rejects_unrelated_failures(mo
         assert saved[0][1] == [(job.key, original_job), ("task", {"submission": "{}"}), ("lock", {"operation": job.urlsafe_key})]
         checkpoint["submission"]["notes"] = "Changed copy"
         assert job.checkpoint["submission"] == submission
+
+
+@pytest.mark.parametrize("message,expected", [
+    ("Generation timed out before finishing. Try again.", True),
+    ("The model is too busy right now. Try again later.", True),
+    ("Generation failed. Please try again.  Generation timed out before finishing. Try again.", True),
+    ("AI unable to generate summary: Provider stream timed out waiting for the next chunk.", True),
+    ("504 DEADLINE_EXCEEDED. Deadline exceeded.", True),
+    ("503 UNAVAILABLE. The service is currently unavailable.", True),
+    ("408 REQUEST_TIMEOUT", True),
+    ("The read operation timed out", True),
+    ("Invalid answer: Generation timed out before finishing. Try again.", False),
+    ("Invalid answer: 504 DEADLINE_EXCEEDED was not expected", False),
+    ("The saved entity changed; retry", False),
+    ("403 PERMISSION_DENIED", False),
+    ("500 Internal Server Error", False),
+])
+def test_timeout_classification_does_not_accept_application_errors(message, expected):
+    assert live_ai.is_provider_timeout_message(message) is expected
+
+
+def test_live_provider_switches_to_verified_fallback_immediately_on_provider_timeout():
+    results, entries = _results()
+    attempts, waits, checks = [], [], []
+
+    def attempt(number):
+        attempts.append(number)
+        raise live_ai.ProviderTimeoutBlocked("Generation timed out before finishing. Try again.")
+
+    def fallback():
+        checks.append("verified")
+        return "verified timeout fallback"
+
+    assert live_ai.run_live_ai(attempt, results=results, fallback=fallback, sleep=waits.append) == "verified timeout fallback"
+    assert attempts == [1]
+    assert waits == []
+    assert checks == ["verified"]
+    outcome = entries[-1][1]
+    assert outcome["live_succeeded"] is False
+    assert outcome["attempts"] == 1
+    assert outcome["fallback_used"] is True
+    assert len(outcome["timeout_failures"]) == 1
+
+
+@pytest.mark.parametrize("error,expected", [
+    ({"type": "AIException", "message": "Generation timed out before finishing. Try again."}, True),
+    ({"type": "AIException", "message": "The model is too busy right now. Try again later."}, True),
+    ({"type": "AIException", "message": "upstream", "context": {"ai_provider": {"timeout": True}}}, True),
+    ({"type": "AIException", "message": "upstream", "context": {"ai_provider": {"code": 504, "status": "DEADLINE_EXCEEDED"}}}, True),
+    ({"type": "ReadTimeout", "message": "The read operation timed out"}, True),
+    ({"type": "DeferredJobDeadlineError", "message": "deadline"}, True),
+    ({"type": "AIException", "message": "Invalid answer: Generation timed out before finishing. Try again."}, False),
+    ({"type": "AIException", "message": "Model returned malformed JSON"}, False),
+    ({"type": "ValidationError", "message": "Generation timed out before finishing. Try again."}, False),
+    ({"type": "AIException", "message": "403 PERMISSION_DENIED", "context": {"ai_provider": {"code": 403}}}, False),
+])
+def test_job_timeout_classification_requires_provider_timeout_evidence(error, expected):
+    failed, retry = _jobs()
+    failed.error = error
+    assert live_ai.provider_timeout_blocked_job(failed) is expected
+    assert live_ai.provider_blocked_job(failed) is expected
+    if expected:
+        saved = []
+        proposal = {"summary": "Verified answer", "confidence": 1, "answer_html": "<p>Verified answer</p>", "actions": []}
+        original_save = live_ai.Entities.save
+        live_ai.Entities.save = saved.append
+        try:
+            checkpoint = live_ai.inject_quota_fallback_checkpoint(retry, proposal, failed_job=failed)
+        finally:
+            live_ai.Entities.save = original_save
+        assert checkpoint["stage"] == "ready_to_apply"
+        assert saved == [retry]
+    failed.checkpoint = {"stage": "ready_to_apply"}
+    assert live_ai.provider_timeout_blocked_job(failed) is False

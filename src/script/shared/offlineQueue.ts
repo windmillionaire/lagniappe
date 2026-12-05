@@ -253,6 +253,9 @@ function formDataFromRecord(record: OfflineMutationRecord) {
 		if (record.fingerprint) {
 			data.set("offline-fingerprint", record.fingerprint);
 		}
+		if (record.action === "create" && record.id) {
+			data.set("offline-id", record.id);
+		}
 	}
 	return data;
 }

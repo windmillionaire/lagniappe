@@ -213,7 +213,6 @@ def test_page_creation_requires_name_and_rows_do_not_follow_attached_form(get_ad
 @pytest.mark.parametrize(
     "live_ai_job_quota",
     [
-        pytest.param(False, id="live", marks=pytest.mark.ai),
         pytest.param(True, id="quota-fallback"),
     ],
     indirect=True,

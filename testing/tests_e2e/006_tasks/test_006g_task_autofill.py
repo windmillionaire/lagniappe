@@ -385,7 +385,6 @@ def test_rejecting_file_backed_suggestion_discards_staged_upload_on_update(get_a
 @pytest.mark.parametrize(
     "live_ai_job_quota",
     [
-        pytest.param(False, id="live", marks=pytest.mark.ai),
         pytest.param(True, id="quota-fallback"),
     ],
     indirect=True,

@@ -1101,3 +1101,135 @@ def test_page_tasks_fingerprint_matches_permission_etag_with_starred_state(
     monkeypatch.setattr(deferred_autofill, "prepare_form_states", forbidden_prepare)
     unchanged = http_client.get(url, headers={"If-None-Match": etag})
     assert unchanged.status_code == 304
+
+
+def test_offline_home_and_page_note_replay_deduplicates_by_offline_id(
+    authenticated_http_client, monkeypatch
+):
+    from flask import session
+    from flask_wtf.csrf import generate_csrf
+    from google.cloud.datastore import Entity, Key
+    from lagniappe.core import exceptions as core_exceptions
+    from lagniappe.core import mutations as core_mutations
+    from lagniappe.core.entities import note as note_module
+    from lagniappe.core.tools.database import utility as database_utility
+    from lagniappe.web import auth
+    from lagniappe.web.routes.home import main as home_main
+    from lagniappe.web.routes.pages import notes as page_notes_route
+
+    user_row = Entity(key=Key("users", "author-1", project="offline"))
+    user_row.update(
+        type="user",
+        name="Author",
+        email="author@example.test",
+        hash="usr000000001",
+    )
+    actor = Entities.USER(user_row)
+    actor._is_authenticated = True
+    actor.allowed = lambda *_a, **_kw: True
+
+    page_row = Entity(key=Key("pages", "page-1", project="offline"))
+    page_row.update(type="page", name="Field Page", hash="pge000000001")
+    page = Entities.PAGE(page_row)
+    page.allowed = lambda *_a, **_kw: True
+
+    stored: dict[Key, object] = {}
+    writes = []
+
+    def fake_named_key(kind, identifier, parent=None):
+        parent_key = getattr(parent, "key", parent)
+        return Key(kind, identifier, parent=parent_key, project="offline")
+
+    def fake_fetch_one(identifier, **_kw):
+        return stored.get(identifier)
+
+    def fake_plan_mutation(_op, *entities, **_kw):
+        return entities
+
+    def fake_execute_mutation(plan, *, guards=None):
+        (note_entity,) = plan
+        assert guards == [(note_entity.key, None)]
+        if note_entity.key in stored:
+            raise core_exceptions.MutationConflict("Already exists")
+        stored[note_entity.key] = note_entity
+        writes.append(note_entity)
+        return None
+
+    monkeypatch.setattr(auth, "_load_request_context", lambda *_a, **_kw: (actor, page))
+    monkeypatch.setattr(auth, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(home_main, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(page_notes_route, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(database_utility, "create_named_key", fake_named_key)
+    monkeypatch.setattr(
+        database_utility, "create_entity", lambda key: Entity(key=key)
+    )
+    monkeypatch.setattr(Entities, "fetch_one", fake_fetch_one)
+    monkeypatch.setattr(core_mutations, "plan_mutation", fake_plan_mutation)
+    monkeypatch.setattr(core_mutations, "execute_mutation", fake_execute_mutation)
+    monkeypatch.setattr(
+        home_main.responses,
+        "new_note",
+        lambda note, surface="home": (f"{surface}:{note.urlsafe_key}:{note.body}", 200),
+    )
+    monkeypatch.setattr(
+        page_notes_route.responses,
+        "new_note",
+        lambda note, surface="page": (f"{surface}:{note.urlsafe_key}:{note.body}", 200),
+    )
+
+    with app.test_request_context():
+        csrf_token = generate_csrf()
+        raw_csrf = session["csrf_token"]
+    client = authenticated_http_client(actor, session_values={"csrf_token": raw_csrf})
+    headers = {"X-CSRFToken": csrf_token}
+
+    payload = {
+        "body": "Queued home note",
+        "visibility": "private",
+        "offline": "True",
+        "offline-id": "client-note-uuid-1",
+    }
+    first = client.post("/l/activity/notes", data=payload, headers=headers)
+    second = client.post("/l/activity/notes", data=payload, headers=headers)
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert first.text == second.text
+    assert len(writes) == 1
+
+    # Concurrent race where initial pre-read misses still deduplicates via MutationConflict.
+    race_key = note_module.Note.offline_key(actor, actor, "home", "client-note-uuid-1")
+    pre_read_calls = {"count": 0}
+
+    def racy_fetch_one(identifier, **_kw):
+        pre_read_calls["count"] += 1
+        if pre_read_calls["count"] == 1:
+            return None
+        return stored.get(identifier)
+
+    monkeypatch.setattr(Entities, "fetch_one", racy_fetch_one)
+    raced = client.post("/l/activity/notes", data=payload, headers=headers)
+    assert raced.status_code == 200
+    assert raced.text == first.text
+    assert race_key in stored
+    assert len(writes) == 1
+
+    # Page note offline replay is equally idempotent and isolated from Home notes.
+    monkeypatch.setattr(Entities, "fetch_one", fake_fetch_one)
+    page_first = client.post(
+        f"/pages/{page.urlsafe_key}/notes", data=payload, headers=headers
+    )
+    page_second = client.post(
+        f"/pages/{page.urlsafe_key}/notes", data=payload, headers=headers
+    )
+    assert page_first.status_code == 200
+    assert page_second.status_code == 200
+    assert page_first.text == page_second.text
+    assert len(writes) == 2
+
+    # Overly long offline-id values are rejected cleanly.
+    bad = client.post(
+        "/l/activity/notes",
+        data={**payload, "offline-id": "x" * (note_module.MAX_OFFLINE_NOTE_ID_LENGTH + 1)},
+        headers=headers,
+    )
+    assert bad.status_code == 422

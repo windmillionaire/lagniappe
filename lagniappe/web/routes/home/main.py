@@ -209,8 +209,13 @@ def create_note() -> ResponseReturnValue:
         "scope": "home",
     }
 
-    new_note = Entities.NOTE.create(note_data)
-    Entities.save(new_note)
+    try:
+        new_note = Entities.NOTE.save_idempotent(
+            note_data,
+            offline_id=request.form.get("offline-id"),
+        )
+    except exceptions.ValidationError as error:
+        return responses.error(str(error))
 
     return responses.new_note(new_note, surface="home")
 

@@ -595,3 +595,151 @@ def test_get_my_tasks_cursor_pagination_and_stale_rejection(monkeypatch):
         user,
     )
     assert "error" in stale
+
+
+def test_get_my_tasks_cursor_pagination_reuses_cached_snapshot_until_channels_advance(
+    monkeypatch,
+):
+    from lagniappe.core.definitions import Restriction
+    from lagniappe.core.tools.ai.function_definitions import my_tasks
+    from testing.utility.test_entities import TestEntities
+
+    viewer_page = TestEntities.get("PAGE", {"name": "Owner", "hash": "own000000010"})
+    viewer_page.allowed = lambda action, user=None: True
+
+    tasks = []
+    for index in range(5):
+        task = TestEntities.get(
+            "TASK",
+            {"name": f"Cached Task {index:02d}", "hash": f"tsk00000002{index}"},
+        )
+        task.properties.page._value = viewer_page
+        task.db["page"] = viewer_page.key
+        task.db["completed"] = False
+        task.allowed = lambda action, user=None: True
+        tasks.append(task)
+
+    user = SimpleNamespace(
+        hash="usr000000010",
+        is_authenticated=True,
+        page=viewer_page,
+        properties=SimpleNamespace(
+            restrictions=SimpleNamespace(task=Restriction.UNRESTRICTED)
+        ),
+        db={"timezone": "UTC"},
+    )
+
+    class RawRow(dict):
+        def __init__(self, entity):
+            super().__init__(entity.db)
+            self.key = entity.key
+
+    by_key = {entity.key: entity for entity in (viewer_page, *tasks)}
+    active_tasks = list(tasks)
+    counters = {"query": 0, "fetch": 0}
+
+    def fake_open_assigned_tasks(*, hashes, assigned_to):
+        counters["query"] += 1
+        return [RawRow(task) for task in active_tasks]
+
+    def fake_fetch(*items, request):
+        counters["fetch"] += 1
+        return [by_key.get(getattr(item, "key", item), item) for item in items]
+
+    revisions = {"current": ("cat-1", "proj-1", "page-1", "task-1", "form-1", "user-1")}
+    redis_store: dict[str, str] = {}
+
+    class FakeRedis:
+        def get(self, key):
+            return redis_store.get(key)
+
+        def set(self, key, value, ex=None):
+            assert ex == my_tasks.MY_TASKS_SNAPSHOT_TTL
+            redis_store[key] = value
+
+    fake_redis = FakeRedis()
+    monkeypatch.setattr(
+        my_tasks.database_get, "open_assigned_tasks", fake_open_assigned_tasks
+    )
+    monkeypatch.setattr(my_tasks.database_get, "page_tasks", lambda page: [])
+    monkeypatch.setattr(my_tasks.Entities, "fetch", fake_fetch)
+    monkeypatch.setattr(my_tasks, "_read_channel_revisions", lambda: revisions["current"])
+    monkeypatch.setattr(my_tasks.redis_cache, "_redis", fake_redis)
+    monkeypatch.setattr(my_tasks.redis_cache, "get", fake_redis.get)
+
+    # Page 1 computes once and stores the snapshot in Redis.
+    first = my_tasks.execute_get_my_tasks(
+        {"scope": "all_open", "assigned_only": False, "limit": 2}, user
+    )
+    assert [row["name"] for row in first["tasks"]] == ["Cached Task 00", "Cached Task 01"]
+    assert counters == {"query": 1, "fetch": 1}
+    assert len(redis_store) == 1
+
+    # Pages 2 and 3 slice directly from the cached snapshot without re-querying Datastore.
+    second = my_tasks.execute_get_my_tasks(
+        {
+            "scope": "all_open",
+            "assigned_only": False,
+            "limit": 2,
+            "cursor": first["next_cursor"],
+        },
+        user,
+    )
+    assert [row["name"] for row in second["tasks"]] == ["Cached Task 02", "Cached Task 03"]
+    assert counters == {"query": 1, "fetch": 1}
+
+    third = my_tasks.execute_get_my_tasks(
+        {
+            "scope": "all_open",
+            "assigned_only": False,
+            "limit": 2,
+            "cursor": second["next_cursor"],
+        },
+        user,
+    )
+    assert [row["name"] for row in third["tasks"]] == ["Cached Task 04"]
+    assert third["has_more"] is False
+    assert counters == {"query": 1, "fetch": 1}
+
+    # Changing an unrelated task bumps the tasks channel revision: falls back to recompute,
+    # verifies snapshot still matches, and refreshes the cached snapshot for the new revision.
+    revisions["current"] = ("cat-1", "proj-1", "page-1", "task-2", "form-1", "user-1")
+    refreshed = my_tasks.execute_get_my_tasks(
+        {
+            "scope": "all_open",
+            "assigned_only": False,
+            "limit": 2,
+            "cursor": first["next_cursor"],
+        },
+        user,
+    )
+    assert [row["name"] for row in refreshed["tasks"]] == ["Cached Task 02", "Cached Task 03"]
+    assert counters == {"query": 2, "fetch": 2}
+
+    # Subsequent page at the refreshed revision hits cache again.
+    after_refresh = my_tasks.execute_get_my_tasks(
+        {
+            "scope": "all_open",
+            "assigned_only": False,
+            "limit": 2,
+            "cursor": refreshed["next_cursor"],
+        },
+        user,
+    )
+    assert [row["name"] for row in after_refresh["tasks"]] == ["Cached Task 04"]
+    assert counters == {"query": 2, "fetch": 2}
+
+    # Mutating a matching task and bumping the channel revision rejects the stale cursor.
+    active_tasks.pop()
+    revisions["current"] = ("cat-1", "proj-1", "page-1", "task-3", "form-1", "user-1")
+    stale = my_tasks.execute_get_my_tasks(
+        {
+            "scope": "all_open",
+            "assigned_only": False,
+            "limit": 2,
+            "cursor": first["next_cursor"],
+        },
+        user,
+    )
+    assert "error" in stale
+    assert counters == {"query": 3, "fetch": 3}

@@ -314,3 +314,56 @@ test("test_offline_queue_recovers_persisted_mutation_and_replaces_optimistic_dom
 	);
 	await remaining(env, recovered, []);
 });
+
+test("test_offline_home_note_replay_sends_stable_offline_id_across_retries", async (t) => {
+	const env = await setup(t, {
+		html: '<ul><li data-key="offline:note-local-1">Queued note</li></ul>',
+	});
+	const data = new FormData();
+	data.set("body", "Remember milk");
+	data.set("visibility", "private");
+	const queue = new env.OfflineQueue(env.view);
+	await queue.queue({
+		id: "note-local-1",
+		action: "create",
+		kind: "note",
+		method: "POST",
+		route: "/l/activity/notes",
+		data,
+	});
+
+	let attempts = 0;
+	env.respond((_route, payload) => {
+		attempts += 1;
+		assert.equal(payload.get("offline"), "True");
+		assert.equal(payload.get("offline-id"), "note-local-1");
+		assert.equal(payload.get("body"), "Remember milk");
+		if (attempts === 1) {
+			// Server persisted the note, then the acknowledgment was lost.
+			return { ok: false };
+		}
+		return {
+			ok: true,
+			html: new DOMParser().parseFromString(
+				'<li data-key="server-note-1">Remember milk</li>',
+				"text/html",
+			),
+		};
+	});
+
+	assert.equal(await queue.replay(), 0);
+	await remaining(env, queue, ["note-local-1"]);
+	assert.equal(await queue.replay(), 1);
+	assert.equal(attempts, 2);
+	assert.equal(env.sent[0].data.get("offline-id"), "note-local-1");
+	assert.equal(env.sent[1].data.get("offline-id"), "note-local-1");
+	assert.equal(
+		document.querySelector('[data-key="offline:note-local-1"]'),
+		null,
+	);
+	assert.equal(
+		document.querySelector('[data-key="server-note-1"]').textContent,
+		"Remember milk",
+	);
+	await remaining(env, queue, []);
+});

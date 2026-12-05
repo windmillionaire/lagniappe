@@ -799,3 +799,91 @@ test("test_filter_bar_loads_with_loader_route_attribute_and_exposes_route_getter
 	assert.equal(widget.refreshScope, "collection");
 	assert.equal(widget.route, null);
 });
+
+test("test_filter_bar_retries_saved_filters_after_transient_load_failure", async (t) => {
+	createBrowser(t, {
+		html: `<div id="filter-bar" lp-component data-default="FilterBar">
+			<div data-widget="FilterBar" data-key="proj-1" data-kind="task">
+				<div data-role="saved-anchor">
+					<button type="button" data-role="saved-trigger"></button>
+					<div data-role="saved-popover"></div>
+				</div>
+				<div data-role="add-anchor">
+					<button type="button" data-role="add-trigger"></button>
+					<div data-role="add-popover"></div>
+				</div>
+				<div data-role="chips"></div>
+				<div data-role="bar-actions">
+					<span data-role="match-status"></span>
+					<button type="button" data-role="clear-filters"></button>
+				</div>
+			</div>
+		</div>`,
+	});
+	const responses = [
+		{ ok: false, error: "Temporary outage" },
+		{
+			ok: true,
+			filters: [
+				{
+					key: "flt-1",
+					fingerprint: "fp-1",
+					url: "/filters/flt-1",
+					unavailable: false,
+					can_edit: false,
+					conditions: [
+						{
+							badge: '<span class="badge">Status: Open</span>',
+							definition: { field: "status", value: "open" },
+						},
+					],
+				},
+			],
+		},
+	];
+	let calls = 0;
+	const { FilterBar } = await esmock.strict(
+		"../../src/script/widgets/filterBar.ts",
+		{
+			"../../src/script/shared/index.ts": {
+				request: {
+					get: async () => responses[calls++],
+					post: async () => ({ ok: true }),
+					delete: async () => ({ ok: true }),
+				},
+			},
+		},
+	);
+	const target = document.querySelector("[data-widget='FilterBar']");
+	const widget = new FilterBar({
+		target,
+		component: {},
+		key: "proj-1",
+		kind: "task",
+		view: {
+			elt: document.body,
+			components: {},
+			successfulResponse: (response) => Boolean(response?.ok),
+		},
+	});
+	widget.init();
+
+	// First open fails: show error and do not cache empty list.
+	await widget.toggleSavedPopover();
+	assert.equal(calls, 1);
+	assert.equal(widget._savedFilters, null);
+	assert.equal(widget.savedPopover.textContent, "Temporary outage");
+	assert.notEqual(widget.savedPopover.textContent, "No saved filters yet");
+
+	// Closing and reopening retries the fetch and renders recovered filters.
+	await widget.toggleSavedPopover();
+	await widget.toggleSavedPopover();
+	assert.equal(calls, 2);
+	assert.equal(widget._savedFilters.length, 1);
+	assert.match(widget.savedPopover.textContent, /Status: Open/);
+
+	// Subsequent reopen uses the cached successful result.
+	await widget.toggleSavedPopover();
+	await widget.toggleSavedPopover();
+	assert.equal(calls, 2);
+});

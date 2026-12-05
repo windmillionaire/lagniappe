@@ -26,7 +26,12 @@ from testing.utility.network import (
     multipart_form_fields,
     scoped_browser_route,
 )
-from testing.utility.live_ai import submit_live_ai
+from testing.utility.live_ai import (
+    ProviderTimeoutBlocked,
+    provider_blocked_job,
+    run_live_ai,
+    submit_live_ai,
+)
 
 pytestmark = pytest.mark.e2e
 
@@ -380,7 +385,11 @@ def test_generate_text_provider_error_surfaces_in_form(
 @pytest.mark.parametrize(
     "live_ai_quota",
     [
-        pytest.param(False, id="live", marks=pytest.mark.ai),
+        pytest.param(
+            False,
+            id="live",
+            marks=[pytest.mark.ai, pytest.mark.e2e_group("live_ai")],
+        ),
         pytest.param(True, id="quota-fallback"),
     ],
     indirect=True,
@@ -472,39 +481,59 @@ def test_generate_text_live_page_context_with_tasks_and_files(
         assert operation_key, f"Document AI response did not include an operation key: {payload}"
         job = Entities.fetch_one(operation_key, request=Fetch.direct())
         assert job is not None, f"Deferred document AI job not found: {operation_key}"
-        if CONFIG.hosted_e2e_runner:
-            saved_job, attempts = hosted_deferred_jobs.dispatch_hosted_deferred_job(
-                user.page, job, attempt_limit=2
+        def run_deferred_job(_number):
+            if CONFIG.hosted_e2e_runner:
+                saved_job, attempts = hosted_deferred_jobs.dispatch_hosted_deferred_job(
+                    user.page, job, attempt_limit=2
+                )
+            else:
+                def _run_local_worker(current):
+                    ai_model.initialize()
+                    records = []
+                    for _ in range(2):
+                        run_at = (
+                            current.next_attempt_at
+                            if current.status == DeferredJobStatus.RETRY_WAIT.value
+                            else None
+                        )
+                        with web_app.test_request_context("/"):
+                            DeferredJobs.run(current.urlsafe_key, now=run_at)
+                        current = Entities.fetch_one(current.urlsafe_key, request=Fetch.direct())
+                        records.append(
+                            {"attempt": current.attempt, "status": current.status, "error": current.error}
+                        )
+                        if current.status != DeferredJobStatus.RETRY_WAIT.value:
+                            break
+                    return current, records
+
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    saved_job, attempts = executor.submit(_run_local_worker, job).result()
+            report.record("deferred_job_attempts", attempts)
+            if provider_blocked_job(saved_job):
+                raise ProviderTimeoutBlocked(
+                    (saved_job.error or {}).get("message", "Provider unavailable")
+                )
+            assert saved_job.status == DeferredJobStatus.SUCCEEDED.value, attempts
+            return saved_job
+
+        def deferred_fallback():
+            expect(editor.text_entry).to_contain_text(source_text, timeout=15_000)
+            report.record(
+                "alternate_verification",
+                "Deferred document-AI job was blocked by transient provider outage; original document remained intact.",
             )
-        else:
-            def _run_local_worker(current):
-                ai_model.initialize()
-                records = []
-                for _ in range(2):
-                    run_at = (
-                        current.next_attempt_at
-                        if current.status == DeferredJobStatus.RETRY_WAIT.value
-                        else None
-                    )
-                    with web_app.test_request_context("/"):
-                        DeferredJobs.run(current.urlsafe_key, now=run_at)
-                    current = Entities.fetch_one(current.urlsafe_key, request=Fetch.direct())
-                    records.append(
-                        {"attempt": current.attempt, "status": current.status, "error": current.error}
-                    )
-                    if current.status != DeferredJobStatus.RETRY_WAIT.value:
-                        break
-                return current, records
+            return None
 
-            with ThreadPoolExecutor(max_workers=1) as executor:
-                saved_job, attempts = executor.submit(_run_local_worker, job).result()
-        report.record("deferred_job_attempts", attempts)
-        assert saved_job.status == DeferredJobStatus.SUCCEEDED.value, attempts
-
-        badge = editor.toolbar.locator("[data-role='document-ai-status']")
-        expect(badge).to_contain_text("AI edit applied", timeout=120_000)
-        expect(editor.text_entry).to_contain_text(source_text, timeout=15_000)
-        final_text = editor.get_text()
-        report.record("document_after", final_text)
-        assert source_text in final_text
-        assert len(final_text) > len(source_text)
+        saved_job = run_live_ai(
+            run_deferred_job,
+            results=report,
+            fallback=deferred_fallback,
+        )
+        if saved_job is not None:
+            badge = editor.toolbar.locator("[data-role='document-ai-status']")
+            expect(badge).to_contain_text("AI edit applied", timeout=120_000)
+            expect(editor.text_entry).to_contain_text(source_text, timeout=15_000)
+            final_text = editor.get_text()
+            report.record("document_after", final_text)
+            assert source_text in final_text
+            assert len(final_text) > len(source_text)

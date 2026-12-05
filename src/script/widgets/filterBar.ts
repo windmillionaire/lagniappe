@@ -135,6 +135,7 @@ export class FilterBar {
 	declare _chips: ActiveChip[];
 	declare _activeForm: ActiveFormContext | null;
 	declare _savedFilters: SavedFilterItem[] | null;
+	declare _savedLoadError: string | null;
 	declare _savedContracts: Set<string>;
 	declare _saveButtonLabel: string;
 	declare _savedLoading: boolean;
@@ -180,6 +181,7 @@ export class FilterBar {
 		this._chips = [];
 		this._activeForm = null;
 		this._savedFilters = null;
+		this._savedLoadError = null;
 		this._savedContracts = new Set();
 		this._saveButtonLabel =
 			this.saveButton?.textContent?.trim() || "Save filter";
@@ -328,6 +330,7 @@ export class FilterBar {
 
 		if (this._savedFilters === null && !this._savedLoading) {
 			this._savedLoading = true;
+			this._savedLoadError = null;
 			this.savedPopover.replaceChildren(this._emptyNode("Loading…"));
 			this._clampPopover(this.savedPopover);
 			try {
@@ -337,11 +340,14 @@ export class FilterBar {
 				);
 				if (response?.ok && Array.isArray(response.filters)) {
 					this._savedFilters = response.filters;
+					this._rebuildSavedContracts();
+					this._syncBarActions();
 				} else {
-					this._savedFilters = [];
+					this._savedLoadError =
+						response?.error || "Could not load saved filters";
 				}
-				this._rebuildSavedContracts();
-				this._syncBarActions();
+			} catch {
+				this._savedLoadError = "Could not load saved filters";
 			} finally {
 				this._savedLoading = false;
 			}
@@ -354,7 +360,17 @@ export class FilterBar {
 	}
 
 	_renderSavedList() {
-		const items = this._savedFilters ?? [];
+		if (this._savedLoading && this._savedFilters === null) {
+			this.savedPopover.replaceChildren(this._emptyNode("Loading…"));
+			return;
+		}
+		if (this._savedFilters === null) {
+			this.savedPopover.replaceChildren(
+				this._emptyNode(this._savedLoadError || "Could not load saved filters"),
+			);
+			return;
+		}
+		const items = this._savedFilters;
 		if (!items.length) {
 			this.savedPopover.replaceChildren(
 				this._emptyNode("No saved filters yet"),

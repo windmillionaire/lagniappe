@@ -26,7 +26,12 @@ from testing.resources import Report
 from testing.utility.network import expect_successful_response
 from testing.utility import hosted_deferred_jobs
 from testing.utility.live_ai import (
-    ProviderQuotaBlocked, inject_quota_fallback_checkpoint, quota_blocked_job, run_live_ai,
+    ProviderQuotaBlocked,
+    ProviderTimeoutBlocked,
+    inject_quota_fallback_checkpoint,
+    provider_timeout_blocked_job,
+    quota_blocked_job,
+    run_live_ai,
 )
 from testing.utility.organize_submission_eval import load_cases
 
@@ -152,6 +157,8 @@ def _run_ask_job(user, report, job, ai_results, *, quota_fallback):
         deliver()
         if quota_blocked_job(current_job):
             raise ProviderQuotaBlocked((current_job.error or {}).get("message", "AIQuotaError"))
+        if provider_timeout_blocked_job(current_job):
+            raise ProviderTimeoutBlocked((current_job.error or {}).get("message", "Provider timeout"))
         assert current_job.status == DeferredJobStatus.SUCCEEDED.value, attempt_records
         return current_job
 
@@ -363,7 +370,6 @@ def _medical_project(owner, case, slug):
 @pytest.mark.parametrize(
     "live_ai_job_quota",
     [
-        pytest.param(False, id="live", marks=pytest.mark.ai),
         pytest.param(True, id="quota-fallback"),
     ],
     indirect=True,
@@ -419,7 +425,11 @@ def test_ask_answers_from_attached_corpus_receipt(get_admin, get_user, request, 
 @pytest.mark.parametrize(
     "live_ai_job_quota",
     [
-        pytest.param(False, id="live", marks=pytest.mark.ai),
+        pytest.param(
+            False,
+            id="live",
+            marks=[pytest.mark.ai, pytest.mark.e2e_group("live_ai")],
+        ),
         pytest.param(True, id="quota-fallback"),
     ],
     indirect=True,

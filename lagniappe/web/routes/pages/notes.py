@@ -11,6 +11,7 @@ if TYPE_CHECKING:
 from flask import request
 from flask_login import current_user
 
+from lagniappe.core import exceptions
 from lagniappe.core.definitions import Action, Fetch, Resource
 from lagniappe.core.entities import Entities
 from lagniappe.core.properties.activity import NOTE_VISIBILITIES
@@ -65,15 +66,18 @@ def create_note(
     if visibility not in NOTE_VISIBILITIES:
         return responses.error("Choose who can see this note.")
 
-    note = Entities.NOTE.create(
-        {
-            "parent": page,
-            "user": authenticated_user(),
-            "body": body,
-            "photo": photo if has_photo else None,
-            "visibility": visibility,
-            "scope": "page",
-        }
-    )
-    Entities.save(note)
+    try:
+        note = Entities.NOTE.save_idempotent(
+            {
+                "parent": page,
+                "user": authenticated_user(),
+                "body": body,
+                "photo": photo if has_photo else None,
+                "visibility": visibility,
+                "scope": "page",
+            },
+            offline_id=request.form.get("offline-id"),
+        )
+    except exceptions.ValidationError as error:
+        return responses.error(str(error))
     return responses.new_note(note, surface="page")
