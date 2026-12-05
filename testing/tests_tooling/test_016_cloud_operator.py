@@ -710,6 +710,99 @@ def test_publication_retries_with_annotated_tag(tmp_path, monkeypatch):
         release.publish_tag("owner/repo", sha, "1.0.2", Path("notes"))
 
 
+def test_publication_cleans_up_staging_release_when_idle(tmp_path, monkeypatch):
+    remote = tmp_path / "remote.git"
+    local = tmp_path / "work"
+    subprocess.run(
+        ["git", "init", "--bare", str(remote)], check=True, capture_output=True
+    )
+    subprocess.run(["git", "init", str(local)], check=True, capture_output=True)
+    monkeypatch.chdir(local)
+    for command in (
+        ["config", "user.name", "Test"],
+        ["config", "user.email", "test@example.com"],
+        ["commit", "--allow-empty", "-m", "Release"],
+        ["remote", "add", "origin", str(remote)],
+    ):
+        release._run("git", *command)
+    sha = release._run("git", "rev-parse", "HEAD")
+    bundle_asset = tmp_path / "lagniappe-frontend-test.zip"
+    bundle_asset.write_bytes(b"zip")
+
+    monkeypatch.setattr(release, "uses_bundle", lambda reader: True)
+    monkeypatch.setattr(
+        release,
+        "release_bundle",
+        lambda reader, root, *, repo: (
+            SimpleNamespace(digest="a" * 64),
+            bundle_asset,
+            {},
+        ),
+    )
+
+    real_run = subprocess.run
+    staging_exists = True
+    deleted_releases: list[list[str]] = []
+    created_releases: list[str] = []
+
+    def gh_or_git(args, **kwargs):
+        nonlocal staging_exists
+        argv = list(args)
+        if Path(argv[0]).name == "git":
+            return real_run(args, **kwargs)
+        if argv[2:4] == ["view", "v2.7.2"]:
+            return subprocess.CompletedProcess(args, 1, "", "release not found\n")
+        if argv[2:4] == ["create", "v2.7.2"]:
+            created_releases.append(argv[3])
+            return subprocess.CompletedProcess(args, 0, "", "")
+        if argv[2:4] == ["view", release.STAGING_TAG]:
+            if staging_exists:
+                return subprocess.CompletedProcess(
+                    args, 0, json.dumps({"tagName": release.STAGING_TAG}), ""
+                )
+            return subprocess.CompletedProcess(args, 1, "", "release not found\n")
+        if argv[2:4] == ["delete", release.STAGING_TAG]:
+            deleted_releases.append(argv)
+            staging_exists = False
+            return subprocess.CompletedProcess(args, 0, "", "")
+        raise AssertionError(f"Unexpected command: {argv}")
+
+    monkeypatch.setattr(subprocess, "run", gh_or_git)
+
+    # Another active release branch keeps frontend-staging intact.
+    release._run("git", "push", "origin", f"{sha}:refs/heads/next/2.8.0")
+    assert release.cleanup_staging_release("owner/repo", merged_branch="hotfix/2.7.2") is False
+    assert deleted_releases == []
+    assert staging_exists is True
+
+    # Removing the other branch while the merged branch still exists cleans up staging.
+    release._run("git", "push", "origin", ":refs/heads/next/2.8.0")
+    release._run("git", "push", "origin", f"{sha}:refs/heads/hotfix/2.7.2")
+    release.publish_tag(
+        "owner/repo", sha, "2.7.2", Path("notes"), merged_branch="hotfix/2.7.2"
+    )
+    assert created_releases == ["v2.7.2"]
+    assert len(deleted_releases) == 1
+    assert "--cleanup-tag" in deleted_releases[0] and "--yes" in deleted_releases[0]
+
+    # When the release is already gone, an orphan staging tag is deleted; retries no-op.
+    release._run("git", "tag", release.STAGING_TAG, sha)
+    release._run("git", "push", "origin", f"refs/tags/{release.STAGING_TAG}")
+    assert release.cleanup_staging_release("owner/repo", merged_branch="hotfix/2.7.2") is True
+    assert release._run("git", "ls-remote", "--refs", "origin", f"refs/tags/{release.STAGING_TAG}") == ""
+    assert release.cleanup_staging_release("owner/repo", merged_branch="hotfix/2.7.2") is False
+
+    # Unexpected gh release view errors surface instead of silently succeeding.
+    def failing_view(args, **kwargs):
+        if Path(args[0]).name == "git":
+            return real_run(args, **kwargs)
+        return subprocess.CompletedProcess(args, 1, "", "HTTP 502 Bad Gateway\n")
+
+    monkeypatch.setattr(subprocess, "run", failing_view)
+    with pytest.raises(subprocess.CalledProcessError):
+        release.cleanup_staging_release("owner/repo", merged_branch="hotfix/2.7.2")
+
+
 def test_operator_grants_stay_in_experiments(bundle):
     from runner.cloud_operator_iam import CUSTOM, bindings
 

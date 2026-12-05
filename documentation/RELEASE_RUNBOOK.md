@@ -225,7 +225,7 @@ git switch main
 git pull --ff-only origin main
 ```
 
-Run the shortest critical release-specific smoke from `main`. For remote releases, dispatch the protected publisher on explicit release approval and supply the merged PR number. The workflow verifies the dispatched main commit, version, release notes and trusted hosted attestation. It checks any existing tag's type and peeled commit before completing a partial publication.
+Run the shortest critical release-specific smoke from `main`. For remote releases, dispatch the protected publisher on explicit release approval and supply the merged PR number. The workflow verifies the dispatched main commit, version, release notes and trusted hosted attestation. It checks any existing tag's type and peeled commit before completing a partial publication, and deletes the temporary `frontend-staging` prerelease and tag once no other `next/*` or `hotfix/*` branch remains open.
 
 ```bash
 gh workflow run publish-release.yml --ref main -f pull_request=PR_NUMBER

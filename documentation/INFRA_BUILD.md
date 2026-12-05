@@ -238,6 +238,9 @@ application modules should remain visible.
 The **Frontend bundle** workflow builds a production ZIP when frontend inputs
 change on `next/*` or `hotfix/*`. It publishes the ZIP as an asset on the
 rolling `frontend-staging` GitHub prerelease (retaining recent branch bundles).
+Once a versioned release is published and no other `next/*` or `hotfix/*`
+branch remains open, `runner.publish_release` deletes the temporary
+`frontend-staging` prerelease and tag.
 The build ID, archive members and timestamps are deterministic, so a retry can
 verify the existing asset. Pull requests run the build and retain a downloadable
 Actions artifact.
