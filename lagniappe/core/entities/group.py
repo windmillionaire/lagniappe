@@ -93,7 +93,7 @@ class PublicGroup(UserGroup):
         return cast(user_groups.PublicPermissions, public_group.properties.permissions).enabled
 
     @classmethod
-    def create(cls) -> Self:  # pyright: ignore[reportIncompatibleMethodOverride] -- The singleton is always named public.
+    def create(cls) -> Self:  # ty: ignore[incompatible-method-override] -- The singleton is always named public.
         return cls.new("public")
 
     @classmethod

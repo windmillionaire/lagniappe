@@ -1,6 +1,7 @@
 """Pure OpenAPI document assembly from external contract definitions."""
 
 from copy import deepcopy
+from typing import Any
 
 from . import definitions
 from ..planner import file_usage_schema
@@ -34,7 +35,7 @@ def build_openapi_document(*, app_name: str, server_url: str) -> dict[str, objec
         "description": "The request failed. Inspect error.code and request_id.",
         **json_content({"$ref": "#/components/schemas/Error"}),
     }
-    paths = {
+    paths: dict[str, Any] = {
         "/api/v1": {
             "get": {
                 "operationId": "discoverApi",
@@ -540,7 +541,8 @@ def build_openapi_document(*, app_name: str, server_url: str) -> dict[str, objec
             },
         }
     }
-    paths["/api/v1/plans/{plan_id}/contract"]["get"]["parameters"].extend(
+    contract_get: dict[str, Any] = paths["/api/v1/plans/{plan_id}/contract"]["get"]
+    contract_get["parameters"].extend(
         [
             {
                 "name": "view",
@@ -956,7 +958,7 @@ def build_openapi_document(*, app_name: str, server_url: str) -> dict[str, objec
         },
         "paths": paths,
     }
-    schemas = document["components"]["schemas"]
+    schemas: dict[str, Any] = document["components"]["schemas"]
     schema_keys = definitions.SCHEMA_CONTRACT_FIELDS
     schemas["PlanSchemaContract"] = {
         "type": "object", "additionalProperties": False,
@@ -966,7 +968,7 @@ def build_openapi_document(*, app_name: str, server_url: str) -> dict[str, objec
             for key in schema_keys
         },
     }
-    paths["/api/v1/plans/{plan_id}/contract"]["get"]["responses"]["200"]["content"]["application/json"]["schema"] = {
+    contract_get["responses"]["200"]["content"]["application/json"]["schema"] = {
         "oneOf": [
             {"$ref": "#/components/schemas/PlanContract"},
             {"$ref": "#/components/schemas/PlanSchemaContract"},

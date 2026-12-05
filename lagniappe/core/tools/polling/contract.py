@@ -272,11 +272,12 @@ def _descriptor(raw: object, index: int, identifiers: set[str]) -> PollDescripto
     _fields(value, path, DESCRIPTOR_FIELDS[subscription_type])
 
     revision_path = _field(path, "revision")
+    normalized: PollDescriptor
     if subscription_type in {"operation", "document"}:
         revision = _revision_integer(value["revision"], revision_path)
         key = _string(value["key"], _field(path, "key"), maximum=MAX_POLL_KEY_LENGTH)
         if subscription_type == "document":
-            normalized: PollDescriptor = {
+            normalized = {
                 "id": identifier,
                 "type": "document",
                 "key": key,
@@ -308,9 +309,11 @@ def _descriptor(raw: object, index: int, identifiers: set[str]) -> PollDescripto
             if subscription_type == "form-lock":
                 assert revision is not None
                 normalized = {"id": identifier, "type": "form-lock", "key": key, "revision": revision}
+            elif subscription_type == "entity":
+                normalized = {"id": identifier, "type": "entity", "key": key, "revision": revision}
             else:
-                assert subscription_type == "entity" or subscription_type == "ingress"
-                normalized = {"id": identifier, "type": subscription_type, "key": key, "revision": revision}
+                assert subscription_type == "ingress"
+                normalized = {"id": identifier, "type": "ingress", "key": key, "revision": revision}
     identifiers.add(identifier)
     return normalized
 

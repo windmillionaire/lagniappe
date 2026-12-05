@@ -81,8 +81,8 @@ atexit.register(reset_client)
 class TaskRequest(TypedDict):
     http_request: dict[str, object]
     name: NotRequired[str]
-    schedule_time: NotRequired[timestamp_pb2.Timestamp]
-    dispatch_deadline: NotRequired[duration_pb2.Duration]
+    schedule_time: NotRequired[timestamp_pb2.Timestamp]  # ty: ignore[missing-attribute] -- protobuf generates Timestamp dynamically on timestamp_pb2.
+    dispatch_deadline: NotRequired[duration_pb2.Duration]  # ty: ignore[missing-attribute] -- protobuf generates Duration dynamically on duration_pb2.
 
 
 AI_TASK_MIN_DELAY_SECONDS = 5
@@ -158,12 +158,12 @@ def create_task(
     else:
         d = None
     if d is not None:
-        timestamp = timestamp_pb2.Timestamp()
+        timestamp = timestamp_pb2.Timestamp()  # ty: ignore[missing-attribute] -- protobuf generates Timestamp dynamically on timestamp_pb2.
         timestamp.FromDatetime(d)
         task["schedule_time"] = timestamp
 
     if dispatch_deadline_seconds:
-        deadline = duration_pb2.Duration()
+        deadline = duration_pb2.Duration()  # ty: ignore[missing-attribute] -- protobuf generates Duration dynamically on duration_pb2.
         deadline.FromSeconds(int(dispatch_deadline_seconds))
         task["dispatch_deadline"] = deadline
 

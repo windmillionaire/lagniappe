@@ -200,7 +200,7 @@ class DeleteCollector:
         if task.entity_kind == "task_history":
             return
         files = [
-            cast("File", file)
+            file
             for file in self.entities.fetch(*database_get.task_files(task.key), request=Fetch.direct())
             if isinstance(file, self.entities.FILE)
         ]
@@ -216,7 +216,7 @@ class DeleteCollector:
         if not task_keys:
             return
         files = [
-            cast("File", file)
+            file
             for file in self.entities.fetch(*database_get.tasks_files(task_keys), request=Fetch.direct())
             if isinstance(file, self.entities.FILE)
         ]

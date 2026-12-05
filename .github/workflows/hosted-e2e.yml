@@ -551,14 +551,14 @@ jobs:
       - name: Check every tracked application and operator Python file
         run: |
           git ls-files -z -- 'config/*.py' 'installer/*.py' 'lagniappe/*.py' 'runner/*.py' main.py run.py |
-            xargs -0 venv/bin/python -m basedpyright --warnings --project pyrightconfig.json
+            xargs -0 venv/bin/python -m ty check
 
       - name: Check Python types in the locked MCP environment
         run: |
           venv/bin/python -m runner.uv_bootstrap install --non-interactive
           venv/bin/python -c 'from runner.mcp_environment import prepare_environment; prepare_environment()'
           git ls-files -z -- 'mcp/src/*.py' |
-            xargs -0 venv/bin/python -m basedpyright --warnings --project mcp/pyrightconfig.json
+            xargs -0 venv/bin/python -m ty check --project mcp
 
       - name: Check template, style, icon, and mutation contracts
         run: |

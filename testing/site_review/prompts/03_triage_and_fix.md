@@ -20,7 +20,7 @@ Fix the approved UI issues from **`reports/site-review/pages/<slug>/<slug>_issue
    - `npm run format`, `npm run build`, `npm run typecheck`, `npm run check`
    - `venv/bin/python run.py style-contracts --check --fail-on warning`
    - `venv/bin/python run.py template-contracts --changed --check`
-   - `venv/bin/python -m ruff check .` and `venv/bin/python -m basedpyright --warnings`
+   - `venv/bin/python -m ruff check .` and `venv/bin/python -m ty check`
    - `venv/bin/python run.py test js` and `venv/bin/python run.py test http`
 4. Live-verify every fixed issue in the browser at the exact persona (`?test_user=...`) and viewport (`desktop` / `mobile`) where it was originally captured.
 5. Mark fixed issues in `reports/site-review/pages/<slug>/<slug>_issues.md` by adding `- **Status:** fixed` (or updating existing `Status`), and re-run `venv/bin/python testing/site_review/tools/build_site.py`.

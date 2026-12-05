@@ -2,7 +2,7 @@
 
 import asyncio
 import base64
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -472,7 +472,7 @@ def create_app(
     )
 
     @asynccontextmanager
-    async def request_adapter(token: str) -> AsyncIterator[HostedAdapter]:
+    async def request_adapter(token: str) -> AsyncGenerator[HostedAdapter]:
         connection = ConnectionConfig(normalize_site_url(config.issuer), api_key=token)
         async with EnvelopeClient(
             connection, identity, transport=_SharedTransport(upstream_transport)
@@ -686,7 +686,7 @@ def create_app(
         return JSONResponse({"status": "ok"})
 
     @asynccontextmanager
-    async def lifespan(_app: Starlette) -> AsyncIterator[None]:
+    async def lifespan(_app: Starlette) -> AsyncGenerator[None]:
         try:
             async with manager.run():
                 yield

@@ -4,7 +4,7 @@ import fcntl
 import json
 import os
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 from pathlib import Path
@@ -19,7 +19,7 @@ def reserve_resources(
     assert_active: Callable[[], object],
     *,
     timeout: float = 600,
-) -> Iterator[float]:
+) -> Generator[float]:
     """Acquire all direct claims together; release on teardown, error or exit."""
     directory = Path(directory)
     directory.mkdir(exist_ok=True)

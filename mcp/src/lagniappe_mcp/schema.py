@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from copy import deepcopy
 import json
 from typing import TypeGuard
@@ -633,7 +633,7 @@ def inject_plan_id(schema: object) -> dict[str, object]:
     return projected
 
 
-def validate_value(schema: dict[str, object], value: object, *, phase: str) -> None:
+def validate_value(schema: Mapping[str, object], value: object, *, phase: str) -> None:
     try:
         Draft202012Validator(schema, format_checker=FormatChecker()).validate(value)
     except ValidationError as error:

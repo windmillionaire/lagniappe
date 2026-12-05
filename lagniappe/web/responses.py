@@ -1207,21 +1207,16 @@ def manual_index(section: str, index: Iterable[Mapping[str, str]]) -> Response:
         and public_pages.runtime_settings()["PUBLIC_PAGE_INDEXING"]
     )
     if CONFIG.PUBLIC_MANUAL:
-        sections = [
-            {
-                **definition,
-                "metadata": public_pages.manual_metadata(
-                    definition,
-                    indexing=indexing,
-                ),
-            }
-            for definition in index
-        ]
-        search_metadata = next(
-            definition["metadata"]
-            for definition in sections
-            if definition["key"] == section
-        )
+        sections = []
+        search_metadata = None
+        for definition in index:
+            metadata = public_pages.manual_metadata(
+                definition,
+                indexing=indexing,
+            )
+            sections.append({**definition, "metadata": metadata})
+            if definition["key"] == section:
+                search_metadata = metadata
     else:
         sections = index
         search_metadata = None

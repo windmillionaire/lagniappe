@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Sequence
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -111,7 +111,7 @@ def pilot_arguments(
 @contextmanager
 def pilot_authority(
     local_authority: TestSessionAuthority | None,
-) -> Iterator[TestSessionAuthority | E2ELease]:
+) -> Generator[TestSessionAuthority | E2ELease]:
     if local_authority is not None:
         yield local_authority
         return

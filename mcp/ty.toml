@@ -1,0 +1,11 @@
+[environment]
+python-version = "3.14"
+python = "./.venv"
+root = ["./src"]
+
+[src]
+include = ["src"]
+exclude = ["**/__pycache__"]
+
+[terminal]
+error-on-warning = true

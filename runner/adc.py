@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 import os
 from pathlib import Path
@@ -117,7 +117,7 @@ def _copy_gcloud_config_tree(
 def isolated_gcloud_adc_config(
     *,
     seed_adc_path: Path | None = None,
-) -> Iterator[Path]:
+) -> Generator[Path]:
     """Run ADC login/quota commands in a private CLOUDSDK_CONFIG copy.
 
     The active gcloud CLI credentials and configurations are copied so

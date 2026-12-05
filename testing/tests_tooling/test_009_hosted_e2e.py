@@ -386,12 +386,12 @@ def test_hosted_create_preflight_runs_before_provider_activation(monkeypatch):
     assert command_arguments[0] == ["npm", "run", "check"]
     assert command_arguments[1] == ["npm", "run", "typecheck"]
     assert command_arguments[2][1:] == ["-m", "ruff", "check", "."]
-    assert command_arguments[3][1:] == ["-m", "basedpyright", "--warnings"]
+    assert command_arguments[3][1:] == ["-m", "ty", "check"]
     assert command_arguments[4][1:] == [
         "-c", "from runner.mcp_environment import prepare_environment; prepare_environment()",
     ]
     assert command_arguments[5][1:] == [
-        "-m", "basedpyright", "--warnings", "--project", "mcp/pyrightconfig.json",
+        "-m", "ty", "check", "--project", "mcp",
     ]
     assert command_arguments[6][2:] == [
         "test",
@@ -2020,9 +2020,8 @@ def test_hosted_workflow_consolidates_candidate_and_continuation_validation():
     assert "npm run check" in quality_text
     assert "npm run typecheck" in quality_text
     assert "ruff check ." in quality_text
-    assert "basedpyright --warnings" in quality_text
-    assert "--project pyrightconfig.json" in quality_text
-    assert "--project mcp/pyrightconfig.json" in quality_text
+    assert "ty check" in quality_text
+    assert "ty check --project mcp" in quality_text
     for pathspec in ("config/*.py", "installer/*.py", "lagniappe/*.py", "runner/*.py", "main.py", "run.py", "mcp/src/*.py"):
         assert pathspec in quality_text
     for command in ("template-contracts", "style-contracts", "mutation-contracts"):

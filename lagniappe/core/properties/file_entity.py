@@ -107,7 +107,7 @@ class Size(Property[int, _File]):
     _icon = "file"
 
     @property
-    def value(self) -> int | None:  # pyright: ignore[reportIncompatibleMethodOverride] -- This projection is computed and read-only.
+    def value(self) -> int | None:  # ty: ignore[incompatible-property-override] -- This projection is computed and read-only.
         if self.is_set:
             return super().value
 
@@ -133,7 +133,7 @@ class Large(AIMixin, Property[bool, _File]):
         return self.id
 
     @property
-    def value(self) -> bool | None:  # pyright: ignore[reportIncompatibleMethodOverride] -- This projection is computed and read-only.
+    def value(self) -> bool | None:  # ty: ignore[incompatible-property-override] -- This projection is computed and read-only.
         if self.is_set:
             return super().value
 
@@ -159,7 +159,7 @@ class Preview(Property[str, _File]):
     _icon = "image"
 
     @property
-    def value(self) -> str | None:  # pyright: ignore[reportIncompatibleMethodOverride] -- This projection is computed and read-only.
+    def value(self) -> str | None:  # ty: ignore[incompatible-property-override] -- This projection is computed and read-only.
         if self.is_set:
             return super().value
 
@@ -186,7 +186,7 @@ class AsHTML(Property[_HTML, _File]):
     _id = "html"
 
     @property
-    def value(self) -> _HTML | None:  # pyright: ignore[reportIncompatibleMethodOverride] -- This projection is computed and read-only.
+    def value(self) -> _HTML | None:  # ty: ignore[incompatible-property-override] -- This projection is computed and read-only.
         if self.is_set:
             return super().value
 

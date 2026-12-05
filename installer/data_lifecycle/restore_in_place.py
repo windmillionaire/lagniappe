@@ -328,9 +328,12 @@ def restore_generation_bound_assets(
     client = context.datastore_client(DEFAULT_DATABASE)
     owners = {}
     for owner_key, _name in generation_by_identity:
-        owners.setdefault(owner_key, client.get(decode_urlsafe_key(owner_key)))
-    if any(entity is None for entity in owners.values()):
-        raise DataLifecycleError("A required recovery asset owner is missing after import.")
+        if owner_key in owners:
+            continue
+        owner_entity = client.get(decode_urlsafe_key(owner_key))
+        if owner_entity is None:
+            raise DataLifecycleError("A required recovery asset owner is missing after import.")
+        owners[owner_key] = owner_entity
     for (owner_key, name), generation in generation_by_identity.items():
         entity = owners[owner_key]
         if str(entity.key.kind).endswith("site") and entity.key.id_or_name == "image":

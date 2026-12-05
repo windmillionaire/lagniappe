@@ -449,19 +449,33 @@ def get_plan_contract(plan_id: str) -> ResponseReturnValue:
         for name in value.split(",")
         if name.strip()
     ] if "actions" in request.args else None
-    contract = external_api.plan_contract(
-        report,
-        g.agent_api_user,
-        submit_url=api_absolute_url(
-            url_for(
-                "agent_api.submit_plan",
-                plan_id=report.urlsafe_key,
-            )
-        ),
-        **({"actions": actions} if actions is not None else {}),
-        **({"view": request.args["view"]} if "view" in request.args else {}),
-        execution_allowed=_experiments_execution_allowed(),
+    submit_url = api_absolute_url(
+        url_for(
+            "agent_api.submit_plan",
+            plan_id=report.urlsafe_key,
+        )
     )
+    execution_allowed = _experiments_execution_allowed()
+    if "view" in request.args and actions is not None:
+        contract = external_api.plan_contract(
+            report, g.agent_api_user, submit_url=submit_url,
+            actions=actions, view=request.args["view"], execution_allowed=execution_allowed,
+        )
+    elif "view" in request.args:
+        contract = external_api.plan_contract(
+            report, g.agent_api_user, submit_url=submit_url,
+            view=request.args["view"], execution_allowed=execution_allowed,
+        )
+    elif actions is not None:
+        contract = external_api.plan_contract(
+            report, g.agent_api_user, submit_url=submit_url,
+            actions=actions, execution_allowed=execution_allowed,
+        )
+    else:
+        contract = external_api.plan_contract(
+            report, g.agent_api_user, submit_url=submit_url,
+            execution_allowed=execution_allowed,
+        )
     payload_sizes = contract.get("payload_sizes")
     LOGGER.info(
         "agent_api_contract request_id=%s user_hash=%s plan=%s "

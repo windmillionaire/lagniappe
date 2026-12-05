@@ -36,7 +36,7 @@ class Columns[Owner: Entity | Site = "Entity"](Property["Columns", Owner, "Colum
         self._column_groups = {}
 
     @property
-    def value(self) -> Self:  # pyright: ignore[reportIncompatibleMethodOverride] -- The table is a read-only computed field.
+    def value(self) -> Self:  # ty: ignore[incompatible-property-override] -- The table is a read-only computed field.
         return self
 
     @property

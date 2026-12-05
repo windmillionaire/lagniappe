@@ -165,15 +165,16 @@ of a helper they happen to import.
 
 ## Static typing, linting, and cross-boundary contracts
 
-The application and installer target Python 3.14. The root type check covers
+The application and installer target Python 3.14. The root `ty` check covers
 config, the application, runner, installer and entry points. The adapter shares
-the standard-mode policy and resolves dependencies against its locked `mcp/.venv`.
+the same warning-as-error policy and resolves dependencies against its locked
+`mcp/.venv`.
 
 ```bash
-venv/bin/python -m basedpyright --warnings
+venv/bin/python -m ty check
 venv/bin/python -m runner.uv_bootstrap install --non-interactive
 venv/bin/python -c 'from runner.mcp_environment import prepare_environment; prepare_environment()'
-venv/bin/python -m basedpyright --warnings --project mcp/pyrightconfig.json
+venv/bin/python -m ty check --project mcp
 venv/bin/python -m ruff check .
 npm run check
 venv/bin/python run.py template-contracts --check

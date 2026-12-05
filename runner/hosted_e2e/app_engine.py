@@ -218,7 +218,8 @@ def _change_test_bucket_cors(infrastructure, origin, *, present):
         changed = False
         updated = []
         for rule in rules:
-            origins = list(rule.get("origin") or [])
+            raw_origins = rule.get("origin")
+            origins = list(raw_origins) if isinstance(raw_origins, list) else []
             if present and origin not in origins:
                 rule["origin"] = sorted({*origins, origin})
                 changed = True

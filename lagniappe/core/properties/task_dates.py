@@ -82,7 +82,7 @@ class Completed(ColumnMixin, DetailsMixin, FilterMixin, AIMixin, DBProperty[bool
         return {"type": "checkbox"}
 
     @property
-    def editable(self) -> bool:  # pyright: ignore[reportIncompatibleMethodOverride] -- Completion editability is computed from its owner.
+    def editable(self) -> bool:  # ty: ignore[incompatible-property-override] -- Completion editability is computed from its owner.
         return not getattr(self.entity, "readonly", False)
 
     @property

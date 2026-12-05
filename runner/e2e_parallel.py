@@ -135,7 +135,7 @@ def merge_results(
     destination: str | Path,
 ) -> tuple[dict[str, dict[str, object]], list[str]]:
     """Account for every selected nodeid without consulting earlier evidence."""
-    outcomes = {}
+    outcomes: dict[str, dict[str, object]] = {}
     errors = []
     combined = ET.Element("testsuites")
     for batch in batches:
@@ -175,7 +175,7 @@ def merge_results(
             # Pytest can emit separate call/teardown failures for one case.
             xml_outcomes = {nodeid: "passed" for nodeid in expected}
             for case in cases:
-                nodeid = identities[(case.get("classname"), case.get("name"))]
+                nodeid = identities[(case.get("classname") or "", case.get("name") or "")]
                 if case.find("failure") is not None or case.find("error") is not None:
                     xml_outcomes[nodeid] = "failed"
                 elif case.find("skipped") is not None and xml_outcomes[nodeid] != "failed":

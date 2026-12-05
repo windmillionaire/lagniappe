@@ -67,8 +67,13 @@ def runtime_ai_settings(config: object = CONFIG) -> RuntimeAISettings:
         return settings
 
     if persisted:
-        for key in RUNTIME_AI_SETTING_KEYS:
-            if persisted.get(key):
-                settings[key] = persisted[key]
+        if val := persisted.get("AI_MODEL"):
+            settings["AI_MODEL"] = str(val)
+        if val := persisted.get("AI_UTILITY_MODEL"):
+            settings["AI_UTILITY_MODEL"] = str(val)
+        if val := persisted.get("AI_IMAGE_MODEL"):
+            settings["AI_IMAGE_MODEL"] = str(val)
+        if val := persisted.get("AI_LOCATION"):
+            settings["AI_LOCATION"] = str(val)
         settings["AI_AUTO_EXECUTE"] = auto_execute_setting(persisted, config)
     return settings

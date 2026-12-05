@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict
 
 if TYPE_CHECKING:
     from flask.typing import ResponseReturnValue
@@ -80,7 +80,60 @@ ROUTE_KINDS = {
     "tasks": "task",
     "users": "user",
 }
-CLEAR_RETENTION_OPTIONS = {
+class _ClearRetentionOption(TypedDict):
+    label: str
+    days: int | None
+
+
+class _ActivityVisitor(TypedDict):
+    name: str
+    count: int
+    label: str
+
+
+class _ActivityGroup(TypedDict):
+    action: str
+    action_label: str
+    title: str
+    path: str
+    count: int
+    visitors: Counter[str]
+
+
+class _ActivityDetail(TypedDict):
+    action: str
+    action_label: str
+    title: str
+    path: str
+    count: int
+    visitors: list[_ActivityVisitor]
+    remaining_visitors: int
+
+
+class _InflightAIRow(TypedDict):
+    workflow: str
+    stage: str
+    provider_stage: str
+    model: str
+    requests: int
+    age_seconds: int
+    duration_seconds: int
+    job_type: object
+    attempt: object
+    telemetry_id: object
+    job_key: object
+    stale: bool
+
+
+class _RouteGroup(TypedDict):
+    prefix: str
+    label: str
+    icon: str | tuple[str, str]
+    kind: str
+    count: int
+
+
+CLEAR_RETENTION_OPTIONS: dict[str, _ClearRetentionOption] = {
     "7d": {
         "label": "Delete Records Older Than 7 Days",
         "days": 7,
@@ -163,7 +216,7 @@ def _visitor_label(event):
 
 
 def _activity_details(events, limit=DETAIL_LIMIT):
-    grouped = {}
+    grouped: dict[object, _ActivityGroup] = {}
     for event in events:
         key = _activity_key(event)
         if key not in grouped:
@@ -181,10 +234,10 @@ def _activity_details(events, limit=DETAIL_LIMIT):
         detail["count"] += 1
         detail["visitors"][_visitor_label(event)] += 1
 
-    details = []
+    details: list[_ActivityDetail] = []
     for detail in grouped.values():
-        visitors = detail.pop("visitors")
-        top_visitors = [
+        visitors = detail["visitors"]
+        top_visitors: list[_ActivityVisitor] = [
             {
                 "name": name,
                 "count": count,
@@ -193,9 +246,17 @@ def _activity_details(events, limit=DETAIL_LIMIT):
             for name, count in visitors.most_common(4)
         ]
         remaining = max(len(visitors) - len(top_visitors), 0)
-        detail["visitors"] = top_visitors
-        detail["remaining_visitors"] = remaining
-        details.append(detail)
+        details.append(
+            {
+                "action": detail["action"],
+                "action_label": detail["action_label"],
+                "title": detail["title"],
+                "path": detail["path"],
+                "count": detail["count"],
+                "visitors": top_visitors,
+                "remaining_visitors": remaining,
+            }
+        )
 
     details.sort(key=lambda detail: (-detail["count"], detail["title"].lower()))
     return details[:limit]
@@ -267,7 +328,7 @@ def _ai_records(period, limit=QUERY_LIMIT):
 
 def _inflight_ai_records(records, job_keys_by_telemetry=None):
     """Project privacy-bounded live generations without payload content."""
-    rows = []
+    rows: list[_InflightAIRow] = []
     now = datetime.now(UTC)
     job_keys_by_telemetry = job_keys_by_telemetry or {}
     for record in records:
@@ -352,7 +413,7 @@ def _dashboard(events):
     for event in events:
         grouped[event.get("route_prefix") or "home"].append(event)
 
-    groups = [
+    groups: list[_RouteGroup] = [
         {
             "prefix": prefix,
             "label": prefix.replace("-", " ").replace("_", " ").title(),

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     from flask import Flask
@@ -23,17 +23,20 @@ from lagniappe.reference import get_topic, topics, topic_html, topic_sections, t
 from . import formatters, styles
 
 
+def _safe_json_default(o: object) -> object:
+    if isinstance(o, (datetime, date)):
+        return o.isoformat()
+    serializer = getattr(o, "__json__", None)
+    if callable(serializer):
+        return serializer()
+    return str(o)
+
+
 class SafeJSONProvider(DefaultJSONProvider):
     """JSON provider that gracefully handles non-serializable types
     so ``|tojson`` in templates never raises TypeError."""
 
-    def default(self, o: object) -> object:
-        if isinstance(o, (datetime, date)):
-            return o.isoformat()
-        serializer = getattr(o, "__json__", None)
-        if callable(serializer):
-            return serializer()
-        return str(o)
+    default = staticmethod(_safe_json_default)
 
 
 def starred(entity: Entity) -> bool:
@@ -163,7 +166,7 @@ def initialize(app: Flask) -> None:
     from lagniappe.core.tools.email.automations import automation_email_available
     from lagniappe.web.deferred_autofill import form_state
 
-    app.jinja_env.globals.update(
+    cast("dict[str, object]", app.jinja_env.globals).update(
         {
             "CONFIG": CONFIG,
             "help_topic": get_topic,

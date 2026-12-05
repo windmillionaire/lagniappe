@@ -147,10 +147,10 @@ changes that must remain attributable in blame.
 ```bash
 npm run check
 venv/bin/python -m ruff check .
-venv/bin/python -m basedpyright --warnings
+venv/bin/python -m ty check
 venv/bin/python -m runner.uv_bootstrap install --non-interactive
 venv/bin/python -c 'from runner.mcp_environment import prepare_environment; prepare_environment()'
-venv/bin/python -m basedpyright --warnings --project mcp/pyrightconfig.json
+venv/bin/python -m ty check --project mcp
 venv/bin/python run.py template-contracts --check --no-report
 venv/bin/python run.py style-contracts --check --no-report --no-manifest
 venv/bin/python run.py mutation-contracts --check

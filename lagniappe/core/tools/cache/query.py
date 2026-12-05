@@ -112,9 +112,9 @@ def _current_search_results(results):
     hydrated = [result if result.get("kind") == "help" else next(entities) for result in results]
     stale = [result for result in hydrated if not result.get("details")]
     keys = [
-        Search[result.get("kind") or ""].value.format(result.get("id"))
+        template.format(result.get("id"))
         for result in stale
-        if Search[result.get("kind") or ""].value and result.get("id")
+        if (template := Search[result.get("kind") or ""].value) and result.get("id")
     ]
     if keys:
         cache.delete(*keys)

@@ -297,11 +297,11 @@ def _rebuild_task_item(soup, item):
             flush_paragraph()
             wrapper.append(child)
             continue
-        if paragraph is None:
-            paragraph = soup.new_tag("p")
-        if not paragraph.contents and isinstance(child, NavigableString):
+        current_paragraph = soup.new_tag("p") if paragraph is None else paragraph
+        paragraph = current_paragraph
+        if not current_paragraph.contents and isinstance(child, NavigableString):
             child = NavigableString(str(child).lstrip())
-        paragraph.append(child)
+        current_paragraph.append(child)
     flush_paragraph()
 
     first_content = next(

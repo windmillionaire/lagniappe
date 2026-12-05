@@ -160,7 +160,7 @@ class CategoricalElement(ColumnMixin, AIMixin, FilterMixin, SchemaProperty[str |
         match_value = next((k for k, v in self.choices.items() if v == matched), None)
         return match_value
 
-    def validate_import(self, values: object) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] -- existing CSV keyword is plural.
+    def validate_import(self, values: object) -> None:  # ty: ignore[lost-keyword-for-regular-parameter] -- existing CSV keyword is plural.
         if not values:
             self.value = None
             return
@@ -203,9 +203,10 @@ class CategoricalElement(ColumnMixin, AIMixin, FilterMixin, SchemaProperty[str |
     _is_categorical = True
 
     @property
-    def choices(self) -> dict[str, str]:  # pyright: ignore[reportIncompatibleMethodOverride] -- derived from the form schema and read-only.
-        if getattr(self, "_choices", None):
-            return self._choices
+    def choices(self) -> dict[str, str]:  # ty: ignore[incompatible-property-override] -- derived from the form schema and read-only.
+        choices = getattr(self, "_choices", None)
+        if choices:
+            return choices
 
         options = cast(list[dict[str, str]], self.get("options", []))
         self._choices = {o["value"]: o["label"] for o in options}
@@ -216,7 +217,7 @@ class CategoricalElement(ColumnMixin, AIMixin, FilterMixin, SchemaProperty[str |
         return FilterOptions.LIST.value
 
     @property
-    def field_type(self) -> FieldType:  # pyright: ignore[reportIncompatibleMethodOverride] -- derived from the form schema and read-only.
+    def field_type(self) -> FieldType:  # ty: ignore[incompatible-property-override] -- derived from the form schema and read-only.
         return FieldType.LIST if self.multiple else FieldType.STRING
 
     def filter_details(self, condition: Condition) -> dict[str, object]:

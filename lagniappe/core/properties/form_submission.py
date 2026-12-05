@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from ..entities.task import Task
 
 
-class FormSubmission(SubmissionProperty, DBProperty[dict[str, object], "Page | Task | TaskHistory"]):  # pyright: ignore[reportIncompatibleMethodOverride] -- db_value is a read-only projection over submission fields.
+class FormSubmission(SubmissionProperty, DBProperty[dict[str, object], "Page | Task | TaskHistory"]):  # ty: ignore[incompatible-property-override] -- db_value is a read-only projection over submission fields.
     """Full form submission for an entity with a user-created form.
 
     Persists the submission dict in entity.db["submission"] as JSON.

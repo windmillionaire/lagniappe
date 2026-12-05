@@ -183,7 +183,7 @@ class Schedule(Property[dict[str, object], "Task"]):
     _types = ("recurring", "periodic", "scheduled")
 
     @property
-    def value(self) -> dict[str, object]:  # pyright: ignore[reportIncompatibleMethodOverride] -- The coordinator exposes its live section read-only.
+    def value(self) -> dict[str, object]:  # ty: ignore[incompatible-property-override] -- The coordinator exposes its live section read-only.
         if self.is_set:
             return cast("dict[str, object]", self._value)
 

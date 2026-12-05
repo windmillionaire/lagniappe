@@ -44,11 +44,11 @@ class Document(CacheMixin, FilterMixin, AIMixin, Property["Document", DocumentOw
     _label = "Page"
 
     @property
-    def value(self) -> Self:  # pyright: ignore[reportIncompatibleMethodOverride] -- This computed field is read-only.
+    def value(self) -> Self:  # ty: ignore[incompatible-property-override] -- This computed field is read-only.
         return self
 
     @property
-    def kind(self) -> str:  # pyright: ignore[reportIncompatibleMethodOverride] -- The owner determines the document kind.
+    def kind(self) -> str:  # ty: ignore[incompatible-property-override] -- The owner determines the document kind.
         return self.entity.entity_kind
 
     # Entity Attributes

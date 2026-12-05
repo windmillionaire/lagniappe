@@ -102,9 +102,9 @@ def _parse_aggregate_result(raw: object) -> AggregateResult:
             for key, value in attrs.items():
                 row.extend((key, value))
             rows.append(row)
-        return AggregateResult(rows, None, None)  # pyright: ignore[reportArgumentType] -- Non-cursor aggregations pass cursor=None in redis-py.
+        return AggregateResult(rows, None, None)  # ty: ignore[invalid-argument-type] -- Non-cursor aggregations pass cursor=None in redis-py.
     rows = raw[1:] if isinstance(raw, list) and raw else []
-    return AggregateResult(rows, None, None)  # pyright: ignore[reportArgumentType] -- Non-cursor aggregations pass cursor=None in redis-py.
+    return AggregateResult(rows, None, None)  # ty: ignore[invalid-argument-type] -- Non-cursor aggregations pass cursor=None in redis-py.
 
 
 class Cache:

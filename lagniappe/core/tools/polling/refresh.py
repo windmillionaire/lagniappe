@@ -394,8 +394,8 @@ def resolve_refresh_delta(collection: RefreshCollection, rows: object, user: Use
         # teaches legacy rows their Form pointer after their first safe refresh.
         refreshed = {entity.key: entity for entity in upsert}
         for entity in upsert:
-            form = entity.form
-            if form and not form.reserved:
+            form = getattr(entity, "form", None)
+            if isinstance(form, Entities.FORM) and not form.reserved:
                 refreshed[form.key] = form
         try:
             cache.update(*refreshed.values(), update=False)

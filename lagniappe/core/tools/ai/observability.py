@@ -1,6 +1,6 @@
 """Privacy-bounded observability for application-visible text generations."""
 
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Generator, Mapping, Sequence
 from contextvars import Token
 from typing import TYPE_CHECKING, Literal, cast, overload
 
@@ -152,7 +152,7 @@ def ai_execution_context(
     contract_version: int | None = None,
     telemetry_id: str | None = None,
     execution_control: DeferredExecutionControl | None = None,
-) -> Iterator[None]:
+) -> Generator[None]:
     """Supply controlled deferred metadata without exposing a durable job key."""
     value = getattr(job_type, "value", job_type)
     token = _EXECUTION_CONTEXT.set(
@@ -433,7 +433,7 @@ class GenerationObserver:
             self.summary.round_timings.append(self._round)
 
     @contextmanager
-    def measure(self, component: TimingComponent) -> Iterator[None]:
+    def measure(self, component: TimingComponent) -> Generator[None]:
         """Charge nested lease reads and progress writes independently of their caller."""
         previous = self._elapsed_ns.total()
         started = time.monotonic_ns()

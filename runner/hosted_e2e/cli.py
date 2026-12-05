@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Sequence
 from pathlib import Path
+from typing import TypedDict
 
 from runner import cloud_checkpoints
 
@@ -26,6 +28,21 @@ from .runtime import (
     HostedE2EError,
     _environment,
 )
+
+
+class _ExecuteOptions(TypedDict, total=False):
+    targets: Sequence[str]
+    import_results: bool
+    experiments: bool | str
+    environment: str
+
+
+class _ResultsOptions(TypedDict, total=False):
+    execution: str | None
+    latest: bool
+    merge: bool
+    include_report_archive: bool
+    environment: str
 
 
 def run_hosted_e2e_command(arguments: list[str]) -> int:
@@ -151,7 +168,7 @@ def _dispatch_hosted_command(args: argparse.Namespace) -> int:
             payload = create(**create_options)
             print(f"Hosted E2E version ready: {payload['base_url']}")
         elif args.action == "execute":
-            execute_options = {
+            execute_options: _ExecuteOptions = {
                 "targets": args.targets or (),
                 "import_results": not args.no_import_results,
             }
@@ -178,7 +195,7 @@ def _dispatch_hosted_command(args: argparse.Namespace) -> int:
             print(json.dumps(payload, indent=2, sort_keys=True))
             return 0
         elif args.action == "results":
-            result_options = {
+            result_options: _ResultsOptions = {
                 "execution": args.execution,
                 "latest": args.latest,
                 "merge": not args.download_only,

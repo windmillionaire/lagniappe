@@ -132,7 +132,7 @@ def update_operation_projection(
         if current is None or revision >= current[0]:
             grouped[identifier] = (revision, terminal)
 
-    results = {}
+    results: dict[str, OperationState] = {}
     for identifier, (revision, terminal) in grouped.items():
         key = _redis_key(identifier)
         for _attempt in range(MAX_TRANSACTION_ATTEMPTS):
@@ -141,9 +141,10 @@ def update_operation_projection(
                     pipe.watch(key)
                     current = _project(pipe.hgetall(key))
                     pipe.multi()
+                    state: OperationState
                     if current and int(current["revision"]) > revision:
                         pipe.expire(key, OPERATION_TTL_SECONDS)
-                        state: OperationState = current
+                        state = current
                     else:
                         pipe.delete(key)
                         pipe.hset(

@@ -48,7 +48,9 @@ class Result(ReportProcessValue[_Ledger]):
                     target.get("id")
                 )
                 if task_group:
-                    task_group.setdefault("attachments", []).append(item)
+                    attachments = task_group.setdefault("attachments", [])
+                    if isinstance(attachments, list):
+                        attachments.append(item)
                     self._remember_result_file_target(file_targets, item)
                     continue
 
@@ -75,7 +77,9 @@ class Result(ReportProcessValue[_Ledger]):
                         by_entity_id,
                     )
                 if task_group:
-                    task_group.setdefault("histories", []).append(item)
+                    histories = task_group.setdefault("histories", [])
+                    if isinstance(histories, list):
+                        histories.append(item)
                     if entity.get("id"):
                         by_entity_id[entity["id"]] = item
                     self._remember_result_attachment_targets(file_targets, item)

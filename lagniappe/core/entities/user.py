@@ -140,11 +140,11 @@ class User(AssetMixin, UserMixin, Entity):
         return properties
 
     @property
-    def is_authenticated(self) -> bool:  # pyright: ignore[reportIncompatibleMethodOverride] -- Flask-Login infers a constant for its default.
+    def is_authenticated(self) -> bool:
         return bool(self._db)
 
     @property
-    def is_anonymous(self) -> bool:  # pyright: ignore[reportIncompatibleMethodOverride] -- A missing user row represents an anonymous session.
+    def is_anonymous(self) -> bool:
         return not self.is_authenticated
 
     @property
@@ -273,7 +273,7 @@ class User(AssetMixin, UserMixin, Entity):
         new_user.properties.permissions.create()
 
         # Setting page to None created a personal page in UserPage.value.
-        if previous_page and previous_page.key != cast("Page", new_user.page).key:
+        if previous_page and previous_page.key != new_user.page.key:
             users_model = Entities.USERS.get()
             previous_page.user = None
             previous_page.properties.categories.remove(users_model)
@@ -299,7 +299,7 @@ class User(AssetMixin, UserMixin, Entity):
             new_user.invalidate_cache = False
         return new_user
 
-    def save(self) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] -- User.save refreshes only this user.
+    def save(self) -> None:  # ty: ignore[incompatible-method-override] -- User.save refreshes only this user.
         if self.db.get("photo") and not self.get_asset("photo"):
             self.properties.photo.save_google_photo()
         super().save()

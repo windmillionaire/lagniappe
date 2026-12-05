@@ -174,7 +174,7 @@ class PageFiles(RelatedEntityListMixin["File"], Property["list[File]", "Page"]):
     _label = "Files"
 
     @property
-    def value(self) -> list[File]:  # pyright: ignore[reportIncompatibleMethodOverride] -- The live reverse relation is read-only.
+    def value(self) -> list[File]:  # ty: ignore[incompatible-property-override] -- The live reverse relation is read-only.
         if self.is_set:
             return super().value
 

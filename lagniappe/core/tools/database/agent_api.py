@@ -437,8 +437,10 @@ def commit_plan_operation(
     if outcome != PLAN_OPERATION_COMMITTED:
         return outcome
     if publication_manifest is not None:
+        from lagniappe.core.entities.ai_report import AIReport
+
         for entity, row, _mask in prepared:
-            if row.key == report_key:
+            if row.key == report_key and isinstance(entity, AIReport):
                 entity.agent_manifest = publication_manifest
     return PLAN_OPERATION_COMMITTED
 
@@ -493,19 +495,19 @@ def commit_plan_mutation_if_idle(
     if not isinstance(now, datetime) or now.tzinfo is None:
         raise ValueError("Idle Plan mutation time must be timezone-aware")
 
-    prepared_writes = []
+    prepared_writes: list[tuple[object, DatastoreEntity, tuple[str, ...] | None]] = []
     for entity, property_mask in writes:
         row = getattr(entity, "db", entity)
         key = getattr(row, "key", None)
-        if key is None:
+        if key is None or not isinstance(row, DatastoreEntity):
             continue
         mask = None if property_mask is None else tuple(property_mask)
         prepared_writes.append((entity, row, mask))
 
-    prepared_deletes = []
+    prepared_deletes: list[DatastoreEntity] = []
     for entity in deletes:
         row = getattr(entity, "db", entity)
-        if getattr(row, "key", None) is not None:
+        if getattr(row, "key", None) is not None and isinstance(row, DatastoreEntity):
             prepared_deletes.append(row)
 
     write_keys = {row.key for _entity, row, _mask in prepared_writes}

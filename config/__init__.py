@@ -5,7 +5,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum
@@ -208,7 +208,7 @@ def repository_adc_path() -> Path:
 def local_adc_environment(
     *,
     environment: Environment | str | None = None,
-) -> Iterator[Path | None]:
+) -> Generator[Path | None]:
     """Temporarily point ADC discovery at this checkout's local ADC file."""
     if os.environ.get("GAE_ENV") == "standard":
         yield None

@@ -1,7 +1,7 @@
 """Task recurrence, postponement, and durable uncomplete scheduling."""
 
 import hashlib
-from typing import Literal, TypedDict
+from typing import TypedDict
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
@@ -87,7 +87,7 @@ def calculate_next_recurring_due_date(date: datetime | None, recurring: Recurren
     return date + delta
 
 
-def _scheduled_rrule_args(scheduled: object) -> tuple[Literal[0, 1, 2, 3], CalendarRuleArguments] | None:
+def _scheduled_rrule_args(scheduled: object) -> tuple[int, CalendarRuleArguments] | None:
     """Translate a valid stored calendar schedule into ``rrule`` arguments."""
     if not isinstance(scheduled, dict):
         return None

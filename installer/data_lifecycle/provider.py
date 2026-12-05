@@ -11,7 +11,7 @@ import re
 import tempfile
 import time
 from typing import TYPE_CHECKING, Any, Protocol, Self, TypedDict, Unpack
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from urllib.parse import urlsplit
 
 from installer.errors import ProviderTimeout, ProviderTransientError, SetupError
@@ -19,7 +19,7 @@ from installer.errors import ProviderTimeout, ProviderTransientError, SetupError
 
 if TYPE_CHECKING:
     from config import SettingsDraft
-    from google.cloud import datastore, storage, tasks_v2
+    from google.cloud import datastore, storage as gcp_storage, tasks_v2
 
 
 class _Gcloud(Protocol):
@@ -32,7 +32,7 @@ class _DatastoreFactory(Protocol):
 
 class _ProviderOverrides(TypedDict, total=False):
     gcloud: _Gcloud
-    storage_client: storage.Client
+    storage_client: gcp_storage.Client
     datastore_client_factory: _DatastoreFactory
     cloud_tasks_client: tasks_v2.CloudTasksClient
     sleep: Callable[[float], None]
@@ -293,7 +293,7 @@ class ProviderContext:
     recovery_bucket: str
     application_version: str
     gcloud: _Gcloud | None = None
-    storage_client: storage.Client | None = None
+    storage_client: gcp_storage.Client | None = None
     datastore_client_factory: _DatastoreFactory | None = None
     cloud_tasks_client: tasks_v2.CloudTasksClient | None = None
     sleep: Callable[[float], None] = time.sleep
@@ -352,7 +352,7 @@ class ProviderContext:
         return value
 
     @property
-    def storage(self) -> storage.Client:
+    def storage(self) -> gcp_storage.Client:
         if self.storage_client is None:
             from google.cloud import storage
 
@@ -360,7 +360,7 @@ class ProviderContext:
         return self.storage_client
 
     @property
-    def bucket(self) -> storage.Bucket:
+    def bucket(self) -> gcp_storage.Bucket:
         return self.storage.bucket(self.recovery_bucket)
 
     def database(self, database_id: str | None = None) -> dict[str, object]:
@@ -789,7 +789,7 @@ class ProviderContext:
             sort_keys=True,
             separators=(",", ":"),
         ).encode("utf-8")
-        timestamp = timestamp_pb2.Timestamp()
+        timestamp = timestamp_pb2.Timestamp()  # ty: ignore[missing-attribute] -- protobuf generates Timestamp dynamically on timestamp_pb2.
         timestamp.FromDatetime(schedule_at.astimezone(UTC))
         task = {
             "name": client.task_path(
@@ -1090,14 +1090,14 @@ class ProviderContext:
         )
         client.flushdb()
 
-    def list_objects(self, prefix: str) -> list[storage.Blob]:
+    def list_objects(self, prefix: str) -> list[gcp_storage.Blob]:
         if not prefix or prefix.startswith("/") or ".." in prefix.split("/"):
             raise DataLifecycleError("Cloud Storage prefix is unsafe.")
         return list(self.bucket.list_blobs(prefix=prefix))
 
     def load_json_object(
         self, object_name: str
-    ) -> tuple[dict[str, object], storage.Blob]:
+    ) -> tuple[dict[str, object], gcp_storage.Blob]:
         if not object_name or object_name.startswith("/") or ".." in object_name.split("/"):
             raise DataLifecycleError("Cloud Storage object name is unsafe.")
         blob = self.bucket.blob(object_name)
@@ -1108,8 +1108,8 @@ class ProviderContext:
             raise DataLifecycleError(f"Could not read {object_name}: {error}") from error
 
     def upload_json_create_only(
-        self, object_name: str, payload: dict[str, object]
-    ) -> storage.Blob:
+        self, object_name: str, payload: Mapping[str, object]
+    ) -> gcp_storage.Blob:
         blob = self.bucket.blob(object_name)
         content = json.dumps(payload, indent=2, sort_keys=True) + "\n"
         blob.upload_from_string(
@@ -1121,8 +1121,8 @@ class ProviderContext:
         return blob
 
     def upload_json_replace(
-        self, object_name: str, payload: dict[str, object]
-    ) -> storage.Blob:
+        self, object_name: str, payload: Mapping[str, object]
+    ) -> gcp_storage.Blob:
         """Replace one known JSON object using its observed generation."""
         if not object_name or object_name.startswith("/") or ".." in object_name.split("/"):
             raise DataLifecycleError("Cloud Storage object name is unsafe.")

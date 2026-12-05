@@ -1,0 +1,25 @@
+[environment]
+python-version = "3.14"
+python = "./venv"
+
+[src]
+include = [
+  "config",
+  "installer",
+  "lagniappe",
+  "runner",
+  "main.py",
+  "run.py",
+]
+exclude = [
+  "**/__pycache__",
+  "lagniappe/web/static",
+  "mcp/.venv",
+  "mcp/.uv-cache",
+  "node_modules",
+  "reports",
+  "venv",
+]
+
+[terminal]
+error-on-warning = true

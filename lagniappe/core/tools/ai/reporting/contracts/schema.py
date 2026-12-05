@@ -385,14 +385,15 @@ def _report_action_data_response_schema(action_type, include_submission_fields):
     if action_type in {"update_task", "update_model_task", "update_project", "update_category", "update_page", "update_file"}:
         from lagniappe.core.tools.entity_patches import PATCH_FIELDS
         kind = {"update_task": "task", "update_model_task": "model", "update_project": "project", "update_category": "category", "update_page": "page", "update_file": "file"}[action_type]
-        fields = {}
+        fields: dict[str, dict[str, object]] = {}
         for field in sorted(PATCH_FIELDS[kind]):
             if field in {"categories", "model_tasks"}:
                 fields[field] = {"type": "array", "items": {"type": "string"}}
             else:
-                fields[field] = {**vocabulary.get(field, {"type": "string"})}
+                field_schema: dict[str, object] = {**vocabulary.get(field, {"type": "string"})}
                 if field not in {"name", "page", "submission"}:
-                    fields[field]["nullable"] = True
+                    field_schema["nullable"] = True
+                fields[field] = field_schema
         schema["properties"]["changes"] = {"type": "object", "properties": fields, "minProperties": 1, "additionalProperties": False}
         schema["properties"]["entity"]["description"] = "Exact existing entity reference or $id of an earlier action. Omitted changes preserve values; null explicitly clears a supported field."
     elif action_type in {"delete_page", "delete_task", "delete_category", "delete_project", "delete_model_task", "delete_file"}:

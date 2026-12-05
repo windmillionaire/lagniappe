@@ -206,10 +206,10 @@ def duration_estimates(root: Path) -> dict[str, float]:
         if not path.is_file():
             return {}
         rows = json.loads(path.read_text(encoding="utf-8")).get("tests", {})
-    return {node.removeprefix("testing/"): float(row["duration"])
+    return {node.removeprefix("testing/"): float(duration)
             for node, row in rows.items()
             if node.removeprefix("testing/").startswith("tests_e2e/")
             and row.get("outcome") == "passed"
-            and isinstance(row.get("duration"), (float, int))
-            and not isinstance(row["duration"], bool)
-            and math.isfinite(row["duration"]) and row["duration"] > 0}
+            and isinstance(duration := row.get("duration"), (float, int))
+            and not isinstance(duration, bool)
+            and math.isfinite(duration) and duration > 0}

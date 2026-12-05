@@ -167,7 +167,7 @@ def _run_adc_login(account, project_id=None, *, transaction, force=False):
 
     transaction.capture()
     command = [
-        GCLOUD_CLI,
+        GCLOUD_CLI or "gcloud",
         "auth",
         "application-default",
         "login",

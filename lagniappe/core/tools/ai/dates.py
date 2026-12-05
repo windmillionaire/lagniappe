@@ -127,7 +127,7 @@ def scheduling_prompt(**kwargs: Unpack[SchedulePromptOptions]) -> Prompt:
 
         prompt.add_instructions(MONTHLY_SCHEDULING_PROMPT_RULES)
         for example in MONTHLY_SCHEDULING_EXAMPLES:
-            prompt.add_example(example.get("example"), title=example.get("request"))
+            prompt.add_example(example.get("example"), title=str(example["request"]))
 
         prompt.set_output_format(
             "JSON", description=MONTHLY_SCHEDULING_OUTPUT_REQUIREMENTS
@@ -139,7 +139,7 @@ def scheduling_prompt(**kwargs: Unpack[SchedulePromptOptions]) -> Prompt:
 
         prompt.add_instructions(YEARLY_SCHEDULING_PROMPT_RULES)
         for example in YEARLY_SCHEDULING_EXAMPLES:
-            prompt.add_example(example.get("example"), title=example.get("request"))
+            prompt.add_example(example.get("example"), title=str(example["request"]))
 
         prompt.set_output_format(
             "JSON", description=YEARLY_SCHEDULING_OUTPUT_REQUIREMENTS
@@ -151,7 +151,7 @@ def scheduling_prompt(**kwargs: Unpack[SchedulePromptOptions]) -> Prompt:
 
         prompt.add_instructions(PERIODIC_SCHEDULING_PROMPT_RULES)
         for example in PERIODIC_SCHEDULING_EXAMPLES:
-            prompt.add_example(example.get("example"), title=example.get("request"))
+            prompt.add_example(example.get("example"), title=str(example["request"]))
 
         prompt.set_output_format(
             "JSON", description=PERIODIC_SCHEDULING_OUTPUT_REQUIREMENTS

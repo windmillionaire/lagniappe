@@ -1,7 +1,7 @@
 """Bounded ChatGPT attachment spooling before the existing upload workflow."""
 
 import asyncio
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncGenerator, Mapping
 from typing import Protocol
 from contextlib import asynccontextmanager
 import ipaddress
@@ -209,7 +209,7 @@ async def download_attachment(
 @asynccontextmanager
 async def spool_attachments(
     items: list[dict[str, str]], *, max_file_bytes: int, max_total_bytes: int,
-) -> AsyncIterator[list[dict[str, str]]]:
+) -> AsyncGenerator[list[dict[str, str]]]:
     if not isinstance(items, list) or not 1 <= len(items) <= MAX_UPLOAD_FILES:
         raise AdapterError(
             "invalid_attachments", "Choose between one and twenty attachments."

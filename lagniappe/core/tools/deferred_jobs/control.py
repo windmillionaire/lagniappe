@@ -1,6 +1,6 @@
 """Attempt deadlines, progress boundaries, and background lease renewal."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from datetime import datetime
 import threading
@@ -115,7 +115,7 @@ class DeferredExecutionControl:
         self._details = bounded
 
     @contextmanager
-    def hold_phase(self, phase: DeferredJobPhase | str) -> Iterator[None]:
+    def hold_phase(self, phase: DeferredJobPhase | str) -> Generator[None]:
         """Parallel provider calls share one progress phase and retain cancellation checks."""
         self.set_phase(phase)
         previously_held = self._phase_held

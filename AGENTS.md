@@ -137,9 +137,9 @@ These instructions apply to the whole repository unless a more specific
 - Require Python 3.14 for setup, development and deployment. Type public APIs,
   shared interfaces and external data at their boundaries. Use local inference
   for implementation details. Explain rule-specific suppressions at the site.
-- Run `venv/bin/python -m basedpyright --warnings` for the application.
+- Run `venv/bin/python -m ty check` for the application.
   After preparing the locked MCP environment, run the same command with
-  `--project mcp/pyrightconfig.json` for the adapter.
+  `--project mcp` for the adapter.
 - Author frontend modules under `src/script/` as strict, erasable `.ts`
   (explicit relative file extensions on runtime imports, `import type` for
   type-only imports; only `src/script/generated/*.mjs` remain generated JS).

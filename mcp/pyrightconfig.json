@@ -1,8 +1,0 @@
-{
-  "extends": "../pyrightconfig.json",
-  "venvPath": ".",
-  "venv": ".venv",
-  "include": ["src"],
-  "exclude": ["**/__pycache__"],
-  "executionEnvironments": [{"root": "src"}]
-}

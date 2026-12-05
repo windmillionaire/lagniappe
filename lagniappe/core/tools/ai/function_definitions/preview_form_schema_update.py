@@ -120,11 +120,17 @@ def execute_preview_form_schema_update(args: Mapping[str, object], user: User) -
         entities = form_schema_updates.require_all_visible(
             [item["id"] for item in items], user
         )
+        preview_items: list[dict[str, object]] = []
         for item, entity in zip(items, entities, strict=True):
-            item.pop("id")
-            item.update(entity=hash_reference(entity), name=entity.name, url=entity.url)
+            entry: dict[str, object] = {
+                **{key: value for key, value in item.items() if key != "id"},
+                "entity": hash_reference(entity),
+                "name": entity.name,
+                "url": entity.url,
+            }
             if isinstance(entity, Entities.TASK):
-                item["completed"] = bool(entity.completed)
+                entry["completed"] = bool(entity.completed)
+            preview_items.append(entry)
         end = offset + len(items)
         more = end < len(scope["instances"])
         cursor = (
@@ -140,7 +146,7 @@ def execute_preview_form_schema_update(args: Mapping[str, object], user: User) -
             "scope_fingerprint": scope["scope_fingerprint"],
             "schema": schema,
             "changes": changes,
-            "instances": items,
+            "instances": preview_items,
             "total": scope["total"],
             "affected": len(scope["instances"]),
             "returned": len(items),

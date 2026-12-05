@@ -8,7 +8,6 @@ if TYPE_CHECKING:
     from lagniappe.core.entities import types as models
     from lagniappe.core.entities.ai_report import AIReport
     from lagniappe.core.entities.user import User
-    from lagniappe.core.tools.ai.reporting.contracts.actions import ReportProposal
 
 
 import hashlib
@@ -160,7 +159,7 @@ def request_execution(
             if not isinstance(saved, dict) or not isinstance(saved.get("actions"), list):
                 raise exceptions.ValidationError("This report has no executable proposal.")
             # Published proposals have already passed the action validator.
-            prepare_schema_updates(cast("ReportProposal", saved), actor, verify=True)
+            prepare_schema_updates(saved, actor, verify=True)
         else:
             for record in cast(list[_MigrationCheckpoint], result.get("actions", [])):
                 if record.get("migration_id"):

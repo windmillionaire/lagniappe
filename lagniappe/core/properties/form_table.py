@@ -6,7 +6,6 @@ from ..definitions import Ordering
 from ..mixins import AIMixin, ColumnMixin, FilterMixin, SearchMixin
 from .base_schema import FieldDefinition, SchemaProperty, SchemaSource
 from .base_submission import _is_blank_value
-from .form_inputs import TextInput
 from .form_links import Link
 from .row_submission import (
     ColumnField,
@@ -65,7 +64,7 @@ class Table(AIMixin, FilterMixin, ColumnMixin, SearchMixin, SchemaProperty[Table
         super().__init__(*args, entity=entity, **kwargs)
         self._fields: dict[str, ColumnField] | None = None
         self._rows: list[RowSubmission] | None = None
-        self._search_fields: list[TextInput] | None = None
+        self._search_fields: list[ColumnField] | None = None
         self._import_process: ImportSettings | None = None
 
     # Property Attributes
@@ -126,7 +125,7 @@ class Table(AIMixin, FilterMixin, ColumnMixin, SearchMixin, SchemaProperty[Table
         self._import_process = import_process
 
     # Ingress Attributes
-    def validate_import(self, rows: object) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] -- preserve the existing keyword for this table validator.
+    def validate_import(self, rows: object) -> None:  # ty: ignore[lost-keyword-for-regular-parameter] -- preserve the existing keyword for this table validator.
         # rows should be a list of lists, each list containing the values for a single row
         # rows should be in the same order as the column fields
         self.reset()
@@ -149,7 +148,7 @@ class Table(AIMixin, FilterMixin, ColumnMixin, SearchMixin, SchemaProperty[Table
             self.unset()
 
     # AI Attributes
-    def validate_ai(self, ai_submission: object) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] -- preserve the existing keyword for this table validator.
+    def validate_ai(self, ai_submission: object) -> None:  # ty: ignore[lost-keyword-for-regular-parameter] -- preserve the existing keyword for this table validator.
         validate_ai_table(ai_submission, self.columns)
         self.reset()
         if not ai_submission:
@@ -219,14 +218,15 @@ class Table(AIMixin, FilterMixin, ColumnMixin, SearchMixin, SchemaProperty[Table
 
     # Search Attributes
     @property
-    def search_fields(self) -> list[TextInput]:
+    def search_fields(self) -> list[ColumnField]:
         if self._search_fields is not None:
             return self._search_fields
 
-        self._search_fields = [
+        search_fields: list[ColumnField] = [
             f for f in self.fields.values() if isinstance(f, SearchMixin)
         ]
-        return self._search_fields
+        self._search_fields = search_fields
+        return search_fields
 
     @property
     def search_key(self) -> list[str | None]:
@@ -237,15 +237,19 @@ class Table(AIMixin, FilterMixin, ColumnMixin, SearchMixin, SchemaProperty[Table
         return [value for _key, value in self._search_pairs()]
 
     def _search_pairs(self) -> list[tuple[str | None, object]]:
-        pairs = []
+        pairs: list[tuple[str | None, object]] = []
         for row in self.rows:
             for field in self.search_fields:
+                if not isinstance(field, SearchMixin):
+                    continue
                 cell = row.fields[field.id]
                 if not isinstance(cell, SearchMixin):
                     continue
                 value = cell.search_value
                 if value is not None and value != "":
-                    pairs.append((field.search_key, value))
+                    key = field.search_key
+                    if key is None or isinstance(key, str):
+                        pairs.append((key, value))
         return pairs
 
     @property

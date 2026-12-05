@@ -140,7 +140,7 @@ def start_change(
                 "schema": target.schema,
                 "assets": target.assets,
                 "generation": target.generation,
-                "version": cast(str | None, target.version),
+                "version": target.version,
                 "html_fields": {
                     cast(str, field["id"]): target.get_html_field(cast(str, field["id"])) or ""
                     for field in target.schema
@@ -517,14 +517,14 @@ def mutation_guards(
         attached_key = cast("Key | None", entity.db.get("form"))
         keys = {
             attached_key,
-            (persisted or {}).get("form"),
+            cast("Key | None", (persisted or {}).get("form")),
             *cast("list[Key]", entity.db.get("forms", [])),
-            *(persisted or {}).get("forms", []),
-        } - {None}
+            *cast("list[Key]", (persisted or {}).get("forms", [])),
+        }
         forms: dict[Key, DatastoreEntity] = {
             key: row
             for key in keys
-            if (row := persisted_by_key.get(key)) is not None
+            if key is not None and (row := persisted_by_key.get(key)) is not None
         }
         for form_key, form_row in forms.items():
             pending = pending_change(form_row)

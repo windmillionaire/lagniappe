@@ -81,9 +81,9 @@ def safe_repr(
         elif isinstance(obj, dict):
             # Pretty print dictionaries (with JSON decoding if in entity context)
             return pretty_print_dict(obj, decode_json_keys=is_entity_context)
-        elif hasattr(obj, "__dict__"):
+        elif isinstance(obj_dict := getattr(obj, "__dict__", None), dict):
             # For objects with __dict__, show a summary
-            attrs = {k: v for k, v in obj.__dict__.items() if not k.startswith("_")}
+            attrs = {k: v for k, v in obj_dict.items() if not k.startswith("_")}
             if attrs:
                 result = f"<{type(obj).__name__}>\n{pretty_print_dict(attrs)}"
             else:

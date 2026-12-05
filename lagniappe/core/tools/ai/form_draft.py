@@ -118,8 +118,11 @@ def prepare_generated_changes(result: object, draft: FormDraft, *, form_type: st
     # Return the normalized addition, not a second whole-schema replacement.
     for operation in operations:
         if operation["op"] == "add_field":
-            _new_identities(fields[operation["field"]["id"]])
-            operation["field"] = deepcopy(fields[operation["field"]["id"]])
+            added_field = operation["field"]
+            assert isinstance(added_field, dict)
+            added_id = str(added_field["id"])
+            _new_identities(fields[added_id])
+            operation["field"] = deepcopy(fields[added_id])
 
     html_fields = {}
     for field_id, markdown in content.items():

@@ -555,11 +555,18 @@ def portable_records(state: ArchiveState) -> list[dict[str, Any]]:
                 (parent.type, parent.id, row["semantic_type"], canonical_json(key).decode()),
             ),
         }
-        parent_record.setdefault("children", {}).setdefault(row["semantic_type"], []).append(child)
+        children_by_type = parent_record.setdefault("children", {})
+        assert isinstance(children_by_type, dict)
+        type_children = children_by_type.setdefault(row["semantic_type"], [])
+        assert isinstance(type_children, list)
+        type_children.append(child)
 
     for record in records:
-        for children in (record.get("children") or {}).values():
-            children.sort(key=lambda child: canonical_json(child["key"]))
+        children_map = record.get("children")
+        if isinstance(children_map, dict):
+            for children in children_map.values():
+                assert isinstance(children, list)
+                children.sort(key=lambda child: canonical_json(child["key"]))
     state.database.commit()
     return sorted(
         records,

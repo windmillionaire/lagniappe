@@ -6,6 +6,6 @@ pytest-base-url==2.1.0
 pytest-playwright==0.10.0
 playwright==1.65.2
 ruff==0.17.6
-basedpyright==1.40.2
+ty==1.2.0
 djlint==1.54.0
 pyinstrument==5.1.3

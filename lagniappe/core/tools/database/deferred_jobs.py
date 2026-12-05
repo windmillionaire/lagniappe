@@ -527,7 +527,7 @@ def create_deferred_job_if_absent(
                 if isinstance(raw, _IndexedRow):
                     raw.exclude_from_indexes = set(entity.exclude_from_index)
                 _put_mutation(transaction, raw, mask)
-            result = {
+            result: JobCreate = {
                 "created": True,
                 "reason": "created",
                 "entity": job.db,

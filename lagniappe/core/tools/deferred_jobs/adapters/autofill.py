@@ -1,5 +1,7 @@
 """Deferred-job adapters for the autofill domain."""
 
+from __future__ import annotations
+
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -18,6 +20,7 @@ import json
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
+    from google.cloud.datastore import Key
     from lagniappe.core.entities.page import Page
     from lagniappe.core.entities.task import Task
 
@@ -416,14 +419,17 @@ class AutofillAdapter(DeferredJobAdapter):
             plan.effects.extend(plan_root(
                 context.job, property_mask=(form_review.RECEIPT, "result"),
             ).effects)
-            guards = [
+            assert target.key is not None and context.job.key is not None
+            guards: list[tuple[Key, Mapping[str, object] | None]] = [
                 (target.key, source),
                 (context.job.key, {"status": "running", "lease_token": context.job.lease_token, form_review.RECEIPT: None}),
             ]
-            if target.form:
+            if target.form and target.form.key is not None:
                 guards.append((target.form.key, database_utility.ExactEntityState(deepcopy(dict(target.form.db)))))
             if context.parameters.get("lock_target", True):
-                guards.append((deferred_job_lock_key(target), {"operation": context.job.urlsafe_key}))
+                lock_key = deferred_job_lock_key(target)
+                assert lock_key is not None
+                guards.append((lock_key, {"operation": context.job.urlsafe_key}))
             try:
                 execute_mutation(plan, guards=guards)
                 context.inputs["target"] = target

@@ -189,15 +189,21 @@ def prepare_entity_updates(
             entity_kind = {"create_form": "form", "create_project": "project", "create_model_task": "model"}[kind]
             row = StoredEntity(key=Key(entity_kind, "proposal-" + action_id, project="proposal-preview"))
             row.update(kind=entity_kind, name=data.get("name"), hash="proposal-" + action_id)
-            cls = {"form": Entities.FORM, "project": Entities.PROJECT, "model": Entities.MODEL_TASK}[entity_kind]
-            entity = cls(row)
+            entity: Entity
             if kind == "create_form":
-                entity.form_type = data.get("form_type")
-                entity.properties.schema.validate_ai(data.get("schema"))
+                form_entity = Entities.FORM(row)
+                form_type = data.get("form_type")
+                form_entity.form_type = form_type if isinstance(form_type, str) else None
+                form_entity.properties.schema.validate_ai(data.get("schema"))
+                entity = form_entity
             elif kind == "create_project":
-                entity.description = data.get("description")
-                entity.properties.model_tasks._value = []
+                project_entity = Entities.PROJECT(row)
+                description = data.get("description")
+                project_entity.description = description if isinstance(description, str) else None
+                project_entity.properties.model_tasks._value = []
+                entity = project_entity
             else:
+                model_entity = Entities.MODEL_TASK(row)
                 reference = data.get("project") or f"${data.get('project_action', '')}"
                 project = cast("Project", _resolve(reference, "project", outputs))
                 if project.urlsafe_key not in outputs:
@@ -205,11 +211,12 @@ def prepare_entity_updates(
                     project = cast("Project", _copy_entity(project))
                     project.properties.model_tasks._value = list(original.model_tasks)
                     outputs[project.urlsafe_key] = project
-                entity.project = project
+                model_entity.project = project
                 form_ref = data.get("form") or (f"${data['form_action']}" if data.get("form_action") else None)
-                entity.form = _resolve(form_ref, "form", outputs) if form_ref else None
-                entity.order = len(project.model_tasks) + 1
-                project.properties.model_tasks._value = [*project.model_tasks, entity]
+                model_entity.form = _resolve(form_ref, "form", outputs) if form_ref else None
+                model_entity.order = len(project.model_tasks) + 1
+                project.properties.model_tasks._value = [*project.model_tasks, model_entity]
+                entity = model_entity
             outputs[action_id] = entity
             outputs[entity.urlsafe_key] = entity
         elif kind in UPDATE_TARGETS:
@@ -224,7 +231,14 @@ def prepare_entity_updates(
             changes = data.get("changes")
             if kind == "update_project" and isinstance(changes, dict) and "model_tasks" in changes:
                 dependencies = set(action.get("depends_on", []))
-                dependencies.update(name for name, entity in outputs.items() if name in action_ids and entity.entity_kind == "model" and entity.project.key == prepared.entity.key)
+                dependencies.update(
+                    name
+                    for name, item in outputs.items()
+                    if name in action_ids
+                    and isinstance(item, Entities.MODEL_TASK)
+                    and item.project is not None
+                    and item.project.key == prepared.entity.key
+                )
                 action["depends_on"] = sorted(dependencies)
         elif kind == "update_form_schema":
             # Schema migration and answer patches must be separate reviewed jobs.

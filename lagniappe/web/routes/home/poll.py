@@ -179,29 +179,32 @@ def poll() -> ResponseReturnValue:
             prefetched_operation_states = {}
             exceptions.capture(error, context={"operation": "poll_redis_state"})
 
-    operation_statuses, unchanged_operations = (
-        _operation_statuses(
-            operations,
-            authenticated_user(),
-            state_loader=(
-                (
-                    lambda keys: {
-                        key: prefetched_operation_states.get(key) for key in keys
-                    }
-                )
-                if prefetched_operation_states is not None
-                else cache.peek_operation_states
-            ),
-        )
-        if operations
-        else ({}, set())
-    )
+    if operations:
+        if prefetched_operation_states is not None:
+            prefetched_states = prefetched_operation_states
+
+            def _load_prefetched_states(keys):
+                return {key: prefetched_states.get(key) for key in keys}
+
+            operation_statuses, unchanged_operations = _operation_statuses(
+                operations,
+                authenticated_user(),
+                state_loader=_load_prefetched_states,
+            )
+        else:
+            operation_statuses, unchanged_operations = _operation_statuses(
+                operations,
+                authenticated_user(),
+                state_loader=cache.peek_operation_states,
+            )
+    else:
+        operation_statuses, unchanged_operations = {}, set()
 
     if notification_polled:
         try:
             if prefetched_operation_states is None:
                 notification_state = cache.peek_notification_state(authenticated_user())
-            if notification_state is None and notification_request and notification_request["seed"]:
+            if notification_state is None and notification_request["seed"]:
                 notification_state = cache.seed_notification_state(authenticated_user())
             responses.publish_notification_state(notification_state)
         except Exception as error:
