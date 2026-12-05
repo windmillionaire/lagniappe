@@ -195,3 +195,120 @@ def test_browser_review_capture_cleans_failed_folder(
 
     assert review_dir.exists() is exists_after_failure
     assert [event[0] for event in attachments] == ["attach", "detach"]
+
+
+def test_browser_review_color_scheme_parsing_and_capture(monkeypatch, tmp_path):
+    assert browser_review.parse_color_schemes("light") == ["light"]
+    assert browser_review.parse_color_schemes("dark") == ["dark"]
+    assert browser_review.parse_color_schemes("both") == ["light", "dark"]
+    with pytest.raises(ValueError, match="Unknown color scheme"):
+        browser_review.parse_color_schemes("sepia")
+
+    parsed = browser_review.parse_args(
+        ["capture", "--name", "home", "--color-scheme", "both"]
+    )
+    assert parsed.color_scheme == "both"
+    assert parsed.viewport == ["desktop", "mobile"]
+
+    review_dir = tmp_path / "dual-scheme-review"
+    monkeypatch.setenv("FLASK_ENV", "tooling-test")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "isolated-home")
+    monkeypatch.setattr(
+        browser_review,
+        "SETTINGS",
+        types.SimpleNamespace(test_config={"BASE_URL": "http://127.0.0.1:9876"}),
+    )
+
+    def fake_create_review_dir(name):
+        (review_dir / "screenshots").mkdir(parents=True)
+        return review_dir
+
+    emulated_schemes = []
+    screenshot_paths = []
+
+    class FakePage:
+        url = "http://127.0.0.1:9876/"
+
+        def on(self, event, callback):
+            return None
+
+        def emulate_media(self, *, color_scheme=None):
+            emulated_schemes.append(color_scheme)
+
+        def set_viewport_size(self, viewport):
+            return None
+
+        def goto(self, url, **kwargs):
+            return types.SimpleNamespace(status=200)
+
+        def screenshot(self, *, path, full_page=False):
+            screenshot_paths.append(Path(path).name)
+            Path(path).write_bytes(b"png")
+
+        def title(self):
+            return "Home"
+
+        def close(self):
+            return None
+
+    class FakeContext:
+        def new_page(self):
+            return FakePage()
+
+        def close(self):
+            return None
+
+    class FakeBrowser:
+        def new_context(self):
+            return FakeContext()
+
+        def close(self):
+            return None
+
+    class FakeChromium:
+        def launch(self, **kwargs):
+            return FakeBrowser()
+
+    class FakePlaywright:
+        chromium = FakeChromium()
+
+    class FakePlaywrightContext:
+        def __enter__(self):
+            return FakePlaywright()
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+    fake_sync_api = types.ModuleType("playwright.sync_api")
+    fake_sync_api.sync_playwright = lambda: FakePlaywrightContext()
+    fake_testing = types.ModuleType("runner.testing")
+    fake_testing.attach_browser_review = lambda command: "attachment-dual"
+    fake_testing.detach_browser_review = lambda attachment_id: True
+
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", fake_sync_api)
+    monkeypatch.setitem(sys.modules, "runner.testing", fake_testing)
+    monkeypatch.setattr(browser_review, "create_review_dir", fake_create_review_dir)
+
+    args = types.SimpleNamespace(
+        name="home-dual",
+        path="/",
+        viewport=["desktop"],
+        color_scheme="both",
+        login_admin=False,
+        wait_for=None,
+        settle_ms=0,
+        timeout=1,
+        title=None,
+        focus=None,
+        keep_failed=False,
+    )
+
+    assert browser_review.capture_review(args) == 0
+    assert emulated_schemes == ["light", "dark"]
+    assert screenshot_paths == [
+        "home-dual_desktop_light.png",
+        "home-dual_desktop_dark.png",
+    ]
+    capture_meta = (review_dir / "capture.json").read_text(encoding="utf-8")
+    assert '"color_schemes": [\n    "light",\n    "dark"\n  ]' in capture_meta
+    assert '"color_scheme": "dark"' in capture_meta

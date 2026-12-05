@@ -44,7 +44,7 @@
 		border-color: var(--kind-default);
 		color: var(--kind-dark);
 		& > [data-role="count"] {
-			background-color: white;
+			background-color: var(--color-surface);
 			color: var(--kind-dark);
 		}
 	}
@@ -96,7 +96,7 @@
 		background-color: var(--color-base-bg);
 		border-color: var(--color-base-default);
 		& > [data-role="count"] {
-			background-color: white;
+			background-color: var(--color-surface);
 			color: var(--color-base-dark);
 		}
 	}

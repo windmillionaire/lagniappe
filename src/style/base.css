@@ -17,6 +17,9 @@ body {
 
 html {
 	overflow-y: scroll;
+	background-color: var(--color-canvas);
+	color: var(--color-base-default);
+	accent-color: var(--color-page-default);
 }
 
 html:has(.form-footer) {

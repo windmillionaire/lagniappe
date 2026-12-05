@@ -510,7 +510,7 @@ export default class Messages extends Core {
 					row.dataset.conversationRow = conversation.id;
 					row.className = `${
 						STYLES.list.itemHeader
-					} group bg-white hover:bg-user-bg data-[active=true]:bg-user-bg/50`;
+					} group bg-surface hover:bg-user-bg data-[active=true]:bg-user-bg/50`;
 					if (conversation.id === this.current?.id) row.dataset.active = "true";
 
 					const button = document.createElement("button");
@@ -525,7 +525,7 @@ export default class Messages extends Core {
 					if (conversation.unread) {
 						const unread = document.createElement("span");
 						unread.className =
-							"rounded-full bg-user-default px-2 py-0.5 text-xs font-bold text-white";
+							"rounded-full bg-user-solid px-2 py-0.5 text-xs font-bold text-white";
 						unread.textContent = String(conversation.unread);
 						button.appendChild(unread);
 					}

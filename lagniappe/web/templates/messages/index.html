@@ -20,7 +20,7 @@
     <div id="layout" class="{{ styles.entity.cards }} sm:mt-4">
       <aside data-kind="user"
              class="{{ styles.card.secondary }} overflow-hidden md:min-h-[32rem] group-data-[empty=true]/view:hidden sm:group-data-[empty=true]/view:hidden">
-        <div class="{{ styles.layout.nav.mobile }} mt-4 h-16 py-3 font-semibold md:mt-0 md:h-auto md:border-0 md:bg-white md:px-6 md:py-5">
+        <div class="{{ styles.layout.nav.mobile }} mt-4 h-16 py-3 font-semibold md:mt-0 md:h-auto md:border-0 md:bg-surface md:px-6 md:py-5">
           <span data-role="title" class="hidden md:inline">Conversations</span>
           <button type="button"
                   data-role="conversation-selector"
@@ -98,7 +98,7 @@
             <button type="submit"
                     data-kind="user"
                     disabled
-                    class="{{ styles.button.submit }} hover:bg-kind-dark hover:outline-2 hover:outline-offset-2 hover:outline-kind-dark focus-visible:bg-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-dark">
+                    class="{{ styles.button.submit }} hover:bg-kind-solid-hover hover:outline-2 hover:outline-offset-2 hover:outline-kind-dark focus-visible:bg-kind-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-dark">
               <span data-role="icon" data-visible="false" aria-hidden="true">
                 {{ render_icon("spinner") }}
               </span>

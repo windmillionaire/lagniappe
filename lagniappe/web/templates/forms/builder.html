@@ -194,14 +194,14 @@
         {% if Resource.FORMS.allowed(Action.VIEW) %}
           <a href="{{ url_for('forms.form_index') }}"
              data-kind="form"
-             class="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-base-light bg-white px-3 py-1.5 text-sm font-semibold text-base-dark shadow-xs hover:bg-base-bg">
+             class="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-base-light bg-surface px-3 py-1.5 text-sm font-semibold text-base-dark shadow-xs hover:bg-base-bg">
             {{ render_icon("form", "icon-sm text-kind-default", "form") }}
             <span>Back to Forms</span>
           </a>
         {% endif %}
         <a href="{{ url_for('home.home_page') }}"
            data-kind="page"
-           class="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-base-light bg-white px-3 py-1.5 text-sm font-semibold text-base-dark shadow-xs hover:bg-base-bg">
+           class="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-base-light bg-surface px-3 py-1.5 text-sm font-semibold text-base-dark shadow-xs hover:bg-base-bg">
           {{ render_icon("home", "icon-sm text-kind-default", "page") }}
           <span>Go to Home</span>
         </a>
@@ -225,7 +225,7 @@
       </div>
     </div>
     <section aria-label="Form preview"
-             class="rounded-md border border-base-light/60 bg-white p-4 shadow-xs">
+             class="rounded-md border border-base-light/60 bg-surface p-4 shadow-xs">
       {% if form.schema %}
         <div id="mobile-preview-panel"
              class="flex flex-col gap-5"

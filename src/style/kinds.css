@@ -3,6 +3,8 @@
 	--kind-light: var(--color-form-light);
 	--kind-default: var(--color-form-default);
 	--kind-dark: var(--color-form-dark);
+	--kind-solid: var(--color-form-solid);
+	--kind-solid-hover: var(--color-form-solid-hover);
 }
 
 [data-kind="project"],
@@ -15,6 +17,8 @@
 	--kind-light: var(--color-project-light);
 	--kind-default: var(--color-project-default);
 	--kind-dark: var(--color-project-dark);
+	--kind-solid: var(--color-project-solid);
+	--kind-solid-hover: var(--color-project-solid-hover);
 }
 
 [data-kind="page"],
@@ -23,6 +27,8 @@
 	--kind-light: var(--color-page-light);
 	--kind-default: var(--color-page-default);
 	--kind-dark: var(--color-page-dark);
+	--kind-solid: var(--color-page-solid);
+	--kind-solid-hover: var(--color-page-solid-hover);
 }
 
 [data-kind="category"] {
@@ -30,6 +36,8 @@
 	--kind-light: var(--color-category-light);
 	--kind-default: var(--color-category-default);
 	--kind-dark: var(--color-category-dark);
+	--kind-solid: var(--color-category-solid);
+	--kind-solid-hover: var(--color-category-solid-hover);
 }
 
 [data-kind="task"],
@@ -39,6 +47,8 @@
 	--kind-light: var(--color-task-light);
 	--kind-default: var(--color-task-default);
 	--kind-dark: var(--color-task-dark);
+	--kind-solid: var(--color-task-solid);
+	--kind-solid-hover: var(--color-task-solid-hover);
 }
 
 [data-kind="user"] {
@@ -46,6 +56,8 @@
 	--kind-light: var(--color-user-light);
 	--kind-default: var(--color-user-default);
 	--kind-dark: var(--color-user-dark);
+	--kind-solid: var(--color-user-solid);
+	--kind-solid-hover: var(--color-user-solid-hover);
 }
 
 [data-kind="note"],
@@ -55,6 +67,8 @@
 	--kind-light: var(--color-note-light);
 	--kind-default: var(--color-note-default);
 	--kind-dark: var(--color-note-dark);
+	--kind-solid: var(--color-note-solid);
+	--kind-solid-hover: var(--color-note-solid-hover);
 }
 
 [data-kind="file"],
@@ -66,6 +80,8 @@
 	--kind-light: var(--color-file-light);
 	--kind-default: var(--color-file-default);
 	--kind-dark: var(--color-file-dark);
+	--kind-solid: var(--color-file-solid);
+	--kind-solid-hover: var(--color-file-solid-hover);
 }
 
 [data-kind="delete"],
@@ -78,6 +94,8 @@
 	--kind-light: var(--color-delete-light);
 	--kind-default: var(--color-delete-default);
 	--kind-dark: var(--color-delete-dark);
+	--kind-solid: var(--color-delete-solid);
+	--kind-solid-hover: var(--color-delete-solid-hover);
 }
 
 .text-project {

@@ -133,6 +133,21 @@ Authored styles live in `src/style/`. CSS files own layout and behavior;
 Jinja. `pipeline.json` connects those inputs to Tailwind, Rollup, and the
 generated Python maps.
 
+### Automatic dark mode
+
+Lagniappe follows the browser/OS color scheme automatically via
+`<meta name="color-scheme" content="light dark">` in document templates and
+`:root { color-scheme: light dark; }` in `src/style/main.css`—there is no
+client-side toggle, cookie, or inline head script. Semantic surface tokens
+(`--color-canvas`, `--color-surface`, `--color-surface-raised`, `--color-nav`,
+`--color-nav-border`, `--color-code`, `--color-code-ink`) and all entity-kind
+scales (`bg`, `light`, `default`, `dark`, plus `solid`/`solid-hover` fills for
+white-ink buttons and checked controls) bind light/dark OKLCH primitives with
+`light-dark()` and a `@media (prefers-color-scheme: dark)` fallback. Keep
+`color-mix()` calls in `oklab` (never `oklch`, which mishandles low-chroma
+neutrals in Chromium). Signature pads/images, PDF pages, and HTML artifact
+iframes intentionally stay isolated on light paper (`color-scheme: light`).
+
 Read [INFRA_BUILD_STYLES.md](INFRA_BUILD_STYLES.md) before changing shared
 styles or icons. Read [INFRA_BUILD.md](INFRA_BUILD.md) for bundles, chunks,
 service-worker generation, and release output.

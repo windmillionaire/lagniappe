@@ -288,7 +288,7 @@ export const FORM_REVIEW_ADAPTER: DeferredOperationAdapter = {
 		const progress = document.createElement("p");
 		progress.dataset.role = "deferred-progress";
 		progress.className = autofillTarget
-			? "flex min-h-10 items-center justify-center gap-2 rounded-md bg-kind-default px-4 py-2 text-sm font-semibold text-white shadow-sm"
+			? "flex min-h-10 items-center justify-center gap-2 rounded-md bg-kind-solid px-4 py-2 text-sm font-semibold text-white shadow-sm"
 			: "mt-2 text-sm text-base-medium";
 		progress.setAttribute("aria-live", "polite");
 		const phase = document.createElement("span");

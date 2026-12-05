@@ -111,7 +111,7 @@
     {%- elif value is in_past -%}
       <span class="text-delete-default">{{ value|format_date }}</span>
     {%- else -%}
-      <span class="text-amber-800 font-semibold">{{ value|format_date }}</span>
+      <span class="text-note-dark font-semibold">{{ value|format_date }}</span>
     {%- endif -%}
   {%- elif field.icon == 'time' and value is datetime and value -%}
     {{- value|format_time -}}

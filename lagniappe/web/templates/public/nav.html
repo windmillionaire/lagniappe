@@ -11,11 +11,11 @@
       {% if login_url %}
         {% if current_user.is_authenticated %}
           <a data-kind="page"
-             class="action-button inline-flex min-h-9 items-center gap-2 rounded-md bg-page-default px-3 py-1.5 text-sm font-semibold text-white"
+             class="action-button inline-flex min-h-9 items-center gap-2 rounded-md bg-page-solid px-3 py-1.5 text-sm font-semibold text-white"
              href="{{ url_for('home.home_page') }}">Home</a>
         {% else %}
           <a data-kind="page"
-             class="action-button inline-flex min-h-9 items-center gap-2 rounded-md bg-page-default px-3 py-1.5 text-sm font-semibold text-white"
+             class="action-button inline-flex min-h-9 items-center gap-2 rounded-md bg-page-solid px-3 py-1.5 text-sm font-semibold text-white"
              href="{{ login_url }}">Sign in</a>
         {% endif %}
       {% elif share or download_url %}
@@ -40,9 +40,9 @@
                 {{ render_icon("share", "icon-lg") }}
                 <span data-role="share-label">Share</span>
               </button>
-              <div class="absolute right-0 top-full z-20 mt-2 hidden w-72 rounded-md bg-white p-3 shadow-lg"
+              <div class="absolute right-0 top-full z-20 mt-2 hidden w-72 rounded-md border border-base-light/50 bg-surface p-3 shadow-lg"
                    data-role="share-fallback">
-                <label class="block text-sm font-semibold text-slate-900" for="public-share-url">Copy this {{ share.kind or 'page' }} link</label>
+                <label class="block text-sm font-semibold text-base-dark" for="public-share-url">Copy this {{ share.kind or 'page' }} link</label>
                 <input id="public-share-url"
                        class="form-input mt-2 w-full"
                        type="text"

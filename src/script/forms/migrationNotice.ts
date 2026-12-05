@@ -99,7 +99,7 @@ export function installMigrationNotice(
 				const cell = cells.appendChild(document.createElement("div"));
 				cell.dataset.role = `migration-${key}`;
 				cell.className =
-					"min-w-0 rounded-md border border-base-light/50 bg-white p-3";
+					"min-w-0 rounded-md border border-base-light/50 bg-surface p-3";
 				const label = cell.appendChild(document.createElement("h4"));
 				label.className = "mb-2 text-xs font-semibold text-base-medium";
 				label.textContent = key === "before" ? "Before" : "After the update";

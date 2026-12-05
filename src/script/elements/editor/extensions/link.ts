@@ -416,7 +416,7 @@ class LinkPopover {
 			this.isMention ? "Mention options" : "Link options",
 		);
 		panel.className =
-			"flex-col gap-2 rounded-md bg-white p-3 text-sm shadow-lg outline outline-base-light/50";
+			"flex-col gap-2 rounded-md bg-surface p-3 text-sm shadow-lg outline outline-base-light/50";
 		panel.style.width = "min(22rem, calc(100vw - 1rem))";
 
 		const header = panel.appendChild(document.createElement("div"));

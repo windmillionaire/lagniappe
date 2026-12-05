@@ -8,7 +8,7 @@
 	min-width: 100%;
 	overflow-x: auto;
 	&:not([data-embedded="true"]) {
-		border: 1px solid color-mix(in oklch, var(--kind-light) 50%, transparent);
+		border: 1px solid color-mix(in oklab, var(--kind-light) 50%, transparent);
 		border-radius: var(--radius-md);
 	}
 }
@@ -43,7 +43,11 @@ tr[data-embedded="true"] > td:has(> .table-container[data-embedded="true"]) {
 /* @style form.table.form */
 tbody[data-editing="true"] td {
 	pointer-events: none;
-	background-color: color-mix(in oklch, var(--color-base-bg) 70%, white);
+	background-color: color-mix(
+		in oklab,
+		var(--color-base-bg) 70%,
+		var(--color-surface)
+	);
 	opacity: 0.55;
 }
 
@@ -51,7 +55,7 @@ tbody[data-editing="true"] td {
 tbody[data-editing="true"] td[data-editable="true"] {
 	pointer-events: auto;
 	background-color: color-mix(
-		in oklch,
+		in oklab,
 		var(--color-project-bg) 88%,
 		var(--color-project-light) 12%
 	);
@@ -70,10 +74,10 @@ tbody[data-editing="true"]
 	td[data-editable="true"]:not(:has([data-type="checkbox"])) {
 	cursor: pointer;
 	outline: 1px dashed
-		color-mix(in oklch, var(--color-project-default) 45%, transparent);
+		color-mix(in oklab, var(--color-project-default) 45%, transparent);
 	outline-offset: -3px;
 	&:hover {
-		background-color: white;
+		background-color: var(--color-surface);
 	}
 }
 
@@ -87,7 +91,7 @@ tbody[data-editing="true"]
 /* @style form.table.form */
 tbody[data-editing="true"]
 	td[data-edit-state="editing"]:not(:has([data-type="checkbox"])) {
-	background-color: white;
+	background-color: var(--color-surface);
 }
 
 /* @style form.table.form */
@@ -118,7 +122,7 @@ td[data-column="completed"][data-edit-state="error"] {
 /* @style table.editStatus */
 .table-edit-status {
 	background-color: color-mix(
-		in oklch,
+		in oklab,
 		var(--color-project-bg) 88%,
 		var(--color-project-light) 12%
 	);
@@ -152,7 +156,7 @@ button[lp-show$=":TableEditor"][data-editing="true"] {
 	&:hover,
 	&:focus-visible {
 		background-color: color-mix(
-			in oklch,
+			in oklab,
 			var(--color-base-light) 35%,
 			var(--color-base-bg)
 		);
@@ -396,24 +400,32 @@ tbody[aria-busy="true"] > tr[lp-entity] {
 
 /* @style index.mobile.controls */
 #mobile-controls {
-	border-color: color-mix(in oklch, var(--kind-light) 45%, transparent);
+	border-color: color-mix(in oklab, var(--kind-light) 45%, transparent);
 }
 
 /* @style index.mobile.controls */
 #mobile-controls > [data-column] ~ [data-column] {
 	border-top: 1px solid
-		color-mix(in oklch, var(--color-base-light) 35%, transparent);
+		color-mix(in oklab, var(--color-base-light) 35%, transparent);
 }
 
 /* @style table.filters.option table.filters.bar */
 .table-sort-option {
 	&:hover {
 		border-color: var(--kind-light);
-		background-color: color-mix(in oklch, var(--kind-bg) 55%, white);
+		background-color: color-mix(
+			in oklab,
+			var(--kind-bg) 55%,
+			var(--color-surface)
+		);
 	}
 	&:has(> input:checked) {
 		border-color: var(--kind-default);
-		background-color: color-mix(in oklch, var(--kind-bg) 75%, white);
+		background-color: color-mix(
+			in oklab,
+			var(--kind-bg) 75%,
+			var(--color-surface)
+		);
 		color: var(--kind-dark);
 		font-weight: 600;
 	}
@@ -421,7 +433,11 @@ tbody[aria-busy="true"] > tr[lp-entity] {
 
 /* @style table.filters.option table.filters.bar */
 tr[data-widget="TableSorting"] .table-sort-option:has(> input:checked) {
-	background-color: color-mix(in oklch, var(--kind-bg) 65%, white);
+	background-color: color-mix(
+		in oklab,
+		var(--kind-bg) 65%,
+		var(--color-surface)
+	);
 	box-shadow: var(--shadow-xs);
 }
 
@@ -496,8 +512,8 @@ tr[data-widget="TableSorting"] .table-sort-option:has(> input:checked) {
 	max-width: calc(100vw - 2rem);
 	border-radius: var(--radius-lg);
 	border: 1px solid
-		color-mix(in oklch, var(--color-base-light) 80%, transparent);
-	background-color: white;
+		color-mix(in oklab, var(--color-base-light) 80%, transparent);
+	background-color: var(--color-surface);
 	padding: 0.75rem;
 	text-align: left;
 	font-size: 0.875rem;
@@ -592,7 +608,7 @@ tr[data-widget="TableVisibility"] {
 			flex-direction: column;
 			padding: 0;
 			margin: 0 1rem 0.75rem 1rem;
-			background-color: white;
+			background-color: var(--color-surface);
 			border: 2px solid var(--kind-default);
 			border-radius: 0.375rem;
 			overflow: hidden;
@@ -736,11 +752,13 @@ tr[data-widget="TableVisibility"] {
 	}
 
 	[data-role="table-scroll"][data-overflow-x="true"] {
+		--table-sticky-bg: var(--color-surface);
 		overflow: auto;
 		overscroll-behavior-x: contain;
 		max-height: max(16rem, calc(100dvh - 11rem));
 
 		&.table-scroll-wrapper {
+			--table-sticky-bg: var(--color-canvas);
 			margin-top: 1rem;
 		}
 
@@ -759,12 +777,12 @@ tr[data-widget="TableVisibility"] {
 			position: sticky;
 			top: 0;
 			z-index: 20;
-			background-color: white;
+			background-color: var(--table-sticky-bg);
 
 			& > tr[data-role="column-header"] > th {
-				background-color: white;
+				background-color: var(--table-sticky-bg);
 				border-bottom: 1px solid
-					color-mix(in oklch, var(--color-base-light) 60%, transparent);
+					color-mix(in oklab, var(--color-base-light) 60%, transparent);
 			}
 
 			& > tr[data-role="column-header"] > th[data-column="name"] {
@@ -776,14 +794,14 @@ tr[data-widget="TableVisibility"] {
 
 		& > table > tbody > tr:not(:first-child) > td {
 			border-top: 1px solid
-				color-mix(in oklch, var(--color-base-light) 50%, transparent);
+				color-mix(in oklab, var(--color-base-light) 50%, transparent);
 		}
 
 		& > table > tbody > tr[lp-entity] > td[data-column="name"] {
 			position: sticky;
 			left: 0;
 			z-index: 10;
-			background-color: white;
+			background-color: var(--table-sticky-bg);
 		}
 
 		& > table > tbody > tr[lp-entity].flash > td[data-column="name"] {
@@ -802,8 +820,8 @@ tr[data-widget="TableVisibility"] {
 			> td[data-column="name"] {
 			box-shadow:
 				inset -1px 0 0
-				color-mix(in oklch, var(--color-base-light) 70%, transparent),
-				6px 0 8px -6px rgb(15 23 42 / 0.14);
+				color-mix(in oklab, var(--color-base-light) 70%, transparent),
+				var(--shadow-sticky-col);
 		}
 	}
 }

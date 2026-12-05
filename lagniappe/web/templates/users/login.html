@@ -50,26 +50,40 @@
 {% macro divider(text) %}
   <div class="relative my-6">
     <div class="absolute inset-0 flex items-center">
-      <div class="w-full border-t border-slate-300"></div>
+      <div class="w-full border-t border-base-light/60"></div>
     </div>
     <div class="relative flex justify-center text-sm">
-      <span class="px-2 bg-white text-slate-500">{{ text }}</span>
+      <span class="px-2 bg-surface text-base-medium">{{ text }}</span>
     </div>
   </div>
 {% endmacro %}
 
 {% macro google_signin(id, state=None) %}
   <div class="mb-6">
-    <div class="flex justify-center">
-      <div id="{{ id }}"
-           class="g_id_signin"
-           data-type="standard"
-           data-theme="outline"
-           data-size="large"
-           data-text="signin_with"
-           data-shape="rectangular"
-           {% if state %}data-state="{{ state }}"{% endif %}
-           data-width="280"></div>
+    {# Isolate color-scheme to light so the cross-origin GIS iframe keeps a transparent backdrop in dark mode. #}
+    <div id="{{ id }}"
+         class="flex justify-center [color-scheme:light]"
+         {% if state %}data-state="{{ state }}"{% endif %}>
+      <div class="dark:hidden">
+        <div class="g_id_signin"
+             data-type="standard"
+             data-theme="outline"
+             data-size="large"
+             data-text="signin_with"
+             data-shape="rectangular"
+             {% if state %}data-state="{{ state }}"{% endif %}
+             data-width="280"></div>
+      </div>
+      <div class="hidden dark:block">
+        <div class="g_id_signin"
+             data-type="standard"
+             data-theme="filled_black"
+             data-size="large"
+             data-text="signin_with"
+             data-shape="rectangular"
+             {% if state %}data-state="{{ state }}"{% endif %}
+             data-width="280"></div>
+      </div>
     </div>
   </div>
 {% endmacro %}
@@ -145,7 +159,7 @@
         {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
         <button type="submit"
                 data-role="demo-guest-login"
-                class="w-full rounded-md border border-base-light bg-white px-3 py-2 text-center text-sm font-semibold text-base-dark shadow-sm hover:bg-base-bg focus-visible:outline-2">Explore read-only demo</button>
+                class="w-full rounded-md border border-base-light bg-surface px-3 py-2 text-center text-sm font-semibold text-base-dark shadow-sm hover:bg-base-bg focus-visible:outline-2">Explore read-only demo</button>
       </form>
     {% endif %}
   </div>

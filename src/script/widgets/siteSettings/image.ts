@@ -160,7 +160,7 @@ export class SiteImage extends SiteSetting<ImageEndpoints> {
 				link.target = "_blank";
 				link.rel = "noopener noreferrer";
 				link.className =
-					"flex flex-row items-center gap-2 rounded-md border border-base-light/50 bg-white px-3 py-2 text-sm hover:bg-base-bg transition-colors";
+					"flex flex-row items-center gap-2 rounded-md border border-base-light/50 bg-surface px-3 py-2 text-sm hover:bg-base-bg transition-colors";
 
 				const icon = document.createElement("span");
 				setIcon(icon, "image", "icon-xs text-base-medium");

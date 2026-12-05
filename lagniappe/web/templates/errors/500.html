@@ -5,7 +5,7 @@
 {% endblock title %}
 
 {% block message %}
-  <div class="{% if transient %}text-blue-800{% else %}text-red-600 font-semibold{% endif %}">
+  <div class="{% if transient %}text-page-dark{% else %}text-delete-default font-semibold{% endif %}">
     {{ description }}
   </div>
 {% endblock message %}
@@ -42,7 +42,7 @@
           <span class="{{ styles.error.debug.badge.base }} {{ styles.error.debug.badge.error }}">Traceback</span> Full Traceback
         </summary>
         <div class="{{ styles.error.debug.content }}">
-          <pre class="text-red-700">{{ debug.traceback }}</pre>
+          <pre class="text-delete-default">{{ debug.traceback }}</pre>
         </div>
       </details>
     {% endif %}

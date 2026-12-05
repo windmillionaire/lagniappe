@@ -87,8 +87,14 @@ places where a real user would wonder what happens next.
      --focus "Dashboard usability and E2E coverage" \
      --path / \
      --wait-for "[lp-view][initialized]" \
+     --color-scheme both \
      --login-admin
    ```
+
+   Pass `--color-scheme light` (default), `--color-scheme dark`, or
+   `--color-scheme both` to emulate `prefers-color-scheme` across the selected
+   viewports. When `dark` or `both` is used, screenshot filenames include the
+   color scheme suffix (for example, `home-first-load_desktop_dark.png`).
 
    The command prints a folder such as:
 

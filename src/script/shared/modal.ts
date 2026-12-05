@@ -643,7 +643,7 @@ export class OfflineModal extends Modal {
 		};
 
 		const body = content.appendChild(document.createElement("div"));
-		body.className = "p-6 text-slate-600";
+		body.className = "p-6 text-base-medium";
 		const bodyText = body.appendChild(document.createElement("p"));
 		bodyText.textContent =
 			"You are offline (or the server is starting up). Cached pages remain available, and edits to " +

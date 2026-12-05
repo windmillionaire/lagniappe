@@ -511,7 +511,7 @@ export class FormRevisionModal extends Modal {
 		button.setAttribute("aria-label", `${label} for ${field.label}`);
 		button.dataset.revisionSource = source;
 		button.className =
-			"min-w-0 rounded-md border border-base-light/50 bg-white p-3 text-left transition-colors hover:bg-base-bg aria-checked:bg-kind-bg aria-checked:outline-2 aria-checked:outline-kind-default";
+			"min-w-0 rounded-md border border-base-light/50 bg-surface p-3 text-left transition-colors hover:bg-base-bg aria-checked:bg-kind-bg aria-checked:outline-2 aria-checked:outline-kind-default";
 
 		const heading = button.appendChild(document.createElement("span"));
 		heading.className = "mb-2 block text-xs font-semibold text-base-medium";

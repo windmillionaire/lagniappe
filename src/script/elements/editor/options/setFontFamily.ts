@@ -18,7 +18,7 @@ class FontFamilyPicker {
 
 	_fontToggle(style: string, name: string) {
 		const fontButton = document.createElement("button");
-		fontButton.className = `cursor-pointer rounded bg-slate-200 px-3 py-1.5 text-base transition-transform hover:scale-110 hover:bg-slate-300 data-[active=true]:bg-slate-300 sm:text-sm`;
+		fontButton.className = `cursor-pointer rounded border border-base-light/50 bg-surface px-3 py-1.5 text-base text-base-dark transition-transform hover:scale-110 hover:bg-page-bg data-[active=true]:border-page-default data-[active=true]:bg-page-bg data-[active=true]:text-page-dark sm:text-sm`;
 		fontButton.textContent = name;
 		fontButton.dataset.style = style;
 		fontButton.title = name;

@@ -1,8 +1,11 @@
 <!DOCTYPE html>
-<html class="h-full bg-white" lang="en">
+<html class="h-full bg-canvas" lang="en">
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#11151b">
     <meta name="robots" content="noindex, nofollow">
     <title>AI connections · Lagniappe</title>
     <link rel="icon"
@@ -16,7 +19,7 @@
           crossorigin>
     <link rel="stylesheet" href="/style.css?v={{ CONFIG.BUILD_ID }}">
   </head>
-  <body class="bg-white text-base-dark">
+  <body class="bg-canvas text-base-dark">
     <div class="flex justify-center mt-12 mb-6 sm:mt-24 sm:mb-12">
       <img src="/images/logo-192x192.png?v={{ CONFIG.BUILD_ID }}"
            width="192"
@@ -59,7 +62,7 @@
                     data-kind="user" class="{{ styles.button.submit }}"><span data-role="icon" data-visible="false" aria-hidden="true"></span><span data-role="text">Allow</span></button>
             <button type="submit" name="decision" value="deny"
                     data-kind="user"
-                    class="{{ styles.link.alternate }} w-full rounded-md border border-slate-300 px-3 py-2 text-base-dark hover:bg-slate-50 inline-flex items-center justify-center gap-2"><span data-role="icon" data-visible="false" aria-hidden="true"></span><span data-role="text">Cancel</span></button>
+                    class="{{ styles.link.alternate }} w-full rounded-md border border-base-light px-3 py-2 text-base-dark hover:bg-base-bg inline-flex items-center justify-center gap-2"><span data-role="icon" data-visible="false" aria-hidden="true"></span><span data-role="text">Cancel</span></button>
           </form>
         {% else %}
           <p class="{{ styles.login.guidance }}">Signed in as<br><strong class="break-all text-base-dark">{{ current_user.email }}</strong>.</p>

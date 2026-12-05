@@ -43,7 +43,7 @@
        data-kind="file">
     {% if can_publish or public_context %}{{ file_visibility_settings(file, public_context) }}{% endif %}
     <div data-role="preview-fullscreen-bar"
-         class="hidden shrink-0 items-center justify-between gap-3 border-b border-base-light/50 bg-white px-4 py-2.5 sm:px-6">
+         class="hidden shrink-0 items-center justify-between gap-3 border-b border-base-light/50 bg-surface px-4 py-2.5 sm:px-6">
       <span class="min-w-0 truncate text-sm font-semibold text-base-dark">{{ file.name }}</span>
       <button type="button"
               data-role="preview-expand"
@@ -82,7 +82,7 @@
         <div data-role="pdf-fallback" data-visible="false" class="p-4">
           <a href="{{ file.preview }}"
              data-kind="file"
-             class="inline-flex items-center gap-2 rounded-md border border-kind-light bg-white px-3 py-2 text-sm font-semibold text-kind-default shadow-sm hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default">
+             class="inline-flex items-center gap-2 rounded-md border border-kind-light bg-surface px-3 py-2 text-sm font-semibold text-kind-default shadow-sm hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default">
             {{ render_icon("file") }}
             Open PDF
           </a>

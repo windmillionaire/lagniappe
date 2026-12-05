@@ -40,7 +40,7 @@ class PinVersion {
 		this.target = this.toolbar.element.appendChild(
 			document.createElement("form"),
 		);
-		this.target.className = `mt-4 hidden flex-col gap-4 rounded-md bg-slate-200 p-4 group-data-[open-form="pinVersion"]/toolbar:flex`;
+		this.target.className = `mt-4 hidden flex-col gap-4 rounded-md border border-base-light/50 bg-surface p-4 group-data-[open-form="pinVersion"]/toolbar:flex`;
 		this.target.dataset.option = this.name;
 
 		this.input = primitives.input({

@@ -5,6 +5,7 @@
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="light dark">
     <meta name="theme-color" content="#000000">
     <meta name="description" content="{{ metadata.description }}">
     <meta name="robots" content="{{ metadata.robots }}">
@@ -66,16 +67,16 @@
     <input id="token" type="hidden" value="{{ csrf_token() }}" />
     {{ public_nav({"title": metadata.title, "description": metadata.description, "url": metadata.canonical_url, "kind": "file"}, download_url=download_url) }}
     {% if file.is_artifact %}
-      <main id="main" class="min-h-full pt-16 text-slate-900">
+      <main id="main" class="min-h-full pt-16 text-base-dark">
         <iframe src="{{ content_url }}"
                 sandbox="allow-scripts allow-forms allow-downloads"
                 referrerpolicy="no-referrer"
                 title="{{ metadata.title }}"
-                class="block h-[calc(100dvh-4rem)] w-full border-0"></iframe>
+                class="block h-[calc(100dvh-4rem)] w-full border-0 bg-white [color-scheme:light]"></iframe>
       </main>
     {% else %}
       <main id="main"
-            class="min-h-full pt-16 pb-16 text-slate-900 px-0 sm:px-6 lg:px-8">
+            class="min-h-full pt-16 pb-16 text-base-dark px-0 sm:px-6 lg:px-8">
         <div class="mx-auto max-w-5xl sm:py-6">
           <header class="px-4 py-4 sm:px-0 sm:pt-0 sm:pb-4">
             <h1 class="text-xl font-semibold text-base-dark">{{ metadata.title }}</h1>
@@ -86,7 +87,7 @@
           {% if file.mimetype == 'application/pdf' %}
             <div id="preview"
                  data-kind="file"
-                 class="overflow-hidden border-y border-base-light/50 bg-white sm:rounded-lg sm:border sm:shadow-sm">
+                 class="overflow-hidden border-y border-base-light/50 bg-surface sm:rounded-lg sm:border sm:shadow-sm">
               <div data-widget="PDFPreview"
                    data-visible="true"
                    data-url="{{ content_url }}"
@@ -102,7 +103,7 @@
                 <div data-role="pdf-fallback" data-visible="false" class="p-4">
                   <a href="{{ content_url }}"
                      data-kind="file"
-                     class="inline-flex items-center gap-2 rounded-md border border-kind-light bg-white px-3 py-2 text-sm font-semibold text-kind-default shadow-sm hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default">
+                     class="inline-flex items-center gap-2 rounded-md border border-kind-light bg-surface px-3 py-2 text-sm font-semibold text-kind-default shadow-sm hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default">
                     {{ render_icon("file") }}
                     Open PDF
                   </a>
@@ -110,7 +111,7 @@
               </div>
             </div>
           {% else %}
-            <div class="border-y border-base-light/50 bg-white p-4 sm:rounded-lg sm:border sm:p-6 sm:shadow-sm">
+            <div class="border-y border-base-light/50 bg-surface p-4 sm:rounded-lg sm:border sm:p-6 sm:shadow-sm">
               {% if file.mimetype.startswith('video/') %}
                 <video src="{{ content_url }}"
                        type="{{ file.mimetype }}"

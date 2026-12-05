@@ -279,7 +279,7 @@ export class PDFPreview {
 	_pageControl() {
 		const label = document.createElement("label");
 		label.className =
-			"flex min-h-9 sm:min-h-8 items-center gap-1 rounded-md bg-white px-2 py-1 text-sm font-semibold text-base-default shadow-sm outline outline-base-light/50";
+			"flex min-h-9 sm:min-h-8 items-center gap-1 rounded-md bg-surface px-2 py-1 text-sm font-semibold text-base-default shadow-sm outline outline-base-light/50";
 
 		const screenReaderLabel = document.createElement("span");
 		screenReaderLabel.className = "sr-only";

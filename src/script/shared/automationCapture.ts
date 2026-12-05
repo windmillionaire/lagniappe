@@ -372,7 +372,7 @@ export function openInlineCapture(
 			const emptyNote = document.createElement("p");
 			emptyNote.dataset.role = "location-search-empty";
 			emptyNote.className =
-				"rounded-md border border-base-light/50 bg-white px-2.5 py-2 text-base-medium";
+				"rounded-md border border-base-light/50 bg-surface px-2.5 py-2 text-base-medium";
 			emptyNote.textContent = `No nearby places matched “${activeQuery}”.`;
 			wrapper.appendChild(emptyNote);
 		}
@@ -381,7 +381,7 @@ export function openInlineCapture(
 			const btn = document.createElement("button");
 			btn.type = "button";
 			btn.className =
-				"flex flex-col gap-0.5 rounded-md border border-base-light/50 bg-white px-2.5 py-2 text-left hover:border-base-dark cursor-pointer";
+				"flex flex-col gap-0.5 rounded-md border border-base-light/50 bg-surface px-2.5 py-2 text-left hover:border-base-dark cursor-pointer";
 			const topRow = document.createElement("div");
 			topRow.className = "flex items-center justify-between gap-2 w-full";
 			const left = document.createElement("span");
@@ -413,7 +413,7 @@ export function openInlineCapture(
 			searchToggle.type = "button";
 			searchToggle.dataset.role = "location-search-toggle";
 			searchToggle.className =
-				"flex items-center justify-between gap-2 rounded-md border border-dashed border-base-light bg-white px-2.5 py-2 text-left font-semibold text-base-dark hover:border-base-dark cursor-pointer";
+				"flex items-center justify-between gap-2 rounded-md border border-dashed border-base-light bg-surface px-2.5 py-2 text-left font-semibold text-base-dark hover:border-base-dark cursor-pointer";
 			searchToggle.textContent = "None of these — search nearby";
 			searchToggle.addEventListener("click", () => {
 				renderPlacePicker(places, { showSearch: true });
@@ -432,13 +432,13 @@ export function openInlineCapture(
 			input.placeholder = "Name or type, e.g. market, coffee…";
 			input.setAttribute("aria-label", "Search nearby places");
 			input.className =
-				"min-w-0 flex-1 rounded-md border border-base-light bg-white px-2.5 py-1.5 text-xs text-base-dark focus:border-base-dark focus:outline-none";
+				"min-w-0 flex-1 rounded-md border border-base-light bg-surface px-2.5 py-1.5 text-xs text-base-dark focus:border-base-dark focus:outline-none";
 			const searchBtn = document.createElement("button");
 			searchBtn.type = "submit";
 			searchBtn.dataset.role = "location-search-submit";
 			searchBtn.textContent = "Search";
 			searchBtn.className =
-				"shrink-0 rounded-md bg-base-dark px-3 py-1.5 font-semibold text-white hover:bg-base-dark/90 cursor-pointer disabled:opacity-60";
+				"shrink-0 rounded-md bg-page-solid px-3 py-1.5 font-semibold text-white hover:bg-page-solid-hover cursor-pointer disabled:opacity-60";
 			searchForm.append(input, searchBtn);
 			searchForm.addEventListener("submit", (event) => {
 				event.preventDefault();
@@ -483,7 +483,7 @@ export function openInlineCapture(
 			customPlaceBtn.type = "button";
 			customPlaceBtn.dataset.role = "location-custom-hint";
 			customPlaceBtn.className =
-				"flex items-center justify-between gap-2 rounded-md border border-base-light/50 bg-white px-2.5 py-2 text-left font-semibold text-base-dark hover:border-base-dark cursor-pointer";
+				"flex items-center justify-between gap-2 rounded-md border border-base-light/50 bg-surface px-2.5 py-2 text-left font-semibold text-base-dark hover:border-base-dark cursor-pointer";
 			customPlaceBtn.textContent = `Use “${activeQuery}” at current location`;
 			customPlaceBtn.addEventListener("click", () =>
 				pickPlace({
@@ -499,7 +499,7 @@ export function openInlineCapture(
 		const fallbackBtn = document.createElement("button");
 		fallbackBtn.type = "button";
 		fallbackBtn.className =
-			"flex items-center justify-between gap-2 rounded-md border border-base-light/50 bg-white px-2.5 py-2 text-left text-base-medium hover:border-base-dark cursor-pointer";
+			"flex items-center justify-between gap-2 rounded-md border border-base-light/50 bg-surface px-2.5 py-2 text-left text-base-medium hover:border-base-dark cursor-pointer";
 		fallbackBtn.textContent = `Use coordinates / address (${fallbackAddress})`;
 		fallbackBtn.addEventListener("click", () =>
 			pickPlace({

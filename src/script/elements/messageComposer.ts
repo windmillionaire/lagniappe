@@ -78,7 +78,7 @@ export class MessageComposer {
 			this.confirmation.dataset.role = "message-compose-confirmation";
 			this.confirmation.setAttribute("role", "status");
 			this.confirmation.className =
-				"fixed bottom-4 right-4 z-50 hidden rounded-md bg-user-default px-4 py-3 font-medium text-white shadow-lg";
+				"fixed bottom-4 right-4 z-50 hidden rounded-md bg-user-solid px-4 py-3 font-medium text-white shadow-lg";
 			document.body.appendChild(this.confirmation);
 		}
 		return this;

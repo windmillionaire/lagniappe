@@ -295,7 +295,7 @@
                     aria-hidden="false"
                     aria-busy="true"
                     aria-label="Notifications loading">
-              <div class="size-8 rounded-full bg-white">
+              <div class="size-8 rounded-full bg-surface text-base-dark ring-1 ring-inset ring-nav-border">
                 <span class="grid size-full place-items-center text-base font-bold"
                       data-role="notification-count"
                       aria-hidden="true">...</span>
@@ -320,7 +320,7 @@
        class="fixed top-0 left-0 right-0 z-50 notification-enter">
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-3">
       <div class="bg-note-bg border border-note-dark rounded-md shadow-md p-4">
-        <div class="{{ styles.iconLabel.wrapper }} text-sm text-slate-900">
+        <div class="{{ styles.iconLabel.wrapper }} text-sm text-base-dark">
           {{ render_icon("info", (styles.iconLabel.icon) ~ " icon-lg text-note-default") }}
           <span>{{ message }}</span>
         </div>

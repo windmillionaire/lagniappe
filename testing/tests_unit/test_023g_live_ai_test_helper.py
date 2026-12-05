@@ -359,6 +359,29 @@ class _FakePage(_FakeEmitter):
     def wait_for_timeout(self, ms):
         self.waits.append(ms)
 
+    def expect_event(self, event, *, predicate=None, timeout=None):
+        page = self
+
+        class _EventWaiter:
+            def __init__(self):
+                self.value = None
+
+            def _capture(self, payload):
+                if self.value is None and (predicate is None or predicate(payload)):
+                    self.value = payload
+
+            def __enter__(self):
+                page.on(event, self._capture)
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                page.remove_listener(event, self._capture)
+                if exc_type is None and self.value is None:
+                    raise TimeoutError(f"Timed out waiting for {event}")
+                return False
+
+        return _EventWaiter()
+
 
 @pytest.mark.parametrize("failure,transient", [
     ("net::ERR_FAILED", True),
@@ -378,7 +401,11 @@ def test_submit_live_ai_handles_requestfailed_fast_and_preserves_non_transient_e
     url = f"https://example.test{path}"
 
     def submit():
-        page.emit("requestfailed", SimpleNamespace(method="POST", url=url, failure=failure))
+        req = SimpleNamespace(
+            method="POST", url=url, failure=failure, response=lambda: None
+        )
+        page.emit("request", req)
+        page.emit("requestfailed", req)
         page.emit(
             "console",
             SimpleNamespace(

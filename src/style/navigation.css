@@ -42,8 +42,24 @@ button[data-role="flipper"] {
 	[data-nav="mobile"]
 		[data-flipped="true"]
 		button.tab-icon[data-selected="true"] {
-		background-color: white;
+		background-color: var(--color-surface-raised);
 		box-shadow: var(--shadow-xs);
+	}
+
+	@media (prefers-color-scheme: dark) {
+		[data-nav="mobile"]
+			[data-flipped="true"]
+			button.tab-icon[data-selected="true"] {
+			background-color: color-mix(
+				in oklab,
+				var(--kind-default) 18%,
+				var(--color-surface-raised)
+			);
+			box-shadow:
+				var(--shadow-xs),
+				inset 0 0 0 1px
+				color-mix(in oklab, var(--kind-default) 40%, transparent);
+		}
 	}
 }
 
@@ -214,7 +230,7 @@ nav[data-role="page-header"] [data-role="title"] {
 		width: 1px;
 		height: 1rem;
 		background-color: color-mix(
-			in oklch,
+			in oklab,
 			var(--color-base-medium) 40%,
 			transparent
 		);
@@ -286,7 +302,7 @@ nav[data-role="page-header"] [data-role="title"] {
 			&:hover,
 			&:focus-visible {
 				color: var(--kind-dark);
-				background-color: white;
+				background-color: var(--color-surface-raised);
 				outline-style: solid;
 				outline-color: var(--kind-dark);
 				outline-width: 2px;

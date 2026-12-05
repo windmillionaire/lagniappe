@@ -191,42 +191,27 @@ def run_live_ai(
 
 def _wait_for_live_ai_response(page, *, path, submit, timeout):
     """Wait for the live AI POST response, failing fast if the transport drops."""
-    captured = {"response": None, "requestfailed": None}
+    from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
-    def on_response(response):
-        if (
-            captured["response"] is None
-            and response.request.method == "POST"
-            and urlsplit(response.url).path == path
-        ):
-            captured["response"] = response
+    def matches(request):
+        return request.method == "POST" and urlsplit(request.url).path == path
 
-    def on_requestfailed(request):
-        if (
-            captured["requestfailed"] is None
-            and request.method == "POST"
-            and urlsplit(request.url).path == path
-        ):
-            captured["requestfailed"] = request
-
-    page.on("response", on_response)
-    page.on("requestfailed", on_requestfailed)
     try:
-        submit()
-        deadline = time.monotonic() + (timeout / 1000.0)
-        while captured["response"] is None and captured["requestfailed"] is None:
-            remaining_ms = int((deadline - time.monotonic()) * 1000)
-            if remaining_ms <= 0:
-                return None, None
-            page.wait_for_timeout(min(200, remaining_ms))
-        if captured["requestfailed"] is not None and captured["response"] is None:
-            # Chromium may emit its companion console error slightly after
-            # requestfailed; let it land while the caller's expectation is open.
-            page.wait_for_timeout(200)
-        return captured["response"], captured["requestfailed"]
-    finally:
-        page.remove_listener("response", on_response)
-        page.remove_listener("requestfailed", on_requestfailed)
+        with page.expect_event(
+            "request", predicate=matches, timeout=timeout
+        ) as request_info:
+            submit()
+    except (TimeoutError, PlaywrightTimeoutError):
+        return None, None
+
+    request = request_info.value
+    response = request.response()
+    if response is None:
+        # Chromium may emit its companion console error slightly after
+        # requestfailed; let it land while the caller's expectation is open.
+        page.wait_for_timeout(200)
+        return None, request
+    return response, None
 
 
 def submit_live_ai(user, *, path, submit, results, browser_failures, fallback,

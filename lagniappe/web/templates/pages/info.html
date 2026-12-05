@@ -58,7 +58,7 @@
       {% if can_manage_user %}{{ restrictions.restrict_access(page) }}{% endif %}
     {% endif %}
     <section data-role="user-card"
-             class="rounded-md bg-white shadow-sm outline-2 outline-user-default">
+             class="rounded-md bg-surface shadow-sm outline-2 outline-user-default">
       <header class="flex flex-row items-center justify-between gap-2 rounded-t-md border-b-2 border-user-default px-3 py-1.5 text-lg font-semibold text-user-default">
         <div class="{{ styles.iconLabel.wrapper }}">
           {{ render_icon("user", (styles.iconLabel.icon)) }}
