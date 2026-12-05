@@ -19,6 +19,12 @@ export type UpstreamRetryOutcome =
 	| "recovered"
 	| "service_worker";
 
+export type ConflictKind =
+	| "revision"
+	| "offline_fingerprint"
+	| "generation"
+	| "lock";
+
 interface ResponseMetadata {
 	ok: boolean;
 	status?: number;
@@ -30,6 +36,7 @@ interface ResponseMetadata {
 	modal?: Document | string;
 	redirect?: string;
 	conflict?: boolean;
+	conflict_kind?: ConflictKind;
 	removed?: boolean;
 	unchanged?: true;
 	updated?: boolean;

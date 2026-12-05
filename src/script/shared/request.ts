@@ -76,6 +76,25 @@ const _isEntityRevision = (revision: unknown): revision is EntityRevision =>
 				typeof revision.modified === "string"),
 	);
 
+const _parseEntityRevisions = (headers: Headers): EntityRevision[] => {
+	const revisions = new Map<string, EntityRevision>();
+	const revisionHeader = headers.get(ENTITY_REVISIONS_HEADER);
+	if (revisionHeader) {
+		try {
+			const parsed: unknown = JSON.parse(revisionHeader);
+			if (Array.isArray(parsed)) {
+				for (const revision of parsed) {
+					if (_isEntityRevision(revision))
+						revisions.set(revision.key, revision);
+				}
+			}
+		} catch {
+			// Ignore a malformed optional acknowledgement header.
+		}
+	}
+	return Array.from(revisions.values());
+};
+
 const _formatResponse = async (
 	response: Response,
 	{ acknowledgeEntities = true } = {},
@@ -93,22 +112,7 @@ const _formatResponse = async (
 		? await response.json()
 		: { html: (await response.text()) || "" };
 	const { html, modal, ...data } = json ?? {};
-	const revisions = new Map<string, EntityRevision>();
-	const revisionHeader = response.headers.get(ENTITY_REVISIONS_HEADER);
-	if (revisionHeader) {
-		try {
-			const parsed: unknown = JSON.parse(revisionHeader);
-			if (Array.isArray(parsed)) {
-				for (const revision of parsed) {
-					if (_isEntityRevision(revision))
-						revisions.set(revision.key, revision);
-				}
-			}
-		} catch {
-			// Ignore a malformed optional acknowledgement header.
-		}
-	}
-	const entities = Array.from(revisions.values());
+	const entities = _parseEntityRevisions(response.headers);
 	if (acknowledgeEntities) {
 		for (const entity of entities) {
 			window.dispatchEvent(
@@ -181,11 +185,16 @@ const _formatError = async (
 			if (data.error) {
 				data.error = _friendlyError(data.error, body);
 			}
+			const entities = _parseEntityRevisions(response.headers);
 			// Conflict responses carry the same replacement HTML as successful
 			// form responses, even though their HTTP status is not successful.
 			return {
 				ok: false,
+				...(response.status === 409 && data.status === undefined
+					? { status: 409 }
+					: {}),
 				...data,
+				...(entities.length ? { entities } : {}),
 				...(html !== undefined ? { html: _parseHtml(html) } : {}),
 			};
 		} catch {

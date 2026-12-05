@@ -81,8 +81,13 @@ export class CategoryInfo extends CategoryForm {
 		if (phase === "queued") {
 			this.form?.queued();
 			this.setEntityMetadata();
-		}
-		if (phase === "replayed") {
+		} else if (phase === "conflict") {
+			this._offlineConflict = {
+				record,
+				response: record.conflictResponse,
+			};
+			return this.stageOfflineConflict();
+		} else if (phase === "replayed") {
 			this.form?.success();
 			this.setEntityMetadata();
 		}

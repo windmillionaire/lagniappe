@@ -283,7 +283,9 @@ export class PageInfo extends PageForm {
 			categoriesEl &&
 			(this.readonly || categoriesEl.dataset.readonly !== "true")
 		) {
-			const categoryIds = extractPreloadIds(categoriesEl);
+			const categoryIds = Array.isArray(response?.meta?.categories)
+				? response.meta.categories.filter(Boolean).map(String).sort()
+				: extractPreloadIds(categoriesEl);
 			if (categoryIds.length) fields.category = categoryIds;
 		}
 		const formEl = responseTarget.querySelector<HTMLElement>(
@@ -295,7 +297,12 @@ export class PageInfo extends PageForm {
 				(!(formEl as HTMLButtonElement).disabled &&
 					formEl.dataset.readonly !== "true"))
 		) {
-			const formIds = extractPreloadIds(formEl);
+			const formIds =
+				response?.meta && Object.hasOwn(response.meta, "form")
+					? response.meta.form
+						? [String(response.meta.form)]
+						: []
+					: extractPreloadIds(formEl);
 			if (formIds.length) fields.form = formIds;
 		}
 		const generation =

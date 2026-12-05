@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from flask import Request
     from flask.typing import ResponseReturnValue
     from lagniappe.core.entities import types as models
@@ -491,6 +492,22 @@ def _should_submit_task_form(active, role, task):
     return not (role == "complete-toggle" and task.completed)
 
 
+def _offline_update_notification(task: models.Task) -> models.Notification:
+    notification = Entities.NOTIFICATION.create(
+        {
+            "parent": authenticated_user(),
+            "target": task,
+            "body": "Offline task update synced.",
+        }
+    )
+    Entities.save(notification)
+    return notification
+
+
+def _is_offline_replay(form: Mapping[str, object]) -> bool:
+    return str(form.get("offline", "")).lower() == "true"
+
+
 @tasks.route("<key>/update", methods=["PUT", "GET"])
 @permission(Resource.TASK, Action.EDIT)
 def update(
@@ -502,7 +519,12 @@ def update(
     )
 
     if offline_replay_conflicts(task, request.form):
-        return responses.page_task(task, conflict=True)
+        return responses.page_task(
+            task,
+            conflict=True,
+            conflict_kind="offline_fingerprint",
+            status=409,
+        )
 
     active = request.form.getlist("active")
     role = request.form.get("role")
@@ -557,11 +579,19 @@ def update(
     if autofill_requested:
         try:
             draft = task.preview_form_submission(request, actor=current_user)
+        except exceptions.FormGenerationConflict as error:
+            return deferred_autofill.conflict_response(
+                task, conflict_kind="generation", error=str(error)
+            )
         except exceptions.ValidationError as error:
             return responses.error(str(error))
     elif _should_submit_task_form(active, role, task):
         try:
             task.form_submission(request, actor=current_user)
+        except exceptions.FormGenerationConflict as error:
+            return deferred_autofill.conflict_response(
+                task, conflict_kind="generation", error=str(error)
+            )
         except exceptions.ValidationError as error:
             return responses.error(str(error))
         task.updated = True
@@ -629,6 +659,13 @@ def update(
         return responses.error(str(error))
 
     deferred_autofill.cleanup_staged_uploads(staged_cleanup)
+    if _is_offline_replay(request.form):
+        _offline_update_notification(task)
+        return responses.entity_response(
+            responses.json_response({"ok": True}),
+            task,
+            task.page,
+        )
 
     return responses.page_task(task)
 
@@ -696,11 +733,13 @@ def personal(
     page = kwargs["entity"]
     try:
         create_data = task_data(request, page)
-        task = Entities.TASK.create(create_data)
+        task = Entities.TASK.save_idempotent(
+            create_data,
+            actor=authenticated_user(),
+            offline_id=request.form.get("offline-id"),
+        )
     except exceptions.ValidationError as e:
         return responses.error(str(e))
-
-    task.save()
 
     return _home_task_response(task)
 

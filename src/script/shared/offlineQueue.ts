@@ -127,6 +127,10 @@ interface QueuedResponse {
 	removed?: boolean;
 }
 
+interface ReplayResponseFields {
+	already_running?: boolean;
+}
+
 type QueueMatch =
 	| Partial<OfflineMutationRecord>
 	| ((record: OfflineMutationRecord) => boolean)
@@ -496,6 +500,9 @@ export class OfflineQueue {
 
 	async _replayRecord(record: OfflineMutationRecord): Promise<ReplayResult> {
 		const response = await this._send(record);
+		if (response?.conflict_kind === "lock" || response?.already_running) {
+			return { state: REPLAY_RESULT.BLOCKED };
+		}
 		if (response?.conflict) {
 			if (this._destroyed) return { state: REPLAY_RESULT.BLOCKED };
 			const attemptedFingerprint = record.fingerprint;
@@ -714,13 +721,16 @@ export class OfflineQueue {
 	}
 
 	async _send(record: OfflineMutationRecord) {
-		if (record.method === "DELETE") return request.delete(record.route);
+		if (record.method === "DELETE")
+			return request.delete<ReplayResponseFields>(record.route);
 
 		const data = formDataFromRecord(record);
 		if (record.method === "PUT") {
-			return request.put(record.route, data, { acknowledgeEntities: false });
+			return request.put<ReplayResponseFields>(record.route, data, {
+				acknowledgeEntities: false,
+			});
 		}
-		return request.post(record.route, data);
+		return request.post<ReplayResponseFields>(record.route, data);
 	}
 
 	async _finalize(record: OfflineMutationRecord, response: RequestResult) {

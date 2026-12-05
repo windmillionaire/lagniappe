@@ -117,12 +117,20 @@ export interface FormMigrationNotice {
 	reason: string;
 }
 
+export interface PageInfoMeta {
+	name: string;
+	description: string;
+	form: string | null;
+	categories: string[];
+}
+
 export interface FormRevisionFields {
 	schema: FormSchema | null;
 	submission: FormSubmission | null;
 	form_state: FormReviewState;
 	migration_notice: FormMigrationNotice[] | null;
-	generation: string | null;
+	generation: string | number | null;
+	meta?: PageInfoMeta | null;
 }
 
 export type FormRevisionResponse = RequestResult<FormRevisionFields>;

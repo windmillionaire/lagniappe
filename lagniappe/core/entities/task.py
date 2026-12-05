@@ -2,14 +2,22 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING, Self, TypedDict, cast
 
 from datetime import date, datetime, UTC
+import hashlib
 from uuid import uuid4
 import json
 
 from flask_login import current_user
 from flask import url_for
 
-from ..definitions import Action, Fetch, FetchReason, MutationIntent, MutationIntentType
-from ..exceptions import TaskCompletionError, ValidationError
+from ..definitions import (
+    Action,
+    Fetch,
+    FetchReason,
+    MutationIntent,
+    MutationIntentType,
+    MutationOperation,
+)
+from ..exceptions import MutationConflict, TaskCompletionError, ValidationError
 from ..mixins import AssetMixin, SubmitterMixin
 from ..properties import (
     common_entity,
@@ -22,6 +30,7 @@ from ..properties import (
 from .entity import Entity, EntityProperties
 from . import Entities
 from lagniappe.core.tools.database import get as database_get
+from lagniappe.core.tools.database import utility as database_utility
 from ..tools.tasks import scheduling
 from lagniappe.core.tools.forms.definitions import (
     capture_completed_submission,
@@ -50,6 +59,9 @@ if TYPE_CHECKING:
     from .file import File
     from .user import User
     from .page import Page
+
+
+MAX_OFFLINE_TASK_ID_LENGTH = 128
 
 
 class TaskData(TypedDict, total=False):
@@ -521,11 +533,77 @@ class Task(AssetMixin, SubmitterMixin, Entity):
     @classmethod
     def create(cls, data: TaskData, *, key: Key | None = None) -> Self:
         new_task = cls(key)
-        new_task.kind = cls.entity_kind
+        if (
+            not new_task._testing
+            and not new_task._temporary
+            and new_task.key is not None
+        ):
+            new_task._db = database_utility.create_entity(new_task.key)
+            new_task._db["type"] = cls.entity_kind
+        else:
+            new_task.kind = cls.entity_kind
         new_task.completed = False
 
         new_task.update(data)
         return new_task
+
+    @classmethod
+    def offline_key(cls, page: Page, user: User, offline_id: str) -> Key:
+        """Build a deterministic Datastore key scoped to one queued personal task replay."""
+        cleaned = offline_id.strip()
+        if not cleaned or len(cleaned) > MAX_OFFLINE_TASK_ID_LENGTH:
+            raise ValidationError("Invalid offline request identity.")
+        digest = hashlib.sha256(
+            json.dumps(
+                ["personal", page.urlsafe_key, user.urlsafe_key, cleaned],
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        return database_utility.create_named_key(cls.entity_kind, f"offline-{digest}")
+
+    @classmethod
+    def save_idempotent(
+        cls,
+        data: TaskData,
+        *,
+        actor: User | None = None,
+        offline_id: str | None = None,
+    ) -> Self:
+        """Create and persist a Task, deduplicating replayed offline creates."""
+        from ..mutations import execute_mutation, plan_mutation
+
+        cleaned_id = offline_id.strip() if isinstance(offline_id, str) else ""
+        if not cleaned_id:
+            task = cls.create(data)
+            task.save()
+            return task
+
+        page = data.get("page")
+        resolved_actor = actor or current_context_user()
+        if not page or not resolved_actor:
+            raise ValueError("offline tasks require a page and actor")
+
+        task_key = cls.offline_key(page, resolved_actor, cleaned_id)
+        existing = Entities.fetch_one(
+            task_key,
+            request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
+        )
+        if isinstance(existing, cls) and existing.properties.page.key == page.key:
+            return existing
+
+        task = cls.create(data, key=task_key)
+        plan = plan_mutation(MutationOperation.SAVE, task)
+        try:
+            execute_mutation(plan, guards=[(task_key, None)])
+        except MutationConflict:
+            existing = Entities.fetch_one(
+                task_key,
+                request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
+            )
+            if isinstance(existing, cls) and existing.properties.page.key == page.key:
+                return existing
+            raise
+        return task
 
     def _update_tracking(self, tracking: ModelTask | Project | None) -> None:
         if tracking and tracking.kind == "model":
@@ -605,7 +683,6 @@ class Task(AssetMixin, SubmitterMixin, Entity):
             or actor.key == recipient.key
         ):
             return
-        import hashlib
 
         revision = int(cast(int, self.db.get("assignment_revision") or 0))
         identity = hashlib.sha256(

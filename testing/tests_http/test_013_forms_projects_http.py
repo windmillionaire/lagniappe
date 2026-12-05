@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from bs4 import BeautifulSoup
-from flask import session
+from flask import jsonify, session
 from flask_wtf.csrf import generate_csrf
 from google.cloud import datastore
 import pytest
@@ -727,9 +727,15 @@ def test_direct_stale_generation_write_is_rejected_after_migration(
         deferred_autofill, "staged_upload_for_update", lambda *_a, **_kw: (None, ())
     )
     monkeypatch.setattr(deferred_autofill, "cleanup_staged_uploads", lambda *_a, **_kw: None)
+    page_task_calls: list[dict[str, object]] = []
+
+    def stub_page_task(target, **kw):
+        page_task_calls.append(kw)
+        return jsonify({"target": target.urlsafe_key, **kw}), 200
+
     monkeypatch.setattr(
         "lagniappe.web.responses.page_task",
-        lambda target, **_kw: (f"updated:{target.urlsafe_key}", 200),
+        stub_page_task,
     )
 
     [(client, csrf)] = _make_clients(monkeypatch, admin)
@@ -746,9 +752,18 @@ def test_direct_stale_generation_write_is_rejected_after_migration(
         },
         headers=csrf,
     )
-    assert stale.status_code == 422
-    assert stale.headers["Content-Type"].startswith("text/plain")
-    assert "The form fields changed. Your answers were not saved." in stale.get_data(as_text=True)
+    assert stale.status_code == 409
+    stale_payload = stale.get_json()
+    assert stale_payload["conflict"] is True
+    assert stale_payload["conflict_kind"] == "generation"
+    assert "The form fields changed. Your answers were not saved." in stale_payload["error"]
+    assert page_task_calls == [
+        {
+            "conflict": True,
+            "conflict_kind": "generation",
+            "error": "The form fields changed. Your answers were not saved. Review the updated form before trying again.",
+        }
+    ]
     assert dict(task.db) == before
     assert saves == []
 

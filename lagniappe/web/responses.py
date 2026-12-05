@@ -276,7 +276,9 @@ def document_image(url: str | None) -> tuple[Response, int]:
 # --- Task Responses ---
 
 
-def page_task(task: models.Task, **extra: object) -> tuple[Response, int]:
+def page_task(
+    task: models.Task, *, status: int = 200, **extra: object
+) -> tuple[Response, int]:
     from lagniappe.web.deferred_autofill import form_state
     submission = task.properties.submission.form_value
     template = get_template_attribute("pages/tasks.html", "task")
@@ -288,12 +290,14 @@ def page_task(task: models.Task, **extra: object) -> tuple[Response, int]:
                     "html": template(task, task.page),
                     "schema": schema,
                     "submission": submission,
+                    "generation": task.generation,
+                    "migration_notice": [] if task.completed else task.migration_notice,
                     "schema_error": task.submission_schema_error,
                     "form_state": form_state(task),
                     **extra,
                 }
             ),
-            200,
+            status,
         ),
         task,
         task.page,
@@ -456,11 +460,35 @@ def new_file_upload(
     return "".join(template(uploaded, page) for uploaded in files), 200
 
 
-def page_info(page: models.Page, **extra: object) -> tuple[Response, int]:
+def page_info(
+    page: models.Page, *, status: int = 200, **extra: object
+) -> tuple[Response, int]:
     from lagniappe.web.deferred_autofill import form_state
     template = get_template_attribute("pages/info.html", "info_form")
     schema = page.submission_schema if page.form else None
     submission = page.properties.submission.form_value if page.form else None
+    category_preload = (
+        page.properties.categories.column_value
+        if page.allowed(Action.VIEW)
+        else []
+    )
+    form_preload = (
+        page.properties.form.column_value
+        if page.form and Resource.FORMS.allowed(Action.VIEW)
+        else None
+    )
+    meta = {
+        "name": page.name,
+        "description": page.description or "",
+        "form": form_preload.get("id") if isinstance(form_preload, dict) else None,
+        "categories": sorted(
+            item_id
+            for item in (category_preload or ())
+            if isinstance(item, dict)
+            and isinstance(item_id := item.get("id"), str)
+            and item_id
+        ),
+    }
     return entity_response(
         (
             jsonify(
@@ -468,11 +496,14 @@ def page_info(page: models.Page, **extra: object) -> tuple[Response, int]:
                     "html": template(page),
                     "schema": schema,
                     "submission": submission,
+                    "generation": page.generation,
+                    "migration_notice": page.migration_notice,
+                    "meta": meta,
                     "form_state": form_state(page),
                     **extra,
                 }
             ),
-            200,
+            status,
         ),
         page,
     )
@@ -480,8 +511,6 @@ def page_info(page: models.Page, **extra: object) -> tuple[Response, int]:
 
 def user_settings(page: models.Page) -> tuple[Response, int]:
     template = get_template_attribute("pages/info.html", "user_settings")
-    schema = page.submission_schema if page.form else None
-    submission = page.properties.submission.form_value if page.form else None
     is_own_page = current_user.page.key == page.key
     is_owner_viewer = current_user.is_owner
     is_admin_viewer = current_user.is_admin
@@ -497,8 +526,6 @@ def user_settings(page: models.Page) -> tuple[Response, int]:
                         is_owner_viewer and is_own_page,
                         Resource.USER.allowed(Action.PERMISSIONS),
                     ),
-                    "schema": schema,
-                    "submission": submission,
                 }
             ),
             200,
@@ -536,6 +563,27 @@ def page_image(page: models.Page) -> tuple[str, int]:
 def category_info(category: models.Category) -> tuple[str, int]:
     template = get_template_attribute("categories/tools.html", "category_info")
     return entity_response((template(category), 200), category)
+
+
+def category_info_conflict(
+    category: models.Category,
+    *,
+    conflict_kind: str = "offline_fingerprint",
+) -> tuple[Response, int]:
+    template = get_template_attribute("categories/tools.html", "category_info")
+    return entity_response(
+        (
+            jsonify(
+                {
+                    "conflict": True,
+                    "conflict_kind": conflict_kind,
+                    "html": template(category),
+                }
+            ),
+            409,
+        ),
+        category,
+    )
 
 
 # --- Project Responses ---

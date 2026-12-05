@@ -82,6 +82,13 @@ function isSubmitter(
 	);
 }
 
+function isLockConflict(response: SubmissionResponse | undefined): boolean {
+	return Boolean(
+		response &&
+			(response.conflict_kind === "lock" || response.already_running === true),
+	);
+}
+
 function isSubmitTarget(target: EventTarget | null): target is Element {
 	return Boolean(
 		target && "closest" in target && typeof target.closest === "function",
@@ -262,7 +269,7 @@ export class SubmissionManager {
 		component: ViewComponent,
 	): response is SubmissionResponse {
 		if (!response) return false;
-		if (response.already_running) {
+		if (isLockConflict(response)) {
 			const widget = getSubmissionWidget(component);
 			if (isRevisionWidget(widget)) {
 				widget.lockDeferredOperation?.({
@@ -352,6 +359,10 @@ export class SubmissionManager {
 				});
 			}
 			this._clearActiveSubmitter();
+			return;
+		}
+		if (isLockConflict(response)) {
+			this.successfulResponse(response, component);
 			return;
 		}
 		if (response?.conflict) {
@@ -502,7 +513,7 @@ export class SubmissionManager {
 		component: ViewComponent,
 	) {
 		const widget = getSubmissionWidget(component);
-		if (response.scope === "form-autofill" && !response.already_running) {
+		if (response.scope === "form-autofill" && !isLockConflict(response)) {
 			const form = widget?.form;
 			const subform = form?._subForm;
 			if (subform) {

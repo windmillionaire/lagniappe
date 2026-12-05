@@ -301,7 +301,6 @@
         data-form-state='{{ review_state|tojson }}'
         {% if review_state.operation %}
           data-operation="{{ review_state.operation.key }}" data-operation-revision="{{ review_state.operation.revision }}"
-          data-operation-bootstrap='{{ review_state.operation|tojson }}'
           data-operation-scope="{{ review_state.operation.scope|default('form-autofill') }}"
           {% if review_state.operation.blocks_edit %}data-deferred-lock="form"{% endif %}
         {% endif %}

@@ -149,13 +149,27 @@ function operationNodeVisible(node: DeferredOperationNode) {
 	return rects ? rects.length > 0 : true;
 }
 
+function parseFormStateOperation(
+	node: DeferredOperationNode,
+): FormReviewOperation | null {
+	const raw = node.dataset.formState;
+	if (!raw) return null;
+	try {
+		const parsed = JSON.parse(raw) as FormReviewState | null;
+		return parsed && typeof parsed === "object"
+			? (parsed.operation ?? null)
+			: null;
+	} catch {
+		return null;
+	}
+}
+
 function completedAutofillInMarkup(
 	node: DeferredOperationNode,
 	status: FormReviewOperation | null,
 ) {
 	if (
 		node.dataset.widget !== "TaskForm" ||
-		!node.dataset.operationBootstrap ||
 		!node.dataset.formState ||
 		status?.type !== "autofill" ||
 		!status.terminal
@@ -423,26 +437,49 @@ export class DeferredOperationManager {
 			const key = node.dataset.operation;
 			if (!key) continue;
 			const revision = operationRevision(node.dataset.operationRevision);
-			const status: FormReviewOperation | null = node.dataset.operationBootstrap
-				? JSON.parse(node.dataset.operationBootstrap)
-				: node.dataset.operationStatus
-					? {
-							key,
-							revision,
-							status: node.dataset.operationStatus,
-							phase: node.dataset.operationPhase || "unknown",
-							phase_label: node.dataset.operationPhaseLabel || "Working",
-							elapsed_seconds: Number(node.dataset.operationElapsed) || 0,
-							recovering: node.dataset.operationRecovering === "true",
-							terminal: node.dataset.operationTerminal === "true",
-							...(node.dataset.operationError
-								? { error: node.dataset.operationError }
-								: {}),
-						}
-					: null;
+			const parsedFormStateOp = parseFormStateOperation(node);
+			const formStateOp =
+				parsedFormStateOp?.key === key ? parsedFormStateOp : null;
+			const liveStatus: FormReviewOperation | null = node.dataset
+				.operationStatus
+				? {
+						key,
+						...(revision !== undefined ? { revision } : {}),
+						status: node.dataset.operationStatus,
+						phase: node.dataset.operationPhase || "unknown",
+						phase_label: node.dataset.operationPhaseLabel || "Working",
+						elapsed_seconds: Number(node.dataset.operationElapsed) || 0,
+						recovering: node.dataset.operationRecovering === "true",
+						terminal: node.dataset.operationTerminal === "true",
+						...(node.dataset.operationError
+							? { error: node.dataset.operationError }
+							: {}),
+					}
+				: null;
+			const formStateRevision = formStateOp
+				? operationRevision(formStateOp.revision)
+				: undefined;
+			let status: FormReviewOperation | null = null;
+			if (liveStatus) {
+				if (formStateOp) {
+					if (
+						isInteger(formStateRevision) &&
+						(!isInteger(revision) || formStateRevision > revision)
+					) {
+						status = formStateOp;
+					} else {
+						status = { ...formStateOp, ...liveStatus };
+						if (!node.dataset.operationError) delete status.error;
+					}
+				} else {
+					status = liveStatus;
+				}
+			} else if (formStateOp) {
+				status = formStateOp;
+			}
 			if (!this._shouldScan(node, status, root)) continue;
 			const tracked = this.track(key, {
-				revision,
+				revision: status?.revision ?? revision,
 				node,
 				immediate: false,
 				status,
@@ -728,7 +765,6 @@ export class DeferredOperationManager {
 		elapsedSeconds: number = status.elapsed_seconds ?? 0,
 	) {
 		for (const node of operationNodes(status.key)) {
-			delete node.dataset.operationBootstrap;
 			node.dataset.operationRevision = String(status.revision);
 			node.dataset.operationStatus = status.status || "unknown";
 			node.dataset.operationPhase = status.phase || "unknown";

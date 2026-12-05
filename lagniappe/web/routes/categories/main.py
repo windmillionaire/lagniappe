@@ -19,6 +19,7 @@ from lagniappe.core import exceptions
 from lagniappe.core.tools import filters
 from lagniappe.core.tools.ai import category as ai_category
 from lagniappe.core.tools.auth.references import SubmittedReferenceResolver
+from lagniappe.core.tools.polling.forms import offline_replay_conflicts
 from lagniappe.core.definitions import (
     AI,
     Action,
@@ -98,6 +99,9 @@ def update(
     key: str, **kwargs: Unpack[EntityContext[models.Category]]
 ) -> ResponseReturnValue:
     category = kwargs["entity"]
+
+    if offline_replay_conflicts(category, request.form):
+        return responses.category_info_conflict(category)
 
     try:
         category.update(_category_data(request.form, category=category))

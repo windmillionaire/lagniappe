@@ -448,7 +448,6 @@ export class FormWidget extends Widget<
 			if (isFormChange) target.dataset.deferredLock = "form";
 			else delete target.dataset.deferredLock;
 			if (descriptor.status && typeof descriptor.status === "object") {
-				target.dataset.operationBootstrap = JSON.stringify(descriptor.status);
 				if (target.dataset.formState) {
 					const state: FormReviewState = JSON.parse(target.dataset.formState);
 					state.operation = descriptor.status;
@@ -1629,11 +1628,17 @@ export class FormWidget extends Widget<
 		}
 
 		const generation =
-			ownsRendererState && Object.hasOwn(response, "generation")
+			ownsRendererState &&
+			Object.hasOwn(response, "generation") &&
+			response.generation !== null &&
+			response.generation !== undefined
 				? String(response.generation)
 				: null;
 		const migrationNoticeJson =
-			ownsRendererState && Object.hasOwn(response, "migration_notice")
+			ownsRendererState &&
+			Object.hasOwn(response, "migration_notice") &&
+			response.migration_notice !== null &&
+			response.migration_notice !== undefined
 				? JSON.stringify(response.migration_notice)
 				: null;
 
@@ -1653,7 +1658,6 @@ export class FormWidget extends Widget<
 				nextTarget.dataset.operationScope = operationToLock.scope || "";
 				if (isFormChange) nextTarget.dataset.deferredLock = "form";
 				else delete nextTarget.dataset.deferredLock;
-				nextTarget.dataset.operationBootstrap = JSON.stringify(operationToLock);
 			}
 			if (generation !== null) {
 				nextTarget.dataset.formGeneration = generation;

@@ -195,42 +195,47 @@ def test_offline_submission_conflict_keeps_queue_until_choice(get_admin, get_use
 
         info = page.info_form
         _fill_form_element(info, "[id^='sync-text-renderer-']", queued_value)
-        with browser_failures.expect_offline(owner, max_ping_count=3):
-            owner.offline = True
-            expect(owner.locate(OFFLINE_INDICATOR)).to_be_visible()
-            _main_submit(info).click()
-            expect(_main_submit(info)).to_contain_text("Queued Sync")
+        with browser_failures.expect_http_error(
+            owner, status=409, path=f"/pages/{page.key}/update"
+        ):
+            with browser_failures.expect_offline(owner, max_ping_count=3):
+                owner.offline = True
+                expect(owner.locate(OFFLINE_INDICATOR)).to_be_visible()
+                _main_submit(info).click()
+                expect(_main_submit(info)).to_contain_text("Queued Sync")
+                wait_for_offline_mutations(owner, record_id=mutation_id, exact=1)
+
+                collaborator.page.goto(page.url)
+                expect(collaborator.locate("[lp-view]")).to_have_attribute("initialized", "")
+                collaborator_info = collaborator.locate(Page.INFO_FORM)
+                expect(collaborator_info).to_have_attribute("rendered", "")
+                _fill_form_element(
+                    collaborator_info,
+                    "[id^='sync-text-renderer-']",
+                    saved_value,
+                )
+                with expect_successful_response(
+                    collaborator.page,
+                    method="PUT",
+                    path=f"/pages/{page.key}/update",
+                    entity_key=page.key,
+                ):
+                    _main_submit(collaborator_info).click()
+                expect(collaborator_info.locator("input[name='sync-text']")).to_have_value(
+                    saved_value
+                )
+
+                with owner.page.expect_response("**/pages/*/update", timeout=15000) as replay:
+                    owner.offline = False
+            assert replay.value.status == 409
+            assert replay.value.json()["conflict_kind"] == "offline_fingerprint"
+
+            marker = info.locator("[lp-edited-marker]")
+            expect(marker).to_be_visible()
+            expect(marker.locator("[data-role='edited-message']")).to_contain_text(
+                "Another user has edited this form"
+            )
             wait_for_offline_mutations(owner, record_id=mutation_id, exact=1)
-
-            collaborator.page.goto(page.url)
-            expect(collaborator.locate("[lp-view]")).to_have_attribute("initialized", "")
-            collaborator_info = collaborator.locate(Page.INFO_FORM)
-            expect(collaborator_info).to_have_attribute("rendered", "")
-            _fill_form_element(
-                collaborator_info,
-                "[id^='sync-text-renderer-']",
-                saved_value,
-            )
-            with expect_successful_response(
-                collaborator.page,
-                method="PUT",
-                path=f"/pages/{page.key}/update",
-                entity_key=page.key,
-            ):
-                _main_submit(collaborator_info).click()
-            expect(collaborator_info.locator("input[name='sync-text']")).to_have_value(
-                saved_value
-            )
-
-            with owner.page.expect_response("**/pages/*/update", timeout=15000):
-                owner.offline = False
-
-        marker = info.locator("[lp-edited-marker]")
-        expect(marker).to_be_visible()
-        expect(marker.locator("[data-role='edited-message']")).to_contain_text(
-            "Another user has edited this form"
-        )
-        wait_for_offline_mutations(owner, record_id=mutation_id, exact=1)
 
         # Verify Close button, Escape, and backdrop dismissal all close FormRevisionModal,
         # return focus to the review trigger, and preserve the unapplied draft/marker/queue.
@@ -253,11 +258,16 @@ def test_offline_submission_conflict_keeps_queue_until_choice(get_admin, get_use
             expect(info.locator("input[name='sync-text']")).to_have_value(queued_value)
             wait_for_offline_mutations(owner, record_id=mutation_id, exact=1)
 
-        with owner.page.expect_response("**/pages/*/update", timeout=15000):
-            page = page.reload()
-        wait_for_offline_mutations(owner, record_id=mutation_id, exact=1)
-        marker = page.info_form.locator("[lp-edited-marker]")
-        expect(marker).to_be_visible()
+        with browser_failures.expect_http_error(
+            owner, status=409, path=f"/pages/{page.key}/update"
+        ):
+            with owner.page.expect_response("**/pages/*/update", timeout=15000) as reload_replay:
+                page = page.reload()
+            assert reload_replay.value.status == 409
+            assert reload_replay.value.json()["conflict_kind"] == "offline_fingerprint"
+            wait_for_offline_mutations(owner, record_id=mutation_id, exact=1)
+            marker = page.info_form.locator("[lp-edited-marker]")
+            expect(marker).to_be_visible()
         marker.locator("[data-role='edited-reset']").click()
         modal = Modal(owner.page).element
         expect(modal).to_be_visible()

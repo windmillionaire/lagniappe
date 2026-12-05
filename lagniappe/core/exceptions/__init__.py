@@ -38,6 +38,10 @@ class MutationConflict(ValidationError):
     """A compare-and-set rejected a stale mutation before durable writes."""
 
 
+class FormGenerationConflict(ValidationError):
+    """Raised when a submitted form-generation does not match the current form definition."""
+
+
 class AIException(Exception):
     """Raised when AI generation fails or returns invalid output."""
 
@@ -175,6 +179,7 @@ __all__ = [
     "AIException",
     "AIQuotaError",
     "DeploymentSettingsError",
+    "FormGenerationConflict",
     "NetworkError",
     "MutationConflict",
     "PropertyError",

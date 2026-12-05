@@ -2216,3 +2216,134 @@ test("test_form_revision_modal_renders_readonly_fields_with_standalone_renderer_
 		root.remove();
 	}
 });
+
+test("test_page_info_extract_remote_fields_prefers_meta_and_falls_back_to_dom", async (t) => {
+	setupBrowser(t);
+	const [{ PageInfo }, { CategoryInfo }] = await Promise.all([
+		import("../../src/script/widgets/pageInfo.ts"),
+		import("../../src/script/widgets/category.ts"),
+	]);
+
+	const initialHtml = pageInfoHtml({
+		generation: "3",
+		categories: [{ id: "cat-dom", name: "DOM Cat", kind: "category" }],
+		formPreload: { id: "form-dom", name: "DOM Form", kind: "form" },
+	});
+	const { root, form } = mountForm(initialHtml);
+	const widget = new PageInfo({
+		target: form,
+		name: "PageInfo",
+		kind: "page",
+		key: "page-meta-1",
+		readonly: false,
+		component: { readonly: false, elt: root, kind: "page", key: "page-meta-1" },
+		view: { elt: document.body, kind: "page", key: "page-meta-1" },
+	});
+	await widget.init();
+
+	try {
+		const responseDoc = parseDoc(initialHtml);
+		const responseTarget = responseDoc.querySelector(
+			"[data-widget='PageInfo']",
+		);
+		assert.ok(responseTarget);
+
+		// When response.meta is provided, prefer meta.categories and meta.form over DOM preload.
+		assert.deepEqual(
+			widget.extractRemoteFields(responseTarget, {
+				ok: true,
+				generation: 5,
+				meta: {
+					name: "Meta Page",
+					description: "Meta Description",
+					form: "form-meta",
+					categories: ["cat-z", "cat-a"],
+				},
+			}),
+			{
+				category: ["cat-a", "cat-z"],
+				form: ["form-meta"],
+				"form-generation": ["5"],
+			},
+		);
+
+		// Explicit meta.form: null clears form even when DOM preload has a form.
+		assert.deepEqual(
+			widget.extractRemoteFields(responseTarget, {
+				ok: true,
+				generation: "4",
+				meta: {
+					name: "Meta Page",
+					description: "",
+					form: null,
+					categories: [],
+				},
+			}),
+			{
+				"form-generation": ["4"],
+			},
+		);
+
+		// When response.meta is omitted, fall back to DOM preload attributes.
+		assert.deepEqual(widget.extractRemoteFields(responseTarget, { ok: true }), {
+			category: ["cat-dom"],
+			form: ["form-dom"],
+			"form-generation": ["3"],
+		});
+	} finally {
+		widget.destroy();
+		root.remove();
+	}
+
+	// CategoryInfo stages offline conflicts like PageInfo and TaskForm.
+	const catHtml = categoryInfoHtml();
+	const catMount = mountForm(catHtml);
+	const staged = [];
+	const catWidget = new CategoryInfo({
+		target: catMount.form,
+		name: "CategoryInfo",
+		kind: "category",
+		key: "cat-offline-1",
+		readonly: false,
+		component: {
+			readonly: false,
+			elt: catMount.root,
+			kind: "category",
+			key: "cat-offline-1",
+		},
+		view: {
+			elt: document.body,
+			kind: "category",
+			key: "cat-offline-1",
+			EditWatcher: {
+				async stageConflict(targetWidget, conflict) {
+					staged.push({ targetWidget, conflict });
+					return true;
+				},
+			},
+		},
+	});
+	await catWidget.init();
+	try {
+		const conflictResponse = {
+			ok: false,
+			status: 409,
+			conflict: true,
+			conflict_kind: "offline_fingerprint",
+		};
+		const record = {
+			id: "update:category:cat-offline-1",
+			kind: "category",
+			target_key: "cat-offline-1",
+			conflictResponse,
+		};
+		await catWidget.handleOfflineQueue({ phase: "conflict", record });
+		assert.equal(staged.length, 1);
+		assert.equal(staged[0].targetWidget, catWidget);
+		assert.equal(staged[0].conflict.record, record);
+		assert.equal(staged[0].conflict.response, conflictResponse);
+	} finally {
+		catWidget.destroy();
+		catMount.root.remove();
+	}
+});

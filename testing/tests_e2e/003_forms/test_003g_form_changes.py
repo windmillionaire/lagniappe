@@ -426,41 +426,57 @@ def test_offline_submission_survives_schema_migration_until_review(
     mutation_id = f"update:task:{task.key}"
     try:
         # Reconnect probes keep pinging while the other browser saves the form.
-        with browser_failures.expect_offline(owner, max_ping_count=12):
-            owner.offline = True
-            expect(owner.locate("[data-role='offline']")).to_be_visible()
-            submit.click()
-            expect(submit).to_contain_text("Queued Sync")
+        with browser_failures.expect_http_error(
+            owner, status=409, path=f"/tasks/{task.key}/update"
+        ):
+            with browser_failures.expect_offline(owner, max_ping_count=12):
+                owner.offline = True
+                expect(owner.locate("[data-role='offline']")).to_be_visible()
+                submit.click()
+                expect(submit).to_contain_text("Queued Sync")
+                wait_for_offline_mutations(owner, record_id=mutation_id, exact=1)
+
+                form.user = editor
+                builder = form.builder
+                builder.select_field(quantity)
+                builder.settings.get_by_role("button", name="Replace or Delete", exact=True).click()
+                Select(builder.condition.locator("[data-combobox-id]")).select_by_name("Number")
+                builder.condition.get_by_role("button", name="Convert", exact=True).click()
+                with expect_successful_response(
+                    editor.page, method="PUT", path=f"/forms/{form.key}/update", timeout=60000,
+                ):
+                    editor.locate(builder.SAVE_BUTTON).click()
+                expect(editor.locate("[data-role='form-change-status']")).to_be_hidden(timeout=30000)
+                expected = {"notes": "Keep this too", "quantity": 9}
+                assert Entities.fetch_one(task.key, request=Fetch.root()).properties.submission.value == expected
+
+                with owner.page.expect_response(
+                    lambda response: response.request.method == "PUT"
+                    and response.url.endswith(f"/tasks/{task.key}/update"),
+                    timeout=30000,
+                ) as replay:
+                    owner.offline = False
+            assert replay.value.status == 409
+            replay_payload = replay.value.json()
+            assert replay_payload["conflict"] is True
+            assert replay_payload["conflict_kind"] == "offline_fingerprint"
+            marker = task_form.locator("[lp-edited-marker]")
+            expect(marker).to_be_visible()
             wait_for_offline_mutations(owner, record_id=mutation_id, exact=1)
-
-            form.user = editor
-            builder = form.builder
-            builder.select_field(quantity)
-            builder.settings.get_by_role("button", name="Replace or Delete", exact=True).click()
-            Select(builder.condition.locator("[data-combobox-id]")).select_by_name("Number")
-            builder.condition.get_by_role("button", name="Convert", exact=True).click()
-            with expect_successful_response(
-                editor.page, method="PUT", path=f"/forms/{form.key}/update", timeout=60000,
+            expect(field.locator("input")).to_have_value("unfinished")
+        with browser_failures.expect_http_error(
+            owner, status=409, path=f"/tasks/{task.key}/update"
+        ):
+            with owner.page.expect_response(
+                lambda response: response.request.method == "PUT"
+                and response.url.endswith(f"/tasks/{task.key}/update"),
+                timeout=30000,
             ):
-                editor.locate(builder.SAVE_BUTTON).click()
-            expect(editor.locate("[data-role='form-change-status']")).to_be_hidden(timeout=30000)
-            expected = {"notes": "Keep this too", "quantity": 9}
-            assert Entities.fetch_one(task.key, request=Fetch.root()).properties.submission.value == expected
-
-            with expect_successful_response(
-                owner.page, method="PUT", path=f"/tasks/{task.key}/update", timeout=30000,
-            ) as replay:
-                owner.offline = False
-        assert replay.value.json()["conflict"] is True
-        marker = task_form.locator("[lp-edited-marker]")
-        expect(marker).to_be_visible()
-        wait_for_offline_mutations(owner, record_id=mutation_id, exact=1)
-        expect(field.locator("input")).to_have_value("unfinished")
-        owner.page.reload()
-        task_form = task.task_form
-        marker = task_form.locator("[lp-edited-marker]")
-        expect(marker.get_by_role("button", name="Review values", exact=True)).to_be_visible()
-        wait_for_offline_mutations(owner, record_id=mutation_id, exact=1)
+                owner.page.reload()
+            task_form = task.task_form
+            marker = task_form.locator("[lp-edited-marker]")
+            expect(marker.get_by_role("button", name="Review values", exact=True)).to_be_visible()
+            wait_for_offline_mutations(owner, record_id=mutation_id, exact=1)
         marker.get_by_role("button", name="Review values", exact=True).click()
         modal = Modal(owner.page).element
         expect(modal).to_be_visible()

@@ -338,32 +338,32 @@ test("test_deferred_operation_manager_reconciles_server_rendered_terminal_status
 
 test("test_cold_task_operations_wait_for_activation_and_completed_reviews_need_no_poll", async (t) => {
 	createBrowser(t);
-	const running = operationNode("task-running").node;
-	running.dataset.widget = "TaskForm";
-	running.dataset.operationRevision = "2";
-	running.dataset.operationBootstrap = JSON.stringify({
+	const runningOp = {
 		key: "task-running",
 		revision: 2,
 		type: "autofill",
 		status: "running",
 		terminal: false,
-	});
+	};
+	const running = operationNode("task-running").node;
+	running.dataset.widget = "TaskForm";
+	running.dataset.operationRevision = "2";
 	running.dataset.formState = JSON.stringify({
-		operation: JSON.parse(running.dataset.operationBootstrap),
+		operation: runningOp,
 		reviews: [],
 	});
-	const complete = operationNode("task-complete").node;
-	complete.dataset.widget = "TaskForm";
-	complete.dataset.operationRevision = "7";
-	complete.dataset.operationBootstrap = JSON.stringify({
+	const completeOp = {
 		key: "task-complete",
 		revision: 7,
 		type: "autofill",
 		status: "succeeded",
 		terminal: true,
-	});
+	};
+	const complete = operationNode("task-complete").node;
+	complete.dataset.widget = "TaskForm";
+	complete.dataset.operationRevision = "7";
 	complete.dataset.formState = JSON.stringify({
-		operation: JSON.parse(complete.dataset.operationBootstrap),
+		operation: completeOp,
 		reviews: [{ operation: "task-complete" }],
 	});
 	const subscriptions = new Map();
@@ -388,11 +388,34 @@ test("test_cold_task_operations_wait_for_activation_and_completed_reviews_need_n
 	manager.resumeTaskForm(running);
 	assert.equal(subscriptions.has("operation:task-running"), true);
 	assert.deepEqual(triggers, ["operation:task-running"]);
+	assert.equal(
+		manager.operations.get("task-running")?.status?.type,
+		"autofill",
+	);
 	manager.suspendTaskForm(running);
 	assert.equal(subscriptions.size, 0);
 	assert.equal(manager.operations.size, 0);
 	manager.resumeTaskForm(running);
 	assert.equal(subscriptions.has("operation:task-running"), true);
+
+	// After _render() advances live data-operation-* attributes, a rescan
+	// merges live progress over formState.operation while keeping static metadata.
+	await manager.receive({
+		key: "task-running",
+		revision: 4,
+		type: "autofill",
+		status: "running",
+		phase: "generating",
+		phase_label: "Generating",
+		elapsed_seconds: 15,
+		terminal: false,
+	});
+	manager.suspendTaskForm(running);
+	manager.resumeTaskForm(running);
+	const merged = manager.operations.get("task-running")?.status;
+	assert.equal(merged?.revision, 4);
+	assert.equal(merged?.type, "autofill");
+	assert.equal(merged?.phase_label, "Generating");
 
 	// The server-rendered review is already authoritative; it needs no
 	// operation poll or task-form reconciliation even after opening.

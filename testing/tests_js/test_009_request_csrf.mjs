@@ -120,13 +120,19 @@ async function setupRequest(t, { pathname = "/home" } = {}) {
 			return new Response(
 				JSON.stringify({
 					conflict: true,
+					conflict_kind: "offline_fingerprint",
 					html: '<form data-widget="TaskForm"></form>',
 					schema: [{ id: "summary", type: "textarea" }],
 					submission: { summary: "Latest saved" },
 				}),
 				{
 					status: 409,
-					headers: { "Content-Type": "application/json" },
+					headers: {
+						"Content-Type": "application/json",
+						"X-Lagniappe-Entity-Revisions": JSON.stringify([
+							{ key: "task-1", fingerprint: "server-fp" },
+						]),
+					},
 				},
 			);
 		}
@@ -396,10 +402,16 @@ test("test_request_preserves_structured_validation_error", async (t) => {
 });
 
 test("test_request_parses_conflict_replacement_for_form_review", async (t) => {
-	const { request } = await setupRequest(t);
-	const response = await request.put("/form-conflict", new FormData());
+	const context = await setupRequest(t);
+	const response = await context.request.put("/form-conflict", new FormData());
 	assert.equal(response.ok, false);
+	assert.equal(response.status, 409);
 	assert.equal(response.conflict, true);
+	assert.equal(response.conflict_kind, "offline_fingerprint");
+	assert.deepEqual(response.entities, [
+		{ key: "task-1", fingerprint: "server-fp" },
+	]);
+	assert.equal(context.entityEvents.length, 0);
 	assert.equal(
 		response.html.querySelector("[data-widget='TaskForm']")?.tagName,
 		"FORM",
