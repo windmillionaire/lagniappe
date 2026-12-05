@@ -24,20 +24,30 @@ It implements the widget lifecycle:
 | `markUnsavedState()` / `clearUnsavedState()` | Track local edits independently from server sync. |
 | `destroy()` | Destroy the form and owned resources. |
 
-`prepareReset()` builds detached state; `commitReset()` applies it synchronously.
-Use those phases whenever the replacement participates in a view transition.
-Migration notices and their modals belong to the same prepared state as the form.
-Preparation leaves the current notice intact; committing adopts the replacement's
-notice, and discarding destroys only the prepared notice. A settings-only update
-retains the notice supplied by the server, while saving submission values clears it.
+`prepareReset()` / `prepareRevision()` / `prepareLocalRevision()` build a
+detached `MountedFormState` (target clone, `FormController`, `Disposables`,
+subclass handles, review bar, and migration notice) without mutating the live
+widget or using a `Proxy`; `commitReset()` or the returned `commit()` closure
+swaps the mount in synchronously inside `withTransition()`. Subclasses bind
+per-mount listeners in `afterMount(mount)` and run post-swap DOM updates in
+`onAfterMountCommit()`. Preparation leaves the current notice intact; committing
+adopts the replacement's notice, and discarding destroys only the prepared
+mount. A settings-only update retains the notice supplied by the server, while
+saving submission values clears it.
 
-Detached preparation isolates all widget assignments, including feature selector
-instances. Committing adopts them and switches their controller callbacks to the
-live widget. Replacement preparation is serialized; newer accepted HTML replaces
-superseded preparations before one synchronous commit. Failure and discard clean
-up prepared resources without destroying the live form. Each attempt starts from
-a clone of the authoritative markup, so retries do not reuse partially enhanced
-controls.
+Replacement preparation is serialized via `CoalescingRunner`; newer accepted
+HTML replaces superseded preparations before one synchronous commit. Failure and
+discard clean up prepared resources without destroying the live form. Each
+attempt starts from a clone of the authoritative markup, so retries do not reuse
+partially enhanced controls.
+
+`page_info()` and `page_task()` JSON responses include top-level `generation`
+and `migration_notice` (plus permission-checked `meta: { name, description, form,
+categories }` on `page_info()`). `user_settings()` returns HTML without unused
+`schema`/`submission` keys. Form conflicts across online saves, schema
+generation drift, offline replay, and deferred locks return unified HTTP `409`
+JSON envelopes with `conflict_kind` (`"revision" | "offline_fingerprint" |
+"generation" | "lock"`).
 
 An `lp-load` form without `loaded` is a shell with its entity/revision marker but
 without editable controls. It is initialized only after the focused route supplies
@@ -137,29 +147,50 @@ checkbox. An attached Form's restrictions remain independent.
 
 ## Committed baselines
 
-A marked FormWidget retains an in-memory normalized snapshot of its form data.
-The baseline is refreshed after initialization and authoritative replacement.
-The saved renderer values are refreshed too, including explicit clears. If edits
-arrive during an ordinary save request, its accepted submission becomes the
-comparison baseline while the later draft remains available for reconciliation.
-Repeated values compare without order; Files compare by metadata; a widget may
-add state deliberately omitted from its HTTP payload.
+A marked `FormWidget` retains an in-memory canonical snapshot
+(`forms/stateSnapshot.ts::CanonicalFormSnapshot` serialized via
+`serializeCanonicalSnapshot()`) combining normalized renderer submission values
+(`normalizeSubmission()`), sorted non-schema field arrays, and pending file
+metadata. The baseline is refreshed after initialization and authoritative
+replacement. The saved renderer values are refreshed too, including explicit
+clears. If edits arrive during an ordinary save request, its accepted submission
+becomes the comparison baseline while the later draft remains available for
+reconciliation.
+
+Each watched form widget supplies lightweight pure-data adapters rather than
+mounting ghost preview widgets:
+
+- **Renderer-driven forms** (`PageInfo`, `TaskForm`): normalize `schema`/`submission`
+  and extract non-schema fields (`extractCurrentNonSchemaFields()` /
+  `extractRemoteFields()`, preferring top-level `response.meta` and `generation`)
+  plus `projectLocalFields()`.
+- **`data-*`-hydrated forms** (`ProjectInfo`, `CategoryInfo`, `ModelTaskInfo`,
+  `FileInfo`, `DocumentSettings`, `UserSettings`): read `dataset` attributes and
+  `[data-preload]` IDs (`extractPreloadIds()`) directly from the detached
+  replacement element.
+- **Native Jinja forms** (`PagePermissions`, `PublicPermissions`,
+  `GroupPermissions`): inherit `extractNativeControls()`, reading native inputs,
+  selects, and checkboxes from the detached element.
 
 The snapshot is not persisted or sent to the server. Entity fingerprints and
-`modified` remain the server authorities. On an external change, EditWatcher
-uses a detached focused response to compare the live draft with saved state.
+`modified` remain the server authorities. On an external change, `EditReconciler`
+evaluates `canApplyRevision()`, `extractRemoteSnapshot()`, and
+`projectLocalSnapshot()` synchronously without instantiating preview widgets.
 See [FRONTEND_VIEWS_RECONCILIATION.md](FRONTEND_VIEWS_RECONCILIATION.md).
 
 ## Revision coordination
 
-`forms/revisions/` owns watched-form revision coordination:
+`forms/revisions/` owns watched-form revision coordination, backed by shared
+state and snapshot modules in `forms/` (bundled in the `"form-widgets"` chunk):
 
 | Module | Responsibility |
 | --- | --- |
-| `watcher.ts` | `EditWatcher`: entity/marker discovery, polling subscriptions, acknowledgements, and deferred-operation coordination. |
-| `reconciler.ts` | `EditReconciler`: focused authoritative probes, draft/queued comparisons, and revision resolution. |
-| `modals.ts` | `FormRevisionModal` and `WholeFormRevisionModal`: field or whole-form saved/local choices. |
-| `preview.ts` | `loadRevisionPreview()`: detached form construction through the generic widget loader, using cloned response DOM. |
+| `forms/syncState.ts` | Per-form `FormSyncState` store and pure `deriveBanner()` reducer for all banner copy, locks, and actions. |
+| `forms/reviewBar.ts` | `renderBanner()` / `installReviewBar()`: sole DOM writer for `[lp-edited-marker]` and form-change lock control disabling. |
+| `forms/stateSnapshot.ts` | Pure-data `CanonicalFormSnapshot` normalization, native/preload extractors, and draft overlay projection. |
+| `forms/revisions/watcher.ts` | `EditWatcher`: entity/marker discovery, polling subscriptions, acknowledgements, and deferred-operation coordination. |
+| `forms/revisions/reconciler.ts` | `EditReconciler`: focused authoritative probes, pure-data snapshot comparisons, and revision resolution. |
+| `forms/revisions/modals.ts` | `FormRevisionModal` (standalone readonly `FormRenderer` per side, destroyed in `finally`) and `WholeFormRevisionModal`. |
 
 Views obtain the service through `ensureEditWatcher()` and retain it as
 `view.EditWatcher`. The loader awaits the shared polling coordinator and loads
@@ -168,16 +199,16 @@ startup closure; there is no forms barrel or shared-facade re-export.
 
 `forms/representation.ts` provides dependency-free `compatibleField()` and
 `incompatibleSchema()` comparisons to both FormWidget and revision UI. The
-widget continues to own snapshots, local-state capture/projection, and staged
-replacement; those operations do not import revision coordination.
+widget owns snapshots, local-state capture/projection, `FormSyncState`, and
+staged replacement; those operations do not import revision coordination.
 
 `forms/migrationNotice.ts` independently installs the informational notice for
 saved values converted, cleared or removed by a schema migration. It binds **View
 changes** in the shared review bar when present. Its dialog is read-only. The
 notice persists through closing/reloading and clears on the next ordinary save/completion.
-Its banner/modal and the separately owned review bar belong to FormWidget's
-prepared state, not the revision watcher or reconciler. Polling, offline replay,
-deferred operations, and collaborative documents keep their existing owners.
+Its modal and the review bar belong to FormWidget's prepared mount, not the
+revision watcher or reconciler. Polling, offline replay, deferred operations,
+and collaborative documents keep their existing owners.
 
 ## Offline forms
 

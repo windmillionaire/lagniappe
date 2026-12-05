@@ -46,19 +46,24 @@ executor failures, and unexpected database closure reject once with the first
 useful error and close the database connection. Read-only helpers use the same
 boundary so callers always observe results from a completed transaction.
 
-Reconnect replays commands in order. A revision mismatch retains the command
-and opens the same reconciliation path used for an external edit. If current
-schema/state can safely rebase the queued submission, the queue saves the new
-precondition and retries within the same ordered pass. A conflict needing User
-choice remains queued and blocks later commands. After a reload, comparison and
-review use the persisted command's values and schema, not the newly rendered
-saved form.
+Reconnect replays commands in order via a single-flight `OfflineQueue.replay()`
+pass. An HTTP `409` `offline_fingerprint` mismatch (enforced on Page, Task, and
+Category updates) retains the command and opens the same reconciliation path
+used for an external edit. If current schema/state can safely rebase the queued
+submission, the queue saves the new precondition and retries within the same
+ordered pass. An HTTP `409` `lock` response keeps the command queued without
+opening a conflict modal; a conflict needing User choice remains queued and
+blocks later commands. Personal task creates (`POST /tasks/<key>/personal`)
+deduplicate retries via `offline-id` (`Task.save_idempotent()`), matching
+`Note.save_idempotent()`. After a reload, comparison and review use the
+persisted command's values and schema, not the newly rendered saved form.
 If the form mounts after replay found the conflict, it receives the retained
 conflict when it initializes.
 
-After acceptance, the queue removes the IndexedDB record and live lookup before
-requesting an immediate entity poll. That ordering prevents the watcher from
-mistaking accepted work for a pending local mutation.
+After acceptance (minimal `{"ok": true}` + `X-Lagniappe-Entity-Revisions` + sync
+notification for Page and Task updates), the queue removes the IndexedDB record
+and live lookup before requesting an immediate entity poll. That ordering
+prevents the watcher from mistaking accepted work for a pending local mutation.
 
 ## Startup and reconnect
 
@@ -89,11 +94,15 @@ Acceptance changes the open form only; ordinary Update persists it.
 Prompt-only AI refinement produces a
 private candidate for the requesting editor, not an immediate saved answer.
 
-Online Page/Task form writes carry `form-revision` as well as generation. The
-server checks that baseline and fences the eventual commit with the loaded row;
-a mismatch returns typed conflict state and leaves the draft untouched. Missing
-baselines require review, including pre-upgrade cached clients. Duplicate AI
-starts likewise do not acknowledge or clear the submitted draft.
+Online Page/Task form writes carry `form-revision` as well as `form-generation`.
+The server checks those baselines and fences the eventual commit with the loaded
+row; mismatches return unified HTTP `409` JSON conflict envelopes with
+`conflict_kind` (`"revision"` or `"generation"`, plus `"lock"` for active
+deferred locks) and leave the draft untouched. Missing baselines require review,
+including pre-upgrade cached clients. Duplicate AI starts likewise return HTTP
+`409` (`conflict_kind: "lock"`) and do not acknowledge or clear the submitted
+draft. Inline table cell `PATCH` endpoints keep HTTP `422` when generation does
+not match.
 
 A pending deterministic Form change also pauses every attached Page/Task. Its
 Form-owned marker remains authoritative after job failure or expiry, so an old

@@ -136,38 +136,52 @@ index view and the lazy visibility panel, which shares the view's state instance
 
 | State | Meaning |
 | --- | --- |
-| `active` | Current widget or standalone nav. |
+| `active` | Current primary widget or standalone nav. |
 | `widgets` | Loaded widgets by name. |
+| `layers` | Active `mode` and `overlay` widgets coexisting with `primary`. |
 | `visible` | Current component visibility. |
 | `persistent` | Remains visible when inactive. |
 | `nav` | Associated `NavElement`. |
 
-`activate(name)` disables the prior widget, resolves `default`, `active`, or
-`nav`, lazy-loads the requested widget, follows its `lp-load` route when needed,
-applies `data-if-empty`, and enables it. Network and initialization work finish
-before `render()` commits component, widget, and nav visibility.
+`activate(name)` disables only conflicting widgets in the same layer (`primary`
+vs. `mode` vs. `overlay`), resolves `default`, `active`, or `nav`, lazy-loads
+the requested widget, follows its `lp-load` route when needed, applies
+`data-if-empty`, and enables it. Network and initialization work finish before
+`render()` commits component, widget, and nav visibility.
 
 `updated(response)` prepares a component or widget replacement after PUT.
 `created(response)` resolves the source widget's `data-destination` after POST.
-Both return prepared work to the view transition boundary. Nested components
+Replacement components stage off-DOM via `createDetachedComponent()` and swap
+into the live registry atomically via `attachComponent()`; `destroy()`
+recursively cleans up nested components, widgets, and nav listeners. Both
+return prepared work to the view transition boundary. Nested components
 deactivate siblings and inherit the parent nav where needed.
 
-Loaded collection widgets opt in with `refreshScope = "collection"`.
+Loaded collection widgets opt in with `refreshScope = "collection"` and use
+`Widget.protectionState()` to shield active, dirty, or conflict-staged widgets.
 `prepareCollectionRefresh()` resolves data and detached DOM first;
 `refreshCollections()` commits all prepared changes together. Forms are never
 generic collection refresh targets.
 
 ## Widget contract
 
-`widgets/loader.ts` maps `data-widget` names to lazy imports and caches one
-instance per component. Unknown names receive `DefaultWidget`, which provides
-only visibility and configuration for simple show/hide targets.
+`widgets/base/widget.ts` defines the base `Widget` class extended by all
+behavioral widgets (`FormWidget`, `BaseList`, `BaseTable`, `BaseUpload`, and
+leaf widgets). It owns `Disposables`, derived `readonly`, `isVisibleInTree()`,
+`protectionState()` (`"conflict" | "dirty" | "active" | "none"`),
+`rebindTarget()`, `onRowLifecycle()` pub/sub, `enable()`/`disable()`,
+`reconcile()`, and terminal `destroy()`.
 
-Specialized construction belongs to its consuming feature:
-`forms/revisions/preview.ts` builds detached form comparison widgets through
-`loadWidget()`, and `elements/editor/headless.ts` owns the headless registry and
-lazy document construction used by offline replay. The generic loader does not
-import either adapter.
+`widgets/loader.ts` maps `data-widget` names to lazy imports and caches one
+instance per component. Unknown names receive `DefaultWidget` (extending
+`Widget`), which provides visibility and configuration for simple show/hide
+targets.
+
+Specialized headless construction stays with its consuming feature:
+`elements/editor/headless.ts` owns the headless document registry and lazy
+construction used by offline document replay. Form revision comparisons operate
+on pure-data snapshots (`forms/stateSnapshot.ts`) without constructing detached
+form widgets. The generic loader does not import headless adapters.
 
 `widgets/userSettings.ts` owns `UserSettings`, including user groups, Page
 associations, notification preferences, and API-key controls. It and
@@ -175,8 +189,7 @@ associations, notification preferences, and API-key controls. It and
 control is declared in HTML and owned by `FormController`.
 `widgets/pageInfo.ts` owns Page information and creation.
 
-The loader provides `enable()`, `disable()`, and synchronous `reconcile()`.
-Widgets implement only the members they need:
+Widgets implement only the lifecycle hooks they need:
 
 | Member | Purpose |
 | --- | --- |
@@ -184,9 +197,10 @@ Widgets implement only the members they need:
 | `updated(response)` / `created(response)` | Prepare server response state. |
 | `prereconcile()` | Finish imports, detached rendering, or data work. |
 | `postreconcile()` | Commit connected-DOM work synchronously. |
+| `protectionState()` | Report `"conflict" | "dirty" | "active" | "none"` to reconcilers. |
 | `formData` | Contribute `FormData` to the component. |
 | `showError(message)` | Present a validation error. |
-| `destroy()` | Remove listeners and owned resources. |
+| `destroy()` | Dispose listeners, timers, observers, and child resources. |
 
 Loader settings come from the widget target, component, and view: key, kind,
 readonly, visibility, persistence, endpoint registry, and parsed JSON values
