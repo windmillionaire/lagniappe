@@ -630,6 +630,9 @@ class LinkPopover {
 		if (event.key === "Escape") {
 			event.preventDefault();
 			this.close();
+			if (!this.editor.isDestroyed) {
+				this.editor.commands.focus();
+			}
 		}
 	}
 

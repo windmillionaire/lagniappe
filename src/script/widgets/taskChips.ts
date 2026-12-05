@@ -269,8 +269,9 @@ export class TaskChipController {
 
 		const onKeydown = (e: KeyboardEvent) => {
 			if (e.key !== "Escape") return;
-			// Let an open combobox dropdown consume Escape first before closing the drawer.
-			if (drawer.querySelector("[role='listbox'][data-visible='true']")) return;
+			// Let an open combobox listbox or date picker consume Escape first
+			// before closing the chip drawer.
+			if (this._hasOpenNestedOverlay()) return;
 			e.preventDefault();
 			e.stopPropagation();
 			this.closeChip(taskRow);
@@ -781,8 +782,7 @@ export class TaskChipController {
 					session.destroy();
 					const onKeydown = (e: KeyboardEvent) => {
 						if (e.key !== "Escape") return;
-						if (drawer.querySelector("[role='listbox'][data-visible='true']"))
-							return;
+						if (this._hasOpenNestedOverlay()) return;
 						e.preventDefault();
 						e.stopPropagation();
 						this.closeChip(taskRow);
@@ -904,5 +904,24 @@ export class TaskChipController {
 		input.addEventListener("blur", () => {
 			void commit();
 		});
+	}
+
+	_hasOpenNestedOverlay() {
+		if (
+			document.querySelector(
+				"[role='listbox'][data-visible='true'], [data-role='date-picker-popover']",
+			)
+		) {
+			return true;
+		}
+		try {
+			return Boolean(
+				document.querySelector(
+					"[role='listbox']:popover-open, [data-role='date-picker-popover']:popover-open",
+				),
+			);
+		} catch {
+			return false;
+		}
 	}
 }

@@ -561,11 +561,15 @@ export class FormRevisionModal extends Modal {
 			"default";
 		const content = modal.appendChild(document.createElement("div"));
 		content.id = "modal-content";
+		content.setAttribute("role", "dialog");
+		content.setAttribute("aria-modal", "true");
+		content.setAttribute("aria-labelledby", "modal-title");
 		content.className = `${STYLES.modal.content} w-full sm:max-w-3xl`;
 
 		const header = content.appendChild(document.createElement("header"));
 		header.className = STYLES.modal.header;
 		const title = header.appendChild(document.createElement("h2"));
+		title.id = "modal-title";
 		title.className = "text-lg font-bold text-base-dark";
 		title.textContent =
 			this.blockedAction === "autofill"
@@ -803,11 +807,15 @@ export class WholeFormRevisionModal extends Modal {
 			"default";
 		const content = modal.appendChild(document.createElement("div"));
 		content.id = "modal-content";
+		content.setAttribute("role", "dialog");
+		content.setAttribute("aria-modal", "true");
+		content.setAttribute("aria-labelledby", "modal-title");
 		content.className = `${STYLES.modal.content} w-full sm:max-w-lg`;
 
 		const header = content.appendChild(document.createElement("header"));
 		header.className = STYLES.modal.header;
 		const title = header.appendChild(document.createElement("h2"));
+		title.id = "modal-title";
 		title.className = "text-lg font-bold text-base-dark";
 		title.textContent = "Choose form version";
 		const close = header.appendChild(document.createElement("button"));

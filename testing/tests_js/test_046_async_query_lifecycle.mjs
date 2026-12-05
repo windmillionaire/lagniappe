@@ -625,3 +625,76 @@ test("test_delete_modal_binds_confirm_listener_before_mount", async (t) => {
 	modal.destroy();
 	host.remove();
 });
+
+test("test_offline_and_revision_modals_expose_dialog_aria_semantics", async (t) => {
+	createBrowser(t);
+	const { OfflineModal } = await esmock.strict(
+		"../../src/script/shared/modal.ts",
+		{
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (callback) => {
+					callback();
+					return Promise.resolve(true);
+				},
+			},
+		},
+	);
+
+	const trigger = document.createElement("button");
+	trigger.type = "button";
+	trigger.dataset.role = "offline";
+	document.body.append(trigger);
+
+	const offline = new OfflineModal({}, trigger);
+	await offline.attach();
+	const dialog = document.querySelector("#modal-content");
+	assert.ok(dialog);
+	assert.equal(dialog.getAttribute("role"), "dialog");
+	assert.equal(dialog.getAttribute("aria-modal"), "true");
+	assert.equal(dialog.getAttribute("aria-labelledby"), "modal-title");
+	assert.equal(dialog.querySelector("#modal-title")?.textContent, "Offline");
+	assert.equal(
+		dialog.querySelector("button[lp-control='close']")?.getAttribute("type"),
+		"button",
+	);
+	assert.match(dialog.textContent, /saved locally and sync when you reconnect/);
+	assert.doesNotMatch(
+		dialog.textContent,
+		/documents and forms will be in read-only mode/,
+	);
+	offline.destroy();
+	trigger.remove();
+
+	const { WholeFormRevisionModal } = await esmock.strict(
+		"../../src/script/forms/revisions/modals.ts",
+		{
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (callback) => {
+					callback();
+					return Promise.resolve(true);
+				},
+			},
+		},
+	);
+	const marker = document.createElement("div");
+	marker.innerHTML =
+		'<button type="button" data-role="edited-reset">Review</button>';
+	document.body.append(marker);
+	const revisionModal = new WholeFormRevisionModal(
+		{ view: { kind: "page" }, resolveRevision: async () => {} },
+		marker,
+		{ kind: "page" },
+	);
+	await revisionModal.init();
+	const revDialog = document.querySelector("#modal-content");
+	assert.ok(revDialog);
+	assert.equal(revDialog.getAttribute("role"), "dialog");
+	assert.equal(revDialog.getAttribute("aria-modal"), "true");
+	assert.equal(revDialog.getAttribute("aria-labelledby"), "modal-title");
+	assert.equal(
+		revDialog.querySelector("#modal-title")?.textContent,
+		"Choose form version",
+	);
+	revisionModal.destroy();
+	marker.remove();
+});

@@ -607,6 +607,7 @@ export default class Messages extends Core {
 			await this._ensureConversationDropdown();
 		}
 		if (this.current.unread) {
+			this._boostMessagePolling();
 			await this.markRead({
 				selectionRevision:
 					selectionRevision ?? this.conversationSelectionRevision,

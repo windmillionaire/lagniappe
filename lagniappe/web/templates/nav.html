@@ -273,12 +273,16 @@
               </button>
             </div>
           </form>
-          <div data-role="offline"
-               class="size-8"
-               data-visible="false"
-               aria-hidden="true">
+          <button type="button"
+                  data-role="offline"
+                  class="size-8 cursor-pointer"
+                  data-visible="false"
+                  aria-hidden="true"
+                  aria-label="Offline status"
+                  title="Offline status"
+                  tabindex="-1">
             <span class="grid place-items-center size-full">{{ render_icon("offline", "icon-2xl text-white") }}</span>
-          </div>
+          </button>
           {%- if current_user.is_authenticated -%}
             {# <a href="{{ url_for('pages.view', key=current_user.page.urlsafe_key) }}" #}
             <button type="button"

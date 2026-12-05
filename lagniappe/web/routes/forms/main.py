@@ -291,7 +291,7 @@ def expand_table_cell(
 # @scaffolding testing/resources/form.py::Builder.restrict_to_owner
 # @scaffolding testing/resources/form.py::Builder.restrict_to_group
 @forms.route("<key>/restrictions", methods=["PUT"])
-@permission(Resource.FORM, Action.EDIT)
+@permission(Resource.FORM, Action.PERMISSIONS)
 def restrictions(
     key: str, **kwargs: Unpack[EntityContext[models.Form]]
 ) -> ResponseReturnValue:

@@ -267,6 +267,7 @@ class FormBuilder {
 				"aria-hidden",
 				offline ? "false" : "true",
 			);
+			this.offlineIndicator.tabIndex = offline ? 0 : -1;
 		}
 		if (search) search.dataset.visible = offline ? "false" : "true";
 		const saveButton = this.header.saveButton;

@@ -616,3 +616,76 @@ test("test_results_preserves_selection_on_error_guards_races_and_handles_popstat
 	);
 	view.destroy();
 });
+
+test("test_task_chips_escape_respects_body_portaled_nested_overlays", async (t) => {
+	createBrowser(t);
+	const { TaskChipController } = await esmock.strict(
+		"../../src/script/widgets/taskChips.ts",
+		{
+			"../../src/script/elements/combobox/facets.ts": {
+				FacetsBox: class {},
+				isFacetOption: () => false,
+			},
+			"../../src/script/elements/dueDate.ts": { DueDate: class {} },
+			"../../src/script/elements/formatting.ts": { formatting: {} },
+			"../../src/script/elements/taskUpload.ts": { TaskUpload: class {} },
+			"../../src/script/shared/index.ts": { request: {} },
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (cb) => cb(),
+			},
+		},
+	);
+
+	document.body.innerHTML = `
+		<div lp-view>
+			<li id="task-escape" data-key="task-escape" data-can-edit-chips="true">
+				<div lp-nav data-nav="task-escape">
+					<button data-role="chip-tray-toggle" data-active="false" aria-expanded="false">
+						<span class="icon" data-icon="plus"></span>
+					</button>
+					<button data-role="chip-close" data-visible="false"></button>
+					<div data-role="task-chips" data-tray-open="false"></div>
+				</div>
+				<div data-role="chip-drawer" data-visible="false"></div>
+			</li>
+		</div>
+	`;
+
+	const viewElt = document.querySelector("[lp-view]");
+	const taskRow = document.getElementById("task-escape");
+	const drawer = taskRow.querySelector("[data-role='chip-drawer']");
+	const controller = new TaskChipController({ elt: viewElt });
+
+	await controller.openChip(taskRow, "description");
+	assert.equal(drawer.dataset.visible, "true");
+
+	// A body-portaled combobox listbox must prevent Escape from closing the drawer.
+	const listbox = document.createElement("div");
+	listbox.setAttribute("role", "listbox");
+	listbox.dataset.visible = "true";
+	document.body.append(listbox);
+
+	drawer.dispatchEvent(
+		new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+	);
+	assert.equal(drawer.dataset.visible, "true");
+	listbox.remove();
+
+	// A body-portaled date picker popover must also prevent Escape from closing the drawer.
+	const datePopover = document.createElement("div");
+	datePopover.dataset.role = "date-picker-popover";
+	document.body.append(datePopover);
+
+	drawer.dispatchEvent(
+		new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+	);
+	assert.equal(drawer.dataset.visible, "true");
+	datePopover.remove();
+
+	// Once no nested overlay is open, Escape closes the chip drawer.
+	drawer.dispatchEvent(
+		new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+	);
+	assert.equal(drawer.dataset.visible, "false");
+	controller.closeAll();
+});

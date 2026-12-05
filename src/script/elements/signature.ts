@@ -78,7 +78,7 @@ export class SignatureElement extends BaseElement {
 		);
 		reset.type = "button";
 		reset.className = STYLES.signature.reset;
-		reset.id = "reset-button";
+		reset.dataset.role = "reset-signature";
 		reset.setAttribute("aria-label", "Clear signature");
 		reset.title = "Clear signature";
 

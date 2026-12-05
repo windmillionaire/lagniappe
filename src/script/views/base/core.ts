@@ -438,6 +438,7 @@ export default class Core extends ShellView {
 				"aria-hidden",
 				offline ? "false" : "true",
 			);
+			this.offlineIndicator.tabIndex = offline ? 0 : -1;
 		}
 		this.elt.dispatchEvent(
 			new CustomEvent("offline-status", {

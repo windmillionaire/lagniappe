@@ -532,7 +532,7 @@ test("test_signature_reset_button_is_non_submit_and_destroy_cancels_debounced_sa
 		null,
 	);
 	const edit = document.body.appendChild(element.edit);
-	const resetButton = edit.querySelector("#reset-button");
+	const resetButton = edit.querySelector("[data-role='reset-signature']");
 	assert.equal(resetButton.type, "button");
 	assert.equal(resetButton.getAttribute("aria-label"), "Clear signature");
 

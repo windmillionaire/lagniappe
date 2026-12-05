@@ -1227,3 +1227,110 @@ test("test_index_table_clear_restores_detached_snapshot_in_zero_rtts_and_invalid
 		assert.equal(indexTable._unfilteredSnapshot, null);
 	}
 });
+
+test("test_table_visibility_syncs_aria_expanded_and_escape_restores_trigger_focus", async (t) => {
+	createBrowser(t);
+	const { BaseTable } = await esmock.strict(
+		"../../src/script/elements/base/baseTable.ts",
+		{
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (cb) => cb(),
+			},
+		},
+	);
+	const { TableVisibility } = await esmock.strict(
+		"../../src/script/widgets/tables/visibility.ts",
+		{
+			"../../src/script/widgets/tables/columnPopover.ts": {
+				attachPopoverPositioning: () => () => {},
+			},
+		},
+	);
+
+	document.body.innerHTML = `
+		<main>
+			<button type="button" lp-show="table:TableVisibility" aria-expanded="false">Columns</button>
+			<table id="table" data-open="TableVisibility">
+				<thead>
+					<tr><th data-column="name">Name</th></tr>
+					<tr data-widget="TableVisibility" data-visible="true"></tr>
+				</thead>
+				<tbody></tbody>
+			</table>
+		</main>
+	`;
+
+	const main = document.querySelector("main");
+	const trigger = document.querySelector(
+		"button[lp-show='table:TableVisibility']",
+	);
+	const tableElt = document.querySelector("#table");
+	const visibilityRow = document.querySelector(
+		"[data-widget='TableVisibility']",
+	);
+	const view = {
+		elt: main,
+		hash: "vis-a11y",
+		mobile: false,
+		TableVisibilityState: {
+			availableColumns: [{ field: "name", title: "Name" }],
+			visibleColumns: ["name"],
+			init() {},
+			toggle() {},
+			destroy() {},
+		},
+	};
+	const component = {
+		name: "table",
+		elt: tableElt,
+		active: null,
+		widgets: {},
+		preload: (key) =>
+			key === "columns"
+				? [{ field: "name", title: "Name" }]
+				: key === "selected"
+					? ["name"]
+					: [],
+	};
+	const visibility = new TableVisibility({
+		view,
+		component,
+		target: visibilityRow,
+		visible: true,
+	});
+	visibility.disable = () => {
+		visibility.visible = false;
+	};
+	visibility.reconcile = () => {
+		visibilityRow.dataset.visible = visibility.visible ? "true" : "false";
+		visibility.postreconcile();
+	};
+	visibility.init();
+	component.widgets.TableVisibility = visibility;
+	component.active = visibility;
+	visibility.postreconcile();
+
+	assert.equal(trigger.getAttribute("aria-expanded"), "true");
+
+	const baseTable = new BaseTable({
+		view,
+		component,
+		target: tableElt.querySelector("tbody"),
+	});
+	baseTable.init();
+
+	const escapeEvent = new window.KeyboardEvent("keydown", {
+		key: "Escape",
+		bubbles: true,
+		cancelable: true,
+	});
+	document.dispatchEvent(escapeEvent);
+
+	assert.equal(escapeEvent.defaultPrevented, true);
+	assert.equal(visibility.visible, false);
+	assert.equal(trigger.getAttribute("aria-expanded"), "false");
+	assert.equal(document.activeElement, trigger);
+
+	baseTable.destroy();
+	visibility.destroy();
+});

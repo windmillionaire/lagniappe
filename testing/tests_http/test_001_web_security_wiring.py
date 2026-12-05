@@ -1233,3 +1233,237 @@ def test_offline_home_and_page_note_replay_deduplicates_by_offline_id(
         headers=headers,
     )
     assert bad.status_code == 422
+
+
+def test_form_restrictions_route_requires_admin_permissions(
+    monkeypatch, authenticated_http_client
+):
+    from flask import session
+    from flask_wtf.csrf import generate_csrf
+    from google.cloud.datastore import Entity, Key
+
+    from lagniappe.web import auth
+    from lagniappe.web.routes.forms import main as forms_main
+
+    form_key = Key("forms", "restricted-form", project="offline")
+    form_record = Entity(key=form_key)
+    form_record.update(type="form", name="Intake", hash="form-hash", form_type="page")
+    form = Entities.FORM(form_record)
+    saves: list[object] = []
+    monkeypatch.setattr(form, "save", lambda: saves.append(form))
+    monkeypatch.setattr(
+        form.properties.restricted_to,
+        "materialize",
+        lambda *, admin_only=False: None,
+    )
+
+    editor_record = Entity(key=Key("users", "editor", project="offline"))
+    editor_record.update(type="user", email="editor@example.invalid", name="Editor")
+    editor = Entities.USER(editor_record)
+    editor.permissions = {"forms": "CREATE"}
+
+    admin_record = Entity(key=Key("users", "admin", project="offline"))
+    admin_record.update(type="user", email="admin@example.invalid", name="Admin", admin=True)
+    admin = Entities.USER(admin_record)
+
+    active_user = {"current": editor}
+    monkeypatch.setattr(
+        auth,
+        "_load_request_context",
+        lambda key=None, **_kw: (active_user["current"], form if key == form.urlsafe_key else None),
+    )
+    monkeypatch.setattr(forms_main, "authenticated_user", lambda: active_user["current"])
+
+    with app.test_request_context():
+        csrf_token = generate_csrf()
+        raw_csrf = session["csrf_token"]
+    headers = {"X-CSRFToken": csrf_token}
+
+    editor_client = authenticated_http_client(editor, session_values={"csrf_token": raw_csrf})
+    denied = editor_client.put(
+        f"/forms/{form.urlsafe_key}/restrictions",
+        data={"admin": "true"},
+        headers=headers,
+    )
+    assert denied.status_code == 403
+    assert saves == []
+
+    active_user["current"] = admin
+    admin_client = authenticated_http_client(admin, session_values={"csrf_token": raw_csrf})
+    allowed = admin_client.put(
+        f"/forms/{form.urlsafe_key}/restrictions",
+        data={"admin": "true"},
+        headers=headers,
+    )
+    assert allowed.status_code == 200
+    assert saves == [form]
+
+
+def test_delete_model_route_requires_delete_permission(
+    monkeypatch, authenticated_http_client
+):
+    from flask import session
+    from flask_wtf.csrf import generate_csrf
+    from google.cloud.datastore import Entity, Key
+
+    from lagniappe.web import auth
+    from lagniappe.web.routes.projects import tasks as project_tasks
+
+    project_key = Key("models", "project", project="offline")
+    project_record = Entity(key=project_key)
+    project_record.update(type="project", name="Ops", hash="project-hash")
+    project = Entities.PROJECT(project_record)
+
+    stage_record = Entity(key=Key("models", "stage", parent=project_key))
+    stage_record.update(type="model", name="Stage 1", project=project_key, hash="stage-hash", order=0)
+    stage = Entities.MODEL_TASK(stage_record)
+    project.properties.model_tasks._value = [stage]
+
+    deleted: list[object] = []
+    saved: list[tuple[object, ...]] = []
+    monkeypatch.setattr(project_tasks, "_project_model", lambda _proj, _key: stage)
+    monkeypatch.setattr(Entities, "delete", lambda entity: deleted.append(entity))
+    monkeypatch.setattr(Entities, "save", lambda *entities: saved.append(entities))
+
+    editor_record = Entity(key=Key("users", "model-editor", project="offline"))
+    editor_record.update(type="user", email="editor@example.invalid", name="Editor")
+    editor = Entities.USER(editor_record)
+    editor.permissions = {"models": "EDIT"}
+
+    deleter_record = Entity(key=Key("users", "model-deleter", project="offline"))
+    deleter_record.update(type="user", email="deleter@example.invalid", name="Deleter")
+    deleter = Entities.USER(deleter_record)
+    deleter.permissions = {"models": "DELETE"}
+
+    active_user = {"current": editor}
+    monkeypatch.setattr(
+        auth,
+        "_load_request_context",
+        lambda key=None, **_kw: (active_user["current"], project if key == project.urlsafe_key else None),
+    )
+
+    with app.test_request_context():
+        csrf_token = generate_csrf()
+        raw_csrf = session["csrf_token"]
+    headers = {"X-CSRFToken": csrf_token}
+
+    editor_client = authenticated_http_client(editor, session_values={"csrf_token": raw_csrf})
+    denied = editor_client.delete(
+        f"/projects/{project.urlsafe_key}/delete-model/{stage.urlsafe_key}",
+        headers=headers,
+    )
+    assert denied.status_code == 403
+    assert deleted == []
+
+    active_user["current"] = deleter
+    deleter_client = authenticated_http_client(deleter, session_values={"csrf_token": raw_csrf})
+    allowed = deleter_client.delete(
+        f"/projects/{project.urlsafe_key}/delete-model/{stage.urlsafe_key}",
+        headers=headers,
+    )
+    assert allowed.status_code == 200
+    assert deleted == [stage]
+    assert saved == [(project,)]
+
+
+def test_page_image_response_acknowledges_entity_revision(
+    monkeypatch, authenticated_http_client
+):
+    import json
+    from datetime import UTC, datetime
+    from flask import session
+    from flask_wtf.csrf import generate_csrf
+    from google.cloud.datastore import Entity, Key
+
+    from lagniappe.web import auth, responses
+
+    page_key = Key("models", "page-photo", project="offline")
+    record = Entity(key=page_key)
+    record.update(
+        type="page",
+        name="Photo Page",
+        hash="page-photo-hash",
+        modified=datetime(2026, 1, 2, tzinfo=UTC),
+    )
+    page = Entities.PAGE(record)
+    monkeypatch.setattr(page.properties.image, "delete", lambda: None)
+    monkeypatch.setattr(page, "save", lambda: None)
+    monkeypatch.setattr(
+        responses,
+        "get_template_attribute",
+        lambda _template, _macro: lambda _entity: "<form>photo</form>",
+    )
+
+    admin_record = Entity(key=Key("users", "photo-admin", project="offline"))
+    admin_record.update(type="user", email="photo-admin@example.invalid", name="Admin", admin=True)
+    admin = Entities.USER(admin_record)
+    monkeypatch.setattr(
+        auth,
+        "_load_request_context",
+        lambda key=None, **_kw: (admin, page if key == page.urlsafe_key else None),
+    )
+
+    with app.test_request_context():
+        csrf_token = generate_csrf()
+        raw_csrf = session["csrf_token"]
+    client = authenticated_http_client(admin, session_values={"csrf_token": raw_csrf})
+    response = client.delete(
+        f"/assets/{page.urlsafe_key}/remove-page-image",
+        headers={"X-CSRFToken": csrf_token},
+    )
+
+    assert response.status_code == 200
+    revisions = json.loads(response.headers["X-Lagniappe-Entity-Revisions"])
+    assert revisions == [
+        {
+            "key": page.urlsafe_key,
+            "fingerprint": page.fingerprint,
+            "modified": page.modified.isoformat(),
+        }
+    ]
+
+
+def test_offline_indicator_and_api_key_modal_use_accessible_markup():
+    from pathlib import Path
+    from types import SimpleNamespace
+    from flask import render_template_string
+    from flask_login import login_user
+
+    actor = SimpleNamespace(
+        email="a11y@example.invalid",
+        name="A11y User",
+        hash="a11y-hash",
+        urlsafe_key="a11y-user",
+        page=SimpleNamespace(urlsafe_key="a11y-page"),
+        is_authenticated=True,
+        is_active=True,
+        is_anonymous=False,
+        is_public=False,
+        is_admin=True,
+        is_owner=True,
+        is_demo_guest=False,
+        invalidate_cache=False,
+        get_id=lambda: "a11y@example.invalid",
+    )
+
+    with app.test_request_context("/"):
+        login_user(actor)
+        nav_html = render_template_string(
+            "{% from 'nav.html' import navbar %}{{ navbar() }}"
+        )
+
+    assert '<button type="button"' in nav_html
+    assert 'data-role="offline"' in nav_html
+    assert '<div data-role="offline"' not in nav_html
+    assert 'tabindex="-1"' in nav_html
+    assert 'aria-label="Offline status"' in nav_html
+
+    info_template = (
+        Path(__file__).resolve().parents[2]
+        / "lagniappe"
+        / "web"
+        / "templates"
+        / "pages"
+        / "info.html"
+    ).read_text(encoding="utf-8")
+    assert 'id="modal-content"\n                         role="dialog"\n                         aria-modal="true"' in info_template

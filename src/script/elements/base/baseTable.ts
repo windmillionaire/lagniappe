@@ -22,6 +22,7 @@ interface TablePanel {
 	initialized?: boolean;
 	disable(): void;
 	reconcile(): unknown;
+	_resolveAnchor?(): HTMLElement | null;
 }
 
 export interface TableComponent {
@@ -202,6 +203,12 @@ export class BaseTable<
 			const open = visibility?.visible || sorting?.visible;
 			if (!open) return;
 
+			const focusTarget = visibility?.visible
+				? (visibility._resolveAnchor?.() ?? null)
+				: null;
+			e.preventDefault();
+			e.stopPropagation();
+
 			withTransition(() => {
 				[visibility, sorting].forEach((widget) => {
 					if (widget) widget.disable();
@@ -215,6 +222,10 @@ export class BaseTable<
 					this.component.elt.dataset.open = "false";
 				}
 			});
+
+			if (focusTarget?.isConnected) {
+				focusTarget.focus({ preventScroll: true });
+			}
 		}
 	}
 

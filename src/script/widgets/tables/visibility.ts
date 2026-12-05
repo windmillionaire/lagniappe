@@ -137,9 +137,19 @@ export class TableVisibility {
 		return candidates.find((el) => isVisible(el)) ?? candidates[0] ?? null;
 	}
 
+	_syncTriggerExpanded(expanded: boolean) {
+		const selector = `button[lp-show='${this.component.name}:TableVisibility']`;
+		this.view?.elt
+			?.querySelectorAll<HTMLElement>(selector)
+			.forEach((button) => {
+				button.setAttribute("aria-expanded", expanded ? "true" : "false");
+			});
+	}
+
 	postreconcile() {
 		this._cleanupPopover?.();
 		this._cleanupPopover = null;
+		this._syncTriggerExpanded(Boolean(this.visible));
 
 		if (this.visible && this._popover) {
 			this.syncColumns();

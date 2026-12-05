@@ -1297,3 +1297,56 @@ test("test_message_composer_reopen_passes_trigger_and_notifications_avoids_dupli
 	});
 	assert.equal(assignedHref, "https://example.test/messages/");
 });
+
+test("test_open_unread_conversation_boosts_message_polling", async (t) => {
+	createBrowser(t);
+	const { default: Messages } = await esmock.strict(
+		"../../src/script/views/messages.ts",
+		{
+			"../../src/script/shared/index.ts": {
+				ENDPOINTS: {
+					messages: {
+						history: (key) => `/history/${key}`,
+						markRead: (key) => `/read/${key}`,
+					},
+				},
+				request: {
+					get: async () => ({
+						ok: true,
+						conversation: {
+							id: "conv-unread",
+							unread: 1,
+							peer: { id: "peer-1", name: "Alex", deleted: false },
+						},
+						messages: [],
+						cursor: null,
+					}),
+					post: async () => ({ ok: true }),
+				},
+			},
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (cb) => cb(),
+			},
+		},
+	);
+
+	const boosts = [];
+	const view = Object.create(Messages.prototype);
+	view.mobile = false;
+	view.conversations = new Map();
+	view.conversationSelectionRevision = 1;
+	view.PollingCoordinator = {
+		boost: (id, options) => boosts.push({ id, options }),
+	};
+	view.rememberConversation = () => {};
+	view.renderHeader = () => {};
+	view.renderMessages = () => {};
+	view.renderConversations = () => {};
+	view.markRead = async () => {};
+
+	const opened = await view.openConversation("conv-unread");
+	assert.equal(opened, true);
+	assert.equal(boosts.length, 1);
+	assert.equal(boosts[0].id, "view:channel:messages");
+	assert.equal(boosts[0].options.pollAfterMs, 2000);
+});

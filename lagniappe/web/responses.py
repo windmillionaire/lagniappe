@@ -527,7 +527,7 @@ def page_document_settings(entity: models.Project | models.Page) -> tuple[str, i
 
 def page_image(page: models.Page) -> tuple[str, int]:
     template = get_template_attribute("pages/photo.html", "dropzone")
-    return template(page), 200
+    return entity_response((template(page), 200), page)
 
 
 # --- Category Responses ---

@@ -625,13 +625,19 @@ export class OfflineModal extends Modal {
 		const content = modal.appendChild(document.createElement("div"));
 		content.className = STYLES.modal.content;
 		content.id = "modal-content";
+		content.setAttribute("role", "dialog");
+		content.setAttribute("aria-modal", "true");
+		content.setAttribute("aria-labelledby", "modal-title");
 
 		const header = content.appendChild(document.createElement("div"));
 		header.className = STYLES.modal.header;
 		const headerText = header.appendChild(document.createElement("h2"));
+		headerText.id = "modal-title";
 		headerText.textContent = "Offline";
 		headerText.className = "text-lg font-bold text-base-dark";
 		const close = header.appendChild(document.createElement("button"));
+		close.type = "button";
+		close.setAttribute("lp-control", "close");
 		close.textContent = "Close";
 		close.className = `${STYLES.button.close}`;
 		close.onclick = () => {
@@ -642,8 +648,9 @@ export class OfflineModal extends Modal {
 		body.className = "p-6 text-slate-600";
 		const bodyText = body.appendChild(document.createElement("p"));
 		bodyText.textContent =
-			"You are offline (or the server is starting up). You will be able to view any pages that have been " +
-			"cached, but search, documents and forms will be in read-only mode until you are online again.";
+			"You are offline (or the server is starting up). Cached pages remain available, and edits to " +
+			"documents, notes, and supported forms are saved locally and sync when you reconnect. Search " +
+			"and server-only actions are unavailable until you are online again.";
 
 		await super.attach(modal);
 		return undefined;

@@ -153,11 +153,12 @@
                 <template data-role="api-key-confirmation-template">
                   <div id="modal"
                        data-kind="user"
-                       role="dialog"
-                       aria-modal="true"
-                       aria-labelledby="api-key-confirmation-title"
                        class="{{ styles.modal.wrapper }}">
-                    <div id="modal-content" class="{{ styles.modal.content }} max-w-sm">
+                    <div id="modal-content"
+                         role="dialog"
+                         aria-modal="true"
+                         aria-labelledby="api-key-confirmation-title"
+                         class="{{ styles.modal.content }} max-w-sm">
                       <div class="{{ styles.modal.header }}">
                         <h2 id="api-key-confirmation-title"
                             class="text-xl font-bold text-base-dark">
