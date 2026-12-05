@@ -46,7 +46,7 @@ def _open_visibility_panel(user):
     toggle = user.locate(Category.TABLE_VISIBILITY_TOGGLE)
     expect(toggle).to_be_visible()
     toggle.click()
-    panel = user.locate(Category.TABLE_VISIBILITY_PANEL)
+    panel = user.locate("[data-role='columns-popover']")
     expect(panel).to_be_visible()
     return panel
 

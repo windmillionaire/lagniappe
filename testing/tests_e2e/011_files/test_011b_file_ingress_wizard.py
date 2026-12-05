@@ -287,6 +287,44 @@ def test_import_wizard_ignored_columns_are_not_imported(get_admin, get_user):
     expect(wizard.progress).to_contain_text("{ description }")
     expect(wizard.progress).not_to_contain_text("{ status }")
 
+    wizard.start_import()
+
+    results = wizard.progress.locator(wizard.COMPLETED_RESULTS)
+    expect(results).to_be_visible()
+    expect(results).to_contain_text("Alpha Intake")
+    expect(results).to_contain_text("Beta Follow Up")
+
+    items = results.locator("li[lp-entity][data-key]")
+    expect(items).to_have_count(2)
+    created_keys = items.evaluate_all("nodes => nodes.map(node => node.dataset.key)")
+    created_pages = [
+        Entities.fetch_one(key, request=Fetch.direct()) for key in created_keys
+    ]
+    by_name = {page.name: page for page in created_pages}
+    assert set(by_name) == {"Alpha Intake", "Beta Follow Up"}
+    assert by_name["Alpha Intake"].description == "First imported page"
+    assert by_name["Beta Follow Up"].description == "Second imported page"
+
+    imported_form = Entities.fetch_one(
+        created_pages[0].properties.form.key,
+        request=Fetch.direct(),
+    )
+    status_field_ids = [
+        field["id"]
+        for field in (imported_form.schema or [])
+        if str(field.get("title", "")).casefold() == "status"
+    ]
+    assert status_field_ids
+    for page in created_pages:
+        submission = page.properties.submission.value or {}
+        for field_id in status_field_ids:
+            assert not submission.get(field_id)
+        serialized = " ".join(
+            str(value) for value in submission.values() if value is not None
+        )
+        assert "Ready" not in serialized
+        assert "Waiting" not in serialized
+
 
 def test_import_wizard_task_page_form_lookup_updates_index_fields(get_admin, get_user):
     user = get_admin()

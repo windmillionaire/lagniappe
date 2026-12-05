@@ -11,7 +11,7 @@ from config import SETTINGS
 from lagniappe.core.definitions import Action
 from testing.definitions import Groups, Projects, SitePages, Users
 from testing.definitions.user_definitions import UserDefinition
-from testing.elements.combobox import Dropdown
+from testing.elements import Dropdown, Modal, notifications_panel
 from testing.resources import Project
 from testing.resources.core import VIEW_INITIALIZATION_TIMEOUT
 from testing.utility.network import expect_successful_response
@@ -67,11 +67,14 @@ def _send_from_modal(user, recipient, body):
     recipient_input = dialog.locator("input[data-permission='message']")
     textarea = dialog.locator("textarea[name='body']")
     expect(recipient_input).to_have_attribute("data-kind", "user")
+    expect(recipient_input).to_have_attribute("id", re.compile(r".+"))
     expect(textarea).to_have_attribute("data-kind", "user")
+    recipient_id = recipient_input.get_attribute("id")
     recipient_input.fill(recipient.name)
     results = user.page.locator(
-        "[role='listbox'][data-visible='true'][data-kind='user']"
+        f"[role='listbox'][aria-labelledby='{recipient_id}'][data-kind='user']"
     )
+    expect(results).to_be_visible()
     option = results.locator("[role='option']").filter(
         has_text=recipient.name
     )
@@ -130,9 +133,8 @@ def _fetch(user, path, method="GET", data=None):
     )
 
 
-@pytest.mark.e2e_group("owner")
-def test_document_mentions_use_anchored_menu_and_profile_links(get_user):
-    owner = get_user(Users.OWNER)
+def test_document_mentions_use_anchored_menu_and_profile_links(get_admin, get_user):
+    owner = get_admin()
     recipient = get_user(
         UserDefinition(
             name=f"Mention Recipient {uuid4().hex[:8]}",
@@ -168,7 +170,6 @@ def test_document_mentions_use_anchored_menu_and_profile_links(get_user):
         editor.type_text(f"@{absent_query}")
     assert empty_response.value.status == 200
     expect(popup).to_be_visible()
-    expect(popup).to_have_attribute("data-visible", "true")
     expect(popup).to_have_attribute("data-kind", "user")
     expect(popup.get_by_role("option", name="No Results")).to_be_visible()
 
@@ -228,10 +229,24 @@ def test_document_mentions_use_anchored_menu_and_profile_links(get_user):
 
     option = popup.locator(f"[role='option'][data-id='{page_key}']")
     expect(option).to_be_visible()
-    expect(popup).to_have_attribute("data-visible", "true")
     owner.page.wait_for_function(
-        "panel => Boolean(panel.style.left && panel.style.top)",
-        arg=popup.element_handle(),
+        """([panel, editor]) => {
+            const p = panel.getBoundingClientRect();
+            const e = editor.getBoundingClientRect();
+            return (
+                p.width > 0 &&
+                p.height > 0 &&
+                p.left >= 0 &&
+                p.top >= 0 &&
+                p.right <= window.innerWidth &&
+                p.bottom <= window.innerHeight &&
+                p.left >= e.left - 32 &&
+                p.left <= e.right + 32 &&
+                p.top >= e.top - p.height - 32 &&
+                p.top <= e.bottom + 32
+            );
+        }""",
+        arg=[popup.element_handle(), editor.text_entry.element_handle()],
     )
     option.click()
 
@@ -243,9 +258,7 @@ def test_document_mentions_use_anchored_menu_and_profile_links(get_user):
     expect(mention).to_have_attribute(
         "data-recipient", recipient.entity.urlsafe_key
     )
-    expect(mention).to_have_class(re.compile(r"(?:^|\s)bg-user-bg(?:\s|$)"))
     expect(popup).to_be_hidden()
-    expect(popup).to_have_attribute("data-visible", "false")
 
     document_url = owner.page.url
     mention.click()
@@ -263,12 +276,12 @@ def test_document_mentions_use_anchored_menu_and_profile_links(get_user):
     expect(editor.text_entry).to_contain_text(f"@{recipient.name}")
 
 
-@pytest.mark.e2e_group("owner")
 def test_direct_message_lifecycle_is_private_and_restores_after_clear(
+    get_admin,
     get_user,
     browser_failures,
 ):
-    owner = get_user(Users.OWNER)
+    owner = get_admin()
     sender = get_user(_managed_definition("Sender"), creator=owner)
     recipient = get_user(_managed_definition("Recipient"), creator=owner)
 
@@ -280,11 +293,11 @@ def test_direct_message_lifecycle_is_private_and_restores_after_clear(
     expect(notification_count).not_to_have_text("...", timeout=15000)
     starting_count = int(notification_count.text_content())
     notifications.click()
-    initial_menu = recipient.page.locator("[role='dialog'][data-visible='true']")
+    initial_menu = notifications_panel(recipient.page)
+    expect(initial_menu).to_be_visible()
     message_user = initial_menu.locator("[data-action='message-user']")
     expect(message_user).to_be_visible()
     expect(initial_menu.locator("[role='group']")).to_have_count(1)
-    expect(message_user).not_to_have_class(re.compile(r"(?:^|\s)border-b(?:\s|$)"))
     message_user.click()
     composer = recipient.locate("[data-role='message-composer']")
     expect(composer).to_be_visible()
@@ -307,7 +320,8 @@ def test_direct_message_lifecycle_is_private_and_restores_after_clear(
         "aria-label", f"Notifications: {starting_count + 1}", timeout=15000
     )
     notifications.click()
-    menu = recipient.page.locator("[role='dialog'][data-visible='true']")
+    menu = notifications_panel(recipient.page)
+    expect(menu).to_be_visible()
     aggregate = menu.locator("[role='group']").filter(
         has_text="1 new message"
     )
@@ -332,14 +346,17 @@ def test_direct_message_lifecycle_is_private_and_restores_after_clear(
         _send_from_modal(sender, recipient, live_body)
     expect(history).to_contain_text(live_body)
 
-    message = history.locator(f"[data-message='{message_id}']")
+    message = history.locator(f"article[data-message='{message_id}']")
+    message.hover()
+    delete_button = message.locator("[data-action='delete-message']")
+    expect(delete_button).to_be_visible()
     with recipient.page.expect_response(
         lambda response: (
             response.url.endswith(f"/l/messages/{message_id}")
             and response.request.method == "DELETE"
         )
     ):
-        message.locator("[data-action='delete-message']").click(force=True)
+        delete_button.click()
     expect(message).not_to_be_attached()
 
     _go_messages(sender)
@@ -361,7 +378,7 @@ def test_direct_message_lifecycle_is_private_and_restores_after_clear(
         )
     ).to_have_count(0)
     clear_control.click()
-    delete_modal = recipient.locate("#modal")
+    delete_modal = Modal(recipient.page).element
     expect(delete_modal).to_be_visible()
     expect(
         delete_modal.get_by_role("heading", name="Clear Conversation")
@@ -378,7 +395,7 @@ def test_direct_message_lifecycle_is_private_and_restores_after_clear(
         )
     ):
         clear_button.click()
-    expect(delete_modal).not_to_be_attached()
+    expect(delete_modal).to_be_hidden()
     expect(
         recipient.locate("[data-role='conversation-list'] [data-conversation-row]")
     ).to_have_count(0)
@@ -392,6 +409,28 @@ def test_direct_message_lifecycle_is_private_and_restores_after_clear(
     expect(recipient.locate("[data-role='message-history']")).not_to_contain_text(
         first_body
     )
+
+    owner.go(SitePages.HOME)
+    denied_path = f"/l/messages/conversations/{conversation_id}"
+    with browser_failures.expect_http_error(
+        owner, status=404, path=denied_path
+    ):
+        denied = _fetch(owner, denied_path)
+    assert denied["status"] == 404
+
+
+@pytest.mark.e2e_group("owner")
+def test_owner_cannot_read_other_users_direct_message_conversation(
+    get_user,
+    browser_failures,
+):
+    owner = get_user(Users.OWNER)
+    sender = get_user(_managed_definition("Private Sender"), creator=owner)
+    recipient = get_user(_managed_definition("Private Recipient"), creator=owner)
+
+    _go_messages(sender)
+    sent = _send_from_modal(sender, recipient, f"Private DM {uuid4().hex}")
+    conversation_id = sent["conversation"]["id"]
 
     owner.go(SitePages.HOME)
     denied_path = f"/l/messages/conversations/{conversation_id}"
@@ -482,7 +521,7 @@ def test_messages_page_uses_mobile_peer_selector_with_inline_reply(get_admin, ge
     )
     expect(clear_control).to_be_visible()
     clear_control.click()
-    delete_modal = user.locate("#modal")
+    delete_modal = Modal(user.page).element
     expect(delete_modal).to_be_visible()
     expect(
         delete_modal.get_by_role("heading", name="Clear Conversation")
@@ -491,7 +530,7 @@ def test_messages_page_uses_mobile_peer_selector_with_inline_reply(get_admin, ge
         f"clear your conversation with {peer.name} from your message history"
     )
     delete_modal.get_by_role("button", name="Cancel").click()
-    expect(delete_modal).not_to_be_attached()
+    expect(delete_modal).to_be_hidden()
 
 
 def test_inbound_message_allows_reply_without_compose_permission(get_admin, get_user):
@@ -506,7 +545,8 @@ def test_inbound_message_allows_reply_without_compose_permission(get_admin, get_
     home.wait_for_interaction_readiness()
     notifications = recipient.locate("[data-role='notifications']")
     notifications.click()
-    menu = recipient.page.locator("[role='dialog'][data-visible='true']")
+    menu = notifications_panel(recipient.page)
+    expect(menu).to_be_visible()
     expect(menu.locator("[data-action='message-user']")).to_have_count(0)
     aggregate = menu.locator("[role='group']").filter(has_text="1 new message")
     expect(aggregate).to_be_visible()

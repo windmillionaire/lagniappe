@@ -61,16 +61,27 @@ def test_page_task_add_due_date(get_admin, get_user):
     drawer = _open_schedule_drawer(task)
     expect(task.element).to_have_attribute("data-chip-open", "true")
     expect(task.element.locator("[data-role='chip-close']")).to_be_visible()
-    # Verify the native DatePicker popover opens from the right-aligned trigger and closes on Escape.
-    drawer.locator("[data-role='date-picker-trigger']").first.click()
+    # Verify the native DatePicker popover opens from the due-date trigger and closes on selection.
+    drawer.locator("[data-role='due-date'] [data-role='date-picker-trigger']").click()
     popover = user.page.locator("[data-role='date-picker-popover']")
     expect(popover).to_be_visible()
     popover.locator("[data-role='dp-today']").click()
-    expect(popover).not_to_be_attached()
+    expect(popover).to_be_hidden()
     drawer.locator("input[name='due-date']").fill(due_date)
     _save_schedule(task, drawer)
 
     expect(task.element.locator(DUE_DATE_BADGE)).to_be_visible()
+    expect(task.element.locator(task.CHIP_TRAY)).to_have_attribute(
+        "data-due-date", due_date
+    )
+    Badges.USER.visible(task.element, assignee)
+
+    user.reload()
+    task.wait_for_load()
+    expect(task.element.locator(DUE_DATE_BADGE)).to_be_visible()
+    expect(task.element.locator(task.CHIP_TRAY)).to_have_attribute(
+        "data-due-date", due_date
+    )
     Badges.USER.visible(task.element, assignee)
 
     assigned_user = get_user(Users.create_user)
@@ -90,6 +101,10 @@ def test_page_task_remove_due_date(get_admin, get_user):
 
     expect(task.element.locator(DUE_DATE_BADGE)).not_to_be_attached()
 
+    user.reload()
+    task.wait_for_load()
+    expect(task.element.locator(DUE_DATE_BADGE)).not_to_be_attached()
+
 
 def test_page_task_due_today(get_admin, get_user):
     user = get_admin()
@@ -102,6 +117,10 @@ def test_page_task_due_today(get_admin, get_user):
 
     expect(task.element.locator(DUE_DATE_BADGE)).to_contain_text("Today")
 
+    user.reload()
+    task.wait_for_load()
+    expect(task.element.locator(DUE_DATE_BADGE)).to_contain_text("Today")
+
 
 def test_page_task_repeats_when_completed(get_admin, get_user):
     user = get_admin()
@@ -109,12 +128,29 @@ def test_page_task_repeats_when_completed(get_admin, get_user):
     user.go(task)
 
     _add_recurring_schedule(task)
+    expected_next_due = local_date_plus_days_iso(1)
 
-    with user.page.expect_response("**/update"):
+    with expect_successful_response(
+        user.page,
+        method="PUT",
+        path=f"/tasks/{task.key}/update",
+        entity_key=task.key,
+    ):
         task.element.locator(task.COMPLETE_TASK_CHECKBOX).click()
 
     expect(task.element.locator(task.COMPLETE_TASK_CHECKBOX)).not_to_be_checked()
     expect(task.element.locator(DUE_DATE_BADGE)).to_be_visible()
+    expect(task.element.locator(task.CHIP_TRAY)).to_have_attribute(
+        "data-due-date", expected_next_due
+    )
+
+    user.reload()
+    task.wait_for_load()
+    expect(task.element.locator(task.COMPLETE_TASK_CHECKBOX)).not_to_be_checked()
+    expect(task.element.locator(DUE_DATE_BADGE)).to_be_visible()
+    expect(task.element.locator(task.CHIP_TRAY)).to_have_attribute(
+        "data-due-date", expected_next_due
+    )
 
 
 def test_page_task_add_schedule(get_admin, get_user):
@@ -124,6 +160,10 @@ def test_page_task_add_schedule(get_admin, get_user):
 
     _add_weekly_schedule(task)
 
+    expect(task.element.locator(SCHEDULE_BADGE)).to_contain_text("weekly")
+
+    user.reload()
+    task.wait_for_load()
     expect(task.element.locator(SCHEDULE_BADGE)).to_contain_text("weekly")
 
 
@@ -140,6 +180,10 @@ def test_page_task_remove_schedule(get_admin, get_user):
 
     expect(task.element.locator(SCHEDULE_BADGE)).not_to_be_attached()
 
+    user.reload()
+    task.wait_for_load()
+    expect(task.element.locator(SCHEDULE_BADGE)).not_to_be_attached()
+
 
 def test_page_task_add_recurring(get_admin, get_user):
     user = get_admin()
@@ -148,6 +192,12 @@ def test_page_task_add_recurring(get_admin, get_user):
 
     _add_recurring_schedule(task, interval="2", unit="week")
 
+    expect(task.element.locator(SCHEDULE_BADGE)).to_contain_text(
+        "2 weeks after completion"
+    )
+
+    user.reload()
+    task.wait_for_load()
     expect(task.element.locator(SCHEDULE_BADGE)).to_contain_text(
         "2 weeks after completion"
     )

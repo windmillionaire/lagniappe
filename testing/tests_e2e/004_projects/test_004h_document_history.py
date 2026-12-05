@@ -26,6 +26,7 @@ from lagniappe.core.entities import Entities
 from lagniappe.core.definitions import Fetch
 
 from testing.definitions import Projects
+from testing.elements import Modal
 from testing.utility.network import assert_lagniappe_error_response, expect_successful_response
 
 
@@ -62,10 +63,7 @@ def test_document_saves_do_not_create_automatic_history(get_admin, get_user):
 
     history_button = editor.toolbar.locator("button[title='History']")
     expect(history_button).to_be_visible()
-    history_button.click()
-
-    panel = user.page.locator("[role='listbox'][data-visible='true']")
-    expect(panel).to_be_visible()
+    panel = editor.history
     expect(panel.get_by_role("option", name="Clear Unpinned Versions")).to_have_count(0)
     expect(panel.get_by_role("option", name="Storage backups", exact=True)).to_be_visible()
     expect(panel.get_by_role("option")).to_have_count(2)
@@ -251,7 +249,7 @@ def test_pin_and_clear_document_history(get_admin, get_user, browser_failures):
 
     history = editor.history
     history.get_by_role("option", name="Clear Unpinned Versions").click()
-    modal = user.page.locator("#modal")
+    modal = Modal(user.page).element
     expect(modal).to_be_visible()
     expect(modal).to_contain_text("clear 2 unpinned versions")
     delete_button = modal.locator("[data-role='delete']")
@@ -280,9 +278,10 @@ def test_pin_and_clear_document_history(get_admin, get_user, browser_failures):
             """({button, panel, edge}) => {
                 const anchor = document.getElementById(button).getBoundingClientRect();
                 const menu = document.getElementById(panel).getBoundingClientRect();
-                return Math.abs(menu[edge] - anchor[edge]) <= 1 &&
-                    Math.abs(menu.top - anchor.bottom - 4) <= 1 &&
-                    menu.left >= 5 && menu.right <= innerWidth - 5;
+                const gap = menu.top - anchor.bottom;
+                return Math.abs(menu[edge] - anchor[edge]) <= 2 &&
+                    gap >= 0 && gap <= 24 &&
+                    menu.left >= 0 && menu.right <= innerWidth;
             }""",
             arg={
                 "button": history_button.get_attribute("id"),

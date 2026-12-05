@@ -255,6 +255,7 @@ def test_create_category_with_form(get_admin, get_user):
 # @template categories/index.html::view_header
 # @template menus.html::title
 # @template menus.html::delete
+@pytest.mark.e2e
 def test_delete_category(get_admin, get_user):
     """Deleting a category from its menu deletes pages created in it."""
     user = get_admin()

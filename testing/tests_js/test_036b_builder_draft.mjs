@@ -959,6 +959,23 @@ test("test_builder_html_flush_stays_local_and_empty_preview_does_not_fetch", asy
 	await doc.flush();
 	assert.equal(empty.dirty, false);
 	assert.equal(empty.past.length, 0);
+
+	const failures = [];
+	const unavailableDoc = new DraftDocument({
+		container: { hasAttribute: () => false },
+		fieldId: "missing-html",
+		builder: { htmlFields: {} },
+	});
+	unavailableDoc._showFailure = (message, phase) => {
+		failures.push({ message, phase });
+	};
+	assert.equal(await unavailableDoc.load(), false);
+	assert.deepEqual(failures, [
+		{
+			message: "Original text is unavailable. Reload the builder to try again.",
+			phase: "load",
+		},
+	]);
 });
 
 test("test_stale_generation_retry_label_survives_base_form_error_transition", async (t) => {

@@ -94,9 +94,8 @@ def test_page_viewer_sees_empty_files_tab_without_upload_affordances(get_admin, 
     expect(files.locator(Page.UPLOAD_FILE_FORM)).not_to_be_attached()
 
 
-@pytest.mark.e2e_group("owner")
-def test_owner_can_open_page_permissions_panel(get_user):
-    owner = get_user(Users.OWNER)
+def test_owner_can_open_page_permissions_panel(get_admin):
+    owner = get_admin()
     owner.go(Pages.test_create_page)
 
     _ = Tabs(owner).info

@@ -67,8 +67,8 @@ def _login_public_test_user(get_user, email):
 
 
 @pytest.fixture
-def limited_public_user(get_user):
-    owner = get_user(Users.OWNER)
+def limited_public_user(get_admin, get_user):
+    owner = get_admin()
     _set_public_registration(owner, True)
     email = f"public-limited-{uuid4().hex}@example.test"
     name = "Public Limited User"
@@ -119,7 +119,7 @@ def _assert_routes_forbidden(user, routes, browser_failures):
 
 # @template pages/page.html::main
 # @template pages/info.html::user_settings
-@pytest.mark.e2e_group("owner")
+@pytest.mark.e2e_group("public_users")
 def test_public_user_own_page_hides_photo_and_file_surfaces(limited_public_user):
     scenario = limited_public_user
     user = scenario.user
@@ -161,7 +161,7 @@ def test_public_user_own_page_hides_photo_and_file_surfaces(limited_public_user)
 
 
 # @template pages/document.html::document_tab
-@pytest.mark.e2e_group("owner")
+@pytest.mark.e2e_group("public_users")
 def test_public_user_edits_document_without_ai_or_image_tools(limited_public_user):
     scenario = limited_public_user
     user = scenario.user
@@ -193,7 +193,7 @@ def test_public_user_edits_document_without_ai_or_image_tools(limited_public_use
 
 
 # @template pages/tasks.html::task_details
-@pytest.mark.e2e_group("owner")
+@pytest.mark.e2e_group("public_users")
 def test_public_user_creates_task_with_reduced_schedule_options(
     limited_public_user, browser_failures
 ):
@@ -296,7 +296,7 @@ def test_public_user_creates_task_with_reduced_schedule_options(
     drawer.locator("input[name='scheduled']").uncheck()
 
 
-@pytest.mark.e2e_group("owner")
+@pytest.mark.e2e_group("public_users")
 def test_public_user_ai_actions_are_forbidden(limited_public_user, browser_failures):
     scenario = limited_public_user
     page_key = scenario.entity.page.urlsafe_key
@@ -349,7 +349,7 @@ def test_public_user_ai_actions_are_forbidden(limited_public_user, browser_failu
     )
 
 
-@pytest.mark.e2e_group("owner")
+@pytest.mark.e2e_group("public_users")
 def test_public_user_file_and_photo_actions_are_forbidden(
     limited_public_user, browser_failures
 ):
@@ -374,7 +374,7 @@ def test_public_user_file_and_photo_actions_are_forbidden(
     )
 
 
-@pytest.mark.e2e_group("owner")
+@pytest.mark.e2e_group("public_users")
 def test_public_user_restricted_schedules_are_forbidden(
     limited_public_user, browser_failures
 ):

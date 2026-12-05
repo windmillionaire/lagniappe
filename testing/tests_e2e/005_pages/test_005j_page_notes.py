@@ -103,7 +103,7 @@ def _save_page_note(page, user, body, visibility="private"):
 def _page_note(user, body):
     return user.locate("#page-notes li[data-kind='note']").filter(
         has_text=body
-    ).first
+    )
 
 
 def _go_with_page_notes(user, page):
@@ -214,10 +214,21 @@ def test_page_note_text_photo_and_delete_modal(get_admin, browser_failures):
         composer.locator("button[type='submit']").click()
 
     item = _page_note(owner, body)
+    expect(item).to_have_count(1)
     expect(item).to_be_visible()
     expect(item.locator("img")).to_be_attached()
     expect(item).to_contain_text("Everyone")
     key = item.get_attribute("data-key")
+
+    owner.page.reload()
+    expect(owner.locate("#page-notes [data-widget='BaseList']")).to_have_attribute(
+        "loaded", ""
+    )
+    item = _page_note(owner, body)
+    expect(item).to_have_count(1)
+    expect(item).to_be_visible()
+    expect(item.locator("img")).to_be_attached()
+    expect(item).to_contain_text("Everyone")
 
     item.locator(Buttons.LP_DELETE).click()
     modal = Modal(owner.page)
@@ -233,6 +244,13 @@ def test_page_note_text_photo_and_delete_modal(get_admin, browser_failures):
     ):
         modal.delete()
     expect(item).not_to_be_attached()
+    expect(notes_section).to_be_hidden()
+
+    owner.page.reload()
+    expect(owner.locate("#page-notes [data-widget='BaseList']")).to_have_attribute(
+        "loaded", ""
+    )
+    expect(_page_note(owner, body)).to_have_count(0)
     expect(notes_section).to_be_hidden()
 
 
@@ -289,6 +307,7 @@ def test_empty_notes_skip_fetch_without_hiding_new_notes(get_admin):
         ):
             composer.locator("button[type='submit']").click()
         first = _page_note(owner, first_body)
+        expect(first).to_have_count(1)
         expect(first).to_be_visible()
 
         # Simulate an empty reader that began before creation and commits last.
@@ -322,9 +341,12 @@ def test_empty_notes_skip_fetch_without_hiding_new_notes(get_admin):
             other_composer.locator("textarea[name='body']").fill(cross_tab_body)
             other_composer.locator("button[type='submit']").click()
             expect(other.locator("#page-notes li[data-kind='note']").filter(has_text=cross_tab_body)).to_be_visible()
+            other.close()
             owner.page.bring_to_front()
+            expect(_page_note(owner, cross_tab_body)).to_have_count(1, timeout=20000)
             expect(_page_note(owner, cross_tab_body)).to_be_visible(timeout=20000)
         finally:
-            other.close()
+            if not other.is_closed():
+                other.close()
     finally:
         owner.page.remove_listener("request", collect)

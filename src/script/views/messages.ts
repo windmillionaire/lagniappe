@@ -76,6 +76,7 @@ export default class Messages extends Core {
 	declare _messagesMobileResize?: EventListener;
 	declare _messageRefresh?: Promise<boolean> | null;
 	declare _conversationDropdownPromise?: Promise<Dropdown | null> | null;
+	declare _pendingPollBoost?: boolean;
 
 	async _ensureComposer() {
 		if (this.composer) return this.composer;
@@ -125,10 +126,18 @@ export default class Messages extends Core {
 				},
 			},
 		);
+		if (this._pendingPollBoost) {
+			this._boostMessagePolling();
+		}
 	}
 
 	_boostMessagePolling() {
-		this.PollingCoordinator?.boost?.(MESSAGE_POLL_SUBSCRIPTION, {
+		if (!this.PollingCoordinator) {
+			this._pendingPollBoost = true;
+			return;
+		}
+		this._pendingPollBoost = false;
+		this.PollingCoordinator.boost?.(MESSAGE_POLL_SUBSCRIPTION, {
 			durationMs: 60_000,
 			pollAfterMs: 2_000,
 		});

@@ -9,17 +9,27 @@ from lagniappe.core.definitions import Fetch
 from lagniappe.core.entities import Entities
 from lagniappe.core.tools.database import utility
 from lagniappe.web import app
-from testing.definitions import Groups, Users
+from testing.definitions import Groups
+from testing.definitions.user_definitions import UserDefinition
 
 
 pytestmark = pytest.mark.e2e
 
 
 @pytest.fixture
-def polling_client(get_user, monkeypatch):
+def polling_client(get_admin, get_user, monkeypatch):
     # CSRF is covered at its own HTTP boundary; this story isolates read order.
     monkeypatch.setitem(app.config, "WTF_CSRF_ENABLED", False)
-    user = get_user(Users.admin)
+    admin = get_admin()
+    identity = f"poll-batching-{uuid4().hex[:8]}"
+    user = get_user(
+        UserDefinition(
+            name=identity,
+            email=f"{identity}@example.test",
+            groups=[Groups.all_create],
+        ),
+        creator=admin,
+    )
     client = app.test_client()
     for cookie in user.page.context.cookies():
         client.set_cookie(cookie["name"], cookie["value"])
@@ -94,15 +104,13 @@ def test_poll_batching_preserves_validation_and_stale_session_recovery(polling_c
     assert missing.json["results"][0]["status"] == "unavailable"
 
 
-@pytest.mark.e2e_group("owner")
 @pytest.mark.parametrize("restriction", ["page", "page-form", "task-form", "user"])
-def test_batched_poll_rechecks_permissions(polling_client, get_user, restriction):
+def test_batched_poll_rechecks_permissions(polling_client, restriction):
     client, user, page = polling_client
-    owner = get_user(Users.OWNER)
-    group = Groups.general_forms_view_only.get(owner).entity
+    group = Entities.USER_GROUP.create(f"Poll restricted {uuid4().hex[:8]}")
     page_form = Entities.FORM.create({"name": "Poll Page access", "form-type": "page"})
     task_form = Entities.FORM.create({"name": "Poll Task access", "form-type": "task"})
-    Entities.save(page_form, task_form)
+    Entities.save(group, page_form, task_form)
     page.form = page_form
     Entities.save(page)
     task = Entities.TASK.create({"name": "Poll nested Task", "page": page, "form": task_form})
@@ -131,5 +139,6 @@ def test_batched_poll_rechecks_permissions(polling_client, get_user, restriction
             Entities.save(user.entity)
         Entities.delete(task)
         page.form = None
+        page.groups = []
         Entities.save(page)
-        Entities.delete(page_form, task_form)
+        Entities.delete(page_form, task_form, group)

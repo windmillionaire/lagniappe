@@ -107,26 +107,26 @@ class Filters:
         return self.add_popover.locator("form")
 
     def open_add_popover(self):
-        if self.add_popover.get_attribute("data-visible") != "true":
+        if not self.add_popover.is_visible():
             self.add_trigger.click()
-            expect(self.add_popover).to_have_attribute("data-visible", "true")
+            expect(self.add_popover).to_be_visible()
         return self.add_popover
 
     def open_saved_popover(self, *, expect_fetch=False):
-        if self.saved_popover.get_attribute("data-visible") != "true":
+        if not self.saved_popover.is_visible():
             if expect_fetch:
                 with self.user.page.expect_response("**/filters/*/get?**"):
                     self.saved_trigger.click()
             else:
                 self.saved_trigger.click()
-            expect(self.saved_popover).to_have_attribute("data-visible", "true")
+            expect(self.saved_popover).to_be_visible()
         expect(self.saved_popover).not_to_contain_text("Loading")
         return self.saved_popover
 
     def field_option(self, label):
         return self.add_popover.locator("button").filter(
             has=self.user.page.locator(
-                "span.truncate", has_text=re.compile(rf"^{re.escape(label)}$")
+                "span", has_text=re.compile(rf"^{re.escape(label)}$")
             )
         )
 
@@ -195,7 +195,7 @@ class Filters:
             self.user.page.expect_response("**/filters/*/test?**"),
         ):
             self.add_popover.locator(self.ADD_FILTER_BUTTON).click()
-        expect(self.add_popover).to_have_attribute("data-visible", "false")
+        expect(self.add_popover).to_be_hidden()
         expect(self.match_status).not_to_have_text("Filtering…")
         return self.badges
 

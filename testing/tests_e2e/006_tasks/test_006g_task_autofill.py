@@ -6,14 +6,13 @@ from uuid import uuid4
 import pytest
 from playwright.sync_api import expect
 
-from lagniappe import CONFIG
 from lagniappe.core.definitions import DeferredJobStatus, Fetch, FetchReason
 from lagniappe.core.entities import Entities
 from lagniappe.core.tools.database import assets as storage_assets
 from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
 from testing.definitions import Pages, Tasks
+from testing.elements import Modal
 from testing.resources import Page, Task
-from testing.utility.live_ai import run_hosted_autofill
 from testing.utility.network import scoped_browser_route
 
 
@@ -182,13 +181,14 @@ def test_autofill_completion_reviews_open_draft_and_refinement_waits_for_save(ge
     expect(form.locator("[data-role='edited-message']")).to_contain_text("Autofill is complete", timeout=25000)
     expect(field).to_have_value("My later draft")
     form.locator("[data-role='edited-reset']").click()
-    modal = user.page.locator("#modal")
+    modal = Modal(user.page).element
+    expect(modal).to_be_visible()
     modal.get_by_label("Revise these values with AI").fill("Use the selected draft and improve the wording")
     with user.page.expect_response("**/autofill/*/revise") as revised:
         modal.get_by_role("button", name="Revise suggestions with AI", exact=True).click()
     private = revised.value.json()
     assert revised.value.ok, private
-    expect(modal).not_to_be_attached()
+    expect(modal).to_be_hidden()
     expect(form.locator("[data-role='form-operation']")).to_contain_text("running")
     expect(form.get_by_role("button", name="Cancel autofill", exact=True)).to_be_visible()
     monkeypatch.setattr(adapter.ai_autofill, "generate_autofilled_submission", lambda *args, **kwargs: {FIELD_ID: "Private revision"})
@@ -199,9 +199,11 @@ def test_autofill_completion_reviews_open_draft_and_refinement_waits_for_save(ge
     assert FIELD_ID not in saved.properties.submission.value
     expect(form.locator("[data-role='form-operation']")).to_be_hidden(timeout=25000)
     form.locator("[data-role='edited-reset']").click()
-    modal = user.page.locator("#modal")
+    modal = Modal(user.page).element
+    expect(modal).to_be_visible()
     modal.get_by_role("radio", name="Revised suggestion for Text Field", exact=True).click()
     modal.get_by_role("button", name="Use selected values", exact=True).click()
+    expect(modal).to_be_hidden()
     expect(form.locator(f"[name='{FIELD_ID}']")).to_have_value("Private revision")
     expect(form.locator("[data-role='form-operation']")).to_be_hidden()
     expect(form.locator("[lp-edited-marker]")).to_have_attribute("data-visible", "false")
@@ -289,7 +291,8 @@ def test_autofill_collection_review_applies_to_open_form_without_saving(get_admi
         "Autofill is complete", timeout=25000
     )
     task_form.locator("[data-role='edited-reset']").click()
-    modal = user.page.locator("#modal")
+    modal = Modal(user.page).element
+    expect(modal).to_be_visible()
     expect(modal.get_by_role("radio", name="Autofill suggestion for Line items")).to_have_attribute(
         "aria-checked", "true"
     )
@@ -297,7 +300,7 @@ def test_autofill_collection_review_applies_to_open_form_without_saving(get_admi
         "aria-checked", "true"
     )
     modal.get_by_role("button", name="Use selected values", exact=True).click()
-    expect(modal).to_have_count(0)
+    expect(modal).to_be_hidden()
     task_form = task.task_form
     expect(task_form.locator("[id^='table-items-'].form-element tbody tr[data-index]")).to_have_count(3)
     expect(task_form.locator("[id^='todo-list-'].form-element li[data-index]")).to_have_count(4)
@@ -331,9 +334,11 @@ def test_rejecting_file_backed_suggestion_discards_staged_upload_on_update(get_a
     assert result.success, result.error
     expect(form.locator("[data-role='edited-message']")).to_contain_text("Autofill is complete", timeout=25000)
     form.locator("[data-role='edited-reset']").click()
-    modal = user.page.locator("#modal")
+    modal = Modal(user.page).element
+    expect(modal).to_be_visible()
     modal.get_by_role("radio", name=f"{'Autofill suggestion' if accept else 'Value in this tab'} for Text Field", exact=True).click()
     modal.get_by_role("button", name="Use selected values", exact=True).click()
+    expect(modal).to_be_hidden()
     if accept:
         from flask_login import login_user
         from lagniappe.core.exceptions import ValidationError
@@ -382,14 +387,12 @@ def test_rejecting_file_backed_suggestion_discards_staged_upload_on_update(get_a
 
 
 # @template pages/tasks.html::task_form
-@pytest.mark.parametrize(
-    "live_ai_job_quota",
-    [
-        pytest.param(True, id="quota-fallback"),
-    ],
-    indirect=True,
-)
-def test_task_autofill_runs_deferred_with_page_file_context(get_admin, get_user, monkeypatch, results, live_ai_job_quota):
+def test_task_autofill_runs_deferred_with_page_file_context(get_admin, get_user, monkeypatch):
+    from lagniappe.web import app as web_app
+    from lagniappe.core.tools.deferred_jobs.adapters import (
+        autofill as autofill_adapter,
+    )
+
     user = get_admin()
     page, task = _create_autofill_fixture(user)
     evidence_file = _attach_task_evidence(task)
@@ -420,37 +423,31 @@ def test_task_autofill_runs_deferred_with_page_file_context(get_admin, get_user,
     expect(form).to_have_attribute("data-autofill-probe", "mounted")
     expect(form.locator(f"[name='{FIELD_ID}']")).to_be_enabled()
 
-    if CONFIG.hosted_e2e_runner or live_ai_job_quota:
-        def verify_submission():
-            evidence = Entities.fetch_one(evidence_file.key, request=Fetch.direct())
-            assert EXPECTED_VALUE in evidence.summary
-            results.record("independent_workspace_verification", {"file": evidence.urlsafe_key, "summary": evidence.summary})
-            return {FIELD_ID: EXPECTED_VALUE}
-        completed = run_hosted_autofill(user, job, results=results, verify_submission=verify_submission)
-        assert completed.status == DeferredJobStatus.SUCCEEDED.value
-        user.page.reload()
-        form = task.task_form
-    else:
-        from lagniappe.web import app as web_app
-        from lagniappe.core.tools.deferred_jobs.adapters import (
-            autofill as autofill_adapter,
-        )
-
-        monkeypatch.setattr(
-            autofill_adapter.ai_autofill,
-            "generate_autofilled_submission",
-            lambda prompt, **kwargs: {FIELD_ID: EXPECTED_VALUE},
-        )
-        with (
-            user.page.expect_response("**/tasks/*/replace"),
-            web_app.test_request_context("/"),
-        ):
-            result = DeferredJobs.run(job.urlsafe_key)
-        assert result.success is True
+    prompts = []
+    monkeypatch.setattr(
+        autofill_adapter.ai_autofill,
+        "generate_autofilled_submission",
+        lambda prompt, **kwargs: prompts.append(prompt)
+        or {FIELD_ID: EXPECTED_VALUE},
+    )
+    with (
+        user.page.expect_response("**/tasks/*/replace"),
+        web_app.test_request_context("/"),
+    ):
+        result = DeferredJobs.run(job.urlsafe_key)
+    assert result.success is True
+    assert prompts
+    preview = prompts[0].preview()
+    assert f"hash:{evidence_file.hash}" in preview
+    assert evidence_file.filename in preview
+    assert FIELD_ID in preview
 
     expect(form.locator("[data-role='edited-message']")).to_contain_text("Autofill is complete")
     form.locator("[data-role='edited-reset']").click()
-    user.page.get_by_role("button", name="Use selected values", exact=True).click()
+    modal = Modal(user.page).element
+    expect(modal).to_be_visible()
+    modal.get_by_role("button", name="Use selected values", exact=True).click()
+    expect(modal).to_be_hidden()
     expect(form.locator(f"[name='{FIELD_ID}']")).to_have_value(EXPECTED_VALUE)
     expect(form.locator("[data-role='form-operation']")).to_be_hidden()
     expect(form.locator("[data-role='submit-group']")).to_be_attached()

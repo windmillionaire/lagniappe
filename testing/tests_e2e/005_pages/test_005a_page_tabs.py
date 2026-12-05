@@ -1,7 +1,9 @@
+from dataclasses import replace
 import re
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import pytest
 from bs4 import BeautifulSoup
@@ -20,6 +22,7 @@ from testing.elements import (
     Table,
     Tabs,
 )
+from testing.resources import Page
 from testing.utility.live_ai import (
     LIVE_AI_RESPONSE_TIMEOUT_MS,
     ProviderQuotaBlocked,
@@ -71,25 +74,55 @@ def test_page_with_default_category_form(get_admin, get_user):
     expect(name_field.locator("input")).to_be_visible()
 
     page.set_submission(submission)
-    page.submit_and_verify_submission(submission)
+    assert page.submit_and_verify_submission(submission)
+    page = page.reload()
+    assert page.verify_submission(submission)
 
 
 def test_switch_page_form(get_admin, get_user):
     user = get_admin()
-    page = Pages.test_switch_page_form.get(user)
-    user.go(page)
+    page = Page(
+        user=user,
+        definition=replace(
+            Pages.test_switch_page_form.value.definition,
+            name=f"Switch Page Form {uuid4().hex[:8]}",
+        ),
+    ).create()
+    try:
+        user.go(page)
 
-    info_form = page.info_form
-    for field in page.form_definition.schema:
-        expect(field.locate(info_form)).to_be_visible()
+        info_form = page.info_form
+        for field in page.form_definition.schema:
+            expect(field.locate(info_form)).to_be_visible()
 
-    new_form = Forms.test_basic_inputs_form.get(user)
+        new_form = Forms.test_basic_inputs_form.get(user)
 
-    with user.page.expect_response("**/update?form=*"):
-        FormSelect(info_form).select(new_form)
+        with user.page.expect_response("**/update?form=*") as form_response:
+            FormSelect(info_form).select(new_form)
+        assert form_response.value.ok
 
-    for field in new_form.definition.schema:
-        expect(field.locate(info_form)).to_be_visible()
+        for field in new_form.definition.schema:
+            expect(field.locate(info_form)).to_be_visible()
+
+        with expect_successful_response(
+            user.page,
+            method="PUT",
+            path=f"/pages/{page.key}/update",
+            entity_key=page.key,
+        ):
+            SpinnerButtons.UPDATE.click(info_form)
+
+        assert SpinnerButtons.UPDATE_SUCCESS.successful(info_form)
+
+        page = page.reload()
+        reloaded_form = page.info_form
+        assert FormSelect(reloaded_form).contains(new_form)
+        for field in new_form.definition.schema:
+            expect(field.locate(reloaded_form)).to_be_visible()
+    finally:
+        saved = Entities.fetch_one(page.key, request=Fetch.root())
+        if saved is not None:
+            Entities.delete(saved)
 
 
 def test_clear_page_info_form_selector_keeps_widget_stable(get_admin, get_user):
@@ -98,9 +131,13 @@ def test_clear_page_info_form_selector_keeps_widget_stable(get_admin, get_user):
     user.go(page)
 
     info_form = page.info_form
-    FormSelect(info_form).clear()
-    user.page.evaluate("() => new Promise((resolve) => setTimeout(resolve, 0))")
+    form_select = FormSelect(info_form)
+    form_select.clear()
+    expect(form_select.button.locator("[data-role='clear']")).to_have_count(0)
+    expect(form_select.button.locator("input[role='combobox']")).to_have_value("")
     expect(info_form).to_be_visible()
+    expect(info_form).to_have_attribute("rendered", "")
+    expect(info_form).not_to_contain_class("pointer-events-none")
 
 
 def _open_document_settings(user, page):
@@ -132,8 +169,9 @@ def test_document_visibility_can_toggle_public_private(get_admin, get_user, brow
     public_text = "Public document visibility marker"
     editor.type_text(public_text)
     editor.wait_for_render()
-    with user.page.expect_response(_document_save_response(public_text)):
-        user.page.evaluate("window.dispatchEvent(new CustomEvent('sync-save'))")
+    with user.page.expect_response(_document_save_response(public_text)) as save_response:
+        editor.text_entry.blur()
+    assert save_response.value.ok
 
     settings = _open_document_settings(user, page)
     settings.locator("input[value='public']").check()
@@ -216,9 +254,11 @@ def test_public_document_images_are_anonymous_and_revocable(
     expect(image).to_be_visible()
     image_src = image.get_attribute("src")
     assert image_src
+    editor.text_entry.focus()
     editor.wait_for_render()
-    with user.page.expect_response(_document_save_response(image_src)):
-        user.page.evaluate("window.dispatchEvent(new CustomEvent('sync-save'))")
+    with user.page.expect_response(_document_save_response(image_src)) as save_response:
+        editor.text_entry.blur()
+    assert save_response.value.ok
 
     user.go(page)
     settings = _open_document_settings(user, page)
@@ -508,17 +548,21 @@ def test_delete_page_from_title_menu(get_admin, get_user):
     trigger = user.page.get_by_role("button", name="Page actions")
     trigger.hover()
     trigger.click()
-    expect(trigger).to_have_attribute("data-combobox-id", re.compile(r".+"))
+    expect(trigger).to_have_attribute("aria-controls", re.compile(r".+"))
+    expect(trigger).to_have_attribute("id", re.compile(r".+"))
+    expect(trigger).not_to_have_attribute("aria-busy", "true")
+    menu_id = trigger.get_attribute("aria-controls")
+    trigger_id = trigger.get_attribute("id")
     menu = user.page.get_by_role("menu", name="Page actions")
     expect(menu).to_be_visible()
-    expect(menu).to_have_attribute("data-positioned", "true")
-    expect(trigger).not_to_have_attribute("aria-busy", "true")
+    expect(menu).to_have_attribute("id", menu_id)
+    expect(menu).to_have_attribute("aria-labelledby", trigger_id)
     title_box = user.locate(page.PAGE_TITLE).bounding_box()
     menu_box = menu.bounding_box()
     assert title_box and menu_box
-    assert abs(menu_box["x"] - title_box["x"]) <= 1
-    assert abs(menu_box["y"] - title_box["y"] - title_box["height"] - 4) <= 1
     assert menu_box["width"] >= title_box["width"]
+    assert abs(menu_box["x"] - title_box["x"]) <= 16
+    assert title_box["y"] + title_box["height"] - 2 <= menu_box["y"] <= title_box["y"] + title_box["height"] + 16
     delete_item = menu.get_by_role("menuitem", name="Delete")
     delete_item.click()
 

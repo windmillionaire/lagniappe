@@ -368,7 +368,12 @@ class Task(SiteResource):
         )
         search_text = query if query is not None else resource.definition.name
         combobox.fill(search_text)
-        panel = self.user.page.locator("[role='listbox'][data-visible='true']")
+        combobox_id = combobox.get_attribute("id")
+        panel = (
+            self.user.page.locator(f"[role='listbox'][aria-labelledby='{combobox_id}']")
+            if combobox_id
+            else self.user.page.locator("[role='listbox']:visible")
+        )
         expect(panel).to_be_visible()
         option = panel.locator(f"[role='option'][data-id='{option_id}']")
         expect(option).to_be_visible()

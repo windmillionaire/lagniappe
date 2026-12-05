@@ -11,7 +11,7 @@ from xml.etree import ElementTree as ET
 import pytest
 
 from runner.e2e_parallel import Batch, await_worker_file, merge_results, schedule
-from runner.e2e_pilot import TARGETS, pilot_arguments, resolve_pilot_targets
+from runner.e2e_pilot import CASES, PILOT_FILE, TARGETS, build_pilot_batches, pilot_arguments, resolve_pilot_targets
 from runner.e2e_inventory import (
     LOCAL_DURATIONS_PATH,
     discover_resources,
@@ -43,6 +43,39 @@ def test_pilot_targets_resolve_collected_browser_parameters():
                                     ([records[2], records[2]], quota)):
         with pytest.raises(ValueError, match="resolve unambiguously"):
             resolve_pilot_targets(invalid_records, (target,))
+
+
+def test_build_pilot_batches_skips_protocol_targets_in_all_scope(tmp_path):
+    folder = tmp_path / "testing/tests_e2e/001_site"
+    folder.mkdir(parents=True)
+    (folder / "test_story.py").write_text("def test_one(): pass\ndef test_extra(): pass\n", encoding="utf-8")
+    records = [
+        {"nodeid": f"{PILOT_FILE.removeprefix('testing/')}::test_worker_page_and_task[chromium-{case}]",
+         "fixtures": [], "serial": False}
+        for case in CASES
+    ] + [
+        {"nodeid": "tests_e2e/001_site/test_story.py::test_one", "fixtures": [], "serial": False},
+        {"nodeid": "tests_e2e/001_site/test_story.py::test_extra", "fixtures": [], "serial": False},
+    ]
+    pilot_batches, _ = build_pilot_batches(
+        records,
+        "pilot",
+        workers=2,
+        root=tmp_path,
+        durations={},
+        story_targets=("testing/tests_e2e/001_site/test_story.py::test_one",),
+    )
+    pilot_names = {batch.name for batch in pilot_batches}
+    assert set(CASES).issubset(pilot_names)
+    assert any(batch.name == "exclusive" and batch.exclusive for batch in pilot_batches)
+
+    all_batches, _ = build_pilot_batches(records, "all", workers=2, root=tmp_path, durations={})
+    all_names = {batch.name for batch in all_batches}
+    assert not (set(CASES) & all_names)
+    all_nodeids = [nodeid for batch in all_batches for nodeid in batch.nodeids]
+    assert not any(PILOT_FILE in nodeid for nodeid in all_nodeids)
+    assert "testing/tests_e2e/001_site/test_story.py::test_one" in all_nodeids
+    assert "testing/tests_e2e/001_site/test_story.py::test_extra" in all_nodeids
 
 
 def test_collection_preserves_group_and_serial_markers(tmp_path, monkeypatch):

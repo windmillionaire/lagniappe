@@ -62,10 +62,9 @@ def test_create_page_from_home(get_admin, get_user):
 
 # @template home/home.html::create
 # @template home/pages.html::create
-@pytest.mark.e2e_group("owner")
-def test_home_page_create_visible_for_category_editor(get_user):
+def test_home_page_create_visible_for_category_editor(get_admin, get_user):
     """Home page creation lists editable categories, not view-only categories."""
-    owner = get_user(Users.OWNER)
+    owner = get_admin()
     allowed = Categories.acl_create_allowed.get(owner)
     denied = Categories.acl_create_denied.get(owner)
 

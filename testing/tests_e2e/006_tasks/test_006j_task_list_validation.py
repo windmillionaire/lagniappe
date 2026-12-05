@@ -55,9 +55,8 @@ def _fixture():
     return page, task, form
 
 
-@pytest.mark.e2e_group("owner")
-def test_unchanged_task_list_skips_loading_and_invalidates_on_save(get_user, monkeypatch, quiet_control):
-    owner = get_user(Users.OWNER)
+def test_unchanged_task_list_skips_loading_and_invalidates_on_save(get_admin, get_user, monkeypatch, quiet_control):
+    owner = get_admin()
     page, task, form = _fixture()
     client = _client(owner)
     path = f"/pages/{page.urlsafe_key}/tasks"
@@ -97,9 +96,8 @@ def test_unchanged_task_list_skips_loading_and_invalidates_on_save(get_user, mon
     assert b"Task after" not in denied.data
 
 
-@pytest.mark.e2e_group("owner")
-def test_task_list_batches_validation_with_session_context(get_user, monkeypatch, quiet_control):
-    owner = get_user(Users.OWNER)
+def test_task_list_batches_validation_with_session_context(get_admin, monkeypatch, quiet_control):
+    owner = get_admin()
     page, task, form = _fixture()
     client = _client(owner)
     path = f"/pages/{page.urlsafe_key}/tasks"
@@ -143,11 +141,10 @@ def test_task_list_batches_validation_with_session_context(get_user, monkeypatch
     assert len(calls) == 2
 
 
-@pytest.mark.e2e_group("owner")
 def test_experiments_compare_task_list_paths_without_changing_content_or_access(
-    get_user, monkeypatch, quiet_control,
+    get_admin, get_user, monkeypatch, quiet_control,
 ):
-    owner = get_user(Users.OWNER)
+    owner = get_admin()
     blocked = _client(get_user(Users.user_no_access))
     page, task, form = _fixture()
     client = _client(owner)
@@ -187,9 +184,8 @@ def test_experiments_compare_task_list_paths_without_changing_content_or_access(
         assert denied.status_code == 403 and b"Task before" not in denied.data
 
 
-@pytest.mark.e2e_group("owner")
-def test_task_list_detects_change_after_batched_root_read(get_user, monkeypatch, quiet_control):
-    owner = get_user(Users.OWNER)
+def test_task_list_detects_change_after_batched_root_read(get_admin, monkeypatch, quiet_control):
+    owner = get_admin()
     page, task, form = _fixture()
     client = _client(owner)
     original = task_lists.DATA.datastore.get_multi
@@ -215,9 +211,8 @@ def test_task_list_detects_change_after_batched_root_read(get_user, monkeypatch,
     assert settled.status_code == 200 and settled.headers.get("ETag")
 
 
-@pytest.mark.e2e_group("owner")
-def test_task_list_job_boundaries_and_render_race(get_user, monkeypatch, quiet_control):
-    owner = get_user(Users.OWNER)
+def test_task_list_job_boundaries_and_render_race(get_admin, monkeypatch, quiet_control):
+    owner = get_admin()
     page, task, form = _fixture()
     client = _client(owner)
     path = f"/pages/{page.urlsafe_key}/tasks"
@@ -263,10 +258,9 @@ def test_task_list_job_boundaries_and_render_race(get_user, monkeypatch, quiet_c
     assert client.get(path, headers={"If-None-Match": settled.headers["ETag"]}).status_code == 304
 
 
-@pytest.mark.e2e_group("owner")
 @pytest.mark.parametrize("restriction", ["page", "page-form", "task-form"])
-def test_task_list_rechecks_restrictions_for_cached_viewer(get_user, quiet_control, restriction):
-    owner = get_user(Users.OWNER)
+def test_task_list_rechecks_restrictions_for_cached_viewer(get_admin, get_user, quiet_control, restriction):
+    owner = get_admin()
     viewer = get_user(Users.models_forms_view_only)
     category = Entities.CATEGORY.create({"name": f"Restriction category {uuid4().hex[:8]}"})
     Entities.save(category)

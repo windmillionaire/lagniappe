@@ -199,10 +199,16 @@ def test_server_running(get_user):
     expect(user.locate("body")).to_contain_text("pong")
 
 
-@pytest.mark.e2e_group("owner")
 def test_ping_notification_state_is_redis_only_and_optional(get_user):
     """A real notification reaches a reloaded page through the ping header."""
-    user = get_user(Users.OWNER)
+    identity = f"ping-notification-{uuid4().hex[:8]}"
+    user = get_user(
+        UserDefinition(
+            name=identity,
+            email=f"{identity}@example.test",
+            admin=True,
+        )
+    )
 
     def ping_state_after(navigate):
         # A response from an earlier page can arrive during reload. Follow the

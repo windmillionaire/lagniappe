@@ -590,14 +590,14 @@ def test_stale_preloaded_session_keys_fall_back_to_flask_login_user(get_admin, g
             assert key not in session
 
 
-@pytest.mark.e2e_group("owner")
-def test_login_returns_to_requested_url_after_redirect(get_user):
+def test_login_returns_to_requested_url_after_redirect(get_admin, get_user):
+    admin = get_admin()
     user = get_user(Users.ANONYMOUS)
 
     user.page.goto(_site_url("/tasks/index"))
     expect(user.page).to_have_url(_site_url("/users/login?next=/tasks/index"))
 
-    email = quote(Users.OWNER.get(None).email)
+    email = quote(admin.email)
     user.page.goto(_site_url(f"/users/login?test_user={email}"))
 
     expect(user.page).to_have_url(_site_url("/tasks/index"))
@@ -696,11 +696,11 @@ def test_google_signin_enforces_double_submit_csrf_before_provider_auth(get_user
     assert "remember_token" not in cookie_names
 
 
-@pytest.mark.e2e_group("owner")
-def test_login_accepts_google_state_redirect_target(get_user):
+def test_login_accepts_google_state_redirect_target(get_admin, get_user):
+    admin = get_admin()
     user = get_user(Users.ANONYMOUS)
     target = "/tasks/index?from=google"
-    email = quote(Users.OWNER.get(None).email)
+    email = quote(admin.email)
 
     user.page.goto(
         _site_url(f"/users/login?test_user={email}&state={quote(target, safe='')}")
@@ -1440,18 +1440,28 @@ def test_login_responsive_design(get_user):
     user = get_user(Users.ANONYMOUS)
     login_page = user.go(SitePages.LOGIN_PAGE)
     login_form = user.locate(login_page.AUTH_METHOD_FORM)
+    email_button = login_form.locator("[data-role='show-email-check']")
 
-    # Test mobile size
-    user.page.set_viewport_size({"width": 375, "height": 667})
-    expect(login_form).to_be_visible()
-
-    # Test tablet size
-    user.page.set_viewport_size({"width": 768, "height": 1024})
-    expect(login_form).to_be_visible()
-
-    # Test desktop size
-    user.page.set_viewport_size({"width": 1280, "height": 720})
-    expect(login_form).to_be_visible()
+    for viewport in (
+        {"width": 375, "height": 667},
+        {"width": 768, "height": 1024},
+        {"width": 1280, "height": 720},
+    ):
+        user.page.set_viewport_size(viewport)
+        expect(login_form).to_be_visible()
+        expect(email_button).to_be_visible()
+        assert user.page.evaluate(
+            "() => document.documentElement.scrollWidth <= window.innerWidth"
+        )
+        form_box = login_form.bounding_box()
+        button_box = email_button.bounding_box()
+        assert form_box is not None and button_box is not None
+        assert form_box["x"] >= 0
+        assert form_box["x"] + form_box["width"] <= viewport["width"]
+        assert button_box["x"] >= 0
+        assert button_box["x"] + button_box["width"] <= viewport["width"]
+        assert button_box["y"] >= 0
+        assert button_box["y"] + button_box["height"] <= viewport["height"]
 
 
 def test_csrf_failure_is_identified_for_targeted_retry(get_admin, browser_failures):

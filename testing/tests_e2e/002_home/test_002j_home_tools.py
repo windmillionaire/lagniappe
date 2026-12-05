@@ -506,9 +506,15 @@ def test_tools_create_form_has_expected_controls(get_admin, get_user):
     instructions = form.locator("textarea[name='instructions']")
     expect(instructions).to_have_attribute("placeholder", "Ask a question or describe what you want done…")
     expect(form.locator("[data-role='explain']")).to_have_count(0)
-    form.get_by_role("button", name="Start").click()
-    expect(form).to_contain_text("Add files or instructions")
+    start = form.get_by_role("button", name="Start")
+    start.click()
+    error = form.locator("[data-role='error']")
+    expect(error).to_be_visible()
+    expect(error).to_contain_text("Add files or instructions")
     instructions.fill("Create a task and move its file.")
+    expect(instructions).to_have_value("Create a task and move its file.")
+    expect(error).to_be_hidden()
+    expect(start).to_be_enabled()
 
 
 # @template home/home.html::main
@@ -918,7 +924,7 @@ def _create_uploaded_report_item(user):
 
 
 # @template home/tools.html::report_item
-def test_report_list_snippets_are_plain_text_and_at_most_five_lines(get_admin, get_user, tmp_path):
+def test_report_list_snippets_are_plain_text_and_at_most_five_lines(get_admin, get_user):
     user = get_admin()
     markdown = (
         "**Prepared for review.** [Checklist](https://example.com/long-task-id)\n\n"
@@ -967,7 +973,6 @@ def test_report_list_snippets_are_plain_text_and_at_most_five_lines(get_admin, g
             assert 4.9 <= size["height"] / size["lineHeight"] <= 5.1
             assert size["scrollHeight"] > size["height"]
             assert size["scrollWidth"] <= size["width"] + 1
-        report_list.screenshot(path=str(tmp_path / f"report-snippets-{width}.png"))
 
     markdown_item.locator("[data-role='title']").click()
     expect(user.page).to_have_url(re.compile(f"/tools/reports/{reports[0].urlsafe_key}$"))
@@ -1021,7 +1026,10 @@ def test_report_detail_runs_ready_report(get_admin, get_user):
         for action in saved_report.result["actions"]
         if "entity" in action
     }
-    page_link = user.page.get_by_role("link", name=page_name).first
+    result_items = user.page.locator("[data-role='report-result'] > ul > li")
+    created_page_item = result_items.filter(has_text="Created Page:")
+    expect(created_page_item).to_have_count(1)
+    page_link = created_page_item.get_by_role("link", name=page_name)
     expect(page_link).to_be_visible()
     expect(page_link).to_have_attribute("href", f"/pages/{created['page']}")
     json_panel = report_page.expand_json("Result JSON")
@@ -1061,7 +1069,7 @@ def test_report_detail_runs_ready_report(get_admin, get_user):
 
 
 # @template tools/report.html::proposal_details
-def test_report_document_previews_are_plain_text_and_at_most_ten_lines(get_admin, get_user, tmp_path):
+def test_report_document_previews_are_plain_text_and_at_most_ten_lines(get_admin, get_user):
     user = get_admin()
     report, _, _ = _ready_report(user)
     prose = "Review the document before applying this plan. " * 100
@@ -1120,7 +1128,6 @@ def test_report_document_previews_are_plain_text_and_at_most_ten_lines(get_admin
             document.get_by_text("Show less", exact=True).click()
             expect(preview).to_be_visible()
             expect(full).not_to_be_visible()
-        user.page.screenshot(path=str(tmp_path / f"document-previews-{width}.png"))
 
     saved = Entities.fetch_one(report.urlsafe_key, request=Fetch.direct())
     assert saved.proposal == proposal

@@ -1,4 +1,3 @@
-import re
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -50,7 +49,7 @@ def _restrict_page_to_group(user, page, group):
     if group_list.filter(has_text=group.definition.name).count() == 0:
         group_input = permissions.locator(Page.PAGE_RESTRICT_GROUP_INPUT)
         expect(group_input).to_be_visible()
-        expect(group_input).to_have_attribute("data-combobox-id", re.compile(".+"))
+        expect(group_input).to_have_attribute("role", "combobox")
         Select(group_input).select_by_key(
             group.key,
             query=group.definition.name,
@@ -83,11 +82,10 @@ def _save_page_restrictions(user, page):
     return permissions
 
 
-@pytest.mark.e2e_group("owner")
 def test_owner_restricted_page_is_hidden_from_model_viewer(
-    get_user, browser_failures
+    get_admin, get_user, browser_failures
 ):
-    owner = get_user(Users.OWNER)
+    owner = get_admin()
     page = Pages.test_owner_restricted_page.get(owner)
 
     _restrict_page_to_owner(owner, page)
@@ -99,9 +97,8 @@ def test_owner_restricted_page_is_hidden_from_model_viewer(
 
 
 # @template pages/restrictions.html::visible_to
-@pytest.mark.e2e_group("owner")
-def test_group_restricted_page_opens_for_member_only(get_user, browser_failures):
-    owner = get_user(Users.OWNER)
+def test_group_restricted_page_opens_for_member_only(get_admin, get_user, browser_failures):
+    owner = get_admin()
     page = Pages.test_group_restricted_page.get(owner)
     group = Groups.general_models_view_only.get(owner)
 
@@ -128,9 +125,8 @@ def test_group_restricted_page_opens_for_member_only(get_user, browser_failures)
         expect(outsider.page).to_have_title("Error 403")
 
 
-@pytest.mark.e2e_group("owner")
-def test_restricted_page_is_not_listed_for_outsider_on_category_index(get_user):
-    owner = get_user(Users.OWNER)
+def test_restricted_page_is_not_listed_for_outsider_on_category_index(get_admin, get_user):
+    owner = get_admin()
     page = Pages.test_group_restricted_page.get(owner)
     category = Categories.test_page_access_restrictions.get(owner)
     group = Groups.general_models_view_only.get(owner)
@@ -150,9 +146,8 @@ def test_restricted_page_is_not_listed_for_outsider_on_category_index(get_user):
 # @template pages/restrictions.html::visible_to
 # @template pages/restrictions.html::restrict_access
 # @template forms/access_restrictions.html::fields
-@pytest.mark.e2e_group("owner")
-def test_page_restrictions_save_drafts_and_show_each_source(get_user):
-    owner = get_user(Users.OWNER)
+def test_page_restrictions_save_drafts_and_show_each_source(get_admin):
+    owner = get_admin()
     page_group = Groups.general_models_view_only.get(owner)
     form_group = Groups.general_forms_view_only.get(owner)
     token = uuid4().hex[:12]
@@ -209,7 +204,6 @@ def test_page_restrictions_save_drafts_and_show_each_source(get_user):
         expect(note).to_contain_text("at least one group in each set")
         expect(note).to_contain_text("Administrators")
         assert Entities.fetch_one(page.key, request=Fetch.root()).db["restricted_to"] == [page_group.entity.hash]
-        permissions.screenshot(path="/tmp/page-restrictions-ui.png")
 
         task = Task(user=owner)
         task.entity = Entities.TASK.create(
@@ -276,10 +270,9 @@ def test_page_restrictions_save_drafts_and_show_each_source(get_user):
 
 
 # @template pages/restrictions.html::visible_to
-@pytest.mark.e2e_group("owner")
 @pytest.mark.parametrize("form_admin_only", [False, True])
-def test_page_restriction_summary_does_not_invent_local_badges(get_user, form_admin_only):
-    owner = get_user(Users.OWNER)
+def test_page_restriction_summary_does_not_invent_local_badges(get_admin, form_admin_only):
+    owner = get_admin()
     token = uuid4().hex[:12]
     form = Entities.FORM.create({"name": f"Summary form {token}", "form-type": "page"})
     if form_admin_only:
@@ -310,9 +303,8 @@ def test_page_restriction_summary_does_not_invent_local_badges(get_user, form_ad
     expect(permissions.locator("[data-role='combined-restrictions-note']")).to_have_count(0)
 
 
-@pytest.mark.e2e_group("owner")
-def test_page_restrictions_reject_non_group_references(get_user, browser_failures):
-    owner = get_user(Users.OWNER)
+def test_page_restrictions_reject_non_group_references(get_admin, browser_failures):
+    owner = get_admin()
     group = Groups.general_models_view_only.get(owner)
     token = uuid4().hex[:12]
     category = Entities.CATEGORY.create({"name": f"Restriction validation {token}"})

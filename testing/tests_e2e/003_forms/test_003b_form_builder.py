@@ -578,7 +578,7 @@ def test_html_field(get_admin, get_user):
 
 # @style message
 # @style editor.container
-def test_html_editor_recovers_from_failed_load_and_save(
+def test_html_editor_recovers_from_failed_save(
     get_admin, get_user, browser_failures
 ):
     owner = get_admin()
@@ -605,6 +605,10 @@ def test_html_editor_recovers_from_failed_load_and_save(
     builder.select_field(html)
     builder.open_condition("html", role="edit")
     text_entry = _html_editor_text_entry(builder)
+    expect(builder.condition.locator("[data-role='editor-status']")).to_be_hidden()
+    expect(builder.condition.locator("[data-role='editor']")).not_to_have_attribute(
+        "inert", ""
+    )
 
     save_path = f"/forms/{form.key}/update"
     text = "Retry this durable text."

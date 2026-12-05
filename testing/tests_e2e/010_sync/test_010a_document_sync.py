@@ -1,3 +1,4 @@
+import re
 from uuid import uuid4
 
 import pytest
@@ -80,9 +81,14 @@ def test_document_presence_appears_and_clears(get_admin, get_user, browser_failu
 
     users_button = collaborator_editor.toolbar.locator("button[title='Users']")
     expect(users_button).to_be_visible(timeout=15000)
+    expect(users_button).to_have_attribute("id", re.compile(r".+"))
+    users_button_id = users_button.get_attribute("id")
     users_button.click()
 
-    users_panel = collaborator.page.locator("[role='listbox'][data-visible='true']")
+    users_panel = collaborator.page.locator(
+        f"[role='listbox'][aria-labelledby='{users_button_id}']"
+    )
+    expect(users_panel).to_be_visible()
     expect(users_panel).to_contain_text(owner.entity.name)
 
     collaborator.page.wait_for_function(

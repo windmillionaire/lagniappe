@@ -346,6 +346,12 @@ class HtmlField(SchemaField):
 
 
 @dataclass
+class TodoField(SchemaField):
+    type: str = "todo"
+    component: str = "[data-type='todo']"
+
+
+@dataclass
 class StatusField(SchemaField):
     type: str = "status"
     component: str = "[data-type='status']"
@@ -441,6 +447,7 @@ class SchemaFields(Enum):
     LOCATION = LocationField
     SIGNATURE = SignatureField
     HTML = HtmlField
+    TODO = TodoField
     STATUS = StatusField
     BOOKMARK = BookmarkField
 
@@ -466,3 +473,5 @@ class PageFormFields(Enum):
 class TaskFormFields(Enum):
     SIGNATURE = SignatureField.component
     HTML = HtmlField.component
+    TODO = TodoField.component
+    STATUS = StatusField.component

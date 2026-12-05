@@ -11,6 +11,7 @@ from lagniappe.core.entities import Entities
 from lagniappe.core.tools.database import get as database_get
 from testing.definitions import SitePages, Users
 from testing.definitions.user_definitions import UserDefinition
+from testing.elements import Modal
 from testing.utility.network import browser_fetch
 from testing.utility.site_settings import (
     open_owner_site_settings,
@@ -23,9 +24,8 @@ pytestmark = pytest.mark.e2e
 
 
 # @template home/admin.html::main
-@pytest.mark.e2e_group("owner")
-def test_site_settings_requires_administrator(get_user, browser_failures):
-    owner = get_user(Users.OWNER)
+def test_site_settings_requires_administrator(get_admin, get_user, browser_failures):
+    owner = get_admin()
     suffix = uuid4().hex
     user = get_user(
         UserDefinition(
@@ -138,24 +138,19 @@ def test_site_administrator_roster_and_owner_controls(get_user, browser_failures
     )
     expect(administrator_row).to_have_class(re.compile(r".*\bsm:flex-row\b.*"))
     demote_button = administrator_row.locator("[data-role='demote-administrator']")
-    demote_button.click()
-    modal = owner.locate("#modal")
-    expect(modal).to_be_visible()
+    modal = Modal(owner.page).open(demote_button)
     expect(
-        modal.get_by_role("heading", name="Remove Administrator", exact=True)
+        modal.element.get_by_role("heading", name="Remove Administrator", exact=True)
     ).to_be_visible()
-    expect(modal).to_contain_text(
+    expect(modal.element).to_contain_text(
         f"Remove Administrator access from {managed.entity.name}?"
     )
-    expect(modal).to_contain_text("Their account and content will be kept.")
-    modal.get_by_role("button", name="Cancel").click()
-    expect(modal).not_to_be_attached()
+    expect(modal.element).to_contain_text("Their account and content will be kept.")
+    modal.close()
     expect(administrator_row).to_contain_text(managed.email)
     assert Entities.USER(database_get.user(managed.email)).is_admin
 
-    demote_button.click()
-    modal = owner.locate("#modal")
-    expect(modal).to_be_visible()
+    modal.open(demote_button)
     with owner.page.expect_response(
         lambda response: (
             response.url.endswith(
@@ -164,9 +159,9 @@ def test_site_administrator_roster_and_owner_controls(get_user, browser_failures
             and response.request.method == "DELETE"
         )
     ) as demotion:
-        modal.get_by_role("button", name="Remove Administrator").click()
+        modal.element.get_by_role("button", name="Remove Administrator").click()
     assert demotion.value.status == 200
-    expect(modal).not_to_be_attached()
+    expect(modal.element).to_be_hidden()
     expect(roster).not_to_contain_text(managed.email)
     demoted = Entities.USER(database_get.user(managed.email))
     assert not demoted.is_admin

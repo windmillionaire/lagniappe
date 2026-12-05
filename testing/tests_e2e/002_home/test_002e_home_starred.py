@@ -275,12 +275,11 @@ def test_star_file(get_admin, get_user):
 
 
 # @template home/starred.html::list
-@pytest.mark.e2e_group("owner")
 @pytest.mark.e2e
 def test_star_route_rejects_inaccessible_and_missing_targets(
-    get_user, browser_failures
+    get_admin, get_user, browser_failures
 ):
-    get_user(Users.OWNER)
+    owner = get_admin()
     # Use a dedicated category so parallel tests creating pages in shared
     # categories cannot change its fingerprint mid-assertion.
     target_entity = Entities.CATEGORY.create(
@@ -288,7 +287,7 @@ def test_star_route_rejects_inaccessible_and_missing_targets(
     )
     target_entity.save()
     target_key = target_entity.urlsafe_key
-    restricted = get_user(Users.user_one_category)
+    restricted = get_user(Users.user_one_category, creator=owner)
     restricted.go(SitePages.HOME)
 
     assert target_entity.allowed(Action.VIEW, user=restricted.entity) is False

@@ -21,13 +21,13 @@ Definitions:
 - testing/definitions/tasks.py
 """
 
-import base64
+from dataclasses import replace
 import re
 from uuid import uuid4
 
 from playwright.sync_api import expect
 
-from lagniappe.core.definitions import Fetch
+from lagniappe.core.definitions import Fetch, FetchReason
 from lagniappe.core.entities import Entities
 from testing.definitions import (
     Forms,
@@ -44,15 +44,61 @@ from testing.elements import (
     Modal,
     Select,
     SpinnerButtons,
+    notifications_panel,
 )
+from testing.resources import Page
 from testing.resources.task import Task
 from testing.utility.network import expect_successful_response
 
 
 SIGNATURE_FIELD_ID = "task-signature-field"
-SIGNATURE_PNG = base64.b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII="
-)
+
+
+def _combobox_listbox(page, combobox):
+    combobox_id = combobox.get_attribute("id")
+    assert combobox_id
+    return page.locator(f"[role='listbox'][aria-labelledby='{combobox_id}']")
+
+
+def _delete_entities(*items):
+    for item in items:
+        if item is None:
+            continue
+        key = item.key if hasattr(item, "key") else None
+        if not key:
+            continue
+        saved = Entities.fetch_one(key, request=Fetch.direct())
+        if saved is not None:
+            Entities.delete(saved)
+
+
+def _create_isolated_task(user, name, *, description=""):
+    token = uuid4().hex[:8]
+    page = Page(
+        user=user,
+        definition=replace(
+            Pages.test_create_page_task.value.definition,
+            name=f"{name} Page {token}",
+        ),
+    ).create()
+    entity = Entities.TASK.create(
+        {
+            "name": f"{name} {token}",
+            "description": description,
+            "page": page.entity,
+        }
+    )
+    entity = Entities.fetch_one(
+        entity,
+        request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
+    )
+    entity.save()
+    task = Task(
+        user=user,
+        definition=TaskDefinition(name=entity.name, description=description),
+    )
+    task.entity = entity
+    return page, task
 
 
 def _quick_add_page_task(page, task):
@@ -74,21 +120,27 @@ def _signature_field(form, field_id=SIGNATURE_FIELD_ID):
     return field
 
 
-def _upload_signature(form, field_id=SIGNATURE_FIELD_ID):
+def _draw_signature(form, field_id=SIGNATURE_FIELD_ID):
     field = _signature_field(form, field_id)
-    file_input = field.locator(f"input[type='file'][name='{field_id}']")
-    file_input.set_input_files(
-        files=[
-            {
-                "name": "signature.png",
-                "mimeType": "image/png",
-                "buffer": SIGNATURE_PNG,
-            }
-        ]
-    )
-    field.locator("[data-role='signature']").evaluate(
-        """node => node.dispatchEvent(new CustomEvent("updated", { bubbles: true }))"""
-    )
+    canvas = field.locator("[data-role='signature'] canvas")
+    expect(canvas).to_be_visible()
+    canvas.scroll_into_view_if_needed()
+    expect(canvas).not_to_have_js_property("width", 0)
+    expect(canvas).not_to_have_js_property("height", 0)
+    box = canvas.bounding_box()
+    assert box and box["width"] > 20 and box["height"] > 20
+    page = form.page
+    start_x = box["x"] + box["width"] * 0.2
+    start_y = box["y"] + box["height"] * 0.5
+    mid_x = box["x"] + box["width"] * 0.5
+    mid_y = box["y"] + box["height"] * 0.35
+    end_x = box["x"] + box["width"] * 0.8
+    end_y = box["y"] + box["height"] * 0.65
+    page.mouse.move(start_x, start_y)
+    page.mouse.down()
+    page.mouse.move(mid_x, mid_y, steps=4)
+    page.mouse.move(end_x, end_y, steps=4)
+    page.mouse.up()
     expect(field.locator(f"input[type='hidden'][name='{field_id}']")).to_have_value(
         field_id
     )
@@ -103,7 +155,9 @@ def _expect_signature_image(form, field_id=SIGNATURE_FIELD_ID):
         "src",
         re.compile(r"/assets/.+/task-signature-field\.png"),
     )
-    expect(image).to_have_js_property("naturalWidth", 1)
+    expect(image).to_have_js_property("complete", True)
+    expect(image).not_to_have_js_property("naturalWidth", 0)
+    expect(image).not_to_have_js_property("naturalHeight", 0)
     return image
 
 
@@ -210,8 +264,9 @@ def test_create_page_task_with_project(get_admin, get_user):
         "href", re.compile(rf"/projects/{re.escape(project.key)}$")
     )
     expect(drawer.locator("button[data-role='clear']")).to_be_visible()
-    expect(drawer.locator("input[role='combobox']")).to_be_visible()
-    expect(user.page.locator("[role='listbox'][data-visible='true']")).to_have_count(0)
+    combobox = drawer.locator("input[role='combobox']")
+    expect(combobox).to_be_visible()
+    expect(_combobox_listbox(user.page, combobox)).to_be_hidden()
 
 
 # @template pages/tasks.html::task_details
@@ -232,7 +287,7 @@ def test_create_page_task_with_model_task(get_admin, get_user):
     drawer = task.open_chip("project")
     combobox = drawer.locator("input[role='combobox']")
     combobox.fill(project.definition.name)
-    panel = user.page.locator("[role='listbox'][data-visible='true']")
+    panel = _combobox_listbox(user.page, combobox)
     expect(panel).to_be_visible()
     expect(panel).to_contain_text(project.definition.name)
     expect(panel).to_contain_text(model_alpha.definition.name)
@@ -272,9 +327,15 @@ def test_create_page_task_with_model_task(get_admin, get_user):
 # @template pages/tasks.html::task_details
 def test_model_task_replaces_form_on_task_chip(get_admin, get_user):
     user = get_admin()
-    page = Pages.test_create_page_task.get(user)
     original_form = Forms.test_create_task_form.get(user)
     token = uuid4().hex[:12]
+    page = Page(
+        user=user,
+        definition=replace(
+            Pages.test_create_page_task.value.definition,
+            name=f"Model replacement page {token}",
+        ),
+    ).create()
     project = Entities.PROJECT.create({"name": f"Draft model project {token}"})
     project.save()
     form = Entities.FORM.create(
@@ -302,28 +363,31 @@ def test_model_task_replaces_form_on_task_chip(get_admin, get_user):
             name=f"Model replacement task {token}", origin=Pages.test_create_page_task
         ),
     )
-    user.go(page)
-    _quick_add_page_task(page, task)
-    task.select_chip_option("form", original_form)
-    Badges.FORM.visible(task.element, original_form)
+    try:
+        user.go(page)
+        _quick_add_page_task(page, task)
+        task.select_chip_option("form", original_form)
+        Badges.FORM.visible(task.element, original_form)
 
-    drawer = task.open_chip("project")
-    combobox = drawer.locator("input[role='combobox']")
-    combobox.fill(model.name)
-    panel = user.page.locator("[role='listbox'][data-visible='true']")
-    expect(panel).to_be_visible()
-    with expect_successful_response(
-        user.page,
-        method="PUT",
-        path=f"/tasks/{task.key}/update",
-        entity_key=task.key,
-    ):
-        panel.locator(f"[role='option'][data-id='{model.urlsafe_key}']").click()
+        drawer = task.open_chip("project")
+        combobox = drawer.locator("input[role='combobox']")
+        combobox.fill(model.name)
+        panel = _combobox_listbox(user.page, combobox)
+        expect(panel).to_be_visible()
+        with expect_successful_response(
+            user.page,
+            method="PUT",
+            path=f"/tasks/{task.key}/update",
+            entity_key=task.key,
+        ):
+            panel.locator(f"[role='option'][data-id='{model.urlsafe_key}']").click()
 
-    saved = Entities.fetch_one(task.key, request=Fetch.direct())
-    assert saved.properties.form.key == form.key
-    assert saved.properties.model.key == model.key
-    expect(task.task_form.locator("input[name='current-result']")).to_be_visible()
+        saved = Entities.fetch_one(task.key, request=Fetch.direct())
+        assert saved.properties.form.key == form.key
+        assert saved.properties.model.key == model.key
+        expect(task.task_form.locator("input[name='current-result']")).to_be_visible()
+    finally:
+        _delete_entities(task, page, model, project, form)
 
 
 # @template notifications.html::item
@@ -344,7 +408,8 @@ def test_create_page_task_with_assigned_to(get_admin, get_user):
     assigned_user.go(task)
     notifications = assigned_user.locate("[data-role='notifications']")
     notifications.click()
-    panel = assigned_user.page.locator("[role='dialog'][data-visible='true']")
+    panel = notifications_panel(assigned_user.page)
+    expect(panel).to_be_visible()
     assignment = (
         panel.locator("[role='group']")
         .filter(has_text=f"{user.entity.name} assigned you a task.")
@@ -374,28 +439,35 @@ def test_create_page_task_with_due_date(get_admin, get_user):
 # @template pages/tasks.html::task_details
 def test_update_page_task_settings_from_row(get_admin, get_user):
     user = get_admin()
-    task = Tasks.test_update_page_task_settings.get(user)
-    user.go(task)
+    page, task = _create_isolated_task(
+        user,
+        "Task Settings Before",
+        description="Original task settings description.",
+    )
+    try:
+        user.go(task)
 
-    updated_name = "Task Settings After"
-    updated_description = "Updated task settings description.\n\n  Keep this line indented."
+        updated_name = "Task Settings After"
+        updated_description = "Updated task settings description.\n\n  Keep this line indented."
 
-    task.rename(updated_name)
-    task.set_description(updated_description)
+        task.rename(updated_name)
+        task.set_description(updated_description)
 
-    expect(task.element.locator("[data-role='title']")).to_contain_text(updated_name)
-    description = task.element.locator("[data-role='task-description']")
-    expect(description).to_have_text(updated_description)
-    expect(description).to_have_css("white-space", "pre-wrap")
-    assert description.text_content() == updated_description
+        expect(task.element.locator("[data-role='title']")).to_contain_text(updated_name)
+        description = task.element.locator("[data-role='task-description']")
+        expect(description).to_have_text(updated_description)
+        expect(description).to_have_css("white-space", "pre-wrap")
+        assert description.text_content() == updated_description
 
-    user.reload()
-    task.wait_for_load()
-    expect(task.element.locator("[data-role='title']")).to_contain_text(updated_name)
-    description = task.element.locator("[data-role='task-description']")
-    expect(description).to_have_text(updated_description)
-    expect(description).to_have_css("white-space", "pre-wrap")
-    assert description.text_content() == updated_description
+        user.reload()
+        task.wait_for_load()
+        expect(task.element.locator("[data-role='title']")).to_contain_text(updated_name)
+        description = task.element.locator("[data-role='task-description']")
+        expect(description).to_have_text(updated_description)
+        expect(description).to_have_css("white-space", "pre-wrap")
+        assert description.text_content() == updated_description
+    finally:
+        _delete_entities(task, page)
 
 
 # @template controls.html::task_save
@@ -404,92 +476,101 @@ def test_update_page_task_settings_from_row(get_admin, get_user):
 # @template pages/tasks.html::task_details
 def test_adding_form_from_chip_and_editing_chips_preserves_open_task_form(get_admin, get_user):
     user = get_admin()
-    task = Tasks.test_update_page_task_settings.get(user)
+    page, task = _create_isolated_task(
+        user,
+        "Task Chip Preserve Before",
+        description="Original chip-preserve description.",
+    )
     form = Forms.test_task_history_form.get(user)
-    user.go(task)
+    try:
+        user.go(task)
 
-    task.select_chip_option("form", form)
+        task.select_chip_option("form", form)
 
-    expect(task.element.locator(task.TASK_FORM)).to_be_visible()
-    Badges.FORM.visible(task.element, form)
+        expect(task.element.locator(task.TASK_FORM)).to_be_visible()
+        Badges.FORM.visible(task.element, form)
 
-    task_form = task.task_form
-    save_toggle = task.element.locator("[data-role='save-toggle']")
-    expect(save_toggle).to_have_attribute("data-saved", "true")
-    expect(save_toggle).to_be_hidden()
+        task_form = task.task_form
+        save_toggle = task.element.locator("[data-role='save-toggle']")
+        expect(save_toggle).to_have_attribute("data-saved", "true")
+        expect(save_toggle).to_be_hidden()
 
-    task_value = "Saved alongside chip edit"
-    task_form.locator("[name='input-textab12']").fill(task_value)
-    user.page.keyboard.press("Tab")
-    expect(save_toggle).to_have_attribute("data-saved", "false")
-    expect(save_toggle).to_be_hidden()
+        task_value = "Saved alongside chip edit"
+        task_form.locator("[name='input-textab12']").fill(task_value)
+        user.page.keyboard.press("Tab")
+        expect(save_toggle).to_have_attribute("data-saved", "false")
+        expect(save_toggle).to_be_hidden()
 
-    # Closing the form with unsaved edits surfaces the compact Save action on the row.
-    task.element.locator("[data-role='controls'] [lp-control='close']").click()
-    expect(task_form).to_be_hidden()
-    expect(save_toggle).to_be_visible()
+        # Closing the form with unsaved edits surfaces the compact Save action on the row.
+        task.element.locator("[data-role='controls'] [lp-control='close']").click()
+        expect(task_form).to_be_hidden()
+        expect(save_toggle).to_be_visible()
 
-    # Reopening the form hides the header Save action while preserving unsaved input.
-    task.element.locator("[data-role='form-chip']").click()
-    expect(task_form).to_be_visible()
-    expect(save_toggle).to_be_hidden()
+        # Reopening the form hides the header Save action while preserving unsaved input.
+        task.element.locator("[data-role='form-chip']").click()
+        expect(task_form).to_be_visible()
+        expect(save_toggle).to_be_hidden()
 
-    # Renaming the task while TaskForm is open preserves unsaved form answers.
-    updated_name = "Task Renamed While Form Open"
-    task.rename(updated_name)
-    expect(task_form).to_be_visible()
-    expect(task_form.locator("[name='input-textab12']")).to_have_value(task_value)
-    expect(task.element.locator("[data-role='save-toggle']")).to_have_attribute(
-        "data-saved", "false"
-    )
-    expect(task.element.locator("[data-role='save-toggle']")).to_be_hidden()
+        # Renaming the task while TaskForm is open preserves unsaved form answers.
+        updated_name = "Task Renamed While Form Open"
+        task.rename(updated_name)
+        expect(task_form).to_be_visible()
+        expect(task_form.locator("[name='input-textab12']")).to_have_value(task_value)
+        expect(task.element.locator("[data-role='save-toggle']")).to_have_attribute(
+            "data-saved", "false"
+        )
+        expect(task.element.locator("[data-role='save-toggle']")).to_be_hidden()
 
-    with expect_successful_response(
-        user.page,
-        method="PUT",
-        path=f"/tasks/{task.key}/update",
-        entity_key=task.key,
-    ):
-        SpinnerButtons.UPDATE.click(task_form)
-    assert SpinnerButtons.UPDATE_SUCCESS.successful(task_form)
-    expect(task.element.locator("[data-role='save-toggle']")).to_be_hidden()
+        with expect_successful_response(
+            user.page,
+            method="PUT",
+            path=f"/tasks/{task.key}/update",
+            entity_key=task.key,
+        ):
+            SpinnerButtons.UPDATE.click(task_form)
+        assert SpinnerButtons.UPDATE_SUCCESS.successful(task_form)
+        expect(task.element.locator("[data-role='save-toggle']")).to_be_hidden()
 
-    # Editing, closing without clicking Update, and saving from the collapsed-row
-    # Save button persists the form, shows Saved, and auto-hides the notice.
-    collapsed_value = "Saved from collapsed task row"
-    text_field = task_form.locator("[id^='input-textab12'].form-element")
-    if text_field.get_attribute("data-mode") == "read":
-        text_field.click()
-    text_input = task_form.locator("[name='input-textab12']")
-    text_input.fill(collapsed_value)
-    user.page.keyboard.press("Tab")
-    expect(task.element.locator("[data-role='save-toggle']")).to_be_hidden()
+        # Editing, closing without clicking Update, and saving from the collapsed-row
+        # Save button persists the form, shows Saved, and auto-hides the notice.
+        collapsed_value = "Saved from collapsed task row"
+        text_field = task_form.locator("[id^='input-textab12'].form-element")
+        if text_field.get_attribute("data-mode") == "read":
+            text_field.click()
+        text_input = task_form.locator("[name='input-textab12']")
+        text_input.fill(collapsed_value)
+        user.page.keyboard.press("Tab")
+        expect(task.element.locator("[data-role='save-toggle']")).to_be_hidden()
 
-    task.element.locator("[data-role='controls'] [lp-control='close']").click()
-    expect(task_form).to_be_hidden()
-    collapsed_save = task.element.locator("[data-role='save-toggle']")
-    expect(collapsed_save).to_have_attribute("data-saved", "false")
-    expect(collapsed_save).to_be_visible()
+        task.element.locator("[data-role='controls'] [lp-control='close']").click()
+        expect(task_form).to_be_hidden()
+        collapsed_save = task.element.locator("[data-role='save-toggle']")
+        expect(collapsed_save).to_have_attribute("data-saved", "false")
+        expect(collapsed_save).to_be_visible()
 
-    with expect_successful_response(
-        user.page,
-        method="PUT",
-        path=f"/tasks/{task.key}/update",
-        entity_key=task.key,
-    ):
-        collapsed_save.click()
+        with expect_successful_response(
+            user.page,
+            method="PUT",
+            path=f"/tasks/{task.key}/update",
+            entity_key=task.key,
+        ):
+            collapsed_save.click()
 
-    saved_notice = task.element.locator("[data-role='save-toggle']")
-    expect(saved_notice).to_have_attribute("data-saved", "true")
-    expect(saved_notice).to_be_hidden()
+        saved_notice = task.element.locator("[data-role='save-toggle']")
+        expect(saved_notice).to_have_attribute("data-saved", "true")
+        expect(saved_notice).to_be_visible()
+        expect(saved_notice).to_have_text("Saved")
+        expect(saved_notice).to_be_hidden()
 
-    user.reload()
-    task.wait_for_load()
-    expect(task.element.locator("[data-role='title']")).to_contain_text(updated_name)
-    reloaded_task_form = task.task_form
-    expect(reloaded_task_form.locator("[name='input-textab12']")).to_have_value(
-        collapsed_value
-    )
+        user.reload()
+        task.wait_for_load()
+        expect(task.element.locator("[data-role='title']")).to_contain_text(updated_name)
+        reloaded_task_form = task.task_form
+        expect(reloaded_task_form.locator("[name='input-textab12']")).to_have_value(
+            collapsed_value
+        )
+    finally:
+        _delete_entities(task, page)
 
 
 # @template pages/tasks.html::task_title
@@ -550,6 +631,10 @@ def test_delete_page_task_from_page_row(get_admin, get_user):
     Modal(user.page).delete()
 
     expect(task.element).not_to_be_visible()
+
+    page = page.reload()
+    _ = page.task_list
+    expect(user.locate(f"[data-key='{task.key}']")).not_to_be_attached()
 
 
 # @template pages/tasks.html::task_form
@@ -645,7 +730,7 @@ def test_task_update_preserves_open_widget_and_completed_readonly_state(get_admi
 
 # @template pages/tasks.html::task
 # @template pages/tasks.html::task_form
-def test_completed_task_with_empty_form_is_readonly(get_admin, get_user, tmp_path):
+def test_completed_task_with_empty_form_is_readonly(get_admin, get_user):
     user = get_admin()
     task = Tasks.test_completed_task_readonly_form.get(user)
     page = Pages.test_create_page_task.get(user)
@@ -669,8 +754,6 @@ def test_completed_task_with_empty_form_is_readonly(get_admin, get_user, tmp_pat
     expect(task.element.locator(task.CHIP_TRAY_TOGGLE)).to_have_count(0)
     expect(task.element.locator("[data-role='show-autofill']")).to_have_count(0)
     expect(task.element.locator("[data-widget='TaskMove']")).to_have_count(1)
-
-    task.element.screenshot(path=tmp_path / "empty-completed-submission.png")
 
     task.uncomplete()
     expect(task.element).to_have_attribute("data-completed", "false")
@@ -744,7 +827,7 @@ def test_signature_submission_draw_save_reload_and_clear(get_admin, get_user):
     task_form = _open_page_task_form(page, task)
     expect(_signature_field(task_form)).to_have_attribute("data-mode", "edit")
 
-    _upload_signature(task_form)
+    _draw_signature(task_form)
     with expect_successful_response(
         user.page,
         method="PUT",
@@ -776,7 +859,7 @@ def test_signature_submission_draw_save_reload_and_clear(get_admin, get_user):
     expect(field).to_have_attribute("data-mode", "edit")
     expect(field.locator("[data-role='read']")).to_have_count(0)
 
-    _upload_signature(task_form)
+    _draw_signature(task_form)
     with expect_successful_response(
         user.page,
         method="PUT",
@@ -827,9 +910,10 @@ def test_create_page_task_with_file(get_admin, get_user):
     filename = Uploads.csv_file_input.definition.filename
     saved_files = drawer.locator("[data-role='saved-files']")
     expect(saved_files).to_be_visible()
-    expect(saved_files).to_contain_text(filename)
-    expect(saved_files.locator("li").first).to_have_css("align-items", "center")
-    expect(saved_files.locator("a").first).to_have_attribute(
+    file_item = saved_files.locator("li").filter(has_text=filename)
+    expect(file_item).to_have_count(1)
+    expect(file_item).to_have_css("align-items", "center")
+    expect(file_item.locator("a")).to_have_attribute(
         "href", re.compile(r"/files/")
     )
     expect(task.element.locator("[data-role='task-chips']")).to_contain_text(filename)
@@ -837,14 +921,30 @@ def test_create_page_task_with_file(get_admin, get_user):
     page_entity = Entities.fetch_one(page.key, request=Fetch.direct())
     assert filename not in [file.name for file in page_entity.files]
 
-    delete_button = saved_files.locator("[data-role='delete-task-file']").first
+    page = page.reload()
+    task.wait_for_load()
+    expect(task.element.locator("[data-role='task-chips']")).to_contain_text(filename)
+    drawer = task.open_chip("files")
+    saved_files = drawer.locator("[data-role='saved-files']")
+    expect(saved_files).to_be_visible()
+    file_item = saved_files.locator("li").filter(has_text=filename)
+    expect(file_item).to_have_count(1)
+
+    delete_button = file_item.locator("[data-role='delete-task-file']")
     with user.page.expect_response(
         lambda response: response.request.method == "DELETE"
         and f"/tasks/{task.key}/files/" in response.url
-    ):
+    ) as delete_response:
         delete_button.click()
+    assert delete_response.value.ok
 
     expect(task.element.locator("[data-role='task-chips']")).not_to_contain_text(
         filename
     )
     expect(saved_files).not_to_be_visible()
+
+    page = page.reload()
+    task.wait_for_load()
+    expect(task.element.locator("[data-role='task-chips']")).not_to_contain_text(
+        filename
+    )

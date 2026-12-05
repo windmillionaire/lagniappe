@@ -379,9 +379,12 @@ def test_ask_answers_from_attached_corpus_receipt(get_admin, get_user, request, 
     owner = _owner(user)
     slug = _slug("receipt")
     page, file = _receipt_workspace(owner, RECEIPT_CASE, slug)
-    with web_app.test_request_context("/"):
-        login_user(owner)
-        verified_answer = _receipt_fallback(owner, page, file, request.node.ai_results)
+
+    def fallback():
+        with web_app.test_request_context("/"):
+            login_user(owner)
+            return _receipt_fallback(owner, page, file, request.node.ai_results)
+
     question = (
         f"Use workspace tools to inspect the page named {page.name} and its "
         "attached receipt. What merchant, purchase date, and total does the "
@@ -394,7 +397,7 @@ def test_ask_answers_from_attached_corpus_receipt(get_admin, get_user, request, 
         report,
         job,
         request.node.ai_results,
-        quota_fallback=lambda: verified_answer,
+        quota_fallback=fallback,
     )
     failures = _answer_usability_failures(
         response,
@@ -441,9 +444,14 @@ def test_ask_uses_structured_filter_for_form_submission_query(
     owner = _owner(user)
     slug = _slug("filter")
     project, matching, distractor = _medical_project(owner, MEDICAL_CASE, slug)
-    with web_app.test_request_context("/"):
-        login_user(owner)
-        verified_answer = _filter_fallback(owner, project, matching, distractor, request.node.ai_results)
+
+    def fallback():
+        with web_app.test_request_context("/"):
+            login_user(owner)
+            return _filter_fallback(
+                owner, project, matching, distractor, request.node.ai_results
+            )
+
     question = (
         f"In the project named {project.name}, use get_filter_schema and "
         "query_workspace_filter to find tasks whose Doctor Visit Provider is "
@@ -457,7 +465,7 @@ def test_ask_uses_structured_filter_for_form_submission_query(
         report,
         job,
         request.node.ai_results,
-        quota_fallback=lambda: verified_answer,
+        quota_fallback=fallback,
     )
     failures = _answer_usability_failures(
         response,

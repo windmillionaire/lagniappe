@@ -27,7 +27,7 @@ from runner.e2e_parallel import Batch, merge_results, schedule
 
 if TYPE_CHECKING:
     from lagniappe.core.tools.hosted_e2e.lease import E2ELease
-    from runner.e2e_inventory import CollectedTest
+    from runner.e2e_inventory import CollectedTest, InventoriedTest
     from runner.test_session import TestSessionAuthority
 
 
@@ -160,6 +160,47 @@ def resolve_pilot_targets(
     return list(selected.values())
 
 
+def build_pilot_batches(
+    records: Sequence[CollectedTest],
+    scope: str,
+    workers: int,
+    *,
+    root: Path = REPOSITORY_ROOT,
+    durations: dict[str, float] | None = None,
+    story_targets: Sequence[str] = STORY_TARGETS,
+) -> tuple[list[Batch], list[InventoriedTest]]:
+    if scope == "pilot":
+        protocol = resolve_pilot_targets(records, PROTOCOL_TARGETS)
+        protocol_batches = [
+            Batch(
+                case,
+                "testing/" + record["nodeid"].removeprefix("testing/"),
+                frozenset({"shared-page"}) if case.startswith("shared") else frozenset(),
+                exclusive=case == "exclusive",
+            )
+            for case, record in zip(CASES, protocol, strict=True)
+        ]
+        story_records = resolve_pilot_targets(records, story_targets)
+    else:
+        protocol_batches = []
+        story_records = [
+            record for record in records
+            if not record["nodeid"].removeprefix("testing/").startswith(PILOT_FILE.removeprefix("testing/") + "::")
+        ]
+    stories, inventory = story_batches(
+        root,
+        story_records,
+        workers=workers,
+        durations=duration_estimates(root) if durations is None else durations,
+    )
+    batches = (
+        [batch for batch in stories if batch.name == "stories-before"]
+        + protocol_batches
+        + [batch for batch in stories if batch.name != "stories-before"]
+    )
+    return batches, inventory
+
+
 def run_pilot(
     authority: TestSessionAuthority | E2ELease,
     command: list[str],
@@ -211,20 +252,9 @@ def run_pilot(
     if collected.returncode:
         raise RuntimeError(f"Pilot collection failed; see {root / 'collection.log'}")
     records = json.loads(collection.read_text(encoding="utf-8"))
-    protocol = resolve_pilot_targets(records, PROTOCOL_TARGETS)
-    batches = [Batch(case, "testing/" + record["nodeid"].removeprefix("testing/"),
-                     frozenset({"shared-page"}) if case.startswith("shared") else frozenset(),
-                     exclusive=case == "exclusive")
-               for case, record in zip(CASES, protocol, strict=True)]
-    story_records = resolve_pilot_targets(records, STORY_TARGETS) if scope == "pilot" else [
-        record for record in records
-        if not record["nodeid"].removeprefix("testing/").startswith(PILOT_FILE.removeprefix("testing/") + "::")
-    ]
-    stories, inventory = story_batches(REPOSITORY_ROOT, story_records,
-                                       workers=workers, durations=duration_estimates(REPOSITORY_ROOT))
+    batches, inventory = build_pilot_batches(records, scope, workers)
+    stories = [batch for batch in batches if batch.name.startswith("stories-")]
     by_node = {row["nodeid"].removeprefix("testing/"): row for row in inventory}
-    batches = ([batch for batch in stories if batch.name == "stories-before"] + batches
-               + [batch for batch in stories if batch.name != "stories-before"])
     (root / "inventory.json").write_text(json.dumps(inventory, indent=2), encoding="utf-8")
     for batch in stories:
         estimated = sum(by_node[node.removeprefix("testing/")]["estimated_seconds"] for node in batch.nodeids)

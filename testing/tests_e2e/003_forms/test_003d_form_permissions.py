@@ -83,9 +83,8 @@ def test_form_builder_shows_edit_affordances_with_forms_edit(get_admin, get_user
 
 
 # @template forms/restrictions.html::restrict_access
-@pytest.mark.e2e_group("owner")
-def test_form_builder_restrictions_visible_only_for_site_owner(get_user):
-    owner = get_user(Users.OWNER)
+def test_form_builder_restrictions_visible_only_for_site_owner(get_admin, get_user):
+    owner = get_admin()
     form = Forms.test_create_page_form.get(owner)
 
     admin = get_user(Users.admin)
@@ -102,9 +101,8 @@ def test_form_builder_restrictions_visible_only_for_site_owner(get_user):
     expect(save).to_be_enabled()
 
 
-@pytest.mark.e2e_group("owner")
-def test_schema_generation_requires_edit_access_to_submitted_form(get_user):
-    owner = get_user(Users.OWNER)
+def test_schema_generation_requires_edit_access_to_submitted_form(get_admin, get_user):
+    owner = get_admin()
     form = Forms.test_owner_restricted_form.get(owner)
     form.builder.restrict_to_owner()
 
@@ -127,7 +125,6 @@ def test_schema_generation_requires_edit_access_to_submitted_form(get_user):
             "form-key": form.key,
             "form-type": "task",
             "description": "Attempt to overwrite a restricted form.",
-            "explain": "true",
         },
         cookies=cookies,
         headers=headers,

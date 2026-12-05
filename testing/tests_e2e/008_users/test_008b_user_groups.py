@@ -58,9 +58,8 @@ def _create_group(user, user_index, group):
 
 # @template common.html::format_name
 # @template users/tools.html::group_permissions
-@pytest.mark.e2e_group("owner")
-def test_group_column_link_opens_group_tools_and_tracks_url(get_user):
-    owner = get_user(Users.OWNER)
+def test_group_column_link_opens_group_tools_and_tracks_url(get_admin, get_user):
+    owner = get_admin()
     member = get_user(Users.general_users_view_only, creator=owner)
     group = Groups.general_users_view_only.get(owner)
     user_index = owner.go(SitePages.USER_INDEX)
@@ -97,9 +96,8 @@ def test_group_column_link_opens_group_tools_and_tracks_url(get_user):
 
 # @template users/tools.html::create_user_group
 # @template users/tools.html::group_permissions
-@pytest.mark.e2e_group("owner")
-def test_set_general_permissions(get_user):
-    user = get_user(Users.OWNER)
+def test_set_general_permissions(get_admin):
+    user = get_admin()
     user_index = user.go(SitePages.USER_INDEX)
     group = _new_group(user, "Model View Group")
 
@@ -114,9 +112,8 @@ def test_set_general_permissions(get_user):
 
 # @template users/tools.html::create_user_group
 # @template users/tools.html::group_permissions
-@pytest.mark.e2e_group("owner")
-def test_set_entity_specific_permissions(get_user):
-    user = get_user(Users.OWNER)
+def test_set_entity_specific_permissions(get_admin):
+    user = get_admin()
     user_index = user.go(SitePages.USER_INDEX)
     group = _new_group(user, "Entity Specific Group")
 
@@ -131,9 +128,8 @@ def test_set_entity_specific_permissions(get_user):
 
 # @template users/tools.html::group_permissions
 # @template users/tools.html::group_selector
-@pytest.mark.e2e_group("owner")
-def test_rename_group(get_user):
-    user = get_user(Users.OWNER)
+def test_rename_group(get_admin):
+    user = get_admin()
     user_index = user.go(SitePages.USER_INDEX)
     group = _new_group(user, "Rename Flow Group")
     _create_group(user, user_index, group)
@@ -164,9 +160,8 @@ def test_rename_group(get_user):
 
 # @template users/tools.html::group_permissions
 # @template users/permissions.html::sections
-@pytest.mark.e2e_group("owner")
-def test_permissions_html_preserves_dirty_form_until_explicit_reset(get_user):
-    owner = get_user(Users.OWNER)
+def test_permissions_html_preserves_dirty_form_until_explicit_reset(get_admin):
+    owner = get_admin()
     collaborator = copy(owner)
     collaborator.page = owner.page.context.new_page()
     user_index = owner.go(SitePages.USER_INDEX)
@@ -204,9 +199,9 @@ def test_permissions_html_preserves_dirty_form_until_explicit_reset(get_user):
 
 
 # @template users/tools.html::public_permissions
-@pytest.mark.e2e_group("owner")
-def test_set_public_permissions(get_user):
-    owner = get_user(Users.OWNER)
+@pytest.mark.e2e_group("public_users")
+def test_set_public_permissions(get_admin, get_user):
+    owner = get_admin()
     user_index = owner.go(SitePages.USER_INDEX)
     public_form = user_index.public_permissions_form
     permissions_form = PermissionsForm(owner, form=public_form)
@@ -260,9 +255,8 @@ def test_set_public_permissions(get_user):
 
 
 # @template users/tools.html::group_nav
-@pytest.mark.e2e_group("owner")
-def test_delete_group_refreshes_group_navigation(get_user):
-    user = get_user(Users.OWNER)
+def test_delete_group_refreshes_group_navigation(get_admin):
+    user = get_admin()
     user_index = user.go(SitePages.USER_INDEX)
     group = _new_group(user, "Delete Flow Group")
 

@@ -16,6 +16,8 @@ Related Files:
 """
 
 from contextlib import ExitStack, contextmanager
+from urllib.parse import urlsplit
+from uuid import uuid4
 
 import pytest
 
@@ -233,16 +235,28 @@ def test_offline_prevents_sync_requests(get_admin, browser_failures):
     project = user.go(Projects.test_toolbar_loads)
     editor = project.editor
     document_sync_id = project.entity.sync_ids["document"]["id"]
+    edit_text = f"offline edit {uuid4().hex[:8]}"
+    offline_sync_posts = []
+
+    def record_offline_sync(request):
+        if request.method == "POST" and urlsplit(request.url).path == "/l/sync":
+            offline_sync_posts.append(request.url)
 
     with browser_failures.expect_offline(user):
         user.offline = True
-        editor.type_text("offline edit")
-        editor.text_entry.blur()
-        wait_for_offline_sync_records(
-            user,
-            sync_id=document_sync_id,
-            minimum=1,
-        )
+        user.page.on("request", record_offline_sync)
+        try:
+            editor.type_text(edit_text)
+            editor.text_entry.blur()
+            wait_for_offline_sync_records(
+                user,
+                sync_id=document_sync_id,
+                minimum=1,
+            )
+        finally:
+            user.page.remove_listener("request", record_offline_sync)
+
+    assert offline_sync_posts == []
 
     with expect_successful_response(
         user.page,
@@ -257,36 +271,78 @@ def test_offline_prevents_sync_requests(get_admin, browser_failures):
         exact=0,
     )
 
+    user.reload(project)
+    expect(project.editor.text_entry).to_contain_text(edit_text)
+
 
 def test_testing_mode_navigation_resets_offline_state(get_admin, browser_failures):
     """
     Test that a new testing-mode view rechecks server state after navigation.
 
     Flow:
-        1. Navigate to home, set offline
-        2. Verify indicator is visible
-        3. Navigate to a project (which re-initializes the view)
-        4. Verify indicator reflects online state after re-init
-
-    Verifies:
-        - View re-initialization from navigation resets online state
-          (since __TESTING__ forces server status to true on init)
+        1. Navigate to home and fail /l/ping so the view and service worker enter
+           server-offline state
+        2. Verify indicator is visible and connectivity reports server offline
+        3. Navigate directly to a project without calling user.go() to clear
+           offline state beforehand
+        4. Verify the new view re-pings /l/ping, restores server online state,
+           and hides the offline indicator
     """
     user = get_admin()
+    project = Projects.test_toolbar_loads.get(user)
     user.go(SitePages.HOME)
     user.page.evaluate("() => window.__CONNECTIVITY_READY__")
 
+    failed_pings = []
+
+    def fail_home_ping(route):
+        assert route.request.method == "HEAD"
+        if urlsplit(route.request.headers.get("referer", "")).path == "/":
+            failed_pings.append(route.request)
+            route.abort("connectionfailed")
+        else:
+            route.continue_()
+
     with (
-        _allow_home_offline_background_requests(browser_failures, user),
-        browser_failures.expect_offline(user, max_ping_count=3),
+        browser_failures.expect(
+            user,
+            kind="requestfailed",
+            count=1,
+            max_count=5,
+            method="HEAD",
+            path="/l/ping",
+            failure="net::ERR_CONNECTION_FAILED",
+        ),
+        browser_failures.expect(
+            user,
+            kind="console",
+            count=1,
+            max_count=5,
+            console_type="error",
+            text="Failed to load resource: net::ERR_CONNECTION_FAILED",
+            source_path="/l/ping",
+        ),
+        scoped_browser_route(user.page.context, "**/l/ping", fail_home_ping),
     ):
-        user.offline = True
+        user.reload()
         indicator = user.locate(OFFLINE_INDICATOR)
         expect(indicator).to_be_visible()
+        assert user.page.evaluate("() => window.__CONNECTIVITY__.server") == "offline"
 
-    user.go(Projects.test_toolbar_loads)
+        with expect_successful_response(
+            user.page,
+            method="HEAD",
+            path="/l/ping",
+        ):
+            user.navigate(project.url)
+            project.user = user
+            project.initialize_view()
+
+    assert failed_pings
+    user.page.evaluate("() => window.__CONNECTIVITY_READY__")
     indicator = user.locate(OFFLINE_INDICATOR)
     expect(indicator).to_be_hidden()
+    assert user.page.evaluate("() => window.__CONNECTIVITY__.server") == "online"
 
 
 def test_upstream_unavailable_preserves_current_form_state(

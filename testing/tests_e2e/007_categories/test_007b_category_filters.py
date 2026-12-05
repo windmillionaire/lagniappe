@@ -75,7 +75,7 @@ def _attached_form_filter_context(user):
     filters = Filters(user, category)
     filters.set_condition(attached_form)
     expect(filters.badges).to_contain_text(attached_form.definition.name)
-    expect(filters.add_popover).to_have_attribute("data-visible", "true")
+    expect(filters.add_popover).to_be_visible()
 
     return filters, matching_page, excluded_page
 
@@ -127,9 +127,16 @@ def test_category_filters_require_at_least_one_condition(get_admin):
     user.go(category)
     filters = Filters(user, category)
 
-    expect(filters.bar_actions).to_have_attribute("data-visible", "false")
+    expect(filters.bar_actions).to_be_hidden()
     expect(filters.save_button).to_be_hidden()
     expect(filters.reset_button).to_be_hidden()
+
+    filters.set_condition(CategoryFilterConditions.NAME)
+    filters.add_popover.locator(filters.ADD_FILTER_BUTTON).click()
+    expect(filters.error).to_be_visible()
+    expect(filters.error).to_contain_text("Please provide a value for Page Name.")
+    expect(filters.add_popover).to_be_visible()
+    expect(filters.bar_actions).to_be_hidden()
 
 
 def test_category_saved_filters_empty_state(get_admin):
@@ -142,7 +149,7 @@ def test_category_saved_filters_empty_state(get_admin):
     expect(saved).to_contain_text("No saved filters yet")
 
 
-def test_category_saved_filters_hide_create_page_tool(get_admin):
+def test_category_filter_popovers_and_create_page_tool_toggle(get_admin):
     user = get_admin()
     category = Categories.test_empty_category.get(user)
     user.go(category)
@@ -154,20 +161,26 @@ def test_category_saved_filters_hide_create_page_tool(get_admin):
     saved = filters.open_saved_popover(expect_fetch=True)
     expect(saved).to_be_visible()
     expect(saved).to_contain_text("No saved filters yet")
+    expect(create_page).to_be_visible()
 
     filters.open_add_popover()
-    expect(saved).to_have_attribute("data-visible", "false")
-    expect(filters.add_popover).to_have_attribute("data-visible", "true")
+    expect(saved).to_be_hidden()
+    expect(filters.add_popover).to_be_visible()
+
+    user.locate(category.CREATE_PAGE_TOGGLE).click()
+    expect(create_page).to_be_hidden()
+    expect(filters.add_popover).to_be_hidden()
 
 
-def test_category_url_tool_opens_saved_filters(get_admin):
+def test_category_url_tool_opens_filters(get_admin):
     user = get_admin()
     category = Categories.test_empty_category.get(user)
-    user.go(category, query_params={"tool": "create-page"})
+    user.go(category, query_params={"tool": "filters"})
 
-    tools = user.locate("#tools")
-    expect(tools).to_be_visible()
-    expect(tools.locator(category.CREATE_PAGE_WIDGET)).to_be_visible()
+    filters = Filters(user, category)
+    expect(filters.add_popover).to_be_visible()
+    expect(filters.field_option(CategoryFilterConditions.NAME.value)).to_be_visible()
+    expect(user.locate("#tools")).to_be_hidden()
 
 
 def test_category_filter_by_page_name(get_admin):

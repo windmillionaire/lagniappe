@@ -188,11 +188,10 @@ def test_navigate_to_manual_from_home_button(get_admin):
     expect(source_link).to_contain_text("Source for this installation")
 
 
-@pytest.mark.e2e_group("owner")
 @pytest.mark.e2e
-def test_admin_directory_link_opens_admin_settings(get_user):
-    """The owner can open the Admin settings view from the home directory."""
-    user = get_user(Users.OWNER)
+def test_admin_directory_link_opens_admin_settings(get_admin):
+    """An administrator can open the Admin settings view from the home directory."""
+    user = get_admin()
     home = user.go(SitePages.HOME)
 
     admin_link = home.directory.list.locator("a:has-text('Admin')")
@@ -212,9 +211,9 @@ def test_admin_directory_link_opens_admin_settings(get_user):
 @pytest.mark.e2e_serial
 @pytest.mark.e2e
 def test_analytics_dashboard_owner_filter_and_retention_clear(
-    get_user, browser_failures
+    get_admin, get_user, browser_failures
 ):
-    owner = get_user(Users.OWNER)
+    owner = get_admin()
     visitor = get_user(Users.admin, creator=owner)
     # Clear prior full-suite activity rows first so this serial test starts
     # from a deterministic baseline and visitor stays within the bounded top-4
@@ -360,11 +359,10 @@ def test_analytics_excludes_internal_requests(get_admin):
 @pytest.mark.e2e_serial
 @pytest.mark.e2e
 def test_ai_dashboard_diagnostics_and_clear_use_real_routes(
-    get_user,
+    get_admin,
     browser_failures,
-    tmp_path,
 ):
-    owner = get_user(Users.OWNER)
+    owner = get_admin()
     telemetry_id = f"analytics-{uuid4().hex}"
     activity_key = _save_analytics_event("AI Clear Control", datetime.now(UTC))
     ai_key = _save_ai_record(telemetry_id, datetime.now(UTC))
@@ -477,10 +475,8 @@ def test_ai_dashboard_diagnostics_and_clear_use_real_routes(
         "get_entity", "get_guidelines", "get_guidelines", "get_guidelines"
     ]
     assert "must not be exported" not in str(copied)
-    run.screenshot(path=str(tmp_path / "ai-run-desktop.png"))
 
     owner.page.set_viewport_size({"width": 390, "height": 844})
-    run.screenshot(path=str(tmp_path / "ai-run-mobile.png"))
     owner.page.evaluate("""Object.defineProperty(navigator, 'clipboard', {
         configurable: true, value: {writeText: () => Promise.reject(new Error('denied'))}
     })""")

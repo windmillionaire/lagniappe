@@ -11,7 +11,6 @@ Verified against:
 
 import re
 from pathlib import Path
-import time
 from uuid import uuid4
 from urllib.parse import urlsplit
 
@@ -342,31 +341,51 @@ def test_pdf_preview_loading_state_paints_before_document_render(get_admin, get_
     user = get_admin()
     _, uploaded_file = _upload_file(user, Uploads.pdf_file)
 
-    def delay_range_request(route):
+    held_ranges = []
+    release_ranges = False
+
+    def hold_range_request(route):
         range_header = route.request.header_value("range")
-        if range_header:
+        if range_header and not release_ranges:
             assert route.request.method == "GET"
-            time.sleep(1.5)
-        route.continue_()
+            held_ranges.append(route)
+        else:
+            route.continue_()
 
     with scoped_browser_route(
         user.page.context,
         f"**/assets/{uploaded_file.key}/file*",
-        delay_range_request,
+        hold_range_request,
     ):
-        user.go(uploaded_file)
+        try:
+            with user.page.context.expect_event(
+                "request",
+                predicate=lambda request: f"/assets/{uploaded_file.key}/file"
+                in request.url
+                and bool(request.header_value("range")),
+            ):
+                user.go(uploaded_file)
 
-        preview = user.locate(uploaded_file.PREVIEW_PDF)
-        status = user.locate(uploaded_file.PREVIEW_PDF_STATUS)
-        first_page = user.locate(uploaded_file.PREVIEW_PDF_CANVAS).first
-        expect(preview).to_have_attribute("aria-busy", "true")
-        expect(status).to_be_visible()
-        expect(user.locate(uploaded_file.PREVIEW_PDF_LOADING_BARS)).to_have_count(3)
+            preview = user.locate(uploaded_file.PREVIEW_PDF)
+            status = user.locate(uploaded_file.PREVIEW_PDF_STATUS)
+            first_page = user.locate(uploaded_file.PREVIEW_PDF_CANVAS).first
+            expect(preview).to_have_attribute("aria-busy", "true")
+            expect(status).to_be_visible()
+            expect(user.locate(uploaded_file.PREVIEW_PDF_LOADING_BARS)).to_have_count(3)
+            assert held_ranges
 
-        expect(status).to_be_hidden()
-        expect(preview).not_to_have_attribute("aria-busy", "true")
-        expect(first_page).not_to_have_attribute("width", "0")
-        expect(first_page).not_to_have_attribute("height", "0")
+            release_ranges = True
+            while held_ranges:
+                held_ranges.pop(0).continue_()
+
+            expect(status).to_be_hidden()
+            expect(preview).not_to_have_attribute("aria-busy", "true")
+            expect(first_page).not_to_have_attribute("width", "0")
+            expect(first_page).not_to_have_attribute("height", "0")
+        finally:
+            release_ranges = True
+            while held_ranges:
+                held_ranges.pop(0).continue_()
 
 # @template pages/files.html::files_form
 # @template pages/files.html::file_list_item

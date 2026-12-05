@@ -53,7 +53,9 @@ def test_basic_input_submission(get_admin, get_user):
 
     submission = Submissions.basic_inputs.get()
     page.set_submission(submission)
-    page.submit_and_verify_submission(submission)
+    assert page.submit_and_verify_submission(submission)
+    page = page.reload()
+    assert page.verify_submission(submission)
 
 
 @pytest.mark.parametrize("entity_kind", ["PAGE", "TASK"])
@@ -132,7 +134,9 @@ def test_selection_submission(get_admin, get_user):
 
     submission = Submissions.selection_types.get()
     page.set_submission(submission)
-    page.submit_and_verify_submission(submission)
+    assert page.submit_and_verify_submission(submission)
+    page = page.reload()
+    assert page.verify_submission(submission)
 
     for field_id, labels in {
         "radio-priorityef": ("Medium",),
@@ -156,7 +160,9 @@ def test_link_submission(get_admin, get_user):
 
     submission = Submissions.link_external.get()
     page.set_submission(submission)
-    page.submit_and_verify_submission(submission)
+    assert page.submit_and_verify_submission(submission)
+    page = page.reload()
+    assert page.verify_submission(submission)
 
     read_value = page.info_form.locator(
         "[id^='link-ab12-'] [data-role='read']"

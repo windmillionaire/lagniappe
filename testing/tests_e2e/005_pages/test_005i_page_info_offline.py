@@ -8,7 +8,7 @@ from playwright.sync_api import expect
 from lagniappe.core.definitions import Fetch
 from lagniappe.core.entities import Entities
 from testing.definitions import Pages, Users
-from testing.elements import Tabs
+from testing.elements import Modal, Tabs, notifications_panel
 from testing.resources import Page
 from testing.utility.network import expect_successful_response
 from testing.utility.offline import wait_for_offline_mutations
@@ -87,9 +87,11 @@ def test_page_info_lp_offline_submit_replays_and_notifies(get_admin, browser_fai
     expect(notifications).to_be_visible(timeout=15000)
 
     notifications.click()
-    option = owner.page.locator(
-        "[role='dialog'][data-visible='true'] [role='group']"
-    ).filter(has=owner.page.locator("[data-role='target']", has_text=saved_page.name)).filter(
+    panel = notifications_panel(owner.page)
+    expect(panel).to_be_visible()
+    option = panel.locator("[role='group']").filter(
+        has=owner.page.locator("[data-role='target']", has_text=saved_page.name)
+    ).filter(
         has=owner.page.locator("[data-role='notification-body']", has_text="Offline page update synced.")
     )
     expect(option).to_be_visible()
@@ -154,7 +156,7 @@ def test_page_info_replay_reconciles_after_reload(get_admin, browser_failures):
         "Another user has edited this form"
     )
     marker.locator("[data-role='edited-reset']").click()
-    modal = owner.page.locator("#modal")
+    modal = Modal(owner.page).element
     expect(modal).to_be_visible()
     expect(modal.get_by_text(updated_submission, exact=True)).to_be_visible()
     saved_choice = modal.locator("[data-revision-source='server']").filter(
@@ -162,7 +164,7 @@ def test_page_info_replay_reconciles_after_reload(get_admin, browser_failures):
     )
     expect(saved_choice).to_have_attribute("aria-checked", "true")
     modal.get_by_role("button", name="Use selected values").click()
-    expect(modal).not_to_be_attached()
+    expect(modal).to_be_hidden()
     expect(current_form.locator("input[name='sync-text']")).to_have_value(
         updated_submission
     )
@@ -230,12 +232,12 @@ def test_offline_submission_conflict_keeps_queue_until_choice(get_admin, get_use
     wait_for_offline_mutations(owner, record_id=mutation_id, exact=1)
 
     marker.locator("[data-role='edited-reset']").click()
-    modal = owner.page.locator("#modal")
+    modal = Modal(owner.page).element
     expect(modal).to_be_visible()
     expect(modal.get_by_text(queued_value, exact=True)).to_be_visible()
     expect(modal.get_by_text(saved_value, exact=True)).to_be_visible()
     modal.get_by_role("button", name="Close").click()
-    expect(modal).not_to_be_attached()
+    expect(modal).to_be_hidden()
     wait_for_offline_mutations(owner, record_id=mutation_id, exact=1)
 
     with owner.page.expect_response("**/pages/*/update", timeout=15000):
@@ -244,7 +246,7 @@ def test_offline_submission_conflict_keeps_queue_until_choice(get_admin, get_use
     marker = page.info_form.locator("[lp-edited-marker]")
     expect(marker).to_be_visible()
     marker.locator("[data-role='edited-reset']").click()
-    modal = owner.page.locator("#modal")
+    modal = Modal(owner.page).element
     expect(modal).to_be_visible()
     expect(modal.get_by_text(queued_value, exact=True)).to_be_visible()
     expect(modal.get_by_text(saved_value, exact=True)).to_be_visible()
@@ -259,6 +261,6 @@ def test_offline_submission_conflict_keeps_queue_until_choice(get_admin, get_use
     expect(saved_choice).to_have_attribute("aria-checked", "true")
     modal.get_by_role("button", name="Use selected values").click()
 
-    expect(modal).not_to_be_attached()
+    expect(modal).to_be_hidden()
     wait_for_offline_mutations(owner, record_id=mutation_id, exact=0)
     expect(page.info_form.locator("input[name='sync-text']")).to_have_value(saved_value)

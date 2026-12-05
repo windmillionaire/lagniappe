@@ -20,7 +20,7 @@ from lagniappe.web.start.styles.fonts import FONTS
 from testing.definitions import DueDates, Pages, SitePages, Users
 from testing.definitions.task_definitions import TaskDefinition
 from testing.definitions.user_definitions import UserDefinition
-from testing.elements import Buttons, FormElements, List, Modal
+from testing.elements import Buttons, FormElements, List, Modal, notifications_panel
 from testing.resources import Task
 from testing.utility.network import (
     assert_lagniappe_error_response,
@@ -39,11 +39,11 @@ def _unique(label):
 
 
 def _activity_item(home, text):
-    return home.user.locate(home.NOTE_LIST).locator("li").filter(has_text=text).first
+    return home.user.locate(home.NOTE_LIST).locator(":scope > li").filter(has_text=text)
 
 
 def _task_item(home, text):
-    return home.user.locate(home.TASK_LIST).locator("li").filter(has_text=text).first
+    return home.user.locate(home.TASK_LIST).locator(":scope > li").filter(has_text=text)
 
 
 def _loaded_activity_list(home):
@@ -123,6 +123,7 @@ def _create_text_note_from_home(
         form.locator("button[type='submit']").click()
 
     item = _activity_item(home, visible_text or body)
+    expect(item).to_have_count(1)
     expect(item).to_be_visible()
     return item
 
@@ -145,6 +146,7 @@ def _create_photo_note_from_home(user, home, body, visibility="private"):
         form.locator("button[type='submit']").click()
 
     item = _activity_item(home, body)
+    expect(item).to_have_count(1)
     expect(item).to_be_visible()
     expect(item.locator("img")).to_be_attached()
     return item
@@ -167,6 +169,7 @@ def _create_task_from_home(home, name, expect_network=True):
         form.locator("button[type='submit']").click()
 
     item = _task_item(home, name)
+    expect(item).to_have_count(1)
     expect(item).to_be_visible()
     return item
 
@@ -196,7 +199,7 @@ def _warm_offline_create_widgets(home, *, note=True, task=True):
 
 # @template home/notes.html::list
 # @template home/notes.html::empty_note_item
-@pytest.mark.e2e_serial
+@pytest.mark.e2e_group("home_shared_notes")
 def test_home_notes_empty_state_opens_with_hint(get_admin, get_user):
     owner = get_admin()
     suffix = uuid4().hex
@@ -243,7 +246,7 @@ def test_home_notes_exclude_notifications(get_admin, get_user):
 
 # @template home/notes.html::add_note_form
 # @template notes.html::note_item
-@pytest.mark.e2e_serial
+@pytest.mark.e2e_group("home_shared_notes")
 def test_create_note_body_and_photo_from_home(get_admin, get_user):
     user = get_admin()
     home = user.go(SitePages.HOME)
@@ -379,9 +382,9 @@ def test_delete_activity_item_from_home(get_admin, get_user):
 
 
 # @template notes.html::note_item
-@pytest.mark.e2e_group("owner")
-def test_home_note_visibility_across_users(get_user):
-    owner = get_user(Users.OWNER)
+@pytest.mark.e2e_group("home_shared_notes")
+def test_home_note_visibility_across_users(get_admin, get_user):
+    owner = get_admin()
     author = get_user(Users.create_user, creator=owner)
     viewer = get_user(Users.create_user_from_index, creator=owner)
     shared_body = _unique("Shared Home note")
@@ -438,7 +441,8 @@ def test_notification_menu_renders_target_and_preserves_pending_state(get_admin,
     expect(notifications).to_be_visible(timeout=15000)
     notifications.click()
 
-    panel = user.page.locator("[role='dialog'][data-visible='true']")
+    panel = notifications_panel(user.page)
+    expect(panel).to_be_visible()
     option = panel.locator("[role='group']").filter(has_text=body)
     expect(option).to_be_visible()
     panel_box = panel.bounding_box()
@@ -523,7 +527,7 @@ def test_notification_menu_deletes_and_clears(
                     route.continue_()
     else:
         notifications.click()
-    panel = user.page.locator("[role='dialog'][data-visible='true']")
+    panel = notifications_panel(user.page)
     expect(panel).to_be_visible()
 
     clear_all = panel.locator("[data-action='clear-notifications']")

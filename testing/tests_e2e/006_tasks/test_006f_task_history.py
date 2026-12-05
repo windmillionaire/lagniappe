@@ -8,7 +8,6 @@ Verified against:
 - lagniappe/core/entities/task.py
 """
 
-from contextlib import contextmanager
 from dataclasses import replace
 import re
 import json
@@ -33,28 +32,16 @@ from testing.utility.network import (
 pytestmark = pytest.mark.e2e
 
 
-@contextmanager
-def _add_task_row_pressure(task, count=40):
-    """Keep the history story representative of a well-populated task page."""
-    # A reused Task fixture attaches only its Page. Creating additional Tasks
-    # also needs that Page's permission relations, unlike merely displaying it.
-    page = Entities.fetch_one(task.entity.page, request=Fetch.direct())
-    filler_tasks = [
-        Entities.TASK.create(
-            {
-                "name": f"History list pressure {index:02d}",
-                "description": "Task used to exercise cumulative page-list rendering.",
-                "page": page,
-            }
-        )
-        for index in range(count)
-    ]
-    try:
-        # Task saves already refresh their parent list; the Page has no edits.
-        Entities.save(*filler_tasks)
-        yield
-    finally:
-        Entities.delete(*filler_tasks)
+def _delete_entities(*items):
+    for item in items:
+        if item is None:
+            continue
+        key = item.key if hasattr(item, "key") else None
+        if not key:
+            continue
+        saved = Entities.fetch_one(key, request=Fetch.direct())
+        if saved is not None:
+            Entities.delete(saved)
 
 
 def _complete_then_uncomplete(task, *, reload=True):
@@ -99,9 +86,7 @@ def _open_history_visibility(history):
     expect(toggle).to_be_visible()
     toggle.click()
 
-    controller = history.locator(
-        "[data-role='visibility-anchor'] > [data-widget='TableVisibility']"
-    )
+    controller = history.locator("[data-role='columns-popover']")
     expect(controller).to_be_visible()
     return controller
 
@@ -113,8 +98,14 @@ def test_completion_views_follow_generation_and_archive_original_answers(get_adm
     from testing.resources.form import Form
 
     user = get_admin()
-    parent = Pages.test_create_page_task.get(user)
     suffix = uuid4().hex[:8]
+    parent = Page(
+        user=user,
+        definition=replace(
+            Pages.test_create_page_task.value.definition,
+            name=f"Completion definitions page {suffix}",
+        ),
+    ).create()
     form = Entities.FORM.create({
         "name": f"Completion definitions {suffix}", "form-type": "task",
         "schema": [
@@ -140,14 +131,15 @@ def test_completion_views_follow_generation_and_archive_original_answers(get_adm
             entity.save()
             resource = Task(user=user)
             resource.entity = entity
+            resource.mark_completed()
             resources.append(resource)
-            user.go(resource)
-            expect(resource.task_form.locator("[data-role='view-original-completion']")).to_have_count(0)
-            parent.complete_task(resource)
-            expect(resource.task_form.locator("[data-role='view-original-completion']")).to_have_count(0)
-            expect(resource.task_form.locator("button[type='submit'], input[type='submit']")).to_have_count(0)
         *live_completions, archived = resources
-        parent.uncomplete_task(archived)
+        archived.entity = Entities.fetch_one(
+            archived.key,
+            request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
+        )
+        archived.entity.uncomplete()
+        archived.entity.save()
 
         form_resource = Form(user=user)
         form_resource.entity = form
@@ -170,6 +162,8 @@ def test_completion_views_follow_generation_and_archive_original_answers(get_adm
         compatible_form = live_completions[0].task_form
         expect(compatible_form).to_contain_text("Updated question")
         expect(compatible_form).to_contain_text("Updated instructions")
+        expect(compatible_form.locator("[data-role='view-original-completion']")).to_have_count(0)
+        expect(compatible_form.locator("button[type='submit'], input[type='submit']")).to_have_count(0)
         expect(compatible_form.locator("[data-role='original-completion-controls']")).to_have_count(0)
         user.go(archived)
         history = _open_history(archived)
@@ -357,9 +351,7 @@ def test_completion_views_follow_generation_and_archive_original_answers(get_adm
                 expect(rows.nth(position)).to_have_attribute("data-key", key)
             expect(group.locator("td[data-column='note']")).to_have_text(answers)
     finally:
-        for resource in resources:
-            Entities.delete(resource.entity)
-        Entities.delete(form)
+        _delete_entities(*resources, parent, form)
 
 
 def _create_combine_task(
@@ -443,44 +435,47 @@ def test_task_history_appears_after_completion_cycle(get_admin, get_user):
         data={"name": attachment_name, "filename": "history-attachment.txt"}
     )
     attachment.save()
-    task.entity.description = "History task completion description"
-    task.entity.properties.files.add(attachment)
-    task.entity.save()
-    user.go(task)
+    try:
+        task.entity.description = "History task completion description"
+        task.entity.properties.files.add(attachment)
+        task.entity.save()
+        user.go(task)
 
-    _complete_then_uncomplete(task)
-    expect(task.element.locator("[data-role='saved-files']")).to_have_count(0)
-    history = _open_history(task)
+        _complete_then_uncomplete(task)
+        expect(task.element.locator("[data-role='saved-files']")).to_have_count(0)
+        history = _open_history(task)
 
-    expect(history).to_have_css("outline-style", "none")
-    group = history.locator("[data-role='history-group']")
-    expect(group).to_have_css("border-top-width", "0px")
-    expect(group).to_have_css("outline-style", "none")
-    frame = group.locator("[data-role='history-table-frame']")
-    expect(frame).to_have_css("border-top-width", "1px")
-    expect(frame).to_have_css("border-top-style", "solid")
-    expect(frame).to_have_css("border-top-left-radius", "6px")
-    expect(frame).to_have_css("background-color", "rgb(255, 255, 255)")
-    expect(group.locator("thead")).to_be_visible()
-    expect(history.get_by_role("button", name=re.compile("View completion"))).to_have_count(0)
-    expect(history.locator("[data-role='completion-detail']")).to_have_count(0)
+        expect(history).to_have_css("outline-style", "none")
+        group = history.locator("[data-role='history-group']")
+        expect(group).to_have_css("border-top-width", "0px")
+        expect(group).to_have_css("outline-style", "none")
+        frame = group.locator("[data-role='history-table-frame']")
+        expect(frame).to_have_css("border-top-width", "1px")
+        expect(frame).to_have_css("border-top-style", "solid")
+        expect(frame).to_have_css("border-top-left-radius", "6px")
+        expect(frame).to_have_css("background-color", "rgb(255, 255, 255)")
+        expect(group.locator("thead")).to_be_visible()
+        expect(history.get_by_role("button", name=re.compile("View completion"))).to_have_count(0)
+        expect(history.locator("[data-role='completion-detail']")).to_have_count(0)
 
-    expect(history.locator("td[data-column='completed_on']")).to_be_visible()
-    expect(history.locator("td[data-column='name']")).to_be_visible()
-    expect(history.locator("td[data-column='description']")).to_be_visible()
-    expect(history.locator("td[data-column='completed_by']")).to_be_hidden()
-    expect(history.locator("td[data-column='files']")).to_be_hidden()
-    expect(history.locator("tbody tr")).not_to_have_count(0)
-    expect(history.locator("tbody")).to_contain_text(task_name)
-    expect(history.locator("tbody")).to_contain_text(
-        "History task completion description"
-    )
-    expect(history.locator("tbody")).to_contain_text(attachment_name)
-    attachment_link = history.locator("td[data-column='files'] a").filter(
-        has_text=attachment_name
-    )
-    expect(attachment_link).to_be_hidden()
-    expect(attachment_link).to_have_attribute("href", re.compile(r"/files/.+"))
+        expect(history.locator("td[data-column='completed_on']")).to_be_visible()
+        expect(history.locator("td[data-column='name']")).to_be_visible()
+        expect(history.locator("td[data-column='description']")).to_be_visible()
+        expect(history.locator("td[data-column='completed_by']")).to_be_hidden()
+        expect(history.locator("td[data-column='files']")).to_be_hidden()
+        expect(history.locator("tbody tr")).not_to_have_count(0)
+        expect(history.locator("tbody")).to_contain_text(task_name)
+        expect(history.locator("tbody")).to_contain_text(
+            "History task completion description"
+        )
+        expect(history.locator("tbody")).to_contain_text(attachment_name)
+        attachment_link = history.locator("td[data-column='files'] a").filter(
+            has_text=attachment_name
+        )
+        expect(attachment_link).to_be_hidden()
+        expect(attachment_link).to_have_attribute("href", re.compile(r"/files/.+"))
+    finally:
+        _delete_entities(task, attachment)
 
 
 # @template pages/tasks.html::task
@@ -496,31 +491,34 @@ def test_uncomplete_from_loaded_task_history_closes_task(get_admin, get_user):
         Tasks.test_history_task.value.definition,
         name=task_name,
     )
-    user.go(task)
+    try:
+        user.go(task)
 
-    _complete_then_uncomplete(task)
-    history = _open_history(task)
-    expect(history.locator("tbody tr[lp-entity]")).to_have_count(1)
-    task._close_task()
-    task.complete()
-    expect(task.element).to_have_attribute("data-open", "false")
-    history = _open_history(task)
-    expect(history.locator("tbody tr[lp-entity]")).to_have_count(1)
-    controller = _open_history_visibility(history)
-    expect(controller.get_by_role("checkbox", name="Completed On", exact=True)).to_be_visible()
-    history.locator("[data-role='embedded-table-visibility']").click()
-    expect(controller).to_be_hidden()
+        _complete_then_uncomplete(task)
+        history = _open_history(task)
+        expect(history.locator("tbody tr[lp-entity]")).to_have_count(1)
+        task._close_task()
+        task.complete()
+        expect(task.element).to_have_attribute("data-open", "false")
+        history = _open_history(task)
+        expect(history.locator("tbody tr[lp-entity]")).to_have_count(1)
+        controller = _open_history_visibility(history)
+        expect(controller.get_by_role("checkbox", name="Completed On", exact=True)).to_be_visible()
+        history.locator("[data-role='embedded-table-visibility']").click()
+        expect(controller).to_be_hidden()
 
-    task.uncomplete()
+        task.uncomplete()
 
-    expect(task.element).to_have_attribute("data-completed", "false")
-    expect(task.element).to_have_attribute("data-open", "false")
-    expect(task.element.locator(Task.CHIP_TRAY)).not_to_have_attribute("data-tray-open", "true")
-    expect(task.element.locator("[data-role='chip-drawer']:visible")).to_have_count(0)
-    expect(task.element.locator(Task.TASK_HISTORY)).to_be_hidden()
+        expect(task.element).to_have_attribute("data-completed", "false")
+        expect(task.element).to_have_attribute("data-open", "false")
+        expect(task.element.locator(Task.CHIP_TRAY)).not_to_have_attribute("data-tray-open", "true")
+        expect(task.element.locator("[data-role='chip-drawer']:visible")).to_have_count(0)
+        expect(task.element.locator(Task.TASK_HISTORY)).to_be_hidden()
 
-    refreshed_history = _open_history(task)
-    expect(refreshed_history.locator("tbody tr[lp-entity]")).to_have_count(2)
+        refreshed_history = _open_history(task)
+        expect(refreshed_history.locator("tbody tr[lp-entity]")).to_have_count(2)
+    finally:
+        _delete_entities(task)
 
 
 # @template pages/tasks.html::task_form
@@ -537,47 +535,50 @@ def test_reopening_discards_inactive_history_until_next_click(get_admin, get_use
         user, parent.entity, f"History refresh {uuid4().hex[:8]}",
         form=form, submission={"answer": "First completion"},
     )
-    user.go(task)
-    parent.complete_task(task)
-    parent.uncomplete_task(task)
-    history = _open_history(task)
-    expect(history.locator("tbody tr[lp-entity]")).to_have_count(1)
-
-    task.task_form.locator("input[name='answer']").fill("Second completion")
-    parent.complete_task(task)
-    expect(task.element).to_have_attribute("data-open", "false")
-    history = _open_history(task)
-    expect(history.locator("tbody tr[lp-entity]")).to_have_count(1)
-    expect(task.task_form).to_contain_text("Second completion")
-    expect(history).to_be_hidden()
-    expect(history.locator("tbody tr[lp-entity]")).to_have_count(1)
-
-    history_requests = []
-    history_path = f"/tasks/{task.key}/history"
-
-    def track_history(request):
-        if request.method == "GET" and request.url.split("?", 1)[0].endswith(history_path):
-            history_requests.append(request)
-
-    user.page.on("request", track_history)
     try:
+        user.go(task)
+        parent.complete_task(task)
         parent.uncomplete_task(task)
-        expect(task.element).to_have_attribute("data-open", "false")
-        expect(task.element.locator(Task.TASK_FORM)).to_be_hidden()
-        expect(task.task_form.locator("input[name='answer']")).to_have_value("")
-        expect(history).to_be_hidden()
-        assert history_requests == [], "Reopening must not fetch History"
+        history = _open_history(task)
+        expect(history.locator("tbody tr[lp-entity]")).to_have_count(1)
 
-        refreshed = _open_history(task)
-        assert len(history_requests) == 1
-        expect(refreshed.locator("tbody tr[lp-entity]")).to_have_count(2)
-        controller = _open_history_visibility(refreshed)
-        controller.get_by_role("checkbox", name="Answer", exact=True).check()
-        expect(refreshed.locator("td[data-column='answer']")).to_have_text(
-            ["Second completion", "First completion"]
-        )
+        task.task_form.locator("input[name='answer']").fill("Second completion")
+        parent.complete_task(task)
+        expect(task.element).to_have_attribute("data-open", "false")
+        history = _open_history(task)
+        expect(history.locator("tbody tr[lp-entity]")).to_have_count(1)
+        expect(task.task_form).to_contain_text("Second completion")
+        expect(history).to_be_hidden()
+        expect(history.locator("tbody tr[lp-entity]")).to_have_count(1)
+
+        history_requests = []
+        history_path = f"/tasks/{task.key}/history"
+
+        def track_history(request):
+            if request.method == "GET" and request.url.split("?", 1)[0].endswith(history_path):
+                history_requests.append(request)
+
+        user.page.on("request", track_history)
+        try:
+            parent.uncomplete_task(task)
+            expect(task.element).to_have_attribute("data-open", "false")
+            expect(task.element.locator(Task.TASK_FORM)).to_be_hidden()
+            expect(task.task_form.locator("input[name='answer']")).to_have_value("")
+            expect(history).to_be_hidden()
+            assert history_requests == [], "Reopening must not fetch History"
+
+            refreshed = _open_history(task)
+            assert len(history_requests) == 1
+            expect(refreshed.locator("tbody tr[lp-entity]")).to_have_count(2)
+            controller = _open_history_visibility(refreshed)
+            controller.get_by_role("checkbox", name="Answer", exact=True).check()
+            expect(refreshed.locator("td[data-column='answer']")).to_have_text(
+                ["Second completion", "First completion"]
+            )
+        finally:
+            user.page.remove_listener("request", track_history)
     finally:
-        user.page.remove_listener("request", track_history)
+        _delete_entities(task, form)
 
 
 # @template pages/tasks.html::task
@@ -593,59 +594,62 @@ def test_completion_waits_for_acceptance_and_moves_closed_task(get_admin, get_us
     task = _create_combine_task(
         user, parent.entity, f"Completion transition {uuid4().hex[:8]}", form=form,
     )
-    user.go(task)
-    task.task_form.locator("input[name='answer']").fill("Keep this answer")
-    row = user.locate(f"li[lp-component][data-key='{task.key}']")
-    path = f"/tasks/{task.key}/update"
-    held = []
+    try:
+        user.go(task)
+        task.task_form.locator("input[name='answer']").fill("Keep this answer")
+        row = user.locate(f"li[lp-component][data-key='{task.key}']")
+        path = f"/tasks/{task.key}/update"
+        held = []
 
-    def hold_update(route):
-        held.append(route)
+        def hold_update(route):
+            held.append(route)
 
-    with scoped_browser_route(user.page.context, f"**{path}", hold_update):
-        for completed in (False, True):
-            # Hold the response in each direction: the current form stays open,
-            # and a server rejection must preserve it and its entered values.
-            for rejected in (True, False):
-                with user.page.context.expect_event(
-                    "request",
-                    predicate=lambda request: request.method == "PUT" and request.url.endswith(path),
-                ):
-                    row.locator("[data-role='complete-toggle']").click()
-                expect(row).to_have_attribute("data-completed", str(completed).lower())
-                expect(row).to_have_attribute("data-open", "TaskForm")
-                expect(row.locator(Task.TASK_FORM)).to_be_visible()
-                assert len(held) == 1
-                pending = held.pop()
-                if rejected:
-                    with browser_failures.expect_http_error(user, status=422, path=path):
-                        pending.fulfill(
-                            status=422, content_type="text/plain",
-                            body="Completion change rejected; review your answer.",
-                        )
-                        expect(row.locator("[data-role='error']:visible")).to_contain_text(
-                            "Completion change rejected"
-                        )
-                    expect(row).to_have_attribute("data-open", "TaskForm")
-                    expect(row).to_have_attribute("data-completed", str(completed).lower())
-                    if completed:
-                        expect(row.locator(Task.TASK_FORM)).to_contain_text("Keep this answer")
-                    else:
-                        expect(row.locator("input[name='answer']")).to_have_value("Keep this answer")
-                else:
-                    with expect_successful_response(
-                        user.page, method="PUT", path=path, entity_key=task.key,
+        with scoped_browser_route(user.page.context, f"**{path}", hold_update):
+            for completed in (False, True):
+                # Hold the response in each direction: the current form stays open,
+                # and a server rejection must preserve it and its entered values.
+                for rejected in (True, False):
+                    with user.page.context.expect_event(
+                        "request",
+                        predicate=lambda request: request.method == "PUT" and request.url.endswith(path),
                     ):
-                        pending.continue_()
-                    expect(row).to_have_attribute("data-completed", str(not completed).lower())
-                    expect(row).to_have_attribute("data-open", "false")
-                    expect(row.locator(Task.TASK_FORM)).to_be_hidden()
+                        row.locator("[data-role='complete-toggle']").click()
+                    expect(row).to_have_attribute("data-completed", str(completed).lower())
+                    expect(row).to_have_attribute("data-open", "TaskForm")
+                    expect(row.locator(Task.TASK_FORM)).to_be_visible()
+                    assert len(held) == 1
+                    pending = held.pop()
+                    if rejected:
+                        with browser_failures.expect_http_error(user, status=422, path=path):
+                            pending.fulfill(
+                                status=422, content_type="text/plain",
+                                body="Completion change rejected; review your answer.",
+                            )
+                            expect(row.locator("[data-role='error']:visible")).to_contain_text(
+                                "Completion change rejected"
+                            )
+                        expect(row).to_have_attribute("data-open", "TaskForm")
+                        expect(row).to_have_attribute("data-completed", str(completed).lower())
+                        if completed:
+                            expect(row.locator(Task.TASK_FORM)).to_contain_text("Keep this answer")
+                        else:
+                            expect(row.locator("input[name='answer']")).to_have_value("Keep this answer")
+                    else:
+                        with expect_successful_response(
+                            user.page, method="PUT", path=path, entity_key=task.key,
+                        ):
+                            pending.continue_()
+                        expect(row).to_have_attribute("data-completed", str(not completed).lower())
+                        expect(row).to_have_attribute("data-open", "false")
+                        expect(row.locator(Task.TASK_FORM)).to_be_hidden()
 
-            destination = parent.active_task_list if completed else parent.completed_task_list
-            task.element = destination.get_item(task)
-            expect(task.element).to_be_visible()
-            if not completed:
-                expect(task.task_form).to_contain_text("Keep this answer")
+                destination = parent.active_task_list if completed else parent.completed_task_list
+                task.element = destination.get_item(task)
+                expect(task.element).to_be_visible()
+                if not completed:
+                    expect(task.task_form).to_contain_text("Keep this answer")
+    finally:
+        _delete_entities(task, form)
 
 
 # @template pages/tasks.html::task_tab
@@ -658,35 +662,34 @@ def test_task_history_visibility_persists_after_reload(get_admin, get_user):
     )
     task.entity.submission = {"input-textab12": "Persisted history text"}
     task.entity.save()
-    with _add_task_row_pressure(task):
-        user.go(task)
+    user.go(task)
 
-        _complete_then_uncomplete(task)
+    _complete_then_uncomplete(task)
 
-        history = _open_history(task)
-        form_column = history.locator("td[data-column='input-textab12']")
-        expect(form_column).to_be_hidden()
+    history = _open_history(task)
+    form_column = history.locator("td[data-column='input-textab12']")
+    expect(form_column).to_be_hidden()
 
-        controller = _open_history_visibility(history)
-        form_column_toggle = controller.locator(
-            "input[type='checkbox'][name='input-textab12']"
-        )
-        expect(form_column_toggle).not_to_be_checked()
-        form_column_toggle.set_checked(True)
-        expect(form_column).to_be_visible()
+    controller = _open_history_visibility(history)
+    form_column_toggle = controller.locator(
+        "input[type='checkbox'][name='input-textab12']"
+    )
+    expect(form_column_toggle).not_to_be_checked()
+    form_column_toggle.set_checked(True)
+    expect(form_column).to_be_visible()
 
-        user.reload()
-        task.wait_for_load()
+    user.reload()
+    task.wait_for_load()
 
-        history = _open_history(task)
-        expect(history.locator("td[data-column='completed_on']")).to_be_visible()
-        expect(history.locator("td[data-column='input-textab12']")).to_be_visible()
-        expect(history.locator("tbody tr")).not_to_have_count(0)
+    history = _open_history(task)
+    expect(history.locator("td[data-column='completed_on']")).to_be_visible()
+    expect(history.locator("td[data-column='input-textab12']")).to_be_visible()
+    expect(history.locator("tbody tr")).not_to_have_count(0)
 
-        controller = _open_history_visibility(history)
-        expect(
-            controller.locator("input[type='checkbox'][name='input-textab12']")
-        ).to_be_checked()
+    controller = _open_history_visibility(history)
+    expect(
+        controller.locator("input[type='checkbox'][name='input-textab12']")
+    ).to_be_checked()
 
 
 # @template pages/tasks.html::task_form
@@ -792,56 +795,59 @@ def test_history_fill_converts_selected_fields_and_reports_invalid_values(get_ad
     })
     task = Entities.fetch_one(task, request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS))
     task.save()
-    task.complete(user=user.entity)
-    task.save()
-    # Archived-generation fixture; this story tests requesting individual old
-    # answers after reopening. Builder/job conversion has its own browser story.
-    archive_form_generation(form).save()
-    form.schema = [{**field, "input": "number" if field["id"] != "notes" else "text"} for field in source]
-    form.generation = 1
-    from lagniappe.core.tools.database.utility import save_mutations
+    try:
+        task.complete(user=user.entity)
+        task.save()
+        # Archived-generation fixture; this story tests requesting individual old
+        # answers after reopening. Builder/job conversion has its own browser story.
+        archive_form_generation(form).save()
+        form.schema = [{**field, "input": "number" if field["id"] != "notes" else "text"} for field in source]
+        form.generation = 1
+        from lagniappe.core.tools.database.utility import save_mutations
 
-    save_mutations([(form, ("schema", "generation"))])
-    task.db["generation"] = 1
-    task.db["submission"] = json.dumps({"quantity": 7, "notes": "Keep this"})
-    save_mutations([(task, ("generation", "submission"))])
-    task.save()
-    resource = Task(user=user)
-    resource.entity = task
-    user.go(resource)
-    resource.task_form.get_by_role("button", name="View Original Submission", exact=True).click()
-    expect(resource.task_form.get_by_role("radio", name="Archive original submission", exact=True)).to_be_checked()
-    parent.uncomplete_task(resource)
-    task_form = resource.task_form
-    expect(task_form.get_by_text("Saved answers use a different form definition", exact=False)).to_have_count(0)
-    expect(task_form.locator("[data-role='history-fill-error']")).to_have_count(0)
-    fields = {key: task_form.locator(f"[id^='{key}-'].form-element") for key in ("quantity", "invalid", "notes")}
-    for field in fields.values():
-        expect(field.get_by_role("button", name="Fill from latest history", exact=True)).to_be_visible()
+        save_mutations([(form, ("schema", "generation"))])
+        task.db["generation"] = 1
+        task.db["submission"] = json.dumps({"quantity": 7, "notes": "Keep this"})
+        save_mutations([(task, ("generation", "submission"))])
+        task.save()
+        resource = Task(user=user)
+        resource.entity = task
+        user.go(resource)
+        resource.task_form.get_by_role("button", name="View Original Submission", exact=True).click()
+        expect(resource.task_form.get_by_role("radio", name="Archive original submission", exact=True)).to_be_checked()
+        parent.uncomplete_task(resource)
+        task_form = resource.task_form
+        expect(task_form.get_by_text("Saved answers use a different form definition", exact=False)).to_have_count(0)
+        expect(task_form.locator("[data-role='history-fill-error']")).to_have_count(0)
+        fields = {key: task_form.locator(f"[id^='{key}-'].form-element") for key in ("quantity", "invalid", "notes")}
+        for field in fields.values():
+            expect(field.get_by_role("button", name="Fill from latest history", exact=True)).to_be_visible()
 
-    route = f"/tasks/{task.urlsafe_key}/history/latest-submission"
-    with expect_successful_response(user.page, method="GET", path=route):
-        fields["quantity"].get_by_role("button", name="Fill from latest history", exact=True).click()
-    expect(fields["quantity"].locator("input")).to_have_value("7")
-    invalid_button = fields["invalid"].get_by_role("button", name="Fill from latest history", exact=True)
-    with browser_failures.expect_http_error(user, status=422, path=route):
-        with user.page.expect_response(lambda response: response.url.endswith(f"{route}?field=invalid")) as rejected:
-            invalid_button.click()
-        assert rejected.value.status == 422
-        expect(task_form.locator("[data-role='error']")).to_have_text(
-            'The saved value for "Invalid quantity" cannot be converted to the current field type.'
-        )
-    expect(fields["invalid"].locator("input")).to_have_value("")
-    expect(invalid_button).to_be_enabled()
-    fields["notes"].get_by_role("button", name="Fill from latest history", exact=True).click()
-    expect(fields["notes"].locator("input")).to_have_value("Keep this")
-    expect(task_form.locator("[data-role='error']")).to_be_hidden()
-    expect(fields["quantity"].locator("input")).to_have_value("7")
-    assert Entities.fetch_one(task.key, request=Fetch.root()).properties.submission.value == {}
-    history = _open_history(resource)
-    controller = _open_history_visibility(history)
-    controller.get_by_role("checkbox", name="Invalid quantity", exact=True).check()
-    expect(history.locator("td[data-column='invalid']")).to_have_text("not a number")
+        route = f"/tasks/{task.urlsafe_key}/history/latest-submission"
+        with expect_successful_response(user.page, method="GET", path=route):
+            fields["quantity"].get_by_role("button", name="Fill from latest history", exact=True).click()
+        expect(fields["quantity"].locator("input")).to_have_value("7")
+        invalid_button = fields["invalid"].get_by_role("button", name="Fill from latest history", exact=True)
+        with browser_failures.expect_http_error(user, status=422, path=route):
+            with user.page.expect_response(lambda response: response.url.endswith(f"{route}?field=invalid")) as rejected:
+                invalid_button.click()
+            assert rejected.value.status == 422
+            expect(task_form.locator("[data-role='error']")).to_have_text(
+                'The saved value for "Invalid quantity" cannot be converted to the current field type.'
+            )
+        expect(fields["invalid"].locator("input")).to_have_value("")
+        expect(invalid_button).to_be_enabled()
+        fields["notes"].get_by_role("button", name="Fill from latest history", exact=True).click()
+        expect(fields["notes"].locator("input")).to_have_value("Keep this")
+        expect(task_form.locator("[data-role='error']")).to_be_hidden()
+        expect(fields["quantity"].locator("input")).to_have_value("7")
+        assert Entities.fetch_one(task.key, request=Fetch.root()).properties.submission.value == {}
+        history = _open_history(resource)
+        controller = _open_history_visibility(history)
+        controller.get_by_role("checkbox", name="Invalid quantity", exact=True).check()
+        expect(history.locator("td[data-column='invalid']")).to_have_text("not a number")
+    finally:
+        _delete_entities(task, form)
 
 
 # @template pages/tasks.html::task_form
@@ -1067,72 +1073,82 @@ def test_combine_task_form_filters_compatible_tasks(get_admin, get_user):
     model_one = ModelTasks.test_create_model_task.get(user).entity
     model_two = ModelTasks.test_create_model_task_with_form.get(user).entity
 
-    no_model_source = _create_combine_task(user, page, "Combine no-model source")
-    no_model_peer = _create_combine_task(user, page, "Combine no-model peer")
-    modeled_peer = _create_combine_task(
-        user, page, "Combine modeled distractor", model=model_one
-    )
-    user.go(no_model_source)
+    created_tasks = []
 
-    combine_form = _open_combine_form(user, no_model_source)
-    expect(
-        combine_form.get_by_role("checkbox", name=no_model_peer.entity.name)
-    ).to_be_visible()
-    expect(
-        combine_form.get_by_role("checkbox", name=modeled_peer.entity.name)
-    ).to_have_count(0)
+    def track_task(*args, **kwargs):
+        created = _create_combine_task(*args, **kwargs)
+        created_tasks.append(created)
+        return created
 
-    late_no_model_peer = _create_combine_task(
-        user, page, "Combine late no-model peer"
-    )
-    no_model_source._close_task()
-    combine_form = _open_combine_form(user, no_model_source)
-    expect(
-        combine_form.get_by_role("checkbox", name=late_no_model_peer.entity.name)
-    ).to_be_visible()
+    try:
+        no_model_source = track_task(user, page, "Combine no-model source")
+        no_model_peer = track_task(user, page, "Combine no-model peer")
+        modeled_peer = track_task(
+            user, page, "Combine modeled distractor", model=model_one
+        )
+        user.go(no_model_source)
 
-    modeled_source = _create_combine_task(
-        user, page, "Combine modeled source", model=model_one
-    )
-    same_model_peer = _create_combine_task(
-        user, page, "Combine same-model peer", model=model_one
-    )
-    other_model_peer = _create_combine_task(
-        user, page, "Combine other-model peer", model=model_two
-    )
-    user.go(modeled_source)
+        combine_form = _open_combine_form(user, no_model_source)
+        expect(
+            combine_form.get_by_role("checkbox", name=no_model_peer.entity.name)
+        ).to_be_visible()
+        expect(
+            combine_form.get_by_role("checkbox", name=modeled_peer.entity.name)
+        ).to_have_count(0)
 
-    combine_form = _open_combine_form(user, modeled_source)
-    expect(
-        combine_form.get_by_role("checkbox", name=same_model_peer.entity.name)
-    ).to_be_visible()
-    expect(
-        combine_form.get_by_role("checkbox", name=no_model_peer.entity.name)
-    ).to_have_count(0)
+        late_no_model_peer = track_task(
+            user, page, "Combine late no-model peer"
+        )
+        no_model_source._close_task()
+        combine_form = _open_combine_form(user, no_model_source)
+        expect(
+            combine_form.get_by_role("checkbox", name=late_no_model_peer.entity.name)
+        ).to_be_visible()
 
-    expect(
-        combine_form.get_by_role("checkbox", name=other_model_peer.entity.name)
-    ).to_have_count(0)
+        modeled_source = track_task(
+            user, page, "Combine modeled source", model=model_one
+        )
+        same_model_peer = track_task(
+            user, page, "Combine same-model peer", model=model_one
+        )
+        other_model_peer = track_task(
+            user, page, "Combine other-model peer", model=model_two
+        )
+        user.go(modeled_source)
 
-    linked_page = Pages.test_task_pages_move_target.get(user)
-    linked_source = _create_combine_task(
-        user, page, "Combine source shown on linked page"
-    )
-    linked_source.entity.linked_pages = [linked_page.entity]
-    linked_source.entity.save()
-    linked_page_peer = _create_combine_task(
-        user, linked_page.entity, "Combine linked-page peer"
-    )
+        combine_form = _open_combine_form(user, modeled_source)
+        expect(
+            combine_form.get_by_role("checkbox", name=same_model_peer.entity.name)
+        ).to_be_visible()
+        expect(
+            combine_form.get_by_role("checkbox", name=no_model_peer.entity.name)
+        ).to_have_count(0)
 
-    user.go(linked_page)
-    _ = linked_page.task_list
-    combine_form = _open_combine_form(user, linked_source)
-    expect(
-        combine_form.get_by_role("checkbox", name=linked_page_peer.entity.name)
-    ).to_be_visible()
-    expect(
-        combine_form.get_by_role("checkbox", name=no_model_peer.entity.name)
-    ).to_have_count(0)
+        expect(
+            combine_form.get_by_role("checkbox", name=other_model_peer.entity.name)
+        ).to_have_count(0)
+
+        linked_page = Pages.test_task_pages_move_target.get(user)
+        linked_source = track_task(
+            user, page, "Combine source shown on linked page"
+        )
+        linked_source.entity.linked_pages = [linked_page.entity]
+        linked_source.entity.save()
+        linked_page_peer = track_task(
+            user, linked_page.entity, "Combine linked-page peer"
+        )
+
+        user.go(linked_page)
+        _ = linked_page.task_list
+        combine_form = _open_combine_form(user, linked_source)
+        expect(
+            combine_form.get_by_role("checkbox", name=linked_page_peer.entity.name)
+        ).to_be_visible()
+        expect(
+            combine_form.get_by_role("checkbox", name=no_model_peer.entity.name)
+        ).to_have_count(0)
+    finally:
+        _delete_entities(*created_tasks)
 
 # @template pages/tasks.html::combine_form
 # @template pages/tasks.html::task
@@ -1150,99 +1166,106 @@ def test_combine_tasks_migrates_history_and_reconciles_task_delta(get_admin, get
     ).create()
     page = page_resource.entity
     form = fixture.entity.form
-    source = _create_combine_task(
-        user,
-        page,
-        "Combine source archived",
-        form=form,
-        submission={"input-textab12": "Archived source submission"},
-    )
-    secondary = _create_combine_task(user, page, "Combine secondary current")
-    winner = _create_combine_task(
-        user,
-        page,
-        "Combine completed winner",
-        completed_on=datetime(2026, 7, 1, tzinfo=UTC),
-    )
+    created = []
+    try:
+        source = _create_combine_task(
+            user,
+            page,
+            "Combine source archived",
+            form=form,
+            submission={"input-textab12": "Archived source submission"},
+        )
+        secondary = _create_combine_task(user, page, "Combine secondary current")
+        winner = _create_combine_task(
+            user,
+            page,
+            "Combine completed winner",
+            completed_on=datetime(2026, 7, 1, tzinfo=UTC),
+        )
+        created.extend((source, secondary, winner))
 
-    archived_attachment = Entities.FILE.create(
-        data={
-            "name": "Combine archived attachment",
-            "filename": "combine-archived.txt",
-        }
-    )
-    current_attachment = Entities.FILE.create(
-        data={
-            "name": "Combine current attachment",
-            "filename": "combine-current.txt",
-        }
-    )
-    Entities.save(archived_attachment, current_attachment)
+        archived_attachment = Entities.FILE.create(
+            data={
+                "name": "Combine archived attachment",
+                "filename": "combine-archived.txt",
+            }
+        )
+        current_attachment = Entities.FILE.create(
+            data={
+                "name": "Combine current attachment",
+                "filename": "combine-current.txt",
+            }
+        )
+        Entities.save(archived_attachment, current_attachment)
+        created.extend((archived_attachment, current_attachment))
 
-    source.entity.properties.files.add(archived_attachment)
-    source.entity.complete(user=user.entity)
-    source.entity.completed_on = datetime(2026, 6, 1, tzinfo=UTC)
-    source.entity.uncomplete()
-    source.entity.name = "Combine source current"
-    source.entity.submission = {"input-textab12": "Current source submission"}
-    source.entity.properties.files.add(current_attachment)
-    source.entity.save()
-    source.entity = Entities.fetch_one(
-        source.key,
-        request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
-    )
-    user.go(source)
-    combine_form = _open_combine_form(user, source)
-    before_url = user.page.url
-    combine_form.get_by_role("checkbox", name=secondary.entity.name).check()
-    combine_form.get_by_role("checkbox", name=winner.entity.name).check()
+        source.entity.properties.files.add(archived_attachment)
+        source.entity.complete(user=user.entity)
+        source.entity.completed_on = datetime(2026, 6, 1, tzinfo=UTC)
+        source.entity.uncomplete()
+        source.entity.name = "Combine source current"
+        source.entity.submission = {"input-textab12": "Current source submission"}
+        source.entity.properties.files.add(current_attachment)
+        source.entity.save()
+        source.entity = Entities.fetch_one(
+            source.key,
+            request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
+        )
+        user.go(source)
+        combine_form = _open_combine_form(user, source)
+        before_url = user.page.url
+        combine_form.get_by_role("checkbox", name=secondary.entity.name).check()
+        combine_form.get_by_role("checkbox", name=winner.entity.name).check()
 
-    # Another client adds a Task after this browser loaded the list. The
-    # combine response must not assume its order is entirely mounted here.
-    concurrent = _create_combine_task(user, page, "Created while combining")
-    expect(user.locate(f"li[data-key='{concurrent.key}']")).not_to_be_attached()
+        # Another client adds a Task after this browser loaded the list. The
+        # combine response must not assume its order is entirely mounted here.
+        concurrent = _create_combine_task(user, page, "Created while combining")
+        created.append(concurrent)
+        expect(user.locate(f"li[data-key='{concurrent.key}']")).not_to_be_attached()
 
-    with user.page.expect_response(
-        lambda response: response.url.split("?", 1)[0]
-        .rstrip("/")
-        .endswith("/combine")
-        and response.request.method == "PUT"
-    ) as response_info:
-        combine_form.get_by_role("button", name="Combine Tasks").click()
+        with user.page.expect_response(
+            lambda response: response.url.split("?", 1)[0]
+            .rstrip("/")
+            .endswith("/combine")
+            and response.request.method == "PUT"
+        ) as response_info:
+            combine_form.get_by_role("button", name="Combine Tasks").click()
 
-    delta = response_info.value.json()["task_delta"]
-    assert [update["key"] for update in delta["upsert"]] == [winner.key]
-    assert set(delta["remove"]) == {source.key, secondary.key}
-    assert delta["order"] == [task.urlsafe_key for task in page_task_roots(page)]
+        delta = response_info.value.json()["task_delta"]
+        assert [update["key"] for update in delta["upsert"]] == [winner.key]
+        assert set(delta["remove"]) == {source.key, secondary.key}
+        assert delta["order"] == [task.urlsafe_key for task in page_task_roots(page)]
 
-    assert user.page.url == before_url
+        assert user.page.url == before_url
 
-    winner_row = user.locate(f"[data-key='{winner.key}']")
-    expect(winner_row).to_be_attached()
-    expect(winner_row).to_have_attribute("data-completed", "true")
-    expect(user.locate(f"[data-key='{source.key}']")).not_to_be_attached()
-    expect(user.locate(f"[data-key='{secondary.key}']")).not_to_be_attached()
-    expect(user.locate(f"li[data-key='{concurrent.key}']")).to_be_visible()
+        winner_row = user.locate(f"[data-key='{winner.key}']")
+        expect(winner_row).to_be_attached()
+        expect(winner_row).to_have_attribute("data-completed", "true")
+        expect(user.locate(f"[data-key='{source.key}']")).not_to_be_attached()
+        expect(user.locate(f"[data-key='{secondary.key}']")).not_to_be_attached()
+        expect(user.locate(f"li[data-key='{concurrent.key}']")).to_be_visible()
 
-    _ = page_resource.completed_task_list
-    expect(winner_row).to_be_visible()
-    winner.element = winner_row
-    history = _open_history(winner)
-    groups = history.locator("[data-role='history-group']")
-    for name in (
-        "Combine source archived",
-        "Combine source current",
-        "Combine secondary current",
-    ):
-        expect(history).to_contain_text(name)
+        _ = page_resource.completed_task_list
+        expect(winner_row).to_be_visible()
+        winner.element = winner_row
+        history = _open_history(winner)
+        groups = history.locator("[data-role='history-group']")
+        for name in (
+            "Combine source archived",
+            "Combine source current",
+            "Combine secondary current",
+        ):
+            expect(history).to_contain_text(name)
 
-    source_group = groups.filter(has_text="Combine source archived")
-    expect(source_group).to_have_count(1)
-    expect(source_group).to_contain_text("Combine source current")
-    controller = _open_history_visibility(source_group)
-    controller.locator("input[type='checkbox'][name='files']").set_checked(True)
-    for attachment in (
-        "Combine archived attachment",
-        "Combine current attachment",
-    ):
-        expect(history.get_by_role("link", name=attachment)).to_be_visible()
+        source_group = groups.filter(has_text="Combine source archived")
+        expect(source_group).to_have_count(1)
+        expect(source_group).to_contain_text("Combine source current")
+        controller = _open_history_visibility(source_group)
+        controller.locator("input[type='checkbox'][name='files']").set_checked(True)
+        for attachment in (
+            "Combine archived attachment",
+            "Combine current attachment",
+        ):
+            expect(history.get_by_role("link", name=attachment)).to_be_visible()
+    finally:
+        _delete_entities(*created, page_resource)

@@ -365,9 +365,8 @@ def test_page_editor_without_ai_create_is_rejected_before_batch_summary(
 
 
 # @template pages/info.html::user_settings
-@pytest.mark.e2e_group("owner")
-def test_owner_can_edit_user_settings_on_other_user_page(get_user):
-    owner = get_user(Users.OWNER)
+def test_owner_can_edit_user_settings_on_other_user_page(get_admin, get_user):
+    owner = get_admin()
     suffix = uuid4().hex
     created_user = get_user(
         UserDefinition(
@@ -470,9 +469,8 @@ def test_owner_can_edit_user_settings_on_other_user_page(get_user):
 
 
 # @template pages/info.html::user_settings
-@pytest.mark.e2e_group("owner")
-def test_user_settings_preloads_existing_groups(get_user):
-    owner = get_user(Users.OWNER)
+def test_user_settings_preloads_existing_groups(get_admin, get_user):
+    owner = get_admin()
     created_user = get_user(Users.user_settings_group_preload, creator=owner)
     first_group = Groups.general_users_view_only.get(owner)
     second_group = Groups.test_user_one_category.get(owner)
@@ -510,9 +508,8 @@ def test_user_settings_preloads_existing_groups(get_user):
 
 
 # @template pages/info.html::user_settings
-@pytest.mark.e2e_group("owner")
-def test_owner_can_reassign_and_remove_user_from_page(get_user):
-    owner = get_user(Users.OWNER)
+def test_owner_can_reassign_and_remove_user_from_page(get_admin, get_user):
+    owner = get_admin()
     suffix = uuid4().hex
     created_user = get_user(
         UserDefinition(
@@ -585,9 +582,8 @@ def test_owner_can_reassign_and_remove_user_from_page(get_user):
 
 
 # @template pages/info.html::user_settings
-@pytest.mark.e2e_group("owner")
-def test_user_settings_submit_preserves_attached_form_and_categories(get_user):
-    owner = get_user(Users.OWNER)
+def test_user_settings_submit_preserves_attached_form_and_categories(get_admin, get_user):
+    owner = get_admin()
     category = Categories.test_basic_inputs_submission.get(owner)
     form = category.definition.form.get(owner)
     restriction_group = Groups.test_user_one_category.get(owner)

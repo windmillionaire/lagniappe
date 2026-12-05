@@ -48,10 +48,9 @@ def test_task_move_updates_all_owned_file_search_permissions():
 
 # @template forms/restrictions.html::restrict_access
 # @template nav.html::search_results
-@pytest.mark.e2e_group("owner")
 @pytest.mark.parametrize("form_type", ["page", "task"])
-def test_form_restrictions_reconcile_existing_descendants(get_user, browser_failures, form_type):
-    owner = get_user(Users.OWNER)
+def test_form_restrictions_reconcile_existing_descendants(get_admin, get_user, browser_failures, form_type):
+    owner = get_admin()
     viewer = get_user(Users.general_models_view_only)
     group = Groups.general_models_view_only.get(owner)
     other_group = Groups.general_forms_view_only.get(owner)

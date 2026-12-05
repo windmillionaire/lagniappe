@@ -11,6 +11,7 @@ from lagniappe.core.definitions import DeferredJobStatus, Fetch
 from lagniappe.core.entities import Entities
 from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
 from testing.definitions import Pages
+from testing.elements import Modal
 from testing.resources import Page
 from testing.utility.live_ai import run_hosted_autofill
 
@@ -169,38 +170,72 @@ def test_page_autofill_runs_deferred_with_attached_file_context(
     assert duplicate_start["body"]["operation"] == job.urlsafe_key
     expect(user.locate(Page.PAGE_TITLE)).to_have_text(original_name)
 
-    if CONFIG.hosted_e2e_runner or live_ai_job_quota:
+    if not CONFIG.hosted_e2e_runner and not live_ai_job_quota:
+        from concurrent.futures import ThreadPoolExecutor
+
+        from lagniappe.core.tools.ai.core import ai_model
+        from lagniappe.web import app as web_app
+        from testing.utility import hosted_deferred_jobs
+
+        def deliver_local(_page, current, **_kwargs):
+            def worker():
+                ai_model.initialize()
+                with web_app.test_request_context("/"):
+                    DeferredJobs.run(current.urlsafe_key, now=current.next_attempt_at)
+                saved = Entities.fetch_one(current.key, request=Fetch.direct())
+                return saved, [
+                    {
+                        "attempt": saved.attempt,
+                        "status": saved.status,
+                        "error": saved.error,
+                    }
+                ]
+
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                return executor.submit(worker).result()
+
+        monkeypatch.setattr(
+            hosted_deferred_jobs, "dispatch_hosted_deferred_job", deliver_local
+        )
+
+    replace_responses = []
+    replace_path = f"/pages/{page.entity.urlsafe_key}/info/replace"
+
+    def record_replace(response):
+        if response.request.method == "GET" and response.url.split("?", 1)[0].endswith(
+            replace_path
+        ):
+            replace_responses.append(response)
+
+    user.page.on("response", record_replace)
+    try:
         def verify_submission():
             evidence = Entities.fetch_one(evidence_file.key, request=Fetch.direct())
             assert EXPECTED_VALUE in evidence.summary
-            results.record("independent_workspace_verification", {"file": evidence.urlsafe_key, "summary": evidence.summary})
+            results.record(
+                "independent_workspace_verification",
+                {"file": evidence.urlsafe_key, "summary": evidence.summary},
+            )
             return {FIELD_ID: EXPECTED_VALUE}
-        completed = run_hosted_autofill(user, job, results=results, verify_submission=verify_submission)
+
+        completed = run_hosted_autofill(
+            user, job, results=results, verify_submission=verify_submission
+        )
         assert completed.status == DeferredJobStatus.SUCCEEDED.value
-        user.page.reload()
-        form = user.page.locator("[data-widget='PageInfo']")
-        expect(form).to_have_attribute("initialized", "")
-    else:
-        from lagniappe.web import app as web_app
-        from lagniappe.core.tools.deferred_jobs.adapters import (
-            autofill as autofill_adapter,
+        expect(form.locator("[data-role='edited-message']")).to_contain_text(
+            "Autofill is complete", timeout=45_000
         )
+    finally:
+        user.page.remove_listener("response", record_replace)
+    assert any(response.ok for response in replace_responses), (
+        "Completed autofill must reconcile live via /pages/*/info/replace"
+    )
 
-        monkeypatch.setattr(
-            autofill_adapter.ai_autofill,
-            "generate_autofilled_submission",
-            lambda prompt, **kwargs: {FIELD_ID: EXPECTED_VALUE},
-        )
-        with (
-            user.page.expect_response("**/pages/*/info/replace"),
-            web_app.test_request_context("/"),
-        ):
-            result = DeferredJobs.run(job.urlsafe_key)
-        assert result.success is True
-
-    expect(form.locator("[data-role='edited-message']")).to_contain_text("Autofill is complete")
     form.locator("[data-role='edited-reset']").click()
-    user.page.get_by_role("button", name="Use selected values", exact=True).click()
+    modal = Modal(user.page).element
+    expect(modal).to_be_visible()
+    modal.get_by_role("button", name="Use selected values", exact=True).click()
+    expect(modal).to_be_hidden()
     expect(form.locator(f"[name='{FIELD_ID}']")).to_have_value(EXPECTED_VALUE)
     expect(form.locator("[data-role='form-operation']")).to_be_hidden()
     expect(form.locator("[data-role='submit-group']")).to_be_attached()

@@ -8,6 +8,7 @@ from playwright.sync_api import expect
 
 from lagniappe.core.entities import Entities
 from testing.definitions import Pages, Tasks, Users
+from testing.elements import Modal
 from testing.resources import Page, Task
 from testing.utility.network import expect_successful_response
 from testing.utility.polling import expect_poll_result
@@ -144,9 +145,12 @@ def test_form_submission_reconciliation_uses_latest_schema(
     )
     marker.locator("[data-role='edited-reset']").click()
 
-    modal = first.locator("#modal")
+    modal = Modal(first).element
     expect(modal).to_be_visible()
-    expect(modal).to_have_attribute("data-kind", "page")
+    assert (
+        modal.evaluate("el => el.closest('[data-kind]')?.getAttribute('data-kind')")
+        == "page"
+    )
     expect(modal.get_by_text(local_value, exact=True)).to_be_visible()
     expect(modal.get_by_text(server_value, exact=True)).to_be_visible()
     expect(modal.get_by_text("Schema update:")).to_contain_text("1 added")
@@ -168,7 +172,7 @@ def test_form_submission_reconciliation_uses_latest_schema(
     expect(saved_choice).to_have_attribute("aria-checked", "false")
 
     modal.get_by_role("button", name="Use selected values").click()
-    expect(modal).not_to_be_attached()
+    expect(modal).to_be_hidden()
 
     info = first.locator("[data-widget='PageInfo']")
     expect(info.locator("input[name='sync-text']")).to_have_value(local_value)
@@ -179,11 +183,25 @@ def test_form_submission_reconciliation_uses_latest_schema(
         )
     ).to_be_visible()
 
+    with expect_successful_response(
+        first,
+        method="PUT",
+        path=f"/pages/{page.key}/update",
+        entity_key=page.key,
+    ):
+        info.locator('button[type="submit"]:not([data-role])').click()
+
+    first.reload()
+    reloaded_info = first.locator("[data-widget='PageInfo']")
+    expect(reloaded_info).to_have_attribute("rendered", "")
+    expect(reloaded_info.locator("input[name='sync-text']")).to_have_value(local_value)
+    expect(reloaded_info.locator(f"input[name='{added_id}']")).to_have_value(added_value)
+
 
 # @template controls.html::edited_marker
 # @template pages/tasks.html::task_form
 def test_task_collection_refresh_preserves_active_form_for_revision_review(
-    get_admin, get_user,
+    get_admin, get_user, browser_failures,
 ):
     owner = get_admin()
     collaborator = get_user(Users.admin, creator=owner)
@@ -194,38 +212,45 @@ def test_task_collection_refresh_preserves_active_form_for_revision_review(
             name=f"Task Revision Review {uuid4().hex}",
         ),
     ).create()
-    with expect_poll_result(
-        owner.page,
-        subscription_id=f"edit:{task.key}",
-        status=None,
-        timeout=25000,
-    ):
-        owner.go(task)
+    owner.go(task)
     task_form = task.task_form
+    expect(task_form).to_have_attribute("rendered", "")
     field_id = "input-textab12"
     field = task_form.locator(f"input[name='{field_id}']")
     local_value = field.input_value()
     saved_value = f"Saved task value {uuid4().hex[:8]}"
 
-    collaborator.page.goto(task.url)
-    collaborator_task = Task(
-        user=collaborator,
-        definition=task.definition,
+    owner.page.wait_for_function(
+        "() => !document.fonts || document.fonts.status === 'loaded'"
     )
-    collaborator_task.entity = task.entity
-    collaborator_task.wait_for_load()
-    collaborator_form = collaborator_task.task_form
-    collaborator_field = collaborator_form.locator(f"input[name='{field_id}']")
-    _fill_form_field(collaborator_form, field_id, saved_value)
-    expect(collaborator_field).to_have_value(saved_value)
-    with expect_poll_result(
-        owner.page,
-        subscription_id=f"edit:{task.key}",
-        timeout=25000,
-    ), expect_successful_response(
-        collaborator.page, method="PUT", path=f"/tasks/{task.key}/update", entity_key=task.key,
-    ):
-        collaborator_form.get_by_role("button", name="Update", exact=True).click()
+    with browser_failures.expect_offline(owner, max_ping_count=12):
+        owner.offline = True
+        expect(owner.locate("[data-role='offline']")).to_be_visible()
+
+        collaborator.page.goto(task.url)
+        collaborator_task = Task(
+            user=collaborator,
+            definition=task.definition,
+        )
+        collaborator_task.entity = task.entity
+        collaborator_task.wait_for_load()
+        collaborator_form = collaborator_task.task_form
+        collaborator_field = collaborator_form.locator(f"input[name='{field_id}']")
+        _fill_form_field(collaborator_form, field_id, saved_value)
+        expect(collaborator_field).to_have_value(saved_value)
+        with expect_successful_response(
+            collaborator.page,
+            method="PUT",
+            path=f"/tasks/{task.key}/update",
+            entity_key=task.key,
+        ):
+            collaborator_form.get_by_role("button", name="Update", exact=True).click()
+
+        with expect_poll_result(
+            owner.page,
+            subscription_id=f"edit:{task.key}",
+        ):
+            owner.offline = False
 
     task_form = task.element.locator(task.TASK_FORM)
     marker = task_form.locator("[lp-edited-marker]")
@@ -233,15 +258,34 @@ def test_task_collection_refresh_preserves_active_form_for_revision_review(
     expect(field).to_have_value(local_value)
     marker.locator("[data-role='edited-reset']").click()
 
-    modal = owner.page.locator("#modal")
+    modal = Modal(owner.page).element
     expect(modal).to_be_visible()
-    expect(
-        modal.locator("[data-revision-source='local']").get_by_text(
-            local_value, exact=True
-        )
-    ).to_be_visible()
-    expect(
-        modal.locator("[data-revision-source='server']").get_by_text(
-            saved_value, exact=True
-        )
-    ).to_be_visible()
+    local_choice = modal.locator("[data-revision-source='local']").filter(
+        has_text=local_value
+    )
+    saved_choice = modal.locator("[data-revision-source='server']").filter(
+        has_text=saved_value
+    )
+    expect(local_choice).to_be_visible()
+    expect(saved_choice).to_be_visible()
+    local_choice.click()
+    expect(local_choice).to_have_attribute("aria-checked", "true")
+    modal.get_by_role("button", name="Use selected values").click()
+    expect(modal).to_be_hidden()
+
+    task_form = task.element.locator(task.TASK_FORM)
+    expect(task_form.locator(f"input[name='{field_id}']")).to_have_value(local_value)
+    with expect_successful_response(
+        owner.page,
+        method="PUT",
+        path=f"/tasks/{task.key}/update",
+        entity_key=task.key,
+    ):
+        task_form.get_by_role("button", name="Update", exact=True).click()
+
+    owner.page.reload()
+    task.wait_for_load()
+    reloaded_form = task.task_form
+    expect(reloaded_form.locator(f"input[name='{field_id}']")).to_have_value(
+        local_value
+    )

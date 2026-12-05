@@ -11,6 +11,7 @@ from lagniappe.core.tools import cache
 from lagniappe.core.tools.cache.keys import Keys
 from lagniappe.core.tools.notifications.service import create_ordinary_notification
 from testing.definitions import Pages, SitePages, Users
+from testing.elements import notifications_panel
 
 
 pytestmark = pytest.mark.e2e
@@ -175,9 +176,8 @@ def test_poll_endpoint_batches_entity_changes(get_user, browser_failures):
         assert oversized["status"] == 422
 
 
-@pytest.mark.e2e_group("owner")
-def test_cold_notification_state_seeds_through_one_poll(get_user):
-    owner = get_user(Users.OWNER)
+def test_cold_notification_state_seeds_through_one_poll(get_admin):
+    owner = get_admin()
     actor = Entities.USER.load(owner.email)
     state_key = Keys.NOTIFICATIONS.value.format(actor.urlsafe_key)
     epoch_key = Keys.NOTIFICATION_EPOCH.value.format(actor.urlsafe_key)
@@ -206,8 +206,6 @@ def test_cold_notification_state_seeds_through_one_poll(get_user):
         "aria-label", f"Notifications: {expected_count}"
     )
     notifications.click()
-    expect(
-        owner.page.locator("[role='dialog'][data-visible='true']").get_by_text(
-            body, exact=True
-        )
-    ).to_be_visible()
+    panel = notifications_panel(owner.page)
+    expect(panel).to_be_visible()
+    expect(panel.get_by_text(body, exact=True)).to_be_visible()

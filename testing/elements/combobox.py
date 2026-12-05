@@ -21,7 +21,7 @@ class Combobox:
         if getattr(self, "_panel", None):
             return self._panel
         self._panel = self.element.page.locator(
-            f"[role='listbox'][aria-labelledby='{self.id}']"
+            f"[role='listbox'][aria-labelledby='{self.id}'], [role='menu'][aria-labelledby='{self.id}']"
         )
         return self._panel
 
@@ -37,7 +37,6 @@ class Combobox:
     @staticmethod
     def expect_open(panel):
         expect(panel).to_be_visible()
-        expect(panel).to_have_attribute("data-positioned", "true")
 
     def click(self):
         self.element.click()

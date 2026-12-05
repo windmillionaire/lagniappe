@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from playwright.sync_api import expect
 import pytest
 
@@ -73,6 +75,8 @@ def test_starter_workspace_welcome_card_links_plan_prefill_automation_and_dismis
             ).to_be_visible()
 
         if getattr(CONFIG, "AI_ENABLED", False):
+            expect(card.locator("[data-role='starter-ai-suggestions']")).to_be_visible()
+            expect(card.locator("[data-role='starter-manual-tip']")).to_have_count(0)
             plan_chip = card.locator(
                 "[data-role='starter-plan-prompt']", has_text="Add my car"
             )
@@ -90,13 +94,26 @@ def test_starter_workspace_welcome_card_links_plan_prefill_automation_and_dismis
 
             auto_btn = card.locator("[data-role='starter-open-automation']")
             expect(auto_btn).to_be_visible()
+            expect(auto_btn).to_have_attribute("data-automation-key", re.compile(r".+"))
+            automation_key = auto_btn.get_attribute("data-automation-key")
             auto_btn.click()
 
-            capture = owner.page.locator(
-                "[data-role='automation-item'] [data-role='automation-capture']"
-            ).first
+            automation_item = owner.page.locator(
+                f"[data-role='automation-item'][data-automation-key='{automation_key}']"
+            )
+            expect(automation_item).to_have_count(1)
+            capture = automation_item.locator("[data-role='automation-capture']")
             expect(capture).to_be_visible()
             expect(capture.locator("input, textarea").first).to_be_visible()
+        else:
+            expect(card.locator("[data-role='starter-ai-suggestions']")).to_have_count(0)
+            expect(card.locator("[data-role='starter-plan-prompt']")).to_have_count(0)
+            expect(card.locator("[data-role='starter-open-automation']")).to_have_count(0)
+            manual_tip = card.locator("[data-role='starter-manual-tip']")
+            expect(manual_tip).to_be_visible()
+            expect(manual_tip).to_contain_text(
+                "Open any category or project above to add your first page or task"
+            )
 
         # Dismiss permanently hides the card across page reload.
         dismiss_btn = card.locator("[data-role='dismiss-starter-welcome']")

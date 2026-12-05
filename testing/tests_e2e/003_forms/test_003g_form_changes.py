@@ -13,7 +13,7 @@ from lagniappe.core.entities import Entities
 from testing.definitions import Pages, Users
 from testing.definitions.form_definitions import FormDefinition
 from testing.definitions.schema_fields import SchemaField, SchemaFields
-from testing.elements.combobox import Select
+from testing.elements import Modal, Select
 from testing.resources.form import Form
 from testing.resources.task import Task as TaskResource
 from testing.utility.network import assert_lagniappe_error_response, expect_successful_response, manual_mutation_headers
@@ -66,12 +66,14 @@ def test_clean_open_page_adopts_schema_and_keeps_informational_notice(get_admin,
     expect(info.locator("textarea[name='newnote']")).to_have_count(1)
     expect(info.get_by_role("button", name="Review values", exact=True)).to_be_hidden()
     info.get_by_role("button", name="View changes", exact=True).click()
-    modal = user.page.locator("#modal")
+    modal = Modal(user.page).element
+    expect(modal).to_be_visible()
     expect(modal.get_by_role("radio")).to_have_count(0)
     expect(modal.get_by_text("KEEP-PAGE", exact=True)).to_have_count(1)
     expect(modal.get_by_text("Converted value", exact=True)).to_be_visible()
     expect(modal.get_by_text("Deleted from form", exact=True)).to_be_visible()
     modal.get_by_role("button", name="Close", exact=True).click()
+    expect(modal).to_be_hidden()
     user.page.reload()
     info = page.info_form
     expect(info.locator("input[name='quantity']")).to_have_value("12")
@@ -81,7 +83,7 @@ def test_clean_open_page_adopts_schema_and_keeps_informational_notice(get_admin,
     expect(page.info_form.get_by_role("button", name="View changes", exact=True)).to_be_hidden()
 
 
-def test_three_submission_migration_resumes_durable_cursors_and_replayed_batch(get_admin, get_user, monkeypatch):
+def test_three_submission_migration_resumes_durable_cursors_and_replayed_batch(worker_admin, monkeypatch):
     from flask_login import login_user
     from lagniappe.web import app as web_app
     from lagniappe.core.tools.forms import changes as form_changes, drafts as form_drafts, population
@@ -91,7 +93,7 @@ def test_three_submission_migration_resumes_durable_cursors_and_replayed_batch(g
     from lagniappe.core.tools.deferred_jobs.errors import DeferredJobInfrastructureError
     from lagniappe.core.tools.deferred_jobs.locks import deferred_job_lock_key
 
-    user = get_admin()
+    user = worker_admin
     parent = Pages.test_create_page_task.get(user)
     quantity = SchemaFields.TEXT_INPUT.get(_id="quantity", title="Quantity")
     link = SchemaFields.LINK.get(_id="reference", title="Reference", location="in")
@@ -264,10 +266,9 @@ def test_direct_stale_generation_write_is_rejected_after_migration(get_admin, ge
     expect(resource.task_form.get_by_text("12", exact=True)).to_be_visible()
 
 
-@pytest.mark.e2e_group("owner")
 @pytest.mark.parametrize("form_type", ["page", "task"])
-def test_form_editor_migrates_restricted_submissions(get_user, form_type):
-    owner = get_user(Users.OWNER)
+def test_form_editor_migrates_restricted_submissions(get_admin, get_user, form_type):
+    owner = get_admin()
     field = SchemaFields.TEXT_INPUT.get(_id="quantity", title="Quantity")
     form = Form(user=owner, definition=FormDefinition(
         name=f"Restricted submission migration {uuid4().hex[:8]}",
@@ -382,12 +383,13 @@ def test_deleted_migrated_form_retains_completed_submissions_and_history(get_adm
 
     user.page.get_by_role("button", name="Form actions", exact=True).click()
     user.page.get_by_role("menuitem", name="Delete Form", exact=True).click()
-    modal = user.page.locator("#modal")
+    modal = Modal(user.page).element
+    expect(modal).to_be_visible()
     with expect_successful_response(
         user.page, method="DELETE", path=f"/forms/{form.key}/delete", timeout=60000,
     ):
         modal.get_by_role("button", name=f"Delete {form.definition.name}", exact=True).click()
-    expect(modal).not_to_be_attached()
+    expect(modal).to_be_hidden()
     assert Entities.fetch_one(form.key, request=Fetch.root()) is None
 
     # Ordinary reads show a warning; only the explicit link requests an archive.
@@ -464,12 +466,11 @@ def test_deleted_migrated_form_retains_completed_submissions_and_history(get_adm
 
 # @template controls.html::edited_marker
 # @template pages/tasks.html::task_form
-@pytest.mark.e2e_group("owner")
 @pytest.mark.parametrize("change", ["convert", "remove"])
 def test_offline_submission_survives_schema_migration_until_review(
-    get_user, browser_failures, change,
+    get_admin, get_user, browser_failures, change,
 ):
-    owner = get_user(Users.OWNER)
+    owner = get_admin()
     editor = get_user(Users.admin, creator=owner)
     parent = Pages.test_create_page_task.get(owner)
     quantity = SchemaFields.TEXT_INPUT.get(_id="quantity", title="Quantity")
@@ -536,13 +537,14 @@ def test_offline_submission_survives_schema_migration_until_review(
         expect(marker.get_by_role("button", name="Review values", exact=True)).to_be_visible()
         wait_for_offline_mutations(owner, record_id=mutation_id, exact=1)
         marker.get_by_role("button", name="Review values", exact=True).click()
-        modal = owner.page.locator("#modal")
+        modal = Modal(owner.page).element
+        expect(modal).to_be_visible()
         expect(modal.get_by_text("unfinished", exact=True)).to_be_visible()
         local = modal.locator("[data-role='incompatible-value']")
         expect(local).to_contain_text("unfinished")
         expect(local.locator("[role='radio']")).to_have_count(0)
         modal.get_by_role("button", name="Use selected values", exact=True).click()
-        expect(modal).not_to_be_attached()
+        expect(modal).to_be_hidden()
         wait_for_offline_mutations(owner, record_id=mutation_id, exact=0)
         expect(task.task_form.locator("button[type='submit']:not([data-role])")).not_to_contain_text("Queued Sync")
         owner.page.reload()
@@ -913,7 +915,7 @@ def test_checkbox_replacement_explains_and_preserves_boolean_choices(get_admin, 
 # @template pages/tasks.html::task_form
 # @template pages/tasks.html::task_details
 # @template reference/macros.html::modal
-def test_saved_conversion_runs_after_save_and_preserves_originals(get_admin, get_user, tmp_path):
+def test_saved_conversion_runs_after_save_and_preserves_originals(get_admin, get_user):
     user = get_admin()
     parent = Pages.acl_lab_visible.get(user)
     notes = SchemaFields.TEXT_INPUT.get(_id="notes", title="Quantity")
@@ -958,13 +960,14 @@ def test_saved_conversion_runs_after_save_and_preserves_originals(get_admin, get
     builder.condition.get_by_role(
         "button", name="Help with converting or deleting form elements", exact=True
     ).click()
-    help_modal = user.locate("#modal")
+    help_modal = Modal(user.page).element
+    expect(help_modal).to_be_visible()
     expect(
         help_modal.get_by_role("heading", name="Converting and deleting form elements")
     ).to_be_visible()
     expect(help_modal).to_contain_text("values that cannot convert cleanly are cleared")
     help_modal.get_by_role("button", name="Close", exact=True).click()
-    expect(help_modal).not_to_be_attached()
+    expect(help_modal).to_be_hidden()
     type_select = Select(builder.condition.locator("[data-combobox-id]"))
     panel = type_select.open()
     expect(panel.get_by_role("option")).to_have_count(3)
@@ -1046,7 +1049,8 @@ def test_saved_conversion_runs_after_save_and_preserves_originals(get_admin, get
     task_form = task_resource.task_form
     expect(task_form.locator("[data-role='edited-message']")).to_contain_text("fields have changed")
     task_form.get_by_role("button", name="View changes", exact=True).click()
-    modal = user.locate("#modal")
+    modal = Modal(user.page).element
+    expect(modal).to_be_visible()
     expect(modal).to_contain_text("unknown")
     invalid = modal.get_by_text("Value not able to be converted", exact=True)
     expect(invalid).to_be_visible()
@@ -1058,20 +1062,19 @@ def test_saved_conversion_runs_after_save_and_preserves_originals(get_admin, get
     before = modal.locator("[data-role='migration-before']")
     after = modal.locator("[data-role='migration-after']")
     assert abs(before.bounding_box()["y"] - after.bounding_box()["y"]) < 2
-    user.page.screenshot(path=tmp_path / "migration-modal-desktop.png")
     viewport = user.page.viewport_size
     try:
         user.page.set_viewport_size({"width": 390, "height": 844})
         expect(invalid).to_be_visible()
         assert after.bounding_box()["y"] > before.bounding_box()["y"]
-        assert modal.locator("#modal-content").evaluate(
+        assert modal.evaluate(
             "node => node.scrollWidth <= node.clientWidth"
         )
-        user.page.screenshot(path=tmp_path / "migration-modal-narrow.png")
     finally:
         user.page.set_viewport_size(viewport)
-    before_settings = modal.locator("#modal-content").inner_text()
+    before_settings = modal.inner_text()
     modal.get_by_role("button", name="Close", exact=True).click()
+    expect(modal).to_be_hidden()
     saved_notice = Entities.fetch_one(tasks[1].key, request=Fetch.root()).db.get(
         "pre_migration"
     )
@@ -1085,8 +1088,10 @@ def test_saved_conversion_runs_after_save_and_preserves_originals(get_admin, get
     task_form = task_resource.task_form
     expect(task_form.locator("[data-role='edited-message']")).to_contain_text("fields have changed")
     task_form.get_by_role("button", name="View changes", exact=True).click()
-    expect(modal.locator("#modal-content")).to_have_text(before_settings, use_inner_text=True)
+    expect(modal).to_be_visible()
+    expect(modal).to_have_text(before_settings, use_inner_text=True)
     modal.get_by_role("button", name="Close", exact=True).click()
+    expect(modal).to_be_hidden()
 
     task_form.locator("input[name='notes']").fill("8")
     with expect_successful_response(
@@ -1120,7 +1125,6 @@ def test_saved_conversion_runs_after_save_and_preserves_originals(get_admin, get
     expect(original).to_have_css("font-weight", "600")
     choices = warning.get_by_role("group", name="When Reopened", include_hidden=True)
     expect(choices).to_be_hidden()
-    user.page.screenshot(path=tmp_path / "completed-migration-notice.png")
     completion_path = f"/tasks/{completed.key}/completion-details"
     with expect_successful_response(user.page, method="GET", path=completion_path):
         original.click()
@@ -1136,14 +1140,12 @@ def test_saved_conversion_runs_after_save_and_preserves_originals(get_admin, get
     expect(archive_original.locator("..")).to_have_css("font-weight", "600")
     assert archive_modified.bounding_box()["y"] > archive_original.bounding_box()["y"]
     expect(completed_form.locator("[data-role='original-completion-detail']")).to_be_visible()
-    user.page.screenshot(path=tmp_path / "completed-archive-choices.png")
     try:
         user.page.set_viewport_size({"width": 390, "height": 844})
         expect(archive_original).to_be_visible()
         expect(archive_modified).to_be_visible()
         assert archive_modified.bounding_box()["y"] > archive_original.bounding_box()["y"]
         assert choices.evaluate("node => node.scrollWidth <= node.clientWidth")
-        user.page.screenshot(path=tmp_path / "completed-archive-choices-narrow.png")
     finally:
         user.page.set_viewport_size(viewport)
 

@@ -368,7 +368,9 @@ def test_generate_form_schema_live_saved_state(get_admin, get_user, request, bro
 
     assert generated_response.ok, response_text
     response_body = json.loads(response_text)
-    assert isinstance(response_body["operations"], list)
+    operations = response_body["operations"]
+    assert isinstance(operations, list)
+    assert len(operations) >= 3, operations
     expect(generate.get_by_role("button", name="Generated", exact=True)).to_be_visible()
     expect(user.locate(builder.SAVE_BUTTON)).to_have_attribute("data-saved", "false")
     schema = builder.schema
@@ -379,6 +381,43 @@ def test_generate_form_schema_live_saved_state(get_admin, get_user, request, bro
         field for field in schema if field["id"] not in {"name", "description"}
     ]
     report.record("schema", schema)
+
+    allowed_page_types = {
+        "bookmark",
+        "checkbox",
+        "input",
+        "link",
+        "location",
+        "radio",
+        "select",
+        "table",
+        "textarea",
+    }
+    assert len(generated_schema) >= 3, generated_schema
+    assert all(
+        isinstance(field.get("title"), str) and field["title"].strip()
+        for field in generated_schema
+    ), generated_schema
+    assert all(
+        field.get("type") in allowed_page_types for field in generated_schema
+    ), generated_schema
+    assert any(
+        field.get("type") == "input" for field in generated_schema
+    ), generated_schema
+    titles = " ".join(field["title"].lower() for field in generated_schema)
+    expected_topic_groups = (
+        ("name",),
+        ("email", "e-mail"),
+        ("phone", "tel", "mobile"),
+        ("role", "position", "interest"),
+        ("availab", "schedule", "shift", "hour", "day"),
+        ("note", "comment", "detail"),
+    )
+    matched_topics = sum(
+        any(keyword in titles for keyword in keywords)
+        for keywords in expected_topic_groups
+    )
+    assert matched_topics >= 3, generated_schema
 
     assert dict(Entities.fetch_one(form.key, request=Fetch.root()).db) == before
     expect(builder.default.locator(".form-element")).to_have_count(

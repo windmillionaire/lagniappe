@@ -219,6 +219,11 @@ def test_task_index_delete_task_from_row(get_admin, get_user):
 
     expect(row).not_to_be_visible()
 
+    user.page.reload()
+    expect(user.locate("[lp-view]")).to_have_attribute("initialized", "")
+    expect(user.locate("#table tbody")).to_have_attribute("loaded", "")
+    expect(user.locate(f"{TASK_ROW}[data-key='{task.key}']")).not_to_be_attached()
+
 
 def test_task_index_quick_edit_updates_editable_cell(get_admin, get_user):
     user = get_admin()
@@ -249,10 +254,19 @@ def test_task_index_quick_edit_updates_editable_cell(get_admin, get_user):
 
         updated_name = "Task Index Quick Edit Updated"
         name_input.fill(updated_name)
-        with user.page.expect_response("**/tasks/*/patch"):
+        with user.page.expect_response("**/tasks/*/patch") as patch_response:
             name_input.press("Enter")
+        assert patch_response.value.ok, patch_response.value.text()
 
         expect(cell).to_contain_text(updated_name)
+
+        user.page.reload()
+        expect(user.locate("[lp-view]")).to_have_attribute("initialized", "")
+        expect(user.locate("#table tbody")).to_have_attribute("loaded", "")
+        reloaded_row = user.locate(f"{TASK_ROW}[data-key='{task.key}']")
+        expect(reloaded_row.locator("td[data-column='name']")).to_contain_text(
+            updated_name
+        )
     finally:
         restored = task.refresh_entity(
             request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
@@ -365,8 +379,8 @@ def test_task_index_quick_edit_keeps_revealed_completed_column_editable(get_admi
         "button[lp-show='table:TableVisibility'][aria-label='Choose visible columns']"
     )
     visibility_toggle.click()
-    visibility = user.locate("tr[data-widget='TableVisibility']")
-    expect(visibility).to_have_attribute("data-visible", "true")
+    visibility = user.locate("[data-role='columns-popover']")
+    expect(visibility).to_be_visible()
 
     completed_toggle = visibility.locator(
         "input[type='checkbox'][name='completed']"
@@ -385,7 +399,7 @@ def test_task_index_quick_edit_keeps_revealed_completed_column_editable(get_admi
     ).to_be_visible()
 
     visibility_toggle.click()
-    expect(visibility).to_have_attribute("data-visible", "false")
+    expect(visibility).to_be_hidden()
     expect(body).to_have_attribute("data-editing", "true")
     expect(edit_toggle).to_have_attribute("data-editing", "true")
 

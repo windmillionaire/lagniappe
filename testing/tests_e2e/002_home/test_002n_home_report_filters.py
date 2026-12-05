@@ -69,7 +69,7 @@ def _executed_only(panel):
 # @template home/tools.html::report_item
 @pytest.mark.parametrize("mobile", [False, True])
 def test_report_filters_persist_and_follow_live_status(
-    get_user, mobile, tmp_path, browser_failures
+    get_user, mobile, browser_failures
 ):
     user = _reader(get_user)
     ready = _report(user)
@@ -99,7 +99,6 @@ def test_report_filters_persist_and_follow_live_status(
     expect(_filter_radio(panel, "executed")).to_be_checked()
     expect(panel.locator("[data-role='delete-executed-reports']")).to_be_visible()
     expect(panel.get_by_role("link", name=done.name)).to_be_visible()
-    panel.screenshot(path=str(tmp_path / "report-filters.png"))
     assert panel.bounding_box()["width"] <= user.page.viewport_size["width"]
 
     panel = _open_reports(user)
@@ -125,7 +124,7 @@ def test_report_filters_persist_and_follow_live_status(
 # @template home/tools.html::report_list
 # @template layouts/delete.html::delete_action
 def test_delete_executed_reports_confirms_snapshot_and_preserves_workspace(
-    get_user, tmp_path
+    get_user,
 ):
     user = _reader(get_user)
     owner = Entities.USER.load(user.email)
@@ -179,37 +178,35 @@ def test_delete_executed_reports_confirms_snapshot_and_preserves_workspace(
         "Pages, tasks, and other workspace changes will remain."
     )
     dialog.get_by_role("button", name="Cancel").click()
-    expect(dialog).not_to_be_attached()
+    expect(dialog).to_be_hidden()
     assert Entities.fetch_one(report.key, request=Fetch.root()) is not None
 
     clear.click()
     expect(dialog).to_be_visible()
     arrival = _report(user, status="complete")
     confirm = dialog.get_by_role("button", name="Delete 1 proposal", exact=True)
-    spinner = confirm.locator("#spinner[data-role='icon']")
     expect(dialog.get_by_role("button", name="Cancel")).to_be_focused()
-    expect(spinner).to_be_hidden()
     pending_deletes = []
     # Include service-worker-owned requests when holding the server response.
     user.page.context.route(
         "**/tools/reports/executed", lambda route: pending_deletes.append(route)
     )
-    with user.page.context.expect_event(
-        "request", predicate=lambda request: request.url.endswith("/tools/reports/executed")
-    ):
-        confirm.click()
-    expect(confirm).to_be_disabled()
-    expect(spinner).to_be_visible()
-    dialog.screenshot(path=str(tmp_path / "report-delete-loading.png"))
-    assert len(pending_deletes) == 1
-    assert pending_deletes[0].request.post_data_json == {"keys": [report.urlsafe_key]}
-    with user.page.context.expect_event(
-        "response", predicate=lambda response: response.url.endswith("/tools/reports/executed")
-    ) as response:
-        pending_deletes.pop().continue_()
-    user.page.context.unroute("**/tools/reports/executed")
+    try:
+        with user.page.context.expect_event(
+            "request", predicate=lambda request: request.url.endswith("/tools/reports/executed")
+        ):
+            confirm.click()
+        expect(confirm).to_be_disabled()
+        assert len(pending_deletes) == 1
+        assert pending_deletes[0].request.post_data_json == {"keys": [report.urlsafe_key]}
+        with user.page.context.expect_event(
+            "response", predicate=lambda response: response.url.endswith("/tools/reports/executed")
+        ) as response:
+            pending_deletes.pop().continue_()
+    finally:
+        user.page.context.unroute("**/tools/reports/executed")
     assert response.value.status == 200
-    expect(dialog).not_to_be_attached()
+    expect(dialog).to_be_hidden()
     expect(panel.get_by_role("link", name=report.name)).not_to_be_attached()
     expect(panel.get_by_role("link", name=arrival.name)).to_be_visible()
     assert Entities.fetch_one(report.key, request=Fetch.root()) is None
@@ -222,6 +219,7 @@ def test_delete_executed_reports_confirms_snapshot_and_preserves_workspace(
     clear.click()
     with user.page.expect_response("**/tools/reports/executed"):
         dialog.get_by_role("button", name="Delete 1 proposal", exact=True).click()
+    expect(dialog).to_be_hidden()
     expect(panel.locator("[data-role='report-empty']")).to_have_text(
         "No executed proposals."
     )

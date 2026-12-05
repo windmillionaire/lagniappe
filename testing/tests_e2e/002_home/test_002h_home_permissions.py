@@ -269,10 +269,9 @@ def test_create_category_hides_form_picker_without_forms_view(get_user):
 
 
 # @template home/categories.html::category
-@pytest.mark.e2e_group("owner")
-def test_category_home_rows_only_offer_star_controls(get_user):
+def test_category_home_rows_only_offer_star_controls(get_admin, get_user):
     """Home category rows omit delete even when the user may delete the entity."""
-    owner = get_user(Users.OWNER)
+    owner = get_admin()
     cat_edit = Categories.test_create_category_manual_mode.get(owner)
     cat_delete = Categories.test_create_page.get(owner)
 
@@ -286,10 +285,9 @@ def test_category_home_rows_only_offer_star_controls(get_user):
 
 
 # @template home/tasks.html::task
-@pytest.mark.e2e_group("owner")
-def test_home_task_list_shows_view_only_page_tasks_without_controls(get_user):
+def test_home_task_list_shows_view_only_page_tasks_without_controls(get_admin, get_user):
     """A readable page task appears on home without task action controls."""
-    owner = get_user(Users.OWNER)
+    owner = get_admin()
     task = Tasks.test_home_view_only_page_task.get(owner)
 
     viewer = get_user(Users.page_acl_one_visible)

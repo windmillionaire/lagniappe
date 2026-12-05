@@ -244,18 +244,19 @@ def _attached_form_filter_context(user):
 
     filters.set_condition(attached_form)
     expect(filters.badges).to_contain_text(attached_form.definition.name)
-    expect(filters.add_popover).to_have_attribute("data-visible", "true")
+    expect(filters.add_popover).to_be_visible()
 
     return filters, matching_task, excluded_task
 
 
 # @template tasks/index.html::view
 # @template forms/restrictions.html::restrict_access
-@pytest.mark.e2e_group("owner")
 @pytest.mark.parametrize("mode", ["preview", "saved"])
 @pytest.mark.parametrize("permission_source", ["task_form", "model_form", "page", "page_form"])
-def test_project_filter_results_respect_task_permissions(get_user, mode, permission_source):
-    owner = get_user(Users.OWNER)
+def test_project_filter_results_respect_task_permissions(
+    get_admin, get_user, mode, permission_source
+):
+    owner = get_admin()
     token = f"Permission Filter {uuid4().hex}"
     project = Project(
         user=owner, definition=ProjectDefinition(name=f"{token} Project")
@@ -566,14 +567,15 @@ def test_saved_filter_quick_edit_persists_attached_form_checkbox(get_admin, get_
         "button[lp-show='project-tasks-table:TableVisibility'][aria-label='Choose visible columns']"
     )
     visibility_toggle.click()
-    visibility = table.locator("tr[data-widget='TableVisibility']")
-    expect(visibility).to_have_attribute("data-visible", "true")
+    visibility = user.locate("[data-role='columns-popover']")
+    expect(visibility).to_be_visible()
 
     field = "filter-flagged"
     visible_toggle = visibility.locator(f"input[type='checkbox'][name='{field}']")
     expect(visible_toggle).to_be_visible()
     visible_toggle.set_checked(True)
     visibility_toggle.click()
+    expect(visibility).to_be_hidden()
 
     row = table.locator(f"tbody tr[data-key='{task.key}']")
     expect(row).to_be_visible()
@@ -651,13 +653,14 @@ def test_filter_results_expands_table_submission_cell(get_admin, get_user):
         "button[lp-show='project-tasks-table:TableVisibility'][aria-label='Choose visible columns']"
     )
     visibility_toggle.click()
-    visibility = results.locator("tr[data-widget='TableVisibility']")
-    expect(visibility).to_have_attribute("data-visible", "true")
+    visibility = user.locate("[data-role='columns-popover']")
+    expect(visibility).to_be_visible()
 
     items_toggle = visibility.locator("input[type='checkbox'][name='filter-items']")
     expect(items_toggle).to_be_visible()
     items_toggle.set_checked(True)
     visibility_toggle.click()
+    expect(visibility).to_be_hidden()
 
     row = results.locator("tr").filter(has_text=matching_task.definition.name)
     cell = row.locator("td[data-column='filter-items']")
@@ -707,13 +710,14 @@ def test_filter_by_has_status_renders_status_column(get_admin, get_user):
         "button[lp-show='project-tasks-table:TableVisibility'][aria-label='Choose visible columns']"
     )
     visibility_toggle.click()
-    visibility = results.locator("tr[data-widget='TableVisibility']")
-    expect(visibility).to_have_attribute("data-visible", "true")
+    visibility = user.locate("[data-role='columns-popover']")
+    expect(visibility).to_be_visible()
 
     status_toggle = visibility.locator("input[type='checkbox'][name='status-field']")
     expect(status_toggle).to_be_visible()
     status_toggle.set_checked(True)
     visibility_toggle.click()
+    expect(visibility).to_be_hidden()
 
     row = results.locator("tr").filter(has_text=matching_task.definition.name)
     cell = row.locator("td[data-column='status-field']")
