@@ -524,6 +524,7 @@ export class EditWatcher {
 
 	destroy() {
 		this._destroyed = true;
+		this._reconciler.destroy();
 		for (const unsubscribe of this._unsubscribers.values()) unsubscribe();
 		this._unsubscribers.clear();
 		this._deferredCompletions.clear();

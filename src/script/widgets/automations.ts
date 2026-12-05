@@ -12,6 +12,7 @@ import {
 	syncAutomationSelect,
 } from "../shared/automationForm.ts";
 import { initAutomationSelects } from "../shared/automationSelects.ts";
+import { QueryLifecycle } from "../shared/queryLifecycle.ts";
 import { request } from "../shared/request.ts";
 import { withTransition } from "../shared/transitions.ts";
 import type { WidgetSettings } from "../types/widgets.d.ts";
@@ -586,6 +587,7 @@ export class AutomationList extends BaseList {
 	declare component: AutomationComponent;
 	declare _activeCapture: InlineCaptureHandle | null;
 	declare _pollTimers: Map<string, ReturnType<typeof setTimeout>>;
+	declare _pollLifecycles: Map<string, QueryLifecycle>;
 	declare _elapsedTimers: Map<string, ReturnType<typeof setInterval>>;
 	declare _runStartedAt: Map<string, number>;
 	declare _recentFeedback: Map<
@@ -593,16 +595,19 @@ export class AutomationList extends BaseList {
 		{ message: string; linkUrl: string | null }
 	>;
 	declare _clickBound: boolean;
+	declare _destroyed: boolean;
 	declare _onClick: (event: MouseEvent) => void;
 
 	constructor(attributes: AutomationListAttributes) {
 		super(attributes);
 		this._activeCapture = null;
 		this._pollTimers = new Map();
+		this._pollLifecycles = new Map();
 		this._elapsedTimers = new Map();
 		this._runStartedAt = new Map();
 		this._recentFeedback = new Map();
 		this._clickBound = false;
+		this._destroyed = false;
 		this._onClick = this._handleClick.bind(this);
 	}
 
@@ -629,6 +634,7 @@ export class AutomationList extends BaseList {
 	}
 
 	destroy() {
+		this._destroyed = true;
 		if (this._clickBound) {
 			this.component.elt.removeEventListener("click", this._onClick);
 			this._clickBound = false;
@@ -639,12 +645,16 @@ export class AutomationList extends BaseList {
 			clearTimeout(timer);
 		}
 		this._pollTimers.clear();
+		for (const lifecycle of this._pollLifecycles?.values() ?? []) {
+			lifecycle.destroy();
+		}
+		this._pollLifecycles?.clear();
 		for (const timer of this._elapsedTimers.values()) {
 			clearInterval(timer);
 		}
 		this._elapsedTimers.clear();
-		this._runStartedAt.clear();
-		this._recentFeedback.clear();
+		this._runStartedAt?.clear();
+		this._recentFeedback?.clear();
 	}
 
 	_handleClick(event: MouseEvent) {
@@ -864,18 +874,41 @@ export class AutomationList extends BaseList {
 	}
 
 	_pollStatus(row: HTMLElement) {
+		if (this._destroyed) return;
 		const key = row.dataset.automationKey || "";
 		const route = row.dataset.statusRoute;
 		if (!key || !route) return;
 
 		const existing = this._pollTimers.get(key);
-		if (existing) clearTimeout(existing);
+		if (existing) {
+			clearTimeout(existing);
+			this._pollTimers.delete(key);
+		}
+		this._pollLifecycles ??= new Map();
+		const lifecycles = this._pollLifecycles;
+		let lifecycle = lifecycles.get(key);
+		if (!lifecycle || lifecycle.destroyed) {
+			lifecycle = new QueryLifecycle();
+			lifecycles.set(key, lifecycle);
+		}
+		const token = lifecycle.begin(route, { cancelTransport: true });
+		if (!token) return;
+
 		this._setRowProgress(row, true);
 		let consecutiveFailures = 0;
 		const MAX_POLL_FAILURES = 5;
 
+		const cleanup = () => {
+			if (lifecycle.isCurrent(token)) {
+				this._pollTimers.delete(key);
+				if (lifecycles.get(key) === lifecycle) {
+					lifecycles.delete(key);
+				}
+			}
+		};
+
 		const resetRow = (message?: string) => {
-			this._pollTimers.delete(key);
+			cleanup();
 			this._setRowProgress(row, false);
 			const playBtn = row.querySelector<HTMLButtonElement>(
 				"[data-role='automation-play']",
@@ -888,19 +921,24 @@ export class AutomationList extends BaseList {
 		};
 
 		const poll = async () => {
+			if (this._destroyed || !lifecycle.isCurrent(token)) return;
+			this._pollTimers.delete(key);
 			if (!row.isConnected) {
-				this._pollTimers.delete(key);
+				cleanup();
 				this._stopElapsedTimer(key);
 				return;
 			}
 			let response: StatusResponse | null | undefined;
 			try {
-				response = await request.get<StatusResponse>(route);
+				response = await request.get<StatusResponse>(route, null, {
+					signal: token.signal,
+				});
 			} catch {
 				response = null;
 			}
+			if (this._destroyed || !lifecycle.isCurrent(token)) return;
 			if (!row.isConnected) {
-				this._pollTimers.delete(key);
+				cleanup();
 				this._stopElapsedTimer(key);
 				return;
 			}

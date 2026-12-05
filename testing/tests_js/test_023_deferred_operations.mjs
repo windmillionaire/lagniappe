@@ -24,17 +24,19 @@ async function loadManager() {
 	const capturedErrors = [];
 	const createIcon = () => document.createElement("span");
 	const withTransition = (callback) => callback();
-	const { DeferredOperationManager } = await esmock.strict(
-		"../../src/script/shared/deferredOperations.ts",
-		{
+	const { DeferredOperationManager, registerDeferredOperationAdapter } =
+		await esmock.strict("../../src/script/shared/deferredOperations.ts", {
 			"../../src/script/shared/errors.ts": {
 				captureError: (...args) => capturedErrors.push(args),
 			},
 			"../../src/script/shared/icons.ts": { createIcon },
 			"../../src/script/shared/transitions.ts": { withTransition },
-		},
-	);
-	return { capturedErrors, DeferredOperationManager };
+		});
+	return {
+		capturedErrors,
+		DeferredOperationManager,
+		registerDeferredOperationAdapter,
+	};
 }
 
 test("test_deferred_operation_manager_batches_orders_and_renders_status", async (t) => {
@@ -448,4 +450,140 @@ test("test_successful_autofill_waits_for_active_form_review_before_retiring", as
 	assert.equal(await manager.receive(obsoleteStatus), true);
 	assert.equal(manager.operations.has("obsolete-job"), false);
 	assert.equal(subscriptions.has("operation:obsolete-job"), false);
+});
+
+test("test_custom_deferred_operation_adapter_hooks_and_registration", async (t) => {
+	createBrowser(t);
+	const { DeferredOperationManager, registerDeferredOperationAdapter } =
+		await loadManager();
+
+	const skipped = document.createElement("section");
+	skipped.dataset.operation = "custom-skip";
+	skipped.dataset.operationRevision = "0";
+	skipped.dataset.operationScope = "custom-skip";
+	document.body.append(skipped);
+
+	const active = document.createElement("section");
+	active.dataset.operation = "custom-active";
+	active.dataset.operationRevision = "0";
+	active.dataset.operationScope = "custom-scope";
+	document.body.append(active);
+
+	const decoratedKeys = [];
+	const renderedCalls = [];
+	let allowReconcile = false;
+
+	const unregisterDefault = registerDeferredOperationAdapter("custom-default", {
+		shouldScan(node) {
+			return node.dataset.operationScope !== "custom-skip";
+		},
+	});
+	t.after(unregisterDefault);
+
+	const subscriptions = new Map();
+	const manager = new DeferredOperationManager({
+		PollingCoordinator: {
+			subscribe(descriptor, hooks) {
+				subscriptions.set(descriptor.id, hooks);
+				return () => subscriptions.delete(descriptor.id);
+			},
+			reschedule() {},
+		},
+		EditWatcher: { expectDeferredCompletion() {} },
+		async reconcileChange() {},
+	});
+
+	const unregisterInstance = manager.registerAdapter("custom-scope", {
+		decorate(node, key) {
+			if (node.dataset.operationScope !== "custom-scope") return false;
+			decoratedKeys.push(key);
+			const badge = document.createElement("span");
+			badge.dataset.role = "custom-badge";
+			badge.textContent = "Queued";
+			node.append(badge);
+			return true;
+		},
+		render(node, status, elapsedSeconds) {
+			if (node.dataset.operationScope !== "custom-scope") return false;
+			renderedCalls.push({
+				key: status.key,
+				phase: status.phase_label,
+				elapsedSeconds,
+			});
+			const badge = node.querySelector("[data-role='custom-badge']");
+			if (badge)
+				badge.textContent = `${status.phase_label} (${elapsedSeconds}s)`;
+			return true;
+		},
+		isReconciled(key, status) {
+			if (status.type !== "custom-job" || key !== "custom-active") return true;
+			return allowReconcile;
+		},
+	});
+
+	manager.scan();
+	assert.equal(manager.operations.has("custom-skip"), false);
+	assert.equal(subscriptions.has("operation:custom-skip"), false);
+	assert.equal(manager.operations.has("custom-active"), true);
+	assert.equal(subscriptions.has("operation:custom-active"), true);
+	assert.deepEqual(decoratedKeys, ["custom-active"]);
+	assert.equal(
+		active.querySelector("[data-role='deferred-progress']"),
+		null,
+		"Handled custom decorate skips generic progress node",
+	);
+	assert.equal(
+		active.querySelector("[data-role='custom-badge']")?.textContent,
+		"Queued",
+	);
+
+	await manager.receive({
+		key: "custom-active",
+		revision: 1,
+		type: "custom-job",
+		status: "running",
+		phase: "working",
+		phase_label: "Processing",
+		elapsed_seconds: 9,
+		terminal: false,
+	});
+	assert.equal(active.dataset.operationRevision, "1");
+	assert.equal(
+		active.querySelector("[data-role='custom-badge']")?.textContent,
+		"Processing (9s)",
+	);
+	assert.equal(renderedCalls.length, 1);
+
+	const terminalStatus = {
+		key: "custom-active",
+		revision: 2,
+		type: "custom-job",
+		status: "succeeded",
+		phase: "complete",
+		phase_label: "Done",
+		elapsed_seconds: 14,
+		terminal: true,
+		entity_key: "entity-1",
+	};
+	assert.equal(await manager.receive(terminalStatus), false);
+	assert.equal(manager.operations.has("custom-active"), true);
+	assert.equal(subscriptions.has("operation:custom-active"), true);
+
+	allowReconcile = true;
+	assert.equal(await manager.receive(terminalStatus), true);
+	assert.equal(manager.operations.has("custom-active"), false);
+	assert.equal(subscriptions.has("operation:custom-active"), false);
+
+	// Unregistering cleans up without interfering with default fallback.
+	unregisterInstance();
+	const generic = document.createElement("section");
+	generic.dataset.operation = "custom-after-unregister";
+	generic.dataset.operationRevision = "0";
+	generic.dataset.operationScope = "custom-scope";
+	document.body.append(generic);
+	manager.track("custom-after-unregister", { node: generic, immediate: false });
+	assert.ok(generic.querySelector("[data-role='deferred-progress']"));
+	assert.equal(generic.querySelector("[data-role='custom-badge']"), null);
+
+	manager.destroy();
 });

@@ -3,6 +3,7 @@ import type { ensureMessageComposer } from "../elements/messageComposer.ts";
 import { STYLES } from "../generated/styles.mjs";
 import { createIcon } from "../shared/icons.ts";
 import { ENDPOINTS, request } from "../shared/index.ts";
+import { QueryLifecycle, type QueryToken } from "../shared/queryLifecycle.ts";
 import type { RequestResult } from "../types/api.d.ts";
 import type {
 	MessageConversation,
@@ -14,8 +15,9 @@ import Core, { type ReconcileChange } from "./base/core.ts";
 const MESSAGE_POLL_SUBSCRIPTION = "view:channel:messages";
 
 type Conversation = MessageConversation & { id: string };
+type SelectionGuard = QueryToken<string | null> | number;
 type ConversationOptions = {
-	selectionRevision?: number | null;
+	selection?: SelectionGuard | null;
 	prefetched?: RequestResult<MessageHistory> | null;
 };
 type ConversationList = {
@@ -58,8 +60,8 @@ export default class Messages extends Core {
 	declare replySubmit: HTMLButtonElement;
 	declare replySpinner: HTMLElement;
 	declare current: Conversation | null;
-	declare conversationSelectionRevision: number;
-	declare conversationListRevision: number;
+	declare _selectionLifecycle?: QueryLifecycle;
+	declare _listLifecycle?: QueryLifecycle;
 	declare conversationCursor: string | null;
 	declare messageCursor: string | null;
 	declare conversations: Map<string, Conversation>;
@@ -190,8 +192,8 @@ export default class Messages extends Core {
 		);
 		this.replySpinner = requiredControl(this.replySubmit, "[data-role='icon']");
 		this.current = null;
-		this.conversationSelectionRevision = 0;
-		this.conversationListRevision = 0;
+		this._selectionLifecycle = new QueryLifecycle();
+		this._listLifecycle = new QueryLifecycle();
 		this.conversationCursor = null;
 		this.messageCursor = null;
 		this.conversations = new Map();
@@ -218,10 +220,12 @@ export default class Messages extends Core {
 			)?.closest?.<HTMLButtonElement>("[data-conversation]");
 			const key = button?.dataset.conversation;
 			if (key) {
-				const selectionRevision = this._beginConversationSelection(key);
-				void this.openConversation(key, {
-					selectionRevision,
-				});
+				const selection = this._beginConversationSelection(key);
+				if (selection) {
+					void this.openConversation(key, {
+						selection,
+					});
+				}
 			}
 		});
 		this._conversationSelectorClick = (event) => {
@@ -326,11 +330,35 @@ export default class Messages extends Core {
 		return pending;
 	}
 
+	_selectionLifecycleInstance(): QueryLifecycle {
+		this._selectionLifecycle ??= new QueryLifecycle();
+		return this._selectionLifecycle;
+	}
+
+	_listLifecycleInstance(): QueryLifecycle {
+		this._listLifecycle ??= new QueryLifecycle();
+		return this._listLifecycle;
+	}
+
+	_currentSelectionEpoch(): number {
+		return this._selectionLifecycleInstance().epoch;
+	}
+
+	_isSelectionCurrent(selection: SelectionGuard | null | undefined): boolean {
+		const lifecycle = this._selectionLifecycleInstance();
+		if (lifecycle.destroyed) return false;
+		if (selection === null || selection === undefined) return true;
+		if (typeof selection === "number") return lifecycle.epoch === selection;
+		return lifecycle.isCurrent(selection);
+	}
+
 	async _refreshMessages() {
-		const selectionRevision = this.conversationSelectionRevision;
+		const lifecycle = this._selectionLifecycleInstance();
+		if (lifecycle.destroyed) return false;
+		const selection = lifecycle.epoch;
 		const active = this.preferredConversation || this.current?.id;
 		await this.loadConversations();
-		if (selectionRevision !== this.conversationSelectionRevision) return false;
+		if (!this._isSelectionCurrent(selection)) return false;
 		if (
 			Array.from(this.conversations.values()).some(
 				(conversation) => conversation.unread,
@@ -346,7 +374,7 @@ export default class Messages extends Core {
 			this.conversations.values().next().value?.id ||
 			null;
 		if (candidate) {
-			return this.openConversation(candidate, { selectionRevision });
+			return this.openConversation(candidate, { selection });
 		}
 
 		this.current = null;
@@ -360,26 +388,31 @@ export default class Messages extends Core {
 		return false;
 	}
 
-	_beginConversationSelection(key: string | null) {
+	_beginConversationSelection(
+		key: string | null,
+	): QueryToken<string | null> | null {
 		this.preferredConversation = key || null;
-		return ++this.conversationSelectionRevision;
+		return this._selectionLifecycleInstance().begin(this.preferredConversation);
 	}
 
 	async handleMessageSent(response: RequestResult<MessageSendResponse>) {
 		const conversation = response.conversation?.id;
 		if (!conversation) return false;
+		const lifecycle = this._selectionLifecycleInstance();
+		if (lifecycle.destroyed) return false;
 		const active = this.current?.id || null;
-		const selectionRevision = active
-			? this.conversationSelectionRevision
+		const selection: SelectionGuard | null = active
+			? lifecycle.epoch
 			: this._beginConversationSelection(conversation);
+		if (selection === null) return false;
 		this._boostMessagePolling();
 		if (active && active !== conversation) {
 			await this.loadConversations();
-			return selectionRevision === this.conversationSelectionRevision;
+			return this._isSelectionCurrent(selection);
 		}
 		const [, opened] = await Promise.all([
 			this.loadConversations(),
-			this.openConversation(conversation, { selectionRevision }),
+			this.openConversation(conversation, { selection }),
 		]);
 		return opened;
 	}
@@ -417,7 +450,9 @@ export default class Messages extends Core {
 	}
 
 	async loadConversations({ append = false } = {}) {
-		const listRevision = ++this.conversationListRevision;
+		const lifecycle = this._listLifecycleInstance();
+		const token = lifecycle.begin(append ? this.conversationCursor : null);
+		if (!token) return;
 		const params =
 			append && this.conversationCursor
 				? { cursor: this.conversationCursor }
@@ -425,9 +460,10 @@ export default class Messages extends Core {
 		const response = await request.get<ConversationList>(
 			ENDPOINTS.messages.conversations,
 			params,
+			{ signal: token.signal },
 		);
 		if (!response?.ok) return;
-		if (listRevision !== this.conversationListRevision) return;
+		if (!lifecycle.isCurrent(token)) return;
 		const current = this.current;
 		if (!append) this.conversations.clear();
 		for (const conversation of response.conversations || []) {
@@ -570,12 +606,12 @@ export default class Messages extends Core {
 					conversation.unread ? ` (${conversation.unread} unread)` : ""
 				}`,
 				onClick: () => {
-					const selectionRevision = this._beginConversationSelection(
-						conversation.id,
-					);
-					return this.openConversation(conversation.id, {
-						selectionRevision,
-					});
+					const selection = this._beginConversationSelection(conversation.id);
+					return selection
+						? this.openConversation(conversation.id, {
+								selection,
+							})
+						: false;
 				},
 			})),
 		);
@@ -590,18 +626,24 @@ export default class Messages extends Core {
 
 	async openConversation(
 		key: string,
-		{ selectionRevision = null, prefetched }: ConversationOptions = {},
+		{ selection = null, prefetched }: ConversationOptions = {},
 	) {
+		if (!this._isSelectionCurrent(selection)) return false;
+		const signal =
+			selection && typeof selection === "object"
+				? selection.signal
+				: this._selectionLifecycleInstance().controller?.signal;
 		const response =
 			prefetched !== undefined
 				? prefetched
-				: await request.get<MessageHistory>(ENDPOINTS.messages.history(key));
+				: await request.get<MessageHistory>(
+						ENDPOINTS.messages.history(key),
+						null,
+						signal ? { signal } : {},
+					);
 		if (!response?.ok || !hasConversationId(response.conversation))
 			return false;
-		if (
-			selectionRevision !== null &&
-			selectionRevision !== this.conversationSelectionRevision
-		) {
+		if (!this._isSelectionCurrent(selection)) {
 			return false;
 		}
 		this.current = response.conversation;
@@ -614,12 +656,12 @@ export default class Messages extends Core {
 		this.renderConversations();
 		if (this.mobile && !this.conversationDropdown) {
 			await this._ensureConversationDropdown();
+			if (!this._isSelectionCurrent(selection)) return false;
 		}
 		if (this.current.unread) {
 			this._boostMessagePolling();
 			await this.markRead({
-				selectionRevision:
-					selectionRevision ?? this.conversationSelectionRevision,
+				selection: selection ?? this._currentSelectionEpoch(),
 			});
 		}
 		return true;
@@ -649,7 +691,7 @@ export default class Messages extends Core {
 	async sendReply(event: Event) {
 		event.preventDefault();
 		if (!this.current?.peer?.replyable || this.replySubmit.disabled) return;
-		const selectionRevision = this.conversationSelectionRevision;
+		const selection = this._currentSelectionEpoch();
 		const conversation = this.current.id;
 		const data = new FormData();
 		data.set("recipient", String(this.current.peer.id));
@@ -685,7 +727,7 @@ export default class Messages extends Core {
 			: null;
 		const sentMessage = response.message;
 		const canApplyInPlace =
-			selectionRevision === this.conversationSelectionRevision &&
+			this._isSelectionCurrent(selection) &&
 			sentConversation !== null &&
 			this.current?.id === sentConversation.id &&
 			sentMessage?.id != null &&
@@ -702,17 +744,14 @@ export default class Messages extends Core {
 			this.replyTextarea.focus();
 			return;
 		}
-		if (
-			sentConversation &&
-			selectionRevision === this.conversationSelectionRevision
-		) {
+		if (sentConversation && this._isSelectionCurrent(selection)) {
 			await Promise.all([
 				this.loadConversations(),
 				this.openConversation(sentConversation.id, {
-					selectionRevision,
+					selection,
 				}),
 			]);
-			if (selectionRevision === this.conversationSelectionRevision) {
+			if (this._isSelectionCurrent(selection)) {
 				this.replyTextarea.focus();
 			}
 			return;
@@ -808,16 +847,18 @@ export default class Messages extends Core {
 	async loadHistory({ prepend = false } = {}) {
 		if (!this.current) return;
 		const conversation = this.current.id;
-		const selectionRevision = this.conversationSelectionRevision;
+		const selection = this._currentSelectionEpoch();
 		const params =
 			prepend && this.messageCursor ? { cursor: this.messageCursor } : null;
+		const signal = this._selectionLifecycleInstance().controller?.signal;
 		const response = await request.get<MessageHistory>(
 			ENDPOINTS.messages.history(conversation),
 			params,
+			signal ? { signal } : {},
 		);
 		if (!response?.ok) return;
 		if (
-			selectionRevision !== this.conversationSelectionRevision ||
+			!this._isSelectionCurrent(selection) ||
 			this.current?.id !== conversation
 		) {
 			return;
@@ -827,7 +868,9 @@ export default class Messages extends Core {
 	}
 
 	async markRead({
-		selectionRevision = this.conversationSelectionRevision,
+		selection = this._currentSelectionEpoch(),
+	}: {
+		selection?: SelectionGuard | null;
 	} = {}) {
 		const conversation = this.current;
 		if (!conversation) return;
@@ -838,7 +881,7 @@ export default class Messages extends Core {
 			data,
 		);
 		if (
-			selectionRevision !== this.conversationSelectionRevision ||
+			!this._isSelectionCurrent(selection) ||
 			this.current?.id !== conversation.id
 		) {
 			if (hasConversationId(response?.conversation)) {
@@ -848,7 +891,7 @@ export default class Messages extends Core {
 		}
 		if (!response?.ok) {
 			if (response?.conversation) {
-				await this.openConversation(conversation.id, { selectionRevision });
+				await this.openConversation(conversation.id, { selection });
 			}
 			return;
 		}
@@ -873,8 +916,8 @@ export default class Messages extends Core {
 			return super.reconcileChange(change);
 		}
 		this.conversations.delete(change.key);
-		let replacement = null;
-		let selectionRevision = null;
+		let replacement: string | null = null;
+		let selection: QueryToken<string | null> | null = null;
 		if (this.current?.id === change.key) {
 			this.current = null;
 			this.messageCursor = null;
@@ -883,16 +926,18 @@ export default class Messages extends Core {
 			if (replacement) this.history.replaceChildren();
 			else this.renderEmptyHistory();
 			this.renderReply();
-			selectionRevision = this._beginConversationSelection(replacement);
+			selection = this._beginConversationSelection(replacement);
 			this.rememberConversation(replacement);
 		}
 		this.renderConversations();
-		return replacement
-			? this.openConversation(replacement, { selectionRevision })
+		return replacement && selection
+			? this.openConversation(replacement, { selection })
 			: Promise.resolve();
 	}
 
 	destroy() {
+		this._selectionLifecycle?.destroy();
+		this._listLifecycle?.destroy();
 		if (this._conversationSelectorClick) {
 			this.selector?.removeEventListener(
 				"click",

@@ -1,5 +1,6 @@
 import "../style/main.css";
 
+import { CoalescingRunner } from "./shared/coalescingRunner.ts";
 import {
 	type ConnectivityPatch,
 	type ConnectivitySnapshot,
@@ -202,14 +203,6 @@ function pollServer(online: boolean) {
 	_pollTimeout = setTimeout(syncView, delay);
 }
 
-let _sync: Promise<void> | null = null;
-let _syncPending: LifecycleSyncOptions | null = null;
-let _activeSyncState: {
-	hidden: boolean;
-	blurred: boolean;
-	browser: ConnectivitySnapshot["browser"];
-} | null = null;
-
 function resolveSyncOptions({
 	hidden = documentInactive(),
 	blurred = hidden && !document.hidden && document.hasFocus?.() === false,
@@ -238,29 +231,28 @@ function updateConnectivity(patch: ConnectivityPatch) {
 	return state;
 }
 
-function queueSync({
-	hidden,
-	blurred,
-	blurredAt,
-	force = false,
-	browser,
-}: LifecycleSyncOptions = {}) {
-	const pendingHidden =
-		hidden === undefined ? _syncPending?.hidden : Boolean(hidden);
-	const pendingBlurred =
-		blurred === undefined ? _syncPending?.blurred : Boolean(blurred);
-	const pendingBlurredAt =
-		blurredAt === undefined ? _syncPending?.blurredAt : blurredAt;
-	const pendingBrowser =
-		browser === undefined ? _syncPending?.browser : browser;
-
-	_syncPending = {
-		force: Boolean(_syncPending?.force || force),
+function mergeSyncOptions(
+	pending: LifecycleSyncOptions,
+	incoming: LifecycleSyncOptions,
+): LifecycleSyncOptions {
+	const merged: LifecycleSyncOptions = {
+		force: Boolean(pending.force || incoming.force),
 	};
-	if (pendingHidden !== undefined) _syncPending.hidden = pendingHidden;
-	if (pendingBlurred !== undefined) _syncPending.blurred = pendingBlurred;
-	if (pendingBlurredAt !== undefined) _syncPending.blurredAt = pendingBlurredAt;
-	if (pendingBrowser !== undefined) _syncPending.browser = pendingBrowser;
+	const hidden =
+		incoming.hidden === undefined ? pending.hidden : Boolean(incoming.hidden);
+	const blurred =
+		incoming.blurred === undefined
+			? pending.blurred
+			: Boolean(incoming.blurred);
+	const blurredAt =
+		incoming.blurredAt === undefined ? pending.blurredAt : incoming.blurredAt;
+	const browser =
+		incoming.browser === undefined ? pending.browser : incoming.browser;
+	if (hidden !== undefined) merged.hidden = hidden;
+	if (blurred !== undefined) merged.blurred = blurred;
+	if (blurredAt !== undefined) merged.blurredAt = blurredAt;
+	if (browser !== undefined) merged.browser = browser;
+	return merged;
 }
 
 async function syncViewOnce({
@@ -301,44 +293,52 @@ async function syncViewOnce({
 	}
 }
 
-export async function syncView(options: LifecycleSyncOptions = {}) {
-	if (_sync && !options.force && !_syncPending && _activeSyncState) {
-		const resolved = resolveSyncOptions(options);
-		if (
-			resolved.hidden === _activeSyncState.hidden &&
-			resolved.blurred === _activeSyncState.blurred &&
-			resolved.browser === _activeSyncState.browser
-		) {
-			return _sync;
-		}
-	}
-	queueSync(options);
-	if (_sync) return _sync;
+let _activeSyncState: {
+	hidden: boolean;
+	blurred: boolean;
+	browser: ConnectivitySnapshot["browser"];
+} | null = null;
 
-	_sync = (async () => {
-		let firstError: unknown = null;
-		while (_syncPending) {
-			const nextSync = resolveSyncOptions(_syncPending);
-			_syncPending = null;
-			_activeSyncState = {
-				hidden: nextSync.hidden,
-				blurred: nextSync.blurred,
-				browser: nextSync.browser,
-			};
-			try {
-				await syncViewOnce(nextSync);
-			} catch (error) {
-				firstError ||= error;
+const _syncRunner = new CoalescingRunner<LifecycleSyncOptions>(
+	async (pending) => {
+		const nextSync = resolveSyncOptions(pending);
+		_activeSyncState = {
+			hidden: nextSync.hidden,
+			blurred: nextSync.blurred,
+			browser: nextSync.browser,
+		};
+		try {
+			await syncViewOnce(nextSync);
+		} finally {
+			_activeSyncState = null;
+		}
+	},
+	{
+		coalesce: mergeSyncOptions,
+		equals: (activeOrPending, incoming) => {
+			if (
+				incoming.force ||
+				!_activeSyncState ||
+				activeOrPending !== _syncRunner.currentItem
+			) {
+				return false;
 			}
-		}
-		if (firstError) throw firstError;
-	})().finally(() => {
-		_activeSyncState = null;
-		_sync = null;
-	});
-	window.__CONNECTIVITY_READY__ = _sync;
+			const resolved = resolveSyncOptions(incoming);
+			return (
+				resolved.hidden === _activeSyncState.hidden &&
+				resolved.blurred === _activeSyncState.blurred &&
+				resolved.browser === _activeSyncState.browser
+			);
+		},
+		continueOnError: true,
+	},
+);
 
-	return _sync;
+export function syncView(options: LifecycleSyncOptions = {}) {
+	const wasActive = _syncRunner.active;
+	const pending = _syncRunner.run(options);
+	if (!wasActive) window.__CONNECTIVITY_READY__ = pending;
+	return pending;
 }
 
 /**

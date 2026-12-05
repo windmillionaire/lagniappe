@@ -115,7 +115,7 @@ test("test_file_view_shows_extract_reload_only_for_matching_unmounted_text", asy
 		"FileView must not shadow ShellView._handleClick and break tab switching",
 	);
 	const notice = { dataset: { visible: "false" } };
-	let hasTextTab = false;
+	const hasTextTab = false;
 	const flashes = [];
 	const view = Object.create(FileView.prototype);
 	view.key = "file-key";
@@ -127,14 +127,11 @@ test("test_file_view_shows_extract_reload_only_for_matching_unmounted_text", asy
 		},
 	};
 	view.addFlash = (node) => flashes.push(node);
-	view.afterReconcileChange({ type: "entity-poll", key: "file-key" });
-	view.afterReconcileChange({ type: "extract-complete", key: "other-file" });
-	assert.deepEqual([notice.dataset.visible, flashes.length], ["false", 0]);
-	hasTextTab = true;
-	view.afterReconcileChange({ type: "extract-complete", key: "file-key" });
-	assert.deepEqual([notice.dataset.visible, flashes.length], ["false", 0]);
-	hasTextTab = false;
-	view.afterReconcileChange({ type: "extract-complete", key: "file-key" });
+	assert.equal(
+		Object.hasOwn(FileView.prototype, "afterReconcileChange"),
+		false,
+	);
+	view.showExtractReloadNotice();
 	assert.equal(notice.dataset.visible, "true");
 	assert.equal(flashes[0], notice);
 	view._reloadAfterExtract({ target: { closest: () => null } });

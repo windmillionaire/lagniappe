@@ -1,4 +1,5 @@
 export { analytics } from "./analytics.ts";
+export { CoalescingRunner } from "./coalescingRunner.ts";
 export { ConnectivityState, connectivity } from "./connectivity.ts";
 export { DeferredOperationManager } from "./deferredOperations.ts";
 export { ENDPOINTS } from "./endpoints.ts";

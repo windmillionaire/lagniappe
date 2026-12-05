@@ -2,6 +2,10 @@ import type {
 	Dropdown,
 	DropdownItem,
 } from "../../elements/combobox/dropdown.ts";
+import {
+	QueryLifecycle,
+	type QueryToken,
+} from "../../shared/queryLifecycle.ts";
 import { withTransition } from "../../shared/transitions.ts";
 import type { LoadedWidget } from "../../types/widgets";
 import {
@@ -33,7 +37,7 @@ export default class EntityIndex extends Core {
 	declare _dropdownPromise?: Promise<Dropdown | null> | null;
 	declare _tableLoadingTimer?: ReturnType<typeof setTimeout> | null;
 	declare _tableLoadingTarget?: HTMLTableSectionElement | null;
-	declare _tableLoadingToken: number;
+	declare _tableLoadingLifecycle: QueryLifecycle;
 	declare _tableScrollObserver?: ResizeObserver | null;
 	declare _tableScrollSyncFrame?: number | null;
 	declare _tableScrollWrapper?: HTMLElement | null;
@@ -47,7 +51,7 @@ export default class EntityIndex extends Core {
 		this.toolsObserver = null;
 		this._tableLoadingTimer = null;
 		this._tableLoadingTarget = null;
-		this._tableLoadingToken = 0;
+		this._tableLoadingLifecycle = new QueryLifecycle();
 		this._tableScrollObserver = null;
 		this._tableScrollSyncFrame = null;
 		this._tableScrollWrapper = null;
@@ -565,7 +569,10 @@ export default class EntityIndex extends Core {
 		}
 		this.clearTableLoading();
 		this._tableLoadingTarget = tbody;
-		const token = ++this._tableLoadingToken;
+		const token = this._tableLoadingLifecycle.begin(tbody, {
+			cancelTransport: false,
+		});
+		if (!token) return;
 		this._tableLoadingTimer = setTimeout(() => {
 			this._tableLoadingTimer = null;
 			void this._showTableLoading(tableElt, tbody, token);
@@ -575,11 +582,11 @@ export default class EntityIndex extends Core {
 	async _showTableLoading(
 		tableElt: HTMLElement,
 		tbody: HTMLTableSectionElement,
-		token: number,
+		token: QueryToken<HTMLTableSectionElement>,
 	) {
 		if (
 			this._destroyed ||
-			token !== this._tableLoadingToken ||
+			!this._tableLoadingLifecycle.isCurrent(token) ||
 			!tbody.isConnected ||
 			tbody.hasAttribute("loaded") ||
 			tbody.querySelector("tr[lp-entity]") ||
@@ -590,7 +597,7 @@ export default class EntityIndex extends Core {
 		const { STYLES } = await import("../../generated/styles.mjs");
 		if (
 			this._destroyed ||
-			token !== this._tableLoadingToken ||
+			!this._tableLoadingLifecycle.isCurrent(token) ||
 			!tbody.isConnected ||
 			tbody.hasAttribute("loaded") ||
 			tbody.querySelector("tr[lp-entity]") ||
@@ -620,7 +627,7 @@ export default class EntityIndex extends Core {
 	}
 
 	clearTableLoading() {
-		this._tableLoadingToken += 1;
+		this._tableLoadingLifecycle.invalidate();
 		if (
 			this._tableLoadingTimer !== null &&
 			this._tableLoadingTimer !== undefined
@@ -643,6 +650,7 @@ export default class EntityIndex extends Core {
 
 	destroy() {
 		this.clearTableLoading();
+		this._tableLoadingLifecycle.destroy();
 		if (this._indexMobileResize)
 			this.elt.removeEventListener("mobile-resize", this._indexMobileResize);
 		if (this._onTableVisibilityToggle) {

@@ -4,6 +4,7 @@ import { STYLES } from "../generated/styles.mjs";
 import { ENDPOINTS } from "../shared/endpoints.ts";
 import { createIcon } from "../shared/icons.ts";
 import { request } from "../shared/index.ts";
+import { QueryLifecycle } from "../shared/queryLifecycle.ts";
 import type { RequestResult } from "../types/api";
 import type ViewComponent from "../views/base/component.ts";
 import type Core from "../views/base/core.ts";
@@ -141,7 +142,7 @@ export class FilterBar {
 	declare _savedLoading: boolean;
 	declare _openPopover: "saved" | "add" | null;
 	declare _optionSelect: FacetsBox | SelectBox | null;
-	declare _runToken: number;
+	declare _runLifecycle: QueryLifecycle;
 	declare _refreshContract: string | null;
 	declare _saveFeedbackTimer: ReturnType<typeof setTimeout> | null;
 	declare _onDocClick: (event: MouseEvent) => void;
@@ -188,7 +189,7 @@ export class FilterBar {
 		this._savedLoading = false;
 		this._openPopover = null;
 		this._optionSelect = null;
-		this._runToken = 0;
+		this._runLifecycle = new QueryLifecycle();
 		this._refreshContract = null;
 		this._saveFeedbackTimer = null;
 
@@ -1098,7 +1099,9 @@ export class FilterBar {
 	}
 
 	async _runFilter() {
-		const token = ++this._runToken;
+		const contract = this._chips.length ? this.contract : "";
+		const token = this._runLifecycle.begin(contract);
+		if (!token) return;
 		const indexTable = this._indexTable();
 		if (!indexTable) return;
 
@@ -1110,11 +1113,15 @@ export class FilterBar {
 
 		this.matchStatus.textContent = "Filtering…";
 		indexTable.showLoading("Filtering…");
-		const response = await request.get(this.endpoints.test, {
-			mode: "rows",
-			contract: this.contract,
-		});
-		if (token !== this._runToken) return;
+		const response = await request.get(
+			this.endpoints.test,
+			{
+				mode: "rows",
+				contract,
+			},
+			{ signal: token.signal },
+		);
+		if (!this._runLifecycle.isCurrent(token)) return;
 		if (!response?.ok || !response.html) {
 			indexTable.setEmptyRowVisibility();
 			this.matchStatus.textContent = response?.error || "Filter failed";
@@ -1178,6 +1185,7 @@ export class FilterBar {
 	}
 
 	destroy() {
+		this._runLifecycle.destroy();
 		this.closePopovers();
 		if (this._saveFeedbackTimer) clearTimeout(this._saveFeedbackTimer);
 		document.removeEventListener("click", this._onDocClick);

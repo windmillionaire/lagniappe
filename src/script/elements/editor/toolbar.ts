@@ -1,6 +1,7 @@
 import type { Editor, Range } from "@tiptap/core";
 import { STYLES } from "../../generated/styles.mjs";
 import type { Modal } from "../../shared/modal.ts";
+import { QueryLifecycle } from "../../shared/queryLifecycle.ts";
 import { withTransition } from "../../shared/transitions.ts";
 import { debounce } from "../../shared/utilities.ts";
 import type { DocumentSaveState } from "../../types/sync.d.ts";
@@ -116,7 +117,7 @@ export class Toolbar {
 	declare _loadingForms: Partial<
 		Record<ToolbarFormCommand, Promise<ToolbarForm>>
 	>;
-	declare _formToggleToken: number;
+	declare _formToggleLifecycle: QueryLifecycle;
 	declare windowClick: Toolbar["_windowClick"];
 	declare editorClick: Toolbar["_editorClick"];
 	declare editorKeydown: Toolbar["_editorKeydown"];
@@ -154,7 +155,7 @@ export class Toolbar {
 		this.options = {};
 		this.forms = {};
 		this._loadingForms = {};
-		this._formToggleToken = 0;
+		this._formToggleLifecycle = new QueryLifecycle();
 		this.toggles = {};
 		this.error = null;
 		this.active = null;
@@ -559,8 +560,11 @@ export class Toolbar {
 	}
 
 	async _toggleForm(command: ToolbarFormCommand) {
-		this._formToggleToken = (this._formToggleToken ?? 0) + 1;
-		const token = this._formToggleToken;
+		this._formToggleLifecycle ??= new QueryLifecycle();
+		const token = this._formToggleLifecycle.begin(command, {
+			cancelTransport: false,
+		});
+		if (!token) return;
 		const existing = this.forms[command];
 		const toggle = this.toggles[command];
 		const loaded = existing || (await this._loadForm(command));
@@ -569,11 +573,12 @@ export class Toolbar {
 			return;
 		}
 		if (!existing) this.forms[command] = loaded;
-		if (token !== this._formToggleToken) return;
+		if (!this._formToggleLifecycle.isCurrent(token)) return;
 
 		return withTransition(
 			() => {
-				if (this._destroyed || token !== this._formToggleToken) return;
+				if (this._destroyed || !this._formToggleLifecycle.isCurrent(token))
+					return;
 				const nextActive = existing ? !existing.active : true;
 				if (nextActive) {
 					for (const [otherCmd, otherForm] of Object.entries(this.forms)) {
@@ -595,6 +600,7 @@ export class Toolbar {
 	destroy() {
 		if (this._destroyed) return;
 		this._destroyed = true;
+		this._formToggleLifecycle?.destroy();
 		if (this._saveHideTimer != null) {
 			clearTimeout(this._saveHideTimer);
 			this._saveHideTimer = null;

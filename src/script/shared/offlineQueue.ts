@@ -268,11 +268,13 @@ export class OfflineQueue {
 	declare view: QueueView;
 	declare records: OfflineMutationRecord[];
 	declare _replaying: boolean;
+	declare _replayPromise: Promise<number> | null;
 
 	constructor(view: QueueView) {
 		this.view = view;
 		this.records = [];
 		this._replaying = false;
+		this._replayPromise = null;
 	}
 
 	async init() {
@@ -424,33 +426,37 @@ export class OfflineQueue {
 		);
 	}
 
-	async replay() {
-		if (!this.view.online || this._replaying) return 0;
+	replay(): Promise<number> {
+		if (!this.view.online) return Promise.resolve(0);
+		if (this._replayPromise) return this._replayPromise;
 
 		this._replaying = true;
-		let completed = 0;
-
-		try {
-			for (const record of this._sortedRecords()) {
-				let current = record;
-				while (current) {
-					const result = await this._replayRecord(current);
-					if (result.state === REPLAY_RESULT.REBASED) {
-						current = result.record;
-						continue;
-					}
-					if (result.state === REPLAY_RESULT.BLOCKED) return completed;
-					if (result.state === REPLAY_RESULT.COMPLETED) {
-						completed += 1;
-						break;
-					}
-					throw new TypeError(`Unknown replay result: ${result.state}`);
-				}
-			}
-		} finally {
+		const pending = this._runReplay().finally(() => {
 			this._replaying = false;
-		}
+			if (this._replayPromise === pending) this._replayPromise = null;
+		});
+		this._replayPromise = pending;
+		return pending;
+	}
 
+	async _runReplay(): Promise<number> {
+		let completed = 0;
+		for (const record of this._sortedRecords()) {
+			let current = record;
+			while (current) {
+				const result = await this._replayRecord(current);
+				if (result.state === REPLAY_RESULT.REBASED) {
+					current = result.record;
+					continue;
+				}
+				if (result.state === REPLAY_RESULT.BLOCKED) return completed;
+				if (result.state === REPLAY_RESULT.COMPLETED) {
+					completed += 1;
+					break;
+				}
+				throw new TypeError(`Unknown replay result: ${result.state}`);
+			}
+		}
 		return completed;
 	}
 

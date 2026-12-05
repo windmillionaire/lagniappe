@@ -367,3 +367,33 @@ test("test_offline_home_note_replay_sends_stable_offline_id_across_retries", asy
 	);
 	await remaining(env, queue, []);
 });
+
+test("test_offline_replay_shares_single_flight_promise_across_concurrent_callers", async (t) => {
+	const env = await setup(t);
+	const queue = new env.OfflineQueue(env.view);
+	await queue.queue({
+		id: "single-flight-1",
+		action: "create",
+		kind: "note",
+		method: "POST",
+		route: "/l/activity/notes",
+		data: new FormData(),
+	});
+
+	let release = null;
+	env.respond(
+		() =>
+			new Promise((resolve) => {
+				release = () => resolve({ ok: true });
+			}),
+	);
+
+	const first = queue.replay();
+	const second = queue.replay();
+	assert.equal(second, first);
+	release();
+	assert.equal(await first, 1);
+	assert.equal(await second, 1);
+	assert.equal(env.sent.length, 1);
+	assert.equal(queue._replaying, false);
+});

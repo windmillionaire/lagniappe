@@ -10,9 +10,11 @@ import {
 	renderReviewBar,
 } from "../../forms/reviewBar.ts";
 import type { EditWatcher } from "../../forms/revisions/watcher.ts";
+import { CoalescingRunner } from "../../shared/coalescingRunner.ts";
 import type { DeferredOperationManager } from "../../shared/deferredOperations.ts";
 import type { Modal } from "../../shared/modal.ts";
 import type { OfflineQueue } from "../../shared/offlineQueue.ts";
+import { QueryLifecycle } from "../../shared/queryLifecycle.ts";
 import { withTransition } from "../../shared/transitions.ts";
 import type { RequestResult } from "../../types/api";
 import type {
@@ -187,13 +189,14 @@ export class FormWidget {
 	declare _created: boolean;
 	declare _updated: boolean;
 	declare _success: boolean;
-	declare _resetEpoch: number;
+	declare _committingReset: boolean;
+	declare _resetLifecycle: QueryLifecycle;
 	declare _replacementVersion: number;
 	declare _deferredOperation: string | null;
 	declare _preparedReset: PreparedReset | null;
 	declare _preparingReset: Promise<void> | null;
 	declare _preparingState: ResetState | null;
-	declare _replacementPromise: Promise<void> | null;
+	declare _prereconcileRunner: CoalescingRunner<number>;
 	declare _replacementInert: boolean | null;
 	declare _migrationNotice: ResetState["_migrationNotice"];
 	declare _reviewBar: ResetState["_reviewBar"];
@@ -215,12 +218,26 @@ export class FormWidget {
 		this._created = false;
 		this._updated = false;
 		this._success = false;
+		this._committingReset = false;
 		this._preparedReset = null;
 		this._preparingReset = null;
 		this._preparingState = null;
-		this._resetEpoch = 0;
+		this._resetLifecycle = new QueryLifecycle();
 		this._replacementVersion = 0;
-		this._replacementPromise = null;
+		this._prereconcileRunner = new CoalescingRunner<number>(
+			async (preparedVersion) => {
+				this.discardPreparedReset();
+				await this.prepareReset();
+				if (this._preparedReset) this._preparedReset.version = preparedVersion;
+				if (
+					this._replacementVersion !== preparedVersion &&
+					!this._prereconcileRunner.destroyed
+				) {
+					this._prereconcileRunner.enqueue(this._replacementVersion);
+				}
+			},
+			{ equals: (left, right) => left === right },
+		);
 		this._replacementInert = null;
 		this._migrationNotice = null;
 		this._reviewBar = null;
@@ -830,7 +847,10 @@ export class FormWidget {
 		afterInit = null,
 	}: FormResetOptions<this> = {}) {
 		if (this._preparedReset) return;
-		const epoch = this._resetEpoch;
+		const token = this._resetLifecycle.begin(nextTarget, {
+			cancelTransport: false,
+		});
+		if (!token) return;
 
 		const visible = this.target?.dataset.visible;
 		if (visible !== undefined) nextTarget.dataset.visible = visible;
@@ -865,11 +885,11 @@ export class FormWidget {
 		this._preparingState = stagedState;
 		try {
 			await beforeInit?.(stagedWidget);
-			if (epoch !== this._resetEpoch) return;
+			if (!this._resetLifecycle.isCurrent(token)) return;
 			await stagedWidget._initForm({ replace: false });
-			if (epoch !== this._resetEpoch) return;
+			if (!this._resetLifecycle.isCurrent(token)) return;
 			await afterInit?.(stagedWidget);
-			if (epoch !== this._resetEpoch) return;
+			if (!this._resetLifecycle.isCurrent(token)) return;
 			this._preparedReset = {
 				adopt: Object.keys(stagedState),
 				state: stagedState,
@@ -901,7 +921,12 @@ export class FormWidget {
 		if (visible !== undefined) state.target.dataset.visible = visible;
 
 		this.clearUnsavedState();
-		this.destroy();
+		this._committingReset = true;
+		try {
+			this.destroy();
+		} finally {
+			this._committingReset = false;
+		}
 		if (previousTarget !== state.target)
 			previousTarget.replaceWith(state.target);
 		const widget = this as FormWidget & Record<string, unknown>;
@@ -915,7 +940,7 @@ export class FormWidget {
 	}
 
 	discardPreparedReset() {
-		this._resetEpoch = (this._resetEpoch || 0) + 1;
+		this._resetLifecycle.invalidate();
 		if (this._preparingState) this._destroyFormState(this._preparingState);
 		if (this._preparedReset) this._destroyFormState(this._preparedReset.state);
 		this._preparedReset = null;
@@ -1030,28 +1055,22 @@ export class FormWidget {
 	}
 
 	async prereconcile() {
-		if (this._replacementPromise) return this._replacementPromise;
-		if (!this._updated) return;
-		if (this._preparedReset?.version === this._replacementVersion) return;
-		this._replacementInert ??= Boolean(this.target.inert);
-		this.target.inert = true;
-		const pending = (async () => {
-			let preparedVersion: number;
-			do {
-				preparedVersion = this._replacementVersion;
-				this.discardPreparedReset();
-				await this.prepareReset();
-				if (this._preparedReset) this._preparedReset.version = preparedVersion;
-			} while (preparedVersion !== this._replacementVersion);
-		})();
-		this._replacementPromise = pending;
+		if (!this._updated || this._prereconcileRunner.destroyed) return;
+		if (
+			!this._prereconcileRunner.active &&
+			this._preparedReset?.version === this._replacementVersion
+		) {
+			return;
+		}
+		if (!this._prereconcileRunner.active) {
+			this._replacementInert ??= Boolean(this.target.inert);
+			this.target.inert = true;
+		}
 		try {
-			await pending;
+			await this._prereconcileRunner.run(this._replacementVersion);
 		} catch (error) {
 			this._restoreInteractivity();
 			throw error;
-		} finally {
-			if (this._replacementPromise === pending) this._replacementPromise = null;
 		}
 	}
 
@@ -1066,7 +1085,7 @@ export class FormWidget {
 		if (!this._created && !updated) return;
 		if (
 			updated &&
-			(this._replacementPromise ||
+			(this._prereconcileRunner.active ||
 				(this._preparedReset?.version !== undefined &&
 					this._preparedReset.version !== this._replacementVersion))
 		) {
@@ -1091,6 +1110,10 @@ export class FormWidget {
 
 	destroy() {
 		this.discardPreparedReset();
+		if (!this._committingReset) {
+			this._resetLifecycle.destroy();
+			this._prereconcileRunner.destroy();
+		}
 		this._restoreInteractivity();
 		this._reviewBar?.destroy();
 		this._reviewBar = null;

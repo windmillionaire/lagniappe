@@ -10,7 +10,7 @@ import type {
 import type { LoadedWidget } from "../../types/widgets";
 import type { FormWidget } from "../../widgets/base/formWidget.ts";
 import type ViewComponent from "./component.ts";
-import type Core from "./core.ts";
+import { type default as Core, handleResponseEnvelope } from "./core.ts";
 
 interface SubmitAction {
 	role?: string;
@@ -288,30 +288,11 @@ export class SubmissionManager {
 		}
 		if (response.conflict) return false;
 
-		if (response.reload) {
-			window.location.reload();
-			return false;
-		} else if (response.error || response.ok === false) {
-			component?.showError?.(
-				response.error ||
-					response.message ||
-					"The update was not saved. Please try again.",
-			);
-			this._clearActiveSubmitter();
-			return false;
-		} else if (response.modal) {
-			const { modal } = response;
-			void this.view?.ensureModalClasses?.().then((classes) => {
-				if (!classes?.Modal || !this.view || this.view._destroyed) return;
-				if (typeof modal === "string") {
-					captureError(
-						new TypeError("Modal markup must be parsed before attachment"),
-						component,
-					);
-					return;
-				}
-				void new classes.Modal(this.view).attach(modal, component);
-			});
+		if (
+			!handleResponseEnvelope(this.view, response, component, {
+				failOnNotOk: true,
+			})
+		) {
 			this._clearActiveSubmitter();
 			return false;
 		}

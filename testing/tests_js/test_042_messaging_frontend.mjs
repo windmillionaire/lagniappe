@@ -664,7 +664,6 @@ test("test_messages_view_refreshes_read_races_and_uses_delete_modal", async (t) 
 	const raceView = Object.create(Messages.prototype);
 	raceView.current = { id: "conversation-a", peer: { name: "Peer A" } };
 	raceView.preferredConversation = "conversation-a";
-	raceView.conversationSelectionRevision = 0;
 	raceView.conversations = new Map([
 		["conversation-a", raceView.current],
 		["conversation-b", { id: "conversation-b", peer: { name: "Peer B" } }],
@@ -694,7 +693,7 @@ test("test_messages_view_refreshes_read_races_and_uses_delete_modal", async (t) 
 
 	raceView.current = raceView.conversations.get("conversation-a");
 	raceView.preferredConversation = "conversation-a";
-	raceView.conversationSelectionRevision = 0;
+	raceView._selectionLifecycle = undefined;
 	pendingLoads = [];
 	raceOpens = [];
 	const sentToActiveConversation = raceView.handleMessageSent({
@@ -709,7 +708,7 @@ test("test_messages_view_refreshes_read_races_and_uses_delete_modal", async (t) 
 
 	raceView.current = null;
 	raceView.preferredConversation = null;
-	raceView.conversationSelectionRevision = 0;
+	raceView._selectionLifecycle = undefined;
 	pendingLoads = [];
 	raceOpens = [];
 	const firstSentConversation = raceView.handleMessageSent({
@@ -724,22 +723,25 @@ test("test_messages_view_refreshes_read_races_and_uses_delete_modal", async (t) 
 	assert.ok(
 		raceOpens.every(
 			([key, options]) =>
-				key === "conversation-b" && options?.selectionRevision === 1,
+				key === "conversation-b" &&
+				(typeof options?.selection === "number"
+					? options.selection === 1
+					: options?.selection?.epoch === 1),
 		),
 	);
 
 	raceView.current = raceView.conversations.get("conversation-a");
 	raceView.preferredConversation = "conversation-a";
-	raceView.conversationSelectionRevision = 0;
+	raceView._selectionLifecycle = undefined;
 	pendingLoads = [];
 	raceOpens = [];
 	const stalePoll = raceView._refreshMessages();
-	const explicitRevision =
+	const explicitSelection =
 		raceView._beginConversationSelection("conversation-b");
 	pendingLoads.shift()();
 	await stalePoll;
 	await raceView.openConversation("conversation-b", {
-		selectionRevision: explicitRevision,
+		selection: explicitSelection,
 	});
 	assert.deepEqual(
 		raceOpens.map(([key]) => key),
@@ -748,7 +750,6 @@ test("test_messages_view_refreshes_read_races_and_uses_delete_modal", async (t) 
 
 	const view = Object.create(Messages.prototype);
 	view.current = { id: "conversation-a", revision: 7 };
-	view.conversationSelectionRevision = 0;
 	view.conversations = new Map([["conversation-a", view.current]]);
 	view.openConversation = async (key) => calls.push(["refresh", key]);
 	view.renderConversations = () => calls.push(["render"]);
@@ -809,7 +810,7 @@ test("test_messages_view_refreshes_read_races_and_uses_delete_modal", async (t) 
 	);
 
 	view.current = { id: "conversation-a", peer: { name: "Peer" } };
-	view.conversationSelectionRevision = 0;
+	view._selectionLifecycle = undefined;
 	view.conversations = new Map([
 		["conversation-a", view.current],
 		[
@@ -852,18 +853,19 @@ test("test_messages_view_refreshes_read_races_and_uses_delete_modal", async (t) 
 			(call) =>
 				call[0] === "open" &&
 				call[1] === "conversation-b" &&
-				call[2]?.selectionRevision === 1,
+				call[2]?.selection?.epoch === 1,
 		),
 	);
-	assert.equal(view.conversationSelectionRevision, 1);
+	assert.equal(view._selectionLifecycle.epoch, 1);
 
 	const staleView = Object.create(Messages.prototype);
 	staleView.current = null;
-	staleView.conversationSelectionRevision = 0;
+	const staleSelection =
+		staleView._beginConversationSelection("conversation-stale");
 	const staleOpen = staleView.openConversation("conversation-stale", {
-		selectionRevision: 0,
+		selection: staleSelection,
 	});
-	staleView.conversationSelectionRevision = 1;
+	staleView._beginConversationSelection("conversation-newer");
 	resolveHistory({
 		ok: true,
 		conversation: { id: "conversation-stale", peer: { name: "Stale Peer" } },
@@ -873,7 +875,6 @@ test("test_messages_view_refreshes_read_races_and_uses_delete_modal", async (t) 
 	assert.equal(staleView.current, null);
 
 	const listView = Object.create(Messages.prototype);
-	listView.conversationListRevision = 0;
 	listView.conversationCursor = null;
 	listView.conversations = new Map();
 	const listRenders = [];
@@ -1056,7 +1057,6 @@ test("test_messages_reply_fast_path_and_parallel_boot_prefetch", async (t) => {
 		],
 		["conversation-b", replyView.current],
 	]);
-	replyView.conversationSelectionRevision = 0;
 	replyView.replyOperationId = "initial-op";
 	const appended = [];
 	replyView.history = {
@@ -1334,7 +1334,6 @@ test("test_open_unread_conversation_boosts_message_polling", async (t) => {
 	const view = Object.create(Messages.prototype);
 	view.mobile = false;
 	view.conversations = new Map();
-	view.conversationSelectionRevision = 1;
 	view.PollingCoordinator = {
 		boost: (id, options) => boosts.push({ id, options }),
 	};

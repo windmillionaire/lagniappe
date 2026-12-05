@@ -1,9 +1,14 @@
+import { CoalescingRunner } from "../../shared/coalescingRunner.ts";
 import type { DeferredOperationManager } from "../../shared/deferredOperations.ts";
 import { captureError } from "../../shared/errors.ts";
 import type {
 	OfflineMutationRecord,
 	OfflineQueue,
 } from "../../shared/offlineQueue.ts";
+import {
+	QueryLifecycle,
+	type QueryToken,
+} from "../../shared/queryLifecycle.ts";
 import { request } from "../../shared/request.ts";
 import { withTransition } from "../../shared/transitions.ts";
 import { areEqual } from "../../shared/utilities.ts";
@@ -55,10 +60,10 @@ interface StagedRevision extends MarkerRevision {
 export interface FormRevisionState extends StagedRevision {
 	mode: RevisionMode;
 	response: FormRevisionResponse | null;
-	token: object | null;
-	probePromise: Promise<void> | null;
-	probeRevision: ProbedRevision | null;
-	pendingProbe: ProbedRevision | null;
+	lifecycle: QueryLifecycle;
+	probeRunner: CoalescingRunner<ProbedRevision>;
+	readonly probePromise: Promise<void> | null;
+	pendingConflictProbe: ProbedRevision | null;
 	conflictPromise: Promise<boolean> | null;
 }
 
@@ -113,6 +118,8 @@ export class EditReconciler {
 	declare readonly recordMarkerRevision: ReconcilerCallbacks["recordMarkerRevision"];
 	declare readonly ownedDeferredCompletion: ReconcilerCallbacks["ownedDeferredCompletion"];
 	declare readonly forgetDeferredCompletion: ReconcilerCallbacks["forgetDeferredCompletion"];
+	declare private _destroyed: boolean;
+	declare private _activeStates: Set<FormRevisionState>;
 
 	constructor(
 		view: ReconcilerView,
@@ -126,25 +133,65 @@ export class EditReconciler {
 		this.recordMarkerRevision = recordMarkerRevision;
 		this.ownedDeferredCompletion = ownedDeferredCompletion;
 		this.forgetDeferredCompletion = forgetDeferredCompletion;
+		this._destroyed = false;
+		this._activeStates = new Set();
 	}
 
-	_state(marker: RevisionMarker) {
-		marker._lp_edited_state ??= {
-			mode: "reset",
-			response: null,
-			fingerprint: null,
-			modified: null,
-			record: null,
-			remoteSnapshot: null,
-			schemaChanged: false,
-			submissionChoice: false,
-			autofillOnly: false,
-			token: null,
-			probePromise: null,
-			probeRevision: null,
-			pendingProbe: null,
-			conflictPromise: null,
-		};
+	destroy() {
+		if (this._destroyed) return;
+		this._destroyed = true;
+		for (const state of this._activeStates) {
+			state.lifecycle.destroy();
+			state.probeRunner.destroy();
+			state.pendingConflictProbe = null;
+		}
+		this._activeStates.clear();
+	}
+
+	_createProbeRunner(marker: RevisionMarker): CoalescingRunner<ProbedRevision> {
+		return new CoalescingRunner<ProbedRevision>(
+			(revision) =>
+				this._runProbe(marker, revision.fingerprint, revision.modified),
+			{
+				equals: (left, right) => this._sameProbeRevision(left, right),
+			},
+		);
+	}
+
+	_state(marker: RevisionMarker): FormRevisionState {
+		if (!marker._lp_edited_state) {
+			const probeRunner = this._createProbeRunner(marker);
+			marker._lp_edited_state = {
+				mode: "reset",
+				response: null,
+				fingerprint: null,
+				modified: null,
+				record: null,
+				remoteSnapshot: null,
+				schemaChanged: false,
+				submissionChoice: false,
+				autofillOnly: false,
+				lifecycle: new QueryLifecycle(),
+				probeRunner,
+				get probePromise() {
+					return probeRunner.active;
+				},
+				pendingConflictProbe: null,
+				conflictPromise: null,
+			};
+		} else {
+			const existing = marker._lp_edited_state;
+			if (!existing.lifecycle) existing.lifecycle = new QueryLifecycle();
+			if (!existing.probeRunner) {
+				const probeRunner = this._createProbeRunner(marker);
+				existing.probeRunner = probeRunner;
+				Object.defineProperty(existing, "probePromise", {
+					configurable: true,
+					enumerable: true,
+					get: () => probeRunner.active,
+				});
+			}
+		}
 		return marker._lp_edited_state;
 	}
 
@@ -281,9 +328,16 @@ export class EditReconciler {
 			fingerprint = null,
 			modified = null,
 			record: incomingRecord = null,
-		}: Partial<MarkerRevision> & { record?: OfflineMutationRecord | null } = {},
+			token = null,
+		}: Partial<MarkerRevision> & {
+			record?: OfflineMutationRecord | null;
+			token?: QueryToken<unknown> | null;
+		} = {},
 	) {
 		const state = this._state(marker);
+		const activeToken =
+			token ?? state.lifecycle.begin("stage", { cancelTransport: false });
+		if (!activeToken) return;
 		// The queue keeps its optional renderer data opaque. Form projection uses
 		// the schema, submission and combobox selections captured when it was queued.
 		const record = (incomingRecord ?? state.record) as QueuedRevision | null;
@@ -322,7 +376,6 @@ export class EditReconciler {
 				(review) => !widget._reviewedOperations?.has(review.operation),
 			),
 		);
-		const token = state.token;
 		const anchor = marker.closest?.<HTMLElement>("[lp-entity]");
 		const baselineFingerprint =
 			record?.fingerprint ?? anchor?.dataset?.fingerprint ?? null;
@@ -348,7 +401,7 @@ export class EditReconciler {
 		}
 
 		const remotePreview = await loadRevisionPreview(widget, response);
-		if (token && state.token !== token) {
+		if (!state.lifecycle.isCurrent(activeToken)) {
 			remotePreview?.destroy?.();
 			return;
 		}
@@ -414,7 +467,7 @@ export class EditReconciler {
 			? widget.buildLocalRevision(response, record)
 			: widget.buildLocalRevision(response);
 		const localPreview = await loadRevisionPreview(widget, local.response);
-		if (token && state.token !== token) {
+		if (!state.lifecycle.isCurrent(activeToken)) {
 			localPreview?.destroy?.();
 			return;
 		}
@@ -602,46 +655,30 @@ export class EditReconciler {
 		fingerprint: string,
 		modified: string | null = null,
 	): Promise<void> {
+		if (this._destroyed || this.view._destroyed) return Promise.resolve();
 		const state = this._state(marker);
-		const requested = { fingerprint, modified };
+		const requested: ProbedRevision = { fingerprint, modified };
 		if (state.conflictPromise) {
-			state.pendingProbe = requested;
-			return state.conflictPromise.then(() => {
-				const pending = state.pendingProbe;
-				if (!pending) return;
-				state.pendingProbe = null;
-				return this.probe(marker, pending.fingerprint, pending.modified);
+			state.pendingConflictProbe = requested;
+			return state.conflictPromise
+				.catch(() => false)
+				.then(() => {
+					if (this._destroyed || this.view._destroyed) return;
+					const pending = state.pendingConflictProbe;
+					if (!pending) return state.probeRunner.active ?? undefined;
+					state.pendingConflictProbe = null;
+					return this.probe(marker, pending.fingerprint, pending.modified);
+				});
+		}
+		this._activeStates.add(state);
+		return state.probeRunner
+			.run(requested)
+			.then(() => undefined)
+			.finally(() => {
+				if (!state.probeRunner.active && !state.conflictPromise) {
+					this._activeStates.delete(state);
+				}
 			});
-		}
-		if (
-			state.probePromise &&
-			this._sameProbeRevision(state.probeRevision, requested)
-		) {
-			return state.probePromise;
-		}
-		if (!this._sameProbeRevision(state.pendingProbe, requested)) {
-			state.pendingProbe = requested;
-		}
-		if (state.probePromise) return state.probePromise;
-
-		const drain = async () => {
-			let processed: ProbedRevision | null = null;
-			while (state.pendingProbe) {
-				const next = state.pendingProbe;
-				state.pendingProbe = null;
-				if (this._sameProbeRevision(processed, next)) continue;
-				state.probeRevision = next;
-				await this._runProbe(marker, next.fingerprint, next.modified);
-				processed = next;
-			}
-		};
-		const promise = drain().finally(() => {
-			if (state.probePromise !== promise) return;
-			state.probePromise = null;
-			state.probeRevision = null;
-		});
-		state.probePromise = promise;
-		return promise;
 	}
 
 	async _runProbe(
@@ -649,11 +686,12 @@ export class EditReconciler {
 		fingerprint: string,
 		modified: string | null = null,
 	) {
+		if (this._destroyed || this.view._destroyed) return;
 		if (!marker?.isConnected && marker?.isConnected !== undefined) return;
 		const state = this._state(marker);
-		const token = {};
-		state.token = token;
 		const route = marker.dataset.editedRoute;
+		const token = state.lifecycle.begin(route ?? null);
+		if (!token) return;
 		if (!route) {
 			this.fallback(
 				marker,
@@ -666,8 +704,9 @@ export class EditReconciler {
 			const response = await request.get<FormRevisionFields>(route, null, {
 				acknowledgeEntities: false,
 				replaceErrorPage: false,
+				signal: token.signal,
 			});
-			if (state.token !== token) return;
+			if (!state.lifecycle.isCurrent(token)) return;
 			const form = marker.closest<RevisionForm>("form[data-widget]");
 			const widget = form?._lp_widget;
 			const completion = this.ownedDeferredCompletion(marker, widget);
@@ -694,11 +733,13 @@ export class EditReconciler {
 			await this._stageRevision(marker, widget, response, {
 				fingerprint,
 				modified,
+				token,
 			});
+			if (!state.lifecycle.isCurrent(token)) return;
 			this.recordMarkerRevision(marker, { fingerprint, modified });
 			this.forgetDeferredCompletion(completion);
 		} catch (error) {
-			if (state.token === token) this.fallback(marker, error);
+			if (state.lifecycle.isCurrent(token)) this.fallback(marker, error);
 		}
 	}
 
@@ -708,20 +749,28 @@ export class EditReconciler {
 	) {
 		const marker =
 			widget?.target?.querySelector?.<RevisionMarker>("[lp-edited-marker]");
-		if (!marker || !response) return false;
+		if (!marker || !response || this._destroyed || this.view._destroyed)
+			return false;
 		const revision = (response.entities || []).find(
 			(entity) => entity.key === (record?.target_key ?? widget.key),
 		);
 		const state = this._state(marker);
+		this._activeStates.add(state);
 		const reconcile = (async () => {
 			if (state.probePromise) await state.probePromise;
-			state.token = {};
+			if (this._destroyed || this.view._destroyed) return false;
+			const token = state.lifecycle.begin("conflict", {
+				cancelTransport: false,
+			});
+			if (!token) return false;
 			if (widget.revisionBaseline === null) widget.commitRevisionBaseline();
 			await this._stageRevision(marker, widget, response, {
 				fingerprint: revision?.fingerprint ?? null,
 				modified: revision?.modified ?? null,
 				record,
+				token,
 			});
+			if (!state.lifecycle.isCurrent(token)) return false;
 			delete widget._offlineConflict;
 			return true;
 		})();
@@ -734,6 +783,9 @@ export class EditReconciler {
 		} finally {
 			if (state.conflictPromise === reconcile) {
 				state.conflictPromise = null;
+			}
+			if (!state.probeRunner.active && !state.conflictPromise) {
+				this._activeStates.delete(state);
 			}
 		}
 	}
@@ -906,8 +958,11 @@ export class EditReconciler {
 						this.fallback(marker);
 						return;
 					}
-					state.token = {};
-					await this._stageRevision(marker, widget, response);
+					const token = state.lifecycle.begin("refresh", {
+						cancelTransport: false,
+					});
+					if (!token) return;
+					await this._stageRevision(marker, widget, response, { token });
 				}
 			}
 			if (!state.response && marker.dataset.visible === "false") return;

@@ -2,6 +2,7 @@ import type { SearchBox } from "../../elements/combobox/search.ts";
 import type { EntityMenu } from "../../elements/entityMenu.ts";
 import type { Notifications } from "../../elements/notifications.ts";
 import type { EditWatcher } from "../../forms/revisions/watcher.ts";
+import { CoalescingRunner } from "../../shared/coalescingRunner.ts";
 import { connectivity } from "../../shared/connectivity.ts";
 import type { DeferredOperationManager } from "../../shared/deferredOperations.ts";
 import { ENDPOINTS } from "../../shared/endpoints.ts";
@@ -106,6 +107,52 @@ export type CoreServicesReady =
 			initialReplayCount: number,
 	  ];
 
+export interface ResponseEnvelopeView {
+	_destroyed?: boolean;
+	ensureModalClasses?(): Promise<ModalClasses | null>;
+}
+
+export interface ResponseEnvelopeOptions {
+	failOnNotOk?: boolean;
+	defaultError?: string;
+}
+
+export function handleResponseEnvelope(
+	view: ResponseEnvelopeView | null | undefined,
+	response: (RequestResult & { message?: string | null }) | null | undefined,
+	component?: { showError?(message: string): unknown } | null,
+	{
+		failOnNotOk = false,
+		defaultError = "The update was not saved. Please try again.",
+	}: ResponseEnvelopeOptions = {},
+): boolean {
+	if (!response) return false;
+	if (response.reload) {
+		window.location.reload();
+		return false;
+	}
+	if (response.error || (failOnNotOk && response.ok === false)) {
+		component?.showError?.(response.error || response.message || defaultError);
+		return false;
+	}
+	const { modal } = response;
+	if (modal) {
+		void view?.ensureModalClasses?.().then((classes) => {
+			if (!view || view._destroyed || !classes?.Modal) return;
+			if (typeof modal === "string") {
+				captureError(
+					new TypeError("Modal markup must be parsed before attachment"),
+					component,
+				);
+				return;
+			}
+			void new classes.Modal(view).attach(modal, component);
+		});
+		return false;
+	}
+	return true;
+}
+
 export default class Core extends ShellView {
 	declare servicesReady: Promise<this | CoreServicesReady>;
 
@@ -137,13 +184,11 @@ export default class Core extends ShellView {
 	declare blurred: boolean;
 	declare blurredAt: number | null;
 
-	declare _pendingChanges: ReconcileChange[];
-	declare _reconcilePromise: Promise<void> | null;
+	declare _reconcileRunner: CoalescingRunner<ReconcileChange[]> | null;
 	declare private _componentActions: Map<HTMLElement, Promise<boolean | null>>;
-	declare private _pollingReconcileTask: Promise<void> | null;
-	declare private _pollingReconcileRequested: boolean;
+	declare private _pollingReconcileRunner: CoalescingRunner<void> | null;
 	declare private _offlineReplayTask: Promise<number> | null;
-	declare private _coldControlListener: EventListener | null;
+	declare private _offlineColdListener: EventListener | null;
 
 	constructor(node: ViewRoot) {
 		super(node);
@@ -171,13 +216,11 @@ export default class Core extends ShellView {
 		this.replayReady = Promise.resolve(0);
 		this.connectivityGeneration = 0;
 
-		this._pendingChanges = [];
-		this._reconcilePromise = null;
+		this._reconcileRunner = null;
 		this._componentActions = new Map();
-		this._pollingReconcileTask = null;
-		this._pollingReconcileRequested = false;
+		this._pollingReconcileRunner = null;
 		this._offlineReplayTask = null;
-		this._coldControlListener = null;
+		this._offlineColdListener = null;
 		this.blurred = false;
 		this.blurredAt = null;
 	}
@@ -356,10 +399,6 @@ export default class Core extends ShellView {
 
 	async refreshSupplementalCollections(_changes: ReconcileChange[]) {}
 
-	afterReconcileChange(_change: ReconcileChange): void | Promise<void> {
-		return Promise.resolve();
-	}
-
 	onComponentRendered(_component: ViewComponent): void {}
 
 	_applyStarState({ key, starred, type }: ReconcileChange = {}) {
@@ -512,10 +551,12 @@ export default class Core extends ShellView {
 	 * itself polls mounted updated forms as each replay succeeds.
 	 *
 	 */
-	scheduleOfflineReplay(): Promise<number> {
+	scheduleOfflineReplay(
+		existingQueue: OfflineQueue | null = null,
+	): Promise<number> {
 		if (this._offlineReplayTask) return this._offlineReplayTask;
 		const replay: Promise<number> = import("./offlineReplay.ts").then(
-			({ replayOfflineQueue }) => replayOfflineQueue(this),
+			({ replayOfflineQueue }) => replayOfflineQueue(this, existingQueue),
 		);
 		this._offlineReplayTask = replay;
 		this.replayReady = replay;
@@ -555,30 +596,20 @@ export default class Core extends ShellView {
 		if (this._destroyed || this.hidden || !this.online) {
 			return Promise.resolve();
 		}
-		this._pollingReconcileRequested = true;
-		if (this._pollingReconcileTask) return this._pollingReconcileTask;
-
-		const pending = Promise.resolve()
-			.then(async () => {
-				while (this._pollingReconcileRequested && !this._destroyed) {
-					this._pollingReconcileRequested = false;
-					await this.reconcilePollingSubscriptions();
-				}
-			})
-			.catch((error) => {
-				this.reportStartupError(
-					error,
-					this.elt,
-					"polling-subscription-reconciliation",
-				);
-			})
-			.finally(() => {
-				if (this._pollingReconcileTask === pending) {
-					this._pollingReconcileTask = null;
-				}
-			});
-		this._pollingReconcileTask = pending;
-		return pending;
+		this._pollingReconcileRunner ??= new CoalescingRunner<void>(
+			() => this.reconcilePollingSubscriptions(),
+			{
+				defer: true,
+				onError: (error) => {
+					this.reportStartupError(
+						error,
+						this.elt,
+						"polling-subscription-reconciliation",
+					);
+				},
+			},
+		);
+		return this._pollingReconcileRunner.run(undefined);
 	}
 
 	async prefetch() {
@@ -636,58 +667,30 @@ export default class Core extends ShellView {
 	}
 
 	_installColdControlListeners() {
-		this._coldControlListener = this._coldControlEvent.bind(this);
-		for (const type of ["input", "click"]) {
-			document.addEventListener(type, this._coldControlListener, true);
-		}
+		super._installColdControlListeners();
+		this._offlineColdListener = this._coldControlEvent.bind(this);
+		document.addEventListener("click", this._offlineColdListener, true);
 	}
 
 	_removeColdControlListeners() {
-		if (!this._coldControlListener) return;
-		for (const type of ["input", "click"]) {
-			document.removeEventListener(type, this._coldControlListener, true);
-		}
-		this._coldControlListener = null;
+		super._removeColdControlListeners();
+		if (!this._offlineColdListener) return;
+		document.removeEventListener("click", this._offlineColdListener, true);
+		this._offlineColdListener = null;
 	}
 
 	_coldControlEvent(event: Event) {
 		const { target } = event;
 		if (!(target instanceof Element)) return;
-		const search = target.closest("[lp-search]");
-		if (search && !this.SearchBox) {
-			this.runColdAction(
-				search,
-				() => this.ensureSearchBox(),
-				(box) => this._activateSearchBox(box),
-				search,
-			);
-			return;
-		}
-
 		const offline = target.closest("[data-role='offline']");
-		if (offline && !this.offlineModal && event.type === "click") {
-			event.preventDefault();
-			event.stopImmediatePropagation?.();
-			this.runColdAction(
-				offline,
-				() => this.ensureOfflineModal(),
-				(modal) => modal?.attach?.(),
-				offline,
-			);
-			return;
-		}
-
-		const notifications = target.closest("[data-role='notifications']");
-		if (!notifications || this.Notifications) return;
-		if (event.type === "click") {
-			event.preventDefault();
-			event.stopImmediatePropagation?.();
-		}
+		if (!offline || this.offlineModal || event.type !== "click") return;
+		event.preventDefault();
+		event.stopImmediatePropagation?.();
 		this.runColdAction(
-			notifications,
-			() => this.ensureNotifications(),
-			(manager) => manager?.dropdown?.showPanel?.(),
-			notifications,
+			offline,
+			() => this.ensureOfflineModal(),
+			(modal) => modal?.attach?.(),
+			offline,
 		);
 	}
 
@@ -826,31 +829,7 @@ export default class Core extends ShellView {
 		response: RequestResult | null | undefined,
 		component?: { showError?(message: string): unknown } | null,
 	) {
-		if (!response) return false;
-		if (response.reload) {
-			window.location.reload();
-			return false;
-		}
-		if (response.error) {
-			component?.showError?.(response.error);
-			return false;
-		}
-		const { modal } = response;
-		if (modal) {
-			void this.ensureModalClasses().then((classes) => {
-				if (this._destroyed || !classes?.Modal) return;
-				if (typeof modal === "string") {
-					captureError(
-						new TypeError("Modal markup must be parsed before attachment"),
-						component,
-					);
-					return;
-				}
-				void new classes.Modal(this).attach(modal, component);
-			});
-			return false;
-		}
-		return true;
+		return handleResponseEnvelope(this, response, component);
 	}
 
 	async update(
@@ -1020,7 +999,8 @@ export default class Core extends ShellView {
 
 	destroy() {
 		super.destroy();
-		this._pollingReconcileRequested = false;
+		this._pollingReconcileRunner?.destroy();
+		this._reconcileRunner?.destroy();
 		this.SubmissionManager?.destroy();
 		this.SyncManager?.destroy();
 		this.DeferredOperations?.destroy();

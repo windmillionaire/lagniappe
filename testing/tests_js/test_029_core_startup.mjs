@@ -339,8 +339,13 @@ test("test_shell_allows_native_action_forms_inside_components", async (t) => {
 
 test("test_lazy_search_replays_the_latest_live_input_after_loading", async (t) => {
 	const coreSource = readFileSync("src/script/views/base/core.ts", "utf8");
+	const shellSource = readFileSync("src/script/views/base/shell.ts", "utf8");
 	assert.equal(
-		coreSource.includes("(box) => this._activateSearchBox(box)"),
+		coreSource.includes("super._installColdControlListeners()"),
+		true,
+	);
+	assert.equal(
+		shellSource.includes("(box) => this._activateSearchBox(box)"),
 		true,
 	);
 	assert.equal(coreSource.includes("search.value"), false);

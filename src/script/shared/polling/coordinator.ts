@@ -42,6 +42,7 @@ const TYPE_INTERVALS: Readonly<
 });
 const SUBSCRIPTION_MODES = new Set(["periodic", "foreground"]);
 const INITIAL_MODES = new Set(["immediate", "scheduled"]);
+const MAX_REENTRANT_POLL_DEPTH = 4;
 
 interface PollView {
 	elt?: HTMLElement | null;
@@ -115,6 +116,8 @@ export class PollingCoordinator {
 	declare activePoll: Promise<PollResult[]> | null;
 	declare activeIds: Set<string>;
 	declare inflight: Promise<RequestResult<PollResponse> | undefined> | null;
+	declare _transportPromise: Promise<void> | null;
+	declare _dispatchDepth: number;
 	declare followup: boolean;
 	declare bypassPingPending: boolean;
 	declare queuedIds: Set<string>;
@@ -135,6 +138,8 @@ export class PollingCoordinator {
 		this.activePoll = null;
 		this.activeIds = new Set();
 		this.inflight = null;
+		this._transportPromise = null;
+		this._dispatchDepth = 0;
 		this.followup = false;
 		this.bypassPingPending = false;
 		this.queuedIds = new Set();
@@ -365,6 +370,29 @@ export class PollingCoordinator {
 			ids === null
 				? new Set(this.subscriptions.keys())
 				: new Set(Array.isArray(ids) ? ids : [ids]);
+		if (this._dispatchDepth > 0) {
+			if (
+				this.destroyed ||
+				!this.view.online ||
+				(this.view.hidden && !this._hasEligible())
+			) {
+				return Promise.resolve([]);
+			}
+			if (this._dispatchDepth >= MAX_REENTRANT_POLL_DEPTH) {
+				this.enqueue(ids);
+				return Promise.resolve([]);
+			}
+			const now = Date.now();
+			for (const [id, subscription] of this.subscriptions) {
+				if (!requested.has(id)) continue;
+				subscription.dueAt = now;
+			}
+			const runNested = () => this._runPoll(requested);
+			if (this._transportPromise) {
+				return this._transportPromise.then(runNested, runNested);
+			}
+			return runNested();
+		}
 		if (
 			this.activePoll &&
 			!fresh &&
@@ -440,7 +468,9 @@ export class PollingCoordinator {
 			}
 		}
 		if (!closed.length || !this.view.online) return;
-		if (this.activePoll) await this.activePoll;
+		const pending =
+			this._dispatchDepth > 0 ? this._transportPromise : this.activePoll;
+		if (pending) await pending;
 		let response = null;
 		for (
 			let offset = 0;
@@ -582,12 +612,14 @@ export class PollingCoordinator {
 		);
 	}
 
-	_due() {
+	_due(onlyIds: Set<string> | null = null) {
 		const now = Date.now();
 		return Array.from(this.subscriptions.values())
 			.filter(
 				(subscription) =>
-					subscription.dueAt <= now && this._eligible(subscription),
+					(!onlyIds || onlyIds.has(subscription.descriptor.id)) &&
+					subscription.dueAt <= now &&
+					this._eligible(subscription),
 			)
 			.slice(0, MAX_SUBSCRIPTIONS_PER_REQUEST);
 	}
@@ -623,20 +655,32 @@ export class PollingCoordinator {
 		return cycle;
 	}
 
-	async _runPoll(): Promise<PollResult[]> {
+	async _runPoll(onlyIds: Set<string> | null = null): Promise<PollResult[]> {
 		let due: PollSubscription[] = [];
 		const results: PollResult[] = [];
 		let seededNotification = false;
+		const { promise: transportDone, resolve: finishTransport } =
+			Promise.withResolvers<void>();
+		this._transportPromise = transportDone;
+		const releaseTransport = () => {
+			if (this._transportPromise !== transportDone) return;
+			this._transportPromise = null;
+			this.inflight = null;
+			finishTransport();
+		};
 		try {
 			const bypassPing = this.bypassPingPending;
 			this.bypassPingPending = false;
-			due = this._due();
+			due = this._due(onlyIds);
 			const notificationOnly =
+				!onlyIds &&
 				!this.view.hidden &&
 				this.notificationSeedPending &&
 				this.notificationSeedDueAt <= Date.now();
 			if (!due.length && !notificationOnly) return [];
-			this.activeIds = new Set(due.map(({ descriptor }) => descriptor.id));
+			if (!onlyIds) {
+				this.activeIds = new Set(due.map(({ descriptor }) => descriptor.id));
+			}
 			for (const { descriptor } of due) {
 				this.queuedIds.delete(descriptor.id);
 			}
@@ -672,6 +716,7 @@ export class PollingCoordinator {
 				replaceErrorPage: false,
 			});
 			const response = await this.inflight;
+			releaseTransport();
 			if (!response?.ok) {
 				if (
 					response?.status === 422 &&
@@ -687,7 +732,8 @@ export class PollingCoordinator {
 				}
 				const cycleJitter = 0.9 + Math.random() * 0.2;
 				const scheduledAt = Date.now();
-				for (const subscription of due.filter((item) => this._eligible(item))) {
+				const eligible = due.filter((item) => this._eligible(item));
+				for (const subscription of eligible) {
 					subscription.dueAt =
 						subscription.mode === "foreground"
 							? Number.POSITIVE_INFINITY
@@ -696,11 +742,18 @@ export class PollingCoordinator {
 									this._interval(subscription, { status: "error" }),
 									cycleJitter,
 								);
-					await subscription.onResult?.({
-						id: subscription.descriptor.id,
-						type: subscription.descriptor.type,
-						status: "error",
-					});
+				}
+				this._dispatchDepth += 1;
+				try {
+					for (const subscription of eligible) {
+						await subscription.onResult?.({
+							id: subscription.descriptor.id,
+							type: subscription.descriptor.type,
+							status: "error",
+						});
+					}
+				} finally {
+					this._dispatchDepth -= 1;
 				}
 				return [];
 			}
@@ -769,71 +822,83 @@ export class PollingCoordinator {
 			orderedSubscriptions.sort(
 				(left, right) => resultPriority(left) - resultPriority(right),
 			);
+			// Advance dueAt for all polled subscriptions before running onResult so
+			// nested re-entrant triggers never re-poll unrelated due subscriptions.
 			for (const [id, subscription] of orderedSubscriptions) {
 				if (this.subscriptions.get(id) !== subscription) continue;
 				if (!this._eligible(subscription)) continue;
-				const result = acceptedResults.get(id);
-				if (!result) {
-					if (!invalidIds.has(id)) {
-						this._captureContract(
-							new PollContractError("response.results", "missing"),
-							"polling-response-contract",
-							{ subscription_type: subscription.descriptor.type },
-						);
+				const result = acceptedResults.get(id) ?? {
+					id,
+					type: subscription.descriptor.type,
+					status: "error" as const,
+				};
+				subscription.dueAt =
+					subscription.mode === "foreground"
+						? Number.POSITIVE_INFINITY
+						: scheduledAt +
+							jitter(this._interval(subscription, result), cycleJitter);
+			}
+			this._dispatchDepth += 1;
+			try {
+				for (const [id, subscription] of orderedSubscriptions) {
+					if (this.subscriptions.get(id) !== subscription) continue;
+					if (!this._eligible(subscription)) continue;
+					const result = acceptedResults.get(id);
+					if (!result) {
+						if (!invalidIds.has(id)) {
+							this._captureContract(
+								new PollContractError("response.results", "missing"),
+								"polling-response-contract",
+								{ subscription_type: subscription.descriptor.type },
+							);
+						}
+						const synthetic: PollResult = {
+							id,
+							type: subscription.descriptor.type,
+							status: "error",
+						};
+						results.push(synthetic);
+						try {
+							await subscription.onResult?.(synthetic);
+						} catch (error) {
+							captureError(error, this.view.elt, {
+								context: "polling-subscription",
+								subscription_id: id,
+							});
+						}
+						continue;
 					}
-					const synthetic: PollResult = {
-						id,
-						type: subscription.descriptor.type,
-						status: "error",
-					};
-					results.push(synthetic);
-					subscription.dueAt =
-						subscription.mode === "foreground"
-							? Number.POSITIVE_INFINITY
-							: scheduledAt +
-								jitter(this._interval(subscription, synthetic), cycleJitter);
+					results.push(result);
+					const previousDescriptor = { ...subscription.descriptor };
 					try {
-						await subscription.onResult?.(synthetic);
+						this._applyProtocolState(subscription, result);
+						const accepted = await subscription.onResult?.(result);
+						if (accepted === false) {
+							subscription.descriptor = previousDescriptor;
+						}
 					} catch (error) {
+						subscription.descriptor = previousDescriptor;
 						captureError(error, this.view.elt, {
 							context: "polling-subscription",
-							subscription_id: id,
+							subscription_id: result.id,
 						});
+						subscription.dueAt =
+							subscription.mode === "foreground"
+								? Number.POSITIVE_INFINITY
+								: scheduledAt +
+									jitter(
+										this._interval(subscription, {
+											status: "error",
+										}),
+										cycleJitter,
+									);
 					}
-					continue;
 				}
-				results.push(result);
-				const previousDescriptor = { ...subscription.descriptor };
-				try {
-					this._applyProtocolState(subscription, result);
-					const accepted = await subscription.onResult?.(result);
-					if (accepted === false) {
-						subscription.descriptor = previousDescriptor;
-					}
-					subscription.dueAt =
-						subscription.mode === "foreground"
-							? Number.POSITIVE_INFINITY
-							: scheduledAt +
-								jitter(this._interval(subscription, result), cycleJitter);
-				} catch (error) {
-					subscription.descriptor = previousDescriptor;
-					captureError(error, this.view.elt, {
-						context: "polling-subscription",
-						subscription_id: result.id,
-					});
-					subscription.dueAt =
-						subscription.mode === "foreground"
-							? Number.POSITIVE_INFINITY
-							: scheduledAt +
-								jitter(
-									this._interval(subscription, {
-										status: "error",
-									}),
-									cycleJitter,
-								);
-				}
+			} finally {
+				this._dispatchDepth -= 1;
 			}
 		} catch (error) {
+			releaseTransport();
 			if (this.destroyed || !this.view.online) return [];
 			due = due.filter((subscription) => this._eligible(subscription));
 			if (!due.length && this.view.hidden) return [];
@@ -855,18 +920,25 @@ export class PollingCoordinator {
 								}),
 								cycleJitter,
 							);
-				await subscription.onResult?.({
-					id: subscription.descriptor.id,
-					type: subscription.descriptor.type,
-					status: "error",
-				});
+			}
+			this._dispatchDepth += 1;
+			try {
+				for (const subscription of due) {
+					await subscription.onResult?.({
+						id: subscription.descriptor.id,
+						type: subscription.descriptor.type,
+						status: "error",
+					});
+				}
+			} finally {
+				this._dispatchDepth -= 1;
 			}
 		} finally {
+			releaseTransport();
 			if (seededNotification) {
 				this.notificationSeedActive = false;
 				this._notificationSeedFailed();
 			}
-			this.inflight = null;
 			const now = Date.now();
 			for (const id of this.queuedIds) {
 				const subscription = this.subscriptions.get(id);

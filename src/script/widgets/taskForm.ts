@@ -2,6 +2,7 @@ import { sections } from "../elements/sections.ts";
 import { FormController } from "../forms/controller.ts";
 import type { ENDPOINTS } from "../shared/endpoints.ts";
 import { captureError, request } from "../shared/index.ts";
+import { QueryLifecycle } from "../shared/queryLifecycle.ts";
 import type { RequestResult } from "../types/api";
 import type { FormRevisionFields, FormSubmission } from "../types/forms";
 import {
@@ -65,10 +66,10 @@ export class TaskForm extends FormWidget {
 	declare endpoints?: ReturnType<typeof ENDPOINTS.TaskForm>;
 	declare _historyFillRequest: Promise<string[]> | null;
 	declare _historyFillSubmission: string[] | null;
-	declare _historyFillGeneration: number;
+	declare _historyFillLifecycle: QueryLifecycle;
 	declare _originalCompletionForm: FormController | null;
 	declare _archivedSubmissionForm: FormController | null;
-	declare _originalCompletionGeneration: number;
+	declare _originalCompletionLifecycle: QueryLifecycle;
 
 	constructor(attributes: FormWidgetSettings) {
 		super(attributes);
@@ -80,10 +81,10 @@ export class TaskForm extends FormWidget {
 		};
 		this._historyFillRequest = null;
 		this._historyFillSubmission = null;
-		this._historyFillGeneration = 0;
+		this._historyFillLifecycle = new QueryLifecycle();
 		this._originalCompletionForm = null;
 		this._archivedSubmissionForm = null;
-		this._originalCompletionGeneration = 0;
+		this._originalCompletionLifecycle = new QueryLifecycle();
 		this._showOriginalCompletion = this._showOriginalCompletion.bind(this);
 		this._showArchivedSubmission = this._showArchivedSubmission.bind(this);
 		this._selectCompletionSubmission =
@@ -209,12 +210,15 @@ export class TaskForm extends FormWidget {
 		);
 		if (!controls || !target) return;
 		if (button.disabled || !button.dataset.route) return;
-		const generation = this._originalCompletionGeneration;
+		const token = this._originalCompletionLifecycle.begin(button.dataset.route);
+		if (!token) return;
 		button.disabled = true;
 		try {
 			if (!this._originalCompletionForm) {
 				const response = await request.get<OriginalSubmissionFields>(
 					button.dataset.route,
+					null,
+					{ signal: token.signal },
 				);
 				if (!response) throw new Error("Submission response is unavailable.");
 				const { form, host } = await renderOriginalSubmission(
@@ -223,7 +227,7 @@ export class TaskForm extends FormWidget {
 				);
 				host.className = "flex flex-col gap-6";
 				if (
-					generation !== this._originalCompletionGeneration ||
+					!this._originalCompletionLifecycle.isCurrent(token) ||
 					!this.target.contains(button)
 				) {
 					form.destroy();
@@ -244,7 +248,7 @@ export class TaskForm extends FormWidget {
 			options.hidden = false;
 			options.querySelector<HTMLInputElement>("input:checked")?.focus();
 		} catch (error) {
-			if (generation !== this._originalCompletionGeneration) return;
+			if (!this._originalCompletionLifecycle.isCurrent(token)) return;
 			target.textContent =
 				"Could not load the original submission. Please try again.";
 			target.hidden = false;
@@ -260,16 +264,19 @@ export class TaskForm extends FormWidget {
 		const button = event.currentTarget as HTMLButtonElement | null;
 		if (!button) return;
 		if (button.disabled || !button.dataset.route) return;
-		const generation = this._originalCompletionGeneration;
 		const target = button
 			.closest("[data-role='archived-submission-controls']")
 			?.querySelector<HTMLElement>("[data-role='archived-submission-detail']");
 		if (!target) return;
+		const token = this._originalCompletionLifecycle.begin(button.dataset.route);
+		if (!token) return;
 		button.disabled = true;
 		try {
 			if (!this._archivedSubmissionForm) {
 				const response = await request.get<OriginalSubmissionFields>(
 					button.dataset.route,
+					null,
+					{ signal: token.signal },
 				);
 				if (!response) throw new Error("Submission response is unavailable.");
 				const { form, host } = await renderOriginalSubmission(
@@ -277,7 +284,7 @@ export class TaskForm extends FormWidget {
 					this.key,
 				);
 				if (
-					generation !== this._originalCompletionGeneration ||
+					!this._originalCompletionLifecycle.isCurrent(token) ||
 					!this.target.contains(button)
 				) {
 					form.destroy();
@@ -293,7 +300,7 @@ export class TaskForm extends FormWidget {
 			);
 			if (original) original.hidden = false;
 		} catch (error) {
-			if (generation !== this._originalCompletionGeneration) return;
+			if (!this._originalCompletionLifecycle.isCurrent(token)) return;
 			target.textContent =
 				"Could not load the archived version. Please try again.";
 			target.hidden = false;
@@ -304,7 +311,7 @@ export class TaskForm extends FormWidget {
 	}
 
 	_clearOriginalCompletion() {
-		this._originalCompletionGeneration += 1;
+		this._originalCompletionLifecycle.invalidate();
 		this._originalCompletionForm?.destroy();
 		this._originalCompletionForm = null;
 		this._archivedSubmissionForm?.destroy();
@@ -313,6 +320,10 @@ export class TaskForm extends FormWidget {
 
 	destroy() {
 		this._clearOriginalCompletion();
+		if (!this._committingReset) {
+			this._originalCompletionLifecycle.destroy();
+			this._historyFillLifecycle.destroy();
+		}
 		super.destroy();
 	}
 
@@ -344,7 +355,7 @@ export class TaskForm extends FormWidget {
 	_resetHistoryFillCache() {
 		this._historyFillRequest = null;
 		this._historyFillSubmission = null;
-		this._historyFillGeneration += 1;
+		this._historyFillLifecycle.invalidate();
 	}
 
 	async init() {
@@ -398,16 +409,21 @@ export class TaskForm extends FormWidget {
 
 	async historyValue(fieldId: string) {
 		const form = this.form;
-		const generation = this._historyFillGeneration;
 		const route = this.historyFillRoute;
-		if (!form || !route) return null;
+		if (!form || !route || this._historyFillLifecycle.destroyed) return null;
+		const epoch = this._historyFillLifecycle.epoch;
 		const response = await request.get<HistorySubmissionFields>(
 			route,
 			{ field: fieldId },
 			{ replaceErrorPage: false },
 		);
-		if (this.form !== form || this._historyFillGeneration !== generation)
+		if (
+			this.form !== form ||
+			this._historyFillLifecycle.destroyed ||
+			this._historyFillLifecycle.epoch !== epoch
+		) {
 			return null;
+		}
 		if (!response?.ok) {
 			form.showError(
 				response?.error || "Could not fill this value from history. Try again.",
@@ -422,10 +438,12 @@ export class TaskForm extends FormWidget {
 		const form = this.form;
 		const renderer = form?.renderer;
 		if (!this.historyFillEnabled || !renderer) return;
-		const generation = this._historyFillGeneration;
+		const token = this._historyFillLifecycle.begin(form, {
+			cancelTransport: false,
+		});
+		if (!token) return;
 		const fields = await this.latestHistorySubmission();
-		if (this.form !== form || this._historyFillGeneration !== generation)
-			return;
+		if (!this._historyFillLifecycle.isCurrent(token, this.form)) return;
 		renderer.addHistoryFillButtons(
 			Object.fromEntries(fields.map((id) => [id, () => this.historyValue(id)])),
 		);

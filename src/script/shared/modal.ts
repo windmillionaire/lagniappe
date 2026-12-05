@@ -415,15 +415,6 @@ export class DeleteModal extends Modal {
 		}
 	}
 
-	removeEntity(key: string) {
-		document
-			.querySelectorAll<ComponentElement>(`[data-key='${key}']`)
-			.forEach((elt) => {
-				if (elt._lp_component) elt._lp_component.destroy();
-				elt.remove();
-			});
-	}
-
 	async delete() {
 		const { deleteButton, modal } = this;
 		if (!deleteButton || !modal) return;
