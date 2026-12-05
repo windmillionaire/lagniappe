@@ -2,6 +2,7 @@ import { InputElement } from "../elements/input.ts";
 import { primitives } from "../elements/primitives.ts";
 import { SectionToggle } from "../elements/sectionToggle.ts";
 import { TextareaElement } from "../elements/textarea.ts";
+import { extractPreloadIds } from "../forms/stateSnapshot.ts";
 import { STYLES } from "../generated/styles.mjs";
 import { setIcon } from "../shared/icons.ts";
 import type { FormRevisionResponse } from "../types/forms";
@@ -144,6 +145,24 @@ export class FileInfo extends FormWidget {
 
 	get pagesElement() {
 		return this._facetElement('[data-role="owner"]');
+	}
+
+	extractRemoteFields(target: HTMLElement): Record<string, string[]> {
+		const fields: Record<string, string[]> = {
+			name: [target.dataset.name || ""],
+			description: [target.dataset.description || ""],
+		};
+		const owner = target.querySelector<HTMLElement>('[data-role="owner"]');
+		if (owner) {
+			if (owner.querySelector('input[name="owner-control"]')) {
+				fields["owner-control"] = ["true"];
+			}
+			if (this.readonly || owner.dataset.readonly !== "true") {
+				const ownerIds = extractPreloadIds(owner);
+				if (ownerIds.length) fields["owner-key"] = ownerIds;
+			}
+		}
+		return fields;
 	}
 
 	_facetElement(selector: string) {

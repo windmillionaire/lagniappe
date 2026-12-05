@@ -2,7 +2,11 @@ import { SelectBox } from "../elements/combobox/index.ts";
 import { primitives } from "../elements/primitives.ts";
 import { STYLES } from "../generated/styles.mjs";
 import type { FormRevisionResponse } from "../types/forms";
-import { FormWidget, type FormWidgetSettings } from "./base/formWidget.ts";
+import {
+	FormWidget,
+	type FormWidgetSettings,
+	type RevisionDraft,
+} from "./base/formWidget.ts";
 
 const PUBLIC_DIRECTORY_ROOT = "__public_pages__";
 
@@ -82,6 +86,67 @@ export class DocumentSettings extends FormWidget {
 			data.set("directory-category", "");
 		}
 		return data;
+	}
+
+	extractRemoteFields(target: HTMLElement): Record<string, string[]> {
+		let settings: PublicDocumentSettings = {};
+		try {
+			settings = JSON.parse(
+				target.dataset.publicSettings || "{}",
+			) as PublicDocumentSettings;
+		} catch {
+			settings = {};
+		}
+		let images: DocumentPreviewImage[] = [];
+		try {
+			const parsed = JSON.parse(target.dataset.previewImages || "[]");
+			if (Array.isArray(parsed)) images = parsed as DocumentPreviewImage[];
+		} catch {
+			images = [];
+		}
+		const fields: Record<string, string[]> = {
+			visibility: [target.dataset.url ? "public" : "private"],
+			"public-settings-present": ["true"],
+			"public-title": [settings.title || ""],
+			"public-description": [settings.description || ""],
+			"directory-category": [settings.directory_category || ""],
+			"directory-order": [
+				settings.directory_order != null
+					? String(settings.directory_order)
+					: "",
+			],
+		};
+		if (settings.allow_indexing !== false) {
+			fields["allow-indexing"] = ["true"];
+		}
+		if (images.length > 0) {
+			const selected = settings.preview_image_asset || "";
+			if (selected === "" || images.some((img) => img.name === selected)) {
+				fields["preview-image-asset"] = [selected];
+			}
+		}
+		return fields;
+	}
+
+	projectLocalFields(
+		remoteFields: Record<string, string[]>,
+		draft: RevisionDraft,
+		remoteTarget: HTMLElement,
+		localTarget?: HTMLElement | null,
+	): Record<string, string[]> {
+		const projected = super.projectLocalFields(
+			remoteFields,
+			draft,
+			remoteTarget,
+			localTarget,
+		);
+		if (
+			projected["directory-category"]?.length === 1 &&
+			projected["directory-category"][0] === PUBLIC_DIRECTORY_ROOT
+		) {
+			projected["directory-category"] = [""];
+		}
+		return projected;
 	}
 
 	set url(value) {

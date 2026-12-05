@@ -43,7 +43,6 @@ export class GroupPermissions extends FormWidget {
 	}
 
 	_syncGroupLabel() {
-		if (this.revisionPreview) return;
 		const selector = Array.from(
 			this.component?.elt?.querySelectorAll<HTMLButtonElement>(
 				"[data-role='group-selectors'] button[data-key]",

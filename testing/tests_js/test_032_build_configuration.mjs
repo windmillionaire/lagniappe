@@ -164,7 +164,7 @@ test("test_frontend_entries_and_startup_budget_contract", () => {
 		);
 	}
 
-	for (const module of ["watcher", "reconciler", "modals", "preview"]) {
+	for (const module of ["watcher", "reconciler", "modals"]) {
 		const revisions = structuredClone(bundle);
 		const revisionFile = "chunks/form-revisions.js";
 		const bridgeFile = "chunks/revision-bridge.js";

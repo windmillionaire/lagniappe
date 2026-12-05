@@ -25,7 +25,6 @@ export interface ReviewBarWidget extends FormSyncHost {
 	target?: HTMLElement | null;
 	view?: ReviewBarView | null;
 	component?: { showError?: (message: string) => void } | null;
-	revisionPreview?: boolean;
 	reviewState?: FormReviewState | null;
 	_reviewBar?: { destroy(): void } | null;
 	_reviewedOperations?: Set<string> | ReadonlySet<string> | null;
@@ -232,7 +231,7 @@ export function installReviewBar(
 	}: { target?: HTMLElement | null; attach?: boolean } = {},
 ): { destroy(): void } | null {
 	if (attach) widget._reviewBar?.destroy();
-	if (widget.revisionPreview || !target?.dataset?.formState) return null;
+	if (!target?.dataset?.formState) return null;
 	if (attach) {
 		const syncState = getFormSyncState(widget);
 		hydrateFormSyncState(syncState, target);

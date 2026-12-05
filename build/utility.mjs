@@ -135,6 +135,7 @@ const FEATURE_CHUNK_MODULES = {
 		"forms/representation.mjs",
 		"forms/reviewBar.mjs",
 		"forms/syncState.mjs",
+		"forms/stateSnapshot.mjs",
 	],
 	"form-sections": [
 		"elements/sectionToggle.mjs",

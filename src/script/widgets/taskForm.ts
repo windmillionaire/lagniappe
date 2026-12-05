@@ -1,14 +1,20 @@
 import { sections } from "../elements/sections.ts";
 import { FormController } from "../forms/controller.ts";
+import { overlayDraftFields } from "../forms/stateSnapshot.ts";
 import type { ENDPOINTS } from "../shared/endpoints.ts";
 import { captureError, request } from "../shared/index.ts";
 import { QueryLifecycle } from "../shared/queryLifecycle.ts";
 import type { RequestResult } from "../types/api";
-import type { FormRevisionFields, FormSubmission } from "../types/forms";
+import type {
+	FormRevisionFields,
+	FormRevisionResponse,
+	FormSubmission,
+} from "../types/forms";
 import {
 	type FormResetOptions,
 	FormWidget,
 	type FormWidgetSettings,
+	type RevisionDraft,
 } from "./base/formWidget.ts";
 
 interface OriginalSubmissionFields
@@ -102,12 +108,49 @@ export class TaskForm extends FormWidget {
 	}
 
 	get historyFillEnabled() {
-		return Boolean(
-			!this.revisionPreview &&
-				!this.readonly &&
-				this.hasHistory &&
-				this.historyFillRoute,
-		);
+		return Boolean(!this.readonly && this.hasHistory && this.historyFillRoute);
+	}
+
+	extractCurrentNonSchemaFields(): Record<string, string[]> {
+		const fields: Record<string, string[]> = {};
+		const data = this.formData;
+		const formGeneration = data.getAll("form-generation").map(String);
+		if (formGeneration.length > 0) {
+			fields["form-generation"] = formGeneration;
+		} else if (this.target?.dataset?.formGeneration !== undefined) {
+			fields["form-generation"] = [this.target.dataset.formGeneration];
+		}
+		const completionSubmission = data
+			.getAll("completion_submission")
+			.map(String)
+			.filter(Boolean);
+		if (completionSubmission.length > 0) {
+			fields.completion_submission = completionSubmission;
+		}
+		return fields;
+	}
+
+	extractRemoteFields(
+		responseTarget: HTMLElement,
+		response?: FormRevisionResponse,
+	): Record<string, string[]> {
+		const generation =
+			response &&
+			Object.hasOwn(response, "generation") &&
+			response.generation !== null &&
+			response.generation !== undefined
+				? String(response.generation)
+				: responseTarget.dataset?.formGeneration;
+		return generation !== undefined ? { "form-generation": [generation] } : {};
+	}
+
+	projectLocalFields(
+		remoteFields: Record<string, string[]>,
+		draft: RevisionDraft,
+	): Record<string, string[]> {
+		return overlayDraftFields(remoteFields, draft, {
+			allowKeys: new Set(["completion_submission"]),
+		});
 	}
 
 	get hasHistory() {

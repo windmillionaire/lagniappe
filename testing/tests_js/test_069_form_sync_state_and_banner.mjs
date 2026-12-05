@@ -110,6 +110,17 @@ test("test_derive_banner_preserves_reset_and_whole_review_labels_with_form_state
 	assert.deepEqual(wholeBanner.messages, [
 		"The saved form changed while this update was queued.",
 	]);
+
+	const schemaState = createFormSyncState();
+	schemaState.reviewState = { revision: "r1", reviews: [] };
+	schemaState.remoteConflict = conflictSlice("review", {
+		schemaChanged: true,
+		message: "This form's fields have changed.",
+	});
+	const schemaBanner = deriveBanner(schemaState);
+	assert.equal(schemaBanner.primaryAction?.mode, "review");
+	assert.equal(schemaBanner.primaryAction?.label, "Review values");
+	assert.deepEqual(schemaBanner.messages, ["This form's fields have changed."]);
 });
 
 test("test_derive_banner_distinguishes_form_change_and_autofill_lifecycle_states", () => {
@@ -373,6 +384,8 @@ test("test_passive_migration_notice_does_not_trip_form_widget_or_component_prote
 	]);
 	const component = Object.create(ViewComponent.prototype);
 	component.active = null;
+	component.elt = document.body;
+	component.view = { readonly: false };
 	component._protectionGuards = new Set();
 
 	const widget = new FormWidget({

@@ -12,7 +12,6 @@ type MigrationNoticeWidget = {
 		| null;
 	component?: { kind?: string | null } | null;
 	kind?: string | null;
-	revisionPreview?: boolean;
 	syncState?: FormSyncState;
 	_migrationNotice?: { destroy(): void } | null;
 };
@@ -40,8 +39,7 @@ export function installMigrationNotice(
 	}: { target?: HTMLElement | null; attach?: boolean } = {},
 ): { destroy(): void } | null {
 	if (attach) widget._migrationNotice?.destroy();
-	if (!target || widget.revisionPreview || target.dataset.completed === "true")
-		return null;
+	if (!target || target.dataset.completed === "true") return null;
 	const values = readMigrationValues(target, widget);
 	if (!values.length) return null;
 	let trigger = target.querySelector<HTMLButtonElement>(

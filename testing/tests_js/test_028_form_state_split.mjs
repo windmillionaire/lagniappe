@@ -38,7 +38,7 @@ async function loadOfflineQueue({
 	});
 }
 
-async function loadEditOwners({ loadRevisionPreview, request = {} } = {}) {
+async function loadEditOwners({ request = {} } = {}) {
 	const { EditReconciler } = await esmock.strict(
 		"../../src/script/forms/revisions/reconciler.ts",
 		{
@@ -60,7 +60,6 @@ async function loadEditOwners({ loadRevisionPreview, request = {} } = {}) {
 				FormRevisionModal: class {},
 				WholeFormRevisionModal: class {},
 			},
-			"../../src/script/forms/revisions/preview.ts": { loadRevisionPreview },
 		},
 	);
 	const { EditWatcher } = await esmock.strict(
@@ -644,7 +643,9 @@ test("test_edit_watcher_separates_schema_and_renderer_value_changes", async (t) 
 		form: { renderer: {}, _queued: false },
 		revisionBaseline: "baseline",
 		revisionSnapshot: () => "local-current",
-		revisionCanReset: () => true,
+		canApplyRevision: () => true,
+		extractRemoteSnapshot: (response) => response.snapshot,
+		projectLocalSnapshot: (_response, local) => local.response.snapshot,
 		buildLocalRevision(response) {
 			const submission = structuredClone(response.submission);
 			const latestIds = new Set(response.schema.map(({ id }) => id));
@@ -671,15 +672,7 @@ test("test_edit_watcher_separates_schema_and_renderer_value_changes", async (t) 
 		commitRevisionBaseline() {},
 		async applyRevision() {},
 	});
-	const { EditWatcher } = await loadEditOwners({
-		loadRevisionPreview(_widget, response) {
-			return {
-				name: "PageInfo",
-				revisionSnapshot: () => response.snapshot,
-				destroy() {},
-			};
-		},
-	});
+	const { EditWatcher } = await loadEditOwners();
 	const watcher = new EditWatcher({
 		addFlash() {},
 		components: {},
@@ -838,9 +831,7 @@ test("test_edit_watcher_reconciles_independent_field_selections", async (t) => {
 		closest: (selector) => (selector === "form[data-widget]" ? form : null),
 	};
 	widget.target = { querySelector: () => marker };
-	const { EditWatcher } = await loadEditOwners({
-		loadRevisionPreview() {},
-	});
+	const { EditWatcher } = await loadEditOwners();
 	const watcher = new EditWatcher({
 		components: {},
 		elt: { addEventListener() {}, querySelectorAll: () => [] },
@@ -895,7 +886,7 @@ test("test_edit_watcher_restores_active_autofill_without_form_sync", async (t) =
 			return Promise.resolve(operations);
 		},
 	};
-	const { EditWatcher } = await loadEditOwners({ loadRevisionPreview() {} });
+	const { EditWatcher } = await loadEditOwners();
 	const watcher = new EditWatcher(view);
 	await watcher._lockEntity(
 		{ markers: new Set([marker]) },
@@ -948,7 +939,9 @@ test("test_owned_deferred_completion_replaces_clean_active_form", async (t) => {
 			visible: true,
 			form: { _queued: false },
 			revisionBaseline: "local",
-			revisionCanReset: () => true,
+			canApplyRevision: () => true,
+			extractRemoteSnapshot: (response) => response.snapshot,
+			projectLocalSnapshot: (_response, local) => local.response.snapshot,
 			revisionSnapshot: () => "local",
 			buildLocalRevision: (response) => ({
 				response: { ...response, snapshot: "local" },
@@ -985,12 +978,6 @@ test("test_owned_deferred_completion_replaces_clean_active_form", async (t) => {
 		return { marker, widget };
 	}
 	const { EditWatcher } = await loadEditOwners({
-		loadRevisionPreview(_widget, response) {
-			return {
-				revisionSnapshot: () => response.snapshot,
-				destroy() {},
-			};
-		},
 		request: {
 			async get() {
 				return { ok: true, snapshot: "saved" };

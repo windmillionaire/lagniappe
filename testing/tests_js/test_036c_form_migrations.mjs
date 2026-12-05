@@ -536,12 +536,6 @@ test("test_projected_matching_values_do_not_discard_incompatible_drafts", async 
 	const { EditReconciler } = await esmock.strict(
 		"../../src/script/forms/revisions/reconciler.ts",
 		{
-			"../../src/script/forms/revisions/preview.ts": {
-				loadRevisionPreview: async (_widget, response) => ({
-					revisionSnapshot: () => JSON.stringify(response.submission),
-					destroy() {},
-				}),
-			},
 			"../../src/script/shared/transitions.ts": {
 				withTransition: async (commit) => commit(),
 			},
@@ -590,7 +584,11 @@ test("test_projected_matching_values_do_not_discard_incompatible_drafts", async 
 			widget.component = { active: widget };
 			widget._revisionBaseline = "baseline";
 			widget.revisionSnapshot = () => JSON.stringify(local);
-			widget.revisionCanReset = () => true;
+			widget.canApplyRevision = () => true;
+			widget.extractRemoteSnapshot = (response) =>
+				JSON.stringify(response.submission);
+			widget.projectLocalSnapshot = (_response, projected) =>
+				JSON.stringify(projected.response.submission);
 			widget.captureFormState = () => ({ renderer_submission: local });
 			widget._applyQueuedFields = () => {};
 			widget.prepareRevision = async (result) => () => {

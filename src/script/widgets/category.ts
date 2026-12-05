@@ -2,6 +2,7 @@ import { InputElement } from "../elements/input.ts";
 import { sections } from "../elements/sections.ts";
 import { SectionToggle } from "../elements/sectionToggle.ts";
 import { TextareaElement } from "../elements/textarea.ts";
+import { extractPreloadIds } from "../forms/stateSnapshot.ts";
 import { FormWidget, type FormWidgetSettings } from "./base/formWidget.ts";
 
 class CategoryForm extends FormWidget {
@@ -89,6 +90,26 @@ export class CategoryInfo extends CategoryForm {
 
 	get html() {
 		return [this.nameElement, this.descriptionElement, this.formSelectElement];
+	}
+
+	extractRemoteFields(target: HTMLElement): Record<string, string[]> {
+		const fields: Record<string, string[]> = {
+			name: [target.dataset.name || ""],
+			description: [target.dataset.description || ""],
+		};
+		const formEl = target.querySelector<HTMLElement>(
+			'[data-action="select-form"]',
+		);
+		if (
+			formEl &&
+			(this.readonly ||
+				(!(formEl as HTMLButtonElement).disabled &&
+					formEl.dataset.readonly !== "true"))
+		) {
+			const formIds = extractPreloadIds(formEl);
+			if (formIds.length) fields.form = formIds;
+		}
+		return fields;
 	}
 
 	onAfterMountCommit() {

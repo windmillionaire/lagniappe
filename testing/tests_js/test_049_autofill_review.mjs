@@ -579,16 +579,8 @@ test("test_stale_update_review_fetches_latest_values_before_opening", async (t) 
 
 test("test_active_autofill_completion_stages_review_even_when_values_match", async (t) => {
 	createBrowser(t, { html: formHTML });
-	const { EditReconciler } = await esmock.strict(
-		"../../src/script/forms/revisions/reconciler.ts",
-		{
-			"../../src/script/forms/revisions/preview.ts": {
-				loadRevisionPreview: async () => ({
-					revisionSnapshot: () => "unchanged",
-					destroy() {},
-				}),
-			},
-		},
+	const { EditReconciler } = await import(
+		"../../src/script/forms/revisions/reconciler.ts"
 	);
 	const widget = widgetFixture();
 	widget.unsavedState = false;
@@ -599,7 +591,9 @@ test("test_active_autofill_completion_stages_review_even_when_values_match", asy
 	widget.submission = { title: "Saved" };
 	widget.revisionBaseline = "unchanged";
 	widget.revisionSnapshot = () => "unchanged";
-	widget.revisionCanReset = () => true;
+	widget.canApplyRevision = () => true;
+	widget.extractRemoteSnapshot = () => "unchanged";
+	widget.projectLocalSnapshot = () => "unchanged";
 	widget.buildLocalRevision = (response) => ({ response });
 	widget.prepareRevision = () =>
 		assert.fail("A viewed form must not be replaced by completion");
@@ -635,16 +629,8 @@ test("test_active_autofill_completion_stages_review_even_when_values_match", asy
 
 test("test_remote_form_status_registers_operation_without_regressing_completion", async (t) => {
 	createBrowser(t, { html: formHTML });
-	const { EditReconciler } = await esmock.strict(
-		"../../src/script/forms/revisions/reconciler.ts",
-		{
-			"../../src/script/forms/revisions/preview.ts": {
-				loadRevisionPreview: async () => ({
-					revisionSnapshot: () => "saved form",
-					destroy() {},
-				}),
-			},
-		},
+	const { EditReconciler } = await import(
+		"../../src/script/forms/revisions/reconciler.ts"
 	);
 	const { FormWidget } = await import(
 		"../../src/script/widgets/base/formWidget.ts"
@@ -653,7 +639,9 @@ test("test_remote_form_status_registers_operation_without_regressing_completion"
 	widget.schema = [];
 	widget.submission = {};
 	widget.revisionBaseline = "saved form";
-	widget.revisionCanReset = () => true;
+	widget.canApplyRevision = () => true;
+	widget.extractRemoteSnapshot = () => "saved form";
+	widget.projectLocalSnapshot = () => "saved form";
 	widget.lockDeferredOperation = FormWidget.prototype.lockDeferredOperation;
 	const tracked = [];
 	const operations = {
@@ -746,21 +734,20 @@ test("test_prestart_conflict_chooser_says_autofill_did_not_start", async (t) => 
 					}
 				},
 			},
-			"../../src/script/forms/revisions/preview.ts": {
-				loadRevisionPreview: async (_widget, response) => ({
-					form: {
-						renderer: {
-							elements: new Map(
-								response.schema.map((schema) => {
-									const elt = document.createElement("p");
-									elt.textContent = response.submission[schema.id];
-									return [schema.id, { schema, elt }];
-								}),
-							),
-						},
-					},
-					destroy() {},
-				}),
+			"../../src/script/forms/renderer.ts": {
+				FormRenderer: class {
+					constructor({ schema, submission }) {
+						this.elements = new Map(
+							schema.map((field) => {
+								const elt = document.createElement("p");
+								elt.textContent = submission[field.id];
+								return [field.id, { schema: field, elt }];
+							}),
+						);
+					}
+					async render() {}
+					destroy() {}
+				},
 			},
 		},
 	);
@@ -814,23 +801,20 @@ test("test_review_modal_keeps_incompatible_old_values_and_selects_ai_collection"
 					async remove() {}
 				},
 			},
-			"../../src/script/forms/revisions/preview.ts": {
-				loadRevisionPreview: async (_widget, response) => ({
-					form: {
-						renderer: {
-							elements: new Map(
-								response.schema.map((schema) => {
-									const elt = document.createElement("p");
-									elt.textContent = JSON.stringify(
-										response.submission[schema.id],
-									);
-									return [schema.id, { schema, elt }];
-								}),
-							),
-						},
-					},
-					destroy() {},
-				}),
+			"../../src/script/forms/renderer.ts": {
+				FormRenderer: class {
+					constructor({ schema, submission }) {
+						this.elements = new Map(
+							schema.map((field) => {
+								const elt = document.createElement("p");
+								elt.textContent = JSON.stringify(submission[field.id]);
+								return [field.id, { schema: field, elt }];
+							}),
+						);
+					}
+					async render() {}
+					destroy() {}
+				},
 			},
 		},
 	);
@@ -976,21 +960,20 @@ test("test_review_modal_shows_applied_autofill_changes_without_duplicate_saved_v
 					}
 				},
 			},
-			"../../src/script/forms/revisions/preview.ts": {
-				loadRevisionPreview: async (_widget, response) => ({
-					form: {
-						renderer: {
-							elements: new Map(
-								response.schema.map((field) => {
-									const elt = document.createElement("p");
-									elt.textContent = String(response.submission[field.id] ?? "");
-									return [field.id, { schema: field, elt }];
-								}),
-							),
-						},
-					},
-					destroy() {},
-				}),
+			"../../src/script/forms/renderer.ts": {
+				FormRenderer: class {
+					constructor({ schema: previewSchema, submission }) {
+						this.elements = new Map(
+							previewSchema.map((field) => {
+								const elt = document.createElement("p");
+								elt.textContent = String(submission[field.id] ?? "");
+								return [field.id, { schema: field, elt }];
+							}),
+						);
+					}
+					async render() {}
+					destroy() {}
+				},
 			},
 		},
 	);
@@ -1118,21 +1101,20 @@ test("test_review_modal_prefers_ai_unless_saved_value_changed_after_launch", asy
 					}
 				},
 			},
-			"../../src/script/forms/revisions/preview.ts": {
-				loadRevisionPreview: async (_widget, response) => ({
-					form: {
-						renderer: {
-							elements: new Map(
-								schema.map((field) => {
-									const elt = document.createElement("p");
-									elt.textContent = response.submission[field.id] ?? "";
-									return [field.id, { schema: field, elt }];
-								}),
-							),
-						},
-					},
-					destroy() {},
-				}),
+			"../../src/script/forms/renderer.ts": {
+				FormRenderer: class {
+					constructor({ schema: previewSchema, submission }) {
+						this.elements = new Map(
+							previewSchema.map((field) => {
+								const elt = document.createElement("p");
+								elt.textContent = submission[field.id] ?? "";
+								return [field.id, { schema: field, elt }];
+							}),
+						);
+					}
+					async render() {}
+					destroy() {}
+				},
 			},
 		},
 	);
@@ -1270,21 +1252,20 @@ test("test_review_modal_deduplicates_unchanged_ai_context_after_concurrent_save"
 					}
 				},
 			},
-			"../../src/script/forms/revisions/preview.ts": {
-				loadRevisionPreview: async (_widget, response) => ({
-					form: {
-						renderer: {
-							elements: new Map(
-								schema.map((field) => {
-									const elt = document.createElement("p");
-									elt.textContent = String(response.submission[field.id] ?? "");
-									return [field.id, { schema: field, elt }];
-								}),
-							),
-						},
-					},
-					destroy() {},
-				}),
+			"../../src/script/forms/renderer.ts": {
+				FormRenderer: class {
+					constructor({ schema: previewSchema, submission }) {
+						this.elements = new Map(
+							previewSchema.map((field) => {
+								const elt = document.createElement("p");
+								elt.textContent = String(submission[field.id] ?? "");
+								return [field.id, { schema: field, elt }];
+							}),
+						);
+					}
+					async render() {}
+					destroy() {}
+				},
 			},
 		},
 	);
@@ -1392,21 +1373,20 @@ test("test_review_modal_explains_when_autofill_suggested_no_new_values", async (
 					}
 				},
 			},
-			"../../src/script/forms/revisions/preview.ts": {
-				loadRevisionPreview: async (_widget, response) => ({
-					form: {
-						renderer: {
-							elements: new Map(
-								schema.map((field) => {
-									const elt = document.createElement("p");
-									elt.textContent = response.submission[field.id] ?? "";
-									return [field.id, { schema: field, elt }];
-								}),
-							),
-						},
-					},
-					destroy() {},
-				}),
+			"../../src/script/forms/renderer.ts": {
+				FormRenderer: class {
+					constructor({ schema: previewSchema, submission }) {
+						this.elements = new Map(
+							previewSchema.map((field) => {
+								const elt = document.createElement("p");
+								elt.textContent = submission[field.id] ?? "";
+								return [field.id, { schema: field, elt }];
+							}),
+						);
+					}
+					async render() {}
+					destroy() {}
+				},
 			},
 		},
 	);
@@ -1473,66 +1453,11 @@ test("test_review_modal_explains_when_autofill_suggested_no_new_values", async (
 	);
 });
 
-test("test_revision_preview_renders_once_and_modal_prefilters_differing_fields", async (t) => {
+test("test_revision_modal_uses_standalone_readonly_renderer_and_prefilters_differing_fields", async (t) => {
 	createBrowser(t, { html: `${formHTML}<div id="modal"></div>` });
-	const initCalls = [];
-	const { loadRevisionPreview } = await esmock.strict(
-		"../../src/script/forms/revisions/preview.ts",
-		{
-			"../../src/script/widgets/loader.ts": {
-				async loadWidget(component, name, extra) {
-					const target = component.elt.querySelector(`[data-widget='${name}']`);
-					assert.equal(target.hasAttribute("lp-load"), true);
-					assert.equal(target.hasAttribute("loaded"), false);
-					assert.equal(target.children.length, 0);
-					const widget = {
-						name,
-						target,
-						...extra,
-						async updated(response) {
-							initCalls.push([
-								"updated",
-								response.html.querySelector(`[data-widget='${name}']`)?.children
-									.length,
-							]);
-						},
-						async prereconcile() {
-							initCalls.push(["prereconcile"]);
-						},
-						postreconcile() {
-							initCalls.push(["postreconcile"]);
-						},
-						destroy() {
-							initCalls.push(["destroy"]);
-						},
-					};
-					return widget;
-				},
-			},
-		},
-	);
-	const doc = new DOMParser().parseFromString(
-		'<div id="outer"><form data-widget="PageInfo" loaded data-kind="page"><p>Body</p></form></div>',
-		"text/html",
-	);
-	let docCloned = false;
-	doc.cloneNode = () => {
-		docCloned = true;
-		throw new Error("should not clone full Document");
-	};
-	const preview = await loadRevisionPreview(
-		{ key: "p1", kind: "page", name: "PageInfo", readonly: false },
-		{ html: doc, schema: [], submission: {} },
-	);
-	assert.ok(preview);
-	assert.equal(docCloned, false);
-	assert.deepEqual(initCalls, [
-		["updated", 1],
-		["prereconcile"],
-		["postreconcile"],
-	]);
-
+	const rendererInstances = [];
 	const previewSchemas = [];
+	let failRender = false;
 	const fullSchema = [
 		{ id: "unchanged", type: "input", input: "text", title: "Unchanged" },
 		{ id: "trigger", type: "checkbox", title: "Trigger" },
@@ -1547,30 +1472,37 @@ test("test_revision_preview_renders_once_and_modal_prefilters_differing_fields",
 	const { FormRevisionModal } = await esmock.strict(
 		"../../src/script/forms/revisions/modals.ts",
 		{
-			"../../src/script/forms/revisions/preview.ts": {
-				loadRevisionPreview: async (_widget, response) => {
-					previewSchemas.push(response.schema.map((field) => field.id));
-					return {
-						form: {
-							renderer: {
-								elements: new Map(
-									response.schema.map((field) => {
-										const elt = document.createElement("p");
-										elt.textContent = String(
-											response.submission[field.id] ?? "",
-										);
-										return [field.id, { schema: field, elt }];
-									}),
-								),
-							},
-						},
-						destroy() {},
-					};
+			"../../src/script/forms/renderer.ts": {
+				FormRenderer: class {
+					constructor(options) {
+						this.options = options;
+						this.rendered = 0;
+						this.destroyed = 0;
+						rendererInstances.push(this);
+						previewSchemas.push(options.schema.map((field) => field.id));
+						this.elements = new Map(
+							options.schema.map((field) => {
+								const elt = document.createElement("p");
+								elt.textContent = String(options.submission[field.id] ?? "");
+								return [field.id, { schema: field, elt }];
+							}),
+						);
+					}
+					async render() {
+						this.rendered += 1;
+						if (failRender) throw new Error("render failed");
+					}
+					destroy() {
+						this.destroyed += 1;
+					}
 				},
 			},
 		},
 	);
 	const widget = widgetFixture();
+	widget.key = "p1";
+	widget.kind = "page";
+	widget.htmlFields = { changed: "<p>Rendered</p>" };
 	widget.schema = fullSchema;
 	widget.revisionSnapshot = () => "local";
 	widget.buildLocalRevision = (response) => ({ response });
@@ -1594,11 +1526,39 @@ test("test_revision_preview_renders_once_and_modal_prefilters_differing_fields",
 		diffs.map((item) => item.id),
 		["changed"],
 	);
-	// Only the differing field and its visibility trigger were sent to loadRevisionPreview.
+	// Only the differing field and its visibility trigger were sent to FormRenderer.
 	assert.deepEqual(previewSchemas, [
 		["trigger", "changed"],
 		["trigger", "changed"],
 	]);
+	assert.equal(rendererInstances.length, 2);
+	for (const instance of rendererInstances) {
+		assert.equal(instance.options.readonly, true);
+		assert.equal(instance.options.showEmptyFields, false);
+		assert.equal(instance.options.key, "p1");
+		assert.equal(instance.options.kind, "page");
+		assert.equal(instance.options.htmlFields, widget.htmlFields);
+		assert.equal(instance.options.target.isConnected, false);
+		assert.equal(instance.options.target.dataset.kind, "page");
+		assert.equal(instance.rendered, 1);
+		assert.equal(instance.destroyed, 1);
+	}
+	assert.deepEqual(
+		diffs[0].choices.map((choice) => choice.value.textContent),
+		["local", "server"],
+	);
+
+	// Failing renders must also destroy their temporary FormRenderer instances.
+	rendererInstances.length = 0;
+	failRender = true;
+	await assert.rejects(
+		() => modal._differences({ submission: {} }),
+		/render failed/,
+	);
+	assert.equal(rendererInstances.length, 2);
+	for (const instance of rendererInstances) {
+		assert.equal(instance.destroyed, 1);
+	}
 });
 
 test("test_review_bar_keeps_loading_visible_when_refining_autofill_only_review", async (t) => {

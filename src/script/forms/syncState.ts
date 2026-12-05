@@ -317,17 +317,7 @@ export function deriveBanner(state: FormSyncState): BannerViewModel {
 			messages.push("Autofill is complete.");
 		}
 		if (hasSchemaChanged) {
-			if (
-				!hasMigrationNotice &&
-				!reviews.length &&
-				!runningFormChange &&
-				!runningAutofill &&
-				remoteConflict?.message
-			) {
-				messages.push(remoteConflict.message);
-			} else {
-				messages.push("This form's fields have changed.");
-			}
+			messages.push("This form's fields have changed.");
 		}
 		if (reviewState.stale_autofill && !running) {
 			messages.push("Run Autofill again for new suggestions.");

@@ -20,6 +20,21 @@ export class SignatureElement extends BaseElement {
 		return this.signatureInput?.value ? this.submission : null;
 	}
 
+	get snapshotValue(): unknown {
+		const file = this.signature?.fileInput?.files?.[0];
+		if (file) {
+			return {
+				pendingFile: {
+					name: file.name,
+					size: file.size,
+					type: file.type,
+					lastModified: file.lastModified,
+				},
+			};
+		}
+		return this.signatureInput?.value ? (this.submission ?? null) : null;
+	}
+
 	changed(value: unknown) {
 		if (areEqual(this.value, value)) return false;
 		return true;

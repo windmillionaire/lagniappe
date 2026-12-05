@@ -9,6 +9,17 @@ import { compatibleField } from "../../forms/representation.ts";
 import { installReviewBar, renderBanner } from "../../forms/reviewBar.ts";
 import type { EditWatcher } from "../../forms/revisions/watcher.ts";
 import {
+	EXCLUDED_SNAPSHOT_KEYS,
+	extractNativeControls,
+	filesFromDraft,
+	normalizeFields,
+	normalizeSubmission,
+	overlayDraftFields,
+	type SnapshotFileMeta,
+	serializeCanonicalSnapshot,
+	snapshotFromFormData,
+} from "../../forms/stateSnapshot.ts";
+import {
 	createFormSyncState,
 	currentReviewOperation,
 	type FormSyncState,
@@ -90,7 +101,6 @@ export interface FormWidgetSettings
 	name: string;
 	readonly?: boolean;
 	headless?: boolean;
-	revisionPreview?: boolean;
 	historyFillEnabled?: boolean;
 	html?: (Node | string | null | false)[] | null;
 	prepend?: FormWidgetSettings["html"];
@@ -118,12 +128,21 @@ export interface LocalRevisionOptions {
 	selectedSubmission?: FormSubmission;
 }
 
-interface RevisionDraft {
+export interface RevisionDraft {
 	fields?: CapturedFormState["fields"] | null;
 	files?: Pick<CapturedFormState["files"][number], "name" | "file">[] | null;
 	form_controls?: CapturedFormState["form_controls"] | null;
 	renderer_schema?: FormSchema | null;
 	renderer_submission?: FormSubmission | null;
+}
+
+function parseDatasetJson<T>(raw: string | undefined): T | null {
+	if (!raw) return null;
+	try {
+		return JSON.parse(raw) as T;
+	} catch {
+		return null;
+	}
 }
 
 type FormCombobox = {
@@ -197,7 +216,6 @@ export class FormWidget extends Widget<
 > {
 	declare target: HTMLElement;
 	declare headless?: boolean;
-	declare revisionPreview?: boolean;
 	declare htmlFields?: FormWidgetSettings["htmlFields"];
 	declare icon?: FormWidgetSettings["icon"];
 	declare error?: FormWidgetSettings["error"];
@@ -479,47 +497,190 @@ export class FormWidget extends Widget<
 		return this.form?._subForm?.applyDirectUploads?.(data) ?? data;
 	}
 
-	get revisionEntries(): Iterable<[name: string, value: FormDataEntryValue]> {
-		return [];
-	}
-
 	get revisionBaseline() {
 		return this._revisionBaseline;
 	}
 
-	revisionSnapshot() {
-		const grouped = new Map<string, string[]>();
-		const entries = [...this.formData.entries(), ...this.revisionEntries];
-		for (const [name, rawValue] of entries) {
-			if (
-				[
-					"form-revision",
-					"reviewed-operation",
-					"used-autofill-operation",
-					"autofill-retry",
-				].includes(name)
-			)
-				continue;
-			let value = rawValue;
-			if (typeof File !== "undefined" && rawValue instanceof File) {
-				if (!rawValue.name && rawValue.size === 0) continue;
-				value = JSON.stringify({
-					name: rawValue.name,
-					size: rawValue.size,
-					type: rawValue.type,
-					lastModified: rawValue.lastModified,
-				});
-			}
-			const values = grouped.get(name) ?? [];
-			values.push(String(value));
-			grouped.set(name, values);
-		}
-
-		return JSON.stringify(
-			Array.from(grouped.entries())
-				.sort(([left], [right]) => left.localeCompare(right))
-				.map(([name, values]) => [name, values.sort()]),
+	_snapshotExcludedKeys(): ReadonlySet<string> {
+		const pickers = this.target?.querySelectorAll?.<HTMLElement>(
+			"[data-role='permission-picker'][name], [data-role='restrict-group-input'][name]",
 		);
+		if (!pickers?.length) return EXCLUDED_SNAPSHOT_KEYS;
+		const excluded = new Set(EXCLUDED_SNAPSHOT_KEYS);
+		for (const picker of pickers) {
+			const name = picker.getAttribute("name");
+			if (name) excluded.add(name);
+		}
+		return excluded;
+	}
+
+	canApplyRevision(response: FormRevisionResponse): boolean {
+		const responseTarget =
+			(response.html || null)?.querySelector?.<HTMLElement>(
+				`[data-widget='${this.name}']`,
+			) ?? null;
+		if (!responseTarget) return false;
+		if (
+			Array.isArray(this.schema) &&
+			this.schema.length > 0 &&
+			Object.hasOwn(response, "schema")
+		) {
+			return response.schema === null || Array.isArray(response.schema);
+		}
+		return true;
+	}
+
+	extractCurrentNonSchemaFields(): Record<string, string[]> {
+		const generation = this.target?.dataset?.formGeneration;
+		return generation !== undefined ? { "form-generation": [generation] } : {};
+	}
+
+	extractRemoteFields(
+		responseTarget: HTMLElement,
+		response?: FormRevisionResponse,
+	): Record<string, string[]> {
+		const fields = extractNativeControls(responseTarget, {
+			excludeKeys: EXCLUDED_SNAPSHOT_KEYS,
+		});
+		const generation =
+			response &&
+			Object.hasOwn(response, "generation") &&
+			response.generation !== null &&
+			response.generation !== undefined
+				? String(response.generation)
+				: responseTarget.dataset?.formGeneration;
+		if (generation !== undefined) {
+			fields["form-generation"] = [generation];
+		}
+		return normalizeFields(fields);
+	}
+
+	projectLocalFields(
+		remoteFields: Record<string, string[]>,
+		draft: RevisionDraft,
+		_remoteTarget: HTMLElement,
+		localTarget?: HTMLElement | null,
+	): Record<string, string[]> {
+		const excludeKeys = this._snapshotExcludedKeys();
+		const base = Array.isArray(draft.fields)
+			? {}
+			: localTarget
+				? this.extractRemoteFields(localTarget)
+				: remoteFields;
+		const projected = overlayDraftFields(base, draft, { excludeKeys });
+		if (remoteFields["form-generation"]?.length) {
+			projected["form-generation"] = [...remoteFields["form-generation"]];
+		}
+		return normalizeFields(projected, excludeKeys);
+	}
+
+	currentSnapshot(): string {
+		const rendererCapable = Boolean(
+			Array.isArray(this.schema) &&
+				this.schema.length > 0 &&
+				(this.readonly || this.form?.renderer),
+		);
+		if (this.readonly) {
+			const sourceTarget = this.initialTarget ?? this.target;
+			const submission = rendererCapable
+				? normalizeSubmission(this.schema, this.submission ?? {})
+				: null;
+			const fields = sourceTarget ? this.extractRemoteFields(sourceTarget) : {};
+			return serializeCanonicalSnapshot({ submission, fields, files: {} });
+		}
+		if (rendererCapable) {
+			const rawSubmission =
+				this.form?.renderer?._packageSnapshotSubmission?.() ??
+				this.form?.renderer?._packageSubmission?.() ??
+				this.submission ??
+				{};
+			const submission = normalizeSubmission(this.schema, rawSubmission);
+			const fields = normalizeFields(this.extractCurrentNonSchemaFields());
+			const { files } = snapshotFromFormData(this.formData, {
+				excludeKeys: this._snapshotExcludedKeys(),
+			});
+			return serializeCanonicalSnapshot({ submission, fields, files });
+		}
+		const { fields, files } = snapshotFromFormData(this.formData, {
+			excludeKeys: this._snapshotExcludedKeys(),
+		});
+		return serializeCanonicalSnapshot({ submission: null, fields, files });
+	}
+
+	revisionSnapshot(): string {
+		return this.currentSnapshot();
+	}
+
+	extractRemoteSnapshot(
+		response: FormRevisionResponse,
+		{ files = {} }: { files?: Record<string, SnapshotFileMeta[]> } = {},
+	): string | null {
+		const responseTarget =
+			(response.html || null)?.querySelector?.<HTMLElement>(
+				`[data-widget='${this.name}']`,
+			) ?? null;
+		if (!responseTarget) return null;
+		const rawSchema = Object.hasOwn(response, "schema")
+			? response.schema
+			: parseDatasetJson<FormSchema>(responseTarget.dataset?.schema);
+		const remoteSchema =
+			Array.isArray(rawSchema) && rawSchema.length > 0 ? rawSchema : null;
+		const rawSubmission = Object.hasOwn(response, "submission")
+			? response.submission
+			: parseDatasetJson<FormSubmission>(responseTarget.dataset?.submission);
+		const remoteSubmission =
+			rawSubmission &&
+			typeof rawSubmission === "object" &&
+			!Array.isArray(rawSubmission)
+				? rawSubmission
+				: {};
+		const submission = remoteSchema
+			? normalizeSubmission(remoteSchema, remoteSubmission)
+			: null;
+		const fields = normalizeFields(
+			this.extractRemoteFields(responseTarget, response),
+		);
+		return serializeCanonicalSnapshot({ submission, fields, files });
+	}
+
+	projectLocalSnapshot(
+		response: FormRevisionResponse,
+		local?: { state: RevisionDraft; response: FormRevisionResponse },
+	): string | null {
+		const responseTarget =
+			(response.html || null)?.querySelector?.<HTMLElement>(
+				`[data-widget='${this.name}']`,
+			) ?? null;
+		if (!responseTarget) return null;
+		const resolvedLocal = local ?? this.buildLocalRevision(response);
+		const localTarget =
+			(resolvedLocal.response.html || null)?.querySelector?.<HTMLElement>(
+				`[data-widget='${this.name}']`,
+			) ?? null;
+		const remoteSchema =
+			Array.isArray(resolvedLocal.response.schema) &&
+			resolvedLocal.response.schema.length > 0
+				? resolvedLocal.response.schema
+				: null;
+		const remoteFields = normalizeFields(
+			this.extractRemoteFields(responseTarget, response),
+		);
+		const fields = normalizeFields(
+			this.projectLocalFields(
+				remoteFields,
+				resolvedLocal.state,
+				responseTarget,
+				localTarget,
+			),
+		);
+		const submission = remoteSchema
+			? normalizeSubmission(
+					remoteSchema,
+					resolvedLocal.response.submission ?? {},
+				)
+			: null;
+		const files = filesFromDraft(resolvedLocal.state, EXCLUDED_SNAPSHOT_KEYS);
+		return serializeCanonicalSnapshot({ submission, fields, files });
 	}
 
 	commitRevisionBaseline({ clearUnsaved = false } = {}) {
@@ -533,10 +694,6 @@ export class FormWidget extends Widget<
 		}
 		if (clearUnsaved) this.clearUnsavedState();
 		return this._revisionBaseline;
-	}
-
-	revisionCanReset(preview: Pick<FormWidget, "name"> | null | undefined) {
-		return Boolean(preview && preview.name === this.name);
 	}
 
 	captureFormState(): CapturedFormState {
@@ -881,6 +1038,8 @@ export class FormWidget extends Widget<
 
 		const prevMount = this._mount;
 		const prevTarget = this.target;
+		const prevInitialTarget = this.initialTarget;
+		const prevForm = this.form;
 		const prevDisposables = this.disposables;
 		const prevDestroyables = this.destroyables;
 		const prevSchema = this.schema;
@@ -888,6 +1047,8 @@ export class FormWidget extends Widget<
 
 		this._mount = mount;
 		this.target = mount.target;
+		this.initialTarget = mount.initialTarget;
+		this.form = mount.form;
 		this.disposables = mount.disposables;
 		this.destroyables = mount.destroyables;
 		this.schema = mount.schema;
@@ -897,6 +1058,8 @@ export class FormWidget extends Widget<
 		} finally {
 			this._mount = prevMount;
 			this.target = prevTarget;
+			this.initialTarget = prevInitialTarget;
+			this.form = prevForm;
 			this.disposables = prevDisposables;
 			this.destroyables = prevDestroyables;
 			this.schema = prevSchema;
@@ -1388,7 +1551,6 @@ export class FormWidget extends Widget<
 	}
 
 	setEntityMetadata() {
-		if (this.revisionPreview) return;
 		const pageTitle = document.querySelector(
 			"[data-nav='view'] [data-role='title']",
 		);

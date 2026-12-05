@@ -38,7 +38,6 @@ import {
 	type RemoteConflictSlice,
 } from "../syncState.ts";
 import { FormRevisionModal, WholeFormRevisionModal } from "./modals.ts";
-import { loadRevisionPreview } from "./preview.ts";
 
 export interface MarkerRevision {
 	fingerprint: string | null;
@@ -578,18 +577,15 @@ export class EditReconciler {
 			widget._usedAutofillOperations?.clear();
 		}
 
-		const remotePreview = await loadRevisionPreview(widget, response);
-		if (!slot.lifecycle.isCurrent(activeToken)) {
-			remotePreview?.destroy?.();
-			return;
-		}
-		if (!remotePreview || !widget.revisionCanReset(remotePreview)) {
-			remotePreview?.destroy?.();
+		if (widget.canApplyRevision && !widget.canApplyRevision(response)) {
 			this.fallback(marker, null, widget);
 			return;
 		}
-		const remoteSnapshot = remotePreview.revisionSnapshot();
-		remotePreview.destroy?.();
+		const remoteSnapshot = widget.extractRemoteSnapshot?.(response) ?? null;
+		if (remoteSnapshot === null) {
+			this.fallback(marker, null, widget);
+			return;
+		}
 
 		const queued = Boolean(record || widget.form?._queued === true);
 		const unsaved = widget.unsavedState === true;
@@ -626,6 +622,7 @@ export class EditReconciler {
 			(!schemaChanged && !ownedDeferredCompletion && (active || focused));
 		if (!protectedRevision) {
 			const commitRevision = await this._prepareRevision(widget, response);
+			if (!slot.lifecycle.isCurrent(activeToken)) return;
 			await withTransition(
 				() => {
 					commitRevision();
@@ -648,18 +645,13 @@ export class EditReconciler {
 		const local = record
 			? widget.buildLocalRevision(response, record)
 			: widget.buildLocalRevision(response);
-		const localPreview = await loadRevisionPreview(widget, local.response);
-		if (!slot.lifecycle.isCurrent(activeToken)) {
-			localPreview?.destroy?.();
-			return;
-		}
-		if (!localPreview || !widget.revisionCanReset(localPreview)) {
-			localPreview?.destroy?.();
+		const localSnapshot = widget.projectLocalSnapshot
+			? widget.projectLocalSnapshot(response, local)
+			: (widget.extractRemoteSnapshot?.(local.response) ?? null);
+		if (localSnapshot === null) {
 			this.fallback(marker, null, widget);
 			return;
 		}
-		const localSnapshot = localPreview.revisionSnapshot();
-		localPreview.destroy?.();
 		const rendererValuesDiffer =
 			rendererCapable && this._rendererValuesDiffer(response, local.response);
 		const incompatible = incompatibleSchema(
@@ -676,8 +668,12 @@ export class EditReconciler {
 			(localSnapshot === remoteSnapshot ||
 				(!record && current === remoteSnapshot))
 		) {
-			if (record) await this.view.offlineQueue?.cancel(record.id);
+			if (record) {
+				await this.view.offlineQueue?.cancel(record.id);
+				if (!slot.lifecycle.isCurrent(activeToken)) return;
+			}
 			const commitRevision = await this._prepareRevision(widget, response);
+			if (!slot.lifecycle.isCurrent(activeToken)) return;
 			await withTransition(
 				() => {
 					commitRevision();
@@ -718,7 +714,7 @@ export class EditReconciler {
 					schemaChanged,
 					autofillOnly,
 					message: schemaChanged
-						? "The form fields and saved values changed elsewhere."
+						? "This form's fields have changed."
 						: "Another user has edited this form.",
 				},
 				{ flash: true },
@@ -734,6 +730,7 @@ export class EditReconciler {
 					remoteSnapshot,
 				},
 			);
+			if (!slot.lifecycle.isCurrent(activeToken)) return;
 			await withTransition(
 				() => {
 					commitRevision();
@@ -744,12 +741,14 @@ export class EditReconciler {
 				},
 				{ label: "edit-reconcile:rebase-schema" },
 			);
+			if (!slot.lifecycle.isCurrent(activeToken)) return;
 			if (record) {
 				const rebased = await this.view.offlineQueue?.rebaseSubmit(
 					record,
 					widget,
 					{ fingerprint, modified },
 				);
+				if (!slot.lifecycle.isCurrent(activeToken)) return;
 				if (rebased) await this.view.offlineQueue?.replay();
 			}
 			return;
@@ -763,6 +762,7 @@ export class EditReconciler {
 					remoteSnapshot,
 				},
 			);
+			if (!slot.lifecycle.isCurrent(activeToken)) return;
 			await withTransition(
 				() => {
 					commitRevision();
@@ -773,12 +773,14 @@ export class EditReconciler {
 				},
 				{ label: "edit-reconcile:rebase-values" },
 			);
+			if (!slot.lifecycle.isCurrent(activeToken)) return;
 			if (record) {
 				const rebased = await this.view.offlineQueue?.rebaseSubmit(
 					record,
 					widget,
 					{ fingerprint, modified },
 				);
+				if (!slot.lifecycle.isCurrent(activeToken)) return;
 				if (rebased) await this.view.offlineQueue?.replay();
 			}
 			return;

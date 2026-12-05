@@ -1,6 +1,10 @@
 import { InputElement } from "../elements/input.ts";
 import { RadioElement } from "../elements/radio.ts";
 import { SectionToggle } from "../elements/sectionToggle.ts";
+import {
+	extractNativeControls,
+	extractPreloadIds,
+} from "../forms/stateSnapshot.ts";
 import { captureError, Modal, request } from "../shared/index.ts";
 import {
 	FormWidget,
@@ -86,7 +90,6 @@ export class UserSettings extends FormWidget {
 	}
 
 	_initApiKey(mount: MountedFormState | undefined = this._mount) {
-		if (this.revisionPreview) return;
 		const target = mount?.target ?? this.target;
 		const section = target.querySelector("[data-role='api-key-settings']");
 		const route = target.dataset.apiKeyRoute;
@@ -548,6 +551,82 @@ export class UserSettings extends FormWidget {
 			data.set("remove-user", "true");
 		data.set("role", "user-settings");
 		return data;
+	}
+
+	extractRemoteFields(target: HTMLElement): Record<string, string[]> {
+		const native = extractNativeControls(target);
+		const fields: Record<string, string[]> = { role: ["user-settings"] };
+		for (const key of ["restrictions", "admin", "group-key"]) {
+			if (native[key]?.length) fields[key] = native[key];
+		}
+		const card = target.querySelector("[data-role='user-card']");
+		const nameValue = target.dataset.name || "";
+		if (nameValue) fields.name = [nameValue];
+		const email = card?.querySelector<HTMLInputElement>("[name='email']");
+		if (email && !email.disabled) fields.email = [email.value];
+		if (target.dataset.canEditAi === "true") {
+			fields.ai_access = [target.dataset.aiAccess || "NONE"];
+		}
+		if (target.dataset.canEditNotificationEmail === "true") {
+			fields.notification_email_mode = [
+				target.dataset.notificationEmailMode || "DAILY",
+			];
+		}
+		if (target.dataset.canEditAutoExecute === "true") {
+			const toggle = card?.querySelector<HTMLInputElement>(
+				"[name='allow_auto_execute']",
+			);
+			if (toggle) {
+				fields.allow_auto_execute = [toggle.checked ? "true" : "false"];
+			}
+		}
+		if (target.dataset.canEditPublicEmail === "true") {
+			const toggle = card?.querySelector<HTMLInputElement>(
+				"[name='allow_site_email']",
+			);
+			if (toggle) {
+				fields.allow_site_email = [toggle.checked ? "true" : "false"];
+			}
+		}
+		if (target.dataset.canEditGroups === "true") {
+			const groupRoot = target.querySelector<HTMLElement>(
+				"[data-role='user-groups'] [lp-select]",
+			);
+			const groupInput = target.querySelector(
+				"[data-role='user-groups'] [name='group']",
+			);
+			if (groupInput && groupRoot) {
+				const ids = extractPreloadIds(groupRoot);
+				if (ids.length) fields.group = ids;
+			}
+		}
+		const pageRoot = target.querySelector<HTMLElement>(
+			"[data-role='page-select']",
+		);
+		const pageInput = target.querySelector(
+			"[data-role='page-select'] [name='reassign-page']",
+		);
+		if (pageInput && pageRoot) {
+			const ids = extractPreloadIds(pageRoot);
+			if (ids.length) fields["reassign-page"] = ids;
+		}
+		if (target.dataset.canEditOwnerInbound === "true") {
+			for (const name of [
+				"allow_messages_and_mentions",
+				"allow_task_assignments",
+			]) {
+				const toggle = card?.querySelector<HTMLInputElement>(
+					`[name='${name}']`,
+				);
+				if (toggle) fields[name] = [toggle.checked ? "true" : "false"];
+			}
+		}
+		if (
+			card?.querySelector<HTMLInputElement>("[name='remove-user']")?.checked
+		) {
+			fields["remove-user"] = ["true"];
+		}
+		return fields;
 	}
 
 	onAfterMountCommit() {
