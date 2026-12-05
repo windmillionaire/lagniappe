@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import base64
+import binascii
 from datetime import UTC, date, datetime, timedelta
+import hashlib
+import json
 from typing import TYPE_CHECKING, cast
 
 from google.genai import types
 
 from lagniappe.core.definitions import Action, Fetch
 from lagniappe.core.entities import Entities
+from lagniappe.core.tools.ai.references import hash_reference
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.dates import user_timezone
 
@@ -35,7 +40,8 @@ GET_MY_TASKS = types.FunctionDeclaration(
         "workload summaries. Supports scopes: 'overdue' (strictly before today in the "
         "user's timezone), 'due_today' (due today), 'due_soon' (overdue plus tasks due "
         "within days_ahead), and 'all_open' (all incomplete tasks). Defaults to tasks "
-        "assigned to the current user (assigned_only=true)."
+        "assigned to the current user (assigned_only=true). Follow next_cursor while "
+        "has_more is true to retrieve all matching tasks."
     ),
     parameters=types.Schema.model_validate(
         {
@@ -66,7 +72,14 @@ GET_MY_TASKS = types.FunctionDeclaration(
                 },
                 "limit": {
                     "type": "integer",
-                    "description": "Maximum tasks to return (1 to 50, default 30).",
+                    "description": "Maximum tasks to return per page (1 to 50, default 30).",
+                },
+                "cursor": {
+                    "type": "string",
+                    "description": (
+                        "Opaque next_cursor from a previous get_my_tasks response. "
+                        "Omit on the first call; restart without it if stale."
+                    ),
                 },
             },
         }
@@ -93,25 +106,29 @@ def _due_local_date(value: object, tz) -> date | None:
     return None
 
 
-def _task_entry(task: Task, today_local: date, tz) -> dict[str, object]:
+def _task_entry(task: Task, user: User, today_local: date, tz) -> dict[str, object]:
     due_local = _due_local_date(task.due_date, tz)
     overdue = bool(due_local and due_local < today_local)
     days_overdue = (today_local - due_local).days if overdue and due_local else 0
     page = task.page if task.properties.page.is_set else None
     project = task.project if task.properties.project.is_set else None
     entry: dict[str, object] = {
-        "hash": task.hash,
+        "hash": hash_reference(task),
         "name": task.name,
         "due_date": due_local.isoformat() if due_local else None,
         "overdue": overdue,
         "days_overdue": days_overdue,
-        "url": task.url,
+        "url": task._ai_url(),
     }
-    if page is not None:
-        entry["page"] = {"hash": page.hash, "name": page.name, "kind": "page"}
-    if project is not None:
+    if page is not None and page.allowed(Action.VIEW, user=user):
+        entry["page"] = {
+            "hash": hash_reference(page),
+            "name": page.name,
+            "kind": "page",
+        }
+    if project is not None and project.allowed(Action.VIEW, user=user):
         entry["project"] = {
-            "hash": project.hash,
+            "hash": hash_reference(project),
             "name": project.name,
             "kind": "project",
         }
@@ -122,6 +139,14 @@ def execute_get_my_tasks(
     args: Mapping[str, object], user: User
 ) -> Mapping[str, object]:
     """Return permission-filtered open tasks for the user across the workspace."""
+    cursor = args.get("cursor")
+    if cursor is not None and (
+        not isinstance(cursor, str) or not cursor or len(cursor) > 512
+    ):
+        return {
+            "error": "Invalid task cursor. Restart get_my_tasks without a cursor."
+        }
+
     scope = str(args.get("scope") or "due_soon").strip().casefold()
     if scope not in MY_TASKS_SCOPES:
         scope = "due_soon"
@@ -137,12 +162,14 @@ def execute_get_my_tasks(
 
     hashes = user.properties.restrictions.task
     viewer_page: Page | None = user.page
-    assigned_target = viewer_page if assigned_only else None
+    query_hashes = [] if assigned_only else hashes
 
-    if scope == "all_open":
+    if assigned_only and viewer_page is None:
+        raw_tasks = []
+    elif scope == "all_open":
         raw_tasks = database_get.open_assigned_tasks(
-            hashes=hashes,
-            assigned_to=assigned_target,
+            hashes=query_hashes,
+            assigned_to=viewer_page,
         )
     else:
         # Query with a 1-day UTC buffer on the upper bound, then filter precisely
@@ -150,15 +177,15 @@ def execute_get_my_tasks(
         buffer_days = days_ahead + 2 if scope == "due_soon" else 2
         cutoff = now_utc + timedelta(days=buffer_days)
         raw_tasks = database_get.due_tasks(
-            hashes=hashes,
-            assigned_to=assigned_target,
+            hashes=query_hashes,
+            assigned_to=viewer_page,
             before=cutoff,
         )
 
-    # Include personal Page open tasks when assigned_only is true, since personal
-    # tasks may not explicitly set assigned_to.
+    # Include personal Page open tasks, since personal tasks may not explicitly
+    # set assigned_to and restricted users without group hashes can still view them.
     seen_keys = {getattr(row, "key", None) for row in raw_tasks}
-    if assigned_only and viewer_page is not None:
+    if viewer_page is not None:
         for row in database_get.page_tasks(viewer_page):
             if row.get("completed"):
                 continue
@@ -182,13 +209,23 @@ def execute_get_my_tasks(
             related_roots.append(cast("Key | str", project_key))
 
     loaded = Entities.fetch(*raw_tasks, *related_roots, request=Fetch.direct())
-    visible_tasks: list[Task] = [
-        cast("Task", entity)
-        for entity in loaded
-        if getattr(entity, "entity_kind", None) == "task"
-        and not getattr(entity, "completed", False)
-        and entity.allowed(Action.VIEW, user=user)
-    ]
+    visible_tasks: list[Task] = []
+    for entity in loaded:
+        if (
+            getattr(entity, "entity_kind", None) != "task"
+            or getattr(entity, "completed", False)
+            or not entity.allowed(Action.VIEW, user=user)
+        ):
+            continue
+        task = cast("Task", entity)
+        if assigned_only:
+            if viewer_page is None:
+                continue
+            is_personal = task.properties.page.key == viewer_page.key
+            is_assigned = task.properties.assigned_to.key == viewer_page.key
+            if not (is_personal or is_assigned):
+                continue
+        visible_tasks.append(task)
 
     horizon_local = today_local + timedelta(days=days_ahead)
     filtered: list[tuple[date | None, Task]] = []
@@ -207,13 +244,67 @@ def execute_get_my_tasks(
             item[0] is None,
             item[0] or date.max,
             (item[1].name or "").casefold(),
+            item[1].hash or "",
         )
     )
 
     total_count = len(filtered)
-    selected = filtered[:limit]
-    entries = [_task_entry(task, today_local, tz) for _, task in selected]
+    snapshot = hashlib.sha256(
+        json.dumps(
+            [
+                hash_reference(user),
+                scope,
+                days_ahead if scope == "due_soon" else None,
+                assigned_only,
+                today_local.isoformat(),
+                [
+                    (
+                        task.hash or "",
+                        due_local.isoformat() if due_local else None,
+                        (task.name or "").casefold(),
+                    )
+                    for due_local, task in filtered
+                ],
+            ],
+            separators=(",", ":"),
+        ).encode()
+    ).hexdigest()
+
+    offset = 0
+    if cursor:
+        try:
+            decoded = json.loads(
+                base64.b64decode(cursor, altchars=b"-_", validate=True)
+            )
+            if (
+                not isinstance(decoded, dict)
+                or set(decoded) != {"snapshot", "offset"}
+                or type(decoded["offset"]) is not int
+                or not 0 < decoded["offset"] < total_count
+                or decoded["snapshot"] != snapshot
+            ):
+                raise ValueError("stale cursor")
+            offset = decoded["offset"]
+        except (ValueError, TypeError, binascii.Error):
+            return {
+                "error": "Invalid or stale task cursor. Restart get_my_tasks without a cursor."
+            }
+
+    selected = filtered[offset : offset + limit]
+    entries = [_task_entry(task, user, today_local, tz) for _, task in selected]
     overdue_count = sum(1 for entry in entries if entry["overdue"])
+    next_offset = offset + len(selected)
+    has_more = next_offset < total_count
+    next_cursor = (
+        base64.urlsafe_b64encode(
+            json.dumps(
+                {"snapshot": snapshot, "offset": next_offset},
+                separators=(",", ":"),
+            ).encode()
+        ).decode()
+        if has_more
+        else None
+    )
 
     return {
         "scope": scope,
@@ -223,6 +314,8 @@ def execute_get_my_tasks(
         "total_count": total_count,
         "returned_count": len(entries),
         "overdue_count": overdue_count,
-        "truncated": total_count > len(entries),
+        "has_more": has_more,
+        "next_cursor": next_cursor,
+        "truncated": has_more,
         "tasks": entries,
     }

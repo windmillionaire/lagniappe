@@ -38,6 +38,12 @@ def _tokens():
     return URLSafeTimedSerializer(CONFIG.SECRET_KEY, salt="document-backup")
 
 
+def _backup_pattern(entity: Entity) -> re.Pattern[str]:
+    return re.compile(
+        rf"{re.escape(entity.hash)}_document(?:[-_][a-f0-9]{{32}})?\.html"
+    )
+
+
 def list_backups(entity: Entity, cursor: str | None = None) -> BackupListing:
     if cursor:
         try:
@@ -53,7 +59,7 @@ def list_backups(entity: Entity, cursor: str | None = None) -> BackupListing:
     )
     page = next(iterator.pages, ())
     entries: list[BackupEntry] = []
-    pattern = re.compile(rf"{re.escape(entity.hash)}_document(?:_[a-f0-9]{{32}})?\.html")
+    pattern = _backup_pattern(entity)
     for blob in page:
         if not pattern.fullmatch(blob.name) or not blob.time_deleted:
             continue
@@ -71,8 +77,7 @@ def list_backups(entity: Entity, cursor: str | None = None) -> BackupListing:
 def read_backup(entity: Entity, token: str) -> str | None:
     try:
         record = _tokens().loads(token, max_age=3600)
-        pattern = rf"{re.escape(entity.hash)}_document(?:_[a-f0-9]{{32}})?\.html"
-        if record["owner"] != entity.urlsafe_key or not re.fullmatch(pattern, record["path"]):
+        if record["owner"] != entity.urlsafe_key or not _backup_pattern(entity).fullmatch(record["path"]):
             raise ValueError()
         generation = int(record["generation"])
         if generation <= 0:

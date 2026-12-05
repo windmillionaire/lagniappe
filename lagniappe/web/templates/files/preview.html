@@ -1,9 +1,11 @@
 {% import 'controls.html' as controls %}
 
-{% macro file_visibility_settings(file, public_context) %}
+{% macro file_visibility_settings(file, public_context=None) %}
   {% set default_preview_widget = 'PDFPreview' if file.mimetype == 'application/pdf' else 'FilePreview' %}
   <form data-widget="DocumentSettings"
         lp-update
+        lp-load
+        {% if public_context is not none %}loaded{% endif %}
         data-entity-label="file"
         data-directory-default-label="Public Files"
         data-title="Public File"
@@ -12,30 +14,34 @@
         data-visible="false"
         data-controls="true"
         {% if file.is_public %}data-url="{{ url_for('files.public', public_id=file.public_id) }}"{% endif %}
-        data-public-settings='{{ public_context.settings|tojson }}'
-        data-preview-images='{{ public_context.images|tojson }}'
-        data-directory-categories='{{ public_context.directory_categories|tojson }}'
-        data-site-indexing="{{ public_context.site_indexing|yesno }}"
-        data-site-image="{{ public_context.site_image }}"
+        {% if public_context is not none %}
+          data-public-settings='{{ public_context.settings|tojson }}'
+          data-preview-images='{{ public_context.images|tojson }}'
+          data-directory-categories='{{ public_context.directory_categories|tojson }}'
+          data-site-indexing="{{ public_context.site_indexing|yesno }}"
+          data-site-image="{{ public_context.site_image }}"
+        {% endif %}
         data-route="{{ url_for('files.visibility', key=file.urlsafe_key) }}"
         class="{{ styles.form.default }}">
-    {{ controls.edited_marker(url_for('files.visibility', key=file.urlsafe_key)) }}
-    <button type="submit" class="{{ styles.button.submit }}"></button>
+    {% if public_context is not none %}
+      {{ controls.edited_marker(url_for('files.visibility', key=file.urlsafe_key)) }}
+      <button type="submit" class="{{ styles.button.submit }}"></button>
+    {% endif %}
   </form>
 {% endmacro %}
 
-{% macro preview_tab(file, public_context=None) %}
+{% macro preview_tab(file, public_context=None, is_default=False, can_publish=False) %}
   {% set file_asset = file.properties.file.value %}
   {% set default_preview_widget = 'PDFPreview' if file.mimetype == 'application/pdf' else 'FilePreview' %}
   <div id="preview"
        lp-component
        data-title="Preview"
-       data-visible="false"
+       data-visible="{{ is_default|yesno }}"
        data-tab="true"
        data-fullscreen="false"
        data-default="{{ default_preview_widget }}"
        data-kind="file">
-    {% if public_context %}{{ file_visibility_settings(file, public_context) }}{% endif %}
+    {% if can_publish or public_context %}{{ file_visibility_settings(file, public_context) }}{% endif %}
     <div data-role="preview-fullscreen-bar"
          class="hidden shrink-0 items-center justify-between gap-3 border-b border-base-light/50 bg-white px-4 py-2.5 sm:px-6">
       <span class="min-w-0 truncate text-sm font-semibold text-base-dark">{{ file.name }}</span>
@@ -53,7 +59,7 @@
     </div>
     {% if file.is_artifact %}
       <iframe data-widget="FilePreview"
-              data-visible="false"
+              data-visible="{{ is_default|yesno }}"
               src="{{ url_for('files.artifact_preview', key=file.urlsafe_key) }}"
               sandbox="allow-scripts allow-forms allow-downloads"
               referrerpolicy="no-referrer"
@@ -62,7 +68,7 @@
               class="block h-[75vh] min-h-96 w-full border-t border-base-light/50 sm:rounded-b-lg"></iframe>
     {% elif file.mimetype == 'application/pdf' %}
       <div data-widget="PDFPreview"
-           data-visible="false"
+           data-visible="{{ is_default|yesno }}"
            data-url="{{ file.preview }}"
            data-size="{{ file_asset.size if file_asset and file_asset.size is not none else '' }}"
            data-filename="{{ file.filename }}"
@@ -86,7 +92,7 @@
       <div class="p-4 sm:p-6 border-t border-base-light/50 overflow-y-auto has-[>[data-visible=false]]:hidden">
         {% if file.mimetype.startswith('video/') %}
           <video data-widget="FilePreview"
-                 data-visible="false"
+                 data-visible="{{ is_default|yesno }}"
                  src="{{ file.preview }}"
                  type="{{ file.mimetype }}"
                  controls
@@ -95,7 +101,7 @@
           </video>
         {% elif file.mimetype.startswith('audio/') %}
           <audio data-widget="FilePreview"
-                 data-visible="false"
+                 data-visible="{{ is_default|yesno }}"
                  src="{{ file.preview }}"
                  type="{{ file.mimetype }}"
                  controls
@@ -104,7 +110,8 @@
           </audio>
         {% else %}
           <img data-widget="FilePreview"
-               data-visible="false"
+               data-visible="{{ is_default|yesno }}"
+               {% if is_default %}fetchpriority="high"{% endif %}
                src="{{ file.preview }}"
                alt="{{ file.filename }}"
                class="rounded-md mx-auto max-h-[75vh] max-w-full">

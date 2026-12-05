@@ -82,6 +82,7 @@ const WIDGETS = {
 	SiteInstallationAccess: () => import("./siteSettings/installationAccess.ts"),
 	SiteImage: () => import("./siteSettings/image.ts"),
 	SiteMaintenance: () => import("./siteSettings/maintenance.ts"),
+	SitePublicPages: () => import("./siteSettings/publicPages.ts"),
 	SiteServiceProviders: () => import("./siteSettings/providers.ts"),
 	SiteSettings: () => import("./siteSettings.ts"),
 	StarredList: () => import("./home/lists.ts"),
@@ -192,8 +193,11 @@ export async function loadWidget(
 
 	if (widget.init) await widget.init();
 
+	let hasReconciled = false;
+
 	widget.enable = () => {
-		widget.modified = widget.modified || widget.visible !== true;
+		widget.modified =
+			widget.modified || !hasReconciled || widget.visible !== true;
 		widget.visible = true;
 	};
 
@@ -216,6 +220,7 @@ export async function loadWidget(
 
 		if (!widget.modified) return;
 		widget.modified = false;
+		if (!silent) hasReconciled = true;
 
 		if (widget.postreconcile && !silent) {
 			const result = widget.postreconcile();

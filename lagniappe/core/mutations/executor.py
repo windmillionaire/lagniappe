@@ -303,7 +303,20 @@ def execute_mutation(
     ]
 
     from lagniappe.core.tools.forms.changes import mutation_guards
-    form_change_guards = mutation_guards(writes, deletes)
+    try:
+        form_change_guards = mutation_guards(writes, deletes)
+    finally:
+        for effect in (*writes, *deletes):
+            entity = effect.entity
+            if entity is None:
+                continue
+            for attr in (
+                "_mutation_persisted_row",
+                "_completion_persisted_row",
+                "_completion_persisted_forms",
+            ):
+                if hasattr(entity, attr):
+                    delattr(entity, attr)
 
     if writes or (deletes and (guards or form_change_guards)):
         mutation_guards = [*(guards or []), *form_change_guards]

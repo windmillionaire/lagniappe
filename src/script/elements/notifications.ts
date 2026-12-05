@@ -16,6 +16,12 @@ interface NotificationOption extends DropdownItem {
 	cursor?: string | null;
 }
 
+interface PanelFocusSnapshot {
+	key: string | null;
+	action: string | null;
+	tagName: string;
+}
+
 type NotificationView = ComposerView & { online?: boolean };
 
 function clickTarget(event: MouseEvent | null) {
@@ -32,10 +38,14 @@ export class Notifications {
 	declare count: HTMLElement | null;
 	declare notifications: NotificationOption[];
 	declare loaded: boolean;
+	declare loading: boolean;
 	declare stale: boolean;
 	declare menuOpen: boolean;
 	declare state: NotificationState | null;
 	declare localMutation: boolean;
+	declare _clearing: boolean;
+	declare _refreshPromise: Promise<boolean> | null;
+	declare _stateUpdatedDuringMutation: boolean;
 
 	constructor(view: NotificationView) {
 		this.view = view;
@@ -44,10 +54,14 @@ export class Notifications {
 		this.count = document.querySelector("[data-role='notification-count']");
 		this.notifications = [];
 		this.loaded = false;
+		this.loading = false;
 		this.stale = false;
 		this.menuOpen = false;
 		this.state = null;
 		this.localMutation = false;
+		this._clearing = false;
+		this._refreshPromise = null;
+		this._stateUpdatedDuringMutation = false;
 
 		this._selectNotification = this._selectNotification.bind(this);
 		this._clearNotifications = this._clearNotifications.bind(this);
@@ -78,13 +92,19 @@ export class Notifications {
 			triggerRole: null,
 			popupRole: "dialog",
 			optionRole: "group",
-			loadOptions: async () => {
-				await this._ensureLoaded();
+			loadOptions: () => {
+				this._ensureLoadedInBackground();
 				return this._dropdownItems();
 			},
 			emptyHtml: () => this._emptyNoticeHtml(),
 			onShow: () => {
 				this.menuOpen = true;
+				if (
+					!this.loading &&
+					this.dropdown?.panel?.querySelector("[data-role='loading']")
+				) {
+					this._updateDropdown();
+				}
 			},
 			onHide: () => {
 				this.menuOpen = false;
@@ -107,6 +127,9 @@ export class Notifications {
 					this.state.revision !== next.revision),
 		);
 		this.state = { ...next };
+		if (this.localMutation) {
+			this._stateUpdatedDuringMutation = true;
+		}
 		if (changed && this.loaded && !this.localMutation) this.stale = true;
 		this._updateCount();
 		if (this.stale && this.menuOpen) await this.refresh();
@@ -115,6 +138,12 @@ export class Notifications {
 	async _ensureLoaded() {
 		if (this.loaded && !this.stale) return true;
 		return await this.refresh();
+	}
+
+	_ensureLoadedInBackground() {
+		if (this.loaded && !this.stale) return;
+		if (!this.loaded) this.loading = true;
+		void this.refresh();
 	}
 
 	upsertNotification(html: string) {
@@ -137,24 +166,41 @@ export class Notifications {
 		this._updateDropdown();
 	}
 
-	async refresh() {
-		if (!this.dropdown) return false;
-		// A click during recovery belongs to the pending health cycle, not its
-		// previous offline snapshot. Do not require a second click to load.
-		if (!this.view.online) await window.__CONNECTIVITY_READY__;
-		if (!this.dropdown || !this.view.online) return false;
+	refresh(): Promise<boolean> {
+		if (!this.dropdown) return Promise.resolve(false);
+		if (this._refreshPromise) return this._refreshPromise;
 
-		const response = await request.get(ENDPOINTS.notifications);
-		if (!response?.ok || response.html == null) return false;
+		const pending = (async () => {
+			// A click during recovery belongs to the pending health cycle, not its
+			// previous offline snapshot. Do not require a second click to load.
+			if (!this.view.online) await window.__CONNECTIVITY_READY__;
+			if (!this.dropdown || !this.view.online) return false;
 
-		this.notifications =
-			typeof response.html === "string"
-				? []
-				: this._optionsFromHtml(response.html);
-		this.loaded = true;
-		this.stale = false;
-		this._updateDropdown();
-		return true;
+			const response = await request.get(ENDPOINTS.notifications);
+			if (!response?.ok || response.html == null) return false;
+
+			this.notifications =
+				typeof response.html === "string"
+					? []
+					: this._optionsFromHtml(response.html);
+			this.loaded = true;
+			this.stale = false;
+			this.loading = false;
+			this._updateDropdown();
+			return true;
+		})().finally(() => {
+			if (this._refreshPromise === pending) {
+				this._refreshPromise = null;
+			}
+			if (this.loading) {
+				this.loading = false;
+				if (this.dropdown && (this.menuOpen || this.dropdown.panelOpen)) {
+					this._updateDropdown();
+				}
+			}
+		});
+		this._refreshPromise = pending;
+		return pending;
 	}
 
 	_hasNotificationContent() {
@@ -167,6 +213,10 @@ export class Notifications {
 
 	_emptyNoticeHtml() {
 		if (this._hasNotificationContent()) return "";
+		if (this.loading && !this.loaded) {
+			const className = STYLES.dropdown.empty || "";
+			return `<div role="status" data-role="loading" class="${className}">Loading notifications…</div>`;
+		}
 		const hasAction = this.notifications.some(
 			(item) => item.action === "message-user",
 		);
@@ -220,7 +270,8 @@ export class Notifications {
 		const hasOrdinary = this.notifications.some(
 			(item) => item.key && !item.key.startsWith("__"),
 		);
-		if (!hasOrdinary) return [...leading, ...remaining];
+		if (!hasOrdinary || this.button?.dataset?.readonly === "true")
+			return [...leading, ...remaining];
 		return [...leading, this._clearAllOption(), ...remaining];
 	}
 
@@ -280,7 +331,7 @@ export class Notifications {
 		if (action === "message-user") {
 			event?.preventDefault();
 			const { ensureMessageComposer } = await import("./messageComposer.ts");
-			ensureMessageComposer(this.view).open();
+			void ensureMessageComposer(this.view).open(null, option);
 			return;
 		}
 		if (action === "load-notifications") {
@@ -298,9 +349,9 @@ export class Notifications {
 			return;
 		}
 
-		const link =
-			target?.closest<HTMLAnchorElement>("a[href]") ||
-			option.querySelector<HTMLAnchorElement>("a[href]");
+		if (target?.closest<HTMLAnchorElement>("a[href]")) return;
+
+		const link = option.querySelector<HTMLAnchorElement>("a[href]");
 		if (link) window.location.href = link.href;
 	}
 
@@ -311,21 +362,56 @@ export class Notifications {
 		return !clickTarget(event)?.closest("[data-action='delete-notification']");
 	}
 
+	_setClearButtonPending(pending: boolean) {
+		const button = this.dropdown?.panel?.querySelector<HTMLButtonElement>(
+			"[data-action='clear-notifications'] button",
+		);
+		if (!button) return;
+		button.disabled = pending;
+		if (pending) button.setAttribute("aria-busy", "true");
+		else button.removeAttribute("aria-busy");
+		const label = button.querySelector("span:last-of-type");
+		if (label) {
+			label.textContent = pending ? "Clearing…" : "Clear all notifications";
+		}
+	}
+
 	async _clearNotifications() {
+		if (this._clearing) return;
 		if (
 			!this.notifications.some((item) => item.key && !item.key.startsWith("__"))
 		)
 			return;
 
+		this._clearing = true;
 		this.localMutation = true;
-		const response = await request
-			.delete(ENDPOINTS.notifications)
-			.finally(() => {
-				this.localMutation = false;
-			});
-		if (!response?.ok) return;
+		this._stateUpdatedDuringMutation = false;
+		this._setClearButtonPending(true);
+		try {
+			const response = await request.delete(ENDPOINTS.notifications);
+			if (!response?.ok) return;
 
-		await this.refresh();
+			this.notifications = this.notifications.filter(
+				(item) =>
+					item.action === "message-user" ||
+					item.action === "open-messages" ||
+					(Boolean(item.key?.startsWith("__")) &&
+						item.action !== "load-notifications"),
+			);
+			if (
+				!this._stateUpdatedDuringMutation &&
+				!this.notifications.some((item) => item.action === "open-messages")
+			) {
+				this.state = null;
+			}
+			this.loaded = true;
+			this.stale = false;
+			this._updateDropdown();
+		} finally {
+			this._clearing = false;
+			this.localMutation = false;
+			this._setClearButtonPending(false);
+		}
 	}
 
 	async _loadOlder(cursor?: string) {
@@ -365,19 +451,63 @@ export class Notifications {
 		this._updateDropdown();
 	}
 
+	_capturePanelFocus(panel: HTMLElement | null): PanelFocusSnapshot | null {
+		if (!panel) return null;
+		const active = document.activeElement;
+		if (!(active instanceof HTMLElement) || !panel.contains(active)) {
+			return null;
+		}
+		const group = active.closest<HTMLElement>("[data-key]");
+		return {
+			key: group?.dataset.key ?? null,
+			action: active.dataset.action ?? null,
+			tagName: active.tagName,
+		};
+	}
+
+	_restorePanelFocus(panel: HTMLElement, snapshot: PanelFocusSnapshot | null) {
+		if (!snapshot?.key) return;
+		const group = Array.from(
+			panel.querySelectorAll<HTMLElement>("[data-key]"),
+		).find((el) => el.dataset.key === snapshot.key);
+		if (!group) return;
+		const candidate =
+			(snapshot.action
+				? Array.from(group.querySelectorAll<HTMLElement>("[data-action]")).find(
+						(el) => el.dataset.action === snapshot.action,
+					)
+				: null) ??
+			group.querySelector<HTMLElement>(
+				`${snapshot.tagName.toLowerCase()}, button, a[href]`,
+			);
+		candidate?.focus?.({ preventScroll: true });
+	}
+
 	_updateDropdown() {
 		const { dropdown } = this;
 		if (!dropdown) return;
 
 		const items = this._dropdownItems();
 		this._updateCount();
-		if (!this.menuOpen) {
+		if (!this.menuOpen && !dropdown.panelOpen) {
 			dropdown.items = items;
 			return;
 		}
-		void withTransition(() => dropdown.updateOptions(items), {
-			label: "notifications:update-open-menu",
-		});
+		void withTransition(
+			() => {
+				const panel = dropdown.panel ?? null;
+				const scrollTop = panel?.scrollTop ?? 0;
+				const focusState = this._capturePanelFocus(panel);
+				dropdown.updateOptions(items);
+				if (panel && dropdown.panelOpen) {
+					panel.scrollTop = scrollTop;
+					this._restorePanelFocus(panel, focusState);
+				}
+			},
+			{
+				label: "notifications:update-open-menu",
+			},
+		);
 	}
 
 	_updateCount() {
@@ -393,6 +523,9 @@ export class Notifications {
 	}
 
 	destroy() {
+		this._refreshPromise = null;
+		this.loading = false;
+		this._clearing = false;
 		window.removeEventListener("notification-state", this._notificationState);
 		this.dropdown?.destroy?.();
 		this.dropdown = null;

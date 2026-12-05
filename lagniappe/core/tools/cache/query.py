@@ -19,7 +19,7 @@ from ..auth.restrictions import RESTRICTION_SOURCES
 from .core import cache
 from .details import hydrate_search_results
 from .keys import Search
-from .help import ensure_help, help_clause
+from .help import ensure_help, help_clause, help_ready_key
 
 HIGHLIGHT_OPEN = "\x02lagniappe-highlight-open\x03"
 HIGHLIGHT_CLOSE = "\x02lagniappe-highlight-close\x03"
@@ -433,15 +433,16 @@ def _build_search_query_string(
     kinds: Collection[str] | None = None,
     *,
     include_help: bool = False,
-) -> str | None:
-    """Build the permission-scoped RediSearch query string for full-text search."""
+    help_version: str | None = None,
+) -> tuple[str | None, bool]:
+    """Build the permission-scoped RediSearch query string and whether help is queried."""
     allow_help = include_help and (not kinds or "help" in kinds)
     if Restriction.is_denied(required) and not allow_help:
-        return None
+        return None, False
 
     term_list = _build_term_list(user_query, expanded=True, allow_help=allow_help)
     if not term_list:
-        return None
+        return None, False
 
     expanded_kinds = [kind for kind in _expand_result_kinds(kinds) if kind != "help"]
     scopes = []
@@ -453,23 +454,26 @@ def _build_search_query_string(
             entity_scope.append(_add_required(required))
         entity_scope.append(_add_restricted_to(belongs_to))
         scopes.append("(" + " ".join(filter(None, entity_scope)) + ")")
+    uses_help = False
     if allow_help:
-        scopes.append(help_clause(ensure_help()))
+        version = help_version if help_version is not None else ensure_help()
+        scopes.append(help_clause(version))
+        uses_help = True
     if not scopes:
-        return None
+        return None, False
     # Visibility clauses select records; their differing shapes must not boost
     # entities over help with the same text and a higher document weight.
     term_list.append("(" + " | ".join(scopes) + ") => { $weight: 0; }")
-    return " ".join(filter(None, term_list)) or "*"
+    return " ".join(filter(None, term_list)) or "*", uses_help
 
 
-def _run_fulltext_search(
+def _build_fulltext_query(
     query_string: str,
     *,
     offset: int,
     limit: int,
-) -> tuple[list[SearchRecord], int]:
-    redis_query = (
+) -> Query:
+    return (
         Query(query_string)
         .dialect(SEARCH_QUERY_DIALECT)
         .highlight(
@@ -479,12 +483,64 @@ def _run_fulltext_search(
         .summarize(fields=["desc", "doc"], num_frags=1, context_len=25)
         .paging(offset=offset, num=limit)
     )
-    results = cache.search(redis_query)
-    formatted_results = [
-        _format_result(doc, snippets=True) for doc in results.docs
-    ]
+
+
+def _format_fulltext_results(results: object) -> tuple[list[SearchRecord], int]:
+    docs = getattr(results, "docs", ()) or ()
+    total = int(getattr(results, "total", 0) or 0)
+    formatted_results = [_format_result(doc, snippets=True) for doc in docs]
     formatted_results, stale_count = _current_search_results(formatted_results)
-    return formatted_results, max(0, results.total - stale_count)
+    return formatted_results, max(0, total - stale_count)
+
+
+def _run_fulltext_search(
+    query_string: str,
+    *,
+    offset: int,
+    limit: int,
+    help_ready: str | None = None,
+) -> tuple[list[SearchRecord], int]:
+    redis_query = _build_fulltext_query(query_string, offset=offset, limit=limit)
+    if help_ready is not None:
+        results, _agg, ready = cache.search_pipeline(
+            search_query=redis_query,
+            check_key=help_ready,
+        )
+        if not ready or results is None:
+            ensure_help()
+            results = cache.search(redis_query)
+    else:
+        results = cache.search(redis_query)
+    return _format_fulltext_results(results)
+
+
+def _build_facet_aggregate(query_string: str) -> AggregateRequest:
+    return (
+        AggregateRequest(query_string)
+        .dialect(SEARCH_QUERY_DIALECT)
+        .group_by(["@kind"], reducers.count().alias("count"))
+    )
+
+
+def _parse_facet_counts(result: object) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for row in getattr(result, "rows", ()) or ():
+        mapping: dict[str, str] = {}
+        for idx in range(0, len(row) - 1, 2):
+            raw_key = row[idx]
+            raw_val = row[idx + 1]
+            key = raw_key.decode("utf-8") if isinstance(raw_key, bytes) else str(raw_key)
+            val = raw_val.decode("utf-8") if isinstance(raw_val, bytes) else str(raw_val)
+            mapping[key] = val
+        raw_kind = mapping.get("kind")
+        if not raw_kind:
+            continue
+        facet_kind = "task" if raw_kind == "model" else raw_kind
+        try:
+            counts[facet_kind] = counts.get(facet_kind, 0) + int(mapping.get("count", 0))
+        except ValueError:
+            continue
+    return counts
 
 
 def search(
@@ -498,17 +554,84 @@ def search(
     include_help: bool = False,
 ) -> tuple[list[SearchRecord], int]:
     """Run a full-text search with highlighting, snippets, and pagination."""
-    query_string = _build_search_query_string(
+    help_ver, ready_key = help_ready_key() if include_help else (None, None)
+    query_string, uses_help = _build_search_query_string(
         user_query,
         required,
         belongs_to,
         kinds=kinds,
         include_help=include_help,
+        help_version=help_ver,
     )
     if not query_string:
         return [], 0
 
-    return _run_fulltext_search(query_string, offset=(page - 1) * limit, limit=limit)
+    return _run_fulltext_search(
+        query_string,
+        offset=(page - 1) * limit,
+        limit=limit,
+        help_ready=ready_key if uses_help else None,
+    )
+
+
+def search_with_facets(
+    user_query: str,
+    required: QueryHashes,
+    belongs_to: GroupScope,
+    kinds: Collection[str] | None = None,
+    page: int = 1,
+    limit: int = 10,
+    *,
+    include_help: bool = False,
+) -> tuple[list[SearchRecord], int, dict[str, int]]:
+    """Run full-text search and unfiltered facet counts in a single Redis RTT."""
+    help_ver, ready_key = help_ready_key() if include_help else (None, None)
+    search_qs, search_uses_help = _build_search_query_string(
+        user_query,
+        required,
+        belongs_to,
+        kinds=kinds,
+        include_help=include_help,
+        help_version=help_ver,
+    )
+    facet_qs, facet_uses_help = _build_search_query_string(
+        user_query,
+        required,
+        belongs_to,
+        kinds=None,
+        include_help=include_help,
+        help_version=help_ver,
+    )
+    if not search_qs and not facet_qs:
+        return [], 0, {}
+
+    redis_query = (
+        _build_fulltext_query(search_qs, offset=(page - 1) * limit, limit=limit)
+        if search_qs
+        else None
+    )
+    agg_request = _build_facet_aggregate(facet_qs) if facet_qs else None
+    check_key = ready_key if (search_uses_help or facet_uses_help) else None
+
+    search_result, agg_result, ready = cache.search_pipeline(
+        search_query=redis_query,
+        aggregate_request=agg_request,
+        check_key=check_key,
+    )
+    if not ready:
+        ensure_help()
+        search_result, agg_result, _ready = cache.search_pipeline(
+            search_query=redis_query,
+            aggregate_request=agg_request,
+        )
+
+    formatted_results, total = (
+        _format_fulltext_results(search_result)
+        if search_result is not None
+        else ([], 0)
+    )
+    counts = _parse_facet_counts(agg_result) if agg_result is not None else {}
+    return formatted_results, total, counts
 
 
 def help_search(user_query: str, *, limit: int = 3) -> tuple[list[SearchRecord], int]:
@@ -536,7 +659,8 @@ def help_search(user_query: str, *, limit: int = 3) -> tuple[list[SearchRecord],
         include_primary_boost=False,
     )
     or_clause = "(" + " | ".join(relaxed_terms) + ")"
-    scope = f"({help_clause(ensure_help())}) => {{ $weight: 0; }}"
+    help_ver, _ready_key = help_ready_key()
+    scope = f"({help_clause(help_ver)}) => {{ $weight: 0; }}"
     return _run_fulltext_search(f"{or_clause} {scope}", offset=0, limit=bounded_limit)
 
 
@@ -548,40 +672,30 @@ def search_facet_counts(
     include_help: bool = False,
 ) -> dict[str, int]:
     """Return per-facet result counts across all visible kinds for a query."""
-    query_string = _build_search_query_string(
+    help_ver, ready_key = help_ready_key() if include_help else (None, None)
+    query_string, uses_help = _build_search_query_string(
         user_query,
         required,
         belongs_to,
         kinds=None,
         include_help=include_help,
+        help_version=help_ver,
     )
     if not query_string:
         return {}
 
-    agg_request = (
-        AggregateRequest(query_string)
-        .dialect(SEARCH_QUERY_DIALECT)
-        .group_by(["@kind"], reducers.count().alias("count"))
-    )
-    result = cache.aggregate(agg_request)
-    counts: dict[str, int] = {}
-    for row in getattr(result, "rows", ()) or ():
-        mapping: dict[str, str] = {}
-        for idx in range(0, len(row) - 1, 2):
-            raw_key = row[idx]
-            raw_val = row[idx + 1]
-            key = raw_key.decode("utf-8") if isinstance(raw_key, bytes) else str(raw_key)
-            val = raw_val.decode("utf-8") if isinstance(raw_val, bytes) else str(raw_val)
-            mapping[key] = val
-        raw_kind = mapping.get("kind")
-        if not raw_kind:
-            continue
-        facet_kind = "task" if raw_kind == "model" else raw_kind
-        try:
-            counts[facet_kind] = counts.get(facet_kind, 0) + int(mapping.get("count", 0))
-        except ValueError:
-            continue
-    return counts
+    agg_request = _build_facet_aggregate(query_string)
+    if uses_help:
+        _res, result, ready = cache.search_pipeline(
+            aggregate_request=agg_request,
+            check_key=ready_key,
+        )
+        if not ready or result is None:
+            ensure_help()
+            result = cache.aggregate(agg_request)
+    else:
+        result = cache.aggregate(agg_request)
+    return _parse_facet_counts(result)
 
 
 def exact_name_search(

@@ -2,6 +2,8 @@
 
 from collections.abc import Mapping
 import re
+import threading
+import time
 
 from urllib.parse import quote, urlencode
 
@@ -12,6 +14,16 @@ from google.oauth2 import id_token
 IDENTITY_TOOLKIT_API = "https://identitytoolkit.googleapis.com/v1"
 IDENTITY_TOOLKIT_ADMIN_API = "https://identitytoolkit.googleapis.com/admin/v2"
 IDENTITY_REQUEST_TIMEOUT = 10
+GOOGLE_PROVIDER_CACHE_TTL_SECONDS = 120.0
+
+_google_provider_cache_lock = threading.Lock()
+_google_provider_cache: dict[str, tuple[float, bool]] = {}
+
+
+def clear_google_provider_cache() -> None:
+    """Clear the process-local Google sign-in provider status cache."""
+    with _google_provider_cache_lock:
+        _google_provider_cache.clear()
 
 
 class IdentityPlatformError(RuntimeError):
@@ -155,6 +167,7 @@ def google_provider_enabled(
     session: http_requests.Session | None = None,
 ) -> bool:
     """Return whether the project's live Google sign-in provider is enabled."""
+    use_cache = session is None and access_token is None
     config = None
     if not project_id or not access_token:
         from lagniappe import CONFIG
@@ -165,6 +178,12 @@ def google_provider_enabled(
         raise IdentityPlatformError(
             "Google provider status requires an Identity Platform project ID."
         )
+    if use_cache:
+        now = time.monotonic()
+        with _google_provider_cache_lock:
+            cached = _google_provider_cache.get(project_id)
+            if cached is not None and cached[0] > now:
+                return cached[1]
     if not access_token and config is not None:
         access_token = config.google_access_token()
     session = session or http_requests.Session()
@@ -180,12 +199,20 @@ def google_provider_enabled(
     except http_requests.RequestException as error:
         raise IdentityPlatformError("Google provider status lookup failed.") from error
     if response.status_code == 404:
-        return False
-    data = _response_json(response, "Google provider status lookup")
-    # This API uses protobuf JSON encoding, which omits scalar fields at their
-    # default value. An enabled provider returns ``enabled: true``; a disabled
-    # provider can therefore omit ``enabled`` entirely.
-    return isinstance(data, dict) and data.get("enabled") is True
+        enabled = False
+    else:
+        data = _response_json(response, "Google provider status lookup")
+        # This API uses protobuf JSON encoding, which omits scalar fields at their
+        # default value. An enabled provider returns ``enabled: true``; a disabled
+        # provider can therefore omit ``enabled`` entirely.
+        enabled = isinstance(data, dict) and data.get("enabled") is True
+    if use_cache:
+        with _google_provider_cache_lock:
+            _google_provider_cache[project_id] = (
+                time.monotonic() + GOOGLE_PROVIDER_CACHE_TTL_SECONDS,
+                enabled,
+            )
+    return enabled
 
 
 def _admin_headers(access_token):

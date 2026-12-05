@@ -1,5 +1,5 @@
 import type { Dropdown } from "../elements/combobox/dropdown.ts";
-import { ensureMessageComposer } from "../elements/messageComposer.ts";
+import type { ensureMessageComposer } from "../elements/messageComposer.ts";
 import { STYLES } from "../generated/styles.mjs";
 import { createIcon } from "../shared/icons.ts";
 import { ENDPOINTS, request } from "../shared/index.ts";
@@ -14,7 +14,10 @@ import Core, { type ReconcileChange } from "./base/core.ts";
 const MESSAGE_POLL_SUBSCRIPTION = "view:channel:messages";
 
 type Conversation = MessageConversation & { id: string };
-type ConversationOptions = { selectionRevision?: number | null };
+type ConversationOptions = {
+	selectionRevision?: number | null;
+	prefetched?: RequestResult<MessageHistory> | null;
+};
 type ConversationList = {
 	conversations: MessageConversation[];
 	cursor: string | null;
@@ -62,13 +65,47 @@ export default class Messages extends Core {
 	declare conversations: Map<string, Conversation>;
 	declare conversationStorageKey: string;
 	declare preferredConversation: string | null;
+	declare canCompose: boolean;
 	declare composer?: ReturnType<typeof ensureMessageComposer>;
+	declare _composerPromise?: Promise<
+		ReturnType<typeof ensureMessageComposer>
+	> | null;
 	declare conversationDropdown?: Dropdown | null;
 	declare replyOperationId?: string;
 	declare _conversationSelectorClick?: (event: MouseEvent) => void;
 	declare _messagesMobileResize?: EventListener;
 	declare _messageRefresh?: Promise<boolean> | null;
 	declare _conversationDropdownPromise?: Promise<Dropdown | null> | null;
+
+	async _ensureComposer() {
+		if (this.composer) return this.composer;
+		if (!this._composerPromise) {
+			this._composerPromise = import("../elements/messageComposer.ts")
+				.then(({ ensureMessageComposer }) => {
+					this.composer = ensureMessageComposer(this, {
+						onSent: (response) => this.handleMessageSent(response),
+					});
+					return this.composer;
+				})
+				.finally(() => {
+					this._composerPromise = null;
+				});
+		}
+		return this._composerPromise;
+	}
+
+	_openComposer(trigger: HTMLElement | null = null) {
+		if (this.composer) {
+			void this.composer.open(null, trigger);
+			return;
+		}
+		void this.runColdAction(
+			trigger,
+			() => this._ensureComposer(),
+			(composer) => composer.open(null, trigger),
+			trigger ?? this.elt,
+		);
+	}
 
 	_initPollingSubscription() {
 		if (!this.PollingCoordinator) return;
@@ -157,14 +194,14 @@ export default class Messages extends Core {
 		this.preferredConversation =
 			initialConversation || storedConversation || null;
 
-		const composeButton = this.elt.querySelector(
+		const composeButton = this.elt.querySelector<HTMLElement>(
 			"[data-action='compose-message']",
 		);
+		this.canCompose = Boolean(composeButton);
 		if (composeButton) {
-			this.composer = ensureMessageComposer(this, {
-				onSent: (response) => this.handleMessageSent(response),
-			});
-			composeButton.addEventListener("click", () => this.composer?.open());
+			composeButton.addEventListener("click", () =>
+				this._openComposer(composeButton),
+			);
 		}
 		this.list.addEventListener("click", (event) => {
 			const button = (
@@ -201,12 +238,11 @@ export default class Messages extends Core {
 		this.elt.addEventListener("mobile-resize", this._messagesMobileResize);
 		this.history.addEventListener("click", (event) => {
 			const target = event.target as Element | null;
-			if (
-				target?.closest?.<HTMLButtonElement>(
-					"[data-action='start-conversation']",
-				)
-			) {
-				this.composer?.open();
+			const startButton = target?.closest?.<HTMLButtonElement>(
+				"[data-action='start-conversation']",
+			);
+			if (startButton) {
+				this._openComposer(startButton);
 				return;
 			}
 			const button = target?.closest?.<HTMLButtonElement>(
@@ -225,7 +261,15 @@ export default class Messages extends Core {
 			"submit",
 			(event) => void this.sendReply(event),
 		);
-		await this.loadConversations();
+		const preferredTarget = initialConversation || storedConversation || null;
+		const [, prefetchedHistory] = await Promise.all([
+			this.loadConversations(),
+			preferredTarget
+				? request
+						.get<MessageHistory>(ENDPOINTS.messages.history(preferredTarget))
+						.then((result) => result ?? null)
+				: Promise.resolve(undefined),
+		]);
 		const candidates = [
 			initialConversation,
 			storedConversation,
@@ -244,7 +288,9 @@ export default class Messages extends Core {
 		for (const candidate of candidates) {
 			this.preferredConversation = candidate;
 			this.renderConversationSelector();
-			if (await this.openConversation(candidate)) {
+			const prefetched =
+				candidate === preferredTarget ? prefetchedHistory : undefined;
+			if (await this.openConversation(candidate, { prefetched })) {
 				opened = true;
 				break;
 			}
@@ -318,10 +364,15 @@ export default class Messages extends Core {
 			? this.conversationSelectionRevision
 			: this._beginConversationSelection(conversation);
 		this._boostMessagePolling();
-		await this.loadConversations();
-		if (selectionRevision !== this.conversationSelectionRevision) return false;
-		if (active && active !== conversation) return true;
-		return this.openConversation(conversation, { selectionRevision });
+		if (active && active !== conversation) {
+			await this.loadConversations();
+			return selectionRevision === this.conversationSelectionRevision;
+		}
+		const [, opened] = await Promise.all([
+			this.loadConversations(),
+			this.openConversation(conversation, { selectionRevision }),
+		]);
+		return opened;
 	}
 
 	async _ensureConversationDropdown(): Promise<Dropdown | null> {
@@ -368,13 +419,34 @@ export default class Messages extends Core {
 		);
 		if (!response?.ok) return;
 		if (listRevision !== this.conversationListRevision) return;
+		const current = this.current;
 		if (!append) this.conversations.clear();
 		for (const conversation of response.conversations || []) {
-			if (hasConversationId(conversation))
-				this.conversations.set(conversation.id, conversation);
+			if (!hasConversationId(conversation)) continue;
+			if (
+				current &&
+				conversation.id === current.id &&
+				typeof current.revision === "number" &&
+				typeof conversation.revision === "number" &&
+				current.revision > conversation.revision
+			) {
+				this.conversations.set(conversation.id, current);
+				continue;
+			}
+			this.conversations.set(conversation.id, conversation);
 		}
 		this.conversationCursor = response.cursor || null;
 		this.renderConversations();
+	}
+
+	_upsertConversationAtTop(conversation: Conversation) {
+		const next = new Map<string, Conversation>([
+			[conversation.id, conversation],
+		]);
+		for (const [id, existing] of this.conversations) {
+			if (id !== conversation.id) next.set(id, existing);
+		}
+		this.conversations = next;
 	}
 
 	renderConversations() {
@@ -509,11 +581,12 @@ export default class Messages extends Core {
 
 	async openConversation(
 		key: string,
-		{ selectionRevision = null }: ConversationOptions = {},
+		{ selectionRevision = null, prefetched }: ConversationOptions = {},
 	) {
-		const response = await request.get<MessageHistory>(
-			ENDPOINTS.messages.history(key),
-		);
+		const response =
+			prefetched !== undefined
+				? prefetched
+				: await request.get<MessageHistory>(ENDPOINTS.messages.history(key));
 		if (!response?.ok || !hasConversationId(response.conversation))
 			return false;
 		if (
@@ -597,17 +670,44 @@ export default class Messages extends Core {
 		}
 		this._boostMessagePolling();
 		this.replyTextarea.value = "";
-		await this.loadConversations();
-		const sentConversation = response.conversation?.id;
+		const sentConversation = hasConversationId(response.conversation)
+			? response.conversation
+			: null;
+		const sentMessage = response.message;
+		const canApplyInPlace =
+			selectionRevision === this.conversationSelectionRevision &&
+			sentConversation !== null &&
+			this.current?.id === sentConversation.id &&
+			sentMessage?.id != null &&
+			!sentConversation.unread &&
+			typeof this.current.sequence === "number" &&
+			typeof sentConversation.sequence === "number" &&
+			sentConversation.sequence === this.current.sequence + 1;
+		if (canApplyInPlace) {
+			this.current = sentConversation;
+			this.replyOperationId = this.operationId?.() || crypto.randomUUID();
+			this._upsertConversationAtTop(sentConversation);
+			this.renderMessages([sentMessage], { append: true });
+			this.renderConversations();
+			this.replyTextarea.focus();
+			return;
+		}
 		if (
 			sentConversation &&
 			selectionRevision === this.conversationSelectionRevision
 		) {
-			await this.openConversation(sentConversation, {
-				selectionRevision,
-			});
-			this.replyTextarea.focus();
+			await Promise.all([
+				this.loadConversations(),
+				this.openConversation(sentConversation.id, {
+					selectionRevision,
+				}),
+			]);
+			if (selectionRevision === this.conversationSelectionRevision) {
+				this.replyTextarea.focus();
+			}
+			return;
 		}
+		await this.loadConversations();
 	}
 
 	renderEmptyHistory() {
@@ -632,7 +732,7 @@ export default class Messages extends Core {
 		if (hasConversations) {
 			body.textContent =
 				"Choose a conversation from the list to view messages.";
-		} else if (this.composer) {
+		} else if (this.canCompose) {
 			body.textContent =
 				"Start a direct message with someone in your workspace.";
 		} else {
@@ -641,7 +741,7 @@ export default class Messages extends Core {
 
 		container.append(title, body);
 
-		if (!hasConversations && this.composer) {
+		if (!hasConversations && this.canCompose) {
 			const button = document.createElement("button");
 			button.type = "button";
 			button.dataset.action = "start-conversation";
@@ -654,7 +754,10 @@ export default class Messages extends Core {
 		this.loadMessagesButton?.classList?.add("hidden");
 	}
 
-	renderMessages(messages: MessageEntry[], { prepend = false } = {}) {
+	renderMessages(
+		messages: MessageEntry[],
+		{ prepend = false, append = false } = {},
+	) {
 		const nodes = messages.map((message) => {
 			const article = document.createElement("article");
 			article.dataset.message = String(message.id);
@@ -684,7 +787,10 @@ export default class Messages extends Core {
 			return article;
 		});
 		if (prepend) this.history.prepend(...nodes);
-		else this.history.replaceChildren(...nodes);
+		else if (append) {
+			this.history.querySelector("[data-role='empty']")?.remove();
+			this.history.append(...nodes);
+		} else this.history.replaceChildren(...nodes);
 		this.loadMessagesButton.classList.toggle("hidden", !this.messageCursor);
 		if (!prepend) this.history.scrollTop = this.history.scrollHeight;
 	}

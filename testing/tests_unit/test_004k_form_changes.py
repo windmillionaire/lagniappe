@@ -130,7 +130,17 @@ def migration(monkeypatch):
             value for key in keys if (value := fetch_one(key, request=request))
         ],
     )
+    def get_entities(*keys):
+        flat = []
+        for item in keys:
+            if isinstance(item, (list, set, tuple)):
+                flat.extend(item)
+            elif item is not None:
+                flat.append(item)
+        return [deepcopy(rows[key]) for key in dict.fromkeys(flat) if key in rows]
+
     monkeypatch.setattr(database_get, "entity", lambda key: deepcopy(rows.get(key)))
+    monkeypatch.setattr(database_get, "entities", get_entities)
     monkeypatch.setattr(utility, "save_mutations", commit)
     monkeypatch.setattr(
         utility,
@@ -511,3 +521,48 @@ def test_recovery_retains_partial_changes_and_cancels_only_before_apply(
         "pending": False
     }
     assert changes.PENDING not in migration.rows[migration.form.key]
+
+
+def test_mutation_guards_batches_multiple_entities_and_forms_in_one_lookup(
+    migration, monkeypatch
+):
+    migration.rows[migration.form.key].pop(changes.PENDING)
+    other_form = record("form", "other", form_type="page", schema="[]", version="v1")
+    migration.rows[other_form.key] = deepcopy(other_form.db)
+    pages = [
+        record("page", "p1", form=migration.form.key),
+        record("page", "p2", form=migration.form.key),
+        record("page", "p3", form=other_form.key),
+    ]
+    for page in pages:
+        migration.rows[page.key] = deepcopy(page.db)
+
+    batch_calls = []
+    original_entities = database_get.entities
+
+    def tracked_entities(*keys):
+        batch_calls.append(set(keys))
+        return original_entities(*keys)
+
+    monkeypatch.setattr(database_get, "entities", tracked_entities)
+    monkeypatch.setattr(
+        database_get,
+        "entity",
+        lambda _key: pytest.fail("mutation_guards must batch lookups instead of calling entity()"),
+    )
+
+    effects = [
+        MutationEffect(MutationEffectType.UPSERT, MutationPhase.DURABLE, entity=page)
+        for page in pages
+    ]
+    guards = changes.mutation_guards(effects, [])
+
+    assert len(batch_calls) == 1
+    assert batch_calls[0] == {
+        pages[0].key,
+        pages[1].key,
+        pages[2].key,
+        migration.form.key,
+        other_form.key,
+    }
+    assert len(guards) >= 6

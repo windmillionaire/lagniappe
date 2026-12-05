@@ -1130,7 +1130,7 @@ test("test_collaborative_document_does_not_save_untouched_empty_state", async ()
 	documentWidget.updateQueue.push("pending-user-update");
 	const syncPayload = documentWidget.syncData;
 	assert.equal(syncPayload?.update, "user-update");
-	assert.equal(syncPayload?.ydoc, "current-document-state");
+	assert.equal(syncPayload?.ydoc, undefined);
 	assert.equal(documentWidget.updateQueue.length, 0);
 	assert.equal(documentWidget.saveData, null);
 

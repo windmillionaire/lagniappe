@@ -56,13 +56,9 @@ def apply_ordinary_mutations(*, upserts: Iterable[Notification] = (), deletes: I
     aggregates = {}
     for user_id, delta in deltas.items():
         user = users[user_id]
-        existing = database_notifications.get_notification_aggregate(user)
-        aggregate = (
-            database_notifications.change_notification_aggregate(user, ordinary_delta=delta)
-            if existing is not None
-            else database_notifications.repair_notification_aggregate(user)
+        aggregates[user_id] = database_notifications.change_notification_aggregate(
+            user, ordinary_delta=delta
         )
-        aggregates[user_id] = aggregate
     return aggregates
 
 
@@ -136,21 +132,35 @@ def publish_plan_notification(report: AIReport, user: User) -> None:
         capture(error, context={"operation": "plan-notification-email"})
 
 
-def delete_ordinary_notification(user: User, notification_key: Key) -> bool:
+def delete_ordinary_notification_with_state(
+    user: User, notification_key: Key
+) -> tuple[bool, NotificationState | None]:
     deleted, aggregate = database_notifications.delete_ordinary_notification_record(
         user, notification_key
     )
     if aggregate is None:
         aggregate = database_notifications.get_notification_aggregate(user)
-    publish_notification_aggregate(user, aggregate)
+    state = publish_notification_aggregate(user, aggregate)
+    return deleted, state
+
+
+def delete_ordinary_notification(user: User, notification_key: Key) -> bool:
+    deleted, _state = delete_ordinary_notification_with_state(user, notification_key)
     return deleted
 
 
-def clear_ordinary_notifications(user: User, keys: Iterable[Key]) -> int:
+def clear_ordinary_notifications_with_state(
+    user: User, keys: Iterable[Key]
+) -> tuple[int, NotificationState | None]:
     cleared, aggregate = database_notifications.clear_ordinary_notification_records(user, keys)
     if aggregate is None:
         aggregate = database_notifications.get_notification_aggregate(user)
-    publish_notification_aggregate(user, aggregate)
+    state = publish_notification_aggregate(user, aggregate)
+    return cleared, state
+
+
+def clear_ordinary_notifications(user: User, keys: Iterable[Key]) -> int:
+    cleared, _state = clear_ordinary_notifications_with_state(user, keys)
     return cleared
 
 

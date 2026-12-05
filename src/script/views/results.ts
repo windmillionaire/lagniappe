@@ -7,6 +7,8 @@ export default class Results extends ShellView {
 	declare facetsContainer: HTMLElement | null;
 	declare reset: HTMLElement | null;
 	declare facets: NodeListOf<HTMLElement>;
+	declare _requestId: number;
+	declare _onPopState: () => void;
 
 	/**
 	 * @template search/search.html::facet_button
@@ -16,6 +18,7 @@ export default class Results extends ShellView {
 
 		const url = new URL(window.location.href);
 		this.selected = new Set(url.searchParams.getAll("kind"));
+		this._requestId = 0;
 		this.facetsContainer = document.querySelector<HTMLElement>(
 			"[data-role='facets']",
 		);
@@ -24,14 +27,7 @@ export default class Results extends ShellView {
 			"[data-role='attribute']",
 		);
 
-		this.updateSelectionState();
-		this.facets.forEach((facet) => {
-			const isSelected = Boolean(
-				facet.dataset.kind && this.selected.has(facet.dataset.kind),
-			);
-			facet.dataset.selected = isSelected ? "true" : "false";
-			facet.setAttribute("aria-pressed", isSelected ? "true" : "false");
-		});
+		this._syncFacetControls();
 
 		this.reset?.addEventListener("click", (e) => this.handleResetClick(e));
 
@@ -44,7 +40,55 @@ export default class Results extends ShellView {
 			});
 		});
 
+		this._onPopState = () => {
+			void this._handlePopState();
+		};
+		window.addEventListener("popstate", this._onPopState);
+
 		this.addPagination();
+	}
+
+	destroy() {
+		if (this._onPopState) {
+			window.removeEventListener("popstate", this._onPopState);
+		}
+		this._requestId += 1;
+		super.destroy?.();
+	}
+
+	_syncFacetControls(justSelectedFacet?: HTMLElement) {
+		this.facets.forEach((facet) => {
+			const isSelected = Boolean(
+				facet.dataset.kind && this.selected.has(facet.dataset.kind),
+			);
+			facet.dataset.selected = isSelected ? "true" : "false";
+			facet.setAttribute("aria-pressed", isSelected ? "true" : "false");
+			if (facet === justSelectedFacet && isSelected) {
+				facet.dataset.justSelected = "true";
+			} else if (!isSelected) {
+				delete facet.dataset.justSelected;
+			}
+		});
+		this.updateSelectionState();
+	}
+
+	async _handlePopState() {
+		const url = new URL(window.location.href);
+		const nextSelected = new Set(url.searchParams.getAll("kind"));
+		const requestId = ++this._requestId;
+		const response = await request.get(url.toString());
+		if (requestId !== this._requestId) return;
+		const html = response?.ok ? response.html : null;
+		if (!html) return;
+		await withTransition(
+			() => {
+				if (requestId !== this._requestId) return;
+				this.selected = nextSelected;
+				this._syncFacetControls();
+				this.updateResults(html);
+			},
+			{ label: "search:popstate" },
+		);
 	}
 
 	/**
@@ -97,11 +141,14 @@ export default class Results extends ShellView {
 
 		const url = new URL(window.location.href);
 		url.searchParams.set("page", page);
+		const requestId = ++this._requestId;
 		const response = await request.get(url.toString());
-		const html = response?.html;
+		if (requestId !== this._requestId) return;
+		const html = response?.ok ? response.html : null;
 		if (!html) return;
 		await withTransition(
 			() => {
+				if (requestId !== this._requestId) return;
 				this.updateResults(html);
 				window.history.pushState({}, "", url.toString());
 			},
@@ -117,23 +164,20 @@ export default class Results extends ShellView {
 		e.stopPropagation();
 		if (this.selected.size === 0) return;
 
-		this.selected.clear();
-
 		const url = new URL(window.location.href);
 		url.searchParams.delete("kind");
 		url.searchParams.delete("page");
 		const newUrl = url.toString();
+		const requestId = ++this._requestId;
 		const response = await request.get(newUrl);
-		const html = response?.html;
+		if (requestId !== this._requestId) return;
+		const html = response?.ok ? response.html : null;
 		if (!html) return;
 		await withTransition(
 			() => {
-				this.facets.forEach((facet) => {
-					facet.dataset.selected = "false";
-					facet.setAttribute("aria-pressed", "false");
-					delete facet.dataset.justSelected;
-				});
-				this.updateSelectionState();
+				if (requestId !== this._requestId) return;
+				this.selected.clear();
+				this._syncFacetControls();
 				this.updateResults(html);
 				window.history.pushState({}, "", newUrl);
 			},
@@ -154,25 +198,26 @@ export default class Results extends ShellView {
 		if (kind === undefined) return;
 		const wasSelected = facet.dataset.selected === "true";
 
-		if (this.selected.has(kind)) {
-			this.selected.delete(kind);
+		const nextSelected = new Set(this.selected);
+		if (nextSelected.has(kind)) {
+			nextSelected.delete(kind);
 			url.searchParams.delete("kind", kind);
 		} else {
-			this.selected.add(kind);
+			nextSelected.add(kind);
 			url.searchParams.append("kind", kind);
 		}
 
 		const newUrl = url.toString();
+		const requestId = ++this._requestId;
 		const response = await request.get(newUrl);
-		const html = response?.html;
+		if (requestId !== this._requestId) return;
+		const html = response?.ok ? response.html : null;
 		if (!html) return;
 		await withTransition(
 			() => {
-				const selected = this.selected.has(kind);
-				facet.dataset.selected = selected ? "true" : "false";
-				facet.setAttribute("aria-pressed", selected ? "true" : "false");
-				if (selected && !wasSelected) facet.dataset.justSelected = "true";
-				this.updateSelectionState();
+				if (requestId !== this._requestId) return;
+				this.selected = nextSelected;
+				this._syncFacetControls(!wasSelected ? facet : undefined);
 				this.updateResults(html);
 				window.history.pushState({}, "", newUrl);
 			},

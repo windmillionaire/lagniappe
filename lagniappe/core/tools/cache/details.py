@@ -115,17 +115,29 @@ def _hydrate_details(details, requested_hashes):
 
 def hydrate_search_results(results: list[SearchRecord]) -> list[SearchRecord]:
     """Attach hydrated details to formatted search results."""
-    detail_hashes = []
+    result_hashes = _detail_hashes(result.get("details_key") for result in results)
+    preload_hashes = _detail_hashes(result.get("parent_key") for result in results)
+    if not result_hashes:
+        for result in results:
+            result.pop("details_key", None)
+            result.pop("parent_key", None)
+            result["details"] = {}
+        return results
 
-    for result in results:
-        details_key = result.get("details_key")
-        parent_key = result.get("parent_key")
-        if details_key:
-            detail_hashes.append(details_key)
-        if parent_key:
-            detail_hashes.append(parent_key)
+    all_hashes = list(dict.fromkeys([*result_hashes, *preload_hashes]))
+    details = _load_cached_details(all_hashes)
+    parent_hashes = _detail_hashes(
+        details[h].get("parent_key")
+        for h in result_hashes
+        if h in details
+    )
+    missing_parent_hashes = [
+        parent_hash for parent_hash in parent_hashes if parent_hash not in details
+    ]
+    if missing_parent_hashes:
+        details.update(_load_cached_details(missing_parent_hashes))
 
-    hydrated_details = get_details_by_hash(detail_hashes)
+    hydrated_details = _hydrate_details(details, result_hashes)
 
     for result in results:
         details_key = result.pop("details_key", None)

@@ -190,10 +190,17 @@ def enforce_demo_guest_read_only() -> ResponseReturnValue | None:
     abort(403, message)
 
 
+def _is_prefetch_request() -> bool:
+    """Return True when the request is a browser speculative prefetch."""
+    sec_purpose = request.headers.get("Sec-Purpose", "").lower()
+    purpose = request.headers.get("Purpose", "").lower()
+    return "prefetch" in sec_purpose or "prefetch" in purpose
+
+
 @app.after_request
 def record_authenticated_site_activity(response: Response) -> Response:
     """Keep a coarse Redis activity hint without adding browser requests."""
-    if auth.is_demo_guest_session():
+    if auth.is_demo_guest_session() or _is_prefetch_request():
         return response
     user_key = session.get(CONFIG.LOGIN_USER_KEY) if session.get("_user_id") else None
     if user_key and request.endpoint != "static":
@@ -206,12 +213,18 @@ def record_authenticated_site_activity(response: Response) -> Response:
 @app.after_request
 def add_lagniappe_headers(response: Response) -> Response:
     """Add security headers, ETag fingerprinting, and cache invalidation flag."""
+    is_speculation_rules = request.endpoint == "internal.speculation_rules"
+    cache_control = (
+        response.headers.get("Cache-Control", "public, max-age=3600")
+        if is_speculation_rules
+        else ("no-store" if g.get("NO_CACHE") else "private, no-cache")
+    )
     headers = {
         "Strict-Transport-Security": "max-age=31536000; includeSubDomains; preload",
         "X-Frame-Options": "SAMEORIGIN",
         "X-Content-Type-Options": "nosniff",
         "Referrer-Policy": "strict-origin-when-cross-origin",
-        "Cache-Control": "no-store" if g.get("NO_CACHE") else "private, no-cache",
+        "Cache-Control": cache_control,
         "Content-Security-Policy": CSP,
     }
 
@@ -246,7 +259,7 @@ def add_lagniappe_headers(response: Response) -> Response:
                 "form-action 'self'", "form-action 'self' " + destinations
             )
 
-    if getattr(g, "fingerprint", False):
+    if not g.get("NO_CACHE") and getattr(g, "fingerprint", False):
         headers["ETag"] = f'"{g.fingerprint}"'
 
     entity_revisions = list(getattr(g, "ENTITY_RESPONSE_REVISIONS", {}).values())
@@ -256,7 +269,7 @@ def add_lagniappe_headers(response: Response) -> Response:
         )
 
     notification_state = getattr(g, "NOTIFICATION_STATE", None)
-    if notification_state is None:
+    if notification_state is None and not _is_prefetch_request():
         user_key = session.get(CONFIG.LOGIN_USER_KEY)
         if user_key:
             notification_state = cache.take_recorded_notification_state(user_key)
@@ -267,12 +280,28 @@ def add_lagniappe_headers(response: Response) -> Response:
         )
 
     cache_revision = session.get(CONFIG.LOGIN_INVALIDATE_CACHE_KEY)
-    if _client_cache_invalidation_requested():
+    invalidation_requested = _client_cache_invalidation_requested()
+    if invalidation_requested:
         # Cache Storage deletion cannot clear the browser's separate HTTP cache.
         # This transient command must never become reusable response metadata.
         headers["Cache-Control"] = "no-store"
         headers["X-Lagniappe-Invalidate-Cache"] = "True"
         headers["X-Lagniappe-Cache-Revision"] = str(cache_revision)
+
+    if (
+        request.method == "GET"
+        and response.status_code == 200
+        and response.mimetype == "text/html"
+        and session.get("_user_id")
+        and session.get(CONFIG.LOGIN_USER_KEY)
+        and not g.get("NO_CACHE")
+        and not g.get("artifact_preview")
+        and request.blueprint not in {"oauth", "oauth_metadata"}
+        and not invalidation_requested
+    ):
+        headers["Speculation-Rules"] = (
+            f'"/l/speculation-rules.json?v={CONFIG.BUILD_ID}"'
+        )
 
     if getattr(CONFIG, "DEBUG_TRACING", False):
         from lagniappe.core.exceptions.entity_load import print_entity_load_trace

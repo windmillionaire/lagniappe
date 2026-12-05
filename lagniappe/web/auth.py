@@ -129,6 +129,21 @@ def _etag_fingerprint(base_fingerprint, user):
     return hashlib.md5(value.encode("utf-8")).hexdigest()
 
 
+def entity_etag_fingerprint(base_fingerprint, entity, user):
+    """Hash an entity route fingerprint with viewer starred state consistently."""
+    if (
+        entity is not None
+        and base_fingerprint is not None
+        and getattr(entity, "key", None) is not None
+    ):
+        starred_prop = getattr(getattr(user, "properties", None), "starred", None)
+        if starred_prop is not None:
+            base_fingerprint = (
+                f"{base_fingerprint}:starred={int(entity.key in starred_prop.keys)}"
+            )
+    return _etag_fingerprint(base_fingerprint, user)
+
+
 def _fingerprint_matches_etag():
     """Check if the client's If-None-Match header matches the current fingerprint."""
     if session.get(LOGIN_INVALIDATE_CACHE_KEY):
@@ -246,6 +261,54 @@ def _session_protection_failed():
     return failed
 
 
+def load_session_user_root():
+    """Load the authenticated user's root row without relation fan-out."""
+    if hasattr(g, "_login_user"):
+        return g._login_user
+    remember_cookie = current_app.config.get(
+        "REMEMBER_COOKIE_NAME",
+        "remember_token",
+    )
+    if not session.get("_user_id"):
+        if not request.cookies.get(remember_cookie):
+            return None
+        if current_user.is_authenticated:
+            seed_login_session(authenticated_user())
+            return current_user
+        return None
+
+    if _session_protection_failed():
+        clear_login_session()
+        return None
+
+    user_identifier = session.get(LOGIN_USER_KEY)
+    user_page_identifier = session.get(LOGIN_USER_PAGE_KEY)
+    if not user_identifier or not user_page_identifier:
+        if current_user.is_authenticated:
+            seed_login_session(authenticated_user())
+            return current_user
+        return None
+
+    user = Entities.fetch_one(user_identifier, request=Fetch.root())
+    user_email = user.db.get("email") if isinstance(user, Entities.USER) else None
+    if not isinstance(user, Entities.USER) or not user_email or str(user_email) != session.get("_user_id"):
+        clear_login_session()
+        if current_user.is_authenticated:
+            seed_login_session(authenticated_user())
+            return current_user
+        return None
+
+    canonical_page_identifier = database_get.urlsafe_key(user.db.get("page"))
+    if canonical_page_identifier != user_page_identifier:
+        clear_login_session()
+        if current_user.is_authenticated:
+            seed_login_session(authenticated_user())
+            return current_user
+        return None
+
+    return user
+
+
 def _load_session_user_context(entity_identifier=None, *, context_keys=(), context_entity_keys=()):
     if not session.get("_user_id"):
         clear_login_session()
@@ -264,11 +327,13 @@ def _load_session_user_context(entity_identifier=None, *, context_keys=(), conte
     if context_keys:
         # Route-specific raw revision records share the root lookup. Only
         # entity rows enter the typed loader; relations still load normally.
+        requested_context_keys = frozenset(context_keys)
         root_keys = {key for value in identifiers if (key := database_get.datastore_key(value)) is not None}
-        records = database_get.entities(list(root_keys | set(context_keys)))
+        records = database_get.entities(list(root_keys | requested_context_keys))
         g.request_context_records = {
-            row.key: row for row in records if row.key in context_keys
+            row.key: row for row in records if row.key in requested_context_keys
         }
+        g.request_context_keys = requested_context_keys
         identifiers = tuple(row for row in records if row.key in root_keys)
     loaded = Entities.fetch(*identifiers, request=Fetch.direct())
     user = next(
@@ -315,6 +380,7 @@ def _load_request_context(entity_identifier=None, *, context_keys=(), context_en
         # A stale session preload must not supply validation state for the
         # fallback identity. Its route resolves revisions normally instead.
         g.pop("request_context_records", None)
+        g.pop("request_context_keys", None)
         g.pop("request_context_entities", None)
         user = current_user
         if user.is_authenticated:
@@ -373,13 +439,17 @@ def permission[T](
                 abort(404)
 
             if request.method == "GET" and not no_store:
-                base_fingerprint = (
-                    fingerprint(cast("T", entity), cast("models.User", user)) if fingerprint else (
-                        entity.fingerprint if entity
-                        else database_utility.site_fingerprint(request.path)
+                if fingerprint:
+                    base_fingerprint = fingerprint(
+                        cast("T", entity), cast("models.User", user)
                     )
-                )
-                g.fingerprint = _etag_fingerprint(base_fingerprint, user)
+                elif entity:
+                    base_fingerprint = entity.fingerprint
+                else:
+                    site_fp = database_utility.site_fingerprint(request.path)
+                    g.setdefault("_site_fingerprints", {})[request.path] = site_fp
+                    base_fingerprint = site_fp
+                g.fingerprint = entity_etag_fingerprint(base_fingerprint, entity, user)
 
             if entity and requested is not None:
                 allowed = entity.allowed(requested, user)

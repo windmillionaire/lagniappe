@@ -82,6 +82,8 @@
         <input id="form-name-input"
                type="text"
                value="{{ form.name }}"
+               autocomplete="off"
+               data-1p-ignore
                data-visible="false"
                class="{{ styles.builder.name }}" />
         {% if can_copy_form or can_delete_form %}
@@ -248,6 +250,7 @@
        data-key="{{ form.urlsafe_key }}"
        data-fingerprint="{{ form.fingerprint }}"
        data-form-type="{{ form.form_type }}"
+       data-readonly="{{ (not can_edit_form)|yesno }}"
        data-ai-conversion="{{ 'true' if can_generate_form else 'false' }}"
        data-schema='{{ form.schema|tojson }}'
        data-name='{{ form.name }}'

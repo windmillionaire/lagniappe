@@ -258,14 +258,16 @@
           </span>
           {{ render_icon("down", styles.home.expandIndicator) }}
         </button>
-        <button type="button"
-                lp-show="notes:CreateNote"
-                data-toggle="true"
-                aria-label="Add note"
-                title="Add note"
-                class="{{ styles.home.create }}">{{ render_icon("plus", styles.icon.default) }}</button>
+        {% if not current_user.is_demo_guest %}
+          <button type="button"
+                  lp-show="notes:CreateNote"
+                  data-toggle="true"
+                  aria-label="Add note"
+                  title="Add note"
+                  class="{{ styles.home.create }}">{{ render_icon("plus", styles.icon.default) }}</button>
+        {% endif %}
       </div>
-      {{ notes.add_note_form() }}
+      {% if not current_user.is_demo_guest %}{{ notes.add_note_form() }}{% endif %}
       {{ notes.list(home.notes, poll_revisions['home-notes']) }}
     </div>
     <div id="tasks"
@@ -292,14 +294,16 @@
                data-role="task-count">...</div>
           {{ render_icon("down", styles.home.expandIndicator) }}
         </button>
-        <button type="button"
-                lp-show="tasks:CreateUserTask"
-                data-toggle="true"
-                aria-label="Create task"
-                title="Create task"
-                class="{{ styles.home.create }}">{{ render_icon("plus", styles.icon.default) }}</button>
+        {% if not current_user.is_demo_guest %}
+          <button type="button"
+                  lp-show="tasks:CreateUserTask"
+                  data-toggle="true"
+                  aria-label="Create task"
+                  title="Create task"
+                  class="{{ styles.home.create }}">{{ render_icon("plus", styles.icon.default) }}</button>
+        {% endif %}
       </div>
-      {{ tasks.create() }}
+      {% if not current_user.is_demo_guest %}{{ tasks.create() }}{% endif %}
       <div data-role="task-feedback"
            data-kind="success"
            data-visible="false"
@@ -320,7 +324,7 @@
       <ul lp-prefetch
           data-widget="HomeTaskList"
           data-route='{{ url_for("internal.get", kind="tasks") }}'
-          data-if-empty="CreateUserTask"
+          data-if-empty="{{ '' if current_user.is_demo_guest else 'CreateUserTask' }}"
           data-poll-channel="tasks"
           data-poll-revision="{{ poll_revisions['tasks'] }}"
           data-visible="false">

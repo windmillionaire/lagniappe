@@ -466,12 +466,23 @@ def test_bump_fingerprint_matches_site_fingerprint_keys(monkeypatch):
     monkeypatch.setattr(database_core.DATA, "_datastore_client", store)
     # Confirm site_database.bump_fingerprint writes the exact same key that
     # database_utility.site_fingerprint_keys("/") reads, even when KINDS.site
-    # is prefixed (e.g. "test-site" during E2E runs).
+    # is prefixed (e.g. "test-site" during E2E runs), without pre-reading Datastore.
     expected_key = database_utility.site_fingerprint_keys(("/",))["/"]
+    get_calls = 0
+    original_get = store.get
+
+    def tracked_get(key):
+        nonlocal get_calls
+        get_calls += 1
+        return original_get(key)
+
+    monkeypatch.setattr(store, "get", tracked_get)
     first = site_database.bump_fingerprint("home")
-    row = store.get(expected_key)
+    assert get_calls == 0
+    row = original_get(expected_key)
     assert row is not None
     assert row["fingerprint"] == first
     second = site_database.bump_fingerprint("home")
+    assert get_calls == 0
     assert second != first
-    assert store.get(expected_key)["fingerprint"] == second
+    assert original_get(expected_key)["fingerprint"] == second

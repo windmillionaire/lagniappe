@@ -210,8 +210,11 @@ def connection() -> ResponseReturnValue:
         auth.connection_status(
             user, client_id=parameters.get("client_id", CLIENT_ID), revoke=True
         )
+    statuses = auth.connection_statuses(
+        user, (client_id for client_id, _ in _CLIENT_LABELS)
+    )
     connections = [
-        {"client_id": client_id, "name": name, **auth.connection_status(user, client_id=client_id)}
+        {"client_id": client_id, "name": name, **statuses[client_id]}
         for client_id, name in _CLIENT_LABELS
     ]
     return render_template("oauth/connection.html", connections=connections)

@@ -10,7 +10,9 @@
   <nav class="{{ styles.layout.view.title }} {{ styles.index.header.iconContext }}" data-nav="view">
     <div>
       <span data-menu-anchor class="{{ styles.entity.name.anchor }}">
-        <span data-role="title" class="text-kind-default" data-kind="category">{{ category.name }}</span>{%- call menus.title("Category actions") -%}
+        {% set can_star = not current_user.is_demo_guest %}
+        {% set has_category_menu = can_edit or can_star or category.allowed(Action.DELETE) %}
+        <span data-role="title" class="text-kind-default" data-kind="category">{{ category.name }}</span>{%- if has_category_menu -%}{%- call menus.title("Category actions") -%}
           {% if can_edit %}
             {{ menus.category_action("Rename", "edit", "rename", "category") }}
             {{ menus.category_action("Edit description" if category.description else "Add description", "textarea", "description", "category", "description-action-label") }}
@@ -29,9 +31,9 @@
               <span data-role="table-edit-label">Edit table inline</span>
             </button>
           {% endif %}
-          {{ menus.star(is_starred(category)) }}
+          {% if can_star %}{{ menus.star(is_starred(category)) }}{% endif %}
           {% if category.allowed(Action.DELETE) %}{{ menus.delete("/") }}{% endif %}
-        {% endcall %}
+        {% endcall %}{%- endif -%}
       </span>
     </div>
     <div data-role="actions">
@@ -70,7 +72,7 @@
     <div class="{{ styles.card.primary }}">
       <div lp-nav class="{{ styles.layout.nav.title }}" data-nav="tools">
         <div data-role="header" class="{{ styles.layout.nav.header }}">
-          <span class="text-default-dark" data-role="title"></span>
+          <span class="text-base-dark" data-role="title"></span>
           {{ controls.page_controls() }}
         </div>
       </div>

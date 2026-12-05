@@ -591,6 +591,7 @@ class AiGenerated(DBProperty[bool]):
     def value(self, value: bool | None) -> None:
         if not value:
             self.entity.db.pop("ai_generated", None)
+            return
 
         self.entity.db["ai_generated"] = True
 

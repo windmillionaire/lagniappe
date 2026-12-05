@@ -101,6 +101,15 @@ def memory_forms(monkeypatch):
     monkeypatch.setattr(Form, "allowed", lambda self, action, user=None: True)
     monkeypatch.setattr(database_get, "form_users", lambda form: [])
     monkeypatch.setattr(database_get, "entity", lambda identifier: deepcopy(rows.get(identifier)))
+    monkeypatch.setattr(
+        database_get,
+        "entities",
+        lambda *identifiers: [
+            deepcopy(row)
+            for item in identifiers
+            if (row := rows.get(item)) is not None
+        ],
+    )
     monkeypatch.setattr(executor.database_utility, "save_mutations", commit)
     monkeypatch.setattr(executor, "execute_post_commit", lambda plan: ([], []))
     monkeypatch.setattr(assets, "get_text", lambda path, *args, **kwargs: blobs.get(path))
@@ -510,3 +519,22 @@ def test_save_retry_preserves_concurrent_restrictions(memory_forms, monkeypatch,
     assert allowed_restrictions == [None, ["admin"]]
     assert memory_forms.form().generation == 0
     assert len(memory_forms.rows) == 1
+
+
+def test_draft_baseline_matches_builder_draft_without_downloading_html(
+    memory_forms, monkeypatch
+):
+    form = memory_forms.form()
+    expected = drafts.builder_draft(form)["baseline"]
+
+    monkeypatch.setattr(
+        assets,
+        "get_text",
+        lambda *args, **kwargs: pytest.fail("draft_baseline should not read GCS HTML"),
+    )
+    monkeypatch.setattr(
+        assets,
+        "download_file",
+        lambda *args, **kwargs: pytest.fail("draft_baseline should not download GCS HTML"),
+    )
+    assert drafts.draft_baseline(form) == expected

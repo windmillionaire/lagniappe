@@ -1,18 +1,17 @@
 import type { SelectBox } from "../elements/combobox/index.ts";
 import { STYLES } from "../generated/styles.mjs";
-import {
-	type AutomationRunPayload,
-	type InlineCaptureHandle,
-	openInlineCapture,
+import type {
+	AutomationRunPayload,
+	InlineCaptureHandle,
 } from "../shared/automationCapture.ts";
 import {
-	initAutomationSelects,
 	readTriggerValue,
 	setActionButtonBusy,
 	setTriggerValue,
 	syncAutomationSelect,
 } from "../shared/automationForm.ts";
 import { request } from "../shared/request.ts";
+import { moveNode } from "../shared/utilities.ts";
 import type ViewComponent from "./base/component.ts";
 import type { SubcomponentEvent } from "./base/component.ts";
 import Entity from "./base/entity.ts";
@@ -46,6 +45,8 @@ export default class AutomationView extends Entity {
 	declare _activeCapture: InlineCaptureHandle | null;
 	declare _pollTimer: ReturnType<typeof setTimeout> | null;
 	declare _selects: SelectBox[];
+	declare _selectsPromise: Promise<SelectBox[]> | null;
+	declare _captureOpening: boolean;
 	declare _revising: boolean;
 	declare _saving: boolean;
 	declare _running: boolean;
@@ -57,6 +58,8 @@ export default class AutomationView extends Entity {
 		this._activeCapture = null;
 		this._pollTimer = null;
 		this._selects = [];
+		this._selectsPromise = null;
+		this._captureOpening = false;
 		this._revising = false;
 		this._saving = false;
 		this._running = false;
@@ -79,12 +82,12 @@ export default class AutomationView extends Entity {
 		secondary.reconcile = () => {
 			if (this.secondaryInTabs) {
 				secondary.elt.dataset.persistent = "false";
-				this.tabsCard?.appendChild(secondary.elt);
+				moveNode(this.tabsCard, secondary.elt);
 				secondary.elt.dataset.visible =
 					tabId === secondary.name ? "true" : "false";
 			} else {
 				secondary.elt.dataset.persistent = "true";
-				this.elt.querySelector("#layout")?.append(secondary.elt);
+				moveNode(this.elt.querySelector("#layout"), secondary.elt);
 				secondary.elt.dataset.visible = "true";
 			}
 
@@ -106,9 +109,6 @@ export default class AutomationView extends Entity {
 
 	async init() {
 		await super.init();
-		if (this.elt) {
-			this._selects = initAutomationSelects(this.elt);
-		}
 		this._bindControls();
 		this._syncEditFields();
 		this._syncEditButtons();
@@ -119,7 +119,26 @@ export default class AutomationView extends Entity {
 		}
 	}
 
+	_ensureSelects() {
+		if (this._selects.length || !this.elt || this._destroyed) {
+			return Promise.resolve(this._selects);
+		}
+		if (!this._selectsPromise) {
+			this._selectsPromise = import("../shared/automationSelects.ts")
+				.then(({ initAutomationSelects }) => {
+					if (this._destroyed || !this.elt) return [];
+					this._selects = initAutomationSelects(this.elt);
+					return this._selects;
+				})
+				.finally(() => {
+					this._selectsPromise = null;
+				});
+		}
+		return this._selectsPromise;
+	}
+
 	destroy() {
+		this._captureOpening = false;
 		this._activeCapture?.cancel();
 		this._activeCapture = null;
 		if (this._pollTimer) {
@@ -370,6 +389,8 @@ export default class AutomationView extends Entity {
 		const input = document.createElement("input");
 		input.type = "text";
 		input.name = "name";
+		input.autocomplete = "off";
+		input.setAttribute("data-1p-ignore", "");
 		input.maxLength = 100;
 		input.value = originalName;
 		input.setAttribute("aria-label", "Automation name");
@@ -497,7 +518,9 @@ export default class AutomationView extends Entity {
 		const showEdit = force !== undefined ? force : form.hidden;
 		form.hidden = !showEdit;
 		read.hidden = showEdit;
-		if (!showEdit) {
+		if (showEdit) {
+			void this._ensureSelects();
+		} else {
 			this._setDirty(false);
 		}
 		this._syncEditButtons();
@@ -873,7 +896,7 @@ export default class AutomationView extends Entity {
 	}
 
 	_handleRun() {
-		if (this._running) return;
+		if (this._running || this._captureOpening) return;
 		const root = this.elt;
 		if (!root) return;
 		this._activeCapture?.cancel();
@@ -897,21 +920,29 @@ export default class AutomationView extends Entity {
 			void this._triggerRun({});
 			return;
 		}
-		this._activeCapture = openInlineCapture({
-			container: box,
-			inputs,
-			textPlaceholder: root.dataset.textPlaceholder || "",
-			nearbyRoute: root.dataset.nearbyRoute || "/automations/nearby-places",
-			directUploadRoute:
-				root.dataset.directUploadRoute || "/automations/direct-upload",
-			onSubmit: async (payload) => {
-				this._activeCapture = null;
-				await this._triggerRun(payload);
-			},
-			onCancel: () => {
-				this._activeCapture = null;
-			},
-		});
+		this._captureOpening = true;
+		void import("../shared/automationCapture.ts")
+			.then(({ openInlineCapture }) => {
+				if (this._destroyed || this._running || !this.elt) return;
+				this._activeCapture = openInlineCapture({
+					container: box,
+					inputs,
+					textPlaceholder: root.dataset.textPlaceholder || "",
+					nearbyRoute: root.dataset.nearbyRoute || "/automations/nearby-places",
+					directUploadRoute:
+						root.dataset.directUploadRoute || "/automations/direct-upload",
+					onSubmit: async (payload) => {
+						this._activeCapture = null;
+						await this._triggerRun(payload);
+					},
+					onCancel: () => {
+						this._activeCapture = null;
+					},
+				});
+			})
+			.finally(() => {
+				this._captureOpening = false;
+			});
 	}
 
 	async _triggerRun(payload: AutomationRunPayload) {
@@ -943,23 +974,59 @@ export default class AutomationView extends Entity {
 		const root = this.elt;
 		const route = root?.dataset.statusRoute;
 		if (!route) return;
+		if (this._pollTimer) clearTimeout(this._pollTimer);
+		let consecutiveFailures = 0;
+		const MAX_POLL_FAILURES = 5;
 		const check = async () => {
 			if (this._destroyed) return;
-			const response = await request.get<{
-				ok?: boolean;
-				report_url?: string | null;
-				automation?: { last_status?: string };
-				operation?: {
-					phase_label?: string;
-					elapsed_seconds?: number;
-				} | null;
-			}>(route);
-			const status = response?.automation?.last_status;
+			let response:
+				| {
+						ok?: boolean;
+						report_url?: string | null;
+						automation?: { last_status?: string };
+						operation?: {
+							phase_label?: string;
+							elapsed_seconds?: number;
+						} | null;
+				  }
+				| null
+				| undefined;
+			try {
+				response = await request.get<{
+					ok?: boolean;
+					report_url?: string | null;
+					automation?: { last_status?: string };
+					operation?: {
+						phase_label?: string;
+						elapsed_seconds?: number;
+					} | null;
+				}>(route);
+			} catch {
+				response = null;
+			}
+			if (this._destroyed) return;
+			if (!response?.ok || !response.automation) {
+				consecutiveFailures += 1;
+				if (consecutiveFailures < MAX_POLL_FAILURES) {
+					this._pollTimer = setTimeout(() => void check(), 2500);
+					return;
+				}
+				this._pollTimer = null;
+				this._setRunningState(false);
+				this._showBanner(
+					"error",
+					"Lost connection while checking automation status. Reload to check progress.",
+				);
+				return;
+			}
+			consecutiveFailures = 0;
+			const status = response.automation.last_status;
 			if (status === "running") {
-				this._setRunningState(true, response?.operation ?? null);
+				this._setRunningState(true, response.operation ?? null);
 				this._pollTimer = setTimeout(() => void check(), 2500);
 				return;
 			}
+			this._pollTimer = null;
 			const storageKey = this._justRanStorageKey();
 			if (storageKey) {
 				try {
@@ -967,7 +1034,7 @@ export default class AutomationView extends Entity {
 						storageKey,
 						JSON.stringify({
 							status: status || "executed",
-							reportUrl: response?.report_url ?? null,
+							reportUrl: response.report_url ?? null,
 						}),
 					);
 				} catch {

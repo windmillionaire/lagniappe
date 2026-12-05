@@ -733,19 +733,30 @@ def _resolve_live_starter_links(
     return links
 
 
-def starter_welcome_context(user: User | None) -> StarterWelcomeContext | None:
+_UNSET = object()
+
+
+def starter_welcome_context(
+    user: User | None,
+    *,
+    marker: DatastoreEntity | None | object = _UNSET,
+) -> StarterWelcomeContext | None:
     """Return the Owner's undismissed Starter Workspace welcome context, or None."""
     if user is None or not getattr(user, "is_owner", False):
         return None
-    marker = site_database.starter_templates()
+    resolved_marker = (
+        site_database.starter_templates()
+        if marker is _UNSET
+        else cast("DatastoreEntity | None", marker)
+    )
     if (
-        marker is None
-        or marker.get("status") != "seeded"
-        or marker.get("welcome_dismissed")
+        resolved_marker is None
+        or resolved_marker.get("status") != "seeded"
+        or resolved_marker.get("welcome_dismissed")
     ):
         return None
 
-    links = _resolve_live_starter_links(marker)
+    links = _resolve_live_starter_links(resolved_marker)
     ai_enabled = bool(
         getattr(CONFIG, "AI_ENABLED", False) and user.access(AI.CREATE)
     )
@@ -753,7 +764,7 @@ def starter_welcome_context(user: User | None) -> StarterWelcomeContext | None:
     automation_key: str | None = None
     automation_name: str | None = None
     if ai_enabled:
-        raw_automation = str(marker.get("automation_key") or "").strip()
+        raw_automation = str(resolved_marker.get("automation_key") or "").strip()
         if raw_automation:
             automation = Entities.fetch_one(raw_automation, request=Fetch.direct())
             if isinstance(automation, Entities.AUTOMATION):

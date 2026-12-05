@@ -155,11 +155,15 @@ class FormBuilder {
 		this.click = this._click.bind(this);
 		this.keydown = this._keydown.bind(this);
 		this.beforeUnload = (event) => {
-			if (this.draft?.dirty) {
+			if (!this.readOnly && this.draft?.dirty) {
 				event.preventDefault();
 				event.returnValue = "";
 			}
 		};
+	}
+
+	get readOnly(): boolean {
+		return this.elt.dataset.readonly === "true" || !this.header?.saveButton;
 	}
 
 	async init() {
@@ -320,7 +324,7 @@ class FormBuilder {
 			Object.entries(this.conversionInstructions || {}).filter(
 				([id, value]) => {
 					const source = this.savedField(id);
-					const target = this.schema.find((field) => field.id === id);
+					const target = this.elements.get(id)?.schema;
 					return (
 						value &&
 						source &&
@@ -811,7 +815,15 @@ class FormBuilder {
 	}
 
 	selectElement(id: string) {
-		this.selectedElement = this.elements.get(id);
+		const next = this.elements.get(id);
+		if (
+			next &&
+			this.selectedElement === next &&
+			this.settings.panel.dataset.visible === "true"
+		) {
+			return;
+		}
+		this.selectedElement = next;
 		if (this.draft) this.draft.state.selected_id = id;
 		withTransition(() => {
 			this.model.selectItem();
@@ -840,7 +852,7 @@ class FormBuilder {
 		this.elements.set(schema.id, {
 			item: element,
 			schema: schema,
-			settings: this.settings.create(schema),
+			settings: [],
 		});
 
 		return element;

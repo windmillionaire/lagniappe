@@ -1,11 +1,11 @@
 """Target-scoped deferred-job lock collection and browser projection."""
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol, cast
 
 if TYPE_CHECKING:
-    from google.cloud.datastore import Key
+    from google.cloud.datastore import Entity as DatastoreEntity, Key
     from ...entities.entity import Entity
 
 from lagniappe.core.definitions import Fetch
@@ -57,40 +57,95 @@ def deferred_job_lock_key(target: Entity | str, scope: str = AUTOFILL_FORM_LOCK_
     return database_utility.create_named_key("job_lock", identifier) if identifier else None
 
 
-def active_deferred_job_lock(target: Entity | str | None, scope: str = AUTOFILL_FORM_LOCK_SCOPE) -> ActiveLock | None:
+def active_deferred_job_lock(
+    target: Entity | str | None,
+    scope: str = AUTOFILL_FORM_LOCK_SCOPE,
+    *,
+    preloaded_records: Mapping[Key, DatastoreEntity] | None = None,
+    preloaded_keys: Collection[Key] | None = None,
+) -> ActiveLock | None:
     """Return ``(lock, job)`` while the target's referenced job is active."""
     if target is None:
         return None
     target_key = _target_key(target)
-    return deferred_job_lock_descriptors([target], scope=scope).get(target_key)
+    return deferred_job_lock_descriptors(
+        [target],
+        scope=scope,
+        preloaded_records=preloaded_records,
+        preloaded_keys=preloaded_keys,
+    ).get(target_key)
 
 
-def deferred_job_lock_descriptors(targets: Iterable[Entity | str | None] | None, scope: str = AUTOFILL_FORM_LOCK_SCOPE) -> dict[str, ActiveLock]:
+def deferred_job_lock_descriptors(
+    targets: Iterable[Entity | str | None] | None,
+    scope: str = AUTOFILL_FORM_LOCK_SCOPE,
+    *,
+    preloaded_records: Mapping[Key, DatastoreEntity] | None = None,
+    preloaded_keys: Collection[Key] | None = None,
+) -> dict[str, ActiveLock]:
     """Batch-resolve active locks keyed by target urlsafe key."""
     targets = [target for target in targets or () if target]
     target_keys = [_target_key(target) for target in targets]
     lock_keys = [deferred_job_lock_key(target, scope) for target in targets]
-    form_keys = {
-        getattr(target, "db", {}).get("form")
-        for target in targets
-        if scope == AUTOFILL_FORM_LOCK_SCOPE
-        and getattr(target, "entity_kind", None) in {"page", "task"}
-    } - {None}
-    # Lock fields and pending Form changes are stored on the roots. Read both
-    # fresh in one lookup; neither needs its relations to find the job.
-    roots = Entities.fetch(*lock_keys, *form_keys, request=Fetch.root())
+    form_keys: set[Key] = set()
+    preloaded_forms: dict[Key, Entity] = {}
+    if scope == AUTOFILL_FORM_LOCK_SCOPE:
+        for target in targets:
+            if getattr(target, "entity_kind", None) not in {"page", "task"}:
+                continue
+            form_key = getattr(target, "db", {}).get("form")
+            if form_key is None:
+                continue
+            form_keys.add(form_key)
+            if preloaded_keys is not None:
+                form_prop = getattr(getattr(target, "properties", None), "form", None)
+                loaded_form = (
+                    form_prop.value
+                    if form_prop is not None and getattr(form_prop, "is_set", False)
+                    else None
+                )
+                if loaded_form is not None and getattr(loaded_form, "key", None) == form_key:
+                    preloaded_forms[form_key] = loaded_form
+
+    fetch_identifiers: list[Key | DatastoreEntity] = []
+    for lock_key in lock_keys:
+        if lock_key is None:
+            continue
+        if preloaded_keys is not None and lock_key in preloaded_keys:
+            raw = preloaded_records.get(lock_key) if preloaded_records is not None else None
+            if raw is not None:
+                fetch_identifiers.append(raw)
+        else:
+            fetch_identifiers.append(lock_key)
+    for form_key in form_keys:
+        if form_key not in preloaded_forms:
+            fetch_identifiers.append(form_key)
+
+    # Lock fields and pending Form changes are stored on the roots. Read any
+    # unpreloaded keys fresh in one lookup; neither needs its relations.
+    roots: list[Entity] = (
+        Entities.fetch(*fetch_identifiers, request=Fetch.root())
+        if fetch_identifiers
+        else []
+    )
+    if preloaded_forms:
+        roots = [*roots, *preloaded_forms.values()]
     locks = {
         lock.target: lock
         for lock in roots
         if isinstance(lock, Entities.DEFERRED_JOB_LOCK) and lock.operation
     }
-    jobs = {
-        job.urlsafe_key: job
-        for job in Entities.fetch(
-            *(lock.operation for lock in locks.values()), request=Fetch.direct()
-        )
-        if isinstance(job, Entities.DEFERRED_JOB)
-    }
+    jobs = (
+        {
+            job.urlsafe_key: job
+            for job in Entities.fetch(
+                *(lock.operation for lock in locks.values()), request=Fetch.direct()
+            )
+            if isinstance(job, Entities.DEFERRED_JOB)
+        }
+        if locks
+        else {}
+    )
     active: dict[str, ActiveLock] = {}
     for target_key in target_keys:
         lock = locks.get(target_key)
@@ -123,7 +178,18 @@ def deferred_job_lock_descriptors(targets: Iterable[Entity | str | None] | None,
     return active
 
 
-def deferred_job_lock_descriptor(target: Entity | str, scope: str = AUTOFILL_FORM_LOCK_SCOPE) -> dict[str, object] | None:
+def deferred_job_lock_descriptor(
+    target: Entity | str,
+    scope: str = AUTOFILL_FORM_LOCK_SCOPE,
+    *,
+    preloaded_records: Mapping[Key, DatastoreEntity] | None = None,
+    preloaded_keys: Collection[Key] | None = None,
+) -> dict[str, object] | None:
     """Return the browser-safe active-operation descriptor for ``target``."""
-    active = active_deferred_job_lock(target, scope)
+    active = active_deferred_job_lock(
+        target,
+        scope,
+        preloaded_records=preloaded_records,
+        preloaded_keys=preloaded_keys,
+    )
     return Operation.descriptor(*active) if active is not None else None

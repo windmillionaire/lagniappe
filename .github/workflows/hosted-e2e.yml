@@ -283,6 +283,7 @@ jobs:
         if: ${{ github.event_name != 'workflow_dispatch' }}
         env:
           EXECUTION: ${{ steps.run.outputs.execution }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           python -m venv venv
           venv/bin/python -m pip install --disable-pip-version-check PyYAML==6.0.3
@@ -508,6 +509,8 @@ jobs:
           venv/bin/python -m pip install --disable-pip-version-check -r requirements-dev.txt
 
       - name: Install the release candidate frontend
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: venv/bin/python -m runner.frontend_bundle sync
 
       - name: Exercise setup imports on Python 3.14
@@ -520,6 +523,7 @@ jobs:
           BASE_SHA: ${{ steps.context.outputs.base_sha }}
           CANDIDATE_SHA: ${{ steps.context.outputs.candidate_sha }}
           EVIDENCE_SHA: ${{ steps.context.outputs.evidence_sha }}
+          GH_TOKEN: ${{ github.token }}
         run: >-
           venv/bin/python run.py hosted-e2e validate-release-evidence
           --base "$BASE_SHA"

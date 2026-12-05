@@ -442,6 +442,9 @@ export const error = (message?: string | null) => {
 	error.dataset.role = "error";
 	error.dataset.visible = "false";
 	error.dataset.kind = "error";
+	error.setAttribute("role", "status");
+	error.setAttribute("aria-live", "polite");
+	error.setAttribute("aria-atomic", "true");
 	if (message) error.textContent = message;
 	return error;
 };

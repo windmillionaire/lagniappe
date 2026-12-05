@@ -116,7 +116,12 @@ def entities(*keys: Identifier | list[Key] | set[Key]) -> list[Entity]:
     if not valid_keys:
         return []
 
-    return DATA.datastore.get_multi(valid_keys)
+    if len(valid_keys) <= 1000:
+        return DATA.datastore.get_multi(valid_keys)
+    results: list[Entity] = []
+    for offset in range(0, len(valid_keys), 1000):
+        results.extend(DATA.datastore.get_multi(valid_keys[offset : offset + 1000]))
+    return results
 
 
 # --- Users ---
@@ -812,10 +817,42 @@ def ai_report_by_hash(user_key: Identifier, report_hash: str) -> Entity | None:
     )
 
 
+IN_QUERY_CHUNK_SIZE = 30
+
+
 def task_files(task_key: Identifier) -> list[Entity]:
     return Query(KINDS.files).filter(Filter().eq("task", datastore_key(task_key))).fetch_all()
+
+
+def tasks_files(task_keys: Iterable[Identifier]) -> list[Entity]:
+    keys = list(dict.fromkeys(k for raw in task_keys if (k := datastore_key(raw)) is not None))
+    if not keys:
+        return []
+    if len(keys) == 1:
+        return task_files(keys[0])
+    rows: list[Entity] = []
+    for offset in range(0, len(keys), IN_QUERY_CHUNK_SIZE):
+        chunk = keys[offset : offset + IN_QUERY_CHUNK_SIZE]
+        rows.extend(Query(KINDS.files).filter(Filter().contains("task", chunk)).fetch_all())
+    return rows
 
 
 def file_references(file_key: Identifier) -> list[Entity]:
     return [row for kind in (KINDS.instances, KINDS.history)
             for row in Query(kind).filter(Filter().eq("files", datastore_key(file_key))).fetch_all()]
+
+
+def files_references(file_keys: Iterable[Identifier]) -> list[Entity]:
+    keys = list(dict.fromkeys(k for raw in file_keys if (k := datastore_key(raw)) is not None))
+    if not keys:
+        return []
+    if len(keys) == 1:
+        return file_references(keys[0])
+    seen: dict[Key, Entity] = {}
+    for offset in range(0, len(keys), IN_QUERY_CHUNK_SIZE):
+        chunk = keys[offset : offset + IN_QUERY_CHUNK_SIZE]
+        for kind in (KINDS.instances, KINDS.history):
+            for row in Query(kind).filter(Filter().contains("files", chunk)).fetch_all():
+                if row.key is not None:
+                    seen[row.key] = row
+    return list(seen.values())

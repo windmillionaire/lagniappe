@@ -30,8 +30,13 @@ type QueryParams =
 	| FormData
 	| string[][]
 	| Record<string, string | number | boolean>;
+type FetchPriority = "high" | "low" | "auto";
+type PriorityRequestInit = RequestInit & {
+	priority?: FetchPriority;
+};
 type RequestOptions = {
 	keepalive?: boolean;
+	priority?: FetchPriority;
 	requestHeaders?: Record<string, string>;
 	acknowledgeEntities?: boolean;
 	replaceErrorPage?: boolean;
@@ -40,7 +45,7 @@ type RequestOptions = {
 };
 type PostOptions = Pick<
 	RequestOptions,
-	"keepalive" | "signal" | "replaceErrorPage"
+	"keepalive" | "priority" | "signal" | "replaceErrorPage"
 > & { headers?: Record<string, string> };
 
 let _tokenRefresh: Promise<string | null> | null = null;
@@ -267,6 +272,7 @@ const postRequest = async <T extends object = Record<never, never>>(
 	body?: RequestBody,
 	{
 		keepalive = false,
+		priority = undefined,
 		headers = {},
 		signal = undefined,
 		replaceErrorPage = true,
@@ -276,6 +282,7 @@ const postRequest = async <T extends object = Record<never, never>>(
 		method: "POST",
 		body,
 		keepalive,
+		priority,
 		requestHeaders: headers,
 		signal,
 		replaceErrorPage,
@@ -341,6 +348,7 @@ const _requestResponse = async (
 		method = "POST",
 		body = null,
 		keepalive = false,
+		priority = undefined,
 		requestHeaders = {},
 		acknowledgeEntities = true,
 		replaceErrorPage = true,
@@ -357,12 +365,13 @@ const _requestResponse = async (
 		...requestHeaders,
 	};
 
-	const config: RequestInit = {
+	const config: PriorityRequestInit = {
 		method,
 		headers,
 		credentials: "include",
 		...(signal ? { signal } : {}),
 		...(keepalive ? { keepalive: true } : {}),
+		...(priority ? { priority } : {}),
 	};
 
 	if (body) {

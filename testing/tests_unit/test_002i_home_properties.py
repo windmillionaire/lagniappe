@@ -500,7 +500,7 @@ def test_home_note_ingress_and_tool_lists_load_database_entities(monkeypatch):
 
     def load_entities(*keys, request):
         load_requests.append((keys, request))
-        return [SimpleNamespace(key=key) for key in keys]
+        return [key if key is user else SimpleNamespace(key=key) for key in keys]
 
     monkeypatch.setattr(home_properties.database_get, "notes", get_notes)
     monkeypatch.setattr(
@@ -522,7 +522,7 @@ def test_home_note_ingress_and_tool_lists_load_database_entities(monkeypatch):
     assert load_requests == [
         (("note-1", "note-2"), home_properties.Fetch.direct()),
         (("ingress-1",), home_properties.Fetch.direct()),
-        (("report-1",), home_properties.Fetch.direct()),
+        (("report-1", user), home_properties.Fetch.direct()),
     ]
     assert [note.key for note in notes] == ["note-1", "note-2"]
     assert [ingress.key for ingress in ingress_files] == ["ingress-1"]
@@ -533,3 +533,86 @@ def test_home_note_ingress_and_tool_lists_load_database_entities(monkeypatch):
     assert tools_section.cursor == "reports-next"
     assert tools_section.back is True
     assert tools_section.label == "Plans & Reports"
+
+
+@pytest.mark.unit
+def test_tools_list_filter_aware_pagination_omits_pagination_when_matching_fits_one_page(
+    monkeypatch,
+):
+    user = SimpleNamespace(email="owner@example.com")
+    # 12 newest executed reports + 2 older answers (mirrors live multi-page history).
+    reports = [
+        SimpleNamespace(
+            key=f"exec-{index}",
+            output_kind="proposal",
+            status="complete",
+        )
+        for index in range(12)
+    ] + [
+        SimpleNamespace(
+            key=f"ans-{index}",
+            output_kind="answer",
+            status="complete",
+        )
+        for index in range(2)
+    ]
+
+    def get_ai_reports(requested_user, *, start_cursor=None, limit=10):
+        assert requested_user is user
+        offset = int(start_cursor) if start_cursor else 0
+        chunk = reports[offset : offset + limit]
+        next_offset = offset + len(chunk)
+        next_cursor = str(next_offset) if next_offset < len(reports) else None
+        return SimpleNamespace(results=chunk, next_cursor=next_cursor)
+
+    monkeypatch.setattr(home_properties.database_get, "ai_reports", get_ai_reports)
+    monkeypatch.setattr(
+        home_properties.Entities,
+        "fetch",
+        lambda *keys, request: list(keys),
+    )
+
+    # Selecting active + answers surfaces the 2 older answers directly on page 1 with NO pagination.
+    filtered = home_properties.ToolsList(user=user, filters=["active", "answers"])
+    assert [r.key for r in filtered.list] == ["ans-0", "ans-1"]
+    assert filtered.server_filtered is True
+    assert filtered.counts == {"active": 0, "executed": 12, "answers": 2}
+    assert filtered.total_count == 14
+    assert filtered.cursor is None
+    assert filtered.back is False
+
+    # Selecting only active (0 matching across all pages) has NO pagination even with stale cursor.
+    empty_active = home_properties.ToolsList(
+        user=user, cursor="10", filters=["active"]
+    )
+    assert empty_active.list == []
+    assert empty_active.cursor is None
+    assert empty_active.back is False
+
+    # Selecting executed paginates the 12 executed items cleanly (10 on page 1, 2 on page 2).
+    exec_page1 = home_properties.ToolsList(user=user, filters=["executed"])
+    assert len(exec_page1.list) == 10
+    assert exec_page1.cursor == "10"
+    assert exec_page1.back is False
+
+    exec_page2 = home_properties.ToolsList(
+        user=user, cursor=exec_page1.cursor, filters=["executed"]
+    )
+    assert [r.key for r in exec_page2.list] == ["exec-10", "exec-11"]
+    assert exec_page2.cursor is None
+    assert exec_page2.back is True
+
+    # Small report list (<= 10 total) keeps client-side filtering with zero pagination.
+    small = reports[:3]
+    monkeypatch.setattr(
+        home_properties.database_get,
+        "ai_reports",
+        lambda requested_user, *, start_cursor=None, limit=10: SimpleNamespace(
+            results=small, next_cursor=None
+        ),
+    )
+    small_list = home_properties.ToolsList(user=user, filters=["active", "answers"])
+    assert [r.key for r in small_list.list] == [r.key for r in small]
+    assert small_list.server_filtered is False
+    assert small_list.cursor is None
+    assert small_list.back is False

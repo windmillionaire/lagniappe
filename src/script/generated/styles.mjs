@@ -15,7 +15,7 @@ const STYLES = {
   "builder": {
     "view": "group/builder mx-auto hidden max-w-7xl flex-col gap-6 px-4 sm:px-0 lg:flex",
     "workspace": "flex flex-row justify-center gap-8",
-    "component": "text-md flex cursor-move flex-row items-center gap-2.5 rounded-md bg-form-bg px-3 py-1 font-semibold text-base-dark shadow-sm outline-2 outline-form-default hover:bg-form-light hover:outline-form-dark",
+    "component": "text-base flex cursor-move flex-row items-center gap-2.5 rounded-md bg-form-bg px-3 py-1 font-semibold text-base-dark shadow-sm outline-2 outline-form-default hover:bg-form-light hover:outline-form-dark",
     "header": {
       "model": "flex flex-row items-center justify-between gap-4 pb-4 border-b border-base-light/50 text-base-dark",
       "controls": "builder-header-controls flex shrink-0 flex-row items-center gap-2.5",
@@ -62,7 +62,7 @@ const STYLES = {
   "card": {
     "secondary": "group w-full border-base-light/50 bg-white sm:block sm:basis-1/3 sm:rounded-lg sm:border sm:shadow-sm shrink-0",
     "image": "group w-full sm:block sm:basis-1/3 sm:rounded-lg shrink-0",
-    "primary": "max-w-100% w-full min-w-0 grow-0 border-base-light/50 bg-white sm:rounded-lg sm:border sm:shadow-sm"
+    "primary": "max-w-full w-full min-w-0 grow-0 border-base-light/50 bg-white sm:rounded-lg sm:border sm:shadow-sm"
   },
   "checkbox": {
     "container": "grid size-5 shrink-0 place-items-center",
@@ -213,7 +213,9 @@ const STYLES = {
     "component": "flex flex-col gap-4 group",
     "form": "home-form group/form flex flex-col gap-5 rounded-md bg-kind-bg p-3 sm:p-4 border-2 border-kind-light",
     "generate": "home-generate-button flex w-full min-w-0 flex-row items-center justify-center gap-2 rounded-md bg-white p-2 px-3 font-semibold text-kind-default shadow-sm sm:grow data-[active=true]:bg-kind-light data-[active=true]:text-kind-dark",
-    "reportFilter": "flex min-h-9 flex-1 items-center justify-center gap-2 rounded-md border border-base-light/50 bg-white px-3 py-1.5 text-sm font-semibold text-base-medium shadow-xs data-[active=true]:border-base-default data-[active=true]:bg-base-bg data-[active=true]:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-dark cursor-pointer",
+    "reportFilterSeg": "lp-report-seg",
+    "reportFilter": "lp-report-seg-option",
+    "reportFilterInput": "lp-report-sr-input",
     "reportList": "rounded-md bg-white border border-base-light/60 text-base-dark",
     "reportClear": "flex w-full items-center gap-2 rounded-t-md border-b border-base-light/50 bg-base-bg px-3 py-2 text-left text-sm font-semibold text-delete-default hover:bg-delete-bg focus-visible:outline-2 focus-visible:outline-delete-default",
     "ingress": {
@@ -590,7 +592,7 @@ const STYLES = {
     },
     "description": {
       "editor": "mt-4 flex w-full flex-col gap-2",
-      "input": "form-input block w-full resize-none overflow-hidden rounded-md px-4 py-3 text-sm disabled:opacity-60",
+      "input": "form-input block w-full resize-none overflow-y-auto rounded-md px-4 py-3 text-sm disabled:opacity-60",
       "actions": "flex flex-row items-center justify-between gap-2",
       "buttons": "ml-auto flex flex-row items-center gap-1.5",
       "remove": "cursor-pointer rounded px-2.5 py-1 text-xs font-medium text-base-medium transition-colors hover:bg-base-bg hover:text-delete-default focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-delete-default disabled:pointer-events-none disabled:opacity-50",
@@ -632,7 +634,7 @@ const STYLES = {
     "stepHeader": "flex items-center justify-between gap-2 border-b border-base-light/60 pb-2",
     "backButton": "-ml-1.5 inline-flex cursor-pointer items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-medium text-base-medium transition-colors hover:bg-base-bg hover:text-base-dark",
     "stepBody": "filter-popover-form flex flex-col gap-3",
-    "error": "rounded-md bg-error-bg px-2.5 py-1.5 text-xs font-medium text-error-dark",
+    "error": "rounded-md bg-delete-bg px-2.5 py-1.5 text-xs font-medium text-delete-dark",
     "empty": "px-2.5 py-2 text-sm italic text-base-medium",
     "savedRow": "flex items-center justify-between gap-2 rounded-sm p-1.5 transition-colors hover:bg-base-bg",
     "savedApply": "flex min-w-0 flex-1 cursor-pointer flex-wrap items-center gap-1 text-left",

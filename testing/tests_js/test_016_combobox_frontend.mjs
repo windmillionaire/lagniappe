@@ -734,3 +734,112 @@ test("test_combobox_preserves_item_ids_and_opens_closed_listbox_on_arrow_down", 
 		`${combobox.panel.id}-opt-0`,
 	);
 });
+
+test("test_submitter_preserves_typed_query_on_focus_and_backspace", async (t) => {
+	const env = await setupFloating(t);
+	const parent = document.createElement("label");
+	parent.dataset.index = "people";
+	const input = document.createElement("input");
+	input.name = "people";
+	parent.appendChild(input);
+	document.body.appendChild(parent);
+
+	const SubmitterCombobox = Submitter(env.Combobox);
+	const combobox = new SubmitterCombobox(parent);
+	combobox.results = {
+		add() {},
+		create() {
+			return '<div role="option" data-id="p1">Alice</div><div role="option" data-id="p2">Bob</div>';
+		},
+	};
+	combobox.options = [
+		{ id: "p1", name: "Alice" },
+		{ id: "p2", name: "Bob" },
+	];
+	combobox.init();
+	combobox.addValue("p1", true);
+	combobox.panel.querySelectorAll('[role="option"]').forEach((opt) => {
+		opt.scrollIntoView = () => {};
+	});
+
+	input.value = "Bo";
+	combobox.focusOption(1);
+	assert.equal(input.value, "Bo");
+
+	const backspace = interactionEvent({ key: "Backspace" });
+	combobox.elementKeydown(backspace);
+	assert.deepEqual([...combobox.values], ["p1"]);
+
+	input.value = "";
+	const clearBackspace = interactionEvent({ key: "Backspace" });
+	combobox.elementKeydown(clearBackspace);
+	assert.deepEqual([...combobox.values], []);
+});
+
+test("test_browseable_facets_box_deduplicates_inflight_focus_and_click_requests", async (t) => {
+	createBrowser(t, {
+		html: '<label data-index="pages"><input type="text" data-browse="true" /></label>',
+	});
+	window.matchMedia = () => ({ matches: false });
+	const previousObserver = globalThis.IntersectionObserver;
+	globalThis.IntersectionObserver = class {
+		observe() {}
+		disconnect() {}
+	};
+	t.after(() => {
+		if (previousObserver === undefined) delete globalThis.IntersectionObserver;
+		else globalThis.IntersectionObserver = previousObserver;
+	});
+	const requests = [];
+	const { FacetsBox } = await esmock.strict(
+		"../../src/script/elements/combobox/facets.ts",
+		{
+			"../../src/script/shared/request.ts": {
+				request: {
+					get(endpoint, params, options) {
+						return new Promise((resolve) => {
+							requests.push({
+								endpoint,
+								params: String(params),
+								options,
+								resolve,
+							});
+						});
+					},
+				},
+			},
+		},
+	);
+	const parent = document.querySelector("label");
+	const input = parent.querySelector("input");
+	const box = new FacetsBox(parent);
+	t.mock.method(box, "_startAutoUpdate", () => Promise.resolve(true));
+	box.init();
+	try {
+		// Clicking an empty browseable FacetsBox fires focus (mousedown) then click (mouseup).
+		input.dispatchEvent(new Event("focus"));
+		assert.equal(requests.length, 1);
+		assert.equal(box._queryPending, true);
+
+		box.elementClick({
+			preventDefault() {},
+			stopPropagation() {},
+		});
+		assert.equal(
+			requests.length,
+			1,
+			"elementClick must not abort and refire the in-flight browse GET",
+		);
+		assert.equal(requests[0].options.signal.aborted, false);
+
+		requests[0].resolve({
+			ok: true,
+			results: '<div role="option" data-id="p1">Alpha</div>',
+		});
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		assert.equal(box._queryPending, false);
+		assert.equal(box.panelOpen, true);
+	} finally {
+		box.destroy();
+	}
+});

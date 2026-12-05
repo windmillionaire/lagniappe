@@ -77,6 +77,9 @@ export function renderReviewBar(
 	);
 	const migration = migrationNotice.length > 0;
 	const remote = marker._lp_edited_state?.response;
+	const hasRemoteEdit = Boolean(
+		remote && !marker._lp_edited_state?.autofillOnly,
+	);
 	const messages = [];
 	if (reviews.length) messages.push("Autofill is complete.");
 	if (migration || (remote && marker._lp_edited_state?.schemaChanged))
@@ -84,7 +87,7 @@ export function renderReviewBar(
 	if (state.stale_autofill && !running)
 		messages.push("Run Autofill again for new suggestions.");
 	const remoteNotice =
-		remote &&
+		hasRemoteEdit &&
 		!runningAutofill &&
 		!reviews.length &&
 		!marker._lp_edited_state?.schemaChanged;
@@ -127,8 +130,8 @@ export function renderReviewBar(
 		"[data-role='edited-reset']",
 	);
 	if (review) {
-		review.hidden = !!runningAutofill || (!reviews.length && !remote);
-		if ((reviews.length || remote) && !review.dataset?.reviewPending)
+		review.hidden = !!runningAutofill || (!reviews.length && !hasRemoteEdit);
+		if ((reviews.length || hasRemoteEdit) && !review.dataset?.reviewPending)
 			review.textContent = "Review values";
 	}
 	const changes = marker.querySelector<HTMLButtonElement>(

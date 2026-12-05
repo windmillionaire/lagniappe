@@ -23,6 +23,7 @@ from playwright.sync_api import expect
 from config import SETTINGS, constants
 from lagniappe import CONFIG
 from lagniappe.core.entities import Entities
+from lagniappe.core.tools.database import analytics as analytics_database
 from lagniappe.core.tools.database.core import DATA, KINDS
 from testing.definitions import SitePages, Users
 
@@ -215,6 +216,10 @@ def test_analytics_dashboard_owner_filter_and_retention_clear(
 ):
     owner = get_user(Users.OWNER)
     visitor = get_user(Users.admin, creator=owner)
+    # Clear prior full-suite activity rows first so this serial test starts
+    # from a deterministic baseline and visitor stays within the bounded top-4
+    # visitor summary regardless of earlier parallel home visits.
+    analytics_database.delete_events()
     old_key = _save_analytics_event(
         "Retention Old", datetime.now(UTC) - timedelta(days=8)
     )
@@ -222,12 +227,8 @@ def test_analytics_dashboard_owner_filter_and_retention_clear(
         "Retention Recent", datetime.now(UTC) - timedelta(days=1)
     )
 
-    # Activity details intentionally show only the four most active visitors.
-    # Establish this visitor as a visible member of that bounded summary even
-    # after the earlier full-suite home stories have produced their own events.
-    for _visit in range(5):
-        with visitor.page.expect_response("**/analytics/track"):
-            visitor.go(SitePages.HOME)
+    with visitor.page.expect_response("**/analytics/track"):
+        visitor.go(SitePages.HOME)
     analytics_url = f"{SETTINGS.test_config['BASE_URL']}/analytics/"
     with browser_failures.expect_http_error(
         visitor,
@@ -444,7 +445,7 @@ def test_ai_dashboard_diagnostics_and_clear_use_real_routes(
     )""")
     preload = owner.page.locator("link[rel='preload'][as='font']")
     expect(preload).to_have_count(2)
-    for family in ("source-sans-latin", "bitter-latin"):
+    for family in ("source-sans-latin", "material-symbols-rounded"):
         font = owner.page.locator(
             f'link[rel="preload"][as="font"][href^="/fonts/{family}."]'
         )

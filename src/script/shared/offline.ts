@@ -208,7 +208,19 @@ export function updateSyncRecord(record: SyncUpdate) {
 	});
 }
 
-export function getSyncRecord(sync_id: string) {
+async function hasOfflineDatabase() {
+	if (!globalThis.indexedDB) return false;
+	if (typeof globalThis.indexedDB.databases !== "function") return true;
+	try {
+		const databases = await globalThis.indexedDB.databases();
+		return databases.some(({ name }) => name === DB_NAME);
+	} catch {
+		return true;
+	}
+}
+
+export async function getSyncRecord(sync_id: string) {
+	if (!(await hasOfflineDatabase())) return null;
 	return withTransaction([SYNC_STORE], "readonly", async (tx) => {
 		const record = await promisify<unknown>(
 			tx.objectStore(SYNC_STORE).get(sync_id),
@@ -217,7 +229,23 @@ export function getSyncRecord(sync_id: string) {
 	});
 }
 
-export function getAllOfflineRecords() {
+export async function getAllSyncRecords() {
+	if (!(await hasOfflineDatabase())) return [] as PersistedSyncRecord[];
+	return withTransaction([SYNC_STORE], "readonly", async (tx) => {
+		const sync = await promisify<unknown[]>(
+			tx.objectStore(SYNC_STORE).getAll(),
+		);
+		return sync.filter(isStoredSyncRecord);
+	});
+}
+
+export async function getAllOfflineRecords() {
+	if (!(await hasOfflineDatabase())) {
+		return {
+			sync: [] as PersistedSyncRecord[],
+			mutations: [] as StoredOfflineMutation[],
+		};
+	}
 	return withTransaction(
 		[SYNC_STORE, MUTATION_STORE],
 		"readonly",

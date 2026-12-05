@@ -56,6 +56,7 @@ from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.database import utility as database_utility
 from lagniappe.core.tools import cache
 from lagniappe.core.tools.polling.projections import (
+    channel_paths,
     channel_revision,
     channel_revisions,
     render_operation_statuses,
@@ -171,17 +172,22 @@ def notification_item(notification: models.Notification) -> str:
 
 
 def index(name: str, index: Index | Entity, **context: object) -> tuple[str, int]:
-    fingerprint = (
-        database_utility.site_fingerprint(f"/{name}/index")
-        if name in {"forms", "tasks", "users"}
-        else None
-    )
+    path = f"/{name}/index"
+    cached_fingerprints = g.get("_site_fingerprints")
+    if name in {"forms", "tasks", "users"}:
+        fingerprint = (
+            cached_fingerprints[path]
+            if isinstance(cached_fingerprints, dict) and path in cached_fingerprints
+            else database_utility.site_fingerprint(path)
+        )
+    else:
+        fingerprint = None
     poll_channel = "categories" if name == "categories" else name
     poll_revision = (
         channel_revision(
             poll_channel,
             auth.authenticated_user(),
-            site_fingerprints={f"/{name}/index": fingerprint},
+            site_fingerprints={path: fingerprint},
         )
         if fingerprint
         else channel_revisions((poll_channel,), auth.authenticated_user())[poll_channel]
@@ -409,9 +415,10 @@ def _public_page_settings_context(page):
                 key=lambda category: category.name.casefold(),
             )
         ],
-        "site_indexing": public_pages.runtime_settings()[
-            "PUBLIC_PAGE_INDEXING"
-        ],
+        "site_indexing": public_pages.runtime_settings(
+            records=g.get("request_context_records"),
+            context_keys=g.get("request_context_keys"),
+        )["PUBLIC_PAGE_INDEXING"],
         "site_image": f"/images/logo-512x512.png?v={CONFIG.BUILD_ID}",
     }
 
@@ -419,11 +426,6 @@ def _public_page_settings_context(page):
 def page(page: models.Page, focus_task: models.Task | None = None) -> tuple[str, int]:
     from lagniappe.web.deferred_document_ai import active_operation as active_document_ai
 
-    public_context = (
-        _public_page_settings_context(page)
-        if page.allowed(Action.PUBLISH)
-        else None
-    )
     document_ai_operation = active_document_ai(
         page, auth.authenticated_user() if current_user.is_authenticated else None
     )
@@ -431,7 +433,7 @@ def page(page: models.Page, focus_task: models.Task | None = None) -> tuple[str,
         "pages/page.html",
         page=page,
         focus_task=focus_task,
-        public_context=public_context,
+        public_context=None,
         document_ai_operation=document_ai_operation,
     ), 200
 
@@ -551,13 +553,31 @@ def project_view(project: models.Project) -> tuple[str, int]:
     document_ai_operation = active_document_ai(
         project, auth.authenticated_user() if current_user.is_authenticated else None
     )
+    records = g.get("request_context_records")
+    context_keys = g.get("request_context_keys")
+    task_paths = channel_paths("tasks")
+    task_keys = database_utility.site_fingerprint_keys(task_paths)
+    use_preloaded_tasks = (
+        records is not None
+        and context_keys is not None
+        and all(key in context_keys for key in task_keys.values())
+    )
+    poll_revision = channel_revisions(
+        ("tasks",),
+        auth.authenticated_user(),
+        fingerprint_loader=(
+            (lambda paths: database_utility.site_fingerprints(paths, records=records))
+            if use_preloaded_tasks
+            else None
+        ),
+    )["tasks"]
     return (
         render_template(
             "projects/project.html",
             project=project,
             tasks_index=tasks_index,
             poll_channel="tasks",
-            poll_revision=channel_revisions(("tasks",), auth.authenticated_user())["tasks"],
+            poll_revision=poll_revision,
             entity_revision=project.fingerprint,
             document_ai_operation=document_ai_operation,
         ),
@@ -607,9 +627,10 @@ def _public_file_settings_context(file: models.File) -> dict[str, object]:
                 key=lambda category: (category.name or "").casefold(),
             )
         ],
-        "site_indexing": public_pages.runtime_settings()[
-            "PUBLIC_PAGE_INDEXING"
-        ],
+        "site_indexing": public_pages.runtime_settings(
+            records=g.get("request_context_records"),
+            context_keys=g.get("request_context_keys"),
+        )["PUBLIC_PAGE_INDEXING"],
         "site_image": f"/images/logo-512x512.png?v={CONFIG.BUILD_ID}",
     }
 
@@ -617,17 +638,16 @@ def _public_file_settings_context(file: models.File) -> dict[str, object]:
 def file_page(file: models.File | models.Ingress) -> tuple[str, int]:
     from lagniappe.core.entities import Entities
 
-    public_context = (
-        _public_file_settings_context(file)
-        if isinstance(file, Entities.FILE)
+    can_publish = (
+        isinstance(file, Entities.FILE)
         and file.is_publishable
         and file.allowed(Action.PUBLISH)
-        else None
     )
     return render_template(
         "files/file.html",
         file=file,
-        public_context=public_context,
+        public_context=None,
+        can_publish=can_publish,
     ), 200
 
 

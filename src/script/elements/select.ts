@@ -1,8 +1,43 @@
 import { STYLES } from "../generated/styles.mjs";
+import { setIcon } from "../shared/icons.ts";
 import { areEqual } from "../shared/utilities.ts";
 import { BaseElement } from "./base/baseElement.ts";
 import { SelectBox } from "./combobox/index.ts";
 import { primitives } from "./primitives.ts";
+
+export function attachCellSelectClear(
+	wrapper: HTMLElement,
+	combobox: SelectBox,
+	required?: boolean,
+) {
+	if (required) return;
+	const button = document.createElement("button");
+	button.type = "button";
+	button.dataset.role = "cell-select-clear";
+	button.dataset.comboboxControl = "true";
+	button.setAttribute("aria-label", "Clear selection");
+	button.title = "Clear";
+	button.hidden = combobox.values.size === 0;
+	setIcon(button.appendChild(document.createElement("span")), "close");
+	const syncVisibility = () => {
+		button.hidden = combobox.values.size === 0;
+	};
+	combobox.element.addEventListener("updated", syncVisibility);
+	button.addEventListener("pointerdown", (event) => {
+		event.preventDefault();
+		event.stopPropagation();
+	});
+	button.addEventListener("click", (event) => {
+		event.preventDefault();
+		event.stopPropagation();
+		if (combobox.values.size === 0) return;
+		combobox.clear();
+		if (combobox.multiple) combobox.deactivate("clear");
+	});
+	const icon = wrapper.querySelector(".select-icon");
+	if (icon) wrapper.insertBefore(button, icon);
+	else wrapper.appendChild(button);
+}
 
 export class SelectElement extends BaseElement {
 	declare combobox?: SelectBox;
@@ -86,8 +121,12 @@ export class SelectElement extends BaseElement {
 		});
 
 		this.combobox = new SelectBox(this._edit);
+		if (this.cellEditing) this.combobox.matchReferenceWidth = true;
 		this.combobox.init();
 		this.destroyables.push(this.combobox);
+		if (this.cellEditing) {
+			attachCellSelectClear(this._edit, this.combobox, this.schema.required);
+		}
 
 		const select = this._edit.matches?.("[lp-select]")
 			? this._edit

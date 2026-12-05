@@ -75,12 +75,12 @@
   {%- elif field.icon == 'table' and value -%}
     {{- table_cell(value) -}}
   {%- elif field.id == 'name' and value is mapping -%}
-    <div class="flex flex-row items-center justify-between">
-      <span>
+    <div class="flex flex-row items-center justify-between gap-2">
+      <span class="min-w-0 flex items-center">
         {{- format_name(value, link=column.link, parent=column.parent, icon=value.form_type if value.kind == 'form' else False) -}}
       </span>
       {% if not parent.table.embedded and entity.allowed(Action.DELETE) %}
-        <span class="sm:hidden">
+        <span class="flex shrink-0 items-center sm:hidden">
           {{ delete(label='Delete ' ~ entity.name,
                     modal_route=url_for('internal.delete', key=entity.urlsafe_key) if entity.entity_kind == 'user' else None) }}
         </span>
@@ -107,7 +107,7 @@
     {{- value -}}
   {%- elif field.id == 'due_date' and value -%}
     {%- if value is in_future -%}
-      <span class="text-saved-default">{{ value|format_date }}</span>
+      <span class="text-project-default">{{ value|format_date }}</span>
     {%- elif value is in_past -%}
       <span class="text-delete-default">{{ value|format_date }}</span>
     {%- else -%}

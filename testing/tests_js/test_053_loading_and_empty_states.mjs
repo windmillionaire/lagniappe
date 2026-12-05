@@ -452,9 +452,13 @@ test("test_messages_empty_pane_prompts_and_opens_composer", async (t) => {
 		async init() {
 			return this;
 		}
+		async runColdAction(_trigger, load, run) {
+			const loaded = await load();
+			return run(loaded);
+		}
 		destroy() {}
 	}
-	const { default: Messages } = await esmock.strict(
+	const { default: Messages } = await esmock.strict.p(
 		"../../src/script/views/messages.ts",
 		{
 			"../../src/script/elements/messageComposer.ts": {
@@ -523,9 +527,12 @@ test("test_messages_empty_pane_prompts_and_opens_composer", async (t) => {
 	const cta = emptyPane.querySelector("[data-action='start-conversation']");
 	assert.ok(cta);
 	cta.click();
+	await view._composerPromise;
+	await new Promise((resolve) => setTimeout(resolve, 0));
 	assert.equal(composerOpened, 1);
 
 	// Without compose permission, empty pane renders read-only hint and no CTA.
+	view.canCompose = false;
 	view.composer = undefined;
 	view.renderEmptyHistory();
 	assert.equal(root.querySelector("[data-action='start-conversation']"), null);
@@ -533,4 +540,201 @@ test("test_messages_empty_pane_prompts_and_opens_composer", async (t) => {
 		root.querySelector("[data-role='message-history']")?.textContent ?? "",
 		/Direct messages from other users will appear here/,
 	);
+});
+
+test("test_notifications_swr_immediate_open_focus_stability_and_local_clear_all", async (t) => {
+	createBrowser(t, {
+		html: `
+			<header>
+				<button type="button" data-role="notifications" data-visible="true">
+					<span data-role="notification-count"></span>
+				</button>
+			</header>
+		`,
+	});
+	const { Dropdown } = await esmock.strict(
+		"../../src/script/elements/combobox/dropdown.ts",
+		{
+			"@floating-ui/dom": {
+				autoUpdate: (_reference, _panel, update) => {
+					update();
+					return () => {};
+				},
+				computePosition: async () => ({ x: 0, y: 0 }),
+				flip: () => ({}),
+				offset: () => ({}),
+				shift: () => ({}),
+			},
+			"../../src/script/generated/styles.mjs": {
+				STYLES: {
+					dropdown: {
+						panel: "panel",
+						option: { action: "action", multiple: "multiple" },
+						icon: "icon",
+					},
+				},
+			},
+			"../../src/script/shared/icons.ts": { setIcon() {} },
+		},
+	);
+
+	const getQueue = [];
+	const deleteCalls = [];
+	const badgeCounts = [];
+	const { Notifications } = await esmock.strict(
+		"../../src/script/elements/notifications.ts",
+		{
+			"../../src/script/generated/styles.mjs": {
+				STYLES: {
+					dropdown: {
+						panel: "panel",
+						option: { action: "action" },
+						icon: "icon",
+						empty: "empty-row",
+						emptyWithAction: "empty-row-border",
+					},
+				},
+			},
+			"../../src/script/shared/icons.ts": {
+				createIcon: () => ({ outerHTML: "" }),
+			},
+			"../../src/script/shared/index.ts": {
+				ENDPOINTS: { notifications: "/l/notifications" },
+				request: {
+					get() {
+						let resolve;
+						const promise = new Promise((res) => {
+							resolve = res;
+						});
+						getQueue.push({ resolve });
+						return promise;
+					},
+					async delete(url) {
+						deleteCalls.push(url);
+						window.dispatchEvent(
+							new CustomEvent("notification-state", {
+								detail: { generation: "g1", revision: 3, count: 1 },
+							}),
+						);
+						return { ok: true };
+					},
+				},
+			},
+			"../../src/script/shared/notificationState.ts": {
+				renderNotificationBadge(count) {
+					badgeCounts.push(count);
+				},
+			},
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (callback) => callback(),
+			},
+			"../../src/script/elements/combobox/dropdown.ts": { Dropdown },
+			"../../src/script/elements/messageComposer.ts": {
+				ensureMessageComposer: () => ({ open() {} }),
+			},
+		},
+	);
+
+	window.matchMedia = () => ({
+		matches: false,
+		addEventListener() {},
+		removeEventListener() {},
+	});
+	const prevIO = globalThis.IntersectionObserver;
+	globalThis.IntersectionObserver = class {
+		observe() {}
+		disconnect() {}
+	};
+	t.after(() => {
+		if (prevIO === undefined) delete globalThis.IntersectionObserver;
+		else globalThis.IntersectionObserver = prevIO;
+	});
+	window.__NOTIFICATION_STATE__ = { generation: "g1", revision: 1, count: 3 };
+	const notifications = new Notifications({ online: true });
+	notifications.init();
+	try {
+		// 1. Cold open displays panel immediately with compact loading indicator before GET resolves.
+		const openedCold = await notifications.dropdown.showPanel();
+		assert.equal(openedCold, true);
+		assert.equal(notifications.dropdown.panel?.dataset.visible, "true");
+		assert.equal(
+			notifications.dropdown.panel?.querySelector("[data-role='loading']")
+				?.textContent,
+			"Loading notifications…",
+		);
+		assert.equal(getQueue.length, 1);
+
+		const initialHtml = new DOMParser().parseFromString(
+			'<button role="option" type="button" data-key="__message_user__" data-action="message-user">Message a user</button>' +
+				'<div role="option" data-key="__message_aggregate__" data-action="open-messages"><a href="/messages/">1 unread message</a></div>' +
+				'<div role="option" data-key="n-1"><a href="/p/1">First alert</a><button type="button" data-action="delete-notification" data-key="n-1">X</button></div>' +
+				'<button role="option" type="button" data-key="__load_notifications__" data-action="load-notifications" data-cursor="c1">Load older</button>',
+			"text/html",
+		);
+		getQueue.shift().resolve({ ok: true, html: initialHtml });
+		await notifications._refreshPromise;
+		assert.equal(
+			notifications.dropdown.panel?.querySelector("[data-role='loading']"),
+			null,
+		);
+		assert.ok(notifications.dropdown.panel?.querySelector("[data-key='n-1']"));
+
+		// 2. Stale open opens immediately with cached entries, revalidates in background, and keeps focus/scroll.
+		notifications.dropdown.hidePanel();
+		window.dispatchEvent(
+			new CustomEvent("notification-state", {
+				detail: { generation: "g1", revision: 2, count: 4 },
+			}),
+		);
+		assert.equal(notifications.stale, true);
+
+		const openedStale = await notifications.dropdown.showPanel();
+		assert.equal(openedStale, true);
+		assert.equal(getQueue.length, 1);
+		assert.ok(
+			notifications.dropdown.panel?.querySelector("[data-key='n-1']"),
+			"stale open immediately displays cached notification rows",
+		);
+		notifications.dropdown.panel.scrollTop = 42;
+		const deleteBtn = notifications.dropdown.panel.querySelector(
+			"[data-key='n-1'] [data-action='delete-notification']",
+		);
+		deleteBtn.focus();
+		assert.equal(document.activeElement, deleteBtn);
+
+		const refreshedHtml = new DOMParser().parseFromString(
+			'<button role="option" type="button" data-key="__message_user__" data-action="message-user">Message a user</button>' +
+				'<div role="option" data-key="__message_aggregate__" data-action="open-messages"><a href="/messages/">1 unread message</a></div>' +
+				'<div role="option" data-key="n-2"><a href="/p/2">Newer alert</a></div>' +
+				'<div role="option" data-key="n-1"><a href="/p/1">First alert</a><button type="button" data-action="delete-notification" data-key="n-1">X</button></div>' +
+				'<button role="option" type="button" data-key="__load_notifications__" data-action="load-notifications" data-cursor="c2">Load older</button>',
+			"text/html",
+		);
+		getQueue.shift().resolve({ ok: true, html: refreshedHtml });
+		await notifications._refreshPromise;
+		assert.equal(notifications.dropdown.panel.scrollTop, 42);
+		assert.equal(
+			document.activeElement?.dataset?.action,
+			"delete-notification",
+		);
+		assert.equal(document.activeElement?.dataset?.key, "n-1");
+
+		// 3. Clear All sends only DELETE (0 follow-up GETs), drops ordinary + cursor rows, keeps message actions.
+		await notifications._clearNotifications();
+		assert.deepEqual(deleteCalls, ["/l/notifications"]);
+		assert.equal(getQueue.length, 0);
+		assert.deepEqual(
+			notifications.notifications.map((item) => item.action),
+			["message-user", "open-messages"],
+		);
+		assert.equal(
+			notifications.dropdown.panel?.querySelector(
+				"[data-action='clear-notifications']",
+			),
+			null,
+		);
+		assert.equal(badgeCounts.at(-1), 1);
+	} finally {
+		notifications.destroy();
+	}
 });

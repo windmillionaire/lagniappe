@@ -739,13 +739,13 @@ def test_create_tool_starts_pending_report(get_admin, get_user, cold_list):
     user.locate(home.TOOL_REPORT_LIST_TOGGLE).click()
     report_panel = user.locate(home.TOOL_REPORT_LIST)
     expect(report_panel).to_have_attribute("loaded", "")
-    for category in ("active", "answers", "executed"):
-        report_panel.locator(
-            f"[data-role='report-filter'][data-filter='{category}']"
-        ).click()
+    report_panel.locator("[data-role='report-filter'][data-filter='executed']").click()
     expect(report_panel.locator("[data-filter='active']")).to_have_attribute(
-        "aria-pressed", "false"
+        "data-active", "false"
     )
+    expect(
+        report_panel.locator("[data-filter='executed'] input[type='radio']")
+    ).to_be_checked()
     if cold_list:
         user.locate(home.TOOL_REPORT_LIST_TOGGLE).click()
         expect(report_panel).to_be_hidden()
@@ -770,8 +770,11 @@ def test_create_tool_starts_pending_report(get_admin, get_user, cold_list):
     report_name = f"{instructions[:80]}..."
     item = report_list.new_item(report_name, flash=False)
     expect(report_panel.locator("[data-filter='active']")).to_have_attribute(
-        "aria-pressed", "true"
+        "data-active", "true"
     )
+    expect(
+        report_panel.locator("[data-filter='active'] input[type='radio']")
+    ).to_be_checked()
     expect(item.locator("[data-role='report-stage']")).to_have_text("Proposal pending")
     expect(item).to_have_attribute("data-operation", operation)
     expect(item.locator("[data-role='deferred-phase']")).to_have_text(

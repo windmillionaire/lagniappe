@@ -305,26 +305,10 @@ class Project extends Entity {
 			const filterBarComp = this.getComponent(filterBarEl);
 			const tableComp = this.getComponent(tableEl);
 
-			if (tableComp && !this.TableVisibilityState) {
-				const { TableVisibilityState } = await import(
-					"../widgets/tables/visibilityState.ts"
-				);
-				if (this._destroyed) return { filterBar: null, indexTable: null };
-				const selected = tableComp.preload("selected");
-				const columns = tableComp.preload("columns");
-				this.TableVisibilityState = new TableVisibilityState({
-					component: tableComp,
-					view: this,
-					selected: Array.isArray(selected)
-						? selected.filter(
-								(field): field is string => typeof field === "string",
-							)
-						: [],
-					columns: Array.isArray(columns) ? columns.filter(isTableColumn) : [],
-				}).init();
-			}
-
-			const [filterBar, indexTable] = await Promise.all([
+			const [visibilityModule, filterBar, indexTable] = await Promise.all([
+				tableComp && !this.TableVisibilityState
+					? import("../widgets/tables/visibilityState.ts")
+					: Promise.resolve(null),
 				filterBarComp
 					? (filterBarComp.loadWidget("FilterBar") as Promise<FilterBar | null>)
 					: Promise.resolve(null),
@@ -336,9 +320,22 @@ class Project extends Entity {
 			]);
 			if (this._destroyed) return { filterBar: null, indexTable: null };
 
+			if (tableComp && visibilityModule && !this.TableVisibilityState) {
+				const selected = tableComp.preload("selected");
+				const columns = tableComp.preload("columns");
+				this.TableVisibilityState = new visibilityModule.TableVisibilityState({
+					component: tableComp,
+					view: this,
+					selected: Array.isArray(selected)
+						? selected.filter(
+								(field): field is string => typeof field === "string",
+							)
+						: [],
+					columns: Array.isArray(columns) ? columns.filter(isTableColumn) : [],
+				}).init();
+			}
+
 			if (tableComp) {
-				const sorting = await tableComp.loadWidget("TableSorting");
-				await sorting?.init?.();
 				this._initTasksTableScroll(tableComp.elt);
 			}
 

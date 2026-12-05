@@ -357,6 +357,15 @@ class RelatedForms(RelatedEntityListMixin["Form"], DBProperty[list["Form"], "Cat
         if key in self.keys:
             return False
 
+        if not self.is_set and self.keys:
+            keys = [*self.keys, key]
+            self.entity.db[self.id] = keys
+            self.entity.add_mutation_intents(
+                MutationIntent.touch(value, reason="related-form-list-member")
+            )
+            self._invalidate_projections()
+            return True
+
         if key not in [v.key for v in self.value]:
             self.value.append(value)
             keys = [v.key for v in self.value]

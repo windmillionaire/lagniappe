@@ -1,4 +1,3 @@
-from collections.abc import Mapping
 from typing import TYPE_CHECKING, TypedDict, Unpack, cast
 
 from flask import url_for
@@ -349,8 +348,10 @@ class FormIndex(Index):
             f.categories = [
                 e
                 for e in loaded_categories
-                if (e.form and e.form.key == f.key)
-                or f.key in e.properties.forms.keys
+                if (
+                    (e.form and e.form.key == f.key)
+                    or f.key in e.properties.forms.keys
+                )
                 and e.allowed(Action.VIEW, user=self.user)
             ]
             f.projects = [
@@ -514,8 +515,9 @@ class UserIndex(Index):
         else:
             restricted = cache.get_details_by_hash(restrictions)
             allowed_groups = {
-                detail["id"] for detail in cast("Mapping[str, Mapping[str, str]]", restricted).values()
-                if detail["kind"] == "group"
+                group_hash
+                for group_hash, detail in restricted.items()
+                if detail.get("kind") == "group"
             }
             groups = database_get.groups(hashes=sorted(allowed_groups))
 

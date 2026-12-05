@@ -10,7 +10,7 @@ if TYPE_CHECKING:
     from lagniappe.web.auth import EntityContext
     from typing import Unpack
 
-from flask import abort, request, get_template_attribute, url_for
+from flask import abort, g, request, get_template_attribute, url_for
 from flask_login import current_user
 
 from lagniappe.core import exceptions
@@ -52,7 +52,7 @@ from lagniappe.web import direct_uploads
 from lagniappe.web import deferred_autofill
 from lagniappe.core.tools.forms import review as form_review
 
-from ..pages.main import _load_page_settings_relations
+from ..pages.main import _load_page_settings_relations, _page_view_fingerprint
 from . import attachments, tasks
 
 
@@ -105,17 +105,37 @@ def settings(
     return responses.task_settings(task)
 
 
-@tasks.route("<key>", methods=["GET"])
-@permission(Resource.TASK, Action.VIEW, fingerprint=deferred_autofill.form_fingerprint)
-def view(key: str, **kwargs: Unpack[EntityContext[models.Task]]) -> ResponseReturnValue:
-    task = kwargs["entity"]
+def _task_view_page(task: models.Task, user: models.User) -> models.Page | None:
+    if not task.page:
+        return None
     page = Entities.fetch_one(task.page, request=Fetch.direct())
     if not isinstance(page, Entities.PAGE):
-        return responses.not_found("Page not found")
-    if not page.allowed(Action.VIEW) and task.is_assigned_to(authenticated_user()):
-        page = Entities.fetch_one(current_user.page, request=Fetch.direct())
+        return None
+    if not page.allowed(Action.VIEW, user) and task.is_assigned_to(user):
+        page = Entities.fetch_one(user.page, request=Fetch.direct())
         if not isinstance(page, Entities.PAGE):
-            return responses.not_found("Page not found")
+            return None
+    return page
+
+
+def _task_view_fingerprint(task: models.Task, user: models.User) -> str:
+    task_fp = deferred_autofill.form_fingerprint(task, user)
+    page = _task_view_page(task, user)
+    if page is None:
+        return f"{task_fp}:missing"
+    g.task_view_page = page
+    return f"{task_fp}:{_page_view_fingerprint(page, user)}"
+
+
+@tasks.route("<key>", methods=["GET"])
+@permission(Resource.TASK, Action.VIEW, fingerprint=_task_view_fingerprint)
+def view(key: str, **kwargs: Unpack[EntityContext[models.Task]]) -> ResponseReturnValue:
+    task = kwargs["entity"]
+    page = g.pop("task_view_page", None)
+    if not isinstance(page, Entities.PAGE):
+        page = _task_view_page(task, authenticated_user())
+    if not isinstance(page, Entities.PAGE):
+        return responses.not_found("Page not found")
 
     _load_page_settings_relations(
         page, restrictions=Resource.USER.allowed(Action.PERMISSIONS)
@@ -544,6 +564,7 @@ def update(
             task.form_submission(request, actor=current_user)
         except exceptions.ValidationError as error:
             return responses.error(str(error))
+        task.updated = True
 
     if update_data is not None:
         try:

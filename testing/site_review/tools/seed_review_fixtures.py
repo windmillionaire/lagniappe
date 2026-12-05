@@ -198,6 +198,13 @@ def bootstrap_lagniappe():
     os.environ.setdefault("FLASK_ENV", "development")
     if str(APP_ROOT) not in sys.path:
         sys.path.insert(0, str(APP_ROOT))
+    from runner.gcloud import activate_repository_gcloud  # type: ignore[import-not-found]
+
+    activate_repository_gcloud(
+        ensure_adc=True,
+        allow_runtime_adc=True,
+        allow_adc_login=False,
+    )
     from lagniappe import CONFIG  # type: ignore[import-not-found]
     from lagniappe.core.definitions import Fetch, FetchReason  # type: ignore[import-not-found]
     from lagniappe.core.entities import Entities  # type: ignore[import-not-found]
@@ -207,21 +214,38 @@ def bootstrap_lagniappe():
     return app, CONFIG, Entities, Fetch, FetchReason, db_get
 
 
+_KIND_SPECS: dict[str, tuple[str, str]] = {
+    "TASK": ("instances", "task"),
+    "MODEL_TASK": ("models", "model"),
+    "FILE": ("files", "file"),
+    "PAGE": ("instances", "page"),
+    "CATEGORY": ("models", "category"),
+    "PROJECT": ("models", "project"),
+    "FORM": ("models", "form"),
+    "USER_GROUP": ("models", "group"),
+}
+
+
+def _iter_raw_by_kind(kind_attr: str) -> list[Any]:
+    from lagniappe.core.tools.database.core import KINDS  # type: ignore[import-not-found]
+    from lagniappe.core.tools.database.filter import Filter, Query  # type: ignore[import-not-found]
+
+    kind_name, entity_type = _KIND_SPECS[kind_attr]
+    datastore_kind = getattr(KINDS, kind_name)
+    return list(
+        Query(datastore_kind)
+        .filter(Filter().eq("type", entity_type))
+        .fetch_iter()
+    )
+
+
 def find_by_name(entities_cls: Any, kind_attr: str, name: str) -> Any | None:
-    """Best-effort idempotent lookup by exact name."""
-    kind = getattr(entities_cls, kind_attr)
-    try:
-        items = kind.query().filter("name", "=", name).fetch()
-        for item in items:
-            return item
-    except Exception:
-        pass
-    try:
-        for item in kind.all():
-            if getattr(item, "name", None) == name:
-                return item
-    except Exception:
-        pass
+    """Idempotent lookup by exact name using the canonical entity registry."""
+    from lagniappe.core.definitions import Fetch  # type: ignore[import-not-found]
+
+    for raw in _iter_raw_by_kind(kind_attr):
+        if raw.get("name") == name:
+            return entities_cls.fetch_one(raw.key, request=Fetch.direct())
     return None
 
 
@@ -665,18 +689,22 @@ def apply_seed(
 def cleanup_seed(
     personas_cfg: dict[str, Any], fixtures_path: Path = DEFAULT_FIXTURES_PATH
 ) -> int:
-    app, _CONFIG, Entities, _Fetch, _FetchReason, db_get = bootstrap_lagniappe()
+    app, _CONFIG, Entities, Fetch, FetchReason, db_get = bootstrap_lagniappe()
     with app.app_context():
         removed = 0
+        delete_fetch = Fetch.nested(because=FetchReason.CASCADE_SAVE_REQUIREMENTS)
         for kind_attr in ("TASK", "MODEL_TASK", "FILE", "PAGE", "CATEGORY", "PROJECT", "FORM", "USER_GROUP"):
-            kind = getattr(Entities, kind_attr)
             try:
-                for item in list(kind.all()):
-                    name = str(getattr(item, "name", "") or "")
-                    if name.startswith(PREFIX):
-                        item.delete()
-                        removed += 1
-                        print(f"  [deleted {kind_attr.lower()}] {name}")
+                for raw in _iter_raw_by_kind(kind_attr):
+                    name = str(raw.get("name") or "")
+                    if not name.startswith(PREFIX):
+                        continue
+                    item = Entities.fetch_one(raw.key, request=delete_fetch)
+                    if item is None:
+                        continue
+                    Entities.delete(item)
+                    removed += 1
+                    print(f"  [deleted {kind_attr.lower()}] {name}")
             except Exception as exc:
                 print(f"  [warn] skipped {kind_attr}: {exc}", file=sys.stderr)
 
@@ -688,10 +716,11 @@ def cleanup_seed(
                 continue
             raw = db_get.user(email)
             if raw:
-                user = Entities.USER(raw)
-                user.delete()
-                removed += 1
-                print(f"  [deleted user] {email}")
+                user = Entities.fetch_one(raw.key, request=delete_fetch)
+                if user is not None:
+                    Entities.delete(user)
+                    removed += 1
+                    print(f"  [deleted user] {email}")
 
         if fixtures_path.exists():
             fixtures_path.unlink()

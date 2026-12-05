@@ -55,13 +55,14 @@ def _filter(panel, value):
     return panel.locator(f"[data-role='report-filter'][data-filter='{value}']")
 
 
+def _filter_radio(panel, value):
+    return _filter(panel, value).locator("input[type='radio']")
+
+
 def _executed_only(panel):
-    for value in ("active", "answers", "executed"):
-        button = _filter(panel, value)
-        desired = value == "executed"
-        if (button.get_attribute("aria-pressed") == "true") != desired:
-            button.click()
-        expect(button).to_have_attribute("aria-pressed", str(desired).lower())
+    _filter(panel, "executed").click()
+    expect(_filter_radio(panel, "executed")).to_be_checked()
+    expect(_filter(panel, "executed")).to_have_attribute("data-active", "true")
 
 
 # @template home/tools.html::report_list
@@ -79,30 +80,33 @@ def test_report_filters_persist_and_follow_live_status(
         user.page.set_viewport_size({"width": 360, "height": 800})
 
     expect(panel.get_by_role("link", name=ready.name)).to_be_visible()
-    expect(panel.get_by_role("link", name=answer.name)).to_be_visible()
+    expect(panel.get_by_role("link", name=answer.name)).to_be_hidden()
     expect(panel.get_by_role("link", name=done.name)).to_be_hidden()
+    expect(_filter_radio(panel, "active")).to_be_checked()
     for value in ("active", "executed", "answers"):
         expect(
             _filter(panel, value).locator("[data-role='report-count']")
         ).to_have_text("1")
 
-    _filter(panel, "active").click()
-    _filter(panel, "answers").focus()
-    user.page.keyboard.press("Space")
-    expect(panel.locator("[data-role='report-empty']")).to_have_text(
-        "Select a report type to show."
-    )
-    expect(panel).to_be_visible()
-    _filter(panel, "executed").click()
+    _filter(panel, "answers").click()
+    expect(_filter_radio(panel, "answers")).to_be_checked()
+    expect(panel.get_by_role("link", name=answer.name)).to_be_visible()
+    expect(panel.get_by_role("link", name=ready.name)).to_be_hidden()
+
+    # ArrowLeft from Answers moves to Executed via native radio-group navigation.
+    _filter_radio(panel, "answers").focus()
+    user.page.keyboard.press("ArrowLeft")
+    expect(_filter_radio(panel, "executed")).to_be_checked()
     expect(panel.locator("[data-role='delete-executed-reports']")).to_be_visible()
     expect(panel.get_by_role("link", name=done.name)).to_be_visible()
     panel.screenshot(path=str(tmp_path / "report-filters.png"))
     assert panel.bounding_box()["width"] <= user.page.viewport_size["width"]
 
     panel = _open_reports(user)
-    expect(_filter(panel, "executed")).to_have_attribute("aria-pressed", "true")
-    expect(_filter(panel, "active")).to_have_attribute("aria-pressed", "false")
-    expect(_filter(panel, "answers")).to_have_attribute("aria-pressed", "false")
+    expect(_filter_radio(panel, "executed")).to_be_checked()
+    expect(_filter(panel, "executed")).to_have_attribute("data-active", "true")
+    expect(_filter(panel, "active")).to_have_attribute("data-active", "false")
+    expect(_filter(panel, "answers")).to_have_attribute("data-active", "false")
     # Home collection subscriptions refresh on foreground/reconnect events;
     # reconnect through the real browser network lifecycle after a remote save.
     with browser_failures.expect_offline(user):
@@ -223,7 +227,8 @@ def test_delete_executed_reports_confirms_snapshot_and_preserves_workspace(
     )
     expect(panel).to_be_visible()
     expect(clear).to_be_hidden()
-    expect(_filter(panel, "executed")).to_have_attribute("aria-pressed", "true")
+    expect(_filter_radio(panel, "executed")).to_be_checked()
+    expect(_filter(panel, "executed")).to_have_attribute("data-active", "true")
     _filter(panel, "answers").click()
     expect(panel.get_by_role("link", name=answer.name)).to_be_visible()
 

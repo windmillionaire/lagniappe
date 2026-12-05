@@ -80,13 +80,19 @@ export class TableVisibilityState {
 			});
 
 		const saved = localStorage.getItem(`columns-${this.view.hash}`);
+		const availableFields = new Set(
+			this.availableColumns.map((column) => column.field),
+		);
 		try {
 			const parsed: unknown = saved ? JSON.parse(saved) : null;
 			if (
 				Array.isArray(parsed) &&
+				parsed.length > 0 &&
 				parsed.every((field): field is string => typeof field === "string") &&
-				(parsed.length === 0 ||
-					parsed.some((field) => this.columnIndexes.has(field)))
+				parsed.some(
+					(field) =>
+						this.columnIndexes.has(field) && availableFields.has(field),
+				)
 			) {
 				const visible = new Set(parsed);
 				this.hiddenColumns = this.columns
@@ -166,12 +172,20 @@ export class TableVisibilityState {
 	}
 
 	defaultHiddenColumns() {
-		const hidden = this.selected.length
-			? this.columns.filter((column) => !this.selected.includes(column.field))
-			: this.columns.filter((column) => column.selected !== true);
-		return hidden
+		const defaultVisible = this.selected.length
+			? this.columns.filter((column) => this.selected.includes(column.field))
+			: this.columns.filter((column) => column.selected === true);
+		const visibleFields = new Set(
+			defaultVisible.length
+				? defaultVisible.map((column) => column.field)
+				: this.columns.some((column) => column.field === "name")
+					? ["name"]
+					: this.columns.slice(0, 1).map((column) => column.field),
+		);
+		return this.columns
+			.filter((column) => !visibleFields.has(column.field))
 			.map((column) => this.columnIndexes.get(column.field))
-			.filter((index) => index !== undefined);
+			.filter((index): index is number => index !== undefined);
 	}
 
 	_toggle(event: Event) {

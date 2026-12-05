@@ -59,6 +59,9 @@ _DOMAIN_ERROR_STATUSES = {
 REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 MAX_JSON_BODY_BYTES = external_api.MAX_PROPOSAL_BYTES + 64 * 1024
 GENERAL_RATE_LIMIT = (60, 60)
+# Multiple remote MCP users share a Cloud Run broker / NAT IP, so give the
+# pre-auth envelope limiter higher headroom while keeping per-user limits strict.
+REMOTE_MCP_ENVELOPE_RATE_LIMIT = (300, 60)
 
 
 def _api_origin() -> str:
@@ -175,7 +178,9 @@ def authenticate_request() -> ResponseReturnValue | None:
         if USER_TOKEN_HEADER in request.headers:
             try:
                 rate_limit(
-                    "remote-mcp-envelope", client_ip(request), *GENERAL_RATE_LIMIT
+                    "remote-mcp-envelope",
+                    client_ip(request),
+                    *REMOTE_MCP_ENVELOPE_RATE_LIMIT,
                 )
                 actor, credential = remote_auth.authenticate_envelope(
                     token.strip(), request.headers[USER_TOKEN_HEADER]
@@ -237,6 +242,14 @@ def annotate_response(response: Response) -> Response:
     )
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Lagniappe-Build-ID"] = CONFIG.BUILD_ID
+    if (
+        getattr(g, "remote_mcp_authenticated", False)
+        and 200 <= response.status_code < 300
+        and not getattr(g, "mcp_metadata_digest", None)
+    ):
+        from .main import remote_mcp_metadata_digest
+
+        g.mcp_metadata_digest = remote_mcp_metadata_digest()
     if digest := getattr(g, "mcp_metadata_digest", None):
         response.headers["X-Lagniappe-MCP-Metadata"] = digest
     return response

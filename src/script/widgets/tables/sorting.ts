@@ -89,18 +89,7 @@ export class TableSorting {
 		this._setSortingToggles();
 		const saved = this._loadState();
 
-		this.header
-			?.querySelectorAll<HTMLTableCellElement>("th[data-ordering]")
-			.forEach((th) => {
-				const column = th.dataset.column;
-				const ordering = th.dataset.ordering;
-				if (!column || !ordering) return;
-				this.headers.set(column, th);
-
-				const sort = this._enableSort(this._createSort(column, ordering));
-				sort.restore(saved?.sorts?.[column]);
-			});
-
+		this._registerColumns(saved);
 		this._restoreLastReorderColumn(saved);
 		if (this._hasActiveSorts()) this.sort();
 
@@ -181,16 +170,7 @@ export class TableSorting {
 		this.headers = new Map();
 		this.lastReorderColumn = null;
 		this._setSortingToggles();
-		this.header
-			?.querySelectorAll<HTMLTableCellElement>("th[data-ordering]")
-			.forEach((th) => {
-				const column = th.dataset.column;
-				const ordering = th.dataset.ordering;
-				if (!column || !ordering) return;
-				this.headers.set(column, th);
-				this._clearSortIndicator(column);
-				this._enableSort(this._createSort(column, ordering));
-			});
+		this._registerColumns(null, { clearIndicators: true });
 	}
 
 	/**
@@ -219,6 +199,93 @@ export class TableSorting {
 		this.lastReorderColumn = null;
 		this._setSortingToggles();
 
+		this._registerColumns(saved, { clearIndicators: true });
+		this._restoreLastReorderColumn(saved);
+		if (this._hasActiveSorts()) this.sort();
+	}
+
+	/**
+	 * Update cached sort metadata for a single edited cell without rebuilding
+	 * every column's sort controls or row caches.
+	 */
+	updateCell(cell: HTMLTableCellElement) {
+		if (this._destroyed || !this.initialized) return;
+		const column = cell.dataset.column;
+		const row = cell.closest<Row>("tr");
+		if (!column || !row) return;
+		const sort = this.sorts.get(column);
+		if (!sort) return;
+
+		if (sort instanceof CheckboxSort) {
+			if (!sort.initialized) {
+				const nonEmpty = this._categoricalColumnsWithValues(new Set([column]));
+				const toggle = this.toggles.get(column);
+				if (toggle) {
+					toggle.dataset.visible = nonEmpty.has(column) ? "true" : "false";
+				}
+				return;
+			}
+			const savedState = sort.state;
+			const wasVisible =
+				this.containers.get(column)?.dataset.visible === "true";
+			sort.clear();
+			this.containers.get(column)?.remove();
+			this.containers.delete(column);
+			this._enableSort(sort);
+			if (savedState) sort.restore(savedState);
+			const container = this.containers.get(column);
+			if (container && wasVisible) container.dataset.visible = "true";
+			if (sort.active) this.sort();
+			return;
+		}
+
+		if (!sort.initialized) return;
+		if (cell.dataset.sortValue !== undefined) {
+			sort.rowValues?.set(row, JSON.parse(cell.dataset.sortValue));
+		} else {
+			sort.rowValues?.delete(row);
+		}
+		if (sort.active) this.sort();
+	}
+
+	_categoricalColumnsWithValues(columns: Set<string>) {
+		const nonEmpty = new Set<string>();
+		if (!columns.size) return nonEmpty;
+		const rows = this.body?.querySelectorAll("tr") ?? [];
+		for (const row of rows) {
+			const cells = row.cells?.length
+				? Array.from(row.cells)
+				: Array.from(
+						row.querySelectorAll<HTMLTableCellElement>(
+							"td[data-column][data-sort-value]",
+						),
+					);
+			for (const cell of cells) {
+				const column = cell.dataset.column;
+				if (!column || !columns.has(column) || nonEmpty.has(column)) continue;
+				const raw = cell.dataset.sortValue;
+				if (!raw || raw === "{}") continue;
+				const parsed: unknown = JSON.parse(raw);
+				if (
+					parsed &&
+					typeof parsed === "object" &&
+					!Array.isArray(parsed) &&
+					Object.keys(parsed).length > 0
+				) {
+					nonEmpty.add(column);
+					if (nonEmpty.size === columns.size) return nonEmpty;
+				}
+			}
+		}
+		return nonEmpty;
+	}
+
+	_registerColumns(
+		saved: SavedSortState | null = null,
+		{ clearIndicators = false } = {},
+	) {
+		const categorical = new Set<string>();
+		const columns: { column: string; ordering: string }[] = [];
 		this.header
 			?.querySelectorAll<HTMLTableCellElement>("th[data-ordering]")
 			.forEach((th) => {
@@ -226,13 +293,30 @@ export class TableSorting {
 				const ordering = th.dataset.ordering;
 				if (!column || !ordering) return;
 				this.headers.set(column, th);
-				this._clearSortIndicator(column);
-				const sort = this._enableSort(this._createSort(column, ordering));
-				sort.restore(saved.sorts[column]);
+				if (clearIndicators) this._clearSortIndicator(column);
+				this._createSort(column, ordering);
+				columns.push({ column, ordering });
+				if (ordering === "categorical") categorical.add(column);
 			});
 
-		this._restoreLastReorderColumn(saved);
-		if (this._hasActiveSorts()) this.sort();
+		const nonEmptyCategorical = this._categoricalColumnsWithValues(categorical);
+
+		for (const { column, ordering } of columns) {
+			const sort = this.sorts.get(column);
+			if (!sort) continue;
+			const savedColumnState = saved?.sorts?.[column];
+			if (savedColumnState) {
+				this._enableSort(sort);
+				sort.restore(savedColumnState);
+				continue;
+			}
+			const toggle = this.toggles.get(column);
+			if (toggle) {
+				const visible =
+					ordering !== "categorical" || nonEmptyCategorical.has(column);
+				toggle.dataset.visible = visible ? "true" : "false";
+			}
+		}
 	}
 
 	_loadState(): SavedSortState | null {

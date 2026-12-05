@@ -114,20 +114,56 @@ def in_memory_rate_limiter(
     counts: dict[str, int] = {}
     ttls: dict[str, int] = {}
 
+    class _InMemoryRateLimitPipeline:
+        def __init__(self, redis: _InMemoryRateLimitRedis) -> None:
+            self._redis = redis
+            self._results: list[object] = []
+
+        def __enter__(self) -> _InMemoryRateLimitPipeline:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def incr(self, key: str) -> _InMemoryRateLimitPipeline:
+            self._results.append(self._redis.incr(key))
+            return self
+
+        def expire(
+            self, key: str, seconds: int, *, nx: bool = False
+        ) -> _InMemoryRateLimitPipeline:
+            self._results.append(self._redis.expire(key, seconds, nx=nx))
+            return self
+
+        def ttl(self, key: str) -> _InMemoryRateLimitPipeline:
+            self._results.append(self._redis.ttl(key))
+            return self
+
+        def execute(self) -> list[object]:
+            results = list(self._results)
+            self._results.clear()
+            return results
+
     class _InMemoryRateLimitRedis:
         def incr(self, key: str) -> int:
             counts[key] = counts.get(key, 0) + 1
             return counts[key]
 
-        def expire(self, key: str, seconds: int) -> bool:
+        def expire(self, key: str, seconds: int, *, nx: bool = False) -> bool:
+            if nx and key in ttls:
+                return False
             ttls[key] = seconds
             return True
 
         def ttl(self, key: str) -> int:
             return ttls.get(key, -1)
 
+        def pipeline(self) -> _InMemoryRateLimitPipeline:
+            return _InMemoryRateLimitPipeline(self)
+
+    shim = _InMemoryRateLimitRedis()
     monkeypatch.setattr(
-        rate_limit, "cache", SimpleNamespace(redis=_InMemoryRateLimitRedis())
+        rate_limit, "cache", SimpleNamespace(redis=shim, pipeline=shim.pipeline)
     )
     return counts
 

@@ -16,7 +16,7 @@ export class CreateUser extends FormWidget {
 			submitted: "User Created",
 		};
 
-		void super.init();
+		return super.init();
 	}
 
 	get html() {

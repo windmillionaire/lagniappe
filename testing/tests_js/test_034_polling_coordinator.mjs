@@ -698,3 +698,86 @@ test("test_polling_coordinator_treats_failed_transport_as_retryable", async (t) 
 	assert.notEqual(calls[0].options.keepalive, true);
 	assert.equal(calls[1].options.keepalive, true);
 });
+
+test("test_polling_coordinator_bypass_ping_unblocks_initial_document_poll", async (t) => {
+	const calls = [];
+	const results = [];
+	let failNext = false;
+	const context = await setupPolling(t, {
+		async post(url, body, options = {}) {
+			calls.push({ url, body, options });
+			if (failNext) return { ok: false, error: "Network offline" };
+			return {
+				ok: true,
+				version: 1,
+				results: body.subscriptions.map((item) => ({
+					id: item.id,
+					type: item.type,
+					status: "changed",
+					revision: item.type === "document" ? 1 : "rev-1",
+					poll_after_ms: 15000,
+					payload:
+						item.type === "document"
+							? {
+									mode: "snapshot",
+									generation: "gen-1",
+									revision: 1,
+									presence_digest: "p1",
+									ydoc: "abc",
+									updates: [],
+								}
+							: { refresh: true },
+				})),
+			};
+		},
+	});
+	let resolvePing = null;
+	context.window.__PING_PENDING__ = new Promise((resolve) => {
+		resolvePing = resolve;
+	});
+	const coordinator = new context.PollingCoordinator(view()).init();
+	coordinator.subscribe(
+		{
+			id: "document:one:document",
+			type: "document",
+			key: "entity-one",
+			sync_id: "one:document",
+			generation: null,
+			revision: 0,
+			presence_digest: null,
+		},
+		{ onResult: (result) => results.push(result) },
+	);
+	coordinator.subscribe(
+		{ id: "entity:one", type: "entity", key: "entity-one", revision: "old" },
+		{ onResult: (result) => results.push(result) },
+	);
+
+	// 1) bypassPing=true fires immediately with priority="high" while __PING_PENDING__ is still pending.
+	const docResults = await coordinator.trigger("document:one:document", {
+		bypassPing: true,
+	});
+	assert.equal(calls.length, 1);
+	assert.equal(calls[0].options.priority, "high");
+	assert.equal(docResults[0]?.status, "changed");
+
+	// 2) Failed transport while __PING_PENDING__ is still pending emits error cleanly for readCache fallback.
+	failNext = true;
+	const failedResults = await coordinator.trigger("document:one:document", {
+		bypassPing: true,
+		fresh: true,
+	});
+	assert.deepEqual(failedResults, []);
+	assert.equal(results.at(-1)?.status, "error");
+	failNext = false;
+
+	// 3) Ordinary poll without bypassPing still waits on __PING_PENDING__ and uses priority="low".
+	const waiting = coordinator.trigger("entity:one");
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(calls.length, 2);
+	resolvePing(true);
+	await waiting;
+	assert.equal(calls.length, 3);
+	assert.equal(calls[2].options.priority, "low");
+	coordinator.destroy();
+});

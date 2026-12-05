@@ -1,4 +1,4 @@
-import { SelectBox } from "../elements/combobox/index.ts";
+import type { SelectBox } from "../elements/combobox/index.ts";
 import { createIcon } from "./icons.ts";
 
 type SelectHost = HTMLElement & { _lp_combobox?: SelectBox };
@@ -12,28 +12,6 @@ export function formatTimeLabel(hhmm: string): string {
 	const suffix = hours24 >= 12 ? "PM" : "AM";
 	const hours12 = hours24 % 12 || 12;
 	return `${hours12}:${minutes} ${suffix}`;
-}
-
-export function initAutomationSelects(root: ParentNode): SelectBox[] {
-	const instances: SelectBox[] = [];
-	root
-		.querySelectorAll<SelectHost>("[data-role='automation-select'][lp-select]")
-		.forEach((host) => {
-			if (host._lp_combobox) {
-				const select = host.querySelector<HTMLSelectElement>("select");
-				if (select) syncAutomationSelect(select, select.value);
-				return;
-			}
-			const select = host.querySelector<HTMLSelectElement>("select");
-			const initialValue = select?.value || "";
-			const box = new SelectBox(host);
-			box.init();
-			instances.push(box);
-			if (select && initialValue) {
-				syncAutomationSelect(select, initialValue);
-			}
-		});
-	return instances;
 }
 
 export function syncAutomationSelect(

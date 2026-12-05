@@ -12,6 +12,23 @@
 	[lp-view][data-kind="page"]:not([initialized]) #photo {
 		display: none;
 	}
+
+	/* Server-rendered first-paint views match mobile nav chrome before JS boots. */
+	[lp-view][data-first-paint="true"]:not([initialized])
+		[data-nav="mobile"][data-visible="false"] {
+		display: flex;
+	}
+
+	[lp-view][data-first-paint="true"]:not([initialized])
+		#tabs
+		> [data-nav="tabs"] {
+		display: none;
+	}
+
+	[lp-view][data-kind="automation"][data-first-paint="true"]:not([initialized])
+		#tabs {
+		display: none;
+	}
 }
 
 table[data-visible="true"]:not(.hidden):not([hidden]) {

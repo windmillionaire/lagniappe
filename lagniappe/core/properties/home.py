@@ -1,6 +1,8 @@
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Self
 
 if TYPE_CHECKING:
+    from google.cloud.datastore import Entity as DatastoreEntity
     from ..entities.entity import Entity
     from ..entities.user import User
 
@@ -251,18 +253,151 @@ class IngressList(HomeProperty):
         return self._list
 
 
+REPORT_FILTER_NAMES = frozenset({"active", "executed", "answers"})
+REPORT_PAGE_SIZE = 10
+REPORT_SCAN_BATCH_SIZE = 50
+REPORT_MAX_SCAN = 200
+
+
+def _report_category(report: Entity) -> str:
+    output_kind = getattr(report, "output_kind", None)
+    if output_kind == "answer":
+        return "answers"
+    status = getattr(report, "status", None)
+    if output_kind == "proposal" and status == "complete":
+        return "executed"
+    return "active"
+
+
 class ToolsList(HomeProperty):
     _id = "tools"
     _label = "Plans & Reports"
+
+    def __init__(
+        self,
+        *args: object,
+        user: User,
+        cursor: str | None = None,
+        filters: Iterable[str] | None = None,
+        **kwargs: object,
+    ) -> None:
+        super().__init__(*args, user=user, cursor=cursor, **kwargs)
+        self._filters: frozenset[str] | None = (
+            None
+            if filters is None
+            else frozenset(
+                str(item).strip().casefold()
+                for item in filters
+                if str(item).strip().casefold() in REPORT_FILTER_NAMES
+            )
+        )
+        self._server_filtered = False
+        self._counts: dict[str, int] | None = None
+        self._total_count: int | None = None
+
+    @property
+    def server_filtered(self) -> bool:
+        if super().list is UNSET:
+            _ = self.list
+        return self._server_filtered
+
+    @property
+    def counts(self) -> dict[str, int] | None:
+        if super().list is UNSET:
+            _ = self.list
+        return self._counts
+
+    @property
+    def total_count(self) -> int | None:
+        if super().list is UNSET:
+            _ = self.list
+        return self._total_count
+
+    @property
+    def filters_param(self) -> str | None:
+        if self._filters is None:
+            return None
+        return ",".join(sorted(self._filters))
 
     @property
     def list(self) -> list[Entity]:
         if super().list is not UNSET:
             return self._list
 
-        db = database_get.ai_reports(self._user, start_cursor=self.cursor)
-        self._list = Entities.fetch(*db.results, request=Fetch.direct())
-        self.cursor = db.next_cursor
+        if self._filters is None:
+            db = database_get.ai_reports(self._user, start_cursor=self.cursor)
+            self._list = (
+                [
+                    entity
+                    for entity in Entities.fetch(
+                        *db.results, self._user, request=Fetch.direct()
+                    )
+                    if entity is not self._user
+                ]
+                if db.results
+                else []
+            )
+            self.cursor = db.next_cursor
+            return self._list
+
+        offset = 0
+        if isinstance(self._cursor, str) and self._cursor.isdigit():
+            offset = int(self._cursor)
+
+        raw_rows: list[DatastoreEntity] = []
+        scan_cursor: str | None = None
+        has_more_scan = False
+        while len(raw_rows) < REPORT_MAX_SCAN:
+            batch_limit = min(REPORT_SCAN_BATCH_SIZE, REPORT_MAX_SCAN - len(raw_rows))
+            db = database_get.ai_reports(
+                self._user, start_cursor=scan_cursor, limit=batch_limit
+            )
+            if not db.results:
+                has_more_scan = False
+                break
+            raw_rows.extend(db.results)
+            scan_cursor = db.next_cursor
+            if not scan_cursor or len(db.results) < batch_limit:
+                has_more_scan = False
+                break
+            has_more_scan = True
+
+        loaded = (
+            [
+                entity
+                for entity in Entities.fetch(*raw_rows, self._user, request=Fetch.direct())
+                if entity is not self._user
+            ]
+            if raw_rows
+            else []
+        )
+        counts = {"active": 0, "executed": 0, "answers": 0}
+        for report in loaded:
+            counts[_report_category(report)] += 1
+        self._counts = counts
+        self._total_count = len(loaded)
+
+        if len(loaded) <= REPORT_PAGE_SIZE and not has_more_scan:
+            self._server_filtered = False
+            self._list = loaded
+            self._cursor = None
+            self._back = False
+            return self._list
+
+        self._server_filtered = True
+        matching = [
+            report for report in loaded if _report_category(report) in self._filters
+        ]
+        if offset >= len(matching):
+            offset = 0
+        page_items = matching[offset : offset + REPORT_PAGE_SIZE]
+        next_offset = offset + len(page_items)
+        has_more = next_offset < len(matching) or (
+            has_more_scan and len(page_items) == REPORT_PAGE_SIZE
+        )
+        self._list = page_items
+        self._cursor = str(next_offset) if has_more else None
+        self._back = offset > 0
         return self._list
 
 
@@ -278,5 +413,13 @@ class AutomationsList(HomeProperty):
         from ..tools.database import automations as database_automations
 
         rows = database_automations.user_automations(self._user)
-        self._list = Entities.fetch(*rows, request=Fetch.direct())
+        self._list = (
+            [
+                entity
+                for entity in Entities.fetch(*rows, self._user, request=Fetch.direct())
+                if entity is not self._user
+            ]
+            if rows
+            else []
+        )
         return self._list

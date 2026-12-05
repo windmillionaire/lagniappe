@@ -538,7 +538,7 @@ def test_verified_metadata_reuses_setup_across_reads_and_rechecks_live_grants():
             ids = [f"hash:{i:012x}" for i in range(13)]
             reply = await _rpc(client, "tools/call", params={"name": "get_entities", "arguments": {"ids": ids}})
             assert reply.json()["result"]["structuredContent"]["results"] == [{"entity": {"hash": ref}} for ref in ids]
-            assert requests == [(TOKEN_A, "/api/v1/me"), (TOKEN_A, "/api/v1/tools/get_entities")]
+            assert requests == [(TOKEN_A, "/api/v1/tools/get_entities")]
             old = await _rpc(client, "tools/call", params={"name": "get_entity", "arguments": {"hash": ids[0]}})
             assert old.json()["result"]["structuredContent"] == {"name": "Alice's record"}
             who = await _rpc(client, "tools/call", token=TOKEN_B, params={"name": "get_actor", "arguments": {}})
@@ -563,6 +563,172 @@ def test_verified_metadata_reuses_setup_across_reads_and_rechecks_live_grants():
             assert "get_entity" in await listing()
             assert "get_entities" not in await listing()
             assert [path for _, path in requests].count("/api/v1/tools") == 1
+
+    asyncio.run(scenario())
+
+
+def test_warm_cache_skips_actor_preflight_enforces_revocation_and_evicts_on_drift():
+    async def scenario():
+        requests, revoked = [], set()
+        async with _adapter(TOKEN_A, [], set()) as probe:
+            discovery, _, catalog = await probe.rest.startup()
+
+        def digest(doc):
+            wire = "\n".join(
+                json.dumps(part, sort_keys=True, separators=(",", ":"))
+                for part in (discovery, doc)
+            )
+            return sha256(wire.encode()).hexdigest()
+
+        revision = digest(catalog)
+        can_execute = True
+
+        def factory(token):
+            def upstream(request):
+                if token in revoked:
+                    return None
+                if request.url.path.endswith("/me"):
+                    actor = _actor(token)
+                    actor["capabilities"]["execute_plan"] = can_execute
+                    return httpx.Response(
+                        200, json=actor, headers={"X-Lagniappe-MCP-Metadata": revision}
+                    )
+                if request.url.path.endswith("/tools"):
+                    return httpx.Response(
+                        200,
+                        json=catalog,
+                        headers={"X-Lagniappe-MCP-Metadata": revision},
+                    )
+                if request.url.path.endswith("/tools/get_entity"):
+                    return httpx.Response(
+                        200,
+                        json={"result": {"name": "Alice's record"}},
+                        headers={"X-Lagniappe-MCP-Metadata": revision},
+                    )
+                if request.url.path.endswith("/plans/plan12345678/execute"):
+                    return httpx.Response(
+                        200,
+                        json={
+                            "plan": {
+                                "id": "plan12345678",
+                                "status": "executed",
+                                "name": "Test plan",
+                                "instructions": "Run",
+                                "contract_version": 1,
+                                "preview_url": f"{CONFIG.issuer}/tools/api-plan/plan12345678",
+                                "review_url": f"{CONFIG.issuer}/tools/reports/plan12345678",
+                                "contract_url": f"{CONFIG.issuer}/api/v1/plans/plan12345678/contract",
+                                "submit_url": f"{CONFIG.issuer}/api/v1/plans/plan12345678/submit",
+                                "status_url": f"{CONFIG.issuer}/api/v1/plans/plan12345678",
+                            },
+                            "operation": {
+                                "id": "op-1",
+                                "status": "completed",
+                            },
+                        },
+                        headers={"X-Lagniappe-MCP-Metadata": revision},
+                    )
+                return None
+
+            return _adapter(token, requests, revoked, upstream)
+
+        app = hosted.create_app(CONFIG, adapter_factory=factory)
+        async with app.router.lifespan_context(app), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url=CONFIG.origin,
+        ) as client:
+            # Prime warm metadata cache via tools/list.
+            listed = await _rpc(client, "tools/list")
+            assert listed.status_code == 200
+            requests.clear()
+
+            # Normal read tool skips /api/v1/me and makes only 1 upstream call.
+            read = await _rpc(
+                client,
+                "tools/call",
+                params={"name": "get_entity", "arguments": {"hash": "hash:0123456789ab"}},
+            )
+            assert read.status_code == 200
+            assert read.json()["result"]["structuredContent"] == {"name": "Alice's record"}
+            assert requests == [(TOKEN_A, "/api/v1/tools/get_entity")]
+
+            # Revoked token on valid warm-cache call hits upstream 401 with challenge.
+            revoked.add(TOKEN_B)
+            requests.clear()
+            revoked_valid = await _rpc(
+                client,
+                "tools/call",
+                token=TOKEN_B,
+                params={"name": "get_entity", "arguments": {"hash": "hash:0123456789ab"}},
+            )
+            assert revoked_valid.status_code == 401
+            assert 'error="invalid_token"' in revoked_valid.headers["www-authenticate"]
+            assert requests == [(TOKEN_B, "/api/v1/tools/get_entity")]
+
+            # Revoked token with invalid tool args still gets 401 via /api/v1/me fallback.
+            requests.clear()
+            revoked_invalid_args = await _rpc(
+                client,
+                "tools/call",
+                token=TOKEN_B,
+                params={"name": "get_entity", "arguments": {}},
+            )
+            assert revoked_invalid_args.status_code == 401
+            assert 'error="invalid_token"' in revoked_invalid_args.headers["www-authenticate"]
+            assert requests == [(TOKEN_B, "/api/v1/me")]
+
+            # Revoked token with non-dict arguments falls back to /api/v1/me preflight.
+            requests.clear()
+            revoked_bad_params = await _rpc(
+                client,
+                "tools/call",
+                token=TOKEN_B,
+                params={"name": "get_entity", "arguments": "not-an-object"},
+            )
+            assert revoked_bad_params.status_code == 401
+            assert requests == [(TOKEN_B, "/api/v1/me")]
+
+            # execute_plan NEVER bypasses /api/v1/me even when warm cache has execute=True.
+            can_execute = False
+            requests.clear()
+            denied_exec = await _rpc(
+                client,
+                "tools/call",
+                params={
+                    "name": "execute_plan",
+                    "arguments": {
+                        "plan_id": "plan12345678",
+                        "proposal_fingerprint": "a" * 64,
+                        "operation_id": "op-1",
+                    },
+                },
+            )
+            assert denied_exec.status_code == 200
+            assert "error" in denied_exec.json()
+            assert requests[0] == (TOKEN_A, "/api/v1/me")
+
+            # Metadata digest drift on /api/v1/tools/* evicts the warm cache.
+            requests.clear()
+            revision = "f" * 64
+            drifted = await _rpc(
+                client,
+                "tools/call",
+                params={"name": "get_entity", "arguments": {"hash": "hash:0123456789ab"}},
+            )
+            assert drifted.status_code == 200
+            assert requests == [(TOKEN_A, "/api/v1/tools/get_entity")]
+
+            # Next tools/call sees evicted cache and preflights /api/v1/me + /api/v1/tools.
+            revision = digest(catalog)
+            requests.clear()
+            refreshed = await _rpc(
+                client,
+                "tools/call",
+                params={"name": "get_entity", "arguments": {"hash": "hash:0123456789ab"}},
+            )
+            assert refreshed.status_code == 200
+            assert (TOKEN_A, "/api/v1/me") in requests
+            assert (TOKEN_A, "/api/v1/tools") in requests
+            assert (TOKEN_A, "/api/v1/tools/get_entity") in requests
 
     asyncio.run(scenario())
 
@@ -1078,5 +1244,80 @@ def test_workload_identity_uses_only_metadata_and_envelope_uses_fixed_api_origin
                         httpx.Request(method, CONFIG.audience + path), auth=None
                     )
             assert len(seen) == 11
+
+    asyncio.run(scenario())
+
+
+def test_rest_client_constructs_storage_client_lazily():
+    async def scenario():
+        from lagniappe_mcp.rest import RESTClient
+
+        config = ConnectionConfig(normalize_site_url(CONFIG.issuer), api_key=TOKEN_A)
+        rest = RESTClient(
+            config,
+            client=httpx.AsyncClient(
+                transport=httpx.MockTransport(lambda _request: httpx.Response(200, json={}))
+            ),
+        )
+        assert rest._storage_client is None
+        await rest.aclose()
+        assert rest._storage_client is None
+
+        # Accessing storage_client initializes it on demand and aclose closes it.
+        storage = rest.storage_client
+        assert isinstance(storage, httpx.AsyncClient)
+        await rest.aclose()
+        assert storage.is_closed
+
+    asyncio.run(scenario())
+
+
+def test_shared_transport_reuses_pool_isolates_headers_and_closes_on_lifespan():
+    async def scenario():
+        seen_headers: list[tuple[str | None, str | None]] = []
+        closed = False
+
+        class RecordingTransport(httpx.AsyncBaseTransport):
+            async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+                seen_headers.append(
+                    (
+                        request.headers.get("Authorization"),
+                        request.headers.get(hosted.USER_TOKEN_HEADER),
+                    )
+                )
+                return httpx.Response(200, json={"ok": True})
+
+            async def aclose(self) -> None:
+                nonlocal closed
+                closed = True
+
+        class FixedIdentity(hosted.WorkloadIdentity):
+            async def token(self) -> str:
+                return "workload.jwt.token"
+
+        underlying = RecordingTransport()
+        identity = FixedIdentity(CONFIG.audience)
+        conn_a = ConnectionConfig(normalize_site_url(CONFIG.issuer), api_key=TOKEN_A)
+        conn_b = ConnectionConfig(normalize_site_url(CONFIG.issuer), api_key=TOKEN_B)
+
+        async def call_with(conn):
+            async with hosted.EnvelopeClient(
+                conn, identity, transport=hosted._SharedTransport(underlying)
+            ) as client:
+                req = httpx.Request("GET", CONFIG.audience + "/me")
+                resp = await client.send(req, auth=None)
+                assert resp.status_code == 200
+
+        await asyncio.gather(call_with(conn_a), call_with(conn_b))
+        # Request client exit must NOT close the shared pool.
+        assert closed is False
+        assert sorted(seen_headers) == sorted(
+            [
+                ("Bearer workload.jwt.token", TOKEN_A),
+                ("Bearer workload.jwt.token", TOKEN_B),
+            ]
+        )
+        await underlying.aclose()
+        assert closed is True
 
     asyncio.run(scenario())

@@ -56,7 +56,7 @@ builder:
     intent: three-column workspace row beneath the full-width form builder header
     surfaces: [server]
   component:
-    classes: text-md flex cursor-move flex-row items-center gap-2.5 rounded-md bg-form-bg px-3 py-1 font-semibold text-base-dark shadow-sm outline-2 outline-form-default hover:bg-form-light hover:outline-form-dark
+    classes: text-base flex cursor-move flex-row items-center gap-2.5 rounded-md bg-form-bg px-3 py-1 font-semibold text-base-dark shadow-sm outline-2 outline-form-default hover:bg-form-light hover:outline-form-dark
     intent: component presentation within builder
     surfaces: [frontend]
   header:
@@ -208,7 +208,7 @@ card:
     intent: image presentation within card
     surfaces: [server]
   primary:
-    classes: max-w-100% w-full min-w-0 grow-0 border-base-light/50 bg-white sm:rounded-lg sm:border sm:shadow-sm
+    classes: max-w-full w-full min-w-0 grow-0 border-base-light/50 bg-white sm:rounded-lg sm:border sm:shadow-sm
     intent: primary presentation within card
     surfaces: [server, frontend]
 
@@ -571,7 +571,7 @@ form:
       intent: form presentation within form table
       surfaces: [frontend]
       hooks: [table-container]
-      css: [src/style/tables.css]
+      css: [src/style/tables.css, src/style/icons.css]
     cell:
       th:
         classes: "w-72 min-w-48 max-w-88 p-3 text-left font-medium whitespace-nowrap"
@@ -734,10 +734,24 @@ home:
     surfaces: [server]
     hooks: [home-generate-button]
     css: [src/style/interaction.css]
-  reportFilter:
-    classes: flex min-h-9 flex-1 items-center justify-center gap-2 rounded-md border border-base-light/50 bg-white px-3 py-1.5 text-sm font-semibold text-base-medium shadow-xs data-[active=true]:border-base-default data-[active=true]:bg-base-bg data-[active=true]:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-dark cursor-pointer
-    intent: independently pressed report category filter with total count
+  reportFilterSeg:
+    classes: lp-report-seg
+    intent: segmented pill track for Plans and Reports category radio choices
     surfaces: [server]
+    hooks: [lp-report-seg]
+    css: [src/style/forms.css]
+  reportFilter:
+    classes: lp-report-seg-option
+    intent: individual segmented pill option wrapping a Plans and Reports category radio input with count
+    surfaces: [server]
+    hooks: [lp-report-seg-option]
+    css: [src/style/forms.css]
+  reportFilterInput:
+    classes: lp-report-sr-input
+    intent: visually hidden radio input inside a Plans and Reports segmented pill
+    surfaces: [server]
+    hooks: [lp-report-sr-input]
+    css: [src/style/forms.css]
   reportList:
     classes: rounded-md bg-white border border-base-light/60 text-base-dark
     intent: report list outline around rows or an empty message, with dividers owned by the rows
@@ -1955,7 +1969,7 @@ page:
       intent: borderless inline header editor wrapper for adding or editing a page description
       surfaces: [frontend]
     input:
-      classes: form-input block w-full resize-none overflow-hidden rounded-md px-4 py-3 text-sm disabled:opacity-60
+      classes: form-input block w-full resize-none overflow-y-auto rounded-md px-4 py-3 text-sm disabled:opacity-60
       intent: form-styled auto-sizing textarea matching read-mode description padding inside the inline page description editor
       surfaces: [frontend]
       hooks: [form-input]
@@ -2105,7 +2119,7 @@ filterBar:
     hooks: [filter-popover-form]
     css: [src/style/forms.css]
   error:
-    classes: rounded-md bg-error-bg px-2.5 py-1.5 text-xs font-medium text-error-dark
+    classes: rounded-md bg-delete-bg px-2.5 py-1.5 text-xs font-medium text-delete-dark
     intent: compact inline validation error inside the filter bar popover
     surfaces: [frontend]
   empty:

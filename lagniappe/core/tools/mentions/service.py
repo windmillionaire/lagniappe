@@ -12,7 +12,6 @@ from ...definitions import Fetch
 from ...entities import Entities
 from .. import collaboration
 from lagniappe.core.tools.database import mentions as database_mentions
-from lagniappe.core.tools.database import notifications as database_notifications
 from ..email.notifications import capture as email_capture
 from ..notifications import service as notification_service
 from .content import MentionOccurrence, saved_mentions
@@ -59,7 +58,6 @@ def deliver_mentions(actor: User, document: Page | Project, html: str | None, oc
             actor, recipient, document
         ):
             continue
-        database_notifications.ensure_notification_aggregate(recipient)
         created, aggregate, notification_key = database_mentions.create_mention_delivery(
             actor,
             recipient,

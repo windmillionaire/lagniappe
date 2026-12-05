@@ -190,20 +190,30 @@ class RESTClient:
             trust_env=False,
             headers={"Accept": "application/json"},
         )
-        self.storage_client = storage_client or httpx.AsyncClient(
-            timeout=httpx.Timeout(
-                MEDIA_TIMEOUT_SECONDS, connect=CONNECT_TIMEOUT_SECONDS
-            ),
-            follow_redirects=False,
-            trust_env=False,
-            headers={"Accept": "*/*"},
-        )
+        self._storage_client = storage_client
+
+    @property
+    def storage_client(self) -> httpx.AsyncClient:
+        if self._storage_client is None:
+            self._storage_client = httpx.AsyncClient(
+                timeout=httpx.Timeout(
+                    MEDIA_TIMEOUT_SECONDS, connect=CONNECT_TIMEOUT_SECONDS
+                ),
+                follow_redirects=False,
+                trust_env=False,
+                headers={"Accept": "*/*"},
+            )
+        return self._storage_client
+
+    @storage_client.setter
+    def storage_client(self, value: httpx.AsyncClient) -> None:
+        self._storage_client = value
 
     async def aclose(self) -> None:
         if self._owns_client:
             await self.client.aclose()
-        if self._owns_storage_client:
-            await self.storage_client.aclose()
+        if self._owns_storage_client and self._storage_client is not None:
+            await self._storage_client.aclose()
 
     async def __aenter__(self) -> RESTClient:
         return self
@@ -378,9 +388,11 @@ class RESTClient:
                     "API returned an unexpected status.",
                     status=response.status_code,
                 )
-            if method == "GET" and target == "me":
-                digest = response.headers.get("X-Lagniappe-MCP-Metadata", "")
-                self.metadata_digest = digest if re.fullmatch("[0-9a-f]{64}", digest) else None
+            digest = response.headers.get("X-Lagniappe-MCP-Metadata", "")
+            if re.fullmatch("[0-9a-f]{64}", digest):
+                self.metadata_digest = digest
+            elif method == "GET" and target == "me":
+                self.metadata_digest = None
             return value, request_id
         except (TimeoutError, httpx.TimeoutException) as error:
             raise TransportError(

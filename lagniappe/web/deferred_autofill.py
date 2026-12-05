@@ -18,7 +18,7 @@ import hashlib
 import json
 from uuid import uuid4
 
-from flask import abort, g, request, url_for
+from flask import abort, g, has_request_context, request, url_for
 from collections.abc import Mapping
 from lagniappe.web.auth import authenticated_user
 
@@ -46,6 +46,17 @@ from lagniappe.web import direct_uploads, responses
 
 def active_lock(entity: Entity) -> dict[str, object] | None:
     """Return the browser-safe active autofill descriptor for ``entity``."""
+    preloaded_keys = (
+        g.get("request_context_keys")
+        if has_request_context() and request.method == "GET"
+        else None
+    )
+    if preloaded_keys is not None:
+        return deferred_job_lock_descriptor(
+            entity,
+            preloaded_records=g.get("request_context_records"),
+            preloaded_keys=preloaded_keys,
+        )
     return deferred_job_lock_descriptor(entity)
 
 
@@ -95,8 +106,16 @@ def prepare_form_states(
         if isinstance(key, str) and key not in keys:
             keys.append(key)
     statuses = g.setdefault("autofill_bootstrap_statuses", {})
+    jobs = g.setdefault("autofill_bootstrap_jobs", {})
     for index in range(0, len(keys), 50):
-        statuses.update({status["key"]: status for status in DeferredJobs.statuses(keys[index:index + 50], user)})
+        statuses.update(
+            {
+                status["key"]: status
+                for status in DeferredJobs.statuses(
+                    keys[index : index + 50], user, jobs_out=jobs
+                )
+            }
+        )
 
 
 def form_state(
@@ -119,8 +138,15 @@ def form_state(
     key = descriptor.get("operation") if descriptor else last_job.get("key") if isinstance(last_job, dict) else None
     if not isinstance(key, str):
         key = None
+    bootstrap_jobs = g.setdefault("autofill_bootstrap_jobs", {})
     cached_status = g.get("autofill_bootstrap_statuses", {}).get(key)
-    statuses = [dict(cached_status)] if cached_status else DeferredJobs.statuses([key], user) if key else []
+    statuses = (
+        [dict(cached_status)]
+        if cached_status
+        else DeferredJobs.statuses([key], user, jobs_out=bootstrap_jobs)
+        if key
+        else []
+    )
     status = dict(statuses[0]) if statuses else None
     if status and descriptor:
         status.update(scope=descriptor["scope"], blocks_edit=descriptor.get("blocks_edit", False))
@@ -130,7 +156,11 @@ def form_state(
     stale_autofill = False
     if (status and status["type"] == "autofill" and status["status"] == "succeeded"
             and not any(candidate["operation"] == key for candidate in reviews)):
-        job = Entities.fetch_one(key, request=Fetch.direct())
+        job = (
+            bootstrap_jobs[key]
+            if key and key in bootstrap_jobs
+            else Entities.fetch_one(key, request=Fetch.direct())
+        )
         if isinstance(job, Entities.DEFERRED_JOB) and ((job.parameters or {}).get("mode") != "revise" or (job.actor is not None and job.actor.key == user.key)):
             snapshot = (job.parameters or {}).get("snapshot")
             stale_autofill = bool(snapshot) and (not isinstance(snapshot, dict) or not review.snapshot_matches_form(snapshot, entity))
@@ -145,7 +175,11 @@ def form_state(
     if status and status["type"] == "autofill":
         result["cancel_url"] = url_for("tools.cancel_generation", job_key=key)
         if status["status"] in {"failed", "cancelled"}:
-            job = Entities.fetch_one(key, request=Fetch.direct())
+            job = (
+                bootstrap_jobs[key]
+                if key and key in bootstrap_jobs
+                else Entities.fetch_one(key, request=Fetch.direct())
+            )
             if isinstance(job, Entities.DEFERRED_JOB) and job.actor is not None and job.actor.key == user.key and (job.parameters or {}).get("mode") != "revise":
                 result["retry_operation"] = key
     cache[cache_key] = result
@@ -166,7 +200,7 @@ def form_fingerprint(entity: models.Page | models.Task, user: models.User) -> st
 
 def page_tasks_fingerprint(page: models.Page, user: models.User) -> str:
     """Validate proven quiet fragments before loading their Task graph."""
-    from lagniappe.web.auth import _etag_fingerprint
+    from lagniappe.web.auth import entity_etag_fingerprint
     from lagniappe.core.tools.polling.projections import page_tasks_revision
     if not page.allowed(Action.VIEW, user=user):
         return page.fingerprint
@@ -174,7 +208,9 @@ def page_tasks_fingerprint(page: models.Page, user: models.User) -> str:
     fingerprint = None
     if snapshot is not None:
         fingerprint = task_lists.quiet_fingerprint(snapshot, page, user)
-        if fingerprint is not None and request.if_none_match.contains_weak(_etag_fingerprint(fingerprint, user)):
+        if fingerprint is not None and request.if_none_match.contains_weak(
+            entity_etag_fingerprint(fingerprint, page, user)
+        ):
             # Only a fully rendered and checked response can issue this ETag.
             # The permission wrapper still checks authorization and Range.
             g.task_list_snapshot = snapshot

@@ -4,7 +4,7 @@ import type { Modal } from "../../shared/modal.ts";
 import { withTransition } from "../../shared/transitions.ts";
 import { debounce } from "../../shared/utilities.ts";
 import type { DocumentSaveState } from "../../types/sync.d.ts";
-import type { DropdownItem } from "../combobox/dropdown.ts";
+import type { Dropdown, DropdownItem } from "../combobox/dropdown.ts";
 import { DocumentAIStatus } from "./aiStatus.ts";
 import {
 	type EditorDocumentAttributes,
@@ -61,6 +61,7 @@ export type ToolbarOption = Pick<DropdownItem, "name" | "html" | "onClick"> & {
 	isAvailable?(): boolean;
 	show?(): void;
 	refresh?(): Promise<void>;
+	destroy?(): void;
 };
 
 interface ToolbarForm {
@@ -109,9 +110,13 @@ export class Toolbar {
 	declare active: ToolbarOption | null;
 	declare _destroyed: boolean;
 	declare editorState: ReturnType<typeof debounce<Toolbar, []>>;
-	declare toggleForm: ReturnType<
-		typeof debounce<Toolbar, [ToolbarFormCommand]>
+	declare toggleForm: Toolbar["_toggleForm"] & {
+		cancel?: () => void;
+	};
+	declare _loadingForms: Partial<
+		Record<ToolbarFormCommand, Promise<ToolbarForm>>
 	>;
+	declare _formToggleToken: number;
 	declare windowClick: Toolbar["_windowClick"];
 	declare editorClick: Toolbar["_editorClick"];
 	declare editorKeydown: Toolbar["_editorKeydown"];
@@ -132,6 +137,7 @@ export class Toolbar {
 	declare saveStatus: HTMLSpanElement | null;
 	declare _saveState: DocumentSaveState;
 	declare _saveHideTimer: ReturnType<typeof setTimeout> | null;
+	declare _dropdowns: Dropdown[];
 
 	constructor(document: ToolbarDocument) {
 		this._destroyed = false;
@@ -146,6 +152,8 @@ export class Toolbar {
 		this.editorDom = null;
 		this.options = {};
 		this.forms = {};
+		this._loadingForms = {};
+		this._formToggleToken = 0;
 		this.toggles = {};
 		this.error = null;
 		this.active = null;
@@ -155,6 +163,7 @@ export class Toolbar {
 		this.saveStatus = null;
 		this._saveState = "idle";
 		this._saveHideTimer = null;
+		this._dropdowns = [];
 		this.editorState = debounce(
 			this._editorState.bind(this),
 			DEBOUNCE_DELAY_MS,
@@ -165,7 +174,7 @@ export class Toolbar {
 		this.editorLinkEdit = this._editorLinkEdit.bind(this);
 		this.formSubmit = this._formSubmit.bind(this);
 		this.submitFormOption = this._submitFormOption.bind(this);
-		this.toggleForm = debounce(this._toggleForm.bind(this), DEBOUNCE_DELAY_MS);
+		this.toggleForm = this._toggleForm.bind(this);
 	}
 
 	init() {
@@ -358,18 +367,35 @@ export class Toolbar {
 			command,
 			this,
 		);
+		if (this._destroyed) return null;
 		option.init(settings);
 		return option;
 	}
 
-	async _loadForm(command: ToolbarFormCommand) {
-		const form = await registeredOption<ToolbarFormCommand, ToolbarForm>(
+	_loadForm(command: ToolbarFormCommand) {
+		this._loadingForms ??= {};
+		const pending = this._loadingForms[command];
+		if (pending) return pending;
+		const load = registeredOption<ToolbarFormCommand, ToolbarForm>(
 			FORM_REGISTRY[command],
 			command,
 			this,
-		);
-		form.init();
-		return form;
+		)
+			.then((form) => {
+				if (this._destroyed) {
+					form.destroy?.();
+					return form;
+				}
+				form.init();
+				return form;
+			})
+			.finally(() => {
+				if (this._loadingForms?.[command] === load) {
+					delete this._loadingForms[command];
+				}
+			});
+		this._loadingForms[command] = load;
+		return load;
 	}
 
 	async _createTools() {
@@ -398,18 +424,16 @@ export class Toolbar {
 			if (this._saveState !== "idle") this.setSaveState(this._saveState);
 		}
 
-		const buttons = await Promise.all(
-			TOOLBAR_TOOLS.map((tool) => this._createToolbarButton(tool)),
-		);
+		const [buttons, dropdownButtons] = await Promise.all([
+			Promise.all(TOOLBAR_TOOLS.map((tool) => this._createToolbarButton(tool))),
+			Promise.all(
+				Object.values(TOOLBAR_MENUS).map((menu) =>
+					this._createToolbarMenu(menu),
+				),
+			),
+		]);
 		if (this._destroyed) return;
 		primaryTools.append(...buttons.filter((button) => button !== null));
-
-		const dropdownButtons = await Promise.all(
-			Object.values(TOOLBAR_MENUS).map(async (menu) => {
-				return await this._createToolbarMenu(menu);
-			}),
-		);
-		if (this._destroyed) return;
 		menuTools.append(...dropdownButtons.filter((button) => button !== null));
 	}
 
@@ -471,6 +495,10 @@ export class Toolbar {
 		if (!this._toolAllowed(tool)) return null;
 
 		const option = await this._loadOption(tool.command, tool);
+		if (!option || this._destroyed) {
+			option?.destroy?.();
+			return null;
+		}
 		if (tool.name) {
 			this.options[tool.name] = option;
 		} else {
@@ -482,9 +510,18 @@ export class Toolbar {
 	async _createToolbarMenu(menu: ToolbarMenu) {
 		if ("command" in menu) return this._createToolbarButton(menu);
 		const menuItems = menu.items.filter((item) => this._toolAllowed(item));
-		const items = await Promise.all(
+		const loadedItems = await Promise.all(
 			menuItems.map((item) => this._loadOption(item.command, item)),
 		);
+		const items = loadedItems.filter(
+			(item): item is ToolbarOption => item !== null,
+		);
+		if (this._destroyed) {
+			items.forEach((item) => {
+				item.destroy?.();
+			});
+			return null;
+		}
 
 		items.forEach((item) => {
 			if (item.name) {
@@ -494,30 +531,44 @@ export class Toolbar {
 			}
 		});
 
-		const dropdownButton = toolbarDropdown(menu, items, () =>
-			this._editorState(),
-		);
-		return dropdownButton;
+		const created = toolbarDropdown(menu, items, () => this._editorState());
+		if (!created) return null;
+		if ("dropdown" in created && created.dropdown) {
+			this._dropdowns.push(created.dropdown);
+			return created.button;
+		}
+		return created as unknown as HTMLButtonElement;
 	}
 
 	async _toggleForm(command: ToolbarFormCommand) {
-		const form = this.forms[command];
+		this._formToggleToken = (this._formToggleToken ?? 0) + 1;
+		const token = this._formToggleToken;
+		const existing = this.forms[command];
 		const toggle = this.toggles[command];
-		const loaded = form || (await this._loadForm(command));
+		const loaded = existing || (await this._loadForm(command));
+		if (this._destroyed) {
+			if (!existing && this.forms[command] !== loaded) loaded.destroy?.();
+			return;
+		}
+		if (!existing) this.forms[command] = loaded;
+		if (token !== this._formToggleToken) return;
 
 		return withTransition(
 			() => {
-				if (form) {
-					form.active = !form.active;
-					this.element.dataset.openForm = form.active ? command : "false";
-					form.active ? toggle?.enable?.() : toggle?.disable?.();
-					if (!form.active && form.reset) form.reset();
-				} else {
-					this.forms[command] = loaded;
-					this.element.dataset.openForm = command;
-					loaded.active = true;
-					toggle?.enable?.();
+				if (this._destroyed || token !== this._formToggleToken) return;
+				const nextActive = existing ? !existing.active : true;
+				if (nextActive) {
+					for (const [otherCmd, otherForm] of Object.entries(this.forms)) {
+						if (otherCmd === command || !otherForm?.active) continue;
+						otherForm.active = false;
+						this.toggles[otherCmd as ToolbarFormCommand]?.disable?.();
+						otherForm.reset?.();
+					}
 				}
+				loaded.active = nextActive;
+				this.element.dataset.openForm = nextActive ? command : "false";
+				nextActive ? toggle?.enable?.() : toggle?.disable?.();
+				if (!nextActive && loaded.reset) loaded.reset();
 			},
 			{ label: `editor:toggle-${command}` },
 		);
@@ -534,6 +585,19 @@ export class Toolbar {
 		this.toggleForm.cancel?.();
 		this.aiStatus?.destroy();
 		this.markdownPastePrompt?.destroy();
+		for (const dropdown of this._dropdowns ?? []) {
+			dropdown.destroy();
+		}
+		this._dropdowns = [];
+		const destroyedOptions = new Set<ToolbarOption>();
+		for (const option of [
+			...Object.values(this.options ?? {}),
+			...Object.values(this.toggles ?? {}),
+		]) {
+			if (!option || destroyedOptions.has(option)) continue;
+			destroyedOptions.add(option);
+			option.destroy?.();
+		}
 		Object.values(this.forms).forEach((form) => {
 			if (form.destroy) form.destroy();
 		});

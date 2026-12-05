@@ -174,6 +174,7 @@ def initialize(app: Flask) -> None:
             "render_icon": render_icon,
             "styles": styles.STYLES,
             "fonts": styles.FONTS,
+            "view_preloads": styles.VIEW_PRELOADS,
             "is_starred": starred,
             "current_user": current_user,
             "form_state": form_state,

@@ -425,6 +425,8 @@ export function openInlineCapture(
 			searchForm.className = "flex items-center gap-1.5";
 			const input = document.createElement("input");
 			input.type = "search";
+			input.autocomplete = "off";
+			input.setAttribute("data-1p-ignore", "");
 			input.dataset.role = "location-search-input";
 			input.value = activeQuery;
 			input.placeholder = "Name or type, e.g. market, coffee…";

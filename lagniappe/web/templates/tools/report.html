@@ -1,5 +1,12 @@
 {% extends "layouts/base.html" %}
 {% set view_entry = "report" %}
+{% block font_preloads %}
+  <link rel="preload"
+        href="{{ fonts['bitter-latin'] }}"
+        as="font"
+        type="font/woff2"
+        crossorigin>
+{% endblock font_preloads %}
 {% from "common.html" import format_name %}
 {% import "controls.html" as controls %}
 {% import "menus.html" as menus %}
@@ -233,7 +240,7 @@
 
 {% from 'home/tools.html' import report_stage_label, report_stage_pill_classes %}
 
-{% macro report_toggles(nav, has_answer_tab, has_plan_tab, has_result_tab, tab_count, result_failed) %}
+{% macro report_toggles(nav, has_answer_tab, has_plan_tab, has_result_tab, tab_count, result_failed, default_tab=None) %}
   {% if tab_count > 1 %}
     <nav class="{{ styles.layout.nav.toggles }}"
          data-nav="{{ nav }}"
@@ -243,6 +250,7 @@
         <button type="button"
                 lp-show="answer:active"
                 data-kind="report"
+                data-selected="{{ (default_tab == 'answer')|yesno }}"
                 aria-label="Answer"
                 title="Answer"
                 class="{{ styles.entity.tabIcon }}">
@@ -253,6 +261,7 @@
         <button type="button"
                 lp-show="plan:active"
                 data-kind="report"
+                data-selected="{{ (default_tab == 'plan')|yesno }}"
                 aria-label="Plan"
                 title="Plan"
                 class="{{ styles.entity.tabIcon }}">
@@ -263,6 +272,7 @@
         <button type="button"
                 lp-show="result:active"
                 data-kind="{{ 'error' if result_failed else 'report' }}"
+                data-selected="{{ (default_tab == 'result')|yesno }}"
                 aria-label="Result"
                 title="Result"
                 class="{{ styles.entity.tabIcon }}">
@@ -278,7 +288,7 @@
   {% endif %}
 {% endmacro %}
 
-{% macro mobile_nav(has_answer_tab, has_plan_tab, has_result_tab, tab_count, default_tab_title, result_failed) %}
+{% macro mobile_nav(has_answer_tab, has_plan_tab, has_result_tab, tab_count, default_tab_title, result_failed, default_tab=None) %}
   <div lp-nav
        class="{{ styles.layout.nav.mobile }} mt-4"
        data-visible="false"
@@ -294,10 +304,10 @@
                 aria-label="Toggle tabs"
                 title="Toggle tabs"
                 class="{{ styles.layout.nav.flipper }} text-xl">{{ render_icon("flipper.left") }}</button>
-        {{ report_toggles('mobile', has_answer_tab, has_plan_tab, has_result_tab, tab_count, result_failed) }}
+        {{ report_toggles('mobile', has_answer_tab, has_plan_tab, has_result_tab, tab_count, result_failed, default_tab) }}
       </div>
     {% else %}
-      {{ report_toggles('mobile', has_answer_tab, has_plan_tab, has_result_tab, tab_count, result_failed) }}
+      {{ report_toggles('mobile', has_answer_tab, has_plan_tab, has_result_tab, tab_count, result_failed, default_tab) }}
     {% endif %}
   </div>
 {% endmacro %}
@@ -460,7 +470,7 @@
   {% set can_create_ai = current_user.access(AI.CREATE) %}
   {% set can_revise = report.proposal and not report.pending and not report.db.get("superseded_by") and not migration_pending and (can_create_ai if report.result or report.db.get("correction") else can_ask_ai) and ((report.result and report.status in ["complete", "failed"]) or (report.origin != "api" and not report.result and (report.status == "ready" or (is_ask and report.status == "complete")))) %}
   {% set completed_result_actions = report.result.actions|selectattr("status", "equalto", "complete")|list if report.result and report.result.actions else [] %}
-  {% set can_retry = not report.db.get("superseded_by") and report.status == "failed" and report.result and report.result.ledger_version == 1 and report.result.status == "failed" %}
+  {% set can_retry = report.allowed(Action.EDIT) and not report.db.get("superseded_by") and report.status == "failed" and report.result and report.result.ledger_version == 1 and report.result.status == "failed" %}
   {% set creates_correction = report.result %}
   {% set revise_button_label = "Create corrective plan" if creates_correction else ("Revise Response" if is_ask else "Revise Plan") %}
   {% set revise_heading = "Create a corrective plan" if creates_correction else ("Revise Response" if is_ask else "Revise Proposal") %}
@@ -480,6 +490,7 @@
         data-status="{{ report.status }}"
         data-can-rename="{{ can_rename|yesno }}"
         data-rename-route="{{ url_for('tools.rename_report', key=report.urlsafe_key) }}"
+        {% if tab_count > 0 %}data-first-paint="true"{% endif %}
         {% if default_tab %}data-default-tab="{{ default_tab }}"{% endif %}
         {% if operation_key %}
           data-operation="{{ operation_key }}"
@@ -594,20 +605,20 @@
     </div>
 
     {% if tab_count > 0 %}
-      {{ mobile_nav(has_answer_tab, has_plan_tab, has_result_tab, tab_count, default_tab_title, result_failed) }}
+      {{ mobile_nav(has_answer_tab, has_plan_tab, has_result_tab, tab_count, default_tab_title, result_failed, default_tab) }}
 
-      <div id="layout" data-visible="false" class="sm:mt-4">
+      <div id="layout" data-visible="true" class="sm:mt-4">
         <div id="tabs"
              lp-component
-             data-visible="false"
+             data-visible="true"
              class="{{ styles.card.primary }} overflow-hidden">
           <div lp-nav
                class="{{ styles.layout.nav.title }} border-b border-base-light/50"
                data-nav="tabs">
             <div data-role="header" class="{{ styles.layout.nav.header }}">
-              <span class="text-default-dark" data-role="title">{{ default_tab_title }}</span>
+              <span class="text-base-dark" data-role="title">{{ default_tab_title }}</span>
             </div>
-            {{ report_toggles('tabs', has_answer_tab, has_plan_tab, has_result_tab, tab_count, result_failed) }}
+            {{ report_toggles('tabs', has_answer_tab, has_plan_tab, has_result_tab, tab_count, result_failed, default_tab) }}
           </div>
 
           {% if has_answer_tab %}
@@ -761,7 +772,7 @@
                 {% if can_revise and not creates_correction %}
                   {{ revise_report_form(report, creates_correction, is_ask, revise_button_label, revise_heading) }}
                 {% endif %}
-                {% if report.status == "ready" and executable_actions %}
+                {% if report.status == "ready" and executable_actions and report.allowed(Action.EDIT) %}
                   {{ run_report_form(report, false) }}
                 {% endif %}
               </div>
@@ -806,9 +817,11 @@
                           {% elif action.status == "complete" and action.entity and action.type == "suggest_page_deletion" %}
                             Cleanup suggested:
                             {{ format_name(action.entity, parent=False) }}
-                            <span class="ml-2 inline-flex align-middle">
-                              {{ controls.delete(label='Delete ' ~ action.entity.name) }}
-                            </span>
+                            {% if not current_user.is_demo_guest %}
+                              <span class="ml-2 inline-flex align-middle">
+                                {{ controls.delete(label='Delete ' ~ action.entity.name) }}
+                              </span>
+                            {% endif %}
                           {% elif action.status == "complete" and action.entity and action.type == "update_form_schema" %}
                             Updated schema for {{ format_name(action.entity, parent=False) }}
                           {% elif action.status == "complete" and action.entity and action.type in ["append_page_document", "replace_page_document"] %}

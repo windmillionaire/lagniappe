@@ -1,6 +1,6 @@
 """Redis cache clients for hash-based (search) and JSON-based (filter) entity storage."""
 
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from contextlib import suppress
 from datetime import timedelta
 from threading import Lock
@@ -57,6 +57,54 @@ def _query_context(query):
             "sort_by": getattr(query, "_sortby", None),
         }
     return {"query": str(query)}
+
+
+def _parse_search_result(raw: object, query: Query) -> Result:
+    if isinstance(raw, Result):
+        return raw
+    if isinstance(raw, dict):
+        return Result.from_resp3(
+            raw,
+            duration=0,
+            with_scores=query._with_scores,
+            field_encodings=query._return_fields_decode_as,
+            with_payloads=query._with_payloads,
+        )
+    return Result(
+        cast(list, raw),
+        not query._no_content,
+        duration=0,
+        has_payload=query._with_payloads,
+        with_scores=query._with_scores,
+        field_encodings=query._return_fields_decode_as,
+    )
+
+
+def _str_if_bytes(value: object) -> object:
+    return value.decode("utf-8") if isinstance(value, bytes) else value
+
+
+def _parse_aggregate_result(raw: object) -> AggregateResult:
+    if isinstance(raw, AggregateResult):
+        return raw
+    if isinstance(raw, dict):
+        # RESP3 responses with decode_responses=False use bytes map keys.
+        normalized = {_str_if_bytes(key): value for key, value in raw.items()}
+        rows: list[list[object]] = []
+        for item in normalized.get("results") or ():
+            if not isinstance(item, dict):
+                continue
+            normalized_item = {_str_if_bytes(key): value for key, value in item.items()}
+            attrs = normalized_item.get("extra_attributes") or {}
+            if not isinstance(attrs, dict):
+                continue
+            row: list[object] = []
+            for key, value in attrs.items():
+                row.extend((key, value))
+            rows.append(row)
+        return AggregateResult(rows, None, None)  # pyright: ignore[reportArgumentType] -- Non-cursor aggregations pass cursor=None in redis-py.
+    rows = raw[1:] if isinstance(raw, list) and raw else []
+    return AggregateResult(rows, None, None)  # pyright: ignore[reportArgumentType] -- Non-cursor aggregations pass cursor=None in redis-py.
 
 
 class Cache:
@@ -194,6 +242,75 @@ class Cache:
             )
             raise e
 
+    def search_pipeline(
+        self,
+        *,
+        search_query: Query | None = None,
+        aggregate_request: AggregateRequest | None = None,
+        check_key: str | None = None,
+    ) -> tuple[Result | None, AggregateResult | None, bool]:
+        """Run optional help-readiness check, FT.SEARCH, and FT.AGGREGATE in one RTT."""
+        if search_query is None and aggregate_request is None and check_key is None:
+            return None, None, True
+
+        with self.redis.pipeline(transaction=False) as pipe:
+            if check_key is not None:
+                pipe.get(check_key)
+            if search_query is not None:
+                pipe.ft(self.INDEX).search(search_query)
+            if aggregate_request is not None:
+                pipe.ft(self.INDEX).aggregate(aggregate_request)
+            raw_results = pipe.execute(raise_on_error=False)
+
+        cursor = 0
+        ready = True
+        if check_key is not None:
+            ready_raw = raw_results[cursor]
+            cursor += 1
+            if isinstance(ready_raw, Exception):
+                raise ready_raw
+            ready = bool(ready_raw)
+            if not ready:
+                return None, None, False
+
+        search_result: Result | None = None
+        if search_query is not None:
+            raw_search = raw_results[cursor]
+            cursor += 1
+            if isinstance(raw_search, ResponseError):
+                capture(
+                    raw_search,
+                    context={
+                        "method": "search",
+                        "index": self.INDEX,
+                        "error": str(raw_search),
+                        **_query_context(search_query),
+                    },
+                )
+                raise raw_search
+            if isinstance(raw_search, Exception):
+                raise raw_search
+            search_result = _parse_search_result(raw_search, search_query)
+
+        aggregate_result: AggregateResult | None = None
+        if aggregate_request is not None:
+            raw_agg = raw_results[cursor]
+            if isinstance(raw_agg, ResponseError):
+                capture(
+                    raw_agg,
+                    context={
+                        "method": "aggregate",
+                        "index": self.INDEX,
+                        "error": str(raw_agg),
+                    },
+                )
+                raise raw_agg
+            if isinstance(raw_agg, Exception):
+                raise raw_agg
+            aggregate_result = _parse_aggregate_result(raw_agg)
+
+        return search_result, aggregate_result, ready
+
     def hmget(self, key: str, fields: Iterable[str]) -> list[bytes | None]:
         """Return values for multiple hash fields."""
         try:
@@ -325,6 +442,64 @@ class CacheJSON:
         if result.total > len(result.docs):
             result = self.search(query.paging(0, result.total))
         return [doc.id for doc in result.docs]
+
+    def discover_parents(
+        self,
+        member_hashes: Collection[str],
+        *,
+        new_parent_hashes: Iterable[str] = (),
+        before_search: Callable[[Pipeline], int] | None = None,
+    ) -> tuple[dict[str, list[str]], list[str]]:
+        """Discover existing and destination JSON filter caches in one pipeline.
+
+        Optional ``before_search`` queues commands strictly ahead of the
+        RediSearch queries in the same non-transactional pipeline RTT, returning
+        the number of leading responses to skip before parsing search results.
+        """
+        member_queries = {
+            h: Query(f"@cache_key:{{{h}}}").no_content() for h in member_hashes
+        }
+        new_hashes = list(new_parent_hashes)
+        new_query = (
+            Query(f"@hash:{{ {' | '.join(new_hashes)} }}").no_content()
+            if new_hashes
+            else None
+        )
+        if not member_queries and new_query is None and before_search is None:
+            return {}, []
+
+        with self.redis.pipeline(transaction=False) as pipe:
+            prefix_count = before_search(pipe) if before_search else 0
+            for query in member_queries.values():
+                pipe.ft(self.INDEX).search(query)
+            if new_query is not None:
+                pipe.ft(self.INDEX).search(new_query)
+            results = pipe.execute()
+
+        cursor = prefix_count
+        existing: dict[str, list[str]] = {}
+        for entity_hash, query in member_queries.items():
+            raw = results[cursor]
+            cursor += 1
+            result = (
+                Result.from_resp3(raw)
+                if isinstance(raw, dict)
+                else Result(raw, hascontent=False)
+            )
+            if result.docs:
+                existing[entity_hash] = self._parent_ids(query, result)
+
+        new_parents: list[str] = []
+        if new_query is not None:
+            raw = results[cursor]
+            result = (
+                Result.from_resp3(raw)
+                if isinstance(raw, dict)
+                else Result(raw, hascontent=False)
+            )
+            new_parents = self._parent_ids(new_query, result)
+
+        return existing, new_parents
 
     def get_existing_parents(self, hashes: Collection[str]) -> dict[str, list[str]]:
         """Return a mapping of hashes to their parent JSON key IDs."""

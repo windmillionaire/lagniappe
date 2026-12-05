@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import esmock from "esmock";
+import { createBrowser } from "../utility/js/environment.mjs";
 
 function replaceGlobal(t, name, value) {
 	const descriptor = Object.getOwnPropertyDescriptor(globalThis, name);
@@ -257,6 +258,49 @@ test("test_mention_node_collection_insertion_and_keyboard_contract", async () =>
 	setEditorText("Hello @New");
 	await dismissed.search();
 	assert.deepEqual(searches.at(-1), ["/l/search-index/user", "New"]);
+
+	// Normal prose typing (no @ query) performs zero ARIA mutations and schedules no timers.
+	let ariaWrites = 0;
+	let debounceCalls = 0;
+	const proseEditor = {
+		state: {
+			selection: {
+				empty: true,
+				from: 12,
+				$from: {
+					parentOffset: 11,
+					parent: { textBetween: () => "Plain prose" },
+				},
+			},
+		},
+		view: {
+			dom: {
+				setAttribute() {
+					ariaWrites += 1;
+				},
+				removeAttribute() {
+					ariaWrites += 1;
+				},
+			},
+		},
+	};
+	const proseSuggestions = new MentionSuggestions(proseEditor, {
+		documentKey: "document-key",
+	});
+	proseSuggestions.popup = {
+		classList: { add() {} },
+		dataset: { visible: "false" },
+	};
+	const origDebounce = proseSuggestions._debouncedSearch;
+	proseSuggestions._debouncedSearch = Object.assign(
+		() => {
+			debounceCalls += 1;
+		},
+		{ cancel: () => origDebounce.cancel() },
+	);
+	proseSuggestions._refresh();
+	assert.equal(ariaWrites, 0);
+	assert.equal(debounceCalls, 0);
 });
 
 test("test_message_composer_prefills_peer_and_reuses_operation_on_submit", async (t) => {
@@ -543,7 +587,10 @@ test("test_messages_view_refreshes_read_races_and_uses_delete_modal", async (t) 
 				ensureMessageComposer: () => {},
 			},
 			"../../src/script/generated/styles.mjs": {
-				STYLES: { list: { itemHeader: "item-header" } },
+				STYLES: {
+					list: { itemHeader: "item-header" },
+					toggle: { container: "toggle", icon: { active: "a", inactive: "i" } },
+				},
 			},
 			"../../src/script/shared/icons.ts": {
 				createIcon: () => ({ outerHTML: "" }),
@@ -900,4 +947,353 @@ test("test_messages_view_refreshes_read_races_and_uses_delete_modal", async (t) 
 	assert.ok(removeBtn.className.includes("opacity-100"));
 	assert.ok(removeBtn.className.includes("focus-visible:opacity-100"));
 	assert.ok(removeBtn.className.includes("min-h-9"));
+});
+
+test("test_messages_reply_fast_path_and_parallel_boot_prefetch", async (t) => {
+	const calls = [];
+	const stored = new Map([["messages-user-a-active", "conversation-stored"]]);
+	class FormDataBoundary extends Map {}
+	replaceGlobal(t, "FormData", FormDataBoundary);
+	let uuidSeq = 0;
+	replaceGlobal(t, "crypto", {
+		randomUUID: () => `op-${++uuidSeq}`,
+	});
+	replaceGlobal(t, "localStorage", {
+		getItem: (key) => stored.get(key) || null,
+		setItem: (key, value) => stored.set(key, value),
+		removeItem: (key) => stored.delete(key),
+	});
+	const createElement = (tag) => ({
+		tagName: tag.toUpperCase(),
+		dataset: {},
+		className: "",
+		textContent: "",
+		children: [],
+		append(...nodes) {
+			this.children.push(...nodes);
+		},
+		appendChild(node) {
+			this.children.push(node);
+			return node;
+		},
+		setAttribute() {},
+	});
+	replaceGlobal(t, "document", { createElement });
+
+	const getResolvers = new Map();
+	let postResult = null;
+	const request = {
+		get(endpoint) {
+			calls.push(["get", endpoint]);
+			return new Promise((resolve) => {
+				getResolvers.set(endpoint, resolve);
+			});
+		},
+		async post(endpoint, data) {
+			calls.push(["post", endpoint, data.get("operation_id")]);
+			return postResult;
+		},
+	};
+	class Core {
+		async init() {}
+	}
+	const { default: Messages } = await esmock.strict(
+		"../../src/script/views/messages.ts",
+		{
+			"../../src/script/elements/messageComposer.ts": {
+				ensureMessageComposer: () => {},
+			},
+			"../../src/script/generated/styles.mjs": {
+				STYLES: {
+					list: { itemHeader: "item-header" },
+					toggle: { container: "toggle", icon: { active: "a", inactive: "i" } },
+				},
+			},
+			"../../src/script/shared/icons.ts": {
+				createIcon: () => createElement("span"),
+			},
+			"../../src/script/shared/index.ts": {
+				ENDPOINTS: {
+					messages: {
+						conversations: "/conversations",
+						history: (key) => `/history/${key}`,
+						send: "/messages",
+						clearModal: (key) => `/clear/${key}`,
+						read: (key) => `/read/${key}`,
+					},
+				},
+				request,
+			},
+			"../../src/script/views/base/core.ts": { default: Core },
+		},
+	);
+
+	// 1. Reply fast path applies message + promotes conversation in 1 RTT.
+	const replyView = Object.create(Messages.prototype);
+	replyView.current = {
+		id: "conversation-b",
+		sequence: 4,
+		revision: 4,
+		unread: 0,
+		peer: {
+			id: "peer-b",
+			name: "Peer B",
+			available: true,
+			replyable: true,
+			deleted: false,
+		},
+	};
+	replyView.conversations = new Map([
+		[
+			"conversation-a",
+			{
+				id: "conversation-a",
+				sequence: 9,
+				revision: 9,
+				unread: 0,
+				peer: { id: "peer-a", name: "Peer A" },
+			},
+		],
+		["conversation-b", replyView.current],
+	]);
+	replyView.conversationSelectionRevision = 0;
+	replyView.replyOperationId = "initial-op";
+	const appended = [];
+	replyView.history = {
+		scrollTop: 0,
+		scrollHeight: 250,
+		querySelector: () => null,
+		append: (...nodes) => appended.push(...nodes),
+		replaceChildren: () => calls.push(["unexpected-replace"]),
+	};
+	replyView.loadMessagesButton = { classList: { toggle() {} } };
+	replyView.messageCursor = null;
+	replyView.replyTextarea = {
+		value: "fast reply",
+		focus: () => calls.push(["focus-fast"]),
+	};
+	replyView.replySubmit = { disabled: false };
+	replyView.replySpinner = { dataset: { visible: "false" } };
+	replyView.replyError = {
+		textContent: "",
+		classList: { add() {}, remove() {} },
+	};
+	replyView.renderConversations = () =>
+		calls.push(["render-conversations", [...replyView.conversations.keys()]]);
+	replyView.loadConversations = async () =>
+		calls.push(["unexpected-load-conversations"]);
+	replyView.openConversation = async () =>
+		calls.push(["unexpected-open-conversation"]);
+	postResult = {
+		ok: true,
+		created: true,
+		conversation: {
+			...replyView.current,
+			sequence: 5,
+			revision: 5,
+		},
+		message: {
+			id: "msg-5",
+			sequence: 5,
+			body: "fast reply",
+			mine: true,
+			created: "2026-01-01T00:00:00Z",
+		},
+	};
+	await replyView.sendReply({ preventDefault() {} });
+	assert.equal(appended.length, 1);
+	assert.equal(appended[0].dataset.message, "msg-5");
+	assert.equal(replyView.current.sequence, 5);
+	assert.equal(replyView.replyOperationId, "op-1");
+	assert.deepEqual(
+		[...replyView.conversations.keys()],
+		["conversation-b", "conversation-a"],
+	);
+	assert.ok(!calls.some((call) => call[0].startsWith("unexpected-")));
+	assert.ok(calls.some((call) => call[0] === "focus-fast"));
+
+	// Sequence jump (concurrent peer message) falls back to load + open in parallel.
+	let fallbackLoads = 0;
+	let fallbackOpens = 0;
+	replyView.loadConversations = async () => {
+		fallbackLoads += 1;
+	};
+	replyView.openConversation = async () => {
+		fallbackOpens += 1;
+		return true;
+	};
+	postResult = {
+		ok: true,
+		created: true,
+		conversation: {
+			...replyView.current,
+			sequence: 7,
+			revision: 7,
+		},
+		message: {
+			id: "msg-7",
+			sequence: 7,
+			body: "after peer reply",
+			mine: true,
+			created: "2026-01-01T00:00:01Z",
+		},
+	};
+	await replyView.sendReply({ preventDefault() {} });
+	assert.equal(fallbackLoads, 1);
+	assert.equal(fallbackOpens, 1);
+
+	// 2. init() prefetches preferred conversation history in parallel with conversations list.
+	const control = () => ({
+		dataset: {},
+		disabled: false,
+		value: "",
+		textContent: "",
+		scrollTop: 0,
+		scrollHeight: 0,
+		classList: { add() {}, remove() {}, toggle() {} },
+		addEventListener() {},
+		setAttribute() {},
+		querySelector(selector) {
+			if (selector === "[data-role='conversation-selector-label']")
+				return control();
+			if (selector === "textarea[name='body']") return control();
+			if (selector === "[data-role='message-reply-error']") return control();
+			if (selector === "button[type='submit']") return control();
+			if (selector === "[data-role='icon']") return control();
+			return null;
+		},
+		replaceChildren() {},
+	});
+	const controls = new Map([
+		["[data-role='conversation-list']", control()],
+		["[data-role='conversation-selector']", control()],
+		["[data-role='mobile-clear-conversation']", control()],
+		["[data-role='mobile-clear-conversation-container']", control()],
+		["[data-role='message-history']", control()],
+		["[data-role='message-header']", control()],
+		["[data-action='load-conversations']", control()],
+		["[data-action='load-messages']", control()],
+		["[data-role='message-reply']", control()],
+	]);
+	const bootView = Object.create(Messages.prototype);
+	bootView.mobile = false;
+	bootView.elt = {
+		dataset: { currentUser: "user-a" },
+		addEventListener() {},
+		querySelector: (selector) => controls.get(selector) ?? null,
+	};
+	const bootPromise = bootView.init();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	// Both GET requests must be in flight simultaneously before either resolves!
+	assert.ok(getResolvers.has("/conversations"));
+	assert.ok(getResolvers.has("/history/conversation-stored"));
+	const storedConversation = {
+		id: "conversation-stored",
+		sequence: 1,
+		revision: 1,
+		unread: 0,
+		peer: {
+			id: "peer-s",
+			name: "Stored Peer",
+			available: true,
+			replyable: true,
+			deleted: false,
+		},
+	};
+	getResolvers.get("/conversations")({
+		ok: true,
+		conversations: [storedConversation],
+		cursor: null,
+	});
+	getResolvers.get("/history/conversation-stored")({
+		ok: true,
+		conversation: storedConversation,
+		messages: [],
+		cursor: null,
+	});
+	await bootPromise;
+	assert.equal(bootView.current?.id, "conversation-stored");
+	// History was only requested once (reused prefetched response).
+	assert.equal(
+		calls.filter(
+			(call) => call[0] === "get" && call[1] === "/history/conversation-stored",
+		).length,
+		1,
+	);
+});
+
+test("test_message_composer_reopen_passes_trigger_and_notifications_avoids_duplicate_link_nav", async (t) => {
+	createBrowser(t);
+	const { Modal } = await import("../../src/script/shared/modal.ts");
+	const { MessageComposer } = await esmock.strict(
+		"../../src/script/elements/messageComposer.ts",
+		{
+			"../../src/script/generated/styles.mjs": {
+				STYLES: {
+					modal: { wrapper: "", content: "", header: "", actions: "" },
+					button: { close: "", submit: "" },
+					input: "",
+					textarea: "",
+				},
+			},
+			"../../src/script/shared/icons.ts": {
+				createIcon: () => ({ outerHTML: "" }),
+			},
+			"../../src/script/shared/index.ts": {
+				ENDPOINTS: { messages: { send: "/l/messages" } },
+				Modal,
+				request: { post: async () => ({ ok: true }) },
+			},
+			"../../src/script/elements/combobox/index.ts": {
+				FacetsBox: class {
+					init() {}
+					clear() {}
+					destroy() {}
+				},
+			},
+		},
+	);
+	const trigger = document.body.appendChild(document.createElement("button"));
+	trigger.type = "button";
+	const composer = new MessageComposer({
+		operationId: () => "op-reopen",
+	}).init();
+	await composer.open(null, trigger);
+	assert.equal(composer.modalController?.trigger, trigger);
+	// Simulate the opening trigger click bubbling to document right after attach.
+	trigger.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.ok(
+		document.querySelector("[data-role='message-composer']"),
+		"composer modal must not dismiss when opening trigger click bubbles to document",
+	);
+	await composer.close();
+	composer.destroy();
+
+	// Clicking directly on an <a> inside a notification option must not also assign window.location.href.
+	let assignedHref = null;
+	replaceGlobal(t, "window", {
+		location: {
+			set href(value) {
+				assignedHref = value;
+			},
+		},
+	});
+	const { Notifications } = await loadNotifications({
+		request: { get: async () => ({ ok: true }) },
+		renderNotificationBadge() {},
+		composer: () => ({ open() {} }),
+	});
+	const menu = Object.create(Notifications.prototype);
+	menu.view = {};
+	const anchor = { href: "https://example.test/messages/" };
+	const option = { dataset: {}, querySelector: () => anchor };
+	await menu._selectNotification(option, {
+		target: { closest: (sel) => (sel === "a[href]" ? anchor : null) },
+	});
+	assert.equal(assignedHref, null);
+	await menu._selectNotification(option, {
+		target: { closest: () => null },
+	});
+	assert.equal(assignedHref, "https://example.test/messages/");
 });

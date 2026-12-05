@@ -72,7 +72,7 @@ class SelectButton:
 
     def _expect_selection_text(self, text):
         if self._is_direct_combobox():
-            expect(Select(self._element).input).to_have_attribute(
+            expect(self._element.locator("input[role='combobox']")).to_have_attribute(
                 "placeholder", re.compile(re.escape(text))
             )
         else:

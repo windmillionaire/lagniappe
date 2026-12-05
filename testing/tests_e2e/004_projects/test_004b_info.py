@@ -111,6 +111,12 @@ def test_project_info_replacement_is_side_effect_free_for_timestamp_only_revisio
         path="/l/poll",
         count=0,
         max_count=1,
+    ), browser_failures.expect_http_error(
+        owner,
+        status=503,
+        path="/analytics/track",
+        count=0,
+        max_count=1,
     ), browser_failures.expect_offline(owner):
         owner.offline = True
         expect(owner.locate("[data-role='offline']")).to_be_visible()
@@ -176,6 +182,12 @@ def test_project_revision_notice_only_resets_changed_form(
             owner,
             status=503,
             path="/l/poll",
+            count=0,
+            max_count=1,
+        ), browser_failures.expect_http_error(
+            owner,
+            status=503,
+            path="/analytics/track",
             count=0,
             max_count=1,
         ), browser_failures.expect_offline(owner):

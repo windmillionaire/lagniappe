@@ -1980,3 +1980,254 @@ test("test_mutation_upstream_failure_returns_uncertain_json_without_replay", asy
 		);
 	}
 });
+
+test("test_pdfjs_wasm_assets_match_static_cache_and_bust_on_deploy", () => {
+	const { context } = createServiceWorkerContext();
+	assert.equal(context.isStatic("/pdfjs/wasm/openjpeg.wasm"), true);
+	assert.equal(context.isStatic("/pdfjs/wasm/openjpeg.js"), true);
+});
+
+test("test_activate_claims_before_bounded_precaching_and_cleans_obsolete_caches", async () => {
+	const { cacheNames, context, deletedCaches, listeners, staticCache, vm } =
+		createServiceWorkerContext();
+	cacheNames.add("static-cache-oldbuild");
+	let inFlight = 0;
+	let maxInFlight = 0;
+	const events = [];
+	context.self.skipWaiting = async () => {
+		events.push("skipWaiting");
+	};
+	context.self.clients.claim = async () => {
+		events.push("claim");
+	};
+	context.fetch = async (request) => {
+		inFlight += 1;
+		maxInFlight = Math.max(maxInFlight, inFlight);
+		await new Promise((resolve) => setTimeout(resolve, 2));
+		inFlight -= 1;
+		events.push(`fetch:${new URL(request.url).pathname}`);
+		return new Response("ok", { headers: { "Cache-Control": "no-cache" } });
+	};
+	vm.runInContext(
+		`PRECACHE_URLS.push(${Array.from({ length: 18 }, (_, i) => `"/chunks/c${i}.js?v=b1"`).join(", ")})`,
+		context,
+	);
+
+	const installWait = [];
+	listeners.get("install")({ waitUntil: (p) => installWait.push(p) });
+	await Promise.all(installWait);
+
+	assert.deepEqual(events, ["skipWaiting"]);
+
+	const activateWait = [];
+	listeners.get("activate")({ waitUntil: (p) => activateWait.push(p) });
+	await Promise.all(activateWait);
+
+	assert.ok(
+		maxInFlight <= 12,
+		`expected <= 12 concurrent fetches, got ${maxInFlight}`,
+	);
+	assert.equal(events[1], "claim");
+	assert.ok(staticCache.entries.has("/offline"));
+	assert.equal(staticCache.entries.size, 19);
+	assert.ok(deletedCaches.includes("static-cache"));
+	assert.ok(deletedCaches.includes("static-cache-oldbuild"));
+	assert.ok(deletedCaches.includes("response-cache"));
+	assert.ok(!deletedCaches.includes("third-party-cache"));
+	assert.ok(!deletedCaches.includes("static-cache-development"));
+});
+
+test("test_activate_enables_navigation_preload_when_supported", async () => {
+	const { context, listeners } = createServiceWorkerContext();
+	let preloadEnabled = 0;
+	context.self.registration = {
+		navigationPreload: {
+			enable: async () => {
+				preloadEnabled += 1;
+			},
+		},
+	};
+
+	const activateWait = [];
+	listeners.get("activate")({ waitUntil: (p) => activateWait.push(p) });
+	await Promise.all(activateWait);
+
+	assert.equal(preloadEnabled, 1);
+});
+
+test("test_navigation_preload_reuses_preloaded_response_and_skips_same_etag_cache_put", async () => {
+	const { context, fetchCalls, responseCache } = createServiceWorkerContext();
+	context.fetch = async (req) => {
+		fetchCalls.push(req);
+		return new Response("fallback", { status: 200 });
+	};
+	const request = new Request("https://example.test/pages/abc", {
+		credentials: "include",
+	});
+	Object.defineProperty(request, "mode", { value: "navigate" });
+	responseCache.entries.set(
+		request.url,
+		new Response("cached-body", { headers: { ETag: '"same-etag"' } }),
+	);
+
+	const waitUntil = [];
+	const response = await context.handleCacheable(
+		{
+			request,
+			preloadResponse: Promise.resolve(
+				new Response("preloaded-body", {
+					status: 200,
+					headers: { ETag: '"same-etag"' },
+				}),
+			),
+			waitUntil: (p) => waitUntil.push(Promise.resolve(p)),
+		},
+		"/pages/abc",
+	);
+	await Promise.all(waitUntil);
+
+	assert.equal(await response.text(), "preloaded-body");
+	assert.equal(fetchCalls.length, 0);
+	assert.equal(responseCache.puts, 0);
+});
+
+test("test_navigation_preload_respects_no_store_and_invalidation", async () => {
+	const { context, fetchCalls, responseCache } = createServiceWorkerContext();
+	context.fetch = async (req) => {
+		fetchCalls.push(req);
+		return new Response("unexpected", { status: 200 });
+	};
+	const request = new Request("https://example.test/pages/secret", {
+		credentials: "include",
+	});
+	Object.defineProperty(request, "mode", { value: "navigate" });
+	responseCache.entries.set(
+		request.url,
+		new Response("old", { headers: { ETag: '"old"' } }),
+	);
+
+	const waitUntil = [];
+	const response = await context.handleCacheable(
+		{
+			request,
+			preloadResponse: Promise.resolve(
+				new Response("no-store-body", {
+					status: 200,
+					headers: { "Cache-Control": "private, no-store" },
+				}),
+			),
+			waitUntil: (p) => waitUntil.push(Promise.resolve(p)),
+		},
+		"/pages/secret",
+	);
+	await Promise.all(waitUntil);
+
+	assert.equal(await response.text(), "no-store-body");
+	assert.equal(fetchCalls.length, 0);
+	assert.equal(responseCache.puts, 0);
+	assert.equal(responseCache.entries.has(request.url), false);
+});
+
+test("test_navigation_preload_is_cancelled_on_stored_invalidation_and_falls_back_on_error", async () => {
+	const { context, fetchCalls, responseCache } = createServiceWorkerContext();
+	context.fetch = async (req) => {
+		fetchCalls.push(req);
+		return new Response("fresh-network", {
+			status: 200,
+			headers: { ETag: '"new-etag"' },
+		});
+	};
+	const request = new Request("https://example.test/pages/inv", {
+		credentials: "include",
+	});
+	Object.defineProperty(request, "mode", { value: "navigate" });
+	responseCache.entries.set(
+		request.url,
+		new Response("stale", {
+			headers: { "X-Lagniappe-Invalidate-Cache": "True" },
+		}),
+	);
+
+	let cancelled = false;
+	const preloaded = new Response("unused-preload", { status: 200 });
+	const origCancel = preloaded.body.cancel.bind(preloaded.body);
+	preloaded.body.cancel = async () => {
+		cancelled = true;
+		return origCancel();
+	};
+
+	const waitUntil = [];
+	const response = await context.handleCacheable(
+		{
+			request,
+			preloadResponse: Promise.resolve(preloaded),
+			waitUntil: (p) => waitUntil.push(Promise.resolve(p)),
+		},
+		"/pages/inv",
+	);
+	await Promise.all(waitUntil);
+
+	assert.equal(await response.text(), "fresh-network");
+	assert.equal(cancelled, true);
+	assert.equal(fetchCalls.length, 1);
+
+	// Also verify rejecting preloadResponse falls back cleanly to fetch().
+	const req2 = new Request("https://example.test/pages/err", {
+		credentials: "include",
+	});
+	Object.defineProperty(req2, "mode", { value: "navigate" });
+	const wait2 = [];
+	const resp2 = await context.handleCacheable(
+		{
+			request: req2,
+			preloadResponse: Promise.reject(new TypeError("preload aborted")),
+			waitUntil: (p) => wait2.push(Promise.resolve(p)),
+		},
+		"/pages/err",
+	);
+	await Promise.all(wait2);
+
+	assert.equal(await resp2.text(), "fresh-network");
+	assert.equal(fetchCalls.length, 2);
+});
+
+test("test_auth_navigations_bypass_service_worker_interception", async () => {
+	const { listeners } = createServiceWorkerContext();
+	const fetchHandler = listeners.get("fetch");
+	assert.equal(typeof fetchHandler, "function");
+
+	for (const path of [
+		"/users/login?test_user=a@example.test",
+		"/users/login",
+		"/users/logout",
+		"/oauth/authorize?client_id=test",
+	]) {
+		const request = new Request(`https://example.test${path}`);
+		Object.defineProperty(request, "mode", { value: "navigate" });
+		let intercepted = false;
+		fetchHandler({
+			request,
+			respondWith() {
+				intercepted = true;
+			},
+			waitUntil() {},
+		});
+		assert.equal(
+			intercepted,
+			false,
+			`Expected auth navigation ${path} to bypass SW interception`,
+		);
+	}
+
+	const homeRequest = new Request("https://example.test/");
+	Object.defineProperty(homeRequest, "mode", { value: "navigate" });
+	let homeIntercepted = false;
+	fetchHandler({
+		request: homeRequest,
+		respondWith() {
+			homeIntercepted = true;
+		},
+		waitUntil() {},
+	});
+	assert.equal(homeIntercepted, true);
+});

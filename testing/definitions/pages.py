@@ -42,6 +42,9 @@ class Pages(ResourceEnumMixin, Enum):
     test_page_autofill = Page(definition=pd.autofill_page)
     test_page_review = Page(definition=pd.page_review_workspace)
     test_selection_submission = Page(definition=pd.selection_types_page)
+    test_category_quick_edit_select = Page(
+        definition=pd.category_quick_edit_select_page
+    )
     test_link_submission = Page(definition=pd.link_external_page)
     test_table_submission = Page(definition=pd.table_submission_page)
     test_category_table_expansion = Page(

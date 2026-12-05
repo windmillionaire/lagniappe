@@ -77,6 +77,7 @@
        data-fingerprint="{{ automation.fingerprint }}"
        data-hash="{{ automation.hash }}"
        data-kind="automation"
+       data-first-paint="true"
        data-secondary="true"
        data-automation-key="{{ automation.urlsafe_key }}"
        data-update-route="{{ url_for('automations.update', key=automation.urlsafe_key) }}"
@@ -149,16 +150,16 @@
          class="{{ styles.card.primary }} mx-4 mt-4 p-4 sm:mx-0 sm:px-6 max-sm:w-auto max-sm:rounded-lg max-sm:border max-sm:border-base-light/50 flex flex-col gap-3"
          hidden></div>
 
-    <div id="layout" data-visible="false" class="{{ styles.entity.cards }} sm:mt-4">
+    <div id="layout" data-visible="true" class="{{ styles.entity.cards }} sm:mt-4">
       <div id="tabs"
            lp-component
-           data-visible="false"
+           data-visible="true"
            class="{{ styles.card.primary }} overflow-hidden">
         <div lp-nav
              class="{{ styles.layout.nav.title }} border-b border-base-light/50"
              data-nav="tabs">
           <div data-role="header" class="{{ styles.layout.nav.header }}">
-            <span class="text-default-dark" data-role="title">Configuration</span>
+            <span class="text-base-dark" data-role="title">Configuration</span>
           </div>
           <div class="{{ styles.layout.nav.card }}">
             {{ edit_toggles("desktop") }}
@@ -226,6 +227,8 @@
                 <label for="detail-revise-input" class="{{ styles.label.default }}">Revise with AI (optional)</label>
                 <input id="detail-revise-input"
                        type="text"
+                       autocomplete="off"
+                       data-1p-ignore
                        data-role="detail-revise-input"
                        placeholder="e.g. Run on weekdays at 7:30 AM and include tasks due today"
                        class="{{ styles.input }}" />
@@ -287,7 +290,7 @@
         <div lp-nav class="{{ styles.layout.nav.title }} max-sm:hidden" data-nav="history">
           <div data-role="header" class="{{ styles.layout.nav.header }}">
             <div class="flex min-w-0 flex-col">
-              <span class="text-default-dark" data-role="title">Run History</span>
+              <span class="text-base-dark" data-role="title">Run History</span>
               <span class="text-xs font-normal text-base-medium">Keeps last 20 completed runs</span>
             </div>
           </div>

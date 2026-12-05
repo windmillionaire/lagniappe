@@ -340,6 +340,7 @@ def site_settings() -> ResponseReturnValue:
         "ai_settings": ai_settings,
         "ai_model_options": ai_model_options,
         "deployment": load_deployment_settings(config=CONFIG),
+        "public_pages": public_page_service.runtime_settings(config=CONFIG),
         "site_image": site_image_response,
         "service_providers": links,
         "migration_status": database_migrations.get_migration_status(),

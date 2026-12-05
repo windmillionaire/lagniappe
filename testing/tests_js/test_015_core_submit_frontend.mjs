@@ -7,6 +7,7 @@ async function setupSubmissionManager(t) {
 	createBrowser(t, { formData: "native" });
 	const capturedErrors = [];
 	const captureError = t.mock.fn((...args) => capturedErrors.push(args));
+	const connectivity = { online: true };
 	const request = {
 		get: t.mock.fn(),
 		post: t.mock.fn(),
@@ -19,12 +20,13 @@ async function setupSubmissionManager(t) {
 	const { SubmissionManager } = await esmock.strict(
 		"../../src/script/views/base/submission.ts",
 		{
+			"../../src/script/shared/connectivity.ts": { connectivity },
 			"../../src/script/shared/errors.ts": { captureError },
 			"../../src/script/shared/request.ts": { request },
 			"../../src/script/shared/transitions.ts": { withTransition },
 		},
 	);
-	return { capturedErrors, SubmissionManager, request };
+	return { capturedErrors, connectivity, SubmissionManager, request };
 }
 
 test("test_duplicate_autofill_start_keeps_draft_dirty", async (t) => {
@@ -663,4 +665,97 @@ test("test_deferred_background_create_does_not_decorate_source_form", async (t) 
 
 	assert.deepEqual(tracked, [["operation-1", null]]);
 	assert.deepEqual(created, ["<table><tr></tr></table>"]);
+});
+
+test("test_submit_saves_closed_dirty_task_form_via_save_toggle", async (t) => {
+	const { SubmissionManager, request } = await setupSubmissionManager(t);
+	const form = document.body.appendChild(document.createElement("form"));
+	const cleared = [];
+	const updated = [];
+	const closedWidget = {
+		name: "TaskForm",
+		target: form,
+		unsavedState: true,
+		prepareSubmit: async () => true,
+		form: {
+			syncOfflineState: () => false,
+			clearUnsavedState: () => {
+				closedWidget.unsavedState = false;
+				cleared.push(true);
+			},
+		},
+	};
+	const component = {
+		active: null,
+		formData: new FormData(),
+		route: "/tasks/task-1/update",
+		widgets: { TaskForm: closedWidget },
+		async updated(response) {
+			updated.push(response);
+		},
+	};
+	const componentElement = createComponentElement(component);
+	const saveButton = {
+		isConnected: true,
+		closest: (selector) =>
+			selector === "[lp-component]" ? componentElement : null,
+	};
+	const manager = new SubmissionManager({
+		components: {},
+		getComponent: () => component,
+		online: true,
+	});
+	request.put.mock.mockImplementation(async (route, data) => {
+		assert.equal(route, "/tasks/task-1/update");
+		assert.equal(data.get("role"), "save-toggle");
+		return { ok: true, html: "<li></li>" };
+	});
+
+	await manager.submit(
+		createSubmitEvent({
+			detail: {
+				update: true,
+				role: "save-toggle",
+				route: "/tasks/task-1/update",
+			},
+			form: saveButton,
+		}),
+	);
+	await new Promise(setImmediate);
+
+	assert.equal(request.put.mock.callCount(), 1);
+	assert.equal(cleared.length, 1);
+	assert.equal(updated.length, 1);
+});
+
+test("test_submit_queues_offline_immediately_when_connectivity_transitions_offline", async (t) => {
+	const { connectivity, SubmissionManager, request } =
+		await setupSubmissionManager(t);
+	connectivity.online = false;
+	const queuedCalls = [];
+	const formQueued = [];
+	const widget = {
+		target: document.body.appendChild(document.createElement("form")),
+		form: {
+			queued: () => formQueued.push(true),
+		},
+	};
+	const component = { active: widget, route: "/pages/p1/update" };
+	const manager = new SubmissionManager({
+		components: {},
+		online: true,
+		offlineQueue: {
+			queueSubmit: async (comp, _data, route, method) => {
+				queuedCalls.push([comp, route, method]);
+				return { queued: true };
+			},
+		},
+	});
+
+	await manager.update(component, new FormData(), "/pages/p1/update");
+
+	assert.equal(request.put.mock.callCount(), 0);
+	assert.equal(queuedCalls.length, 1);
+	assert.deepEqual(queuedCalls[0].slice(1), ["/pages/p1/update", "PUT"]);
+	assert.equal(formQueued.length, 1);
 });

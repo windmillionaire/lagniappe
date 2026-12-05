@@ -18,6 +18,7 @@ def managed_user(user: object) -> bool:
         user
         and getattr(user, "is_authenticated", False)
         and not getattr(user, "is_public", False)
+        and not getattr(user, "is_demo_guest", False)
     )
 
 

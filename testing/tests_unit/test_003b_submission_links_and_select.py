@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 import pytest
 
-from lagniappe.core.properties.form_select import Select
+from lagniappe.core.exceptions import ValidationError
+from lagniappe.core.properties.form_select import Radio, Select
 from lagniappe.core.tools.http import OutboundResult, OutboundStatus
 
 pytestmark = pytest.mark.unit
@@ -165,3 +166,49 @@ def test_select_fuzzy_lookup_without_a_candidate_and_read_only_options(monkeypat
         field.choices = {}
     with pytest.raises(AttributeError):
         field.field_type = None
+
+
+def test_radio_and_select_inline_editable_and_validate_submission():
+    entity = SimpleNamespace(entity_kind="page", allowed=lambda *args, **kwargs: True)
+    options = [
+        {"value": "low", "label": "Low"},
+        {"value": "high", "label": "High"},
+    ]
+
+    radio = Radio(
+        {"id": "radio-prio", "type": "radio", "title": "Priority", "options": options},
+        entity=entity,
+    )
+    assert radio.editable is True
+    radio.validate_submission("high")
+    assert radio.value == "high"
+    radio.validate_submission("")
+    assert radio.value is None
+    with pytest.raises(ValidationError):
+        radio.validate_submission("unknown")
+    with pytest.raises(ValidationError):
+        radio.validate_submission(["low", "high"])
+
+    single = Select(
+        {"id": "select-prio", "type": "select", "title": "Priority", "multiple": False, "options": options},
+        entity=entity,
+    )
+    assert single.editable is True
+    single.validate_submission(["low"])
+    assert single.value == "low"
+    single.validate_submission(None)
+    assert single.value is None
+    with pytest.raises(ValidationError):
+        single.validate_submission("invalid")
+
+    multi = Select(
+        {"id": "select-tags", "type": "select", "title": "Tags", "multiple": True, "options": options},
+        entity=entity,
+    )
+    assert multi.editable is True
+    multi.validate_submission(["high", "low", "high"])
+    assert multi.value == ["high", "low"]
+    multi.validate_submission([])
+    assert multi.value is None
+    with pytest.raises(ValidationError):
+        multi.validate_submission(["low", "bogus"])

@@ -83,6 +83,9 @@ def test_task_route_is_forbidden_without_model_or_page_permission(
     get_admin, get_user, browser_failures
 ):
     owner = get_admin()
+    # GET /tasks/<key> hashes the parent page fingerprint into its ETag, so
+    # reserve the parent page alongside the task for parallel E2E isolation.
+    Pages.test_create_page_task.get(owner)
     task = Tasks.test_create_page_task.get(owner)
 
     blocked = get_user(Users.user_no_access)

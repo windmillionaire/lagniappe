@@ -1,5 +1,12 @@
 {% extends "layouts/base.html" %}
 {% set view_entry = "project" %}
+{% block font_preloads %}
+  <link rel="preload"
+        href="{{ fonts['bitter-latin'] }}"
+        as="font"
+        type="font/woff2"
+        crossorigin>
+{% endblock font_preloads %}
 {% import 'controls.html' as controls %}
 {% import 'menus.html' as menus %}
 {% from 'projects/filters.html' import project_tasks_tab %}
@@ -11,14 +18,16 @@
   <nav class="{{ styles.layout.view.title }}" data-nav="view">
     <div>
       <span data-menu-anchor class="{{ styles.entity.name.anchor }}">
-        <span data-role="title">{{- project.name -}}</span>{%- call menus.title("Project actions") -%}
+        {% set can_star = not current_user.is_demo_guest %}
+        {% set has_project_menu = can_edit_project or can_star or project.allowed(Action.DELETE) %}
+        <span data-role="title">{{- project.name -}}</span>{%- if has_project_menu -%}{%- call menus.title("Project actions") -%}
           {% if can_edit_project %}
             {{ menus.project_action("Rename", "edit", "rename", "project") }}
             {{ menus.project_action("Edit description" if project.description else "Add description", "textarea", "description", "project", "description-action-label") }}
           {% endif %}
-          {{ menus.star(is_starred(project)) }}
+          {% if can_star %}{{ menus.star(is_starred(project)) }}{% endif %}
           {% if project.allowed(Action.DELETE) %}{{ menus.delete("/") }}{% endif %}
-        {% endcall %}
+        {% endcall %}{%- endif -%}
       </span>
     </div>
   </nav>
@@ -95,7 +104,7 @@
        class="{{ styles.card.secondary }} max-sm:border-b max-sm:border-base-light/50 sm:max-lg:border-0 sm:max-lg:shadow-none sm:max-lg:rounded-none sm:max-lg:basis-auto lg:group-data-[tasks-expanded=true]/view:hidden">
     <div lp-nav class="{{ styles.layout.nav.title }}" data-nav="model-tasks">
       <div data-role="header" class="{{ styles.layout.nav.header }}">
-        <span class="text-default-dark" data-role="title">Model Tasks</span>
+        <span class="text-base-dark" data-role="title">Model Tasks</span>
         {{ controls.page_controls() }}
       </div>
       <nav class="{{ styles.layout.nav.card }}">
@@ -153,7 +162,7 @@
              class="{{ styles.layout.nav.title }}"
              data-nav="tabs">
           <div data-role="header" class="{{ styles.layout.nav.header }}">
-            <span class="text-default-dark" data-role="title">{{ 'Document' if render_document else 'Tasks' }}</span>
+            <span class="text-base-dark" data-role="title">{{ 'Document' if render_document else 'Tasks' }}</span>
             <button type="button"
                     data-role="tasks-expand"
                     data-kind="task"

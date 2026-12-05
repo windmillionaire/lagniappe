@@ -203,36 +203,45 @@ test("test_templates_preload_registered_view_and_interaction_foundations", () =>
 		"utf8",
 	);
 	assert.match(base, /rel="modulepreload"/);
+	assert.match(base, /view_preloads\.get\(view_entry,\s*\(\)\)/);
 	assert.match(
 		base,
-		/\/chunks\/views\/\{\{ view_entry \}\}\.js\?v=\{\{ CONFIG\.BUILD_ID \}\}/,
+		/href="\{\{ preload_href \}\}\?v=\{\{ CONFIG\.BUILD_ID \}\}"/,
 	);
-	assert.match(
-		base,
-		/\/chunks\/connectivity\.js\?v=\{\{ CONFIG\.BUILD_ID \}\}/,
-	);
-	assert.match(base, /\/chunks\/foundation\.js\?v=\{\{ CONFIG\.BUILD_ID \}\}/);
 	assert.match(
 		base,
 		/if not public_page\|default\(false\)[\s\S]*?\/chunks\/combobox\.js\?v=\{\{ CONFIG\.BUILD_ID \}\}[\s\S]*?endif/,
 	);
 	assert.doesNotMatch(base, /\/chunks\/combobox-fields\.js/);
-	assert.match(
-		base,
-		/view_entry in \['project',[\s\S]*\/chunks\/core-foundation\.js\?v=\{\{ CONFIG\.BUILD_ID \}\}/,
-	);
-	assert.match(
-		base,
-		/view_entry in \['project', 'page', 'file', 'admin', 'automation'\][\s\S]*\/chunks\/entity-foundation\.js\?v=\{\{ CONFIG\.BUILD_ID \}\}/,
-	);
-	assert.match(
-		base,
-		/view_entry == 'index'[\s\S]*\/chunks\/index-foundation\.js\?v=\{\{ CONFIG\.BUILD_ID \}\}/,
-	);
 	assert.doesNotMatch(
 		base,
 		/\/chunks\/(?:core|endpoints|errors|request|shell|utilities)\.js/,
 	);
+
+	const generatedPreloads = readFileSync(
+		"lagniappe/web/start/styles/view_preloads.py",
+		"utf8",
+	);
+	const preloadsJson = generatedPreloads
+		.replace(/^#.*\n/, "")
+		.replace(/^VIEW_PRELOADS\s*=\s*/, "")
+		.trim();
+	const viewPreloads = JSON.parse(preloadsJson);
+	for (const entry of Object.keys(VIEW_ENTRIES)) {
+		const list = viewPreloads[entry];
+		assert.ok(Array.isArray(list), `view_preloads missing ${entry}`);
+		assert.equal(list[0], `/chunks/views/${entry}.js`);
+		assert.ok(list.includes("/chunks/connectivity.js"));
+		assert.ok(list.includes("/chunks/foundation.js"));
+		assert.ok(list.includes("/chunks/upstreamUnavailable.js"));
+	}
+	assert.ok(viewPreloads.page.includes("/chunks/ui-resources.js"));
+	assert.ok(viewPreloads.report.includes("/chunks/ui-resources.js"));
+	assert.ok(viewPreloads.report.includes("/chunks/entity-foundation.js"));
+	assert.ok(viewPreloads.user.includes("/chunks/index-foundation.js"));
+	assert.ok(viewPreloads.project.includes("/chunks/protocol.js"));
+	assert.ok(viewPreloads.builder.includes("/chunks/forms.js"));
+	assert.ok(viewPreloads.builder.includes("/chunks/modal.js"));
 
 	const templates = [
 		"analytics/index.html",
@@ -320,6 +329,8 @@ test("test_interaction_preloads_have_stable_manual_chunks", () => {
 		"elements/editor/collaborative.ts",
 		"elements/editor/readCache.ts",
 		"elements/editor/toolbar.ts",
+		"elements/editor/aiStatus.ts",
+		"elements/editor/options/documentHistory.ts",
 		"elements/editor/editor.ts",
 	]) {
 		assert.equal(interactionFoundationChunk(`${root}${module}`), "document");
@@ -356,12 +367,6 @@ test("test_interaction_preloads_have_stable_manual_chunks", () => {
 			`${root}elements/editor/options/toolbarButtons.ts`,
 		),
 		"document",
-	);
-	assert.equal(
-		interactionFoundationChunk(
-			`${root}elements/editor/options/documentHistory.ts`,
-		),
-		undefined,
 	);
 	assert.equal(
 		interactionFoundationChunk(`${root}widgets/uploadFile.ts`),
@@ -579,6 +584,7 @@ test("test_rollup_modes_preserve_bundle_and_publication_contracts", async () => 
 				"lagniappe/web/start/styles/fonts.py",
 				"lagniappe/web/start/styles/icons.py",
 				"lagniappe/web/start/styles/styles.py",
+				"lagniappe/web/start/styles/view_preloads.py",
 				"lagniappe/web/static/sw.js",
 			]);
 			const versions = [];

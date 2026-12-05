@@ -1,11 +1,15 @@
 """Bounded outbound HTTP clients for user URLs and fixed providers."""
 
+from collections import OrderedDict
 from contextlib import suppress
 from dataclasses import dataclass
+from http.client import RemoteDisconnected
+from http.cookiejar import DefaultCookiePolicy
 from io import BytesIO
 from ipaddress import ip_address
 import re
 import socket
+import threading
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -40,6 +44,17 @@ _RASTER_MEDIA_TYPES = {
 }
 _STREAM_CHUNK_BYTES = 64 * 1024
 _HTTP_METHOD = re.compile(r"^[A-Z][A-Z0-9!#$%&'*+.^_`|~-]*$")
+_TRUSTED_SESSION_IDLE_SECONDS = 45.0
+_TRUSTED_SESSION_MAX_ORIGINS = 8
+
+
+@dataclass
+class _TrustedSessionEntry:
+    session: requests.Session
+    last_used: float
+
+
+_TRUSTED_SESSION_LOCAL = threading.local()
 
 
 @dataclass(frozen=True)
@@ -502,6 +517,115 @@ def _trusted_url(policy: TrustedProviderPolicy, path: str) -> str:
     return f"{policy.scheme}://{host}/{path.lstrip('/')}"
 
 
+def _trusted_origin_key(policy: TrustedProviderPolicy) -> tuple[str, str, int]:
+    default_port = 443 if policy.scheme == "https" else 80
+    return (
+        policy.scheme,
+        policy.host,
+        policy.port if policy.port is not None else default_port,
+    )
+
+
+def _trusted_sessions() -> OrderedDict[tuple[str, str, int], _TrustedSessionEntry]:
+    sessions = getattr(_TRUSTED_SESSION_LOCAL, "sessions", None)
+    if sessions is None:
+        sessions = OrderedDict()
+        _TRUSTED_SESSION_LOCAL.sessions = sessions
+    return sessions
+
+
+def clear_trusted_sessions() -> None:
+    """Close and discard all cached thread-local trusted provider sessions."""
+    sessions = getattr(_TRUSTED_SESSION_LOCAL, "sessions", None)
+    if not sessions:
+        return
+    for entry in list(sessions.values()):
+        _close_response_session(None, entry.session)
+    sessions.clear()
+
+
+def _new_trusted_session(policy: TrustedProviderPolicy) -> requests.Session:
+    session = requests.Session()
+    session.trust_env = False
+    cookies = getattr(session, "cookies", None)
+    if cookies is not None and hasattr(cookies, "set_policy"):
+        cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
+    if hasattr(session, "mount"):
+        adapter = HTTPAdapter(pool_connections=1, pool_maxsize=2, max_retries=0)
+        session.mount(f"{policy.scheme}://", adapter)
+    return session
+
+
+def _acquire_trusted_session(
+    policy: TrustedProviderPolicy, now: float
+) -> tuple[requests.Session, bool]:
+    sessions = _trusted_sessions()
+    origin = _trusted_origin_key(policy)
+    entry = sessions.get(origin)
+    if entry is not None:
+        if now - entry.last_used <= _TRUSTED_SESSION_IDLE_SECONDS:
+            sessions.move_to_end(origin)
+            return entry.session, True
+        sessions.pop(origin, None)
+        _close_response_session(None, entry.session)
+    return _new_trusted_session(policy), False
+
+
+def _store_trusted_session(
+    policy: TrustedProviderPolicy, session: requests.Session, now: float
+) -> None:
+    sessions = _trusted_sessions()
+    origin = _trusted_origin_key(policy)
+    existing = sessions.get(origin)
+    if existing is not None and existing.session is not session:
+        _close_response_session(None, existing.session)
+    sessions[origin] = _TrustedSessionEntry(session=session, last_used=now)
+    sessions.move_to_end(origin)
+    while len(sessions) > _TRUSTED_SESSION_MAX_ORIGINS:
+        _, evicted = sessions.popitem(last=False)
+        _close_response_session(None, evicted.session)
+
+
+def _discard_trusted_session(
+    policy: TrustedProviderPolicy, session: requests.Session
+) -> None:
+    sessions = _trusted_sessions()
+    origin = _trusted_origin_key(policy)
+    existing = sessions.get(origin)
+    if existing is not None and existing.session is session:
+        sessions.pop(origin, None)
+    _close_response_session(None, session)
+
+
+def _is_stale_keepalive_error(error: BaseException) -> bool:
+    seen: set[int] = set()
+    stack: list[BaseException] = [error]
+    while stack and len(seen) < 16:
+        current = stack.pop()
+        ident = id(current)
+        if ident in seen:
+            continue
+        seen.add(ident)
+        if isinstance(
+            current,
+            (RemoteDisconnected, ConnectionResetError, BrokenPipeError),
+        ) or (
+            type(current).__name__ == "ProtocolError"
+            and type(current).__module__.startswith("urllib3.")
+        ):
+            return True
+        for arg in getattr(current, "args", ()):
+            if isinstance(arg, BaseException):
+                stack.append(arg)
+        cause = getattr(current, "__cause__", None)
+        if isinstance(cause, BaseException):
+            stack.append(cause)
+        context = getattr(current, "__context__", None)
+        if isinstance(context, BaseException):
+            stack.append(context)
+    return False
+
+
 def request_trusted_content(
     method: str,
     path: str,
@@ -524,91 +648,127 @@ def request_trusted_content(
     final_http_status = None
 
     for attempt in range(policy.attempts):
-        remaining = deadline_at - time.monotonic()
-        if remaining <= 0:
-            final_status = OutboundStatus.TIMEOUT
-            break
-        timeout = (
-            min(policy.connect_timeout, remaining),
-            min(policy.read_timeout, remaining),
-        )
-        session = requests.Session()
-        session.trust_env = False
-        response = None
-        retry = False
-        try:
-            response = session.request(
-                method,
-                url,
-                headers=headers,
-                params=params,
-                json=json_body,
-                allow_redirects=False,
-                timeout=timeout,
-                stream=True,
+        recycled_stale = False
+        while True:
+            now = time.monotonic()
+            remaining = deadline_at - now
+            if remaining <= 0:
+                final_status = OutboundStatus.TIMEOUT
+                retry = False
+                break
+            timeout = (
+                min(policy.connect_timeout, remaining),
+                min(policy.read_timeout, remaining),
             )
-            status = int(response.status_code)
-            final_http_status = status
-            if status in _REDIRECT_STATUSES:
-                return _result(
-                    OutboundStatus.HTTP_ERROR,
-                    http_status=status,
-                    final_url=url,
+            session, reused = _acquire_trusted_session(policy, now)
+            response = None
+            retry = False
+            keep_session = False
+            retry_stale = False
+            try:
+                response = session.request(
+                    method,
+                    url,
+                    headers=headers,
+                    params=params,
+                    json=json_body,
+                    allow_redirects=False,
+                    timeout=timeout,
+                    stream=True,
                 )
-            if not 200 <= status < 300:
-                retry = (
-                    attempt + 1 < policy.attempts
-                    and method in policy.retry_methods
-                    and status in policy.retry_statuses
-                )
-                if not retry:
+                status = int(response.status_code)
+                final_http_status = status
+                if status in _REDIRECT_STATUSES:
                     return _result(
                         OutboundStatus.HTTP_ERROR,
                         http_status=status,
                         final_url=url,
                     )
-            else:
-                declared_size = _declared_size(response.headers)
-                if declared_size is not None and declared_size > policy.max_bytes:
-                    return _result(
-                        OutboundStatus.TOO_LARGE,
-                        http_status=status,
-                        size=declared_size,
-                        final_url=url,
+                if not 200 <= status < 300:
+                    retry = (
+                        attempt + 1 < policy.attempts
+                        and method in policy.retry_methods
+                        and status in policy.retry_statuses
                     )
-                media_type = _media_type(response.headers)
-                if not _accepted_media_type(media_type, policy.accepted_media_types):
+                    if not retry:
+                        return _result(
+                            OutboundStatus.HTTP_ERROR,
+                            http_status=status,
+                            final_url=url,
+                        )
+                else:
+                    declared_size = _declared_size(response.headers)
+                    if declared_size is not None and declared_size > policy.max_bytes:
+                        return _result(
+                            OutboundStatus.TOO_LARGE,
+                            http_status=status,
+                            size=declared_size,
+                            final_url=url,
+                        )
+                    media_type = _media_type(response.headers)
+                    if not _accepted_media_type(media_type, policy.accepted_media_types):
+                        return _result(
+                            OutboundStatus.WRONG_TYPE,
+                            media_type=media_type,
+                            http_status=status,
+                            final_url=url,
+                        )
+                    body, size = _stream_body(response, policy.max_bytes, deadline_at)
+                    if size > policy.max_bytes:
+                        return _result(
+                            OutboundStatus.TOO_LARGE,
+                            media_type=media_type,
+                            http_status=status,
+                            size=size,
+                            final_url=url,
+                        )
+                    keep_session = True
                     return _result(
-                        OutboundStatus.WRONG_TYPE,
-                        media_type=media_type,
-                        http_status=status,
-                        final_url=url,
-                    )
-                body, size = _stream_body(response, policy.max_bytes, deadline_at)
-                if size > policy.max_bytes:
-                    return _result(
-                        OutboundStatus.TOO_LARGE,
+                        OutboundStatus.OK,
+                        body=body,
                         media_type=media_type,
                         http_status=status,
                         size=size,
                         final_url=url,
                     )
-                return _result(
-                    OutboundStatus.OK,
-                    body=body,
-                    media_type=media_type,
-                    http_status=status,
-                    size=size,
-                    final_url=url,
+            except (requests.Timeout, TimeoutError):
+                final_status = OutboundStatus.TIMEOUT
+                retry = (
+                    attempt + 1 < policy.attempts and method in policy.retry_methods
                 )
-        except (requests.Timeout, TimeoutError):
-            final_status = OutboundStatus.TIMEOUT
-            retry = attempt + 1 < policy.attempts and method in policy.retry_methods
-        except requests.RequestException:
-            final_status = OutboundStatus.HTTP_ERROR
-            retry = attempt + 1 < policy.attempts and method in policy.retry_methods
-        finally:
-            _close_response_session(response, session)
+            except requests.exceptions.ConnectionError as error:
+                if (
+                    response is None
+                    and reused
+                    and not recycled_stale
+                    and _is_stale_keepalive_error(error)
+                ):
+                    recycled_stale = True
+                    retry_stale = True
+                else:
+                    final_status = OutboundStatus.HTTP_ERROR
+                    retry = (
+                        attempt + 1 < policy.attempts
+                        and method in policy.retry_methods
+                    )
+            except requests.RequestException:
+                final_status = OutboundStatus.HTTP_ERROR
+                retry = (
+                    attempt + 1 < policy.attempts and method in policy.retry_methods
+                )
+            finally:
+                if response is not None:
+                    try:
+                        response.close()
+                    except Exception:
+                        keep_session = False
+                if keep_session:
+                    _store_trusted_session(policy, session, time.monotonic())
+                else:
+                    _discard_trusted_session(policy, session)
+
+            if not retry_stale:
+                break
 
         if not retry:
             break

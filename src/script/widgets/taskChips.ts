@@ -134,17 +134,19 @@ export async function applyTaskChipUpdate(
 		setTaskTrayOpen(task.elt, true);
 	}
 
-	if (prevFormUnsaved && !formMutated) {
-		const saveToggle = task.elt.querySelector<HTMLElement>(
-			"[data-role='save-toggle']",
-		);
-		if (saveToggle) {
+	const saveToggle = task.elt.querySelector<HTMLElement>(
+		"[data-role='save-toggle']",
+	);
+	if (saveToggle) {
+		if (prevFormUnsaved && !formMutated) {
 			saveToggle.dataset.saved = "false";
 			saveToggle.dataset.visible = "true";
 			saveToggle.removeAttribute("aria-busy");
 			saveToggle.setAttribute("aria-disabled", "false");
 			saveToggle.setAttribute("aria-label", "Save task form");
 			saveToggle.title = "Save task form";
+		} else {
+			saveToggle.dataset.visible = "false";
 		}
 	}
 
@@ -834,6 +836,8 @@ export class TaskChipController {
 		const input = document.createElement("input");
 		input.type = "text";
 		input.name = "name";
+		input.autocomplete = "off";
+		input.setAttribute("data-1p-ignore", "");
 		input.value = originalName;
 		input.setAttribute("aria-label", "Task name");
 		input.className = STYLES.task.rename.input;

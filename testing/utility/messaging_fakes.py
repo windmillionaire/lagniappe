@@ -27,7 +27,7 @@ class MemoryDatastore:
         return self.rows.get(key)
 
     def get_multi(self, keys, transaction=None):
-        return [self.rows.get(key) for key in keys]
+        return [self.get(key, transaction=transaction) for key in keys]
 
     def put(self, row):
         self.rows[row.key] = row

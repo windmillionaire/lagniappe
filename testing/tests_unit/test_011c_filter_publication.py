@@ -106,14 +106,15 @@ def test_modified_only_user_and_page_with_the_same_hash_refresh_the_page(backend
 
     page = SimpleNamespace(kind="page", hash="shared", urlsafe_key="page-id")
     user = SimpleNamespace(kind="user", hash="shared", urlsafe_key="user-id")
-    monkeypatch.setattr(add.filter_cache, "get_existing_parents", lambda hashes: {"shared": ["index"]})
+    pipe = backend.pipeline.return_value.__enter__.return_value
+    pipe.execute.return_value = [1, True, None, [1, b"index"]]
     monkeypatch.setattr(add.cache, "_redis", backend)
     add.invalidate_revisions(page, user)
 
-    pipe = backend.pipeline.return_value.__enter__.return_value
     history, event = pipe.lpush.call_args.args
     assert history == filters.Keys.CATEGORY_FILTER_CHANGES.value
     assert json.loads(event)[1] == ["shared"]
+    pipe.eval.assert_called_once()
     pipe.json.return_value.set.assert_called_once_with(
         "index", "$.shared", {"refresh": 1, "id": "page-id", "cache_key": "shared"}, xx=True,
     )
@@ -124,11 +125,10 @@ def test_a_page_without_a_search_row_still_signals_each_filter_parent(backend, m
 
     page = SimpleNamespace(kind="page", hash="page", db={"active": True}, to_cache={},
                            categories=[SimpleNamespace(hash="primary"), SimpleNamespace(hash="additional")])
-    monkeypatch.setattr(add.filter_cache, "get_existing_parents", lambda hashes: {})
-    monkeypatch.setattr(add.filter_cache, "get_new_parents", lambda parents: [])
+    pipe = backend.pipeline.return_value.__enter__.return_value
+    pipe.execute.return_value = [1, True, [0], [0]]
     add.update(page)
 
-    pipe = backend.pipeline.return_value.__enter__.return_value
     history, event = pipe.lpush.call_args.args
     assert history == filters.Keys.CATEGORY_FILTER_CHANGES.value
     assert json.loads(event)[1] == ["additional", "page", "primary"]

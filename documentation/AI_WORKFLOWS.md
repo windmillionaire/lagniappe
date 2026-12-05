@@ -454,6 +454,7 @@ Monthly).
   overlapping runs are skipped, and scheduled automations auto-pause after 3
   consecutive failures with an in-app Notification. Creator-only email delivery
   uses operator SMTP with an optional `skip_if_empty` toggle.
-- **Cross-workspace tasks tool:** `get_my_tasks` gives both regular Ask AI and
-  automations a single permission-filtered lookup for overdue, due-today,
+- **Cross-workspace tasks tool:** `get_my_tasks` gives both regular Ask AI,
+  MCP clients, and automations a single permission-filtered, cursor-paginated
+  lookup (`cursor`, `has_more`, `next_cursor`) for overdue, due-today,
   due-soon, or open tasks across Projects and the user's personal Page.

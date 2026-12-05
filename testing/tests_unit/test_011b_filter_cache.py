@@ -302,23 +302,33 @@ def test_edits_completion_and_project_moves_keep_actual_filter_members(monkeypat
         for name in ("edited", "completed", "new", "moved")
     ]
     tasks[1].completed = True
-    record_changes = MagicMock()
-    monkeypatch.setattr(add, "record_changes", record_changes)
+    queue_changes = MagicMock(return_value=2)
+    monkeypatch.setattr(add, "queue_changes", queue_changes)
     pipe = MagicMock()
     commands = pipe.__enter__.return_value.json.return_value
     commands.set.side_effect = lambda key, path, value: rows[key].update({path[2:]: value})
     commands.delete.side_effect = lambda key, path: rows[key].pop(path[2:])
     monkeypatch.setattr(add.cache, "pipeline", lambda: pipe)
-    monkeypatch.setattr(add.filter_cache, "get_existing_parents", lambda hashes: {
-        h: [key for key, members in rows.items() if h in members] for h in hashes
-    })
-    monkeypatch.setattr(add.filter_cache, "get_new_parents", lambda parents: [
-        current for h in parents if h == project.hash
-    ])
+
+    def fake_discover(member_hashes, *, new_parent_hashes=(), before_search=None):
+        if before_search:
+            before_search(MagicMock())
+        existing = {
+            h: [key for key, members in rows.items() if h in members]
+            for h in member_hashes
+        }
+        new_parents = [current for h in new_parent_hashes if h == project.hash]
+        return existing, new_parents
+
+    monkeypatch.setattr(add.filter_cache, "discover_parents", fake_discover)
 
     add.update_json_index(tasks)
 
-    record_changes.assert_called_once_with(tasks, {task.hash: {project.hash} for task in tasks})
+    assert queue_changes.call_count == 1
+    assert queue_changes.call_args.args[1:] == (
+        tasks,
+        {task.hash: {project.hash} for task in tasks},
+    )
     assert rows[former] == {}
     assert rows[current] == {
         name: {"id": f"id-{name}", "cache_key": name, "refresh": 1}

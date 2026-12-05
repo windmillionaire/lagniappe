@@ -153,11 +153,23 @@ class User(AssetMixin, UserMixin, Entity):
         # Permission maps are persisted as JSON strings by Permissions.value.
         return hashlib.md5(cast(str, permissions).encode("utf-8")).hexdigest()
 
+    @property
+    def is_demo_guest(self) -> bool:
+        """Return True when this user is the configured read-only demo guest."""
+        if not self.is_authenticated or self.is_admin or self.is_owner:
+            return False
+        configured = str(getattr(CONFIG, "DEMO_GUEST_EMAIL", "") or "").strip().casefold()
+        if not configured:
+            return False
+        email = str((self._db or {}).get("email") or "").strip().casefold()
+        return bool(email and email == configured)
+
     def access(self, required: AI) -> bool:
         """Check this user's independent AI entitlement."""
         if (
             not getattr(CONFIG, "AI_ENABLED", True)
             or not self.is_authenticated
+            or getattr(self, "is_demo_guest", False)
             or not isinstance(required, AI)
             or required is AI.NONE
         ):
@@ -172,7 +184,7 @@ class User(AssetMixin, UserMixin, Entity):
             f"{role}:{self.permissions_fingerprint}:{self.ai_access}:"
             f"{getattr(CONFIG, 'AI_ENABLED', True)}:"
             f"{getattr(CONFIG, 'EXTERNAL_AI_ENABLED', True)}:"
-            f"{self.allow_auto_execute}:{groups}"
+            f"{self.allow_auto_execute}:{self.is_demo_guest}:{groups}"
         )
         return hashlib.md5(value.encode("utf-8")).hexdigest()
 
@@ -185,6 +197,8 @@ class User(AssetMixin, UserMixin, Entity):
         self.db["test_user"] = value
 
     def has_permission(self, resource: Entity | Resource, action: Action = Action.ALL) -> bool:
+        if self.is_demo_guest and action.value > Action.VIEW.value:
+            return False
         if isinstance(resource, Entity):
             required, permissions = resource.requires, self.permissions
             return self.is_admin or any(

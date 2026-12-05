@@ -19,6 +19,8 @@ export class BuilderDraft {
 	declare future: DraftState[];
 	declare group: string | null;
 	declare formDirty: boolean;
+	declare _stateFormSerialized: string;
+	declare _savedFormSerialized: string;
 
 	constructor(state: DraftState, baseline: string | null = null) {
 		this.state = structuredClone(state);
@@ -30,6 +32,8 @@ export class BuilderDraft {
 		this.group = null;
 		// Recomputed on form edits/Save, so Document typing only compares HTML.
 		this.formDirty = false;
+		this._stateFormSerialized = this._serializeForm(this.state);
+		this._savedFormSerialized = this._stateFormSerialized;
 	}
 
 	content(state: DraftState = this.state): DraftContent {
@@ -37,14 +41,33 @@ export class BuilderDraft {
 		return content;
 	}
 
+	_serializeForm(state: DraftState) {
+		const { html_fields: _html, ...form } = this.content(state);
+		return this.serialize(form);
+	}
+
+	_equalHtmlFields(
+		a: Record<string, string>,
+		b: Record<string, string>,
+	): boolean {
+		const aKeys = Object.keys(a);
+		const bKeys = Object.keys(b);
+		if (aKeys.length !== bKeys.length) return false;
+		for (const key of aKeys) {
+			if (!Object.hasOwn(b, key) || a[key] !== b[key]) return false;
+		}
+		return true;
+	}
+
 	equal(a: DraftState, b: DraftState) {
-		return this.serialize(this.content(a)) === this.serialize(this.content(b));
+		return (
+			this._equalHtmlFields(a.html_fields, b.html_fields) &&
+			this._serializeForm(a) === this._serializeForm(b)
+		);
 	}
 
 	equalForm(a: DraftState, b: DraftState) {
-		const { html_fields: _aHtml, ...aForm } = this.content(a);
-		const { html_fields: _bHtml, ...bForm } = this.content(b);
-		return this.serialize(aForm) === this.serialize(bForm);
+		return this._serializeForm(a) === this._serializeForm(b);
 	}
 
 	serialize(value: unknown) {
@@ -62,8 +85,7 @@ export class BuilderDraft {
 	get dirty() {
 		return (
 			this.formDirty ||
-			this.serialize(this.state.html_fields) !==
-				this.serialize(this.saved.html_fields)
+			!this._equalHtmlFields(this.state.html_fields, this.saved.html_fields)
 		);
 	}
 
@@ -76,11 +98,17 @@ export class BuilderDraft {
 	}
 
 	record(state: DraftState, group: string | null = null) {
-		if (this.equal(this.state, state)) {
+		const nextFormSerialized = this._serializeForm(state);
+		const formChanged = nextFormSerialized !== this._stateFormSerialized;
+		const htmlChanged = !this._equalHtmlFields(
+			this.state.html_fields,
+			state.html_fields,
+		);
+		if (!formChanged && !htmlChanged) {
 			this.state.selected_id = state.selected_id;
 			return false;
 		}
-		if (!this.equalForm(this.state, state)) {
+		if (formChanged) {
 			if (!group || this.group !== group) {
 				this.past.push(structuredClone(this.state));
 				if (this.past.length > 100) this.past.shift();
@@ -89,7 +117,8 @@ export class BuilderDraft {
 			this.group = group;
 		}
 		this.state = structuredClone(state);
-		this.formDirty = !this.equalForm(this.state, this.saved);
+		this._stateFormSerialized = nextFormSerialized;
+		this.formDirty = nextFormSerialized !== this._savedFormSerialized;
 		this.revision += 1;
 		return true;
 	}
@@ -109,7 +138,8 @@ export class BuilderDraft {
 			else delete state.html_fields[field.id];
 		}
 		this.state = state;
-		this.formDirty = !this.equalForm(this.state, this.saved);
+		this._stateFormSerialized = this._serializeForm(this.state);
+		this.formDirty = this._stateFormSerialized !== this._savedFormSerialized;
 		this.group = null;
 		this.revision += 1;
 	}
@@ -212,14 +242,19 @@ export class BuilderDraft {
 		this.future = this.future.map(apply);
 		this.state = apply(this.state);
 		this.saved = { ...structuredClone(response.draft), selected_id: null };
+		this._savedFormSerialized = this._serializeForm(this.saved);
 		this.baseline = response.baseline;
 		this.revision += 1;
-		if (unchanged)
+		if (unchanged) {
 			this.state = {
 				...structuredClone(this.saved),
 				selected_id: this.state.selected_id,
 			};
-		this.formDirty = !this.equalForm(this.state, this.saved);
+			this._stateFormSerialized = this._savedFormSerialized;
+		} else {
+			this._stateFormSerialized = this._serializeForm(this.state);
+		}
+		this.formDirty = this._stateFormSerialized !== this._savedFormSerialized;
 		this.group = null;
 		return unchanged;
 	}

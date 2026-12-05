@@ -15,7 +15,7 @@ import { ENDPOINTS } from "./endpoints.ts";
 import {
 	deleteSyncRecord,
 	deleteSyncRecords,
-	getAllOfflineRecords,
+	getAllSyncRecords,
 	getSyncRecord,
 	updateSyncRecord,
 } from "./offline.ts";
@@ -52,6 +52,7 @@ export class SyncManager {
 	declare _registerPromise: Promise<void> | null;
 	declare _sendPromise: Promise<SyncSendResult> | null;
 	declare _queuedSend: (Required<SyncSendOptions> & { save: boolean }) | null;
+	declare _offlineSnapshot: Map<string, PersistedSyncRecord> | null;
 	declare ready: Promise<this> | Promise<void>;
 	declare _syncSave: () => Promise<SyncSendResult>;
 
@@ -68,6 +69,7 @@ export class SyncManager {
 		this._registerPromise = null;
 		this._sendPromise = null;
 		this._queuedSend = null;
+		this._offlineSnapshot = null;
 		this.ready = Promise.resolve(this);
 		this._syncSave = () => this.sendUpdates(true);
 	}
@@ -194,7 +196,9 @@ export class SyncManager {
 				current.remote = result.payload;
 				if ((await current.sync()) === false) return false;
 				this._rememberCursor(widget.syncId);
-				await current.readCache?.accept(result.payload);
+				void Promise.resolve(current.readCache?.accept(result.payload)).catch(
+					() => undefined,
+				);
 				if (
 					!current.readonly &&
 					(result.payload.checkpoint_required ||
@@ -211,9 +215,36 @@ export class SyncManager {
 		}
 	}
 
+	async _readSyncRecord(syncId: string) {
+		if (this.view.online && this._offlineSnapshot !== null) {
+			return this._offlineSnapshot.get(syncId) ?? null;
+		}
+		return getSyncRecord(syncId);
+	}
+
+	async _writeSyncRecord(update: SyncUpdate) {
+		this._offlineSnapshot = null;
+		let record = update;
+		if (!update.ydoc && !update.touch_parent) {
+			const ydoc = this.widgets[update.sync_id]?._packageState?.();
+			if (ydoc) record = { ...update, ydoc };
+		}
+		await updateSyncRecord(record);
+	}
+
+	async _deleteSyncRecord(syncId: string) {
+		this._offlineSnapshot = null;
+		await deleteSyncRecord(syncId);
+	}
+
+	async _deleteSyncRecords(syncIds: readonly string[]) {
+		this._offlineSnapshot = null;
+		await deleteSyncRecords(syncIds);
+	}
+
 	async state(widget: SyncWidget) {
 		await this.ready;
-		const offline = await getSyncRecord(widget.syncId);
+		const offline = await this._readSyncRecord(widget.syncId);
 		if (offline) widget.offlineRecord = offline;
 		// Pending edits already include a complete Yjs state. Re-seeding legacy
 		// cached HTML before merging it would create duplicate document nodes.
@@ -224,13 +255,16 @@ export class SyncManager {
 			this._subscribe(widget, { force: true });
 			const results = await this.view.PollingCoordinator?.trigger(
 				`document:${widget.syncId}`,
+				{ bypassPing: true },
 			);
 			const result = results?.find(
 				(result): result is PollResult<"document"> =>
 					result.id === `document:${widget.syncId}`,
 			);
 			if (result?.payload) {
-				await widget.readCache?.accept(result.payload);
+				void Promise.resolve(widget.readCache?.accept(result.payload)).catch(
+					() => undefined,
+				);
 				return result.payload;
 			}
 			if (!result || result.status === "error") {
@@ -267,7 +301,20 @@ export class SyncManager {
 	}
 
 	async _register(generation: number) {
-		const { sync: allOffline } = await getAllOfflineRecords();
+		this._offlineSnapshot = null;
+		let allOffline: PersistedSyncRecord[];
+		if (typeof globalThis.indexedDB?.databases === "function") {
+			let exists = true;
+			try {
+				const databases = await globalThis.indexedDB.databases();
+				exists = databases.some(({ name }) => name === "offline-db");
+			} catch {
+				exists = true;
+			}
+			allOffline = exists ? await getAllSyncRecords() : [];
+		} else {
+			allOffline = await getAllSyncRecords();
+		}
 		const offline = allOffline.filter(
 			({ sync_id }) =>
 				sync_id?.endsWith(":document") &&
@@ -277,10 +324,11 @@ export class SyncManager {
 			({ sync_id }) => !sync_id?.endsWith(":document"),
 		);
 		if (obsolete.length) {
-			await deleteSyncRecords(obsolete.map(({ sync_id }) => sync_id));
+			await this._deleteSyncRecords(obsolete.map(({ sync_id }) => sync_id));
 		}
 		for (const widget of Object.values(this.widgets)) this._subscribe(widget);
 		if (offline.length) {
+			this._offlineSnapshot = null;
 			for (const { sync_id } of offline) {
 				this._offlineReplayAttempts.set(sync_id, generation);
 			}
@@ -292,6 +340,13 @@ export class SyncManager {
 					}
 				}
 			}
+		} else if (this.view.online) {
+			const remaining = allOffline.filter(({ sync_id }) =>
+				sync_id?.endsWith(":document"),
+			);
+			this._offlineSnapshot = new Map(
+				remaining.map((record) => [record.sync_id, record]),
+			);
 		}
 	}
 
@@ -510,7 +565,7 @@ export class SyncManager {
 							touch_parent: true,
 						});
 					} else {
-						await deleteSyncRecord(offline.sync_id);
+						await this._deleteSyncRecord(offline.sync_id);
 					}
 					continue;
 				}
@@ -581,7 +636,7 @@ export class SyncManager {
 			Boolean(update.save && update.ydoc);
 		if (!this.view.online) {
 			for (const update of batch) {
-				await updateSyncRecord(update);
+				await this._writeSyncRecord(update);
 				if (isContentSave(update)) {
 					this.widgets[update.sync_id]?.setSaveState?.("offline");
 				}
@@ -605,7 +660,7 @@ export class SyncManager {
 		);
 		if (response?.ok === false) {
 			for (const update of batch) {
-				await updateSyncRecord(update);
+				await this._writeSyncRecord(update);
 				this._checkpointRetries.add(update.sync_id);
 				this._checkpointPollFirst.delete(update.sync_id);
 				if (isContentSave(update)) {
@@ -618,7 +673,10 @@ export class SyncManager {
 		const submitted = new Map(batch.map((update) => [update.sync_id, update]));
 		for (const acknowledgement of response?.updates ?? []) {
 			const update = submitted.get(acknowledgement.sync_id);
-			if (acknowledgement.checkpoint_accepted) {
+			if (
+				acknowledgement.checkpoint_accepted ||
+				acknowledgement.cursor_accepted
+			) {
 				const cursor = {
 					generation: acknowledgement.generation,
 					revision: acknowledgement.revision,
@@ -628,6 +686,8 @@ export class SyncManager {
 					cursor,
 				);
 				this._rememberCursor(acknowledgement.sync_id, cursor);
+			}
+			if (acknowledgement.checkpoint_accepted) {
 				this._checkpointRetries.delete(acknowledgement.sync_id);
 				this._checkpointPollFirst.delete(acknowledgement.sync_id);
 			}
@@ -651,14 +711,14 @@ export class SyncManager {
 				} else {
 					this._pendingParentTouches.add(acknowledgement.sync_id);
 				}
-				await deleteSyncRecord(acknowledgement.sync_id);
+				await this._deleteSyncRecord(acknowledgement.sync_id);
 			} else if (acknowledgement.entity_touched) {
 				this._pendingParentTouches.delete(acknowledgement.sync_id);
-				await deleteSyncRecord(acknowledgement.sync_id);
+				await this._deleteSyncRecord(acknowledgement.sync_id);
 			} else if (update?.save) {
 				this._checkpointRetries.add(acknowledgement.sync_id);
 				this._checkpointPollFirst.add(acknowledgement.sync_id);
-				await updateSyncRecord(update);
+				await this._writeSyncRecord(update);
 				if (isContentSave(update)) {
 					savingIds.delete(acknowledgement.sync_id);
 					this.widgets[acknowledgement.sync_id]?.setSaveState?.("error");

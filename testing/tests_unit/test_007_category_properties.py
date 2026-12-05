@@ -309,6 +309,25 @@ def test_related_forms_add_existing_key_does_not_load_other_forms():
 
 
 @pytest.mark.unit
+def test_related_forms_add_new_key_preserves_unloaded_forms():
+    category = TestEntities.get("CATEGORY", {"name": "Unloaded form registry"})
+    existing = TestEntities.get("FORM", {"name": "Existing page form"})
+    added = TestEntities.get("FORM", {"name": "New page form"})
+    category.db["forms"] = [existing.key]
+    forms = category.properties.forms
+    assert not forms.is_set
+
+    assert forms.add(added) is True
+
+    assert forms.keys == [existing.key, added.key]
+    assert category.db["forms"] == [existing.key, added.key]
+    assert not forms.is_set
+    assert len(category.mutation_intents) == 1
+    assert category.mutation_intents[0].intent is MutationIntentType.TOUCH
+    assert category.mutation_intents[0].entity is added
+
+
+@pytest.mark.unit
 def test_related_forms_add_rejects_value_without_key():
     category = TestEntities.get(
         "CATEGORY",

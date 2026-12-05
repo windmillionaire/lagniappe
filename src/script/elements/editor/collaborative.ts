@@ -368,7 +368,6 @@ export class CollaborativeDocument {
 
 		return {
 			update: this._packageUpdates(),
-			ydoc: this._packageState(),
 		};
 	}
 
@@ -440,7 +439,15 @@ export class CollaborativeDocument {
 					? this.remote.authors?.[this.remote.user_hash]
 					: undefined,
 			);
-			Y.applyUpdate(this.ydoc, base64ToUint8Array(this.remote.ydoc), "remote");
+			try {
+				Y.applyUpdate(
+					this.ydoc,
+					base64ToUint8Array(this.remote.ydoc),
+					"remote",
+				);
+			} finally {
+				this.toolbar?.userManager?.clearRemoteUpdate();
+			}
 			this.snapshot = this.remote.ydoc;
 			this.fingerprint = this.remote.fingerprint;
 		} else if (this.remote.mode === "snapshot") {
@@ -479,7 +486,11 @@ export class CollaborativeDocument {
 					? this.remote.authors?.[userHash]
 					: undefined,
 			);
-			Y.applyUpdate(this.ydoc, base64ToUint8Array(update.update), "remote");
+			try {
+				Y.applyUpdate(this.ydoc, base64ToUint8Array(update.update), "remote");
+			} finally {
+				this.toolbar?.userManager?.clearRemoteUpdate();
+			}
 		}
 		if (this.remote.fingerprint) this.fingerprint = this.remote.fingerprint;
 

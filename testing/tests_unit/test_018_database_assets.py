@@ -176,18 +176,19 @@ def test_delete_file_ignores_missing_blob(monkeypatch):
 
 
 @pytest.mark.unit
-def test_save_file_returns_reloaded_blob_metadata(monkeypatch):
+def test_save_file_returns_uploaded_blob_metadata_without_extra_reload(monkeypatch):
     calls = []
 
     class Blob:
         size = None
 
         def upload_from_file(self, file, content_type=None):
-            calls.append(("upload", file.read(), content_type))
+            data = file.read()
+            calls.append(("upload", data, content_type))
+            self.size = 2048
 
         def reload(self):
-            calls.append("reload")
-            self.size = 2048
+            raise AssertionError("save_file must not issue an extra reload after upload")
 
     class Bucket:
         def __init__(self):
@@ -216,7 +217,6 @@ def test_save_file_returns_reloaded_blob_metadata(monkeypatch):
         ("blob", "files/source.pdf"),
         ("seek", 0),
         ("upload", b"hello", "application/pdf"),
-        "reload",
     ]
 
 
@@ -1407,7 +1407,8 @@ def test_save_site_deployment_persists_canonical_payload_and_prunes_old_keys(
         "DEPLOY_WORKER_COUNT": "2",
         "DEPLOY_INSTANCE_CLASS": "B2",
         "DEPLOY_MAX_INSTANCES": "1",
-        "DEPLOY_MIN_IDLE_INSTANCES": "0",
+        "DEPLOY_MIN_INSTANCES": "0",
+        "DEPLOY_MIN_IDLE_INSTANCES": "1",
         "DEPLOY_IDLE_TIMEOUT": "15m",
     }
     site_database.save_deployment(deployment_data)
@@ -1417,7 +1418,8 @@ def test_save_site_deployment_persists_canonical_payload_and_prunes_old_keys(
         "DEPLOY_WORKER_COUNT": "2",
         "DEPLOY_INSTANCE_CLASS": "B2",
         "DEPLOY_MAX_INSTANCES": "1",
-        "DEPLOY_MIN_IDLE_INSTANCES": "0",
+        "DEPLOY_MIN_INSTANCES": "0",
+        "DEPLOY_MIN_IDLE_INSTANCES": "1",
         "DEPLOY_IDLE_TIMEOUT": "15m",
     }
     assert saved == [
@@ -1425,7 +1427,7 @@ def test_save_site_deployment_persists_canonical_payload_and_prunes_old_keys(
             "DEPLOY_SCALING_TYPE": "basic",
             "DEPLOY_INSTANCE_CLASS": "B2",
             "DEPLOY_MAX_INSTANCES": "1",
-            "DEPLOY_MIN_IDLE_INSTANCES": "0",
+            "DEPLOY_MIN_INSTANCES": "0",
             "DEPLOY_IDLE_TIMEOUT": "15m",
             "version": 3,
         }
@@ -1502,3 +1504,108 @@ def test_save_site_public_pages_persists_canonical_payload(monkeypatch):
     )
 
     assert saved == [{"PUBLIC_PAGE_INDEXING": True, "version": 8}]
+
+
+@pytest.mark.unit
+def test_uploads_and_copy_skip_redundant_gcs_round_trips(monkeypatch):
+    calls = []
+
+    class Blob:
+        def __init__(self, path):
+            self.path = path
+            self.generation = None
+            self.size = None
+
+        def upload_from_file(self, file_obj, content_type=None):
+            data = file_obj.read()
+            calls.append(("upload_from_file", self.path, content_type, data))
+            self.generation = 101
+            self.size = len(data)
+
+        def upload_from_string(self, data, content_type=None):
+            calls.append(("upload_from_string", self.path, content_type, data))
+            self.generation = 202
+            self.size = len(data)
+
+        def reload(self):
+            raise AssertionError("upload helpers must not trigger an extra blob.reload()")
+
+        def exists(self):
+            raise AssertionError("copy_file must not pre-check exists() before copy_blob()")
+
+    class Bucket:
+        def __init__(self, name):
+            self.name = name
+
+        def blob(self, path, **kwargs):
+            return Blob(path)
+
+        def copy_blob(self, source, destination, path, **kwargs):
+            calls.append(("copy_blob", source.path, path, kwargs))
+            if source.path == "missing.txt":
+                raise assets.google_exceptions.NotFound("missing")
+            return SimpleNamespace(name=path, generation=303)
+
+    public_bucket = Bucket("public")
+    private_bucket = Bucket("private")
+    monkeypatch.setattr(
+        assets,
+        "DATA",
+        SimpleNamespace(
+            bucket=lambda vis: public_bucket if vis == "public" else private_bucket,
+            public_bucket=public_bucket,
+        ),
+    )
+
+    uploaded_file = assets.save_file(BytesIO(b"hello"), "a.bin", "application/octet-stream", "private")
+    assert uploaded_file.generation == 101
+    assert uploaded_file.size == 5
+
+    uploaded_text = assets.save_text("<p>hi</p>", "doc.html", "text/html", "private")
+    assert uploaded_text.generation == 202
+
+    site_img = assets.upload_site_image("icon.png", b"\x89PNG")
+    assert site_img == {"path": "icon.png", "generation": "202"}
+
+    assert assets.copy_file("missing.txt", "private", "dest.txt", "private") is None
+    copied = assets.copy_file("present.txt", "private", "dest.txt", "private", source_generation="9")
+    assert copied.generation == 303
+
+
+@pytest.mark.unit
+def test_document_save_populates_source_html_without_gcs_redownload():
+    from lagniappe.core.properties.common_assets import Document
+
+    saved_calls = []
+
+    class FakeOwner:
+        entity_kind = "page"
+        hash = "page-1"
+        db = {}
+
+        def __init__(self):
+            self.assets = {}
+            self.intents = []
+
+        def save_asset(self, content, name, asset_type, isolated=False):
+            saved_calls.append((name, asset_type, content, isolated))
+            self.assets[name] = {"path": f"{name}.{asset_type}", "type": asset_type}
+            return SimpleNamespace(path=f"{name}.{asset_type}")
+
+        def get_asset(self, name):
+            raise AssertionError("source_html must not re-read GCS immediately after Document.save()")
+
+        def add_mutation_intents(self, *intents):
+            self.intents.extend(intents)
+
+    owner = FakeOwner()
+    doc = Document(entity=owner)
+
+    doc.save(html="  <p>Hello world</p>  ", ydoc="ydoc-v1")
+    assert doc.source_html == "<p>Hello world</p>"
+
+    doc.save(html="", ydoc="ydoc-v2")
+    assert doc.source_html is None
+
+    doc.save(html=None, ydoc="ydoc-v3")
+    assert doc.source_html is None

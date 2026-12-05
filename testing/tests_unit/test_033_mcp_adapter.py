@@ -274,7 +274,10 @@ def test_plan_free_reads_compact_contracts_and_revised_brief():
             },
         )
         assert receipt.value["status"] == "ready"
-        assert rest.requests[-2][1] == "plans/abcdefghijkl/contract?view=summary"
+        assert rest.requests[-1][:2] == (
+            "POST",
+            "https://example.com/api/v1/plans/abcdefghijkl/submit",
+        )
         assert rest.requests[-1][2] == {"file_usage": [],
             "contract_version": CONTRACT_VERSION_MAX,
             "proposal": {"title": "Task"},
@@ -2024,18 +2027,24 @@ def test_lifecycle_transport_and_human_links_fail_closed() -> None:
         await candidate.initialize()
         with pytest.raises(TransportError) as error:
             await candidate.execute(
-                "submit_plan",
-                {"file_usage": [],
-                    "plan_id": "abcdefghijkl",
-                    "contract_version": CONTRACT_VERSION_MAX,
-                    "proposal": {"title": "Safe"},
-                },
+                "get_plan_contract",
+                {"plan_id": "abcdefghijkl", "view": "summary"},
             )
         assert error.value.code == "incompatible_url"
-        assert not any(
-            method == "POST"
-            for method, target, _ in rest.requests
-            if target.endswith("/submit")
+        # submit_plan derives the same-origin submit URL directly rather than
+        # trusting a server-supplied submission_format.url.
+        receipt = await candidate.execute(
+            "submit_plan",
+            {"file_usage": [],
+                "plan_id": "abcdefghijkl",
+                "contract_version": CONTRACT_VERSION_MAX,
+                "proposal": {"title": "Safe"},
+            },
+        )
+        assert receipt.value["status"] == "ready"
+        assert rest.requests[-1][:2] == (
+            "POST",
+            "https://example.com/api/v1/plans/abcdefghijkl/submit",
         )
         await candidate.aclose()
         return rest
@@ -2153,7 +2162,7 @@ def test_submit_refetches_summary_and_preserves_candidate_and_api_errors() -> No
         return rest
 
     rest = asyncio.run(exercise())
-    assert sum(target.split("?", 1)[0].endswith("/contract") for _, target, _ in rest.requests) == 3
+    assert sum(target.split("?", 1)[0].endswith("/contract") for _, target, _ in rest.requests) == 0
     assert rest.requests[-1] == (
         "POST",
         "https://example.com/api/v1/plans/abcdefghijkl/submit",
@@ -2275,7 +2284,7 @@ def test_submit_forwards_date_candidates_and_preserves_api_validation_errors(fie
             assert rest.requests[-1] == (
                 "POST", "https://example.com/api/v1/plans/abcdefghijkl/submit", body,
             )
-        assert sum(target.split("?", 1)[0].endswith("/contract") for _, target, _ in rest.requests) == 1
+        assert sum(target.split("?", 1)[0].endswith("/contract") for _, target, _ in rest.requests) == 0
         await adapter.aclose()
 
     asyncio.run(exercise())
@@ -2766,8 +2775,11 @@ def test_create_start_selected_schemas_and_submit_reuse_one_plan(actions):
         )
         assert receipt.value["id"] == plan_id
         assert receipt.value["status"] == "ready"
-        # Submission needs only the current target and envelope, not action schemas.
-        assert rest.requests[-2] == ("GET", f"plans/{plan_id}/contract?view=summary", None)
+        # Submission posts directly to the Plan's submit URL without re-fetching /contract.
+        assert rest.requests[-1][:2] == (
+            "POST",
+            f"https://example.com/api/v1/plans/{plan_id}/submit",
+        )
         assert rest.requests[-1][2]["proposal"] == proposal
         assert sum(target == "plans" for _, target, _ in rest.requests) == 1
         if not actions:

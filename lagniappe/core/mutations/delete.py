@@ -150,7 +150,10 @@ class DeleteCollector:
         ]
         for file in files:
             self.delete(file)
-            self.file_tasks(file)
+        if len(files) == 1:
+            self.file_tasks(files[0])
+        elif files:
+            self.files_tasks(files)
 
     def page_tasks(self, page: Page) -> None:
         tasks = [
@@ -161,28 +164,94 @@ class DeleteCollector:
             )
             if isinstance(entity, (self.entities.TASK, self.entities.TASK_HISTORY))
         ]
+        seen_history = {
+            entity.key
+            for entity in tasks
+            if isinstance(entity, self.entities.TASK_HISTORY)
+        }
+        extra_history_rows = [
+            row
+            for task in tasks
+            if isinstance(task, self.entities.TASK)
+            for row in database_get.task_history(task)
+            if row.key not in seen_history
+        ]
+        if extra_history_rows:
+            tasks.extend(
+                entity
+                for entity in self.entities.fetch(
+                    *extra_history_rows,
+                    request=Fetch.direct(),
+                )
+                if isinstance(entity, self.entities.TASK_HISTORY)
+            )
+        live_tasks: list[Task] = []
         for task in tasks:
             self.delete(task)
-            self.task_files(task)
+            self.task_owners(task)
+            if isinstance(task, self.entities.TASK):
+                live_tasks.append(task)
+        if len(live_tasks) == 1:
+            self.task_files(live_tasks[0])
+        elif live_tasks:
+            self.tasks_files(live_tasks)
 
     def task_files(self, task: Task | TaskHistory) -> None:
         if task.entity_kind == "task_history":
             return
-        for file in self.entities.fetch(*database_get.task_files(task.key), request=Fetch.direct()):
+        files = [
+            cast("File", file)
+            for file in self.entities.fetch(*database_get.task_files(task.key), request=Fetch.direct())
+            if isinstance(file, self.entities.FILE)
+        ]
+        for file in files:
             self.delete(file)
-            self.file_tasks(cast("File", file))
+        if len(files) == 1:
+            self.file_tasks(files[0])
+        elif files:
+            self.files_tasks(files)
+
+    def tasks_files(self, tasks: Iterable[Task]) -> None:
+        task_keys = [task.key for task in tasks if task.key is not None]
+        if not task_keys:
+            return
+        files = [
+            cast("File", file)
+            for file in self.entities.fetch(*database_get.tasks_files(task_keys), request=Fetch.direct())
+            if isinstance(file, self.entities.FILE)
+        ]
+        for file in files:
+            self.delete(file)
+        if len(files) == 1:
+            self.file_tasks(files[0])
+        elif files:
+            self.files_tasks(files)
 
     def file_tasks(self, file: File) -> None:
+        self.files_tasks((file,))
+
+    def files_tasks(self, files: Iterable[File]) -> None:
+        file_list = [file for file in files if file.key is not None]
+        if not file_list:
+            return
+        rows = (
+            database_get.file_references(file_list[0].key)
+            if len(file_list) == 1
+            else database_get.files_references([file.key for file in file_list])
+        )
+        if not rows:
+            return
         tasks = [
             entity
             for entity in self.entities.fetch(
-                *database_get.file_references(file.key),
+                *rows,
                 request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
             )
             if isinstance(entity, (self.entities.TASK, self.entities.TASK_HISTORY))
         ]
         for task in tasks:
-            if not task.properties.files.remove(file):
+            removed = [file for file in file_list if task.properties.files.remove(file)]
+            if not removed:
                 continue
 
             is_history = isinstance(task, self.entities.TASK_HISTORY)
@@ -255,21 +324,33 @@ class DeleteCollector:
                 self._message_conversations[conversation.key] = conversation
 
     def finalize_message_conversations(self) -> None:
+        if not self._message_conversations:
+            return
         deleting_users = {
             entity.key
             for entity in self.to_delete
             if isinstance(entity, self.entities.USER)
         }
+        all_participants: set[Key] = set()
         for conversation in self._message_conversations.values():
-            participants = set(cast("Iterable[Key]", conversation.db.get("participants") or ()))
-            existing_users = {
+            all_participants.update(
+                cast("Iterable[Key]", conversation.db.get("participants") or ())
+            )
+        existing_all = (
+            {
                 entity.key
                 for entity in self.entities.fetch(
-                    *participants,
-                    request=Fetch.direct(),
+                    *all_participants,
+                    request=Fetch.root(),
                 )
                 if isinstance(entity, self.entities.USER)
             }
+            if all_participants
+            else set()
+        )
+        for conversation in self._message_conversations.values():
+            participants = set(cast("Iterable[Key]", conversation.db.get("participants") or ()))
+            existing_users = participants & existing_all
             survivors = existing_users - deleting_users
             if survivors:
                 conversation.db["visible_to"] = [
@@ -297,18 +378,23 @@ class DeleteCollector:
 
     def model_forms(self, *models: ModelTask) -> list[Form]:
         forms = {model.form.key: model.form for model in models if model.form}
+        if not forms:
+            return []
         model_keys = {model.key for model in models}
         form_users = list(database_get.form_users(*forms.values()))
         used_by = {
             form_key: [
-                model.key for model in form_users if model.get("form") == form_key
+                model.key
+                for model in form_users
+                if model.get("form") == form_key
+                or form_key in (model.get("forms") or ())
             ]
             for form_key in forms
         }
         return [
             form
             for form_key, form in forms.items()
-            if set(used_by[form_key]) == model_keys
+            if used_by[form_key] and set(used_by[form_key]) <= model_keys
         ]
 
     def filters(self, entity: Entity) -> None:

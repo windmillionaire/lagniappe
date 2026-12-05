@@ -100,11 +100,22 @@ def build_recovery_snapshot(
     snapshot["RUNTIME_SERVICE_ACCOUNT_EMAIL"] = runtime_email
     snapshot["INTERNAL_CALLER_SERVICE_ACCOUNT_EMAIL"] = internal_caller_email
 
+    if "DEPLOY_MIN_IDLE_INSTANCES" in snapshot:
+        legacy_min = snapshot.pop("DEPLOY_MIN_IDLE_INSTANCES")
+        snapshot.setdefault("DEPLOY_MIN_INSTANCES", legacy_min)
     if deployment_settings:
+        deployment_map = dict(deployment_settings)
+        if (
+            "DEPLOY_MIN_INSTANCES" not in deployment_map
+            and "DEPLOY_MIN_IDLE_INSTANCES" in deployment_map
+        ):
+            deployment_map["DEPLOY_MIN_INSTANCES"] = deployment_map[
+                "DEPLOY_MIN_IDLE_INSTANCES"
+            ]
         snapshot.update(
             {
                 key: value
-                for key, value in dict(deployment_settings).items()
+                for key, value in deployment_map.items()
                 if key in DEFAULT_DEPLOYMENT_SETTINGS
             }
         )

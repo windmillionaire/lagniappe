@@ -29,7 +29,13 @@ export interface TableComponent {
 	active?: TablePanel | null;
 	widgets: {
 		TableVisibility?: TablePanel | null;
-		TableSorting?: (TablePanel & { refreshRows?(): unknown }) | null;
+		TableSorting?:
+			| (TablePanel & {
+					init?(): void | Promise<void>;
+					refreshRows?(): unknown;
+					updateCell?(cell: HTMLTableCellElement): unknown;
+			  })
+			| null;
 	};
 }
 

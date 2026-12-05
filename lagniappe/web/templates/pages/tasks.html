@@ -19,6 +19,7 @@
         <input type="text"
                name="name"
                autocomplete="off"
+               data-1p-ignore
                aria-label="Add a task"
                placeholder="add a task..."
                class="{{ styles.task.quickAdd.input }}">
@@ -26,7 +27,7 @@
                 disabled
                 class="{{ styles.task.quickAdd.submit }}">Add</button>
       </form>
-      <p class="{{ styles.message }} mx-4 mt-2 sm:mx-6"
+      <p class="{{ styles.message }} w-auto mx-4 mt-2 sm:mx-6"
          data-kind="error"
          data-role="quick-add-error"
          data-visible="false"></p>
@@ -165,7 +166,7 @@
         {% endif %}
       </div>
     </div>
-    <div class="flex shrink-0 flex-row items-center gap-1.5 ml-auto">
+    <div class="flex shrink-0 flex-row items-center gap-1.5 ml-auto min-h-6">
       {% if show_form and can_edit_chips %}{{ controls.task_save(t.updated) }}{% endif %}
       <nav class="{{ styles.task.controlGroup }} flex shrink-0 flex-row items-start gap-1"
            data-role="nav-toggles"

@@ -75,8 +75,9 @@ class AnalyticsManager {
 					},
 					credentials: "include",
 					keepalive: true,
+					priority: "low",
 					body,
-				});
+				} as RequestInit & { priority: "low" });
 			const response = await send();
 			if (request.csrfFailed(response) && (await request.token())) {
 				await send();

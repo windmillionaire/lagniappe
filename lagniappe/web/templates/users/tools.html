@@ -84,7 +84,7 @@
     {% if sections is not none %}
       <label class="{{ styles.form.elementLabel }} flex-col">
         <span>Group Name</span>
-        <input type="text" name="name" value="{{ group.name }}" class="{{ styles.input }}">
+        <input type="text" name="name" value="{{ group.name }}" autocomplete="off" data-1p-ignore class="{{ styles.input }}">
       </label>
       {{ permissions.sections(sections) }}
     {% endif %}
@@ -140,7 +140,7 @@
          class="{{ styles.layout.nav.title }}"
          data-nav="user-groups">
       <div data-role="header" class="{{ styles.layout.nav.header }}">
-        <span class="text-default-dark" data-role="title"></span>
+        <span class="text-base-dark" data-role="title"></span>
         <div class="{{ styles.form.header.controls }}" data-role="controls">
           {{ controls.help("user_groups") }}
           {{ controls.reset("Back to groups") }}

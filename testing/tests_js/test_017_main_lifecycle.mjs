@@ -638,3 +638,47 @@ test("test_public_page_skips_authenticated_lifecycle", async (t) => {
 		"unhandledrejection",
 	]);
 });
+
+test("test_fresh_pageshow_and_back_to_back_refocus_do_not_duplicate_ping", async (t) => {
+	const context = await setupMain(t);
+	context.setView({
+		_lp_view: {
+			sync: async (options) => {
+				context.syncCalls.push(options);
+			},
+		},
+	});
+	context.initialize();
+	await context.flushPaint();
+	await globalThis.window.__CONNECTIVITY_READY__;
+	const initialPings = context.fetchCalls.length;
+	assert.equal(initialPings, 1);
+
+	// Fresh pageshow (persisted: false) must not trigger a second ping.
+	context.windowListeners.get("pageshow")({ persisted: false });
+	await Promise.resolve();
+	assert.equal(context.fetchCalls.length, initialPings);
+
+	// bfcache restore (persisted: true) forces a sync.
+	context.windowListeners.get("pageshow")({ persisted: true });
+	await globalThis.window.__CONNECTIVITY_READY__;
+	assert.equal(context.fetchCalls.length, initialPings + 1);
+	assert.equal(context.syncCalls.at(-1)?.force, true);
+
+	// Back-to-back visibilitychange + focus with identical resolved state shares 1 ping.
+	let releasePing;
+	const pingDeferred = new Promise((resolve) => {
+		releasePing = resolve;
+	});
+	context.setFetch(async (url, options) => {
+		context.fetchCalls.push({ url, options });
+		await pingDeferred;
+		return new Response("pong", { status: 200 });
+	});
+	const pingsBeforeRefocus = context.fetchCalls.length;
+	context.documentListeners.get("visibilitychange")();
+	context.windowListeners.get("focus")();
+	releasePing();
+	await globalThis.window.__CONNECTIVITY_READY__;
+	assert.equal(context.fetchCalls.length, pingsBeforeRefocus + 1);
+});

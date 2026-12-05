@@ -252,7 +252,7 @@
           <div class="grid grid-cols-1 gap-3 text-sm text-base-dark lg:grid-cols-2 lg:items-start">
             <div class="rounded-md border border-task-light/70 bg-task-bg p-3 text-task-dark">
               <strong class="block text-sm">Cost warning</strong>
-              Basic scaling can idle down to zero. With automatic scaling, a positive Min Idle target keeps instances warm and can increase hosting costs.
+              Basic scaling can idle down to zero. With automatic scaling, a positive Min target keeps instances running and can increase hosting costs.
             </div>
             <div class="self-start rounded-md border border-base-light/70 bg-white/80 p-3 text-base-medium">
               These settings are saved for the next setup update or upgrade. They do not redeploy the app immediately.
@@ -272,7 +272,7 @@
                 </select>
                 {{ render_icon("dropdown", styles.select.icon) }}
               </div>
-              <span class="text-xs font-normal text-base-medium">Automatic scaling lets you set a minimum idle instance count.</span>
+              <span class="text-xs font-normal text-base-medium">Automatic scaling lets you set a minimum instance count.</span>
             </label>
             <label class="{{ styles.label.column }}">
               <span>Instance Class</span>
@@ -307,8 +307,8 @@
               </label>
               <div data-role="automatic-instance-counts" class="grid grid-cols-2 gap-2">
                 <label class="flex min-w-0 flex-col gap-1">
-                  <span class="text-xs font-normal text-base-medium">Min Idle</span>
-                  <input name="DEPLOY_MIN_IDLE_INSTANCES"
+                  <span class="text-xs font-normal text-base-medium">Min</span>
+                  <input name="DEPLOY_MIN_INSTANCES"
                          type="number"
                          min="0"
                          max="20"
@@ -326,7 +326,7 @@
                 </label>
               </div>
               <span class="text-xs font-normal text-base-medium">
-                Automatic separates warm idle instances from the maximum. Basic uses the maximum.
+                Automatic sets minimum and maximum running instances. Basic uses the maximum.
               </span>
               <input name="DEPLOY_IDLE_TIMEOUT" type="hidden">
             </div>

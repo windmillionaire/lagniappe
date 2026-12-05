@@ -1447,3 +1447,172 @@ test("test_review_modal_explains_when_autofill_suggested_no_new_values", async (
 		false,
 	);
 });
+
+test("test_revision_preview_renders_once_and_modal_prefilters_differing_fields", async (t) => {
+	createBrowser(t, { html: `${formHTML}<div id="modal"></div>` });
+	const initCalls = [];
+	const { loadRevisionPreview } = await esmock.strict(
+		"../../src/script/forms/revisions/preview.ts",
+		{
+			"../../src/script/widgets/loader.ts": {
+				async loadWidget(component, name, extra) {
+					const target = component.elt.querySelector(`[data-widget='${name}']`);
+					assert.equal(target.hasAttribute("lp-load"), true);
+					assert.equal(target.hasAttribute("loaded"), false);
+					assert.equal(target.children.length, 0);
+					const widget = {
+						name,
+						target,
+						...extra,
+						async updated(response) {
+							initCalls.push([
+								"updated",
+								response.html.querySelector(`[data-widget='${name}']`)?.children
+									.length,
+							]);
+						},
+						async prereconcile() {
+							initCalls.push(["prereconcile"]);
+						},
+						postreconcile() {
+							initCalls.push(["postreconcile"]);
+						},
+						destroy() {
+							initCalls.push(["destroy"]);
+						},
+					};
+					return widget;
+				},
+			},
+		},
+	);
+	const doc = new DOMParser().parseFromString(
+		'<div id="outer"><form data-widget="PageInfo" loaded data-kind="page"><p>Body</p></form></div>',
+		"text/html",
+	);
+	let docCloned = false;
+	doc.cloneNode = () => {
+		docCloned = true;
+		throw new Error("should not clone full Document");
+	};
+	const preview = await loadRevisionPreview(
+		{ key: "p1", kind: "page", name: "PageInfo", readonly: false },
+		{ html: doc, schema: [], submission: {} },
+	);
+	assert.ok(preview);
+	assert.equal(docCloned, false);
+	assert.deepEqual(initCalls, [
+		["updated", 1],
+		["prereconcile"],
+		["postreconcile"],
+	]);
+
+	const previewSchemas = [];
+	const fullSchema = [
+		{ id: "unchanged", type: "input", input: "text", title: "Unchanged" },
+		{ id: "trigger", type: "checkbox", title: "Trigger" },
+		{
+			id: "changed",
+			type: "input",
+			input: "text",
+			title: "Changed",
+			visibility: [{ id: "trigger", checked: true }],
+		},
+	];
+	const { FormRevisionModal } = await esmock.strict(
+		"../../src/script/forms/revisions/modals.ts",
+		{
+			"../../src/script/forms/revisions/preview.ts": {
+				loadRevisionPreview: async (_widget, response) => {
+					previewSchemas.push(response.schema.map((field) => field.id));
+					return {
+						form: {
+							renderer: {
+								elements: new Map(
+									response.schema.map((field) => {
+										const elt = document.createElement("p");
+										elt.textContent = String(
+											response.submission[field.id] ?? "",
+										);
+										return [field.id, { schema: field, elt }];
+									}),
+								),
+							},
+						},
+						destroy() {},
+					};
+				},
+			},
+		},
+	);
+	const widget = widgetFixture();
+	widget.schema = fullSchema;
+	widget.revisionSnapshot = () => "local";
+	widget.buildLocalRevision = (response) => ({ response });
+	widget.captureFormState = () => ({
+		renderer_submission: { unchanged: "same", trigger: true, changed: "local" },
+	});
+	const modal = new FormRevisionModal(
+		{ view: {} },
+		widget.target.querySelector("[lp-edited-marker]"),
+		widget,
+		{
+			response: {
+				schema: fullSchema,
+				submission: { unchanged: "same", trigger: true, changed: "server" },
+				form_state: {},
+			},
+		},
+	);
+	const diffs = await modal._differences({ submission: {} });
+	assert.deepEqual(
+		diffs.map((item) => item.id),
+		["changed"],
+	);
+	// Only the differing field and its visibility trigger were sent to loadRevisionPreview.
+	assert.deepEqual(previewSchemas, [
+		["trigger", "changed"],
+		["trigger", "changed"],
+	]);
+});
+
+test("test_review_bar_keeps_loading_visible_when_refining_autofill_only_review", async (t) => {
+	createBrowser(t, { html: formHTML });
+	const { renderReviewBar } = await import(
+		"../../src/script/forms/reviewBar.ts"
+	);
+	const widget = widgetFixture();
+	const marker = widget.target.querySelector("[lp-edited-marker]");
+	const message = marker.querySelector("[data-role='edited-message']");
+	const progress = marker.querySelector("[data-role='form-operation']");
+	const review = marker.querySelector("[data-role='edited-reset']");
+
+	// Earlier autofill left an autofill-only revision response (no remote edit).
+	widget.reviewState.reviews = [{ operation: "first-job" }];
+	marker._lp_edited_state = {
+		response: { form_state: { reviews: [{ operation: "first-job" }] } },
+		autofillOnly: true,
+	};
+
+	// Private refinement succeeds before reconcileChange delivers its review.
+	renderReviewBar(widget, {
+		key: "revise-job",
+		type: "autofill",
+		status: "succeeded",
+		terminal: true,
+	});
+	assert.equal(progress.hidden, false);
+	assert.match(progress.textContent, /Loading values to review/);
+	assert.equal(review.hidden, true);
+	assert.equal(message.hidden, true);
+
+	// Once the probe delivers the revised review, progress hides and Review opens.
+	widget.reviewState.reviews = [
+		{ operation: "first-job" },
+		{ operation: "revise-job", private: true },
+	];
+	renderReviewBar(widget);
+	assert.equal(progress.hidden, true);
+	assert.equal(review.hidden, false);
+	assert.equal(message.textContent, "Autofill is complete.");
+});

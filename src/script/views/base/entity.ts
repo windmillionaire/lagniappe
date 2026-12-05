@@ -1,6 +1,6 @@
 import { NavElement } from "../../elements/nav.ts";
 import { withTransition } from "../../shared/transitions.ts";
-import { debounce } from "../../shared/utilities.ts";
+import { debounce, moveNode } from "../../shared/utilities.ts";
 import type ViewComponent from "./component.ts";
 import type { SubcomponentEvent } from "./component.ts";
 import Core from "./core.ts";
@@ -315,12 +315,13 @@ export default class Entity extends Core {
 		secondary.reconcile = () => {
 			if (this.secondaryInTabs) {
 				secondary.elt.dataset.persistent = "false";
-				this.tabsCard?.appendChild(secondary.elt);
+				moveNode(this.tabsCard, secondary.elt);
 				secondary.elt.dataset.visible =
 					tabId === secondary.name ? "true" : "false";
 			} else {
 				secondary.elt.dataset.persistent = "true";
-				this.elt.querySelector("#layout")?.prepend(secondary.elt);
+				const layout = this.elt.querySelector("#layout");
+				moveNode(layout, secondary.elt, layout?.firstChild ?? null);
 				secondary.elt.dataset.visible = "true";
 			}
 

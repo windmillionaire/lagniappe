@@ -114,18 +114,23 @@ def test_task_list_validator_for_formless_page_with_form_backed_bookmark():
         return entity
 
     requested = Page(row("instances", "setup"))
-    personal = Page(row("instances", "personal"))
+    personal = Page(row("instances", "personal", form=Key("models", "form", project="unit-project")))
     bookmark = Page(row("instances", "bookmark", form=Key("models", "form", project="unit-project")))
     viewer = User(row("users", "viewer", page=personal.key, starred=[bookmark.key]))
     viewer.attach({personal.key: personal, bookmark.key: bookmark})
 
     assert not requested.properties.form.key
-    assert bookmark.properties.form.key and not bookmark.properties.form.is_set
+    assert personal.properties.form.key and not personal.properties.form.is_set
+    assert bookmark.key not in viewer.related_entities
     before = task_lists.quiet_fingerprint(("revision", 1), requested, viewer)
     assert before
+    # Unrelated starred bookmark edits do not bust another Page's task-list ETag
     bookmark.modified = now + timedelta(seconds=1)
+    assert before == task_lists.quiet_fingerprint(("revision", 1), requested, viewer)
+    # Changes on an attached direct relation (with unloaded nested form) do bust the ETag
+    personal.modified = now + timedelta(seconds=1)
     assert before != task_lists.quiet_fingerprint(("revision", 1), requested, viewer)
-    assert not bookmark.properties.form.is_set
+    assert not personal.properties.form.is_set
 
 
 @pytest.mark.parametrize("dependency", ["none", "retained-job", "private-review", "migration"])

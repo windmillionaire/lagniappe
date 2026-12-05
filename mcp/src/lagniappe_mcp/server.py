@@ -210,6 +210,19 @@ class _ClientOptions(TypedDict, total=False):
     default_encoding: str | Callable[[bytes], str]
 
 
+class _SharedTransport(httpx.AsyncBaseTransport):
+    """Borrow an app-scoped connection pool without closing it per request."""
+
+    def __init__(self, transport: httpx.AsyncBaseTransport) -> None:
+        self._transport = transport
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        return await self._transport.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        return None
+
+
 class EnvelopeClient(httpx.AsyncClient):
     def __init__(
         self, config: ConnectionConfig, identity: WorkloadIdentity, **kwargs: Unpack[_ClientOptions],
@@ -267,6 +280,7 @@ class _ToolMetadata:
     digest: str
     discovery: JsonObject
     tools: dict[str, ToolDefinition]
+    published_json: str
 
 
 @dataclass
@@ -279,10 +293,40 @@ class _MetadataCache:
         entry = self.entries.get(execute)
         return entry if entry is not None and entry.digest == digest else None
 
+    def warm_entry(self) -> _ToolMetadata | None:
+        return self.entries.get(False) or self.entries.get(True)
+
+    def invalidate(self, digest: str | None = None) -> None:
+        if digest is None:
+            self.entries.clear()
+            return
+        for key in [k for k, v in self.entries.items() if v.digest == digest]:
+            self.entries.pop(key, None)
+
 
 class HostedAdapter(LagniappeAdapter):
     _remote_initialized = False
     metadata_cache: _MetadataCache | None = None
+    _cached_digest: str | None = None
+    _cached_published_json: str | None = None
+    _preflight_skipped: bool = False
+
+    def hydrate_from_cache(self, cached: _ToolMetadata) -> None:
+        """Warm-path tool hydration for non-execute_plan tools; App Engine enforces auth."""
+        self.discovery = cached.discovery
+        self.tools = {
+            name: tool
+            for name, tool in cached.tools.items()
+            if name != "execute_plan"
+        }
+        self._screen_metadata(
+            self.config.api_key,
+            published=cached.published_json,
+        )
+        self._cached_digest = cached.digest
+        self._cached_published_json = cached.published_json
+        self._preflight_skipped = True
+        self._remote_initialized = True
 
     async def initialize(self) -> None:
         if self._remote_initialized:
@@ -301,22 +345,47 @@ class HostedAdapter(LagniappeAdapter):
                     if cached is None:
                         await self._load_tools()
                         if rest.metadata_verified and self.discovery is not None:
-                            cache.entries[execute] = _ToolMetadata(digest, self.discovery, self.tools.copy())
+                            published = self._published_metadata()
+                            self._screen_metadata(
+                                self.config.api_key,
+                                getattr(rest.client, "workload_token", None),
+                                published=published,
+                            )
+                            published_json = json.dumps(published, separators=(",", ":"))
+                            cache.entries[execute] = _ToolMetadata(
+                                digest,
+                                self.discovery,
+                                self.tools.copy(),
+                                published_json,
+                            )
             if cached is not None:
                 self.discovery = cached.discovery
                 self.tools = cached.tools.copy()
-                self._screen_metadata(self.config.api_key, getattr(rest.client, "workload_token", None))
+                self._screen_metadata(
+                    self.config.api_key,
+                    getattr(rest.client, "workload_token", None),
+                    published=cached.published_json,
+                )
         self._remote_initialized = True
 
-    def _screen_metadata(self, *bearers: str | None) -> None:
-        published = [
+    def _published_metadata(self) -> list[dict[str, object]]:
+        return [
             tool.as_mcp_tool().model_dump(by_alias=True, exclude_none=True)
             for tool in self.tools.values()
         ]
-        for bearer in bearers:
-            if bearer:
-                _reject_private_model_data(self.actor, bearer=bearer)
-                _reject_private_model_data(published, bearer=bearer)
+
+    def _screen_metadata(
+        self,
+        *bearers: str | None,
+        published: object | None = None,
+    ) -> None:
+        active_bearers = [bearer for bearer in bearers if bearer]
+        if not active_bearers:
+            return
+        screened = self._published_metadata() if published is None else published
+        for bearer in active_bearers:
+            _reject_private_model_data(self.actor, bearer=bearer)
+            _reject_private_model_data(screened, bearer=bearer)
 
     async def _load_tools(self) -> None:
         await super().initialize()
@@ -394,11 +463,20 @@ def create_app(
 ) -> Starlette:
     identity = WorkloadIdentity(config.audience)
     metadata_cache = _MetadataCache()
+    upstream_transport = httpx.AsyncHTTPTransport(
+        limits=httpx.Limits(
+            max_connections=16,
+            max_keepalive_connections=8,
+            keepalive_expiry=25.0,
+        )
+    )
 
     @asynccontextmanager
     async def request_adapter(token: str) -> AsyncIterator[HostedAdapter]:
         connection = ConnectionConfig(normalize_site_url(config.issuer), api_key=token)
-        async with EnvelopeClient(connection, identity) as client:
+        async with EnvelopeClient(
+            connection, identity, transport=_SharedTransport(upstream_transport)
+        ) as client:
             rest = RequestREST(connection, client=client)
             adapter = HostedAdapter(connection, rest=rest)
             try:
@@ -441,6 +519,10 @@ def create_app(
             client = adapter.rest.client
             proof = getattr(client, "workload_token", None)
             if proof:
+                if adapter._preflight_skipped and adapter._cached_published_json:
+                    _reject_private_model_data(
+                        adapter._cached_published_json, bearer=proof
+                    )
                 if params.name == "prepare_file_uploads":
                     terminal_files.validate_manifest(result.value, bearer=proof)
                 elif params.name == "get_file":
@@ -452,6 +534,13 @@ def create_app(
                 _reject_private_model_data(
                     tuple(item.data for item in result.media), bearer=proof
                 )
+            rest = cast(RequestREST, adapter.rest)
+            if (
+                adapter._cached_digest
+                and rest.metadata_digest
+                and rest.metadata_digest != adapter._cached_digest
+            ):
+                metadata_cache.invalidate(adapter._cached_digest)
             if params.name == "upload_files":
                 for item in (params.arguments or {}).get("files", []):
                     _reject_private_model_data(
@@ -466,6 +555,16 @@ def create_app(
                 wrap_result=definition.requires_result_wrapper(ctx.protocol_version),
             )
         except AdapterError as error:
+            if (
+                error.status != 401
+                and adapter._preflight_skipped
+                and cast(RequestREST, adapter.rest).api_json_calls == 0
+            ):
+                try:
+                    await adapter._get_actor()
+                except AdapterError as auth_error:
+                    if auth_error.status == 401:
+                        error = auth_error
             if error.status == 401:
                 ctx.request.state.mcp_auth_failed = True
                 result = _error_result(
@@ -588,8 +687,11 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: Starlette) -> AsyncIterator[None]:
-        async with manager.run():
-            yield
+        try:
+            async with manager.run():
+                yield
+        finally:
+            await upstream_transport.aclose()
 
     class ProtectedMCP:
         async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -634,13 +736,12 @@ def create_app(
                     )(scope, receive, annotate)
                     return
                 async with factory(token) as adapter:
-                    # Even initialize, ping, GET, and notifications validate the
-                    # live grant at the main API before the SDK can process them.
-                    actor = await adapter._get_actor()
                     adapter.metadata_cache = metadata_cache
-                    cast(RequestREST, adapter.rest).actor_preflight = actor.value
                     scope.setdefault("state", {})["mcp_adapter"] = adapter
                     if request.method != "POST":
+                        # Validate the live grant before exposing method handling.
+                        actor = await adapter._get_actor()
+                        cast(RequestREST, adapter.rest).actor_preflight = actor.value
                         # This service sends complete JSON responses and has no
                         # resumable sessions or server-to-client event stream.
                         await JSONResponse(
@@ -649,67 +750,105 @@ def create_app(
                             headers={"Allow": "POST"},
                         )(scope, receive, annotate)
                         return
-                    if request.method == "POST":
-                        body = bytearray()
-                        async with asyncio.timeout(30):
-                            async for chunk in request.stream():
-                                if len(chunk) > MAX_REQUEST_FRAME_BYTES - len(body):
-                                    await JSONResponse(
-                                        {"error": "request_too_large"}, 413
-                                    )(scope, receive, annotate)
-                                    return
-                                body.extend(chunk)
-                        try:
-                            payload = json.loads(
-                                body,
-                                object_pairs_hook=_unique_json_object,
-                                parse_constant=_reject_json_constant,
-                                parse_float=_finite_json_float,
+                    body = bytearray()
+                    async with asyncio.timeout(30):
+                        async for chunk in request.stream():
+                            if len(chunk) > MAX_REQUEST_FRAME_BYTES - len(body):
+                                await adapter._get_actor()
+                                await JSONResponse(
+                                    {"error": "request_too_large"}, 413
+                                )(scope, receive, annotate)
+                                return
+                            body.extend(chunk)
+                    try:
+                        payload = json.loads(
+                            body,
+                            object_pairs_hook=_unique_json_object,
+                            parse_constant=_reject_json_constant,
+                            parse_float=_finite_json_float,
+                        )
+                        request_id = (
+                            payload.get("id") if isinstance(payload, dict) else None
+                        )
+                        if not isinstance(payload, dict):
+                            raise ValueError()
+                        if "id" in payload and (
+                            type(request_id) not in {str, int}
+                            or isinstance(request_id, str)
+                            and not _REQUEST_ID_TOKEN.fullmatch(request_id)
+                            or len(
+                                json.dumps(request_id, ensure_ascii=False).encode()
                             )
-                            request_id = (
-                                payload.get("id") if isinstance(payload, dict) else None
-                            )
-                            if not isinstance(payload, dict):
-                                raise ValueError()
-                            if "id" in payload and (
-                                type(request_id) not in {str, int}
-                                or isinstance(request_id, str)
-                                and not _REQUEST_ID_TOKEN.fullmatch(request_id)
-                                or len(
-                                    json.dumps(request_id, ensure_ascii=False).encode()
-                                )
-                                > MAX_REQUEST_ID_BYTES
-                            ):
-                                raise ValueError()
-                            # The SDK's raw-envelope validation includes input
-                            # values in failures. Validate here so malformed
-                            # frames get a fixed error without reflecting data.
-                            jsonrpc_message_adapter.validate_python(
-                                payload, by_name=False
-                            )
-                            method = payload.get("method", "other")
-                            if method not in _LOG_METHODS:
-                                method = "other"
-                        except (ValueError, RecursionError):
-                            await JSONResponse({"error": "invalid_request"}, 400)(
-                                scope, receive, annotate
-                            )
-                            return
-                        sent = False
-                        original_receive = receive
+                            > MAX_REQUEST_ID_BYTES
+                        ):
+                            raise ValueError()
+                        # The SDK's raw-envelope validation includes input
+                        # values in failures. Validate here so malformed
+                        # frames get a fixed error without reflecting data.
+                        jsonrpc_message_adapter.validate_python(
+                            payload, by_name=False
+                        )
+                        method = payload.get("method", "other")
+                        if method not in _LOG_METHODS:
+                            method = "other"
+                    except (ValueError, RecursionError):
+                        await adapter._get_actor()
+                        await JSONResponse({"error": "invalid_request"}, 400)(
+                            scope, receive, annotate
+                        )
+                        return
 
-                        async def replay() -> Message:
-                            nonlocal sent
-                            if not sent:
-                                sent = True
-                                return {
-                                    "type": "http.request",
-                                    "body": bytes(body),
-                                    "more_body": False,
-                                }
-                            return await original_receive()
+                    params = payload.get("params") if method == "tools/call" else None
+                    can_bypass_preflight = (
+                        "id" in payload
+                        and isinstance(params, dict)
+                        and set(params) <= {"name", "arguments", "_meta"}
+                        and isinstance(params.get("name"), str)
+                        and (
+                            params.get("arguments") is None
+                            or isinstance(params.get("arguments"), dict)
+                        )
+                        and (
+                            params.get("_meta") is None
+                            or isinstance(params.get("_meta"), dict)
+                        )
+                    )
+                    tool_name = (
+                        cast(str, params["name"])
+                        if can_bypass_preflight and isinstance(params, dict)
+                        else None
+                    )
+                    warm = (
+                        metadata_cache.warm_entry()
+                        if tool_name is not None
+                        and tool_name not in {"get_actor", "execute_plan"}
+                        else None
+                    )
+                    if warm is not None and tool_name in warm.tools:
+                        # The upstream tool call authenticates the live grant on
+                        # App Engine and returns X-Lagniappe-MCP-Metadata.
+                        adapter.hydrate_from_cache(warm)
+                    else:
+                        # Cold cache, initialize, ping, tools/list, get_actor,
+                        # execute_plan, and unknown tools preflight /api/v1/me.
+                        actor = await adapter._get_actor()
+                        cast(RequestREST, adapter.rest).actor_preflight = actor.value
 
-                        receive = replay
+                    sent = False
+                    original_receive = receive
+
+                    async def replay() -> Message:
+                        nonlocal sent
+                        if not sent:
+                            sent = True
+                            return {
+                                "type": "http.request",
+                                "body": bytes(body),
+                                "more_body": False,
+                            }
+                        return await original_receive()
+
+                    receive = replay
 
                     await manager.handle_request(scope, receive, annotate)
             except AdapterError as error:

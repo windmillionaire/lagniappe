@@ -237,6 +237,8 @@ export default class Report extends Entity {
 		const input = document.createElement("input");
 		input.type = "text";
 		input.name = "name";
+		input.autocomplete = "off";
+		input.setAttribute("data-1p-ignore", "");
 		input.maxLength = 120;
 		input.value = originalName;
 		input.setAttribute("aria-label", "Plan name");

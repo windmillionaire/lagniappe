@@ -35,14 +35,16 @@ def check_limit(
     digest = hashlib.sha256(str(identifier).encode("utf-8")).hexdigest()[:16]
     key = Keys.RATE_LIMIT.value.format(scope, digest)
 
-    count = cache.redis.incr(key)
-    if count == 1:
-        cache.redis.expire(key, window_seconds)
+    with cache.pipeline() as pipe:
+        pipe.incr(key)
+        pipe.expire(key, window_seconds, nx=True)
+        pipe.ttl(key)
+        count, _expired, retry_after = pipe.execute()
 
-    retry_after = cache.redis.ttl(key)
+    count = int(count)
+    retry_after = int(retry_after)
     if retry_after < 0:
         retry_after = window_seconds
-        cache.redis.expire(key, window_seconds)
 
     return {
         "allowed": count <= limit,

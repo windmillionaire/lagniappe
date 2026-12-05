@@ -283,7 +283,7 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				command: "toggleCodeBlock",
 				title: "Code Block",
 				icon: "code",
-				name: "language:null",
+				name: "codeBlock",
 			},
 			{
 				command: "toggleBlockquote",

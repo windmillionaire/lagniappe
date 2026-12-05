@@ -901,3 +901,29 @@ test("test_login_verification_email_reuses_refreshed_csrf", async (t) => {
 	assert.equal(verificationCalls[0].csrfToken, "fresh-verification-token");
 	assert.deepEqual(stored, [{ key: "verificationEmail", value: user.email }]);
 });
+
+test("test_request_passes_optional_fetch_priority", async (t) => {
+	createBrowser(t, { url: "https://lagniappe.test/pages/page-1" });
+	const token = document.createElement("input");
+	token.id = "token";
+	token.value = "csrf-token";
+	document.body.append(token);
+
+	const seen = [];
+	replace(t, globalThis, "fetch", async (url, init) => {
+		seen.push({ url, init });
+		return new Response(JSON.stringify({ ok: true }), {
+			status: 200,
+			headers: { "Content-Type": "application/json" },
+		});
+	});
+
+	const { request } = await import("../../src/script/shared/request.ts");
+	await request.post("/l/poll", { ok: true }, { priority: "low" });
+	await request.post("/save", { ok: true });
+	await request.get("/bg", null, { priority: "low" });
+
+	assert.equal(seen[0].init.priority, "low");
+	assert.equal("priority" in seen[1].init, false);
+	assert.equal(seen[2].init.priority, "low");
+});

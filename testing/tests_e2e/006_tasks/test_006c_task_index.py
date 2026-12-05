@@ -286,6 +286,7 @@ def test_task_index_quick_edit_background_save_preserves_newer_edit(get_admin, g
         held = []
 
         toggle.click()
+        expect(body).to_have_attribute("data-editing", "true")
         expect(first_cell).to_have_attribute("data-editable", "true")
         expect(second_cell).to_have_attribute("data-editable", "true")
         first_cell.click()
@@ -304,6 +305,7 @@ def test_task_index_quick_edit_background_save_preserves_newer_edit(get_admin, g
                 expect(first_input).not_to_be_attached()
 
                 toggle.click()
+                expect(body).to_have_attribute("data-editing", "true")
                 second_cell.click()
                 second_input = second_cell.locator("input[name='name']")
                 second_input.fill(second_name)

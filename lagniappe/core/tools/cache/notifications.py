@@ -203,7 +203,6 @@ def update_notification_projection(
                 try:
                     pipe.watch(state_key, epoch_key)
                     current = _project(pipe.hgetall(state_key))
-                    pipe.get(epoch_key)
                     pipe.multi()
                     pipe.incr(epoch_key)
                     pipe.expire(epoch_key, NOTIFICATION_TTL_SECONDS)

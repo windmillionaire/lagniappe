@@ -615,3 +615,127 @@ def test_help_index_and_article_navigation(
     assert "All help topics" in article_html
     assert 'href="/manual/"' in article_html
     assert 'content="private, internal, non-indexed"' in article_html
+
+
+def test_demo_guest_permissions_and_ui_surface_are_strictly_read_only(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from lagniappe.core.definitions import AI, Action, Resource
+    from lagniappe.core.entities.page import Page
+    from lagniappe.core.entities.user import User
+
+    demo_email = "demo@example.test"
+    monkeypatch.setattr(CONFIG, "DEMO_GUEST_EMAIL", demo_email)
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", True)
+
+    demo_user = User(testing=True)
+    demo_user._db = {
+        "email": demo_email,
+        "name": "Demo",
+        "admin": False,
+        "owner": False,
+        "public": False,
+        "ai_access": AI.CREATE.name,
+        "permissions": '{"models": "VIEW", "forms": "VIEW", "demo-page-hash": "ALL"}',
+    }
+
+    demo_page = Page(testing=True)
+    demo_page._db = {
+        "name": "Demo",
+        "hash": "demo-page-hash",
+        "kind": "page",
+        "requires": ["demo-page-hash"],
+    }
+    demo_page._related_entities = {}
+    demo_page.properties.user._value = demo_user
+
+    assert demo_user.is_demo_guest is True
+    assert demo_user.access(AI.ASK) is False
+    assert demo_user.access(AI.CREATE) is False
+    assert demo_user.has_permission(demo_page, Action.VIEW) is True
+    assert demo_user.has_permission(demo_page, Action.EDIT) is False
+    assert demo_user.has_permission(demo_page, Action.CREATE) is False
+    assert demo_page.allowed(Action.VIEW, user=demo_user) is True
+    assert demo_page.allowed(Action.EDIT, user=demo_user) is False
+    assert Resource.MODELS.allowed(Action.VIEW, user=demo_user) is True
+    assert Resource.MODELS.allowed(Action.EDIT, user=demo_user) is False
+    assert Resource.FORMS.allowed(Action.EDIT, user=demo_user) is False
+
+    # Task quick-add error box uses w-auto so horizontal margins never overflow the card.
+    with app.test_request_context("/demo-task-tab"):
+        fake_page = SimpleNamespace(
+            urlsafe_key="page-key",
+            allowed=lambda action: action == Action.EDIT,
+        )
+        rendered_tasks = render_template_string(
+            '{% from "pages/tasks.html" import task_tab %}{{ task_tab(page) }}',
+            page=fake_page,
+        )
+    assert 'data-role="quick-add-error"' in rendered_tasks
+    assert "w-auto mx-4 mt-2 sm:mx-6" in rendered_tasks
+
+    # Read-only demo page omits task quick-add entirely.
+    with app.test_request_context("/demo-task-tab-readonly"):
+        readonly_page = SimpleNamespace(
+            urlsafe_key="page-key",
+            allowed=lambda action: action == Action.VIEW,
+        )
+        rendered_readonly_tasks = render_template_string(
+            '{% from "pages/tasks.html" import task_tab %}{{ task_tab(page) }}',
+            page=readonly_page,
+        )
+    assert 'data-role="task-quick-add"' not in rendered_readonly_tasks
+
+
+def test_site_settings_includes_public_pages_payload(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+):
+    from lagniappe.core.tools.database import migrations as database_migrations
+    from lagniappe.core.tools.database import site as site_database
+    from lagniappe.core.tools.site import public_pages as public_page_service
+    from lagniappe.web import auth
+    from lagniappe.web.routes.home import site as site_routes
+
+    owner = _FakeDemoUser(email="owner@example.com", is_admin=True, is_owner=True)
+    owner.has_permission = lambda *_args, **_kwargs: True  # type: ignore[attr-defined]
+    owner.authorization_fingerprint = "fp-owner"  # type: ignore[attr-defined]
+    monkeypatch.setattr(auth, "_load_request_context", lambda *_a, **_k: (owner, {}))
+    monkeypatch.setattr(auth, "authenticated_user", lambda: owner)
+    monkeypatch.setattr(site_routes, "current_user", owner)
+    with http_client.session_transaction() as client_session:
+        client_session[auth.LOGIN_USER_KEY] = owner.email
+
+    monkeypatch.setattr(site_database, "image", lambda: None)
+    monkeypatch.setattr(
+        site_routes,
+        "load_ai_settings_payload",
+        lambda **_kwargs: ({}, {}),
+    )
+    monkeypatch.setattr(
+        site_routes,
+        "load_deployment_settings",
+        lambda **_kwargs: {},
+    )
+    monkeypatch.setattr(
+        site_routes,
+        "_administrator_payload",
+        lambda: ([], []),
+    )
+    monkeypatch.setattr(
+        database_migrations,
+        "get_migration_status",
+        lambda: {"status": "current"},
+    )
+    monkeypatch.setattr(
+        public_page_service,
+        "runtime_settings",
+        lambda **_kwargs: {"PUBLIC_PAGE_INDEXING": True},
+    )
+
+    response = http_client.get(
+        "/l/site-settings",
+        headers={"X-Lagniappe-Request": "true"},
+    )
+    assert response.status_code == 200
+    assert response.json["public_pages"] == {"PUBLIC_PAGE_INDEXING": True}

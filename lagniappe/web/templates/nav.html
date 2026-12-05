@@ -146,7 +146,7 @@
         </a>
       {% endif %}
       <div role="separator" class="{{ styles.nav.menu.divider }}"></div>
-      {% if not current_user.is_public %}
+      {% if not current_user.is_public and not current_user.is_demo_guest %}
         <a href="{{ url_for('messages.index') }}"
            role="menuitem"
            data-kind="user"
@@ -206,7 +206,7 @@
         <span>Manual</span>
       </a>
       <div role="separator" class="{{ styles.nav.menu.divider }}"></div>
-      {% if current_user.page %}
+      {% if current_user.page and not current_user.is_demo_guest %}
         <a href="{{ url_for('pages.view', key=current_user.page.urlsafe_key, tab='user-settings') }}"
            role="menuitem"
            data-kind="user"
@@ -284,6 +284,7 @@
             <button type="button"
                     class="{{ styles.nav.link }}"
                     data-role="notifications"
+                    {% if current_user.is_demo_guest %}data-readonly="true"{% endif %}
                     data-visible="true"
                     aria-hidden="false"
                     aria-busy="true"

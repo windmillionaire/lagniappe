@@ -21,8 +21,15 @@ export async function loadRevisionPreview(
 	);
 	if (!responseTarget) return null;
 
+	// Use a shallow shell with lp-load (without loaded) so loadWidget() constructs
+	// the widget without rendering the form twice; updated() + prereconcile() +
+	// postreconcile() then render the cloned target once with all subclass hooks.
+	const shellTarget = responseTarget.cloneNode(false) as HTMLElement;
+	shellTarget.removeAttribute("loaded");
+	shellTarget.setAttribute("lp-load", "");
+
 	const container = document.createElement("div");
-	container.appendChild(responseTarget.cloneNode(true));
+	container.appendChild(shellTarget);
 	const view = {
 		key: liveWidget.key,
 		kind: liveWidget.kind,
@@ -46,13 +53,21 @@ export async function loadRevisionPreview(
 		schema: response.schema ?? null,
 		submission: response.submission ?? null,
 	})) as LoadedWidget & FormWidget;
+
+	const previewHost = document.createElement("div");
+	previewHost.appendChild(responseTarget.cloneNode(true));
 	const previewResponse = {
 		...response,
-		html: html.cloneNode(true) as Document,
+		html: previewHost as unknown as Document,
 	};
 
-	if (preview.updated) await preview.updated(previewResponse);
-	if (preview.prereconcile) await preview.prereconcile();
-	if (preview.postreconcile) preview.postreconcile();
-	return preview;
+	try {
+		if (preview.updated) await preview.updated(previewResponse);
+		if (preview.prereconcile) await preview.prereconcile();
+		if (preview.postreconcile) preview.postreconcile();
+		return preview;
+	} catch (error) {
+		preview.destroy?.();
+		throw error;
+	}
 }

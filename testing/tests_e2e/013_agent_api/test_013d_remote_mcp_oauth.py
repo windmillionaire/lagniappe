@@ -45,6 +45,7 @@ class Actor:
     is_authenticated = True
     is_active = True
     is_public = False
+    is_demo_guest = False
 
     def __init__(self, db=None):
         self.db = db if db is not None else {"timezone": "UTC"}
@@ -90,6 +91,11 @@ def pilot(monkeypatch):
 
     monkeypatch.setattr(auth.store, "atomic", atomic)
     monkeypatch.setattr(auth.store, "read", lambda key: deepcopy(rows.get(key)))
+    monkeypatch.setattr(
+        auth.store,
+        "read_many",
+        lambda names: {name: deepcopy(rows[name]) for name in names if name in rows},
+    )
     monkeypatch.setattr(auth.store, "read_grant_and_user", lambda name, key: (deepcopy(rows.get(name)), key))
     monkeypatch.setattr(
         external_api,
@@ -509,8 +515,11 @@ def test_oauth_token_api_envelope_and_browser_revocation(pilot, monkeypatch):
 
 
 def test_remote_mcp_rate_limit_precedes_workload_verification(pilot, monkeypatch):
+    from lagniappe.web.routes.api.http import REMOTE_MCP_ENVELOPE_RATE_LIMIT
+
+    envelope_limit = REMOTE_MCP_ENVELOPE_RATE_LIMIT[0]
     key = pilot.limiter_keys["remote-mcp-envelope"]
-    rate_limiter.cache.redis.set(key, 60, ex=17)
+    rate_limiter.cache.redis.set(key, envelope_limit, ex=17)
     monkeypatch.setattr(
         auth,
         "authenticate_envelope",
@@ -529,7 +538,7 @@ def test_remote_mcp_rate_limit_precedes_workload_verification(pilot, monkeypatch
     )
     assert result.status_code == 429 and result.json["error"]["code"] == "rate_limited"
     assert 0 < int(result.headers["Retry-After"]) <= 17
-    assert int(rate_limiter.cache.redis.get(key)) == 61
+    assert int(rate_limiter.cache.redis.get(key)) == envelope_limit + 1
     assert rate_limiter.cache.redis.get(pilot.limiter_keys["agent-api-general"]) is None
 
 

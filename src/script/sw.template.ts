@@ -25,11 +25,12 @@ type ValidationConfirmation = CacheConfirmation & {
 	cacheRevision: CacheRevision;
 };
 
-// biome-ignore lint/correctness/noUnusedVariables: build input replaced with the release build ID
 const SW_VERSION = __BUILD_ID__;
-const CACHE = `static-cache`;
-const RESPONSE_CACHE = `response-cache`;
+const STATIC_CACHE_PREFIX = "static-cache";
+const CACHE = `${STATIC_CACHE_PREFIX}-${SW_VERSION}`;
+const RESPONSE_CACHE = "response-cache";
 const PRECACHE_URLS = __PRECACHE_URLS__;
+const PRECACHE_CONCURRENCY = 4;
 const UPDATED_HEADER = "X-Lagniappe-Updated";
 const UPSTREAM_UNAVAILABLE_HEADER = "X-Lagniappe-Upstream-Unavailable";
 const UPSTREAM_STATUS_HEADER = "X-Lagniappe-Upstream-Status";
@@ -53,27 +54,49 @@ function captureError(error: unknown, context: Record<string, unknown> = {}) {
 }
 
 async function updateCaches() {
-	await Promise.all([caches.delete(CACHE), caches.delete(RESPONSE_CACHE)]);
+	const existingCaches = await caches.keys();
+	const obsoleteStaticCaches = existingCaches.filter(
+		(name) =>
+			(name === STATIC_CACHE_PREFIX ||
+				name.startsWith(`${STATIC_CACHE_PREFIX}-`)) &&
+			name !== CACHE,
+	);
+	await Promise.all([
+		caches.delete(RESPONSE_CACHE),
+		...obsoleteStaticCaches.map((name) => caches.delete(name)),
+	]);
 
 	const cache = await caches.open(CACHE);
-	await cache.add("/offline");
+	const cachedOffline = await cache.match("/offline", { ignoreVary: true });
+	if (!cachedOffline) {
+		await cache.add("/offline");
+	}
 }
 
 async function precacheStaticAssets() {
 	const cache = await caches.open(CACHE);
-	await Promise.allSettled(
-		PRECACHE_URLS.map(async (url) => {
-			// Build-versioned URLs can reuse fresh HTTP-cached responses, including
-			// modules fetched by HTML preloads before this worker took control.
-			const request = new Request(new URL(url, self.location.origin).href);
-			const cached = await cache.match(request, { ignoreVary: true });
-			if (cached && !responsePreventsStorage(cached)) return;
-			const response = await fetchStaticAsset(request);
-			if (response.ok && !responsePreventsStorage(response)) {
-				await cache.put(request, response.clone());
+	let cursor = 0;
+	const workerCount = Math.min(PRECACHE_CONCURRENCY, PRECACHE_URLS.length);
+	const workers = Array.from({ length: workerCount }, async () => {
+		while (cursor < PRECACHE_URLS.length) {
+			const url = PRECACHE_URLS[cursor];
+			cursor += 1;
+			try {
+				// Build-versioned URLs can reuse fresh HTTP-cached responses, including
+				// modules fetched by HTML preloads before this worker took control.
+				const request = new Request(new URL(url, self.location.origin).href);
+				const cached = await cache.match(request, { ignoreVary: true });
+				if (cached && !responsePreventsStorage(cached)) continue;
+				const response = await fetchStaticAsset(request);
+				if (response.ok && !responsePreventsStorage(response)) {
+					await cache.put(request, response.clone());
+				}
+			} catch {
+				// Best-effort warming matches Promise.allSettled semantics.
 			}
-		}),
-	);
+		}
+	});
+	await Promise.all(workers);
 }
 
 async function fetchStaticAsset(request: Request) {
@@ -551,19 +574,43 @@ self.addEventListener("activate", (event) => {
 	event.waitUntil(
 		(async () => {
 			await updateCaches();
+			if (self.registration?.navigationPreload) {
+				try {
+					await self.registration.navigationPreload.enable();
+				} catch (error) {
+					captureError(error, {
+						context: "navigation_preload_enable_failed",
+					});
+				}
+			}
 			await self.clients.claim();
 			await precacheStaticAssets();
 		})(),
 	);
 });
 
+function discardPreloadResponse(event: FetchEvent) {
+	if (!event.preloadResponse) return;
+	event.waitUntil(
+		Promise.resolve(event.preloadResponse).then(
+			(response) => {
+				if (response instanceof Response) {
+					void response.body?.cancel?.();
+				}
+			},
+			() => {},
+		),
+	);
+}
+
 function isStatic(pathname: string) {
 	return (
 		pathname.startsWith("/fonts/") ||
 		pathname.startsWith("/images/") ||
 		pathname.startsWith("/chunks/") ||
+		pathname.startsWith("/pdfjs/") ||
 		pathname.startsWith("/offline") ||
-		/\.(css|js|mjs|map|json|txt|ico)(\?|$)/.test(pathname)
+		/\.(css|js|mjs|wasm|map|json|txt|ico)(\?|$)/.test(pathname)
 	);
 }
 
@@ -575,6 +622,17 @@ self.addEventListener("fetch", (event) => {
 	if (requestUrl.includes("extension://")) return;
 	if (url.origin !== self.location.origin) return;
 	if (pathname === "/l/ping") return;
+	// Auth navigations commonly 302 with Set-Cookie; letting the browser handle
+	// them natively avoids replaying Navigation Preload redirects.
+	if (
+		event.request.mode === "navigate" &&
+		(pathname === "/users/login" ||
+			pathname.startsWith("/users/login/") ||
+			pathname === "/users/logout" ||
+			pathname.startsWith("/oauth/"))
+	) {
+		return;
+	}
 	if (pathname === "/l/token" && event.request.method === "GET") {
 		event.respondWith(handleNetworkOnlyGet(event));
 		return;
@@ -592,6 +650,7 @@ self.addEventListener("fetch", (event) => {
 });
 
 async function handleStatic(event: FetchEvent) {
+	discardPreloadResponse(event);
 	const cache = await caches.open(CACHE);
 	const cached = await cache.match(event.request, { ignoreVary: true });
 
@@ -682,6 +741,7 @@ function markResponseNotUpdated(response: Response) {
 }
 
 async function handleNetworkOnlyGet(event: FetchEvent) {
+	discardPreloadResponse(event);
 	const { request } = event;
 	const cache = await caches.open(RESPONSE_CACHE);
 	try {
@@ -719,6 +779,15 @@ async function handleCacheable(event: FetchEvent, pathname: string) {
 	const online =
 		_connectivity.browser !== "offline" && _connectivity.server !== "offline";
 
+	const canUsePreload =
+		online &&
+		!storedInvalidation &&
+		request.mode === "navigate" &&
+		Boolean(event.preloadResponse);
+	if (!canUsePreload) {
+		discardPreloadResponse(event);
+	}
+
 	if (!online && cachedResponse) return cachedResponse;
 
 	const storedETag = cachedResponse?.headers.get("ETag");
@@ -730,7 +799,22 @@ async function handleCacheable(event: FetchEvent, pathname: string) {
 
 	const networkPromise = (async () => {
 		try {
-			let response = await fetch(fetchRequest);
+			let response: Response | undefined;
+			if (canUsePreload) {
+				try {
+					const preloaded = (await event.preloadResponse) as
+						| Response
+						| undefined;
+					if (preloaded instanceof Response) {
+						response = preloaded;
+					}
+				} catch {
+					response = undefined;
+				}
+			}
+			if (!response) {
+				response = await fetch(fetchRequest);
+			}
 			if (isUpstreamUnavailableResponse(response)) {
 				return handleUpstreamUnavailable(
 					event,
@@ -800,11 +884,16 @@ async function handleCacheable(event: FetchEvent, pathname: string) {
 				}
 
 				const newETag = response.headers.get("ETag");
-				event.waitUntil(cache.put(request, response.clone()));
-				event.waitUntil(maybeEvictForQuota());
-				event.waitUntil(
-					clearSiblingCacheEntries(newETag, storedETag, url, pathname),
+				const sameETag = Boolean(
+					newETag && storedETag && newETag === storedETag,
 				);
+				if (!sameETag) {
+					event.waitUntil(cache.put(request, response.clone()));
+					event.waitUntil(maybeEvictForQuota());
+					event.waitUntil(
+						clearSiblingCacheEntries(newETag, storedETag, url, pathname),
+					);
+				}
 				event.waitUntil(checkForCacheInvalidation(response));
 			}
 
@@ -826,6 +915,7 @@ async function handleCacheable(event: FetchEvent, pathname: string) {
 }
 
 async function handleRequest(event: FetchEvent, pathname: string) {
+	discardPreloadResponse(event);
 	const request = event.request;
 	try {
 		const response = await fetch(request);

@@ -1,5 +1,6 @@
 """Google Places API integration (autocomplete and place details)."""
 
+from datetime import UTC
 from typing import TypedDict
 import json
 import math
@@ -262,7 +263,9 @@ def get_places_access_token() -> str:
     _token_cache["token"] = credentials.token
     expiry = getattr(credentials, "expiry", None)
     _token_cache["expires_at"] = (
-        expiry.timestamp() if expiry is not None else time.time() + 300
+        (expiry.replace(tzinfo=UTC) if expiry.tzinfo is None else expiry).timestamp()
+        if expiry is not None
+        else time.time() + 300
     )
 
     return credentials.token

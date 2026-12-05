@@ -13,7 +13,7 @@ export class CreateForm extends FormWidget {
 			submitted: "Form Created",
 		};
 
-		void super.init();
+		return super.init();
 	}
 
 	async prepareSubmit(options?: FormSubmitOptions) {

@@ -6,6 +6,8 @@ if TYPE_CHECKING:
     from flask.typing import ResponseReturnValue
     from lagniappe.core.entities.note import NoteCreation
 
+import json
+
 from flask import abort, request, g, make_response
 
 from flask_login import current_user
@@ -17,6 +19,7 @@ from lagniappe.core.properties.notification_aggregate import counts as aggregate
 from lagniappe.core.tools import cache, collaboration
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.database import notifications as database_notifications
+from lagniappe.core.tools.database import site as database_site
 from lagniappe.core.tools.notifications import service as notification_service
 from lagniappe.core.tools.polling.projections import (
     render_operation_statuses,
@@ -42,15 +45,31 @@ def _home_poll_channels(kind: str | None) -> tuple[str, ...]:
     )
 
 
+def _home_context_keys():
+    keys = list(home_ai_context_keys())
+    if not request.if_none_match:
+        starter_key = database_site.key("starter-templates")
+        g.home_starter_templates_key = starter_key
+        keys.append(starter_key)
+    return tuple(keys)
+
+
 @home.route("/")
 @home_permission(
     anonymous_endpoint="home.public_directory", poll_channels=_home_poll_channels,
-    context_keys=home_ai_context_keys,
+    context_keys=_home_context_keys,
 )
 def home_page(*, poll_revisions: dict[str, str]) -> ResponseReturnValue:
     user = authenticated_user()
     home = Entities.HOME(user=user)
-    starter_welcome = starter_templates.starter_welcome_context(user)
+    starter_key = g.get("home_starter_templates_key")
+    records = g.get("request_context_records")
+    if starter_key is not None and records is not None:
+        starter_welcome = starter_templates.starter_welcome_context(
+            user, marker=records.get(starter_key)
+        )
+    else:
+        starter_welcome = starter_templates.starter_welcome_context(user)
     return responses.home_page(
         home, poll_revisions, starter_welcome=starter_welcome
     )
@@ -84,7 +103,15 @@ def get(kind: str, *, poll_revisions: dict[str, str]) -> ResponseReturnValue:
     if kind == "ingress" and not Resource.SITE.allowed(Action.EDIT):
         abort(403)
     home = Entities.HOME(user=authenticated_user())
-    section = home.section(kind, cursor=request.args.get("cursor"))
+    raw_filters = request.args.get("filters") if kind == "tools" else None
+    filters = (
+        [item.strip() for item in raw_filters.split(",") if item.strip()]
+        if raw_filters is not None
+        else None
+    )
+    section = home.section(
+        kind, cursor=request.args.get("cursor"), filters=filters
+    )
     if isinstance(section, ToolsList):
         render_operation_statuses(section.list, authenticated_user())
 
@@ -127,7 +154,8 @@ def notifications() -> ResponseReturnValue:
         exceptions.capture(error, context={"operation": "notification-state-repair"})
     target_keys = [row.get("target") for row in page if row.get("target")]
     loaded = Entities.fetch(
-        *notification_keys,
+        *page,
+        authenticated_user(),
         *target_keys,
         request=Fetch.direct(),
     )
@@ -147,7 +175,11 @@ def notifications() -> ResponseReturnValue:
 @logged_in
 def clear_notifications() -> ResponseReturnValue:
     notification_keys = database_notifications.notification_keys(authenticated_user())
-    notification_service.clear_ordinary_notifications(authenticated_user(), notification_keys)
+    _cleared, state = notification_service.clear_ordinary_notifications_with_state(
+        authenticated_user(), notification_keys
+    )
+    if state is not None:
+        responses.publish_notification_state(state)
 
     return responses.ok()
 
@@ -203,11 +235,83 @@ def delete_activity(key: str) -> ResponseReturnValue:
             abort(403)
         if activity.key is None:
             return responses.not_found("Activity item not found")
-        notification_service.delete_ordinary_notification(authenticated_user(), activity.key)
+        _deleted, state = notification_service.delete_ordinary_notification_with_state(
+            authenticated_user(), activity.key
+        )
+        if state is not None:
+            responses.publish_notification_state(state)
     else:
         Entities.delete(activity)
 
     return responses.ok()
+
+
+WORKSPACE_PREFETCH_EAGERNESS = "moderate"
+
+
+def workspace_speculation_rules(eagerness: str = WORKSPACE_PREFETCH_EAGERNESS) -> dict[str, object]:
+    """Return a prefetch-only Speculation Rules document for authenticated workspace navigation."""
+    return {
+        "tag": "workspace-nav-prefetch",
+        "prefetch": [
+            {
+                "where": {
+                    "and": [
+                        {
+                            "or": [
+                                {"href_matches": "/"},
+                                {"href_matches": "/pages/*"},
+                                {"href_matches": "/projects/*"},
+                                {"href_matches": "/categories/*"},
+                                {"href_matches": "/tasks/*"},
+                                {"href_matches": "/forms/*"},
+                                {"href_matches": "/users/index"},
+                                {"href_matches": "/files/*"},
+                                {"href_matches": "/tools/reports/*"},
+                                {"href_matches": "/automations/*"},
+                                {"href_matches": "/manual"},
+                                {"href_matches": "/manual/*"},
+                            ]
+                        },
+                        {"not": {"href_matches": "/l"}},
+                        {"not": {"href_matches": "/l/*"}},
+                        {"not": {"href_matches": "/api"}},
+                        {"not": {"href_matches": "/api/*"}},
+                        {"not": {"href_matches": "/oauth"}},
+                        {"not": {"href_matches": "/oauth/*"}},
+                        {"not": {"href_matches": "/users/logout"}},
+                        {"not": {"href_matches": "/users/logout/*"}},
+                        {"not": {"href_matches": "/users/login"}},
+                        {"not": {"href_matches": "/users/login/*"}},
+                        {"not": {"href_matches": "/users/agent-login"}},
+                        {"not": {"href_matches": "/users/agent-login/*"}},
+                        {"not": {"href_matches": "/files/download/*"}},
+                        {"not": {"href_matches": "/files/preview/*"}},
+                        {"not": {"href_matches": "/files/*/download"}},
+                        {"not": {"href_matches": "/files/*/preview"}},
+                        {"not": {"href_matches": "/files/*/artifact"}},
+                        {"not": {"selector_matches": "[download]"}},
+                        {"not": {"selector_matches": "[rel~=nofollow]"}},
+                        {"not": {"selector_matches": "[target=_blank]"}},
+                        {"not": {"selector_matches": "[data-no-prefetch]"}},
+                    ]
+                },
+                "eagerness": eagerness,
+            }
+        ],
+    }
+
+
+@internal.route("/speculation-rules.json")
+def speculation_rules() -> ResponseReturnValue:
+    """Serve the static prefetch-only Speculation Rules ruleset."""
+    response = make_response(
+        json.dumps(workspace_speculation_rules(), separators=(",", ":")),
+        200,
+    )
+    response.mimetype = "application/speculationrules+json"
+    response.headers["Cache-Control"] = "public, max-age=3600"
+    return response
 
 
 @internal.route("/toggle-star/<key>", methods=["PATCH"])

@@ -57,7 +57,7 @@ DEFAULT_DEPLOYMENT_SETTINGS = {
     "DEPLOY_MAX_INSTANCES": "1",
     "DEPLOY_IDLE_TIMEOUT": "15m",
     "DEPLOY_INSTANCE_CLASS": "B2",
-    "DEPLOY_MIN_IDLE_INSTANCES": "1",
+    "DEPLOY_MIN_INSTANCES": "1",
 }
 
 AUTOMATIC_INSTANCE_CLASSES = ("F2", "F4")
@@ -670,8 +670,11 @@ REQUIRED_GOOGLE_CLOUD_APIS = {
     "places.googleapis.com": "Places API",
 }
 
+THEME_COLOR = "#005b9a"
+
 MANIFEST = {
     "background_color": "#FFFFFF",
+    "theme_color": THEME_COLOR,
     "display": "standalone",
     "scope": "/",
     "start_url": "/",
@@ -679,12 +682,23 @@ MANIFEST = {
     "short_name": "Lagniappe",
     "description": "a Lagniappe instance",
     "icons": [
-        {"src": "/images/logo-192x192.png", "sizes": "192x192", "type": "image/png"},
+        {
+            "src": "/images/logo-192x192.png",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "any",
+        },
         {
             "src": "/images/logo-512x512.png",
             "sizes": "512x512",
             "type": "image/png",
-            "purpose": "any maskable",
+            "purpose": "any",
+        },
+        {
+            "src": "/images/logo-512x512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "maskable",
         },
     ],
 }
@@ -762,6 +776,9 @@ APP_HANDLERS = [
         "secure": "always",
         "static_files": "lagniappe/web/static/fonts/\\1",
         "upload": "lagniappe/web/static/fonts/(.*\\.woff2)",
+        "http_headers": {
+            "Cache-Control": "public, max-age=31536000, immutable",
+        },
     },
     {
         "url": "/sw.js",
@@ -790,6 +807,10 @@ APP_HANDLERS = [
         "secure": "always",
         "static_files": "lagniappe/web/static/pdfjs/wasm/\\1",
         "upload": "lagniappe/web/static/pdfjs/wasm/(.*\\.wasm)",
+        "http_headers": {
+            "Cache-Control": "no-cache",
+        },
+        "expiration": "0s",
     },
     {
         "url": "/pdfjs/wasm/(.*\\.js)$",
@@ -797,6 +818,10 @@ APP_HANDLERS = [
         "secure": "always",
         "static_files": "lagniappe/web/static/pdfjs/wasm/\\1",
         "upload": "lagniappe/web/static/pdfjs/wasm/(.*\\.js)",
+        "http_headers": {
+            "Cache-Control": "no-cache",
+        },
+        "expiration": "0s",
     },
     {
         "url": "/(.*\\.m?js)$",
@@ -804,6 +829,9 @@ APP_HANDLERS = [
         "secure": "always",
         "static_files": "lagniappe/web/static/\\1",
         "upload": "lagniappe/web/static/(.*\\.m?js)",
+        "http_headers": {
+            "Cache-Control": "public, max-age=31536000, immutable",
+        },
     },
     {
         "url": "/(.*\\.map)",

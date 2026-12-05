@@ -25,8 +25,8 @@ interface ComposerOptions {
 class ComposerModal extends Modal {
 	declare composer: MessageComposer;
 
-	constructor(composer: MessageComposer) {
-		super(composer.view, null);
+	constructor(composer: MessageComposer, trigger: HTMLElement | null = null) {
+		super(composer.view, trigger);
 		this.composer = composer;
 	}
 
@@ -117,10 +117,13 @@ export class MessageComposer {
 		return modal;
 	}
 
-	async open(recipient: ComposerRecipient | null = null) {
+	async open(
+		recipient: ComposerRecipient | null = null,
+		trigger: HTMLElement | null = null,
+	) {
 		await this.close();
 		const modal = this._buildModal();
-		const controller = new ComposerModal(this);
+		const controller = new ComposerModal(this, trigger);
 		this.modalController = controller;
 		await controller.attach(modal, this);
 		this.dialog = modal;

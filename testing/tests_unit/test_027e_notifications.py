@@ -148,3 +148,108 @@ def test_dismissal_publishes_committed_counts_and_refreshes_on_noop(monkeypatch,
     assert not dismiss(user, target)
     lookup.assert_called_once_with(user)
     publish.assert_called_with(user, recent)
+
+
+def test_lazy_notification_aggregate_repair_and_dead_pipe_get_removed(monkeypatch):
+    from lagniappe.core.tools.cache import notifications as notification_cache
+    from testing.utility.messaging_fakes import MemoryDatastore
+
+    store = MemoryDatastore()
+    user = managed_user("cold-user", "Cold User")
+    monkeypatch.setattr(notification_database.DATA, "_datastore_client", store)
+    monkeypatch.setattr(notification_database, "_ordinary_count", lambda _u: 0)
+
+    repairs = []
+    original_repair = notification_database.repair_notification_aggregate
+
+    def tracked_repair(target_user, **kwargs):
+        repairs.append(target_user)
+        return original_repair(target_user, **kwargs)
+
+    monkeypatch.setattr(notification_database, "repair_notification_aggregate", tracked_repair)
+    monkeypatch.setattr(
+        notification_database,
+        "ensure_notification_aggregate",
+        lambda _u: pytest.fail("notification mutations must not pre-read ensure_notification_aggregate"),
+    )
+
+    _row, created, agg = notification_database.create_ordinary_notification_record(
+        user, identifier="first", body="Hello"
+    )
+    assert created is True
+    assert agg["ordinary_count"] == 1
+    assert repairs == [user]
+
+    # Second write hits warm path with zero repair or ensure pre-reads.
+    _row2, created2, agg2 = notification_database.create_ordinary_notification_record(
+        user, identifier="second", body="Again"
+    )
+    assert created2 is True
+    assert agg2["ordinary_count"] == 2
+    assert repairs == [user]
+
+    # Verify update_notification_projection does not issue dead pipe.get(epoch_key).
+    class _Pipe:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def watch(self, *_keys):
+            return None
+
+        def hgetall(self, _key):
+            return {}
+
+        def get(self, _key):
+            raise AssertionError("dead pipe.get(epoch_key) must not be called")
+
+        def multi(self):
+            return None
+
+        def incr(self, _key):
+            return None
+
+        def expire(self, *_args):
+            return None
+
+        def execute(self):
+            return [1, True]
+
+    monkeypatch.setattr(
+        notification_cache.cache,
+        "_redis",
+        SimpleNamespace(pipeline=lambda: _Pipe()),
+    )
+    notification_cache.update_notification_projection(
+        upserts=[SimpleNamespace(parent=user, urlsafe_key="n1", notification_type="ordinary")]
+    )
+
+
+def test_clear_and_delete_with_state_return_published_notification_state(monkeypatch):
+    user = SimpleNamespace(urlsafe_key="u-state")
+    published_state = {"generation": "g1", "revision": 5, "count": 0}
+    monkeypatch.setattr(
+        notification_database,
+        "clear_ordinary_notification_records",
+        lambda _u, keys: (len(list(keys)), {"ordinary": 0}),
+    )
+    monkeypatch.setattr(
+        notification_database,
+        "delete_ordinary_notification_record",
+        lambda _u, _key: (True, {"ordinary": 1}),
+    )
+    monkeypatch.setattr(
+        notification_service,
+        "publish_notification_aggregate",
+        lambda _u, _agg: published_state,
+    )
+
+    cleared, state = notification_service.clear_ordinary_notifications_with_state(user, ["k1", "k2"])
+    assert cleared == 2
+    assert state == published_state
+
+    deleted, state2 = notification_service.delete_ordinary_notification_with_state(user, "k1")
+    assert deleted is True
+    assert state2 == published_state

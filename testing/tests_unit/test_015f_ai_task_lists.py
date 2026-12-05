@@ -320,3 +320,278 @@ def test_compact_page_details_exclusions_take_precedence(task_page):
         page, user, exclude_tasks=True, exclude_files=True, task_cursor="invalid"
     )
     assert result == {"page": page.to_ai(user)}
+
+
+def test_get_my_tasks_enforces_assigned_only_hash_refs_ai_url_and_parent_visibility(
+    monkeypatch,
+):
+    from lagniappe.core.definitions import Restriction
+    from lagniappe.core.tools.ai.external.presentation import absolute_entity_links
+    from lagniappe.core.tools.ai.function_definitions import my_tasks
+    from testing.utility.test_entities import TestEntities
+
+    viewer_page = TestEntities.get("PAGE", {"name": "Owner", "hash": "own000000001"})
+    hidden_page = TestEntities.get("PAGE", {"name": "Secret Page", "hash": "sec000000001"})
+    hidden_project = TestEntities.get(
+        "PROJECT", {"name": "Secret Project", "hash": "prj000000001"}
+    )
+    visible_page = TestEntities.get("PAGE", {"name": "Team Page", "hash": "vis000000001"})
+    visible_project = TestEntities.get(
+        "PROJECT", {"name": "Team Project", "hash": "prj000000002"}
+    )
+
+    assigned_task = TestEntities.get(
+        "TASK", {"name": "Assigned On Hidden Parent", "hash": "tsk000000001"}
+    )
+    assigned_task.properties.page._value = hidden_page
+    assigned_task.db["page"] = hidden_page.key
+    assigned_task.properties.project._value = hidden_project
+    assigned_task.db["project"] = hidden_project.key
+    assigned_task.properties.assigned_to._value = viewer_page
+    assigned_task.db["assigned_to"] = viewer_page.key
+    assigned_task.due_date = datetime(2026, 9, 9, 12, tzinfo=UTC)
+
+    personal_task = TestEntities.get(
+        "TASK", {"name": "Personal Task", "hash": "tsk000000002"}
+    )
+    personal_task.properties.page._value = viewer_page
+    personal_task.db["page"] = viewer_page.key
+    personal_task.properties.project._value = visible_project
+    personal_task.db["project"] = visible_project.key
+
+    unassigned_task = TestEntities.get(
+        "TASK", {"name": "Unassigned Workspace Task", "hash": "tsk000000003"}
+    )
+    unassigned_task.properties.page._value = visible_page
+    unassigned_task.db["page"] = visible_page.key
+    unassigned_task.properties.project._value = visible_project
+    unassigned_task.db["project"] = visible_project.key
+
+    viewer_page.allowed = lambda action, user=None: True
+    visible_page.allowed = lambda action, user=None: True
+    visible_project.allowed = lambda action, user=None: True
+    hidden_page.allowed = lambda action, user=None: False
+    hidden_project.allowed = lambda action, user=None: False
+    for task in (assigned_task, personal_task, unassigned_task):
+        task.allowed = lambda action, user=None: True
+        task.db["completed"] = False
+
+    user = SimpleNamespace(
+        hash="usr000000001",
+        is_authenticated=True,
+        page=viewer_page,
+        properties=SimpleNamespace(
+            restrictions=SimpleNamespace(task=Restriction.UNRESTRICTED)
+        ),
+        db={"timezone": "UTC"},
+    )
+
+    query_calls = []
+
+    class RawRow(dict):
+        def __init__(self, entity):
+            super().__init__(entity.db)
+            self.key = entity.key
+
+    by_key = {
+        entity.key: entity
+        for entity in (
+            assigned_task,
+            personal_task,
+            unassigned_task,
+            viewer_page,
+            hidden_page,
+            visible_page,
+            hidden_project,
+            visible_project,
+        )
+    }
+
+    def fake_open_assigned_tasks(*, hashes, assigned_to):
+        query_calls.append((hashes, assigned_to))
+        return [RawRow(assigned_task), RawRow(unassigned_task)]
+
+    monkeypatch.setattr(
+        my_tasks.database_get, "open_assigned_tasks", fake_open_assigned_tasks
+    )
+    monkeypatch.setattr(
+        my_tasks.database_get, "page_tasks", lambda page: [RawRow(personal_task)]
+    )
+    monkeypatch.setattr(
+        my_tasks.Entities,
+        "fetch",
+        lambda *items, request: [
+            by_key.get(getattr(item, "key", item), item) for item in items
+        ],
+    )
+
+    assigned_result = my_tasks.execute_get_my_tasks(
+        {"scope": "all_open", "assigned_only": True}, user
+    )
+    assert query_calls[-1] == ([], viewer_page)
+    assert [row["name"] for row in assigned_result["tasks"]] == [
+        "Assigned On Hidden Parent",
+        "Personal Task",
+    ]
+    assigned_entry, personal_entry = assigned_result["tasks"]
+    assert assigned_entry["hash"] == "hash:tsk000000001"
+    assert assigned_entry["url"] == assigned_task._ai_url()
+    assert "page" not in assigned_entry
+    assert "project" not in assigned_entry
+    assert personal_entry["page"] == {
+        "hash": "hash:own000000001",
+        "name": "Owner",
+        "kind": "page",
+    }
+    assert personal_entry["project"] == {
+        "hash": "hash:prj000000002",
+        "name": "Team Project",
+        "kind": "project",
+    }
+
+    qualified = absolute_entity_links(
+        {
+            "tasks": assigned_result["tasks"],
+            "instances": [{"entity": "hash:own000000001", "url": "/pages/abc"}],
+        },
+        origin="https://example.test",
+    )
+    assert qualified["tasks"][0]["url"] == f"https://example.test{assigned_task._ai_url()}"
+    assert qualified["instances"][0]["url"] == "https://example.test/pages/abc"
+
+    all_result = my_tasks.execute_get_my_tasks(
+        {"scope": "all_open", "assigned_only": False}, user
+    )
+    assert query_calls[-1] == (Restriction.UNRESTRICTED, viewer_page)
+    assert [row["name"] for row in all_result["tasks"]] == [
+        "Assigned On Hidden Parent",
+        "Personal Task",
+        "Unassigned Workspace Task",
+    ]
+    assert all_result["has_more"] is False
+    assert all_result["next_cursor"] is None
+
+
+def test_get_my_tasks_cursor_pagination_and_stale_rejection(monkeypatch):
+    from lagniappe.core.definitions import Restriction
+    from lagniappe.core.tools.ai.function_definitions import my_tasks
+    from testing.utility.test_entities import TestEntities
+
+    viewer_page = TestEntities.get("PAGE", {"name": "Owner", "hash": "own000000009"})
+    viewer_page.allowed = lambda action, user=None: True
+
+    tasks = []
+    for index in range(5):
+        task = TestEntities.get(
+            "TASK",
+            {"name": f"Open Task {index:02d}", "hash": f"tsk00000001{index}"},
+        )
+        task.properties.page._value = viewer_page
+        task.db["page"] = viewer_page.key
+        task.db["completed"] = False
+        task.allowed = lambda action, user=None: True
+        tasks.append(task)
+
+    user = SimpleNamespace(
+        hash="usr000000009",
+        is_authenticated=True,
+        page=viewer_page,
+        properties=SimpleNamespace(
+            restrictions=SimpleNamespace(task=Restriction.UNRESTRICTED)
+        ),
+        db={"timezone": "UTC"},
+    )
+
+    class RawRow(dict):
+        def __init__(self, entity):
+            super().__init__(entity.db)
+            self.key = entity.key
+
+    by_key = {entity.key: entity for entity in (viewer_page, *tasks)}
+    active_tasks = list(tasks)
+
+    monkeypatch.setattr(
+        my_tasks.database_get,
+        "open_assigned_tasks",
+        lambda *, hashes, assigned_to: [RawRow(task) for task in active_tasks],
+    )
+    monkeypatch.setattr(my_tasks.database_get, "page_tasks", lambda page: [])
+    monkeypatch.setattr(
+        my_tasks.Entities,
+        "fetch",
+        lambda *items, request: [
+            by_key.get(getattr(item, "key", item), item) for item in items
+        ],
+    )
+
+    first = my_tasks.execute_get_my_tasks(
+        {"scope": "all_open", "assigned_only": False, "limit": 2}, user
+    )
+    assert [row["name"] for row in first["tasks"]] == ["Open Task 00", "Open Task 01"]
+    assert first["total_count"] == 5
+    assert first["returned_count"] == 2
+    assert first["has_more"] is True
+    assert first["truncated"] is True
+    assert isinstance(first["next_cursor"], str)
+
+    second = my_tasks.execute_get_my_tasks(
+        {
+            "scope": "all_open",
+            "assigned_only": False,
+            "limit": 2,
+            "cursor": first["next_cursor"],
+        },
+        user,
+    )
+    assert [row["name"] for row in second["tasks"]] == ["Open Task 02", "Open Task 03"]
+    assert second["has_more"] is True
+    assert second["truncated"] is True
+    assert isinstance(second["next_cursor"], str)
+
+    third = my_tasks.execute_get_my_tasks(
+        {
+            "scope": "all_open",
+            "assigned_only": False,
+            "limit": 2,
+            "cursor": second["next_cursor"],
+        },
+        user,
+    )
+    assert [row["name"] for row in third["tasks"]] == ["Open Task 04"]
+    assert third["total_count"] == 5
+    assert third["returned_count"] == 1
+    assert third["has_more"] is False
+    assert third["truncated"] is False
+    assert third["next_cursor"] is None
+
+    # Invalid cursor format rejected cleanly.
+    invalid = my_tasks.execute_get_my_tasks(
+        {"scope": "all_open", "assigned_only": False, "cursor": "not-valid-base64!"},
+        user,
+    )
+    assert "error" in invalid
+
+    # Switching query scope invalidates the previous cursor.
+    wrong_scope = my_tasks.execute_get_my_tasks(
+        {
+            "scope": "all_open",
+            "assigned_only": True,
+            "limit": 2,
+            "cursor": first["next_cursor"],
+        },
+        user,
+    )
+    assert "error" in wrong_scope
+
+    # Mutating the underlying task list invalidates the cursor.
+    active_tasks.pop()
+    stale = my_tasks.execute_get_my_tasks(
+        {
+            "scope": "all_open",
+            "assigned_only": False,
+            "limit": 2,
+            "cursor": first["next_cursor"],
+        },
+        user,
+    )
+    assert "error" in stale

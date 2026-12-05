@@ -368,7 +368,6 @@ def commit_plan_operation(
                 (entity, report_write if row.key == report_key else row, mask)
                 for entity, row, mask in prepared
             ]
-            database_notifications.ensure_notification_aggregate(notification_user)
 
     fingerprint_entities = [
         row
@@ -381,36 +380,62 @@ def commit_plan_operation(
         else []
     )
     key = plan_operation_claim_key(report_key)
-    with DATA.datastore.transaction() as transaction:
-        current_report = DATA.datastore.get(report_key, transaction=transaction)
-        if current_report is None:
-            return PLAN_OPERATION_MISSING
-        if dict(current_report) != expected_report:
-            return PLAN_OPERATION_STALE
+    agg_key = (
+        database_notifications.aggregate_key(notification_user)
+        if notification is not None and notification_user is not None
+        else None
+    )
 
-        row = DATA.datastore.get(key, transaction=transaction)
-        claim = _valid_claim(row)
-        if row is None or not claim or (
-            claim["phase"] != phase
-            or claim["operation_id"] != operation_id
-            or claim["claim_token"] != claim_token
-        ):
-            return PLAN_OPERATION_LOST
+    def _commit_tx() -> str:
+        with DATA.datastore.transaction() as transaction:
+            loaded = database_notifications.get_multi_by_key(
+                (
+                    report_key,
+                    key,
+                    notification.key if notification is not None else None,
+                    agg_key,
+                ),
+                transaction=transaction,
+                datastore=DATA.datastore,
+            )
+            current_report = loaded.get(report_key)
+            if current_report is None:
+                return PLAN_OPERATION_MISSING
+            if dict(current_report) != expected_report:
+                return PLAN_OPERATION_STALE
 
-        if notification is not None and notification_user is not None:
-            existing = DATA.datastore.get(notification.key, transaction=transaction)
-            if existing is None:
-                database_notifications.mutate_notification_aggregate(
-                    transaction, notification_user, ordinary_delta=1
-                )
-                transaction.put(notification)
+            row = loaded.get(key)
+            claim = _valid_claim(row)
+            if row is None or not claim or (
+                claim["phase"] != phase
+                or claim["operation_id"] != operation_id
+                or claim["claim_token"] != claim_token
+            ):
+                return PLAN_OPERATION_LOST
 
-        row["expires_at"] = now + timedelta(seconds=PLAN_OPERATION_LEASE_SECONDS)
-        transaction.put(row)
-        for _entity, row, property_mask in prepared:
-            database_utility._put_mutation(transaction, row, property_mask)
-        for fingerprint in fingerprint_rows:
-            transaction.put(fingerprint)
+            if notification is not None and notification_user is not None:
+                notification_key = notification.key
+                existing = loaded.get(notification_key) if notification_key is not None else None
+                if existing is None:
+                    database_notifications.mutate_notification_aggregate(
+                        transaction,
+                        notification_user,
+                        ordinary_delta=1,
+                        row=loaded.get(agg_key) if agg_key is not None else None,
+                    )
+                    transaction.put(notification)
+
+            row["expires_at"] = now + timedelta(seconds=PLAN_OPERATION_LEASE_SECONDS)
+            transaction.put(row)
+            for _entity, write_row, property_mask in prepared:
+                database_utility._put_mutation(transaction, write_row, property_mask)
+            for fingerprint in fingerprint_rows:
+                transaction.put(fingerprint)
+        return PLAN_OPERATION_COMMITTED
+
+    outcome = database_notifications.run_with_notification_aggregate(_commit_tx)
+    if outcome != PLAN_OPERATION_COMMITTED:
+        return outcome
     if publication_manifest is not None:
         for entity, row, _mask in prepared:
             if row.key == report_key:

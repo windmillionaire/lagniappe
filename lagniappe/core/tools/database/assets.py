@@ -483,7 +483,6 @@ def save_file(
     blob = bucket.blob(path)
     file.seek(0)
     blob.upload_from_file(file, content_type=content_type)
-    blob.reload()
     return blob
 
 
@@ -545,7 +544,6 @@ def save_text(text: str, path: str, content_type: str | None, visibility: str) -
     blob = bucket.blob(path)
     upload = cast(_TextUpload, blob.upload_from_string)
     upload(text, content_type=content_type)
-    blob.reload()
     return blob
 
 
@@ -563,13 +561,15 @@ def copy_file(
     source_blob = source_bucket.blob(
         source_path, **({"generation": int(source_generation)} if source_generation else {})
     )
-    if not source_blob.exists():
+    try:
+        return source_bucket.copy_blob(
+            source_blob,
+            destination_bucket,
+            destination_path,
+            source_generation=int(source_generation) if source_generation else None,
+        )
+    except google_exceptions.NotFound:
         return None
-
-    return source_bucket.copy_blob(
-        source_blob, destination_bucket, destination_path,
-        source_generation=int(source_generation) if source_generation else None,
-    )
 
 
 def list_files(prefix: str, visibility: str) -> list[Blob]:
@@ -622,6 +622,5 @@ def upload_site_image(filename: str, image_data: bytes) -> dict[str, str]:
 
     blob = DATA.public_bucket.blob(filename)
     blob.upload_from_string(image_data, content_type=content_type)
-    blob.reload()
 
     return {"path": filename, "generation": str(blob.generation)}

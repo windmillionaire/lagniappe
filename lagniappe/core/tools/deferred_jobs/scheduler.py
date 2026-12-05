@@ -167,6 +167,7 @@ def synchronize_deferred_job_reconciler(
             "Cloud Scheduler synchronization is already in progress."
         )
 
+    lease_held = True
     try:
         provider_session = session or AuthorizedSession(config.google_credentials)
         control = acquired["control"]
@@ -183,10 +184,13 @@ def synchronize_deferred_job_reconciler(
                 lease_seconds=SCHEDULER_SYNC_LEASE_SECONDS,
             )
             if not recorded.get("recorded"):
+                lease_held = False
                 raise DeferredJobSchedulerError(
                     "Cloud Scheduler synchronization lease was lost."
                 )
             control = recorded["control"]
+            if recorded.get("reason") == "converged":
+                lease_held = False
             if _control_converged(control):
                 return {
                     "synchronized": True,
@@ -197,4 +201,5 @@ def synchronize_deferred_job_reconciler(
             "Cloud Scheduler intent changed too frequently to converge."
         )
     finally:
-        database_deferred_jobs.release_deferred_job_scheduler_sync(lease_token, now_fn())
+        if lease_held:
+            database_deferred_jobs.release_deferred_job_scheduler_sync(lease_token, now_fn())

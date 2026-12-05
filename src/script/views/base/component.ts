@@ -20,6 +20,7 @@ export default class ViewComponent {
 	declare view: Core;
 	declare elt: HTMLElement;
 	declare key: string | undefined;
+	declare registrationId: string | undefined;
 	declare name: string;
 	declare kind: string | undefined;
 	declare widgets: Record<string, LoadedWidget> &
@@ -39,6 +40,7 @@ export default class ViewComponent {
 		this.view = view;
 		this.elt = node;
 		this.key = node.closest<HTMLElement>("[data-key]")?.dataset.key;
+		this.registrationId = node.id || node.dataset.key;
 		this.name = node.id;
 		this.kind = node.dataset.kind || view.kind;
 
@@ -559,6 +561,10 @@ export default class ViewComponent {
 			widget.destroy?.();
 		});
 		this.widgetLoads.clear();
-		if (this.key !== undefined) delete this.view.components[this.key];
+		for (const id of new Set([this.registrationId, this.key])) {
+			if (id !== undefined && this.view.components[id] === this) {
+				delete this.view.components[id];
+			}
+		}
 	}
 }

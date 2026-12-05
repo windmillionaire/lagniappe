@@ -13,6 +13,7 @@ import { posix as path } from "node:path";
 import * as yaml from "js-yaml";
 import MagicString from "magic-string";
 import { renderServiceWorker } from "./serviceWorker.mjs";
+import { viewPreloadMap } from "./startupBudget.mjs";
 
 const STYLE_PIPELINE = JSON.parse(
 	readFileSync("./src/style/pipeline.json", "utf8"),
@@ -75,6 +76,7 @@ const DOCUMENT_MODULES = new Set([
 	"elements/editor/versions.mjs",
 	"elements/editor/editor.mjs",
 	"elements/editor/toolbar.mjs",
+	"elements/editor/aiStatus.mjs",
 	"elements/editor/users.mjs",
 	"elements/editor/config.mjs",
 	"elements/editor/dropdowns.mjs",
@@ -82,6 +84,7 @@ const DOCUMENT_MODULES = new Set([
 	"elements/editor/options/markdownPaste.mjs",
 	"elements/editor/options/menuItems.mjs",
 	"elements/editor/options/toolbarButtons.mjs",
+	"elements/editor/options/documentHistory.mjs",
 ]);
 const DOCUMENT_PACKAGES = new Set([
 	"lib0",
@@ -666,15 +669,77 @@ const versionChunkImports = (buildId) => ({
 	},
 });
 
+const PRECACHE_CORE_CHUNKS = new Set([
+	"chunks/connectivity.js",
+	"chunks/protocol.js",
+	"chunks/foundation.js",
+	"chunks/core-foundation.js",
+	"chunks/entity-foundation.js",
+	"chunks/index-foundation.js",
+	"chunks/shared.js",
+	"chunks/ui-resources.js",
+	"chunks/ui-controls.js",
+	"chunks/modal.js",
+	"chunks/upstreamUnavailable.js",
+	"chunks/offline.js",
+	"chunks/offline-replay.js",
+	"chunks/offlineWork.js",
+	"chunks/sync.js",
+	"chunks/polling.js",
+	"chunks/watcher.js",
+	"chunks/notifications.js",
+	"chunks/forms.js",
+	"chunks/form-sections.js",
+	"chunks/form-complex.js",
+	"chunks/submission.js",
+	"chunks/combobox.js",
+	"chunks/date-picker.js",
+	"chunks/location.js",
+	"chunks/baseList.js",
+	"chunks/baseTable.js",
+	"chunks/filterBar.js",
+	"chunks/filters.js",
+	"chunks/home-tools.js",
+	"chunks/page-tools.js",
+	"chunks/project-tools.js",
+	"chunks/task-tools.js",
+	"chunks/index-tools.js",
+	"chunks/views/home.js",
+	"chunks/views/page.js",
+	"chunks/views/project.js",
+	"chunks/views/index.js",
+	"chunks/views/user.js",
+]);
+
 const precacheUrls = (bundle, buildId) => {
-	return Object.values(bundle)
-		.filter(
-			(item) =>
-				item.type === "chunk" &&
-				item.fileName.startsWith("chunks/") &&
-				item.fileName.endsWith(".js"),
-		)
-		.map((item) => withBuildVersion(`/${item.fileName}`, buildId))
+	const chunks = new Map(
+		Object.values(bundle)
+			.filter(
+				(item) =>
+					item.type === "chunk" &&
+					item.fileName.startsWith("chunks/") &&
+					item.fileName.endsWith(".js"),
+			)
+			.map((item) => [item.fileName, item]),
+	);
+	const selected = new Set();
+	const pending = [...chunks.keys()].filter((fileName) =>
+		PRECACHE_CORE_CHUNKS.has(fileName),
+	);
+	while (pending.length) {
+		const fileName = pending.pop();
+		if (selected.has(fileName)) continue;
+		const chunk = chunks.get(fileName);
+		if (!chunk) continue;
+		selected.add(fileName);
+		for (const imported of chunk.imports || []) {
+			if (chunks.has(imported) && !selected.has(imported)) {
+				pending.push(imported);
+			}
+		}
+	}
+	return [...selected]
+		.map((fileName) => withBuildVersion(`/${fileName}`, buildId))
 		.sort();
 };
 
@@ -801,11 +866,27 @@ const emitFonts = () => ({
 	},
 });
 
+const VIEW_PRELOADS_OUTPUT = "lagniappe/web/start/styles/view_preloads.py";
+
+const emitViewPreloads = (viewEntries) => ({
+	name: "emit-view-preloads",
+	generateBundle(_options, bundle) {
+		atomicWriteFileSync(
+			VIEW_PRELOADS_OUTPUT,
+			pythonStyleModuleSource(
+				"VIEW_PRELOADS",
+				viewPreloadMap(bundle, viewEntries),
+			),
+		);
+	},
+});
+
 export {
 	buildStyles,
 	emitFonts,
 	emitPdfWorker,
 	emitThirdPartyLicenses,
+	emitViewPreloads,
 	generateBuildId,
 	generateStyleModules,
 	interactionFoundationChunk,
@@ -813,6 +894,7 @@ export {
 	javascriptStyleModuleSource,
 	normalizeIconRegistry,
 	normalizeStyleRegistry,
+	PRECACHE_CORE_CHUNKS,
 	precacheUrls,
 	pythonStyleModuleSource,
 	resolveFonts,

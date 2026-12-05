@@ -124,6 +124,7 @@ export class MentionSuggestions {
 	declare dismissedFrom: number | null;
 	declare popup: HTMLDivElement | null;
 	declare positionCleanup?: (() => void) | null;
+	declare _inFlightQueries: number;
 
 	constructor(
 		editor: Editor,
@@ -134,8 +135,11 @@ export class MentionSuggestions {
 		this.documentKey = documentKey;
 		this.onInsert = onInsert;
 		this.options = [];
+		this.rows = [];
+		this.active = null;
 		this.focused = 0;
 		this.dismissedFrom = null;
+		this._inFlightQueries = 0;
 		this.queries = new QueryLifecycle();
 		this._refresh = this._refresh.bind(this);
 		this._keydown = this._keydown.bind(this);
@@ -167,9 +171,28 @@ export class MentionSuggestions {
 		return this;
 	}
 
+	_hasOpenPopup() {
+		return Boolean(
+			this.active ||
+				this.options.length ||
+				this.rows.length ||
+				this.positionCleanup ||
+				this.popup?.dataset.visible === "true",
+		);
+	}
+
 	_refresh() {
 		if (this._destroyed) return;
-		this.hide();
+		const active = currentQuery(this.editor);
+		if (!active || active.from === this.dismissedFrom) {
+			if (!active) this.dismissedFrom = null;
+			this._debouncedSearch.cancel();
+			if (this._hasOpenPopup()) this.hide();
+			else if (this._inFlightQueries > 0) this.queries.invalidate();
+			return;
+		}
+		if (this._hasOpenPopup()) this.hide();
+		else if (this._inFlightQueries > 0) this.queries.invalidate();
 		this._debouncedSearch();
 	}
 
@@ -188,27 +211,32 @@ export class MentionSuggestions {
 			document: this.documentKey,
 		});
 		const key = queryKey(active);
-		return this.queries.run(
-			key,
-			(token) =>
-				request.get<MentionResults>("/l/search-index/user", params, {
-					signal: token.signal,
-				}),
-			(response) => {
-				if (!response?.ok) return this.hide();
-				const template = document.createElement("template");
-				template.innerHTML = response.results || "";
-				this.rows = Array.from(
-					template.content.querySelectorAll<HTMLElement>("[role='option']"),
-				);
-				this.options = this.rows.filter((option) => option.dataset.id);
-				if (!this.rows.length) return this.hide();
-				this.active = active;
-				this.focused = 0;
-				this.render();
-			},
-			{ getCurrentKey: () => queryKey(currentQuery(this.editor)) },
-		);
+		this._inFlightQueries += 1;
+		try {
+			return await this.queries.run(
+				key,
+				(token) =>
+					request.get<MentionResults>("/l/search-index/user", params, {
+						signal: token.signal,
+					}),
+				(response) => {
+					if (!response?.ok) return this.hide();
+					const template = document.createElement("template");
+					template.innerHTML = response.results || "";
+					this.rows = Array.from(
+						template.content.querySelectorAll<HTMLElement>("[role='option']"),
+					);
+					this.options = this.rows.filter((option) => option.dataset.id);
+					if (!this.rows.length) return this.hide();
+					this.active = active;
+					this.focused = 0;
+					this.render();
+				},
+				{ getCurrentKey: () => queryKey(currentQuery(this.editor)) },
+			);
+		} finally {
+			this._inFlightQueries = Math.max(0, this._inFlightQueries - 1);
+		}
 	}
 
 	render() {

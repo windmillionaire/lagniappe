@@ -154,8 +154,9 @@ export async function pingServer() {
 		try {
 			const response = await fetch("/l/ping", {
 				method: "HEAD",
+				priority: "low",
 				signal: AbortSignal.timeout(SERVER_HEALTH_TIMEOUT_MS),
-			});
+			} as RequestInit & { priority: "low" });
 			applyNotificationStateHeader(response.headers);
 			return response.ok;
 		} catch {
@@ -203,6 +204,21 @@ function pollServer(online: boolean) {
 
 let _sync: Promise<void> | null = null;
 let _syncPending: LifecycleSyncOptions | null = null;
+let _activeSyncState: {
+	hidden: boolean;
+	blurred: boolean;
+	browser: ConnectivitySnapshot["browser"];
+} | null = null;
+
+function resolveSyncOptions({
+	hidden = documentInactive(),
+	blurred = hidden && !document.hidden && document.hasFocus?.() === false,
+	blurredAt = blurred ? Date.now() : null,
+	force = false,
+	browser = navigator.onLine === false ? "offline" : "online",
+}: LifecycleSyncOptions = {}) {
+	return { hidden, blurred, blurredAt, force, browser };
+}
 
 /**
  * Treat a visible tab in an unfocused browser window as inactive. Focus runs
@@ -286,14 +302,29 @@ async function syncViewOnce({
 }
 
 export async function syncView(options: LifecycleSyncOptions = {}) {
+	if (_sync && !options.force && !_syncPending && _activeSyncState) {
+		const resolved = resolveSyncOptions(options);
+		if (
+			resolved.hidden === _activeSyncState.hidden &&
+			resolved.blurred === _activeSyncState.blurred &&
+			resolved.browser === _activeSyncState.browser
+		) {
+			return _sync;
+		}
+	}
 	queueSync(options);
 	if (_sync) return _sync;
 
 	_sync = (async () => {
 		let firstError: unknown = null;
 		while (_syncPending) {
-			const nextSync = _syncPending;
+			const nextSync = resolveSyncOptions(_syncPending);
 			_syncPending = null;
+			_activeSyncState = {
+				hidden: nextSync.hidden,
+				blurred: nextSync.blurred,
+				browser: nextSync.browser,
+			};
 			try {
 				await syncViewOnce(nextSync);
 			} catch (error) {
@@ -302,6 +333,7 @@ export async function syncView(options: LifecycleSyncOptions = {}) {
 		}
 		if (firstError) throw firstError;
 	})().finally(() => {
+		_activeSyncState = null;
 		_sync = null;
 	});
 	window.__CONNECTIVITY_READY__ = _sync;
@@ -380,13 +412,6 @@ async function startAuthenticatedLifecycle() {
 	startErrorHandling();
 	void syncView();
 
-	const [{ initializeLogoutForms }, { updateUserData }] = await Promise.all([
-		import("./shared/logout.ts"),
-		import("./shared/user.ts"),
-	]);
-	initializeLogoutForms();
-	void startAnalytics();
-
 	document.addEventListener("visibilitychange", () => {
 		document.hidden ? suspendCurrentView() : syncView();
 	});
@@ -402,9 +427,16 @@ async function startAuthenticatedLifecycle() {
 	);
 	window.addEventListener("pagehide", () => suspendCurrentView());
 	window.addEventListener("pageshow", (event) => {
-		syncView({ force: event.persisted });
+		if (!event.persisted) return;
+		syncView({ force: true });
 	});
 
+	const [{ initializeLogoutForms }, { updateUserData }] = await Promise.all([
+		import("./shared/logout.ts"),
+		import("./shared/user.ts"),
+	]);
+	initializeLogoutForms();
+	void startAnalytics();
 	updateUserData();
 }
 

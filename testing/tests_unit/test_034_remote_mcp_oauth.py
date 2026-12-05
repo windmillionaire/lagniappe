@@ -77,6 +77,15 @@ def oauth(monkeypatch):
 
     monkeypatch.setattr(store, "atomic", atomic)
     monkeypatch.setattr(store, "read", lambda name: deepcopy(rows.get(name)))
+    monkeypatch.setattr(
+        store,
+        "read_many",
+        lambda names: {
+            name: deepcopy(rows[name])
+            for name in dict.fromkeys(names)
+            if name in rows
+        },
+    )
     monkeypatch.setattr(store, "read_grant_and_user", lambda name, key: (deepcopy(rows.get(name)), key))
     document = {
         "client_id": config["client_id"],
@@ -993,3 +1002,34 @@ def test_site_policy_blocks_existing_oauth_grants_and_public_users(oauth, monkey
         auth.consent(pending, oauth.actor, allow=True)
     oauth.actor.is_public = False
     assert auth.authenticate_access(tokens["access_token"])[0] is oauth.actor
+
+
+def test_connection_statuses_batches_all_clients_without_transaction(oauth, monkeypatch):
+    auth.exchange_token(_code(oauth))
+    atomic_calls = []
+    read_many_calls = []
+    orig_read_many = store.read_many
+
+    monkeypatch.setattr(
+        store,
+        "atomic",
+        lambda op: atomic_calls.append(op) or pytest.fail("Read should not open a transaction"),
+    )
+
+    def tracked_read_many(names):
+        batch = list(names)
+        read_many_calls.append(batch)
+        return orig_read_many(batch)
+
+    monkeypatch.setattr(store, "read_many", tracked_read_many)
+
+    statuses = auth.connection_statuses(
+        oauth.actor, (CLIENT_ID, auth.CODEX_CLIENT_ID, auth.CLAUDE_CLIENT_ID)
+    )
+    assert atomic_calls == []
+    assert len(read_many_calls) == 1
+    assert len(read_many_calls[0]) == 3
+    assert statuses[CLIENT_ID]["active"] is True
+    assert statuses[auth.CODEX_CLIENT_ID]["active"] is False
+    assert statuses[auth.CLAUDE_CLIENT_ID]["active"] is False
+    assert auth.connection_status(oauth.actor, client_id=CLIENT_ID)["active"] is True

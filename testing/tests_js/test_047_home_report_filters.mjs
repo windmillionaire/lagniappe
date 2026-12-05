@@ -49,10 +49,12 @@ function fixture(ToolReportList) {
 	const buttons = ["active", "executed", "answers"].map((filter) => ({
 		dataset: { filter },
 		count: {},
+		radio: { checked: filter === "active" },
 		setAttribute(name, value) {
 			this[name] = value;
 		},
-		querySelector() {
+		querySelector(selector) {
+			if (selector === "input[type='radio']") return this.radio;
 			return this.count;
 		},
 	}));
@@ -176,20 +178,19 @@ test("test_report_categories_and_saved_filter_selection", async () => {
 		}),
 		"active",
 	);
-	for (const invalid of [null, "executed", {}, ["obsolete"]]) {
+	for (const invalid of [null, "invalid", {}, ["obsolete"], []]) {
 		state.setStored(invalid);
-		assert.deepEqual(
-			[...fixture(state.ToolReportList).widget.filters],
-			["active", "answers"],
-		);
+		assert.equal(fixture(state.ToolReportList).widget.filter, "active");
 	}
-	state.setStored([]);
-	assert.deepEqual([...fixture(state.ToolReportList).widget.filters], []);
+	// Legacy multi-select arrays migrate cleanly to a single active segment.
+	state.setStored(["active", "answers"]);
+	assert.equal(fixture(state.ToolReportList).widget.filter, "active");
 	state.setStored(["executed"]);
-	assert.deepEqual(
-		[...fixture(state.ToolReportList).widget.filters],
-		["executed"],
-	);
+	assert.equal(fixture(state.ToolReportList).widget.filter, "executed");
+	state.setStored(["answers"]);
+	assert.equal(fixture(state.ToolReportList).widget.filter, "answers");
+	state.setStored("executed");
+	assert.equal(fixture(state.ToolReportList).widget.filter, "executed");
 	assert.equal(
 		fixture(state.ToolReportList).widget.storageKey,
 		"home-report-filters:user-1",
@@ -206,36 +207,24 @@ test("test_report_filters_count_hidden_categories_and_empty_selections", async (
 	f.widget.postreconcile();
 	assert.equal(ready.hidden, false);
 	assert.equal(executed.hidden, true);
-	assert.equal(answer.hidden, false);
+	assert.equal(answer.hidden, true);
 	assert.deepEqual(
 		f.buttons.map((button) => button.count.textContent),
 		["1", "1", "1"],
 	);
 	assert.equal(f.clear.hidden, true);
-	for (const selection of [
-		[],
-		["active"],
-		["executed"],
-		["answers"],
-		["active", "executed"],
-		["executed", "answers"],
-		["active", "answers"],
-		["active", "executed", "answers"],
-	]) {
-		f.widget.filters = new Set(selection);
+	for (const selection of ["active", "executed", "answers"]) {
+		f.widget.filter = selection;
 		f.widget._renderFilters();
-		assert.equal(
-			f.clear.hidden,
-			!(selection.length === 1 && selection[0] === "executed"),
+		assert.equal(f.clear.hidden, selection !== "executed");
+		assert.equal(f.empty.hidden, true);
+		assert.deepEqual(
+			f.buttons.map((button) => button.radio.checked),
+			["active", "executed", "answers"].map((value) => value === selection),
 		);
-		assert.equal(f.empty.hidden, selection.length > 0);
 	}
-	f.widget.filters.clear();
-	f.widget._renderFilters();
-	assert.equal(f.empty.textContent, "Select a report type to show.");
-	assert.equal(f.target.dataset.visible, "true");
 
-	f.widget.filters = new Set(["executed"]);
+	f.widget.filter = "executed";
 	executed.remove();
 	f.widget.postreconcile();
 	assert.equal(f.empty.textContent, "No executed proposals.");
@@ -258,15 +247,15 @@ test("test_report_filters_count_hidden_categories_and_empty_selections", async (
 	f.widget.created({ html });
 	f.widget.postreconcile();
 	assert.equal(created.hidden, false);
-	assert.deepEqual([...f.widget.filters], ["executed", "answers"]);
+	assert.equal(f.widget.filter, "answers");
 
-	f.widget.filters = new Set(["executed"]);
+	f.widget.filter = "executed";
 	f.widget.created({ html });
 	f.widget.postreconcile();
 	assert.equal(f.items.filter((item) => item.dataset.key === "new").length, 1);
 	assert.equal(created.hidden, false);
-	assert.deepEqual([...f.widget.filters], ["executed", "answers"]);
-	assert.deepEqual(state.getStored(), ["executed", "answers"]);
+	assert.equal(f.widget.filter, "answers");
+	assert.equal(state.getStored(), "answers");
 });
 
 test("test_paginated_report_list_clarifies_page_scoped_empty_and_delete_labels", async () => {
@@ -283,15 +272,12 @@ test("test_paginated_report_list_clarifies_page_scoped_empty_and_delete_labels",
 		return originalQuery(selector);
 	};
 	f.add("done-1", "proposal", "complete");
-	f.widget.filters = new Set(["active", "answers"]);
+	f.widget.filter = "active";
 	f.widget._renderFilters();
 	assert.equal(f.empty.hidden, false);
-	assert.equal(
-		f.empty.textContent,
-		"No reports match the selected types on this page.",
-	);
+	assert.equal(f.empty.textContent, "No active proposals on this page.");
 
-	f.widget.filters = new Set(["executed"]);
+	f.widget.filter = "executed";
 	f.widget._renderFilters();
 	assert.equal(f.clear.hidden, false);
 	assert.equal(
@@ -309,7 +295,7 @@ test("test_bulk_delete_recovers_from_partial_and_network_failures", async (t) =>
 	});
 	const state = await loadToolReportList();
 	const f = fixture(state.ToolReportList);
-	f.widget.filters = new Set(["executed"]);
+	f.widget.filter = "executed";
 	f.add("deleted", "proposal", "complete");
 	f.add("failed", "proposal", "complete");
 	f.add("new-arrival", "proposal", "complete");
@@ -373,4 +359,99 @@ test("test_bulk_delete_recovers_from_partial_and_network_failures", async (t) =>
 			["failed", "new-arrival"],
 		);
 	}
+});
+
+test("test_server_filtered_report_list_threads_filters_on_segment_change", async (t) => {
+	createBrowser(t);
+	const state = await loadToolReportList();
+	const f = fixture(state.ToolReportList);
+	f.widget.route = "/l/get/tools";
+	f.target.dataset.serverFiltered = "true";
+	f.target.dataset.totalReports = "37";
+	f.buttons[0].dataset.totalCount = "0";
+	f.buttons[1].dataset.totalCount = "35";
+	f.buttons[2].dataset.totalCount = "2";
+
+	// Default route requests the active segment.
+	assert.equal(f.widget.route, "/l/get/tools?filters=active");
+	f.widget._renderFilters();
+	assert.deepEqual(
+		f.buttons.map((button) => button.count.textContent),
+		["0", "35", "2"],
+	);
+	assert.equal(f.empty.textContent, "No active proposals.");
+
+	// Selecting executed refreshes via view._refreshHomeWidget with updated filters.
+	let refreshedRoute = null;
+	f.widget.view.online = true;
+	f.widget.view._refreshHomeWidget = async (_component, widget) => {
+		refreshedRoute = widget.route;
+		return true;
+	};
+	const execLabel = document.createElement("label");
+	execLabel.dataset.role = "report-filter";
+	execLabel.dataset.filter = "executed";
+	const execRadio = document.createElement("input");
+	execRadio.type = "radio";
+	execRadio.name = "report-filter";
+	execRadio.value = "executed";
+	execRadio.checked = true;
+	execLabel.appendChild(execRadio);
+	f.target.contains = (node) => node === execLabel || node === execRadio;
+	f.widget._change({ target: execRadio });
+	assert.equal(refreshedRoute, "/l/get/tools?filters=executed");
+});
+
+test("test_watched_pending_report_follows_completion_to_answers", async (t) => {
+	createBrowser(t);
+	const state = await loadToolReportList();
+	const f = fixture(state.ToolReportList);
+	const html = new DOMParser().parseFromString(
+		'<ul><li lp-entity data-kind="report" data-key="ask-1" data-output-kind="proposal" data-status="pending"></li></ul>',
+		"text/html",
+	);
+	f.widget.created({ html });
+	f.widget.postreconcile();
+	assert.equal(f.widget.filter, "active");
+
+	// Inline completion transitions the watched item from proposal/pending to answer/complete.
+	const item = f.items.find((entry) => entry.dataset.key === "ask-1");
+	item.dataset.outputKind = "answer";
+	item.dataset.status = "complete";
+	f.widget.postreconcile();
+	assert.equal(f.widget.filter, "answers");
+	assert.equal(item.hidden, false);
+
+	// Server-filtered completion triggers a refresh for the Answers segment when the item moves out of Active.
+	const f2 = fixture(state.ToolReportList);
+	f2.widget.route = "/l/get/tools";
+	f2.target.dataset.serverFiltered = "true";
+	f2.buttons[2].dataset.totalCount = "1";
+	const origQuery = f2.target.querySelector.bind(f2.target);
+	f2.target.querySelector = (selector) => {
+		if (selector === "[data-role='report-filter'][data-filter='answers']") {
+			return f2.buttons[2];
+		}
+		return origQuery(selector);
+	};
+	let refreshedRoute = null;
+	f2.widget.view.online = true;
+	f2.widget.view._refreshHomeWidget = async (_component, widget) => {
+		refreshedRoute = widget.route;
+		return true;
+	};
+	const html2 = new DOMParser().parseFromString(
+		'<ul><li lp-entity data-kind="report" data-key="ask-2" data-output-kind="proposal" data-status="pending"></li></ul>',
+		"text/html",
+	);
+	f2.widget.created({ html: html2 });
+	f2.widget.postreconcile();
+	assert.equal(f2.widget.filter, "active");
+
+	// Simulate server refresh for ?filters=active where ask-2 graduated to Answers.
+	f2.items.length = 0;
+	f2.buttons[2].dataset.totalCount = "2";
+	f2.widget.postreconcile();
+	assert.equal(f2.widget.filter, "answers");
+	assert.equal(refreshedRoute, "/l/get/tools?filters=answers");
 });

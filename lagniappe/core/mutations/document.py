@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
 
 def _advance_parent(builder: MutationPlanBuilder, entity: Entity) -> None:
-    builder.touch(entity, reason="document-parent")
+    builder.touch(entity, refresh_cache=True, reason="document-parent")
     for owner in getattr(entity, "page_list_owners", ()):
         builder.touch(owner, reason="document-page-list-owner")
 

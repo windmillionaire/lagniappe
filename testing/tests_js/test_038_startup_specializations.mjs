@@ -309,6 +309,58 @@ test("test_column_visibility_state_applies_before_lazy_panel", async (t) => {
 	);
 	assert.equal(filteredSheet.textContent.includes("nth-child(3)"), true);
 	filteredState.destroy();
+
+	// Legacy empty array ("0 hidden columns" in old format) must fall back to defaults, never an empty table.
+	storage.set("columns-forms", JSON.stringify([]));
+	const formsState = new TableVisibilityState({
+		component,
+		view: { ...view, hash: "forms" },
+		selected: ["name", "status"],
+		columns: [
+			{ field: "name", selected: true },
+			{ field: "status", selected: true },
+			{ field: "owner", selected: false },
+			{ field: "form-extra", selected: false },
+		],
+	}).init();
+	assert.deepEqual(formsState.visibleColumns, ["name", "status"]);
+	assert.equal(
+		storage.get("columns-forms"),
+		JSON.stringify(["name", "status"]),
+	);
+	formsState.destroy();
+
+	// Saved columns that are all currently unavailable fall back to defaults instead of hiding every column.
+	storage.set("columns-unavailable", JSON.stringify(["contractor-phone"]));
+	const unavailableState = new TableVisibilityState({
+		component: filteredComponent,
+		view: { ...view, hash: "unavailable" },
+		selected: ["name"],
+		columns: [
+			{ field: "name", selected: true },
+			{
+				field: "contractor-phone",
+				selected: false,
+				form_hash: "form-contractor",
+				default_form: false,
+			},
+		],
+	}).init();
+	assert.deepEqual(unavailableState.visibleColumns, ["name"]);
+	unavailableState.destroy();
+
+	// Tables with no selected defaults still show at least Name.
+	const unselectedState = new TableVisibilityState({
+		component,
+		view: { ...view, hash: "unselected" },
+		selected: [],
+		columns: [
+			{ field: "name", selected: false },
+			{ field: "status", selected: false },
+		],
+	}).init();
+	assert.deepEqual(unselectedState.visibleColumns, ["name"]);
+	unselectedState.destroy();
 });
 
 test("test_page_photo_initializes_only_when_selected_or_visible", async (t) => {
@@ -317,7 +369,15 @@ test("test_page_photo_initializes_only_when_selected_or_visible", async (t) => {
 		getItem: (key) => storage.get(key) || null,
 		setItem: (key, value) => storage.set(key, value),
 	};
-	const window = { location: { pathname: "/pages/page-1", search: "" } };
+	const idleCallbacks = [];
+	const window = {
+		location: { pathname: "/pages/page-1", search: "" },
+		requestIdleCallback(callback) {
+			idleCallbacks.push(callback);
+			return idleCallbacks.length;
+		},
+		cancelIdleCallback() {},
+	};
 	replaceGlobal(t, "localStorage", localStorage);
 	replaceGlobal(t, "window", window);
 	class Entity {
@@ -344,7 +404,7 @@ test("test_page_photo_initializes_only_when_selected_or_visible", async (t) => {
 			"../../src/script/views/base/entity.ts": { default: Entity },
 		},
 	);
-	const photo = {};
+	const photo = { dataset: {}, isConnected: true };
 	const createPage = ({ active = null, visible = false } = {}) => {
 		const page = new Page({
 			dataset: {},
@@ -365,12 +425,18 @@ test("test_page_photo_initializes_only_when_selected_or_visible", async (t) => {
 	const hidden = createPage();
 	await hidden.page.init();
 	assert.equal(hidden.activations(), 0);
+	assert.equal(idleCallbacks.length, 0);
 	const visible = createPage({ visible: true });
 	await visible.page.init();
+	// Visible secondary #photo defers PagePhoto activation out of blocking Page.init().
+	assert.equal(visible.activations(), 0);
+	assert.equal(idleCallbacks.length, 1);
+	idleCallbacks.shift()();
 	assert.equal(visible.activations(), 1);
 	const selected = createPage({ active: { name: "PagePhoto" } });
 	await selected.page.init();
 	assert.equal(selected.activations(), 0);
+	assert.equal(idleCallbacks.length, 0);
 });
 
 test("test_report_loads_base_form_only_for_present_forms_and_in_parallel", async (t) => {
@@ -451,4 +517,95 @@ test("test_report_loads_base_form_only_for_present_forms_and_in_parallel", async
 	);
 	for (const resolve of pending.values()) resolve();
 	await initializing;
+});
+
+test("test_page_document_tab_warms_editor_chunk_on_hover_or_focus_and_cleans_up", async (t) => {
+	replaceGlobal(t, "localStorage", {
+		getItem: () => null,
+		setItem() {},
+	});
+	replaceGlobal(t, "window", {
+		location: { pathname: "/pages/page-1", search: "" },
+	});
+	class Entity {
+		constructor(elt) {
+			this.elt = elt;
+			this.hash = "page-hash";
+			this.components = {};
+		}
+		async init() {}
+		getComponent() {
+			return null;
+		}
+		isSecondaryCardVisible() {
+			return false;
+		}
+		destroy() {
+			this._destroyed = true;
+		}
+	}
+	const { default: Page } = await esmock.strict(
+		"../../src/script/views/page.ts",
+		{
+			"../../src/script/shared/icons.ts": { setIcon() {} },
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (callback) => callback(),
+			},
+			"../../src/script/views/base/entity.ts": { default: Entity },
+		},
+	);
+	const makeButton = () => {
+		const listeners = new Map();
+		return {
+			listeners,
+			addEventListener(type, fn) {
+				listeners.set(type, fn);
+			},
+			removeEventListener(type, fn) {
+				if (listeners.get(type) === fn) listeners.delete(type);
+			},
+		};
+	};
+	const desktopBtn = makeButton();
+	const mobileBtn = makeButton();
+	const page = new Page({
+		dataset: {},
+		addEventListener() {},
+		querySelector: () => null,
+		querySelectorAll: (selector) =>
+			selector === "button[lp-show='document:active']"
+				? [desktopBtn, mobileBtn]
+				: [],
+	});
+	let loadCalls = 0;
+	page._loadDocumentChunk = () => {
+		loadCalls += 1;
+		return Promise.resolve(null);
+	};
+	await page.init();
+	assert.equal(desktopBtn.listeners.has("pointerenter"), true);
+	assert.equal(desktopBtn.listeners.has("focusin"), true);
+	assert.equal(mobileBtn.listeners.has("pointerenter"), true);
+
+	desktopBtn.listeners.get("pointerenter")();
+	assert.equal(loadCalls, 1);
+	assert.equal(desktopBtn.listeners.size, 0);
+	assert.equal(mobileBtn.listeners.size, 0);
+
+	const destroyedBtn = makeButton();
+	const second = new Page({
+		dataset: {},
+		addEventListener() {},
+		querySelector: () => null,
+		querySelectorAll: () => [destroyedBtn],
+	});
+	second._loadDocumentChunk = () => {
+		loadCalls += 1;
+		return Promise.resolve(null);
+	};
+	await second.init();
+	assert.equal(destroyedBtn.listeners.size, 2);
+	second.destroy();
+	assert.equal(destroyedBtn.listeners.size, 0);
+	assert.equal(loadCalls, 1);
 });

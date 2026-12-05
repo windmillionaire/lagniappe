@@ -1,9 +1,18 @@
 import { STYLES } from "../generated/styles.mjs";
 import { BaseElement } from "./base/baseElement.ts";
+import { SelectBox } from "./combobox/index.ts";
 import { primitives } from "./primitives.ts";
+import { attachCellSelectClear } from "./select.ts";
 
 export class RadioElement extends BaseElement {
+	declare combobox?: SelectBox;
+
 	get value() {
+		if (this.combobox) {
+			return this.combobox.values.size
+				? Array.from(this.combobox.values)[0]
+				: null;
+		}
 		return Array.from(
 			this.elt?.querySelectorAll<HTMLInputElement>("input[type='radio']") ?? [],
 		).find((radio) => radio.checked)?.value;
@@ -15,6 +24,9 @@ export class RadioElement extends BaseElement {
 	}
 
 	active(value: unknown) {
+		if (this.combobox) {
+			return typeof value === "string" && this.combobox.values.has(value);
+		}
 		return (
 			this.elt?.querySelector<HTMLInputElement>(
 				`input[type="radio"][value="${String(value)}"]`,
@@ -43,6 +55,30 @@ export class RadioElement extends BaseElement {
 
 	get edit() {
 		if (this._edit) return this._edit;
+
+		if (this.cellEditing) {
+			const preloaded =
+				typeof this.submission === "string" && this.submission
+					? JSON.stringify([{ id: this.submission }])
+					: "[]";
+			this._edit = primitives.select({
+				options: this.schema.options || [],
+				label: null,
+				name: this.schema.id || this.schema.name,
+				kind: this.renderer.kind,
+				data: {
+					placeholder: this.schema.placeholder || "select an option...",
+					multiple: false,
+					preload: preloaded,
+				},
+			});
+			this.combobox = new SelectBox(this._edit);
+			this.combobox.matchReferenceWidth = true;
+			this.combobox.init();
+			this.destroyables.push(this.combobox);
+			attachCellSelectClear(this._edit, this.combobox, this.schema.required);
+			return this._edit;
+		}
 
 		this._edit = document.createElement("fieldset");
 
@@ -76,9 +112,12 @@ export class RadioElement extends BaseElement {
 	}
 
 	clear() {
+		if (this.combobox) {
+			this.combobox.clear();
+		}
 		this.submission = null;
 		this.edit
-			.querySelectorAll<HTMLInputElement>('input[type="radio"]')
+			?.querySelectorAll<HTMLInputElement>('input[type="radio"]')
 			.forEach((radio) => {
 				radio.checked = false;
 			});

@@ -431,30 +431,36 @@ def test_deferred_job_create_is_transactionally_idempotent(monkeypatch):
         properties=None,
         exclude_from_index=frozenset(),
     )
-    aggregate_repairs = []
     aggregate_mutations = []
+    agg_row = KeyedEntity(("notification", "aggregate"), ordinary_count=0, unread_message_count=0)
+    monkeypatch.setattr(
+        notification_database,
+        "aggregate_key",
+        lambda _owner: agg_row.key,
+    )
     monkeypatch.setattr(
         notification_database,
         "ensure_notification_aggregate",
-        lambda owner: aggregate_repairs.append(owner),
+        lambda _owner: pytest.fail("create_deferred_job_if_absent must not pre-read ensure_notification_aggregate"),
     )
     monkeypatch.setattr(
         notification_database,
         "mutate_notification_aggregate",
         lambda transaction, owner, **changes: aggregate_mutations.append(
             (transaction, owner, changes)
-        ),
+        )
+        or agg_row,
     )
 
     created = deferred_database.create_deferred_job_if_absent(job, notification)
 
     assert created["created"] is True
-    assert aggregate_repairs == [notification_owner]
+    assert created["notification_aggregate"] is agg_row
     assert aggregate_mutations == [
         (
             datastore.transaction_instance,
             notification_owner,
-            {"ordinary_delta": 1},
+            {"ordinary_delta": 1, "row": None},
         )
     ]
     assert datastore.transaction_instance.saved[1:] == [
@@ -472,14 +478,13 @@ def test_deferred_job_create_is_transactionally_idempotent(monkeypatch):
     }
     assert created["scheduler_control"]["tracked_jobs"] == ["job"]
 
-    datastore.transaction_instance.entity = {"status": "running"}
+    datastore.transaction_instance.entity = KeyedEntity("job", status="running")
     duplicate = deferred_database.create_deferred_job_if_absent(job, notification)
     assert duplicate == {
         "created": False,
         "reason": "existing",
         "entity": {"status": "running"},
     }
-    assert aggregate_repairs == [notification_owner, notification_owner]
     assert len(aggregate_mutations) == 1
     assert len(datastore.transaction_instance.saved) == 3
 
@@ -717,7 +722,7 @@ def test_deferred_job_lock_descriptor_is_browser_safe(monkeypatch):
     monkeypatch.setattr(
         deferred_locks,
         "active_deferred_job_lock",
-        lambda target, scope=AUTOFILL_FORM_LOCK_SCOPE: (lock, job),
+        lambda target, scope=AUTOFILL_FORM_LOCK_SCOPE, **_kwargs: (lock, job),
     )
 
     assert deferred_job_lock_descriptor("target-key") == {

@@ -33,7 +33,7 @@ class AddYouTube {
 
 	set active(value: boolean) {
 		this._active = value;
-		this.link.focus();
+		if (value) this.link.focus();
 	}
 
 	init() {
@@ -67,6 +67,10 @@ class AddYouTube {
 		} else {
 			this.form.showError(this.messages.url);
 		}
+	}
+
+	destroy() {
+		this.form?.destroy();
 	}
 }
 

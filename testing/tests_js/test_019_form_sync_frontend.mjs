@@ -45,11 +45,11 @@ test("test_site_deployment_summarizes_class_and_instance_counts", async () => {
 		deployment._normalizeDeployment({
 			DEPLOY_SCALING_TYPE: "automatic",
 			DEPLOY_INSTANCE_CLASS: "F4",
-			DEPLOY_MIN_IDLE_INSTANCES: "0",
+			DEPLOY_MIN_INSTANCES: "0",
 			DEPLOY_MAX_INSTANCES: "2",
 		}),
 	);
-	assert.equal(summary, "Automatic · F4 · 0 min idle · 2 max instances");
+	assert.equal(summary, "Automatic · F4 · 0 min · 2 max instances");
 });
 
 test("test_site_settings_coordinates_section_widgets", async (t) => {
@@ -79,6 +79,7 @@ test("test_site_settings_coordinates_section_widgets", async (t) => {
 		"maintenance",
 		"administrators",
 		"installation-access",
+		"public-pages",
 		"deployment",
 		"ai-models",
 		"service-providers",
@@ -131,9 +132,6 @@ test("test_site_settings_coordinates_section_widgets", async (t) => {
 			"../../src/script/shared/transitions.ts": {
 				withTransition: async (callback) => await callback(),
 			},
-			"../../src/script/widgets/siteSettings/publicPages.ts": {
-				SitePublicPages: class {},
-			},
 		},
 	);
 	const settings = new SiteSettings({ component, target });
@@ -142,6 +140,7 @@ test("test_site_settings_coordinates_section_widgets", async (t) => {
 		"SiteMaintenance",
 		"SiteAdministrators",
 		"SiteInstallationAccess",
+		"SitePublicPages",
 		"SiteDeployment",
 		"SiteAiModels",
 		"SiteServiceProviders",
@@ -194,6 +193,66 @@ test("test_site_settings_coordinates_section_widgets", async (t) => {
 		undefined,
 		"removes coordinator listener",
 	);
+});
+
+test("test_site_public_pages_reads_initial_state_from_site_settings_response", async () => {
+	const getCalls = [];
+	const { SitePublicPages } = await esmock.strict(
+		"../../src/script/widgets/siteSettings/publicPages.ts",
+		{
+			"../../src/script/elements/buttons.ts": {
+				buttons: {
+					active: () => ({ activate() {}, deactivate() {} }),
+				},
+			},
+			"../../src/script/shared/index.ts": {
+				request: {
+					get: async (...args) => {
+						getCalls.push(args);
+						return { ok: true };
+					},
+					post: async () => ({ ok: true }),
+				},
+			},
+		},
+	);
+	const checkbox = { checked: false };
+	const summary = { textContent: "" };
+	const form = {
+		listeners: {},
+		querySelector(selector) {
+			if (selector === "[name='PUBLIC_PAGE_INDEXING']") return checkbox;
+			if (selector === "button[type='submit']") return {};
+			return null;
+		},
+		addEventListener(type, fn) {
+			this.listeners[type] = fn;
+		},
+		removeEventListener(type, fn) {
+			if (this.listeners[type] === fn) delete this.listeners[type];
+		},
+	};
+	const target = {
+		querySelector: (selector) =>
+			selector === "[data-role='public-page-settings']" ? form : null,
+		closest: () => ({
+			querySelector: (selector) =>
+				selector === "[data-role='section-summary']" ? summary : null,
+		}),
+	};
+	const widget = new SitePublicPages({ target, endpoints: {} });
+	widget.init();
+	assert.deepEqual(
+		getCalls,
+		[],
+		"SitePublicPages.init() must not issue a separate GET waterfall",
+	);
+	widget.updated({ public_pages: { PUBLIC_PAGE_INDEXING: true } });
+	widget.postreconcile();
+	assert.equal(checkbox.checked, true);
+	assert.equal(summary.textContent, "Search discovery is on");
+	widget.destroy();
+	assert.equal(form.listeners.submit, undefined);
 });
 
 async function loadAiModels() {

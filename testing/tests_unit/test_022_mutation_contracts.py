@@ -110,6 +110,11 @@ def test_permission_source_marker_is_consumed_only_after_durable_success(monkeyp
     source.properties.restricted_to.materialize(admin_only=True)
     assert source._permission_sources_changed is True
     monkeypatch.setattr(database_get, "entity", lambda key: deepcopy(source.db) if key == source.key else None)
+    monkeypatch.setattr(
+        database_get,
+        "entities",
+        lambda *keys: [deepcopy(source.db) for key in keys if key == source.key],
+    )
     monkeypatch.setattr(database_get, "form_users", lambda *_forms: [])
     monkeypatch.setattr(Entities, "fetch", lambda *items, request: list(items))
     monkeypatch.setattr(mutation_executor, "execute_post_commit", lambda _plan: ([], []))
@@ -528,12 +533,23 @@ def test_document_parent_touch_only_advances_parent_and_list_fingerprints(
     )
     page._db = SaveDB(page.db)
     saved = []
+    refreshed = []
+    invalidated = []
     monkeypatch.setattr(
         mutation_executor.database_utility,
         "save_mutations",
         lambda writes: saved.extend(writes),
     )
-    monkeypatch.setattr(mutation_executor.cache, "update", lambda *_entities: None)
+    monkeypatch.setattr(
+        mutation_executor.cache,
+        "update",
+        lambda *entities: refreshed.extend(entities),
+    )
+    monkeypatch.setattr(
+        mutation_executor.cache,
+        "invalidate_revisions",
+        lambda *entities: invalidated.extend(entities),
+    )
 
     plan = plan_document_parent_touch(page, registry=Entities)
     writes = {effect.entity.key: effect for effect in _writes(plan)}
@@ -549,6 +565,8 @@ def test_document_parent_touch_only_advances_parent_and_list_fingerprints(
         ("touched-document-page", ("modified",)),
         ("touched-document-category", ("modified",)),
     }
+    assert [entity.key for entity in refreshed] == ["touched-document-page"]
+    assert [entity.key for entity in invalidated] == ["touched-document-category"]
     assert outcome.complete is True
 
 
@@ -741,6 +759,11 @@ def test_mixed_delete_keeps_form_archive_atomic_and_deletes_other_root_once(monk
 
     from lagniappe.core.tools.database import get as database_get
     monkeypatch.setattr(database_get, "entity", lambda key: form_row if key == form.key else other_row)
+    monkeypatch.setattr(
+        database_get,
+        "entities",
+        lambda *keys: [form_row if key == form.key else other_row for key in keys],
+    )
     outcome = execute_mutation(plan)
 
     assert calls == [
@@ -929,3 +952,164 @@ def test_unsaved_document_checkpoint_keeps_noop_and_guards_dependents(monkeypatc
     )
     with pytest.raises(ValueError, match="persisted key"):
         Entities.save_document_checkpoint(document, expected_state={})
+
+
+def test_delete_collector_model_forms_handles_multi_model_project_and_category_secondary_forms(
+    monkeypatch,
+):
+    form_a = TestEntities.get("FORM", {"name": "Model A Form", "hash": "frmdel0a"})
+    form_b = TestEntities.get("FORM", {"name": "Shared Secondary Form", "hash": "frmdel0b"})
+    project_spec = {"name": "Multi Model Project", "hash": "prjdel00"}
+    model_a = TestEntities.get(
+        "MODEL_TASK", {"name": "Model A", "hash": "moddel0a", "project": project_spec}
+    )
+    model_b = TestEntities.get(
+        "MODEL_TASK", {"name": "Model B", "hash": "moddel0b", "project": project_spec}
+    )
+    category = TestEntities.get("CATEGORY", {"name": "Keeping Form B", "hash": "catdel0b"})
+    model_a.properties.form._value = form_a
+    model_a.db["form"] = form_a.key
+    model_b.properties.form._value = form_b
+    model_b.db["form"] = form_b.key
+    category.db["forms"] = [form_b.key]
+
+    class RawModel(dict):
+        def __init__(self, entity):
+            super().__init__(entity.db)
+            self.key = entity.key
+
+    monkeypatch.setattr(
+        "lagniappe.core.mutations.delete.database_get.form_users",
+        lambda *_forms: [RawModel(model_a), RawModel(model_b), RawModel(category)],
+    )
+
+    collector = DeleteCollector(Entities)
+    assert collector.model_forms(model_a, model_b) == [form_a]
+
+
+def test_delete_collector_page_tasks_touches_surviving_owners_and_deletes_moved_task_history(
+    monkeypatch,
+):
+    page = TestEntities.get("PAGE", {"name": "Deleted Page", "hash": "pgdel001"})
+    project = TestEntities.get("PROJECT", {"name": "Surviving Project", "hash": "prjdel01"})
+    linked_page = TestEntities.get("PAGE", {"name": "Linked Page", "hash": "pgdel002"})
+    task = TestEntities.get("TASK", {"name": "Moved Task", "hash": "tskdel01"})
+    task.properties.page._value = page
+    task.db["page"] = page.key
+    task.properties.project._value = project
+    task.db["project"] = project.key
+    task.properties.assigned_to._value = None
+    task.properties.linked_pages._value = [linked_page]
+    task.db["linked_pages"] = [linked_page.key]
+
+    moved_history = Entities.TASK_HISTORY(testing=True)
+    moved_history._key = "moved-history-key"
+    moved_history.kind = "task_history"
+    moved_history.created = datetime.now(UTC)
+    moved_history.task = task
+    moved_history.page = linked_page
+    moved_history.linked_pages = []
+
+    class RawRow(dict):
+        def __init__(self, entity):
+            super().__init__(entity.db)
+            self.key = entity.key
+
+    by_key = {task.key: task, moved_history.key: moved_history}
+    monkeypatch.setattr(
+        "lagniappe.core.mutations.delete.database_get.page_notes", lambda _page: []
+    )
+    monkeypatch.setattr(
+        "lagniappe.core.mutations.delete.database_get.page_files", lambda _key: []
+    )
+    monkeypatch.setattr(
+        "lagniappe.core.mutations.delete.database_get.task_files", lambda _key: []
+    )
+    monkeypatch.setattr(
+        "lagniappe.core.mutations.delete.database_get.page_tasks_with_history",
+        lambda _page: [RawRow(task)],
+    )
+    monkeypatch.setattr(
+        "lagniappe.core.mutations.delete.database_get.task_history",
+        lambda target: [RawRow(moved_history)] if target.key == task.key else [],
+    )
+    monkeypatch.setattr(
+        Entities,
+        "fetch",
+        lambda *items, request: [
+            by_key[getattr(item, "key", item)]
+            for item in items
+            if getattr(item, "key", item) in by_key
+        ],
+    )
+
+    plan = plan_mutation(MutationOperation.DELETE, page, registry=Entities)
+    deleted_keys = {
+        effect.entity.key
+        for effect in plan.effects
+        if effect.effect is MutationEffectType.DELETE
+    }
+    survivor_keys = {effect.entity.key for effect in _writes(plan)}
+
+    assert deleted_keys == {page.key, task.key, moved_history.key}
+    assert survivor_keys == {project.key, linked_page.key}
+
+
+def test_delete_collector_batches_multi_task_files_and_multi_file_references(
+    monkeypatch,
+):
+    page = TestEntities.get("PAGE", {"name": "Batch Page", "hash": "pgbat001"})
+    task_a = TestEntities.get("TASK", {"name": "Task A", "hash": "tskbat01"})
+    task_b = TestEntities.get("TASK", {"name": "Task B", "hash": "tskbat02"})
+    survivor = TestEntities.get("TASK", {"name": "Surviving Task", "hash": "tskbat03"})
+    survivor.properties.page._value = page
+    survivor.db["page"] = page.key
+
+    file_a = TestEntities.get("FILE", {"name": "File A", "hash": "filbat01"})
+    file_b = TestEntities.get("FILE", {"name": "File B", "hash": "filbat02"})
+    kept_file = TestEntities.get("FILE", {"name": "Kept File", "hash": "filbat03"})
+    survivor.files = [file_a, file_b, kept_file]
+
+    tasks_files_calls = []
+    files_refs_calls = []
+    fetch_calls = []
+
+    def fake_tasks_files(task_keys):
+        tasks_files_calls.append(list(task_keys))
+        return [file_a.key, file_b.key]
+
+    def fake_files_references(file_keys):
+        files_refs_calls.append(list(file_keys))
+        return [survivor.key]
+
+    by_key = {
+        file_a.key: file_a,
+        file_b.key: file_b,
+        survivor.key: survivor,
+    }
+
+    def fake_fetch(*items, request):
+        fetch_calls.append((items, request.depth.name))
+        return [by_key[item] for item in items if item in by_key]
+
+    monkeypatch.setattr(
+        "lagniappe.core.mutations.delete.database_get.tasks_files", fake_tasks_files
+    )
+    monkeypatch.setattr(
+        "lagniappe.core.mutations.delete.database_get.files_references",
+        fake_files_references,
+    )
+    monkeypatch.setattr(Entities, "fetch", fake_fetch)
+
+    collector = DeleteCollector(Entities)
+    collector.tasks_files([task_a, task_b])
+
+    assert tasks_files_calls == [[task_a.key, task_b.key]]
+    assert files_refs_calls == [[file_a.key, file_b.key]]
+    assert fetch_calls == [
+        ((file_a.key, file_b.key), "DIRECT"),
+        ((survivor.key,), "NESTED"),
+    ]
+    assert {entity.key for entity in collector.to_delete} == {file_a.key, file_b.key}
+    assert survivor.files == [kept_file]
+    assert any(s.entity is survivor for s in collector.survivors)

@@ -244,9 +244,15 @@ def repository_slug(root: Path) -> str:
 
 
 def _read_url(url: str, limit: int) -> bytes:
-    with urlopen(
-        Request(url, headers={"User-Agent": "Lagniappe-frontend-installer"}), timeout=60
-    ) as response:
+    headers = {"User-Agent": "Lagniappe-frontend-installer"}
+    if url.startswith("https://api.github.com/"):
+        token = (
+            os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+        ).strip()
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+            headers["Accept"] = "application/vnd.github+json"
+    with urlopen(Request(url, headers=headers), timeout=60) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
         raise BundleError("GitHub frontend release response exceeded the size limit.")

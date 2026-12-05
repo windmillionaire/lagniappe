@@ -49,6 +49,7 @@ interface StagedRevision extends MarkerRevision {
 	remoteSnapshot: string | null;
 	schemaChanged: boolean;
 	submissionChoice: boolean;
+	autofillOnly?: boolean;
 }
 
 export interface FormRevisionState extends StagedRevision {
@@ -137,6 +138,7 @@ export class EditReconciler {
 			remoteSnapshot: null,
 			schemaChanged: false,
 			submissionChoice: false,
+			autofillOnly: false,
 			token: null,
 			probePromise: null,
 			probeRevision: null,
@@ -196,6 +198,7 @@ export class EditReconciler {
 		state.remoteSnapshot = null;
 		state.schemaChanged = false;
 		state.submissionChoice = false;
+		state.autofillOnly = false;
 		this._setAction(marker, "reset");
 		const widget =
 			marker.closest?.<RevisionForm>("form[data-widget]")?._lp_widget;
@@ -255,6 +258,7 @@ export class EditReconciler {
 			remoteSnapshot,
 			schemaChanged,
 			submissionChoice,
+			autofillOnly = false,
 		}: StagedRevision,
 	) {
 		const next = this._state(marker);
@@ -265,6 +269,7 @@ export class EditReconciler {
 		next.remoteSnapshot = remoteSnapshot;
 		next.schemaChanged = schemaChanged;
 		next.submissionChoice = submissionChoice;
+		next.autofillOnly = autofillOnly;
 		return next;
 	}
 
@@ -457,6 +462,13 @@ export class EditReconciler {
 			(rendererValuesDiffer && !schemaOnlyRevision) ||
 			(rendererCapable && incompatible)
 		) {
+			const autofillOnly = Boolean(
+				explicitReview &&
+					!queued &&
+					!schemaChanged &&
+					!incompatible &&
+					remoteSnapshot === widget.revisionBaseline,
+			);
 			this._storeRevision(marker, response, {
 				fingerprint,
 				modified,
@@ -464,6 +476,7 @@ export class EditReconciler {
 				remoteSnapshot,
 				schemaChanged,
 				submissionChoice: true,
+				autofillOnly,
 			});
 			this._setAction(
 				marker,

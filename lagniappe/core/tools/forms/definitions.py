@@ -244,11 +244,28 @@ def stage_completion_guards(task: Task, *, transition: str | None = None) -> Non
         and task.db.get("completed_submission") != prior_transition["envelope"]
     ):
         raise ValidationError("Completed answers and their original form cannot be changed.")
+
+    need_task = not any(key == task.key for key, _ in guards)
+    form = task.form
+    need_form = form is not None and not any(key == form.key for key, _ in guards)
+    lookup_keys: list[Key] = []
+    if need_task and task.key is not None:
+        lookup_keys.append(task.key)
+    if need_form and form is not None and form.key is not None:
+        lookup_keys.append(form.key)
+
+    fetched: dict[Key, DatastoreEntity] = {}
+    if lookup_keys:
+        for row in database_get.entities(*lookup_keys):
+            if row is not None and row.key is not None:
+                fetched[row.key] = row
+
     task_guard = next((expected for key, expected in guards if key == task.key), None)
-    if not any(key == task.key for key, _ in guards):
-        persisted = database_get.entity(task.key)
+    if need_task:
+        persisted = fetched.get(task.key) if task.key is not None else None
         task_guard = _completion_projection(persisted)
         guards.append((persisted_key(task), task_guard))
+        task._completion_persisted_row = persisted
     if (
         prior_transition is None
         and task_guard is not None
@@ -259,9 +276,8 @@ def stage_completion_guards(task: Task, *, transition: str | None = None) -> Non
         )
     ):
         raise ValidationError("Completed answers and their original form cannot be changed.")
-    form = task.form
-    if form is not None and not any(key == form.key for key, _ in guards):
-        persisted_form = database_get.entity(form.key)
+    if need_form and form is not None:
+        persisted_form = fetched.get(form.key) if form.key is not None else None
         if persisted_form is not None and (persisted_form.get("generation", 0) or 0) != form.generation:
             raise ValidationError("The form changed before completion. Reload and try again.")
         expected = (
@@ -269,6 +285,10 @@ def stage_completion_guards(task: Task, *, transition: str | None = None) -> Non
             if persisted_form is not None else None
         )
         guards.append((persisted_key(form), expected))
+        if form.key is not None:
+            staged_forms = dict(getattr(task, "_completion_persisted_forms", None) or {})
+            staged_forms[form.key] = persisted_form
+            task._completion_persisted_forms = staged_forms
     task._completion_write_guards = guards
 
 

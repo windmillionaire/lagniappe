@@ -1,5 +1,12 @@
 {% extends "layouts/base.html" %}
 {% set view_entry = "page" %}
+{% block font_preloads %}
+  <link rel="preload"
+        href="{{ fonts['bitter-latin'] }}"
+        as="font"
+        type="font/woff2"
+        crossorigin>
+{% endblock font_preloads %}
 {% from 'pages/photo.html' import card as photo_card, photo_menu %}
 {% from 'pages/document.html' import document_tab %}
 {% from 'pages/info.html' import info_tab %}
@@ -15,10 +22,13 @@
 {% set is_owner_page = current_user.is_owner and is_own_page %}
 {% set is_owner_viewer = current_user.is_owner %}
 {% set is_admin_viewer = current_user.is_admin %}
+{% set is_demo_guest = current_user.is_demo_guest %}
+{% set can_star = not is_demo_guest %}
 {% set view_permissions = Resource.USER.allowed(Action.PERMISSIONS) %}
-{% set can_view_user_settings = page.user and (is_own_page or view_permissions) %}
+{% set can_view_user_settings = page.user and ((is_own_page and not is_demo_guest) or view_permissions) %}
 {% set can_edit_page = page.allowed(Action.EDIT) %}
 {% set can_rename_page = can_edit_page and (not page.user or is_owner_viewer or not page.user.is_admin) %}
+{% set has_page_menu = can_rename_page or can_edit_page or can_star or page.allowed(Action.DELETE) %}
 {% set has_document = page.get_asset('document') %}
 {% set render_document = has_document or can_edit_page %}
 {% set has_image = page.image and not is_public_own_page %}
@@ -47,15 +57,15 @@
       {%- endif -%}
       <span data-menu-anchor class="{{ styles.entity.name.anchor }}">
         {#- Prevent indentation from becoming leading inline title space. -#}
-        <span data-role="title">{{- page.name -}}</span>{%- call menus.title("Page actions") -%}
+        <span data-role="title">{{- page.name -}}</span>{%- if has_page_menu -%}{%- call menus.title("Page actions") -%}
           {% if can_rename_page %}{{ menus.page_action("Rename", "edit", "rename", "page") }}{% endif %}
           {% if can_edit_page %}
             {{ menus.page_action("Edit description" if page.description else "Add description", "textarea", "description", "page", "description-action-label") }}
           {% endif %}
-          {{ menus.star(is_starred(page)) }}
+          {% if can_star %}{{ menus.star(is_starred(page)) }}{% endif %}
           {% if can_edit_page %}{{ menus.show("Add note", "notes", "page-notes:CreateNote", "note") }}{% endif %}
           {% if page.allowed(Action.DELETE) %}{{ menus.delete("/") }}{% endif %}
-        {% endcall %}
+        {% endcall %}{%- endif -%}
       </span>
     </div>
   </nav>
@@ -212,7 +222,7 @@
            class="{{ styles.card.primary }}">
         <div lp-nav class="{{ styles.layout.nav.title }}" data-nav="tabs">
           <div data-role="header" class="{{ styles.layout.nav.header }}">
-            <span class="text-default-dark" data-role="title"></span>
+            <span class="text-base-dark" data-role="title"></span>
             {{ sub_toggles(page) }}
             {{ controls.page_controls() }}
           </div>
@@ -236,7 +246,7 @@
         href="/chunks/page-tools.js?v={{ CONFIG.BUILD_ID }}">
   <link rel="modulepreload"
         href="/chunks/forms.js?v={{ CONFIG.BUILD_ID }}">
-  {% if render_document %}
+  {% if has_document %}
     <link rel="modulepreload"
           href="/chunks/document.js?v={{ CONFIG.BUILD_ID }}">
   {% endif %}

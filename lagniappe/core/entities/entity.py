@@ -358,9 +358,9 @@ class Entity:
             return self._to_cache
 
         cache: dict[str, object] = {
-            p.cache_key: p.cache_value
+            p.cache_key: value
             for p in self.properties.implementing(mixins.CacheMixin)
-            if isinstance(p.cache_value, str)
+            if isinstance(value := p.cache_value, str)
         }
         cache.update(restriction_fields(getattr(self, "restricted_to", {})))
 

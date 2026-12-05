@@ -246,6 +246,7 @@ export class HomeTaskList extends BaseList {
 	declare _listToggle: HTMLButtonElement | null;
 	declare _pendingUserTaskCount: number | null;
 	declare _pendingFeedback: string | null;
+	declare _boundTarget: HTMLElement | null;
 
 	constructor(attributes: TaskListAttributes) {
 		super(attributes);
@@ -256,10 +257,20 @@ export class HomeTaskList extends BaseList {
 		);
 		this._pendingUserTaskCount = null;
 		this._pendingFeedback = null;
+		this._boundTarget = null;
 	}
 
 	init() {
+		this._unbindTarget();
+		this._boundTarget = this.target;
 		this.target.addEventListener("change", this._change);
+	}
+
+	_unbindTarget() {
+		if (this._boundTarget) {
+			this._boundTarget.removeEventListener("change", this._change);
+			this._boundTarget = null;
+		}
 	}
 
 	handleOfflineQueue({ phase, queue, record }: QueueContext) {
@@ -332,7 +343,12 @@ export class HomeTaskList extends BaseList {
 		if (!this.view.online) {
 			const queue =
 				this.view.offlineQueue || (await this.view.ensureOfflineQueue?.());
-			if (!queue) return;
+			if (!queue) {
+				elt.classList.remove("opacity-50", "pointer-events-none");
+				toggle.disabled = false;
+				toggle.checked = !toggle.checked;
+				return;
+			}
 			if (key.startsWith("offline:")) {
 				await queue.cancel({
 					action: "create",
@@ -353,13 +369,14 @@ export class HomeTaskList extends BaseList {
 		}
 
 		const response = await request.put<HomeTaskResult>(route, data);
-		if (!response) return;
-
-		if (response.error) {
+		if (!response?.ok || response.error) {
 			elt.classList.remove("opacity-50", "pointer-events-none");
 			toggle.disabled = false;
 			toggle.checked = !toggle.checked;
-			this._showNotification(elt, response.error);
+			this._showNotification(
+				elt,
+				response?.error || "Could not update task. Please try again.",
+			);
 			return;
 		}
 
@@ -453,12 +470,13 @@ export class HomeTaskList extends BaseList {
 
 		const route = this.endpoints.changeDueDate(key);
 		const response = await request.put<HomeTaskResult>(route, data);
-		if (!response) return;
-
-		if (response.error) {
+		if (!response?.ok || response.error) {
 			elt.classList.remove("opacity-50", "pointer-events-none");
 			button.disabled = false;
-			this._showNotification(elt, response.error);
+			this._showNotification(
+				elt,
+				response?.error || "Could not postpone task. Please try again.",
+			);
 			return;
 		}
 
@@ -467,15 +485,27 @@ export class HomeTaskList extends BaseList {
 		});
 	}
 
+	_destroyDropdownsIn(root: HTMLElement) {
+		this.dropdowns = this.dropdowns.filter((dropdown) => {
+			if (root.contains(dropdown.element)) {
+				dropdown.destroy();
+				return false;
+			}
+			return true;
+		});
+	}
+
 	_commitTaskResponse(
 		elt: HTMLElement,
 		response: RequestResult<HomeTaskResult>,
 	) {
 		if (response.removed) {
+			this._destroyDropdownsIn(elt);
 			elt.remove();
 		} else if (response.html) {
 			const newTask = response.html.querySelector<HTMLElement>("[lp-entity]");
 			if (newTask) {
+				this._destroyDropdownsIn(elt);
 				elt.remove();
 				_insertSorted(this.target, newTask);
 				this._initPostponeMenus(newTask);
@@ -666,7 +696,10 @@ export class HomeTaskList extends BaseList {
 	}
 
 	_removeTaskByKey(key?: string | null) {
-		this._taskByKey(this.target, key)?.remove();
+		const task = this._taskByKey(this.target, key);
+		if (!task) return;
+		this._destroyDropdownsIn(task);
+		task.remove();
 	}
 
 	_replaceUserTaskCount(html: Pick<ParentNode, "querySelector">) {
@@ -687,6 +720,7 @@ export class HomeTaskList extends BaseList {
 	}
 
 	destroy() {
+		this._unbindTarget();
 		for (const d of this.dropdowns) {
 			d.destroy();
 		}

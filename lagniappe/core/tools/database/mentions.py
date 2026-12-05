@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 
 @retry_aborted
-def create_mention_delivery(
+def _create_mention_delivery_tx(
     actor: User,
     recipient: User,
     document: DomainEntity,
@@ -34,9 +34,15 @@ def create_mention_delivery(
     notification_key = notifications.ordinary_notification_key(
         recipient, f"document-mention-{identity}"
     )
+    recipient_agg_key = notifications.aggregate_key(recipient)
     now = datetime.now(UTC)
     with DATA.datastore.transaction() as transaction:
-        marker = DATA.datastore.get(marker_key, transaction=transaction)
+        loaded = notifications.get_multi_by_key(
+            (marker_key, recipient_agg_key),
+            transaction=transaction,
+            datastore=DATA.datastore,
+        )
+        marker = loaded.get(marker_key)
         if marker is not None:
             return False, None, notification_key
         marker = MentionMarker.create(
@@ -55,8 +61,29 @@ def create_mention_delivery(
             target=document,
         )
         aggregate = notifications.mutate_notification_aggregate(
-            transaction, recipient, ordinary_delta=1
+            transaction,
+            recipient,
+            ordinary_delta=1,
+            row=loaded.get(recipient_agg_key),
         )
         transaction.put(marker)
         transaction.put(notification)
     return True, aggregate, notification_key
+
+
+def create_mention_delivery(
+    actor: User,
+    recipient: User,
+    document: DomainEntity,
+    occurrence_id: str,
+    display_name: str,
+) -> tuple[bool, Row | None, Key]:
+    return notifications.run_with_notification_aggregate(
+        lambda: _create_mention_delivery_tx(
+            actor,
+            recipient,
+            document,
+            occurrence_id,
+            display_name,
+        )
+    )

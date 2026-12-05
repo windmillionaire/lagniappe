@@ -436,20 +436,52 @@ test("test_date_picker_popover_calendar_and_selection", async (t) => {
 	);
 
 	// Switch to custom month grid and pick March, then year grid and pick 2027.
-	popover.querySelector("[data-role='dp-month-btn']").click();
+	const monthToggle = popover.querySelector("[data-role='dp-month-btn']");
+	monthToggle.focus();
+	monthToggle.click();
+	assert.equal(
+		popover.contains(document.activeElement),
+		true,
+		"Switching to month grid retains keyboard focus inside popover",
+	);
 	const marchBtn = popover.querySelector(
 		"[data-role='dp-month-grid'] button[data-month='2']",
 	);
 	assert.ok(marchBtn);
 	marchBtn.click();
+	assert.equal(
+		popover.contains(document.activeElement),
+		true,
+		"Picking a month restores focus into the days grid",
+	);
 	assert.ok(popover.querySelector("button[data-date='2026-03-15']"));
 
+	const nextBtn = popover.querySelector("[data-role='dp-next']");
+	nextBtn.focus();
+	nextBtn.click();
+	assert.equal(
+		document.activeElement?.dataset.role,
+		"dp-next",
+		"Stepping month keeps keyboard focus on Next button",
+	);
+	popover.querySelector("[data-role='dp-prev']").click();
+
 	popover.querySelector("[data-role='dp-year-btn']").click();
+	assert.equal(
+		popover.contains(document.activeElement),
+		true,
+		"Switching to year grid retains keyboard focus inside popover",
+	);
 	const y2027 = popover.querySelector(
 		"[data-role='dp-year-grid'] button[data-year='2027']",
 	);
 	assert.ok(y2027);
 	y2027.click();
+	assert.equal(
+		popover.contains(document.activeElement),
+		true,
+		"Picking a year restores focus into the days grid",
+	);
 	const dayBtn = popover.querySelector("button[data-date='2027-03-18']");
 	assert.ok(dayBtn);
 	dayBtn.click();
@@ -481,4 +513,106 @@ test("test_date_picker_popover_calendar_and_selection", async (t) => {
 		document.querySelector("[data-role='date-picker-popover']"),
 		null,
 	);
+});
+
+test("test_results_preserves_selection_on_error_guards_races_and_handles_popstate", async (t) => {
+	createBrowser(t, {
+		url: "https://lagniappe.test/search?q=hive",
+		html: `
+			<div data-role="facets">
+				<button type="button" data-role="reset" data-selected="true" aria-pressed="true">All</button>
+				<button type="button" data-role="attribute" data-kind="page" data-selected="false" aria-pressed="false">Pages</button>
+				<button type="button" data-role="attribute" data-kind="task" data-selected="false" aria-pressed="false">Tasks</button>
+			</div>
+			<div data-role="search-summary">Initial</div>
+			<div data-role="results"></div>
+		`,
+	});
+	const pending = [];
+	const { default: Results } = await esmock.strict(
+		"../../src/script/views/results.ts",
+		{
+			"../../src/script/shared/request.ts": {
+				request: {
+					get(url) {
+						return new Promise((resolve) => {
+							pending.push({ url, resolve });
+						});
+					},
+				},
+			},
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (cb) => cb(),
+			},
+			"../../src/script/views/base/shell.ts": {
+				default: class {
+					async init() {}
+				},
+			},
+		},
+	);
+
+	const view = new Results();
+	await view.init();
+	const pageBtn = document.querySelector("[data-kind='page']");
+	const taskBtn = document.querySelector("[data-kind='task']");
+
+	// Failed response must leave view.selected untouched.
+	const failedClick = view.handleFacetClick(new MouseEvent("click"), pageBtn);
+	pending.shift().resolve({ ok: false, html: null });
+	await failedClick;
+	assert.equal(view.selected.size, 0);
+	assert.equal(pageBtn.dataset.selected, "false");
+
+	// Out-of-order response from an earlier facet click must be ignored.
+	const slowPage = view.handleFacetClick(new MouseEvent("click"), pageBtn);
+	const fastTask = view.handleFacetClick(new MouseEvent("click"), taskBtn);
+	const req1 = pending.shift();
+	const req2 = pending.shift();
+	req2.resolve({
+		ok: true,
+		html: new DOMParser().parseFromString(
+			'<div data-role="search-summary">Task results</div><div data-role="results"></div>',
+			"text/html",
+		),
+	});
+	await fastTask;
+	req1.resolve({
+		ok: true,
+		html: new DOMParser().parseFromString(
+			'<div data-role="search-summary">Stale page results</div><div data-role="results"></div>',
+			"text/html",
+		),
+	});
+	await slowPage;
+	assert.deepEqual([...view.selected], ["task"]);
+	assert.equal(
+		document.querySelector("[data-role='search-summary']").textContent,
+		"Task results",
+	);
+
+	// Browser Back/Forward (popstate) syncs facets and results with window.location.
+	window.history.replaceState(
+		{},
+		"",
+		"https://lagniappe.test/search?q=hive&kind=page",
+	);
+	window.dispatchEvent(new window.PopStateEvent("popstate"));
+	assert.equal(pending.length, 1);
+	pending.shift().resolve({
+		ok: true,
+		html: new DOMParser().parseFromString(
+			'<div data-role="search-summary">Popped page results</div><div data-role="results"></div>',
+			"text/html",
+		),
+	});
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.deepEqual([...view.selected], ["page"]);
+	assert.equal(pageBtn.dataset.selected, "true");
+	assert.equal(taskBtn.dataset.selected, "false");
+	assert.equal(
+		document.querySelector("[data-role='search-summary']").textContent,
+		"Popped page results",
+	);
+	view.destroy();
 });

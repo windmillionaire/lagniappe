@@ -9,7 +9,7 @@ keywords:
   - automatic scaling
   - instance class
   - workers
-  - min idle
+  - min instances
   - setup.sh update
 related:
   - site_settings
@@ -25,7 +25,7 @@ Save your changes, then run `./setup.sh update` and deploy from your checkout to
 ## Scaling and instance options
 
 - **Basic scaling** offers B2, B4, and B8. Set the maximum number of instances. All instances can stop when idle, so the next visitor may wait for one to start.
-- **Automatic scaling** offers F2 and F4. Set **Max** and **Min Idle**. A positive idle target can reduce cold starts and increase hosting costs. Zero allows the app to idle down.
+- **Automatic scaling** offers F2 and F4. Set **Min** and **Max**. A positive minimum keeps that many instances running to reduce cold starts, usually at a higher cost. Zero allows the app to idle down.
 - Lagniappe sets the number of request workers for the instance class you choose.
 
 Check **Service Provider Links → App Engine** for live runtime logs and instance metrics, or **Billing** for usage and spend (both require matching Google Cloud access). See the [Installation manual](/manual/installation) for full deployment details.

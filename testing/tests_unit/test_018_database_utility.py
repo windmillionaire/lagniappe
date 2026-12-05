@@ -350,15 +350,16 @@ def test_groups_with_denied_hashes_does_not_query_datastore(monkeypatch):
 @pytest.mark.unit
 def test_save_persists_user_and_users_fingerprint_record(monkeypatch):
     saved = []
-    missing_record = {"key": ("site", "users")}
 
     class Datastore:
         def key(self, *parts):
             return parts
 
+        def entity(self, key):
+            return {"key": key}
+
         def get_multi(self, keys, missing=None):
-            missing.append(missing_record)
-            return []
+            raise AssertionError("update_site_fingerprints must not pre-read Datastore")
 
         def put_multi(self, entities):
             saved.append(entities)
@@ -383,15 +384,16 @@ def test_save_raw_persists_datastore_entities_without_typed_save_hooks(
     monkeypatch,
 ):
     saved = []
-    missing_record = {"key": ("site", "tasks")}
 
     class Datastore:
         def key(self, *parts):
             return parts
 
+        def entity(self, key):
+            return {"key": key}
+
         def get_multi(self, keys, missing=None):
-            missing.append(missing_record)
-            return []
+            raise AssertionError("update_site_fingerprints must not pre-read Datastore")
 
         def put_multi(self, entities):
             saved.append(entities)
@@ -416,17 +418,17 @@ def test_save_raw_persists_datastore_entities_without_typed_save_hooks(
 
 @pytest.mark.unit
 def test_update_site_fingerprints_upserts_missing_users_fingerprint(monkeypatch):
-    missing_record = {"key": ("site", "users")}
     generated = iter(["users-fingerprint"])
 
     class Datastore:
         def key(self, *parts):
             return parts
 
+        def entity(self, key):
+            return {"key": key}
+
         def get_multi(self, keys, missing=None):
-            assert keys == [("site", "users")]
-            missing.append(missing_record)
-            return []
+            raise AssertionError("update_site_fingerprints must not pre-read Datastore")
 
     monkeypatch.setattr(utility, "DATA", SimpleNamespace(datastore=Datastore()))
     monkeypatch.setattr(utility.uuid, "uuid4", lambda: next(generated))
@@ -749,3 +751,79 @@ def test_datastore_key_decodes_without_runtime_rebinding():
     assert get.datastore_key(source) is source
     holder = SimpleNamespace(key=source)
     assert get.datastore_key(holder) is source
+
+
+@pytest.mark.unit
+def test_get_entities_chunks_get_multi_at_datastore_limit(monkeypatch):
+    calls: list[int] = []
+
+    def fake_get_multi(keys):
+        calls.append(len(keys))
+        return [SimpleNamespace(key=k) for k in keys]
+
+    monkeypatch.setattr(
+        get, "DATA", SimpleNamespace(datastore=SimpleNamespace(get_multi=fake_get_multi))
+    )
+    keys = [Key("instances", f"item-{i}", project="unit") for i in range(2350)]
+    rows = get.entities(keys)
+    assert len(rows) == 2350
+    assert calls == [1000, 1000, 350]
+
+
+@pytest.mark.unit
+def test_save_mutations_and_delete_entities_chunk_batches_at_500(monkeypatch):
+    batch_sizes: list[int] = []
+
+    class FakeBatch:
+        def __init__(self):
+            self.count = 0
+
+        def put(self, _row):
+            self.count += 1
+
+        def delete(self, _key):
+            self.count += 1
+
+    def make_batch():
+        batch = FakeBatch()
+
+        class _Ctx:
+            def __enter__(self):
+                return batch
+
+            def __exit__(self, *_exc):
+                batch_sizes.append(batch.count)
+                return False
+
+        return _Ctx()
+
+    put_multi_sizes: list[int] = []
+    monkeypatch.setattr(
+        utility,
+        "DATA",
+        SimpleNamespace(
+            datastore=SimpleNamespace(
+                batch=make_batch,
+                put_multi=lambda rows: put_multi_sizes.append(len(rows)),
+            )
+        ),
+    )
+    monkeypatch.setattr(utility, "update_site_fingerprints", lambda *rows: [])
+
+    entities = [
+        SimpleNamespace(
+            key=Key("instances", f"e-{i}", project="unit"),
+            db={"type": "task"},
+        )
+        for i in range(1120)
+    ]
+
+    utility.save_mutations([(e, None) for e in entities])
+    assert batch_sizes == [500, 500, 120]
+
+    batch_sizes.clear()
+    utility.delete_entities(entities)
+    assert batch_sizes == [500, 500, 120]
+
+    utility.save_raw(*(SimpleNamespace(key=e.key) for e in entities))
+    assert put_multi_sizes == [500, 500, 120]

@@ -501,6 +501,7 @@ export class FilterBar {
 			? `Filter ${this._activeForm?.label || "form"} fields…`
 			: "Search fields…";
 		search.autocomplete = "off";
+		search.setAttribute("data-1p-ignore", "");
 		search.setAttribute("aria-label", "Search filter fields");
 		search.className = STYLES.filterBar.searchInput;
 		this.addPopover.appendChild(search);
@@ -1075,6 +1076,7 @@ export class FilterBar {
 		}
 		const indexTable = this._indexTable();
 		if (!indexTable) return;
+		indexTable.invalidateUnfilteredSnapshot();
 		const count = indexTable.applyFilteredRows(response.html);
 		this.matchStatus.textContent = count === 1 ? "1 match" : `${count} matches`;
 	}

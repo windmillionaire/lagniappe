@@ -1342,3 +1342,60 @@ test("test_saved_controls_refresh_without_replacing_draft_inputs", async (t) => 
 	assert.equal(columns.setting, columnBuffer);
 	assert.equal(columns.setting.title, "A name not yet applied");
 });
+
+test("test_builder_draft_caches_saved_serialization_and_compares_html_directly", async () => {
+	const { BuilderDraft } = await import(
+		"../../src/script/views/builder/draft.ts"
+	);
+	const initial = {
+		name: "Intake",
+		schema: [{ id: "f1", type: "input", input: "text", title: "First" }],
+		form_type: "page",
+		html_fields: { doc1: "<p>Hello</p>" },
+		selected_id: null,
+	};
+	const draft = new BuilderDraft(initial, "baseline-1");
+	let serializeCalls = 0;
+	const origSerialize = draft.serialize.bind(draft);
+	draft.serialize = (value) => {
+		serializeCalls += 1;
+		return origSerialize(value);
+	};
+
+	// Reading dirty must not invoke canonical JSON serialization.
+	assert.equal(draft.dirty, false);
+	assert.equal(serializeCalls, 0);
+
+	// Typing into a form field invokes serialize() only once per record().
+	draft.record({ ...draft.state, name: "Intake v2" }, "name");
+	assert.equal(serializeCalls, 1);
+	assert.equal(draft.dirty, true);
+	assert.equal(serializeCalls, 1);
+
+	// Reverting back to saved name clears dirty with 1 serialize call.
+	draft.record({ ...draft.state, name: "Intake" }, "name");
+	assert.equal(serializeCalls, 2);
+	assert.equal(draft.dirty, false);
+
+	// HTML typing uses direct string comparison with 0 serialize calls.
+	draft.updateHtml("doc1", "<p>Updated</p>");
+	assert.equal(draft.dirty, true);
+	assert.equal(serializeCalls, 2);
+	draft.updateHtml("doc1", "<p>Hello</p>");
+	assert.equal(draft.dirty, false);
+	assert.equal(serializeCalls, 2);
+
+	// acknowledge() refreshes cached saved serialization cleanly.
+	draft.acknowledge(draft.state, {
+		draft: {
+			name: "Saved Name",
+			schema: initial.schema,
+			form_type: "page",
+			html_fields: { doc1: "<p>Hello</p>" },
+		},
+		baseline: "baseline-2",
+		image_urls: {},
+	});
+	assert.equal(draft.dirty, false);
+	assert.equal(draft.state.name, "Saved Name");
+});

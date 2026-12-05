@@ -94,15 +94,44 @@ test("test_rollup_versions_generated_chunk_imports_and_precache_urls", async () 
 
 	const precacheBundle = {
 		...chunks,
+		"chunks/views/home.js": {
+			type: "chunk",
+			fileName: "chunks/views/home.js",
+			imports: ["chunks/lazy.js"],
+		},
+		"chunks/filePdfPreview.js": {
+			type: "chunk",
+			fileName: "chunks/filePdfPreview.js",
+		},
+		"chunks/builder.js": {
+			type: "chunk",
+			fileName: "chunks/builder.js",
+		},
+		"chunks/document.js": {
+			type: "chunk",
+			fileName: "chunks/document.js",
+		},
+		"chunks/admin-tools.js": {
+			type: "chunk",
+			fileName: "chunks/admin-tools.js",
+		},
 		"chunks/views/manual.js": {
 			type: "chunk",
 			fileName: "chunks/views/manual.js",
+		},
+		"chunks/views/public.js": {
+			type: "chunk",
+			fileName: "chunks/views/public.js",
+		},
+		"chunks/views/analytics.js": {
+			type: "chunk",
+			fileName: "chunks/views/analytics.js",
 		},
 	};
 	assert.deepEqual(precacheUrls(precacheBundle, buildId), [
 		"/chunks/lazy.js?v=btest123",
 		"/chunks/shared.js?v=btest123",
-		"/chunks/views/manual.js?v=btest123",
+		"/chunks/views/home.js?v=btest123",
 	]);
 });
 

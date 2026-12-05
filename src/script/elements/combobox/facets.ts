@@ -57,7 +57,11 @@ export class FacetsBox extends Submitter(RemoteQueryCombobox) {
 		const res = super.init();
 		if (this.element.dataset.browse === "true") {
 			this._onBrowseFocus = () => {
-				if (!this.element.value.trim() && !this.panelOpen) {
+				if (
+					!this.element.value.trim() &&
+					!this.panelOpen &&
+					!this._queryPending
+				) {
 					void this._browse();
 				}
 			};
@@ -87,7 +91,7 @@ export class FacetsBox extends Submitter(RemoteQueryCombobox) {
 	elementClick(event: MouseEvent) {
 		if (this.element.dataset.browse === "true" && !this.element.value.trim()) {
 			super.elementClick(event, false);
-			if (!this.panelOpen) void this._browse();
+			if (!this.panelOpen && !this._queryPending) void this._browse();
 			return;
 		}
 		super.elementClick(event);

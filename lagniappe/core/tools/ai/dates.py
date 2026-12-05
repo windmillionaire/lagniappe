@@ -57,11 +57,11 @@ def validate_schedule(schedule_data: object, mode: str | None) -> dict[str, obje
         for field in PERIODIC_REQUIRED_FIELDS:
             if field not in schedule_data:
                 raise AIException(
-                    "Generated schedule data missing required field: {field}"
+                    f"Generated schedule data missing required field: {field}"
                 )
 
         if schedule_data["unit"] not in VALID_UNITS:
-            raise AIException("Invalid unit generated: {schedule_data['unit']}")
+            raise AIException(f"Invalid unit generated: {schedule_data['unit']}")
 
         interval = schedule_data.get("interval")
         if not isinstance(interval, int) or interval < 1:
@@ -71,10 +71,10 @@ def validate_schedule(schedule_data: object, mode: str | None) -> dict[str, obje
 
     for field in SCHEDULED_REQUIRED_FIELDS:
         if field not in schedule_data:
-            raise AIException("Generated schedule data missing required field: {field}")
+            raise AIException(f"Generated schedule data missing required field: {field}")
 
     if schedule_data["type"] not in VALID_TYPES:
-        raise AIException("Invalid schedule type generated: {schedule_data['type']}")
+        raise AIException(f"Invalid schedule type generated: {schedule_data['type']}")
 
     if mode == "yearly":
         month = schedule_data.get("month")

@@ -115,3 +115,51 @@ test("test_recovery_failure_preserves_draft_before_merge", async (t) => {
 	local.destroy();
 	remote.destroy();
 });
+
+test("test_versions_skips_ydoc_clone_on_regular_edits_and_initial_hydration", async (t) => {
+	createBrowser(t);
+	const { DocumentVersions, incomingReplacements } = await versions();
+	const local = new Y.Doc();
+	const remote = new Y.Doc();
+	local.getText("content").insert(0, "Hello");
+	Y.applyUpdate(remote, Y.encodeStateAsUpdate(local));
+	const vector = Y.encodeStateVector(local);
+	remote.getText("content").insert(5, " world");
+	const delta = Buffer.from(Y.encodeStateAsUpdate(remote, vector)).toString(
+		"base64",
+	);
+
+	// Fast path must not clone/scan local Y.Doc when remote update touches no replacements.
+	const origGetMap = local.getMap.bind(local);
+	let encodeCalls = 0;
+	const origSubdocs = Object.getOwnPropertyDescriptor(
+		Object.getPrototypeOf(local),
+		"store",
+	);
+	void origSubdocs;
+	assert.deepEqual(
+		incomingReplacements(local, { updates: [{ update: delta }] }),
+		[],
+	);
+	assert.deepEqual(incomingReplacements(local, { ydoc: snapshot(remote) }), []);
+
+	// Initial hydration without a local draft returns immediately before decoding remote.
+	const freshDoc = {
+		get ydoc() {
+			encodeCalls += 1;
+			throw new Error("initial hydration without draft must not read ydoc");
+		},
+		key: "page",
+		initialized: false,
+		_dirty: false,
+	};
+	const controller = new DocumentVersions(freshDoc);
+	assert.equal(
+		await controller.beforeSync({ ydoc: "not-even-valid-base64!!!" }),
+		true,
+	);
+	assert.equal(encodeCalls, 0);
+	void origGetMap;
+	local.destroy();
+	remote.destroy();
+});

@@ -1343,7 +1343,7 @@ def test_set_application_defaults_deep_copies_templates(monkeypatch, tmp_path):
             "DEPLOY_IDLE_TIMEOUT": "15m",
             "DEPLOY_WORKER_COUNT": "3",
             "DEPLOY_INSTANCE_CLASS": "F2",
-            "DEPLOY_MIN_IDLE_INSTANCES": "1",
+            "DEPLOY_MIN_INSTANCES": "1",
             "RUNTIME_SERVICE_ACCOUNT_EMAIL": (
                 "svc@my-project-1.iam.gserviceaccount.com"
             ),

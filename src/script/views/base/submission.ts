@@ -1,3 +1,4 @@
+import { connectivity } from "../../shared/connectivity.ts";
 import { captureError } from "../../shared/errors.ts";
 import { request } from "../../shared/request.ts";
 import { withTransition } from "../../shared/transitions.ts";
@@ -39,7 +40,19 @@ type Submitter = HTMLElement & { disabled: boolean };
 
 function getSubmissionWidget(component: ViewComponent): LoadedWidget | null {
 	const { active } = component;
-	return active && !("standalone" in active) ? active : null;
+	if (active) {
+		return !("standalone" in active) ? active : null;
+	}
+	const unsaved = Object.values(component.widgets ?? {}).find(
+		(widget): widget is LoadedWidget =>
+			Boolean(
+				widget &&
+					!("standalone" in widget) &&
+					widget.unsavedState === true &&
+					widget.target?.isConnected,
+			),
+	);
+	return unsaved ?? null;
 }
 
 function isRevisionWidget(
@@ -128,13 +141,17 @@ export class SubmissionManager {
 		event.preventDefault();
 		event.stopPropagation();
 
+		const expectedActive = component.active;
 		const submitWidget = getSubmissionWidget(component);
 		const route = detail?.route || component.route;
 		const submitter = "submitter" in event ? event.submitter : null;
+		const restoreTask =
+			detail?.role === "save-toggle" || detail?.role === "complete-toggle";
 
 		this._setActiveSubmitter(isSubmitter(submitter) ? submitter : null);
 		if (submitWidget?.form?.syncOfflineState?.()) {
 			this._clearActiveSubmitter();
+			if (restoreTask) component.enable?.();
 			settle();
 			return;
 		}
@@ -147,7 +164,8 @@ export class SubmissionManager {
 			});
 		} catch (error) {
 			if (
-				component.active === submitWidget &&
+				(component.active === expectedActive ||
+					component.active === submitWidget) &&
 				submitWidget?.target?.isConnected &&
 				submitForm?.isConnected
 			) {
@@ -157,21 +175,25 @@ export class SubmissionManager {
 				);
 			}
 			this._clearActiveSubmitter();
+			if (restoreTask) component.enable?.();
 			settle();
 			return;
 		}
 		if (prepared === false) {
 			this._clearActiveSubmitter();
+			if (restoreTask) component.enable?.();
 			settle();
 			return;
 		}
 
 		if (
-			component.active !== submitWidget ||
+			(component.active !== expectedActive &&
+				component.active !== submitWidget) ||
 			!submitWidget?.target?.isConnected ||
 			!submitForm?.isConnected
 		) {
 			this._clearActiveSubmitter();
+			if (restoreTask) component.enable?.();
 			settle();
 			return;
 		}
@@ -180,6 +202,7 @@ export class SubmissionManager {
 		if (!data) {
 			captureError(new Error("No form data found"), submitWidget.target);
 			this._clearActiveSubmitter();
+			if (restoreTask) component.enable?.();
 			settle();
 			return;
 		}
@@ -216,7 +239,8 @@ export class SubmissionManager {
 			} else {
 				void this.update(component, data, route).catch((error) => {
 					if (
-						component.active === submitWidget &&
+						(component.active === expectedActive ||
+							component.active === submitWidget) &&
 						submitWidget?.target?.isConnected
 					) {
 						component.showError?.(
@@ -224,6 +248,7 @@ export class SubmissionManager {
 						);
 					}
 					this._clearActiveSubmitter();
+					if (restoreTask) component.enable?.();
 					captureError(error, submitWidget?.target);
 				});
 			}
@@ -301,7 +326,7 @@ export class SubmissionManager {
 	) {
 		const view = this.view;
 		if (!view) return;
-		if (!view.online) {
+		if (!view.online || !connectivity.online) {
 			const queue = view.offlineQueue || (await view.ensureOfflineQueue?.());
 			const response =
 				route &&
@@ -320,6 +345,7 @@ export class SubmissionManager {
 			return;
 		}
 
+		const expectedActive = component.active;
 		const submittedWidget = getSubmissionWidget(component);
 		const revisionWidget = isRevisionWidget(submittedWidget)
 			? submittedWidget
@@ -330,7 +356,8 @@ export class SubmissionManager {
 			data,
 		);
 		if (
-			component.active !== submittedWidget ||
+			(component.active !== expectedActive &&
+				component.active !== submittedWidget) ||
 			submittedWidget?.target?.isConnected === false
 		) {
 			// The request still belongs to its original form after navigation.
@@ -415,7 +442,7 @@ export class SubmissionManager {
 	) {
 		const view = this.view;
 		if (!view) return;
-		if (!view.online) {
+		if (!view.online || !connectivity.online) {
 			const queue = view.offlineQueue || (await view.ensureOfflineQueue?.());
 			const response =
 				route &&

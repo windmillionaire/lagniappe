@@ -47,6 +47,10 @@
         {% if file.properties.file.image %}
           <img src="{{ file.properties.file.image }}"
                alt=""
+               width="64"
+               height="64"
+               loading="lazy"
+               decoding="async"
                data-role="thumbnail"
                class="size-16 shrink-0 rounded-md object-cover">
         {% elif file.is_artifact %}

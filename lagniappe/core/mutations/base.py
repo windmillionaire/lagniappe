@@ -194,7 +194,7 @@ class MutationPlanBuilder:
         self,
         entity: Entity | None,
         *,
-        refresh_cache: bool = True,
+        refresh_cache: bool = False,
         reason: str,
         depends_on: Iterable[Entity] = (),
     ) -> None:
@@ -205,6 +205,8 @@ class MutationPlanBuilder:
             reason=reason,
             depends_on=depends_on,
         )
+        if not refresh_cache:
+            self.cache_invalidate(entity, reason=reason)
 
     def delete(self, entity: Entity | None, *, reason: str) -> None:
         if not getattr(entity, "key", None):
@@ -387,7 +389,14 @@ class MutationPlanBuilder:
         for intent in intents:
             if intent.intent is MutationIntentType.STANDARD:
                 self.plan_standard(intent.entity, reason=intent.reason)
-            elif intent.intent in {MutationIntentType.PATCH, MutationIntentType.TOUCH}:
+            elif intent.intent is MutationIntentType.TOUCH:
+                self.touch(
+                    intent.entity,
+                    refresh_cache=intent.refresh_cache,
+                    reason=intent.reason,
+                    depends_on=(owner,) if intent.depends_on is None else intent.depends_on,
+                )
+            elif intent.intent is MutationIntentType.PATCH:
                 self.patch(
                     intent.entity,
                     *intent.property_mask,
@@ -466,6 +475,7 @@ class MutationPlanBuilder:
                     MutationEffectType.UPSERT,
                     MutationEffectType.UNLINK,
                     MutationEffectType.CACHE_REFRESH,
+                    MutationEffectType.CACHE_INVALIDATE,
                     MutationEffectType.CACHE_SEARCH_DELETE,
                     MutationEffectType.NOTIFICATION_UPSERT,
                     MutationEffectType.OPERATION_UPSERT,

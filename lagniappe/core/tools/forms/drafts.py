@@ -148,6 +148,14 @@ def _html_ids(form: Form) -> set[str]:
     return {cast(str, field["id"]) for field in form.schema if field.get("type") == "html"}
 
 
+def draft_baseline(form: Form) -> str:
+    """Return the revision baseline digest without loading HTML assets."""
+    return _digest({
+        "name": form.name, "schema": form.schema, "form_type": form.form_type,
+        "assets": form.assets, "version": form.version,
+    })
+
+
 def builder_draft(form: Form) -> BuilderDraft:
     """Return one complete read-only builder baseline, including static content."""
     html = {
@@ -157,10 +165,7 @@ def builder_draft(form: Form) -> BuilderDraft:
     return {
         "name": form.name or "", "schema": deepcopy(form.schema),
         "form_type": form.form_type, "html_fields": html,
-        "baseline": _digest({
-            "name": form.name, "schema": form.schema, "form_type": form.form_type,
-            "assets": form.assets, "version": form.version,
-        }),
+        "baseline": draft_baseline(form),
     }
 
 
@@ -400,10 +405,10 @@ def save_form_draft(
     if receipt.get("id") == save_id:
         if receipt.get("digest") != payload_digest:
             raise FormDraftConflict("This Save identity was already used for another draft.")
-        if receipt.get("baseline") != builder_draft(current)["baseline"]:
+        if receipt.get("baseline") != draft_baseline(current):
             raise FormDraftConflict("The Form changed after this Save. Reload before reconciling your draft.")
         return _saved_response(current, cast(dict[str, str], receipt.get("image_urls") or {}))
-    if not isinstance(baseline, str) or builder_draft(current)["baseline"] != baseline:
+    if not isinstance(baseline, str) or draft_baseline(current) != baseline:
         raise FormDraftConflict("This Form changed in another session. Your draft is preserved; reload to reconcile it.")
     if draft.get("form_type", current.form_type) != current.form_type:
         raise exceptions.ValidationError("A saved Form's type cannot be changed.")
@@ -433,7 +438,7 @@ def save_form_draft(
         plan = plan_mutation(MutationOperation.SAVE, current, registry=Entities)
         current.db["form_draft_receipt"] = json.dumps({
             "id": save_id, "digest": payload_digest, "version": current.version,
-            "baseline": builder_draft(current)["baseline"],
+            "baseline": draft_baseline(current),
             "image_urls": image_urls,
         })
         commit_started = True
@@ -482,10 +487,10 @@ def copy_form_draft(
         if not isinstance(encoded, str):
             raise FormDraftConflict("The saved copy receipt is invalid.")
         receipt = json.loads(encoded)
-        if receipt.get("id") != save_id or receipt.get("digest") != digest or receipt.get("baseline") != builder_draft(existing)["baseline"]:
+        if receipt.get("id") != save_id or receipt.get("digest") != digest or receipt.get("baseline") != draft_baseline(existing):
             raise FormDraftConflict("This copied Form changed after the original Copy request.")
         return {**_saved_response(existing, receipt.get("image_urls") or {}), "form_key": existing.urlsafe_key}
-    if baseline != builder_draft(source)["baseline"]:
+    if baseline != draft_baseline(source):
         raise FormDraftConflict("The source Form changed. Your draft is preserved; reload to reconcile it.")
     schema = validate_draft_schema(draft.get("schema"), source.form_type)
     name = draft.get("name")
@@ -511,7 +516,7 @@ def copy_form_draft(
         plan = plan_mutation(MutationOperation.SAVE, copied, registry=Entities)
         copied.db["form_draft_receipt"] = json.dumps({
             "id": save_id, "digest": digest, "version": copied.version,
-            "baseline": builder_draft(copied)["baseline"], "image_urls": image_urls,
+            "baseline": draft_baseline(copied), "image_urls": image_urls,
         })
         commit_started = True
         outcome = execute_mutation(plan)

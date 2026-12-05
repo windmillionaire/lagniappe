@@ -24,12 +24,22 @@ def load_deployment_settings(*, config: Config | None = None) -> dict[str, objec
         key: getattr(config, key, value)
         for key, value in DEFAULT_DEPLOYMENT_SETTINGS.items()
     }
+    if getattr(config, "DEPLOY_MIN_INSTANCES", None) is None:
+        legacy_min = getattr(config, "DEPLOY_MIN_IDLE_INSTANCES", None)
+        if legacy_min is not None:
+            defaults["DEPLOY_MIN_INSTANCES"] = legacy_min
     entity = site_database.deployment()
     if entity:
+        live = dict(entity)
+        if (
+            "DEPLOY_MIN_INSTANCES" not in live
+            and "DEPLOY_MIN_IDLE_INSTANCES" in live
+        ):
+            live["DEPLOY_MIN_INSTANCES"] = live["DEPLOY_MIN_IDLE_INSTANCES"]
         defaults.update(
             {
                 key: value
-                for key, value in dict(entity).items()
+                for key, value in live.items()
                 if key in DEFAULT_DEPLOYMENT_SETTINGS
             }
         )

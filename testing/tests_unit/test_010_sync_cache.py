@@ -14,6 +14,7 @@ class _DocumentPipeline:
         self.redis = redis
         self.key = None
         self.pending = None
+        self.queued = []
 
     def __enter__(self):
         return self
@@ -36,7 +37,58 @@ class _DocumentPipeline:
         assert key == self.key
         self.pending = (key, value, ex)
 
+    def getex(self, key, *, ex):
+        self.queued.append(("getex", key, ex))
+
+    def sadd(self, key, value):
+        self.queued.append(("sadd", key, value))
+
+    def expire(self, key, seconds):
+        self.queued.append(("expire", key, seconds))
+
+    def hset(self, key, field, value):
+        self.queued.append(("hset", key, field, value))
+
+    def hexpire(self, key, seconds, field):
+        self.queued.append(("hexpire", key, seconds, field))
+
+    def smembers(self, key):
+        self.queued.append(("smembers", key))
+
     def execute(self):
+        self.redis.pipeline_executions += 1
+        if self.queued:
+            results = []
+            for command in self.queued:
+                name = command[0]
+                if name == "getex":
+                    _, key, ex = command
+                    results.append(self.redis.getex(key, ex=ex))
+                elif name == "sadd":
+                    _, key, value = command
+                    members = self.redis.sets_by_key.setdefault(key, set())
+                    raw = value.encode("utf-8") if isinstance(value, str) else value
+                    members.add(raw)
+                    results.append(1)
+                elif name == "expire":
+                    _, key, seconds = command
+                    self.redis.expirations[key] = seconds
+                    results.append(True)
+                elif name == "hset":
+                    _, key, field, value = command
+                    mapping = self.redis.hashes.setdefault(key, {})
+                    mapping[field] = (
+                        value.encode("utf-8") if isinstance(value, str) else value
+                    )
+                    results.append(1)
+                elif name == "hexpire":
+                    _, key, seconds, field = command
+                    self.redis.field_expirations[(key, field)] = seconds
+                    results.append([1])
+                elif name == "smembers":
+                    _, key = command
+                    results.append(set(self.redis.sets_by_key.get(key, set())))
+            return results
         if (
             self.redis.conflict_state is not None
             and not self.redis.conflict_injected
@@ -61,13 +113,24 @@ class _DocumentRedis:
         self.conflict_injected = False
         self.conflict_state = None
         self.expirations = {}
+        self.field_expirations = {}
         self.getex_calls = []
+        self.hashes = {}
+        self.hmget_calls = []
+        self.pipeline_executions = 0
         self.sets = []
+        self.sets_by_key = {}
         self.values = {}
         self.watched = []
 
     def pipeline(self):
         return _DocumentPipeline(self)
+
+    def hmget(self, key, fields):
+        fields = list(fields)
+        self.hmget_calls.append((key, fields))
+        mapping = self.hashes.get(key, {})
+        return [mapping.get(field) for field in fields]
 
     def getex(self, key, *, ex):
         self.getex_calls.append((key, ex))
@@ -419,8 +482,9 @@ def document_state(monkeypatch):
     )
     monkeypatch.setattr(
         documents,
-        "_register_presence",
-        lambda *_args: (
+        "_poll_state_and_presence",
+        lambda _sync_id, _seed, _client_id, _user: (
+            state,
             [{"client_id": "client-1", "hash": "user-1"}],
             "presence-1",
         ),
@@ -640,3 +704,115 @@ def test_revisioned_presence_close_removes_client(monkeypatch):
         ("srem", documents.Sync.PRESENCE.key("project:document"), "client-1"),
         ("hdel", documents.Sync.CLIENTS.value, "client-1"),
     ]
+
+
+@pytest.mark.unit
+def test_warm_solo_document_poll_uses_single_pipeline_and_no_hmget(monkeypatch):
+    redis = _DocumentRedis()
+    state = documents._new_state(
+        {"ydoc": "snapshot-0", "fingerprint": "fingerprint-0"}
+    )
+    document_key = documents.Sync.DOCUMENTS.key("page:document")
+    redis.values[document_key] = json.dumps(state)
+    monkeypatch.setattr(documents.cache, "_redis", redis)
+    seed = Mock(side_effect=AssertionError("Warm poll must not load Storage."))
+
+    solo = documents.poll_document(
+        "page:document",
+        seed=seed,
+        client_id="client-1",
+        user={"hash": "user-1", "name": "Alice"},
+        generation=state["generation"],
+        revision=0,
+    )
+
+    assert redis.pipeline_executions == 1
+    assert redis.hmget_calls == []
+    assert solo["users"] == [{"client_id": "client-1", "hash": "user-1", "name": "Alice"}]
+    seed.assert_not_called()
+
+    # Add a second collaborator and confirm hmget fetches only other_ids.
+    presence_key = documents.Sync.PRESENCE.key("page:document")
+    redis.sets_by_key[presence_key].add(b"client-2")
+    redis.hashes[documents.Sync.CLIENTS.value]["client-2"] = json.dumps(
+        {"client_id": "client-2", "hash": "user-2", "name": "Bob"},
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
+
+    collab = documents.poll_document(
+        "page:document",
+        seed=seed,
+        client_id="client-1",
+        user={"hash": "user-1", "name": "Alice"},
+        generation=state["generation"],
+        revision=0,
+        presence_digest=solo["presence_digest"],
+    )
+
+    assert redis.pipeline_executions == 2
+    assert redis.hmget_calls == [(documents.Sync.CLIENTS.value, ["client-2"])]
+    assert collab["users"] == [
+        {"client_id": "client-1", "hash": "user-1", "name": "Alice"},
+        {"client_id": "client-2", "hash": "user-2", "name": "Bob"},
+    ]
+    assert collab["presence_digest"] != solo["presence_digest"]
+
+
+@pytest.mark.unit
+def test_apply_document_update_lazy_seed_and_reconciliation(monkeypatch):
+    from lagniappe.core.tools import document_crdt as crdt
+
+    redis = _DocumentRedis()
+    monkeypatch.setattr(documents.cache, "_redis", redis)
+    baseline, _ = crdt.append_fragment(None, "<p>Base</p>", "initial")
+    document_key = documents.Sync.DOCUMENTS.key("page:document")
+    initial = documents._new_state({"ydoc": baseline, "fingerprint": "fp-1"})
+    redis.values[document_key] = json.dumps(initial)
+
+    live = crdt.load_document(baseline)
+    live["default"].children[0].children[0].insert(4, " draft")
+    delta_update = crdt.encode_document(live)
+
+    seed = Mock(side_effect=AssertionError("Matching fingerprint must not load Storage."))
+    ack = documents.apply_document_update(
+        "page:document",
+        seed=seed,
+        generation=initial["generation"],
+        revision=0,
+        update=delta_update,
+        reconcile=True,
+        durable_fingerprint="fp-1",
+    )
+
+    assert ack["generation"] == initial["generation"]
+    assert ack["revision"] == 1
+    assert ack["fingerprint"] == "fp-1"
+    assert redis.getex_calls == []
+    seed.assert_not_called()
+
+    # Durable fingerprint changed out-of-band: reconcile once even across WatchError retry.
+    appended, _ = crdt.append_fragment(baseline, "<p>Appended</p>", "append")
+    redis.conflict_state = documents._decode(redis.values[document_key])
+    reconcile_seed = Mock(return_value={"ydoc": appended, "fingerprint": "fp-2"})
+    reconciled_ack = documents.apply_document_update(
+        "page:document",
+        seed=reconcile_seed,
+        generation=initial["generation"],
+        revision=1,
+        update=delta_update,
+        ydoc=baseline,
+        reconcile=True,
+        durable_fingerprint="fp-2",
+    )
+
+    reconcile_seed.assert_called_once_with()
+    assert reconciled_ack["generation"] != initial["generation"]
+    assert reconciled_ack["fingerprint"] == "fp-2"
+    assert reconciled_ack["checkpoint_accepted"] is False
+    stored = documents._decode(redis.values[document_key])
+    assert (
+        str(crdt.load_document(stored["ydoc"])["default"])
+        == "<paragraph>Base draft</paragraph><paragraph>Appended</paragraph>"
+    )
+    assert len(stored["updates"]) == 1

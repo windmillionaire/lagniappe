@@ -4,8 +4,10 @@ import type { PageTaskDelta } from "../../widgets/pageTaskList.ts";
 import ViewComponent from "./component.ts";
 
 const ISOLATED_TASK_ACTIONS = new Set(["TaskMove", "TaskCombine"]);
+const TASK_SAVED_NOTICE_MS = 1800;
 
 export class Task extends ViewComponent {
+	declare _savedNoticeTimer?: ReturnType<typeof setTimeout> | null;
 	async activate(show?: string | null) {
 		const existingCombine =
 			show === "TaskCombine" ? this.widgets.TaskCombine : null;
@@ -131,19 +133,59 @@ export class Task extends ViewComponent {
 		}
 
 		if (update) {
+			const formOpen = this.elt.dataset.open === "TaskForm";
 			// The server's closed-row default must not flash during preparation.
 			Object.assign(this.elt.dataset, {
 				...update.dataset,
 				open: this.elt.dataset.open,
 			});
 			this._replaceNav(update);
+			this._syncSavedNotice(formOpen);
 			this._removeMissingWidgets(update);
 		}
 
 		await super.updated(response);
 	}
 
+	_clearSavedNoticeTimer() {
+		if (this._savedNoticeTimer != null) {
+			clearTimeout(this._savedNoticeTimer);
+			this._savedNoticeTimer = null;
+		}
+	}
+
+	_syncSavedNotice(formOpen: boolean) {
+		this._clearSavedNoticeTimer();
+		const saveToggle = this.elt.querySelector?.<HTMLElement>(
+			"[data-role='save-toggle']",
+		);
+		if (saveToggle?.dataset.saved !== "true") return;
+		if (formOpen) {
+			saveToggle.dataset.visible = "false";
+			return;
+		}
+		this._savedNoticeTimer = setTimeout(() => {
+			this._savedNoticeTimer = null;
+			if (this._destroyed) return;
+			const current = this.elt.querySelector?.<HTMLElement>(
+				"[data-role='save-toggle']",
+			);
+			if (
+				current?.dataset.saved === "true" &&
+				current.getAttribute("aria-busy") !== "true"
+			) {
+				current.dataset.visible = "false";
+			}
+		}, TASK_SAVED_NOTICE_MS);
+	}
+
+	destroy() {
+		this._clearSavedNoticeTimer();
+		super.destroy();
+	}
+
 	_replaceNav(update: HTMLElement) {
+		this._clearSavedNoticeTimer();
 		const elt = update.querySelector("[lp-nav]");
 		const target = this.nav?.element;
 		if (!elt || !target) return;

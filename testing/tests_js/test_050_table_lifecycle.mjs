@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import esmock from "esmock";
-import { createBrowser, useClock } from "../utility/js/environment.mjs";
+import {
+	createBrowser,
+	mockFetch,
+	useClock,
+} from "../utility/js/environment.mjs";
 
 function deferred() {
 	let resolve;
@@ -494,7 +498,7 @@ test("test_table_editor_destroy_releases_fields_listeners_and_pending_work", asy
 	assert.equal(table.target.querySelector("input"), null);
 	assert.deepEqual(
 		remove.mock.calls.map(({ arguments: args }) => args[0]).sort(),
-		["change", "click", "keydown"],
+		["change", "click", "deactivate", "keydown"],
 	);
 	for (const field of fields) assert.equal(field.destroy.mock.callCount(), 1);
 	await editor.init();
@@ -563,6 +567,7 @@ test("test_table_sorting_destroy_removes_controls_and_rejects_queued_toggles", a
 		},
 	);
 	for (const mobile of [false, true]) {
+		sessionStorage.clear();
 		document.body.innerHTML =
 			'<main><table><thead><tr><th data-column="name" data-ordering="lexical">' +
 			'<button data-toggle="filter">Sort</button></th></tr><tr data-widget="TableSorting"></tr></thead>' +
@@ -591,7 +596,11 @@ test("test_table_sorting_destroy_removes_controls_and_rejects_queued_toggles", a
 			sorts: { name: { value: "asc" } },
 		});
 		sessionStorage.setItem("sorts-sort-test", saved);
-		assert.equal(document.querySelectorAll("[data-sorts]").length, 1);
+		assert.equal(
+			document.querySelectorAll("[data-sorts]").length,
+			0,
+			"does not eagerly build hidden sort bars before toggle or saved restore",
+		);
 		view.elt.dispatchEvent(
 			new CustomEvent("toggle-column-filter", { detail: { column: "name" } }),
 		);
@@ -678,6 +687,15 @@ test("test_table_sorting_date_and_time_labels_and_mobile_status_states", async (
 		(elt) => elt.textContent.trim(),
 	);
 	assert.deepEqual(modLabels, ["None", "Oldest → Newest", "Newest → Oldest"]);
+	assert.equal(
+		document.querySelector('#mobile-controls [data-sorts="start_time"]'),
+		null,
+	);
+	view.elt.dispatchEvent(
+		new CustomEvent("toggle-column-filter", {
+			detail: { column: "start_time" },
+		}),
+	);
 
 	const timeLabels = Array.from(
 		document.querySelectorAll(
@@ -925,5 +943,287 @@ test("test_toggle_reopens_mobile_controls_when_dom_target_is_hidden", async (t) 
 		assert.equal(mobileControls.dataset.visible, "true");
 	} finally {
 		view.destroy();
+	}
+});
+
+test("test_index_table_apply_filtered_rows_initializes_sorting_lazily", async (t) => {
+	createBrowser(t, {
+		html: '<div lp-view><table id="project-tasks-table" data-kind="task"><thead><tr><th data-column="name">Name</th></tr></thead><tbody></tbody></table></div>',
+	});
+	const { IndexTable } = await import(
+		"../../src/script/widgets/tables/indexTable.ts"
+	);
+	const tbody = document.querySelector("tbody");
+	const tableEl = document.querySelector("#project-tasks-table");
+	const sortingEvents = [];
+	const sortingWidget = {
+		initialized: false,
+		async init() {
+			this.initialized = true;
+			sortingEvents.push("init");
+		},
+		refreshRows() {
+			sortingEvents.push("refreshRows");
+		},
+	};
+	const component = {
+		name: "table",
+		elt: tableEl,
+		widgets: {},
+		async loadWidget(name) {
+			assert.equal(name, "TableSorting");
+			sortingEvents.push("loadWidget");
+			this.widgets.TableSorting = sortingWidget;
+			return sortingWidget;
+		},
+		async load() {},
+	};
+	const indexTable = new IndexTable({
+		target: tbody,
+		component,
+		view: { elt: document.querySelector("[lp-view]"), addFlash() {} },
+	});
+	try {
+		const doc1 = new DOMParser().parseFromString(
+			'<table><tbody><tr lp-entity data-key="t1"><td data-column="name">One</td></tr></tbody></table>',
+			"text/html",
+		);
+		assert.equal(indexTable.applyFilteredRows(doc1), 1);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		assert.deepEqual(sortingEvents, ["loadWidget", "init"]);
+
+		const doc2 = new DOMParser().parseFromString(
+			'<table><tbody><tr lp-entity data-key="t2"><td data-column="name">Two</td></tr></tbody></table>',
+			"text/html",
+		);
+		assert.equal(indexTable.applyFilteredRows(doc2), 1);
+		assert.deepEqual(sortingEvents, ["loadWidget", "init", "refreshRows"]);
+	} finally {
+		indexTable.destroy();
+	}
+});
+
+test("test_table_sorting_lazy_categorical_toggles_and_targeted_cell_update", async (t) => {
+	createBrowser(t);
+	const { TableSorting } = await esmock.strict(
+		"../../src/script/widgets/tables/sorting.ts",
+		{
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (commit) => {
+					commit();
+					return Promise.resolve();
+				},
+			},
+		},
+	);
+	document.body.innerHTML =
+		"<main><table><thead><tr>" +
+		'<th data-column="completed" data-ordering="boolean"><span data-role="title">Completed</span><button data-toggle="filter">Sort</button></th>' +
+		'<th data-column="tags" data-ordering="categorical"><span data-role="title">Tags</span><button data-toggle="filter">Sort</button></th>' +
+		'<th data-column="empty_tags" data-ordering="categorical"><span data-role="title">Empty</span><button data-toggle="filter">Sort</button></th>' +
+		'</tr><tr data-widget="TableSorting"></tr></thead><tbody>' +
+		'<tr data-key="a"><td data-column="completed" data-sort-value="false">No</td><td data-column="tags" data-sort-value=\'{"ops":"Ops"}\'>Ops</td><td data-column="empty_tags" data-sort-value="{}"></td></tr>' +
+		'<tr data-key="b"><td data-column="completed" data-sort-value="true">Yes</td><td data-column="tags" data-sort-value="{}"></td><td data-column="empty_tags" data-sort-value="{}"></td></tr>' +
+		"</tbody></table></main>";
+	const view = {
+		elt: document.querySelector("main"),
+		hash: "lazy-sort",
+		mobile: false,
+	};
+	const component = {
+		elt: document.querySelector("table"),
+		preload: () => [],
+		render() {},
+	};
+	const sorting = new TableSorting({
+		view,
+		component,
+		target: document.querySelector("[data-widget='TableSorting']"),
+	});
+	sorting.init();
+	try {
+		// Toggles reflect empty vs non-empty categorical columns without building DOM.
+		assert.equal(document.querySelectorAll("[data-sorts]").length, 0);
+		assert.equal(
+			document.querySelector("th[data-column='tags'] button").dataset.visible,
+			"true",
+		);
+		assert.equal(
+			document.querySelector("th[data-column='empty_tags'] button").dataset
+				.visible,
+			"false",
+		);
+
+		// Open completed sort and filter to completed=true.
+		view.elt.dispatchEvent(
+			new CustomEvent("toggle-column-filter", {
+				detail: { column: "completed" },
+			}),
+		);
+		const completedContainer = document.querySelector(
+			"[data-sorts='completed']",
+		);
+		assert.ok(completedContainer);
+		const trueRadio = completedContainer.querySelector("input[value='true']");
+		trueRadio.checked = true;
+		trueRadio.dispatchEvent(new Event("change", { bubbles: true }));
+		assert.equal(
+			document.querySelector("tr[data-key='a']").dataset.visible,
+			"false",
+		);
+		assert.equal(
+			document.querySelector("tr[data-key='b']").dataset.visible,
+			"true",
+		);
+
+		// Targeted updateCell re-evaluates completed without replacing the container DOM.
+		const cellA = document.querySelector(
+			"tr[data-key='a'] td[data-column='completed']",
+		);
+		cellA.dataset.sortValue = "true";
+		sorting.updateCell(cellA);
+		assert.equal(
+			document.querySelector("[data-sorts='completed']"),
+			completedContainer,
+			"updateCell preserves sort container instead of rebuilding all columns",
+		);
+		assert.equal(
+			document.querySelector("tr[data-key='a']").dataset.visible,
+			"true",
+		);
+	} finally {
+		sorting.destroy();
+	}
+});
+
+test("test_index_table_clear_restores_detached_snapshot_in_zero_rtts_and_invalidates_on_dirty", async (t) => {
+	createBrowser(t);
+	const hadDocument = "Document" in globalThis;
+	const prevDocument = globalThis.Document;
+	globalThis.Document = window.Document;
+	t.after(() => {
+		if (hadDocument) globalThis.Document = prevDocument;
+		else delete globalThis.Document;
+	});
+	const getCalls = [];
+	mockFetch(t, ({ url }) => {
+		getCalls.push(url.pathname);
+		return new Response(
+			'<table><tbody><tr lp-entity data-key="r-fresh"><td>Fresh</td></tr></tbody></table>',
+			{
+				status: 200,
+				headers: { "content-type": "text/html" },
+			},
+		);
+	});
+	const { IndexTable } = await import(
+		"../../src/script/widgets/tables/indexTable.ts"
+	);
+
+	document.body.innerHTML =
+		'<main lp-view data-fingerprint="fp-1" data-collection-revision="rev-1">' +
+		'<span data-role="table-row-count" data-for="table"></span>' +
+		'<table id="table" data-kind="page"><thead><tr><th>Name</th></tr></thead>' +
+		'<tbody data-route="/categories/c1/rows" loaded="">' +
+		'<tr lp-entity data-key="p1"><td>Alpha 1</td></tr>' +
+		'<tr lp-entity data-key="p2"><td>Beta 2</td></tr>' +
+		'<tr lp-entity data-key="p3"><td>Beta 3</td></tr>' +
+		"</tbody></table></main>";
+
+	const viewElt = document.querySelector("[lp-view]");
+	const tableEl = document.querySelector("#table");
+	const tbody = tableEl.querySelector("tbody");
+	let sortRefreshes = 0;
+	let checkboxRefreshes = 0;
+	const sortingWidget = {
+		initialized: true,
+		refreshRows() {
+			sortRefreshes += 1;
+		},
+	};
+	const editorWidget = {
+		releaseRows() {},
+		async refreshCheckboxes() {
+			checkboxRefreshes += 1;
+		},
+	};
+	const component = {
+		name: "table",
+		elt: tableEl,
+		widgets: { TableSorting: sortingWidget, TableEditor: editorWidget },
+		async loadWidget() {
+			return sortingWidget;
+		},
+		async load() {},
+	};
+	const indexTable = new IndexTable({
+		target: tbody,
+		component,
+		view: { elt: viewElt, addFlash() {} },
+	});
+
+	const makeFiltered1 = () =>
+		new DOMParser().parseFromString(
+			'<table><tbody><tr lp-entity data-key="p1"><td>Alpha 1</td></tr></tbody></table>',
+			"text/html",
+		);
+	const makeFiltered2 = () =>
+		new DOMParser().parseFromString(
+			'<table><tbody><tr data-role="empty"><td>No matching pages</td></tr></tbody></table>',
+			"text/html",
+		);
+
+	try {
+		const originalFirstRow = tbody.querySelector("tr[data-key='p1']");
+
+		// 1. Apply filter 1, then filter 2 (stacked); Clear restores exact detached rows in 0 RTTs.
+		assert.equal(indexTable.applyFilteredRows(makeFiltered1()), 1);
+		assert.equal(indexTable.applyFilteredRows(makeFiltered2()), 0);
+
+		const sortBefore = sortRefreshes;
+		const cbBefore = checkboxRefreshes;
+		await indexTable.clearFilteredRows();
+		assert.deepEqual(getCalls, []);
+		assert.equal(tbody.querySelectorAll("tr[lp-entity]").length, 3);
+		assert.equal(tbody.querySelector("tr[data-key='p1']"), originalFirstRow);
+		assert.equal(tbody.hasAttribute("loaded"), true);
+		assert.equal(sortRefreshes, sortBefore + 1);
+		assert.equal(checkboxRefreshes, cbBefore + 1);
+
+		// 2. Poll revision change while filtered invalidates snapshot -> Clear reloads from server.
+		assert.equal(indexTable.applyFilteredRows(makeFiltered1()), 1);
+		viewElt.dataset.fingerprint = "fp-2";
+		await indexTable.clearFilteredRows();
+		assert.deepEqual(getCalls, ["/categories/c1/rows"]);
+		assert.deepEqual(
+			Array.from(tbody.querySelectorAll("tr[lp-entity]"), (r) => r.dataset.key),
+			["r-fresh"],
+		);
+
+		// 3. Local mutation invalidation while filtered forces server reload on Clear.
+		getCalls.length = 0;
+		assert.equal(indexTable.applyFilteredRows(makeFiltered1()), 1);
+		indexTable.invalidateUnfilteredSnapshot();
+		await indexTable.clearFilteredRows();
+		assert.deepEqual(getCalls, ["/categories/c1/rows"]);
+
+		// 4. Collection refresh check (refreshDescriptor) while filtered invalidates snapshot.
+		getCalls.length = 0;
+		assert.equal(indexTable.applyFilteredRows(makeFiltered1()), 1);
+		assert.equal(indexTable.refreshDescriptor(), null);
+		await indexTable.clearFilteredRows();
+		assert.deepEqual(getCalls, ["/categories/c1/rows"]);
+
+		// 5. Partially loaded unfiltered table (has tr[lp-load]) never captures a snapshot.
+		getCalls.length = 0;
+		const loadMore = document.createElement("tr");
+		loadMore.setAttribute("lp-load", "");
+		tbody.append(loadMore);
+		assert.equal(indexTable.applyFilteredRows(makeFiltered1()), 1);
+		await indexTable.clearFilteredRows();
+		assert.deepEqual(getCalls, ["/categories/c1/rows"]);
+	} finally {
+		indexTable.destroy();
+		assert.equal(indexTable._unfilteredSnapshot, null);
 	}
 });

@@ -1,5 +1,5 @@
 """Kind-specific save planners."""
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, cast
 
 from lagniappe.core.tools.forms.definitions import validate_completion_write
@@ -90,9 +90,16 @@ class TaskMutation(StandardMutation["Task"]):
         reason: str,
         depends_on: Iterable[Entity] = (),
     ) -> None:
-
-        persisted = builder.registry.fetch_one(entity.key, request=Fetch.root())
-        validate_completion_write(entity, persisted.db if persisted is not None else None)
+        sentinel = object()
+        staged = getattr(entity, "_completion_persisted_row", sentinel)
+        if staged is not sentinel:
+            delattr(entity, "_completion_persisted_row")
+            persisted_db = cast("Mapping[str, object] | None", staged)
+        else:
+            persisted = builder.registry.fetch_one(entity.key, request=Fetch.root())
+            persisted_db = persisted.db if persisted is not None else None
+        entity._mutation_persisted_row = persisted_db
+        validate_completion_write(entity, persisted_db)
         super().plan_save(
             entity,
             builder,
@@ -180,7 +187,7 @@ class FormMutation(StandardMutation["Form"]):
             if owner.entity_kind in {"category", "project"}
         }))
         for owner in owners:
-            builder.touch(owner, reason="form-user-invalidation")
+            builder.touch(owner, refresh_cache=True, reason="form-user-invalidation")
 
 
 class FileMutation(StandardMutation["File"]):
@@ -287,8 +294,7 @@ class NoteMutation(StandardMutation["Note"]):
         )
         for owner in cast("tuple[Entity | None, Entity | None]", (entity.parent, entity.user)):
             if owner:
-                builder.touch(owner, refresh_cache=False, reason="note-list-owner")
-                builder.cache_invalidate(owner, reason="note-list-owner")
+                builder.touch(owner, reason="note-list-owner")
 
 
 class NotificationMutation(StandardMutation["Notification"]):

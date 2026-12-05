@@ -664,7 +664,9 @@ def test_trusted_client_enforces_fixed_host_bounds_deadline_and_closure(monkeypa
         )
     ]
     assert session.trust_env is False
-    assert response.closed and session.closed
+    assert response.closed and not session.closed
+    client.clear_trusted_sessions()
+    assert session.closed
 
     sessions = []
 
@@ -737,6 +739,7 @@ def test_trusted_client_enforces_fixed_host_bounds_deadline_and_closure(monkeypa
 
 
 def test_trusted_client_media_acceptance_checks_every_pattern(monkeypatch):
+    client.clear_trusted_sessions()
     class WildcardFirstMediaTypes(frozenset):
         def __iter__(self):
             return iter(("application/*+json", "application/json"))
@@ -763,10 +766,13 @@ def test_trusted_client_media_acceptance_checks_every_pattern(monkeypatch):
 
     assert result.status is OutboundStatus.OK
     assert result.media_type == "application/json"
-    assert response.closed and session.closed
+    assert response.closed and not session.closed
+    client.clear_trusted_sessions()
+    assert session.closed
 
 
 def test_trusted_client_retries_only_explicit_method_and_status(monkeypatch):
+    client.clear_trusted_sessions()
     first = FakeResponse(503, {"Content-Type": "application/json"})
     second = FakeResponse(
         headers={"Content-Type": "application/problem+json"},
@@ -793,7 +799,8 @@ def test_trusted_client_retries_only_explicit_method_and_status(monkeypatch):
 
     assert result.status is OutboundStatus.OK
     assert first.closed and second.closed
-    assert all(session.closed for session in created)
+    assert created[0].closed and not created[1].closed
+    client.clear_trusted_sessions()
 
     post_response = FakeResponse(503, {"Content-Type": "application/json"})
     post_session = FakeSession([post_response])
@@ -822,3 +829,100 @@ def test_trusted_client_retries_only_explicit_method_and_status(monkeypatch):
     assert not sessions
     assert all(len(session.calls) == 1 and session.closed for session in created)
     assert all(response.closed for response in failures)
+
+
+def test_trusted_client_reuses_cookieless_keepalive_session_recycles_stale_and_expires_idle(
+    monkeypatch,
+):
+    from http.client import RemoteDisconnected
+    from urllib3.exceptions import ProtocolError
+
+    client.clear_trusted_sessions()
+    policy = TrustedProviderPolicy(
+        name="places_autocomplete",
+        host="places.googleapis.com",
+        accepted_media_types=frozenset({"application/json"}),
+        max_bytes=1024,
+        connect_timeout=2,
+        read_timeout=4,
+        deadline=6,
+    )
+
+    # Verify real session factory disables cookies and env proxies.
+    real_session = client._new_trusted_session(policy)
+    try:
+        assert real_session.trust_env is False
+        assert real_session.cookies.get_policy().allowed_domains() == ()
+    finally:
+        real_session.close()
+
+    now = [100.0]
+    monkeypatch.setattr(client.time, "monotonic", lambda: now[0])
+
+    stale_error = requests.exceptions.ConnectionError(
+        ProtocolError("Connection aborted.", RemoteDisconnected("Remote end closed"))
+    )
+    first_session = FakeSession(
+        [
+            FakeResponse(headers={"Content-Type": "application/json"}, chunks=[b'{"a":1}']),
+            FakeResponse(headers={"Content-Type": "application/json"}, chunks=[b'{"a":2}']),
+            stale_error,
+        ]
+    )
+    second_session = FakeSession(
+        [
+            FakeResponse(headers={"Content-Type": "application/json"}, chunks=[b'{"a":3}']),
+        ]
+    )
+    third_session = FakeSession(
+        [
+            FakeResponse(headers={"Content-Type": "application/json"}, chunks=[b'{"a":4}']),
+        ]
+    )
+    fourth_session = FakeSession([stale_error])
+    pool = deque([first_session, second_session, third_session, fourth_session])
+    created: list[FakeSession] = []
+
+    def make_session():
+        sess = pool.popleft()
+        created.append(sess)
+        return sess
+
+    monkeypatch.setattr(client.requests, "Session", make_session)
+
+    try:
+        # Two sequential calls reuse one session.
+        r1 = request_trusted_content("POST", "v1/places:autocomplete", policy)
+        now[0] += 1.0
+        r2 = request_trusted_content("POST", "v1/places:autocomplete", policy)
+        assert r1.ok and r1.body == b'{"a":1}'
+        assert r2.ok and r2.body == b'{"a":2}'
+        assert created == [first_session]
+        assert len(first_session.calls) == 2
+        assert not first_session.closed
+
+        # Stale keep-alive disconnect on reused socket closes old session and retries once.
+        now[0] += 2.0
+        r3 = request_trusted_content("POST", "v1/places:autocomplete", policy)
+        assert r3.ok and r3.body == b'{"a":3}'
+        assert first_session.closed
+        assert created == [first_session, second_session]
+        assert not second_session.closed
+
+        # Idle gap past 45s proactively replaces the cached session before sending.
+        now[0] += 50.0
+        r4 = request_trusted_content("POST", "v1/places:autocomplete", policy)
+        assert r4.ok and r4.body == b'{"a":4}'
+        assert second_session.closed
+        assert created == [first_session, second_session, third_session]
+        assert not third_session.closed
+
+        # A disconnect on a brand-new (non-reused) session does NOT retry when attempts=1.
+        client.clear_trusted_sessions()
+        assert third_session.closed
+        r5 = request_trusted_content("POST", "v1/places:autocomplete", policy)
+        assert r5.status is OutboundStatus.HTTP_ERROR
+        assert fourth_session.closed
+        assert len(fourth_session.calls) == 1
+    finally:
+        client.clear_trusted_sessions()

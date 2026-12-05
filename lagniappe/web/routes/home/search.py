@@ -252,14 +252,15 @@ def search_page() -> ResponseReturnValue:
 
     page = int(request.args.get("page", 0))
     kinds = request.values.getlist("kind")
-    results, total = _search_page_results(q, page, kinds)
-    pagination = _search_page_pagination(page, results, total)
-    facet_counts = cache.search_facet_counts(
+    results, total, facet_counts = cache.search_with_facets(
         q,
         current_user.properties.restrictions.search,
         current_user.properties.restrictions.belongs_to,
+        kinds=kinds,
+        page=page + 1,
         include_help=True,
     )
+    pagination = _search_page_pagination(page, results, total)
     unfiltered_total = sum(facet_counts.values()) if kinds else total
     if not kinds and total < sum(facet_counts.values()):
         unfiltered_total = total
@@ -270,17 +271,6 @@ def search_page() -> ResponseReturnValue:
         pagination,
         facet_counts=facet_counts,
         unfiltered_total=unfiltered_total,
-    )
-
-
-def _search_page_results(q, page, kinds):
-    return cache.search(
-        q,
-        current_user.properties.restrictions.search,
-        current_user.properties.restrictions.belongs_to,
-        kinds=kinds,
-        page=page + 1,
-        include_help=True,
     )
 
 

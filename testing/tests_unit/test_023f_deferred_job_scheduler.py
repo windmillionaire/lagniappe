@@ -277,6 +277,34 @@ def test_scheduler_sync_serializes_state_changes_and_converges_latest_generation
     ]
 
 
+def test_scheduler_sync_skips_redundant_release_after_convergence(
+    scheduler_database, monkeypatch
+):
+    now = datetime(2026, 8, 5, tzinfo=UTC)
+    deferred_database.repair_deferred_job_scheduler_control([], 0, now)
+    config = SimpleNamespace(
+        production=True,
+        GOOGLE_CLOUD_PROJECT="project-one",
+        RESOURCE_REGION="us-central1",
+    )
+    monkeypatch.setattr(
+        deferred_job_scheduler.database_deferred_jobs,
+        "release_deferred_job_scheduler_sync",
+        lambda *_args: pytest.fail("converged sync must not open an extra release transaction"),
+    )
+
+    result = deferred_job_scheduler.synchronize_deferred_job_reconciler(
+        force=True,
+        config=config,
+        session=FakeSchedulerSession("enabled"),
+        now_fn=lambda: now,
+        sleep=lambda _delay: None,
+    )
+
+    assert result["synchronized"] is True
+    assert result["reason"] == "updated"
+
+
 def test_scheduler_sync_releases_lease_after_provider_failure(scheduler_database):
     now = datetime(2026, 8, 5, tzinfo=UTC)
     deferred_database.repair_deferred_job_scheduler_control([], 0, now)

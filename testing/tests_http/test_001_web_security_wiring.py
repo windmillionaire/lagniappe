@@ -737,3 +737,367 @@ def test_page_visibility_retries_once_on_mutation_conflict_and_returns_409_when_
         response = pages_main.visibility.__wrapped__(stale_page.urlsafe_key, entity=stale_page)
         assert response.status_code == 409
         assert "Please try again" in response.get_data(as_text=True)
+
+
+def test_task_view_etag_includes_rendered_page_fingerprint(http_client, monkeypatch):
+    from datetime import UTC, datetime
+    from google.cloud.datastore import Entity, Key
+    from lagniappe.web import auth
+    from lagniappe.web.routes.tasks import main as tasks_main
+
+    actor = SimpleNamespace(
+        is_authenticated=True,
+        is_public=False,
+        fingerprint="user-v1",
+        authorization_fingerprint="perm-v1",
+        page=None,
+    )
+    page_row = Entity(key=Key("pages", "parent-page", project="offline"))
+    page_row.update(
+        type="page",
+        name="Parent",
+        hash="page1",
+        modified=datetime(2026, 1, 1, tzinfo=UTC),
+        fingerprint="page-v1",
+    )
+    page = Entities.PAGE(page_row)
+    page.allowed = lambda *_args, **_kw: True
+
+    task_row = Entity(key=Key("instances", "focus-task", project="offline"))
+    task_row.update(
+        type="task",
+        name="Task",
+        hash="task1",
+        page=page_row.key,
+        modified=datetime(2026, 1, 1, tzinfo=UTC),
+        fingerprint="task-v1",
+    )
+    task = Entities.TASK(task_row)
+    task.properties.page._value = page
+    task.allowed = lambda *_args, **_kw: True
+
+    monkeypatch.setattr(auth, "_load_request_context", lambda *_a, **_kw: (actor, task))
+    monkeypatch.setattr(auth, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(tasks_main, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(tasks_main.Entities, "fetch_one", lambda *_a, **_kw: page)
+    monkeypatch.setattr(
+        tasks_main, "_load_page_settings_relations", lambda target, **_kw: target
+    )
+    monkeypatch.setattr(
+        tasks_main.deferred_autofill,
+        "form_fingerprint",
+        lambda entity, _user: entity.fingerprint,
+    )
+    monkeypatch.setattr(
+        tasks_main,
+        "_page_view_fingerprint",
+        lambda target, _user: target.db["fingerprint"],
+    )
+    monkeypatch.setattr(
+        tasks_main.responses,
+        "page",
+        lambda target, focus_task=None: (f"page:{target.db['fingerprint']}", 200),
+    )
+
+    url = f"/tasks/{task.urlsafe_key}"
+    first = http_client.get(url)
+    assert first.status_code == 200
+    assert first.headers["Cache-Control"] == "private, no-cache"
+    etag = first.headers["ETag"]
+
+    unchanged = http_client.get(url, headers={"If-None-Match": etag})
+    assert unchanged.status_code == 304
+
+    # Updating the rendered parent page must bust the Task view ETag.
+    page.db["fingerprint"] = "page-v2"
+    updated = http_client.get(url, headers={"If-None-Match": etag})
+    assert updated.status_code == 200
+    assert updated.headers["ETag"] != etag
+
+
+def test_document_history_and_asset_redirect_caching_headers(http_client, monkeypatch):
+    from google.cloud.datastore import Entity, Key
+    from lagniappe.core.definitions.asset import FileAsset, ImageAsset
+    from lagniappe.web import auth
+    from lagniappe.web.routes.assets import editor as assets_editor
+    from lagniappe.web.routes.assets import main as assets_main
+
+    actor = SimpleNamespace(
+        is_authenticated=True,
+        is_public=False,
+        fingerprint="user-v1",
+        authorization_fingerprint="perm-v1",
+    )
+    page_row = Entity(key=Key("pages", "doc-page", project="offline"))
+    page_row.update(type="page", name="Doc", hash="docpage", fingerprint="doc-v1")
+    page = Entities.PAGE(page_row)
+    page.allowed = lambda *_args, **_kw: True
+
+    monkeypatch.setattr(auth, "_load_request_context", lambda *_a, **_kw: (actor, page))
+    monkeypatch.setattr(assets_editor, "load_route_entity", lambda entity, **_kw: entity)
+    monkeypatch.setattr(assets_main, "load_route_entity", lambda entity, **_kw: entity)
+    monkeypatch.setattr(assets_editor.database_get, "document_history", lambda _entity: [])
+
+    # Dead /document/state route is removed.
+    assert "assets.get_document_state" not in app.view_functions
+
+    # Document history list & unpinned confirmation must be no-store without ETag.
+    history_resp = http_client.get(f"/assets/{page.urlsafe_key}/document/history")
+    assert history_resp.status_code == 200
+    assert history_resp.headers["Cache-Control"] == "no-store"
+    assert "ETag" not in history_resp.headers
+
+    unpinned_resp = http_client.get(
+        f"/assets/{page.urlsafe_key}/document/history/unpinned"
+    )
+    assert unpinned_resp.status_code == 200
+    assert unpinned_resp.headers["Cache-Control"] == "no-store"
+    assert "ETag" not in unpinned_resp.headers
+
+    # Large-asset signed-URL 302 and small FileAsset must emit no-store without ETag,
+    # while small ImageAsset keeps ETag validation.
+    large_image = ImageAsset(
+        {
+            "path": "private/hero.png",
+            "visibility": "private",
+            "large": True,
+        },
+        name="hero",
+    )
+    small_image = ImageAsset(
+        {
+            "path": "private/thumb.png",
+            "visibility": "private",
+            "large": False,
+        },
+        name="thumb",
+    )
+    small_file = FileAsset(
+        {
+            "path": "private/report.pdf",
+            "visibility": "private",
+            "large": False,
+        },
+        name="report",
+    )
+    monkeypatch.setattr(small_image, "get", lambda: b"png-bytes")
+    monkeypatch.setattr(small_file, "get", lambda: b"pdf-bytes")
+    monkeypatch.setattr(
+        assets_main.database_assets,
+        "get_signed_url",
+        lambda *_a, **_kw: "https://storage.example/signed?exp=1",
+    )
+    asset_map = {"hero": large_image, "thumb": small_image, "report": small_file}
+    monkeypatch.setattr(page, "get_asset", lambda name: asset_map.get(name))
+
+    redirect_resp = http_client.get(f"/assets/{page.urlsafe_key}/hero")
+    assert redirect_resp.status_code == 302
+    assert redirect_resp.headers["Cache-Control"] == "no-store"
+    assert "ETag" not in redirect_resp.headers
+
+    file_resp = http_client.get(f"/assets/{page.urlsafe_key}/report")
+    assert file_resp.status_code == 200
+    assert file_resp.headers["Cache-Control"] == "no-store"
+    assert "ETag" not in file_resp.headers
+
+    image_resp = http_client.get(f"/assets/{page.urlsafe_key}/thumb")
+    assert image_resp.status_code == 200
+    assert image_resp.headers["Cache-Control"] == "private, no-cache"
+    assert "ETag" in image_resp.headers
+
+
+def test_remote_mcp_envelope_rate_limit_allows_shared_broker_headroom(monkeypatch):
+    from config.remote_mcp import USER_TOKEN_HEADER
+    from lagniappe.core.tools.auth import remote_mcp as remote_auth
+    from lagniappe.web.routes.api import http as api_http
+
+    actor = SimpleNamespace(is_public=False, urlsafe_key="mcp-actor")
+    recorded_limits: list[tuple[str, int, int]] = []
+
+    def fake_rate_limit(scope, _key, limit, window):
+        recorded_limits.append((scope, limit, window))
+
+    monkeypatch.setattr(api_http, "rate_limit", fake_rate_limit)
+    monkeypatch.setattr(
+        remote_auth,
+        "authenticate_envelope",
+        lambda _w, _u: (actor, {"active": True}),
+    )
+
+    resp = _open_request(
+        "GET",
+        "/api/v1",
+        headers={
+            "Authorization": "Bearer workload-jwt",
+            USER_TOKEN_HEADER: "lgmo_a_" + "x" * 43,
+        },
+    )
+    assert resp.status_code == 200
+    assert recorded_limits == [
+        ("remote-mcp-envelope", *api_http.REMOTE_MCP_ENVELOPE_RATE_LIMIT),
+        ("agent-api-general", *api_http.GENERAL_RATE_LIMIT),
+    ]
+    assert api_http.REMOTE_MCP_ENVELOPE_RATE_LIMIT[0] > api_http.GENERAL_RATE_LIMIT[0]
+
+    # Remote MCP authenticated 2xx responses emit X-Lagniappe-MCP-Metadata on
+    # non-/me routes too so warm-cache tool calls detect deployment drift.
+    from lagniappe.web.routes.api.main import remote_mcp_metadata_digest
+
+    with app.test_request_context("/api/v1"):
+        expected_digest = remote_mcp_metadata_digest()
+    digest = resp.headers.get("X-Lagniappe-MCP-Metadata")
+    assert digest == expected_digest
+    assert digest is not None and len(digest) == 64
+
+
+def test_speculation_rules_header_endpoint_and_prefetch_activity_guard(monkeypatch):
+    from flask import g
+    from lagniappe.core.tools import cache as core_cache
+    from lagniappe.core.tools.email.notifications import presence
+
+    rules_resp = _open_request("GET", "/l/speculation-rules.json")
+    assert rules_resp.status_code == 200
+    assert rules_resp.mimetype == "application/speculationrules+json"
+    assert rules_resp.headers["Cache-Control"] == "public, max-age=3600"
+    payload = rules_resp.get_json(force=True)
+    assert payload["tag"] == "workspace-nav-prefetch"
+    assert "prerender" not in payload
+    assert len(payload["prefetch"]) == 1
+    assert payload["prefetch"][0]["eagerness"] in {"conservative", "moderate"}
+    clauses = payload["prefetch"][0]["where"]["and"]
+    assert {"not": {"href_matches": "/users/logout"}} in clauses
+    assert {"not": {"href_matches": "/l/*"}} in clauses
+    assert {"not": {"selector_matches": "[download]"}} in clauses
+
+    activity_calls: list[str] = []
+    notif_reads: list[str] = []
+    monkeypatch.setattr(presence, "record_site_activity", lambda key: activity_calls.append(key))
+    monkeypatch.setattr(
+        core_cache,
+        "take_recorded_notification_state",
+        lambda key: (notif_reads.append(key), None)[1],
+    )
+
+    # Authenticated HTML GET emits Speculation-Rules and records normal activity.
+    with app.test_request_context("/pages/sample", method="GET"):
+        session["_user_id"] = "user-1"
+        session[CONFIG.LOGIN_USER_KEY] = "user-key-1"
+        html_resp = app.process_response(
+            app.make_response(("<html></html>", 200, {"Content-Type": "text/html"}))
+        )
+    assert html_resp.headers["Speculation-Rules"] == f'"/l/speculation-rules.json?v={CONFIG.BUILD_ID}"'
+    assert activity_calls == ["user-key-1"]
+    assert notif_reads == ["user-key-1"]
+
+    # Sec-Purpose: prefetch skips both site activity and notification-state consumption.
+    activity_calls.clear()
+    notif_reads.clear()
+    with app.test_request_context(
+        "/pages/sample", method="GET", headers={"Sec-Purpose": "prefetch"}
+    ):
+        session["_user_id"] = "user-1"
+        session[CONFIG.LOGIN_USER_KEY] = "user-key-1"
+        prefetch_resp = app.process_response(
+            app.make_response(("<html></html>", 200, {"Content-Type": "text/html"}))
+        )
+    assert prefetch_resp.status_code == 200
+    assert activity_calls == []
+    assert notif_reads == []
+
+    # Anonymous HTML, NO_CACHE HTML, and JSON responses do not emit Speculation-Rules.
+    with app.test_request_context("/public", method="GET"):
+        anon_resp = app.process_response(
+            app.make_response(("<html></html>", 200, {"Content-Type": "text/html"}))
+        )
+    assert "Speculation-Rules" not in anon_resp.headers
+
+    with app.test_request_context("/pages/sample", method="GET"):
+        session["_user_id"] = "user-1"
+        session[CONFIG.LOGIN_USER_KEY] = "user-key-1"
+        g.NO_CACHE = True
+        no_cache_resp = app.process_response(
+            app.make_response(("<html></html>", 200, {"Content-Type": "text/html"}))
+        )
+    assert "Speculation-Rules" not in no_cache_resp.headers
+
+    with app.test_request_context("/l/poll", method="GET"):
+        session["_user_id"] = "user-1"
+        session[CONFIG.LOGIN_USER_KEY] = "user-key-1"
+        json_resp = app.process_response(
+            app.make_response(("{}", 200, {"Content-Type": "application/json"}))
+        )
+    assert "Speculation-Rules" not in json_resp.headers
+
+
+def test_page_tasks_fingerprint_matches_permission_etag_with_starred_state(
+    http_client, monkeypatch
+):
+    from datetime import UTC, datetime
+    from google.cloud.datastore import Entity, Key
+    from lagniappe.core.tools.polling import task_lists
+    from lagniappe.web import auth, deferred_autofill
+    from lagniappe.web.routes.pages import main as pages_main
+
+    page_row = Entity(key=Key("pages", "quiet-page", project="offline"))
+    page_row.update(
+        type="page",
+        name="Quiet Page",
+        hash="quiet1",
+        modified=datetime(2026, 1, 1, tzinfo=UTC),
+        fingerprint="page-v1",
+    )
+    page = Entities.PAGE(page_row)
+    page.allowed = lambda *_args, **_kw: True
+
+    actor = SimpleNamespace(
+        is_authenticated=True,
+        is_public=False,
+        urlsafe_key="actor-key",
+        fingerprint="user-v1",
+        authorization_fingerprint="perm-v1",
+        properties=SimpleNamespace(starred=SimpleNamespace(keys=(page.key,))),
+    )
+
+    monkeypatch.setattr(auth, "_load_request_context", lambda *_a, **_kw: (actor, page))
+    monkeypatch.setattr(task_lists, "snapshot_keys", lambda: ())
+    monkeypatch.setattr(
+        task_lists,
+        "quiet_snapshot",
+        lambda *_a, **_kw: ("cat", "proj", "page", "task", "form", "user", 40),
+    )
+    monkeypatch.setattr(
+        task_lists,
+        "quiet_fingerprint",
+        lambda *_a, **_kw: "quiet-fp-v1",
+    )
+    monkeypatch.setattr(
+        deferred_autofill,
+        "prepare_form_states",
+        lambda *_a, **_kw: None,
+    )
+    monkeypatch.setattr(
+        deferred_autofill,
+        "finish_task_list_validation",
+        lambda *_a, **_kw: None,
+    )
+    monkeypatch.setattr(
+        pages_main.responses,
+        "page_tasks",
+        lambda _page: ("<ul><li>Task</li></ul>", 200),
+    )
+    # Initial GET renders full body and attaches the starred entity ETag.
+    page._tasks = []
+    page._completed = []
+    url = f"/pages/{page.urlsafe_key}/tasks"
+    first = http_client.get(url)
+    assert first.status_code == 200
+    etag = first.headers["ETag"]
+
+    # Repeat GET with If-None-Match must hit the quiet fast path without
+    # calling prepare_form_states or querying page.tasks.
+    def forbidden_prepare(*_a, **_kw):
+        raise AssertionError("Quiet 304 fell through to prepare_form_states")
+
+    monkeypatch.setattr(deferred_autofill, "prepare_form_states", forbidden_prepare)
+    unchanged = http_client.get(url, headers={"If-None-Match": etag})
+    assert unchanged.status_code == 304

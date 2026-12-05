@@ -23,6 +23,7 @@
 		"lagniappe/web/start/styles/fonts.py",
 		"lagniappe/web/start/styles/icons.py",
 		"lagniappe/web/start/styles/styles.py",
+		"lagniappe/web/start/styles/view_preloads.py",
 		"lagniappe/web/static/login.js",
 		"lagniappe/web/static/pdf.worker.min.mjs",
 		"lagniappe/web/static/script.js",

@@ -331,9 +331,46 @@ export class DatePicker {
 		}
 	}
 
-	_renderPopover() {
+	_defaultFocusTarget(popover: HTMLElement): HTMLButtonElement | null {
+		if (this.mode === "months") {
+			return (
+				popover.querySelector<HTMLButtonElement>(
+					"button[data-month][aria-pressed='true']",
+				) || popover.querySelector<HTMLButtonElement>("button[data-month]")
+			);
+		}
+		if (this.mode === "years") {
+			return (
+				popover.querySelector<HTMLButtonElement>(
+					"button[data-year][aria-pressed='true']",
+				) || popover.querySelector<HTMLButtonElement>("button[data-year]")
+			);
+		}
+		return (
+			popover.querySelector<HTMLButtonElement>(
+				"button[data-date][aria-pressed='true']",
+			) ||
+			popover.querySelector<HTMLButtonElement>(
+				"button[data-date][data-today='true']",
+			) ||
+			popover.querySelector<HTMLButtonElement>(
+				"button[data-date]:not([data-outside='true'])",
+			)
+		);
+	}
+
+	_renderPopover(focusRole?: string) {
 		const popover = this.popover;
 		if (!popover) return;
+
+		const activeElement = document.activeElement;
+		const hadFocus =
+			activeElement instanceof HTMLElement && popover.contains(activeElement);
+		const restoreRole =
+			focusRole ??
+			(hadFocus && activeElement instanceof HTMLElement
+				? activeElement.dataset.role
+				: undefined);
 
 		const selectedIso = this.input.value || "";
 		const today = todayIsoDate();
@@ -350,6 +387,7 @@ export class DatePicker {
 		const prevBtn = document.createElement("button");
 		prevBtn.type = "button";
 		prevBtn.className = "lp-dp-nav";
+		prevBtn.dataset.role = "dp-prev";
 		prevBtn.setAttribute("aria-label", prevLabel);
 		prevBtn.title = prevLabel;
 		setIcon(prevBtn.appendChild(document.createElement("span")), "left");
@@ -376,7 +414,9 @@ export class DatePicker {
 			e.preventDefault();
 			e.stopPropagation();
 			this.mode = this.mode === "months" ? "days" : "months";
-			this._renderPopover();
+			this._renderPopover(
+				this.mode === "months" ? "dp-active" : "dp-month-btn",
+			);
 		});
 
 		const yearBtn = document.createElement("button");
@@ -393,7 +433,7 @@ export class DatePicker {
 			e.preventDefault();
 			e.stopPropagation();
 			this.mode = this.mode === "years" ? "days" : "years";
-			this._renderPopover();
+			this._renderPopover(this.mode === "years" ? "dp-active" : "dp-year-btn");
 		});
 
 		titleGroup.append(monthBtn, yearBtn);
@@ -407,6 +447,7 @@ export class DatePicker {
 		const nextBtn = document.createElement("button");
 		nextBtn.type = "button";
 		nextBtn.className = "lp-dp-nav";
+		nextBtn.dataset.role = "dp-next";
 		nextBtn.setAttribute("aria-label", nextLabel);
 		nextBtn.title = nextLabel;
 		setIcon(nextBtn.appendChild(document.createElement("span")), "right");
@@ -437,7 +478,7 @@ export class DatePicker {
 					e.stopPropagation();
 					this.viewMonth = index;
 					this.mode = "days";
-					this._renderPopover();
+					this._renderPopover("dp-active");
 				});
 				monthGrid.appendChild(btn);
 			});
@@ -459,7 +500,7 @@ export class DatePicker {
 					e.stopPropagation();
 					this.viewYear = y;
 					this.mode = "days";
-					this._renderPopover();
+					this._renderPopover("dp-active");
 				});
 				yearGrid.appendChild(btn);
 			}
@@ -555,6 +596,18 @@ export class DatePicker {
 		}
 
 		popover.replaceChildren(header, ...bodyNodes, footer);
+
+		if (hadFocus || focusRole) {
+			const target =
+				restoreRole && restoreRole !== "dp-active"
+					? popover.querySelector<HTMLButtonElement>(
+							`button[data-role='${restoreRole}']`,
+						)
+					: this._defaultFocusTarget(popover);
+			(target ?? this._defaultFocusTarget(popover))?.focus({
+				preventScroll: true,
+			});
+		}
 	}
 }
 

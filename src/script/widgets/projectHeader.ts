@@ -71,6 +71,8 @@ export function startProjectRename(view: ProjectHeaderView) {
 	const input = document.createElement("input");
 	input.type = "text";
 	input.name = "name";
+	input.autocomplete = "off";
+	input.setAttribute("data-1p-ignore", "");
 	input.value = originalName;
 	input.setAttribute("aria-label", "Project name");
 	input.className = STYLES.page.rename.input;
@@ -155,18 +157,11 @@ export function startProjectDescriptionEdit(view: ProjectHeaderView) {
 
 	const textarea = document.createElement("textarea");
 	textarea.name = "description";
-	textarea.rows = 1;
+	textarea.rows = 2;
 	textarea.value = original;
 	textarea.placeholder = "Describe this project...";
 	textarea.setAttribute("aria-label", "Project description");
 	textarea.className = STYLES.page.description.input;
-	const autoSize = () => {
-		textarea.style.height = "auto";
-		if (textarea.scrollHeight > 0) {
-			textarea.style.height = `${textarea.scrollHeight}px`;
-		}
-	};
-	textarea.addEventListener("input", autoSize);
 	form.appendChild(textarea);
 
 	const actions = document.createElement("div");
@@ -205,7 +200,6 @@ export function startProjectDescriptionEdit(view: ProjectHeaderView) {
 	actions.appendChild(buttonGroup);
 	form.appendChild(actions);
 	descEl.after(form);
-	autoSize();
 	textarea.focus({ preventScroll: true });
 	textarea.setSelectionRange(textarea.value.length, textarea.value.length);
 

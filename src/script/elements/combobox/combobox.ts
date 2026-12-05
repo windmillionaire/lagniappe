@@ -354,7 +354,9 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 
 	_hasPanelContent(panel: HTMLElement | null = this.panel) {
 		return Boolean(
-			panel?.querySelector(`[role='${this.optionRole}'], [data-role='empty']`),
+			panel?.querySelector(
+				`[role='${this.optionRole}'], [data-role='empty'], [data-role='loading']`,
+			),
 		);
 	}
 
@@ -559,7 +561,7 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 				if (this.panelOpen && this.popupRole === "menu") {
 					event.stopPropagation();
 					event.preventDefault();
-					this.deactivate();
+					this.deactivate("escape");
 					this.element.focus();
 				}
 				break;
@@ -631,36 +633,35 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 		event.preventDefault();
 	}
 
+	_isInternalTarget(target: EventTarget | null): boolean {
+		if (!(target instanceof Node)) return false;
+		if (this.element.contains(target) || this.panel?.contains(target)) {
+			return true;
+		}
+		return (
+			target instanceof Element &&
+			this.parent.contains(target) &&
+			Boolean(target.closest("[data-combobox-control]"))
+		);
+	}
+
 	elementFocusOut(event: FocusEvent) {
 		if (!this.panelOpen) return;
-		const next = event.relatedTarget;
-		if (
-			next instanceof Node &&
-			(this.element.contains(next) || this.panel?.contains(next))
-		) {
+		if (this._isInternalTarget(event.relatedTarget)) {
 			return;
 		}
 		queueMicrotask(() => {
 			if (this._destroyed || !this.panelOpen) return;
-			const active = document.activeElement;
-			if (
-				active instanceof Node &&
-				(this.element.contains(active) || this.panel?.contains(active))
-			) {
+			if (this._isInternalTarget(document.activeElement)) {
 				return;
 			}
-			this.hidePanel();
+			this.deactivate("outside-click");
 		});
 	}
 
 	_documentClick(event: MouseEvent) {
-		if (
-			this.panelOpen &&
-			event.target instanceof Node &&
-			!this.element.contains(event.target) &&
-			!this.panel?.contains(event.target)
-		) {
-			this.deactivate();
+		if (this.panelOpen && !this._isInternalTarget(event.target)) {
+			this.deactivate("outside-click");
 		}
 	}
 
@@ -672,7 +673,7 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 				this.popupRole === "menu" &&
 				(document.activeElement === this.element ||
 					this.panel?.contains(document.activeElement));
-			this.deactivate();
+			this.deactivate("escape");
 			if (restoreFocus) this.element.focus();
 		}
 	}
@@ -716,9 +717,11 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 		}
 	}
 
-	deactivate() {
+	deactivate(reason?: string) {
 		this.hidePanel();
-		this.element.dispatchEvent(new Event("deactivate", { bubbles: true }));
+		this.element.dispatchEvent(
+			new CustomEvent("deactivate", { bubbles: true, detail: { reason } }),
+		);
 	}
 
 	destroy() {

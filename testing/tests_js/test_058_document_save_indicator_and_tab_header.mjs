@@ -248,7 +248,7 @@ test("test_sync_manager_parent_touch_on_blur_does_not_stick_in_saving_state", as
 			"../../src/script/shared/offline.ts": {
 				deleteSyncRecord: async () => {},
 				deleteSyncRecords: async () => {},
-				getAllOfflineRecords: async () => ({ sync: [] }),
+				getAllSyncRecords: async () => [],
 				getSyncRecord: async () => null,
 				updateSyncRecord: async () => {},
 			},
