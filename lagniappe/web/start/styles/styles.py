@@ -37,7 +37,7 @@ STYLES = {
 		"generate": "flex grow flex-row items-center gap-3 rounded-md bg-kind-bg px-3 py-1.5 text-base font-semibold text-base-dark shadow-sm outline outline-kind-default hover:bg-kind-light/50 hover:outline-2 hover:outline-kind-dark",
 		"sections": {
 			"side": "p-1 basis-1/4 lg:sticky lg:top-20 self-start max-h-[calc(100vh-6rem)] overflow-y-auto group-data-[expanded=true]/builder:hidden",
-			"main": "basis-1/2 justify-self-center group-data-[expanded=true]/builder:basis-2/3"
+			"main": "p-1 basis-1/2 justify-self-center group-data-[expanded=true]/builder:basis-2/3"
 		},
 		"settings": {
 			"item": "group flex flex-row items-center justify-between gap-2",
@@ -134,7 +134,7 @@ STYLES = {
 		"name": {
 			"wrapper": "min-w-0",
 			"parent": "inline-block max-w-full overflow-hidden text-ellipsis align-bottom whitespace-nowrap",
-			"separator": "mx-1 text-base-medium",
+			"separator": "mx-2 text-base-medium",
 			"anchor": "min-w-0"
 		}
 	},

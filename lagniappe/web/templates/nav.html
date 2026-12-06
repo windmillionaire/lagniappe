@@ -10,8 +10,7 @@
     <span class="{{ styles.entity.name.wrapper }}">
       {%- if r.details.get("parent") -%}
         <span class="font-semibold text-kind-default {{ styles.entity.name.parent }}"
-              data-kind="{{ r.details.parent.kind }}">{{- r.details.parent.name -}}{{- name_separator() -}}</span>
-        <wbr>
+              data-kind="{{ r.details.parent.kind }}">{{- r.details.parent.name -}}{{- name_separator() -}}</span><wbr>
       {%- endif -%}
       <span class="font-semibold text-kind-default" data-kind="{{ r.kind }}">{{ r.name }}</span>
     </span>
@@ -35,8 +34,7 @@
     <span class="{{ styles.entity.name.wrapper }}">
       {%- if r.details.get("parent") -%}
         <span class="font-semibold text-kind-default {{ styles.entity.name.parent }}"
-              data-kind="{{ r.details.parent.kind }}">{{- r.details.parent.name -}}{{- name_separator() -}}</span>
-        <wbr>
+              data-kind="{{ r.details.parent.kind }}">{{- r.details.parent.name -}}{{- name_separator() -}}</span><wbr>
       {%- endif -%}
       <span class="font-medium text-kind-default" data-kind="{{ r.kind }}">{{ r.name }}</span>
     </span>

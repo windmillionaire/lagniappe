@@ -44,16 +44,14 @@
              data-kind="user"
              class="{{ styles.link.default }}">{{- page.model.name -}}</a>
           {{- name_separator() -}}
-        </span>
-        <wbr>
+        </span><wbr>
       {%- elif page.categories -%}
         <span class="{{ styles.entity.name.parent }}">
           <a href="{{ url_for('categories.index', key=page.categories[0].urlsafe_key) }}"
              data-kind="category"
              class="{{ styles.link.default }}">{{- page.categories[0].name -}}</a>
           {{- name_separator() -}}
-        </span>
-        <wbr>
+        </span><wbr>
       {%- endif -%}
       <span data-menu-anchor class="{{ styles.entity.name.anchor }}">
         {#- Prevent indentation from becoming leading inline title space. -#}
