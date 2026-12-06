@@ -500,3 +500,47 @@ def test_file_and_page_views_lazy_load_publishing_settings_on_demand(
     assert "loaded" in page_vis_body
     assert "data-preview-images=" in page_vis_body
     assert "Diagram 1" in page_vis_body
+
+
+# @template files/status/results.html::results_header
+# @style button.submit
+def test_ingress_results_delete_all_button_uses_action_button_icon_slot():
+    from bs4 import BeautifulSoup, Tag
+    from flask import render_template_string
+
+    imported_file = SimpleNamespace(
+        results=[{"entity": {"id": "page-1", "name": "Murder Party", "kind": "page"}}]
+    )
+    with flask_app.test_request_context("/files/ingress-results"):
+        html = render_template_string(
+            "{% from 'files/status/results.html' import results_header %}"
+            "{{ results_header('Importing', 'In progress', file) }}",
+            file=imported_file,
+        )
+
+    soup = BeautifulSoup(html, "html.parser")
+    button = soup.select_one('button[data-role="delete-imported"]')
+    assert isinstance(button, Tag)
+    assert button.get("data-kind") == "delete"
+    assert "action-button" in (button.get("class") or [])
+
+    direct_children = [child for child in button.children if isinstance(child, Tag)]
+    assert [child.get("data-role") for child in direct_children] == ["icon", "text"]
+
+    icon_slot, text_slot = direct_children
+    assert icon_slot.get("data-visible") == "true"
+    assert icon_slot.get("aria-hidden") == "true"
+    assert icon_slot.select_one('.icon[data-icon="trash.active"]') is not None
+    assert text_slot.get_text(strip=True) == "Delete All"
+
+    empty_file = SimpleNamespace(results=[{"row": "{}", "errors": ["Bad row"]}])
+    with flask_app.test_request_context("/files/ingress-results"):
+        empty_html = render_template_string(
+            "{% from 'files/status/results.html' import results_header %}"
+            "{{ results_header('Importing', 'In progress', file) }}",
+            file=empty_file,
+        )
+
+    assert BeautifulSoup(empty_html, "html.parser").select_one(
+        'button[data-role="delete-imported"]'
+    ) is None

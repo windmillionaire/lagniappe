@@ -127,18 +127,27 @@ class Link(FilterMixin, ColumnMixin, AIMixin, SchemaProperty[LinkValue]):
                 self._validate_internal_import(value)
                 return
 
-            result = urlparse(cast(str, value)) if value else None
+            if value is None or (isinstance(value, str) and not value.strip()):
+                self.value = None
+                return
+
+            raw_url = value.strip() if isinstance(value, str) else None
+            result = urlparse(raw_url) if raw_url else None
             if result and result.scheme and result.netloc:
-                self.value = {"url": value}
+                self.value = {"url": raw_url}
             else:
                 self.errors.append(
                     f"Invalid URL value '{value}' in column '({self.label})'"
                 )
         except ValidationError as e:
             self.errors.append(e)
+        except ValueError:
+            self.errors.append(
+                f"Invalid URL value '{value}' in column '({self.label})'"
+            )
 
     def _validate_internal_import(self, value: object) -> bool:
-        if not value:
+        if not value or (isinstance(value, str) and not value.strip()):
             self.value = None
             return False
 

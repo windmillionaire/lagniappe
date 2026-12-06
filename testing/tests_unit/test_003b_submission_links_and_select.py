@@ -9,6 +9,7 @@ from unittest.mock import patch
 import pytest
 
 from lagniappe.core.exceptions import ValidationError
+from lagniappe.core.properties.form_links import Link
 from lagniappe.core.properties.form_select import Radio, Select
 from lagniappe.core.tools.http import OutboundResult, OutboundStatus
 
@@ -212,3 +213,57 @@ def test_radio_and_select_inline_editable_and_validate_submission():
     assert multi.value is None
     with pytest.raises(ValidationError):
         multi.validate_submission(["low", "bogus"])
+
+
+def test_link_external_validate_import_handles_blank_and_invalid_values():
+    entity = SimpleNamespace(entity_kind="page", submission={})
+    field = Link(
+        {"id": "link-trailer", "type": "link", "location": "out", "title": "Trailer"},
+        entity=entity,
+    )
+
+    with patch(
+        "lagniappe.core.properties.form_links.external.get_link_attributes",
+        return_value={"name": "Official Trailer"},
+    ) as get_link_attributes:
+        for blank in (None, "", "   "):
+            field.reset()
+            field.validate_import(blank)
+            assert field.value is None
+            assert field.errors == []
+
+        get_link_attributes.assert_not_called()
+
+        field.reset()
+        field.validate_import("  https://example.com/trailer  ")
+        assert field.value == {
+            "url": "https://example.com/trailer",
+            "title": "Official Trailer",
+        }
+        assert field.errors == []
+        get_link_attributes.assert_called_once_with("https://example.com/trailer")
+
+        for invalid in ("not-a-url", "http://", "http://[::1", 123):
+            field.reset()
+            field.validate_import(invalid)
+            assert field.value is None
+            assert field.errors == [
+                f"Invalid URL value '{invalid}' in column '(Trailer)'"
+            ]
+
+
+def test_link_internal_validate_import_ignores_blank_whitespace():
+    entity = SimpleNamespace(entity_kind="page", submission={})
+    field = Link(
+        {"id": "link-ref", "type": "link", "location": "in", "title": "Related"},
+        entity=entity,
+    )
+
+    with patch("lagniappe.core.properties.form_links.find_page") as find_page:
+        for blank in (None, "", "   "):
+            field.reset()
+            field.validate_import(blank)
+            assert field.value is None
+            assert field.errors == []
+
+        find_page.assert_not_called()
