@@ -16,7 +16,7 @@ from testing.resources.form import Builder, Form
 from testing.resources.task import Task as TaskResource
 from testing.utility.network import expect_successful_response
 from testing.utility.polling import expect_poll_result
-from testing.utility.offline import wait_for_offline_mutations
+from testing.utility.offline import wait_for_offline_mutations, wait_for_sw_precached
 
 pytestmark = pytest.mark.e2e
 
@@ -425,6 +425,7 @@ def test_offline_submission_survives_schema_migration_until_review(
     submit = task_form.locator("button[type='submit']:not([data-role])")
     mutation_id = f"update:task:{task.key}"
     try:
+        wait_for_sw_precached(owner, "/chunks/submission.js")
         # Reconnect probes keep pinging while the other browser saves the form.
         with browser_failures.expect_http_error(
             owner, status=409, path=f"/tasks/{task.key}/update"

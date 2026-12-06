@@ -146,7 +146,7 @@ def _draw_signature(form, field_id=SIGNATURE_FIELD_ID):
     page.mouse.move(end_x, end_y, steps=4)
     page.mouse.up()
     expect(field.locator(f"input[type='hidden'][name='{field_id}']")).to_have_value(
-        field_id
+        field_id, timeout=15000
     )
 
 

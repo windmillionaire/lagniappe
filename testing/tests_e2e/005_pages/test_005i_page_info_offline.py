@@ -11,7 +11,7 @@ from testing.definitions import Pages, Users
 from testing.elements import Modal, Tabs, notifications_panel
 from testing.resources import Page
 from testing.utility.network import expect_successful_response
-from testing.utility.offline import wait_for_offline_mutations
+from testing.utility.offline import wait_for_offline_mutations, wait_for_sw_precached
 
 
 pytestmark = pytest.mark.e2e
@@ -53,6 +53,7 @@ def test_page_info_lp_offline_submit_replays_and_notifies(get_admin, browser_fai
     document_settings = owner.locate(Page.DOCUMENT_SETTINGS_FORM)
     expect(document_settings).to_be_visible()
 
+    wait_for_sw_precached(owner, "/chunks/submission.js")
     with browser_failures.expect_offline(owner):
         owner.offline = True
         expect(owner.locate(OFFLINE_INDICATOR)).to_be_visible()
@@ -118,6 +119,7 @@ def test_page_info_replay_reconciles_after_reload(get_admin, browser_failures):
     original_submission = submission.locator("input").input_value()
     _fill_form_element(info_form, "[id^='sync-text-renderer-']", updated_submission)
 
+    wait_for_sw_precached(owner, "/chunks/submission.js")
     with browser_failures.expect_http_error(
         owner,
         status=503,
@@ -195,6 +197,7 @@ def test_offline_submission_conflict_keeps_queue_until_choice(get_admin, get_use
 
         info = page.info_form
         _fill_form_element(info, "[id^='sync-text-renderer-']", queued_value)
+        wait_for_sw_precached(owner, "/chunks/submission.js")
         with browser_failures.expect_http_error(
             owner, status=409, path=f"/pages/{page.key}/update"
         ):

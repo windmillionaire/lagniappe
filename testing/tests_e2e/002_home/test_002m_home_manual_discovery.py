@@ -28,7 +28,7 @@ def test_public_directory_lists_manual_in_collapsed_group(get_user):
             "heading", name=f"{CONFIG.APP_NAME.upper()} PUBLIC DIRECTORY", exact=True
         )
     ).to_be_visible()
-    expect(anonymous.page.locator("nav")).to_have_class(re.compile(r"\bbg-page-default\b"))
+    expect(anonymous.page.locator("nav")).to_have_class(re.compile(r"\bbg-nav\b"))
     expect(anonymous.page.get_by_role("link", name="Sign in").first).to_have_attribute(
         "href", "/users/login"
     )

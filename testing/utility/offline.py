@@ -280,3 +280,27 @@ def wait_for_connectivity_replay(user):
         }
         """
     )
+
+
+def wait_for_sw_precached(user, *paths, timeout=30000):
+    """Wait until the active Service Worker has precached the given static paths."""
+    required = list(paths)
+    user.page.wait_for_function(
+        """async (requiredPaths) => {
+            if (!navigator.serviceWorker?.controller) return false;
+            await navigator.serviceWorker.ready;
+            const names = await caches.keys();
+            const cachedPaths = new Set();
+            for (const name of names) {
+                if (!name.startsWith("static-cache")) continue;
+                const cache = await caches.open(name);
+                const keys = await cache.keys();
+                for (const req of keys) {
+                    cachedPaths.add(new URL(req.url).pathname);
+                }
+            }
+            return requiredPaths.every((path) => cachedPaths.has(path));
+        }""",
+        arg=required,
+        timeout=timeout,
+    )

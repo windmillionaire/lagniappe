@@ -188,7 +188,7 @@ export class Signature {
 		this.fileInput.accept = "image/png";
 		this.fileInput.style.display = "none";
 
-		this.ctx = this.canvas.getContext("2d", { willReadFrequently: false });
+		this.ctx = this.canvas.getContext("2d", { willReadFrequently: true });
 
 		this.setupCanvas();
 		this.attachEventListeners();

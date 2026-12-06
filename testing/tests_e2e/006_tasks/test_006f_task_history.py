@@ -453,7 +453,10 @@ def test_task_history_appears_after_completion_cycle(get_admin, get_user):
         expect(frame).to_have_css("border-top-width", "1px")
         expect(frame).to_have_css("border-top-style", "solid")
         expect(frame).to_have_css("border-top-left-radius", "6px")
-        expect(frame).to_have_css("background-color", "rgb(255, 255, 255)")
+        expect(frame).to_have_css(
+            "background-color",
+            re.compile(r"^(?:rgb\(255,\s*255,\s*255\)|oklch\(1\s+0\s+0\))$"),
+        )
         expect(group.locator("thead")).to_be_visible()
         expect(history.get_by_role("button", name=re.compile("View completion"))).to_have_count(0)
         expect(history.locator("[data-role='completion-detail']")).to_have_count(0)
