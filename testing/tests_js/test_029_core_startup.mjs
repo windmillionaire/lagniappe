@@ -895,10 +895,7 @@ test("test_offline_queue_does_not_block_initial_form_render", async () => {
 	assert.equal(presented, true);
 });
 
-async function loadCollaborativeDocument({
-	editor,
-	waitForAttribute = async () => {},
-} = {}) {
+async function loadCollaborativeDocument({ editor } = {}) {
 	const Y = {
 		Doc: class {
 			on() {}
@@ -918,7 +915,6 @@ async function loadCollaborativeDocument({
 			"../../src/script/shared/utilities.ts": {
 				base64ToUint8Array: () => null,
 				uint8ArrayToBase64: () => "",
-				waitForAttribute,
 			},
 			"../../src/script/elements/editor/editor.ts": {
 				collaborativeEditor: () => editor,
@@ -1026,10 +1022,7 @@ test("test_document_loading_status_tracks_content_and_teardown", async (t) => {
 				view: { updateState() {} },
 				destroy() {},
 			};
-			const Widget = await loadCollaborativeDocument({
-				editor,
-				waitForAttribute: () => widget.initialStateReady,
-			});
+			const Widget = await loadCollaborativeDocument({ editor });
 			widget = new Widget({
 				target: dom.window.document.querySelector("section"),
 				readonly: true,
@@ -1049,7 +1042,16 @@ test("test_document_loading_status_tracks_content_and_teardown", async (t) => {
 				assert.equal(status.hidden, false);
 				assert.equal(status.textContent, "Loading document…");
 			}
-			if (scenario === "destroy-fetch") widget.destroy();
+			if (scenario === "slow") {
+				// Exceed the legacy 10s attribute timeout to verify slow cold starts settle cleanly.
+				t.mock.timers.tick(12_000);
+			}
+			if (scenario === "destroy-fetch") {
+				widget.destroy();
+				// Destroying mid-load must settle create() immediately without a dangling timeout.
+				await initializing;
+				t.mock.timers.tick(12_000);
+			}
 			if (scenario === "offline-cached")
 				widget.offlineRecord = { ydoc: "cached-state" };
 			if (scenario === "failed")

@@ -4,7 +4,6 @@ import { STYLES } from "../../generated/styles.mjs";
 import {
 	base64ToUint8Array,
 	uint8ArrayToBase64,
-	waitForAttribute,
 } from "../../shared/utilities.ts";
 import type {
 	DocumentSaveState,
@@ -58,6 +57,7 @@ export class CollaborativeDocument {
 	declare remote: DocumentState | null;
 	declare snapshot: string | null;
 	declare initialStateReady: Promise<DocumentState | null>;
+	declare _initialStateSettled?: PromiseWithResolvers<void>;
 	declare _initialStateError?: boolean;
 	declare _versionBusy?: boolean;
 	declare container: HTMLDivElement;
@@ -97,6 +97,7 @@ export class CollaborativeDocument {
 	init() {
 		this._initContainer();
 		if (!this.headless) this._startLoading();
+		this._initialStateSettled = Promise.withResolvers<void>();
 		this._initEditor();
 		if (!this.headless) this._initToolbar();
 
@@ -105,6 +106,7 @@ export class CollaborativeDocument {
 		} else {
 			this.container.setAttribute("loaded", "");
 			this.initialStateReady = Promise.resolve(this.remote);
+			this._initialStateSettled.resolve();
 		}
 	}
 
@@ -130,6 +132,7 @@ export class CollaborativeDocument {
 			return null;
 		} finally {
 			if (!this._destroyed) this.container.setAttribute("loaded", "");
+			this._initialStateSettled?.resolve();
 		}
 	}
 
@@ -209,7 +212,7 @@ export class CollaborativeDocument {
 		}
 
 		this.editor.on("create", async () => {
-			await waitForAttribute(this.container, "loaded");
+			await (this._initialStateSettled?.promise ?? this.initialStateReady);
 			if (this._destroyed) return;
 
 			if (!this.headless) {
@@ -507,6 +510,7 @@ export class CollaborativeDocument {
 
 	destroy() {
 		this._destroyed = true;
+		this._initialStateSettled?.resolve();
 		this.versions?.destroy();
 		clearTimeout(this._loadingTimer);
 		clearTimeout(this._idleSaveTimer);

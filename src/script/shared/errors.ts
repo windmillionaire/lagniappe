@@ -512,6 +512,12 @@ export const configureSentry = () => {
 	Sentry.init?.(options);
 };
 
+const TRANSIENT_NETWORK_ERROR_PATTERNS = [
+	/^(?:Failed to fetch|Load failed)(?:\s*\([^)]+\))?$/,
+	/NetworkError when attempting to fetch resource/i,
+	/An unknown error occurred when fetching the script/i,
+];
+
 /**
  * Fetch threw before a response (offline, navigation abort, tab freeze, etc.).
  * Not useful as a Sentry exception — noise on mobile especially.
@@ -522,10 +528,8 @@ export const isTransientNetworkError = (error: unknown) => {
 	if (getErrorDetails(error)?.name === "AbortError") return true;
 	if (error instanceof TypeError) {
 		const msg = error.message || "";
-		return (
-			msg === "Failed to fetch" ||
-			msg === "Load failed" ||
-			/NetworkError when attempting to fetch resource/i.test(msg)
+		return TRANSIENT_NETWORK_ERROR_PATTERNS.some((pattern) =>
+			pattern.test(msg),
 		);
 	}
 	return false;
