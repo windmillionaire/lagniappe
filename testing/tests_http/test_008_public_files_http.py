@@ -544,3 +544,61 @@ def test_ingress_results_delete_all_button_uses_action_button_icon_slot():
     assert BeautifulSoup(empty_html, "html.parser").select_one(
         'button[data-role="delete-imported"]'
     ) is None
+
+
+# @template files/stages.html::stage
+def test_ingress_stages_omit_importing_row_after_completion():
+    from bs4 import BeautifulSoup
+    from flask import render_template_string
+    from lagniappe.core.definitions import CONFIGURATION_STAGES, IngressStage
+
+    TestEntities.initialize(Entities)
+
+    def _make_ingress(current: IngressStage, *, run_status: str) -> object:
+        ingress = TestEntities.get(
+            "INGRESS",
+            {"name": "Movies.csv", "filename": "movies.csv", "mimetype": "text/csv", "type": "ingress"},
+        )
+        ingress.db["ingress_format"] = 1
+        workflow: dict[str, object] = {
+            "current": current.name,
+            "highest_completed": current.name,
+            "configuration_revision": 1,
+            "choose_type": {"entity_type": "page", "complete": True},
+        }
+        for config_stage in CONFIGURATION_STAGES:
+            workflow.setdefault(config_stage.name.lower(), {})["complete"] = True
+        if current == IngressStage.COMPLETED:
+            workflow["completed"] = {"complete": True}
+        ingress.get_process("workflow").update(workflow)
+        ingress.get_process("execution").update(
+            {"status": run_status, "cursor": 2, "total_rows": 2, "dispatch_sequence": 1}
+        )
+        return ingress
+
+    importing_file = _make_ingress(IngressStage.IMPORTING, run_status="queued")
+    with flask_app.test_request_context("/files/ingress-stages"):
+        importing_html = render_template_string(
+            "{% from 'files/stages.html' import stage %}"
+            "{% for s in stages %}{{ stage(file, s) }}{% endfor %}",
+            file=importing_file,
+            stages=list(IngressStage),
+        )
+    importing_soup = BeautifulSoup(importing_html, "html.parser")
+    assert "Import Data" in importing_soup.get_text()
+    assert importing_soup.select_one('[data-process="IMPORTING"][data-visible="true"]') is not None
+    assert importing_soup.select_one('.icon[data-icon="spinner"]') is not None
+
+    completed_file = _make_ingress(IngressStage.COMPLETED, run_status="completed")
+    with flask_app.test_request_context("/files/ingress-stages"):
+        completed_html = render_template_string(
+            "{% from 'files/stages.html' import stage %}"
+            "{% for s in stages %}{{ stage(file, s) }}{% endfor %}",
+            file=completed_file,
+            stages=list(IngressStage),
+        )
+    completed_soup = BeautifulSoup(completed_html, "html.parser")
+    assert "Import Data" not in completed_soup.get_text()
+    assert "Import Complete" in completed_soup.get_text()
+    assert completed_soup.select_one('[data-process="IMPORTING"]') is None
+    assert len(completed_soup.select('.icon[data-icon="success"]')) == len(CONFIGURATION_STAGES) + 1
