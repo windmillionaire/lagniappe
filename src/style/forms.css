@@ -856,7 +856,7 @@ button[lp-select]:disabled {
 	bottom: 0;
 	container-name: form-footer;
 	container-type: scroll-state;
-	margin-top: -0.75rem;
+	margin-top: -0.5rem;
 	position: sticky;
 	z-index: 20;
 
@@ -868,6 +868,11 @@ button[lp-select]:disabled {
 		) {
 		display: none;
 	}
+}
+
+/* @style builder.view form.footer.container */
+[data-kind="builder"] .form-footer {
+	--form-footer-bg: var(--color-canvas);
 }
 
 /* @style form.footer.container */
@@ -946,7 +951,7 @@ form.bg-note-bg.sm\:p-5 > .form-footer {
 	display: flex;
 	flex-direction: column;
 	gap: 0.75rem;
-	padding-block-start: 0.75rem;
+	padding-block-start: 0.5rem;
 	padding-block-end: max(
 		var(--form-footer-pad-b),
 		env(safe-area-inset-bottom, 0px)

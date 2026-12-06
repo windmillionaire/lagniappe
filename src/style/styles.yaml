@@ -1738,7 +1738,7 @@ task:
       hooks: [form-input]
       css: [src/style/forms.css]
     submit:
-      classes: h-10 shrink-0 rounded-md bg-task-solid px-4 text-sm font-semibold text-white transition-colors hover:bg-task-solid-hover disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-task-default
+      classes: h-10 shrink-0 cursor-pointer rounded-md border border-task-default bg-surface px-4 text-sm font-semibold text-task-default shadow-2xs transition-colors hover:bg-task-solid hover:border-task-solid hover:text-white disabled:border-task-light/75 disabled:text-task-default/65 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-task-default
       intent: submit button for the inline task quick-add bar
       surfaces: [server]
   chip:

@@ -522,7 +522,7 @@ STYLES = {
 		"quickAdd": {
 			"form": "flex flex-row items-center gap-2 border-t border-base-light/50 bg-task-bg px-4 py-3 sm:px-6 sm:py-3.5",
 			"input": "form-input h-10 min-w-0 flex-1 rounded-md px-3 py-1.25 text-base sm:text-sm font-normal",
-			"submit": "h-10 shrink-0 rounded-md bg-task-solid px-4 text-sm font-semibold text-white transition-colors hover:bg-task-solid-hover disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-task-default"
+			"submit": "h-10 shrink-0 cursor-pointer rounded-md border border-task-default bg-surface px-4 text-sm font-semibold text-task-default shadow-2xs transition-colors hover:bg-task-solid hover:border-task-solid hover:text-white disabled:border-task-light/75 disabled:text-task-default/65 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-task-default"
 		},
 		"chip": {
 			"editable": "lp-badge task-chip-editable ring-kind-light inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 overflow-hidden rounded-md bg-surface py-0.5 pl-1.5 pr-2 text-xs/5 font-medium whitespace-nowrap text-kind-default ring ring-inset transition-colors hover:bg-kind-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default",
