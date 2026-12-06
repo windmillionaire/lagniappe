@@ -227,6 +227,119 @@ ENRICHED_UPLOAD_RESULT_SCHEMA: dict[str, object] = {
         "context": LIFECYCLE_CONTEXT_SCHEMA,
     },
 }
+PAGE_IMAGE_URL_RESULT_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "required": ["file", "plan", "upload_inventory", "context"],
+    "properties": {
+        "file": PLAN_FILE_SCHEMA,
+        "plan": SAFE_PLAN_SCHEMA,
+        "upload_inventory": {
+            "type": "array",
+            "maxItems": MAX_UPLOAD_FILES,
+            "items": PLAN_FILE_SCHEMA,
+        },
+        "context": LIFECYCLE_CONTEXT_SCHEMA,
+    },
+    "additionalProperties": False,
+}
+
+
+def _page_image_input_schema(*, execute_plan: bool = False) -> dict[str, object]:
+    url_props = _WIRE["uploadFromUrl"]["properties"]
+    page_img_props = _WIRE["pageImage"]["properties"]
+    properties: dict[str, object] = {
+        "plan_id": {"type": "string", "minLength": 1, "maxLength": 2048},
+        "operation": {
+            "type": "string",
+            "enum": ["add", "remove", "get_from_url"],
+            "description": (
+                "get_from_url stages a public HTTPS JPEG/PNG/GIF/WebP URL into the draft Plan as a verified File; "
+                "add submits a standalone set_page_image Plan; remove submits a standalone remove_page_image Plan."
+            ),
+        },
+        "page": {
+            **page_img_props["page"],
+            "description": "Required for add/remove: exact hash of the editable existing Page.",
+        },
+        "file": {
+            **page_img_props["file"],
+            "description": "Required for add: exact hash of a staged Plan image File or viewable workspace image File (at most 10 MiB).",
+        },
+        "url": {
+            **url_props["url"],
+            "description": "Required for get_from_url: public HTTPS URL of a JPEG, PNG, GIF, or WebP image (at most 10 MiB).",
+        },
+        "filename": {
+            **url_props["filename"],
+            "description": "Optional filename label for get_from_url.",
+        },
+        "require_review": {
+            "type": "boolean",
+            "description": "Optional for add/remove: when true, lock this Plan to browser review only.",
+        },
+    }
+    forbidden_on_url: list[dict[str, object]] = [
+        {"required": ["page"]},
+        {"required": ["file"]},
+        {"required": ["require_review"]},
+    ]
+    if execute_plan:
+        properties["execute"] = {
+            **page_img_props["execute"],
+            "description": "Optional for add/remove: when true, immediately start executing the submitted proposal (requires operation_id). Replacing an existing Page Image or removing a Page Image still pauses in ready state for browser confirmation on ordinary accounts.",
+        }
+        properties["operation_id"] = {
+            **page_img_props["operation_id"],
+            "description": "Stable operation ID (required when execute is true).",
+        }
+        forbidden_on_url.extend(
+            [{"required": ["execute"]}, {"required": ["operation_id"]}]
+        )
+    all_of: list[dict[str, object]] = [
+        {
+            "if": {
+                "properties": {"operation": {"const": "get_from_url"}},
+                "required": ["operation"],
+            },
+            "then": {
+                "required": ["url"],
+                "not": {"anyOf": forbidden_on_url},
+            },
+        },
+        {
+            "if": {
+                "properties": {"operation": {"const": "add"}},
+                "required": ["operation"],
+            },
+            "then": {
+                "required": ["page", "file"],
+                "not": {"anyOf": [{"required": ["url"]}, {"required": ["filename"]}]},
+            },
+        },
+        {
+            "if": {
+                "properties": {"operation": {"const": "remove"}},
+                "required": ["operation"],
+            },
+            "then": {
+                "required": ["page"],
+                "not": {
+                    "anyOf": [
+                        {"required": ["file"]},
+                        {"required": ["url"]},
+                        {"required": ["filename"]},
+                    ]
+                },
+            },
+        },
+    ]
+    return {
+        "type": "object",
+        "required": ["plan_id", "operation"],
+        "properties": properties,
+        "allOf": all_of,
+        "additionalProperties": False,
+    }
 
 
 def _plan_input_schema() -> dict[str, object]:
@@ -545,6 +658,24 @@ def lifecycle_tools() -> tuple[ToolDefinition, ...]:
             START_ANNOTATIONS,
         ),
         ToolDefinition(
+            "page_image",
+            "Manage a Page's Page Image (Page Photo card) on an existing draft Plan. "
+            "Use operation='get_from_url' to download and verify a public HTTPS JPEG/PNG/GIF/WebP image (up to 10 MiB) into the draft Plan as an unattached File (returning its file.ref and refreshed context.contract). "
+            "Use operation='add' with page and file (a staged Plan upload or existing viewable workspace File) to submit a standalone set_page_image Plan. "
+            "Use operation='remove' with page to submit a standalone remove_page_image Plan. "
+            "Present preview_url for authenticated browser review; removing or replacing an existing Page Image pauses for browser confirmation on ordinary accounts. "
+            "For mixed or multi-action Plans (including create_page with page_action), use set_page_image or remove_page_image actions in submit_plan.",
+            _page_image_input_schema(execute_plan=False),
+            {"type": "object", "anyOf": [PAGE_IMAGE_URL_RESULT_SCHEMA, SAFE_RECEIPT_SCHEMA]},
+            "page_image",
+            ToolAnnotations(
+                read_only_hint=False,
+                destructive_hint=True,
+                idempotent_hint=False,
+                open_world_hint=True,
+            ),
+        ),
+        ToolDefinition(
             "submit_plan",
             "Save an explicitly requested answer or a mutation proposal to the existing plan_id. Reuse for revisions: optional name and instructions update the current brief atomically with the complete proposal; original_brief is retained. Never executes workspace changes. The API validates against current permissions and state; no separate final contract read is needed. Give preview_url for authenticated review, never claim a proposal was applied.",
             {
@@ -754,6 +885,15 @@ def build_tool_registry(catalog: Mapping[str, object], *, execute_plan: bool = F
                         "Pass execute=true with a stable operation_id to run safe proposals immediately, or call execute_plan with the returned fingerprint; poll get_plan for the outcome. Respect user requests for review by setting require_review=true.",
                     ),
                     input_schema=submit_schema,
+                )
+            elif tool.name == "page_image":
+                tool = replace(
+                    tool,
+                    description=tool.description.replace(
+                        "Present preview_url for authenticated browser review;",
+                        "For add/remove, pass execute=true with a stable operation_id to run first-time image additions immediately, or call execute_plan with the returned fingerprint;",
+                    ),
+                    input_schema=_page_image_input_schema(execute_plan=True),
                 )
             updated_tools.append(tool)
         tools = tuple(updated_tools)

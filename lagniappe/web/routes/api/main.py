@@ -31,6 +31,7 @@ from .http import APIProblem, api_absolute_url, api_route, json_body, rate_limit
 
 LOGGER = logging.getLogger(__name__)
 PLAN_START_RATE_LIMIT = (100, 60 * 60)
+URL_IMAGE_UPLOAD_RATE_LIMIT = (20, 60 * 60)
 PLAN_TOOL_RATE_WINDOW = 31 * 24 * 60 * 60
 
 
@@ -513,6 +514,118 @@ def finalize_uploads(plan_id: str) -> ResponseReturnValue:
     return _plan_payload(finalized)
 
 
+@api.post("/plans/<plan_id>/uploads/from-url")
+@api_route
+def upload_image_from_url(plan_id: str) -> ResponseReturnValue:
+    """Download, verify, and stage a public HTTPS raster image into a draft Plan."""
+    actor = g.agent_api_user
+    rate_limit(
+        "agent-api-url-image",
+        f"{actor.urlsafe_key}:{client_ip(request)}",
+        *URL_IMAGE_UPLOAD_RATE_LIMIT,
+    )
+    report = _load_plan(plan_id)
+    external_api.require_uploads_available(report)
+    data = json_body()
+    refreshed, staged_file = external_api.stage_image_from_url(
+        report, actor, data, request_id=g.agent_api_request_id,
+    )
+    return {
+        "file": _json_safe(_file_payload(staged_file)),
+        "plan": _plan_payload(refreshed),
+    }, 201
+
+
+@api.post("/plans/<plan_id>/page-image")
+@api_route
+def submit_page_image(plan_id: str) -> ResponseReturnValue:
+    """Submit a standalone set_page_image or remove_page_image Plan."""
+    report = _load_plan(plan_id)
+    external_api.require_draft(report)
+    data = json_body()
+    envelope = definitions.page_image_request_schema()
+    unsupported = sorted(set(data) - set(envelope["properties"]))
+    if unsupported:
+        raise APIProblem(
+            "invalid_page_image",
+            f"Unsupported fields: {', '.join(unsupported)}.",
+            422,
+        )
+    operation = data.get("operation")
+    page = data.get("page")
+    if (
+        operation not in {"add", "remove"}
+        or not isinstance(page, str)
+        or not HASH_REFERENCE_REGEX.fullmatch(page)
+    ):
+        raise APIProblem(
+            "invalid_page_image",
+            "Supply operation ('add' or 'remove') and an exact Page hash.",
+            422,
+        )
+    file_ref = data.get("file")
+    if operation == "add":
+        if not isinstance(file_ref, str) or not HASH_REFERENCE_REGEX.fullmatch(file_ref):
+            raise APIProblem(
+                "invalid_page_image",
+                "operation='add' requires an exact File hash in file.",
+                422,
+            )
+        action = {
+            "id": "page_image",
+            "type": "set_page_image",
+            "data": {"page": page, "file": file_ref},
+        }
+        summary = "Set the Page Image for the selected Page."
+        default_instructions = "Set Page Image"
+    else:
+        if "file" in data:
+            raise APIProblem(
+                "invalid_page_image",
+                "operation='remove' does not accept file.",
+                422,
+            )
+        action = {
+            "id": "page_image",
+            "type": "remove_page_image",
+            "data": {"page": page},
+        }
+        summary = "Remove the Page Image from the selected Page."
+        default_instructions = "Remove Page Image"
+
+    file_usage = [
+        {
+            "file": ref,
+            "usage": "page_image" if operation == "add" and ref == file_ref else "evidence",
+        }
+        for ref in external_api.report_file_references(report)
+    ]
+    submission: dict[str, object] = {
+        "contract_version": external_api.CONTRACT_VERSION,
+        "file_usage": file_usage,
+        "proposal": {
+            "summary": summary,
+            "confidence": 1,
+            "actions": [action],
+        },
+    }
+    if not str(report.instructions or "").strip():
+        submission["instructions"] = default_instructions
+    for field in ("require_review", "execute", "operation_id"):
+        if field in data:
+            submission[field] = data[field]
+
+    submitted = external_api.submit_plan_request(
+        report,
+        g.agent_api_user,
+        submission,
+        request_id=g.agent_api_request_id,
+        draft_only=True,
+    )
+    receipt = _submission_receipt(submitted)
+    return _maybe_execute_submitted_plan(plan_id, submitted, data, receipt)
+
+
 @api.post("/plans/<plan_id>/artifacts")
 @api_route
 def create_artifact(plan_id: str) -> ResponseReturnValue:
@@ -638,16 +751,7 @@ def execute_tool(plan_id: str, tool_name: str) -> ResponseReturnValue:
         )
 
 
-@api.post("/plans/<plan_id>/submit")
-@api_route
-def submit_plan(plan_id: str) -> ResponseReturnValue:
-    report = _load_plan(plan_id)
-    external_api.require_submission_available(report)
-    data = json_body()
-    submitted = external_api.submit_plan_request(
-        report, g.agent_api_user, data, request_id=g.agent_api_request_id,
-    )
-    receipt = _submission_receipt(submitted)
+def _maybe_execute_submitted_plan(plan_id: str, submitted, data: dict[str, object], receipt: dict[str, object]) -> dict[str, object]:
     if data.get("execute") is True and submitted.output_kind == "proposal":
         from lagniappe.core.tools.ai.auto_execute import (
             experiments_execution_allowed,
@@ -676,8 +780,8 @@ def submit_plan(plan_id: str) -> ResponseReturnValue:
                 job, _notification = request_execution(
                     submitted,
                     g.agent_api_user,
-                    operation_id=data["operation_id"],
-                    expected_fingerprint=receipt["proposal_fingerprint"],
+                    operation_id=str(data["operation_id"]),
+                    expected_fingerprint=str(receipt["proposal_fingerprint"] or ""),
                     remote_mcp=remote_mcp,
                     external_execution=True,
                 )
@@ -691,3 +795,16 @@ def submit_plan(plan_id: str) -> ResponseReturnValue:
                 }
                 receipt["execution"] = {"started": True}
     return receipt
+
+
+@api.post("/plans/<plan_id>/submit")
+@api_route
+def submit_plan(plan_id: str) -> ResponseReturnValue:
+    report = _load_plan(plan_id)
+    external_api.require_submission_available(report)
+    data = json_body()
+    submitted = external_api.submit_plan_request(
+        report, g.agent_api_user, data, request_id=g.agent_api_request_id,
+    )
+    receipt = _submission_receipt(submitted)
+    return _maybe_execute_submitted_plan(plan_id, submitted, data, receipt)

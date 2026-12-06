@@ -1,15 +1,30 @@
 """File encoding and MIME detection."""
 
 from codecs import getincrementaldecoder
+from collections.abc import Mapping
 from contextlib import suppress
+from io import BytesIO
 import re
 from typing import TYPE_CHECKING, BinaryIO, Protocol
 
 if TYPE_CHECKING:
     from werkzeug.datastructures import FileStorage
 import filetype
+from PIL import Image
 
 from .constants import ENCODINGS, TEXT_MIMETYPES
+
+
+RASTER_IMAGE_MEDIA_TYPES: dict[str, str] = {
+    "JPEG": "image/jpeg",
+    "PNG": "image/png",
+    "GIF": "image/gif",
+    "WEBP": "image/webp",
+}
+ALL_RASTER_IMAGE_MEDIA_TYPES: dict[str, str] = {
+    **RASTER_IMAGE_MEDIA_TYPES,
+    "BMP": "image/bmp",
+}
 
 
 class SampleReader(Protocol):
@@ -67,3 +82,31 @@ def determine_mimetype(upload: BinaryIO | SampleReader | FileStorage, filename: 
                 return mimetype
             return TEXT_MIMETYPES[extension]
     return mimetype
+
+
+def verify_raster_image(
+    data: bytes | bytearray | memoryview | BinaryIO,
+    *,
+    allowed_media_types: Mapping[str, str] = RASTER_IMAGE_MEDIA_TYPES,
+) -> str | None:
+    """Verify raster image bytes via Pillow and return the canonical MIME type, or None."""
+    stream: BinaryIO
+    restore_pos: int | None = None
+    if isinstance(data, (bytes, bytearray, memoryview)):
+        stream = BytesIO(data)
+    else:
+        stream = data
+        with suppress(Exception):
+            restore_pos = stream.tell()
+            stream.seek(0)
+    try:
+        with Image.open(stream) as image:
+            detected_format = str(image.format or "").upper()
+            image.verify()
+    except Exception:
+        return None
+    finally:
+        if restore_pos is not None:
+            with suppress(Exception):
+                stream.seek(restore_pos)
+    return allowed_media_types.get(detected_format)

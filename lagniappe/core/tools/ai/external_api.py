@@ -16,6 +16,7 @@ from .external.definitions import (
     CONTRACT_VERSION as CONTRACT_VERSION,
     MAX_FILE_BYTES as MAX_FILE_BYTES,
     MAX_INSTRUCTIONS_BYTES as MAX_INSTRUCTIONS_BYTES,
+    MAX_PAGE_IMAGE_BYTES as MAX_PAGE_IMAGE_BYTES,
     MAX_PLAN_FILES as MAX_PLAN_FILES,
     MAX_PLAN_TOOL_CALLS as MAX_PLAN_TOOL_CALLS,
     MAX_PROPOSAL_ACTIONS as MAX_PROPOSAL_ACTIONS,
@@ -46,6 +47,7 @@ from .external.uploads import (
     finalize_uploads as finalize_uploads,
     prepare_upload_manifest as prepare_upload_manifest,
     require_uploads_available as require_uploads_available,
+    stage_image_from_url as stage_image_from_url,
 )
 from .external.validation import (
     submission_validation_errors as submission_validation_errors,
@@ -61,6 +63,7 @@ __all__ = [
     "CONTRACT_VERSION",
     "MAX_FILE_BYTES",
     "MAX_INSTRUCTIONS_BYTES",
+    "MAX_PAGE_IMAGE_BYTES",
     "MAX_PLAN_FILES",
     "MAX_PLAN_TOOL_CALLS",
     "MAX_PROPOSAL_ACTIONS",
@@ -91,6 +94,7 @@ __all__ = [
     "require_draft",
     "require_submission_available",
     "require_uploads_available",
+    "stage_image_from_url",
     "submission_validation_errors",
     "submit_plan",
     "submit_plan_request",

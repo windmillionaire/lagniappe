@@ -91,7 +91,7 @@ def file_usage_schema() -> dict[str, object]:
             "type": "object",
             "properties": {
                 "file": {"type": "string"},
-                "usage": {"type": "string", "enum": ["evidence", "organize"]},
+                "usage": {"type": "string", "enum": ["evidence", "organize", "page_image"]},
             },
             "required": ["file", "usage"],
             "additionalProperties": False,
@@ -117,8 +117,8 @@ def validate_file_usage(
             raise exceptions.AIException(
                 "file_usage must identify each uploaded file exactly once."
             )
-        if usage not in {"evidence", "organize"}:
-            raise exceptions.AIException("File usage must be evidence or organize.")
+        if usage not in {"evidence", "organize", "page_image"}:
+            raise exceptions.AIException("File usage must be evidence, organize, or page_image.")
         if require_organization and usage != "organize":
             raise exceptions.AIException(
                 "Files submitted without instructions must be organized."
@@ -238,7 +238,9 @@ never silently discard a file.
             prompt.add_instructions(
                 "Files requested for filing are organize. Every organize file needs "
                 "an executable attachment to an exact existing target or earlier "
-                "creation action."
+                "creation action. Files used as a Page Image are page_image and "
+                "must be used in a set_page_image action instead of attach_file or "
+                "summarize_file."
             )
         if original_files:
             prompt.add_instructions(
@@ -297,6 +299,9 @@ def generate_report(prompt: Prompt) -> GeneratedReport:
             require_response=True,
             required_file_refs=[
                 item["file"] for item in usage if item["usage"] == "organize"
+            ],
+            page_image_file_refs=[
+                item["file"] for item in usage if item["usage"] == "page_image"
             ],
             require_file_summaries="summarize_file" in (prompt.allowed_actions or ()),
             user=prompt.user,

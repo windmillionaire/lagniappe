@@ -4,6 +4,7 @@ from typing import TypedDict
 
 
 
+from lagniappe.core.definitions import FILE_CONSUMER_CAPABILITIES, FileConsumer
 from lagniappe.core.report_contracts import (
     MAX_PROPOSAL_ACTIONS as MAX_PROPOSAL_ACTIONS,
     UPLOAD_BATCH_ID_PATTERN as UPLOAD_BATCH_ID_PATTERN,
@@ -19,12 +20,13 @@ class ObjectSchema(TypedDict):
 
 
 
-CONTRACT_VERSION = 10
+CONTRACT_VERSION = 11
 MAX_INSTRUCTIONS_BYTES = 65536
 MAX_PROPOSAL_BYTES = 1024 * 1024
 MAX_PLAN_TOOL_CALLS = 100
 MAX_PLAN_FILES = 20
 MAX_FILE_BYTES = 30 * 1024 * 1024
+MAX_PAGE_IMAGE_BYTES = FILE_CONSUMER_CAPABILITIES[FileConsumer.PAGE_IMAGE].max_bytes or (10 * 1024 * 1024)
 MAX_TOTAL_FILE_BYTES = 50 * 1024 * 1024
 MAX_VALIDATION_ERRORS = 20
 MAX_PLAN_NAME_CHARACTERS = 120
@@ -255,4 +257,66 @@ def finalize_request_schema() -> ObjectSchema:
         "type": "object", "additionalProperties": False,
         "required": ["upload_batch_id"],
         "properties": {"upload_batch_id": upload_batch_schema()},
+    }
+
+
+def upload_from_url_request_schema() -> ObjectSchema:
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["url"],
+        "properties": {
+            "url": {
+                "type": "string",
+                "format": "uri",
+                "minLength": 1,
+                "maxLength": 2048,
+                "description": "Public HTTPS URL of a JPEG, PNG, GIF, or WebP image (at most 10 MiB).",
+            },
+            "filename": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255,
+                "pattern": r"\S",
+                "description": "Optional filename label for the staged image File.",
+            },
+        },
+    }
+
+
+def page_image_request_schema() -> ObjectSchema:
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["operation", "page"],
+        "properties": {
+            "operation": {
+                "type": "string",
+                "enum": ["add", "remove"],
+                "description": "add sets or replaces the Page Image using file; remove clears the Page Image.",
+            },
+            "page": {
+                "type": "string",
+                "pattern": "^hash:[0-9a-z]{12}$",
+                "description": "Hash token of the editable existing Page.",
+            },
+            "file": {
+                "type": "string",
+                "pattern": "^hash:[0-9a-z]{12}$",
+                "description": "Required when operation is add: hash token of a staged Plan File or viewable workspace image File.",
+            },
+            "require_review": {
+                "type": "boolean",
+                "description": "When true, lock this submitted Plan to browser review only.",
+            },
+            "execute": {
+                "type": "boolean",
+                "description": "When true and execution is enabled for this connection, immediately start executing the submitted proposal (requires operation_id).",
+            },
+            "operation_id": {
+                "type": "string",
+                "pattern": r"^[A-Za-z0-9._-]{1,128}$",
+                "description": "Stable client operation ID (1–128 ASCII letters, digits, dots, underscores, or hyphens) when execute is true.",
+            },
+        },
     }

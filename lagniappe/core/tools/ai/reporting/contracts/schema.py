@@ -654,6 +654,24 @@ def _external_report_action_response_schema(
     if action_type == "create_artifact":
         data_schema["properties"]["name"].update(minLength=1, maxLength=MAX_ARTIFACT_NAME_LENGTH)
         data_schema["properties"]["artifact_html"].update(minLength=1, maxLength=MAX_ARTIFACT_BYTES)
+    if action_type == "set_page_image":
+        data_schema["properties"]["page"] = {
+            **data_schema["properties"]["page"],
+            "description": "Hash token of the editable existing Page. Supply either page or page_action, not both.",
+        }
+        data_schema["properties"]["page_action"] = {
+            **data_schema["properties"]["page_action"],
+            "description": "Id of an earlier create_page action. Supply either page or page_action, not both.",
+        }
+        data_schema["properties"]["file"] = {
+            **data_schema["properties"]["file"],
+            "description": "Hash token of a verified raster image File (JPEG, PNG, GIF, or WebP, at most 10 MiB) staged in this Plan with file_usage='page_image' or viewable in the workspace.",
+        }
+    if action_type == "remove_page_image":
+        data_schema["properties"]["page"] = {
+            **data_schema["properties"]["page"],
+            "description": "Hash token of the editable existing Page whose Page Image should be removed.",
+        }
     if action_type == "create_note":
         data_schema["properties"]["body"].update(minLength=1)
         data_schema["properties"]["page"] = {

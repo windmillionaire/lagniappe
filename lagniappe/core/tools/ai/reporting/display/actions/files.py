@@ -64,6 +64,27 @@ def artifact_details(
     details.reference("Page", data, "page")
 
 
+def set_page_image_details(
+    details: ProposalDetailCollector,
+    data: ActionData,
+    action: ReportAction | None = None,
+) -> None:
+    details.reference("Page", data, "page")
+    details.reference("File", data, "file")
+    review = (action or {}).get("_page_image")
+    if isinstance(review, dict) and review.get("replaces_existing"):
+        details.add("Action", "Replaces existing page image")
+    details.image_preview("Preview", data, "file")
+
+
+def remove_page_image_details(
+    details: ProposalDetailCollector,
+    data: ActionData,
+    action: ReportAction | None = None,
+) -> None:
+    details.reference("Page", data, "page")
+
+
 def file_action_displays() -> tuple[ProposalActionDisplay, ...]:
     return (
         ProposalActionDisplay(
@@ -80,6 +101,8 @@ def file_action_displays() -> tuple[ProposalActionDisplay, ...]:
             grouping=ProposalActionGrouping.ATTACHMENT,
         ),
         ProposalActionDisplay("create_artifact", "Create Interactive Artifact", artifact_details),
+        ProposalActionDisplay("set_page_image", "Set Page Image", set_page_image_details),
+        ProposalActionDisplay("remove_page_image", "Remove Page Image", remove_page_image_details),
         ProposalActionDisplay(
             "summarize_file",
             "Summary",

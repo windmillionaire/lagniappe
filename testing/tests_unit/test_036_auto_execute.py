@@ -397,7 +397,9 @@ def test_execution_adapter_rechecks_auto_execute_and_external_policy(monkeypatch
 def test_submission_validation_checks_execute_operation_id_and_require_review():
     actor = _make_user()
     report = _make_report(actor)
-    base = {"contract_version": 10, "proposal": {"summary": "ok", "confidence": 0.9, "actions": []}, "file_usage": []}
+    from lagniappe.core.tools.ai.external.definitions import CONTRACT_VERSION
+
+    base = {"contract_version": CONTRACT_VERSION, "proposal": {"summary": "ok", "confidence": 0.9, "actions": []}, "file_usage": []}
 
     missing_op = submission_validation_errors({**base, "execute": True}, report, actor)
     assert any(err["path"] == "$.operation_id" for err in missing_op)
@@ -495,6 +497,120 @@ def test_experiments_agent_bypasses_safety_pause_but_honors_require_review(monke
             review_report,
             agent,
             operation_id="exp-review-op",
+            expected_fingerprint=fp,
+            remote_mcp=True,
+            external_execution=True,
+        )
+
+
+def test_page_image_confirmation_gate_pauses_remove_and_live_or_stamped_replace(
+    monkeypatch,
+):
+    from lagniappe.core.entities import Entities
+    from testing.utility.test_entities import TestEntities
+
+    actor = _make_user(allow_auto_execute=True, ai_create=True)
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", True)
+    monkeypatch.setattr(CONFIG, "EXTERNAL_AI_ENABLED", True)
+    monkeypatch.setattr(CONFIG, "EXPERIMENTS_ENABLED", False)
+    monkeypatch.setattr(
+        auto_execute,
+        "runtime_ai_settings",
+        lambda config=CONFIG: {"AI_AUTO_EXECUTE": True},
+    )
+
+    # First-time set_page_image does not pause in static review.
+    first_add = _make_report(
+        actor,
+        proposal={
+            "summary": "Add first page image",
+            "actions": [
+                {
+                    "id": "img1",
+                    "type": "set_page_image",
+                    "data": {"page": "page-without-image", "file": "file-1"},
+                    "_page_image": {"replaces_existing": False, "content_type": "image/png"},
+                }
+            ],
+            "issues": [],
+        },
+    )
+    assert auto_execute.plan_requires_review(first_add) is None
+
+    # Stamped replacement pauses under standard auto-execute.
+    stamped_replace = _make_report(
+        actor,
+        proposal={
+            "summary": "Replace existing page image",
+            "actions": [
+                {
+                    "id": "img2",
+                    "type": "set_page_image",
+                    "data": {"page": "page-with-image", "file": "file-1"},
+                    "_page_image": {"replaces_existing": True, "content_type": "image/png"},
+                }
+            ],
+            "issues": [],
+        },
+    )
+    assert "replaces an existing page image" in (
+        auto_execute.plan_requires_review(stamped_replace) or ""
+    )
+
+    # remove_page_image always pauses under standard auto-execute.
+    remove_report = _make_report(
+        actor,
+        proposal={
+            "summary": "Remove page image",
+            "actions": [
+                {
+                    "id": "img3",
+                    "type": "remove_page_image",
+                    "data": {"page": "page-with-image"},
+                }
+            ],
+            "issues": [],
+        },
+    )
+    assert "removes a page image" in (
+        auto_execute.plan_requires_review(remove_report) or ""
+    )
+
+    # Live check in request_execution catches a race where an image was added
+    # between submission (replaces_existing=False) and execution request time!
+    page_now_has_image = TestEntities.get(
+        "PAGE",
+        {
+            "name": "Raced Page",
+            "hash": "racedpage001",
+            "assets": {
+                "image": {
+                    "type": "image",
+                    "path": "racedpage001_image.jpg",
+                    "visibility": "private",
+                }
+            },
+        },
+    )
+    monkeypatch.setattr(
+        execution.database_utility,
+        "create_named_key",
+        lambda *args, **kwargs: "job-key",
+    )
+    monkeypatch.setattr(execution.Entities, "fetch_one", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        Entities,
+        "fetch",
+        lambda *keys, request=None: [page_now_has_image],
+    )
+    fp = first_add.agent_manifest["proposal_fingerprint"]
+    with pytest.raises(
+        exceptions.ValidationError, match="replaces an existing page image"
+    ):
+        execution.request_execution(
+            first_add,
+            actor,
+            operation_id="race-replace-op",
             expected_fingerprint=fp,
             remote_mcp=True,
             external_execution=True,

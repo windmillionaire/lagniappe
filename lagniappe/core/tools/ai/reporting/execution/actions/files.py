@@ -1,6 +1,7 @@
 """File creation, movement, attachment, and summary report actions."""
 
 from io import BytesIO
+import json
 
 from werkzeug.datastructures import FileStorage
 from werkzeug.utils import secure_filename
@@ -8,9 +9,11 @@ from werkzeug.utils import secure_filename
 from lagniappe.core import exceptions
 from lagniappe.core.definitions import Action
 from lagniappe.core.entities import Entities
+from lagniappe.core.properties.base_property import UNSET
 from lagniappe.core.tools.files.artifacts import artifact_content
 from lagniappe.core.tools.files.constants import ARTIFACT_MIMETYPE
 
+from ...page_images import read_and_verify_page_image_file
 from .checkpoints import _prepared_output_key
 
 from .references import (
@@ -147,3 +150,118 @@ def _summarize_file(action, report, user, created):
     summarize.complete = True
     file.summary = summary
     return file, [file], {"file_summary": _file_summary_result(file)}
+
+
+_PAGE_IMAGE_EXTENSIONS = {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/gif": "gif",
+    "image/webp": "webp",
+}
+
+
+def _resolve_page_image_source_file(reference, report, user, created):
+    try:
+        file = _resolve_report_file(reference, report, created)
+        if file.has_references:
+            _require_allowed(
+                file.allowed(Action.VIEW, user=user),
+                "You do not have permission to view this File.",
+            )
+        return file
+    except exceptions.ValidationError:
+        file = _resolve_entity(reference, created, expected=Entities.FILE)
+        _require_allowed(
+            file.allowed(Action.VIEW, user=user),
+            "You do not have permission to view this File.",
+        )
+        return file
+
+
+def _set_page_image(action, report, user, created, context=None):
+    if not user or getattr(user, "is_public", False):
+        raise exceptions.ValidationError(
+            "Page Image actions require a signed-in non-public user."
+        )
+    data = _data(action)
+    page = _resolve_entity(
+        data.get("page") or data.get("page_action"),
+        created,
+        expected=Entities.PAGE,
+    )
+    _require_allowed(
+        page.allowed(Action.EDIT, user=user),
+        "You do not have permission to edit this Page's image.",
+    )
+    source_file = _resolve_page_image_source_file(
+        data.get("file"), report, user, created
+    )
+    raw_bytes, media_type = read_and_verify_page_image_file(source_file)
+
+    previous_image = page.get_asset("image")
+    extension = _PAGE_IMAGE_EXTENSIONS.get(media_type, "jpg")
+    upload = FileStorage(
+        stream=BytesIO(raw_bytes),
+        filename=f"image.{extension}",
+        content_type=media_type,
+    )
+    new_image = page.save_asset(upload, "image", "image", isolated=True)
+    if new_image is None:
+        raise exceptions.ValidationError(
+            "The Page Image could not be saved to storage."
+        )
+    page.properties.image.unset()
+    page.properties.image._asset = UNSET
+
+    batch = (context or {}).get("batch")
+    if batch is not None:
+        batch.add_staged_asset(new_image)
+        if previous_image is not None:
+            batch.add_retired_asset(previous_image)
+    elif previous_image is not None and previous_image.path != new_image.path:
+        previous_image.delete()
+
+    metadata = {
+        "target": _entity_result(page),
+        "replaced": previous_image is not None,
+    }
+    if previous_image is not None:
+        metadata["previous"] = {"image": previous_image.path}
+    return page, [page], metadata
+
+
+def _remove_page_image(action, _report, user, created, context=None):
+    if not user or getattr(user, "is_public", False):
+        raise exceptions.ValidationError(
+            "Page Image actions require a signed-in non-public user."
+        )
+    data = _data(action)
+    page = _resolve_entity(
+        data.get("page"),
+        created,
+        expected=Entities.PAGE,
+    )
+    _require_allowed(
+        page.allowed(Action.EDIT, user=user),
+        "You do not have permission to edit this Page's image.",
+    )
+    previous_image = page.get_asset("image")
+    if previous_image is None:
+        return page, [], {"target": _entity_result(page), "removed": False}
+
+    page.assets.pop("image", None)
+    page.db["assets"] = json.dumps(page.assets)
+    page.properties.image.unset()
+    page.properties.image._asset = UNSET
+
+    batch = (context or {}).get("batch")
+    if batch is not None:
+        batch.add_retired_asset(previous_image)
+    else:
+        previous_image.delete()
+
+    return page, [page], {
+        "target": _entity_result(page),
+        "removed": True,
+        "previous": {"image": previous_image.path},
+    }

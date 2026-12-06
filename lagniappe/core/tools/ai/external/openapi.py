@@ -394,6 +394,41 @@ def build_openapi_document(*, app_name: str, server_url: str) -> dict[str, objec
                 },
             }
         },
+        "/api/v1/plans/{plan_id}/uploads/from-url": {
+            "post": {
+                "operationId": "uploadFromUrl",
+                "summary": "Stage a verified public HTTPS raster image into a draft Plan",
+                "description": (
+                    "Downloads a public HTTPS JPEG, PNG, GIF, or WebP image (at most 10 MiB) "
+                    "through the server's SSRF-hardened image fetch boundary, verifies its "
+                    "raster image bytes, and stages it as an unattached Plan File for use in "
+                    "set_page_image or page-image submission."
+                ),
+                "tags": ["Uploads"],
+                "parameters": [plan_parameter],
+                "requestBody": {
+                    "required": True,
+                    **json_content(definitions.upload_from_url_request_schema()),
+                },
+                "responses": {
+                    "201": {
+                        "description": "The staged File reference and updated draft Plan.",
+                        **json_content(
+                            {
+                                "type": "object",
+                                "additionalProperties": False,
+                                "required": ["file", "plan"],
+                                "properties": {
+                                    "file": {"$ref": "#/components/schemas/PlanFile"},
+                                    "plan": {"$ref": "#/components/schemas/Plan"},
+                                },
+                            }
+                        ),
+                    },
+                    "default": error_response,
+                },
+            }
+        },
         "/api/v1/plans/{plan_id}/tools/{tool_name}": {
             "post": {
                 "operationId": "executeTool",
@@ -464,6 +499,30 @@ def build_openapi_document(*, app_name: str, server_url: str) -> dict[str, objec
                 },
             }
         },
+        "/api/v1/plans/{plan_id}/page-image": {
+            "post": {
+                "operationId": "pageImage",
+                "summary": "Submit a standalone Page Image add or remove Plan",
+                "description": (
+                    "Use a draft Plan to submit a standalone set_page_image (operation=add) or "
+                    "remove_page_image (operation=remove) proposal. Supply an exact editable Page hash "
+                    "and, for add, the hash of a verified raster image File (at most 10 MiB) staged in "
+                    "the Plan or viewable in the workspace. Standard auto-execution pauses in ready state "
+                    "for browser confirmation when removing a Page Image or replacing an existing Page Image. "
+                    "Use submitPlan with set_page_image/remove_page_image actions for mixed proposals."
+                ),
+                "tags": ["Plans"],
+                "parameters": [plan_parameter],
+                "requestBody": {"required": True, **json_content(definitions.page_image_request_schema())},
+                "responses": {
+                    "200": {
+                        "description": "Compact receipt for the Page Image proposal.",
+                        **json_content({"$ref": "#/components/schemas/SubmissionReceipt"}),
+                    },
+                    "default": error_response,
+                },
+            }
+        },
         "/api/v1/plans/{plan_id}/submit": {
             "post": {
                 "operationId": "submitPlan",
@@ -475,7 +534,8 @@ def build_openapi_document(*, app_name: str, server_url: str) -> dict[str, objec
                     "the user requests saving. A mutation proposal becomes ready for review. "
                     "When capabilities.execute_plan is true, pass execute=true and a stable "
                     "operation_id to save and start safe execution in one step (proposals with "
-                    "update_form_schema, needs_review, issues, or require_review=true pause in "
+                    "update_form_schema, delete actions, remove_page_image, replacing set_page_image, "
+                    "needs_review, issues, or require_review=true pause in "
                     "ready state for browser review). Pass require_review=true to force browser "
                     "review for a specific request. Repeating the same result is accepted; "
                     "a later valid mutation proposal replaces the saved result until execution "
@@ -570,12 +630,14 @@ def build_openapi_document(*, app_name: str, server_url: str) -> dict[str, objec
                 "Answer ordinary questions with answer-context and plan-free read tools. Only save "
                 "answers when requested. Requested mutations require a proposal. Start with compact "
                 "context; load selected action schemas and get_guidelines task=filing for artifacts. "
-                "Classify every upload in file_usage as evidence or organize. Only organize files "
-                "require an attachment, one summary and two retrieval terms. The server does not call a model "
+                "Classify every upload in file_usage as evidence, organize, or page_image. Only organize files "
+                "require an attachment, one summary and two retrieval terms; page_image files must be used in "
+                "set_page_image. The server does not call a model "
                 "to complete or repair external proposals. Proposals require authenticated browser approval "
                 "unless capabilities.execute_plan is enabled for this installation and user, in which case "
                 "safe proposals may be executed through executePlan or submitPlan(execute=true, operation_id=...). "
-                "Proposals with update_form_schema, needs_review, issues, or require_review=true always "
+                "Proposals with update_form_schema, delete actions, remove_page_image, replacing set_page_image, "
+                "needs_review, issues, or require_review=true always "
                 "pause in ready state for browser review. Reuse a Plan "
                 "for revisions until execution begins; follow returned lifecycle URLs."
 

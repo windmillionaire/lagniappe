@@ -29,6 +29,8 @@ def allowed_report_actions(user: models.User) -> tuple[str, ...]:
         allowed.add("create_page")
     if capabilities["can_update_pages"]:
         allowed.update({"append_page_document", "replace_page_document", "create_artifact"})
+        if not getattr(user, "is_public", False):
+            allowed.update({"set_page_image", "remove_page_image"})
     if capabilities["can_update_pages"] or capabilities["can_update_tasks"]:
         allowed.add("attach_file")
         allowed.add("move_file")
@@ -75,6 +77,10 @@ def report_action_permission_context(
         rules.append("Attaching files requires an editable target. Each File has one owning Page or Task; attach_file never moves an already-owned File. Repeating the same attachment is a no-op. Use move_file for explicit ownership changes, or the existing File URL for references elsewhere. TaskHistory evidence remains owned by its live Task.")
     if "create_artifact" in allowed_set:
         rules.append("Creating an interactive HTML artifact requires an editable Page. The artifact is added to its Files section. Bundle JavaScript, CSS and data in the HTML; the preview blocks external dependencies.")
+    if "set_page_image" in allowed_set:
+        rules.append("Setting a Page Image requires an editable Page (or earlier create_page action) and a verified JPEG, PNG, GIF, or WebP File (at most 10 MiB) from this Plan's uploads (file_usage='page_image') or an existing viewable workspace File. Replacing an existing Page Image pauses for browser confirmation on ordinary user accounts.")
+    if "remove_page_image" in allowed_set:
+        rules.append("Removing a Page Image requires an exact editable existing Page and pauses for browser confirmation on ordinary user accounts.")
     if "create_note" in allowed_set:
         rules.append("Creating notes requires non-empty data.body. Omit page/page_action for a personal Home note (visibility defaults to 'private'; 'everyone' on Home requires site edit permission), or supply an editable page/page_action for a Page note.")
     if "move_task" in allowed_set:

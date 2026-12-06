@@ -1609,3 +1609,92 @@ def test_document_save_populates_source_html_without_gcs_redownload():
 
     doc.save(html=None, ydoc="ydoc-v3")
     assert doc.source_html is None
+
+
+@pytest.mark.unit
+def test_page_image_consumer_and_verify_raster_image():
+    from PIL import Image
+
+    from lagniappe.core.definitions.file_consumers import MIB
+    from lagniappe.core.tools.files.utility import verify_raster_image
+    from lagniappe.core.tools.http import PAGE_IMAGE_POLICY
+
+    capability = FILE_CONSUMER_CAPABILITIES[FileConsumer.PAGE_IMAGE]
+    assert capability.max_bytes == 10 * MIB
+    assert capability.materializes_full_object is True
+    assert PAGE_IMAGE_POLICY.schemes == frozenset({"https"})
+    assert PAGE_IMAGE_POLICY.max_bytes == 10 * MIB
+    assert PAGE_IMAGE_POLICY.verify_raster is True
+
+    for fmt, expected_mime in (
+        ("JPEG", "image/jpeg"),
+        ("PNG", "image/png"),
+        ("GIF", "image/gif"),
+        ("WEBP", "image/webp"),
+    ):
+        buf = BytesIO()
+        Image.new("RGB", (4, 4), color=(10, 20, 30)).save(buf, format=fmt)
+        raw = buf.getvalue()
+        assert verify_raster_image(raw) == expected_mime
+        stream = BytesIO(raw)
+        stream.seek(2)
+        assert verify_raster_image(stream) == expected_mime
+        assert stream.tell() == 2
+
+    bmp_buf = BytesIO()
+    Image.new("RGB", (4, 4), color=(10, 20, 30)).save(bmp_buf, format="BMP")
+    assert verify_raster_image(bmp_buf.getvalue()) is None
+    assert verify_raster_image(b'<svg xmlns="http://www.w3.org/2000/svg"></svg>') is None
+    assert verify_raster_image(b"<html>not an image</html>") is None
+    assert verify_raster_image(b"\x89PNG\r\n\x1a\ncorrupt") is None
+
+
+@pytest.mark.unit
+def test_save_asset_isolated_preserves_visibility_and_content_type(monkeypatch):
+    from werkzeug.datastructures import FileStorage
+
+    from lagniappe.core.mixins.assets import AssetMixin
+
+    saved = []
+
+    def fake_save_file(content, path, content_type, visibility):
+        saved.append((path, content_type, visibility))
+        return SimpleNamespace(size=4, generation="77")
+
+    monkeypatch.setattr(assets, "save_file", fake_save_file)
+
+    class DummyEntity(AssetMixin):
+        hash = "pagehash123"
+        key = None
+
+        def __init__(self):
+            self.db = {}
+            self._assets = None
+
+    entity = DummyEntity()
+    png_upload = FileStorage(
+        stream=BytesIO(b"\x89PNG"),
+        filename="photo.png",
+        content_type="image/png",
+    )
+    asset = entity.save_asset(
+        png_upload, "image", "image", visibility="public", isolated=True
+    )
+    assert asset is not None
+    assert asset.path.endswith(".png")
+    assert asset.content_type == "image/png"
+    assert asset.visibility.value == "public"
+    assert saved == [(asset.path, "image/png", "public")]
+
+    # Replacing an existing asset with isolated=True picks up the new content type.
+    webp_upload = FileStorage(
+        stream=BytesIO(b"RIFF"),
+        filename="photo.webp",
+        content_type="image/webp",
+    )
+    second = entity.save_asset(webp_upload, "image", "image", isolated=True)
+    assert second is not None
+    assert second.path != asset.path
+    assert second.path.endswith(".webp")
+    assert second.content_type == "image/webp"
+    assert second.visibility.value == "public"

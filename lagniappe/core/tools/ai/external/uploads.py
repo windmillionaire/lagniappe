@@ -12,9 +12,14 @@ if TYPE_CHECKING:
     from ..external_operations import PlanWriter
 
 
+from io import BytesIO
 import re
+from urllib.parse import unquote, urlsplit
 import uuid
 from copy import deepcopy
+
+from werkzeug.datastructures import FileStorage
+from werkzeug.utils import secure_filename
 
 from lagniappe.core import exceptions
 from lagniappe.core.entities import Entities
@@ -22,6 +27,11 @@ from lagniappe.core.tools.database import (
     agent_api as agent_api_store,
     assets as storage_assets,
     get as database_get,
+)
+from lagniappe.core.tools.http import (
+    OutboundStatus,
+    PAGE_IMAGE_POLICY,
+    fetch_user_content,
 )
 
 from . import definitions
@@ -529,3 +539,208 @@ def require_uploads_available(report: AIReport) -> None:
         raise ExternalPlanError(
             "uploads_pending", "Finalize the current upload batch before starting another."
         )
+
+
+_URL_IMAGE_EXTENSIONS = {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/gif": "gif",
+    "image/webp": "webp",
+}
+
+
+def _url_image_filename(
+    supplied: str | None,
+    source_url: str,
+    media_type: str,
+) -> tuple[str, str]:
+    extension = _URL_IMAGE_EXTENSIONS.get(media_type, "jpg")
+    candidate = supplied.strip() if isinstance(supplied, str) and supplied.strip() else ""
+    if not candidate:
+        path_name = unquote(urlsplit(source_url).path).rsplit("/", 1)[-1].strip()
+        candidate = path_name
+    cleaned = secure_filename(candidate)[:160]
+    stem = cleaned.rsplit(".", 1)[0] if "." in cleaned else cleaned
+    stem = stem.strip("._-") or "page-image"
+    filename = f"{stem}.{extension}"
+    display_name = stem.replace("_", " ").strip() or "Page image"
+    return filename, display_name
+
+
+def _cleanup_uncommitted_file_asset(file: File | None, report: AIReport) -> None:
+    if file is None:
+        return
+    asset = file.get_asset("file") if hasattr(file, "get_asset") else None
+    path = getattr(asset, "path", None) if asset is not None else None
+    generation = getattr(asset, "generation", None) if asset is not None else None
+    if asset is None or not isinstance(path, str) or not path or generation is None:
+        return
+    visibility = getattr(asset.visibility, "value", asset.visibility) or "private"
+    try:
+        storage_assets.delete_file_generation(path, str(visibility), generation)
+    except Exception as cleanup_error:
+        exceptions.capture(
+            cleanup_error,
+            context={
+                "agent_api": {
+                    "phase": "discard_uncommitted_url_upload",
+                    "report_key": getattr(report, "urlsafe_key", None),
+                }
+            },
+        )
+
+
+def stage_image_from_url(
+    report: AIReport,
+    user: User,
+    data: dict[str, object],
+    *,
+    request_id: str | None,
+) -> tuple[AIReport, File]:
+    """Fetch and verify a public HTTPS raster image and stage it as a draft Plan File."""
+    require_plan_access(report, user)
+    plan_id = report.urlsafe_key
+    require_uploads_available(report)
+    envelope = definitions.upload_from_url_request_schema()
+    unsupported_fields = sorted(set(data) - set(envelope["properties"]))
+    if unsupported_fields:
+        raise ExternalPlanError(
+            "unsupported_field",
+            "URL upload request contains unsupported fields.",
+            details={
+                "path": "$",
+                "fields": unsupported_fields,
+                "allowed_fields": list(envelope["properties"]),
+            },
+        )
+    raw_url = data.get("url")
+    if (
+        not isinstance(raw_url, str)
+        or not raw_url.strip()
+        or len(raw_url.strip()) > 2048
+    ):
+        raise ExternalPlanError(
+            "invalid_url",
+            'Supply a non-empty HTTPS "url" (at most 2048 characters).',
+            details={"path": "$.url", "expected": "public HTTPS image URL"},
+        )
+    url = raw_url.strip()
+    if not url.lower().startswith("https://"):
+        raise ExternalPlanError(
+            "invalid_url",
+            "Only public HTTPS image URLs are supported.",
+            details={"path": "$.url", "expected": "https:// URL"},
+        )
+    supplied_filename = data.get("filename")
+    if supplied_filename is not None and (
+        not isinstance(supplied_filename, str)
+        or not supplied_filename.strip()
+        or len(supplied_filename.strip()) > 255
+    ):
+        raise ExternalPlanError(
+            "invalid_file",
+            '"filename" must be a non-empty string of at most 255 characters.',
+            details={"path": "$.filename", "expected": "non-empty string"},
+        )
+
+    # Check count and remaining byte headroom before making any outbound fetch.
+    _upload_sizes(report, [{"size": 1}])
+
+    fetched = fetch_user_content(url, PAGE_IMAGE_POLICY)
+    if fetched.status is OutboundStatus.TOO_LARGE:
+        raise ExternalPlanError(
+            "file_too_large",
+            "The image exceeds the 10 MB page image limit.",
+        )
+    if fetched.status is OutboundStatus.WRONG_TYPE:
+        raise ExternalPlanError(
+            "invalid_content_type",
+            "URL must return a valid JPEG, PNG, GIF, or WebP image.",
+        )
+    if fetched.status is OutboundStatus.REJECTED:
+        raise ExternalPlanError(
+            "invalid_url",
+            "URL was rejected. Supply a public HTTPS image URL.",
+        )
+    if fetched.status is OutboundStatus.TIMEOUT:
+        raise ExternalPlanError(
+            "fetch_failed",
+            "Timed out while downloading the image URL.",
+        )
+    if not fetched.ok or not fetched.body or fetched.media_type not in PAGE_IMAGE_POLICY.accepted_media_types:
+        raise ExternalPlanError(
+            "fetch_failed",
+            "Could not download a valid image from the supplied URL.",
+        )
+
+    image_bytes = fetched.body
+    media_type = fetched.media_type
+    _upload_sizes(report, [{"size": len(image_bytes)}])
+    filename, display_name = _url_image_filename(
+        supplied_filename if isinstance(supplied_filename, str) else None,
+        fetched.final_url or url,
+        media_type,
+    )
+
+    operation_id = uuid.uuid4().hex
+    claim_token = uuid.uuid4().hex
+    claim_outcome = agent_api_store.claim_plan_operation(
+        _saved_report_key(report),
+        phase="create",
+        operation_id=operation_id,
+        claim_token=claim_token,
+    )
+    if claim_outcome != agent_api_store.PLAN_OPERATION_CLAIMED:
+        raise_plan_operation_error(claim_outcome)
+
+    created_file: File | None = None
+    try:
+        report = load_plan(plan_id, user)
+        require_uploads_available(report)
+        _upload_sizes(report, [{"size": len(image_bytes)}])
+        save = claimed_plan_save(
+            report,
+            user=user,
+            request_id=request_id,
+            phase="create",
+            operation_id=operation_id,
+            claim_token=claim_token,
+        )
+        file_key = agent_api_store.upload_file_key(
+            _saved_report_key(report),
+            operation_id,
+            0,
+        )
+        upload = FileStorage(
+            stream=BytesIO(image_bytes),
+            filename=filename,
+            content_type=media_type,
+        )
+        created_file = Entities.FILE.create(
+            upload=upload,
+            data={
+                "name": display_name,
+                "filename": filename,
+                "mimetype": media_type,
+            },
+            key=file_key,
+            report_user=user,
+        )
+        if created_file.file is None:
+            raise exceptions.ValidationError("The image could not be saved to storage.")
+        report.input_files = [*report.input_files, created_file]
+        try:
+            save(created_file, report)
+        except BaseException as error:
+            if getattr(error, "checkpoint_disposition", None) == CHECKPOINT_NOT_COMMITTED:
+                _cleanup_uncommitted_file_asset(created_file, report)
+            raise
+        refreshed = load_plan(plan_id, user)
+    finally:
+        release_plan_operation_claim(
+            report,
+            phase="create",
+            operation_id=operation_id,
+            claim_token=claim_token,
+        )
+    return refreshed, created_file

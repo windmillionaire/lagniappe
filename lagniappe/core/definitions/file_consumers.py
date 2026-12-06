@@ -31,6 +31,7 @@ class FileConsumer(Enum):
     TEXT_PREVIEW = "text-preview"
     IMAGE_FINGERPRINT = "image-fingerprint"
     SITE_IMAGE = "site-image"
+    PAGE_IMAGE = "page-image"
 
 
 @dataclass(frozen=True)
@@ -64,6 +65,9 @@ FILE_CONSUMER_CAPABILITIES = {
     ),
     FileConsumer.SITE_IMAGE: FileConsumerCapability(
         "site image processing", 100 * MIB, True
+    ),
+    FileConsumer.PAGE_IMAGE: FileConsumerCapability(
+        "page image", 10 * MIB, True
     ),
 }
 

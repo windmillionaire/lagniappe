@@ -89,7 +89,7 @@ def run_report(
         result = _new_report_ledger(report, proposal, fingerprint)
 
     actions = proposal.get("actions", [])
-    if any(action["type"] in {"attach_file", "summarize_file"} and not action.get("skip")
+    if any(action["type"] in {"attach_file", "summarize_file", "set_page_image"} and not action.get("skip")
            and record.get("status") not in {"complete", "skipped"}
            for action, record in zip(actions, result["actions"], strict=False)):
         attached_files = [file for file in report.input_files if file.has_references]

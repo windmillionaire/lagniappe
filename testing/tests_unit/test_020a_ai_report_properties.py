@@ -991,3 +991,109 @@ def test_proposal_action_summary_counts_actions_without_predicting_records(origi
     report.proposal = None
     expected.update(total=0, by_type={})
     assert report.properties.proposal.action_summary == expected
+
+
+@pytest.mark.unit
+def test_ai_report_proposal_display_renders_page_image_preview_and_remove(monkeypatch):
+    import json
+    from lagniappe.core.entities import Entities
+    from testing.utility.ai_report_fakes import FakeKey
+
+    _patch_fake_keys(monkeypatch)
+    user = _test_user("page-image-display-owner")
+    page = TestEntities.get("PAGE", {"name": "Sunset Beach", "hash": "sunsetpage01"})
+
+    def _real_file(key_name, name, filename, mimetype):
+        f = Entities.FILE(FakeKey(key_name))
+        f.kind = "file"
+        f.name = name
+        f.filename = filename
+        f.mimetype = mimetype
+        f.db["assets"] = json.dumps(
+            {"file": {"type": "file", "path": filename, "visibility": "private"}}
+        )
+        return f
+
+    staged_file = _real_file("staged-file-key", "cover", "cover.png", "image/png")
+    workspace_file = _real_file(
+        "workspace-file-key", "existing-photo", "existing-photo.webp", "image/webp"
+    )
+    existing_entities = {
+        page.urlsafe_key: page,
+        workspace_file.urlsafe_key: workspace_file,
+    }
+    monkeypatch.setattr(
+        "lagniappe.core.entities.Entities.fetch",
+        lambda *keys, request=None: [
+            existing_entities[key] for key in keys if key in existing_entities
+        ],
+    )
+    report = TestEntities.get(
+        "REPORT",
+        {
+            "name": "Page image preview",
+            "hash": "page-image-preview",
+            "parent": user,
+            "user": user,
+            "input_files": [staged_file],
+            "proposal": {
+                "summary": "Update page images.",
+                "actions": [
+                    {
+                        "id": "set-staged",
+                        "type": "set_page_image",
+                        "data": {
+                            "page": page.urlsafe_key,
+                            "file": staged_file.urlsafe_key,
+                        },
+                        "_page_image": {
+                            "replaces_existing": True,
+                            "content_type": "image/png",
+                        },
+                    },
+                    {
+                        "id": "set-workspace",
+                        "type": "set_page_image",
+                        "data": {
+                            "page": page.urlsafe_key,
+                            "file": workspace_file.urlsafe_key,
+                        },
+                    },
+                    {
+                        "id": "remove-img",
+                        "type": "remove_page_image",
+                        "data": {"page": page.urlsafe_key},
+                    },
+                ],
+            },
+        },
+    )
+
+    actions = report.properties.proposal.display_actions
+    assert [action["display_label"] for action in actions] == [
+        "Set Page Image: set-staged",
+        "Set Page Image: set-workspace",
+        "Remove Page Image: remove-img",
+    ]
+    staged_details = actions[0]["details"]
+    assert {"label": "Page", "value": "Sunset Beach", "kind": "page"} in staged_details
+    assert {"label": "File", "value": "cover", "kind": "file"} in staged_details
+    assert {
+        "label": "Action",
+        "value": "Replaces existing page image",
+        "kind": "default",
+    } in staged_details
+    staged_preview = next(d for d in staged_details if d.get("preview") == "image")
+    assert staged_preview["value"].startswith("/assets/")
+    assert staged_file.urlsafe_key in staged_preview["value"]
+    assert staged_preview["alt"] == "cover"
+
+    workspace_preview = next(
+        d for d in actions[1]["details"] if d.get("preview") == "image"
+    )
+    assert workspace_preview["value"].startswith("/assets/")
+    assert workspace_file.urlsafe_key in workspace_preview["value"]
+
+    assert actions[2]["details"] == [
+        {"label": "Page", "value": "Sunset Beach", "kind": "page"}
+    ]

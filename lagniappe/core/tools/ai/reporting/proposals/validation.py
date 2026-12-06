@@ -71,6 +71,7 @@ def validate_proposal(
     allowed_actions: Iterable[str] | None = None,
     allow_pending_submissions: bool = False,
     required_file_refs: Iterable[str] | None = None,
+    page_image_file_refs: Iterable[str] | None = None,
     require_file_summaries: bool = False,
     validate_reference_kinds: bool = False,
     user: models.User | None = None,
@@ -83,18 +84,22 @@ def validate_proposal(
     allowed = ALLOWED_ACTIONS if allowed_actions is None else frozenset(allowed_actions)
     raw_proposal = proposal
     submitted_required_file_refs = list(required_file_refs or ())
+    submitted_page_image_file_refs = list(page_image_file_refs or ())
     if resolved_reference_details is None:
         resolved_reference_details = {}
     normalized = normalize_hash_references(
         {
             "proposal": proposal,
             "required_file_refs": submitted_required_file_refs,
+            "page_image_file_refs": submitted_page_image_file_refs,
         },
         resolved_details=resolved_reference_details,
     )
     proposal = normalized["proposal"]
     normal_refs = normalized["required_file_refs"]
+    normal_page_image_refs = normalized["page_image_file_refs"]
     assert isinstance(normal_refs, list)
+    assert isinstance(normal_page_image_refs, list)
     if not isinstance(proposal, dict):
         raise exceptions.AIException("Report proposal must be a JSON object.")
     if require_response:
@@ -131,6 +136,7 @@ def validate_proposal(
 
     seen_ids = set()
     seen_actions = {}
+    page_image_targets: set[tuple[str, str]] = set()
     for index, action in enumerate(actions):
         if not isinstance(action, dict):
             raise exceptions.AIException("Each report action must be an object.")
@@ -165,10 +171,25 @@ def validate_proposal(
             action_label,
             seen_actions,
         )
-        if action_type == "create_artifact":
+        if action_type in {"create_artifact", "set_page_image"}:
             target_action = _data_action_reference(action.get("data") or {}, "page")
             if target_action and (seen_actions.get(target_action) or {}).get("type") != "create_page":
                 raise exceptions.AIException(f"Action {action_label} requires an earlier create_page action.")
+        if action_type in {"set_page_image", "remove_page_image"} and action.get("skip") is not True:
+            action_data = action.get("data") or {}
+            target_action = _data_action_reference(action_data, "page")
+            target_key = (
+                ("action", target_action)
+                if target_action
+                else ("page", str(action_data.get("page") or "").strip())
+            )
+            if target_key[1]:
+                if target_key in page_image_targets:
+                    raise exceptions.AIException(
+                        f"Action {action_label} duplicates a Page Image change for the same Page. "
+                        "Use at most one set_page_image or remove_page_image action per Page."
+                    )
+                page_image_targets.add(target_key)
         if validate_reference_kinds:
             raw_actions = (
                 raw_proposal.get("actions") if isinstance(raw_proposal, dict) else None
@@ -196,7 +217,7 @@ def validate_proposal(
             seen_ids.add(action_id)
             seen_actions[action_id] = action
 
-    if normal_refs or require_file_summaries:
+    if normal_refs or normal_page_image_refs or require_file_summaries:
         attached_file_refs = {
             action.get("data", {}).get("file")
             for action in actions
@@ -207,21 +228,64 @@ def validate_proposal(
             and _proposal_string(action["data"].get("file"))
             and _first_data_reference(action["data"], "entity")
         }
-        missing_file_refs = [
-            submitted_file_ref
-            for file_ref, submitted_file_ref in zip(
-                normal_refs,
-                submitted_required_file_refs,
-                strict=True,
-            )
-            if file_ref not in attached_file_refs
-        ]
-        if missing_file_refs:
-            raise exceptions.AIException(
-                "The proposal must attach every upload classified as organize to a page "
-                "or task. Missing report_file_ref values: "
-                f"{', '.join(str(file_ref) for file_ref in missing_file_refs)}"
-            )
+        if normal_refs:
+            missing_file_refs = [
+                submitted_file_ref
+                for file_ref, submitted_file_ref in zip(
+                    normal_refs,
+                    submitted_required_file_refs,
+                    strict=True,
+                )
+                if file_ref not in attached_file_refs
+            ]
+            if missing_file_refs:
+                raise exceptions.AIException(
+                    "The proposal must attach every upload classified as organize to a page "
+                    "or task. Missing report_file_ref values: "
+                    f"{', '.join(str(file_ref) for file_ref in missing_file_refs)}"
+                )
+
+        if normal_page_image_refs:
+            page_image_action_file_refs = {
+                action.get("data", {}).get("file")
+                for action in actions
+                if isinstance(action, dict)
+                and action.get("type") == "set_page_image"
+                and action.get("skip") is not True
+                and isinstance(action.get("data"), dict)
+                and _proposal_string(action["data"].get("file"))
+                and _first_data_reference(action["data"], "page")
+            }
+            missing_page_image_refs = [
+                submitted_file_ref
+                for file_ref, submitted_file_ref in zip(
+                    normal_page_image_refs,
+                    submitted_page_image_file_refs,
+                    strict=True,
+                )
+                if file_ref not in page_image_action_file_refs
+            ]
+            if missing_page_image_refs:
+                raise exceptions.AIException(
+                    "The proposal must use every upload classified as page_image in a "
+                    "set_page_image action. Missing report_file_ref values: "
+                    f"{', '.join(str(file_ref) for file_ref in missing_page_image_refs)}"
+                )
+            attached_page_image_refs = [
+                submitted_file_ref
+                for file_ref, submitted_file_ref in zip(
+                    normal_page_image_refs,
+                    submitted_page_image_file_refs,
+                    strict=True,
+                )
+                if file_ref in attached_file_refs
+            ]
+            if attached_page_image_refs:
+                raise exceptions.AIException(
+                    "Uploads classified as page_image cannot be targeted by attach_file; "
+                    "classify them as organize instead. Conflicting report_file_ref values: "
+                    f"{', '.join(str(file_ref) for file_ref in attached_page_image_refs)}"
+                )
 
         if require_file_summaries:
             summary_counts = {}
@@ -278,6 +342,12 @@ def validate_proposal(
             prepare_entity_updates(checked, user)
         except exceptions.ValidationError as error:
             raise exceptions.AIException(f"update_form_schema: {error}") from error
+        from ..page_images import prepare_page_image_actions
+
+        try:
+            prepare_page_image_actions(checked, user)
+        except exceptions.ValidationError as error:
+            raise exceptions.AIException(str(error)) from error
 
     validate_artifact_proposal_size(checked)
     return checked
@@ -315,6 +385,8 @@ def _validate_existing_reference_kinds(action, action_label, resolved_details):
         ),
         "attach_file": (("entity", {"page", "task", "task_history"}),),
         "create_artifact": (("page", {"page"}),),
+        "set_page_image": (("page", {"page"}), ("file", {"file"})),
+        "remove_page_image": (("page", {"page"}),),
         "create_note": (("page", {"page"}),),
         "append_page_document": (("page", {"page"}),),
         "replace_page_document": (("page", {"page"}),),
@@ -439,6 +511,30 @@ def _validate_action_data_shape(
             artifact_content(data.get("name"), data.get("artifact_html"))
         except exceptions.ValidationError as error:
             raise exceptions.AIException(f"Action {action_label}: {error}") from error
+    if action_type == "set_page_image":
+        if set(data) - {"page", "page_action", "page_name", "file", "display_name"}:
+            raise exceptions.AIException(
+                f"Action {action_label} only accepts page, page_action, page_name, file, and display_name."
+            )
+        page = _proposal_string(data.get("page"))
+        page_action = _proposal_string(data.get("page_action"))
+        if page == page_action:
+            raise exceptions.AIException(
+                f"Action {action_label} requires exactly one of data.page or data.page_action."
+            )
+        if not _proposal_string(data.get("file")) or _data_action_reference(data, "file"):
+            raise exceptions.AIException(
+                f"Action {action_label} requires an uploaded or existing workspace data.file reference."
+            )
+    if action_type == "remove_page_image":
+        if set(data) - {"page", "page_name"}:
+            raise exceptions.AIException(
+                f"Action {action_label} only accepts page and page_name."
+            )
+        if not _proposal_string(data.get("page")) or _data_action_reference(data, "page"):
+            raise exceptions.AIException(
+                f"Action {action_label} requires an exact existing data.page reference."
+            )
     if action_type == "create_note":
         if not _proposal_string(data.get("body")):
             raise exceptions.AIException(f"Action {action_label} requires non-empty data.body.")

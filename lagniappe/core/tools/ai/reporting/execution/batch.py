@@ -20,17 +20,38 @@ import json
 from uuid import uuid4
 
 
+from lagniappe.core import exceptions
 from lagniappe.core.definitions import Fetch, MutationIntent, MutationIntentType
 from lagniappe.core.mixins.related import RelatedEntityListMixin, RelatedEntityMixin
 from lagniappe.core.entities import Entities
 from lagniappe.core.exceptions import MutationConflict
 from lagniappe.core.tools.cache import documents
+from lagniappe.core.tools.database import assets as storage_assets
 from lagniappe.core.tools.document_crdt import document_state
 from lagniappe.core.tools.document_updates import document_seed
 from lagniappe.core.tools.deferred_jobs.errors import DeferredJobInfrastructureError
 
 MAX_BATCH_ACTIONS = 50
 MAX_BATCH_BYTES = 4 * 1024 * 1024
+
+
+def _asset_cleanup_record(asset: object) -> dict[str, object] | None:
+    if isinstance(asset, dict):
+        path = asset.get("path")
+        visibility = asset.get("visibility") or "private"
+        generation = asset.get("generation")
+    else:
+        path = getattr(asset, "path", None)
+        raw_visibility = getattr(asset, "visibility", "private")
+        visibility = getattr(raw_visibility, "value", raw_visibility) or "private"
+        generation = getattr(asset, "generation", None)
+    if not isinstance(path, str) or not path:
+        return None
+    return {
+        "path": path,
+        "visibility": str(visibility),
+        "generation": generation,
+    }
 
 
 def publish_pending_documents(
@@ -162,6 +183,8 @@ class ExecutionBatch:
         self.ensure_active = ensure_active
         self.roots = {}
         self.documents = {}
+        self.staged_assets: list[dict[str, object]] = []
+        self.retired_assets: list[dict[str, object]] = []
         self.indices = []
         self.before = deepcopy(result)
         self.previous_commit = report.db.get("execution_commit")
@@ -199,11 +222,91 @@ class ExecutionBatch:
             return True
         return False
 
+    def add_staged_asset(self, asset: object) -> None:
+        """Record an isolated GCS write that must be removed by exact generation on discard."""
+        record = _asset_cleanup_record(asset)
+        if record:
+            self.staged_assets.append(record)
+
+    def add_retired_asset(self, asset: object) -> None:
+        """Record a replaced or removed GCS asset to delete only after Datastore commit."""
+        record = _asset_cleanup_record(asset)
+        if record:
+            self.retired_assets.append(record)
+
+    def _cleanup_staged_assets(self) -> None:
+        staged = list(self.staged_assets)
+        self.staged_assets.clear()
+        self.retired_assets.clear()
+        for record in staged:
+            path = str(record["path"])
+            visibility = str(record["visibility"])
+            generation = record.get("generation")
+            if generation is None:
+                continue
+            try:
+                storage_assets.delete_file_generation(
+                    path,
+                    visibility,
+                    cast("str | int", generation),
+                )
+            except Exception as error:
+                exceptions.capture(
+                    error,
+                    context={
+                        "ai_report_runner": {
+                            "phase": "discard_staged_asset",
+                            "report_key": getattr(self.report, "urlsafe_key", None),
+                            "path": path,
+                            "visibility": visibility,
+                            "generation": generation,
+                        }
+                    },
+                )
+
+    def _cleanup_retired_assets(self) -> None:
+        staged_paths = {
+            (str(record["visibility"]), str(record["path"]))
+            for record in self.staged_assets
+        }
+        retired = list(self.retired_assets)
+        self.staged_assets.clear()
+        self.retired_assets.clear()
+        for record in retired:
+            path = str(record["path"])
+            visibility = str(record["visibility"])
+            generation = record.get("generation")
+            if (visibility, path) in staged_paths:
+                continue
+            try:
+                if generation is not None:
+                    storage_assets.delete_file_generation(
+                        path,
+                        visibility,
+                        cast("str | int", generation),
+                    )
+                else:
+                    storage_assets.delete_file(path, visibility)
+            except Exception as error:
+                exceptions.capture(
+                    error,
+                    context={
+                        "ai_report_runner": {
+                            "phase": "cleanup_retired_asset",
+                            "report_key": getattr(self.report, "urlsafe_key", None),
+                            "path": path,
+                            "visibility": visibility,
+                            "generation": generation,
+                        }
+                    },
+                )
+
     def discard(self) -> None:
         """Discard uncommitted results; no staged workspace writes were published."""
         self.report.db["execution_documents"] = self.previous_documents
         for index in self.indices:
             self.result["actions"][index] = deepcopy(self.before["actions"][index])
+        self._cleanup_staged_assets()
 
     def commit(self) -> None:
         self.ensure_active()
@@ -263,6 +366,7 @@ class ExecutionBatch:
                 report._mutation_intents = previous_intents
 
             publish_pending_documents(report, self.workspace)
+        self._cleanup_retired_assets()
         # Keep report inputs at the last committed state. A later rejected
         # batch must not retain ownership or summaries from discarded edits.
         if getattr(report, "input_files", None):

@@ -693,3 +693,214 @@ def test_run_report_rejects_category_used_as_attachment_page(monkeypatch):
     )
     assert captured == ["Attachment target must be a Page, Task or task history."]
     assert file.db.get("page") is None
+
+
+def _tiny_png_bytes() -> bytes:
+    from io import BytesIO
+    from PIL import Image
+
+    buf = BytesIO()
+    Image.new("RGB", (4, 4), color=(20, 120, 220)).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+@pytest.mark.unit
+def test_run_report_set_and_remove_page_image_from_upload_and_workspace_file(monkeypatch):
+    import json
+    from types import SimpleNamespace
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.database import assets as storage_assets
+    from testing.utility.ai_report_fakes import FakeKey
+
+    _patch_fake_keys(monkeypatch)
+    user = _test_user("page-image-runner-owner")
+    png_bytes = _tiny_png_bytes()
+
+    def _real_file(key_name, file_hash, filename, mimetype, size):
+        f = Entities.FILE(FakeKey(key_name))
+        f.kind = "file"
+        f.db["hash"] = file_hash
+        f.name = filename.rsplit(".", 1)[0]
+        f.filename = filename
+        f.mimetype = mimetype
+        f.db["assets"] = json.dumps(
+            {
+                "file": {
+                    "type": "file",
+                    "path": filename,
+                    "visibility": "private",
+                    "size": size,
+                }
+            }
+        )
+        return f
+
+    staged_file = _real_file(
+        "staged-cover-key", "stagedcover1", "cover.png", "image/png", len(png_bytes)
+    )
+    workspace_file = _real_file(
+        "workspace-img-key",
+        "wsphoto00001",
+        "library-photo.png",
+        "image/png",
+        len(png_bytes),
+    )
+    workspace_file.allowed = lambda action, user=None: True  # type: ignore[method-assign]
+
+    page = Entities.PAGE(FakeKey("trail-guide-page"))
+    page.kind = "page"
+    page.db["hash"] = "trailguide01"
+    page.name = "Trail Guide"
+    page.db["assets"] = json.dumps(
+        {
+            "image": {
+                "type": "image",
+                "path": "trailguide01_image-old.jpg",
+                "visibility": "private",
+                "generation": 11,
+                "content_type": "image/jpeg",
+            }
+        }
+    )
+    page.allowed = lambda action, user=None: True  # type: ignore[method-assign]
+
+    uploads = []
+    deleted_generations = []
+    blob_counter = {"generation": 500}
+
+    def fake_save_file(content, path, content_type, visibility):
+        blob_counter["generation"] += 1
+        uploads.append((path, content_type, visibility, blob_counter["generation"]))
+        return SimpleNamespace(
+            size=len(png_bytes),
+            generation=blob_counter["generation"],
+            md5_hash=None,
+        )
+
+    monkeypatch.setattr(storage_assets, "download_file", lambda path, visibility: png_bytes)
+    monkeypatch.setattr(storage_assets, "save_file", fake_save_file)
+    monkeypatch.setattr(
+        storage_assets,
+        "delete_file_generation",
+        lambda path, visibility, generation: deleted_generations.append(
+            (path, visibility, generation)
+        )
+        or True,
+    )
+
+    entities = {
+        page.urlsafe_key: page,
+        workspace_file.urlsafe_key: workspace_file,
+    }
+    saved = []
+    monkeypatch.setattr(report_runner.Entities, "fetch_one", _fetch_one_from(entities))
+    monkeypatch.setattr(report_runner.Entities, "save", lambda *items: saved.append(items))
+
+    # 1. Replace existing page image using a staged Plan upload + create a new page with workspace File image.
+    report = TestEntities.get(
+        "REPORT",
+        {
+            "name": "Set page images",
+            "hash": "set-page-images-report",
+            "parent": user,
+            "user": user,
+            "status": "ready",
+            "pending": False,
+            "input_files": [staged_file],
+            "proposal": {
+                "summary": "Set page images.",
+                "confidence": 1,
+                "actions": [
+                    {
+                        "id": "replace_existing",
+                        "type": "set_page_image",
+                        "data": {"page": page.urlsafe_key, "file": staged_file.urlsafe_key},
+                    },
+                    {
+                        "id": "new_page",
+                        "type": "create_page",
+                        "data": {"name": "New Trail"},
+                    },
+                    {
+                        "id": "set_new",
+                        "type": "set_page_image",
+                        "depends_on": ["new_page"],
+                        "data": {"page_action": "new_page", "file": workspace_file.urlsafe_key},
+                    },
+                ],
+            },
+        },
+    )
+
+    result = report_runner.run_report(report, user)
+    assert result["status"] == "complete", result
+    assert len(uploads) == 2
+    assert uploads[0][1] == "image/png"
+    assert uploads[0][0].endswith(".png")
+    assert uploads[0][0] != "trailguide01_image-old.jpg"
+    assert page.get_asset("image") is not None
+    assert page.get_asset("image").path == uploads[0][0]
+    assert page.get_asset("image").content_type == "image/png"
+    # Old image blob was retired only AFTER commit!
+    assert deleted_generations == [("trailguide01_image-old.jpg", "private", "11")]
+    # Staged upload stayed unattached.
+    assert staged_file.has_references is False
+
+    # 2. Remove the image from the existing page.
+    deleted_generations.clear()
+    new_path = page.get_asset("image").path
+    new_gen = page.get_asset("image").generation
+    remove_report = TestEntities.get(
+        "REPORT",
+        {
+            "name": "Remove page image",
+            "hash": "remove-page-image-report",
+            "parent": user,
+            "user": user,
+            "status": "ready",
+            "pending": False,
+            "proposal": {
+                "summary": "Remove page image.",
+                "confidence": 1,
+                "actions": [
+                    {
+                        "id": "remove_img",
+                        "type": "remove_page_image",
+                        "data": {"page": page.urlsafe_key},
+                    }
+                ],
+            },
+        },
+    )
+    remove_result = report_runner.run_report(remove_report, user)
+    assert remove_result["status"] == "complete", remove_result
+    assert page.get_asset("image") is None
+    assert deleted_generations == [(new_path, "private", new_gen)]
+
+    # 3. Removing again when no image exists is a clean no-op.
+    deleted_generations.clear()
+    noop_report = TestEntities.get(
+        "REPORT",
+        {
+            "name": "Remove absent page image",
+            "hash": "remove-absent-page-image",
+            "parent": user,
+            "user": user,
+            "status": "ready",
+            "pending": False,
+            "proposal": {
+                "summary": "Remove absent page image.",
+                "confidence": 1,
+                "actions": [
+                    {
+                        "id": "remove_img",
+                        "type": "remove_page_image",
+                        "data": {"page": page.urlsafe_key},
+                    }
+                ],
+            },
+        },
+    )
+    noop_result = report_runner.run_report(noop_report, user)
+    assert noop_result["status"] == "complete"
+    assert deleted_generations == []

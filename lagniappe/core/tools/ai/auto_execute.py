@@ -110,7 +110,7 @@ def review_required_reason(proposal: Mapping[str, object] | None) -> str | None:
     actions = proposal.get("actions")
     if isinstance(actions, list):
         for action in actions:
-            if not isinstance(action, Mapping):
+            if not isinstance(action, Mapping) or action.get("skip") is True:
                 continue
             action_type = action.get("type")
             if action_type == "update_form_schema":
@@ -118,14 +118,33 @@ def review_required_reason(proposal: Mapping[str, object] | None) -> str | None:
                     "Paused for browser review because this plan changes a form schema."
                 )
         for action in actions:
-            if not isinstance(action, Mapping):
+            if not isinstance(action, Mapping) or action.get("skip") is True:
                 continue
             if action.get("type") in DELETE_ACTION_TYPES:
                 return (
                     "Paused for browser review because this plan deletes workspace records."
                 )
         for action in actions:
-            if not isinstance(action, Mapping):
+            if not isinstance(action, Mapping) or action.get("skip") is True:
+                continue
+            if action.get("type") == "remove_page_image":
+                return (
+                    "Paused for browser review because this plan removes a page image."
+                )
+        for action in actions:
+            if not isinstance(action, Mapping) or action.get("skip") is True:
+                continue
+            if action.get("type") == "set_page_image":
+                review_meta = action.get("_page_image")
+                if (
+                    isinstance(review_meta, Mapping)
+                    and review_meta.get("replaces_existing") is True
+                ):
+                    return (
+                        "Paused for browser review because this plan replaces an existing page image."
+                    )
+        for action in actions:
+            if not isinstance(action, Mapping) or action.get("skip") is True:
                 continue
             if action.get("type") == "needs_review":
                 return (

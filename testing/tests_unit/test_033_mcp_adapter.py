@@ -400,6 +400,140 @@ def test_create_artifact_submits_to_the_existing_draft_plan() -> None:
     asyncio.run(exercise())
 
 
+@pytest.mark.parametrize("execute_allowed", [False, True])
+def test_page_image_mcp_tool_supports_url_staging_add_and_remove(execute_allowed: bool) -> None:
+    staged_file = {
+        "ref": "hash:112233445566",
+        "name": "Sunset",
+        "filename": "sunset.png",
+        "mimetype": "image/png",
+        "size": 1024,
+    }
+
+    class PageImageREST(_WorkflowREST):
+        async def startup(self):
+            discovery, actor, catalog = await super().startup()
+            actor["capabilities"]["execute_plan"] = execute_allowed
+            return discovery, actor, catalog
+
+        async def request_json(self, method, target, *, body=None, **kwargs):
+            if target == "plans/abcdefghijkl/uploads/from-url":
+                self.requests.append((method, target, body))
+                plan = {**_plan(), "files": [staged_file]}
+                return {"file": staged_file, "plan": plan}, "req-from-url"
+            if target.split("?", 1)[0] == "plans/abcdefghijkl/contract":
+                self.requests.append((method, target, body))
+                contract = {
+                    **_contract(),
+                    "required_file_refs": [staged_file["ref"]],
+                    "upload_inventory": {
+                        "status": "finalized",
+                        "authoritative": True,
+                        "count": 1,
+                        "fingerprint": "a" * 64,
+                        "files": [staged_file],
+                    },
+                }
+                if parse_qs(urlsplit(target).query).get("view") == ["summary"]:
+                    contract.update(proposal_schema=None, schema_scope="summary")
+                return contract, "req-contract"
+            if target == "plans/abcdefghijkl/page-image":
+                self.requests.append((method, target, body))
+                receipt = {
+                    "id": "abcdefghijkl",
+                    "status": "ready",
+                    "preview_url": "https://example.com/tools/api-plan/abcdefghijkl",
+                    "review_url": "https://example.com/tools/reports/abcdefghijkl",
+                    "status_url": "https://example.com/api/v1/plans/abcdefghijkl",
+                    "contract_version": CONTRACT_VERSION_MAX,
+                    "proposal_fingerprint": "f" * 64,
+                }
+                if body and body.get("execute") is True:
+                    receipt["execution"] = {"started": True}
+                    receipt["operation"] = {"id": body["operation_id"], "status": "queued"}
+                return receipt, "req-page-image"
+            return await super().request_json(method, target, body=body, **kwargs)
+
+    async def exercise():
+        rest = PageImageREST()
+        adapter = LagniappeAdapter(
+            ConnectionConfig(normalize_site_url("https://example.com"), "api-secret"),
+            rest=rest,  # type: ignore[arg-type]
+        )
+        await adapter.initialize()
+        tool = adapter.tools["page_image"]
+        props = tool.input_schema["properties"]
+        assert ("execute" in props) is execute_allowed
+        assert ("operation_id" in props) is execute_allowed
+
+        # Invalid operation/field combinations fail schema validation before hitting REST.
+        for bad in (
+            {"plan_id": "abcdefghijkl", "operation": "get_from_url"},
+            {"plan_id": "abcdefghijkl", "operation": "get_from_url", "url": "https://example.com/a.png", "page": "hash:aabbccddeeff"},
+            {"plan_id": "abcdefghijkl", "operation": "add", "page": "hash:aabbccddeeff"},
+            {"plan_id": "abcdefghijkl", "operation": "remove", "page": "hash:aabbccddeeff", "file": "hash:112233445566"},
+        ):
+            with pytest.raises(SchemaError):
+                await adapter.execute("page_image", bad)
+        assert rest.requests == []
+
+        # 1. get_from_url stages the URL and returns file + upload_inventory + refreshed context.contract.
+        staged = await adapter.execute(
+            "page_image",
+            {
+                "plan_id": "abcdefghijkl",
+                "operation": "get_from_url",
+                "url": "https://cdn.example.com/sunset.png",
+                "filename": "sunset.png",
+            },
+        )
+        assert staged.value["file"] == staged_file
+        assert staged.value["upload_inventory"] == [staged_file]
+        assert staged.value["context"]["contract"]["contract_version"] == CONTRACT_VERSION_MAX
+        assert rest.requests[0] == (
+            "POST",
+            "plans/abcdefghijkl/uploads/from-url",
+            {"url": "https://cdn.example.com/sunset.png", "filename": "sunset.png"},
+        )
+
+        # 2. add submits set_page_image (and forwards execute/operation_id when enabled).
+        add_args: dict[str, object] = {
+            "plan_id": "abcdefghijkl",
+            "operation": "add",
+            "page": "hash:aabbccddeeff",
+            "file": "hash:112233445566",
+        }
+        if execute_allowed:
+            add_args.update(execute=True, operation_id="img-op-1")
+        added = await adapter.execute("page_image", add_args)
+        assert added.value["status"] == "ready"
+        assert rest.requests[-1] == (
+            "POST",
+            "plans/abcdefghijkl/page-image",
+            {k: v for k, v in add_args.items() if k != "plan_id"},
+        )
+
+        # 3. remove submits remove_page_image.
+        removed = await adapter.execute(
+            "page_image",
+            {
+                "plan_id": "abcdefghijkl",
+                "operation": "remove",
+                "page": "hash:aabbccddeeff",
+                "require_review": True,
+            },
+        )
+        assert removed.value["status"] == "ready"
+        assert rest.requests[-1] == (
+            "POST",
+            "plans/abcdefghijkl/page-image",
+            {"operation": "remove", "page": "hash:aabbccddeeff", "require_review": True},
+        )
+        await adapter.aclose()
+
+    asyncio.run(exercise())
+
+
 @pytest.mark.parametrize("allowed", [False, True])
 def test_experiments_execution_is_advertised_only_when_authorized(allowed):
     class ExperimentsREST(_WorkflowREST):

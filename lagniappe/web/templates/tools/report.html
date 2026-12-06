@@ -16,9 +16,10 @@
     <dl class="{{ classes }} flex flex-wrap gap-x-4 gap-y-1 text-xs text-base-medium">
       {% for detail in details %}
         {% set document_preview = detail.get("preview") == "document" %}
+        {% set image_preview = detail.get("preview") == "image" %}
         <div data-role="proposal-detail"
-             class="flex min-w-0 flex-col gap-1{% if detail.label == 'Submission' or document_preview %} basis-full{% endif %}">
-          <div class="flex min-w-0 {{ 'flex-col' if document_preview else 'flex-row' }} gap-1">
+             class="flex min-w-0 flex-col gap-1{% if detail.label == 'Submission' or document_preview or image_preview %} basis-full{% endif %}">
+          <div class="flex min-w-0 {{ 'flex-col' if document_preview or image_preview else 'flex-row' }} gap-1">
             <dt data-kind="{{ detail.kind }}"
                 class="font-semibold text-kind-default">{{ detail.label }}:</dt>
             <dd class="min-w-0 break-words">
@@ -33,6 +34,13 @@
                   </summary>
                   <div data-role="proposal-document-full" class="mt-1">{{ document_text }}</div>
                 </details>
+              {% elif image_preview %}
+                <img data-role="proposal-image-preview"
+                     src="{{ detail.value }}"
+                     alt="{{ detail.get('alt') or 'Proposed page image' }}"
+                     loading="lazy"
+                     decoding="async"
+                     class="mt-1 max-h-48 max-w-full rounded-md border border-base-light/60 object-contain">
               {% else %}
                 {{ detail.value }}
               {% endif %}

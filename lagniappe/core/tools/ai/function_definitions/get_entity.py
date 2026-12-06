@@ -173,6 +173,7 @@ def edit_entity(entity: Entity, user: User, schemas: dict[str, list[dict[str, ob
         result.update(document_edit_projection(
             page.properties.document.source_html, has_snapshot=bool(page.get_asset("snapshot")),
         ))
+        result["has_image"] = bool(page.get_asset("image"))
     form_owner = cast("Task | Page | ModelTask", entity)
     if entity.entity_kind in {"task", "page", "model"} and (form := form_owner.form) and form.allowed(Action.VIEW, user=user):
         if ai_key := form_owner.properties.form.ai_key:

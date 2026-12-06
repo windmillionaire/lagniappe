@@ -17,6 +17,7 @@ from .catalog import (
     ACTOR_SCHEMA,
     GET_FILE_PRIVATE_FIELDS,
     GET_FILE_SAFE_PROPERTIES,
+    PLAN_FILE_SCHEMA,
     REST_CONTRACT_SCHEMA,
     REST_SCHEMA_CONTRACT_SCHEMA,
     SAFE_CONTRACT_SCHEMA,
@@ -307,6 +308,8 @@ class LagniappeAdapter:
                     body={key: value[key] for key in ("page", "name", "html")},
                 )
                 result = AdapterResult(self._safe_receipt(raw, expected_plan_id=plan_id))
+            elif definition.kind == "page_image":
+                result = await self._page_image(value)
             elif definition.kind == "execute_plan":
                 plan_id = cast(str, value["plan_id"])
                 raw, _request_id = await self.rest.request_json(
@@ -545,6 +548,48 @@ class LagniappeAdapter:
             body=body,
         )
         return AdapterResult(self._safe_receipt(value, expected_plan_id=plan_id))
+
+    async def _page_image(self, arguments: dict[str, object]) -> AdapterResult:
+        plan_id = cast(str, arguments["plan_id"])
+        operation = cast(str, arguments["operation"])
+        encoded = quote_path_segment(plan_id)
+        if operation == "get_from_url":
+            body: dict[str, object] = {"url": arguments["url"]}
+            if "filename" in arguments:
+                body["filename"] = arguments["filename"]
+            raw, _request_id = await self.rest.request_json(
+                "POST",
+                f"plans/{encoded}/uploads/from-url",
+                body=body,
+            )
+            if not isinstance(raw, dict) or set(raw) != {"file", "plan"}:
+                raise TransportError(
+                    "invalid_response",
+                    "URL image upload returned an invalid result.",
+                )
+            file_entry = raw["file"]
+            validate_value(PLAN_FILE_SCHEMA, file_entry, phase="upstream_output")
+            safe_plan = self._safe_plan(raw["plan"], expected_plan_id=plan_id)
+            value = {
+                "file": file_entry,
+                "plan": safe_plan,
+                "upload_inventory": safe_plan["files"],
+            }
+            return await self._with_lifecycle_context(value, plan_id=plan_id)
+
+        body = {
+            "operation": operation,
+            "page": arguments["page"],
+        }
+        for field in ("file", "require_review", "execute", "operation_id"):
+            if field in arguments:
+                body[field] = arguments[field]
+        raw, _request_id = await self.rest.request_json(
+            "POST",
+            f"plans/{encoded}/page-image",
+            body=body,
+        )
+        return AdapterResult(self._safe_receipt(raw, expected_plan_id=plan_id))
 
     async def _upload_files(self, arguments: dict[str, object]) -> AdapterResult:
         from .files import upload_local_files

@@ -42,26 +42,49 @@ LIFECYCLE_TOOLS = (
     "get_plan_contract",
     "upload_local_files",
     "create_artifact",
+    "page_image",
     "submit_plan",
 )
 # Reviewed lifecycle input and output schemas for the ordinary API credential.
 # The adapter exposes execute_plan only for a credential with that capability.
-LIFECYCLE_SCHEMA_SHA256 = {'answer_question': ('99334726611ccf58a148b0814696bfa6fe08c1b2d027e946beccf5a74331c9aa',
-                     'f6adb29d9eb84fc5920b6c8a7bae19d4b4690f7a90003a4f076aaba06131e61d'),
- 'get_actor': ('99334726611ccf58a148b0814696bfa6fe08c1b2d027e946beccf5a74331c9aa',
-               '67f1f90a7a55e2bf678291801655eb551ca5d979b914f39be9abe1ccc05daaeb'),
- 'start_plan': ('febc18d7d91a25de641e364d358574079883b24e81ad2b961c816667ac2115bb',
-                '115b7952d098d9e9bc3377bd9ec6108049818c74781ffc384a24400ecab4f493'),
- 'get_plan': ('6ddc49debd71ded568dc1b5928713313380901355a601ce131801d7a034fdc37',
-              '3d7c4bdc47c93482ed842a04b350ab8a03f55d891a66dd898c0b0cd59c7b6799'),
- 'get_plan_contract': ('337cb97fa06d416268081a87b7a7f90574031467337bbc6806554a989ca0dde3',
-                       '32b4ccad3e3f2d0f31f1d7dcf40f2778837c649772f3d9b909f5582fb1569a5b'),
- 'upload_local_files': ('716aba2ac6b72fd22813194dcf1ea9c0b492c95d02857d691d62d5309c8db259',
-                        'f6643ceccefca40fedd575101f9f65752bf0947f8670d17c27b8ded94922fca8'),
- 'create_artifact': ('3b25fd58d0fe6d758a82a6c725f8ed4ba24287367ce98a65b8cbf53b4311268c',
-                     '4631403814453ae8aa2700748c0990e0d1fe3bded68c6de97e90877b5e1a90e5'),
- 'submit_plan': ('dd9ee98735d6b733ab37289d24e6bb18e7cbd584610223b99d6bfe983ee42ec9',
-                 '4631403814453ae8aa2700748c0990e0d1fe3bded68c6de97e90877b5e1a90e5')}
+LIFECYCLE_SCHEMA_SHA256 = {
+    "answer_question": (
+        "99334726611ccf58a148b0814696bfa6fe08c1b2d027e946beccf5a74331c9aa",
+        "f6adb29d9eb84fc5920b6c8a7bae19d4b4690f7a90003a4f076aaba06131e61d",
+    ),
+    "get_actor": (
+        "99334726611ccf58a148b0814696bfa6fe08c1b2d027e946beccf5a74331c9aa",
+        "67f1f90a7a55e2bf678291801655eb551ca5d979b914f39be9abe1ccc05daaeb",
+    ),
+    "start_plan": (
+        "febc18d7d91a25de641e364d358574079883b24e81ad2b961c816667ac2115bb",
+        "abe85e28f725a3a2098310680aba1dce310a82c10fff43895af89f3098c1435b",
+    ),
+    "get_plan": (
+        "6ddc49debd71ded568dc1b5928713313380901355a601ce131801d7a034fdc37",
+        "c14ed92fe02434da293080504915c96eec39207b1be07144a487206a4c8248c9",
+    ),
+    "get_plan_contract": (
+        "337cb97fa06d416268081a87b7a7f90574031467337bbc6806554a989ca0dde3",
+        "333d559e9302527e0bb970fe1255e23adb24d1b7dd4a230ebe70bc6009e5db3d",
+    ),
+    "upload_local_files": (
+        "716aba2ac6b72fd22813194dcf1ea9c0b492c95d02857d691d62d5309c8db259",
+        "ebbd32a39f3fac55a24f6c1df8e31b0312d10a488ced85cc8b9b7c697c10bf56",
+    ),
+    "create_artifact": (
+        "3b25fd58d0fe6d758a82a6c725f8ed4ba24287367ce98a65b8cbf53b4311268c",
+        "1a0a51d33b6d7eeb906ffba2ff7bd07d6063f2996e569ff31399ebe8627e1ca8",
+    ),
+    "page_image": (
+        "c055d8fc72ec266cbdf35ba0a81933eb23c4071a4b7a59abe42c1f0757ccc909",
+        "77955db4fa6ee9271779203d83e7f120e049f8334a19defcbab06166a27ac5b4",
+    ),
+    "submit_plan": (
+        "dd9ee98735d6b733ab37289d24e6bb18e7cbd584610223b99d6bfe983ee42ec9",
+        "1a0a51d33b6d7eeb906ffba2ff7bd07d6063f2996e569ff31399ebe8627e1ca8",
+    ),
+}
 PLAN_KEYS = {
     "id",
     "status",
@@ -496,7 +519,7 @@ def _assert_mcp_contract(contract: dict, *, tool: str, compact: bool = False) ->
         "file_usage",
         "instructions",
     }
-    assert submission["contract_version"] == contract["contract_version"] == 10
+    assert submission["contract_version"] == contract["contract_version"] == 11
     assert submission["proposal"] == {}
     assert submission["proposal_schema"] == "$.proposal_schema"
     assert submission["instructions"].startswith("Call submit_plan")
@@ -698,11 +721,13 @@ def test_managed_mcp_adapter_exercises_the_real_api_boundary(
             "/api/v1/plans/{plan_id}": "get",
             "/api/v1/plans/{plan_id}/artifacts": "post",
             "/api/v1/plans/{plan_id}/contract": "get",
+            "/api/v1/plans/{plan_id}/page-image": "post",
             "/api/v1/plans/{plan_id}/submit": "post",
             "/api/v1/plans/{plan_id}/execute": "post",
             "/api/v1/plans/{plan_id}/tools/{tool_name}": "post",
             "/api/v1/plans/{plan_id}/uploads": "post",
             "/api/v1/plans/{plan_id}/uploads/finalize": "post",
+            "/api/v1/plans/{plan_id}/uploads/from-url": "post",
             "/api/v1/tools": "get",
         }
         assert set(openapi["paths"]) == set(expected_methods)
@@ -796,9 +821,9 @@ def test_managed_mcp_adapter_exercises_the_real_api_boundary(
         assert submission["url"] == (
             f"{expected_api_origin}/api/v1/plans/{invalid_plan['id']}/submit"
         )
-        assert submission["contract_version"] == forwarded["contract_version"] == 10
+        assert submission["contract_version"] == forwarded["contract_version"] == 11
         assert submission["body"] == {
-            "contract_version": 10,
+            "contract_version": 11,
             "proposal": {},
             "file_usage": [],
         }
@@ -905,7 +930,7 @@ def test_managed_mcp_adapter_exercises_the_real_api_boundary(
         assert selected_contract["schema_scope"] == "selected"
         assert "workflow_rules" not in selected_contract
         assert "submission_format" not in selected_contract
-        assert selected_contract["mcp_submission"]["contract_version"] == 10
+        assert selected_contract["mcp_submission"]["contract_version"] == 11
         assert set(selected_contract["proposal_schema"]["$defs"]) == {
             "create_page",
             "create_task",
@@ -1126,3 +1151,164 @@ def test_managed_mcp_adapter_exercises_the_real_api_boundary(
     finally:
         _revoke_if_active(owner)
         _revoke_if_active(intruder)
+
+
+def test_page_image_api_and_browser_review_flow(
+    get_admin,
+    monkeypatch: pytest.MonkeyPatch,
+    setup_test_server,
+) -> None:
+    """Verify staged upload -> page-image review thumbnail -> execute -> replace/remove."""
+    monkeypatch.delenv("LAGNIAPPE_HOSTED_E2E_TEST_COOKIE", raising=False)
+    for cookie in setup_test_server.browser_cookies:
+        if cookie["name"] == "__Host-lagniappe-e2e":
+            monkeypatch.setenv("LAGNIAPPE_HOSTED_E2E_TEST_COOKIE", cookie["value"])
+    owner = get_admin()
+    owner.go(SitePages.HOME)
+    target_page = Pages.test_create_page.get(owner)
+    page_ref = f"hash:{target_page.entity.hash}"
+    token = _issue_key(owner)
+    try:
+        # 1. Editable Page read projection exposes has_image.
+        read_before = _json_response(
+            _request(
+                "POST",
+                "/api/v1/tools/get_entities",
+                token=token,
+                body={"arguments": {"ids": [page_ref], "view": "edit"}},
+            ),
+            200,
+        )
+        assert read_before["result"]["results"][0]["entity"]["has_image"] is False
+
+        # 2. Invalid non-HTTPS URL is rejected fast with HTTP 422.
+        plan = _json_response(
+            _request(
+                "POST",
+                "/api/v1/plans",
+                token=token,
+                body={"instructions": "Add a cover image to the page."},
+            ),
+            201,
+        )
+        bad_url = _json_response(
+            _request(
+                "POST",
+                f"/api/v1/plans/{plan['id']}/uploads/from-url",
+                token=token,
+                body={"url": "http://127.0.0.1/not-https.png"},
+            ),
+            422,
+        )
+        assert bad_url["error"]["code"] == "invalid_url"
+
+        # 3. Upload a real PNG into the draft Plan and submit standalone page-image add.
+        sessions = _json_response(
+            _request(
+                "POST",
+                f"/api/v1/plans/{plan['id']}/uploads",
+                token=token,
+                body={
+                    "files": [
+                        {
+                            "filename": "cover.png",
+                            "content_type": "image/png",
+                            "size": len(MCP_BOUNDARY_PNG),
+                        }
+                    ]
+                },
+            ),
+            201,
+        )
+        put_resp = requests.put(
+            sessions["uploads"][0]["session_url"],
+            data=MCP_BOUNDARY_PNG,
+            headers={"Content-Type": "image/png"},
+            timeout=30,
+            allow_redirects=False,
+        )
+        assert put_resp.status_code in (200, 201), put_resp.text[:240]
+        finalized = _json_response(
+            _request(
+                "POST",
+                f"/api/v1/plans/{plan['id']}/uploads/finalize",
+                token=token,
+                body={"upload_batch_id": sessions["upload_batch_id"]},
+            ),
+            200,
+        )
+        file_ref = finalized["files"][0]["ref"]
+
+        add_receipt = _json_response(
+            _request(
+                "POST",
+                f"/api/v1/plans/{plan['id']}/page-image",
+                token=token,
+                body={"operation": "add", "page": page_ref, "file": file_ref},
+            ),
+            200,
+        )
+        assert add_receipt["status"] == "ready"
+
+        # 4. Browser review shows a same-origin /assets/... thumbnail preview, then executes.
+        review_resp = owner.page.goto(add_receipt["review_url"], wait_until="load")
+        assert review_resp is not None and review_resp.status == 200
+        preview_img = owner.page.locator("[data-role='proposal-image-preview']")
+        expect(preview_img).to_have_count(1)
+        expect(preview_img).to_be_visible()
+        src = preview_img.get_attribute("src") or ""
+        assert src.startswith("/assets/")
+        owner.page.get_by_role("button", name="Execute").click()
+        expect(owner.page.locator("[data-role='report-result']")).to_contain_text(
+            "Work done.", timeout=30_000
+        )
+
+        read_after_add = _json_response(
+            _request(
+                "POST",
+                "/api/v1/tools/get_entities",
+                token=token,
+                body={"arguments": {"ids": [page_ref], "view": "edit"}},
+            ),
+            200,
+        )
+        assert read_after_add["result"]["results"][0]["entity"]["has_image"] is True
+
+        # 5. Standalone remove_page_image Plan executes and clears has_image.
+        remove_plan = _json_response(
+            _request(
+                "POST",
+                "/api/v1/plans",
+                token=token,
+                body={"instructions": "Remove the page image."},
+            ),
+            201,
+        )
+        remove_receipt = _json_response(
+            _request(
+                "POST",
+                f"/api/v1/plans/{remove_plan['id']}/page-image",
+                token=token,
+                body={"operation": "remove", "page": page_ref},
+            ),
+            200,
+        )
+        assert remove_receipt["status"] == "ready"
+        owner.page.goto(remove_receipt["review_url"], wait_until="load")
+        owner.page.get_by_role("button", name="Execute").click()
+        expect(owner.page.locator("[data-role='report-result']")).to_contain_text(
+            "Work done.", timeout=30_000
+        )
+
+        read_after_remove = _json_response(
+            _request(
+                "POST",
+                "/api/v1/tools/get_entities",
+                token=token,
+                body={"arguments": {"ids": [page_ref], "view": "edit"}},
+            ),
+            200,
+        )
+        assert read_after_remove["result"]["results"][0]["entity"]["has_image"] is False
+    finally:
+        _revoke_if_active(owner)

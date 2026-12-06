@@ -174,6 +174,20 @@ PROFILE_IMAGE_POLICY = UserFetchPolicy(
     verify_raster=True,
 )
 
+PAGE_IMAGE_POLICY = UserFetchPolicy(
+    name="page_image",
+    schemes=frozenset({"https"}),
+    accepted_media_types=frozenset(
+        {"image/jpeg", "image/png", "image/gif", "image/webp"}
+    ),
+    max_bytes=10 * 1024 * 1024,
+    max_redirects=5,
+    connect_timeout=2.0,
+    read_timeout=5.0,
+    deadline=10.0,
+    verify_raster=True,
+)
+
 PLACES_AUTOCOMPLETE_POLICY = TrustedProviderPolicy(
     name="places_autocomplete",
     host="places.googleapis.com",
