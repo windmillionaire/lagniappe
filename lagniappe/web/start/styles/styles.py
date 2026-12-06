@@ -15,7 +15,7 @@ STYLES = {
 	"builder": {
 		"view": "group/builder mx-auto hidden max-w-7xl flex-col gap-6 px-4 sm:px-0 lg:flex",
 		"workspace": "flex flex-row justify-center gap-8",
-		"component": "text-base flex cursor-move flex-row items-center gap-2.5 rounded-md bg-form-bg px-3 py-1 font-semibold text-base-dark shadow-sm outline-2 outline-form-default hover:bg-form-light/50 hover:outline-form-dark",
+		"component": "text-base flex cursor-move flex-row items-center gap-2.5 rounded-md bg-form-bg px-3 py-1 font-semibold text-base-dark shadow-sm outline outline-form-default hover:bg-form-light/50 hover:outline-2 hover:outline-form-dark",
 		"header": {
 			"model": "flex flex-row items-center justify-between gap-4 pb-4 border-b border-base-light/50 text-base-dark",
 			"controls": "builder-header-controls flex shrink-0 flex-row items-center gap-2.5",
@@ -34,7 +34,7 @@ STYLES = {
 			"toggle": "pointer-events-none h-5 w-5 transform rounded-full bg-white shadow-sm transition duration-200 ease-in-out grid place-items-center group-data-[active=true]/toggle:translate-x-5"
 		},
 		"model": "form-element rounded-md bg-base-bg p-2 text-sm data-[selected=true]:outline-2 data-[selected=true]:outline-kind-default",
-		"generate": "flex grow flex-row items-center gap-3 rounded-md bg-kind-bg px-3 py-1.5 text-base font-semibold text-base-dark shadow-sm outline-2 outline-kind-default hover:bg-kind-light/50 hover:outline-kind-dark",
+		"generate": "flex grow flex-row items-center gap-3 rounded-md bg-kind-bg px-3 py-1.5 text-base font-semibold text-base-dark shadow-sm outline outline-kind-default hover:bg-kind-light/50 hover:outline-2 hover:outline-kind-dark",
 		"sections": {
 			"side": "p-1 basis-1/4 lg:sticky lg:top-20 self-start max-h-[calc(100vh-6rem)] overflow-y-auto group-data-[expanded=true]/builder:hidden",
 			"main": "basis-1/2 justify-self-center group-data-[expanded=true]/builder:basis-2/3"
@@ -42,7 +42,7 @@ STYLES = {
 		"settings": {
 			"item": "group flex flex-row items-center justify-between gap-2",
 			"open": "min-w-0 flex-1 cursor-pointer rounded-md border border-form-light bg-surface px-2 py-1 text-left shadow-2xs sm:text-sm transition-colors duration-100 hover:bg-surface-raised hover:outline-2 hover:outline-form-default focus-visible:bg-surface-raised focus-visible:outline-2 focus-visible:outline-form-default focus-visible:outline-offset-0",
-			"section": "flex flex-col gap-1.5 sm:text-sm p-2.5 rounded-md outline-2 bg-form-bg outline-form-default",
+			"section": "flex flex-col gap-1.5 sm:text-sm p-2.5 rounded-md outline bg-form-bg outline-form-default",
 			"title": "sm:text-sm font-semibold flex justify-between items-center text-base-dark",
 			"toggle": {
 				"container": "action-icon-button size-5 transition-colors duration-100 disabled:pointer-events-none disabled:opacity-50",

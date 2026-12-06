@@ -1,6 +1,6 @@
-{% macro public_nav(share=none, login_url=none, download_url=none) %}
+{% macro public_nav(share=none, login_url=none, download_url=none, max_width="max-w-5xl") %}
   <nav class="main-nav {{ styles.nav.bar.wrapper }}">
-    <div class="{{ styles.nav.bar.contents }} max-w-5xl">
+    <div class="{{ styles.nav.bar.contents }} {{ max_width }}">
       <a class="{{ styles.nav.link }}" href="{{ url_for('home.home_page') }}">
         <img class="h-8 w-8"
              src="/images/favicon-32x32.png?v={{ CONFIG.BUILD_ID }}"

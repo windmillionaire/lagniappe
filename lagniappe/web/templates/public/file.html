@@ -65,7 +65,7 @@
   </head>
   <body class="{{ styles.layout.body }}">
     <input id="token" type="hidden" value="{{ csrf_token() }}" />
-    {{ public_nav({"title": metadata.title, "description": metadata.description, "url": metadata.canonical_url, "kind": "file"}, download_url=download_url) }}
+    {{ public_nav({"title": metadata.title, "description": metadata.description, "url": metadata.canonical_url, "kind": "file"}, download_url=download_url, max_width="max-w-7xl" if file.is_artifact else "max-w-5xl") }}
     {% if file.is_artifact %}
       <main id="main" class="min-h-full pt-16 text-base-dark">
         <iframe src="{{ content_url }}"

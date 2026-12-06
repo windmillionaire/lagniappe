@@ -282,6 +282,7 @@ def test_public_artifact_serving_sandbox_headers_and_no_owner_leakage(
     assert view.status_code == 200
     body = view.get_data(as_text=True)
     assert 'src="/files/public/art123/content"' in body
+    assert "max-w-7xl" in body
     assert 'sandbox="allow-scripts allow-forms allow-downloads"' in body
     assert 'referrerpolicy="no-referrer"' in body
     assert 'data-role="public-download"' not in body
@@ -345,6 +346,7 @@ def test_public_pdf_range_streaming_download_robots_and_directory_discovery(
     assert view.status_code == 200
     html = view.get_data(as_text=True)
     assert 'data-widget="PDFPreview"' in html
+    assert "max-w-5xl" in html
     assert 'data-url="/files/public/pdf456/content"' in html
     assert 'href="/files/public/pdf456/download"' in html
     assert 'meta name="pdf-worker-src"' in html
