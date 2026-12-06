@@ -65,7 +65,8 @@
 {% macro format_table_cell(field, entity, column, parent) %}
   {%- set value = field.column_value -%}
   {%- if field.id == 'image' and value -%}
-    <img src="{{ value }}"
+    {%- set thumb_src = value ~ '?thumb=1' if value.startswith('/assets/') else value -%}
+    <img src="{{ thumb_src }}"
          width="80"
          height="40"
          alt="{{ entity.name }} image"
