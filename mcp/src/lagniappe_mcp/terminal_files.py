@@ -21,6 +21,7 @@ from lagniappe_mcp.limits import (
     MAX_UPLOAD_FILES,
     MAX_UPLOAD_FILE_BYTES,
     MAX_UPLOAD_TOTAL_BYTES,
+    PLAN_MUTATION_TIMEOUT_SECONDS,
 )
 from lagniappe_mcp.schema import validate_value
 from lagniappe_mcp.url_security import quote_path_segment
@@ -189,6 +190,7 @@ async def prepare_uploads(adapter: LagniappeAdapter, arguments: PrepareUploadArg
         "POST",
         f"plans/{quote_path_segment(plan_id)}/uploads",
         body={"files": files},
+        timeout_seconds=PLAN_MUTATION_TIMEOUT_SECONDS,
     )
     if not isinstance(created, dict):
         raise TransportError(
@@ -224,7 +226,10 @@ async def finalize_uploads(adapter: LagniappeAdapter, arguments: FinalizeUploadA
     route = f"plans/{quote_path_segment(plan_id)}"
     try:
         raw, _ = await adapter.rest.request_json(
-            "POST", route + "/uploads/finalize", body={"upload_batch_id": batch}
+            "POST",
+            route + "/uploads/finalize",
+            body={"upload_batch_id": batch},
+            timeout_seconds=PLAN_MUTATION_TIMEOUT_SECONDS,
         )
     except TransportError as error:
         if error.code not in {"api_timeout", "api_unavailable"}:

@@ -58,19 +58,19 @@ LIFECYCLE_SCHEMA_SHA256 = {
     ),
     "start_plan": (
         "febc18d7d91a25de641e364d358574079883b24e81ad2b961c816667ac2115bb",
-        "bc8bc8e0a040c094b702a1cb260901176c3741480be8733a56196461521ff2ba",
+        "6c8b09e44553c9fb3e22b1d2176f700f6cc90a27b7ba012d8bacc37e60ac4c96",
     ),
     "get_plan": (
         "6ddc49debd71ded568dc1b5928713313380901355a601ce131801d7a034fdc37",
-        "c14ed92fe02434da293080504915c96eec39207b1be07144a487206a4c8248c9",
+        "ce9995ebd309ba0bf9ce3f1d56dce008c1b7c0632584803b6d14a69d6af857d1",
     ),
     "get_plan_contract": (
         "337cb97fa06d416268081a87b7a7f90574031467337bbc6806554a989ca0dde3",
         "333d559e9302527e0bb970fe1255e23adb24d1b7dd4a230ebe70bc6009e5db3d",
     ),
     "upload_local_files": (
-        "716aba2ac6b72fd22813194dcf1ea9c0b492c95d02857d691d62d5309c8db259",
-        "04912d8f70c83f4f785c9186642e43a79c6ccc539f8e3dbfa3aa14e8c08d8587",
+        "bd1236fbca284ec2a125afdbc0da60bbba3a30cac276cef82fdf7e1b1e432486",
+        "2f95ae6e5b0873eaca012695855fddd1d2982d2b2cac0a839ccf4b4064d00f35",
     ),
     "create_artifact": (
         "3b25fd58d0fe6d758a82a6c725f8ed4ba24287367ce98a65b8cbf53b4311268c",
@@ -78,7 +78,7 @@ LIFECYCLE_SCHEMA_SHA256 = {
     ),
     "page_image": (
         "c055d8fc72ec266cbdf35ba0a81933eb23c4071a4b7a59abe42c1f0757ccc909",
-        "a17225344f9582ec6fd83074414735ed9580c928090081831a4555d57ac99b24",
+        "157a286486d8cccc2cc7f101cea9217b6ed560e9ce0c0c37d76de4d29c787d17",
     ),
     "submit_plan": (
         "dd9ee98735d6b733ab37289d24e6bb18e7cbd584610223b99d6bfe983ee42ec9",

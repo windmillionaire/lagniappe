@@ -3450,3 +3450,86 @@ def test_server_presents_matching_schemas_and_values_for_each_protocol(
             "pagination": None,
         }
     assert definitions == original_definitions
+
+
+def test_plan_mutations_use_extended_timeout_on_rest_requests():
+    from lagniappe_mcp.limits import PLAN_MUTATION_TIMEOUT_SECONDS
+    from lagniappe_mcp.rest import RESTClient
+
+    captured_requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_requests.append(request)
+        return httpx.Response(
+            200,
+            json={"ok": True},
+            headers={"Content-Type": "application/json"},
+        )
+
+    async def exercise_rest():
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        rest = RESTClient(
+            ConnectionConfig(normalize_site_url("https://example.com"), "api-secret"),
+            client=client,
+        )
+        try:
+            await rest.request_json("GET", "me")
+            await rest.request_json(
+                "POST",
+                "plans/abcdefghijkl/submit",
+                body={"contract_version": CONTRACT_VERSION_MAX},
+                timeout_seconds=PLAN_MUTATION_TIMEOUT_SECONDS,
+            )
+        finally:
+            await client.aclose()
+
+    asyncio.run(exercise_rest())
+    default_timeout = captured_requests[0].extensions.get("timeout")
+    assert default_timeout is None or default_timeout["read"] != PLAN_MUTATION_TIMEOUT_SECONDS
+    mutation_timeout = captured_requests[1].extensions.get("timeout")
+    assert isinstance(mutation_timeout, dict)
+    assert mutation_timeout["read"] == PLAN_MUTATION_TIMEOUT_SECONDS
+
+    recorded_timeouts: list[tuple[str, float | None]] = []
+
+    class _TimeoutTrackingREST(_WorkflowREST):
+        async def request_json(self, method, target, *, body=None, **kwargs):
+            recorded_timeouts.append((target, kwargs.get("timeout_seconds")))
+            if target.endswith("/uploads/finalize"):
+                return {
+                    **_plan(),
+                    "uploads_pending": False,
+                    "upload_batch_id": "batch-1234567890abcdef",
+                }, "finalize-req"
+            return await super().request_json(method, target, body=body, **kwargs)
+
+    async def exercise_adapter():
+        from lagniappe_mcp import terminal_files
+
+        rest = _TimeoutTrackingREST()
+        adapter = LagniappeAdapter(
+            ConnectionConfig(normalize_site_url("https://example.com"), "api-secret"),
+            rest=rest,
+        )
+        await adapter.initialize()
+        await adapter.execute(
+            "submit_plan",
+            {
+                "plan_id": "abcdefghijkl",
+                "contract_version": CONTRACT_VERSION_MAX,
+                "file_usage": [],
+                "proposal": {"summary": "Done", "confidence": 1.0, "actions": []},
+            },
+        )
+        await terminal_files.finalize_uploads(
+            adapter,
+            {
+                "plan_id": "abcdefghijkl",
+                "upload_batch_id": "batch-1234567890abcdef",
+            },
+        )
+
+    asyncio.run(exercise_adapter())
+    by_suffix = {target.rsplit("/", 1)[-1]: timeout for target, timeout in recorded_timeouts}
+    assert by_suffix["submit"] == PLAN_MUTATION_TIMEOUT_SECONDS
+    assert by_suffix["finalize"] == PLAN_MUTATION_TIMEOUT_SECONDS

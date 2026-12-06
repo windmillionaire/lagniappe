@@ -212,7 +212,8 @@ async def spool_attachments(
 ) -> AsyncGenerator[list[dict[str, str]]]:
     if not isinstance(items, list) or not 1 <= len(items) <= MAX_UPLOAD_FILES:
         raise AdapterError(
-            "invalid_attachments", "Choose between one and twenty attachments."
+            "invalid_attachments",
+            f"Choose between 1 and {MAX_UPLOAD_FILES} attachments.",
         )
     ids = [item["file_id"] for item in items]
     urls = [item["download_url"] for item in items]

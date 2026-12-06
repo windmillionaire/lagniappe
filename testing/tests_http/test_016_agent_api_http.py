@@ -2290,11 +2290,14 @@ def test_upload_image_from_url_and_standalone_page_image_endpoints(monkeypatch):
     )
 
     rate_calls = []
+    host_burst_limited = False
 
     def fake_limit(scope, identifier, limit, window):
-        rate_calls.append((scope, limit, window))
-        if scope == "agent-api-url-image" and sum(1 for s, _, _ in rate_calls if s == scope) > 2:
-            return {"allowed": False, "count": 21, "limit": limit, "retry_after": 60}
+        rate_calls.append((scope, identifier, limit, window))
+        if scope == "agent-api-url-image" and sum(1 for s, *_ in rate_calls if s == scope) > 2:
+            return {"allowed": False, "count": 101, "limit": limit, "retry_after": 60}
+        if scope == "agent-api-url-image-host" and host_burst_limited:
+            return {"allowed": False, "count": 11, "limit": limit, "retry_after": 45}
         return {"allowed": True, "count": 1, "limit": limit, "retry_after": 0}
 
     monkeypatch.setattr(api_http, "check_limit", fake_limit)
@@ -2352,6 +2355,8 @@ def test_upload_image_from_url_and_standalone_page_image_endpoints(monkeypatch):
     )
     assert bad_scheme.status_code == 422
     assert bad_scheme.json["error"]["code"] == "invalid_url"
+    assert ("agent-api-url-image", 100, 3600) in [(s, lim, win) for s, _, lim, win in rate_calls]
+    assert not any(s == "agent-api-url-image-host" for s, *_ in rate_calls)
 
     monkeypatch.setattr(
         external_uploads,
@@ -2365,8 +2370,9 @@ def test_upload_image_from_url_and_standalone_page_image_endpoints(monkeypatch):
     )
     assert wrong_type.status_code == 422
     assert wrong_type.json["error"]["code"] == "invalid_content_type"
+    assert ("agent-api-url-image-host", "example.com", 10, 60) in rate_calls
 
-    # 3. Rate limit on url-image scope triggers HTTP 429 on 3rd call.
+    # 3. Hourly per-user rate limit on url-image scope triggers HTTP 429 on 3rd call.
     limited = client.post(
         "/api/v1/plans/report-key/uploads/from-url",
         headers=headers,
@@ -2374,9 +2380,11 @@ def test_upload_image_from_url_and_standalone_page_image_endpoints(monkeypatch):
     )
     assert limited.status_code == 429
     assert limited.json["error"]["code"] == "rate_limited"
+    assert limited.headers.get("Retry-After") == "60"
 
-    # 4. Valid HTTPS PNG stages cleanly as a draft Plan File and returns 201 {file, plan}.
+    # 4. Per-host burst limit normalizes hostnames and rejects with 429 before fetching.
     rate_calls.clear()
+    host_burst_limited = True
     fetch_headers = []
 
     def fake_fetch_ok(url, policy, *, headers=None):
@@ -2390,12 +2398,28 @@ def test_upload_image_from_url_and_standalone_page_image_endpoints(monkeypatch):
         )
 
     monkeypatch.setattr(external_uploads, "fetch_user_content", fake_fetch_ok)
+    host_limited = client.post(
+        "/api/v1/plans/report-key/uploads/from-url",
+        headers=headers,
+        json={"url": "https://CDN.Example.COM./images/sunset.png"},
+    )
+    assert host_limited.status_code == 429
+    assert host_limited.json["error"]["code"] == "rate_limited"
+    assert host_limited.headers.get("Retry-After") == "45"
+    assert "host" in host_limited.json["error"]["message"].lower()
+    assert ("agent-api-url-image-host", "cdn.example.com", 10, 60) in rate_calls
+    assert not fetch_headers
+
+    # 5. Valid HTTPS PNG stages cleanly as a draft Plan File and returns 201 {file, plan}.
+    rate_calls.clear()
+    host_burst_limited = False
     staged = client.post(
         "/api/v1/plans/report-key/uploads/from-url",
         headers=headers,
         json={"url": "https://cdn.example.com/images/sunset.png"},
     )
     assert staged.status_code == 201, staged.get_data(as_text=True)
+    assert ("agent-api-url-image-host", "cdn.example.com", 10, 60) in rate_calls
     assert fetch_headers and "Lagniappe/" in fetch_headers[-1]["User-Agent"]
     assert "image/webp" in fetch_headers[-1]["Accept"]
     staged_ref = staged.json["file"]["ref"]
@@ -2404,7 +2428,7 @@ def test_upload_image_from_url_and_standalone_page_image_endpoints(monkeypatch):
     assert staged.json["file"]["filename"] == "sunset.png"
     assert len(staged.json["plan"]["files"]) == 1
 
-    # 5. Standalone /page-image validates inputs and forwards set_page_image / remove_page_image.
+    # 6. Standalone /page-image validates inputs and forwards set_page_image / remove_page_image.
     bad_remove = client.post(
         "/api/v1/plans/report-key/page-image",
         headers=headers,
@@ -2480,3 +2504,98 @@ def test_upload_image_from_url_and_standalone_page_image_endpoints(monkeypatch):
     assert remove_resp.json["status"] == "ready"
     assert remove_resp.json["execution"]["started"] is False
     assert "removes a page image" in remove_resp.json["execution"]["reason"].lower()
+
+
+def test_upload_batch_enforces_ten_file_cap_and_throttles_claim_renewals(monkeypatch):
+    from lagniappe.web.routes.api import http as api_http
+
+    actor = Actor()
+    headers = {"Authorization": "Bearer valid-key"}
+    report = _report(actor)
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", True)
+    monkeypatch.setattr(CONFIG, "EXTERNAL_AI_ENABLED", True)
+    monkeypatch.setattr(CONFIG, "BASE_URL", "https://example.test")
+    monkeypatch.setattr(
+        agent_auth,
+        "authenticate_credential",
+        lambda token: (actor, {"active": True}) if token == "valid-key" else (None, None),
+    )
+    monkeypatch.setattr(
+        api_http,
+        "check_limit",
+        lambda *_a, **_k: {"allowed": True, "count": 1, "limit": 100, "retry_after": 0},
+    )
+    monkeypatch.setattr(Entities, "REPORT", SimpleNamespace)
+    monkeypatch.setattr(Entities, "fetch_one", lambda identifier, request=None: report if identifier == "report-key" else None)
+    monkeypatch.setattr(
+        agent_api_store,
+        "claim_plan_operation",
+        lambda *_a, **_k: agent_api_store.PLAN_OPERATION_CLAIMED,
+    )
+    renew_phases = []
+
+    def record_renew(_report_key, **options):
+        renew_phases.append(options["phase"])
+        return True
+
+    monkeypatch.setattr(agent_api_store, "renew_plan_operation", record_renew)
+    monkeypatch.setattr(agent_api_store, "release_plan_operation", lambda *_a, **_k: True)
+    _allow_claimed_saves(monkeypatch)
+    monkeypatch.setattr(
+        external_uploads,
+        "bind_upload_file_identities",
+        lambda _report, manifest, *, upload_batch_id: [
+            {**record, "file_index": index, "file_key": f"stable-file-{index}"}
+            for index, record in enumerate(manifest)
+        ],
+    )
+    monkeypatch.setattr(
+        storage_assets,
+        "create_direct_upload_session",
+        lambda filename, **_k: {
+            "token": f"token-{filename}",
+            "session_url": f"https://storage.example/{filename}",
+            "chunk_size": 8 * 1024 * 1024,
+        },
+    )
+
+    def _batch_files(count):
+        return [
+            {"filename": f"poster-{i}.jpg", "content_type": "image/jpeg", "size": 100}
+            for i in range(count)
+        ]
+
+    client = app.test_client()
+    assert external_api.MAX_PLAN_FILES == 10
+    too_many = client.post(
+        "/api/v1/plans/report-key/uploads",
+        headers=headers,
+        json={"files": _batch_files(11)},
+    )
+    assert too_many.status_code == 422
+    assert too_many.json["error"]["code"] == "too_many_files"
+
+    created = client.post(
+        "/api/v1/plans/report-key/uploads",
+        headers=headers,
+        json={"files": _batch_files(10)},
+    )
+    assert created.status_code == 201, created.get_data(as_text=True)
+    assert len(created.json["uploads"]) == 10
+    assert [u["index"] for u in created.json["uploads"]] == list(range(10))
+    assert renew_phases == ["create"]
+
+    def fake_finalize(current, _user, *, asset_nonce=None, ensure_active=None, save=None):
+        for _ in range(10):
+            ensure_active()
+            ensure_active()
+        current.upload_manifest = None
+
+    monkeypatch.setattr(external_uploads, "finalize_uploads", fake_finalize)
+    finalized = client.post(
+        "/api/v1/plans/report-key/uploads/finalize",
+        headers=headers,
+        json={"upload_batch_id": created.json["upload_batch_id"]},
+    )
+    assert finalized.status_code == 200, finalized.get_data(as_text=True)
+    assert renew_phases == ["create", "finalize"]

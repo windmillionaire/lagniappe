@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from lagniappe.core.entities import types as models
     from lagniappe.core.entities.entity import Entity
-    from lagniappe.core.tools.ai.reporting.contracts.actions import ReportProposal
+    from lagniappe.core.tools.ai.reporting.contracts.actions import ReportAction, ReportProposal
 
 from lagniappe.core import exceptions
 from lagniappe.core.definitions import (
@@ -24,6 +25,7 @@ from lagniappe.core.entities import Entities
 from lagniappe.core.tools.files.utility import verify_raster_image
 
 PAGE_IMAGE_ACTION_TYPES = frozenset({"set_page_image", "remove_page_image"})
+_PAGE_IMAGE_VERIFY_WORKERS = 6
 PAGE_IMAGE_REPLACE_PAUSE_REASON = (
     "Paused for browser review because this plan replaces an existing page image."
 )
@@ -135,6 +137,9 @@ def prepare_page_image_actions(
             "Page Image actions require a signed-in non-public user."
         )
 
+    pending_verifications: list[tuple[ReportAction, bool, str, models.File]] = []
+    unique_sources: dict[str, models.File] = {}
+
     for action in actions:
         if not isinstance(action, dict) or action.get("skip") is True:
             continue
@@ -176,11 +181,9 @@ def prepare_page_image_actions(
                 raise exceptions.ValidationError(
                     "Setting a Page Image requires an uploaded or viewable workspace File."
                 )
-            _, media_type = read_and_verify_page_image_file(source)
-            action["_page_image"] = {
-                "replaces_existing": replaces_existing,
-                "content_type": media_type,
-            }
+            source_id = getattr(source, "urlsafe_key", None) or str(id(source))
+            unique_sources.setdefault(source_id, source)
+            pending_verifications.append((action, replaces_existing, source_id, source))
         elif action_type == "remove_page_image":
             page_ref = data.get("page")
             if not isinstance(page_ref, str) or not page_ref.strip():
@@ -198,6 +201,28 @@ def prepare_page_image_actions(
                 )
             action["_page_image"] = {
                 "had_image": bool(page.get_asset("image")),
+            }
+
+    if pending_verifications:
+        verified_media_types: dict[str, str] = {}
+        if len(unique_sources) == 1:
+            source_id, source = next(iter(unique_sources.items()))
+            _, media_type = read_and_verify_page_image_file(source)
+            verified_media_types[source_id] = media_type
+        else:
+            workers = min(_PAGE_IMAGE_VERIFY_WORKERS, len(unique_sources))
+            with ThreadPoolExecutor(max_workers=workers) as executor:
+                futures = [
+                    (source_id, executor.submit(read_and_verify_page_image_file, source))
+                    for source_id, source in unique_sources.items()
+                ]
+                for source_id, future in futures:
+                    _, media_type = future.result()
+                    verified_media_types[source_id] = media_type
+        for action, replaces_existing, source_id, _source in pending_verifications:
+            action["_page_image"] = {
+                "replaces_existing": replaces_existing,
+                "content_type": verified_media_types[source_id],
             }
 
     return proposal

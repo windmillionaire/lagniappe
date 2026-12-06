@@ -258,11 +258,18 @@ class RequestREST(RESTClient):
     async def request_json(
         self, method: str, target: str, *, body: object = None,
         max_bytes: int = MAX_STRUCTURED_RESULT_BYTES,
+        timeout_seconds: float | None = None,
     ) -> tuple[JsonValue, str | None]:
         if method == "GET" and target == "me" and self.actor_preflight is not None:
             return deepcopy(self.actor_preflight), None
         self.api_json_calls += 1
-        return await super().request_json(method, target, body=body, max_bytes=max_bytes)
+        return await super().request_json(
+            method,
+            target,
+            body=body,
+            max_bytes=max_bytes,
+            timeout_seconds=timeout_seconds,
+        )
 
     async def startup(self) -> tuple[JsonObject, JsonObject, JsonObject]:
         discovery, actor, catalog = await super().startup()

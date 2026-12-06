@@ -39,6 +39,7 @@ from .limits import (
     MAX_STRUCTURED_RESULT_BYTES,
     MAX_TEXT_FALLBACK_BYTES,
     MCP_SUBMISSION_INSTRUCTIONS,
+    PLAN_MUTATION_TIMEOUT_SECONDS,
 )
 from .rest import RESTClient
 from .schema import compact_json, json_size, validate_schema_document, validate_value
@@ -323,6 +324,7 @@ class LagniappeAdapter:
                 raw, _request_id = await self.rest.request_json(
                     "POST", f"plans/{quote_path_segment(plan_id)}/artifacts",
                     body={key: value[key] for key in ("page", "name", "html")},
+                    timeout_seconds=PLAN_MUTATION_TIMEOUT_SECONDS,
                 )
                 result = AdapterResult(self._safe_receipt(raw, expected_plan_id=plan_id))
             elif definition.kind == "page_image":
@@ -332,6 +334,7 @@ class LagniappeAdapter:
                 raw, _request_id = await self.rest.request_json(
                     "POST", f"plans/{quote_path_segment(plan_id)}/execute",
                     body={key: value[key] for key in ("proposal_fingerprint", "operation_id")},
+                    timeout_seconds=PLAN_MUTATION_TIMEOUT_SECONDS,
                 )
                 if not isinstance(raw, dict) or set(raw) != {"plan", "operation"}:
                     raise TransportError("invalid_response", "Execution returned an invalid receipt.")
@@ -566,6 +569,7 @@ class LagniappeAdapter:
             "POST",
             submit_url,
             body=body,
+            timeout_seconds=PLAN_MUTATION_TIMEOUT_SECONDS,
         )
         return AdapterResult(self._safe_receipt(value, expected_plan_id=plan_id))
 
@@ -581,6 +585,7 @@ class LagniappeAdapter:
                 "POST",
                 f"plans/{encoded}/uploads/from-url",
                 body=body,
+                timeout_seconds=PLAN_MUTATION_TIMEOUT_SECONDS,
             )
             if not isinstance(raw, dict) or set(raw) != {"file", "plan"}:
                 raise TransportError(
@@ -608,6 +613,7 @@ class LagniappeAdapter:
             "POST",
             f"plans/{encoded}/page-image",
             body=body,
+            timeout_seconds=PLAN_MUTATION_TIMEOUT_SECONDS,
         )
         return AdapterResult(self._safe_receipt(raw, expected_plan_id=plan_id))
 

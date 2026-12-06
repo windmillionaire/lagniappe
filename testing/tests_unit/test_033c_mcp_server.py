@@ -107,7 +107,7 @@ def test_remote_attachment_uses_shared_upload_and_preserves_pending_failure(
                         "reference_rules": [],
                         "payload_sizes": {},
                         "limits": {
-                            "max_files": 20,
+                            "max_files": 10,
                             "max_file_bytes": len(content) + 1024,
                             "max_total_file_bytes": len(content) + 1024,
                         },

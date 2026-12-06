@@ -927,7 +927,7 @@ def validate_external_proposal(
 
     prepare_schema_updates(normalized, user)
     from ..reporting.entity_updates import prepare_entity_updates
-    prepare_entity_updates(normalized, user)
+    prepare_entity_updates(normalized, user, loaded_by_id=loaded_by_id)
     from ..reporting.page_images import prepare_page_image_actions
 
     try:

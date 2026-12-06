@@ -1058,3 +1058,74 @@ def test_edit_projection_identifies_partial_rich_and_oversized_documents():
     assert large["page_document_markdown_complete"] is False
     assert len(large["page_document_markdown"].encode()) <= MAX_EDIT_MARKDOWN_BYTES
     assert not document_edit_projection(None, has_snapshot=True)["page_document_markdown_complete"]
+
+
+def test_prepare_entity_updates_reuses_loaded_by_id_without_refetching(monkeypatch):
+    from lagniappe.core.tools.ai.reporting.entity_updates import prepare_entity_updates
+    from lagniappe.core.tools.ai.reporting.execution.actions import references as action_references
+
+    actor, _task, _form, page = case()
+    monkeypatch.setattr(page, "allowed", lambda *_args, **_kwargs: True)
+    page.properties.categories._value = []
+    page.properties.form._value = None
+    monkeypatch.setattr(
+        action_references,
+        "_fetch_report_entity",
+        lambda *_args, **_kwargs: pytest.fail("should reuse loaded_by_id"),
+    )
+    proposal = {
+        "summary": "Update page",
+        "confidence": 1.0,
+        "actions": [
+            {
+                "id": "u1",
+                "type": "update_page",
+                "data": {
+                    "entity": page.urlsafe_key,
+                    "changes": {"description": "Updated synopsis"},
+                },
+            }
+        ],
+    }
+    prepared = prepare_entity_updates(
+        proposal, actor, loaded_by_id={page.urlsafe_key: page}
+    )
+    assert prepared["actions"][0]["_entity_update"]["after"]["description"] == "Updated synopsis"
+
+
+def test_prepare_page_image_actions_verifies_unique_sources_in_action_order(monkeypatch):
+    from lagniappe.core.tools.ai.reporting import page_images
+
+    actor, _task, _form, page_a = case()
+    page_b = entity("PAGE", "page-b")
+    page_c = entity("PAGE", "page-c")
+    file_1 = entity("FILE", "file-1")
+    file_2 = entity("FILE", "file-2")
+    for record in (page_a, page_b, page_c, file_1, file_2):
+        monkeypatch.setattr(record, "allowed", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(page_a, "get_asset", lambda *_a, **_k: None)
+    monkeypatch.setattr(page_b, "get_asset", lambda *_a, **_k: SimpleNamespace(path="old.jpg"))
+    monkeypatch.setattr(page_c, "get_asset", lambda *_a, **_k: None)
+
+    verified = []
+
+    def fake_verify(source):
+        verified.append(source.urlsafe_key)
+        return b"bytes", "image/png" if source is file_1 else "image/jpeg"
+
+    monkeypatch.setattr(page_images, "read_and_verify_page_image_file", fake_verify)
+    loaded = {r.urlsafe_key: r for r in (page_a, page_b, page_c, file_1, file_2)}
+    proposal = {
+        "summary": "Set posters",
+        "confidence": 1.0,
+        "actions": [
+            {"id": "a1", "type": "set_page_image", "data": {"page": page_a.urlsafe_key, "file": file_1.urlsafe_key}},
+            {"id": "a2", "type": "set_page_image", "data": {"page": page_b.urlsafe_key, "file": file_2.urlsafe_key}},
+            {"id": "a3", "type": "set_page_image", "data": {"page": page_c.urlsafe_key, "file": file_1.urlsafe_key}},
+        ],
+    }
+    page_images.prepare_page_image_actions(proposal, actor, loaded_by_id=loaded)
+    assert sorted(verified) == sorted([file_1.urlsafe_key, file_2.urlsafe_key])
+    assert proposal["actions"][0]["_page_image"] == {"replaces_existing": False, "content_type": "image/png"}
+    assert proposal["actions"][1]["_page_image"] == {"replaces_existing": True, "content_type": "image/jpeg"}
+    assert proposal["actions"][2]["_page_image"] == {"replaces_existing": False, "content_type": "image/png"}

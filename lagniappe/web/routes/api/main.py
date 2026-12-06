@@ -13,6 +13,7 @@ import json
 import logging
 import re
 import time
+from urllib.parse import urlsplit
 
 from flask import g, make_response, request, url_for
 
@@ -31,8 +32,30 @@ from .http import APIProblem, api_absolute_url, api_route, json_body, rate_limit
 
 LOGGER = logging.getLogger(__name__)
 PLAN_START_RATE_LIMIT = (100, 60 * 60)
-URL_IMAGE_UPLOAD_RATE_LIMIT = (20, 60 * 60)
+URL_IMAGE_UPLOAD_RATE_LIMIT = (100, 60 * 60)
+URL_IMAGE_HOST_BURST_RATE_LIMIT = (10, 60)
 PLAN_TOOL_RATE_WINDOW = 31 * 24 * 60 * 60
+
+
+def _url_image_target_host(data: dict) -> str | None:
+    raw_url = data.get("url")
+    if not isinstance(raw_url, str):
+        return None
+    url = raw_url.strip()
+    if not url or len(url) > 2048:
+        return None
+    try:
+        parsed = urlsplit(url)
+        raw_host = parsed.hostname
+    except ValueError:
+        return None
+    if parsed.scheme.casefold() != "https" or not raw_host:
+        return None
+    try:
+        host = raw_host.rstrip(".").encode("idna").decode("ascii").casefold()
+    except UnicodeError:
+        return None
+    return host or None
 
 
 def _json_safe(value):
@@ -523,10 +546,25 @@ def upload_image_from_url(plan_id: str) -> ResponseReturnValue:
         "agent-api-url-image",
         f"{actor.urlsafe_key}:{client_ip(request)}",
         *URL_IMAGE_UPLOAD_RATE_LIMIT,
+        message=(
+            "Hourly URL image fetch limit reached. Wait and retry, "
+            "or upload the image bytes directly."
+        ),
     )
     report = _load_plan(plan_id)
     external_api.require_uploads_available(report)
     data = json_body()
+    target_host = _url_image_target_host(data)
+    if target_host is not None:
+        rate_limit(
+            "agent-api-url-image-host",
+            target_host,
+            *URL_IMAGE_HOST_BURST_RATE_LIMIT,
+            message=(
+                "Too many image fetches from this host in a short period. "
+                "Wait briefly and retry, or upload the image bytes directly."
+            ),
+        )
     refreshed, staged_file = external_api.stage_image_from_url(
         report, actor, data, request_id=g.agent_api_request_id,
     )

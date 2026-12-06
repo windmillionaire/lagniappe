@@ -125,7 +125,14 @@ def _error(code, message, status, *, details=None, retry_after=None):
     return response
 
 
-def rate_limit(scope: str, identifier: object, limit: int, window_seconds: int) -> RateLimit:
+def rate_limit(
+    scope: str,
+    identifier: object,
+    limit: int,
+    window_seconds: int,
+    *,
+    message: str = "Too many API requests.",
+) -> RateLimit:
     try:
         state = check_limit(scope, identifier, limit, window_seconds)
     except Exception as error:
@@ -148,7 +155,7 @@ def rate_limit(scope: str, identifier: object, limit: int, window_seconds: int) 
     if not state["allowed"]:
         raise APIProblem(
             "rate_limited",
-            "Too many API requests.",
+            message,
             429,
             retry_after=state["retry_after"],
         )

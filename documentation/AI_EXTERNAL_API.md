@@ -86,10 +86,11 @@ Claude Code, and Pi).
   and emit no CORS headers. Original-file download URLs from `get_file` are
   signed for 5 minutes.
 - **Rate and size limits:** 60 general requests/minute, 100 Plan starts/hour,
-  and 20 URL image fetches/hour per user/IP; 100 tool calls and 100 proposal
-  actions per plan; 20 files/plan (30 MiB/file, 50 MiB total; 10 MiB max for
-  JPEG/PNG/GIF/WebP Page Images); 1 MiB API envelope; 750 KiB serialized
-  proposal guard (512 KiB UTF-8 max for interactive HTML artifacts).
+  100 URL image fetches/hour per user/IP, and 10 URL image fetches/minute per
+  target host; 100 tool calls and 100 proposal actions per plan; 10 files/plan
+  (30 MiB/file, 50 MiB total; 10 MiB max for JPEG/PNG/GIF/WebP Page Images);
+  1 MiB API envelope; 750 KiB serialized proposal guard (512 KiB UTF-8 max for
+  interactive HTML artifacts).
 
 ## REST workflow
 

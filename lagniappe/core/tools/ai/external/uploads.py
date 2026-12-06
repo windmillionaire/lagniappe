@@ -12,8 +12,10 @@ if TYPE_CHECKING:
     from ..external_operations import PlanWriter
 
 
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 import re
+import time
 from urllib.parse import unquote, urlsplit
 import uuid
 from copy import deepcopy
@@ -52,6 +54,8 @@ from .plans import load_plan, require_draft, require_plan_access
 
 
 _UPLOAD_BATCH_PATTERN = re.compile(definitions.UPLOAD_BATCH_ID_PATTERN)
+_CLAIM_RENEW_INTERVAL_SECONDS = 30.0
+_UPLOAD_SESSION_WORKERS = 6
 
 
 def _saved_report_key(report: AIReport) -> Key:
@@ -67,6 +71,7 @@ def prepare_upload_manifest(records: Iterable[object] | None, *, upload_batch_id
         records,
         input_name=definitions.UPLOAD_INPUT_NAME,
         upload_batch_id=upload_batch_id,
+        max_files=MAX_PLAN_FILES,
     )
 
 
@@ -367,26 +372,41 @@ def create_upload_sessions(report: AIReport, user: User, data: dict[str, object]
             operation_id=upload_batch_id,
             claim_token=claim_token,
         )
-        sessions = []
-        records = []
-        for index, item in enumerate(normalized):
-            if not agent_api_store.renew_plan_operation(
-                _saved_report_key(report),
-                phase="create",
-                operation_id=upload_batch_id,
-                claim_token=claim_token,
-            ):
-                raise ExternalPlanError(
-                    "plan_operation_lost",
-                    "This request no longer owns the Plan's upload batch.",
-                )
-            session = storage_assets.create_direct_upload_session(
+        if not agent_api_store.renew_plan_operation(
+            _saved_report_key(report),
+            phase="create",
+            operation_id=upload_batch_id,
+            claim_token=claim_token,
+        ):
+            raise ExternalPlanError(
+                "plan_operation_lost",
+                "This request no longer owns the Plan's upload batch.",
+            )
+
+        def _create_session(item):
+            return storage_assets.create_direct_upload_session(
                 item["filename"],
                 content_type=item["content_type"],
                 size=item["size"],
                 input_name=definitions.UPLOAD_INPUT_NAME,
                 origin=None,
             )
+
+        if len(normalized) == 1:
+            created_sessions = [_create_session(normalized[0])]
+        else:
+            workers = min(_UPLOAD_SESSION_WORKERS, len(normalized))
+            with ThreadPoolExecutor(max_workers=workers) as executor:
+                session_futures = [
+                    executor.submit(_create_session, item) for item in normalized
+                ]
+                created_sessions = [future.result() for future in session_futures]
+
+        sessions = []
+        records = []
+        for index, (item, session) in enumerate(
+            zip(normalized, created_sessions, strict=True)
+        ):
             records.append(
                 {
                     "token": session["token"],
@@ -497,7 +517,16 @@ def finalize_upload_batch(report: AIReport, user: User, data: dict[str, object],
         if not report.upload_manifest:
             return report
 
+        last_renewed: float | None = None
+
         def ensure_active():
+            nonlocal last_renewed
+            now = time.monotonic()
+            if (
+                last_renewed is not None
+                and (now - last_renewed) < _CLAIM_RENEW_INTERVAL_SECONDS
+            ):
+                return
             if not agent_api_store.renew_plan_operation(
                 _saved_report_key(report),
                 phase="finalize",
@@ -508,6 +537,7 @@ def finalize_upload_batch(report: AIReport, user: User, data: dict[str, object],
                     "plan_operation_lost",
                     "This request no longer owns the Plan's upload batch.",
                 )
+            last_renewed = now
 
         save = claimed_plan_save(
             report,
