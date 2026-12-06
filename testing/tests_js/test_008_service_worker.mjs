@@ -2231,3 +2231,146 @@ test("test_auth_navigations_bypass_service_worker_interception", async () => {
 	});
 	assert.equal(homeIntercepted, true);
 });
+
+test("test_asset_cache_stores_private_images_survives_activation_and_clears_on_invalidation_or_removal", async () => {
+	const {
+		assetCache,
+		cacheNames,
+		context,
+		deletedCaches,
+		fetchCalls,
+		responseCache,
+	} = createServiceWorkerContext();
+
+	assert.equal(context.isAssetMedia("/assets/page1/image.jpg"), true);
+	assert.equal(context.isAssetMedia("/assets/page1/image"), true);
+	assert.equal(context.isAssetMedia("/assets/page1/html/intro"), false);
+	assert.equal(context.isAssetMedia("/assets/page1/document/history"), false);
+
+	const imageUrl = "https://example.test/assets/page1/image.jpg";
+	const htmlAssetUrl = "https://example.test/assets/page1/html/intro";
+
+	// 1. Private image stores into asset-cache; sub-routes like /html/ stay in response-cache.
+	context.fetch = async (request) => {
+		fetchCalls.push(request);
+		if (request.url === imageUrl) {
+			if (request.headers.get("If-None-Match") === '"img-etag-1"') {
+				return new Response(null, { status: 304 });
+			}
+			return new Response("poster-bytes", {
+				status: 200,
+				headers: {
+					"Content-Type": "image/jpeg",
+					"Cache-Control": "private, no-cache",
+					ETag: '"img-etag-1"',
+				},
+			});
+		}
+		return new Response("<p>form html</p>", {
+			status: 200,
+			headers: {
+				"Content-Type": "text/html",
+				"Cache-Control": "private, no-cache",
+				ETag: '"html-etag-1"',
+			},
+		});
+	};
+
+	const wait1 = [];
+	const imgResp = await context.handleCacheable(
+		{
+			request: new Request(imageUrl),
+			waitUntil: (p) => wait1.push(Promise.resolve(p)),
+		},
+		"/assets/page1/image.jpg",
+	);
+	const htmlResp = await context.handleCacheable(
+		{
+			request: new Request(htmlAssetUrl),
+			waitUntil: (p) => wait1.push(Promise.resolve(p)),
+		},
+		"/assets/page1/html/intro",
+	);
+	await Promise.all(wait1);
+	assert.equal(await imgResp.text(), "poster-bytes");
+	assert.equal(await htmlResp.text(), "<p>form html</p>");
+	assert.equal(assetCache.entries.has(imageUrl), true);
+	assert.equal(responseCache.entries.has(imageUrl), false);
+	assert.equal(responseCache.entries.has(htmlAssetUrl), true);
+	assert.equal(assetCache.entries.has(htmlAssetUrl), false);
+
+	// 2. SW activation clears response-cache and obsolete static caches but preserves asset-cache.
+	await context.updateCaches();
+	assert.ok(deletedCaches.includes("response-cache"));
+	assert.ok(!deletedCaches.includes("asset-cache"));
+	assert.equal(cacheNames.has("asset-cache"), true);
+	assert.equal(assetCache.entries.has(imageUrl), true);
+
+	// 3. After activation, image revalidates with stored ETag and serves cached bytes on 304.
+	const wait2 = [];
+	const revalidated = await context.handleCacheable(
+		{
+			request: new Request(imageUrl),
+			waitUntil: (p) => wait2.push(Promise.resolve(p)),
+		},
+		"/assets/page1/image.jpg",
+	);
+	await Promise.all(wait2);
+	assert.equal(fetchCalls.at(-1).headers.get("If-None-Match"), '"img-etag-1"');
+	assert.equal(revalidated.headers.get("X-Lagniappe-Updated"), "false");
+	assert.equal(await revalidated.text(), "poster-bytes");
+
+	// 4. A 404 (removed image) or 403 (revoked access) discards the cached image entry.
+	context.fetch = async () => new Response("Not Found", { status: 404 });
+	const wait3 = [];
+	const removed = await context.handleCacheable(
+		{
+			request: new Request(imageUrl),
+			waitUntil: (p) => wait3.push(Promise.resolve(p)),
+		},
+		"/assets/page1/image.jpg",
+	);
+	await Promise.all(wait3);
+	assert.equal(removed.status, 404);
+	assert.equal(assetCache.entries.has(imageUrl), false);
+
+	// 5. Server-triggered cache invalidation clears BOTH response-cache and asset-cache.
+	await assetCache.put(
+		new Request(imageUrl),
+		new Response("poster-bytes", { headers: { ETag: '"img-etag-1"' } }),
+	);
+	cacheNames.add("response-cache");
+	cacheNames.add("asset-cache");
+	deletedCaches.length = 0;
+	const confirmation = await context.clearClientCache("rev-99");
+	assert.equal(confirmation.cacheCleared, true);
+	assert.equal(confirmation.responseCacheCleared, true);
+	assert.ok(deletedCaches.includes("response-cache"));
+	assert.ok(deletedCaches.includes("asset-cache"));
+	assert.equal(cacheNames.has("asset-cache"), false);
+});
+
+test("test_quota_eviction_spills_over_into_asset_cache", async () => {
+	const { assetCache, cacheNames, context, responseCache } =
+		createServiceWorkerContext();
+	context.self.navigator = {
+		storage: {
+			estimate: async () => ({ usage: 950, quota: 1000 }),
+		},
+	};
+	cacheNames.add("response-cache");
+	cacheNames.add("asset-cache");
+	for (let i = 0; i < 5; i += 1) {
+		await responseCache.put(
+			new Request(`https://example.test/pages/p${i}`),
+			new Response("html"),
+		);
+		await assetCache.put(
+			new Request(`https://example.test/assets/p${i}/image.jpg`),
+			new Response("img"),
+		);
+	}
+	await context.maybeEvictForQuota();
+	assert.equal(responseCache.entries.size, 0);
+	assert.equal(assetCache.entries.size, 0);
+});

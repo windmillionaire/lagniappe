@@ -115,8 +115,34 @@ def serve_file_asset(
     return _file_response(asset, resolved_type)
 
 
+def _image_asset_fingerprint(entity: Entity, _user: object) -> str | None:
+    """Bind private ImageAsset ETags to stored blob content instead of Page edits/deploys."""
+    name = (request.view_args or {}).get("name")
+    if not isinstance(entity, AssetMixin) or not isinstance(name, str):
+        return None
+    asset = entity.get_asset(name)
+    if not isinstance(asset, ImageAsset):
+        return None
+    if asset.large is True or (
+        asset.size is not None and asset.size > LARGE_ASSET_BYTES
+    ):
+        return None
+    content_identity = asset.generation or asset.fingerprint
+    if not content_identity:
+        fallback = entity.fingerprint
+        if not fallback:
+            return None
+        return (
+            f"{entity.hash}:{asset.name}:{asset.visibility.value}:{asset.path}:{fallback}"
+        )
+    return (
+        f"{entity.hash}:{asset.name}:{asset.visibility.value}:{asset.path}:"
+        f"{asset.generation or ''}:{asset.fingerprint or ''}"
+    )
+
+
 @assets.route("<key>/<name>", methods=["GET", "HEAD"])
-@permission(requested=Action.VIEW)
+@permission(requested=Action.VIEW, fingerprint=_image_asset_fingerprint, stable_etag=True)
 def get_image(
     key: str, name: str, **kwargs: Unpack[EntityContext[Entity]]
 ) -> ResponseReturnValue:

@@ -7,12 +7,13 @@ writing it to `lagniappe/web/static/sw.js`.
 
 ## Caching Strategy
 
-The service worker owns two Cache API stores:
+The service worker owns three Cache API stores:
 
 | Store | Name | Purpose |
 |---|---|---|
-| Cache | `static-cache` | Static assets (current JS chunks, CSS, fonts, images) |
-| Cache | `response-cache` | Cacheable API/page responses (HTML, JSON) |
+| Cache | `static-cache` | Static assets (current JS chunks, CSS, fonts, static images) |
+| Cache | `response-cache` | Cacheable dynamic API/page responses (HTML, JSON) |
+| Cache | `asset-cache` | Cacheable private binary assets (`/assets/<key>/<name>` images) |
 
 The response itself is the single source of truth for its validator. Cached
 responses retain their server-provided `ETag`, so there is no parallel
@@ -53,10 +54,14 @@ ending in `.css`, `.js`, `.mjs`, `.map`, `.json`, `.txt`, or `.ico`:
 **Cacheable** -- all non-static GET requests:
 
 - Strategy: **network-first with ETag validation**
+- Stores `/assets/<key>/<name>` binary assets in `asset-cache` and all other
+  cacheable GETs in `response-cache`
 - Sends `If-None-Match` with the ETag on the cached response
 - On 304: return the cached response with `X-Lagniappe-Updated: false`
 - On 200: cache and return the response unless the response is
   `no-store`, redirected, or carries a cache-invalidation instruction
+- On 401/403/404/410: discard any previously cached entry for that URL so
+  removed images or revoked permissions cannot linger offline
 - On network error: return a stale cached response if available; otherwise
   return the offline document for navigation or an explicit 503 for non-navigation
   requests
@@ -110,6 +115,14 @@ the frontend `BUILD_ID`. The deployment component invalidates server-rendered
 HTML after backend or template-only deploys; `BUILD_ID` remains the identity of
 the prebuilt frontend artifacts and service worker.
 
+Private `ImageAsset` routes (`/assets/<key>/<name>`) instead use a
+deploy-independent `ETag` (`asset_etag_fingerprint` in `lagniappe/web/auth.py`)
+hashed from the stored blob identity (`path`, `generation`, MD5 `fingerprint`,
+`visibility`) plus the viewer's identity and authorization fingerprint. Live
+`Action.VIEW` permission checks still run before any `304`, so deploys, starring,
+and unrelated Page edits return `304` without re-reading GCS, while replacing or
+removing the image or changing permissions invalidates immediately.
+
 ## Cache Invalidation
 
 Two invalidation mechanisms exist:
@@ -125,11 +138,11 @@ messages.
 
 ### Server-Triggered Full Invalidation
 
-If a response includes the `X-Lagniappe-Invalidate-Cache` header, the response
-cache is deleted. The service worker then fetches a fresh CSRF token and
-validates the user session with confirmation that the response cache was
-cleared. This is used for events like permission changes or site-wide updates
-that require a clean slate.
+If a response includes the `X-Lagniappe-Invalidate-Cache` header, both
+`response-cache` and `asset-cache` are deleted. The service worker then fetches
+a fresh CSRF token and validates the user session with confirmation that those
+caches were cleared. This is used for events like logout, permission changes, or
+site-wide updates that require a clean slate.
 
 Invalidation-bearing responses use server-owned `Cache-Control: no-store` and
 bypass conditional 304 responses. The browser HTTP cache is separate from Cache
@@ -156,9 +169,10 @@ coalesced acknowledgement attempt.
 
 `maybeEvictForQuota()` runs after each new cache entry, throttled to at most once
 per 60 seconds. If storage usage exceeds 90% of quota, it deletes up to 200 of
-the oldest cached responses (cache keys are in insertion order). The VM harness
-proves the unavailable/failing estimate paths, throttle, threshold, and bounded
-oldest-first batch.
+the oldest cached entries across `response-cache` first and then `asset-cache`
+(cache keys are in insertion order). The VM harness proves the
+unavailable/failing estimate paths, throttle, threshold, and bounded oldest-first
+batch.
 
 ## Lifecycle Events
 
@@ -171,7 +185,9 @@ to close.
 
 Refreshes application-owned cache state on activation:
 
-1. Deletes `static-cache` and `response-cache` (but not unrelated origin caches)
+1. Deletes obsolete `static-cache*` builds and `response-cache` (keeping
+   `asset-cache` and unrelated origin caches intact so unchanged private images
+   revalidate with `304` after a deploy)
 2. Opens the static cache and caches `/offline`
 3. Claims all clients
 4. Warms the current dynamic JS chunk URLs into the static cache

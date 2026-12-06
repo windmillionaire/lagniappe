@@ -906,6 +906,113 @@ def test_document_history_and_asset_redirect_caching_headers(http_client, monkey
     assert "ETag" in image_resp.headers
 
 
+def test_private_image_asset_etag_survives_deploys_and_page_edits_but_invalidates_on_change_or_revocation(
+    http_client, monkeypatch
+):
+    from google.cloud.datastore import Entity, Key
+    from lagniappe.core.definitions.asset import ImageAsset
+    from lagniappe.web import auth
+    from lagniappe.web.routes.assets import main as assets_main
+
+    starred = SimpleNamespace(keys=set())
+    actor = SimpleNamespace(
+        is_authenticated=True,
+        is_public=False,
+        hash="viewer-1",
+        fingerprint="user-v1",
+        authorization_fingerprint="perm-v1",
+        properties=SimpleNamespace(starred=starred),
+    )
+    page_row = Entity(key=Key("pages", "poster-page", project="offline"))
+    page_row.update(type="page", name="Poster Movie", hash="poster123456", fingerprint="page-v1")
+    page = Entities.PAGE(page_row)
+    can_view = True
+    page.allowed = lambda *_args, **_kw: can_view
+
+    reads = []
+    current_asset: ImageAsset | None = ImageAsset(
+        {
+            "path": "private/poster-v1.jpg",
+            "visibility": "private",
+            "large": False,
+            "size": 1200,
+            "generation": "101",
+            "fingerprint": "md5-poster-v1",
+        },
+        name="image",
+    )
+
+    def read_v1():
+        reads.append("v1")
+        return b"poster-v1-bytes"
+
+    monkeypatch.setattr(current_asset, "get", read_v1)
+    monkeypatch.setattr(
+        page,
+        "get_asset",
+        lambda name: current_asset if name.split(".")[0] == "image" else None,
+    )
+    monkeypatch.setattr(auth, "_load_request_context", lambda *_a, **_kw: (actor, page))
+    monkeypatch.setattr(assets_main, "load_route_entity", lambda entity, **_kw: entity)
+
+    url = f"/assets/{page.urlsafe_key}/image.jpg"
+    first = http_client.get(url)
+    assert first.status_code == 200
+    assert first.headers["Cache-Control"] == "private, no-cache"
+    assert first.data == b"poster-v1-bytes"
+    etag = first.headers["ETag"]
+    assert etag
+    assert reads == ["v1"]
+
+    # Backend deploy, frontend build bump, Page edits, and starring must keep returning 304 without reading GCS.
+    monkeypatch.setenv("GAE_DEPLOYMENT_ID", "deploy-999")
+    monkeypatch.setattr(CONFIG, "BUILD_ID", "build-999")
+    page.db["fingerprint"] = "page-v2"
+    starred.keys.add(page.key)
+    after_deploy_and_edit = http_client.get(url, headers={"If-None-Match": etag})
+    assert after_deploy_and_edit.status_code == 304
+    assert reads == ["v1"]
+
+    # Replacing the image changes content identity and serves fresh bytes with a new ETag.
+    next_asset = ImageAsset(
+        {
+            "path": "private/poster-v2.jpg",
+            "visibility": "private",
+            "large": False,
+            "size": 1400,
+            "generation": "202",
+            "fingerprint": "md5-poster-v2",
+        },
+        name="image",
+    )
+    monkeypatch.setattr(next_asset, "get", lambda: reads.append("v2") or b"poster-v2-bytes")
+    current_asset = next_asset
+    replaced = http_client.get(url, headers={"If-None-Match": etag})
+    assert replaced.status_code == 200
+    assert replaced.data == b"poster-v2-bytes"
+    new_etag = replaced.headers["ETag"]
+    assert new_etag and new_etag != etag
+    assert reads == ["v1", "v2"]
+
+    # Changing viewer authorization invalidates the ETag immediately.
+    actor.authorization_fingerprint = "perm-v2"
+    reauthed = http_client.get(url, headers={"If-None-Match": new_etag})
+    assert reauthed.status_code == 200
+    assert reauthed.headers["ETag"] != new_etag
+    auth_etag = reauthed.headers["ETag"]
+
+    # Revoking VIEW permission aborts 403 before 304 even with a matching ETag.
+    can_view = False
+    denied = http_client.get(url, headers={"If-None-Match": auth_etag})
+    assert denied.status_code == 403
+
+    # Removing the image returns 404 instead of 304.
+    can_view = True
+    current_asset = None
+    removed = http_client.get(url, headers={"If-None-Match": auth_etag})
+    assert removed.status_code == 404
+
+
 def test_remote_mcp_envelope_rate_limit_allows_shared_broker_headroom(monkeypatch):
     from config.remote_mcp import USER_TOKEN_HEADER
     from lagniappe.core.tools.auth import remote_mcp as remote_auth

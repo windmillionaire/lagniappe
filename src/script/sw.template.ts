@@ -29,6 +29,8 @@ const SW_VERSION = __BUILD_ID__;
 const STATIC_CACHE_PREFIX = "static-cache";
 const CACHE = `${STATIC_CACHE_PREFIX}-${SW_VERSION}`;
 const RESPONSE_CACHE = "response-cache";
+const ASSET_CACHE = "asset-cache";
+const ASSET_MEDIA_PATH = /^\/assets\/[^/]+\/[^/]+$/;
 const PRECACHE_URLS = __PRECACHE_URLS__;
 const PRECACHE_CONCURRENCY = 4;
 const UPDATED_HEADER = "X-Lagniappe-Updated";
@@ -224,10 +226,14 @@ async function clearClientCache(cacheRevision: CacheRevision = null) {
 	const cacheGeneration = _cacheGeneration + 1;
 	_cacheGeneration = cacheGeneration;
 	const pending = (async () => {
-		await caches.delete(RESPONSE_CACHE);
+		await Promise.all([
+			caches.delete(RESPONSE_CACHE),
+			caches.delete(ASSET_CACHE),
+		]);
 		const responseCacheCleared =
 			typeof caches.has === "function"
-				? !(await caches.has(RESPONSE_CACHE))
+				? !(await caches.has(RESPONSE_CACHE)) &&
+					!(await caches.has(ASSET_CACHE))
 				: true;
 		return {
 			cacheCleared: responseCacheCleared,
@@ -353,12 +359,20 @@ async function maybeEvictForQuota() {
 
 		if (usage / quota < THRESHOLD) return;
 
-		const cache = await caches.open(RESPONSE_CACHE);
-		const keys = await cache.keys(); // insertion order: oldest first
-		if (keys.length === 0) return;
+		let remaining = BATCH_SIZE;
+		for (const cacheName of [RESPONSE_CACHE, ASSET_CACHE]) {
+			if (remaining <= 0) break;
+			if (typeof caches.has === "function" && !(await caches.has(cacheName))) {
+				continue;
+			}
+			const cache = await caches.open(cacheName);
+			const keys = await cache.keys(); // insertion order: oldest first
+			if (keys.length === 0) continue;
 
-		const toDelete = keys.slice(0, Math.min(BATCH_SIZE, keys.length));
-		await Promise.all(toDelete.map((req) => cache.delete(req)));
+			const toDelete = keys.slice(0, Math.min(remaining, keys.length));
+			await Promise.all(toDelete.map((req) => cache.delete(req)));
+			remaining -= toDelete.length;
+		}
 	} catch (e) {
 		console.warn("Quota-based eviction failed:", e);
 	}
@@ -603,6 +617,10 @@ function discardPreloadResponse(event: FetchEvent) {
 	);
 }
 
+function isAssetMedia(pathname: string) {
+	return ASSET_MEDIA_PATH.test(pathname);
+}
+
 function isStatic(pathname: string) {
 	return (
 		pathname.startsWith("/fonts/") ||
@@ -765,7 +783,8 @@ async function handleCacheable(event: FetchEvent, pathname: string) {
 	const { request } = event;
 	const url = request.url;
 	const requestCacheGeneration = _cacheGeneration;
-	const cache = await caches.open(RESPONSE_CACHE);
+	const cacheName = isAssetMedia(pathname) ? ASSET_CACHE : RESPONSE_CACHE;
+	const cache = await caches.open(cacheName);
 
 	let cachedResponse: Response | null | undefined = await cache.match(request, {
 		ignoreVary: true,
@@ -895,6 +914,14 @@ async function handleCacheable(event: FetchEvent, pathname: string) {
 					);
 				}
 				event.waitUntil(checkForCacheInvalidation(response));
+			} else if (
+				cachedResponse &&
+				(response.status === 401 ||
+					response.status === 403 ||
+					response.status === 404 ||
+					response.status === 410)
+			) {
+				event.waitUntil(discardCachedResponse(cache, request));
 			}
 
 			return response;
