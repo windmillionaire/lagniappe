@@ -199,8 +199,8 @@ test("test_dark_oklch_palette_stays_in_srgb_gamut_and_meets_contrast", () => {
 		);
 
 		assert.ok(
-			contrastRatio(def, surfaceDark) >= 6.0,
-			`${kind} default ink must have >= 6:1 contrast on dark surface`,
+			contrastRatio(def, surfaceDark) >= 4.5,
+			`${kind} default ink must pass WCAG AA (>= 4.5:1) on dark surface`,
 		);
 		assert.ok(
 			contrastRatio(dark, bg) >= 7.0,

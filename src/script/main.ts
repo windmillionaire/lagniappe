@@ -446,6 +446,12 @@ function installNavMenu() {
 	const TRIGGER = "[data-role='nav-menu-trigger']";
 	const ITEM = "[role='menuitem']";
 
+	const supportsCssAnchorPositioning = () =>
+		typeof CSS !== "undefined" &&
+		typeof CSS.supports === "function" &&
+		CSS.supports("position-area: block-end") &&
+		CSS.supports("anchor-name: --a");
+
 	const isOpen = (panel: HTMLElement) => {
 		try {
 			return panel.matches(":popover-open");
@@ -476,6 +482,7 @@ function installNavMenu() {
 	};
 
 	const repositionOpenMenus = () => {
+		if (supportsCssAnchorPositioning()) return;
 		document.querySelectorAll<HTMLElement>(PANEL).forEach((panel) => {
 			if (!isOpen(panel)) return;
 			const trigger = panel
@@ -487,6 +494,13 @@ function installNavMenu() {
 
 	let resizeAttached = false;
 	const syncResizeListener = () => {
+		if (supportsCssAnchorPositioning()) {
+			if (resizeAttached) {
+				window.removeEventListener("resize", repositionOpenMenus);
+				resizeAttached = false;
+			}
+			return;
+		}
 		const anyOpen = Array.from(
 			document.querySelectorAll<HTMLElement>(PANEL),
 		).some((panel) => isOpen(panel));
@@ -517,6 +531,23 @@ function installNavMenu() {
 		syncResizeListener();
 	};
 
+	// Position synchronously before first paint when CSS Anchor Positioning is
+	// unavailable; native `toggle` fires asynchronously after paint.
+	document.addEventListener(
+		"beforetoggle",
+		(event) => {
+			if (supportsCssAnchorPositioning()) return;
+			const panel = event.target;
+			if (!(panel instanceof HTMLElement) || !panel.matches(PANEL)) return;
+			if ((event as ToggleEvent).newState !== "open") return;
+			const trigger = panel
+				.closest<HTMLElement>(MENU)
+				?.querySelector<HTMLButtonElement>(TRIGGER);
+			if (trigger) positionPanel(trigger, panel);
+		},
+		true,
+	);
+
 	document.addEventListener(
 		"toggle",
 		(event) => {
@@ -527,7 +558,7 @@ function installNavMenu() {
 				.closest<HTMLElement>(MENU)
 				?.querySelector<HTMLButtonElement>(TRIGGER);
 			trigger?.setAttribute("aria-expanded", String(open));
-			if (open && trigger) {
+			if (open && trigger && !supportsCssAnchorPositioning()) {
 				positionPanel(trigger, panel);
 			} else if (!open) {
 				clearNavigationState(panel);

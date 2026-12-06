@@ -351,6 +351,7 @@ nav:has(> [data-role="actions"]) > [data-role="actions"] {
 		> [data-role="completed-header"][data-visible="true"]:has(
 			+ [data-role="completed-tasks"][data-visible="false"]
 		) {
+		border-bottom-width: 0;
 		border-bottom-left-radius: var(--radius-md);
 		border-bottom-right-radius: var(--radius-md);
 	}
@@ -360,8 +361,31 @@ nav:has(> [data-role="actions"]) > [data-role="actions"] {
 .nav-menu-panel {
 	inset: auto;
 	margin: 0;
-	top: 3.75rem;
-	left: 1rem;
+}
+
+/* @style nav.menu.trigger nav.menu.panel */
+@supports (position-area: block-end) and (anchor-name: --a) {
+	[data-role="nav-menu-trigger"] {
+		anchor-name: --nav-menu-trigger;
+	}
+
+	.nav-menu-panel {
+		position-anchor: --nav-menu-trigger;
+		margin-block-start: 0.5rem;
+		position-area: block-end span-inline-end;
+		position-try-fallbacks:
+			flip-inline,
+			flip-block,
+			flip-block flip-inline;
+	}
+}
+
+/* @style nav.menu.panel */
+@supports not ((position-area: block-end) and (anchor-name: --a)) {
+	.nav-menu-panel {
+		top: 3.75rem;
+		left: 1rem;
+	}
 }
 
 /* @style nav.menu.panel nav.menu.item */

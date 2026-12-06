@@ -446,11 +446,42 @@ test("test_nav_menu_popovertarget_toggles_and_syncs_aria_expanded", async (t) =>
 	const panel = document.querySelector("[data-role='nav-menu-panel']");
 	const items = panel.querySelectorAll("[role='menuitem']");
 
+	trigger.getBoundingClientRect = () => ({
+		left: 352,
+		right: 404,
+		top: 12,
+		bottom: 52,
+		width: 52,
+		height: 40,
+		x: 352,
+		y: 12,
+		toJSON() {},
+	});
+
 	assert.equal(panel.matches(":popover-open"), false);
 	assert.equal(trigger.getAttribute("aria-expanded"), "false");
 
+	// Without CSS Anchor Positioning, beforetoggle positions synchronously before open/paint.
+	let positionedDuringBeforeToggle = null;
+	panel.addEventListener(
+		"beforetoggle",
+		() => {
+			positionedDuringBeforeToggle = {
+				left: panel.style.left,
+				top: panel.style.top,
+				openYet: panel.matches(":popover-open"),
+			};
+		},
+		false,
+	);
+
 	// Declarative popovertarget opens panel and syncs aria-expanded.
 	trigger.click();
+	assert.deepEqual(positionedDuringBeforeToggle, {
+		left: "352px",
+		top: "60px",
+		openYet: false,
+	});
 	assert.equal(panel.matches(":popover-open"), true);
 	assert.equal(trigger.getAttribute("aria-expanded"), "true");
 
@@ -483,4 +514,17 @@ test("test_nav_menu_popovertarget_toggles_and_syncs_aria_expanded", async (t) =>
 	assert.equal(panel.matches(":popover-open"), false);
 	assert.equal(trigger.getAttribute("aria-expanded"), "false");
 	assert.equal(document.activeElement, trigger);
+
+	// When native CSS Anchor Positioning is supported, JS skips inline coordinates
+	// so CSS `position-area` positions the popover before first paint.
+	panel.style.left = "";
+	panel.style.top = "";
+	replace(t, globalThis, "CSS", {
+		supports: (query) =>
+			query === "position-area: block-end" || query === "anchor-name: --a",
+	});
+	trigger.click();
+	assert.equal(panel.matches(":popover-open"), true);
+	assert.equal(panel.style.left, "");
+	assert.equal(panel.style.top, "");
 });

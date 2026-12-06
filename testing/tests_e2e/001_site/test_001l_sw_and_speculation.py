@@ -102,6 +102,29 @@ def test_sw_navigation_preload_and_speculation_rules_prefetch(get_admin):
         menu_panel = user.locate("[data-role='nav-menu-panel']")
         menu_trigger.click()
         expect(menu_panel).to_be_visible()
+        anchor_geometry = user.page.evaluate(
+            """() => {
+                const trigger = document.querySelector("[data-role='nav-menu-trigger']");
+                const panel = document.querySelector("[data-role='nav-menu-panel']");
+                const tRect = trigger.getBoundingClientRect();
+                const pRect = panel.getBoundingClientRect();
+                return {
+                    supportsAnchor:
+                        typeof CSS !== "undefined" &&
+                        CSS.supports("position-area: block-end") &&
+                        CSS.supports("anchor-name: --a"),
+                    inlineLeft: panel.style.left,
+                    inlineTop: panel.style.top,
+                    leftDelta: Math.abs(pRect.left - tRect.left),
+                    topDelta: Math.abs(pRect.top - (tRect.bottom + 8)),
+                };
+            }"""
+        )
+        assert anchor_geometry["leftDelta"] <= 1.5, anchor_geometry
+        assert anchor_geometry["topDelta"] <= 1.5, anchor_geometry
+        if anchor_geometry["supportsAnchor"]:
+            assert anchor_geometry["inlineLeft"] == ""
+            assert anchor_geometry["inlineTop"] == ""
         menu_panel.locator("[data-role='sign-out']").hover()
         user.page.keyboard.press("Escape")
         expect(menu_panel).to_be_hidden()

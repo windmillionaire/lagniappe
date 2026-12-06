@@ -1410,6 +1410,7 @@ nav:
       classes: group/navmenu inline-flex h-10 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-white transition-colors hover:bg-white/15 aria-expanded:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white
       intent: top-left navbar menu trigger pairing site logo and chevron to open the workspace directory
       surfaces: [server]
+      css: [src/style/navigation.css]
     chevron:
       classes: icon-sm text-white/90 transition-transform duration-150 group-aria-expanded/navmenu:rotate-180
       intent: rotating chevron indicator next to the site logo in the navbar menu trigger
