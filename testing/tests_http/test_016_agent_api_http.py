@@ -2356,7 +2356,7 @@ def test_upload_image_from_url_and_standalone_page_image_endpoints(monkeypatch):
     monkeypatch.setattr(
         external_uploads,
         "fetch_user_content",
-        lambda url, policy: OutboundResult(status=OutboundStatus.WRONG_TYPE),
+        lambda url, policy, *, headers=None: OutboundResult(status=OutboundStatus.WRONG_TYPE),
     )
     wrong_type = client.post(
         "/api/v1/plans/report-key/uploads/from-url",
@@ -2377,23 +2377,27 @@ def test_upload_image_from_url_and_standalone_page_image_endpoints(monkeypatch):
 
     # 4. Valid HTTPS PNG stages cleanly as a draft Plan File and returns 201 {file, plan}.
     rate_calls.clear()
-    monkeypatch.setattr(
-        external_uploads,
-        "fetch_user_content",
-        lambda url, policy: OutboundResult(
+    fetch_headers = []
+
+    def fake_fetch_ok(url, policy, *, headers=None):
+        fetch_headers.append(headers)
+        return OutboundResult(
             status=OutboundStatus.OK,
             body=png_bytes,
             media_type="image/png",
             size=len(png_bytes),
             final_url=url,
-        ),
-    )
+        )
+
+    monkeypatch.setattr(external_uploads, "fetch_user_content", fake_fetch_ok)
     staged = client.post(
         "/api/v1/plans/report-key/uploads/from-url",
         headers=headers,
         json={"url": "https://cdn.example.com/images/sunset.png"},
     )
     assert staged.status_code == 201, staged.get_data(as_text=True)
+    assert fetch_headers and "Lagniappe/" in fetch_headers[-1]["User-Agent"]
+    assert "image/webp" in fetch_headers[-1]["Accept"]
     staged_ref = staged.json["file"]["ref"]
     assert staged_ref.startswith("hash:")
     assert staged.json["file"]["mimetype"] == "image/png"

@@ -28,6 +28,7 @@ from lagniappe.core.tools.database import (
     assets as storage_assets,
     get as database_get,
 )
+from lagniappe.core.tools.files.downloads import IMAGE_FETCH_HEADERS
 from lagniappe.core.tools.http import (
     OutboundStatus,
     PAGE_IMAGE_POLICY,
@@ -646,7 +647,11 @@ def stage_image_from_url(
     # Check count and remaining byte headroom before making any outbound fetch.
     _upload_sizes(report, [{"size": 1}])
 
-    fetched = fetch_user_content(url, PAGE_IMAGE_POLICY)
+    fetched = fetch_user_content(
+        url,
+        PAGE_IMAGE_POLICY,
+        headers=IMAGE_FETCH_HEADERS,
+    )
     if fetched.status is OutboundStatus.TOO_LARGE:
         raise ExternalPlanError(
             "file_too_large",
