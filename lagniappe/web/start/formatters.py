@@ -71,6 +71,10 @@ def format_number(value: object) -> str:
     if isinstance(value, int):
         return f"{value:.0f}"
     elif isinstance(value, float):
+        if value == 0:
+            return "0"
+        if value.is_integer():
+            return f"{value:.0f}"
         return f"{value:.2f}"
     else:
         return f"{value}"

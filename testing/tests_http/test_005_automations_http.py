@@ -132,3 +132,17 @@ def test_format_datetime_converts_utc_to_user_timezone(monkeypatch):
         formatters.format_datetime(utc_dt, today=datetime(2026, 11, 29).date())
         == "11:11 AM, Nov 29"
     )
+
+
+def test_format_number_omits_decimals_for_whole_floats():
+    from lagniappe.web.start import formatters
+
+    assert formatters.format_number(None) == ""
+    assert formatters.format_number("") == ""
+    assert formatters.format_number(1990) == "1990"
+    assert formatters.format_number(1990.0) == "1990"
+    assert formatters.format_number(0.0) == "0"
+    assert formatters.format_number(-0.0) == "0"
+    assert formatters.format_number(-42.0) == "-42"
+    assert formatters.format_number(4.5) == "4.50"
+    assert formatters.format_number(3.14159) == "3.14"
