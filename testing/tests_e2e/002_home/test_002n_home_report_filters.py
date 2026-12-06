@@ -112,6 +112,7 @@ def test_report_filters_persist_and_follow_live_status(
     # reconnect through the real browser network lifecycle after a remote save.
     with browser_failures.expect_offline(user):
         user.offline = True
+        expect(user.locate("[data-role='offline']")).to_be_visible()
     ready.status = "complete"
     Entities.save(ready)
     with expect_poll_result(user.page, subscription_id="home:channel:tool-reports"):

@@ -638,6 +638,7 @@ def test_offline_home_reload_uses_server_state_until_replay(get_admin, get_user,
         max_ping_count=3,
     ):
         user.offline = True
+        expect(user.locate("[data-role='offline']")).to_be_visible()
         note_item = _create_text_note_from_home(
             user, home, note_body, expect_network=False
         )

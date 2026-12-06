@@ -236,6 +236,7 @@ def test_offline_prevents_sync_requests(get_admin, browser_failures):
     user = get_admin()
     project = user.go(Projects.test_toolbar_loads)
     editor = project.editor
+    user.page.evaluate("() => window.__CONNECTIVITY_READY__")
     document_sync_id = project.entity.sync_ids["document"]["id"]
     edit_text = f"offline edit {uuid4().hex[:8]}"
     offline_sync_posts = []
@@ -244,32 +245,34 @@ def test_offline_prevents_sync_requests(get_admin, browser_failures):
         if request.method == "POST" and urlsplit(request.url).path == "/l/sync":
             offline_sync_posts.append(request.url)
 
-    with (
-        _allow_home_offline_background_requests(browser_failures, user),
-        browser_failures.expect_offline(user),
-    ):
-        user.offline = True
-        user.page.on("request", record_offline_sync)
-        try:
-            editor.type_text(edit_text)
-            editor.text_entry.blur()
-            wait_for_offline_sync_records(
-                user,
-                sync_id=document_sync_id,
-                minimum=1,
-            )
-        finally:
-            user.page.remove_listener("request", record_offline_sync)
+    indicator = user.locate(OFFLINE_INDICATOR)
+    with _allow_home_offline_background_requests(browser_failures, user):
+        with browser_failures.expect_offline(user, max_ping_count=3):
+            user.offline = True
+            expect(indicator).to_be_visible()
+            user.page.evaluate("() => window.__CONNECTIVITY_READY__")
+            user.page.on("request", record_offline_sync)
+            try:
+                editor.type_text(edit_text)
+                editor.text_entry.blur()
+                wait_for_offline_sync_records(
+                    user,
+                    sync_id=document_sync_id,
+                    minimum=1,
+                )
+            finally:
+                user.page.remove_listener("request", record_offline_sync)
 
-    assert offline_sync_posts == []
+        assert offline_sync_posts == []
 
-    with expect_successful_response(
-        user.page,
-        method="POST",
-        path="/l/sync",
-        request_payload_contains=document_sync_id,
-    ):
-        user.offline = False
+        with expect_successful_response(
+            user.page,
+            method="POST",
+            path="/l/sync",
+            request_payload_contains=document_sync_id,
+        ):
+            user.offline = False
+        expect(indicator).to_be_hidden()
     wait_for_offline_sync_records(
         user,
         sync_id=document_sync_id,
