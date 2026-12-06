@@ -2,7 +2,7 @@ import { STYLES } from "../generated/styles.mjs";
 import { BaseElement } from "./base/baseElement.ts";
 import { SelectBox } from "./combobox/index.ts";
 import { primitives } from "./primitives.ts";
-import { attachCellSelectClear } from "./select.ts";
+import { configureCellSelect } from "./select.ts";
 
 export class RadioElement extends BaseElement {
 	declare combobox?: SelectBox;
@@ -67,16 +67,14 @@ export class RadioElement extends BaseElement {
 				name: this.schema.id || this.schema.name,
 				kind: this.renderer.kind,
 				data: {
-					placeholder: this.schema.placeholder || "select an option...",
+					placeholder: "",
 					multiple: false,
 					preload: preloaded,
 				},
 			});
 			this.combobox = new SelectBox(this._edit);
-			this.combobox.matchReferenceWidth = true;
-			this.combobox.init();
+			configureCellSelect(this.combobox, this.schema.required);
 			this.destroyables.push(this.combobox);
-			attachCellSelectClear(this._edit, this.combobox, this.schema.required);
 			return this._edit;
 		}
 

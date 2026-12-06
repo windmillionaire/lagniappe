@@ -308,6 +308,22 @@ test("test_column_visibility_state_applies_before_lazy_panel", async (t) => {
 		["name", "default-note", "model-score"],
 	);
 	assert.equal(filteredSheet.textContent.includes("nth-child(3)"), true);
+	filteredState.setActiveSortRefs(["form-contractor"]);
+	assert.deepEqual(
+		filteredState.availableColumns.map((c) => c.field),
+		["name", "default-note", "contractor-phone", "model-score"],
+	);
+	assert.equal(filteredSheet.textContent.includes("nth-child(3)"), false);
+	filteredState.setActiveFilterRefs([]);
+	assert.deepEqual(
+		filteredState.availableColumns.map((c) => c.field),
+		["name", "default-note", "contractor-phone"],
+	);
+	filteredState.setActiveSortRefs([]);
+	assert.deepEqual(
+		filteredState.availableColumns.map((c) => c.field),
+		["name", "default-note"],
+	);
 	filteredState.destroy();
 
 	// Legacy empty array ("0 hidden columns" in old format) must fall back to defaults, never an empty table.

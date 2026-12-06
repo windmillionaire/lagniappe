@@ -96,22 +96,6 @@ button[lp-show$=":TableEditor"][data-editing="true"] .icon {
 	--icon-offset-y: 0;
 }
 
-/* @style form.table.form */
-tbody[data-editing="true"]
-	td
-	[data-editing="true"][lp-select]
-	> [data-role="cell-select-clear"]
-	> .icon {
-	--icon-box-size: var(--icon-xs-box-size);
-	--icon-size: 0.875rem;
-}
-
-/* @style form.table.form */
-tbody[data-editing="true"] td [data-editing="true"][lp-select] > .select-icon {
-	--icon-box-size: var(--icon-xs-box-size);
-	--icon-size: var(--icon-xs-glyph-size);
-}
-
 button[data-role="history-fill"] .icon[data-icon="historyFill"] {
 	--icon-offset-y: -1px;
 }

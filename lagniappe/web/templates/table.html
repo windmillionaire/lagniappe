@@ -66,7 +66,21 @@
         {% if not parent.table.embedded %}
           <th scope="col"
               class="{{ styles.table.cell.action }}"
-              data-column="selector"></th>
+              data-column="selector">
+            {% if not card %}
+              <button type="button"
+                      data-role="table-expand"
+                      data-kind="default"
+                      data-active="false"
+                      aria-pressed="false"
+                      aria-label="Expand to full width"
+                      title="Expand to full width"
+                      class="{{ styles.table.thead.expandButton }}">
+                {{ render_icon("maximize", "[grid-area:1/1] group-data-[active=true]/toggle:invisible") }}
+                {{ render_icon("minimize", "[grid-area:1/1] invisible group-data-[active=true]/toggle:visible") }}
+              </button>
+            {% endif %}
+          </th>
         {% endif %}
       </tr>
       <tr data-widget="TableVisibility" data-visible="false"></tr>

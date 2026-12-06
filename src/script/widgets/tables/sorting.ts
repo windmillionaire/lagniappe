@@ -4,7 +4,11 @@ import { sessionStore } from "../../shared/storage.ts";
 import { withTransition } from "../../shared/transitions.ts";
 import type ViewComponent from "../../views/base/component.ts";
 import { Widget } from "../base/widget.ts";
-import { collapseEmbeddedTables } from "./visibilityState.ts";
+import type { TableWidgets } from "./types.d.ts";
+import {
+	collapseEmbeddedTables,
+	type TableVisibilityState,
+} from "./visibilityState.ts";
 
 type Row = HTMLTableRowElement;
 type Sort = RadioSort | CheckboxSort;
@@ -17,7 +21,12 @@ interface SavedSortState {
 }
 
 interface TableSortingAttributes {
-	view: { elt: HTMLElement; hash?: string; mobile?: boolean };
+	view: {
+		elt: HTMLElement;
+		hash?: string;
+		mobile?: boolean;
+		TableVisibilityState?: TableVisibilityState | null;
+	};
 	component: ViewComponent;
 	target: HTMLElement;
 	kind?: string;
@@ -164,6 +173,7 @@ export class TableSorting extends Widget<
 			container.remove();
 		});
 		this._clearState();
+		this._syncActiveSortColumns();
 		this.containers = new Map();
 		this.toggles = new Map();
 		this.headers = new Map();
@@ -201,6 +211,7 @@ export class TableSorting extends Widget<
 		this._registerColumns(saved, { clearIndicators: true });
 		this._restoreLastReorderColumn(saved);
 		if (this._hasActiveSorts()) this.sort();
+		else this._syncActiveSortColumns();
 	}
 
 	/**
@@ -224,6 +235,7 @@ export class TableSorting extends Widget<
 				}
 				return;
 			}
+			const wasActive = sort.active;
 			const savedState = sort.state;
 			const wasVisible =
 				this.containers.get(column)?.dataset.visible === "true";
@@ -234,7 +246,7 @@ export class TableSorting extends Widget<
 			if (savedState) sort.restore(savedState);
 			const container = this.containers.get(column);
 			if (container && wasVisible) container.dataset.visible = "true";
-			if (sort.active) this.sort();
+			if (wasActive || sort.active) this.sort();
 			return;
 		}
 
@@ -519,11 +531,57 @@ export class TableSorting extends Widget<
 		return initialOrder;
 	}
 
+	_visibilityState(): TableVisibilityState | null {
+		return (
+			this.view.TableVisibilityState ??
+			(this.component.widgets as TableWidgets | undefined)?.TableVisibility
+				?.state ??
+			null
+		);
+	}
+
+	_activeFormSortRefs(): string[] {
+		const formSort = this.sorts.get("form");
+		if (
+			formSort instanceof CheckboxSort &&
+			formSort.active &&
+			formSort.sortValues.length === 1
+		) {
+			return [formSort.sortValues[0]];
+		}
+		return [];
+	}
+
+	_syncActiveSortColumns() {
+		this._visibilityState()?.setActiveSortRefs?.(this._activeFormSortRefs());
+	}
+
 	sort() {
 		if (this._destroyed) return;
 		collapseEmbeddedTables(this.body);
+		this._syncActiveSortColumns();
 		let reorderRows = false;
 		const showRows = new Set<Row>();
+
+		const visibilityState = this._visibilityState();
+		if (visibilityState?.columns?.length) {
+			const unavailable = new Set(
+				visibilityState.columns
+					.filter((column) => !visibilityState.isColumnAvailable(column))
+					.map((column) => column.field),
+			);
+			this.sorts.forEach((sort) => {
+				if (!unavailable.has(sort.column)) return;
+				if (sort.reordering && sort.sorted) reorderRows = true;
+				for (const row of sort.hiddenRows ?? []) showRows.add(row);
+				if (this.lastReorderColumn === sort.column) {
+					this.lastReorderColumn = null;
+				}
+				if (sort.active || sort.sorted || this.containers.has(sort.column)) {
+					this._resetSort(sort);
+				}
+			});
+		}
 
 		// clear inactive sorts, track rows hidden by inactive sorts
 		this.sorts.forEach((sort) => {
@@ -696,6 +754,7 @@ export class TableSorting extends Widget<
 		for (const container of this.containers.values()) container.remove();
 		this.containers.clear();
 		this.sorts.clear();
+		this._visibilityState()?.setActiveSortRefs?.([]);
 		this.toggles.clear();
 		this.headers.clear();
 		this.lastReorderColumn = null;

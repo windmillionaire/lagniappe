@@ -290,6 +290,12 @@ dropdown:
       surfaces: [frontend]
       hooks: [dropdown-option, dropdown-option-flow]
       css: [src/style/content.css]
+    clear:
+      classes: dropdown-option dropdown-option-flow dropdown-option-clear cursor-pointer text-base-medium font-normal
+      intent: trailing clear option at the bottom of an inline cell select dropdown
+      surfaces: [frontend]
+      hooks: [dropdown-option, dropdown-option-flow, dropdown-option-clear]
+      css: [src/style/content.css]
     multiple:
       classes: dropdown-option-multiple
       intent: flow-style multi-select option with a centered trailing checkbox gutter
@@ -575,7 +581,7 @@ form:
       intent: form presentation within form table
       surfaces: [frontend]
       hooks: [table-container]
-      css: [src/style/tables.css, src/style/icons.css]
+      css: [src/style/tables.css]
     cell:
       th:
         classes: "w-72 min-w-48 max-w-88 p-3 text-left font-medium whitespace-nowrap"
@@ -1619,6 +1625,12 @@ table:
       surfaces: [frontend]
       hooks: [embedded-table-action-icon]
       css: [src/style/icons.css]
+    expandButton:
+      classes: group/toggle action-icon-button table-expand-toggle cursor-pointer transition-colors duration-100 hover:bg-surface-raised
+      intent: desktop full-width toggle button in the trailing header cell of entity index tables
+      surfaces: [server]
+      hooks: [action-icon-button, table-expand-toggle]
+      css: [src/style/buttons.css, src/style/tables.css]
   cell:
     default:
       classes: max-w-48 py-3.5 px-3 text-left font-medium

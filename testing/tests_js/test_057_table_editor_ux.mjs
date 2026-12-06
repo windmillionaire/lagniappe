@@ -325,12 +325,21 @@ test("test_table_editor_edits_radio_as_select_and_single_and_multi_select", asyn
 	try {
 		await editor.init();
 
-		// 1. Radio field renders as a SelectBox combobox in cell-edit mode and commits on single selection.
+		// 1. Radio field renders as a compact SelectBox combobox in cell-edit mode and commits on single selection.
 		const radioCell = tbody.querySelector("td[data-column='radio-priority']");
 		await editor._open(radioCell);
+		const radioInput = radioCell.querySelector(
+			"[lp-select] input[role='combobox']",
+		);
 		assert.ok(
-			radioCell.querySelector("[lp-select] input[role='combobox']"),
+			radioInput,
 			"Radio cell should render a SelectBox combobox in edit mode",
+		);
+		assert.equal(radioInput.size, 1);
+		assert.equal(
+			radioCell.querySelector("[data-role='cell-select-clear']"),
+			null,
+			"Clear control should live in the dropdown menu, not inside the cell",
 		);
 		assert.equal(
 			radioCell.querySelectorAll("input[type='radio']").length,
@@ -348,21 +357,36 @@ test("test_table_editor_edits_radio_as_select_and_single_and_multi_select", asyn
 		assert.equal(patches[0].payload.value, "high");
 		assert.equal(radioCell.dataset.editValue, '"high"');
 
-		// 2. Clear button clears a non-required single select/radio to null immediately.
+		// 2. Menu Clear option appears at the bottom when a value is set and clears to null immediately.
 		await editor._open(radioCell);
-		const clearBtn = radioCell.querySelector("[data-role='cell-select-clear']");
-		assert.ok(clearBtn && !clearBtn.hidden);
-		clearBtn.click();
+		const radioPanel = editor.activeEdit.element.combobox.panel;
+		const radioOptions = Array.from(
+			radioPanel.querySelectorAll("[role='option']"),
+		);
+		const clearOption = radioOptions.at(-1);
+		assert.equal(clearOption?.dataset.role, "cell-select-clear");
+		assert.equal(clearOption?.textContent, "Clear");
+		editor.activeEdit.element.combobox.selectOption(clearOption);
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		assert.equal(patches.length, 2);
 		assert.equal(patches[1].payload.value, null);
 		assert.equal(radioCell.dataset.editValue, "null");
 
-		// 3. Single select opens immediately and commits on option select; Escape cancels without saving.
+		// 3. Empty single select leaves the cell blank, omits Clear from the menu, and cancels cleanly on Escape.
 		const stageCell = tbody.querySelector("td[data-column='select-stage']");
 		await editor._open(stageCell);
+		const stageInput = stageCell.querySelector(
+			"[lp-select] input[role='combobox']",
+		);
+		assert.equal(stageInput.size, 1);
+		assert.equal(stageInput.placeholder, "");
 		const stageCombobox = editor.activeEdit.element.combobox;
 		assert.equal(stageCombobox.panelOpen, true);
+		assert.equal(
+			stageCombobox.panel.querySelector("[data-role='cell-select-clear']"),
+			null,
+			"Empty select should not show Clear in the menu",
+		);
 		stageCombobox.deactivate("escape");
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		assert.equal(patches.length, 2, "Escape must cancel without saving");
@@ -379,10 +403,26 @@ test("test_table_editor_edits_radio_as_select_and_single_and_multi_select", asyn
 		assert.equal(patches[2].payload.schema_id, "select-stage");
 		assert.equal(patches[2].payload.value, "live");
 
-		// 4. Multi-select stays open while toggling options and commits array on outside click.
+		// 4. Multi-select stays open while toggling options, syncs menu Clear visibility, and commits on outside click or Clear.
 		const tagsCell = tbody.querySelector("td[data-column='select-tags']");
 		await editor._open(tagsCell);
 		const tagsCombobox = editor.activeEdit.element.combobox;
+		assert.ok(
+			tagsCombobox.panel.querySelector("[data-role='cell-select-clear']"),
+			"Non-empty multi-select should include Clear at the bottom of the menu",
+		);
+		const alphaOption = tagsCombobox.panel.querySelector("[data-id='alpha']");
+		tagsCombobox.selectOption(alphaOption);
+		assert.equal(
+			tagsCombobox.panel.querySelector("[data-role='cell-select-clear']"),
+			null,
+			"Unchecking the last multi-select option should hide Clear while open",
+		);
+		tagsCombobox.selectOption(alphaOption);
+		assert.ok(
+			tagsCombobox.panel.querySelector("[data-role='cell-select-clear']"),
+			"Re-checking a multi-select option should restore Clear",
+		);
 		const betaOption = tagsCombobox.panel.querySelector("[data-id='beta']");
 		tagsCombobox.selectOption(betaOption);
 		await new Promise((resolve) => setTimeout(resolve, 0));
@@ -397,6 +437,31 @@ test("test_table_editor_edits_radio_as_select_and_single_and_multi_select", asyn
 		assert.equal(patches.length, 4);
 		assert.equal(patches[3].payload.schema_id, "select-tags");
 		assert.deepEqual(patches[3].payload.value, ["alpha", "beta"]);
+
+		await editor._open(tagsCell);
+		const tagsCombobox2 = editor.activeEdit.element.combobox;
+		const multiClearOption = tagsCombobox2.panel.querySelector(
+			"[data-role='cell-select-clear']",
+		);
+		assert.equal(multiClearOption?.textContent, "Clear");
+		tagsCombobox2.selectOption(multiClearOption);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		assert.equal(patches.length, 5);
+		assert.equal(patches[4].payload.schema_id, "select-tags");
+		assert.equal(patches[4].payload.value, null);
+		assert.equal(tagsCell.dataset.editValue, "null");
+
+		// 5. Required select never shows Clear even when a value is selected.
+		columns[2].schema.required = true;
+		await editor._open(stageCell);
+		assert.equal(
+			editor.activeEdit.element.combobox.panel.querySelector(
+				"[data-role='cell-select-clear']",
+			),
+			null,
+			"Required select should not render Clear in the menu",
+		);
+		editor.activeEdit.element.combobox.deactivate("escape");
 	} finally {
 		editor.destroy();
 	}

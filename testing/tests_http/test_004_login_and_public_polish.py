@@ -802,3 +802,59 @@ def test_document_templates_declare_automatic_color_scheme_under_strict_csp(
         assert '<meta name="color-scheme" content="light dark">' in source, (
             f"Missing color-scheme meta tag in {template_path}"
         )
+
+
+# @template table.html::table
+# @style table.thead.expandButton
+def test_index_table_header_renders_full_width_toggle_only_for_index_tables():
+    from bs4 import BeautifulSoup
+
+    column = SimpleNamespace(
+        field="name",
+        title="Name",
+        label="Name",
+        ordering="string",
+        icon="text",
+        schema=None,
+    )
+
+    def _render(*, embedded: bool = False, card: bool = False) -> BeautifulSoup:
+        parent = SimpleNamespace(
+            is_filter=False,
+            route="/pages/rows",
+            append=None,
+            table=SimpleNamespace(
+                embedded=embedded,
+                kind="page",
+                preload={"selected": ["name"], "columns": []},
+                columns=[column],
+                fields={"name": column},
+            ),
+        )
+        with app.test_request_context("/categories/test"):
+            html = render_template_string(
+                '{% from "table.html" import table %}{{ table([], parent, card=card) }}',
+                parent=parent,
+                card=card,
+            )
+        return BeautifulSoup(html, "html.parser")
+
+    index_soup = _render()
+    expand_btn = index_soup.select_one(
+        'thead tr[data-role="column-header"] th[data-column="selector"] button[data-role="table-expand"]'
+    )
+    assert expand_btn is not None
+    assert expand_btn.get("data-active") == "false"
+    assert expand_btn.get("aria-pressed") == "false"
+    assert expand_btn.get("aria-label") == "Expand to full width"
+    assert expand_btn.get("title") == "Expand to full width"
+    assert "table-expand-toggle" in (expand_btn.get("class") or [])
+    assert expand_btn.select_one('.icon[data-icon="maximize"]') is not None
+    assert expand_btn.select_one('.icon[data-icon="minimize"]') is not None
+
+    card_soup = _render(card=True)
+    assert card_soup.select_one('th[data-column="selector"]') is not None
+    assert card_soup.select_one('button[data-role="table-expand"]') is None
+
+    embedded_soup = _render(embedded=True)
+    assert embedded_soup.select_one('button[data-role="table-expand"]') is None

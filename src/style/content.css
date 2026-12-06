@@ -2,7 +2,7 @@
    DROPDOWN OPTIONS
    ========================================================================== */
 
-/* @style dropdown.option.action dropdown.option.flow dropdown.search.link dropdown.search.more */
+/* @style dropdown.option.action dropdown.option.flow dropdown.option.clear dropdown.search.link dropdown.search.more */
 .dropdown-option {
 	border-radius: var(--radius-sm);
 	font-size: 0.875rem;
@@ -12,25 +12,39 @@
 	width: 100%;
 }
 
-/* @style dropdown.option.action dropdown.option.flow dropdown.search.link dropdown.search.more */
+/* @style dropdown.option.action dropdown.option.flow dropdown.option.clear dropdown.search.link dropdown.search.more */
 .dropdown-option:hover,
 .dropdown-option[aria-selected="true"] {
 	background-color: var(--color-base-bg);
 }
 
-/* @style dropdown.option.flow dropdown.search.link dropdown.search.more */
+/* @style dropdown.option.flow dropdown.option.clear dropdown.search.link dropdown.search.more */
 .dropdown-option-flow {
 	display: block;
 	line-height: 1.5;
 	padding-block: 0.5rem;
 }
 
-/* @style dropdown.option.flow dropdown.search.link dropdown.search.more */
+/* @style dropdown.option.flow dropdown.option.clear dropdown.search.link dropdown.search.more */
 [role="listbox"] > .dropdown-option-flow + .dropdown-option-flow {
 	border-top: 1px solid
 		color-mix(in oklab, var(--color-base-light) 30%, transparent);
 	border-top-left-radius: 0;
 	border-top-right-radius: 0;
+}
+
+/* @style dropdown.option.clear */
+[role="listbox"] > .dropdown-option-clear {
+	border-top-color: color-mix(
+		in oklab,
+		var(--color-base-light) 65%,
+		transparent
+	);
+	&:hover,
+	&[aria-selected="true"] {
+		background-color: var(--color-delete-bg);
+		color: var(--color-delete-default);
+	}
 }
 
 /* @style dropdown.option.flow dropdown.search.link dropdown.search.result */

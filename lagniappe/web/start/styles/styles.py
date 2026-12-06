@@ -85,6 +85,7 @@ STYLES = {
 		"option": {
 			"action": "dropdown-option dropdown-option-action cursor-default",
 			"flow": "dropdown-option dropdown-option-flow cursor-default",
+			"clear": "dropdown-option dropdown-option-flow dropdown-option-clear cursor-pointer text-base-medium font-normal",
 			"multiple": "dropdown-option-multiple"
 		},
 		"panel": "lp-popover-panel p-1 scrollbar-thin scrollbar-thumb-base-light scrollbar-track-transparent max-h-96 min-w-64 overflow-y-auto rounded-md bg-surface shadow-lg outline outline-base-light/50",
@@ -482,7 +483,8 @@ STYLES = {
 			"actionCell": "sticky right-0 z-20 w-px min-w-px max-w-px p-0 align-top overflow-visible",
 			"actions": "absolute top-1/2 right-0 z-20 m-0 grid -translate-y-1/2 place-items-center",
 			"actionButton": "grid size-7 place-items-center rounded-md bg-surface text-kind-default outline-offset-0 transition-colors duration-100 hover:text-kind-dark hover:outline-2 hover:outline-kind-default focus-visible:text-kind-dark focus-visible:outline-2 focus-visible:outline-kind-default",
-			"actionIcon": "embedded-table-action-icon"
+			"actionIcon": "embedded-table-action-icon",
+			"expandButton": "group/toggle action-icon-button table-expand-toggle cursor-pointer transition-colors duration-100 hover:bg-surface-raised"
 		},
 		"cell": {
 			"default": "max-w-48 py-3.5 px-3 text-left font-medium",

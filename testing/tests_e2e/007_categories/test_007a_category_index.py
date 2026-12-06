@@ -517,7 +517,7 @@ def test_category_index_quick_edit_edits_radio_and_select_cells(get_admin, get_u
         return listbox
 
     # Radio renders as a single-select combobox in edit mode, auto-commits on pick,
-    # and clears back to null via the inline clear button.
+    # and clears back to null via the Clear option at the bottom of the dropdown menu.
     radio_cell = row.locator(f"td[data-column='{radio_field}']")
     expect(radio_cell).to_have_attribute("data-editable", "true")
     radio_cell.scroll_into_view_if_needed()
@@ -531,10 +531,12 @@ def test_category_index_quick_edit_edits_radio_and_select_cells(get_admin, get_u
     expect(radio_cell).to_contain_text("High")
 
     radio_cell.click()
-    clear_button = radio_cell.locator("[data-role='cell-select-clear']")
-    expect(clear_button).to_be_visible()
+    listbox = cell_listbox(radio_cell)
+    clear_option = listbox.locator("[role='option'][data-role='cell-select-clear']")
+    expect(clear_option).to_be_visible()
+    expect(clear_option).to_have_text("Clear")
     with expect_successful_response(user.page, method="PATCH", path=patch_path):
-        clear_button.click()
+        clear_option.click()
     expect(radio_cell).to_have_attribute("data-edit-value", "null")
 
     radio_cell.click()

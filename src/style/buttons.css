@@ -112,7 +112,7 @@
 	}
 }
 
-/* @style nav.button nav.mobileButton toggle.container toggle.plain */
+/* @style nav.button nav.mobileButton toggle.container toggle.plain table.thead.expandButton */
 .action-icon-button {
 	color: var(--kind-default);
 	display: inline-grid;
@@ -235,7 +235,7 @@
 	--action-offset-y: 0;
 }
 
-/* @style nav.button nav.mobileButton nav.desktopButton toggle.container toggle.plain */
+/* @style nav.button nav.mobileButton nav.desktopButton toggle.container toggle.plain table.thead.expandButton */
 .action-icon-button .icon {
 	grid-area: 1 / 1;
 }

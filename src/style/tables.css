@@ -207,45 +207,18 @@ tbody[data-editing="true"]
 
 /* @style form.table.form */
 tbody[data-editing="true"] td [data-editing="true"][lp-select] {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto;
-	align-items: center;
-	gap: 0.25rem;
+	display: block;
+	width: 0;
+	min-width: 100%;
 	height: 1.4em;
 	min-height: 0;
-	min-width: 6rem;
 	& > input[role="combobox"] {
-		grid-column: 1;
-		grid-row: 1;
-		padding-inline: 0;
+		overflow: hidden;
 		text-overflow: ellipsis;
-	}
-	& > [data-role="cell-select-clear"] {
-		grid-column: 2;
-		grid-row: 1;
-		display: inline-grid;
-		place-items: center;
-		padding: 0;
-		border: 0;
-		border-radius: var(--radius-xs);
-		background: transparent;
-		color: var(--color-base-medium);
+		caret-color: transparent;
 		cursor: pointer;
-		&:hover,
-		&:focus-visible {
-			color: var(--color-delete-default);
-		}
-		&[hidden] {
-			display: none;
-		}
 	}
 	& > .select-icon {
-		grid-column: 2;
-		grid-row: 1;
-		margin-right: 0;
-		z-index: auto;
-	}
-	&:has(> [data-role="cell-select-clear"]:not([hidden])) > .select-icon {
 		display: none;
 	}
 }
@@ -823,5 +796,28 @@ tr[data-widget="TableVisibility"] {
 				color-mix(in oklab, var(--color-base-light) 70%, transparent),
 				var(--shadow-sticky-col);
 		}
+	}
+}
+
+/* @style table.thead.expandButton */
+.action-icon-button.table-expand-toggle {
+	display: none;
+	@media (min-width: 82rem) {
+		display: inline-grid;
+	}
+}
+
+/* @style table.thead.expandButton table.scrollWrapper */
+@media (min-width: 82rem) {
+	[data-role="table-scroll"][data-overflow-x="true"]
+		> table
+		> thead
+		> tr[data-role="column-header"]
+		> th[data-column="selector"]:has(> .table-expand-toggle) {
+		position: sticky;
+		right: 0;
+		z-index: 30;
+		box-shadow: inset 1px 0 0
+			color-mix(in oklab, var(--color-base-light) 45%, transparent);
 	}
 }
