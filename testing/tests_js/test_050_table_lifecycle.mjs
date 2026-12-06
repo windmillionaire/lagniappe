@@ -106,6 +106,8 @@ async function setup(t, { load, patch, transition, expectedErrors = [] } = {}) {
 		{ field: "description", schema: { type: "input", input: "text" } },
 		{ field: "flag", schema: { type: "checkbox" } },
 	];
+	const beforeDetach = new Set();
+	const rowsCommitted = new Set();
 	const component = {
 		elt: document.querySelector("table"),
 		view,
@@ -113,6 +115,21 @@ async function setup(t, { load, patch, transition, expectedErrors = [] } = {}) {
 		widgets: {},
 		preload: () => columns,
 		loadWidget: async (name) => component.widgets[name],
+		onBeforeRowsDetach(cb) {
+			beforeDetach.add(cb);
+			return () => beforeDetach.delete(cb);
+		},
+		emitBeforeRowsDetach(rows) {
+			const filtered = rows.filter(Boolean);
+			for (const cb of beforeDetach) cb(filtered);
+		},
+		onRowsCommitted(cb) {
+			rowsCommitted.add(cb);
+			return () => rowsCommitted.delete(cb);
+		},
+		emitRowsCommitted(detail) {
+			for (const cb of rowsCommitted) cb(detail);
+		},
 	};
 	table = new IndexTable({
 		component,
@@ -955,12 +972,14 @@ test("test_index_table_apply_filtered_rows_initializes_sorting_lazily", async (t
 	);
 	const tbody = document.querySelector("tbody");
 	const tableEl = document.querySelector("#project-tasks-table");
+	const rowsCommitted = new Set();
 	const sortingEvents = [];
 	const sortingWidget = {
 		initialized: false,
 		async init() {
 			this.initialized = true;
 			sortingEvents.push("init");
+			component.onRowsCommitted(() => this.refreshRows());
 		},
 		refreshRows() {
 			sortingEvents.push("refreshRows");
@@ -970,6 +989,13 @@ test("test_index_table_apply_filtered_rows_initializes_sorting_lazily", async (t
 		name: "table",
 		elt: tableEl,
 		widgets: {},
+		onRowsCommitted(cb) {
+			rowsCommitted.add(cb);
+			return () => rowsCommitted.delete(cb);
+		},
+		emitRowsCommitted(detail) {
+			for (const cb of rowsCommitted) cb(detail);
+		},
 		async loadWidget(name) {
 			assert.equal(name, "TableSorting");
 			sortingEvents.push("loadWidget");
@@ -1135,6 +1161,8 @@ test("test_index_table_clear_restores_detached_snapshot_in_zero_rtts_and_invalid
 	const tbody = tableEl.querySelector("tbody");
 	let sortRefreshes = 0;
 	let checkboxRefreshes = 0;
+	const beforeDetach = new Set();
+	const rowsCommitted = new Set();
 	const sortingWidget = {
 		initialized: true,
 		refreshRows() {
@@ -1151,11 +1179,31 @@ test("test_index_table_clear_restores_detached_snapshot_in_zero_rtts_and_invalid
 		name: "table",
 		elt: tableEl,
 		widgets: { TableSorting: sortingWidget, TableEditor: editorWidget },
+		onBeforeRowsDetach(cb) {
+			beforeDetach.add(cb);
+			return () => beforeDetach.delete(cb);
+		},
+		emitBeforeRowsDetach(rows) {
+			const filtered = rows.filter(Boolean);
+			for (const cb of beforeDetach) cb(filtered);
+		},
+		onRowsCommitted(cb) {
+			rowsCommitted.add(cb);
+			return () => rowsCommitted.delete(cb);
+		},
+		emitRowsCommitted(detail) {
+			for (const cb of rowsCommitted) cb(detail);
+		},
 		async loadWidget() {
 			return sortingWidget;
 		},
 		async load() {},
 	};
+	component.onBeforeRowsDetach((rows) => editorWidget.releaseRows(rows));
+	component.onRowsCommitted(() => {
+		sortingWidget.refreshRows();
+		void editorWidget.refreshCheckboxes();
+	});
 	const indexTable = new IndexTable({
 		target: tbody,
 		component,
@@ -1226,4 +1274,111 @@ test("test_index_table_clear_restores_detached_snapshot_in_zero_rtts_and_invalid
 		indexTable.destroy();
 		assert.equal(indexTable._unfilteredSnapshot, null);
 	}
+});
+
+test("test_table_visibility_syncs_aria_expanded_and_escape_restores_trigger_focus", async (t) => {
+	createBrowser(t);
+	const { BaseTable } = await esmock.strict(
+		"../../src/script/elements/base/baseTable.ts",
+		{
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (cb) => cb(),
+			},
+		},
+	);
+	const { TableVisibility } = await esmock.strict(
+		"../../src/script/widgets/tables/visibility.ts",
+		{
+			"../../src/script/widgets/tables/columnPopover.ts": {
+				attachPopoverPositioning: () => () => {},
+			},
+		},
+	);
+
+	document.body.innerHTML = `
+		<main>
+			<button type="button" lp-show="table:TableVisibility" aria-expanded="false">Columns</button>
+			<table id="table" data-open="TableVisibility">
+				<thead>
+					<tr><th data-column="name">Name</th></tr>
+					<tr data-widget="TableVisibility" data-visible="true"></tr>
+				</thead>
+				<tbody></tbody>
+			</table>
+		</main>
+	`;
+
+	const main = document.querySelector("main");
+	const trigger = document.querySelector(
+		"button[lp-show='table:TableVisibility']",
+	);
+	const tableElt = document.querySelector("#table");
+	const visibilityRow = document.querySelector(
+		"[data-widget='TableVisibility']",
+	);
+	const view = {
+		elt: main,
+		hash: "vis-a11y",
+		mobile: false,
+		TableVisibilityState: {
+			availableColumns: [{ field: "name", title: "Name" }],
+			visibleColumns: ["name"],
+			init() {},
+			toggle() {},
+			destroy() {},
+		},
+	};
+	const component = {
+		name: "table",
+		elt: tableElt,
+		active: null,
+		widgets: {},
+		preload: (key) =>
+			key === "columns"
+				? [{ field: "name", title: "Name" }]
+				: key === "selected"
+					? ["name"]
+					: [],
+	};
+	const visibility = new TableVisibility({
+		view,
+		component,
+		target: visibilityRow,
+		visible: true,
+	});
+	visibility.disable = () => {
+		visibility.visible = false;
+	};
+	visibility.reconcile = () => {
+		visibilityRow.dataset.visible = visibility.visible ? "true" : "false";
+		visibility.postreconcile();
+	};
+	visibility.init();
+	component.widgets.TableVisibility = visibility;
+	component.active = visibility;
+	visibility.postreconcile();
+
+	assert.equal(trigger.getAttribute("aria-expanded"), "true");
+
+	const baseTable = new BaseTable({
+		view,
+		component,
+		target: tableElt.querySelector("tbody"),
+	});
+	baseTable.init();
+
+	const escapeEvent = new window.KeyboardEvent("keydown", {
+		key: "Escape",
+		bubbles: true,
+		cancelable: true,
+	});
+	document.dispatchEvent(escapeEvent);
+
+	assert.equal(escapeEvent.defaultPrevented, true);
+	assert.equal(visibility.visible, false);
+	assert.equal(trigger.getAttribute("aria-expanded"), "false");
+	assert.equal(document.activeElement, trigger);
+
+	baseTable.destroy();
+	visibility.destroy();
 });

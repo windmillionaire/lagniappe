@@ -52,7 +52,7 @@ class TaskStatus(ColumnMixin, Property[list[str], _Task]):
         )
 
     @property
-    def value(self) -> list[str] | None:  # pyright: ignore[reportIncompatibleMethodOverride] -- This projection is computed and read-only.
+    def value(self) -> list[str] | None:  # ty: ignore[incompatible-property-override] -- This projection is computed and read-only.
         field = self.status_field
         return field.value if field else None
 
@@ -88,7 +88,7 @@ class TaskCategories(
     multiple = True
 
     @property
-    def value(self) -> list[models.Category]:  # pyright: ignore[reportIncompatibleMethodOverride] -- This projection is computed and read-only.
+    def value(self) -> list[models.Category]:  # ty: ignore[incompatible-property-override] -- This projection is computed and read-only.
         if not self.entity.page:
             return []
 
@@ -275,7 +275,7 @@ class HasSignature(FilterMixin, Property[bool, _Task]):
         )
 
     @property
-    def value(self) -> bool | None:  # pyright: ignore[reportIncompatibleMethodOverride] -- This projection is computed and read-only.
+    def value(self) -> bool | None:  # ty: ignore[incompatible-property-override] -- This projection is computed and read-only.
         field = self.signature_field
         if not field:
             return None
@@ -317,7 +317,7 @@ class HasStatus(FilterMixin, Property[bool, _Task]):
         )
 
     @property
-    def value(self) -> bool | None:  # pyright: ignore[reportIncompatibleMethodOverride] -- This projection is computed and read-only.
+    def value(self) -> bool | None:  # ty: ignore[incompatible-property-override] -- This projection is computed and read-only.
         field = self.status_field
         if not field:
             return None
@@ -545,7 +545,7 @@ class TaskModel(RelatedEntityMixin[_Model], FilterMixin, AIMixin, DBProperty[_Mo
 
     # Filter attributes
     @property
-    def filter_key(self) -> str:  # pyright: ignore[reportIncompatibleMethodOverride] -- Model ownership exposes a fixed filter key.
+    def filter_key(self) -> str:  # ty: ignore[incompatible-property-override] -- Model ownership exposes a fixed filter key.
         return "model"
 
 

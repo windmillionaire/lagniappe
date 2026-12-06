@@ -403,3 +403,212 @@ test("test_automation_poll_retries_transient_failures_instead_of_reloading_or_le
 	assert.equal(feedback, "Finished after retry");
 	assert.equal(progressStates.at(-1), false);
 });
+
+test("test_automation_pollers_abort_and_discard_stale_responses_on_retrigger_and_destroy", async (t) => {
+	createBrowser(t, {
+		html: `
+			<div id="automations" lp-component>
+				<div data-widget="AutomationList">
+					<article data-role="automation-item" data-automation-key="auto-1" data-status-route="/automations/auto-1/status" data-status="running">
+						<button type="button" data-role="automation-play" aria-busy="true" class="pointer-events-none opacity-50">Run</button>
+						<div data-role="automation-header"><span data-role="automation-title">Digest</span></div>
+						<div data-role="automation-progress" hidden>
+							<span data-role="automation-phase"></span>
+							<span data-role="automation-elapsed"></span>
+						</div>
+						<div data-role="automation-feedback" hidden>
+							<span data-role="automation-feedback-text"></span>
+							<a data-role="automation-feedback-link" hidden></a>
+						</div>
+					</article>
+				</div>
+			</div>
+			<section id="detail-view" data-automation-key="auto-detail" data-status-route="/automations/auto-detail/status" data-status="running">
+				<div data-role="detail-error" hidden></div>
+				<div data-role="detail-feedback" hidden><span data-role="detail-feedback-text"></span></div>
+			</section>
+		`,
+	});
+
+	const timers = new Map();
+	let nextTimerId = 1;
+	const origSetTimeout = globalThis.setTimeout;
+	const origClearTimeout = globalThis.clearTimeout;
+	const origSetInterval = globalThis.setInterval;
+	const origClearInterval = globalThis.clearInterval;
+	globalThis.setTimeout = (fn) => {
+		const id = nextTimerId++;
+		timers.set(id, fn);
+		return id;
+	};
+	globalThis.clearTimeout = (id) => {
+		timers.delete(id);
+	};
+	globalThis.setInterval = () => nextTimerId++;
+	globalThis.clearInterval = () => {};
+	t.after(() => {
+		globalThis.setTimeout = origSetTimeout;
+		globalThis.clearTimeout = origClearTimeout;
+		globalThis.setInterval = origSetInterval;
+		globalThis.clearInterval = origClearInterval;
+	});
+
+	const pendingRequests = [];
+	const mockRequest = {
+		get: (route, _params, options) => {
+			let resolve;
+			const promise = new Promise((done) => {
+				resolve = done;
+			});
+			pendingRequests.push({ route, signal: options?.signal, resolve });
+			return promise;
+		},
+	};
+
+	const { AutomationList } = await esmock.strict(
+		"../../src/script/widgets/automations.ts",
+		{
+			"../../src/script/shared/request.ts": { request: mockRequest },
+		},
+	);
+
+	// 1) AutomationList._pollStatus invalidates on re-trigger and destroys cleanly.
+	const componentElt = document.querySelector("#automations");
+	const listTarget = componentElt.querySelector(
+		"[data-widget='AutomationList']",
+	);
+	const list = new AutomationList({
+		target: listTarget,
+		name: "AutomationList",
+		component: { elt: componentElt, name: "automations", active: null },
+		view: { addFlash() {} },
+	});
+	const row = listTarget.querySelector("article");
+	const feedbackEvents = [];
+	list._showRowFeedback = (_row, msg) => feedbackEvents.push(msg);
+
+	list._pollStatus(row);
+	assert.equal(timers.size, 1);
+	const [firstListTimerId, firstListTimerFn] = timers.entries().next().value;
+	timers.delete(firstListTimerId);
+	const firstListPoll = firstListTimerFn();
+	assert.equal(pendingRequests.length, 1);
+	const listReq1 = pendingRequests[0];
+	assert.equal(listReq1.signal?.aborted, false);
+
+	// Re-trigger polling for the same automation key while req 1 is still in flight.
+	list._pollStatus(row);
+	assert.equal(listReq1.signal?.aborted, true);
+	assert.equal(timers.size, 1);
+
+	// Stale response from req 1 must be discarded without updating row or clearing timer 2.
+	listReq1.resolve({
+		ok: true,
+		automation: {
+			last_status: "executed",
+			last_summary: "Stale completion",
+			enabled: true,
+			url: "/reports/stale",
+		},
+	});
+	await firstListPoll;
+	assert.deepEqual(feedbackEvents, []);
+	assert.equal(row.dataset.status, "running");
+	assert.equal(timers.size, 1);
+
+	// Start poll 2, then destroy() before req 2 settles.
+	const [secondListTimerId, secondListTimerFn] = timers.entries().next().value;
+	timers.delete(secondListTimerId);
+	const secondListPoll = secondListTimerFn();
+	assert.equal(pendingRequests.length, 2);
+	const listReq2 = pendingRequests[1];
+	assert.equal(listReq2.signal?.aborted, false);
+
+	list.destroy();
+	assert.equal(listReq2.signal?.aborted, true);
+	assert.equal(list._pollLifecycles.size, 0);
+	assert.equal(list._pollTimers.size, 0);
+
+	listReq2.resolve({
+		ok: true,
+		automation: {
+			last_status: "executed",
+			last_summary: "Post-destroy completion",
+			enabled: true,
+			url: "/reports/after-destroy",
+		},
+	});
+	await secondListPoll;
+	assert.deepEqual(feedbackEvents, []);
+	assert.equal(timers.size, 0);
+
+	// 2) AutomationView._pollUntilSettled invalidates on re-trigger and destroys cleanly.
+	class EntityStub {
+		constructor(elt) {
+			this.elt = elt;
+			this._destroyed = false;
+		}
+		destroy() {
+			this._destroyed = true;
+		}
+	}
+	const { default: AutomationView } = await esmock.strict(
+		"../../src/script/views/automation.ts",
+		{
+			"../../src/script/shared/request.ts": { request: mockRequest },
+			"../../src/script/views/base/entity.ts": { default: EntityStub },
+		},
+	);
+
+	const detailElt = document.querySelector("#detail-view");
+	const view = new AutomationView(detailElt);
+	const bannerCalls = [];
+	view._showBanner = (kind, msg) => bannerCalls.push({ kind, msg });
+
+	view._pollUntilSettled();
+	assert.equal(timers.size, 1);
+	const [firstViewTimerId, firstViewTimerFn] = timers.entries().next().value;
+	timers.delete(firstViewTimerId);
+	const firstViewPoll = firstViewTimerFn();
+	assert.equal(pendingRequests.length, 3);
+	const viewReq1 = pendingRequests[2];
+	assert.equal(viewReq1.signal?.aborted, false);
+
+	// Re-trigger invalidates and aborts the previous detail poll.
+	view._pollUntilSettled();
+	assert.equal(viewReq1.signal?.aborted, true);
+	assert.equal(timers.size, 1);
+
+	viewReq1.resolve({
+		ok: true,
+		automation: { last_status: "executed" },
+		report_url: "/reports/stale-detail",
+	});
+	await firstViewPoll;
+	assert.equal(sessionStorage.getItem("automation-just-ran:auto-detail"), null);
+	assert.deepEqual(bannerCalls, []);
+	assert.equal(timers.size, 1);
+
+	// Start second detail poll, then destroy() before it resolves.
+	const [secondViewTimerId, secondViewTimerFn] = timers.entries().next().value;
+	timers.delete(secondViewTimerId);
+	const secondViewPoll = secondViewTimerFn();
+	assert.equal(pendingRequests.length, 4);
+	const viewReq2 = pendingRequests[3];
+	assert.equal(viewReq2.signal?.aborted, false);
+
+	view.destroy();
+	assert.equal(viewReq2.signal?.aborted, true);
+	assert.equal(view._statusPoll.destroyed, true);
+	assert.equal(view._pollTimer, null);
+
+	viewReq2.resolve({
+		ok: true,
+		automation: { last_status: "failed" },
+		report_url: "/reports/post-destroy-detail",
+	});
+	await secondViewPoll;
+	assert.equal(sessionStorage.getItem("automation-just-ran:auto-detail"), null);
+	assert.deepEqual(bannerCalls, []);
+	assert.equal(timers.size, 0);
+});

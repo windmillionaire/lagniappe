@@ -13,6 +13,20 @@ export const generateElementId = (type: string) => {
 	return `${type}-${crypto.randomUUID().split("-")[0]}`;
 };
 
+export interface ParsedTargetSpec {
+	componentId: string;
+	widgetName: string;
+}
+
+export function parseTargetSpec(
+	spec: string | null | undefined,
+): ParsedTargetSpec | null {
+	if (!spec) return null;
+	const [componentId, widgetName = ""] = spec.split(":");
+	if (!componentId) return null;
+	return { componentId, widgetName };
+}
+
 const briefMessageTimers = new WeakMap<
 	HTMLElement,
 	ReturnType<typeof setTimeout>

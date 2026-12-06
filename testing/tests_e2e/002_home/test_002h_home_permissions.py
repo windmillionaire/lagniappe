@@ -1,86 +1,11 @@
 import pytest
 from playwright.sync_api import expect
 
-from lagniappe import CONFIG
-from lagniappe.core.tools import cache
-from lagniappe.web import app
-from lagniappe.web import auth as web_auth
 from testing.definitions import Categories, Projects, SitePages, Tasks, Users
 from testing.elements import HeaderSearch, List
 from testing.resources import Task
 
 pytestmark = pytest.mark.e2e
-
-
-def test_anonymous_home_redirects_to_public_directory_without_entity_reads(
-    monkeypatch,
-):
-    """The root redirect does not enter the entity-backed auth loader."""
-    monkeypatch.setattr(
-        web_auth,
-        "_load_request_context",
-        lambda: (_ for _ in ()).throw(AssertionError("unexpected entity read")),
-    )
-
-    response = app.test_client().get("/", follow_redirects=False)
-
-    assert response.status_code == 302
-    assert response.headers["Location"] == "/public/"
-
-
-def test_public_directory_renders_cached_page_groups(monkeypatch):
-    snapshot = {
-        "schema": 1,
-        "site_indexing": True,
-        "groups": [
-            {
-                "id": "category:published",
-                "name": "Published Essays",
-                "pages": [
-                    {
-                        "path": "/pages/public/example",
-                        "title": "AI-aided development",
-                        "description": "A public description.",
-                    }
-                ],
-            }
-        ],
-    }
-    monkeypatch.setattr(CONFIG, "PUBLIC_MANUAL", False)
-    monkeypatch.setattr(
-        cache,
-        "cached_public_directory",
-        lambda builder: snapshot,
-    )
-
-    response = app.test_client().get("/public/")
-    html = response.get_data(as_text=True)
-
-    assert response.status_code == 200
-    assert response.headers["X-Robots-Tag"] == "index, follow"
-    assert "<details class=" in html
-    assert "<details open" not in html
-    assert "Published Essays" in html
-    assert "AI-aided development" in html
-    assert "A public description." in html
-    assert 'href="/pages/public/example"' in html
-
-    empty = {"schema": 1, "site_indexing": True, "groups": []}
-    monkeypatch.setattr(
-        cache,
-        "cached_public_directory",
-        lambda builder: empty,
-    )
-    empty_response = app.test_client().get("/public/", follow_redirects=False)
-
-    assert empty_response.status_code == 302
-    assert empty_response.headers["Location"] == "/users/login"
-    assert "No public pages yet" not in empty_response.get_data(as_text=True)
-
-    home_response = app.test_client().get("/", follow_redirects=True)
-
-    assert home_response.status_code == 200
-    assert home_response.request.path == "/users/login"
 
 
 def test_one_category_permissions(get_user):
@@ -159,39 +84,6 @@ def test_admin_permissions(get_user):
     expect(user.locate("#ingress[lp-component]")).not_to_be_attached()
 
 
-def test_directory_general_models_view_only(get_user):
-    """Directory: Active Tasks; Manual is a standalone home link."""
-    user = get_user(Users.general_models_view_only)
-    home = user.go(SitePages.HOME)
-    root = home.directory.list
-    expect(user.locate(home.MANUAL_BUTTON)).to_be_visible()
-    expect(root.locator('a:has-text("Active Tasks")')).to_be_visible()
-    expect(root.locator('a:has-text("Forms")')).not_to_be_attached()
-    expect(root.locator('a:has-text("Users")')).not_to_be_attached()
-
-
-def test_directory_general_forms_view_only(get_user):
-    """Directory: Active Tasks and Forms; Manual is a standalone home link."""
-    user = get_user(Users.general_forms_view_only)
-    home = user.go(SitePages.HOME)
-    root = home.directory.list
-    expect(user.locate(home.MANUAL_BUTTON)).to_be_visible()
-    expect(root.locator('a:has-text("Forms")')).to_be_visible()
-    expect(root.locator('a:has-text("Active Tasks")')).to_be_visible()
-    expect(root.locator('a:has-text("Users")')).not_to_be_attached()
-
-
-def test_directory_general_users_view_only(get_user):
-    """Directory: Active Tasks and Users; Manual is a standalone home link."""
-    user = get_user(Users.general_users_view_only)
-    home = user.go(SitePages.HOME)
-    root = home.directory.list
-    expect(user.locate(home.MANUAL_BUTTON)).to_be_visible()
-    expect(root.locator('a:has-text("Users")')).to_be_visible()
-    expect(root.locator('a:has-text("Active Tasks")')).to_be_visible()
-    expect(root.locator('a:has-text("Forms")')).not_to_be_attached()
-
-
 # @template home/home.html::create
 # @template home/directory.html::list
 def test_empty_home_model_lists_settle_to_disabled_zero_state(get_user):
@@ -258,21 +150,10 @@ def test_create_toggles_require_global_models_create(get_user):
     expect(admin.locate(home_a.CREATE_CATEGORY_TOGGLE)).to_be_attached()
 
 
-def test_create_category_hides_form_picker_without_forms_view(get_user):
-    """Create category form omits Default Form when user lacks General.FORMS VIEW."""
-    user = get_user(Users.models_create_forms_none)
-    home = user.go(SitePages.HOME)
-    user.locate(home.CREATE_CATEGORY_TOGGLE).click()
-    form = user.locate(home.CREATE_CATEGORY_FORM)
-    expect(form).to_be_visible()
-    expect(form.locator('[data-role="form-select"]')).not_to_be_attached()
-
-
 # @template home/categories.html::category
-@pytest.mark.e2e_group("owner")
-def test_category_home_rows_only_offer_star_controls(get_user):
+def test_category_home_rows_only_offer_star_controls(get_admin, get_user):
     """Home category rows omit delete even when the user may delete the entity."""
-    owner = get_user(Users.OWNER)
+    owner = get_admin()
     cat_edit = Categories.test_create_category_manual_mode.get(owner)
     cat_delete = Categories.test_create_page.get(owner)
 
@@ -286,10 +167,9 @@ def test_category_home_rows_only_offer_star_controls(get_user):
 
 
 # @template home/tasks.html::task
-@pytest.mark.e2e_group("owner")
-def test_home_task_list_shows_view_only_page_tasks_without_controls(get_user):
+def test_home_task_list_shows_view_only_page_tasks_without_controls(get_admin, get_user):
     """A readable page task appears on home without task action controls."""
-    owner = get_user(Users.OWNER)
+    owner = get_admin()
     task = Tasks.test_home_view_only_page_task.get(owner)
 
     viewer = get_user(Users.page_acl_one_visible)

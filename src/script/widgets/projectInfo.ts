@@ -51,6 +51,17 @@ export class ProjectInfo extends ProjectForm {
 		return [this.nameElement, this.descriptionElement];
 	}
 
+	extractRemoteFields(target: HTMLElement): Record<string, string[]> {
+		return {
+			name: [target.dataset.name || ""],
+			description: [target.dataset.description || ""],
+		};
+	}
+
+	onAfterMountCommit() {
+		this.setEntityMetadata();
+	}
+
 	postreconcile() {
 		super.postreconcile();
 		this.setEntityMetadata();

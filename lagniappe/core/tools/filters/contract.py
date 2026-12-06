@@ -270,7 +270,7 @@ def field_catalog(parent: FilterParent, user: FieldUser) -> dict[tuple[str, str]
     _validate_parent(parent, user)
     if hasattr(parent, "properties"):
         # Fetching an instantiated entity keeps its concrete kind.
-        parent = cast("FilterParent", Entities.fetch_one(parent, request=Fetch.direct()) or parent)
+        parent = Entities.fetch_one(parent, request=Fetch.direct()) or parent
     catalog = {}
     for field in parent.filters.fields.values():
         _add_catalog_field(catalog, parent, field)
@@ -768,13 +768,15 @@ def _field_choices(field):
 def describe_filter_contract(parent: FilterParent, user: FieldUser) -> dict[str, object]:
     """Describe the same authorized contract surface used for compilation."""
     catalog = field_catalog(parent, user)
-    fields = []
+    fields: list[tuple[tuple[bool, str, str], dict[str, object]]] = []
     for entry in catalog.values():
         field = entry.field
-        description = {
-            "source": _entity_reference(entry.source),
+        source_ref = _entity_reference(entry.source)
+        label = field.filter_label or field.filter_key
+        description: dict[str, object] = {
+            "source": source_ref,
             "field": field.filter_key,
-            "label": field.filter_label or field.filter_key,
+            "label": label,
             "type": _effective_field_type(field).value,
             "comparators": [item.value for item in field_comparators(field)],
             "entity_valued": bool(field.is_entity_valued),
@@ -790,18 +792,17 @@ def describe_filter_contract(parent: FilterParent, user: FieldUser) -> dict[str,
                     key=lambda value: (value.name or "").casefold(),
                 )
             ]
-        fields.append(description)
-    fields.sort(
-        key=lambda item: (
-            item["source"]["kind"] != parent.kind,
-            (item["source"]["name"] or "").casefold(),
-            item["label"].casefold(),
+        sort_key = (
+            source_ref["kind"] != parent.kind,
+            (source_ref["name"] or "").casefold(),
+            label.casefold(),
         )
-    )
+        fields.append((sort_key, description))
+    fields.sort(key=lambda item: item[0])
     return {
         "parent": _entity_reference(parent),
         "result_kind": "task" if parent.kind == "project" else "page",
         "condition_logic": "all",
         "contract_version": FILTER_CONTRACT_VERSION,
-        "fields": fields,
+        "fields": [description for _sort_key, description in fields],
     }

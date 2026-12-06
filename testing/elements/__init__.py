@@ -75,7 +75,15 @@ from .ingress import IngressWizard
 from .indexes import MobileTableControls, Table, Tools
 from .permissions_form import PermissionsForm
 from .search import HeaderSearch
-from .site_common import Buttons, FormElements, Link, Modal, Roles, StarButton
+from .site_common import (
+    Buttons,
+    FormElements,
+    Link,
+    Modal,
+    Roles,
+    StarButton,
+    notifications_panel,
+)
 from .tabs import MobileNav, Tabs
 from .tasks import PostponeDropdown
 from .uploads import UploadDropdown
@@ -128,4 +136,5 @@ __all__ = [
     "CategoryFilterConditions",
     "ProjectFilterConditions",
     "PermissionsForm",
+    "notifications_panel",
 ]

@@ -1,6 +1,6 @@
 """Bounded experiments measurements; never retain provider arguments or content."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from typing import TYPE_CHECKING, ParamSpec, TypeVar
 
 if TYPE_CHECKING:
@@ -90,7 +90,7 @@ class Measurement:
 
 
 @contextmanager
-def span(component: str, operation: str, *, count: int = 1) -> Iterator[dict[str, int]]:
+def span(component: str, operation: str, *, count: int = 1) -> Generator[dict[str, int]]:
     measurement = CURRENT.get()
     if measurement is None:
         yield {}

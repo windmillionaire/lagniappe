@@ -63,7 +63,7 @@ def bindings(
         )
     roles = f"projects/{project}/roles/"
     project_target = ["projects", "add-iam-policy-binding", project]
-    grants = []
+    grants: list[tuple[list[str], str]] = []
     for role in (
         "serviceusage.serviceUsageConsumer",
         "appengine.deployer",
@@ -83,10 +83,11 @@ def bindings(
                 roles + "lagniappeHostedJobPolicy",
             )
         )
+    runtime_account = str(app["RUNTIME_SERVICE_ACCOUNT_EMAIL"])
     deployment_accounts = {
         build_account,
         setup["runtime_email"],
-        app["RUNTIME_SERVICE_ACCOUNT_EMAIL"],
+        runtime_account,
     }
     if app_engine_account:
         deployment_accounts.add(app_engine_account)
@@ -97,7 +98,7 @@ def bindings(
                 "roles/iam.serviceAccountUser",
             )
         )
-    for runtime in {app["RUNTIME_SERVICE_ACCOUNT_EMAIL"], setup["runtime_email"]}:
+    for runtime in {runtime_account, setup["runtime_email"]}:
         grants.append(
             (
                 ["iam", "service-accounts", "add-iam-policy-binding", runtime],
@@ -238,7 +239,7 @@ def main() -> None:
         raise SystemExit("The selected checkout has no hosted E2E setup.")
     setup = json.loads(setup_text)
     base = [
-        GCLOUD_CLI,
+        GCLOUD_CLI or "gcloud",
         "--quiet",
         f"--project={project}",
         f"--configuration={target['NAME']}",

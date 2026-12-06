@@ -114,7 +114,9 @@ class SchemaField:
 
     @element.setter
     def element(self, value: Locator):
-        self.id = value.get_attribute("id")
+        raw_id = value.get_attribute("id")
+        if raw_id:
+            self.id = raw_id.split("-renderer-")[0]
         self._element = value
 
     def select(self):
@@ -346,6 +348,12 @@ class HtmlField(SchemaField):
 
 
 @dataclass
+class TodoField(SchemaField):
+    type: str = "todo"
+    component: str = "[data-type='todo']"
+
+
+@dataclass
 class StatusField(SchemaField):
     type: str = "status"
     component: str = "[data-type='status']"
@@ -441,6 +449,7 @@ class SchemaFields(Enum):
     LOCATION = LocationField
     SIGNATURE = SignatureField
     HTML = HtmlField
+    TODO = TodoField
     STATUS = StatusField
     BOOKMARK = BookmarkField
 
@@ -466,3 +475,5 @@ class PageFormFields(Enum):
 class TaskFormFields(Enum):
     SIGNATURE = SignatureField.component
     HTML = HtmlField.component
+    TODO = TodoField.component
+    STATUS = StatusField.component

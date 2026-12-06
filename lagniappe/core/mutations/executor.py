@@ -318,8 +318,9 @@ def execute_mutation(
                 if hasattr(entity, attr):
                     delattr(entity, attr)
 
-    if writes or (deletes and (guards or form_change_guards)):
-        mutation_guards = [*(guards or []), *form_change_guards]
+    explicit_guards = list(guards) if guards is not None else []
+    if writes or (deletes and (explicit_guards or form_change_guards)):
+        mutation_guards = [*explicit_guards, *form_change_guards]
         for effect in writes:
             guard = getattr(effect.entity, "_form_save_guard", None)
             if guard is not None:

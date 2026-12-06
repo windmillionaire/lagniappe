@@ -3,7 +3,7 @@
 
 {% macro restrict_access(page) %}
   <div data-role="restrict-access" data-form-control="access-restrictions"
-       class="outline-2 outline-user-default rounded-md shadow-sm bg-white"
+       class="outline-2 outline-user-default rounded-md shadow-sm bg-surface"
        data-kind="user">
     <div class="{{ styles.iconLabel.wrapper }} rounded-t-md px-3 py-1.5 text-lg font-semibold border-b-2 border-user-default">
       {{ render_icon("group", (styles.iconLabel.icon) ~ " text-user-default") }}

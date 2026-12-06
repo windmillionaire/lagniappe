@@ -33,7 +33,6 @@ from uuid import uuid4
 import pytest
 from playwright.sync_api import expect
 
-from lagniappe.core.definitions import Action, Fetch
 from lagniappe.core.entities import Entities
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.database import utility as database_utility
@@ -78,171 +77,86 @@ def _toggle_title_star(user, menu_name, action_name):
     expect(user.page.get_by_role("menu", name=menu_name)).to_be_hidden()
 
 
-def _patch_star(user, key):
-    return user.page.evaluate(
-        """async (key) => {
-            const token = await (await fetch("/l/token")).text();
-            const response = await fetch(`/l/toggle-star/${key}`, {
-                method: "PATCH",
-                headers: {
-                    "X-CSRFToken": token,
-                    "X-Lagniappe-Request": "true",
-                },
-            });
-            return { status: response.status, body: await response.text() };
-        }""",
-        key,
-    )
-
-
 # @scaffolding testing/elements/containers.py::List.find_item
 # @template menus.html::star
 @pytest.mark.e2e
 def test_star_category(get_admin, get_user):
-    """
-    Verify starring and unstarring a category.
-
-    Tests:
-        1. Star category from home page category list
-        2. Verify category appears in starred list
-        3. Unstar category from home page
-        4. Verify category removed from starred list
-        5. Star category from category index page
-        6. Verify starred state persists on home page
-        7. Unstar from category page
-        8. Verify unstarred state on home page
-    """
+    """Verify starring and unstarring categories and projects from home lists and title menus."""
     user = get_admin()
     category = Categories.test_star_category.get(user)
+    project = Projects.test_star_project.get(user)
     home = user.go(SitePages.HOME)
 
-    # Open category list and find the category
-    category_list = home.category_list
-    category_item = category_list.find_item(category)
-
-    # Star from home page
+    # 1. Category: star & unstar from Home category list, then star from Category title menu.
+    category_item = home.category_list.find_item(category)
     star_button = StarButton(category_item)
     assert star_button.is_unstarred is True
     star_button.toggle()
     assert star_button.is_starred is True
 
-    # Verify appears in starred list
-    starred_list = home.starred_list
-    starred_category = starred_list.get_item(category)
+    starred_category = home.starred_list.get_item(category)
     expect(starred_category).to_be_visible()
 
-    # Unstar from home page category list
     star_button.toggle()
     assert star_button.is_unstarred is True
     expect(starred_category).not_to_be_visible()
 
-    # Navigate to category page and star from its title menu.
     user.go(category)
     _toggle_title_star(user, "Category actions", "Star")
     _title_star_action(user, "Category actions", "Unstar")
 
-    # Verify starred on home page
     home = user.go(SitePages.HOME)
-    starred_category = home.starred_list.get_item(category)
-    expect(starred_category).to_be_visible()
+    expect(home.starred_list.get_item(category)).to_be_visible()
 
-
-# @scaffolding testing/elements/containers.py::List.find_item
-# @template menus.html::star
-@pytest.mark.e2e
-def test_star_project(get_admin, get_user):
-    """
-    Verify starring and unstarring a project.
-
-    Tests:
-        1. Star project from home page project list
-        2. Verify project appears in starred list
-        3. Unstar project from home page
-        4. Verify project removed from starred list
-        5. Star project from project page
-        6. Verify starred state persists on home page
-        7. Unstar from project page
-        8. Verify unstarred state on home page
-    """
-    user = get_admin()
-    project = Projects.test_star_project.get(user)
-    home = user.go(SitePages.HOME)
-
-    # Open project list and find the project
-    project_list = home.project_list
-    project_item = project_list.find_item(project)
-
-    # Star from home page
+    # 2. Project: star & unstar from Home project list (verifying counter & toggle state),
+    #    then star from Project title menu and confirm persistence on Home.
+    project_item = home.project_list.find_item(project)
     starred_count = user.locate(home.STARRED_COUNT)
     starred_toggle = user.locate(home.STARRED_LIST_TOGGLE)
     initial_count = int((starred_count.text_content() or "0").strip())
 
-    star_button = StarButton(project_item)
-    assert star_button.is_unstarred is True
-    star_button.toggle()
-    assert star_button.is_starred is True
+    project_star = StarButton(project_item)
+    assert project_star.is_unstarred is True
+    project_star.toggle()
+    assert project_star.is_starred is True
     expect(starred_count).to_have_text(str(initial_count + 1))
     expect(starred_toggle).not_to_contain_class("opacity-50")
     expect(starred_toggle).not_to_contain_class("pointer-events-none")
 
-    # Verify appears in starred list
-    starred_list = home.starred_list
-    starred_project = starred_list.get_item(project)
+    starred_project = home.starred_list.get_item(project)
     expect(starred_project).to_be_visible()
 
-    # Unstar from home page project list
-    star_button.toggle()
-    assert star_button.is_unstarred is True
+    project_star.toggle()
+    assert project_star.is_unstarred is True
     expect(starred_count).to_have_text(str(initial_count))
     expect(starred_project).not_to_be_visible()
 
-    # Navigate to project page and star from its title menu.
     user.go(project)
     _toggle_title_star(user, "Project actions", "Star")
     _title_star_action(user, "Project actions", "Unstar")
 
-    # Verify starred on home page
     home = user.go(SitePages.HOME)
-    starred_project = home.starred_list.get_item(project)
-    expect(starred_project).to_be_visible()
-    project_item = home.project_list.find_item(project)
-    star_button = StarButton(project_item)
-    assert star_button.is_starred is True
+    expect(home.starred_list.get_item(project)).to_be_visible()
+    assert StarButton(home.project_list.find_item(project)).is_starred is True
 
 
 # @template menus.html::star
 @pytest.mark.e2e
 def test_star_page(get_admin, get_user):
-    """
-    Verify starring and unstarring a page.
-
-    Tests:
-        1. Star page from page view
-        2. Verify page appears in home starred list
-        3. Unstar from starred list on home page
-        4. Verify page removed from starred list
-        5. Re-star from page view
-        6. Unstar from page view
-        7. Verify unstarred state persists
-
-    Note: Pages don't appear in a list on home, so we star from the page itself.
-    """
+    """Verify starring and unstarring pages and files via title menus and the Home starred list."""
     user = get_admin()
     page = Pages.test_star_page.get(user)
 
-    # Navigate to page and star it from the title menu.
+    # 1. Page: star from title menu, navigate from Home starred list, unstar from Page view.
     user.go(page)
     page.wait_for_interaction_readiness()
     _toggle_title_star(user, "Page actions", "Star")
     _title_star_action(user, "Page actions", "Unstar")
 
-    # Verify appears in home starred list
     home = user.go(SitePages.HOME)
-    starred_list = home.starred_list
-    starred_page = starred_list.get_item(page)
+    starred_page = home.starred_list.get_item(page)
     expect(starred_page).to_be_visible()
 
-    # Unstar from page view
     with user.page.expect_navigation():
         starred_page.click()
     page.initialize_view()
@@ -250,24 +164,18 @@ def test_star_page(get_admin, get_user):
     _toggle_title_star(user, "Page actions", "Unstar")
     _title_star_action(user, "Page actions", "Star")
 
-
-# @template menus.html::star
-@pytest.mark.e2e
-def test_star_file(get_admin, get_user):
-    user = get_admin()
+    # 2. File: upload, star from File actions menu, verify on Home, then unstar.
     file = File.upload_from_page(
         user,
         Pages.test_file_upload_page,
         Uploads.plain_text_file,
     )
-
     user.go(file)
     _toggle_title_star(user, "File actions", "Star")
     _title_star_action(user, "File actions", "Unstar")
 
     home = user.go(SitePages.HOME)
-    starred_file = home.starred_list.get_item(file)
-    expect(starred_file).to_be_visible()
+    expect(home.starred_list.get_item(file)).to_be_visible()
 
     user.go(file)
     _toggle_title_star(user, "File actions", "Unstar")
@@ -275,94 +183,66 @@ def test_star_file(get_admin, get_user):
 
 
 # @template home/starred.html::list
-@pytest.mark.e2e_group("owner")
 @pytest.mark.e2e
-def test_star_route_rejects_inaccessible_and_missing_targets(
-    get_user, browser_failures
+def test_unavailable_starred_items_can_be_unstarred_from_home(
+    get_admin, get_user
 ):
-    get_user(Users.OWNER)
-    # Use a dedicated category so parallel tests creating pages in shared
-    # categories cannot change its fingerprint mid-assertion.
+    """Inaccessible and deleted starred entries render clearly on Home and can be removed."""
+    owner = get_admin()
     target_entity = Entities.CATEGORY.create(
         {"name": f"Inaccessible Star Target {uuid4().hex}"}
     )
     target_entity.save()
     target_key = target_entity.urlsafe_key
-    restricted = get_user(Users.user_one_category)
-    restricted.go(SitePages.HOME)
-
-    assert target_entity.allowed(Action.VIEW, user=restricted.entity) is False
+    restricted = get_user(Users.user_one_category, creator=owner)
     saved_user = Entities.USER.load(restricted.email)
     starred_before = list(saved_user.db.get("starred", []))
-    target_before = Entities.fetch_one(target_key, request=Fetch.direct())
-    target_fingerprint = target_before.fingerprint
-    target_modified = target_before.modified
 
     forbidden_path = f"/l/toggle-star/{target_key}"
-    with browser_failures.expect_http_error(
-        restricted,
-        status=403,
-        path=forbidden_path,
-    ):
-        forbidden = _patch_star(restricted, target_key)
-    assert forbidden["status"] == 403
-
-    missing_path = "/l/toggle-star/not-a-real-star-target"
-    with browser_failures.expect_http_error(
-        restricted,
-        status=404,
-        path=missing_path,
-    ):
-        missing = _patch_star(restricted, "not-a-real-star-target")
-    assert missing["status"] == 404
-
-    saved_user = Entities.USER.load(restricted.email)
-    assert saved_user.db.get("starred", []) == starred_before
-    target_after = Entities.fetch_one(target_key, request=Fetch.direct())
-    assert target_after.fingerprint == target_fingerprint
-    assert target_after.modified == target_modified
-
     deleted_key = database_utility.create_named_key(
         "page", f"missing-star-{uuid4().hex}"
     )
     deleted_urlsafe_key = database_get.urlsafe_key(deleted_key)
     deleted_path = f"/l/toggle-star/{deleted_urlsafe_key}"
-    saved_user.db["starred"] = [target_after.key, deleted_key]
+    saved_user.db["starred"] = [target_entity.key, deleted_key]
     saved_user.save()
 
-    with restricted.page.expect_response("**/l/get/starred"):
-        home = restricted.go(SitePages.HOME)
-    expect(restricted.locate(home.STARRED_COUNT)).to_have_text("2")
-    toggle = restricted.locate(home.STARRED_LIST_TOGGLE)
-    starred = restricted.locate(home.STARRED_LIST)
-    expect(starred).to_have_attribute("loaded", "")
-    expect(starred).to_be_visible()
-    inaccessible = starred.locator(
-        f"li[data-role='unavailable-starred-item'][data-key='{target_key}']"
-    )
-    expect(inaccessible).to_have_attribute("data-state", "inaccessible")
-    expect(inaccessible).to_contain_text("no longer accessible")
-    missing = starred.locator(
-        "li[data-role='unavailable-starred-item']"
-        f"[data-key='{deleted_urlsafe_key}']"
-    )
-    expect(missing).to_have_attribute("data-state", "missing")
-    expect(missing).to_contain_text("no longer exists")
+    try:
+        with restricted.page.expect_response("**/l/get/starred"):
+            home = restricted.go(SitePages.HOME)
+        expect(restricted.locate(home.STARRED_COUNT)).to_have_text("2")
+        toggle = restricted.locate(home.STARRED_LIST_TOGGLE)
+        starred = restricted.locate(home.STARRED_LIST)
+        expect(starred).to_have_attribute("loaded", "")
+        expect(starred).to_be_visible()
+        inaccessible = starred.locator(
+            f"li[data-role='unavailable-starred-item'][data-key='{target_key}']"
+        )
+        expect(inaccessible).to_have_attribute("data-state", "inaccessible")
+        expect(inaccessible).to_contain_text("no longer accessible")
+        missing = starred.locator(
+            "li[data-role='unavailable-starred-item']"
+            f"[data-key='{deleted_urlsafe_key}']"
+        )
+        expect(missing).to_have_attribute("data-state", "missing")
+        expect(missing).to_contain_text("no longer exists")
 
-    with restricted.page.expect_response(f"**{forbidden_path}"):
-        inaccessible.get_by_role("button", name="Unstar").click()
-    expect(inaccessible).not_to_be_attached()
-    expect(restricted.locate(home.STARRED_COUNT)).to_have_text("1")
+        with restricted.page.expect_response(f"**{forbidden_path}"):
+            inaccessible.get_by_role("button", name="Unstar").click()
+        expect(inaccessible).not_to_be_attached()
+        expect(restricted.locate(home.STARRED_COUNT)).to_have_text("1")
 
-    with restricted.page.expect_response(f"**{deleted_path}"):
-        missing.get_by_role("button", name="Unstar").click()
-    expect(missing).not_to_be_attached()
-    expect(restricted.locate(home.STARRED_COUNT)).to_have_text("0")
-    expect(starred).not_to_be_visible()
-    expect(toggle).to_contain_class("pointer-events-none")
-    saved_user = Entities.USER.load(restricted.email)
-    assert target_after.key not in saved_user.db.get("starred", [])
-    assert deleted_key not in saved_user.db.get("starred", [])
-
-    saved_user.db["starred"] = starred_before
-    saved_user.save()
+        with restricted.page.expect_response(f"**{deleted_path}"):
+            missing.get_by_role("button", name="Unstar").click()
+        expect(missing).not_to_be_attached()
+        expect(restricted.locate(home.STARRED_COUNT)).to_have_text("0")
+        expect(starred).not_to_be_visible()
+        expect(toggle).to_contain_class("pointer-events-none")
+        saved_user = Entities.USER.load(restricted.email)
+        assert target_entity.key not in saved_user.db.get("starred", [])
+        assert deleted_key not in saved_user.db.get("starred", [])
+    finally:
+        saved_user = Entities.USER.load(restricted.email)
+        saved_user.db["starred"] = starred_before
+        saved_user.save()
+        Entities.delete(target_entity)

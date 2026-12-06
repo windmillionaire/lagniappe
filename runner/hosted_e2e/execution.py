@@ -177,12 +177,12 @@ def _wait_for_execution(
 def execute(
     *,
     targets: Sequence[str] = (),
-    import_results: bool = True,
+    download_results: bool = True,
     progress: bool = True,
     environment: str = "standard",
     experiments: bool | str = False,
 ) -> dict[str, object]:
-    """Execute the shared Cloud Run job and normally import its evidence."""
+    """Execute the shared Cloud Run job and normally download its artifacts."""
     from testing.utility.hosted_e2e_job import validate_focused_targets
 
     selected = _environment(environment)
@@ -202,7 +202,7 @@ def execute(
             raise HostedE2EError(str(error)) from error
     suite = "e2e" if experiments == "all" else "focused" if targets else "all"
 
-    _activate(adc=import_results)
+    _activate(adc=download_results)
     infrastructure = _infrastructure()
     state = _state_ready(infrastructure)
     # Cloud Run's execution override uses gcloud's UpdateAction parser, which
@@ -254,12 +254,11 @@ def execute(
         execution,
         report=progress,
     )
-    if not import_results:
+    if not download_results:
         return {"execution": execution, "exit_status": exit_status, "suite": suite}
     manifest = results(
         execution=execution,
         latest=False,
-        merge=True,
         environment=selected.name,
     )
     return manifest

@@ -20,7 +20,6 @@ function replaceGlobal(t, name, value) {
 }
 
 async function loadEditOwners({
-	loadRevisionPreview,
 	request = {},
 	withTransition = async (callback) => callback(),
 	captureError = (error) => {
@@ -40,9 +39,6 @@ async function loadEditOwners({
 			"../../src/script/forms/revisions/modals.ts": {
 				FormRevisionModal: class {},
 				WholeFormRevisionModal: class {},
-			},
-			"../../src/script/forms/revisions/preview.ts": {
-				loadRevisionPreview,
 			},
 		},
 	);
@@ -160,9 +156,6 @@ test("test_form_revision_snapshot_is_canonical_and_memory_only", async () => {
 				["category", "first"],
 			]),
 	});
-	Object.defineProperty(widget, "revisionEntries", {
-		get: () => [["__revision-owner", "true"]],
-	});
 	const first = widget.revisionSnapshot();
 	Object.defineProperty(widget, "formData", {
 		configurable: true,
@@ -218,7 +211,9 @@ test("test_edit_watcher_compares_and_resets_each_form_independently", async (t) 
 		name,
 		revisionBaseline: name === "FormA" ? "same" : "old",
 		revisionSnapshot: () => snapshot,
-		revisionCanReset: () => true,
+		canApplyRevision: () => true,
+		extractRemoteSnapshot: (response) => response.remote,
+		projectLocalSnapshot: (_response, local) => local.response.remote,
 		buildLocalRevision: (response) => ({
 			response: { ...response, remote: name === "FormA" ? "local-a" : "old" },
 		}),
@@ -310,13 +305,6 @@ test("test_edit_watcher_compares_and_resets_each_form_independently", async (t) 
 		withTransition(callback) {
 			events.push({ type: "transition" });
 			return callback();
-		},
-		loadRevisionPreview(current, response) {
-			return {
-				name: current.name,
-				revisionSnapshot: () => response.remote,
-				destroy() {},
-			};
 		},
 	});
 	const watcher = new EditWatcher(view);
@@ -430,7 +418,9 @@ test("test_edit_watcher_coalesces_overlapping_revision_probes", async (t) => {
 		unsavedState: false,
 		form: { _queued: false },
 		revisionBaseline: "old",
-		revisionCanReset: () => true,
+		canApplyRevision: () => true,
+		extractRemoteSnapshot: (response) => response.snapshot,
+		projectLocalSnapshot: (_response, local) => local.response.snapshot,
 		revisionSnapshot: () => "old",
 		buildLocalRevision: (response) => ({
 			response: { ...response, snapshot: "old" },
@@ -466,12 +456,6 @@ test("test_edit_watcher_coalesces_overlapping_revision_probes", async (t) => {
 	};
 	const { EditWatcher } = await loadEditOwners({
 		request,
-		loadRevisionPreview(_current, response) {
-			return {
-				revisionSnapshot: () => response.snapshot,
-				destroy() {},
-			};
-		},
 	});
 	const watcher = new EditWatcher({
 		addFlash() {},
@@ -516,9 +500,6 @@ test("test_edit_watcher_coalesces_overlapping_revision_probes", async (t) => {
 test("test_conflict_preview_failure_offers_reload_without_losing_draft", async () => {
 	const errors = [];
 	const { EditReconciler } = await loadEditOwners({
-		loadRevisionPreview() {
-			throw new TypeError("Malformed replacement HTML");
-		},
 		captureError(error) {
 			errors.push(error.message);
 		},
@@ -542,6 +523,10 @@ test("test_conflict_preview_failure_offers_reload_without_losing_draft", async (
 		revisionBaseline: "local draft",
 		schema: [],
 		submission: {},
+		canApplyRevision: () => true,
+		extractRemoteSnapshot() {
+			throw new TypeError("Malformed replacement HTML");
+		},
 		_offlineConflict: { record: { id: "queued" } },
 	};
 	const reconciler = new EditReconciler({});
@@ -561,12 +546,7 @@ test("test_conflict_preview_failure_offers_reload_without_losing_draft", async (
 
 test("test_metadata_only_revision_preserves_clean_and_dirty_forms", async (t) => {
 	replaceGlobal(t, "document", { activeElement: null });
-	const { EditReconciler } = await loadEditOwners({
-		loadRevisionPreview: async (_widget, response) => ({
-			revisionSnapshot: () => response.snapshot,
-			destroy() {},
-		}),
-	});
+	const { EditReconciler } = await loadEditOwners();
 	for (const dirty of [false, true]) {
 		for (const schema of [[], [{ id: "title" }]]) {
 			let replacements = 0;
@@ -581,7 +561,9 @@ test("test_metadata_only_revision_preserves_clean_and_dirty_forms", async (t) =>
 				schema,
 				submission: { title: "saved" },
 				revisionBaseline: "saved",
-				revisionCanReset: () => true,
+				canApplyRevision: () => true,
+				extractRemoteSnapshot: (response) => response.snapshot,
+				projectLocalSnapshot: (_response, local) => local.response.snapshot,
 				revisionSnapshot: () => (dirty ? "draft" : "saved"),
 				buildLocalRevision: (response) => ({
 					response: { ...response, snapshot: "draft" },
@@ -620,12 +602,7 @@ test("test_metadata_only_revision_preserves_clean_and_dirty_forms", async (t) =>
 
 test("test_reloaded_saved_form_does_not_cancel_different_queued_answers", async (t) => {
 	replaceGlobal(t, "document", { activeElement: null });
-	const { EditReconciler } = await loadEditOwners({
-		loadRevisionPreview: async (_widget, response) => ({
-			revisionSnapshot: () => response.snapshot,
-			destroy() {},
-		}),
-	});
+	const { EditReconciler } = await loadEditOwners();
 	const button = { textContent: "", hidden: false };
 	const message = { textContent: "" };
 	const marker = {
@@ -653,7 +630,9 @@ test("test_reloaded_saved_form_does_not_cancel_different_queued_answers", async 
 		submission: { summary: "SAVED B" },
 		revisionBaseline: "saved",
 		revisionSnapshot: () => "saved",
-		revisionCanReset: () => true,
+		canApplyRevision: () => true,
+		extractRemoteSnapshot: (response) => response.snapshot,
+		projectLocalSnapshot: (_response, local) => local.response.snapshot,
 		buildLocalRevision(response, state) {
 			receivedRecord = state;
 			return {

@@ -131,7 +131,7 @@ class UserPage(RelatedEntityMixin["Page"], DBProperty["Page", "User"]):
         self._value = page
         page.user = self.entity
         self._cache_attached_entities()
-        return cast("Page", self._value)
+        return self._value
 
     @value.setter
     def value(self, value: Page | None) -> None:

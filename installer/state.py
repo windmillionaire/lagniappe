@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from types import TracebackType
 from typing import Self
 
@@ -212,13 +212,14 @@ class OperationJournal:
         self.path = Path(
             path or (_state_dir() / "lagniappe_setup_operation.json")
         )
-        self.payload = {
+        self._mutations: list[dict[str, object]] = []
+        self.payload: dict[str, object] = {
             "schema": STATE_SCHEMA_VERSION,
             "mode": mode,
             "status": "running",
             "resume_command": setup_command(*argv),
             "last_step": None,
-            "mutations": [],
+            "mutations": self._mutations,
         }
 
     def save(self) -> None:
@@ -246,7 +247,7 @@ class OperationJournal:
         }
         if details:
             mutation["details"] = details
-        self.payload["mutations"].append(mutation)
+        self._mutations.append(mutation)
         self.save()
 
     def finish(self, status: str, error: BaseException | None = None) -> None:
@@ -331,7 +332,7 @@ def setup_operation(
     *,
     lock_path: str | Path | None = None,
     journal_path: str | Path | None = None,
-) -> Iterator[OperationJournal]:
+) -> Generator[OperationJournal]:
     """Lock setup and report a secret-free exact resume command on failure."""
     global _ACTIVE_JOURNAL
 

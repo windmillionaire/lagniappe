@@ -14,11 +14,11 @@ Rather than a folder containing a collection of files, a page represents a thing
 
 | Structured information | Collaborative document |
 |:---:|:---:|
-| <img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/01-milo-info.png?v=2.6.0" alt="Milo's structured adoption record"> | <img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/02-milo-document.png?v=2.6.0" alt="A collaborative document"> |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/01-milo-info-dark.png?v=2.8.0"><img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/01-milo-info.png?v=2.8.0" alt="Milo's structured adoption record"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/02-milo-document-dark.png?v=2.8.0"><img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/02-milo-document.png?v=2.8.0" alt="A collaborative document"></picture> |
 
 | Contextual task | Attached files |
 |:---:|:---:|
-| <img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/03-milo-task-detail.png?v=2.6.0" alt="A customizable task attached to Milo's page"> | <img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/04-milo-files.png?v=2.6.0" alt="Two supporting PDF records attached to Milo's page"> |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/03-milo-task-detail-dark.png?v=2.8.0"><img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/03-milo-task-detail.png?v=2.8.0" alt="A customizable task attached to Milo's page"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/04-milo-files-dark.png?v=2.8.0"><img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/04-milo-files.png?v=2.8.0" alt="Two supporting PDF records attached to Milo's page"></picture> |
 
 All four views belong to Milo's one page: structured information, a collaborative document, work to be done, and supporting records.
 
@@ -36,11 +36,11 @@ For a candid side-by-side breakdown against Notion, Obsidian, Airtable, Nextclou
 
 | Task history | Reviewable AI proposal |
 |:---:|:---:|
-| <img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/05-task-history.png?v=2.6.0" alt="Structured completion history for a recurring relationship task"> | <img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/08-ai-report.png?v=2.6.0" alt="A reviewable AI proposal creating a structured book page and follow-up task"> |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/05-task-history-dark.png?v=2.8.0"><img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/05-task-history.png?v=2.8.0" alt="Structured completion history for a recurring relationship task"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/08-ai-report-dark.png?v=2.8.0"><img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/08-ai-report.png?v=2.8.0" alt="A reviewable AI proposal creating a structured book page and follow-up task"></picture> |
 
 | Form builder | Project filtering |
 |:---:|:---:|
-| <img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/07-form-builder-permissions.png?v=2.6.0" alt="The form builder with reusable components and access restrictions"> | <img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/06-project-task-filter.png?v=2.6.0" alt="A project filter with nested structured task results"> |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/07-form-builder-permissions-dark.png?v=2.8.0"><img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/07-form-builder-permissions.png?v=2.8.0" alt="The form builder with reusable components and access restrictions"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/06-project-task-filter-dark.png?v=2.8.0"><img src="https://storage.googleapis.com/public-6d87544dcf8564696514a9ca9/06-project-task-filter.png?v=2.8.0" alt="A project filter with nested structured task results"></picture> |
 
 See the [release history](documentation/releases/) for version notes.
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-import importlib
 import os
 import re
 import sys
@@ -17,7 +16,6 @@ if TYPE_CHECKING:
 
 
 PYTEST_CONFIG = "testing/pytest.ini"
-TEST_RESULTS_PLUGIN = "testing.utility.evidence_results"
 PYTEST_ROUTING_PLUGIN = "runner.pytest_routing"
 MCP_ADAPTER_TEST = "testing/tests_unit/test_033_mcp_adapter.py"
 MCP_TEST_FILES = (
@@ -279,7 +277,6 @@ def normalize_pytest_invocation(
         "--noconftest",
         *indexed_args,
     ]
-    results_plugin = importlib.import_module(TEST_RESULTS_PLUGIN)
 
     previous_cwd = Path.cwd()
     config = None
@@ -288,7 +285,7 @@ def normalize_pytest_invocation(
         try:
             config = _prepareconfig(
                 parser_args,
-                plugins=[sys.modules[__name__], results_plugin],
+                plugins=[sys.modules[__name__]],
                 prog="run.py test",
             )
         except UsageError as error:
@@ -302,11 +299,10 @@ def normalize_pytest_invocation(
         }
         reserved_plugins = {
             PYTEST_ROUTING_PLUGIN,
-            TEST_RESULTS_PLUGIN,
         }
         if disabled_plugins.intersection(reserved_plugins):
             raise PytestRoutingError(
-                "run.py's routing and results pytest plugins cannot be disabled"
+                "run.py's routing pytest plugin cannot be disabled"
             )
         if bool(getattr(namespace, "pyargs", False)):
             raise PytestRoutingError(

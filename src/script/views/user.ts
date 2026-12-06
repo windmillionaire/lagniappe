@@ -1,6 +1,6 @@
 import { request } from "../shared/request.ts";
 import { withTransition } from "../shared/transitions.ts";
-import type { LoadedWidget } from "../types/widgets.d.ts";
+import { parseTargetSpec } from "../shared/utilities.ts";
 import type ViewComponent from "./base/component.ts";
 import type { SubcomponentEvent } from "./base/component.ts";
 import type { ReconcileChange, RefreshOptions } from "./base/core.ts";
@@ -100,10 +100,12 @@ export default class Users extends EntityIndex {
 
 	_defaultToolTarget(tools: HTMLElement) {
 		const selector = this._groupSelector(this.queryParam("group"));
-		const action = selector?.getAttribute("lp-show");
-		if (action) {
-			const [componentId, widgetName] = action.split(":");
-			return { componentId, widgetName };
+		const parsed = parseTargetSpec(selector?.getAttribute("lp-show"));
+		if (parsed) {
+			return {
+				componentId: parsed.componentId,
+				widgetName: parsed.widgetName || undefined,
+			};
 		}
 
 		return super._defaultToolTarget(tools);
@@ -219,28 +221,23 @@ export default class Users extends EntityIndex {
 
 	_replaceUserRows(
 		table: ViewComponent,
-		body: HTMLTableSectionElement & { _lp_widget?: LoadedWidget },
+		body: HTMLTableSectionElement,
 		route: string | null = null,
 	) {
-		const refreshRoute = route || body.dataset.route;
-		if (refreshRoute) body.dataset.route = refreshRoute;
-		body.setAttribute("loaded", "");
-
-		const oldBody = table.elt.querySelector("tbody[data-widget='IndexTable']");
-		oldBody?.replaceWith(body);
-
+		const refreshRoute = route || body.dataset.route || null;
 		const indexTable = table.widgets.IndexTable;
 		if (indexTable) {
-			indexTable.target = body;
-			if (refreshRoute) indexTable.route = refreshRoute;
-			body._lp_widget = indexTable;
-			indexTable.loaded = true;
-			indexTable.loading = false;
-			indexTable._created = [];
-			indexTable._updated = [];
+			indexTable.replaceRows(body, { route: refreshRoute });
 			indexTable.visible = true;
 			indexTable.modified = true;
 			table.active = indexTable;
+		} else {
+			if (refreshRoute) body.dataset.route = refreshRoute;
+			body.setAttribute("loaded", "");
+			const oldBody = table.elt.querySelector(
+				"tbody[data-widget='IndexTable']",
+			);
+			oldBody?.replaceWith(body);
 		}
 
 		const sorting = table.widgets.TableSorting;

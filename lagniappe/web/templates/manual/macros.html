@@ -78,7 +78,7 @@
 {% endmacro %}
 
 {% macro concept(title, icon=None, kind=None, level=3) %}
-  <div class="rounded-lg border border-base-light/50 bg-white p-4">
+  <div class="rounded-lg border border-base-light/50 bg-surface p-4">
     <h{{ level }} class="{{ styles.manual.conceptTitle }}">
       {% if icon %}
         {{ render_icon((icon), "text-kind-default", kind or 'page') }}
@@ -112,7 +112,7 @@
 
 {% macro step(number, title, level=3) %}
   <div class="flex items-start gap-3 mb-4">
-    <span class="shrink-0 w-7 h-7 bg-base-medium text-white rounded-full flex items-center justify-center font-semibold text-sm">{{ number }}</span>
+    <span class="shrink-0 w-7 h-7 bg-file-solid text-white rounded-full flex items-center justify-center font-semibold text-sm">{{ number }}</span>
     <div class="flex-1 min-w-0">
       <h{{ level }} class="font-semibold text-base-dark mb-1">{{ title }}</h{{ level }}>
       {{ caller() }}

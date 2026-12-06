@@ -36,6 +36,45 @@ PROVIDER_TIMEOUT_ERROR_TYPES = frozenset({
     "WriteTimeout",
 })
 PROVIDER_TRANSIENT_HTTP_STATUSES = (502, 503, 504)
+PROVIDER_TRANSIENT_REQUEST_FAILURES = frozenset({
+    "net::ERR_FAILED",
+    "net::ERR_TIMED_OUT",
+    "net::ERR_CONNECTION_CLOSED",
+    "net::ERR_CONNECTION_RESET",
+    "net::ERR_EMPTY_RESPONSE",
+    "net::ERR_HTTP2_PROTOCOL_ERROR",
+})
+LIVE_AI_WORKER_OUTAGE_THRESHOLD = 2
+CIRCUIT_BREAKER_ENABLED = True
+_CONSECUTIVE_PROVIDER_TIMEOUTS = 0
+_LAST_PROVIDER_TIMEOUT_REASON: str | None = None
+
+
+def reset_provider_outage_state() -> None:
+    """Reset worker-local live-provider outage tracking."""
+    global _CONSECUTIVE_PROVIDER_TIMEOUTS, _LAST_PROVIDER_TIMEOUT_REASON
+    _CONSECUTIVE_PROVIDER_TIMEOUTS = 0
+    _LAST_PROVIDER_TIMEOUT_REASON = None
+
+
+def provider_outage_circuit_open() -> bool:
+    """Return True when this worker has confirmed consecutive provider timeouts."""
+    return (
+        CIRCUIT_BREAKER_ENABLED
+        and _CONSECUTIVE_PROVIDER_TIMEOUTS >= LIVE_AI_WORKER_OUTAGE_THRESHOLD
+    )
+
+
+def _record_provider_live_success() -> None:
+    if CIRCUIT_BREAKER_ENABLED:
+        reset_provider_outage_state()
+
+
+def _record_provider_timeout(reason: str) -> None:
+    global _CONSECUTIVE_PROVIDER_TIMEOUTS, _LAST_PROVIDER_TIMEOUT_REASON
+    if CIRCUIT_BREAKER_ENABLED:
+        _CONSECUTIVE_PROVIDER_TIMEOUTS += 1
+        _LAST_PROVIDER_TIMEOUT_REASON = str(reason)[:1000]
 
 
 class ProviderUnavailable(RuntimeError):
@@ -83,8 +122,28 @@ def is_provider_timeout_message(message):
     )
 
 
-def run_live_ai(attempt, *, results, fallback, sleep=None):
+def run_live_ai(
+    attempt, *, results, fallback, sleep=None, short_circuit_fallback=None
+):
     """Try the real boundary; only confirmed quota or provider timeouts select fallback."""
+    if short_circuit_fallback is not None and provider_outage_circuit_open():
+        value = short_circuit_fallback()
+        results.record("live_provider_outcome", {
+            "live_succeeded": False,
+            "attempts": 0,
+            "fallback_used": True,
+            "circuit_breaker_open": True,
+            "circuit_breaker_reason": _LAST_PROVIDER_TIMEOUT_REASON,
+            "quota_failures": [],
+            "timeout_failures": [],
+        })
+        logging.getLogger(__name__).warning(
+            "Live provider outage circuit breaker is open after %d consecutive "
+            "provider timeouts; the test verified its non-live fallback directly.",
+            _CONSECUTIVE_PROVIDER_TIMEOUTS,
+        )
+        return value
+
     quota_failures = []
     timeout_failures = []
     attempts_run = 0
@@ -104,8 +163,10 @@ def run_live_ai(attempt, *, results, fallback, sleep=None):
             # of stalling the worker for another full timeout window.
             timeout_failures.append({"attempt": number, "error": str(error)[:1000]})
             results.record("provider_timeout_attempt", timeout_failures[-1])
+            _record_provider_timeout(str(error))
             break
         else:
+            _record_provider_live_success()
             results.record("live_provider_outcome", {
                 "live_succeeded": True, "attempts": number, "fallback_used": False,
                 "quota_failures": quota_failures,
@@ -128,11 +189,43 @@ def run_live_ai(attempt, *, results, fallback, sleep=None):
     return value
 
 
+def _wait_for_live_ai_response(page, *, path, submit, timeout):
+    """Wait for the live AI POST response, failing fast if the transport drops."""
+    from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
+    def matches(request):
+        return request.method == "POST" and urlsplit(request.url).path == path
+
+    try:
+        with page.expect_event(
+            "request", predicate=matches, timeout=timeout
+        ) as request_info:
+            submit()
+    except (TimeoutError, PlaywrightTimeoutError):
+        return None, None
+
+    request = request_info.value
+    response = request.response()
+    if response is None:
+        # Chromium may emit its companion console error slightly after
+        # requestfailed; let it land while the caller's expectation is open.
+        page.wait_for_timeout(200)
+        return None, request
+    return response, None
+
+
 def submit_live_ai(user, *, path, submit, results, browser_failures, fallback,
                    timeout=LIVE_AI_RESPONSE_TIMEOUT_MS):
     """Retry one UI request, accepting only confirmed quota/timeout provider responses."""
     def attempt(_number):
-        from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect
+        from playwright.sync_api import expect
+
+        response = None
+        failed_request = None
+        body = ""
+        quota = False
+        provider_timeout = False
+        timeout_message = None
 
         with ExitStack() as stack:
             for status in (422, *PROVIDER_TRANSIENT_HTTP_STATUSES):
@@ -141,25 +234,58 @@ def submit_live_ai(user, *, path, submit, results, browser_failures, fallback,
                         user, status=status, path=path, count=0, max_count=1
                     )
                 )
-            try:
-                with user.page.expect_response(
-                    lambda response: response.request.method == "POST" and urlsplit(response.url).path == path,
-                    timeout=timeout,
-                ) as response_info:
-                    submit()
-            except PlaywrightTimeoutError as error:
-                message = f"Timed out waiting for live AI response from {path} after {timeout}ms"
-                results.record("provider_response", {"status": "timeout", "body": message})
-                raise ProviderTimeoutBlocked(message) from error
-            response = response_info.value
-            body = response.text()
-            results.record("provider_response", {"status": response.status, "body": body})
-            quota = response.status == 422 and is_quota_message(body)
-            provider_timeout = (
-                response.status in PROVIDER_TRANSIENT_HTTP_STATUSES
-                or (response.status == 422 and is_provider_timeout_message(body))
+            for failure in PROVIDER_TRANSIENT_REQUEST_FAILURES:
+                stack.enter_context(
+                    browser_failures.expect(
+                        user,
+                        kind="requestfailed",
+                        count=0,
+                        max_count=1,
+                        method="POST",
+                        path=path,
+                        failure=failure,
+                    )
+                )
+                stack.enter_context(
+                    browser_failures.expect(
+                        user,
+                        kind="console",
+                        count=0,
+                        max_count=1,
+                        console_type="error",
+                        source_path=path,
+                        text=f"Failed to load resource: {failure}",
+                    )
+                )
+            response, failed_request = _wait_for_live_ai_response(
+                user.page, path=path, submit=submit, timeout=timeout,
             )
-            assert response.ok or quota or provider_timeout, body
+            if response is not None:
+                body = response.text()
+                results.record("provider_response", {"status": response.status, "body": body})
+                quota = response.status == 422 and is_quota_message(body)
+                provider_timeout = (
+                    response.status in PROVIDER_TRANSIENT_HTTP_STATUSES
+                    or (response.status == 422 and is_provider_timeout_message(body))
+                )
+                assert response.ok or quota or provider_timeout, body
+            elif failed_request is not None:
+                failure = str(failed_request.failure or "")
+                results.record(
+                    "provider_response", {"status": "requestfailed", "failure": failure}
+                )
+                assert failure in PROVIDER_TRANSIENT_REQUEST_FAILURES, (
+                    f"Live AI POST {path} failed with unexpected transport error: {failure!r}"
+                )
+                timeout_message = f"Live AI request to {path} dropped with {failure}"
+            else:
+                timeout_message = (
+                    f"Timed out waiting for live AI response from {path} after {timeout}ms"
+                )
+                results.record("provider_response", {"status": "timeout", "body": timeout_message})
+
+        if timeout_message is not None:
+            raise ProviderTimeoutBlocked(timeout_message)
         if quota:
             # Receiving headers does not mean the form has rendered its error.
             # In forced-quota stories the backoff is zero, so observe that UI
@@ -172,7 +298,12 @@ def submit_live_ai(user, *, path, submit, results, browser_failures, fallback,
             raise ProviderTimeoutBlocked(body or f"HTTP {response.status}")
         return response
 
-    return run_live_ai(attempt, results=results, fallback=fallback)
+    return run_live_ai(
+        attempt,
+        results=results,
+        fallback=fallback,
+        short_circuit_fallback=fallback,
+    )
 
 
 def quota_blocked_job(job):
@@ -223,9 +354,22 @@ def provider_blocked_job(job):
     return quota_blocked_job(job) or provider_timeout_blocked_job(job)
 
 
-def inject_quota_fallback_checkpoint(job, proposal, *, failed_job):
-    """Publish a verified answer through a fresh, UI-created retry operation."""
-    if (
+def inject_quota_fallback_checkpoint(
+    job, proposal, *, failed_job, allow_circuit_breaker=False
+):
+    """Publish a verified answer through a fresh, UI-created retry or open circuit."""
+    if failed_job is None:
+        if (
+            not (allow_circuit_breaker and provider_outage_circuit_open())
+            or job.job_type != DeferredJobType.REPORT_AI.value
+            or job.status != DeferredJobStatus.QUEUED.value
+            or job.attempt
+            or job.checkpoint
+        ):
+            raise AssertionError(
+                "AI fallback requires an open provider-outage circuit and an unstarted queued job."
+            )
+    elif (
         not provider_blocked_job(failed_job)
         or job.job_type != DeferredJobType.REPORT_AI.value
         or failed_job.job_type != job.job_type
@@ -255,8 +399,10 @@ def inject_quota_fallback_checkpoint(job, proposal, *, failed_job):
     return checkpoint
 
 
-def prepare_autofill_fallback(job, submission, *, failed_job):
-    """Stage verified values on a fresh UI retry; never revive a terminal job."""
+def prepare_autofill_fallback(
+    job, submission, *, failed_job, allow_circuit_breaker=False
+):
+    """Stage verified values on a fresh UI retry or open circuit; never revive a terminal job."""
     from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
     from lagniappe.core.tools.deferred_jobs.locks import deferred_job_lock_key
     from lagniappe.core.tools.forms import review
@@ -265,17 +411,27 @@ def prepare_autofill_fallback(job, submission, *, failed_job):
     from lagniappe.core.mutations import execute_mutation, plan_root
     from lagniappe.core.definitions import Action, Fetch, FileConsumer
 
-    assert (
-        provider_blocked_job(failed_job)
-        and failed_job.status == DeferredJobStatus.FAILED.value
-        and job.job_type == failed_job.job_type == DeferredJobType.AUTOFILL.value
-        and job.status == DeferredJobStatus.QUEUED.value
-        and not job.attempt and not job.checkpoint
-        and job.urlsafe_key != failed_job.urlsafe_key
-        and job.inputs == failed_job.inputs and job.actor.key == failed_job.actor.key
-        and all(job.parameters.get(key) == failed_job.parameters.get(key)
-                for key in ("user_context", "upload_record", "file_key", "mode", "lock_target"))
-    ), "Autofill fallback requires an unstarted retry of the same provider-blocked input."
+    if failed_job is None:
+        assert (
+            allow_circuit_breaker
+            and provider_outage_circuit_open()
+            and job.job_type == DeferredJobType.AUTOFILL.value
+            and job.status == DeferredJobStatus.QUEUED.value
+            and not job.attempt
+            and not job.checkpoint
+        ), "Autofill fallback requires an open provider-outage circuit and an unstarted queued job."
+    else:
+        assert (
+            provider_blocked_job(failed_job)
+            and failed_job.status == DeferredJobStatus.FAILED.value
+            and job.job_type == failed_job.job_type == DeferredJobType.AUTOFILL.value
+            and job.status == DeferredJobStatus.QUEUED.value
+            and not job.attempt and not job.checkpoint
+            and job.urlsafe_key != failed_job.urlsafe_key
+            and job.inputs == failed_job.inputs and job.actor.key == failed_job.actor.key
+            and all(job.parameters.get(key) == failed_job.parameters.get(key)
+                    for key in ("user_context", "upload_record", "file_key", "mode", "lock_target"))
+        ), "Autofill fallback requires an unstarted retry of the same provider-blocked input."
     original = ExactEntityState(deepcopy(dict(job.db)))
     adapter = DeferredJobs.adapter(job.job_type)
     context = adapter.load(DeferredJobs._context(job))
@@ -365,4 +521,22 @@ def run_hosted_autofill(user, job, *, results, verify_submission):
         assert current_job.status == DeferredJobStatus.SUCCEEDED.value, records
         return current_job
 
-    return run_live_ai(attempt, results=results, fallback=fallback)
+    def short_circuit_fallback():
+        submission = verify_submission()
+        checkpoint = prepare_autofill_fallback(
+            current_job, submission, failed_job=None, allow_circuit_breaker=True
+        )
+        results.record(
+            "provider_quota_fallback",
+            {"used": True, "circuit_breaker": True, "checkpoint": checkpoint},
+        )
+        deliver()
+        assert current_job.status == DeferredJobStatus.SUCCEEDED.value, records
+        return current_job
+
+    return run_live_ai(
+        attempt,
+        results=results,
+        fallback=fallback,
+        short_circuit_fallback=short_circuit_fallback,
+    )

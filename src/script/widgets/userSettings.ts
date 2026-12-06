@@ -1,8 +1,17 @@
 import { InputElement } from "../elements/input.ts";
 import { RadioElement } from "../elements/radio.ts";
 import { SectionToggle } from "../elements/sectionToggle.ts";
+import {
+	extractNativeControls,
+	extractPreloadIds,
+} from "../forms/stateSnapshot.ts";
 import { captureError, Modal, request } from "../shared/index.ts";
-import { FormWidget, type FormWidgetSettings } from "./base/formWidget.ts";
+import {
+	FormWidget,
+	type FormWidgetSettings,
+	type InitFormOptions,
+	type MountedFormState,
+} from "./base/formWidget.ts";
 
 interface ApiKeyCredential {
 	active?: boolean;
@@ -21,8 +30,8 @@ interface ApiKeyConfirmation {
 type SettingsFacet = ReturnType<typeof SectionToggle.facet>;
 
 export class UserSettings extends FormWidget {
-	declare _groupSelect: SettingsFacet | null;
-	declare _pageSelect?: SettingsFacet | null;
+	declare private _fallbackGroupSelect?: SettingsFacet | null;
+	declare private _fallbackPageSelect?: SettingsFacet | null;
 
 	constructor(attributes: FormWidgetSettings) {
 		super(attributes);
@@ -34,20 +43,56 @@ export class UserSettings extends FormWidget {
 		this._groupSelect = null;
 	}
 
-	async _initForm(options?: Parameters<FormWidget["_initForm"]>[0]) {
-		await super._initForm(options);
-		this._groupSelect = null;
-		this._pageSelect = null;
-		this._initGroups();
-		this._initPageSelect();
-		this._initRemovePage();
-		this._initApiKey();
+	get _groupSelect(): SettingsFacet | null {
+		if (this._mount) {
+			return (this._mount.handles._groupSelect as SettingsFacet | null) ?? null;
+		}
+		return this._fallbackGroupSelect ?? null;
 	}
 
-	_initApiKey() {
-		if (this.revisionPreview) return;
-		const section = this.target.querySelector("[data-role='api-key-settings']");
-		const route = this.target.dataset.apiKeyRoute;
+	set _groupSelect(value: SettingsFacet | null) {
+		if (this._mount) {
+			this._mount.handles._groupSelect = value;
+		} else {
+			this._fallbackGroupSelect = value;
+		}
+	}
+
+	get _pageSelect(): SettingsFacet | null {
+		if (this._mount) {
+			return (this._mount.handles._pageSelect as SettingsFacet | null) ?? null;
+		}
+		return this._fallbackPageSelect ?? null;
+	}
+
+	set _pageSelect(value: SettingsFacet | null) {
+		if (this._mount) {
+			this._mount.handles._pageSelect = value;
+		} else {
+			this._fallbackPageSelect = value;
+		}
+	}
+
+	async _initForm(options?: InitFormOptions) {
+		await super._initForm(options);
+		const mount = options?.mount;
+		if (mount) {
+			mount.handles._groupSelect = null;
+			mount.handles._pageSelect = null;
+		} else {
+			this._groupSelect = null;
+			this._pageSelect = null;
+		}
+		this._initGroups(mount);
+		this._initPageSelect(mount);
+		this._initRemovePage(mount);
+		this._initApiKey(mount);
+	}
+
+	_initApiKey(mount: MountedFormState | undefined = this._mount) {
+		const target = mount?.target ?? this.target;
+		const section = target.querySelector("[data-role='api-key-settings']");
+		const route = target.dataset.apiKeyRoute;
 		if (!section || !route) return;
 
 		const controller = new AbortController();
@@ -66,7 +111,8 @@ export class UserSettings extends FormWidget {
 				() => void this._revokeApiKey(section, route),
 				{ signal },
 			);
-		this.destroyables.push({
+		const destroyables = mount?.destroyables ?? this.destroyables;
+		destroyables.push({
 			destroy: () => controller.abort(),
 		});
 		void request
@@ -224,48 +270,71 @@ export class UserSettings extends FormWidget {
 		this._renderApiKey(section, response.credential);
 	}
 
-	_initGroups() {
-		const groupInput = this.target.querySelector(
+	_initGroups(mount: MountedFormState | undefined = this._mount) {
+		const target = mount?.target ?? this.target;
+		const groupInput = target.querySelector(
 			"[data-role='user-groups'] [name='group']",
 		);
-		if (!groupInput || !this.canEditGroups) return;
+		if (!groupInput || target.dataset.canEditGroups !== "true") return;
 
-		this._groupSelect = SectionToggle.facet(
+		const control = SectionToggle.facet(
 			this,
 			groupInput.closest<HTMLElement>("[lp-select]"),
 		);
-		this._groupSelect.init();
-		this.destroyables.push(this._groupSelect);
+		control.init();
+		if (mount) {
+			mount.handles._groupSelect = control;
+			mount.destroyables.push(control);
+		} else {
+			this._groupSelect = control;
+			this.destroyables.push(control);
+		}
 	}
 
-	_initPageSelect() {
-		const pageInput = this.target.querySelector(
+	_initPageSelect(mount: MountedFormState | undefined = this._mount) {
+		const target = mount?.target ?? this.target;
+		const pageInput = target.querySelector(
 			"[data-role='page-select'] [name='reassign-page']",
 		);
 		if (!pageInput) return;
 
-		this._pageSelect = SectionToggle.facet(
+		const control = SectionToggle.facet(
 			this,
 			pageInput.closest<HTMLElement>("[lp-select]"),
 		);
-		this._pageSelect.init();
-		this.destroyables.push(this._pageSelect);
+		control.init();
+		if (mount) {
+			mount.handles._pageSelect = control;
+			mount.destroyables.push(control);
+		} else {
+			this._pageSelect = control;
+			this.destroyables.push(control);
+		}
 	}
 
-	_initRemovePage() {
-		const removePageInput = this.target.querySelector(
+	_initRemovePage(mount: MountedFormState | undefined = this._mount) {
+		const target = mount?.target ?? this.target;
+		const removePageInput = target.querySelector(
 			"[data-role='remove-page'] input[name='remove-user']",
 		);
 		if (!removePageInput) return;
-		removePageInput.addEventListener("change", (e) => {
+		const handler = (e: Event) => {
+			const pageSelect = mount
+				? ((mount.handles._pageSelect as SettingsFacet | null) ?? null)
+				: this._pageSelect;
 			if (
 				e.target instanceof HTMLInputElement &&
 				e.target.checked &&
-				this._pageSelect
+				pageSelect
 			) {
-				this._pageSelect.select?.clear();
+				pageSelect.select?.clear();
 			}
-		});
+		};
+		if (mount?.disposables) {
+			mount.disposables.listen(removePageInput, "change", handler);
+		} else {
+			removePageInput.addEventListener("change", handler);
+		}
 	}
 
 	get canEditGroups() {
@@ -482,6 +551,86 @@ export class UserSettings extends FormWidget {
 			data.set("remove-user", "true");
 		data.set("role", "user-settings");
 		return data;
+	}
+
+	extractRemoteFields(target: HTMLElement): Record<string, string[]> {
+		const native = extractNativeControls(target);
+		const fields: Record<string, string[]> = { role: ["user-settings"] };
+		for (const key of ["restrictions", "admin", "group-key"]) {
+			if (native[key]?.length) fields[key] = native[key];
+		}
+		const card = target.querySelector("[data-role='user-card']");
+		const nameValue = target.dataset.name || "";
+		if (nameValue) fields.name = [nameValue];
+		const email = card?.querySelector<HTMLInputElement>("[name='email']");
+		if (email && !email.disabled) fields.email = [email.value];
+		if (target.dataset.canEditAi === "true") {
+			fields.ai_access = [target.dataset.aiAccess || "NONE"];
+		}
+		if (target.dataset.canEditNotificationEmail === "true") {
+			fields.notification_email_mode = [
+				target.dataset.notificationEmailMode || "DAILY",
+			];
+		}
+		if (target.dataset.canEditAutoExecute === "true") {
+			const toggle = card?.querySelector<HTMLInputElement>(
+				"[name='allow_auto_execute']",
+			);
+			if (toggle) {
+				fields.allow_auto_execute = [toggle.checked ? "true" : "false"];
+			}
+		}
+		if (target.dataset.canEditPublicEmail === "true") {
+			const toggle = card?.querySelector<HTMLInputElement>(
+				"[name='allow_site_email']",
+			);
+			if (toggle) {
+				fields.allow_site_email = [toggle.checked ? "true" : "false"];
+			}
+		}
+		if (target.dataset.canEditGroups === "true") {
+			const groupRoot = target.querySelector<HTMLElement>(
+				"[data-role='user-groups'] [lp-select]",
+			);
+			const groupInput = target.querySelector(
+				"[data-role='user-groups'] [name='group']",
+			);
+			if (groupInput && groupRoot) {
+				const ids = extractPreloadIds(groupRoot);
+				if (ids.length) fields.group = ids;
+			}
+		}
+		const pageRoot = target.querySelector<HTMLElement>(
+			"[data-role='page-select']",
+		);
+		const pageInput = target.querySelector(
+			"[data-role='page-select'] [name='reassign-page']",
+		);
+		if (pageInput && pageRoot) {
+			const ids = extractPreloadIds(pageRoot);
+			if (ids.length) fields["reassign-page"] = ids;
+		}
+		if (target.dataset.canEditOwnerInbound === "true") {
+			for (const name of [
+				"allow_messages_and_mentions",
+				"allow_task_assignments",
+			]) {
+				const toggle = card?.querySelector<HTMLInputElement>(
+					`[name='${name}']`,
+				);
+				if (toggle) fields[name] = [toggle.checked ? "true" : "false"];
+			}
+		}
+		if (
+			card?.querySelector<HTMLInputElement>("[name='remove-user']")?.checked
+		) {
+			fields["remove-user"] = ["true"];
+		}
+		return fields;
+	}
+
+	onAfterMountCommit() {
+		this.setEntityMetadata();
 	}
 
 	postreconcile() {

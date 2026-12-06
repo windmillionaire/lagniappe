@@ -18,7 +18,7 @@ from testing.elements import (
     Tabs,
 )
 from testing.resources import Page
-from testing.utility.network import expect_successful_response
+from testing.utility.network import browser_fetch, expect_successful_response
 from testing.utility.reconnect import expect_reconnect_refresh
 
 pytestmark = pytest.mark.e2e
@@ -54,43 +54,10 @@ def _user_rows_response(mode):
     )
 
 
-def _post_form_status(user, path, data):
-    return user.page.evaluate(
-        """async ({ path, data }) => {
-            const send = async () => {
-                const body = new FormData();
-                for (const [key, value] of Object.entries(data)) {
-                    body.set(key, value);
-                }
-                return fetch(path, {
-                    method: "POST",
-                    credentials: "include",
-                    headers: {
-                        "X-CSRFToken":
-                            document.getElementById("token")?.value || "",
-                        "X-Lagniappe-Request": "true",
-                    },
-                    body,
-                });
-            };
-
-            let response = await send();
-            if (response.status === 400) {
-                const token = await (await fetch("/l/token")).text();
-                const tokenElt = document.getElementById("token");
-                if (tokenElt) tokenElt.value = token;
-                response = await send();
-            }
-            return response.status;
-        }""",
-        {"path": path, "data": data},
-    )
-
-
 # @template users/index.html::public_users_toggle
-@pytest.mark.e2e_group("owner")
-def test_users_index_public_toggle_hidden_when_public_users_disabled(get_user):
-    owner = get_user(Users.OWNER)
+@pytest.mark.e2e_group("public_users")
+def test_users_index_public_toggle_hidden_when_public_users_disabled(get_admin):
+    owner = get_admin()
     _set_public_users_allowed(owner, False)
 
     user_index = owner.go(SitePages.USER_INDEX)
@@ -99,9 +66,9 @@ def test_users_index_public_toggle_hidden_when_public_users_disabled(get_user):
 
 
 # @template users/index.html::public_users_toggle
-@pytest.mark.e2e_group("owner")
-def test_users_index_public_toggle_shows_public_users(get_user, browser_failures):
-    owner = get_user(Users.OWNER)
+@pytest.mark.e2e_group("public_users")
+def test_users_index_public_toggle_shows_public_users(get_admin, browser_failures):
+    owner = get_admin()
     public_name = f"Public Toggle User {uuid4().hex}"
     public_email = f"{uuid4().hex}@public-toggle.example"
     refreshed_public_name = f"Reconnect Public User {uuid4().hex}"
@@ -176,9 +143,8 @@ def _create_user(user, create_form, definition):
 
 # @template users/index.html::tools_section
 # @template users/tools.html::create_user
-@pytest.mark.e2e_group("owner")
-def test_create_user_from_index(get_user):
-    owner = get_user(Users.OWNER)
+def test_create_user_from_index(get_admin):
+    owner = get_admin()
     suffix = uuid4().hex
     created_user = SimpleNamespace(
         name=f"User from Index {suffix}",
@@ -216,9 +182,8 @@ def test_create_user_from_index(get_user):
 
 
 # @template users/tools.html::create_user
-@pytest.mark.e2e_group("owner")
-def test_owner_create_adopts_public_user_and_resets_form(get_user):
-    owner = get_user(Users.OWNER)
+def test_owner_create_adopts_public_user_and_resets_form(get_admin):
+    owner = get_admin()
     suffix = uuid4().hex
     public_user = _create_public_user(
         f"adopt-public-{suffix}@example.test",
@@ -292,11 +257,10 @@ def test_owner_create_adopts_public_user_and_resets_form(get_user):
 
 
 # @template users/tools.html::create_user
-@pytest.mark.e2e_group("owner")
 def test_non_owner_cannot_set_ai_access_when_creating_user(
-    get_user, browser_failures
+    get_admin, get_user, browser_failures
 ):
-    owner = get_user(Users.OWNER)
+    owner = get_admin()
     admin = get_user(Users.admin, creator=owner)
     suffix = uuid4().hex
     email = f"forged-ai-access-{suffix}@example.test"
@@ -311,23 +275,23 @@ def test_non_owner_cannot_set_ai_access_when_creating_user(
         status=403,
         path="/users/create",
     ):
-        status = _post_form_status(
+        result = browser_fetch(
             admin,
             "/users/create",
-            {
+            method="POST",
+            data={
                 "name": f"Forged AI Access {suffix}",
                 "email": email,
                 "ai_access": "CREATE",
             },
         )
-    assert status == 403
+    assert result["status"] == 403
     assert Entities.USER.load(email) is None
 
 
 # @template users/tools.html::create_user
-@pytest.mark.e2e_group("owner")
-def test_create_user_group_selector_accepts_multiple_groups(get_user):
-    owner = get_user(Users.OWNER)
+def test_create_user_group_selector_accepts_multiple_groups(get_admin):
+    owner = get_admin()
     first_group = Groups.general_users_view_only.get(owner)
     second_group = Groups.test_user_one_category.get(owner)
     suffix = uuid4().hex
@@ -380,9 +344,8 @@ def test_create_user_group_selector_accepts_multiple_groups(get_user):
 
 # @template users/index.html::view_header
 # @template table.html::mobile_toggles
-@pytest.mark.e2e_group("owner")
-def test_user_index_initializes_mobile_tools_and_sorting_on_mobile_load(get_user):
-    owner = get_user(Users.OWNER)
+def test_user_index_initializes_mobile_tools_and_sorting_on_mobile_load(get_admin):
+    owner = get_admin()
     user_index = owner.go(SitePages.USER_INDEX)
 
     owner.mobile = True
@@ -405,9 +368,8 @@ def test_user_index_initializes_mobile_tools_and_sorting_on_mobile_load(get_user
     ).to_be_visible()
 
 
-@pytest.mark.e2e_group("owner")
-def test_create_user_attached_to_existing_page_preserves_page_info_form(get_user):
-    owner = get_user(Users.OWNER)
+def test_create_user_attached_to_existing_page_preserves_page_info_form(get_admin):
+    owner = get_admin()
     category = Categories.test_basic_inputs_submission.get(owner)
     form = category.definition.form.get(owner)
     user_index = owner.go(SitePages.USER_INDEX)
@@ -468,9 +430,8 @@ def test_create_user_attached_to_existing_page_preserves_page_info_form(get_user
 # @template table.html::row
 # @template controls.html::delete
 # @template cell.html::format_table_cell
-@pytest.mark.e2e_group("owner")
-def test_delete_user_can_preserve_page(get_user):
-    owner = get_user(Users.OWNER)
+def test_delete_user_can_preserve_page(get_admin):
+    owner = get_admin()
     suffix = uuid4().hex
     cascade_user = Entities.USER.create(
         {
@@ -571,3 +532,75 @@ def test_delete_user_can_preserve_page(get_user):
         preserved_page = Entities.fetch_one(page_key, request=Fetch.direct())
         if preserved_page:
             Entities.delete(preserved_page)
+
+
+# @template users/index.html::view_header
+# @template table.html::row
+# @template controls.html::delete
+def test_user_index_columns_popover_and_delete_modal_dismissal(get_admin):
+    owner = get_admin()
+    suffix = uuid4().hex
+    disposable_user = Entities.USER.create(
+        {
+            "name": f"Dismiss Modal User {suffix}",
+            "email": f"dismiss-modal-user-{suffix}@example.test",
+            "test_user": True,
+        }
+    )
+    disposable_user.save()
+    user_key = disposable_user.key
+    page_key = disposable_user.page.key
+
+    try:
+        owner.go(SitePages.USER_INDEX)
+
+        columns_button = owner.page.get_by_role(
+            "button", name="Choose visible columns"
+        )
+        popover = owner.locate("[data-role='columns-popover']")
+        expect(columns_button).to_be_visible()
+        expect(columns_button).to_have_attribute("aria-expanded", "false")
+
+        columns_button.click()
+        expect(columns_button).to_have_attribute("aria-expanded", "true")
+        expect(popover).to_be_visible()
+
+        owner.page.keyboard.press("Escape")
+        expect(popover).to_be_hidden()
+        expect(columns_button).to_have_attribute("aria-expanded", "false")
+        expect(columns_button).to_be_focused()
+
+        columns_button.click()
+        expect(popover).to_be_visible()
+        expect(columns_button).to_have_attribute("aria-expanded", "true")
+
+        owner.locate("[data-nav='view'] [data-role='title']").click()
+        expect(popover).to_be_hidden()
+        expect(columns_button).to_have_attribute("aria-expanded", "false")
+
+        row = Table(owner).get_row(disposable_user.name)
+        expect(row).to_be_visible()
+        delete_trigger = row.locator("td[data-column='delete'] button[lp-delete]")
+
+        modal = Modal(owner.page).open(delete_trigger)
+        expect(modal.element.get_by_role("button", name="Cancel")).to_be_focused()
+        modal.dismiss_escape()
+        expect(row).to_be_visible()
+        assert Entities.fetch_one(user_key, request=Fetch.direct()) is not None
+
+        modal.open(delete_trigger)
+        modal.dismiss_backdrop()
+        expect(row).to_be_visible()
+        assert Entities.fetch_one(user_key, request=Fetch.direct()) is not None
+
+        modal.open(delete_trigger)
+        modal.close()
+        expect(row).to_be_visible()
+        assert Entities.fetch_one(user_key, request=Fetch.direct()) is not None
+    finally:
+        saved_page = Entities.fetch_one(page_key, request=Fetch.direct())
+        if saved_page:
+            Entities.delete(saved_page)
+        saved_user = Entities.fetch_one(user_key, request=Fetch.direct())
+        if saved_user:
+            Entities.delete(saved_user)

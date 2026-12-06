@@ -27,6 +27,7 @@ from lagniappe.core.tools.database import notifications as notification_database
 from runner import mcp_environment
 from testing.definitions import Groups, Pages, SitePages
 from testing.definitions.user_definitions import UserDefinition
+from testing.elements import notifications_panel
 from testing.utility.network import browser_fetch
 
 
@@ -1095,7 +1096,8 @@ def test_managed_mcp_adapter_exercises_the_real_api_boundary(
             "aria-label", f"Notifications: {starting_notifications + 4}"
         )
         notifications.click()
-        panel = owner.page.locator("[role='dialog'][data-visible='true']")
+        panel = notifications_panel(owner.page)
+        expect(panel).to_be_visible()
         for published in (ask_start, create_start, update_start, organize_start):
             target = panel.locator(
                 f"[data-role='target'][href='/tools/reports/{published['id']}']"

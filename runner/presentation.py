@@ -5,7 +5,7 @@ from __future__ import annotations
 import builtins
 import os
 import sys
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from types import TracebackType
 from typing import TYPE_CHECKING, Literal, Self, TextIO, TypedDict, Unpack
@@ -139,7 +139,7 @@ def plain_progress(console: Console | None, stream: TextIO | None = None) -> boo
 
 
 @contextmanager
-def pause_progress() -> Iterator[None]:
+def pause_progress() -> Generator[None]:
     global _PAUSE_DEPTH
     if _PAUSE_DEPTH == 0:
         for progress in reversed(ACTIVE_PROGRESS):

@@ -1,6 +1,7 @@
 import { BaseList, type ListAttributes } from "../elements/base/baseList.ts";
 import { InputElement } from "../elements/input.ts";
 import { SectionToggle } from "../elements/sectionToggle.ts";
+import { extractPreloadIds } from "../forms/stateSnapshot.ts";
 import { request } from "../shared/index.ts";
 import { withTransition } from "../shared/transitions.ts";
 import { FormWidget, type FormWidgetSettings } from "./base/formWidget.ts";
@@ -71,6 +72,25 @@ export class ModelTaskInfo extends ModelTask {
 			submitting: "Updating Model Task",
 			submitted: "Model Task Updated",
 		};
+	}
+
+	extractRemoteFields(target: HTMLElement): Record<string, string[]> {
+		const fields: Record<string, string[]> = {
+			name: [target.dataset.name || ""],
+		};
+		const formEl = target.querySelector<HTMLElement>(
+			'[data-action="select-form"]',
+		);
+		if (
+			formEl &&
+			(this.readonly ||
+				(!(formEl as HTMLButtonElement).disabled &&
+					formEl.dataset.readonly !== "true"))
+		) {
+			const formIds = extractPreloadIds(formEl);
+			if (formIds.length) fields.form = formIds;
+		}
+		return fields;
 	}
 
 	postreconcile() {
@@ -219,20 +239,39 @@ export class ModelTaskList extends BaseList {
 		}
 	}
 
-	postreconcile() {
-		super.postreconcile();
+	_sortRows() {
 		const rows = this.rows;
 		const ordered = [...rows].sort(
 			(a, b) => Number(a.dataset.order) - Number(b.dataset.order),
 		);
 		if (ordered.some((row, index) => row !== rows[index]))
 			this.target.append(...ordered);
+	}
+
+	_syncRows() {
+		this._sortRows();
 		this._observeRows();
 		this.target.setAttribute("loaded", "");
 	}
 
+	onAfterSwap() {
+		this._sortRows();
+		this._observeRows();
+	}
+
+	onAfterCommitRefresh() {
+		this._syncRows();
+	}
+
+	postreconcile() {
+		super.postreconcile();
+		this._syncRows();
+	}
+
 	destroy() {
+		if (this._destroyed) return;
 		this.component.elt.removeEventListener("click", this._click);
 		this._observer?.disconnect();
+		super.destroy();
 	}
 }

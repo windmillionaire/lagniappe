@@ -339,8 +339,13 @@ test("test_shell_allows_native_action_forms_inside_components", async (t) => {
 
 test("test_lazy_search_replays_the_latest_live_input_after_loading", async (t) => {
 	const coreSource = readFileSync("src/script/views/base/core.ts", "utf8");
+	const shellSource = readFileSync("src/script/views/base/shell.ts", "utf8");
 	assert.equal(
-		coreSource.includes("(box) => this._activateSearchBox(box)"),
+		coreSource.includes("super._installColdControlListeners()"),
+		true,
+	);
+	assert.equal(
+		shellSource.includes("(box) => this._activateSearchBox(box)"),
 		true,
 	);
 	assert.equal(coreSource.includes("search.value"), false);
@@ -450,6 +455,19 @@ test("test_component_open_event_follows_delegated_toggle", async (t) => {
 		name: "task",
 		active: null,
 		visible: true,
+		isWidgetOpen(widgetName) {
+			return Boolean(
+				this.active &&
+					this.active.name === widgetName &&
+					this.active.visible === true,
+			);
+		},
+		deactivateWidget(widgetName) {
+			if (this.active?.name === widgetName) {
+				this.active = null;
+			}
+			return false;
+		},
 		async activate(show) {
 			this.active = show ? { name: "TaskForm", visible: true } : null;
 			return Boolean(show);
@@ -738,12 +756,25 @@ test("test_static_component_without_default_widget_activates", async () => {
 	assert.equal(component.active, null);
 });
 
-test("test_task_form_operation_subscription_follows_component_visibility", async () => {
+test("test_task_form_operation_subscription_follows_component_visibility", async (t) => {
+	createBrowser(t);
 	const ViewComponent = await loadViewComponent();
+	const { TaskForm } = await import("../../src/script/widgets/taskForm.ts");
 	const events = [];
-	const widget = {
+	const deferredOps = {
+		suspendTaskForm(target) {
+			events.push(`suspend:${target.dataset.widget}`);
+		},
+		resumeTaskForm(target) {
+			events.push(`resume:${target.dataset.widget}`);
+		},
+	};
+	const view = { DeferredOperations: deferredOps };
+	const widget = Object.create(TaskForm.prototype);
+	Object.assign(widget, {
 		name: "TaskForm",
 		target: { dataset: { widget: "TaskForm" } },
+		view,
 		visible: true,
 		disable() {
 			this.visible = false;
@@ -754,7 +785,7 @@ test("test_task_form_operation_subscription_follows_component_visibility", async
 			events.push("enable");
 		},
 		reconcile() {},
-	};
+	});
 	const component = Object.create(ViewComponent.prototype);
 	Object.assign(component, {
 		active: widget,
@@ -762,22 +793,18 @@ test("test_task_form_operation_subscription_follows_component_visibility", async
 		_nav: null,
 		elt: { dataset: {}, querySelector: () => null },
 		name: "task",
-		view: {
-			DeferredOperations: {
-				suspendTaskForm() {
-					events.push("suspend");
-				},
-				resumeTaskForm() {
-					events.push("resume");
-				},
-			},
-		},
+		view,
 	});
 	component.loadWidget = async () => widget;
 	assert.equal(await component.activate("TaskForm"), true);
-	assert.deepEqual(events, ["suspend", "disable", "enable", "resume"]);
+	assert.deepEqual(events, [
+		"suspend:TaskForm",
+		"disable",
+		"enable",
+		"resume:TaskForm",
+	]);
 	component.deactivate();
-	assert.deepEqual(events.slice(-2), ["suspend", "disable"]);
+	assert.deepEqual(events.slice(-2), ["suspend:TaskForm", "disable"]);
 });
 
 test("test_component_render_does_not_wait_for_polling_reconciliation", async (t) => {
@@ -868,10 +895,7 @@ test("test_offline_queue_does_not_block_initial_form_render", async () => {
 	assert.equal(presented, true);
 });
 
-async function loadCollaborativeDocument({
-	editor,
-	waitForAttribute = async () => {},
-} = {}) {
+async function loadCollaborativeDocument({ editor } = {}) {
 	const Y = {
 		Doc: class {
 			on() {}
@@ -891,7 +915,6 @@ async function loadCollaborativeDocument({
 			"../../src/script/shared/utilities.ts": {
 				base64ToUint8Array: () => null,
 				uint8ArrayToBase64: () => "",
-				waitForAttribute,
 			},
 			"../../src/script/elements/editor/editor.ts": {
 				collaborativeEditor: () => editor,
@@ -999,10 +1022,7 @@ test("test_document_loading_status_tracks_content_and_teardown", async (t) => {
 				view: { updateState() {} },
 				destroy() {},
 			};
-			const Widget = await loadCollaborativeDocument({
-				editor,
-				waitForAttribute: () => widget.initialStateReady,
-			});
+			const Widget = await loadCollaborativeDocument({ editor });
 			widget = new Widget({
 				target: dom.window.document.querySelector("section"),
 				readonly: true,
@@ -1022,7 +1042,16 @@ test("test_document_loading_status_tracks_content_and_teardown", async (t) => {
 				assert.equal(status.hidden, false);
 				assert.equal(status.textContent, "Loading document…");
 			}
-			if (scenario === "destroy-fetch") widget.destroy();
+			if (scenario === "slow") {
+				// Exceed the legacy 10s attribute timeout to verify slow cold starts settle cleanly.
+				t.mock.timers.tick(12_000);
+			}
+			if (scenario === "destroy-fetch") {
+				widget.destroy();
+				// Destroying mid-load must settle create() immediately without a dangling timeout.
+				await initializing;
+				t.mock.timers.tick(12_000);
+			}
 			if (scenario === "offline-cached")
 				widget.offlineRecord = { ydoc: "cached-state" };
 			if (scenario === "failed")

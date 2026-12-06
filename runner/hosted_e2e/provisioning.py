@@ -166,7 +166,14 @@ def _ensure_artifact_bucket(infrastructure):
             "--uniform-bucket-level-access",
             "--public-access-prevention",
         )
-    lifecycle = {"rule": [{"action": {"type": "Delete"}, "condition": {"age": 7}}]}
+    lifecycle = {
+        "rule": [
+            {
+                "action": {"type": "Delete"},
+                "condition": {"age": 7, "matchesPrefix": ["executions/"]},
+            }
+        ]
+    }
     with tempfile.NamedTemporaryFile(
         mode="w",
         encoding="utf-8",

@@ -234,7 +234,8 @@ def test_internal_links_normalize_paste_and_popover_navigation(get_admin, get_us
     editor.clear_text()
 
     internal_text = "Internal page link"
-    origin = user.page.evaluate("window.location.origin")
+    parsed_url = urlsplit(user.page.url)
+    origin = f"{parsed_url.scheme}://{parsed_url.netloc}"
     internal_url = f"{origin}/pages/editor-link-target?from=editor#notes"
     internal_href = "/pages/editor-link-target?from=editor#notes"
 
@@ -284,7 +285,7 @@ def test_internal_links_normalize_paste_and_popover_navigation(get_admin, get_us
     expect(link_form.input).to_have_value(internal_href)
     link_form.submit()
 
-    current_path = user.page.evaluate("window.location.pathname")
+    current_path = urlsplit(user.page.url).path
     click_text = "Current page link"
     click_url = f"{origin}{current_path}#editor-link-click"
     click_href = f"{current_path}#editor-link-click"
@@ -318,7 +319,7 @@ def test_internal_links_normalize_paste_and_popover_navigation(get_admin, get_us
     expect(click_link).to_contain_text(click_text)
     expect(click_link).to_have_attribute("href", click_href)
 
-    editable_url = user.page.evaluate("window.location.href")
+    editable_url = user.page.url
     click_link.click()
     popover = editor.link_popover
     expect(popover.locator("[data-role='link-preview-url']")).to_contain_text(
@@ -350,7 +351,8 @@ def test_internal_links_normalize_paste_and_popover_navigation(get_admin, get_us
     expect(readonly_editor).to_have_attribute("initialized", "")
     readonly_link = readonly_editor.locator("a").filter(has_text=click_text)
     expect(readonly_link).to_be_visible()
-    readonly_origin = viewer.page.evaluate("window.location.origin")
+    readonly_parsed = urlsplit(viewer.page.url)
+    readonly_origin = f"{readonly_parsed.scheme}://{readonly_parsed.netloc}"
     readonly_link.click()
     expect(viewer.page).to_have_url(
         re.compile(f"{re.escape(readonly_origin + click_href)}$")

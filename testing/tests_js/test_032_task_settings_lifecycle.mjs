@@ -500,11 +500,15 @@ test("test_task_completion_replaces_closed_row_in_one_transition", async () => {
 		};
 		view.components[current.name] = current;
 		let replacement;
-		view.getComponent = (element) => {
+		view.createDetachedComponent = (element) => {
 			assert.equal(committing, true);
 			assert.equal(element, nextRow);
 			replacement = new Task(element, view);
-			view.components[replacement.name] = replacement;
+			assert.equal(
+				view.components[current.name],
+				current,
+				"Detached component staging must not overwrite the live registry entry",
+			);
 			replacement.activate = () => {
 				throw new Error("Completion must not activate or fetch a widget");
 			};
@@ -520,6 +524,10 @@ test("test_task_completion_replaces_closed_row_in_one_transition", async () => {
 				renders.push("closed");
 			};
 			return replacement;
+		};
+		view.attachComponent = (component) => {
+			view.components[component.name] = component;
+			return component;
 		};
 		currentRow.replaceWith = (element) => {
 			assert.equal(committing, true);

@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -339,7 +339,7 @@ def _destination(root: Path, relative: str) -> Path:
 
 
 @contextmanager
-def _installation_lock(root: Path) -> Iterator[None]:
+def _installation_lock(root: Path) -> Generator[None]:
     # OS locks are released automatically if setup is interrupted.
     path = root / CACHE / "install.lock"
     path.parent.mkdir(parents=True, exist_ok=True)

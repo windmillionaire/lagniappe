@@ -48,6 +48,7 @@ export class Dropdown extends Combobox<[menu: DropdownMenu]> {
 	declare onHide: (() => void) | null;
 
 	init(menu: DropdownMenu): this {
+		this.popoverMode = "auto";
 		this.placement = menu.placement ?? "bottom-start";
 		this.items = menu.items || [];
 		this.styles = { ...this.styles, ...(menu.styles || {}) };
@@ -164,6 +165,7 @@ export class Dropdown extends Combobox<[menu: DropdownMenu]> {
 	elementClick(event: MouseEvent) {
 		event.stopPropagation();
 		event.preventDefault();
+		if (this._toggleGuard.shouldSuppressOpen()) return;
 
 		this.panelOpen ? this.hidePanel() : void this.showPanel();
 	}

@@ -2,8 +2,8 @@ import { primitives } from "../../elements/primitives.ts";
 import { STYLES } from "../../generated/styles.mjs";
 import { sessionStore } from "../../shared/storage.ts";
 import { withTransition } from "../../shared/transitions.ts";
-import type { LoadedWidget } from "../../types/widgets.d.ts";
 import type ViewComponent from "../../views/base/component.ts";
+import { Widget } from "../base/widget.ts";
 import { collapseEmbeddedTables } from "./visibilityState.ts";
 
 type Row = HTMLTableRowElement;
@@ -25,18 +25,12 @@ interface TableSortingAttributes {
 	modified?: boolean;
 }
 
-export class TableSorting {
-	declare view: TableSortingAttributes["view"];
-	declare component: ViewComponent;
+export class TableSorting extends Widget<
+	ViewComponent,
+	TableSortingAttributes["view"]
+> {
 	declare target: HTMLElement;
-	declare kind?: string;
-	declare visible?: boolean;
-	declare modified?: boolean;
-	declare name: LoadedWidget["name"];
-	declare enable: LoadedWidget["enable"];
-	declare disable: LoadedWidget["disable"];
-	declare prepareReconcile: LoadedWidget["prepareReconcile"];
-	declare reconcile: LoadedWidget["reconcile"];
+	declare route?: string;
 	declare columns: unknown[];
 	declare sorts: Map<string, Sort>;
 	declare containers: Map<string, SortContainer>;
@@ -44,11 +38,10 @@ export class TableSorting {
 	declare headers: Map<string, HTMLTableCellElement>;
 	declare lastReorderColumn: string | null;
 	declare initialized: boolean;
-	declare _destroyed: boolean;
 	declare _onFilterToggle: (event: Event) => void;
 
 	constructor(attributes: TableSortingAttributes) {
-		Object.assign(this, attributes);
+		super(attributes as unknown as Record<string, unknown>);
 		const columns = this.component.preload("columns");
 		this.columns = Array.isArray(columns) ? columns : [];
 		this.sorts = new Map();
@@ -57,7 +50,6 @@ export class TableSorting {
 		this.headers = new Map();
 		this.lastReorderColumn = null;
 		this.initialized = false;
-		this._destroyed = false;
 		this._onFilterToggle = this._filterToggle.bind(this);
 	}
 
@@ -93,9 +85,16 @@ export class TableSorting {
 		this._restoreLastReorderColumn(saved);
 		if (this._hasActiveSorts()) this.sort();
 
-		this.view.elt.addEventListener(
+		this.disposables.listen(
+			this.view.elt,
 			"toggle-column-filter",
 			this._onFilterToggle,
+		);
+		this.disposables.add(
+			this.component.onRowsCommitted?.(() => this.refreshRows()),
+		);
+		this.disposables.add(
+			this.component.onCellUpdated?.((cell) => this.updateCell(cell)),
 		);
 	}
 
@@ -485,6 +484,7 @@ export class TableSorting {
 
 				this.modified = visible !== this.visible;
 				if (this.modified && this.visible) {
+					this.component.deactivateOverlays?.(this);
 					if (this.component.active && this.component.active !== this) {
 						this.component.active.disable();
 					}
@@ -691,19 +691,15 @@ export class TableSorting {
 
 	destroy() {
 		if (this._destroyed) return;
-		this._destroyed = true;
 		this.initialized = false;
 		this.visible = false;
-		this.view.elt.removeEventListener(
-			"toggle-column-filter",
-			this._onFilterToggle,
-		);
 		for (const container of this.containers.values()) container.remove();
 		this.containers.clear();
 		this.sorts.clear();
 		this.toggles.clear();
 		this.headers.clear();
 		this.lastReorderColumn = null;
+		super.destroy();
 	}
 }
 

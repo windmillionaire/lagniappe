@@ -1,3 +1,4 @@
+import { CoalescingRunner } from "../../shared/coalescingRunner.ts";
 import { captureError } from "../../shared/errors.ts";
 import { request } from "../../shared/request.ts";
 import { clearRecentSearchResults } from "../../shared/storage.ts";
@@ -100,11 +101,9 @@ const loadChangeDestination = async (
 	view: Core,
 	destination: ReconcileChange["destination"],
 ) => {
-	if (!destination) return null;
-	const [componentId, widgetName] = destination.split(":");
-	if (!componentId || !widgetName) return null;
-	const component = view.getComponent(document.getElementById(componentId));
-	return component ? await component.loadWidget(widgetName) : null;
+	const resolved = view.resolveTarget(destination);
+	if (!resolved?.widgetName) return null;
+	return await resolved.component.loadWidget(resolved.widgetName);
 };
 
 const loadMountedCollectionOwners = async (view: Core, keys: string[]) => {
@@ -136,75 +135,69 @@ const removeDeletedEntity = (view: Core, key: string) => {
 	}
 };
 
+const getReconcileRunner = (
+	view: Core,
+): CoalescingRunner<ReconcileChange[]> => {
+	view._reconcileRunner ??= new CoalescingRunner<ReconcileChange[]>(
+		async (changes) => {
+			const fingerprint = view.elt.dataset.fingerprint || null;
+			const destinationKeys: string[] = [];
+			for (const item of changes) {
+				if (item.type === "delete") clearRecentSearchResults();
+				if (item.type === "star" || item.type === "unstar") {
+					view._applyStarState(item);
+				}
+				const destination = await loadChangeDestination(view, item.destination);
+				if (
+					destination?.key &&
+					!COLLECTION_ONLY_CHANGE_TYPES.has(item.type ?? "")
+				) {
+					destinationKeys.push(destination.key);
+				}
+			}
+			const keys = [
+				...new Set(changes.flatMap(({ key }) => (key ? [key] : []))),
+			];
+			if (keys.length) await loadMountedCollectionOwners(view, keys);
+			const deletedKeys = changes.flatMap(({ key, type }) =>
+				type === "delete" && key ? [key] : [],
+			);
+			const formKeys = [
+				...new Set([
+					...changes
+						.filter(
+							({ type }) =>
+								!FORM_ALREADY_RECONCILED_CHANGE_TYPES.has(type ?? ""),
+						)
+						.flatMap(({ key }) => (key ? [key] : [])),
+					...destinationKeys,
+				]),
+			];
+			if (formKeys.length) {
+				const watcher = await view.ensureEditWatcher();
+				await watcher?.invalidate(formKeys);
+			}
+			await view.refreshCollections(false, {
+				fingerprint,
+				beforeCommit: () => {
+					deletedKeys.forEach((key) => {
+						removeDeletedEntity(view, key);
+					});
+				},
+			});
+			await view.refreshSupplementalCollections(changes);
+		},
+		{
+			coalesce: (pending, incoming) => [...pending, ...incoming],
+		},
+	);
+	return view._reconcileRunner;
+};
+
 export const reconcileChange = (
 	view: Core,
 	change: ReconcileChange = {},
-): Promise<void> => {
-	view._pendingChanges.push({ ...change });
-	if (view._reconcilePromise) return view._reconcilePromise;
-
-	view._reconcilePromise = (async () => {
-		try {
-			do {
-				const changes = view._pendingChanges.splice(0);
-				const fingerprint = view.elt.dataset.fingerprint || null;
-				const destinationKeys: string[] = [];
-				for (const item of changes) {
-					if (item.type === "delete") clearRecentSearchResults();
-					if (item.type === "star" || item.type === "unstar") {
-						view._applyStarState(item);
-					}
-					const destination = await loadChangeDestination(
-						view,
-						item.destination,
-					);
-					if (
-						destination?.key &&
-						!COLLECTION_ONLY_CHANGE_TYPES.has(item.type ?? "")
-					) {
-						destinationKeys.push(destination.key);
-					}
-				}
-				const keys = [
-					...new Set(changes.flatMap(({ key }) => (key ? [key] : []))),
-				];
-				if (keys.length) await loadMountedCollectionOwners(view, keys);
-				const deletedKeys = changes.flatMap(({ key, type }) =>
-					type === "delete" && key ? [key] : [],
-				);
-				const formKeys = [
-					...new Set([
-						...changes
-							.filter(
-								({ type }) =>
-									!FORM_ALREADY_RECONCILED_CHANGE_TYPES.has(type ?? ""),
-							)
-							.flatMap(({ key }) => (key ? [key] : [])),
-						...destinationKeys,
-					]),
-				];
-				if (formKeys.length) {
-					const watcher = await view.ensureEditWatcher();
-					if (view.PollingCoordinator?.activePoll) watcher?.enqueue(formKeys);
-					else await watcher?.invalidate(formKeys);
-				}
-				await view.refreshCollections(false, {
-					fingerprint,
-					beforeCommit: () => {
-						deletedKeys.forEach((key) => {
-							removeDeletedEntity(view, key);
-						});
-					},
-				});
-				await view.refreshSupplementalCollections(changes);
-				for (const item of changes) await view.afterReconcileChange(item);
-			} while (view._pendingChanges.length);
-		} finally {
-			view._reconcilePromise = null;
-		}
-	})();
-	return view._reconcilePromise;
-};
+): Promise<void> => getReconcileRunner(view).run([{ ...change }]);
 
 export const collectRefreshTargets = (
 	_view: Core,
@@ -279,8 +272,14 @@ export const refreshCollectionComponents = async (
 				const result = results.get(id);
 				if (!result || result.fallback) continue;
 				try {
-					if (deferCommit && widget.prepareRefreshDelta) {
-						commits.push(await widget.prepareRefreshDelta(result));
+					if (widget.prepareRefreshDelta) {
+						const commit = await widget.prepareRefreshDelta(result);
+						if (!commit) continue;
+						if (deferCommit) {
+							commits.push(commit);
+						} else {
+							commit();
+						}
 					} else if (deferCommit) {
 						commits.push(() => {
 							const pending = widget.refreshDelta(result);

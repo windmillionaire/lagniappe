@@ -1,13 +1,11 @@
-"""Offline contracts for the hosted-E2E lifecycle and evidence bridge."""
+"""Offline contracts for the hosted-E2E lifecycle and workflow."""
 
 from copy import deepcopy
 from datetime import datetime, UTC
 import hashlib
 import json
 from pathlib import Path
-import shutil
 import subprocess
-import sys
 import time
 from types import SimpleNamespace
 from xml.etree import ElementTree
@@ -28,7 +26,6 @@ from runner.hosted_e2e import (
     evidence as result_evidence,
     execution as job_execution,
     lifecycle,
-    merge_remote_evidence,
     preflight,
     provisioning,
     require_clean_source,
@@ -37,16 +34,7 @@ from runner.hosted_e2e import (
 from runner.hosted_e2e.app_engine import _hosted_app_descriptor, _verify_soft_routing_guard
 from runner.hosted_e2e.runtime import _describe
 from runner.hosted_e2e_anchor import main as hosted_e2e_anchor
-from testing.utility.test_evidence import (
-    TEST_RUN_SCHEMA_VERSION,
-    behavior_snapshot,
-    decode_test_run_snapshots,
-    encode_test_run_snapshots,
-)
-from testing.utility import (
-    hosted_e2e_job,
-    test_evidence,
-)
+from testing.utility import hosted_e2e_job
 
 
 pytestmark = pytest.mark.tooling
@@ -386,16 +374,15 @@ def test_hosted_create_preflight_runs_before_provider_activation(monkeypatch):
     assert command_arguments[0] == ["npm", "run", "check"]
     assert command_arguments[1] == ["npm", "run", "typecheck"]
     assert command_arguments[2][1:] == ["-m", "ruff", "check", "."]
-    assert command_arguments[3][1:] == ["-m", "basedpyright", "--warnings"]
+    assert command_arguments[3][1:] == ["-m", "ty", "check"]
     assert command_arguments[4][1:] == [
         "-c", "from runner.mcp_environment import prepare_environment; prepare_environment()",
     ]
     assert command_arguments[5][1:] == [
-        "-m", "basedpyright", "--warnings", "--project", "mcp/pyrightconfig.json",
+        "-m", "ty", "check", "--project", "mcp",
     ]
     assert command_arguments[6][2:] == [
         "test",
-        "--no-test-evidence",
         "tooling",
     ]
     assert command_arguments[7][2:] == [
@@ -494,26 +481,6 @@ def test_hosted_setup_contract_rejects_stale_runtime_roles(tmp_path, monkeypatch
         provisioning._require_current_setup(infrastructure)
 
 
-def _evidence(snapshot, paths, test_name, outcome="passed"):
-    pairs, snapshots = encode_test_run_snapshots({snapshot: paths})
-    return {
-        "schema_version": TEST_RUN_SCHEMA_VERSION,
-        "kind": "test-run",
-        "provenance": {"behavior_snapshot": snapshot},
-        "exit_status": 0 if outcome == "passed" else 1,
-        "sessions": [{"snapshot": snapshot, "tests": 1}],
-        "fingerprint_pairs": pairs,
-        "snapshots": snapshots,
-        "tests": {
-            test_name: {
-                "outcome": outcome,
-                "duration": 0.1,
-                "snapshot": snapshot,
-            }
-        },
-    }
-
-
 def _write_release_build(tmp_path):
     files = {
         "build/publication.json": f"{
@@ -585,215 +552,78 @@ def _write_release_build(tmp_path):
     return metadata_path
 
 
-def _release_evidence_repository(
-    repo,
-    *,
-    exit_status=0,
-    suite="all",
-    targets=None,
-    extra_change=False,
-    hosted_overrides=None,
-):
-    _git(repo, "init")
-    _git(repo, "config", "user.name", "Hosted Release Test")
-    _git(repo, "config", "user.email", "hosted-release@example.test")
-    _write_release_build(repo)
-    source = repo / "source.py"
-    source.write_text("VALUE = 1\n", encoding="utf-8")
-    evidence_path = repo / test_evidence.LATEST_TEST_RUN
-    test_evidence.write_json(evidence_path, {})
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-m", "Base")
-    base = _git(repo, "rev-parse", "HEAD").stdout.strip()
-
-    source.write_text("VALUE = 2\n", encoding="utf-8")
-    _git(repo, "commit", "-am", "Candidate")
-    candidate = _git(repo, "rev-parse", "HEAD").stdout.strip()
-    snapshot, paths = behavior_snapshot(repo)
-    payload = _evidence(
-        snapshot,
-        paths,
-        "testing/tests_unit/test_release.py::test_release",
-    )
-    payload["exit_status"] = exit_status
-    payload["provenance"]["hosted_e2e"] = {
-        "execution": "lagniappe-e2e-release1",
-        "job": "lagniappe-e2e",
-        "service": "e2e",
-        "source": candidate,
-        "source_snapshot": snapshot,
-        "build_id": "b1234567",
-        "version": "e2e-abcdef1234567890",
-        "suite": suite,
-        **(hosted_overrides or {}),
-    }
-    if targets is not None:
-        payload["provenance"]["hosted_e2e"]["targets"] = targets
-    test_evidence.write_json(evidence_path, payload)
-    if extra_change:
-        (repo / "unexpected.txt").write_text("changed\n", encoding="utf-8")
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-m", "Evidence")
-    evidence = _git(repo, "rev-parse", "HEAD").stdout.strip()
-    return base, candidate, evidence
-
-
-def test_release_evidence_validation_requires_exact_candidate_parent_and_snapshot(
-    tmp_path,
-):
-    repo = tmp_path / "valid"
-    repo.mkdir()
-    base, candidate, evidence = _release_evidence_repository(repo)
-
-    result = hosted_e2e.validate_release_evidence(
-        candidate,
-        evidence,
-        base=base,
-        repo_root=repo,
-    )
-
-    assert result["mode"] == "continuation"
-    assert result["candidate"] == candidate
-    assert result["evidence"] == evidence
-
-    _git(repo, "switch", "--detach", base)
-    (repo / "base-moved.txt").write_text("advanced base\n", encoding="utf-8")
-    _git(repo, "add", "base-moved.txt")
-    _git(repo, "commit", "-m", "Advance base elsewhere")
-    advanced_base = _git(repo, "rev-parse", "HEAD").stdout.strip()
-    _git(repo, "switch", "--detach", evidence)
-    with pytest.raises(HostedE2EError, match="not descended"):
-        hosted_e2e.validate_release_evidence(
-            candidate,
-            evidence,
-            base=advanced_base,
-            repo_root=repo,
-        )
-
-    with pytest.raises(HostedE2EError, match="exact candidate as its only parent"):
-        hosted_e2e.validate_release_evidence(
-            base,
-            evidence,
-            base=base,
-            repo_root=repo,
-        )
-
-    source = repo / "source.py"
-    source.write_text("VALUE = 3\n", encoding="utf-8")
-    with pytest.raises(HostedE2EError, match="semantic source tree"):
-        hosted_e2e.validate_release_evidence(
-            candidate,
-            evidence,
-            base=base,
-            repo_root=repo,
-        )
-    source.write_text("VALUE = 2\n", encoding="utf-8")
-
-    (repo / "moved.txt").write_text("new head\n", encoding="utf-8")
-    _git(repo, "add", "moved.txt")
-    _git(repo, "commit", "-m", "Move branch")
-    with pytest.raises(HostedE2EError, match="checked-out release head"):
-        hosted_e2e.validate_release_evidence(
-            candidate,
-            evidence,
-            base=base,
-            repo_root=repo,
-        )
-
-    extra_repo = tmp_path / "extra"
-    extra_repo.mkdir()
-    extra_base, extra_candidate, extra_evidence = _release_evidence_repository(
-        extra_repo,
-        extra_change=True,
-    )
-    with pytest.raises(HostedE2EError, match="modify only"):
-        hosted_e2e.validate_release_evidence(
-            extra_candidate,
-            extra_evidence,
-            base=extra_base,
-            repo_root=extra_repo,
-        )
-
-
-def test_release_evidence_validation_rejects_failed_or_focused_results(tmp_path):
-    failed_repo = tmp_path / "failed"
-    failed_repo.mkdir()
-    base, candidate, evidence = _release_evidence_repository(
-        failed_repo,
-        exit_status=1,
-    )
-    with pytest.raises(HostedE2EError, match="did not pass"):
-        hosted_e2e.validate_release_evidence(
-            candidate,
-            evidence,
-            base=base,
-            repo_root=failed_repo,
-        )
-
-    focused_repo = tmp_path / "focused"
-    focused_repo.mkdir()
-    base, candidate, evidence = _release_evidence_repository(
-        focused_repo,
-        suite="focused",
-        targets=["testing/tests_e2e/test_example.py::test_example"],
-    )
-    with pytest.raises(HostedE2EError, match="complete hosted all suite"):
-        hosted_e2e.validate_release_evidence(
-            candidate,
-            evidence,
-            base=base,
-            repo_root=focused_repo,
-        )
-
-
 @pytest.mark.parametrize(
-    ("overrides", "message"),
+    ("suite", "exit_status", "targets", "publishes_latest"),
     [
-        ({"source": "a" * 40}, "exact candidate source"),
-        ({"source_snapshot": "b" * 64}, "current semantic source tree"),
-        ({"targets": []}, "complete hosted all suite"),
-        ({"build_id": "b7654321"}, "candidate frontend build ID"),
-        ({"build_id": None}, "candidate frontend build ID"),
+        ("all", 0, None, True),
+        ("all", 1, None, False),
+        ("all", 0, ["testing/tests_e2e/test_a.py::test_a"], False),
+        ("focused", 0, ["testing/tests_e2e/test_a.py::test_a"], False),
     ],
 )
-def test_release_rejects_passing_evidence_for_another_source_or_selection(
-    tmp_path, overrides, message
+def test_hosted_upload_artifacts_publishes_latest_durations_only_for_passing_all(
+    tmp_path, monkeypatch, suite, exit_status, targets, publishes_latest
 ):
-    base, candidate, evidence = _release_evidence_repository(
-        tmp_path, hosted_overrides=overrides
+    report_root = tmp_path / "reports"
+    hosted_root = report_root / "hosted-e2e"
+    hosted_root.mkdir(parents=True)
+    (hosted_root / "junit.xml").write_text("<testsuites/>\n", encoding="utf-8")
+    durations_path = hosted_root / "durations.json"
+    durations_path.write_text(
+        '{"tests_e2e/test_a.py::test_a": 4.2}\n', encoding="utf-8"
     )
-    with pytest.raises(HostedE2EError, match=message):
-        hosted_e2e.validate_release_evidence(candidate, evidence, base=base, repo_root=tmp_path)
+    monkeypatch.setenv("LAGNIAPPE_HOSTED_E2E_ARTIFACT_BUCKET", "test-artifacts")
+    monkeypatch.setattr(hosted_e2e_job, "REPOSITORY_ROOT", tmp_path)
+    monkeypatch.setattr(hosted_e2e_job, "REPORT_ROOT", report_root)
+    monkeypatch.setattr(hosted_e2e_job, "HOSTED_REPORT_ROOT", hosted_root)
+    monkeypatch.setattr(hosted_e2e_job, "DURATIONS_PATH", durations_path)
 
+    uploaded = []
 
-def test_hosted_result_stamps_remote_provenance(tmp_path, monkeypatch):
-    evidence_path = tmp_path / "latest.json"
-    test_evidence.write_json(
-        evidence_path,
-        _evidence(
-            "snapshot",
-            {"source.py": "fingerprint"},
-            "tests_e2e/test_remote.py::test_remote",
-        ),
-    )
-    monkeypatch.setattr(hosted_e2e_job, "EVIDENCE_PATH", evidence_path)
+    class FakeBlob:
+        def __init__(self, name):
+            self.name = name
+
+        def upload_from_filename(self, path):
+            uploaded.append((self.name, Path(path).read_bytes()))
+
+    class FakeBucket:
+        def blob(self, name):
+            return FakeBlob(name)
+
+    class FakeClient:
+        def __init__(self, *, project):
+            assert project == "project-1"
+
+        def bucket(self, name):
+            assert name == "test-artifacts"
+            return FakeBucket()
+
+    monkeypatch.setattr(hosted_e2e_job.storage, "Client", FakeClient)
     manifest = {
+        "schema_version": 1,
+        "kind": "hosted-e2e-result",
         "execution": "lagniappe-e2e-example",
-        "job": "lagniappe-e2e",
-        "service": "e2e",
-        "source": "a" * 40,
-        "source_snapshot": "b" * 64,
-        "build_id": "b1234567",
-        "version": "e2e-abcdef1234567890",
-        "suite": "all",
-        "suite_started_at": "2026-08-20T01:00:00+00:00",
-        "suite_finished_at": "2026-08-20T01:30:00+00:00",
+        "project": "project-1",
+        "suite": suite,
+        "exit_status": exit_status,
     }
+    if targets is not None:
+        manifest["targets"] = targets
 
-    hosted_e2e_job._stamp_evidence(manifest)
+    hosted_e2e_job._upload_artifacts(manifest)
 
-    evidence = test_evidence.load_json(evidence_path)
-    assert evidence["provenance"]["hosted_e2e"] == manifest
+    names = [name for name, _content in uploaded]
+    assert names[:4] == [
+        "executions/lagniappe-e2e-example/junit.xml",
+        "executions/lagniappe-e2e-example/reports.tar.gz",
+        "executions/lagniappe-e2e-example/durations.json",
+        "executions/lagniappe-e2e-example/manifest.json",
+    ]
+    if publishes_latest:
+        assert names == [*names[:4], hosted_e2e_job.LATEST_DURATIONS_BLOB]
+    else:
+        assert hosted_e2e_job.LATEST_DURATIONS_BLOB not in names
 
 
 def test_hosted_manifest_records_exact_suite_window(monkeypatch):
@@ -803,7 +633,6 @@ def test_hosted_manifest_records_exact_suite_window(monkeypatch):
         "LAGNIAPPE_HOSTED_E2E_SERVICE": "e2e",
         "LAGNIAPPE_HOSTED_E2E_VERSION": "e2e-abcdef1234567890",
         "LAGNIAPPE_HOSTED_E2E_SOURCE": "a" * 40,
-        "LAGNIAPPE_HOSTED_E2E_SOURCE_SNAPSHOT": "b" * 64,
         "LAGNIAPPE_HOSTED_E2E_BUILD_ID": "b1234567",
         "LAGNIAPPE_HOSTED_E2E_JOB": "lagniappe-e2e",
     }
@@ -931,21 +760,19 @@ def test_hosted_container_runs_complete_or_nodeids_and_records_scope(
         "LAGNIAPPE_HOSTED_E2E_SERVICE": "e2e",
         "LAGNIAPPE_HOSTED_E2E_VERSION": "e2e-abcdef1234567890",
         "LAGNIAPPE_HOSTED_E2E_SOURCE": "a" * 40,
-        "LAGNIAPPE_HOSTED_E2E_SOURCE_SNAPSHOT": "b" * 64,
         "LAGNIAPPE_HOSTED_E2E_BUILD_ID": "b1234567",
         "LAGNIAPPE_HOSTED_E2E_ARTIFACT_BUCKET": "test-artifacts",
     }
     for name, value in environment.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(hosted_e2e_job, "HOSTED_REPORT_ROOT", tmp_path)
-    commands, stamped, uploaded = [], [], []
+    commands, uploaded = [], []
     monkeypatch.setattr(
         hosted_e2e_job.subprocess,
         "run",
         lambda command, **kwargs: commands.append((command, kwargs))
         or subprocess.CompletedProcess(command, returncode=1),
     )
-    monkeypatch.setattr(hosted_e2e_job, "_stamp_evidence", stamped.append)
     monkeypatch.setattr(hosted_e2e_job, "_upload_artifacts", uploaded.append)
     complete_phases = []
     monkeypatch.setattr(hosted_e2e_job, "_run_complete_suites",
@@ -972,7 +799,6 @@ def test_hosted_container_runs_complete_or_nodeids_and_records_scope(
     else:
         assert complete_phases == ["standard"]
         assert commands == []
-    assert stamped == uploaded
     assert uploaded[0]["suite"] == ("e2e" if full_e2e else "focused" if focused else "all")
     assert uploaded[0].get("targets", []) == (selection if focused else [])
     assert uploaded[0]["exit_status"] == 1
@@ -989,31 +815,24 @@ def test_hosted_container_runs_complete_or_nodeids_and_records_scope(
 
 @pytest.mark.parametrize("statuses", [(0, 0), (1, 0), (0, 1)])
 def test_hosted_complete_run_merges_all_phases_without_hiding_failure(tmp_path, monkeypatch, statuses):
-    from testing.utility.evidence_results import _write_manifest
-
     report_root = tmp_path / "reports/hosted-e2e"
     report_root.mkdir(parents=True)
-    evidence = tmp_path / "testing/evidence/latest.json"
-    evidence.parent.mkdir(parents=True)
-    evidence.write_text('{"kind":"test-run","tests":{"stale":{"outcome":"passed"}}}')
+    durations_path = report_root / "durations.json"
+    durations_path.write_text('{"stale": 1.0}', encoding="utf-8")
     monkeypatch.setattr(hosted_e2e_job, "REPOSITORY_ROOT", tmp_path)
     monkeypatch.setattr(hosted_e2e_job, "HOSTED_REPORT_ROOT", report_root)
-    monkeypatch.setattr(hosted_e2e_job, "EVIDENCE_PATH", evidence)
+    monkeypatch.setattr(hosted_e2e_job, "DURATIONS_PATH", durations_path)
     targets = ["tests_unit/test_support.py::test_support", "tests_e2e/test_browser.py::test_browser"]
-    for target in targets:
-        path = tmp_path / "testing" / target.split("::")[0]
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"def {target.split('::')[1]}():\n    pass\n")
     commands = []
+    envs = []
 
     def run(command, **kwargs):
         index = len(commands)
         if index == 0:
-            assert not evidence.exists()
+            assert not durations_path.exists()
         commands.append(command)
+        envs.append(kwargs.get("env"))
         nodeid = targets[index]
-        outcome = "failed" if statuses[index] else "passed"
-        _write_manifest(tmp_path, command, {nodeid: {"outcome": outcome, "duration": 1}}, statuses[index])
         suite = ElementTree.Element("testsuite", name=("support", "e2e")[index])
         case = ElementTree.SubElement(suite, "testcase", name=nodeid)
         if statuses[index]:
@@ -1026,13 +845,8 @@ def test_hosted_complete_run_merges_all_phases_without_hiding_failure(tmp_path, 
     assert hosted_e2e_job._run_complete_suites("standard") == int(any(statuses))
     assert commands[0][4:-1] == ["unit", "http", "js", "tooling", "-m", "not unfinished"]
     assert commands[1][3:-1] == ["--parallel"]
-    merged = json.loads(evidence.read_text())
-    assert set(merged["tests"]) == set(targets)
-    assert merged["exit_status"] == int(any(statuses))
-    assert merged["sessions"][0]["tests"] == 2
-    assert merged["sessions"][0]["exit_status"] == int(any(statuses))
-    assert [merged["tests"][target]["outcome"] for target in targets] == [
-        "failed" if status else "passed" for status in statuses]
+    assert envs[0] is None
+    assert envs[1]["LAGNIAPPE_E2E_DURATIONS_OUTPUT"] == str(durations_path)
     junit = ElementTree.parse(report_root / "junit.xml")
     assert len(junit.findall(".//testcase")) == 2
     assert len(junit.findall(".//failure")) == sum(bool(status) for status in statuses)
@@ -1076,7 +890,7 @@ def test_hosted_execute_dispatches_validated_focused_targets(monkeypatch, pilot)
     )
 
     options = {"experiments": True} if pilot else {"targets": [target, second_target]}
-    result = hosted_e2e.execute(**options, import_results=False)
+    result = hosted_e2e.execute(**options, download_results=False)
 
     assert result == {
         "execution": "lagniappe-e2e-focus1",
@@ -1140,7 +954,7 @@ def test_hosted_execute_recovers_failed_execution_name_from_gcloud_stderr(
         ),
     )
 
-    result = hosted_e2e.execute(import_results=False)
+    result = hosted_e2e.execute(download_results=False)
 
     assert result == {
         "execution": "lagniappe-e2e-failed1",
@@ -1297,7 +1111,7 @@ def test_hosted_execute_summary_reports_unique_junit_failures(tmp_path):
     assert str(destination.resolve()) in summary
 
 
-def test_hosted_execute_command_defaults_to_all_and_imports(
+def test_hosted_execute_command_defaults_to_all_and_downloads(
     monkeypatch,
     capsys,
 ):
@@ -1316,10 +1130,10 @@ def test_hosted_execute_command_defaults_to_all_and_imports(
     )
 
     assert hosted_e2e.run_hosted_e2e_command(["execute"]) == 0
-    assert hosted_e2e.run_hosted_e2e_command(["execute", "--no-import-results"]) == 0
+    assert hosted_e2e.run_hosted_e2e_command(["execute", "--no-download-results"]) == 0
     assert calls == [
-        {"targets": (), "import_results": True},
-        {"targets": (), "import_results": False},
+        {"targets": (), "download_results": True},
+        {"targets": (), "download_results": False},
     ]
     output = capsys.readouterr().out
     assert output.count("Hosted E2E PASSED") == 2
@@ -1353,53 +1167,21 @@ def test_hosted_create_command_routes_preflight_base(monkeypatch, capsys):
     assert calls[-1] == {"base_ref": None, "experiments_workers": 3}
 
 
-def test_hosted_release_evidence_command_routes_validation(monkeypatch, capsys):
-    candidate = "a" * 40
-    evidence = "b" * 40
-    base = "c" * 40
-    calls = []
-    monkeypatch.setattr(
-        cli,
-        "validate_release_evidence",
-        lambda *arguments, **options: (
-            calls.append((arguments, options))
-            or {
-                "base": base,
-                "candidate": candidate,
-                "evidence": evidence,
-                "mode": "continuation",
-            }
-        ),
-    )
-
-    assert (
-        hosted_e2e.run_hosted_e2e_command(
-            [
-                "validate-release-evidence",
-                "--base",
-                base,
-                "--candidate",
-                candidate,
-                "--evidence",
-                evidence,
-            ]
-        )
-        == 0
-    )
-
-    assert calls == [((candidate, evidence), {"base": base})]
-    assert json.loads(capsys.readouterr().out)["mode"] == "continuation"
-
-
 def test_hosted_results_can_skip_large_report_archive(tmp_path, monkeypatch, capsys):
     execution = "lagniappe-e2e-result1"
     requested = []
     files = {
         "manifest.json": json.dumps(
-            {"execution": execution, "exit_status": 0, "suite": "all"}
+            {
+                "schema_version": 1,
+                "kind": "hosted-e2e-result",
+                "execution": execution,
+                "exit_status": 0,
+                "suite": "all",
+            }
         ).encode(),
-        "evidence.json": b"{}\n",
         "junit.xml": b"<testsuites/>\n",
+        "durations.json": b'{"tests_e2e/test_a.py::test_a": 4.2}\n',
         "reports.tar.gz": b"large report archive",
     }
 
@@ -1429,19 +1211,22 @@ def test_hosted_results_can_skip_large_report_archive(tmp_path, monkeypatch, cap
 
     monkeypatch.setattr(result_evidence, "_activate", lambda **_options: None)
     monkeypatch.setattr(result_evidence, "_infrastructure", _infrastructure)
+    monkeypatch.setattr(result_evidence, "APP_DIR", tmp_path)
     monkeypatch.setattr(runtime, "STATE_ROOT", tmp_path)
     monkeypatch.setattr(runtime, "STATE_PATH", tmp_path / "state.json")
     monkeypatch.setattr("google.cloud.storage.Client", Client)
 
     manifest = hosted_e2e.results(
         execution=execution,
-        merge=False,
         include_report_archive=False,
     )
 
     assert manifest["suite"] == "all"
-    assert requested == ["manifest.json", "evidence.json", "junit.xml"]
+    assert requested == ["manifest.json", "junit.xml", "durations.json"]
     assert not (tmp_path / "results" / execution / "reports.tar.gz").exists()
+    assert json.loads((tmp_path / "reports/e2e-durations.json").read_text()) == {
+        "tests_e2e/test_a.py::test_a": 4.2,
+    }
     output = capsys.readouterr().out
     assert str(tmp_path / "results" / execution) in output
     assert "downloading manifest.json" in output
@@ -1622,250 +1407,6 @@ def test_hosted_teardown_removes_resources_and_results_without_redis(
     )
 
 
-def test_remote_evidence_merges_tests_and_snapshot_provenance():
-    local = _evidence(
-        "local-snapshot",
-        {"source/local.py": "local-fingerprint"},
-        "tests_unit/test_local.py::test_local",
-    )
-    remote = _evidence(
-        "remote-snapshot",
-        {"source/remote.py": "remote-fingerprint"},
-        "tests_e2e/test_remote.py::test_remote",
-    )
-
-    merged = merge_remote_evidence(local, remote)
-
-    assert set(merged["tests"]) == {
-        "tests_unit/test_local.py::test_local",
-        "tests_e2e/test_remote.py::test_remote",
-    }
-    assert decode_test_run_snapshots(merged) == {
-        "local-snapshot": {"source/local.py": "local-fingerprint"},
-        "remote-snapshot": {"source/remote.py": "remote-fingerprint"},
-    }
-    assert merged["sessions"] == [
-        {"snapshot": "local-snapshot", "tests": 1},
-        {"snapshot": "remote-snapshot", "tests": 1},
-    ]
-
-
-def test_test_evidence_import_does_not_require_playwright():
-    script = """
-import builtins
-
-real_import = builtins.__import__
-
-def guarded_import(name, *args, **kwargs):
-    if name == "playwright" or name.startswith("playwright."):
-        raise ModuleNotFoundError("playwright is intentionally unavailable")
-    return real_import(name, *args, **kwargs)
-
-builtins.__import__ = guarded_import
-from testing.utility.test_evidence import TEST_RUN_SCHEMA_VERSION
-print(TEST_RUN_SCHEMA_VERSION)
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", script],
-        cwd=APP_DIR,
-        capture_output=True,
-        text=True,
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == str(TEST_RUN_SCHEMA_VERSION)
-
-
-def test_hosted_result_directory_import_requires_the_exact_source(
-    tmp_path,
-    monkeypatch,
-):
-    checkout = tmp_path / "checkout"
-    checkout.mkdir()
-    _git(checkout, "init")
-    (checkout / "source.py").write_text("VALUE = 1\n", encoding="utf-8")
-    _write_release_build(checkout)
-    _git(checkout, "add", ".")
-    _git(checkout, "config", "user.name", "Test")
-    _git(checkout, "config", "user.email", "ci@example.test")
-    _git(checkout, "commit", "-m", "Candidate")
-    source = _git(checkout, "rev-parse", "HEAD").stdout.strip()
-    snapshot, paths = behavior_snapshot(checkout)
-    result_dir = tmp_path / "result"
-    result_dir.mkdir(parents=True)
-    manifest = {
-        "schema_version": 1,
-        "kind": "hosted-e2e-result",
-        "execution": "lagniappe-e2e-result1",
-        "exit_status": 1,
-        "source": source,
-        "source_snapshot": snapshot,
-        "build_id": "b1234567",
-        "suite": "all",
-    }
-    test_evidence.write_json(result_dir / "manifest.json", manifest)
-    remote = _evidence(snapshot, paths, "tests_e2e/test_remote.py::test_remote", outcome="failed")
-    remote["provenance"]["hosted_e2e"] = {
-        key: manifest[key] for key in ("execution", "source", "source_snapshot", "suite", "build_id")
-    }
-    test_evidence.write_json(result_dir / "evidence.json", remote)
-    # The protected workflow imports its downloaded bundle with only PyYAML installed.
-    packages = tmp_path / "packages"
-    shutil.copytree(Path(yaml.__file__).parent, packages / "yaml")
-    monkeypatch.setenv("PYTHONPATH", str(packages))
-    monkeypatch.setenv("LAGNIAPPE_CONFIG_ROOT", str(checkout))
-    command = [
-        sys.executable, "-S", APP_DIR / "run.py",
-        "hosted-e2e", "import-results",
-        "--directory", result_dir,
-        "--execution", manifest["execution"],
-    ]
-    result = subprocess.run(command, cwd=checkout, capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr or result.stdout
-    assert json.loads(result.stdout) == manifest
-    evidence = test_evidence.load_json(
-        checkout / test_evidence.LATEST_TEST_RUN
-    )
-    assert (
-        evidence["tests"]["tests_e2e/test_remote.py::test_remote"]["outcome"]
-        == "failed"
-    )
-
-    manifest["build_id"] = "b7654321"
-    remote["provenance"]["hosted_e2e"]["build_id"] = manifest["build_id"]
-    test_evidence.write_json(result_dir / "manifest.json", manifest)
-    test_evidence.write_json(result_dir / "evidence.json", remote)
-    result = subprocess.run(command, cwd=checkout, capture_output=True, text=True)
-    assert result.returncode != 0
-    assert "does not match the committed frontend build" in result.stderr + result.stdout
-    assert test_evidence.load_json(checkout / test_evidence.LATEST_TEST_RUN) == evidence
-
-    manifest["source"] = "b" * 40
-    test_evidence.write_json(result_dir / "manifest.json", manifest)
-    result = subprocess.run(command, cwd=checkout, capture_output=True, text=True)
-    assert result.returncode == 2
-    assert "source does not match" in result.stdout
-    assert test_evidence.load_json(checkout / test_evidence.LATEST_TEST_RUN) == evidence
-
-
-@pytest.mark.parametrize("suite,status,remote_status,targets", [
-    ("all", 0, 0, False),
-    ("all", 1, 1, False),
-    ("focused", 0, 0, True),
-    ("full", 0, 0, False),
-    ("all", 0, 0, True),
-])
-def test_hosted_complete_import_replaces_retired_parameter_results(
-    tmp_path, monkeypatch, suite, status, remote_status, targets,
-):
-    source = "a" * 40
-    (tmp_path / "source.py").write_text("VALUE = 1\n", encoding="utf-8")
-    snapshot, paths = behavior_snapshot(tmp_path)
-    evidence_path = tmp_path / test_evidence.LATEST_TEST_RUN
-    bare = "tests_e2e/test_live.py::test_provider"
-    local = _evidence("old", {"source.py": "old"}, bare, outcome="failed")
-    local["tests"][f"{bare}[removed]"] = dict(local["tests"][bare])
-    local["tests"]["tests_unit/test_other.py::test_other"] = dict(local["tests"][bare])
-    test_evidence.write_json(evidence_path, local)
-    remote = _evidence(snapshot, paths, f"{bare}[live]")
-    remote["exit_status"] = remote_status
-    remote["tests"][f"{bare}[quota-fallback]"] = dict(remote["tests"][f"{bare}[live]"])
-    manifest = {
-        "schema_version": 1, "kind": "hosted-e2e-result",
-        "execution": "lagniappe-e2e-result1", "source": source,
-        "source_snapshot": snapshot, "build_id": "b1234567", "suite": suite, "exit_status": status,
-    }
-    if targets:
-        manifest["targets"] = [bare]
-    remote["provenance"]["hosted_e2e"] = {
-        key: manifest[key]
-        for key in ("execution", "source", "source_snapshot", "suite", "build_id", "targets")
-        if key in manifest
-    }
-    result_dir = tmp_path / "reports/result"
-    test_evidence.write_json(result_dir / "manifest.json", manifest)
-    test_evidence.write_json(result_dir / "evidence.json", remote)
-    monkeypatch.setattr(result_evidence, "APP_DIR", tmp_path)
-    monkeypatch.setattr(
-        result_evidence, "_git",
-        lambda *_args, **_kwargs: subprocess.CompletedProcess(["git"], 0, stdout=source, stderr=""),
-    )
-
-    monkeypatch.setattr(result_evidence, "_committed_build_id", lambda *_: "b1234567")
-    hosted_e2e.import_result_directory(result_dir)
-
-    merged = test_evidence.load_json(evidence_path)
-    complete = suite == "all" and not status and not remote_status and not targets
-    expected = set(remote["tests"]) if complete else set(local["tests"]) | set(remote["tests"])
-    assert set(merged["tests"]) == expected
-    assert ("old" in decode_test_run_snapshots(merged)) is not complete
-    if not complete:
-        assert merged["tests"][bare]["outcome"] == "failed"
-        assert merged["tests"]["tests_unit/test_other.py::test_other"]["outcome"] == "failed"
-    assert merged["provenance"] == remote["provenance"]
-
-
-@pytest.mark.parametrize(("field", "value"), [
-    ("exit_status", None), ("exit_status", False), ("exit_status", "0"), ("exit_status", 1),
-    ("source", "b" * 40), ("source_snapshot", "other"), ("execution", "lagniappe-e2e-other"),
-    ("suite", "focused"), ("targets", []), ("build_id", "b7654321"), ("build_id", None),
-])
-def test_hosted_import_rejects_inconsistent_evidence_without_overwriting(
-    tmp_path, monkeypatch, field, value,
-):
-    source = "a" * 40
-    snapshot, paths = behavior_snapshot(tmp_path)
-    identity = {
-        "execution": "lagniappe-e2e-result1",
-        "source": source,
-        "source_snapshot": snapshot,
-        "build_id": "b1234567",
-        "suite": "all",
-    }
-    directory = tmp_path / "reports" / "result"
-    manifest = {**identity, "schema_version": 1, "kind": "hosted-e2e-result", "exit_status": 0}
-    remote = _evidence(snapshot, paths, "tests_e2e/test_remote.py::test_remote")
-    remote["provenance"]["hosted_e2e"] = dict(identity)
-    if field == "exit_status":
-        remote[field] = value
-    else:
-        remote["provenance"]["hosted_e2e"][field] = value
-    test_evidence.write_json(directory / "manifest.json", manifest)
-    test_evidence.write_json(directory / "evidence.json", remote)
-    evidence_path = tmp_path / test_evidence.LATEST_TEST_RUN
-    test_evidence.write_json(evidence_path, {"previous": True})
-    monkeypatch.setattr(result_evidence, "APP_DIR", tmp_path)
-    monkeypatch.setattr(result_evidence, "_git", lambda *_: subprocess.CompletedProcess([], 0, stdout=source))
-    with pytest.raises(HostedE2EError, match="exit status|provenance"):
-        hosted_e2e.import_result_directory(directory)
-    assert test_evidence.load_json(evidence_path) == {"previous": True}
-
-
-def test_remote_evidence_with_missing_status_cannot_be_merged_as_passing():
-    remote = _evidence("remote", {"source.py": "fp"}, "tests_e2e/test_remote.py::test_remote")
-    del remote["exit_status"]
-    with pytest.raises(HostedE2EError, match="exit status"):
-        merge_remote_evidence(None, remote)
-
-
-def test_source_archive_snapshot_falls_back_when_git_is_not_installed(
-    tmp_path,
-    monkeypatch,
-):
-    source = tmp_path / "source.py"
-    source.write_text("VALUE = 1\n", encoding="utf-8")
-
-    def missing_git(*_arguments, **_options):
-        raise FileNotFoundError("git is not installed")
-
-    monkeypatch.setattr(test_evidence.subprocess, "run", missing_git)
-
-    snapshot, paths = behavior_snapshot(tmp_path)
-
-    assert len(snapshot) == 64
-    assert paths == {"source.py": test_evidence.behavior_file_fingerprint(source)}
-
-
 def test_hosted_image_upload_boundary_excludes_local_credentials_and_results():
     all_lines = {
         line.strip()
@@ -1889,7 +1430,6 @@ def test_hosted_image_upload_boundary_excludes_local_credentials_and_results():
         "/testing/fixtures/offline-runtime/config/files/*",
         "!/testing/fixtures/offline-runtime/config/files/lagniappe_settings.yaml",
         "reports/",
-        "testing/evidence/",
         "venv/",
         "*credentials*.json",
         "*service-account*.json",
@@ -1945,38 +1485,32 @@ def test_hosted_anchor_declares_its_upload_boundary():
     )
 
 
-def test_hosted_workflow_consolidates_candidate_and_continuation_validation():
-    """One workflow owns hosted candidates and the current-head release gate."""
+def test_hosted_workflow_runs_single_linear_release_pipeline():
+    """One linear workflow owns hosted E2E, quality checks, and attestation without bot commits."""
     workflow_path = APP_DIR / ".github/workflows/hosted-e2e.yml"
     workflow_text = workflow_path.read_text(encoding="utf-8")
     workflow = yaml.load(workflow_text, Loader=yaml.BaseLoader)
 
     assert workflow["on"]["pull_request"] == {
         "branches": ["main"],
-        "types": ["opened", "reopened"],
+        "types": ["opened", "reopened", "ready_for_review"],
     }
-    assert workflow["on"]["push"] == {
-        "branches": ["next/**", "hotfix/**"],
-    }
+    assert "push" not in workflow["on"]
+    assert "synchronize" not in workflow["on"]["pull_request"]["types"]
     dispatch = workflow["on"]["workflow_dispatch"]["inputs"]
-    assert dispatch["mode"]["options"] == ["manual", "continuation"]
-    assert "suite" not in dispatch
+    assert dispatch["mode"]["options"] == ["release", "manual"]
+    assert set(dispatch) == {"mode"}
     assert "suite" not in workflow["jobs"]["request"]["outputs"]
     assert "--suite" not in workflow_text
     assert "--args=" in workflow_text
     assert "E2E_SUITE" not in workflow_text
-    assert {"pull_request", "candidate_sha", "evidence_sha"} <= set(dispatch)
     request = workflow["jobs"]["request"]
     execute = workflow["jobs"]["execute"]
     quality = workflow["jobs"]["quality"]
     attest = workflow["jobs"]["attest"]
     assert workflow["permissions"] == {}
     assert request["permissions"] == {"pull-requests": "read"}
-    assert execute["permissions"] == {
-        "contents": "write",
-        "actions": "write",
-        "id-token": "write",
-    }
+    assert execute["permissions"] == {"id-token": "write"}
     assert quality["permissions"] == {
         "contents": "read",
         "pull-requests": "read",
@@ -1987,20 +1521,18 @@ def test_hosted_workflow_consolidates_candidate_and_continuation_validation():
     assert "needs.request.outputs.execute == 'true'" in execute["if"]
     assert execute["environment"] == "hosted-e2e"
     assert "environment" not in quality
-    assert "Source quality and traceability" in quality["name"]
+    assert quality["name"] == "Source quality and traceability"
     assert quality["needs"] == ["request", "execute"]
-    assert "github.event_name == 'push'" in quality["if"]
-    assert "needs.request.outputs.execute == 'true'" in quality["if"]
-    assert "evidence_changed != 'true'" in quality["if"]
-    assert "inputs.mode == 'continuation'" in quality["if"]
-    assert attest["needs"] == ["quality"]
+    assert "needs.request.outputs.release_pr == 'true'" in quality["if"]
+    assert "needs.execute.result == 'success'" in quality["if"]
+    assert attest["needs"] == ["request", "execute", "quality"]
+    assert "needs.request.outputs.release_pr == 'true'" in attest["if"]
+    assert "needs.execute.result == 'success'" in attest["if"]
     assert "needs.quality.result == 'success'" in attest["if"]
-    assert "ref: ${{ needs.request.outputs.candidate_sha }}" in workflow_text
-    assert "ref: ${{ steps.context.outputs.evidence_sha }}" in workflow_text
+    assert "PR_DRAFT" in workflow_text
     assert "PR_HEAD_SHA" in workflow_text
     assert "next/*|hotfix/*" in workflow_text
     assert '"head=$owner:$branch"' in workflow_text
-    assert "synchronize" not in workflow["on"]["pull_request"]["types"]
     assert "google-github-actions/auth" in workflow_text
     assert "gcloud run jobs describe" in workflow_text
     assert "gcloud run jobs execute" in workflow_text
@@ -2008,21 +1540,23 @@ def test_hosted_workflow_consolidates_candidate_and_continuation_validation():
     assert "--wait" not in workflow_text
     assert "gcloud storage cp" in workflow_text
     assert "attempt<=720" in workflow_text
-    assert "hosted-e2e import-results" in workflow_text
-    assert '--execution "$EXECUTION"' in workflow_text
     assert 'rm -f -- "$credentials_file"' in workflow_text
-    assert "statuses/$EVIDENCE_SHA" in workflow_text
-    assert "EVIDENCE_SHA: ${{ needs.quality.outputs.evidence_sha }}" in workflow_text
+    assert "statuses/$CANDIDATE_SHA" in workflow_text
+    assert "git commit" not in workflow_text
+    assert "git push" not in workflow_text
+    assert "continuation" not in workflow_text
+    assert "import-results" not in workflow_text
+    assert "validate-release-evidence" not in workflow_text
 
     quality_text = "\n".join(step.get("run", "") for step in quality["steps"])
     assert "gh api" in quality_text
-    assert "validate-release-evidence" in quality_text
+    assert "_committed_build_id" in quality_text
+    assert "merge-base --is-ancestor" in quality_text
     assert "npm run check" in quality_text
     assert "npm run typecheck" in quality_text
     assert "ruff check ." in quality_text
-    assert "basedpyright --warnings" in quality_text
-    assert "--project pyrightconfig.json" in quality_text
-    assert "--project mcp/pyrightconfig.json" in quality_text
+    assert "ty check" in quality_text
+    assert "ty check --project mcp" in quality_text
     for pathspec in ("config/*.py", "installer/*.py", "lagniappe/*.py", "runner/*.py", "main.py", "run.py", "mcp/src/*.py"):
         assert pathspec in quality_text
     for command in ("template-contracts", "style-contracts", "mutation-contracts"):
@@ -2031,49 +1565,6 @@ def test_hosted_workflow_consolidates_candidate_and_continuation_validation():
     assert "release-check --base" in quality_text
     assert "gcloud" not in quality_text
     assert "run.py test" not in quality_text
-
-
-
-def test_hosted_workflow_retains_results_before_reporting_and_guards_movement():
-    """Failed evidence is returned before red, without overwriting a moved ref."""
-    workflow_path = APP_DIR / ".github/workflows/hosted-e2e.yml"
-    workflow_text = workflow_path.read_text(encoding="utf-8")
-    workflow = yaml.load(workflow_text, Loader=yaml.BaseLoader)
-    steps = workflow["jobs"]["execute"]["steps"]
-    positions = {step["name"]: index for index, step in enumerate(steps)}
-
-    assert (
-        positions["Merge hosted evidence"]
-        < positions["Commit evidence to the tested branch"]
-    )
-    assert (
-        positions["Commit evidence to the tested branch"]
-        < positions["Dispatch validation on the evidence child"]
-    )
-    assert (
-        positions["Dispatch validation on the evidence child"]
-        < positions["Report the hosted suite result"]
-    )
-    report = steps[positions["Report the hosted suite result"]]
-    assert "always()" in report["if"]
-    assert "manifest.json" in report["run"]
-    assert "gh workflow run hosted-e2e.yml" in workflow_text
-    assert "-f mode=continuation" in workflow_text
-    assert 'remote_head="$(git rev-parse FETCH_HEAD)"' in workflow_text
-    assert '"$remote_head" != "$EXPECTED_SOURCE"' in workflow_text
-    assert '"$remote_head" != "$EVIDENCE_SHA"' in workflow_text
-    assert 'git commit -am "Updated hosted test evidence"' in workflow_text
-    assert 'git push origin "HEAD:refs/heads/$BRANCH"' in workflow_text
-    assert "git push --force" not in workflow_text
-    assert '"$head_sha" != "$DISPATCH_EVIDENCE"' in workflow_text
-    assert (
-        "github.event_name != 'workflow_dispatch'"
-        in steps[positions["Merge hosted evidence"]]["if"]
-    )
-    assert (
-        "github.event_name != 'workflow_dispatch'"
-        in steps[positions["Commit evidence to the tested branch"]]["if"]
-    )
 
 
 def test_ci_invoker_can_only_read_the_result_bucket(monkeypatch):
@@ -2210,12 +1701,11 @@ def test_runner_image_uses_the_exported_commit(tmp_path, monkeypatch, cloud_oper
     (container_root / "cloudbuild.yaml").write_text("steps: []\n", encoding="utf-8")
     (container_root / "gcloudignore").write_text("config/files/\n", encoding="utf-8")
     calls = []
-    evidence = tmp_path / "testing/evidence/latest.json"
-    evidence.parent.mkdir(parents=True)
-    evidence.write_text(json.dumps({"tests": {
-        "tests_e2e/test_sample.py::test_pass": {"outcome": "passed", "duration": 12.5},
-        "tests_e2e/test_sample.py::test_fail": {"outcome": "failed", "duration": 30},
-    }}))
+    monkeypatch.setattr(
+        candidate_runner,
+        "_hosted_duration_estimates",
+        lambda _infrastructure, **_options: {"tests_e2e/test_sample.py::test_pass": 12.5},
+    )
     cloud_build_id = "12345678-1234-1234-1234-123456789abc"
 
     def gcloud(*arguments, **options):
@@ -2265,6 +1755,50 @@ def test_runner_image_uses_the_exported_commit(tmp_path, monkeypatch, cloud_oper
     assert (container_root / hosted_e2e.RUNNER_GCLOUDIGNORE_COPY).read_text(
         encoding="utf-8"
     ) == (tmp_path / ".gcloudignore").read_text(encoding="utf-8")
+
+
+def test_hosted_duration_estimates_prefers_gcs_latest_and_falls_back_locally(
+    tmp_path, monkeypatch
+):
+    monkeypatch.delenv("LAGNIAPPE_E2E_DURATIONS", raising=False)
+    local_file = tmp_path / "reports/e2e-durations.json"
+    local_file.parent.mkdir(parents=True)
+    local_file.write_text('{"tests_e2e/test_local.py::test_a": 2.5}\n', encoding="utf-8")
+
+    gcs_payload = '{"tests_e2e/test_gcs.py::test_b": 9.1, "tests_unit/test_x.py::test_x": 1.0}'
+    present = {"value": True}
+
+    class FakeBlob:
+        def __init__(self, name):
+            assert name == candidate_runner.LATEST_DURATIONS_BLOB
+
+        def exists(self, *, client):
+            return present["value"]
+
+        def download_as_text(self, *, encoding="utf-8"):
+            return gcs_payload
+
+    class FakeBucket:
+        def blob(self, name):
+            return FakeBlob(name)
+
+    class FakeClient:
+        def __init__(self, *, project):
+            assert project == "project-1"
+
+        def bucket(self, name):
+            assert name == "lagniappe-e2e-artifacts-example"
+            return FakeBucket()
+
+    monkeypatch.setattr("google.cloud.storage.Client", FakeClient)
+    assert candidate_runner._hosted_duration_estimates(
+        _infrastructure(), repo_root=tmp_path
+    ) == {"tests_e2e/test_gcs.py::test_b": 9.1}
+
+    present["value"] = False
+    assert candidate_runner._hosted_duration_estimates(
+        _infrastructure(), repo_root=tmp_path
+    ) == {"tests_e2e/test_local.py::test_a": 2.5}
 
 
 @pytest.mark.parametrize("metadata", [
@@ -2344,7 +1878,6 @@ def test_runner_image_build_waits_for_recorded_cloud_build(monkeypatch):
 def test_hosted_create_resumes_only_the_same_committed_lifecycle(monkeypatch):
     infrastructure = _infrastructure()
     source = "a" * 40
-    snapshot = "b" * 64
     version = "e2e-abcdef1234567890"
     base_url = "https://version.example.test"
     state = {
@@ -2358,7 +1891,6 @@ def test_hosted_create_resumes_only_the_same_committed_lifecycle(monkeypatch):
         "version": version,
         "base_url": base_url,
         "source": source,
-        "source_snapshot": snapshot,
         "build_id": "b1234567",
         "image": f"{infrastructure.image_base}:{source}",
         "cloud_build_id": "12345678-1234-1234-1234-123456789abc",
@@ -2374,7 +1906,6 @@ def test_hosted_create_resumes_only_the_same_committed_lifecycle(monkeypatch):
         state,
         infrastructure,
         source=source,
-        source_snapshot=snapshot,
         build_id="b1234567",
     )
 
@@ -2382,7 +1913,7 @@ def test_hosted_create_resumes_only_the_same_committed_lifecycle(monkeypatch):
     assert resumed is not state
     with pytest.raises(HostedE2EError, match="different worker capacity"):
         candidate_runner._resumable_create_state(
-            state, infrastructure, source=source, source_snapshot=snapshot,
+            state, infrastructure, source=source,
             build_id="b1234567", experiments_workers=3,
         )
 
@@ -2392,7 +1923,6 @@ def test_hosted_create_resumes_only_the_same_committed_lifecycle(monkeypatch):
             mismatched,
             infrastructure,
             source=source,
-            source_snapshot=snapshot,
             build_id="b1234567",
         )
     with pytest.raises(HostedE2EError, match="has not been torn down"):
@@ -2400,7 +1930,6 @@ def test_hosted_create_resumes_only_the_same_committed_lifecycle(monkeypatch):
             dict(state, status="ready"),
             infrastructure,
             source=source,
-            source_snapshot=snapshot,
             build_id="b1234567",
         )
     missing_build_id = dict(state, image_ready=True)
@@ -2410,7 +1939,6 @@ def test_hosted_create_resumes_only_the_same_committed_lifecycle(monkeypatch):
             missing_build_id,
             infrastructure,
             source=source,
-            source_snapshot=snapshot,
             build_id="b1234567",
         )
 
@@ -2420,13 +1948,11 @@ def test_hosted_app_resume_requires_exact_deployment_metadata(monkeypatch):
     state = {
         "version": "e2e-abcdef1234567890",
         "source": "a" * 40,
-        "source_snapshot": "b" * 64,
         "build_id": "b1234567",
     }
     variables = {
         "LAGNIAPPE_HOSTED_E2E_VERSION": state["version"],
         "LAGNIAPPE_HOSTED_E2E_SOURCE": state["source"],
-        "LAGNIAPPE_HOSTED_E2E_SOURCE_SNAPSHOT": state["source_snapshot"],
         "LAGNIAPPE_HOSTED_E2E_BUILD_ID": state["build_id"],
     }
 
@@ -2459,7 +1985,6 @@ def test_hosted_descriptor_preserves_native_static_handlers(workers):
         infrastructure,
         version="e2e-abcdef1234567890",
         source="a" * 40,
-        source_snapshot="b" * 64,
         build_id="b1234567",
         base_url=(
             "https://e2e-abcdef1234567890-dot-e2e-dot-project-1.uc.r.appspot.com"
@@ -2504,9 +2029,6 @@ def test_hosted_descriptor_preserves_native_static_handlers(workers):
     }
     assert "automatic_scaling" not in descriptor
     assert descriptor["env_variables"]["LAGNIAPPE_HOSTED_E2E_ROLE"] == "server"
-    assert (
-        descriptor["env_variables"]["LAGNIAPPE_HOSTED_E2E_SOURCE_SNAPSHOT"] == "b" * 64
-    )
     assert descriptor["env_variables"]["LAGNIAPPE_HOSTED_E2E_BUILD_ID"] == ("b1234567")
     assert descriptor["service_account"] == infrastructure.runtime_email
 
@@ -2582,7 +2104,6 @@ def test_hosted_job_grants_only_job_scoped_ci_permissions(monkeypatch, redis_tls
         "base_url": "https://version.example.test",
         "version": "e2e-abcdef1234567890",
         "source": "a" * 40,
-        "source_snapshot": "b" * 64,
         "build_id": "b1234567",
         "image": "us-central1-docker.pkg.dev/project-1/lagniappe-e2e/runner:source",
         "experiments_workers": workers,
@@ -2703,7 +2224,7 @@ def test_hosted_cli_routes_closed_environment(monkeypatch, capsys):
                 *environment,
                 "--target",
                 "testing/tests_e2e/013_agent_api/test_013b_agent_api_mcp.py::test_managed_mcp_adapter_exercises_the_real_api_boundary",
-                "--no-import-results",
+                "--no-download-results",
             ]
         )
         == 0
@@ -2720,7 +2241,7 @@ def test_hosted_cli_routes_closed_environment(monkeypatch, capsys):
             "execute",
             {
                 "targets": ["testing/tests_e2e/013_agent_api/test_013b_agent_api_mcp.py::test_managed_mcp_adapter_exercises_the_real_api_boundary"],
-                "import_results": False,
+                "download_results": False,
             },
         ),
         ("status", {}),

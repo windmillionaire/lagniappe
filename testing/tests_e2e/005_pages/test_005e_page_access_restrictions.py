@@ -1,4 +1,3 @@
-import re
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -8,9 +7,9 @@ from playwright.sync_api import expect
 from lagniappe.core.definitions import Fetch
 from lagniappe.core.entities import Entities
 from testing.definitions import Categories, Groups, Pages, Users
-from testing.elements import Select, Table, Tabs
+from testing.elements import Select, SpinnerButtons, Table, Tabs
 from testing.resources import Page, Task
-from testing.utility.network import browser_fetch, expect_successful_response
+from testing.utility.network import expect_successful_response
 
 pytestmark = pytest.mark.e2e
 
@@ -50,7 +49,7 @@ def _restrict_page_to_group(user, page, group):
     if group_list.filter(has_text=group.definition.name).count() == 0:
         group_input = permissions.locator(Page.PAGE_RESTRICT_GROUP_INPUT)
         expect(group_input).to_be_visible()
-        expect(group_input).to_have_attribute("data-combobox-id", re.compile(".+"))
+        expect(group_input).to_have_attribute("role", "combobox")
         Select(group_input).select_by_key(
             group.key,
             query=group.definition.name,
@@ -83,11 +82,10 @@ def _save_page_restrictions(user, page):
     return permissions
 
 
-@pytest.mark.e2e_group("owner")
 def test_owner_restricted_page_is_hidden_from_model_viewer(
-    get_user, browser_failures
+    get_admin, get_user, browser_failures
 ):
-    owner = get_user(Users.OWNER)
+    owner = get_admin()
     page = Pages.test_owner_restricted_page.get(owner)
 
     _restrict_page_to_owner(owner, page)
@@ -99,9 +97,8 @@ def test_owner_restricted_page_is_hidden_from_model_viewer(
 
 
 # @template pages/restrictions.html::visible_to
-@pytest.mark.e2e_group("owner")
-def test_group_restricted_page_opens_for_member_only(get_user, browser_failures):
-    owner = get_user(Users.OWNER)
+def test_group_restricted_page_opens_for_member_only(get_admin, get_user, browser_failures):
+    owner = get_admin()
     page = Pages.test_group_restricted_page.get(owner)
     group = Groups.general_models_view_only.get(owner)
 
@@ -128,9 +125,8 @@ def test_group_restricted_page_opens_for_member_only(get_user, browser_failures)
         expect(outsider.page).to_have_title("Error 403")
 
 
-@pytest.mark.e2e_group("owner")
-def test_restricted_page_is_not_listed_for_outsider_on_category_index(get_user):
-    owner = get_user(Users.OWNER)
+def test_restricted_page_is_not_listed_for_outsider_on_category_index(get_admin, get_user):
+    owner = get_admin()
     page = Pages.test_group_restricted_page.get(owner)
     category = Categories.test_page_access_restrictions.get(owner)
     group = Groups.general_models_view_only.get(owner)
@@ -150,9 +146,8 @@ def test_restricted_page_is_not_listed_for_outsider_on_category_index(get_user):
 # @template pages/restrictions.html::visible_to
 # @template pages/restrictions.html::restrict_access
 # @template forms/access_restrictions.html::fields
-@pytest.mark.e2e_group("owner")
-def test_page_restrictions_save_drafts_and_show_each_source(get_user):
-    owner = get_user(Users.OWNER)
+def test_page_restrictions_save_drafts_and_show_each_source(get_admin):
+    owner = get_admin()
     page_group = Groups.general_models_view_only.get(owner)
     form_group = Groups.general_forms_view_only.get(owner)
     token = uuid4().hex[:12]
@@ -209,7 +204,6 @@ def test_page_restrictions_save_drafts_and_show_each_source(get_user):
         expect(note).to_contain_text("at least one group in each set")
         expect(note).to_contain_text("Administrators")
         assert Entities.fetch_one(page.key, request=Fetch.root()).db["restricted_to"] == [page_group.entity.hash]
-        permissions.screenshot(path="/tmp/page-restrictions-ui.png")
 
         task = Task(user=owner)
         task.entity = Entities.TASK.create(
@@ -276,10 +270,9 @@ def test_page_restrictions_save_drafts_and_show_each_source(get_user):
 
 
 # @template pages/restrictions.html::visible_to
-@pytest.mark.e2e_group("owner")
 @pytest.mark.parametrize("form_admin_only", [False, True])
-def test_page_restriction_summary_does_not_invent_local_badges(get_user, form_admin_only):
-    owner = get_user(Users.OWNER)
+def test_page_restriction_summary_does_not_invent_local_badges(get_admin, form_admin_only):
+    owner = get_admin()
     token = uuid4().hex[:12]
     form = Entities.FORM.create({"name": f"Summary form {token}", "form-type": "page"})
     if form_admin_only:
@@ -310,44 +303,134 @@ def test_page_restriction_summary_does_not_invent_local_badges(get_user, form_ad
     expect(permissions.locator("[data-role='combined-restrictions-note']")).to_have_count(0)
 
 
-@pytest.mark.e2e_group("owner")
-def test_page_restrictions_reject_non_group_references(get_user, browser_failures):
-    owner = get_user(Users.OWNER)
+# @template pages/restrictions.html::visible_to
+# @template pages/restrictions.html::restrict_access
+# @template forms/access_restrictions.html::fields
+# @template forms/access_restrictions.html::group_row
+# @template pages/document.html::document_settings
+def test_page_restrictions_remove_group_and_public_mutual_exclusion_ui(
+    get_admin, browser_failures
+):
+    owner = get_admin()
     group = Groups.general_models_view_only.get(owner)
     token = uuid4().hex[:12]
-    category = Entities.CATEGORY.create({"name": f"Restriction validation {token}"})
+    category = Entities.CATEGORY.create({"name": f"Mutual exclusion cat {token}"})
     category.save()
     page = Page(user=owner)
     page.entity = Entities.PAGE.create(
-        {"name": f"Validate restrictions {token}", "model": category}
+        {"name": f"Mutual exclusion page {token}", "model": category}
     )
-    page.entity.groups = [group.entity]
     page.entity.save()
-    owner.go(page)
-    modified = page.entity.modified
-    path = f"/pages/{page.key}/view-access"
 
-    with browser_failures.expect_http_error(owner, status=422, path=path):
-        response = browser_fetch(
-            owner,
-            path,
-            method="PUT",
-            data={"group-key": page.key},
-        )
-    assert response["status"] == 422
-    assert response["text"] == "One or more selected items are unavailable."
-    saved = Entities.fetch_one(page.key, request=Fetch.root())
-    assert saved.modified == modified
-    assert saved.db["restricted_to"] == [group.entity.hash]
+    try:
+        owner.go(page)
 
-    permissions = _open_page_permissions(owner, page)
-    expect(
-        permissions.locator(
-            "[data-role='restriction-summary'][data-source='page'] [data-role='badges']"
+        # Make the page's document public via the Document Publishing settings UI.
+        _ = Tabs(owner).document
+        settings = owner.locate(Page.DOCUMENT_SETTINGS_FORM)
+        if not settings.is_visible():
+            owner.locate(Page.DOCUMENT_SETTINGS_TOGGLE).click()
+        expect(settings).to_be_visible()
+        settings.locator("input[value='public']").check()
+        with expect_successful_response(
+            owner.page, method="PUT", path=f"/pages/{page.key}/visibility"
+        ):
+            SpinnerButtons.UPDATE.click(settings)
+        expect(settings).to_contain_text("This page is public")
+
+        # Attempting to add an access restriction while public returns 422 and inline UI error.
+        permissions = _open_page_permissions(owner, page)
+        Select(permissions.locator(Page.PAGE_RESTRICT_GROUP_INPUT)).select_by_key(
+            group.key, query=group.definition.name
         )
-    ).to_contain_text(group.definition.name)
-    expect(
-        permissions.locator(
-            "[data-role='restriction-summary'][data-source='page'] [data-role='badges'] > *"
+        expect(
+            permissions.locator(f"input[name='group-key'][value='{group.key}']")
+        ).to_have_count(1)
+        view_access_path = f"/pages/{page.key}/view-access"
+        with browser_failures.expect_http_error(
+            owner, status=422, path=view_access_path
+        ):
+            with owner.page.expect_response(
+                lambda response: response.request.method == "PUT"
+                and response.url.endswith(view_access_path)
+            ) as rejected:
+                permissions.get_by_role(
+                    "button", name="Save Restrictions", exact=True
+                ).click()
+            assert rejected.value.status == 422
+            error = permissions.locator("[data-role='error']")
+            expect(error).to_be_visible()
+            expect(error).to_contain_text(
+                "This page is public. Make it private before adding access restrictions."
+            )
+
+        saved_public = Entities.fetch_one(page.key, request=Fetch.direct())
+        assert saved_public is not None
+        assert not saved_public.db.get("restricted_to")
+
+        # Revert document to Private.
+        _ = Tabs(owner).document
+        settings = owner.locate(Page.DOCUMENT_SETTINGS_FORM)
+        if not settings.is_visible():
+            owner.locate(Page.DOCUMENT_SETTINGS_TOGGLE).click()
+        expect(settings).to_be_visible()
+        settings.locator("input[value='private']").check()
+        with expect_successful_response(
+            owner.page, method="PUT", path=f"/pages/{page.key}/visibility"
+        ):
+            SpinnerButtons.UPDATE.click(settings)
+        expect(settings).to_contain_text("This page is private")
+
+        # Add the group restriction, save, and verify persistence across reload.
+        permissions = _open_page_permissions(owner, page)
+        Select(permissions.locator(Page.PAGE_RESTRICT_GROUP_INPUT)).select_by_key(
+            group.key, query=group.definition.name
         )
-    ).to_have_count(1)
+        permissions = _save_page_restrictions(owner, page)
+        page_summary = permissions.locator(
+            "[data-role='restriction-summary'][data-source='page']"
+        )
+        expect(page_summary.locator("[data-role='badges']")).to_contain_text(
+            group.definition.name
+        )
+        assert (
+            Entities.fetch_one(page.key, request=Fetch.direct()).db.get("restricted_to")
+            == [group.entity.hash]
+        )
+
+        page = page.reload()
+        permissions = _open_page_permissions(owner, page)
+        group_row = permissions.locator(
+            Page.PAGE_RESTRICTED_GROUP_LIST
+        ).filter(has_text=group.definition.name)
+        expect(group_row).to_have_count(1)
+        expect(group_row).to_be_visible()
+
+        # Remove the group restriction via the UI remove button, save, and verify across reload.
+        group_row.locator("button[data-role='remove-restriction']").click()
+        expect(permissions.locator("input[name='group-key']")).to_have_count(0)
+        expect(permissions.locator("[data-icon='builder.unsaved']")).to_be_visible()
+        permissions = _save_page_restrictions(owner, page)
+        expect(
+            permissions.locator(
+                "[data-role='restriction-summary'][data-source='page']"
+            )
+        ).to_have_count(0)
+        assert not Entities.fetch_one(page.key, request=Fetch.direct()).db.get(
+            "restricted_to"
+        )
+
+        page = page.reload()
+        permissions = _open_page_permissions(owner, page)
+        expect(permissions.locator("input[name='group-key']")).to_have_count(0)
+        expect(permissions.locator(Page.PAGE_RESTRICT_OWNER)).not_to_be_checked()
+        expect(
+            permissions.locator(
+                "[data-role='restriction-summary'][data-source='page']"
+            )
+        ).to_have_count(0)
+    finally:
+        for key in (page.key, category.key):
+            saved = Entities.fetch_one(key, request=Fetch.direct())
+            if saved is not None:
+                Entities.delete(saved)

@@ -42,9 +42,23 @@ interface ModalView {
 	reconcileChange?: (change: { type: "delete"; key: string | null }) => unknown;
 }
 
-type ModalElement = HTMLElement & { _lp_modal?: Modal };
+type ModalElement = HTMLDialogElement & { _lp_modal?: Modal };
 type BeforeModalAttach = (modal: ModalElement) => unknown;
 type ModalTrigger = HTMLElement & { disabled?: boolean };
+
+const supportsClosedBy = () =>
+	typeof HTMLDialogElement !== "undefined" &&
+	"closedBy" in HTMLDialogElement.prototype;
+
+const isOutsideDialog = (dialog: HTMLDialogElement, event: PointerEvent) => {
+	const rect = dialog.getBoundingClientRect();
+	return (
+		event.clientX < rect.left ||
+		event.clientX > rect.right ||
+		event.clientY < rect.top ||
+		event.clientY > rect.bottom
+	);
+};
 
 type ComponentElement = HTMLElement & {
 	_lp_component?: {
@@ -57,70 +71,58 @@ type ComponentElement = HTMLElement & {
 export class Modal {
 	declare _destroyed: boolean;
 	declare _listenersAttached: boolean;
-	declare _scrollLocked: boolean;
+	declare _backdropFallbackAttached: boolean;
+	declare _backdropDown: boolean;
 	declare _modal: ModalElement | null;
 	declare _previousFocus: HTMLElement | null;
 	declare trigger: ModalTrigger | null | undefined;
 	declare view: ModalView | null | undefined;
-	declare keydown: (event: KeyboardEvent) => void;
 	declare click: (event: MouseEvent) => void;
+	declare _onClose: () => void;
+	declare _onPointerDown: (event: PointerEvent) => void;
+	declare _onPointerUp: (event: PointerEvent) => void;
 	declare key: string | null;
 
 	constructor(view?: ModalView | null, trigger?: ModalTrigger | null) {
 		this._destroyed = false;
 		this._listenersAttached = false;
-		this._scrollLocked = false;
+		this._backdropFallbackAttached = false;
+		this._backdropDown = false;
 		this._modal = null;
 		this._previousFocus = null;
 		this.trigger = trigger;
 		this.view = view;
-		this.keydown = this._keydown.bind(this);
 		this.click = this._click.bind(this);
+		this._onClose = () => {
+			if (!this._modal) return;
+			void this.remove();
+		};
+		this._onPointerDown = (event: PointerEvent) => {
+			const modal = this._modal;
+			this._backdropDown = Boolean(
+				modal &&
+					event.button === 0 &&
+					modal.getAttribute("closedby") === "any" &&
+					event.target === modal &&
+					isOutsideDialog(modal, event),
+			);
+		};
+		this._onPointerUp = (event: PointerEvent) => {
+			const modal = this._modal;
+			const shouldDismiss = Boolean(
+				this._backdropDown &&
+					modal &&
+					event.button === 0 &&
+					modal.getAttribute("closedby") === "any" &&
+					event.target === modal &&
+					isOutsideDialog(modal, event),
+			);
+			this._backdropDown = false;
+			if (shouldDismiss && modal?.open) {
+				modal.close();
+			}
+		};
 		this.key = null;
-	}
-
-	_lockScroll() {
-		if (this._scrollLocked) return;
-		const root = document.documentElement;
-		const count = Number(root.dataset.modalLockCount || "0");
-		if (count === 0) {
-			root.dataset.modalPrevOverflow = root.style.overflow;
-			root.style.overflow = "hidden";
-			for (const el of document.querySelectorAll<HTMLElement>(
-				'body > header, body > nav.main-nav, body > main, body > section[data-role="upstream-unavailable"]',
-			)) {
-				if (this._modal && el.contains(this._modal)) continue;
-				const wasInert = Boolean(el.inert || el.hasAttribute("inert"));
-				el.dataset.modalPrevInert = wasInert ? "true" : "false";
-				el.inert = true;
-				el.setAttribute("inert", "");
-			}
-		}
-		root.dataset.modalLockCount = String(count + 1);
-		this._scrollLocked = true;
-	}
-
-	_unlockScroll() {
-		if (!this._scrollLocked) return;
-		this._scrollLocked = false;
-		const root = document.documentElement;
-		const next = Math.max(0, Number(root.dataset.modalLockCount || "1") - 1);
-		if (next === 0) {
-			root.style.overflow = root.dataset.modalPrevOverflow ?? "";
-			delete root.dataset.modalLockCount;
-			delete root.dataset.modalPrevOverflow;
-			for (const el of document.querySelectorAll<HTMLElement>(
-				"[data-modal-prev-inert]",
-			)) {
-				const restoreInert = el.dataset.modalPrevInert === "true";
-				el.inert = restoreInert;
-				if (restoreInert) el.setAttribute("inert", "");
-				else el.removeAttribute("inert");
-				delete el.dataset.modalPrevInert;
-			}
-		} else {
-			root.dataset.modalLockCount = String(next);
-		}
 	}
 
 	_focusableElements(modal: HTMLElement): HTMLElement[] {
@@ -134,31 +136,60 @@ export class Modal {
 	}
 
 	_attachListeners() {
-		if (this._destroyed || this._listenersAttached || !this.modal) return;
-		document.addEventListener("keydown", this.keydown);
-		document.addEventListener("click", this.click);
-		this.modal._lp_modal = this;
+		const modal = this.modal;
+		if (this._destroyed || this._listenersAttached || !modal) return;
+		modal.addEventListener("close", this._onClose);
+		modal.addEventListener("click", this.click);
+		if (!supportsClosedBy()) {
+			modal.addEventListener("pointerdown", this._onPointerDown);
+			modal.addEventListener("pointerup", this._onPointerUp);
+			this._backdropFallbackAttached = true;
+		}
+		modal._lp_modal = this;
 		this._listenersAttached = true;
 	}
 
+	_resolveFocusTarget(
+		element: HTMLElement | null | undefined,
+	): HTMLElement | null {
+		if (!element?.isConnected) return null;
+		const menu = element.closest<HTMLElement>("[lp-menu]");
+		if (menu && element.closest("[data-role='menu-items']")) {
+			const menuTrigger = menu.querySelector<HTMLElement>(
+				":scope > [data-role='menu-trigger']",
+			);
+			if (menuTrigger?.isConnected) return menuTrigger;
+		}
+		if (element.hidden || element.closest("[hidden], [data-visible='false']")) {
+			return null;
+		}
+		return element;
+	}
+
 	_detach(restoreFocus = true) {
-		if (this._listenersAttached) {
-			document.removeEventListener("keydown", this.keydown);
-			document.removeEventListener("click", this.click);
+		const modal = this._modal;
+		if (this._listenersAttached && modal) {
+			modal.removeEventListener("close", this._onClose);
+			modal.removeEventListener("click", this.click);
+			if (this._backdropFallbackAttached) {
+				modal.removeEventListener("pointerdown", this._onPointerDown);
+				modal.removeEventListener("pointerup", this._onPointerUp);
+				this._backdropFallbackAttached = false;
+			}
 			this._listenersAttached = false;
 		}
-		const modal = this._modal;
+		this._backdropDown = false;
 		if (modal?._lp_modal === this) delete modal._lp_modal;
+		if (modal?.open) {
+			modal.close();
+		}
 		modal?.remove();
 		this._modal = null;
-		this._unlockScroll();
 		if (this.trigger) this.trigger.disabled = false;
 		if (restoreFocus) {
-			const previousFocus = this._previousFocus?.isConnected
-				? this._previousFocus
-				: this.trigger?.isConnected
-					? this.trigger
-					: null;
+			const previousFocus =
+				this._resolveFocusTarget(this._previousFocus) ||
+				this._resolveFocusTarget(this.trigger);
 			this._previousFocus = null;
 			previousFocus?.focus({ preventScroll: true });
 		}
@@ -175,55 +206,12 @@ export class Modal {
 		return this._modal;
 	}
 
-	_keydown(event: KeyboardEvent) {
-		const modal = this.modal;
-		if (!modal) return;
-
-		if (event.key === "Escape") {
-			this.remove();
-		} else if (event.key === "Tab") {
-			const focusable = this._focusableElements(modal);
-			if (!focusable.length) return;
-
-			const first = focusable[0];
-			const last = focusable[focusable.length - 1];
-
-			if (event.shiftKey) {
-				if (
-					document.activeElement === first ||
-					!modal.contains(document.activeElement)
-				) {
-					event.preventDefault();
-					last.focus();
-				}
-			} else {
-				if (
-					document.activeElement === last ||
-					!modal.contains(document.activeElement)
-				) {
-					event.preventDefault();
-					first.focus();
-				}
-			}
-		}
-	}
-
 	_click(event: MouseEvent) {
-		const modal = this.modal;
 		const target = event.target;
-		if (!(target instanceof Node)) return;
-
-		if (this.trigger?.contains(target)) return;
-
-		const content = modal?.querySelector("#modal-content");
-		if (content && !content.contains(target)) {
-			this.remove();
-		} else if (
-			target instanceof Element &&
-			target.closest("[lp-control='close']")
-		) {
+		if (!(target instanceof Element)) return;
+		if (target.closest("[lp-control='close']")) {
 			event.stopPropagation();
-			this.remove();
+			void this.remove();
 		}
 	}
 
@@ -237,13 +225,27 @@ export class Modal {
 		);
 	}
 
+	_capturePreviousFocus() {
+		const active = document.activeElement;
+		if (
+			!this._previousFocus &&
+			active instanceof HTMLElement &&
+			active !== document.body &&
+			!this._modal?.contains(active)
+		) {
+			this._previousFocus = this._resolveFocusTarget(active);
+		}
+	}
+
 	async load(route: string, beforeAttach?: BeforeModalAttach) {
 		if (this._destroyed || this.view?._destroyed) return null;
+		this._capturePreviousFocus();
 		if (this.trigger) this.trigger.disabled = true;
 		try {
 			const modal = await request.get(route);
 			if (this._destroyed || this.view?._destroyed) {
 				if (this.trigger) this.trigger.disabled = false;
+				this._previousFocus = null;
 				return null;
 			}
 			if (!modal?.html) {
@@ -253,14 +255,17 @@ export class Modal {
 					modal,
 				});
 				if (this.trigger) this.trigger.disabled = false;
+				this._previousFocus = null;
 				return null;
 			}
 			const attached = await this.attach(modal.html, undefined, beforeAttach);
 			if (this.trigger && !attached) this.trigger.disabled = false;
+			if (!attached) this._previousFocus = null;
 			return attached;
 		} catch (error) {
 			captureError(error, this.trigger, this.view?.dataset);
 			if (this.trigger) this.trigger.disabled = false;
+			this._previousFocus = null;
 		}
 	}
 
@@ -271,29 +276,32 @@ export class Modal {
 	): Promise<ModalElement | null | undefined> {
 		if (this._destroyed || this.view?._destroyed) return null;
 		try {
-			const modal =
-				html.querySelector<ModalElement>("#modal") ||
-				(html instanceof HTMLElement ? html : null);
-			if (!modal) return null;
+			const candidate =
+				html instanceof HTMLDialogElement
+					? html
+					: html.querySelector<ModalElement>("dialog#modal, #modal") ||
+						(html instanceof HTMLElement ? html : null);
+			if (!(candidate instanceof HTMLDialogElement)) return null;
+			const modal = candidate as ModalElement;
 			if (beforeAttach?.(modal) === false) {
 				if (this.trigger) this.trigger.disabled = false;
 				return null;
 			}
-			if (
-				!this._previousFocus &&
-				document.activeElement instanceof HTMLElement &&
-				!this._modal?.contains(document.activeElement)
-			) {
-				this._previousFocus = document.activeElement;
-			}
+			this._capturePreviousFocus();
 			if (this.trigger) this.trigger.disabled = true;
 			await withTransition(
 				() => {
 					if (this._destroyed || this.view?._destroyed) return;
 					this._detach(false);
+					if (!modal.hasAttribute("closedby")) {
+						modal.setAttribute("closedby", "any");
+					}
+					modal.returnValue = "";
 					this._modal = modal;
-					this._lockScroll();
 					document.body.appendChild(modal);
+					if (!modal.open) {
+						modal.showModal();
+					}
 					this._attachListeners();
 					if (!modal.contains(document.activeElement)) {
 						const autofocusTarget = modal.querySelector<HTMLElement>(
@@ -387,15 +395,6 @@ export class DeleteModal extends Modal {
 				if (!modal.contains(document.activeElement)) closeBtn.focus();
 			});
 		}
-	}
-
-	removeEntity(key: string) {
-		document
-			.querySelectorAll<ComponentElement>(`[data-key='${key}']`)
-			.forEach((elt) => {
-				if (elt._lp_component) elt._lp_component.destroy();
-				elt.remove();
-			});
 	}
 
 	async delete() {
@@ -618,20 +617,25 @@ export class OfflineModal extends Modal {
 		if (this._destroyed || this.view?._destroyed || this.modal) {
 			return this.modal;
 		}
-		const modal = document.createElement("div");
+		const modal = document.createElement("dialog");
 		modal.id = "modal";
+		modal.setAttribute("closedby", "any");
+		modal.setAttribute("aria-labelledby", "modal-title");
 		modal.className = STYLES.modal.wrapper;
 
 		const content = modal.appendChild(document.createElement("div"));
-		content.className = STYLES.modal.content;
+		content.className = `${STYLES.modal.content} w-[min(36rem,calc(100vw-2rem))]`;
 		content.id = "modal-content";
 
 		const header = content.appendChild(document.createElement("div"));
 		header.className = STYLES.modal.header;
 		const headerText = header.appendChild(document.createElement("h2"));
+		headerText.id = "modal-title";
 		headerText.textContent = "Offline";
 		headerText.className = "text-lg font-bold text-base-dark";
 		const close = header.appendChild(document.createElement("button"));
+		close.type = "button";
+		close.setAttribute("lp-control", "close");
 		close.textContent = "Close";
 		close.className = `${STYLES.button.close}`;
 		close.onclick = () => {
@@ -639,11 +643,12 @@ export class OfflineModal extends Modal {
 		};
 
 		const body = content.appendChild(document.createElement("div"));
-		body.className = "p-6 text-slate-600";
+		body.className = "p-6 text-base-medium";
 		const bodyText = body.appendChild(document.createElement("p"));
 		bodyText.textContent =
-			"You are offline (or the server is starting up). You will be able to view any pages that have been " +
-			"cached, but search, documents and forms will be in read-only mode until you are online again.";
+			"You are offline (or the server is starting up). Cached pages remain available, and edits to " +
+			"documents, notes, and supported forms are saved locally and sync when you reconnect. Search " +
+			"and server-only actions are unavailable until you are online again.";
 
 		await super.attach(modal);
 		return undefined;

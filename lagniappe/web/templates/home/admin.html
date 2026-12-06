@@ -148,7 +148,7 @@
         {{ controls.help("backups_archives") }}
       </div>
       {% if data_protection_error %}
-        <p class="mt-2 text-red-700">Backup status is currently unavailable: {{ data_protection_error }}</p>
+        <p class="mt-2 text-delete-default">Backup status is currently unavailable: {{ data_protection_error }}</p>
       {% else %}
         <p class="mt-2">Database <code>{{ data_protection.database }}</code> · {{ data_protection.pitr }}</p>
         {% if data_protection.earliest_version_time %}
@@ -182,7 +182,7 @@
             </summary>
             <ul class="space-y-4 border-t border-base-light/40 p-4">
               {% for backup in data_protection.native_backups %}
-                <li class="rounded-lg bg-white p-4">
+                <li class="rounded-lg bg-surface p-4">
                   <div><code>{{ backup.id }}</code> · {{ backup.state }} · snapshot {{ backup.snapshot_time or "pending" }}{% if backup.expire_time %} · expires {{ backup.expire_time }}{% endif %}</div>
                   {% if backup.prepare_command %}
                     <p class="mt-3 font-medium">Prepare as a manual backup</p>

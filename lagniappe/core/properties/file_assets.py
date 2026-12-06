@@ -60,7 +60,7 @@ class FileAsset(AssetProperty[_FileOwner, "StoredFile", "FileStorage | DirectUpl
 
     @property
     def value(self) -> StoredFile | None:
-        return cast("StoredFile | None", super().value)
+        return super().value
 
     @value.setter
     def value(self, value: FileStorage | DirectUploadFile) -> None:
@@ -209,7 +209,7 @@ class TextAsset(CacheMixin, AssetProperty[_FileOwner, bool, "str | None"]):
         self._markup = (
             file_html.htmlize(text, self.entity.mimetype) if text else None
         )
-        return cast("SafeHTML | None", self._markup)
+        return self._markup
 
     @property
     def cache_value(self) -> str | None:
@@ -252,6 +252,7 @@ class Results(AssetProperty["Ingress", "list[dict[str, Any] | None]", "list[dict
 
     _id = "results"
     _asset_type = "json"
+    _asset: list[dict[str, Any] | None]
 
     @property
     def value(self) -> list[dict[str, Any] | None]:

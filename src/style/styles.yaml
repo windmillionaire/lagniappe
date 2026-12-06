@@ -4,7 +4,7 @@ attributes:
     intent: container presentation within attributes
     surfaces: [server]
   button:
-    classes: font-semibold pl-2 pr-3 py-2 flex items-center rounded-md gap-1 border text-base-dark bg-white border-base-light/50
+    classes: font-semibold pl-2 pr-3 py-2 flex items-center rounded-md gap-1 border text-base-dark bg-surface border-base-light/50
     intent: button presentation within attributes
     surfaces: [server]
     css: [src/style/attributes.css, src/style/icons.css]
@@ -22,18 +22,18 @@ attributes:
     surfaces: [server]
     css: [src/style/attributes.css, src/style/icons.css]
   form:
-    classes: font-semibold pl-2 pr-3 py-2 flex items-center rounded-md gap-1 outline outline-form-light/70 bg-form-bg/70 text-form-default hover:bg-white hover:outline-form-default focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-form-default data-[selected=false]:opacity-50 data-[selected=true]:bg-white data-[selected=true]:outline-2 data-[selected=true]:outline-form-default
+    classes: font-semibold pl-2 pr-3 py-2 flex items-center rounded-md gap-1 outline outline-form-light/70 bg-form-bg/70 text-form-default hover:bg-surface-raised hover:outline-form-default focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-form-default data-[selected=false]:opacity-50 data-[selected=true]:bg-surface-raised data-[selected=true]:outline-2 data-[selected=true]:outline-form-default
     intent: form switcher with a subtle outline and stronger selected outline
     surfaces: [server]
     css: [src/style/attributes.css]
 
 badge:
   builder:
-    classes: ring-kind-light inline-flex items-center gap-1.5 rounded-md bg-white py-1 pr-2.5 pl-2 text-sm/6 font-medium whitespace-nowrap text-base-default ring ring-inset sm:text-xs/5
+    classes: ring-kind-light inline-flex items-center gap-1.5 rounded-md bg-surface py-1 pr-2.5 pl-2 text-sm/6 font-medium whitespace-nowrap text-base-default ring ring-inset sm:text-xs/5
     intent: builder presentation within badge
     surfaces: [frontend]
   default:
-    classes: lp-badge ring-kind-light inline-flex min-w-0 max-w-full items-center gap-1 overflow-hidden rounded-md bg-white py-1 pl-2 pr-2.5 text-sm/6 font-medium whitespace-nowrap text-kind-default ring ring-inset
+    classes: lp-badge ring-kind-light inline-flex min-w-0 max-w-full items-center gap-1 overflow-hidden rounded-md bg-surface py-1 pl-2 pr-2.5 text-sm/6 font-medium whitespace-nowrap text-kind-default ring ring-inset
     intent: reusable compact semantic badge
     surfaces: [server, frontend]
     hooks: [lp-badge]
@@ -56,7 +56,7 @@ builder:
     intent: three-column workspace row beneath the full-width form builder header
     surfaces: [server]
   component:
-    classes: text-base flex cursor-move flex-row items-center gap-2.5 rounded-md bg-form-bg px-3 py-1 font-semibold text-base-dark shadow-sm outline-2 outline-form-default hover:bg-form-light hover:outline-form-dark
+    classes: text-base flex cursor-move flex-row items-center gap-2.5 rounded-md bg-form-bg px-3 py-1 font-semibold text-base-dark shadow-sm outline outline-form-default hover:bg-form-light/50 hover:outline-2 hover:outline-form-dark
     intent: component presentation within builder
     surfaces: [frontend]
   header:
@@ -107,7 +107,7 @@ builder:
       hooks: [builder-preview-label]
       css: [src/style/buttons.css]
     container:
-      classes: "relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-form-light bg-form-bg transition-colors ease-in-out focus:outline-none hover:border-form-dark focus-visible:border-form-dark focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-form-dark data-[active=true]:border-form-default data-[active=true]:bg-form-default"
+      classes: "relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-form-light bg-form-bg transition-colors ease-in-out focus:outline-none hover:border-form-dark focus-visible:border-form-dark focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-form-dark data-[active=true]:border-form-solid data-[active=true]:bg-form-solid"
       intent: container presentation within builder switch
       surfaces: [server]
     toggle:
@@ -121,7 +121,7 @@ builder:
     markers: [form-element]
     css: [src/style/forms.css, src/style/editor.css]
   generate:
-    classes: flex grow flex-row items-center gap-3 rounded-md bg-kind-bg px-3 py-1.5 text-base font-semibold text-base-dark shadow-sm outline-2 outline-kind-default hover:bg-kind-light hover:outline-kind-dark
+    classes: flex grow flex-row items-center gap-3 rounded-md bg-kind-bg px-3 py-1.5 text-base font-semibold text-base-dark shadow-sm outline outline-kind-default hover:bg-kind-light/50 hover:outline-2 hover:outline-kind-dark
     intent: generate presentation within builder
     surfaces: [server]
   sections:
@@ -130,7 +130,7 @@ builder:
       intent: side presentation within builder sections
       surfaces: [server]
     main:
-      classes: "basis-1/2 justify-self-center group-data-[expanded=true]/builder:basis-2/3"
+      classes: "p-1 basis-1/2 justify-self-center group-data-[expanded=true]/builder:basis-2/3"
       intent: main presentation within builder sections
       surfaces: [server]
   settings:
@@ -139,11 +139,11 @@ builder:
       intent: item presentation within builder settings
       surfaces: [frontend]
     open:
-      classes: min-w-0 flex-1 cursor-pointer rounded-md border border-form-light bg-white px-2 py-1 text-left shadow-2xs sm:text-sm transition-colors duration-100 hover:bg-white hover:outline-2 hover:outline-form-default focus-visible:bg-white focus-visible:outline-2 focus-visible:outline-form-default focus-visible:outline-offset-0
+      classes: min-w-0 flex-1 cursor-pointer rounded-md border border-form-light bg-surface px-2 py-1 text-left shadow-2xs sm:text-sm transition-colors duration-100 hover:bg-surface-raised hover:outline-2 hover:outline-form-default focus-visible:bg-surface-raised focus-visible:outline-2 focus-visible:outline-form-default focus-visible:outline-offset-0
       intent: compact builder list editor with a two-pixel outline reserved for hover and keyboard focus
       surfaces: [frontend]
     section:
-      classes: flex flex-col gap-1.5 sm:text-sm p-2.5 rounded-md outline-2 bg-form-bg outline-form-default
+      classes: flex flex-col gap-1.5 sm:text-sm p-2.5 rounded-md outline bg-form-bg outline-form-default
       intent: section presentation within builder settings
       surfaces: [frontend]
     title:
@@ -165,19 +165,19 @@ builder:
 
 button:
   submit:
-    classes: grid w-full grow place-items-center rounded-md bg-kind-default px-3 py-1.5 text-base font-semibold text-white shadow-sm action-button
+    classes: grid w-full grow place-items-center rounded-md bg-kind-solid px-3 py-1.5 text-base font-semibold text-white shadow-sm action-button
     intent: full-width centered action button with an independent leading status-icon slot
     surfaces: [server, frontend]
     hooks: [action-button]
     css: [src/style/buttons.css]
   secondary:
-    classes: grid w-full grow place-items-center rounded-md bg-white px-3 py-1.5 text-base font-semibold text-kind-default shadow-xs action-button-secondary
+    classes: grid w-full grow place-items-center rounded-md bg-surface px-3 py-1.5 text-base font-semibold text-kind-default shadow-xs action-button-secondary
     intent: full-width centered outlined secondary action button paired alongside a solid primary submit button
     surfaces: [server, frontend]
     hooks: [action-button-secondary]
     css: [src/style/buttons.css]
   autofill:
-    classes: inline-flex min-h-11 w-11 shrink-0 items-center justify-center rounded-md bg-white px-0 py-1.5 text-base font-semibold text-kind-default shadow-xs sm:min-h-0 sm:w-full sm:grow sm:basis-1/2 sm:px-3 action-button-secondary
+    classes: inline-flex min-h-11 w-11 shrink-0 items-center justify-center rounded-md bg-surface px-0 py-1.5 text-base font-semibold text-kind-default shadow-xs sm:min-h-0 sm:w-full sm:grow sm:basis-1/2 sm:px-3 action-button-secondary
     intent: compact mobile CPU icon button and desktop secondary button for toggling form autofill
     surfaces: [server]
     hooks: [action-button-secondary]
@@ -187,7 +187,7 @@ button:
     intent: single-row submit action bar pairing a primary button with a compact mobile autofill trigger
     surfaces: [server]
   close:
-    classes: ml-2 shrink-0 min-h-9 text-center text-sm sm:text-base rounded-md px-3 py-1 font-semibold border border-base-light bg-white text-base-dark shadow-xs transition-colors hover:bg-base-bg hover:border-base-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-medium
+    classes: ml-2 shrink-0 min-h-9 text-center text-sm sm:text-base rounded-md px-3 py-1 font-semibold border border-base-light bg-surface text-base-dark shadow-xs transition-colors hover:bg-base-bg hover:border-base-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-medium
     intent: neutral cancel or close button inside modal headers
     surfaces: [server, frontend]
   group:
@@ -200,7 +200,7 @@ button:
     surfaces: [frontend]
 card:
   secondary:
-    classes: group w-full border-base-light/50 bg-white sm:block sm:basis-1/3 sm:rounded-lg sm:border sm:shadow-sm shrink-0
+    classes: group w-full border-base-light/50 bg-surface sm:block sm:basis-1/3 sm:rounded-lg sm:border sm:shadow-sm shrink-0
     intent: secondary presentation within card
     surfaces: [server]
   image:
@@ -208,7 +208,7 @@ card:
     intent: image presentation within card
     surfaces: [server]
   primary:
-    classes: max-w-full w-full min-w-0 grow-0 border-base-light/50 bg-white sm:rounded-lg sm:border sm:shadow-sm
+    classes: max-w-full w-full min-w-0 grow-0 border-base-light/50 bg-surface sm:rounded-lg sm:border sm:shadow-sm
     intent: primary presentation within card
     surfaces: [server, frontend]
 
@@ -266,9 +266,11 @@ disclosure:
 
 dropdown:
   menu:
-    classes: absolute z-101 flex min-w-37.5 flex-col gap-1 rounded-md bg-white p-1 shadow-lg outline outline-base-light/50
-    intent: menu presentation within dropdown
+    classes: lp-popover-panel lp-popover-menu min-w-37.5 flex-col gap-1 rounded-md bg-surface p-1 shadow-lg outline outline-base-light/50
+    intent: top-layer menu popover presentation within dropdown
     surfaces: [frontend]
+    hooks: [lp-popover-panel, lp-popover-menu]
+    css: [src/style/content.css]
   icon:
     classes: dropdown-option-icon
     intent: leading icon shared by both inline-flow and action dropdown options
@@ -295,9 +297,11 @@ dropdown:
       hooks: [dropdown-option-multiple]
       css: [src/style/content.css]
   panel:
-    classes: p-1 scrollbar-thin scrollbar-thumb-base-light scrollbar-track-transparent absolute z-50 hidden max-h-96 min-w-64 overflow-y-auto rounded-md bg-white shadow-lg outline outline-base-light/50
-    intent: panel presentation within dropdown
+    classes: lp-popover-panel p-1 scrollbar-thin scrollbar-thumb-base-light scrollbar-track-transparent max-h-96 min-w-64 overflow-y-auto rounded-md bg-surface shadow-lg outline outline-base-light/50
+    intent: top-layer panel popover presentation within dropdown
     surfaces: [frontend]
+    hooks: [lp-popover-panel]
+    css: [src/style/content.css]
   empty:
     classes: px-3 py-2 text-sm italic text-base-medium
     intent: non-interactive empty-state status row inside a dropdown popover
@@ -367,15 +371,15 @@ editor:
       intent: section presentation within editor toolbar
       surfaces: [frontend]
     saveStatus:
-      classes: pointer-events-none absolute top-[calc(100%+0.375rem)] right-3 z-10 inline-flex items-center rounded-md border border-base-light/60 bg-white/90 px-2 py-0.5 text-xs font-medium text-base-medium shadow-2xs backdrop-blur-xs whitespace-nowrap
+      classes: pointer-events-none absolute top-[calc(100%+0.375rem)] right-3 z-10 inline-flex items-center rounded-md border border-base-light/60 bg-surface/90 px-2 py-0.5 text-xs font-medium text-base-medium shadow-2xs backdrop-blur-xs whitespace-nowrap
       intent: subtle floating text-only autosave badge anchored just below the bottom-right of the editor toolbar
       surfaces: [frontend]
     tool:
-      classes: grid size-8 place-items-center rounded-md bg-white outline outline-base-light/50 shadow-sm
+      classes: grid size-8 place-items-center rounded-md bg-surface outline outline-base-light/50 shadow-sm
       intent: tool presentation within editor toolbar
       surfaces: [frontend]
     menu:
-      classes: flex min-h-8 w-fit flex-row items-center gap-0.5 sm:gap-1 rounded-md bg-white outline outline-base-light/50 px-1.5 sm:px-2 py-1 text-center text-base font-semibold shadow-sm
+      classes: flex min-h-8 w-fit flex-row items-center gap-0.5 sm:gap-1 rounded-md bg-surface outline outline-base-light/50 px-1.5 sm:px-2 py-1 text-center text-base font-semibold shadow-sm
       intent: menu presentation within editor toolbar
       surfaces: [frontend]
     optionHeader:
@@ -395,7 +399,7 @@ editor:
       intent: conversion and keep actions within pasted Markdown prompt
       surfaces: [frontend]
     markdownPromptKeep:
-      classes: grid w-full grow place-items-center rounded-md border border-base-light bg-white px-3 py-1.5 text-base font-semibold text-base-dark shadow-sm hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-kind-default
+      classes: grid w-full grow place-items-center rounded-md border border-base-light bg-surface px-3 py-1.5 text-base font-semibold text-base-dark shadow-sm hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-kind-default
       intent: secondary keep-source action within pasted Markdown prompt
       surfaces: [frontend]
     markdownPromptStatus:
@@ -467,7 +471,7 @@ entity:
       intent: keeps an entity parent and its breadcrumb separator together without overflowing narrow mobile cards
       surfaces: [server, frontend]
     separator:
-      classes: mx-1 text-base-medium
+      classes: mx-2 text-base-medium
       intent: text breadcrumb separator between an entity parent and name
       surfaces: [server, frontend]
     anchor:
@@ -497,7 +501,7 @@ form:
     surfaces: [server]
     css: [src/style/forms.css]
   login:
-    classes: max-w-md mx-auto mt-8 p-6 rounded-lg border shadow-sm bg-white border-slate-300
+    classes: max-w-md mx-auto mt-8 p-6 rounded-lg border shadow-sm bg-surface border-base-light/60
     intent: login presentation within form
     surfaces: [server]
   submit:
@@ -538,7 +542,7 @@ form:
       hooks: [header-controls]
       css: [src/style/buttons.css, src/style/icons.css]
   icon:
-    classes: form-field-action inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-kind-default transition-colors hover:bg-black/5 hover:text-kind-dark focus-visible:bg-white/80 focus-visible:text-kind-dark focus-visible:outline-2 focus-visible:outline-kind-default disabled:pointer-events-none disabled:opacity-50 cursor-pointer
+    classes: form-field-action inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-kind-default transition-colors hover:bg-base-bg hover:text-kind-dark focus-visible:bg-surface-raised/80 focus-visible:text-kind-dark focus-visible:outline-2 focus-visible:outline-kind-default disabled:pointer-events-none disabled:opacity-50 cursor-pointer
     intent: borderless label-adjacent field action separated by a vertical divider (Edit, Use last, Clear, Add row, Done)
     surfaces: [frontend]
     hooks: [form-field-action]
@@ -563,7 +567,7 @@ form:
       intent: container presentation within form table
       surfaces: [frontend]
     table:
-      classes: w-max min-w-full table-auto border-collapse bg-white sm:text-sm
+      classes: w-max min-w-full table-auto border-collapse bg-surface sm:text-sm
       intent: table presentation within form table
       surfaces: [server, frontend]
     form:
@@ -627,7 +631,7 @@ form:
       intent: ordered visual stack for todo items
       surfaces: [frontend]
     row:
-      classes: flex min-h-8 min-w-0 items-center gap-2 rounded-md bg-white/60 px-2 py-1 sm:text-sm
+      classes: flex min-h-8 min-w-0 items-center gap-2 rounded-md bg-surface/80 px-2 py-1 sm:text-sm
       intent: one todo item and its editing actions
       surfaces: [frontend]
     text:
@@ -652,13 +656,13 @@ form:
     surfaces: [frontend, server]
   submission:
     default:
-      classes: submission-outline flex min-h-10 min-w-0 w-full flex-row items-center justify-start rounded-md bg-white/60 px-3 py-1.25 font-medium shadow-xs sm:text-sm [overflow-wrap:anywhere]
+      classes: submission-outline flex min-h-10 min-w-0 w-full flex-row items-center justify-start rounded-md bg-surface/80 px-3 py-1.25 font-medium shadow-xs sm:text-sm [overflow-wrap:anywhere]
       intent: full-width form value that wraps long text within its container
       surfaces: [frontend]
       hooks: [submission-outline]
       css: [src/style/forms.css]
     grows:
-      classes: submission-outline min-w-0 w-full rounded-md bg-white/60 px-3 py-2.5 font-medium shadow-xs sm:text-sm [overflow-wrap:anywhere]
+      classes: submission-outline min-w-0 w-full rounded-md bg-surface/80 px-3 py-2.5 font-medium shadow-xs sm:text-sm [overflow-wrap:anywhere]
       intent: full-width multiline form value that wraps long text within its container
       surfaces: [frontend]
       hooks: [submission-outline]
@@ -691,7 +695,7 @@ home:
       intent: full-row button layout for non-link actions inside the Home directory card
       surfaces: [server]
     list:
-      classes: bg-white rounded-md outline-2 outline-kind-default
+      classes: bg-surface rounded-md outline-2 outline-kind-default
       intent: list presentation within home card
       surfaces: [server]
     title:
@@ -715,7 +719,7 @@ home:
     intent: centered loading indicator within a Home list toggle without numeric count baseline translation
     surfaces: [server]
   create:
-    classes: grid w-fit place-items-center flex-row items-center gap-2 rounded-md bg-white hover:bg-kind-bg px-3 py-1.5 font-semibold text-base-dark shadow-sm outline focus-visible:outline-kind-default hover:outline-kind-default outline-base-light/50 hover:outline-2 focus-visible:outline-2
+    classes: grid w-fit place-items-center flex-row items-center gap-2 rounded-md bg-surface hover:bg-kind-bg px-3 py-1.5 font-semibold text-base-dark shadow-sm outline focus-visible:outline-kind-default hover:outline-kind-default outline-base-light/50 hover:outline-2 focus-visible:outline-2
     intent: create presentation within home
     surfaces: [server]
   component:
@@ -729,7 +733,7 @@ home:
     hooks: [home-form]
     css: [src/style/forms.css]
   generate:
-    classes: home-generate-button flex w-full min-w-0 flex-row items-center justify-center gap-2 rounded-md bg-white p-2 px-3 font-semibold text-kind-default shadow-sm sm:grow data-[active=true]:bg-kind-light data-[active=true]:text-kind-dark
+    classes: home-generate-button flex w-full min-w-0 flex-row items-center justify-center gap-2 rounded-md bg-surface p-2 px-3 font-semibold text-kind-default shadow-sm sm:grow data-[active=true]:bg-kind-solid data-[active=true]:text-white
     intent: home-panel control for selecting AI or manual creation
     surfaces: [server]
     hooks: [home-generate-button]
@@ -753,7 +757,7 @@ home:
     hooks: [lp-report-sr-input]
     css: [src/style/forms.css]
   reportList:
-    classes: rounded-md bg-white border border-base-light/60 text-base-dark
+    classes: rounded-md bg-surface border border-base-light/60 text-base-dark
     intent: report list outline around rows or an empty message, with dividers owned by the rows
     surfaces: [server]
   reportClear:
@@ -783,7 +787,7 @@ home:
     intent: section presentation within home
     surfaces: [server]
   toggle:
-    classes: flex w-full flex-row items-center gap-2 rounded-md bg-white hover:bg-kind-bg px-2.5 py-1.5 font-semibold text-base-dark shadow-sm outline focus-visible:outline-kind-default hover:outline-kind-default outline-base-light/50 hover:outline-2 focus-visible:outline-2 group/toggle
+    classes: flex w-full flex-row items-center gap-2 rounded-md bg-surface hover:bg-kind-bg px-2.5 py-1.5 font-semibold text-base-dark shadow-sm outline focus-visible:outline-kind-default hover:outline-kind-default outline-base-light/50 hover:outline-2 focus-visible:outline-2 group/toggle
     intent: toggle presentation within home
     surfaces: [server]
     markers: [group/toggle]
@@ -792,7 +796,7 @@ home:
     intent: full-width Home toggle label with a vertically centered leading icon
     surfaces: [server]
   listToggle:
-    classes: flex w-full flex-row items-center gap-2 rounded-md bg-white hover:bg-kind-bg px-2.5 py-1.5 font-semibold text-base-dark shadow-sm outline focus-visible:outline-kind-default hover:outline-kind-default outline-base-light/50 hover:outline-2 focus-visible:outline-2 group/list-toggle group/toggle
+    classes: flex w-full flex-row items-center gap-2 rounded-md bg-surface hover:bg-kind-bg px-2.5 py-1.5 font-semibold text-base-dark shadow-sm outline focus-visible:outline-kind-default hover:outline-kind-default outline-base-light/50 hover:outline-2 focus-visible:outline-2 group/list-toggle group/toggle
     intent: home list toggle that exposes loading-state descendants
     surfaces: [server]
     markers: [group/list-toggle, group/toggle]
@@ -839,11 +843,11 @@ note:
       surfaces: [server]
   textarea:
     home:
-      classes: min-h-24 resize-y bg-white/80
+      classes: min-h-24 resize-y bg-surface/80
       intent: compact resizable Home note body
       surfaces: [server]
     page:
-      classes: min-h-36 resize-y bg-white/80
+      classes: min-h-36 resize-y bg-surface/80
       intent: expanded resizable Page note body
       surfaces: [server]
   list:
@@ -890,7 +894,7 @@ note:
     intent: note author date and visibility metadata
     surfaces: [server, frontend]
   discard:
-    classes: grid size-7 shrink-0 place-items-center rounded-md text-base-medium hover:bg-white hover:text-delete-default focus-visible:outline-2 focus-visible:outline-delete-default
+    classes: grid size-7 shrink-0 place-items-center rounded-md text-base-medium hover:bg-surface-raised hover:text-delete-default focus-visible:outline-2 focus-visible:outline-delete-default
     intent: local discard control for an unsynced Home note
     surfaces: [frontend]
   empty:
@@ -935,7 +939,7 @@ index:
       intent: row presentation within index mobile
       surfaces: [server]
     status:
-      classes: inline-flex items-center rounded-md border border-kind-light bg-white/90 px-2 py-0.5 text-xs font-medium text-kind-dark
+      classes: inline-flex items-center rounded-md border border-kind-light bg-surface/90 px-2 py-0.5 text-xs font-medium text-kind-dark
       intent: active sort or filter summary badge beside a column title in mobile table controls
       surfaces: [server]
     unchecked:
@@ -945,7 +949,7 @@ index:
   tools:
     dropdown:
       toggle:
-        classes: rounded-md px-2 py-1.5 font-semibold text-kind-default hover:bg-kind-light hover:text-kind-dark text-right
+        classes: rounded-md px-2 py-1.5 font-semibold text-kind-default hover:bg-surface-raised hover:text-kind-dark text-right
         intent: toggle presentation within index tools dropdown
         surfaces: [frontend]
       panel:
@@ -958,7 +962,7 @@ index:
         intent: container presentation within index tools selector
         surfaces: [server]
       show:
-        classes: flex flex-row items-center gap-1 rounded-md bg-white px-3 py-2 font-semibold text-kind-default hover:bg-kind-light hover:text-kind-dark loader
+        classes: flex flex-row items-center gap-1 rounded-md bg-surface px-3 py-2 font-semibold text-kind-default hover:bg-kind-bg hover:text-kind-dark loader
         intent: show presentation within index tools selector
         surfaces: [server]
         hooks: [loader]
@@ -996,7 +1000,7 @@ layout:
     surfaces: [server]
   view:
     header:
-      classes: pt-4 lg:pt-6 bg-white sm:border-none px-4 sm:px-0
+      classes: pt-4 lg:pt-6 bg-canvas sm:border-none px-4 sm:px-0
       intent: header presentation within layout view
       surfaces: [server]
     title:
@@ -1005,21 +1009,21 @@ layout:
       surfaces: [server]
       css: [src/style/navigation.css]
   body:
-    classes: h-full bg-white font-sans
+    classes: h-full bg-canvas font-sans
     intent: body presentation within layout
     surfaces: [server]
   main:
-    classes: min-h-full pt-16 pb-16 text-slate-900 px-0 sm:px-6 lg:px-8 max-w-7xl mx-auto
+    classes: min-h-full pt-16 pb-16 text-base-dark px-0 sm:px-6 lg:px-8 max-w-7xl mx-auto
     intent: main presentation within layout
     surfaces: [server]
   nav:
     mobile:
-      classes: group/nav flex flex-row items-center justify-between gap-4 border-y border-base-light/50 bg-base-bg pr-4 py-1 text-lg
+      classes: group/nav flex flex-row items-center justify-between gap-2 border-y border-base-light/50 bg-base-bg pr-4 py-1 text-lg
       intent: mobile presentation within layout nav
       surfaces: [server]
       css: [src/style/navigation.css]
     flipper:
-      classes: inline-grid min-w-9 min-h-9 place-items-center text-kind-default sm:hidden text-lg
+      classes: relative inline-grid min-w-8 min-h-9 place-items-center text-kind-default sm:hidden text-lg
       intent: flipper presentation within layout nav
       surfaces: [server]
       css: [src/style/navigation.css]
@@ -1043,13 +1047,13 @@ layout:
       hooks: [layout-nav-title]
       css: [src/style/navigation.css, src/style/icons.css]
     toggles:
-      classes: flex flex-row items-center gap-3 pl-2 slide-left
+      classes: flex flex-row items-center gap-1 pl-0.5 sm:gap-3 sm:pl-2 slide-left
       intent: toggles presentation within layout nav
       surfaces: [server]
       hooks: [slide-left]
       css: [src/style/navigation.css]
     adminToggles:
-      classes: flex flex-row items-center gap-3 pl-2 slide-left
+      classes: flex flex-row items-center gap-1 pl-0.5 sm:gap-3 sm:pl-2 slide-left
       intent: admin toggles presentation within layout nav
       surfaces: [server]
       hooks: [slide-left]
@@ -1216,11 +1220,11 @@ login:
 
 manual:
   button:
-    classes: flex grow flex-row items-center justify-center gap-2 rounded-md bg-kind-default px-3 py-1.5 text-base font-semibold text-white shadow-sm
+    classes: flex grow flex-row items-center justify-center gap-2 rounded-md bg-kind-solid px-3 py-1.5 text-base font-semibold text-white shadow-sm
     intent: button presentation within manual
     surfaces: [server]
   codeShell:
-    classes: bg-base-dark rounded-lg my-3.5 w-full min-w-0 max-w-full overflow-hidden
+    classes: bg-code border border-base-light/25 rounded-lg my-3.5 w-full min-w-0 max-w-full overflow-hidden
     intent: command block shell with a copy control
     surfaces: [server]
   codeSingle:
@@ -1228,7 +1232,7 @@ manual:
     intent: compact single-line command row aligning snippet and copy button horizontally
     surfaces: [server]
   codeInline:
-    classes: text-project-light font-mono text-sm min-w-0 flex-1 overflow-x-auto whitespace-pre py-1
+    classes: text-code-ink font-mono text-sm min-w-0 flex-1 overflow-x-auto whitespace-pre py-1
     intent: horizontally scrollable single-line command text inside a compact shell
     surfaces: [server]
   codeToolbar:
@@ -1236,19 +1240,21 @@ manual:
     intent: command block action row
     surfaces: [server]
   copyButton:
-    classes: min-h-9 min-w-9 rounded-md border border-base-light/50 px-2 py-1 text-xs font-semibold text-white hover:bg-base-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:min-h-0 sm:min-w-0
+    classes: min-h-9 min-w-9 rounded-md border border-code-ink/30 px-2 py-1 text-xs font-semibold text-code-ink hover:bg-code-ink/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-code-ink sm:min-h-0 sm:min-w-0
     intent: copy a manual command to the clipboard
     surfaces: [server]
   code:
-    classes: text-project-light px-4 pb-4 pt-2 font-mono text-sm block w-full min-w-0 max-w-full overflow-x-auto whitespace-pre
+    classes: text-code-ink px-4 pb-4 pt-2 font-mono text-sm block w-full min-w-0 max-w-full overflow-x-auto whitespace-pre
     intent: line-preserving, horizontally scrollable command block within manual content
     surfaces: [server]
   mobilePanel:
-    classes: "p-1 scroll-py-1 scrollbar-thin scrollbar-thumb-base-light scrollbar-track-transparent absolute z-50 hidden max-h-[min(30rem,68vh)] min-w-64 overflow-y-auto rounded-md bg-white shadow-lg outline outline-base-light/50"
-    intent: mobile manual section picker panel sized to show sections cleanly without slicing rows
+    classes: "lp-popover-panel p-1 scroll-py-1 scrollbar-thin scrollbar-thumb-base-light scrollbar-track-transparent max-h-[min(30rem,68vh)] min-w-64 overflow-y-auto rounded-md bg-surface shadow-lg outline outline-base-light/50"
+    intent: top-layer mobile manual section picker popover sized to show sections cleanly without slicing rows
     surfaces: [frontend]
+    hooks: [lp-popover-panel]
+    css: [src/style/content.css]
   content:
-    classes: sm:rounded-lg sm:shadow-sm w-full sm:border bg-white sm:border-base-light/50 sm:p-6
+    classes: sm:rounded-lg sm:shadow-sm w-full sm:border bg-surface sm:border-base-light/50 sm:p-6
     intent: content presentation within manual
     surfaces: [server]
     css: [src/style/content.css]
@@ -1261,7 +1267,7 @@ manual:
     intent: concept card title with vertically centered leading icon
     surfaces: [server]
   navButton:
-    classes: "flex items-center gap-3 rounded-md px-3 py-1.5 font-semibold shadow-sm outline w-full focus-visible:outline-2 hover:outline-2 bg-white hover:bg-page-bg outline-base-light text-base-dark focus-visible:outline-page-default hover:outline-page-default data-[active=true]:bg-page-bg data-[active=true]:outline-2 data-[active=true]:outline-page-default data-[active=true]:text-page-dark"
+    classes: "flex items-center gap-3 rounded-md px-3 py-1.5 font-semibold shadow-sm outline w-full focus-visible:outline-2 hover:outline-2 bg-surface hover:bg-page-bg outline-base-light text-base-dark focus-visible:outline-page-default hover:outline-page-default data-[active=true]:bg-page-bg data-[active=true]:outline-2 data-[active=true]:outline-page-default data-[active=true]:text-page-dark"
     intent: sidebar section navigation button with centered icon and label
     surfaces: [server]
 
@@ -1289,7 +1295,7 @@ messages:
       intent: empty-state explanation inside the Messages history pane
       surfaces: [frontend]
     action:
-      classes: mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-user-default px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-user-dark hover:outline-2 hover:outline-offset-2 hover:outline-user-dark focus-visible:bg-user-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-user-dark
+      classes: mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-user-solid px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-user-solid-hover hover:outline-2 hover:outline-offset-2 hover:outline-user-dark focus-visible:bg-user-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-user-dark
       intent: primary call-to-action button inside the Messages empty pane
       surfaces: [frontend]
 
@@ -1308,29 +1314,31 @@ files:
       intent: empty-state explanation inside an empty Page Files tab
       surfaces: [server]
     action:
-      classes: mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-kind-default px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-kind-dark hover:outline-2 hover:outline-offset-2 hover:outline-kind-dark focus-visible:bg-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-dark
+      classes: mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-kind-solid px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-kind-solid-hover hover:outline-2 hover:outline-offset-2 hover:outline-kind-dark focus-visible:bg-kind-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-dark
       intent: primary upload call-to-action inside an empty Page Files tab
       surfaces: [server]
 
 modal:
   wrapper:
-    classes: fixed inset-0 p-4 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-50 transition-opacity duration-100
-    intent: wrapper presentation within modal
+    classes: lp-modal
+    intent: top-layer native modal dialog host with backdrop and scroll containment
     surfaces: [server, frontend]
+    hooks: [lp-modal]
+    css: [src/style/content.css]
   content:
-    classes: "bg-white rounded-lg shadow-xl max-w-4xl max-h-[90vh] overflow-y-auto relative"
+    classes: "bg-surface border border-base-light/40 rounded-lg shadow-xl max-w-4xl max-h-[90dvh] overflow-y-auto overscroll-contain relative"
     intent: content presentation within modal
     surfaces: [server, frontend]
   header:
-    classes: sticky top-0 z-50 bg-white border-b border-base-light/50 px-6 py-4 flex justify-between items-center
+    classes: sticky top-0 z-10 bg-surface border-b border-base-light/50 px-6 py-4 flex justify-between items-center
     intent: header presentation within modal
     surfaces: [server, frontend]
   dialog:
-    classes: "bg-white rounded-lg shadow-xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden relative"
+    classes: "bg-surface border border-base-light/40 rounded-lg shadow-xl w-[min(56rem,calc(100vw-2rem))] max-h-[90dvh] flex flex-col overflow-hidden relative"
     intent: flex-column modal dialog container with edge-to-edge header and dedicated scrolling body
     surfaces: [server]
   dialogHeader:
-    classes: "shrink-0 bg-white border-b border-base-light/50 px-4 py-3.5 sm:px-6 sm:py-4 flex justify-between items-center gap-3"
+    classes: "shrink-0 bg-surface border-b border-base-light/50 px-4 py-3.5 sm:px-6 sm:py-4 flex justify-between items-center gap-3"
     intent: non-scrolling edge-to-edge header for flex-column modal dialogs
     surfaces: [server]
   dialogBody:
@@ -1363,7 +1371,7 @@ nav:
     css: [src/style/buttons.css, src/style/navigation.css]
   bar:
     wrapper:
-      classes: fixed top-0 z-50 w-full bg-page-default
+      classes: fixed top-0 z-50 w-full bg-nav border-b border-nav-border
       intent: wrapper presentation within nav bar
       surfaces: [server]
     contents:
@@ -1380,19 +1388,19 @@ nav:
     surfaces: [server]
   search:
     icon:
-      classes: nav-search-icon pointer-events-none text-slate-400 absolute left-1.5 mr-1 z-10
+      classes: nav-search-icon pointer-events-none text-base-medium absolute left-1.5 mr-1 z-10
       intent: icon presentation within nav search
       surfaces: [server]
       hooks: [nav-search-icon]
       css: [src/style/icons.css]
     input:
-      classes: nav-search-input sm:text-sm rounded-md pl-8 pr-9 sm:pr-7 min-h-9 sm:min-h-0 sm:h-8 w-48 sm:w-64 bg-white text-slate-900 placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white
+      classes: nav-search-input sm:text-sm rounded-md pl-8 pr-9 sm:pr-7 min-h-9 sm:min-h-0 sm:h-8 w-48 sm:w-64 bg-surface text-base-dark placeholder:text-base-medium ring-1 ring-inset ring-nav-border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white
       intent: input presentation within nav search
       surfaces: [server]
       hooks: [nav-search-input]
       css: [src/style/navigation.css]
     clearButton:
-      classes: nav-search-clear absolute right-0 sm:right-1 z-10 inline-grid size-9 sm:size-6 cursor-pointer place-items-center rounded-sm text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 focus-visible:outline-2 focus-visible:outline-page-default
+      classes: nav-search-clear absolute right-0 sm:right-1 z-10 inline-grid size-9 sm:size-6 cursor-pointer place-items-center rounded-sm text-base-medium transition-colors hover:bg-base-bg hover:text-base-dark focus-visible:outline-2 focus-visible:outline-page-default
       intent: inline clear button inside the navbar search input
       surfaces: [server]
       hooks: [nav-search-clear]
@@ -1402,6 +1410,7 @@ nav:
       classes: group/navmenu inline-flex h-10 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-white transition-colors hover:bg-white/15 aria-expanded:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white
       intent: top-left navbar menu trigger pairing site logo and chevron to open the workspace directory
       surfaces: [server]
+      css: [src/style/navigation.css]
     chevron:
       classes: icon-sm text-white/90 transition-transform duration-150 group-aria-expanded/navmenu:rotate-180
       intent: rotating chevron indicator next to the site logo in the navbar menu trigger
@@ -1409,9 +1418,10 @@ nav:
       hooks: [icon-sm]
       css: [src/style/icons.css]
     panel:
-      classes: absolute left-0 top-full z-50 mt-2 w-60 rounded-lg border border-base-light bg-white p-1.5 shadow-lg
-      intent: dropdown panel for the global workspace navigation menu
+      classes: nav-menu-panel w-60 rounded-lg border border-base-light bg-surface p-1.5 shadow-lg
+      intent: top-layer dropdown popover for the global workspace navigation menu
       surfaces: [server]
+      hooks: [nav-menu-panel]
       css: [src/style/navigation.css]
     item:
       classes: flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm font-semibold text-base-dark transition-colors hover:bg-kind-bg hover:text-kind-dark focus-visible:bg-kind-bg focus-visible:text-kind-dark focus-visible:outline-none
@@ -1449,13 +1459,13 @@ radio:
     surfaces: [server, frontend]
 
 section:
-  classes: border border-base-light/60 rounded-md p-3 sm:p-4 bg-white w-full
+  classes: border border-base-light/60 rounded-md p-3 sm:p-4 bg-surface w-full
   intent: shared presentation for the section UI role
   surfaces: [frontend]
 
 search:
   allFacet:
-    classes: search-all-facet font-semibold px-3 py-2 flex items-center rounded-md gap-1.5 border text-base-dark bg-white border-base-light/50 cursor-pointer
+    classes: search-all-facet font-semibold px-3 py-2 flex items-center rounded-md gap-1.5 border text-base-dark bg-surface border-base-light/50 cursor-pointer
     intent: All results reset chip in the search facet bar
     surfaces: [server]
     hooks: [search-all-facet]
@@ -1478,7 +1488,7 @@ search:
       intent: right-aligned previous and next search page actions
       surfaces: [server]
     button:
-      classes: inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md bg-kind-default px-3 py-1.5 text-sm font-semibold text-white shadow-sm
+      classes: inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md bg-kind-solid px-3 py-1.5 text-sm font-semibold text-white shadow-sm
       intent: compact horizontal search pagination action
       surfaces: [server]
 
@@ -1530,17 +1540,17 @@ select:
 
 signature:
   pad:
-    classes: relative rounded-md w-full h-40 bg-white outline-base-light outline
-    intent: pad presentation within signature
+    classes: relative rounded-md w-full h-40 bg-white text-slate-900 [color-scheme:light] outline-base-light outline
+    intent: light paper canvas presentation within signature
     surfaces: [frontend]
   reset:
-    classes: absolute top-2 left-2 px-2 py-1 text-base sm:text-sm border rounded shadow-sm text-base-dark border-base-light hover:bg-delete-default hover:text-white
+    classes: absolute top-2 left-2 px-2 py-1 text-base sm:text-sm border rounded shadow-sm bg-white text-slate-800 border-slate-300 hover:bg-delete-solid hover:text-white
     intent: reset presentation within signature
     surfaces: [frontend]
 
 table:
   container:
-    classes: min-w-0 overflow-hidden max-w-full rounded-md border border-kind-default bg-white
+    classes: min-w-0 overflow-hidden max-w-full rounded-md border border-kind-default bg-surface
     intent: thin bordered container for embedded filter result tables
     surfaces: [frontend]
   scrollWrapper:
@@ -1564,12 +1574,12 @@ table:
     intent: outer wrapper aligning a card-hosted index table flush with its filter bar
     surfaces: [server]
   cardFrame:
-    classes: min-w-0 overflow-x-auto max-w-full sm:rounded-b-lg sm:border-t sm:border-base-light/50 sm:bg-white
+    classes: min-w-0 overflow-x-auto max-w-full sm:rounded-b-lg sm:border-t sm:border-base-light/50 sm:bg-surface
     intent: flush scrollable container framing a card-hosted index table on desktop without double-bordering mobile cards
     surfaces: [server]
     css: [src/style/tables.css]
   embedded:
-    classes: w-full table-auto border-collapse divide-y divide-base-light/60 sm:text-sm min-w-max bg-white
+    classes: w-full table-auto border-collapse divide-y divide-base-light/60 sm:text-sm min-w-max bg-surface
     intent: embedded presentation within table
     surfaces: [server]
     css: [src/style/tables.css]
@@ -1580,11 +1590,11 @@ table:
     css: [src/style/tables.css]
   thead:
     default:
-      classes: sticky top-16 z-30 bg-white
+      classes: sticky top-16 z-30 bg-canvas
       intent: default presentation within table thead
       surfaces: [server]
     embedded:
-      classes: bg-white
+      classes: bg-surface
       intent: embedded presentation within table thead
       surfaces: [server]
     th:
@@ -1600,7 +1610,7 @@ table:
       intent: action anchor vertically centered at the right edge of an embedded table header
       surfaces: [frontend]
     actionButton:
-      classes: grid size-7 place-items-center rounded-md bg-white text-kind-default outline-offset-0 transition-colors duration-100 hover:text-kind-dark hover:outline-2 hover:outline-kind-default focus-visible:text-kind-dark focus-visible:outline-2 focus-visible:outline-kind-default
+      classes: grid size-7 place-items-center rounded-md bg-surface text-kind-default outline-offset-0 transition-colors duration-100 hover:text-kind-dark hover:outline-2 hover:outline-kind-default focus-visible:text-kind-dark focus-visible:outline-2 focus-visible:outline-kind-default
       intent: compact action button presentation within an embedded table header
       surfaces: [frontend]
     actionIcon:
@@ -1649,18 +1659,18 @@ table:
       intent: column name label prefix inside the desktop table sort and filter bar
       surfaces: [frontend]
     panel:
-      classes: mt-0.5 mb-2 flex flex-col gap-2 rounded-md border border-kind-light bg-white/90 p-2.5 shadow-xs
+      classes: mt-0.5 mb-2 flex flex-col gap-2 rounded-md border border-kind-light bg-surface/90 p-2.5 shadow-xs
       intent: mobile table sort and filter panel tucked beneath its column row
       surfaces: [frontend]
     option:
-      classes: table-sort-option inline-flex cursor-pointer items-center gap-2 rounded-md border border-base-light/60 bg-white px-3 py-1.5 text-sm font-medium text-base-dark transition-colors
+      classes: table-sort-option inline-flex cursor-pointer items-center gap-2 rounded-md border border-base-light/60 bg-surface px-3 py-1.5 text-sm font-medium text-base-dark transition-colors
       intent: radio pill option shared across desktop and mobile table sort panels
       surfaces: [frontend]
       hooks: [table-sort-option]
       css: [src/style/tables.css]
     icon:
       container:
-        classes: ml-1.5 inline-grid align-middle text-slate-400
+        classes: ml-1.5 inline-grid align-middle text-base-medium
         intent: container presentation within table filters icon
         surfaces: [server]
         css: [src/style/tables.css]
@@ -1728,12 +1738,12 @@ task:
       hooks: [form-input]
       css: [src/style/forms.css]
     submit:
-      classes: h-10 shrink-0 rounded-md bg-task-default px-4 text-sm font-semibold text-white transition-colors hover:bg-task-dark disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-task-default
+      classes: h-10 shrink-0 cursor-pointer rounded-md border border-task-default bg-surface px-4 text-sm font-semibold text-task-default shadow-2xs transition-colors hover:bg-task-solid hover:border-task-solid hover:text-white disabled:border-task-light/75 disabled:text-task-default/65 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-task-default
       intent: submit button for the inline task quick-add bar
       surfaces: [server]
   chip:
     editable:
-      classes: lp-badge task-chip-editable ring-kind-light inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 overflow-hidden rounded-md bg-white py-0.5 pl-1.5 pr-2 text-xs/5 font-medium whitespace-nowrap text-kind-default ring ring-inset transition-colors hover:bg-kind-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default
+      classes: lp-badge task-chip-editable ring-kind-light inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 overflow-hidden rounded-md bg-surface py-0.5 pl-1.5 pr-2 text-xs/5 font-medium whitespace-nowrap text-kind-default ring ring-inset transition-colors hover:bg-kind-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default
       intent: active editable task metadata chip that opens its inline editor on click
       surfaces: [server]
       hooks: [task-chip-editable]
@@ -1869,19 +1879,19 @@ textarea:
 
 toggle:
   container:
-    classes: group/toggle action-icon-button transition-colors duration-100 group-data-[visible=true]/form:shadow-sm group-data-[visible=true]/form:bg-white hover:bg-white shrink-0
+    classes: group/toggle action-icon-button transition-colors duration-100 group-data-[visible=true]/form:shadow-sm group-data-[visible=true]/form:bg-surface-raised hover:bg-surface-raised shrink-0
     intent: container presentation within toggle
     surfaces: [server, frontend]
     hooks: [action-icon-button]
     css: [src/style/buttons.css]
   tabAction:
-    classes: tab-subtoggle group/toggle inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-md px-1 text-sm font-medium text-kind-default transition-colors duration-100 hover:bg-black/5 hover:text-kind-dark focus-visible:bg-white focus-visible:outline-2 focus-visible:outline-kind-default sm:px-1.5 sm:pr-2 cursor-pointer
+    classes: tab-subtoggle group/toggle inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-md px-1 text-sm font-medium text-kind-default transition-colors duration-100 hover:bg-base-bg hover:text-kind-dark focus-visible:bg-surface-raised focus-visible:outline-2 focus-visible:outline-kind-default sm:px-1.5 sm:pr-2 cursor-pointer
     intent: borderless tab-scoped action button paired beside the tab title with a vertical divider
     surfaces: [server]
     hooks: [tab-subtoggle]
     css: [src/style/navigation.css, src/style/icons.css]
   plain:
-    classes: group/toggle action-icon-button transition-colors duration-100 hover:bg-white
+    classes: group/toggle action-icon-button transition-colors duration-100 hover:bg-surface-raised
     intent: plain presentation within toggle
     surfaces: [server]
     hooks: [action-icon-button]
@@ -1912,11 +1922,11 @@ toggle:
 
 upload:
   options:
-    classes: outline rounded-md px-4 pb-4 flex flex-col gap-4 bg-white outline-base-light
+    classes: outline rounded-md px-4 pb-4 flex flex-col gap-4 bg-surface outline-base-light
     intent: options presentation within upload
     surfaces: [frontend]
   processing:
-    classes: pt-4 border-t border-base-light/50 flex flex-col gap-2 bg-white
+    classes: pt-4 border-t border-base-light/50 flex flex-col gap-2 bg-surface
     intent: processing presentation within upload
     surfaces: [frontend]
   contextRow:
@@ -1932,11 +1942,11 @@ upload:
     intent: header presentation within upload
     surfaces: [frontend]
   dropzone:
-    classes: relative flex min-h-24 w-full cursor-pointer select-none flex-col items-center justify-center gap-2 rounded-md border-2 border-dashed border-base-light bg-white p-3 text-center text-sm text-base-medium italic transition-colors hover:border-kind-default hover:bg-kind-bg
+    classes: relative flex min-h-24 w-full cursor-pointer select-none flex-col items-center justify-center gap-2 rounded-md border-2 border-dashed border-base-light bg-surface p-3 text-center text-sm text-base-medium italic transition-colors hover:border-kind-default hover:bg-kind-bg
     intent: dropzone presentation within upload
     surfaces: [frontend]
   chip:
-    classes: not-italic inline-flex cursor-pointer items-center gap-1 rounded-md border border-base-light/60 bg-white/90 px-2.5 py-1 text-xs font-semibold text-base-default shadow-xs backdrop-blur-xs transition-colors hover:border-kind-default hover:bg-kind-bg hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default
+    classes: not-italic inline-flex cursor-pointer items-center gap-1 rounded-md border border-base-light/60 bg-surface/90 px-2.5 py-1 text-xs font-semibold text-base-default shadow-xs backdrop-blur-xs transition-colors hover:border-kind-default hover:bg-kind-bg hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default
     intent: compact inline action chip inside upload dropzones
     surfaces: [frontend]
   image:
@@ -1991,12 +2001,12 @@ page:
       intent: compact cancel button inside the inline page description editor
       surfaces: [frontend]
     save:
-      classes: inline-flex cursor-pointer items-center justify-center rounded bg-kind-default px-3 py-1 text-xs font-semibold text-white transition-colors hover:bg-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default disabled:pointer-events-none disabled:opacity-50
+      classes: inline-flex cursor-pointer items-center justify-center rounded bg-kind-solid px-3 py-1 text-xs font-semibold text-white transition-colors hover:bg-kind-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default disabled:pointer-events-none disabled:opacity-50
       intent: compact primary save button inside the inline page description editor
       surfaces: [frontend]
   photo:
     chip:
-      classes: inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-base-light/70 bg-white px-2.5 py-1.5 text-sm font-semibold text-base-dark shadow-xs transition-colors hover:border-kind-default hover:bg-kind-bg hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default disabled:pointer-events-none disabled:opacity-50
+      classes: inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-base-light/70 bg-surface px-2.5 py-1.5 text-sm font-semibold text-base-dark shadow-xs transition-colors hover:border-kind-default hover:bg-kind-bg hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default disabled:pointer-events-none disabled:opacity-50
       intent: labeled image action chip inside the page info header bar
       surfaces: [server]
 
@@ -2033,11 +2043,11 @@ filterBar:
     intent: flow-transparent container placing active condition badges directly inline within the chips group
     surfaces: [server]
   savedButton:
-    classes: inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md border border-base-light/80 bg-white px-2.5 py-1 text-sm font-medium text-base-dark transition-colors hover:border-base-medium hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default max-sm:min-h-9
+    classes: inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md border border-base-light/80 bg-surface px-2.5 py-1 text-sm font-medium text-base-dark transition-colors hover:border-base-medium hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default max-sm:min-h-9
     intent: compact saved-filters dropdown trigger in the inline filter bar
     surfaces: [server]
   addButton:
-    classes: inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md border border-dashed border-base-medium/70 bg-white px-2.5 py-1 text-sm font-medium text-base-medium transition-colors hover:border-kind-default hover:bg-kind-bg hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default max-sm:min-h-9
+    classes: inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md border border-dashed border-base-medium/70 bg-surface px-2.5 py-1 text-sm font-medium text-base-medium transition-colors hover:border-kind-default hover:bg-kind-bg hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default max-sm:min-h-9
     intent: dashed add-filter chip trigger opening the two-step field and condition popover
     surfaces: [server]
   icon:
@@ -2053,29 +2063,33 @@ filterBar:
     hooks: [icon-xs]
     css: [src/style/icons.css]
   actions:
-    classes: flex w-fit max-w-full flex-row flex-wrap items-center gap-3 rounded-md bg-white/80 px-3 py-1.5
-    intent: light neutral summary and action tray contrasting cleanly inside a kind-tinted filter bar
+    classes: flex w-fit max-w-full flex-row flex-wrap items-center gap-3 rounded-md bg-surface/80 px-3 py-1.5
+    intent: neutral summary and action tray contrasting cleanly inside a kind-tinted filter bar
     surfaces: [server]
   status:
     classes: text-xs font-medium text-base-medium
     intent: subtle live status or match count indicator in the filter bar
     surfaces: [server]
   saveButton:
-    classes: inline-flex cursor-pointer items-center gap-1 rounded-md border border-kind-light bg-white px-2.5 py-1 text-xs font-semibold text-kind-dark transition-colors hover:bg-kind-bg disabled:pointer-events-none disabled:opacity-50
+    classes: inline-flex cursor-pointer items-center gap-1 rounded-md border border-kind-light bg-surface px-2.5 py-1 text-xs font-semibold text-kind-dark transition-colors hover:bg-kind-bg disabled:pointer-events-none disabled:opacity-50
     intent: compact button saving the active filter bar conditions
     surfaces: [server]
   clearButton:
-    classes: cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-base-medium transition-colors hover:bg-white hover:text-base-dark disabled:pointer-events-none disabled:opacity-50
+    classes: cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-base-medium transition-colors hover:bg-surface-raised hover:text-base-dark disabled:pointer-events-none disabled:opacity-50
     intent: compact button clearing all active filter bar chips
     surfaces: [server]
   savedPopover:
-    classes: absolute left-0 top-full z-40 mt-1.5 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-1 rounded-md bg-white p-1.5 shadow-lg outline outline-base-light/60
-    intent: anchored popover listing saved filters for one-click application or deletion
+    classes: lp-filter-popover w-80 max-w-[calc(100vw-2rem)] flex-col gap-1 rounded-md bg-surface p-1.5 shadow-lg outline outline-base-light/60
+    intent: top-layer anchored popover listing saved filters for one-click application or deletion
     surfaces: [server]
+    hooks: [lp-filter-popover]
+    css: [src/style/forms.css]
   addPopover:
-    classes: absolute left-0 top-full z-40 mt-1.5 flex w-88 max-w-[calc(100vw-2rem)] flex-col gap-2.5 rounded-md bg-white p-3 shadow-lg outline outline-base-light/60
-    intent: anchored two-step popover for picking a filter field and configuring its condition
+    classes: lp-filter-popover w-88 max-w-[calc(100vw-2rem)] flex-col gap-2.5 rounded-md bg-surface p-3 shadow-lg outline outline-base-light/60
+    intent: top-layer anchored two-step popover for picking a filter field and configuring its condition
     surfaces: [server]
+    hooks: [lp-filter-popover]
+    css: [src/style/forms.css]
   chip:
     classes: lp-filter-chip
     intent: modifier making an active filter badge flush on the right for its divided remove button
@@ -2135,7 +2149,7 @@ filterBar:
     intent: clickable badge summary applying a saved filter in place
     surfaces: [frontend]
   savedDelete:
-    classes: group/toggle action-icon-button size-7 shrink-0 cursor-pointer transition-colors duration-100 hover:bg-white
+    classes: group/toggle action-icon-button size-7 shrink-0 cursor-pointer transition-colors duration-100 hover:bg-surface-raised
     intent: trailing delete button for removing a saved filter matching standard trash icon hover
     surfaces: [frontend]
     hooks: [action-icon-button]
@@ -2161,7 +2175,7 @@ filterBar:
 
 permissions:
   root:
-    classes: lp-permissions flex flex-col rounded-lg border border-base-light/50 bg-white px-4 py-1 shadow-2xs sm:px-5
+    classes: lp-permissions flex flex-col rounded-lg border border-base-light/50 bg-surface px-4 py-1 shadow-2xs sm:px-5
     intent: white card container for permission sections with dividers only between visible sections
     surfaces: [server]
     hooks: [lp-permissions]

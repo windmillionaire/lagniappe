@@ -71,7 +71,7 @@ provider provisioning.
 | `run.py test ...` | `runner/pytest_routing.py`, `runner/testing.py`, and pytest configuration. |
 | `run.py test-server ...` | Managed Flask server and test-data lifecycle. |
 | `run.py browser-review ...` | Browser evidence and curated report tools. |
-| `run.py style-contracts ...` | Style and icon checks, including test evidence. |
+| `run.py style-contracts ...` | Style, icon, and contract link checks. |
 | `run.py template-contracts ...` | Jinja/selector contracts. |
 | `run.py hosted-e2e ...` | Hosted App Engine/Cloud Run lifecycle. |
 | `run.py release-check ...` | Frozen release-tree validation. |

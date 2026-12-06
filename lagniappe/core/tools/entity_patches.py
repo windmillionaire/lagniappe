@@ -239,7 +239,7 @@ def _copy_entity(entity):
     result._mutation_intents = list(entity.mutation_intents)
     if entity.entity_kind == "file":
         result._processes = deepcopy(entity._processes)
-    if entity.entity_kind == "project":
+    if isinstance(result, Entities.PROJECT):
         result.properties.model_tasks._value = list(entity.model_tasks)
     return result
 

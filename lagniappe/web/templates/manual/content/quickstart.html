@@ -15,7 +15,7 @@
 
 {% macro disclosure(title, summary, icon="overview", kind="page") %}
   <details data-kind="{{ kind }}"
-           class="group/disclosure rounded-lg border border-base-light/50 bg-white shadow-sm">
+           class="group/disclosure rounded-lg border border-base-light/50 bg-surface shadow-sm">
     <summary class="flex cursor-pointer list-none items-center gap-3 px-5 py-4 text-base-dark [&::-webkit-details-marker]:hidden">
       <span class="flex min-w-0 flex-1 items-start gap-3">
         <span class="mt-0.5 shrink-0 text-kind-default">{{ render_icon((icon), "icon-lg") }}</span>

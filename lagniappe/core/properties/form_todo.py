@@ -100,7 +100,7 @@ class TodoList(SearchMixin, AIMixin, ColumnMixin, SchemaProperty[TodoValue]):
             self.unset()
 
     @property
-    def items(self) -> list[TodoItem]:  # pyright: ignore[reportIncompatibleMethodOverride] -- checklist items are a public read-only projection.
+    def items(self) -> list[TodoItem]:  # ty: ignore[incompatible-property-override] -- checklist items are a public read-only projection.
         return self.value.get("items", []) if self.value else []
 
     @property

@@ -44,7 +44,7 @@ class Filters[Owner: Entity = "Entity"](Property["Filters", Owner, "Filters | No
         self._conditions_user_key = None
 
     @property
-    def value(self) -> Self:  # pyright: ignore[reportIncompatibleMethodOverride] -- The filter configuration is a read-only computed field.
+    def value(self) -> Self:  # ty: ignore[incompatible-property-override] -- The filter configuration is a read-only computed field.
         return self
 
     @property
@@ -54,7 +54,7 @@ class Filters[Owner: Entity = "Entity"](Property["Filters", Owner, "Filters | No
 
         self._fields = {}
         for f in self.filter_fields:
-            field = build_field(f, self.entity) if isinstance(f, type) else f
+            field = cast(FilterMixin, build_field(f, self.entity)) if isinstance(f, type) else f
             field.filter_kind = self.filter_kind
             self._fields[field.filter_key] = field
 

@@ -148,7 +148,7 @@ def install(*, experiments: bool = False) -> int:
 
         if not _configure_deferred_job_recovery(f, gcloud):
             return 1
-        if isinstance(ai_email_config, dict) and ai_email_config:
+        if isinstance(ai_email_config, dict):
             record_step("activate AI email submissions")
             ai_email.activate_ai_email(ai_email_config)
         deployed = True
@@ -231,7 +231,7 @@ def install(*, experiments: bool = False) -> int:
                     action=True,
                 )
             )
-        if isinstance(ai_email_config, dict) and ai_email_config:
+        if isinstance(ai_email_config, dict):
             print(
                 ui.value(
                     "Then activate the saved AI email configuration",

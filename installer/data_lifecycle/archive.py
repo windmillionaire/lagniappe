@@ -497,7 +497,7 @@ def build_archive(
     explicit_output = output is not None
     backup_id = validate_backup_id(backup_id) if backup_id else None
     requested_output = _output_path(output, zip_output=zip_output) if explicit_output else None
-    command = ["archive", *([backup_id] if explicit_backup else [])]
+    command = ["archive", *([backup_id] if backup_id else [])]
     if requested_output is not None:
         command.extend(["--output", str(requested_output)])
     if zip_output:

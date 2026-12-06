@@ -61,7 +61,7 @@ class ToolbarButton {
 		this.button.type = "button";
 		this.button.dataset.active = "false";
 		if (this.name) {
-			this.button.className = `${STYLES.editor.toolbar.tool} data-[active=true]:bg-slate-300`;
+			this.button.className = `${STYLES.editor.toolbar.tool} data-[active=true]:bg-page-bg data-[active=true]:text-page-dark data-[active=true]:outline-page-default`;
 		} else {
 			this.button.className = `${STYLES.editor.toolbar.tool}`;
 		}

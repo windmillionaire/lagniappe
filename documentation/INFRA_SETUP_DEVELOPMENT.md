@@ -39,7 +39,7 @@ Use the virtualenv for repository Python commands:
 
 ```bash
 venv/bin/python run.py test unit
-venv/bin/python -m basedpyright --warnings
+venv/bin/python -m ty check
 ```
 
 ## Supported platforms

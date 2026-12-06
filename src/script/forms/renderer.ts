@@ -26,6 +26,8 @@ export interface RenderedFormElement {
 	schema: ElementSchema;
 	elt: HTMLElement | null;
 	value?: unknown;
+	snapshotValue?: unknown;
+	previewSubmission?: unknown;
 	active?(value: unknown): boolean;
 	addHistoryFill?(value: unknown): boolean;
 	clear?(): void;
@@ -129,6 +131,15 @@ export class FormRenderer {
 		);
 
 		return result;
+	}
+
+	_packageSnapshotSubmission(): FormSubmission {
+		return Object.fromEntries(
+			Array.from(this.elements.values()).map((element) => [
+				element.schema.id,
+				"snapshotValue" in element ? element.snapshotValue : element.value,
+			]),
+		);
 	}
 
 	_onChange(event: Event) {

@@ -25,7 +25,7 @@
                data-kind="{{ item.kind }}"
                data-role="starter-template-link"
                data-slug="{{ item.slug }}"
-               class="flex flex-col gap-1 rounded-md bg-white p-3 shadow-sm outline outline-base-light/50 transition-colors hover:bg-kind-bg hover:outline-2 hover:outline-kind-default focus-visible:outline-2 focus-visible:outline-kind-default">
+               class="flex flex-col gap-1 rounded-md bg-surface p-3 shadow-sm outline outline-base-light/50 transition-colors hover:bg-kind-bg hover:outline-2 hover:outline-kind-default focus-visible:outline-2 focus-visible:outline-kind-default">
               <span class="flex items-center gap-2 font-semibold text-base-dark">
                 {{ render_icon(item.kind, styles.icon.default) }}
                 <span class="min-w-0 flex-1 truncate">{{ item.name }}</span>
@@ -50,7 +50,7 @@
                   <button type="button"
                           data-role="starter-plan-prompt"
                           data-prompt="{{ suggestion.prompt }}"
-                          class="cursor-pointer rounded-md border border-base-light/70 bg-white px-3 py-1.5 text-sm font-semibold leading-snug text-base-dark shadow-2xs transition-colors hover:border-base-default hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-dark">
+                          class="cursor-pointer rounded-md border border-base-light/70 bg-surface px-3 py-1.5 text-sm font-semibold leading-snug text-base-dark shadow-2xs transition-colors hover:border-base-default hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-dark">
                     {{ suggestion.label }}
                   </button>
                 {% endfor %}

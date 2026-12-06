@@ -7,7 +7,7 @@ import hashlib
 import json
 
 from ..definitions.fingerprints import restricted_fingerprint
-from ..exceptions import ValidationError
+from ..exceptions import FormGenerationConflict, ValidationError
 from ..entities import Entities
 from lagniappe.core.tools.forms.definitions import (
     definition_for,
@@ -165,7 +165,7 @@ class SubmitterMixin:
         require_mutable_submission(owner)
         form_values = cast(FormValues, getattr(values, "form", values))
         if str(form_values.get("form-generation", "0")) != str(self.submission_definition.generation):
-            raise ValidationError("The form fields changed. Your answers were not saved. Review the updated form before trying again.")
+            raise FormGenerationConflict("The form fields changed. Your answers were not saved. Review the updated form before trying again.")
         submission = FormSubmission(entity=owner)
         updated = normalize_submission_values(form_values, submission.fields)
         preserved = self.validate_browser_submission_references(
@@ -190,7 +190,7 @@ class SubmitterMixin:
         submission = owner.properties.submission
         form_values = cast(FormValues, getattr(values, "form", values))
         if actor is not None and str(form_values.get("form-generation", "0")) != str(self.submission_definition.generation):
-            raise ValidationError("The form fields changed. Your answers were not saved. Review the updated form before trying again.")
+            raise FormGenerationConflict("The form fields changed. Your answers were not saved. Review the updated form before trying again.")
         files = getattr(values, "files", None)
         updated = normalize_submission_values(form_values, submission.fields)
         preserved = (

@@ -60,7 +60,7 @@ def get_multi_by_key(
     if not unique_keys:
         return {}
     client = DATA.datastore if datastore is None else datastore
-    rows = client.get_multi(unique_keys, transaction=transaction)  # pyright: ignore[reportAttributeAccessIssue] -- Optional client override accepts the same Datastore interface.
+    rows = client.get_multi(unique_keys, transaction=transaction)  # ty: ignore[missing-attribute] -- Optional client override accepts the same Datastore interface.
     result: dict[Key, DatastoreEntity] = {}
     for row in rows:
         if row is not None and row.key is not None:

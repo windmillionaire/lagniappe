@@ -95,6 +95,11 @@ def test_add_image_to_page(get_admin, get_user):
     expect(user.locate(page.PHOTO_EXISTING_IMAGE).locator("img")).to_be_visible()
     expect(user.locate("[lp-view]")).to_have_class(re.compile(".*max-w-7xl.*"))
 
+    page = page.reload()
+    expect(user.locate(page.PHOTO_EXISTING_IMAGE)).to_be_visible()
+    expect(user.locate(page.PHOTO_EXISTING_IMAGE).locator("img")).to_be_visible()
+    expect(user.locate("[lp-view]")).to_have_class(re.compile(".*max-w-7xl.*"))
+
 
 def test_photo_prompt_upload_keeps_mobile_photo_tab_hidden_on_desktop(get_admin, get_user):
     user = get_admin()
@@ -144,12 +149,18 @@ def test_replace_image_on_page(get_admin, get_user):
     page = user.go(Pages.test_image_page)
     form = _ensure_photo_form(user, page)
 
-    with user.page.expect_response("**/add-page-image"):
+    with user.page.expect_response("**/add-page-image") as response_info:
         with user.page.expect_file_chooser() as chooser:
             UploadDropdown.REPLACE.select(form)
         chooser.value.set_files(Uploads.editor_test_image.definition.file.path)
+    assert response_info.value.ok
 
     _expect_cache_busted_image(form)
+
+    page = page.reload()
+    reloaded_image = user.locate(page.PHOTO_EXISTING_IMAGE).locator("img")
+    expect(reloaded_image).to_be_visible()
+    expect(reloaded_image).to_have_attribute("src", re.compile(r"/assets/"))
 
 
 def test_generate_image_on_page(get_admin, get_user):
@@ -218,10 +229,16 @@ def test_paste_image_on_page(get_admin, get_user):
             "type": test_file.mime_type,
         },
     )
-    with user.page.expect_response("**/add-page-image"):
+    with user.page.expect_response("**/add-page-image") as response_info:
         UploadDropdown.PASTE.select(form)
+    assert response_info.value.ok
 
     _expect_cache_busted_image(form)
+
+    page = page.reload()
+    reloaded_image = user.locate(page.PHOTO_EXISTING_IMAGE).locator("img")
+    expect(reloaded_image).to_be_visible()
+    expect(reloaded_image).to_have_attribute("src", re.compile(r"/assets/"))
 
 
 def test_remove_image_from_page(get_admin, get_user):
@@ -229,11 +246,18 @@ def test_remove_image_from_page(get_admin, get_user):
     page = user.go(Pages.test_image_page)
     form = _ensure_photo_form(user, page)
 
-    with user.page.expect_response("**/remove-page-image"):
+    with user.page.expect_response("**/remove-page-image") as response_info:
         UploadDropdown.REMOVE.select(form)
+    assert response_info.value.ok
 
     expect(user.locate(page.PHOTO_EXISTING_IMAGE).locator("img")).not_to_be_attached()
     expect(form).to_be_hidden()
+    expect(_photo_prompt(page)).to_be_visible()
+    expect(user.locate("[lp-view]")).to_have_class(re.compile(".*max-w-5xl.*"))
+
+    page = page.reload()
+    expect(user.locate(page.PHOTO_EXISTING_IMAGE).locator("img")).not_to_be_attached()
+    expect(user.locate(page.PHOTO_FORM)).to_be_hidden()
     expect(_photo_prompt(page)).to_be_visible()
     expect(user.locate("[lp-view]")).to_have_class(re.compile(".*max-w-5xl.*"))
 
@@ -318,12 +342,11 @@ def test_readonly_viewer_can_toggle_image_without_editing(get_admin, get_user):
 
 # @template pages/photo.html::image_controls
 # @template pages/photo.html::image
-@pytest.mark.e2e_group("owner")
-def test_site_ai_disabled_upload_has_no_generation_controls(get_user, monkeypatch):
+def test_site_ai_disabled_upload_has_no_generation_controls(get_admin, monkeypatch):
     from lagniappe import CONFIG
     from lagniappe.web import app
 
-    owner = get_user(Users.OWNER)
+    owner = get_admin()
     page = Pages.test_generated_image_page.get(owner)
     page.entity.properties.image.delete()
     page.entity.save()
@@ -424,11 +447,10 @@ def test_image_changes_preserve_page_info_dom_and_draft(get_admin, get_user, dir
                     user.page, method="DELETE", path=f"/assets/{page.key}/remove-page-image"
                 ):
                     UploadDropdown.REMOVE.select(_photo_form(user))
-            # The image response does not acknowledge the entity revision.
-            # EditWatcher publishes this fingerprint after probing the form;
-            # an earlier natural poll may correctly report unchanged.
+            # Page image responses include entity revision headers, so
+            # EditWatcher updates the view fingerprint immediately.
             expect(user.locate("[lp-view]")).not_to_have_attribute(
-                "data-fingerprint", before, timeout=60000
+                "data-fingerprint", before
             )
             page.wait_for_interaction_readiness()
             assert original.evaluate("element => element.isConnected")
@@ -470,3 +492,77 @@ def test_failed_image_replacement_preserves_existing_image(get_admin, get_user, 
         expect(image).to_be_visible()
         expect(image).to_have_attribute("src", original_src)
         expect(user.locate("[data-photo-menu='true']")).to_be_enabled()
+
+
+# @template pages/page.html::mobile_nav
+# @template pages/photo.html::photo_menu
+def test_mobile_page_photo_menu_open_escape_outside_click_and_action(get_admin):
+    user = get_admin()
+    page = Page(
+        user=user,
+        definition=replace(
+            Pages.test_add_image_page.value.definition,
+            name=f"Mobile Photo Menu {uuid4().hex[:8]}",
+        ),
+    ).create()
+    try:
+        user.go(page)
+        _upload_image_from_prompt(user, page)
+        expect(user.locate(page.PHOTO_EXISTING_IMAGE).locator("img")).to_be_visible()
+
+        user.mobile = True
+        user.page.set_viewport_size({"width": 390, "height": 844})
+
+        photo_tab = page.mobile_nav.select_section("photo")
+        expect(photo_tab).to_be_visible()
+
+        mobile_menu_wrap = user.locate("[data-role='mobile-photo-menu']")
+        expect(mobile_menu_wrap).to_be_visible()
+        trigger = user.locate("button[data-photo-menu='mobile']")
+        expect(trigger).to_be_visible()
+        expect(trigger).to_have_attribute("aria-expanded", "false")
+
+        menu = user.page.get_by_role("menu", name="Image actions")
+
+        # Open mobile photo menu, navigate with keyboard, Escape closes & returns focus.
+        trigger.click()
+        expect(menu).to_be_visible()
+        expect(trigger).to_have_attribute("aria-expanded", "true")
+        user.page.keyboard.press("ArrowDown")
+        user.page.keyboard.press("Escape")
+        expect(menu).to_be_hidden()
+        expect(trigger).to_have_attribute("aria-expanded", "false")
+        expect(trigger).to_be_focused()
+
+        # Reopen and click outside the menu to dismiss.
+        trigger.click()
+        expect(menu).to_be_visible()
+        user.locate(page.PAGE_TITLE).click()
+        expect(menu).to_be_hidden()
+        expect(trigger).to_have_attribute("aria-expanded", "false")
+
+        # Reopen and trigger a real Remove action.
+        trigger.click()
+        expect(menu).to_be_visible()
+        with expect_successful_response(
+            user.page,
+            method="DELETE",
+            path=f"/assets/{page.key}/remove-page-image",
+        ):
+            menu.get_by_role("menuitem", name="Remove", exact=True).click()
+
+        expect(menu).to_be_hidden()
+        expect(user.locate(page.PHOTO_EXISTING_IMAGE).locator("img")).not_to_be_attached()
+        expect(mobile_menu_wrap).to_be_hidden()
+        expect(user.locate(page.PHOTO_NEW_IMAGE)).to_be_visible()
+
+        page = page.reload()
+        photo_tab = page.mobile_nav.select_section("photo")
+        expect(photo_tab).to_be_visible()
+        expect(user.locate(page.PHOTO_EXISTING_IMAGE).locator("img")).not_to_be_attached()
+        expect(user.locate("[data-role='mobile-photo-menu']")).to_be_hidden()
+    finally:
+        user.mobile = False
+        saved = Entities.fetch_one(page.key, request=Fetch.direct())
+        if saved is not None:
+            Entities.delete(saved)

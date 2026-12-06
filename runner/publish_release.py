@@ -9,7 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from runner.frontend_build import GitFrontendBuildReader
-from runner.frontend_bundle import release_bundle, uses_bundle
+from runner.frontend_bundle import STAGING_TAG, release_bundle, uses_bundle
 
 
 def _run(*args):
@@ -79,7 +79,68 @@ def verified_version(
     return branch[1]
 
 
-def publish_tag(repo: str, sha: str, version: str, notes: Path) -> None:
+def cleanup_staging_release(
+    repo: str, *, merged_branch: str | None = None
+) -> bool:
+    """Remove the rolling frontend staging prerelease and tag when idle.
+
+    Keep the staging release intact while another ``next/*`` or ``hotfix/*``
+    branch is still open on ``origin``.
+    """
+    refs = _run(
+        "git",
+        "ls-remote",
+        "--heads",
+        "origin",
+        "refs/heads/next/*",
+        "refs/heads/hotfix/*",
+    )
+    ignored = f"refs/heads/{merged_branch}" if merged_branch else None
+    active_branches = [
+        ref
+        for line in refs.splitlines()
+        if "\t" in line and (ref := line.split("\t", 1)[1]) != ignored
+    ]
+    if active_branches:
+        return False
+
+    view = subprocess.run(
+        ["gh", "release", "view", STAGING_TAG, "--repo", repo, "--json", "tagName"],
+        capture_output=True,
+        text=True,
+    )
+    if view.returncode == 0:
+        _run(
+            "gh",
+            "release",
+            "delete",
+            STAGING_TAG,
+            "--repo",
+            repo,
+            "--cleanup-tag",
+            "--yes",
+        )
+        return True
+    detail = f"{view.stdout}\n{view.stderr}".lower()
+    if "release not found" not in detail:
+        raise subprocess.CalledProcessError(
+            view.returncode, view.args, output=view.stdout, stderr=view.stderr
+        )
+    staging_ref = f"refs/tags/{STAGING_TAG}"
+    if _run("git", "ls-remote", "--refs", "origin", staging_ref):
+        _run("git", "push", "origin", f":{staging_ref}")
+        return True
+    return False
+
+
+def publish_tag(
+    repo: str,
+    sha: str,
+    version: str,
+    notes: Path,
+    *,
+    merged_branch: str | None = None,
+) -> None:
     tag = f"v{version}"
     ref = f"refs/tags/{tag}"
     root = Path.cwd()
@@ -146,6 +207,8 @@ def publish_tag(repo: str, sha: str, version: str, notes: Path) -> None:
             str(notes),
             *([str(asset)] if asset else []),
         )
+    if asset:
+        cleanup_staging_release(repo, merged_branch=merged_branch)
 
 
 def main() -> None:
@@ -163,9 +226,8 @@ def main() -> None:
         parser.error("An exact checked-out commit and positive PR number are required.")
     if _api(f"repos/{args.repo}/git/ref/heads/main")["object"]["sha"] != args.sha:
         parser.error("Main has advanced. Review the requested release again.")
-    version = verified_version(
-        args.repo, args.sha, _api(f"repos/{args.repo}/pulls/{args.pr}")
-    )
+    pr = _api(f"repos/{args.repo}/pulls/{args.pr}")
+    version = verified_version(args.repo, args.sha, pr)
     notes = Path("documentation/releases") / f"{version}.md"
     if (
         json.loads(Path("package.json").read_text(encoding="utf-8"))["version"]
@@ -179,7 +241,13 @@ def main() -> None:
             "The merged package version and release notes must match the PR branch."
         )
     if args.publish:
-        publish_tag(args.repo, args.sha, version, notes)
+        publish_tag(
+            args.repo,
+            args.sha,
+            version,
+            notes,
+            merged_branch=pr["head"]["ref"],
+        )
     print(f"Verified release v{version} at {args.sha}.")
 
 

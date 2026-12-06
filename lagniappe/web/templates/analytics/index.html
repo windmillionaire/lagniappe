@@ -42,7 +42,7 @@
       <div class="{{ styles.attributes.container }}">
         {% for value, option in retention_options.items() %}
           <button type="button"
-                  class="{{ 'font-semibold px-3 py-2 flex w-full sm:w-auto items-center justify-center rounded-md gap-1 border border-delete-default bg-delete-bg text-delete-dark hover:bg-delete-default hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-delete-default transition-colors cursor-pointer' if value == 'all' else 'font-semibold px-3 py-2 flex w-full sm:w-auto items-center justify-center rounded-md gap-1 border border-delete-light bg-white text-delete-dark hover:bg-delete-bg hover:border-delete-default focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-delete-default transition-colors cursor-pointer' }}"
+                  class="{{ 'font-semibold px-3 py-2 flex w-full sm:w-auto items-center justify-center rounded-md gap-1 border border-delete-default bg-delete-bg text-delete-dark hover:bg-delete-solid hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-delete-default transition-colors cursor-pointer' if value == 'all' else 'font-semibold px-3 py-2 flex w-full sm:w-auto items-center justify-center rounded-md gap-1 border border-delete-light bg-surface text-delete-dark hover:bg-delete-bg hover:border-delete-default focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-delete-default transition-colors cursor-pointer' }}"
                   data-kind="delete"
                   data-role="analytics-clear"
                   data-retention="{{ value }}"

@@ -64,48 +64,46 @@ test("test_modal_marks_page_landmarks_inert_and_restores_before_focus", async (t
 	const trigger = document.querySelector("#help-btn");
 	trigger.focus();
 
-	const dialogOne = document.createElement("div");
+	const dialogOne = document.createElement("dialog");
 	dialogOne.id = "modal";
 	dialogOne.innerHTML =
-		'<div id="modal-content" role="dialog"><button data-role="help-modal-back" hidden>Back</button><button id="close-one" lp-control="close">Close</button></div>';
+		'<div id="modal-content"><button data-role="help-modal-back" hidden>Back</button><button id="close-one" lp-control="close">Close</button></div>';
 
 	const modalOne = new Modal({}, trigger);
 	await modalOne.attach(dialogOne);
+	// Native showModal() makes background landmarks inert at the browser layer without mutating DOM attributes.
+	assert.equal(dialogOne.open, true);
+	assert.equal(dialogOne.matches(":modal"), true);
 	for (const landmark of [nav, upstream, main]) {
-		assert.equal(landmark.inert, true);
-		assert.equal(landmark.hasAttribute("inert"), true);
-	}
-	assert.equal(document.activeElement, dialogOne.querySelector("#close-one"));
-
-	// Tabbing wraps among visible focusable controls and skips hidden Back button.
-	const tabEvent = new KeyboardEvent("keydown", {
-		key: "Tab",
-		bubbles: true,
-		cancelable: true,
-	});
-	document.dispatchEvent(tabEvent);
-	assert.equal(document.activeElement, dialogOne.querySelector("#close-one"));
-
-	const dialogTwo = document.createElement("div");
-	dialogTwo.id = "modal";
-	dialogTwo.innerHTML =
-		'<div id="modal-content" role="dialog"><button id="close-two">OK</button></div>';
-	const modalTwo = new Modal({}, dialogOne.querySelector("#close-one"));
-	await modalTwo.attach(dialogTwo);
-	for (const landmark of [nav, upstream, main]) {
-		assert.equal(landmark.inert, true);
-	}
-
-	await modalTwo.remove();
-	for (const landmark of [nav, upstream, main]) {
-		assert.equal(landmark.inert, true);
-	}
-
-	await modalOne.remove();
-	for (const landmark of [nav, upstream, main]) {
-		assert.equal(landmark.inert, false);
 		assert.equal(landmark.hasAttribute("inert"), false);
 	}
+	assert.equal(document.activeElement, dialogOne.querySelector("#close-one"));
+
+	const dialogTwo = document.createElement("dialog");
+	dialogTwo.id = "modal";
+	dialogTwo.innerHTML =
+		'<div id="modal-content"><button id="close-two">OK</button></div>';
+	const modalTwo = new Modal({}, dialogOne.querySelector("#close-one"));
+	await modalTwo.attach(dialogTwo);
+	assert.equal(dialogTwo.open, true);
+	assert.equal(dialogTwo.matches(":modal"), true);
+
+	// Escape dismisses only the top-most native modal dialog.
+	document.dispatchEvent(
+		new KeyboardEvent("keydown", {
+			key: "Escape",
+			bubbles: true,
+			cancelable: true,
+		}),
+	);
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.equal(dialogTwo.open, false);
+	assert.equal(dialogTwo.isConnected, false);
+	assert.equal(dialogOne.open, true);
+	assert.equal(dialogOne.matches(":modal"), true);
+
+	await modalOne.remove();
+	assert.equal(dialogOne.open, false);
 	assert.equal(document.activeElement, trigger);
 });
 
@@ -117,8 +115,8 @@ test("test_help_modal_navigates_topic_links_in_place_and_supports_back", async (
 
 	const modalMarkup = (topicId, title, extraLinks = "") =>
 		parseDocument(`
-			<div id="modal">
-				<div id="modal-content" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+			<dialog id="modal" closedby="any" aria-labelledby="modal-title">
+				<div id="modal-content">
 					<div>
 						<button type="button" data-role="help-modal-back" hidden>Back</button>
 						<h2 id="modal-title">${title}</h2>
@@ -130,7 +128,7 @@ test("test_help_modal_navigates_topic_links_in_place_and_supports_back", async (
 						<a href="/manual/">User manual</a>
 					</div>
 				</div>
-			</div>
+			</dialog>
 		`);
 
 	const calls = [];
@@ -512,4 +510,75 @@ test("test_shell_view_routes_help_button_click_to_help_modal", async (t) => {
 
 	assert.deepEqual(inits, ["analytics"]);
 	view.destroy();
+});
+
+test("test_modal_restores_focus_after_async_disable_and_resolves_menu_trigger", async (t) => {
+	createBrowser(t, {
+		url: "https://lagniappe.test/pages/page-1",
+		html: `
+			<main>
+				<button id="help-btn" type="button" lp-help="analytics">Help</button>
+				<div lp-menu>
+					<button id="menu-trigger" type="button" data-role="menu-trigger">Page actions</button>
+					<div data-role="menu-items">
+						<button id="menu-delete" type="button" lp-key="page-1">Delete</button>
+					</div>
+				</div>
+			</main>
+		`,
+	});
+
+	const modalHtml = (id) =>
+		parseDocument(
+			`<dialog id="modal" closedby="any"><div id="modal-content"><button id="close-${id}" lp-control="close">Close</button></div></dialog>`,
+		);
+
+	const { Modal } = await esmock.strict("../../src/script/shared/modal.ts", {
+		"../../src/script/generated/styles.mjs": {
+			STYLES: {
+				modal: { wrapper: "", content: "", header: "" },
+				button: { close: "" },
+			},
+		},
+		"../../src/script/shared/endpoints.ts": {
+			ENDPOINTS: { delete: () => "/delete", help: () => "/help" },
+		},
+		"../../src/script/shared/errors.ts": {
+			captureError: (error) => {
+				throw error;
+			},
+		},
+		"../../src/script/shared/request.ts": {
+			request: {
+				get: async (route) => ({ html: modalHtml(route.slice(1)) }),
+			},
+		},
+		"../../src/script/shared/transitions.ts": {
+			withTransition: async (callback) => {
+				callback();
+				return true;
+			},
+		},
+	});
+
+	// Async load disables the trigger while fetching; focus must still return to it on close.
+	const helpBtn = document.querySelector("#help-btn");
+	helpBtn.focus();
+	const helpModal = new Modal({}, helpBtn);
+	await helpModal.load("/help");
+	assert.equal(helpBtn.disabled, false);
+	await helpModal.remove();
+	assert.equal(document.activeElement, helpBtn);
+
+	// A modal opened from an item inside [lp-menu] [data-role='menu-items'] returns focus to menu-trigger
+	// even after the menu collapses while the modal is open.
+	const menuTrigger = document.querySelector("#menu-trigger");
+	const menuItems = document.querySelector("[data-role='menu-items']");
+	const menuDelete = document.querySelector("#menu-delete");
+	menuDelete.focus();
+	const deleteModal = new Modal({}, menuDelete);
+	await deleteModal.load("/delete");
+	menuItems.hidden = true;
+	await deleteModal.remove();
+	assert.equal(document.activeElement, menuTrigger);
 });

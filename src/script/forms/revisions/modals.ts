@@ -14,9 +14,9 @@ import type {
 	FormSubmission,
 } from "../../types/forms.d.ts";
 import type { FormWidget } from "../../widgets/base/formWidget.ts";
+import { FormRenderer, type RenderedFormElement } from "../renderer.ts";
 import { compatibleField } from "../representation.ts";
-import { renderReviewBar } from "../reviewBar.ts";
-import { loadRevisionPreview } from "./preview.ts";
+import { renderBanner } from "../reviewBar.ts";
 import type {
 	EditReconciler,
 	FormRevisionState,
@@ -60,6 +60,35 @@ type AutofillRefineResponse = Omit<
 	}>,
 	"status"
 > & { status?: number | FormReviewOperation | null };
+
+async function renderReadonlyFields(
+	widget: Pick<FormWidget, "key" | "kind" | "htmlFields">,
+	schema: FormSchema,
+	submission: FormSubmission,
+): Promise<{ elements: Map<string, RenderedFormElement>; destroy(): void }> {
+	const host = document.createElement("div");
+	host.dataset.kind = widget.kind || "form";
+	const renderer = new FormRenderer({
+		target: host,
+		key: widget.key,
+		kind: widget.kind,
+		readonly: true,
+		showEmptyFields: false,
+		schema,
+		submission,
+		htmlFields: widget.htmlFields ?? null,
+	});
+	try {
+		await renderer.render();
+	} catch (error) {
+		renderer.destroy();
+		throw error;
+	}
+	return {
+		elements: renderer.elements,
+		destroy: () => renderer.destroy(),
+	};
+}
 
 export class FormRevisionModal extends Modal {
 	declare reconciler: EditReconciler;
@@ -169,9 +198,21 @@ export class FormRevisionModal extends Modal {
 	): Promise<ReviewDifference[]> {
 		const response = this.state.response;
 		if (!response) return [];
-		const localSnapshot = this.state.record
-			? (this.state.record.renderer_submission ?? {})
-			: (this.widget.captureFormState().renderer_submission ?? {});
+		const localSnapshot: FormSubmission = this.state.record
+			? { ...(this.state.record.renderer_submission ?? {}) }
+			: { ...(this.widget.captureFormState().renderer_submission ?? {}) };
+		if (!this.state.record && this.widget.form?.renderer?.elements) {
+			for (const element of this.widget.form.renderer.elements.values()) {
+				if (
+					element.schema?.type === "signature" &&
+					element.schema.id &&
+					"previewSubmission" in element &&
+					element.previewSubmission !== undefined
+				) {
+					localSnapshot[element.schema.id] = element.previewSubmission;
+				}
+			}
+		}
 		const localSubmission = {
 			...localResponse.submission,
 			...localSnapshot,
@@ -279,29 +320,34 @@ export class FormRevisionModal extends Modal {
 			}
 			return source.schema.filter((item) => required.has(item.id));
 		});
-		const previews = await Promise.all(
+		const settled = await Promise.allSettled(
 			this.sources.map((source, index) => {
 				const previewSchema = sourceSchemas[index];
 				if (!previewSchema?.length) return Promise.resolve(null);
-				return loadRevisionPreview(
+				return renderReadonlyFields(
 					this.widget,
-					{
-						...response,
-						schema: previewSchema,
-						submission: source.submission,
-					},
-					{ readonly: true },
+					previewSchema,
+					source.submission,
 				);
 			}),
 		);
+		const previews = settled.map((result) =>
+			result.status === "fulfilled" ? result.value : null,
+		);
 		try {
+			const failed = settled.find((result) => result.status === "rejected");
+			if (failed && failed.status === "rejected") {
+				throw failed.reason;
+			}
 			const rendered = previews.map((preview, index) => {
-				if (!sourceSchemas[index]?.length) return new Map();
+				if (!sourceSchemas[index]?.length)
+					return new Map<string | undefined, RenderedFormElement>();
 				if (!preview) throw new Error("Could not render form review values");
 				return new Map(
-					Array.from(preview.form?.renderer?.elements?.values?.() ?? []).map(
-						(element) => [element.schema?.id, element],
-					),
+					Array.from(preview.elements.values()).map((element) => [
+						element.schema?.id,
+						element,
+					]),
 				);
 			});
 			return differingFields.map((field) => ({
@@ -465,7 +511,7 @@ export class FormRevisionModal extends Modal {
 		button.setAttribute("aria-label", `${label} for ${field.label}`);
 		button.dataset.revisionSource = source;
 		button.className =
-			"min-w-0 rounded-md border border-base-light/50 bg-white p-3 text-left transition-colors hover:bg-base-bg aria-checked:bg-kind-bg aria-checked:outline-2 aria-checked:outline-kind-default";
+			"min-w-0 rounded-md border border-base-light/50 bg-surface p-3 text-left transition-colors hover:bg-base-bg aria-checked:bg-kind-bg aria-checked:outline-2 aria-checked:outline-kind-default";
 
 		const heading = button.appendChild(document.createElement("span"));
 		heading.className = "mb-2 block text-xs font-semibold text-base-medium";
@@ -551,8 +597,10 @@ export class FormRevisionModal extends Modal {
 			if (defaultSource) this.selections.set(field.id, defaultSource);
 		}
 
-		const modal = document.createElement("div");
+		const modal = document.createElement("dialog");
 		modal.id = "modal";
+		modal.setAttribute("closedby", "any");
+		modal.setAttribute("aria-labelledby", "modal-title");
 		modal.className = STYLES.modal.wrapper;
 		modal.dataset.kind =
 			this.widget.kind ||
@@ -561,11 +609,12 @@ export class FormRevisionModal extends Modal {
 			"default";
 		const content = modal.appendChild(document.createElement("div"));
 		content.id = "modal-content";
-		content.className = `${STYLES.modal.content} w-full sm:max-w-3xl`;
+		content.className = `${STYLES.modal.content} w-[min(48rem,calc(100vw-2rem))]`;
 
 		const header = content.appendChild(document.createElement("header"));
 		header.className = STYLES.modal.header;
 		const title = header.appendChild(document.createElement("h2"));
+		title.id = "modal-title";
 		title.className = "text-lg font-bold text-base-dark";
 		title.textContent =
 			this.blockedAction === "autofill"
@@ -754,7 +803,7 @@ export class FormRevisionModal extends Modal {
 				const status =
 					typeof response.status === "object" ? response.status : undefined;
 				this.widget.lockDeferredOperation({ ...response, status });
-				renderReviewBar(this.widget, status);
+				renderBanner(this.widget, status);
 				const manager = await this.widget.view?.ensureDeferredOperations?.();
 				if (response.operation)
 					manager?.track(response.operation, {
@@ -793,8 +842,10 @@ export class WholeFormRevisionModal extends Modal {
 	}
 
 	async init() {
-		const modal = document.createElement("div");
+		const modal = document.createElement("dialog");
 		modal.id = "modal";
+		modal.setAttribute("closedby", "any");
+		modal.setAttribute("aria-labelledby", "modal-title");
 		modal.className = STYLES.modal.wrapper;
 		modal.dataset.kind =
 			this.widget.kind ||
@@ -803,11 +854,12 @@ export class WholeFormRevisionModal extends Modal {
 			"default";
 		const content = modal.appendChild(document.createElement("div"));
 		content.id = "modal-content";
-		content.className = `${STYLES.modal.content} w-full sm:max-w-lg`;
+		content.className = `${STYLES.modal.content} w-[min(32rem,calc(100vw-2rem))]`;
 
 		const header = content.appendChild(document.createElement("header"));
 		header.className = STYLES.modal.header;
 		const title = header.appendChild(document.createElement("h2"));
+		title.id = "modal-title";
 		title.className = "text-lg font-bold text-base-dark";
 		title.textContent = "Choose form version";
 		const close = header.appendChild(document.createElement("button"));

@@ -8,6 +8,7 @@ import type { PollingCoordinator } from "../shared/polling.ts";
 import { withTransition } from "../shared/transitions.ts";
 
 import type { RequestResult } from "../types/api";
+import { Widget } from "./base/widget.ts";
 
 interface IngressStageFields {
 	stage: string;
@@ -31,7 +32,12 @@ interface IngressSettings {
 	target: HTMLElement;
 	key: string;
 	endpoints: ReturnType<typeof ENDPOINTS.ImportData>;
-	component?: { active?: object | null; visible?: boolean; elt?: HTMLElement };
+	component?: {
+		active?: object | null;
+		visible?: boolean;
+		elt?: HTMLElement;
+		isVisibleInTree?(): boolean;
+	};
 	view: IngressView;
 	visible?: boolean;
 }
@@ -48,14 +54,13 @@ interface IngressStageSettings {
 	destroyables: IngressStageControl[];
 }
 
-export class ImportData {
+export class ImportData extends Widget<
+	IngressSettings["component"],
+	IngressSettings["view"]
+> {
 	declare target: IngressSettings["target"];
 	declare key: IngressSettings["key"];
 	declare endpoints: IngressSettings["endpoints"];
-	declare component: IngressSettings["component"];
-	declare view: IngressSettings["view"];
-	declare visible?: boolean;
-	declare _destroyed: boolean;
 	declare _stageActionPromise: Promise<boolean> | null;
 	declare stageElt: HTMLElement;
 	declare progressElt: HTMLElement;
@@ -73,8 +78,7 @@ export class ImportData {
 	declare _parser: DOMParser;
 
 	constructor(attributes: IngressSettings) {
-		Object.assign(this, attributes);
-		this._destroyed = false;
+		super(attributes as unknown as Record<string, unknown>);
 		this._stageActionPromise = null;
 		const stageElt = this.target.querySelector<HTMLElement>(
 			"[data-role='stage']",
@@ -120,12 +124,12 @@ export class ImportData {
 				captureError(error, this.target, { context: "ingress-initial-stage" });
 			});
 
-		this.target.addEventListener("click", this._click);
-		this.progressElt.addEventListener("change", this._change);
-		this.progressElt.addEventListener("input", this._updateVisibility);
+		this.disposables.listen(this.target, "click", this._click);
+		this.disposables.listen(this.progressElt, "change", this._change);
+		this.disposables.listen(this.progressElt, "input", this._updateVisibility);
 	}
 
-	async _click(e: MouseEvent) {
+	async _click(e: Event) {
 		if (this._destroyed || !(e.target instanceof Element)) return;
 		const button = e.target.closest("button");
 		if (!button) return;
@@ -392,9 +396,9 @@ export class ImportData {
 
 	_destroyStage() {
 		if (this.stageSettings) {
-			this.stageSettings.destroyables.forEach((destroyable) => {
-				destroyable.destroy();
-			});
+			for (const destroyable of this.stageSettings.destroyables ?? []) {
+				destroyable.destroy?.();
+			}
 		}
 		this.stageSettings = null;
 	}
@@ -629,14 +633,13 @@ export class ImportData {
 	}
 
 	_pollingVisible() {
-		if (
-			this.component?.active !== this ||
-			this.component?.visible !== true ||
-			this.visible !== true
-		)
-			return false;
+		if (this.component?.active !== this || this.visible !== true) return false;
+		if (typeof this.component.isVisibleInTree === "function") {
+			return this.component.isVisibleInTree();
+		}
+		if (this.component.visible !== true) return false;
 		let ancestor =
-			this.component?.elt?.parentElement?.closest?.<HTMLElement>(
+			this.component.elt?.parentElement?.closest?.<HTMLElement>(
 				"[lp-component]",
 			);
 		while (ancestor) {
@@ -746,11 +749,8 @@ export class ImportData {
 
 	destroy() {
 		if (this._destroyed) return;
-		this._destroyed = true;
-		this.target.removeEventListener("click", this._click);
-		this.progressElt.removeEventListener("change", this._change);
-		this.progressElt.removeEventListener("input", this._updateVisibility);
 		this._destroyStage();
 		this._stopImportPolling();
+		super.destroy();
 	}
 }

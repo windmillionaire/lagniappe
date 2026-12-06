@@ -39,7 +39,7 @@ venv/
 /LICENSE
 /run.py
 /AGENTS.md
-/pyrightconfig.json
+/ty.toml
 /tsconfig.json
 
 # Interrupted atomic writes, local backups, and imported recovery snapshots.

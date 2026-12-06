@@ -12,6 +12,11 @@ import {
 	setOfflineMutation,
 } from "./offline.ts";
 import { request } from "./request.ts";
+import { withTransition } from "./transitions.ts";
+
+type FinalizableElement = Element & {
+	_lp_component?: { destroy?(): void };
+};
 
 type MutationFields = CapturedFormState["fields"];
 type MutationFile = Omit<CapturedFormState["files"][number], "type"> & {
@@ -108,6 +113,10 @@ interface QueueView {
 	components: Record<string, Pick<QueueComponent, "widgets">>;
 	elt?: HTMLElement | null;
 	getComponent(element: HTMLElement | null): QueueComponent | null;
+	resolveTarget?(
+		spec: string | null | undefined,
+		options?: { currentComponent?: QueueComponent | null },
+	): { component: QueueComponent; widgetName: string } | null;
 	EditWatcher?: QueueWatcher | null;
 	ensureEditWatcher?(): Promise<QueueWatcher | null>;
 }
@@ -116,6 +125,10 @@ interface QueuedResponse {
 	ok: boolean;
 	html?: Document;
 	removed?: boolean;
+}
+
+interface ReplayResponseFields {
+	already_running?: boolean;
 }
 
 type QueueMatch =
@@ -268,15 +281,22 @@ export class OfflineQueue {
 	declare view: QueueView;
 	declare records: OfflineMutationRecord[];
 	declare _replaying: boolean;
+	declare _replayPromise: Promise<number> | null;
+	declare _destroyed: boolean;
 
 	constructor(view: QueueView) {
 		this.view = view;
 		this.records = [];
 		this._replaying = false;
+		this._replayPromise = null;
+		this._destroyed = false;
 	}
 
 	async init() {
-		this.records = (await getOfflineMutations()).filter(isOfflineMutation);
+		if (this._destroyed) return;
+		const records = (await getOfflineMutations()).filter(isOfflineMutation);
+		if (this._destroyed) return;
+		this.records = records;
 	}
 
 	get widgets() {
@@ -297,6 +317,7 @@ export class OfflineQueue {
 		context: QueueContext,
 		targets: (QueueWidget | Handler)[] = this.targets,
 	) {
+		if (this._destroyed) return [];
 		return Promise.all(
 			[...new Set(targets)].filter(Boolean).map(async (target) => {
 				if (typeof target === "function") return target(context);
@@ -311,7 +332,12 @@ export class OfflineQueue {
 	 *
 	 */
 	async presentFor(target?: QueueWidget | null) {
-		if (!target?.key || typeof target.handleOfflineQueue !== "function") return;
+		if (
+			this._destroyed ||
+			!target?.key ||
+			typeof target.handleOfflineQueue !== "function"
+		)
+			return;
 		const record = this._sortedRecords().find(
 			(candidate) => candidate.target_key === target.key,
 		);
@@ -408,15 +434,26 @@ export class OfflineQueue {
 		const destination = component.active?.target?.dataset.destination;
 		if (!destination) return null;
 
-		const [componentId, widgetName] = destination.split(":");
-		if (!widgetName) return null;
-
-		const componentElt =
-			componentId === component.name
-				? component.elt
-				: document.getElementById(componentId);
-		const destinationComponent = this.view.getComponent(componentElt);
-		if (!destinationComponent) return null;
+		let destinationComponent: QueueComponent | null = null;
+		let widgetName = "";
+		if (typeof this.view.resolveTarget === "function") {
+			const resolved = this.view.resolveTarget(destination, {
+				currentComponent: component,
+			});
+			destinationComponent = resolved?.component ?? null;
+			widgetName = resolved?.widgetName ?? "";
+		} else {
+			const [componentId, targetWidget] = destination.split(":");
+			widgetName = targetWidget ?? "";
+			if (componentId && widgetName) {
+				const componentElt =
+					componentId === component.name
+						? component.elt
+						: document.getElementById(componentId);
+				destinationComponent = this.view.getComponent(componentElt);
+			}
+		}
+		if (!destinationComponent || !widgetName) return null;
 
 		return (
 			destinationComponent.widgets[widgetName] ||
@@ -424,39 +461,50 @@ export class OfflineQueue {
 		);
 	}
 
-	async replay() {
-		if (!this.view.online || this._replaying) return 0;
+	replay(): Promise<number> {
+		if (this._destroyed || !this.view.online) return Promise.resolve(0);
+		if (this._replayPromise) return this._replayPromise;
 
 		this._replaying = true;
-		let completed = 0;
-
-		try {
-			for (const record of this._sortedRecords()) {
-				let current = record;
-				while (current) {
-					const result = await this._replayRecord(current);
-					if (result.state === REPLAY_RESULT.REBASED) {
-						current = result.record;
-						continue;
-					}
-					if (result.state === REPLAY_RESULT.BLOCKED) return completed;
-					if (result.state === REPLAY_RESULT.COMPLETED) {
-						completed += 1;
-						break;
-					}
-					throw new TypeError(`Unknown replay result: ${result.state}`);
-				}
-			}
-		} finally {
+		const pending = this._runReplay().finally(() => {
 			this._replaying = false;
-		}
+			if (this._replayPromise === pending) this._replayPromise = null;
+		});
+		this._replayPromise = pending;
+		return pending;
+	}
 
+	async _runReplay(): Promise<number> {
+		let completed = 0;
+		for (const record of this._sortedRecords()) {
+			if (this._destroyed) return completed;
+			let current = record;
+			while (current) {
+				if (this._destroyed) return completed;
+				const result = await this._replayRecord(current);
+				if (this._destroyed) return completed;
+				if (result.state === REPLAY_RESULT.REBASED) {
+					current = result.record;
+					continue;
+				}
+				if (result.state === REPLAY_RESULT.BLOCKED) return completed;
+				if (result.state === REPLAY_RESULT.COMPLETED) {
+					completed += 1;
+					break;
+				}
+				throw new TypeError(`Unknown replay result: ${result.state}`);
+			}
+		}
 		return completed;
 	}
 
 	async _replayRecord(record: OfflineMutationRecord): Promise<ReplayResult> {
 		const response = await this._send(record);
+		if (response?.conflict_kind === "lock" || response?.already_running) {
+			return { state: REPLAY_RESULT.BLOCKED };
+		}
 		if (response?.conflict) {
+			if (this._destroyed) return { state: REPLAY_RESULT.BLOCKED };
 			const attemptedFingerprint = record.fingerprint;
 			record.conflictResponse = response;
 			await this._dispatch({
@@ -465,6 +513,7 @@ export class OfflineQueue {
 				record,
 				response,
 			});
+			if (this._destroyed) return { state: REPLAY_RESULT.BLOCKED };
 			const rebased = this.records.find((queued) => queued.id === record.id);
 			if (!rebased || rebased.fingerprint === attemptedFingerprint) {
 				return { state: REPLAY_RESULT.BLOCKED };
@@ -477,12 +526,14 @@ export class OfflineQueue {
 
 		await deleteOfflineMutations([record.id]);
 		this.records = this.records.filter((queued) => queued.id !== record.id);
+		if (this._destroyed) return { state: REPLAY_RESULT.COMPLETED };
 		const targets = this.targets;
 		const mountedUpdateTargets =
 			record.method === "PUT"
 				? this._mountedUpdateTargets(record, targets)
 				: [];
-		this._finalize(record, response);
+		await this._finalize(record, response);
+		if (this._destroyed) return { state: REPLAY_RESULT.COMPLETED };
 		await this._dispatch(
 			{
 				phase: "replayed",
@@ -670,34 +721,81 @@ export class OfflineQueue {
 	}
 
 	async _send(record: OfflineMutationRecord) {
-		if (record.method === "DELETE") return request.delete(record.route);
+		if (record.method === "DELETE")
+			return request.delete<ReplayResponseFields>(record.route);
 
 		const data = formDataFromRecord(record);
 		if (record.method === "PUT") {
-			return request.put(record.route, data, { acknowledgeEntities: false });
+			return request.put<ReplayResponseFields>(record.route, data, {
+				acknowledgeEntities: false,
+			});
 		}
-		return request.post(record.route, data);
+		return request.post<ReplayResponseFields>(record.route, data);
 	}
 
-	_finalize(record: OfflineMutationRecord, response: RequestResult) {
+	async _finalize(record: OfflineMutationRecord, response: RequestResult) {
 		const key =
 			record.action === "create" ? record.client_key : record.target_key;
 		if (!key) return;
-		const current = document.querySelector(`[data-key="${key}"]`);
+		const current = document.querySelector<FinalizableElement>(
+			`[data-key="${key}"]`,
+		);
+		if (!current) return;
 
 		if (record.action === "create") {
 			const html = response.html || undefined;
 			const replacement = html?.querySelector("li,[lp-entity]");
-			if (current && replacement) current.replaceWith(replacement);
-			else if (current && response.removed) current.remove();
+			if (replacement) {
+				await withTransition(
+					() => {
+						if (
+							this._destroyed ||
+							("isConnected" in current && !current.isConnected)
+						)
+							return;
+						current._lp_component?.destroy?.();
+						current.replaceWith(replacement);
+					},
+					{ label: "offline:finalize-replace" },
+				);
+			} else if (response.removed) {
+				await withTransition(
+					() => {
+						if (
+							this._destroyed ||
+							("isConnected" in current && !current.isConnected)
+						)
+							return;
+						current._lp_component?.destroy?.();
+						current.remove();
+					},
+					{ label: "offline:finalize-remove" },
+				);
+			}
 			return;
 		}
 
-		if (
-			(record.action === "complete" || record.action === "delete") &&
-			current
-		) {
-			current.remove();
+		if (record.action === "complete" || record.action === "delete") {
+			await withTransition(
+				() => {
+					if (
+						this._destroyed ||
+						("isConnected" in current && !current.isConnected)
+					)
+						return;
+					current._lp_component?.destroy?.();
+					current.remove();
+				},
+				{ label: `offline:finalize-${record.action}` },
+			);
 		}
+	}
+
+	destroy() {
+		if (this._destroyed) return;
+		this._destroyed = true;
+		this._replaying = false;
+		this._replayPromise = null;
+		this.records = [];
 	}
 }

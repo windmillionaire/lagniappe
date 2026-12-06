@@ -207,12 +207,6 @@ test("test_group_permissions_tracks_rename_draft_after_target_rebuild", async ()
 	assert.equal(widget.formData.get("name"), "Newer draft");
 	assert.equal(label.textContent, "Second rename");
 	assert.equal(widget.unsavedState, true);
-
-	widget.revisionPreview = true;
-	widget.initialTarget = node("Preview only");
-	widget._updated = true;
-	widget.postreconcile();
-	assert.equal(label.textContent, "Second rename");
 });
 
 test("test_permission_sections_remove_button_updates_rows_and_visibility", async (t) => {

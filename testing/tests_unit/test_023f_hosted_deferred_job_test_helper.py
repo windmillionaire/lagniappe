@@ -3,8 +3,11 @@
 from datetime import datetime, timedelta, UTC
 from types import SimpleNamespace
 
+import pytest
+
 from lagniappe.core.definitions import DeferredJobStatus
 from testing.utility import hosted_deferred_jobs
+from testing.utility.browser_failures import BrowserFailureCollector
 
 
 class _Handle:
@@ -127,3 +130,70 @@ def test_hosted_retry_waits_for_new_revision_and_scheduled_delay(monkeypatch):
         }
     ]
     assert deleted == ["retry-task"]
+
+
+class _MonitoredContext:
+    def __init__(self):
+        self.pages = []
+        self._listeners = {}
+
+    def on(self, event, callback):
+        self._listeners.setdefault(event, []).append(callback)
+
+
+class _MonitoredPage(_Page):
+    def __init__(self, context, console_events):
+        super().__init__()
+        self.context = context
+        self.url = "https://hosted-e2e.test/pages/abc"
+        self._listeners = {}
+        self._console_events = console_events
+        context.pages.append(self)
+
+    def on(self, event, callback):
+        self._listeners.setdefault(event, []).append(callback)
+
+    def wait_for_function(self, script, *, arg, polling, timeout):
+        for event in self._console_events:
+            for callback in self._listeners.get("console", []):
+                callback(event)
+        return super().wait_for_function(script, arg=arg, polling=polling, timeout=timeout)
+
+
+def test_hosted_transition_poll_accounts_for_transient_poll_5xx_only():
+    context = _MonitoredContext()
+    transient_503 = SimpleNamespace(
+        type="error",
+        text="Failed to load resource: the server responded with a status of 503 (Service Unavailable)",
+        location={"url": "https://hosted-e2e.test/l/poll", "lineNumber": 0},
+    )
+    page = _MonitoredPage(context, [transient_503, transient_503])
+    collector = BrowserFailureCollector()
+    collector.monitor_context(context, label="admin")
+
+    result = hosted_deferred_jobs.wait_for_hosted_job_transition(
+        page,
+        "job-key",
+        after_revision=1,
+    )
+    assert result == {"status": "succeeded", "terminal": True}
+    collector.assert_clean()
+
+    # Non-transient 500 on /l/poll or 503 on another route must still fail teardown.
+    bad_context = _MonitoredContext()
+    poll_500 = SimpleNamespace(
+        type="error",
+        text="Failed to load resource: the server responded with a status of 500 (Internal Server Error)",
+        location={"url": "https://hosted-e2e.test/l/poll", "lineNumber": 0},
+    )
+    bad_page = _MonitoredPage(bad_context, [poll_500])
+    bad_collector = BrowserFailureCollector()
+    bad_collector.monitor_context(bad_context, label="admin")
+
+    hosted_deferred_jobs.wait_for_hosted_job_transition(
+        bad_page,
+        "job-key",
+        after_revision=1,
+    )
+    with pytest.raises(AssertionError, match="status of 500"):
+        bad_collector.assert_clean()

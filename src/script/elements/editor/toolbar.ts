@@ -1,6 +1,7 @@
 import type { Editor, Range } from "@tiptap/core";
 import { STYLES } from "../../generated/styles.mjs";
 import type { Modal } from "../../shared/modal.ts";
+import { QueryLifecycle } from "../../shared/queryLifecycle.ts";
 import { withTransition } from "../../shared/transitions.ts";
 import { debounce } from "../../shared/utilities.ts";
 import type { DocumentSaveState } from "../../types/sync.d.ts";
@@ -116,12 +117,13 @@ export class Toolbar {
 	declare _loadingForms: Partial<
 		Record<ToolbarFormCommand, Promise<ToolbarForm>>
 	>;
-	declare _formToggleToken: number;
+	declare _formToggleLifecycle: QueryLifecycle;
 	declare windowClick: Toolbar["_windowClick"];
 	declare editorClick: Toolbar["_editorClick"];
 	declare editorKeydown: Toolbar["_editorKeydown"];
 	declare editorLinkEdit: Toolbar["_editorLinkEdit"];
 	declare formSubmit: Toolbar["_formSubmit"];
+	declare formKeydown: Toolbar["_formKeydown"];
 	declare submitFormOption: Toolbar["_submitFormOption"];
 	declare builder?: ConstructorParameters<typeof Modal>[0];
 	declare element: HTMLDivElement;
@@ -153,7 +155,7 @@ export class Toolbar {
 		this.options = {};
 		this.forms = {};
 		this._loadingForms = {};
-		this._formToggleToken = 0;
+		this._formToggleLifecycle = new QueryLifecycle();
 		this.toggles = {};
 		this.error = null;
 		this.active = null;
@@ -173,6 +175,7 @@ export class Toolbar {
 		this.editorKeydown = this._editorKeydown.bind(this);
 		this.editorLinkEdit = this._editorLinkEdit.bind(this);
 		this.formSubmit = this._formSubmit.bind(this);
+		this.formKeydown = this._formKeydown.bind(this);
 		this.submitFormOption = this._submitFormOption.bind(this);
 		this.toggleForm = this._toggleForm.bind(this);
 	}
@@ -191,6 +194,7 @@ export class Toolbar {
 		this.markdownPastePrompt.init();
 		this.userManager = new UserManager(this);
 		this.element.addEventListener("submit", this.formSubmit);
+		this.element.addEventListener("keydown", this.formKeydown);
 		this.editor.on("transaction", this.editorState);
 		this.editorDom = this.editor.view.dom;
 		this.editorDom.addEventListener("click", this.editorClick);
@@ -222,7 +226,9 @@ export class Toolbar {
 		if (!target) return;
 		if (
 			this.element.contains(target) ||
-			target.closest("[role='listbox'], #modal")
+			target.closest(
+				"[role='listbox'], [role='menu'], [role='dialog'], dialog, #modal",
+			)
 		) {
 			return;
 		}
@@ -230,6 +236,19 @@ export class Toolbar {
 		if (form && !form.usedWithEditor) {
 			this.toggleForm(openForm);
 		}
+	}
+
+	_formKeydown(event: KeyboardEvent) {
+		if (event.key !== "Escape" || event.defaultPrevented) return;
+		const openForm = this.element.dataset.openForm;
+		if (!isFormCommand(openForm)) return;
+		const form = this.forms[openForm];
+		if (!form?.active) return;
+		if (document.querySelector("[role='listbox'][data-visible='true']")) return;
+		event.preventDefault();
+		event.stopPropagation();
+		void this.toggleForm(openForm);
+		this.editor.commands.focus();
 	}
 
 	async _editorKeydown(event: KeyboardEvent) {
@@ -541,8 +560,11 @@ export class Toolbar {
 	}
 
 	async _toggleForm(command: ToolbarFormCommand) {
-		this._formToggleToken = (this._formToggleToken ?? 0) + 1;
-		const token = this._formToggleToken;
+		this._formToggleLifecycle ??= new QueryLifecycle();
+		const token = this._formToggleLifecycle.begin(command, {
+			cancelTransport: false,
+		});
+		if (!token) return;
 		const existing = this.forms[command];
 		const toggle = this.toggles[command];
 		const loaded = existing || (await this._loadForm(command));
@@ -551,11 +573,12 @@ export class Toolbar {
 			return;
 		}
 		if (!existing) this.forms[command] = loaded;
-		if (token !== this._formToggleToken) return;
+		if (!this._formToggleLifecycle.isCurrent(token)) return;
 
 		return withTransition(
 			() => {
-				if (this._destroyed || token !== this._formToggleToken) return;
+				if (this._destroyed || !this._formToggleLifecycle.isCurrent(token))
+					return;
 				const nextActive = existing ? !existing.active : true;
 				if (nextActive) {
 					for (const [otherCmd, otherForm] of Object.entries(this.forms)) {
@@ -577,6 +600,7 @@ export class Toolbar {
 	destroy() {
 		if (this._destroyed) return;
 		this._destroyed = true;
+		this._formToggleLifecycle?.destroy();
 		if (this._saveHideTimer != null) {
 			clearTimeout(this._saveHideTimer);
 			this._saveHideTimer = null;
@@ -612,6 +636,7 @@ export class Toolbar {
 			this.editorLinkEdit,
 		);
 		this.element?.removeEventListener("submit", this.formSubmit);
+		this.element?.removeEventListener("keydown", this.formKeydown);
 		document.removeEventListener("click", this.windowClick, { capture: true });
 	}
 }

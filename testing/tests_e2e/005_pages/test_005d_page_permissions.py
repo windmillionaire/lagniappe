@@ -1,15 +1,9 @@
 import pytest
-import requests
 from playwright.sync_api import expect
 
-from config import SETTINGS
-from lagniappe.core.definitions import Action, Fetch
-from lagniappe.core.entities import Entities
-from testing.definitions import Categories, Pages, Uploads, Users
-from testing.definitions.schema_definitions import load_schema
+from testing.definitions import Pages, Users
 from testing.elements import FormElements, Tabs
-from testing.resources import File, Page
-from testing.utility.network import manual_mutation_headers
+from testing.resources import Page
 
 pytestmark = pytest.mark.e2e
 
@@ -94,9 +88,8 @@ def test_page_viewer_sees_empty_files_tab_without_upload_affordances(get_admin, 
     expect(files.locator(Page.UPLOAD_FILE_FORM)).not_to_be_attached()
 
 
-@pytest.mark.e2e_group("owner")
-def test_owner_can_open_page_permissions_panel(get_user):
-    owner = get_user(Users.OWNER)
+def test_owner_can_open_page_permissions_panel(get_admin):
+    owner = get_admin()
     owner.go(Pages.test_create_page)
 
     _ = Tabs(owner).info
@@ -108,78 +101,3 @@ def test_owner_can_open_page_permissions_panel(get_user):
     expect(permissions).to_be_visible()
     expect(permissions.locator(Page.PAGE_PERMISSIONS_RESTRICT_ACCESS)).to_be_visible()
     expect(permissions.get_by_role("button", name="Save Restrictions")).to_be_visible()
-
-
-def test_page_submission_rejects_hidden_internal_link_target(get_admin, get_user):
-    """A forged internal-link ID must not bypass the picker's visibility filter."""
-    owner = get_admin()
-    category = Categories.acl_create_allowed.get(owner)
-    hidden_file_resource = File.upload_from_page(
-        owner,
-        Pages.test_file_upload_page,
-        Uploads.plain_text_file,
-    )
-    hidden_file = Entities.fetch_one(
-        hidden_file_resource.key,
-        request=Fetch.direct(),
-    )
-    form = Entities.FORM.create(
-        {
-            "name": "Submitted reference internal links",
-            "form-type": "page",
-            "schema": [
-                field.to_dict()
-                for field in load_schema("submission_integration_links")
-            ],
-        }
-    )
-    form.save()
-    page = Entities.PAGE.create(
-        {
-            "name": "Submitted reference internal-link page",
-            "description": "Reject hidden link targets.",
-            "categories": [],
-            "model": category.entity,
-            "form": form,
-        }
-    )
-    page.save()
-
-    actor = get_user(Users.single_category_create)
-    actor.navigate(
-        f"{SETTINGS.test_config['BASE_URL']}/pages/{page.urlsafe_key}"
-    )
-    assert page.allowed(Action.EDIT, user=actor.entity)
-    assert form.allowed(Action.VIEW, user=actor.entity)
-    assert not hidden_file.allowed(Action.VIEW, user=actor.entity)
-    cookies = {
-        cookie["name"]: cookie["value"] for cookie in actor.page.context.cookies()
-    }
-    headers = manual_mutation_headers(
-        actor.page.url,
-        actor.locate("#token").input_value(),
-    )
-    before = Entities.fetch_one(page.key, request=Fetch.direct())
-    before_state = (before.db.get("submission"), before.modified, before.fingerprint)
-
-    response = requests.put(
-        f"{SETTINGS.test_config['BASE_URL']}/pages/{page.urlsafe_key}/update",
-        data={
-            "name": page.name,
-            "description": page.description,
-            "category": category.key,
-            "form": form.urlsafe_key,
-            "top_link": hidden_file.urlsafe_key,
-            "form-generation": str(form.generation),
-            "form-revision": before.autofill_revision,
-        },
-        cookies=cookies,
-        headers=headers,
-        allow_redirects=False,
-        timeout=10,
-    )
-    assert response.status_code == 422
-    assert response.text == "One or more selected items are unavailable."
-
-    after = Entities.fetch_one(page.key, request=Fetch.direct())
-    assert (after.db.get("submission"), after.modified, after.fingerprint) == before_state

@@ -3,7 +3,7 @@
 }
 
 .ProseMirror {
-	caret-color: black;
+	caret-color: var(--color-base-dark);
 }
 
 .ProseMirror ::selection {
@@ -151,7 +151,7 @@
 	height: 1rem;
 	margin: 0;
 	appearance: none;
-	background-color: white;
+	background-color: var(--color-surface);
 	border: 1px solid var(--color-base-light);
 	border-radius: 0.25rem;
 	opacity: 1;
@@ -173,8 +173,8 @@
 }
 
 .html-content ul[data-type="taskList"] > li input[type="checkbox"]:checked {
-	background-color: var(--color-task-default);
-	border-color: var(--color-task-default);
+	background-color: var(--color-task-solid);
+	border-color: var(--color-task-solid);
 }
 
 .html-content
@@ -198,7 +198,7 @@
 	input[type="checkbox"]:focus-visible {
 	outline: none;
 	box-shadow:
-		0 0 0 2px white,
+		0 0 0 2px var(--color-surface),
 		0 0 0 4px var(--color-task-default);
 }
 
@@ -376,9 +376,11 @@
 }
 
 .html-content pre {
-	background-color: var(--color-file-dark);
-	caret-color: white;
-	color: white;
+	background-color: var(--color-code);
+	caret-color: var(--color-code-ink);
+	color: var(--color-code-ink);
+	border: 1px solid
+		color-mix(in oklab, var(--color-base-light) 25%, transparent);
 	border-radius: 0.375rem;
 	padding: 1rem;
 	margin-bottom: 1rem;
@@ -389,7 +391,7 @@
 .html-content pre.markdown-source,
 .html-content pre[data-type="markdownSource"] {
 	color: var(--color-base-dark);
-	caret-color: black;
+	caret-color: var(--color-base-dark);
 	background-color: var(--color-file-bg);
 	border: 1px solid var(--color-file-light);
 }
@@ -423,6 +425,12 @@ body.editor-focus-mode {
 	overflow: hidden;
 }
 
+/* Keep sandboxed HTML artifact previews on a light paper surface. */
+#preview > iframe {
+	background-color: white;
+	color-scheme: light;
+}
+
 [data-fullscreen="true"] {
 	position: fixed !important;
 	top: 0;
@@ -434,13 +442,13 @@ body.editor-focus-mode {
 	max-height: none;
 	min-height: 0;
 	overflow-y: auto;
-	background-color: var(--color-file-bg);
+	background-color: var(--color-canvas);
 	z-index: 100;
 	& > [data-role="editor"] {
 		max-width: 64rem;
 		width: 100%;
 		min-height: 100vh;
-		background: white;
+		background: var(--color-surface);
 		padding-bottom: 2rem;
 		box-sizing: border-box;
 		margin: 0 auto;
@@ -458,7 +466,7 @@ body.editor-focus-mode {
 		display: flex;
 		flex-direction: column;
 		overflow: hidden;
-		background-color: white;
+		background-color: var(--color-canvas);
 	}
 	&#preview > [data-role="preview-fullscreen-bar"] {
 		display: flex;
@@ -592,7 +600,7 @@ img.ProseMirror-separator {
 	position: absolute;
 	top: -2px;
 	width: 20px;
-	border-top: 1px solid black;
+	border-top: 1px solid var(--color-base-dark);
 	animation: ProseMirror-cursor-blink 1.1s steps(2, start) infinite;
 }
 
@@ -645,4 +653,49 @@ img.ProseMirror-separator {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+
+[data-role="editor-link-popover"] {
+	inset: auto;
+	margin: 0;
+	border: 0;
+}
+
+[data-role="editor-link-popover"]:popover-open {
+	display: flex;
+}
+
+/* Remap saved TipTap inline text colors for dark-mode readability without mutating stored HTML. */
+@media (prefers-color-scheme: dark) {
+	.html-content [style*="color: rgb(0, 0, 0)"],
+	.html-content [style*="color: #000"] {
+		color: var(--color-base-dark) !important;
+	}
+	.html-content [style*="color: rgb(71, 85, 105)"] {
+		color: var(--color-base-medium) !important;
+	}
+	.html-content [style*="color: rgb(220, 38, 38)"] {
+		color: oklch(0.75 0.14 25) !important;
+	}
+	.html-content [style*="color: rgb(234, 88, 12)"] {
+		color: oklch(0.78 0.13 45) !important;
+	}
+	.html-content [style*="color: rgb(202, 138, 4)"] {
+		color: oklch(0.84 0.13 90) !important;
+	}
+	.html-content [style*="color: rgb(22, 163, 74)"] {
+		color: oklch(0.77 0.13 150) !important;
+	}
+	.html-content [style*="color: rgb(8, 145, 178)"] {
+		color: oklch(0.79 0.105 205) !important;
+	}
+	.html-content [style*="color: rgb(37, 99, 235)"] {
+		color: oklch(0.76 0.11 250) !important;
+	}
+	.html-content [style*="color: rgb(147, 51, 234)"] {
+		color: oklch(0.77 0.125 300) !important;
+	}
+	.html-content [style*="color: rgb(219, 39, 119)"] {
+		color: oklch(0.76 0.135 350) !important;
+	}
 }

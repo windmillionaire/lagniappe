@@ -781,3 +781,92 @@ test("test_polling_coordinator_bypass_ping_unblocks_initial_document_poll", asyn
 	assert.equal(calls[2].options.priority, "low");
 	coordinator.destroy();
 });
+
+test("test_polling_coordinator_reentrant_trigger_inside_on_result_completes_without_deadlock", async (t) => {
+	const calls = [];
+	const events = [];
+	const context = await setupPolling(t, {
+		async post(_url, body) {
+			calls.push(body.subscriptions.map(({ id }) => id));
+			return {
+				ok: true,
+				version: 1,
+				results: body.subscriptions.map((item) => {
+					if (item.type === "operation") {
+						return {
+							id: item.id,
+							type: "operation",
+							status: "changed",
+							revision: 2,
+							poll_after_ms: 4000,
+							payload: {
+								key: item.key,
+								type: "autofill",
+								status: "succeeded",
+								phase: "complete",
+								phase_label: "Complete",
+								revision: 2,
+								terminal: true,
+								elapsed_seconds: 1,
+							},
+						};
+					}
+					return {
+						id: item.id,
+						type: "entity",
+						status: "changed",
+						revision: `rev-${calls.length}`,
+						poll_after_ms: 15000,
+						payload: { fingerprint: `rev-${calls.length}` },
+					};
+				}),
+			};
+		},
+	});
+	const coordinator = new context.PollingCoordinator(view()).init();
+	coordinator.subscribe(
+		{ id: "operation:job-1", type: "operation", key: "job-1", revision: 0 },
+		{
+			async onResult() {
+				events.push("op:start");
+				const nested = await coordinator.trigger("entity:form-1", {
+					fresh: true,
+				});
+				events.push(`op:done:${nested[0]?.revision}`);
+				return true;
+			},
+		},
+	);
+	coordinator.subscribe(
+		{ id: "entity:form-1", type: "entity", key: "form-1", revision: "old" },
+		{
+			initial: "scheduled",
+			onResult(result) {
+				events.push(`form:${result.revision}`);
+			},
+		},
+	);
+	coordinator.subscribe(
+		{ id: "entity:other", type: "entity", key: "other", revision: "old" },
+		{
+			onResult(result) {
+				events.push(`other:${result.revision}`);
+			},
+		},
+	);
+
+	await coordinator.trigger(["operation:job-1", "entity:other"]);
+	// First poll fetched operation + sibling; nested re-entrant trigger fetched ONLY entity:form-1
+	// without deadlocking and without double-polling entity:other.
+	assert.deepEqual(calls, [
+		["operation:job-1", "entity:other"],
+		["entity:form-1"],
+	]);
+	assert.deepEqual(events, [
+		"op:start",
+		"form:rev-2",
+		"op:done:rev-2",
+		"other:rev-1",
+	]);
+	coordinator.destroy();
+});

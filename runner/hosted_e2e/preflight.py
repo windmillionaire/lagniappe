@@ -138,18 +138,18 @@ def _run_create_preflight(source, *, base_ref=None):
         ("authored frontend source", [NPM_CLI or "npm", "run", "check"]),
         ("frontend type checking", [NPM_CLI or "npm", "run", "typecheck"]),
         ("Python source", [python, "-m", "ruff", "check", "."]),
-        ("Python type checking", [python, "-m", "basedpyright", "--warnings"]),
+        ("Python type checking", [python, "-m", "ty", "check"]),
         (
             "locked MCP environment",
             [python, "-c", "from runner.mcp_environment import prepare_environment; prepare_environment()"],
         ),
         (
             "MCP type checking",
-            [python, "-m", "basedpyright", "--warnings", "--project", "mcp/pyrightconfig.json"],
+            [python, "-m", "ty", "check", "--project", "mcp"],
         ),
         (
             "tooling tests",
-            [python, run_py, "test", "--no-test-evidence", "tooling"],
+            [python, run_py, "test", "tooling"],
         ),
         (
             "template contracts",

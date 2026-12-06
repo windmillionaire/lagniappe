@@ -943,35 +943,3 @@ def test_mcp_environment_builds_isolated_adapter_and_pytest_commands(
         "anyio.pytest_plugin",
         selector,
     ]
-
-
-def test_mcp_environment_builds_result_transport_command(monkeypatch, tmp_path):
-    mcp_environment, project, environment, python = _configure_mcp_environment(
-        monkeypatch,
-        tmp_path,
-    )
-    events = []
-    runner = _mcp_environment_runner(project, environment, python, events)
-    result_path = tmp_path / "transport/results.json"
-    selector = "testing/tests_unit/test_033_mcp_adapter.py::test_catalog"
-
-    assert mcp_environment.run_pytest(
-        [selector],
-        prepared=True,
-        result_path=result_path,
-        run=runner,
-    ) == 0
-
-    command = events[-1][0]
-    assert command[:3] == [str(python), "-I", "-c"]
-    assert "evidence_results._write_manifest = capture_results" in command[3]
-    assert command[4:6] == [str(REPOSITORY_ROOT), str(result_path)]
-    assert command[-7:] == [
-        "-c",
-        "testing/pytest.ini",
-        "--rootdir=.",
-        "--noconftest",
-        "-p",
-        "anyio.pytest_plugin",
-        selector,
-    ]

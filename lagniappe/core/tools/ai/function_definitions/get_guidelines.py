@@ -342,23 +342,24 @@ def _bundle_sections(
     actions: list[str] | None,
     use_patch_bundle: bool,
 ) -> tuple[dict[str, object], list[str], str]:
-    bundle = GUIDELINE_BUNDLES[task]
+    bundle: dict[str, object] = dict(GUIDELINE_BUNDLES[task])
     if task == "form_autofill":
         if use_patch_bundle:
-            bundle = SUBMISSION_PATCH_BUNDLE
+            bundle = dict(SUBMISSION_PATCH_BUNDLE)
         elif external:
-            bundle = EXTERNAL_FORM_AUTOFILL_BUNDLE
+            bundle = dict(EXTERNAL_FORM_AUTOFILL_BUNDLE)
+    raw_sections = bundle["sections"]
+    assert isinstance(raw_sections, tuple)
+    section_items: tuple[str, ...] = tuple(str(item) for item in raw_sections)
     if task in {"page_form", "task_form", "schema_evolution"}:
-        bundle = {
-            **bundle,
-            "sections": (
-                *bundle["sections"],
-                _schema_definition_guidance(field_types, page_form=task == "page_form"),
-            ),
-        }
+        section_items = (
+            *section_items,
+            _schema_definition_guidance(field_types, page_form=task == "page_form"),
+        )
+        bundle = {**bundle, "sections": section_items}
 
     sections: list[str] = []
-    for section in bundle["sections"]:
+    for section in section_items:
         if section == SCHEMA_TYPE_GUIDELINES and field_types is not None:
             section = _schema_type_guidance(field_types)
         sections.append(section)

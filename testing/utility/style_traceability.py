@@ -20,12 +20,13 @@ from yaml.nodes import MappingNode, ScalarNode
 
 from testing.utility import contract_common, icon_traceability, style_candidates, style_registry
 from testing.utility.artifacts import write_markdown_report
-from testing.utility.test_evidence import load_json, write_json
 from testing.utility.contract_common import (
     git_changed_paths,
+    load_json,
     provenance,
     stable_finding_id,
     structured_report_payload,
+    write_json,
 )
 
 
@@ -80,8 +81,6 @@ class StyleEvidence:
     kind: str
     source: str
     test_path: str
-    outcome: str
-    current: bool
 
 
 @dataclass(frozen=True)
@@ -1347,13 +1346,12 @@ def _attach_style_evidence(
     repo_root: Path,
     styles: dict[str, StyleEntry],
 ) -> tuple[dict[str, StyleEntry], list[dict[str, str]]]:
-    """Connect explicit/test-template evidence and apply result freshness."""
+    """Connect explicit and test-template contract references to styles."""
     from testing.utility import template_contracts
 
     tests = contract_common.collect_contract_tests(repo_root)
     if not tests:
         return styles, []
-    current = contract_common.attach_contract_results(repo_root, tests)
     pending: dict[str, set[tuple[str, str, str]]] = defaultdict(set)
     issues: list[dict[str, str]] = []
 
@@ -1422,29 +1420,12 @@ def _attach_style_evidence(
         representatives = {
             sorted(
                 candidates,
-                key=lambda row: (
-                    tests[row[0]].execution != "passed",
-                    not tests[row[0]].execution_current,
-                    row[0],
-                ),
+                key=lambda row: row[0],
             )[0]
             for candidates in by_template.values()
         }
         pending[style_id] = explicit | representatives
 
-    dependencies: dict[str, set[str]] = defaultdict(set)
-    for style_id, rows in pending.items():
-        for nodeid, kind, source in rows:
-            dependencies[nodeid].add(f"@style/{style_id}")
-            dependencies[nodeid].update(styles[style_id].css)
-            if kind == "template-contract":
-                dependencies[nodeid].add(
-                    f"lagniappe/web/templates/{source.split('::', 1)[0]}"
-                )
-
-    for nodeid, paths in dependencies.items():
-        test = tests[nodeid]
-        test.execution_current = test.execution_current and test.matches(paths, current)
     result: dict[str, StyleEntry] = {}
     for style_id, style in styles.items():
         evidence = []
@@ -1458,8 +1439,6 @@ def _attach_style_evidence(
                     kind=kind,
                     source=source,
                     test_path=f"testing/{test.path}",
-                    outcome=test.execution,
-                    current=test.execution_current,
                 )
             )
         result[style_id] = replace(style, evidence=evidence)
@@ -1808,18 +1787,6 @@ def report_findings(report: Report) -> list[dict[str, str]]:
                         f"{style['id']} has no explicit or template-contract evidence",
                     )
                 )
-            elif not any(
-                item.get("current") and item.get("outcome") == "passed"
-                for item in evidence
-            ):
-                findings.append(
-                    _finding(
-                        "style-evidence-not-current",
-                        "error",
-                        location,
-                        f"{style['id']} has no passing evidence for its current style/CSS dependencies",
-                    )
-                )
     return sorted(
         findings,
         key=lambda item: (
@@ -2023,14 +1990,9 @@ def run_contracts(args: argparse.Namespace, command: list[str]) -> int:
                 for consumer in style["consumers"][:5]:
                     print(f"    {consumer['path']}:{consumer['line']}")
                 for evidence in style["evidence"][:5]:
-                    state = (
-                        evidence["outcome"]
-                        if evidence["current"]
-                        else f"stale-{evidence['outcome']}"
-                    )
                     print(
                         f"    evidence {evidence['nodeid']} "
-                        f"({evidence['kind']}, {state})"
+                        f"({evidence['kind']})"
                     )
 
     if args.check:

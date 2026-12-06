@@ -2,7 +2,12 @@ import type {
 	Dropdown,
 	DropdownItem,
 } from "../../elements/combobox/dropdown.ts";
+import {
+	QueryLifecycle,
+	type QueryToken,
+} from "../../shared/queryLifecycle.ts";
 import { withTransition } from "../../shared/transitions.ts";
+import { parseTargetSpec } from "../../shared/utilities.ts";
 import type { LoadedWidget } from "../../types/widgets";
 import {
 	type TableColumn,
@@ -33,7 +38,7 @@ export default class EntityIndex extends Core {
 	declare _dropdownPromise?: Promise<Dropdown | null> | null;
 	declare _tableLoadingTimer?: ReturnType<typeof setTimeout> | null;
 	declare _tableLoadingTarget?: HTMLTableSectionElement | null;
-	declare _tableLoadingToken: number;
+	declare _tableLoadingLifecycle: QueryLifecycle;
 	declare _tableScrollObserver?: ResizeObserver | null;
 	declare _tableScrollSyncFrame?: number | null;
 	declare _tableScrollWrapper?: HTMLElement | null;
@@ -47,7 +52,7 @@ export default class EntityIndex extends Core {
 		this.toolsObserver = null;
 		this._tableLoadingTimer = null;
 		this._tableLoadingTarget = null;
-		this._tableLoadingToken = 0;
+		this._tableLoadingLifecycle = new QueryLifecycle();
 		this._tableScrollObserver = null;
 		this._tableScrollSyncFrame = null;
 		this._tableScrollWrapper = null;
@@ -119,19 +124,17 @@ export default class EntityIndex extends Core {
 			await withTransition(
 				() => {
 					if (!this.mobile) {
-						if (table.active?.name === "MobileTableControls") {
-							table.deactivate(false);
+						if (table.isWidgetOpen("MobileTableControls")) {
+							table.deactivateOverlay(table.widgets.MobileTableControls);
 						} else if (mobileControls) {
 							mobileControls.dataset.visible = "false";
 						}
 						this._setMobileControlsDropdownOpen(false);
 						toolsNav?.removeAttribute("style");
 					} else {
-						if (
-							table.active?.name === "TableVisibility" ||
-							table.active?.name === "TableSorting"
-						) {
-							table.deactivate(false);
+						table.deactivateOverlays(null, { reconcile: true });
+						if (table.active?.name === "TableSorting") {
+							table.deactivateOverlay(table.widgets.TableSorting);
 						}
 						if (tools) this.getComponent(tools)?.deactivate(false);
 						if (toolsNav) toolsNav.style.display = "none";
@@ -322,8 +325,8 @@ export default class EntityIndex extends Core {
 			const mobileControls =
 				this.elt.querySelector<HTMLElement>("#mobile-controls");
 			const table = this.getComponent(this.elt.querySelector("#table"));
-			if (table?.active?.name === "MobileTableControls") {
-				table.deactivate(false);
+			if (table?.isWidgetOpen("MobileTableControls")) {
+				table.deactivateOverlay(table.widgets.MobileTableControls);
 			} else if (mobileControls) {
 				mobileControls.dataset.visible = "false";
 			}
@@ -380,8 +383,9 @@ export default class EntityIndex extends Core {
 		);
 		for (const button of buttons) {
 			const attribute = button.getAttribute("lp-show");
-			if (!attribute) continue;
-			const [componentId, widgetName] = attribute.split(":");
+			const parsed = parseTargetSpec(attribute);
+			if (!attribute || !parsed) continue;
+			const { componentId, widgetName } = parsed;
 			const candidates = [
 				componentId,
 				widgetName,
@@ -393,7 +397,7 @@ export default class EntityIndex extends Core {
 			if (
 				candidates.some((candidate) => this._matchesToolSlug(candidate, tool))
 			) {
-				return { componentId, widgetName };
+				return { componentId, widgetName: widgetName || undefined };
 			}
 		}
 
@@ -472,8 +476,8 @@ export default class EntityIndex extends Core {
 								const table = this.getComponent(
 									this.elt.querySelector("#table"),
 								);
-								if (table?.active?.name === "MobileTableControls") {
-									table.deactivate(false);
+								if (table?.isWidgetOpen("MobileTableControls")) {
+									table.deactivateOverlay(table.widgets.MobileTableControls);
 								} else if (mobileControls) {
 									mobileControls.dataset.visible = "false";
 								}
@@ -565,7 +569,10 @@ export default class EntityIndex extends Core {
 		}
 		this.clearTableLoading();
 		this._tableLoadingTarget = tbody;
-		const token = ++this._tableLoadingToken;
+		const token = this._tableLoadingLifecycle.begin(tbody, {
+			cancelTransport: false,
+		});
+		if (!token) return;
 		this._tableLoadingTimer = setTimeout(() => {
 			this._tableLoadingTimer = null;
 			void this._showTableLoading(tableElt, tbody, token);
@@ -575,11 +582,11 @@ export default class EntityIndex extends Core {
 	async _showTableLoading(
 		tableElt: HTMLElement,
 		tbody: HTMLTableSectionElement,
-		token: number,
+		token: QueryToken<HTMLTableSectionElement>,
 	) {
 		if (
 			this._destroyed ||
-			token !== this._tableLoadingToken ||
+			!this._tableLoadingLifecycle.isCurrent(token) ||
 			!tbody.isConnected ||
 			tbody.hasAttribute("loaded") ||
 			tbody.querySelector("tr[lp-entity]") ||
@@ -590,7 +597,7 @@ export default class EntityIndex extends Core {
 		const { STYLES } = await import("../../generated/styles.mjs");
 		if (
 			this._destroyed ||
-			token !== this._tableLoadingToken ||
+			!this._tableLoadingLifecycle.isCurrent(token) ||
 			!tbody.isConnected ||
 			tbody.hasAttribute("loaded") ||
 			tbody.querySelector("tr[lp-entity]") ||
@@ -620,7 +627,7 @@ export default class EntityIndex extends Core {
 	}
 
 	clearTableLoading() {
-		this._tableLoadingToken += 1;
+		this._tableLoadingLifecycle.invalidate();
 		if (
 			this._tableLoadingTimer !== null &&
 			this._tableLoadingTimer !== undefined
@@ -643,6 +650,7 @@ export default class EntityIndex extends Core {
 
 	destroy() {
 		this.clearTableLoading();
+		this._tableLoadingLifecycle.destroy();
 		if (this._indexMobileResize)
 			this.elt.removeEventListener("mobile-resize", this._indexMobileResize);
 		if (this._onTableVisibilityToggle) {

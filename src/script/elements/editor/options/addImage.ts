@@ -47,7 +47,7 @@ class Image extends BaseUpload {
 			document.createElement("form"),
 		);
 		this.target.dataset.mode = "upload";
-		this.target.className = `mt-4 hidden flex-col gap-4 rounded-md bg-slate-200 p-4 group-data-[open-form="addImage"]/toolbar:flex group/upload`;
+		this.target.className = `mt-4 hidden flex-col gap-4 rounded-md border border-base-light/50 bg-surface p-4 group-data-[open-form="addImage"]/toolbar:flex group/upload`;
 		this.target.dataset.option = this.name;
 
 		this.dropzone = uploadElement.dropzone({ text: IMAGE_DROPZONE_TEXT });

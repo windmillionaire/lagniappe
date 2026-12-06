@@ -43,7 +43,7 @@ class ModelTasks(RelatedEntityListMixin["ModelTask"], Property[list["ModelTask"]
     _label = "Models"
 
     @property
-    def value(self) -> list[ModelTask]:  # pyright: ignore[reportIncompatibleMethodOverride] -- Membership is changed through add or attach.
+    def value(self) -> list[ModelTask]:  # ty: ignore[incompatible-property-override] -- Membership is changed through add or attach.
         if self.is_set:
             return cast("list[ModelTask]", self._value)
 
@@ -58,7 +58,7 @@ class ModelTasks(RelatedEntityListMixin["ModelTask"], Property[list["ModelTask"]
         return self._value
 
     # Entity Attributes
-    def add(self, model: ModelTask) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] -- This override retains its public model keyword.
+    def add(self, model: ModelTask) -> None:  # ty: ignore[lost-keyword-for-regular-parameter] -- This override retains its public model keyword.
         models = self.value
         if model and model.key not in [m.key for m in models]:
             model.order = max([len(models), *(m.order or 0 for m in models)]) + 1

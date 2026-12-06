@@ -132,7 +132,7 @@ class GenerateText {
 		this.target = this.toolbar.element.appendChild(
 			document.createElement("form"),
 		);
-		this.target.className = `mt-4 hidden flex-col gap-4 rounded-md bg-slate-200 p-4 group-data-[open-form="generateText"]/toolbar:flex`;
+		this.target.className = `mt-4 hidden flex-col gap-4 rounded-md border border-base-light/50 bg-surface p-4 group-data-[open-form="generateText"]/toolbar:flex`;
 		this.target.dataset.option = this.name;
 
 		// Optional selection context chip
@@ -140,7 +140,7 @@ class GenerateText {
 		this.selectionChip.dataset.role = "selection-context";
 		this.selectionChip.hidden = true;
 		this.selectionChip.className =
-			"flex items-center gap-2 rounded-md border border-base-light bg-white px-2.5 py-1 text-xs text-base-dark";
+			"flex items-center gap-2 rounded-md border border-base-light bg-surface px-2.5 py-1 text-xs text-base-dark";
 		this.selectionChipText = document.createElement("span");
 		this.selectionChipText.className = "min-w-0 flex-1 truncate";
 		const clearSelectionBtn = document.createElement("button");
@@ -149,7 +149,7 @@ class GenerateText {
 		clearSelectionBtn.setAttribute("aria-label", "Clear selection focus");
 		clearSelectionBtn.title = "Clear selection focus";
 		clearSelectionBtn.className =
-			"inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-slate-200";
+			"inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-base-bg";
 		clearSelectionBtn.appendChild(createIcon("x", "icon-xs"));
 		clearSelectionBtn.addEventListener("click", () => {
 			this._clearSelectionContext();

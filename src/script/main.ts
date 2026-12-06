@@ -1,5 +1,6 @@
 import "../style/main.css";
 
+import { CoalescingRunner } from "./shared/coalescingRunner.ts";
 import {
 	type ConnectivityPatch,
 	type ConnectivitySnapshot,
@@ -202,14 +203,6 @@ function pollServer(online: boolean) {
 	_pollTimeout = setTimeout(syncView, delay);
 }
 
-let _sync: Promise<void> | null = null;
-let _syncPending: LifecycleSyncOptions | null = null;
-let _activeSyncState: {
-	hidden: boolean;
-	blurred: boolean;
-	browser: ConnectivitySnapshot["browser"];
-} | null = null;
-
 function resolveSyncOptions({
 	hidden = documentInactive(),
 	blurred = hidden && !document.hidden && document.hasFocus?.() === false,
@@ -238,29 +231,28 @@ function updateConnectivity(patch: ConnectivityPatch) {
 	return state;
 }
 
-function queueSync({
-	hidden,
-	blurred,
-	blurredAt,
-	force = false,
-	browser,
-}: LifecycleSyncOptions = {}) {
-	const pendingHidden =
-		hidden === undefined ? _syncPending?.hidden : Boolean(hidden);
-	const pendingBlurred =
-		blurred === undefined ? _syncPending?.blurred : Boolean(blurred);
-	const pendingBlurredAt =
-		blurredAt === undefined ? _syncPending?.blurredAt : blurredAt;
-	const pendingBrowser =
-		browser === undefined ? _syncPending?.browser : browser;
-
-	_syncPending = {
-		force: Boolean(_syncPending?.force || force),
+function mergeSyncOptions(
+	pending: LifecycleSyncOptions,
+	incoming: LifecycleSyncOptions,
+): LifecycleSyncOptions {
+	const merged: LifecycleSyncOptions = {
+		force: Boolean(pending.force || incoming.force),
 	};
-	if (pendingHidden !== undefined) _syncPending.hidden = pendingHidden;
-	if (pendingBlurred !== undefined) _syncPending.blurred = pendingBlurred;
-	if (pendingBlurredAt !== undefined) _syncPending.blurredAt = pendingBlurredAt;
-	if (pendingBrowser !== undefined) _syncPending.browser = pendingBrowser;
+	const hidden =
+		incoming.hidden === undefined ? pending.hidden : Boolean(incoming.hidden);
+	const blurred =
+		incoming.blurred === undefined
+			? pending.blurred
+			: Boolean(incoming.blurred);
+	const blurredAt =
+		incoming.blurredAt === undefined ? pending.blurredAt : incoming.blurredAt;
+	const browser =
+		incoming.browser === undefined ? pending.browser : incoming.browser;
+	if (hidden !== undefined) merged.hidden = hidden;
+	if (blurred !== undefined) merged.blurred = blurred;
+	if (blurredAt !== undefined) merged.blurredAt = blurredAt;
+	if (browser !== undefined) merged.browser = browser;
+	return merged;
 }
 
 async function syncViewOnce({
@@ -301,44 +293,52 @@ async function syncViewOnce({
 	}
 }
 
-export async function syncView(options: LifecycleSyncOptions = {}) {
-	if (_sync && !options.force && !_syncPending && _activeSyncState) {
-		const resolved = resolveSyncOptions(options);
-		if (
-			resolved.hidden === _activeSyncState.hidden &&
-			resolved.blurred === _activeSyncState.blurred &&
-			resolved.browser === _activeSyncState.browser
-		) {
-			return _sync;
-		}
-	}
-	queueSync(options);
-	if (_sync) return _sync;
+let _activeSyncState: {
+	hidden: boolean;
+	blurred: boolean;
+	browser: ConnectivitySnapshot["browser"];
+} | null = null;
 
-	_sync = (async () => {
-		let firstError: unknown = null;
-		while (_syncPending) {
-			const nextSync = resolveSyncOptions(_syncPending);
-			_syncPending = null;
-			_activeSyncState = {
-				hidden: nextSync.hidden,
-				blurred: nextSync.blurred,
-				browser: nextSync.browser,
-			};
-			try {
-				await syncViewOnce(nextSync);
-			} catch (error) {
-				firstError ||= error;
+const _syncRunner = new CoalescingRunner<LifecycleSyncOptions>(
+	async (pending) => {
+		const nextSync = resolveSyncOptions(pending);
+		_activeSyncState = {
+			hidden: nextSync.hidden,
+			blurred: nextSync.blurred,
+			browser: nextSync.browser,
+		};
+		try {
+			await syncViewOnce(nextSync);
+		} finally {
+			_activeSyncState = null;
+		}
+	},
+	{
+		coalesce: mergeSyncOptions,
+		equals: (activeOrPending, incoming) => {
+			if (
+				incoming.force ||
+				!_activeSyncState ||
+				activeOrPending !== _syncRunner.currentItem
+			) {
+				return false;
 			}
-		}
-		if (firstError) throw firstError;
-	})().finally(() => {
-		_activeSyncState = null;
-		_sync = null;
-	});
-	window.__CONNECTIVITY_READY__ = _sync;
+			const resolved = resolveSyncOptions(incoming);
+			return (
+				resolved.hidden === _activeSyncState.hidden &&
+				resolved.blurred === _activeSyncState.blurred &&
+				resolved.browser === _activeSyncState.browser
+			);
+		},
+		continueOnError: true,
+	},
+);
 
-	return _sync;
+export function syncView(options: LifecycleSyncOptions = {}) {
+	const wasActive = _syncRunner.active;
+	const pending = _syncRunner.run(options);
+	if (!wasActive) window.__CONNECTIVITY_READY__ = pending;
+	return pending;
 }
 
 /**
@@ -446,45 +446,133 @@ function installNavMenu() {
 	const TRIGGER = "[data-role='nav-menu-trigger']";
 	const ITEM = "[role='menuitem']";
 
-	const setOpen = (menu: HTMLElement, open: boolean) => {
-		const trigger = menu.querySelector<HTMLButtonElement>(TRIGGER);
-		const panel = menu.querySelector<HTMLElement>(PANEL);
-		if (!trigger || !panel) return;
-		if (!open) {
-			delete panel.dataset.navigating;
-			const busy = panel.querySelector<HTMLElement>("[data-navigating]");
-			if (busy) {
-				busy.removeAttribute("aria-busy");
-				delete busy.dataset.navigating;
-			}
+	const supportsCssAnchorPositioning = () =>
+		typeof CSS !== "undefined" &&
+		typeof CSS.supports === "function" &&
+		CSS.supports("position-area: block-end") &&
+		CSS.supports("anchor-name: --a");
+
+	const isOpen = (panel: HTMLElement) => {
+		try {
+			return panel.matches(":popover-open");
+		} catch {
+			return false;
 		}
-		panel.hidden = !open;
-		trigger.setAttribute("aria-expanded", String(open));
+	};
+
+	const positionPanel = (trigger: HTMLElement, panel: HTMLElement) => {
+		const rect = trigger.getBoundingClientRect();
+		const vw = document.documentElement.clientWidth || window.innerWidth || 0;
+		const width =
+			panel.getBoundingClientRect().width || panel.offsetWidth || 240;
+		const left = vw
+			? Math.max(8, Math.min(rect.left, vw - width - 8))
+			: Math.max(8, rect.left);
+		panel.style.left = `${Math.round(left)}px`;
+		panel.style.top = `${Math.round(rect.bottom + 8)}px`;
+	};
+
+	const clearNavigationState = (panel: HTMLElement) => {
+		delete panel.dataset.navigating;
+		const busy = panel.querySelector<HTMLElement>("[data-navigating]");
+		if (busy) {
+			busy.removeAttribute("aria-busy");
+			delete busy.dataset.navigating;
+		}
+	};
+
+	const repositionOpenMenus = () => {
+		if (supportsCssAnchorPositioning()) return;
+		document.querySelectorAll<HTMLElement>(PANEL).forEach((panel) => {
+			if (!isOpen(panel)) return;
+			const trigger = panel
+				.closest<HTMLElement>(MENU)
+				?.querySelector<HTMLButtonElement>(TRIGGER);
+			if (trigger) positionPanel(trigger, panel);
+		});
+	};
+
+	let resizeAttached = false;
+	const syncResizeListener = () => {
+		if (supportsCssAnchorPositioning()) {
+			if (resizeAttached) {
+				window.removeEventListener("resize", repositionOpenMenus);
+				resizeAttached = false;
+			}
+			return;
+		}
+		const anyOpen = Array.from(
+			document.querySelectorAll<HTMLElement>(PANEL),
+		).some((panel) => isOpen(panel));
+		if (anyOpen && !resizeAttached) {
+			window.addEventListener("resize", repositionOpenMenus, { passive: true });
+			resizeAttached = true;
+		} else if (!anyOpen && resizeAttached) {
+			window.removeEventListener("resize", repositionOpenMenus);
+			resizeAttached = false;
+		}
 	};
 
 	const closeOpenMenus = () => {
-		document.querySelectorAll<HTMLElement>(MENU).forEach((menu) => {
-			setOpen(menu, false);
+		document.querySelectorAll<HTMLElement>(PANEL).forEach((panel) => {
+			clearNavigationState(panel);
+			if (isOpen(panel)) {
+				try {
+					panel.hidePopover();
+				} catch {
+					// Ignore if already dismissed.
+				}
+			}
+			const trigger = panel
+				.closest<HTMLElement>(MENU)
+				?.querySelector<HTMLButtonElement>(TRIGGER);
+			trigger?.setAttribute("aria-expanded", "false");
 		});
+		syncResizeListener();
 	};
+
+	// Position synchronously before first paint when CSS Anchor Positioning is
+	// unavailable; native `toggle` fires asynchronously after paint.
+	document.addEventListener(
+		"beforetoggle",
+		(event) => {
+			if (supportsCssAnchorPositioning()) return;
+			const panel = event.target;
+			if (!(panel instanceof HTMLElement) || !panel.matches(PANEL)) return;
+			if ((event as ToggleEvent).newState !== "open") return;
+			const trigger = panel
+				.closest<HTMLElement>(MENU)
+				?.querySelector<HTMLButtonElement>(TRIGGER);
+			if (trigger) positionPanel(trigger, panel);
+		},
+		true,
+	);
+
+	document.addEventListener(
+		"toggle",
+		(event) => {
+			const panel = event.target;
+			if (!(panel instanceof HTMLElement) || !panel.matches(PANEL)) return;
+			const open = (event as ToggleEvent).newState === "open";
+			const trigger = panel
+				.closest<HTMLElement>(MENU)
+				?.querySelector<HTMLButtonElement>(TRIGGER);
+			trigger?.setAttribute("aria-expanded", String(open));
+			if (open && trigger && !supportsCssAnchorPositioning()) {
+				positionPanel(trigger, panel);
+			} else if (!open) {
+				clearNavigationState(panel);
+			}
+			syncResizeListener();
+		},
+		true,
+	);
 
 	window.addEventListener("pageshow", closeOpenMenus);
 	window.addEventListener("pagehide", closeOpenMenus);
 
 	document.addEventListener("click", (event) => {
 		const target = event.target instanceof Element ? event.target : null;
-		const trigger = target?.closest<HTMLButtonElement>(TRIGGER);
-		if (trigger) {
-			const menu = trigger.closest<HTMLElement>(MENU);
-			const panel = menu?.querySelector<HTMLElement>(PANEL);
-			if (!menu || !panel) return;
-			event.preventDefault();
-			event.stopPropagation();
-			const opening = Boolean(panel.hidden);
-			closeOpenMenus();
-			setOpen(menu, opening);
-			return;
-		}
 		const navLink = target?.closest<HTMLAnchorElement>(`${PANEL} a${ITEM}`);
 		if (
 			navLink &&
@@ -500,9 +588,6 @@ function installNavMenu() {
 				navLink.setAttribute("aria-busy", "true");
 			}
 			return;
-		}
-		if (!target?.closest(MENU)) {
-			closeOpenMenus();
 		}
 
 		const viewElt = target?.closest<ViewRoot>("[lp-view]");
@@ -526,19 +611,11 @@ function installNavMenu() {
 	});
 
 	document.addEventListener("keydown", (event) => {
-		const openPanel = document.querySelector<HTMLElement>(
-			`${PANEL}:not([hidden])`,
-		);
-		if (!openPanel) return;
-		const menu = openPanel.closest<HTMLElement>(MENU);
-		const trigger = menu?.querySelector<HTMLButtonElement>(TRIGGER);
-		if (event.key === "Escape") {
-			event.preventDefault();
-			if (menu) setOpen(menu, false);
-			trigger?.focus();
-			return;
-		}
 		if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+		const openPanel = Array.from(
+			document.querySelectorAll<HTMLElement>(PANEL),
+		).find((panel) => isOpen(panel));
+		if (!openPanel) return;
 		const items = Array.from(openPanel.querySelectorAll<HTMLElement>(ITEM));
 		if (!items.length) return;
 		event.preventDefault();

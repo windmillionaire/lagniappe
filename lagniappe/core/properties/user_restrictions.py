@@ -92,7 +92,7 @@ class Restrictions(Property[list[str], "User"]):
     ) | frozenset(_access_fields)
 
     @property
-    def value(self) -> list[str]:  # pyright: ignore[reportIncompatibleMethodOverride] -- access restrictions are computed and read-only.
+    def value(self) -> list[str]:  # ty: ignore[incompatible-property-override] -- access restrictions are computed and read-only.
         self._ensure_loaded()
         return cast(list[str], self._value)
 

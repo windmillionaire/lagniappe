@@ -478,9 +478,7 @@ raw <script> stays text
     expect(task_items.nth(0).locator(checkbox)).to_have_css("appearance", "none")
     expect(task_items.nth(0).locator(checkbox)).to_have_css("border-radius", "4px")
     task_items.nth(0).locator(checkbox).hover()
-    assert task_items.nth(0).locator(checkbox).evaluate(
-        "element => getComputedStyle(element).boxShadow !== 'none'"
-    )
+    expect(task_items.nth(0).locator(checkbox)).not_to_have_css("box-shadow", "none")
     expect(task_items.nth(1).locator(checkbox)).to_be_checked()
     expect(task_items.nth(2).locator(checkbox)).to_be_checked()
 

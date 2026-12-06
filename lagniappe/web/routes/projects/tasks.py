@@ -155,7 +155,7 @@ def reorder_models(
 
 
 @projects.route("<key>/delete-model/<task_key>", methods=["DELETE"])
-@permission(Resource.PROJECT, Action.EDIT)
+@permission(Resource.PROJECT, Action.DELETE)
 def delete_model(
     key: str, task_key: str, **kwargs: Unpack[EntityContext[models.Project]]
 ) -> ResponseReturnValue:

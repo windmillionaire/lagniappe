@@ -1,6 +1,7 @@
 import {
 	BaseList,
 	type ListAttributes,
+	type ListHtml,
 	listHtml,
 } from "../../elements/base/baseList.ts";
 import { Dropdown, type DropdownMenu } from "../../elements/combobox/index.ts";
@@ -261,6 +262,10 @@ export class HomeTaskList extends BaseList {
 	}
 
 	init() {
+		this._bindTarget();
+	}
+
+	_bindTarget() {
 		this._unbindTarget();
 		this._boundTarget = this.target;
 		this.target.addEventListener("change", this._change);
@@ -271,6 +276,20 @@ export class HomeTaskList extends BaseList {
 			this._boundTarget.removeEventListener("change", this._change);
 			this._boundTarget = null;
 		}
+	}
+
+	_destroyAllDropdowns() {
+		for (const d of this.dropdowns) {
+			d.destroy();
+		}
+		this.dropdowns = [];
+	}
+
+	onAfterSwap(nextTarget: HTMLElement, _prevTarget: HTMLElement) {
+		this._unbindTarget();
+		this._destroyAllDropdowns();
+		this._bindTarget();
+		this._initPostponeMenus(nextTarget);
 	}
 
 	handleOfflineQueue({ phase, queue, record }: QueueContext) {
@@ -421,14 +440,29 @@ export class HomeTaskList extends BaseList {
 		this._created = [];
 	}
 
+	_finishCommit() {
+		if (this._listToggle) {
+			this._listToggle.disabled = false;
+			this._listToggle.removeAttribute("aria-busy");
+		}
+		this._syncList();
+		this.loaded = true;
+		this.target.setAttribute("loaded", "");
+	}
+
+	_commitTargetSwap(nextTarget: HTMLElement, html: ListHtml) {
+		this.visible = this.target.dataset.visible === "true";
+		this._isEmpty = nextTarget.children?.length === 0;
+		this._replaceUserTaskCount(html);
+		this._swapTarget(nextTarget);
+		this._finishCommit();
+	}
+
 	postreconcile() {
 		this.visible = this.target.dataset.visible === "true";
 
 		if (this._updated) {
 			this.updateTarget();
-			this.destroy();
-			this.init();
-			this._initPostponeMenus(this.target);
 		} else if (this._created.length > 0) {
 			this._insertNewTasks();
 		}
@@ -442,12 +476,7 @@ export class HomeTaskList extends BaseList {
 			this._pendingFeedback = null;
 		}
 
-		if (this._listToggle) {
-			this._listToggle.disabled = false;
-			this._listToggle.removeAttribute("aria-busy");
-		}
-		this._syncList();
-		this.target.setAttribute("loaded", "");
+		this._finishCommit();
 	}
 
 	async _postpone(
@@ -720,10 +749,9 @@ export class HomeTaskList extends BaseList {
 	}
 
 	destroy() {
+		if (this._destroyed) return;
 		this._unbindTarget();
-		for (const d of this.dropdowns) {
-			d.destroy();
-		}
-		this.dropdowns = [];
+		this._destroyAllDropdowns();
+		super.destroy();
 	}
 }

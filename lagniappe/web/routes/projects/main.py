@@ -116,8 +116,9 @@ def patch(
     schema_id = payload.get("schema_id")
     value = payload.get("value")
 
+    data: ProjectData
     if schema_id == "name":
-        data: ProjectData = {
+        data = {
             "name": str(value) if value is not None else "",
             "description": project.description,
         }

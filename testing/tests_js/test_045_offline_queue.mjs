@@ -367,3 +367,80 @@ test("test_offline_home_note_replay_sends_stable_offline_id_across_retries", asy
 	);
 	await remaining(env, queue, []);
 });
+
+test("test_offline_replay_shares_single_flight_promise_across_concurrent_callers", async (t) => {
+	const env = await setup(t);
+	const queue = new env.OfflineQueue(env.view);
+	await queue.queue({
+		id: "single-flight-1",
+		action: "create",
+		kind: "note",
+		method: "POST",
+		route: "/l/activity/notes",
+		data: new FormData(),
+	});
+
+	let release = null;
+	env.respond(
+		() =>
+			new Promise((resolve) => {
+				release = () => resolve({ ok: true });
+			}),
+	);
+
+	const first = queue.replay();
+	const second = queue.replay();
+	assert.equal(second, first);
+	release();
+	assert.equal(await first, 1);
+	assert.equal(await second, 1);
+	assert.equal(env.sent.length, 1);
+	assert.equal(queue._replaying, false);
+});
+
+test("test_offline_replay_routes_409_conflict_and_lock_conflict_distinctly", async (t) => {
+	const env = await setup(t);
+
+	// HTTP 409 offline_fingerprint conflict dispatches "conflict" and stays queued.
+	const conflictEnvelope = {
+		ok: false,
+		status: 409,
+		conflict: true,
+		conflict_kind: "offline_fingerprint",
+		entities: [{ key: "first", fingerprint: "server-fp" }],
+	};
+	env.respond(() => conflictEnvelope);
+	const conflictQueue = await env.seed([
+		record("first", 1),
+		record("second", 2),
+	]);
+	assert.equal(await conflictQueue.replay(), 0);
+	assert.deepEqual(env.phases, ["conflict:first"]);
+	assert.deepEqual(conflictQueue.records[0].conflictResponse, conflictEnvelope);
+	await remaining(env, conflictQueue, ["first", "second"]);
+
+	// HTTP 409 lock conflict blocks replay WITHOUT dispatching "conflict".
+	for (const lockEnvelope of [
+		{ ok: false, status: 409, already_running: true, conflict_kind: "lock" },
+		{
+			ok: false,
+			status: 409,
+			conflict: true,
+			already_running: true,
+			conflict_kind: "lock",
+		},
+	]) {
+		env.sent.length = 0;
+		env.phases.length = 0;
+		env.respond(() => lockEnvelope);
+		const lockQueue = await env.seed([record("first", 1), record("second", 2)]);
+		assert.equal(await lockQueue.replay(), 0);
+		assert.deepEqual(
+			env.sent.map(({ id }) => id),
+			["first"],
+		);
+		assert.deepEqual(env.phases, []);
+		assert.equal(lockQueue.records[0].conflictResponse, undefined);
+		await remaining(env, lockQueue, ["first", "second"]);
+	}
+});

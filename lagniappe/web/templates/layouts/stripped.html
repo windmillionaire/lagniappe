@@ -3,9 +3,10 @@
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="theme-color" content="#005b9a">
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="#000000">
     <meta name="mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black">
     <meta name="mode" content="{{ CONFIG.testing and 'testing' or 'production' }}">
     <link rel="icon"
           type="image/png"
@@ -25,7 +26,7 @@
     </title>
   </head>
   <body class="{{ styles.layout.body }}">
-    <nav class="main-nav fixed top-0 z-50 w-full bg-page-default">
+    <nav class="main-nav fixed top-0 z-50 w-full bg-nav border-b border-nav-border">
       <div class="px-4 sm:px-6 lg:px-8 flex h-16 items-center justify-start w-full max-w-7xl">
         <a class="{{ styles.nav.link }}" href="{{ url_for('home.home_page') }}">
           <img class="h-8 w-8"

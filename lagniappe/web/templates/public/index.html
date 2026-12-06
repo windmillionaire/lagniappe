@@ -4,7 +4,8 @@
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="theme-color" content="#005b9a">
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="#000000">
     <meta name="description" content="{{ metadata.description }}">
     <meta name="robots" content="{{ metadata.robots }}">
     <link rel="canonical" href="{{ metadata.canonical_url }}">
@@ -41,7 +42,7 @@
   </head>
   <body class="{{ styles.layout.body }}">
     {{ public_nav(login_url=login_url) }}
-    <main class="min-h-full pt-16 pb-16 text-slate-900 px-4 sm:px-6 lg:px-8">
+    <main class="min-h-full pt-16 pb-16 text-base-dark px-4 sm:px-6 lg:px-8">
       <div class="mx-auto max-w-4xl py-6 sm:mt-6">
         <header class="mb-6">
           <h1 class="text-sm font-semibold tracking-wider text-base-medium">{{ CONFIG.APP_NAME|upper }} PUBLIC DIRECTORY</h1>
@@ -50,7 +51,7 @@
         {% if has_content %}
           <div class="space-y-4">
             {% for group in groups if group.pages %}
-              <details class="group overflow-hidden rounded-md bg-white outline outline-base-light/50">
+              <details class="group overflow-hidden rounded-md bg-surface outline outline-base-light/50">
                 <summary class="{{ styles.disclosure.summary }} px-4 py-3 font-semibold text-base-dark hover:bg-page-bg focus-visible:outline-2 focus-visible:outline-page-default">
                   <span class="flex-1">{{ group.name }}</span>
                   <span class="text-sm font-normal text-base-medium">{{ group.pages|length }} {{ 'page' if group.pages|length == 1 else 'pages' }}</span>
@@ -76,12 +77,12 @@
             {% if current_user.is_authenticated %}
               <p class="mx-auto mt-2 max-w-lg text-base-medium">There is nothing in the public directory right now.</p>
               <a data-kind="page"
-                 class="action-button mt-6 inline-flex min-h-9 items-center rounded-md bg-page-default px-4 py-1.5 text-sm font-semibold text-white hover:bg-page-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-default"
+                 class="action-button mt-6 inline-flex min-h-9 items-center rounded-md bg-page-solid px-4 py-1.5 text-sm font-semibold text-white hover:bg-page-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-default"
                  href="{{ url_for('home.home_page') }}">Go to Home</a>
             {% else %}
               <p class="mx-auto mt-2 max-w-lg text-base-medium">There is nothing in the public directory right now. Sign in to access the rest of the site.</p>
               <a data-kind="page"
-                 class="action-button mt-6 inline-flex min-h-9 items-center rounded-md bg-page-default px-4 py-1.5 text-sm font-semibold text-white hover:bg-page-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-default"
+                 class="action-button mt-6 inline-flex min-h-9 items-center rounded-md bg-page-solid px-4 py-1.5 text-sm font-semibold text-white hover:bg-page-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-default"
                  href="{{ login_url }}">Sign in</a>
             {% endif %}
           </section>

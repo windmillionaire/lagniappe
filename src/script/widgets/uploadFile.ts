@@ -63,6 +63,7 @@ export class FileUpload extends BaseUpload {
 
 	postreconcile() {
 		if (this._created) {
+			this._created = false;
 			this.reset();
 		}
 	}

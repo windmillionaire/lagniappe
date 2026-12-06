@@ -17,14 +17,13 @@ from testing.utility.offline import (
 
 pytestmark = pytest.mark.e2e
 
-SYNC_TEXT_FIELD = "sync-text"
 OFFLINE_INDICATOR = "[data-role='offline']"
 
 
 # @template pages/document.html::document_tab
 # @template projects/document.html::document_tab
 @pytest.mark.parametrize("kind,content", [("page", "Read without editing"), ("project", "")])
-def test_read_document_survives_offline_reload_without_saving(get_admin, get_user, browser_failures, kind, content):
+def test_read_document_survives_offline_reload_without_saving(get_admin, browser_failures, kind, content):
     user = get_admin()
     with app.test_request_context("/"):
         entity = getattr(Entities, kind.upper()).create({"name": _unique("offline-read")})
@@ -149,12 +148,6 @@ def _document_save_response(*parts):
     return predicate
 
 
-def _fresh_submission(page):
-    return Entities.fetch_one(
-        page.key, request=Fetch.direct()
-    ).properties.submission.value
-
-
 def _replace_page(user):
     context = user.page.context
     user.page.close()
@@ -192,16 +185,6 @@ def _offline_document_edit(user, browser_failures, editor, *parts, sync_id):
         )
 
 
-def _offline_form_edit(user, form, value):
-    _go_offline(user)
-    field = form.locator(f"[id^='{SYNC_TEXT_FIELD}'].form-element")
-    expect(field).to_be_visible()
-    field.locator("[data-role='label']").click()
-    field.locator("input").fill(value)
-    field.locator("input").press("Tab")
-    wait_for_offline_sync_records(user, minimum=1)
-
-
 def _reconnect_with_sync(user, sync_id):
     with expect_successful_response(
         user.page,
@@ -213,7 +196,7 @@ def _reconnect_with_sync(user, sync_id):
     wait_for_offline_sync_records(user, sync_id=sync_id, exact=0)
 
 
-def test_offline_document_edits_replay_in_order(get_admin, get_user, browser_failures):
+def test_offline_document_edits_replay_in_order(get_admin, browser_failures):
     user = get_admin()
     project = Projects.test_offline_document_replay.get(user)
     user.go(project)
@@ -238,7 +221,7 @@ def test_offline_document_edits_replay_in_order(get_admin, get_user, browser_fai
     assert replayed.index(first) < replayed.index(second)
 
 
-def test_failed_offline_replay_keeps_queue_and_retries(get_admin, get_user, browser_failures):
+def test_failed_offline_replay_keeps_queue_and_retries(get_admin, browser_failures):
     user = get_admin()
     project = Projects.test_offline_document_retry.get(user)
     user.go(project)
@@ -292,7 +275,7 @@ def test_failed_offline_replay_keeps_queue_and_retries(get_admin, get_user, brow
 
     with browser_failures.expect_offline(user):
         _go_offline(user)
-        _reconnect_with_sync(user, document_sync_id)
+    _reconnect_with_sync(user, document_sync_id)
 
     user.go(project)
     expect(project.editor.text_entry).to_contain_text(text)

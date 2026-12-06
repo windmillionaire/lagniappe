@@ -115,7 +115,7 @@ class TaskHistory(Entity, SubmitterMixin, AssetMixin):
         return frozenset(exclude)
 
     @property
-    def hash(self) -> str | None:  # pyright: ignore[reportIncompatibleMethodOverride] -- Unsaved history rows have no hash.
+    def hash(self) -> str | None:  # ty: ignore[incompatible-property-override] -- Unsaved history rows have no hash.
         if not self.key:
             return None
 
@@ -131,7 +131,7 @@ class TaskHistory(Entity, SubmitterMixin, AssetMixin):
         return self.page.required if self.page else []
 
     @property
-    def modified(self) -> datetime | None:  # pyright: ignore[reportIncompatibleMethodOverride] -- Immutable snapshots expose their creation time.
+    def modified(self) -> datetime | None:  # ty: ignore[incompatible-property-override] -- Immutable snapshots expose their creation time.
         return self.created
 
     @property
@@ -261,7 +261,7 @@ class FormHistory(Entity, AssetMixin):
         return frozenset(exclude)
 
     @property
-    def hash(self) -> str | None:  # pyright: ignore[reportIncompatibleMethodOverride] -- Unsaved history rows have no hash.
+    def hash(self) -> str | None:  # ty: ignore[incompatible-property-override] -- Unsaved history rows have no hash.
         return short_hash(self.urlsafe_key) if self.key else None
 
     @property
@@ -311,7 +311,7 @@ class FormHistory(Entity, AssetMixin):
         return None
 
     @property
-    def modified(self) -> datetime | None:  # pyright: ignore[reportIncompatibleMethodOverride] -- Immutable snapshots expose their creation time.
+    def modified(self) -> datetime | None:  # ty: ignore[incompatible-property-override] -- Immutable snapshots expose their creation time.
         return self.created
 
     @property
@@ -366,11 +366,11 @@ class DocumentHistory(AssetMixin, Entity):
         return frozenset({"assets"})
 
     @property
-    def hash(self) -> str | None:  # pyright: ignore[reportIncompatibleMethodOverride] -- Unsaved history rows have no hash.
+    def hash(self) -> str | None:
         return cast("str | None", self.db.get("hash"))
 
     @hash.setter
-    def hash(self, value: str) -> None:
+    def hash(self, value: str) -> None:  # ty: ignore[incompatible-property-override] -- Unsaved history rows have no hash.
         self.db["hash"] = value
 
     @property
@@ -378,7 +378,7 @@ class DocumentHistory(AssetMixin, Entity):
         return None
 
     @property
-    def modified(self) -> datetime | None:  # pyright: ignore[reportIncompatibleMethodOverride] -- Immutable snapshots expose their creation time.
+    def modified(self) -> datetime | None:  # ty: ignore[incompatible-property-override] -- Immutable snapshots expose their creation time.
         return self.created
 
     @property

@@ -1,7 +1,5 @@
 from urllib.parse import urlsplit
 from uuid import uuid4
-import json
-from types import SimpleNamespace
 
 import pytest
 from playwright.sync_api import expect
@@ -9,11 +7,6 @@ from playwright.sync_api import expect
 from config import SETTINGS
 from lagniappe.core.definitions import Fetch
 from lagniappe.core.entities import Entities
-from lagniappe.web import app
-from lagniappe.core.tools import cache
-from lagniappe.core.tools.cache.core import cache as redis_cache
-from lagniappe.core.tools.database.core import DATA
-from werkzeug.datastructures import FileStorage
 from testing.definitions import Pages, Users
 from testing.elements import Buttons, Modal
 from testing.utility.test_file import TestFile as _TestFile
@@ -24,66 +17,6 @@ pytestmark = pytest.mark.e2e
 
 def _unique(label):
     return f"{label} {uuid4().hex[:8]}"
-
-
-def test_note_delete_completes_with_root_only_owners(get_admin, monkeypatch):
-    owner = get_admin()
-    with app.test_request_context("/"):
-        entity = Entities.PAGE.create({"name": _unique("Note owner")})
-        Entities.save(entity)
-        page = SimpleNamespace(entity=entity, key=entity.urlsafe_key)
-        with open(_TestFile("editor_test_image.jpeg").path, "rb") as stream:
-            note = Entities.NOTE.create({
-                "parent": Entities.fetch_one(page.key, request=Fetch.root()),
-                "user": Entities.fetch_one(owner.key, request=Fetch.root()),
-                "body": "Disposable note with a photo", "scope": "page",
-                "photo": FileStorage(stream=stream, filename="note.jpeg", content_type="image/jpeg"),
-            })
-            assert Entities.save(note).post_commit_complete
-        photo_path = note.photo.path
-        assert DATA.private_bucket.blob(photo_path).exists()
-        cache.update(page.entity)
-        before = json.loads(redis_cache.redis.hget(cache.Keys.ENTITY_HASHES.value, page.entity.hash))
-        # Invalidation must retain even empty arrays in optional detail fields.
-        before["optional_items"] = []
-        redis_cache.redis.hset(cache.Keys.ENTITY_HASHES.value, page.entity.hash, json.dumps(before))
-        filter_key = cache.Keys.FILTER.value.format(f"note-delete-{uuid4().hex}", "all-v2")
-        cache.filter_cache.create(filter_key, {
-            page.entity.hash: {"cache_key": page.entity.hash, "id": page.key, "name": "Before"},
-        })
-        incoming = Entities.fetch_one(note.key, request=Fetch.direct())
-        original_page = dict(incoming.parent.db)
-        original_user = dict(incoming.user.db)
-
-        def unexpected_fetch(*_args, **_kwargs):
-            raise AssertionError("Note deletion must not fetch the owner's relations")
-
-        try:
-            assert filter_key in cache.filter_cache.get_existing_parents([page.entity.hash]).get(page.entity.hash, [])
-            with monkeypatch.context() as patch:
-                patch.setattr(Entities, "fetch", unexpected_fetch)
-                outcome = Entities.delete(incoming)
-            assert outcome.durable_committed and outcome.post_commit_complete, outcome.errors
-            assert Entities.fetch_one(note.key, request=Fetch.root()) is None
-            assert not DATA.private_bucket.blob(photo_path).exists()
-            after = json.loads(redis_cache.redis.hget(cache.Keys.ENTITY_HASHES.value, page.entity.hash))
-            assert after == {**before, "revision_stale": True}
-            assert cache.filter_cache.get(filter_key)[page.entity.hash] == {
-                "refresh": 1, "id": page.key, "cache_key": page.entity.hash,
-            }
-            for key, old in ((page.key, original_page), (owner.key, original_user)):
-                current = Entities.fetch_one(key, request=Fetch.root())
-                assert current.modified > old["modified"]
-                assert {k: v for k, v in current.db.items() if k != "modified"} == {
-                    k: v for k, v in old.items() if k != "modified"
-                }
-            # A normal authoritative refresh repairs the revision marker.
-            cache.update(Entities.fetch_one(page.key, request=Fetch.direct()))
-            assert "revision_stale" not in json.loads(redis_cache.redis.hget(
-                cache.Keys.ENTITY_HASHES.value, page.entity.hash,
-            ))
-        finally:
-            cache.filter_cache.delete(filter_key)
 
 
 def _save_page_note(page, user, body, visibility="private"):
@@ -103,7 +36,7 @@ def _save_page_note(page, user, body, visibility="private"):
 def _page_note(user, body):
     return user.locate("#page-notes li[data-kind='note']").filter(
         has_text=body
-    ).first
+    )
 
 
 def _go_with_page_notes(user, page):
@@ -214,10 +147,21 @@ def test_page_note_text_photo_and_delete_modal(get_admin, browser_failures):
         composer.locator("button[type='submit']").click()
 
     item = _page_note(owner, body)
+    expect(item).to_have_count(1)
     expect(item).to_be_visible()
     expect(item.locator("img")).to_be_attached()
     expect(item).to_contain_text("Everyone")
     key = item.get_attribute("data-key")
+
+    owner.page.reload()
+    expect(owner.locate("#page-notes [data-widget='BaseList']")).to_have_attribute(
+        "loaded", ""
+    )
+    item = _page_note(owner, body)
+    expect(item).to_have_count(1)
+    expect(item).to_be_visible()
+    expect(item.locator("img")).to_be_attached()
+    expect(item).to_contain_text("Everyone")
 
     item.locator(Buttons.LP_DELETE).click()
     modal = Modal(owner.page)
@@ -235,6 +179,13 @@ def test_page_note_text_photo_and_delete_modal(get_admin, browser_failures):
     expect(item).not_to_be_attached()
     expect(notes_section).to_be_hidden()
 
+    owner.page.reload()
+    expect(owner.locate("#page-notes [data-widget='BaseList']")).to_have_attribute(
+        "loaded", ""
+    )
+    expect(_page_note(owner, body)).to_have_count(0)
+    expect(notes_section).to_be_hidden()
+
 
 # @template pages/notes.html::notes_section
 # @template pages/notes.html::note_list
@@ -248,25 +199,10 @@ def test_empty_notes_skip_fetch_without_hiding_new_notes(get_admin):
     notes_path = f"/pages/{page.urlsafe_key}/notes"
     stale = Entities.fetch_one(page.key, request=Fetch.root())
     original_revision = stale.modified
-    client = app.test_client()
-    for cookie in owner.page.context.cookies():
-        client.set_cookie(cookie["name"], cookie["value"])
-    path = f"/pages/{page.urlsafe_key}"
-
-    # The first read learns from legacy/unknown state. Conditional HTML must
-    # then change even though no content or modification timestamp changed.
-    before = client.get(path)
-    assert before.status_code == 200
-    empty = client.get(notes_path)
-    assert empty.status_code == 200
+    page.remember_empty_notes()
     current = Entities.fetch_one(page.key, request=Fetch.root())
     assert current.has_notes is False
     assert current.modified == original_revision
-    after = client.get(path, headers={"If-None-Match": before.headers["etag"]})
-    assert after.status_code == 200
-    assert after.headers["etag"] != before.headers["etag"]
-    unchanged = client.get(path, headers={"If-None-Match": after.headers["etag"]})
-    assert unchanged.status_code == 304
 
     requests = []
 
@@ -289,6 +225,7 @@ def test_empty_notes_skip_fetch_without_hiding_new_notes(get_admin):
         ):
             composer.locator("button[type='submit']").click()
         first = _page_note(owner, first_body)
+        expect(first).to_have_count(1)
         expect(first).to_be_visible()
 
         # Simulate an empty reader that began before creation and commits last.
@@ -322,9 +259,12 @@ def test_empty_notes_skip_fetch_without_hiding_new_notes(get_admin):
             other_composer.locator("textarea[name='body']").fill(cross_tab_body)
             other_composer.locator("button[type='submit']").click()
             expect(other.locator("#page-notes li[data-kind='note']").filter(has_text=cross_tab_body)).to_be_visible()
+            other.close()
             owner.page.bring_to_front()
+            expect(_page_note(owner, cross_tab_body)).to_have_count(1, timeout=20000)
             expect(_page_note(owner, cross_tab_body)).to_be_visible(timeout=20000)
         finally:
-            other.close()
+            if not other.is_closed():
+                other.close()
     finally:
         owner.page.remove_listener("request", collect)

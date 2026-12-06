@@ -14,7 +14,6 @@ if TYPE_CHECKING:
     from ..entities.entity import Entity as Entity
     from ..mixins.assets import AssetMixin
     from .base_schema import FieldDefinition
-    from .form_submission import FormSubmission
 
 
 class Signature(AssetProperty["Entity", ImageAsset, object], FilterMixin, AIMixin, ColumnMixin, SchemaProperty[ImageAsset, object]):
@@ -107,8 +106,8 @@ class HTML(AssetProperty["Entity", HTMLAsset, str | None], SchemaProperty[HTMLAs
     def value(self) -> HTMLAsset | None:
         return super().value
 
-    @value.setter
-    def value(self, value: str | None) -> bool | None:  # pyright: ignore[reportIncompatibleMethodOverride] -- direct descriptor callers receive the asset change flag.
+    @value.setter  # ty: ignore[invalid-argument-type] -- direct descriptor callers receive the asset change flag.
+    def value(self, value: str | None) -> bool | None:
         if not value:
             return None
 
@@ -173,7 +172,7 @@ class Status(AIMixin, ColumnMixin, SchemaProperty):
 
     @property
     def active_statuses(self) -> list[FieldDefinition]:
-        submission = cast("FormSubmission | None", self.entity.properties.get("submission"))
+        submission = self.entity.properties.get("submission")
         if not submission:
             return []
 

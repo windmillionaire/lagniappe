@@ -79,10 +79,11 @@ class SubmissionProperty:
 
     @property
     def ai_value(self) -> dict[str, object] | None:
-        values = {}
+        values: dict[str, object] = {}
         for field in [f for f in self.fields.values() if isinstance(f, AIMixin)]:
             field.user = self.user
-            values[field.ai_key] = field.ai_value
+            if field.ai_key is not None:
+                values[field.ai_key] = field.ai_value
         return {k: v for k, v in values.items() if v is not None}
 
     @property

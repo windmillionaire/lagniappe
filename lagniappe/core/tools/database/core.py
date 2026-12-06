@@ -4,10 +4,13 @@ from enum import Enum
 from threading import RLock
 
 from google.api_core import exceptions
-from google.cloud import datastore, storage
+from google.cloud import datastore as gcp_datastore, storage as gcp_storage
 
 from config import storage as storage_contract
 from lagniappe import CONFIG, Config
+
+datastore = gcp_datastore
+storage = gcp_storage
 
 
 PREFIX = CONFIG.PREFIX
@@ -91,11 +94,11 @@ class KINDS(Enum):
 class DataServices:
     """Lazy-initialized singleton for Datastore and Cloud Storage clients."""
 
-    _datastore_client: datastore.Client | None = None
-    _storage_client: storage.Client | None = None
-    _private_bucket: storage.Bucket | None = None
-    _public_bucket: storage.Bucket | None = None
-    _history_bucket: storage.Bucket | None = None
+    _datastore_client: gcp_datastore.Client | None = None
+    _storage_client: gcp_storage.Client | None = None
+    _private_bucket: gcp_storage.Bucket | None = None
+    _public_bucket: gcp_storage.Bucket | None = None
+    _history_bucket: gcp_storage.Bucket | None = None
 
     def __init__(self) -> None:
         self._init_lock = RLock()
@@ -120,7 +123,7 @@ class DataServices:
             self._storage_client = storage_client
 
     @property
-    def datastore(self) -> datastore.Client:
+    def datastore(self) -> gcp_datastore.Client:
         """Return the Datastore client, initializing on first access."""
         if not self._datastore_client:
             self.initialize()
@@ -129,7 +132,7 @@ class DataServices:
         return self._datastore_client
 
     @property
-    def storage(self) -> storage.Client:
+    def storage(self) -> gcp_storage.Client:
         """Return the Storage client, initializing on first access."""
         if not self._storage_client:
             self.initialize()
@@ -137,7 +140,7 @@ class DataServices:
         assert self._storage_client is not None
         return self._storage_client
 
-    def _create_bucket(self, name: str) -> storage.Bucket:
+    def _create_bucket(self, name: str) -> gcp_storage.Bucket:
         bucket_name = f"{PREFIX}{name}"
 
         try:
@@ -148,7 +151,7 @@ class DataServices:
                 "Rerun setup with the installer identity before starting the app."
             ) from error
 
-    def configure_buckets(self) -> dict[str, storage.Bucket]:
+    def configure_buckets(self) -> dict[str, gcp_storage.Bucket]:
         """Verify and return all storage buckets provisioned by setup."""
         return {
             name: self._create_bucket(config_name)
@@ -159,7 +162,7 @@ class DataServices:
             )
         }
 
-    def bucket(self, name: str) -> storage.Bucket:
+    def bucket(self, name: str) -> gcp_storage.Bucket:
         """Return the named storage bucket (history, private, or public)."""
         if name == "history":
             return self.history_bucket
@@ -192,7 +195,7 @@ class DataServices:
         self._public_bucket = None
 
     @property
-    def history_bucket(self) -> storage.Bucket:
+    def history_bucket(self) -> gcp_storage.Bucket:
         """Return the setup-provisioned history bucket."""
         if self._history_bucket:
             return self._history_bucket
@@ -203,7 +206,7 @@ class DataServices:
             return self._history_bucket
 
     @property
-    def private_bucket(self) -> storage.Bucket:
+    def private_bucket(self) -> gcp_storage.Bucket:
         """Return the setup-provisioned private bucket."""
         if self._private_bucket:
             return self._private_bucket
@@ -214,7 +217,7 @@ class DataServices:
             return self._private_bucket
 
     @property
-    def public_bucket(self) -> storage.Bucket:
+    def public_bucket(self) -> gcp_storage.Bucket:
         """Return the setup-provisioned public bucket."""
         if self._public_bucket:
             return self._public_bucket

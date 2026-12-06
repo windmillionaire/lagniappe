@@ -46,7 +46,7 @@ def _open_visibility_panel(user):
     toggle = user.locate(Category.TABLE_VISIBILITY_TOGGLE)
     expect(toggle).to_be_visible()
     toggle.click()
-    panel = user.locate(Category.TABLE_VISIBILITY_PANEL)
+    panel = user.locate("[data-role='columns-popover']")
     expect(panel).to_be_visible()
     return panel
 
@@ -77,57 +77,56 @@ def _select_name_sort(user, direction):
         )
 
 
-def test_column_visibility_panel_opens(get_admin, get_user):
-    user = get_admin()
-    user.go(Categories.test_create_page)
-
-    panel = _open_visibility_panel(user)
-    expect(panel.locator("input[type='checkbox'][name='image']")).to_be_visible()
-    expect(panel.locator("input[type='checkbox'][name='name']")).to_be_visible()
-    expect(panel.locator("input[type='checkbox'][name='form']")).to_be_visible()
-    expect(panel.locator("input[type='checkbox'][name='modified']")).to_be_visible()
-
-
 def test_hiding_column_updates_visible_headers_and_cells(get_admin, get_user):
-    user = get_admin()
-    _seed_sortable_pages(user)
-    user.go(Categories.test_create_page)
-
-    panel = _open_visibility_panel(user)
-    modified = panel.locator("input[type='checkbox'][name='modified']")
-    expect(modified).to_be_visible()
-    expect(modified).to_be_checked()
-    modified.set_checked(False)
-
-    header = user.locate(Category.COLUMN_HEADER.format(column="modified"))
-    expect(header).to_be_hidden()
-    expect(
-        user.page.locator(f"{Category.TABLE} td[data-column='modified']:visible"),
-    ).to_have_count(0)
-
-
-def test_column_visibility_persists_after_reload(get_admin, get_user):
     user = get_admin()
     _seed_sortable_pages(user)
     category = user.go(Categories.test_create_page)
 
     panel = _open_visibility_panel(user)
+    expect(panel.locator("input[type='checkbox'][name='image']")).to_be_visible()
+    expect(panel.locator("input[type='checkbox'][name='name']")).to_be_visible()
+    expect(panel.locator("input[type='checkbox'][name='form']")).to_be_visible()
+    modified = panel.locator("input[type='checkbox'][name='modified']")
     description = panel.locator("input[type='checkbox'][name='description']")
+    expect(modified).to_be_visible()
+    expect(modified).to_be_checked()
     expect(description).to_be_visible()
-    description.set_checked(False)
 
-    user.page.reload()
-    category.initialize_view()
+    try:
+        modified.set_checked(False)
+        expect(
+            user.locate(Category.COLUMN_HEADER.format(column="modified"))
+        ).to_be_hidden()
+        expect(
+            user.page.locator(f"{Category.TABLE} td[data-column='modified']:visible"),
+        ).to_have_count(0)
 
-    expect(
-        user.locate(Category.COLUMN_HEADER.format(column="description")),
-    ).to_be_hidden()
-    expect(
-        user.page.locator(f"{Category.TABLE} td[data-column='description']:visible"),
-    ).to_have_count(0)
+        description.set_checked(False)
+        user.page.reload()
+        category.initialize_view()
 
-    panel = _open_visibility_panel(user)
-    expect(description).not_to_be_checked()
+        expect(
+            user.locate(Category.COLUMN_HEADER.format(column="modified"))
+        ).to_be_hidden()
+        expect(
+            user.locate(Category.COLUMN_HEADER.format(column="description"))
+        ).to_be_hidden()
+        expect(
+            user.page.locator(
+                f"{Category.TABLE} td[data-column='description']:visible"
+            ),
+        ).to_have_count(0)
+
+        panel = _open_visibility_panel(user)
+        expect(panel.locator("input[type='checkbox'][name='modified']")).not_to_be_checked()
+        expect(panel.locator("input[type='checkbox'][name='description']")).not_to_be_checked()
+    finally:
+        panel = user.locate("[data-role='columns-popover']")
+        if not panel.is_visible():
+            panel = _open_visibility_panel(user)
+        panel.locator("input[type='checkbox'][name='modified']").set_checked(True)
+        panel.locator("input[type='checkbox'][name='description']").set_checked(True)
+        user.page.keyboard.press("Escape")
 
 
 def test_visibility_panel_includes_category_form_columns(get_admin, get_user):
@@ -178,14 +177,7 @@ def test_visibility_panel_includes_category_form_columns(get_admin, get_user):
     expect(public_notes).to_have_text("")
     expect(public_notes).not_to_contain_text("False")
 
-
-def test_image_column_sort_panel_offers_presence_options(get_admin, get_user):
-    user = get_admin()
-    Pages.test_category_filter_match_page.get(user)
-    user.go(Categories.test_category_filter_pages)
-
-    visibility = _open_visibility_panel(user)
-    image = visibility.locator("input[type='checkbox'][name='image']")
+    image = panel.locator("input[type='checkbox'][name='image']")
     expect(image).to_be_visible()
     image.set_checked(True)
 
@@ -326,14 +318,6 @@ def test_exists_column_filter_treats_phone_values_as_present(get_admin, get_user
 def test_name_column_sort_ascending_reorders_rows(get_admin, get_user):
     user = get_admin()
     _seed_sortable_pages(user)
-    user.go(Categories.test_create_page)
-
-    _select_name_sort(user, "asc")
-
-
-def test_name_column_sort_persists_after_back_navigation(get_admin, get_user):
-    user = get_admin()
-    _seed_sortable_pages(user)
     category = user.go(Categories.test_create_page)
 
     _select_name_sort(user, "asc")
@@ -356,23 +340,18 @@ def test_name_column_sort_persists_after_back_navigation(get_admin, get_user):
     sort_header = user.locate(Category.COLUMN_HEADER.format(column="name"))
     expect(sort_header).to_have_attribute("data-sorting", "true")
 
+    user.locate(Category.COLUMN_FILTER_BUTTON.format(column="name")).click()
+    expect(sort_header).to_have_attribute("data-sorting", "false")
+
 
 def test_name_column_sort_descending_reorders_rows(get_admin, get_user):
     user = get_admin()
     _seed_sortable_pages(user)
     user.go(Categories.test_create_page)
 
-    _select_name_sort(user, "desc")
-
-
-def test_clearing_sort_restores_default_order(get_admin, get_user):
-    user = get_admin()
-    _seed_sortable_pages(user)
-    user.go(Categories.test_create_page)
-
     initial_order = _visible_sortable_titles(user).all_inner_texts()
 
-    _select_name_sort(user, "asc")
+    _select_name_sort(user, "desc")
 
     filter_button = user.locate(
         Category.COLUMN_FILTER_BUTTON.format(column="name"),
@@ -381,3 +360,33 @@ def test_clearing_sort_restores_default_order(get_admin, get_user):
     filter_button.click()
 
     expect(_visible_sortable_titles(user)).to_have_text(initial_order)
+
+
+# @template table.html::table
+def test_category_table_visibility_escape_returns_focus_and_syncs_aria_expanded(
+    get_admin,
+):
+    user = get_admin()
+    user.go(Categories.test_create_page)
+
+    toggle = user.locate(Category.TABLE_VISIBILITY_TOGGLE)
+    panel = user.locate("[data-role='columns-popover']")
+    expect(toggle).to_be_visible()
+    expect(toggle).to_have_attribute("aria-expanded", "false")
+
+    toggle.click()
+    expect(panel).to_be_visible()
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+
+    user.page.keyboard.press("Escape")
+    expect(panel).to_be_hidden()
+    expect(toggle).to_have_attribute("aria-expanded", "false")
+    expect(toggle).to_be_focused()
+
+    toggle.click()
+    expect(panel).to_be_visible()
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+
+    user.locate(Category.CATEGORY_TITLE).click()
+    expect(panel).to_be_hidden()
+    expect(toggle).to_have_attribute("aria-expanded", "false")

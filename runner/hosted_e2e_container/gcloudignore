@@ -8,7 +8,6 @@
 venv/
 node_modules/
 reports/
-testing/evidence/
 config/files/
 # Include the tracked offline fixture while keeping every other settings file private.
 !/testing/fixtures/offline-runtime/config/files/

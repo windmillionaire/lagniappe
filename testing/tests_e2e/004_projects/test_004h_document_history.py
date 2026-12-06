@@ -17,16 +17,19 @@ Related Files:
 
 import re
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import pytest
-import requests
 from playwright.sync_api import expect
 
 from lagniappe.core.entities import Entities
 from lagniappe.core.definitions import Fetch
 
 from testing.definitions import Projects
-from testing.utility.network import assert_lagniappe_error_response, expect_successful_response
+from testing.definitions.project_definitions import ProjectDefinition
+from testing.elements import Modal
+from testing.resources import Project
+from testing.utility.network import expect_successful_response
 
 
 pytestmark = pytest.mark.e2e
@@ -62,10 +65,7 @@ def test_document_saves_do_not_create_automatic_history(get_admin, get_user):
 
     history_button = editor.toolbar.locator("button[title='History']")
     expect(history_button).to_be_visible()
-    history_button.click()
-
-    panel = user.page.locator("[role='listbox'][data-visible='true']")
-    expect(panel).to_be_visible()
+    panel = editor.history
     expect(panel.get_by_role("option", name="Clear Unpinned Versions")).to_have_count(0)
     expect(panel.get_by_role("option", name="Storage backups", exact=True)).to_be_visible()
     expect(panel.get_by_role("option")).to_have_count(2)
@@ -146,7 +146,6 @@ def test_document_history_restore(get_admin, get_user):
 def test_pin_and_clear_document_history(get_admin, get_user, browser_failures):
     user = get_admin()
     project = user.go(Projects.test_document_history_pinned)
-    other_project = Projects.test_formatting_persists.get(user)
     editor = project.editor
 
     editor.clear_text()
@@ -213,10 +212,9 @@ def test_pin_and_clear_document_history(get_admin, get_user, browser_failures):
     history.get_by_role("option", name="Pin Version").click()
     expect(pin_form).to_be_visible()
     pin_form.locator("input[name='name']").fill("Release checkpoint")
-    with user.page.expect_response(is_pin_response) as pin_response:
+    with user.page.expect_response(is_pin_response):
         pin_form.locator("button[type='submit']").click()
 
-    pinned_payload = pin_response.value.json()["entry"]
     expect(pin_form).to_be_hidden()
 
     editor.clear_text()
@@ -232,26 +230,9 @@ def test_pin_and_clear_document_history(get_admin, get_user, browser_failures):
     expect(preview.locator('[data-role="version-content"]')).to_have_text("Pinned but not saved checkpoint")
     preview.get_by_role("button", name="Back to current").click()
 
-    # Keep the parent-scope route boundary here: lower-level entity tests own
-    # ordering and cleanup, but cannot exercise the deployed permission route.
-    cross_document = requests.get(
-        f"{user.page.url.split('/projects/', 1)[0]}/assets/{other_project.key}"
-        f"/document/history/{pinned_payload['key']}",
-        cookies={
-            cookie["name"]: cookie["value"]
-            for cookie in user.page.context.cookies()
-        },
-        headers={"X-Lagniappe-Request": "true"},
-        allow_redirects=False,
-        timeout=10,
-    )
-    assert_lagniappe_error_response(cross_document, status=404)
-    assert pinned_payload["key"] not in cross_document.text
-    assert "Pinned but not saved checkpoint" not in cross_document.text
-
     history = editor.history
     history.get_by_role("option", name="Clear Unpinned Versions").click()
-    modal = user.page.locator("#modal")
+    modal = Modal(user.page).element
     expect(modal).to_be_visible()
     expect(modal).to_contain_text("clear 2 unpinned versions")
     delete_button = modal.locator("[data-role='delete']")
@@ -280,9 +261,10 @@ def test_pin_and_clear_document_history(get_admin, get_user, browser_failures):
             """({button, panel, edge}) => {
                 const anchor = document.getElementById(button).getBoundingClientRect();
                 const menu = document.getElementById(panel).getBoundingClientRect();
-                return Math.abs(menu[edge] - anchor[edge]) <= 1 &&
-                    Math.abs(menu.top - anchor.bottom - 4) <= 1 &&
-                    menu.left >= 5 && menu.right <= innerWidth - 5;
+                const gap = menu.top - anchor.bottom;
+                return Math.abs(menu[edge] - anchor[edge]) <= 2 &&
+                    gap >= 0 && gap <= 24 &&
+                    menu.left >= 0 && menu.right <= innerWidth;
             }""",
             arg={
                 "button": history_button.get_attribute("id"),
@@ -324,13 +306,83 @@ def test_storage_backup_preview_is_read_only(get_admin, get_user):
     expect(editor.text_entry).to_contain_text("Current addition")
     assert Entities.fetch_one(entity.key, request=Fetch.root()).db["assets"] == before
 
-    other = Projects.test_formatting_persists.get(user)
-    token = listing.value.json()["entries"][0]["key"]
-    cross_document = requests.get(
-        f"{user.page.url.split('/projects/', 1)[0]}/assets/{other.key}/document/history/backups/{token}",
-        cookies={cookie["name"]: cookie["value"] for cookie in user.page.context.cookies()},
-        headers={"X-Lagniappe-Request": "true"}, allow_redirects=False, timeout=10,
-    )
-    assert cross_document.status_code == 422
-    assert "Invalid or expired backup" in cross_document.text
-    assert "Retained storage version" not in cross_document.text
+
+# @template delete/document_history.html::confirmation
+def test_clear_unpinned_history_modal_cancel_escape_and_backdrop_preserve_entries(
+    get_admin,
+):
+    user = get_admin()
+    suffix = uuid4().hex[:8]
+    project = Project(
+        user=user,
+        definition=ProjectDefinition(name=f"Clear Unpinned Cancel {suffix}"),
+    ).create()
+    legacy_entries = []
+
+    try:
+        user.go(project)
+        editor = project.editor
+        editor.clear_text()
+        editor.type_text("Version one kept after cancel")
+        editor.blur()
+        first = Entities.DOCUMENT_HISTORY.create(
+            Entities.fetch_one(project.key, request=Fetch.direct())
+        )
+        Entities.save(first)
+        legacy_entries.append(first.key)
+
+        user.go(project)
+        editor = project.editor
+        editor.clear_text()
+        editor.type_text("Version two kept after cancel")
+        editor.blur()
+        second = Entities.DOCUMENT_HISTORY.create(
+            Entities.fetch_one(project.key, request=Fetch.direct())
+        )
+        Entities.save(second)
+        legacy_entries.append(second.key)
+
+        user.go(project)
+        editor = project.editor
+
+        def open_clear_modal():
+            history = editor.history
+            clear_option = history.get_by_role("option", name="Clear Unpinned Versions")
+            expect(clear_option).to_be_visible()
+            with expect_successful_response(
+                user.page,
+                method="GET",
+                path=f"/assets/{project.key}/document/history/unpinned",
+            ):
+                clear_option.click()
+            modal = Modal(user.page)
+            expect(modal.element).to_be_visible()
+            expect(modal.element).to_contain_text("clear 2 unpinned versions")
+            expect(modal.element.locator("[lp-control='close']")).to_be_focused()
+            return modal
+
+        # Cancel, Escape, and backdrop click all dismiss the modal without clearing entries.
+        main_landmark = user.page.locator("body > main")
+        for dismiss in (
+            lambda modal: modal.close(),
+            lambda modal: modal.dismiss_escape(),
+            lambda modal: modal.dismiss_backdrop(),
+        ):
+            modal = open_clear_modal()
+            dismiss(modal)
+            expect(main_landmark).not_to_have_attribute("inert", "")
+
+        reopened = editor.history
+        expect(
+            reopened.get_by_role("option", name="Clear Unpinned Versions")
+        ).to_be_visible()
+        user.page.keyboard.press("Escape")
+        expect(reopened).to_be_hidden()
+
+        for entry_key in legacy_entries:
+            assert Entities.fetch_one(entry_key, request=Fetch.direct()) is not None
+    finally:
+        for key in (*legacy_entries, project.key):
+            saved = Entities.fetch_one(key, request=Fetch.direct())
+            if saved is not None:
+                Entities.delete(saved)

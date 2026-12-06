@@ -58,41 +58,6 @@ print(json.dumps({
     "origins": origins,
 }))
 """.strip()
-_PYTEST_RESULT_DRIVER = """
-import json
-import os
-from pathlib import Path
-import sys
-
-repository_root = Path(sys.argv[1]).resolve()
-result_path = Path(sys.argv[2]).resolve()
-del sys.argv[1:3]
-
-sys.path.insert(0, str(repository_root))
-from testing.utility import evidence_results
-sys.path.pop(0)
-
-def capture_results(_repo_root, _command, outcomes, exitstatus):
-    payload = {
-        "exit_status": int(exitstatus),
-        "outcomes": outcomes,
-    }
-    temporary = result_path.with_name(
-        f".{result_path.name}.{os.getpid()}.tmp"
-    )
-    with temporary.open("x", encoding="utf-8") as stream:
-        json.dump(payload, stream, sort_keys=True)
-        stream.write("\\n")
-    os.replace(temporary, result_path)
-
-evidence_results._write_manifest = capture_results
-evidence_results.should_write_test_evidence = (
-    lambda *, write_flag=False, skip_flag=False, environ=None: not skip_flag
-)
-
-import pytest
-raise SystemExit(pytest.main(sys.argv[1:], plugins=[evidence_results]))
-""".strip()
 
 
 class McpEnvironmentError(RuntimeError):
@@ -292,25 +257,13 @@ def run_pytest(
     arguments: Sequence[str],
     *,
     prepared: bool = False,
-    result_path: Path | None = None,
     run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> int:
-    """Run adapter tests in isolation and optionally transport their results."""
-    command = []
-    if result_path is not None:
-        command.extend(
-            [
-                "-c",
-                _PYTEST_RESULT_DRIVER,
-                str(REPOSITORY_ROOT),
-                str(Path(result_path)),
-            ]
-        )
-    else:
-        command.extend(["-m", "pytest"])
+    """Run adapter tests in the isolated MCP package interpreter."""
     return run_python(
         [
-            *command,
+            "-m",
+            "pytest",
             "-c",
             "testing/pytest.ini",
             "--rootdir=.",

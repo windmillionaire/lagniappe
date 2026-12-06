@@ -96,7 +96,8 @@ Modules:
 | `errors.ts` | `captureError()`, `captureNetworkError()`, and `configureSentry()` -- collect DOM context from the nearest widget/component/view elements and forward to the configured local Sentry bundle + console. The client initializes only when an installation DSN is rendered. Its event processor removes SDK request payloads and identity context, applies the exact diagnostic-header allowlist, recursively redacts recognized credentials/payloads, and bounds nested context. |
 | `request.ts` | `request.get/post/put/patch/delete` -- wraps `fetch` with CSRF token injection, targeted retry for responses explicitly identified as CSRF failures, 422 validation error handling, redirect following, and JSON/HTML content-type detection. A service-worker `X-Lagniappe-Updated: false` marker is exposed as `response.updated === false` so refresh consumers can skip unchanged DOM work. |
 | `sync.ts` | `SyncManager` -- revisioned collaborative-document synchronization through `/l/sync` and shared document polling, including offline document-delta replay. See [SYNC_ARCHITECTURE.md](SYNC_ARCHITECTURE.md). |
-| `modal.ts` | Modal system: `Modal` (base), `DeleteModal`, `HelpModal`, and `OfflineModal`. Handles Escape/click-outside dismissal, load-from-server, and nested view transitions. |
+| `modal.ts` | Native `<dialog>` modal system: `Modal` (base), `DeleteModal`, `HelpModal`, and `OfflineModal`. Uses `showModal()`, `closedby="any"` (with a Safari pointerdown/pointerup fallback), pure-CSS scroll containment, native focus trapping/inertness, and hidden-menu trigger focus restoration. |
+| `popover.ts` | Native Popover API helpers (`isPopoverOpen`, `showPopover`, `hidePopover`, `overlayHostFor`, `createTriggerToggleGuard`, `positionFixedPopover`). Mounts nested overlays inside the nearest open `[popover]:popover-open` or `dialog[open]` so top-layer overlays stay interactive and dismiss LIFO. |
 | `offline.ts` | IndexedDB primitives for document sync records and explicit offline mutation records. |
 | `offlineQueue.ts` | `OfflineQueue` -- serializes explicit `lp-offline` mutation commands, restores optimistic overlays, replays commands, and hands conflicts to `EditWatcher`. |
 | `protocol.ts` | Connectivity worker-message validation and construction. Server state does not cross the service-worker boundary. |
@@ -131,6 +132,21 @@ Authored styles live in `src/style/`. CSS files own layout and behavior;
 `styles.yaml` and `icons.yaml` define semantic records shared by JavaScript and
 Jinja. `pipeline.json` connects those inputs to Tailwind, Rollup, and the
 generated Python maps.
+
+### Automatic dark mode
+
+Lagniappe follows the browser/OS color scheme automatically via
+`<meta name="color-scheme" content="light dark">` in document templates and
+`:root { color-scheme: light dark; }` in `src/style/main.css`—there is no
+client-side toggle, cookie, or inline head script. Semantic surface tokens
+(`--color-canvas`, `--color-surface`, `--color-surface-raised`, `--color-nav`,
+`--color-nav-border`, `--color-code`, `--color-code-ink`) and all entity-kind
+scales (`bg`, `light`, `default`, `dark`, plus `solid`/`solid-hover` fills for
+white-ink buttons and checked controls) bind light/dark OKLCH primitives with
+`light-dark()` and a `@media (prefers-color-scheme: dark)` fallback. Keep
+`color-mix()` calls in `oklab` (never `oklch`, which mishandles low-chroma
+neutrals in Chromium). Signature pads/images, PDF pages, and HTML artifact
+iframes intentionally stay isolated on light paper (`color-scheme: light`).
 
 Read [INFRA_BUILD_STYLES.md](INFRA_BUILD_STYLES.md) before changing shared
 styles or icons. Read [INFRA_BUILD.md](INFRA_BUILD.md) for bundles, chunks,

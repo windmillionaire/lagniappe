@@ -238,7 +238,7 @@ class Schema(AIMixin, DBProperty[list[FieldDefinition], "Entity"]):
 
         candidates = deepcopy(value)
         valid = []
-        static_content = {}
+        static_content: dict[str, str] = {}
         for element in candidates if isinstance(candidates, list) else []:
             if not isinstance(element, dict) or not _valid_schema_id(element.get("id")):
                 continue
@@ -259,8 +259,8 @@ class Schema(AIMixin, DBProperty[list[FieldDefinition], "Entity"]):
                     and _valid_schema_id(column.get("id"))
                     and TableColumnFields.validate_type(column)
                 ]
-            if rendered_content is not None:
-                static_content.setdefault(element["id"], rendered_content)
+            if isinstance(rendered_content, str):
+                static_content.setdefault(str(element["id"]), rendered_content)
             valid.append(element)
 
         elements = canonicalize_schema(

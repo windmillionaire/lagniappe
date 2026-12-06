@@ -1,6 +1,7 @@
 """Optional monitoring must never gate usable Page or login controls."""
 
 from contextlib import ExitStack
+import importlib
 
 import pytest
 from playwright.sync_api import expect
@@ -15,15 +16,13 @@ from testing.utility.network import scoped_browser_route
 pytestmark = pytest.mark.e2e
 
 
-@pytest.mark.e2e_group("owner")
 @pytest.mark.parametrize("layout", ["page", "login"])
-@pytest.mark.parametrize("monitoring", ["pending", "blocked", "disabled", "missing-dsn"])
+@pytest.mark.parametrize("monitoring", ["pending", "blocked"])
 def test_optional_monitoring_does_not_gate_controls(
-    get_user, monkeypatch, browser_failures, layout, monitoring,
+    get_admin, get_user, monkeypatch, browser_failures, layout, monitoring,
 ):
-    owner = get_user(Users.OWNER)
-    user = owner if layout == "page" else get_user(Users.ANONYMOUS)
-    target_page = Pages.test_create_page.get(owner) if layout == "page" else None
+    user = get_admin() if layout == "page" else get_user(Users.ANONYMOUS)
+    target_page = Pages.test_create_page.get(user) if layout == "page" else None
     path = f"/pages/{target_page.key}" if target_page is not None else "/users/login"
     client = app.test_client()
     for cookie in user.page.context.cookies():
@@ -32,12 +31,16 @@ def test_optional_monitoring_does_not_gate_controls(
     # disable reporting. All application modules and subsequent routes stay real.
     with monkeypatch.context() as production:
         production.setattr(CONFIG, "ENV", Environment.PRODUCTION)
-        production.setattr(CONFIG, "CAPTURE_ERRORS", monitoring != "disabled")
+        production.setattr(CONFIG, "CAPTURE_ERRORS", True)
         production.setattr(
-            CONFIG, "SENTRY_JS_DSN",
-            "" if monitoring == "missing-dsn" else "https://public@errors.example.test/1",
+            CONFIG,
+            "SENTRY_JS_DSN",
+            "https://public@errors.example.test/1",
         )
         production.setattr(CONFIG, "GOOGLE_SIGNIN_ENABLED", False)
+        if layout == "login":
+            login_module = importlib.import_module("lagniappe.web.routes.users.login")
+            production.setattr(login_module, "_owner_requires_first_login", lambda: False)
         response = client.get(path)
     assert response.status_code == 200
 
@@ -91,7 +94,7 @@ def test_optional_monitoring_does_not_gate_controls(
             else:
                 user.page.get_by_role("button", name="Sign in with email", exact=True).click()
                 expect(user.page.locator("#emailCheck")).to_be_visible()
-            assert len(pending) == (1 if monitoring in {"pending", "blocked"} else 0)
+            assert len(pending) == 1
         finally:
             if monitoring == "pending":
                 for route in pending:

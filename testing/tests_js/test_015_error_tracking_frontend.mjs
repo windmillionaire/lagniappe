@@ -3,7 +3,9 @@ import { test } from "node:test";
 import esmock from "esmock";
 import {
 	captureError,
+	captureNetworkError,
 	configureSentry,
+	isTransientNetworkError,
 } from "../../src/script/shared/errors.ts";
 import { createBrowser } from "../utility/js/environment.mjs";
 
@@ -284,4 +286,43 @@ test("test_configure_sentry_does_not_initialize_without_dsn", (t) => {
 	configureSentry();
 	assert.equal(inits.length, 0);
 	assert.equal(processors.length, 0);
+});
+
+test("test_capture_network_error_suppresses_transient_fetch_and_sw_errors", (t) => {
+	const { captured } = setupErrorTracking(t);
+	const transientErrors = [
+		new TypeError("Failed to fetch"),
+		new TypeError("Failed to fetch (example.test)"),
+		new TypeError("Load failed"),
+		new TypeError("Load failed (example.test)"),
+		new TypeError("NetworkError when attempting to fetch resource."),
+		new TypeError(
+			"Failed to register a ServiceWorker for scope ('https://example.test/') with script ('https://example.test/sw.js'): An unknown error occurred when fetching the script.",
+		),
+		Object.assign(new Error("Request aborted"), { name: "AbortError" }),
+	];
+
+	for (const error of transientErrors) {
+		assert.equal(
+			isTransientNetworkError(error),
+			true,
+			`Expected transient network error to be suppressed: ${error.message}`,
+		);
+		captureNetworkError(error, "https://example.test/internal/poll");
+	}
+	assert.equal(captured.length, 0);
+
+	const realTypeError = new TypeError("Cannot read properties of undefined");
+	assert.equal(isTransientNetworkError(realTypeError), false);
+	captureNetworkError(realTypeError, "https://example.test/internal/poll");
+	assert.equal(captured.length, 1);
+
+	captureNetworkError(
+		transientErrors[1],
+		"https://example.test/internal/poll",
+		{
+			forceReport: true,
+		},
+	);
+	assert.equal(captured.length, 2);
 });

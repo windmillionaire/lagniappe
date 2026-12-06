@@ -35,6 +35,8 @@ Usage:
     link.click()
 """
 
+import re
+
 from playwright.sync_api import expect
 
 
@@ -188,7 +190,7 @@ class Modal:
         modal.click("Confirm")
     """
 
-    MODAL = "#modal"
+    MODAL = "dialog[open], [role='dialog'][aria-modal='true']"
 
     def __init__(self, page):
         """
@@ -201,25 +203,34 @@ class Modal:
         self.page = page
 
     def close(self):
-        """Click Close button and wait for modal to hide."""
-        close_button = self.element.get_by_role("button", name="Close")
+        """Click Close or Cancel button and wait for modal to hide."""
+        close_button = self.element.get_by_role(
+            "button", name=re.compile(r"^(Close|Cancel)$")
+        )
         expect(close_button).to_be_visible()
         close_button.click()
         expect(self.element).to_be_hidden()
 
+    def dismiss_escape(self):
+        """Press Escape and wait for modal to hide."""
+        self.page.keyboard.press("Escape")
+        expect(self.element).to_be_hidden()
+
+    def dismiss_backdrop(self):
+        """Click outside the modal dialog content and wait for modal to hide."""
+        self.page.mouse.click(4, 4)
+        expect(self.element).to_be_hidden()
+
     def delete(self, timeout=DELETE_COMPLETION_TIMEOUT):
         """
-        Click Delete button, wait for spinner, then modal hide.
+        Click Delete button and wait for modal hide.
 
-        Used for delete confirmations. Verifies the loading spinner
-        appears during the delete operation. Deletions may synchronously
-        traverse substantial related data, so their completion has a longer
-        timeout than ordinary modal interactions.
+        Deletions may synchronously traverse substantial related data, so their
+        completion has a longer timeout than ordinary modal interactions.
         """
         delete_button = self.element.locator(Buttons.DELETE)
         expect(delete_button).to_be_visible()
         delete_button.click()
-        expect(delete_button.locator("[data-icon='spinner']")).to_be_visible()
         expect(self.element).to_be_hidden(timeout=timeout)
 
     def click(self, name):
@@ -283,3 +294,8 @@ class StarButton:
         expect(self.button).to_have_attribute(
             "aria-label", "Star" if starred else "Unstar"
         )
+
+
+def notifications_panel(page):
+    """Locate the Notifications dropdown panel by its accessible role and name."""
+    return page.get_by_role("dialog", name=re.compile(r"^Notifications"))

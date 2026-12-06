@@ -27,6 +27,8 @@ VIEWPORT_PRESETS = {
     "tablet": {"width": 820, "height": 1180},
 }
 
+COLOR_SCHEME_CHOICES = ("light", "dark", "both")
+
 SEVERITIES = {"high", "medium", "low", "good", "note"}
 
 
@@ -56,6 +58,17 @@ def parse_viewport(value: str) -> tuple[str, dict[str, int]]:
     return slugify(name, "viewport"), {"width": int(width), "height": int(height)}
 
 
+def parse_color_schemes(value: str) -> list[str]:
+    """Resolve --color-scheme into ordered Playwright color_scheme values."""
+    normalized = value.strip().lower()
+    if normalized == "both":
+        return ["light", "dark"]
+    if normalized in ("light", "dark"):
+        return [normalized]
+    choices = ", ".join(COLOR_SCHEME_CHOICES)
+    raise ValueError(f"Unknown color scheme '{value}'. Use one of: {choices}.")
+
+
 def _resolve_target_url(path_or_url: str) -> str:
     if path_or_url.startswith(("http://", "https://")):
         return path_or_url
@@ -82,11 +95,15 @@ def capture_review(args: argparse.Namespace) -> int:
     review_dir = create_review_dir(args.name)
     screenshots_dir = review_dir / "screenshots"
     viewports = [parse_viewport(value) for value in args.viewport]
+    requested_scheme = getattr(args, "color_scheme", "light")
+    color_schemes = parse_color_schemes(requested_scheme)
+    include_scheme_in_name = requested_scheme != "light"
     capture_data: dict[str, Any] = {
         "name": args.name,
         "path": args.path,
         "target_url": target_url,
         "login_url": _admin_login_url() if args.login_admin else None,
+        "color_schemes": color_schemes,
         "captures": [],
     }
 
@@ -111,68 +128,80 @@ def capture_review(args: argparse.Namespace) -> int:
             )
             context = browser.new_context()
 
-            for label, viewport in viewports:
-                page = context.new_page()
-                console_messages: list[str] = []
-                page_errors: list[str] = []
-                failed_requests: list[str] = []
-                http_errors: list[dict[str, Any]] = []
-                page.on(
-                    "console",
-                    lambda msg, *, console_messages=console_messages: console_messages.append(f"{msg.type}: {msg.text}"),
-                )
-                page.on("pageerror", lambda exc, *, page_errors=page_errors: page_errors.append(str(exc)))
-                page.on(
-                    "requestfailed",
-                    lambda request, *, failed_requests=failed_requests: failed_requests.append(
-                        f"{request.method} {request.url}: {request.failure}"
-                    ),
-                )
-                page.on(
-                    "response",
-                    lambda response, *, http_errors=http_errors: (
-                        http_errors.append(
-                            {"status": response.status, "url": response.url}
-                        )
-                        if response.status >= 400
-                        else None
-                    ),
-                )
-
-                page.set_viewport_size(viewport)
-                if args.login_admin:
-                    page.goto(
-                        _admin_login_url(),
-                        wait_until="load",
-                        timeout=args.timeout,
+            for scheme in color_schemes:
+                for label, viewport in viewports:
+                    page = context.new_page()
+                    console_messages: list[str] = []
+                    page_errors: list[str] = []
+                    failed_requests: list[str] = []
+                    http_errors: list[dict[str, Any]] = []
+                    page.on(
+                        "console",
+                        lambda msg, *, console_messages=console_messages: console_messages.append(
+                            f"{msg.type}: {msg.text}"
+                        ),
                     )
-                response = page.goto(
-                    target_url, wait_until="load", timeout=args.timeout
-                )
-                if args.wait_for:
-                    page.wait_for_selector(args.wait_for, timeout=args.timeout)
-                if args.settle_ms:
-                    page.wait_for_timeout(args.settle_ms)
+                    page.on(
+                        "pageerror",
+                        lambda exc, *, page_errors=page_errors: page_errors.append(
+                            str(exc)
+                        ),
+                    )
+                    page.on(
+                        "requestfailed",
+                        lambda request, *, failed_requests=failed_requests: failed_requests.append(
+                            f"{request.method} {request.url}: {request.failure}"
+                        ),
+                    )
+                    page.on(
+                        "response",
+                        lambda response, *, http_errors=http_errors: (
+                            http_errors.append(
+                                {"status": response.status, "url": response.url}
+                            )
+                            if response.status >= 400
+                            else None
+                        ),
+                    )
 
-                screenshot = (
-                    screenshots_dir / f"{slugify(args.name, 'capture')}_{label}.png"
-                )
-                page.screenshot(path=str(screenshot), full_page=True)
-                capture_data["captures"].append(
-                    {
-                        "viewport": label,
-                        "size": viewport,
-                        "response_status": response.status if response else None,
-                        "final_url": page.url,
-                        "title": page.title(),
-                        "screenshot": str(screenshot.relative_to(review_dir)),
-                        "console_messages": console_messages,
-                        "page_errors": page_errors,
-                        "failed_requests": failed_requests,
-                        "http_errors": http_errors,
-                    }
-                )
-                page.close()
+                    page.emulate_media(color_scheme=scheme)
+                    page.set_viewport_size(viewport)
+                    if args.login_admin:
+                        page.goto(
+                            _admin_login_url(),
+                            wait_until="load",
+                            timeout=args.timeout,
+                        )
+                    response = page.goto(
+                        target_url, wait_until="load", timeout=args.timeout
+                    )
+                    if args.wait_for:
+                        page.wait_for_selector(args.wait_for, timeout=args.timeout)
+                    if args.settle_ms:
+                        page.wait_for_timeout(args.settle_ms)
+
+                    suffix = f"{label}_{scheme}" if include_scheme_in_name else label
+                    screenshot = (
+                        screenshots_dir
+                        / f"{slugify(args.name, 'capture')}_{suffix}.png"
+                    )
+                    page.screenshot(path=str(screenshot), full_page=True)
+                    capture_data["captures"].append(
+                        {
+                            "viewport": label,
+                            "color_scheme": scheme,
+                            "size": viewport,
+                            "response_status": response.status if response else None,
+                            "final_url": page.url,
+                            "title": page.title(),
+                            "screenshot": str(screenshot.relative_to(review_dir)),
+                            "console_messages": console_messages,
+                            "page_errors": page_errors,
+                            "failed_requests": failed_requests,
+                            "http_errors": http_errors,
+                        }
+                    )
+                    page.close()
 
             context.close()
             browser.close()
@@ -472,6 +501,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="append",
         default=None,
         help="Viewport preset or NAME=WIDTHxHEIGHT. Defaults to desktop and mobile.",
+    )
+    capture.add_argument(
+        "--color-scheme",
+        choices=COLOR_SCHEME_CHOICES,
+        default="light",
+        help="Color scheme to emulate: light, dark, or both. Defaults to light.",
     )
     capture.add_argument(
         "--wait-for",

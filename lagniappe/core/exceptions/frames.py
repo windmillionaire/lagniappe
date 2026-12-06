@@ -15,6 +15,14 @@ class FrameInfo(TypedDict):
     locals: dict[str, str]
 
 
+class _RawFrame(TypedDict):
+    filename: str
+    lineno: int
+    function: str
+    frame_locals: dict[str, str]
+    auth_entity: tuple[str, object] | None
+
+
 
 
 
@@ -31,7 +39,7 @@ def extract_local_variables(
     Other variables with 'key' attributes that don't match are shown normally.
     """
     # First pass: collect all frames
-    raw_frames = []
+    raw_frames: list[_RawFrame] = []
     frame_count = 0
     auth_entity_key = None  # Track the key of the entity from auth
 
@@ -111,11 +119,11 @@ def extract_local_variables(
     last_entity_idx = entity_frame_indices[-1] if entity_frame_indices else None
 
     # Build final frames with entity deduplication
-    frames_info = []
+    frames_info: list[FrameInfo] = []
     for i, frame in enumerate(raw_frames):
         locals_dict = frame["frame_locals"].copy()
 
-        if frame["auth_entity"]:
+        if frame["auth_entity"] is not None:
             var_name, entity_obj = frame["auth_entity"]
 
             if i in (first_entity_idx, last_entity_idx):

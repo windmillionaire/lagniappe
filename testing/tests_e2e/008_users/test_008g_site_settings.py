@@ -77,6 +77,13 @@ def _assert_site_image_links(site_image, image_data):
 @pytest.mark.e2e_group("owner")
 def test_site_settings_sections_expand_help_and_configuration(get_user):
     owner = get_user(Users.OWNER)
+    owner_email = str(getattr(CONFIG, "ADMIN_EMAIL", "") or "").strip().casefold()
+    installer_email = str(
+        getattr(CONFIG, "INSTALLER_EMAIL", "") or ""
+    ).strip().casefold()
+    delegated = bool(
+        owner_email and installer_email and owner_email != installer_email
+    )
     _, settings_panel = open_owner_site_settings(owner)
 
     maintenance = site_settings_section(settings_panel, "maintenance")
@@ -87,7 +94,10 @@ def test_site_settings_sections_expand_help_and_configuration(get_user):
     site_image = site_settings_section(settings_panel, "site-image")
 
     expect(maintenance).to_have_attribute("data-open", "true")
-    expect(installation_access).to_have_attribute("data-open", "false")
+    if delegated:
+        expect(installation_access).to_have_attribute("data-open", "false")
+    else:
+        expect(installation_access).to_have_count(0)
     expect(deployment).to_have_attribute("data-open", "false")
     expect(ai_models).to_have_attribute("data-open", "false")
     expect(providers).to_have_attribute("data-open", "false")
@@ -98,12 +108,13 @@ def test_site_settings_sections_expand_help_and_configuration(get_user):
         "Refresh Cache",
     )
 
-    open_site_settings_section(settings_panel, "installation-access")
-    _open_help_and_expect(
-        owner,
-        installation_access.locator("button[lp-help='site_installation_access']"),
-        "the web app itself never administers Google Cloud IAM",
-    )
+    if delegated:
+        open_site_settings_section(settings_panel, "installation-access")
+        _open_help_and_expect(
+            owner,
+            installation_access.locator("button[lp-help='site_installation_access']"),
+            "the web app itself never administers Google Cloud IAM",
+        )
 
     open_site_settings_section(settings_panel, "deployment")
     _open_help_and_expect(
@@ -180,12 +191,12 @@ def test_site_settings_sections_expand_help_and_configuration(get_user):
 
 
 # @template home/site_settings.html::site_settings
-@pytest.mark.e2e_group("owner")
+@pytest.mark.e2e_group("site_settings")
 def test_site_settings_deployment_form_saves_and_updates_summary(
-    get_user,
+    get_admin,
     browser_failures,
 ):
-    owner = get_user(Users.OWNER)
+    owner = get_admin()
     _, settings_panel = open_owner_site_settings(owner)
 
     deployment = open_site_settings_section(settings_panel, "deployment")
@@ -245,15 +256,28 @@ def test_site_settings_deployment_form_saves_and_updates_summary(
 
 
 # @template home/site_settings.html::site_settings
-@pytest.mark.e2e_group("owner")
+@pytest.mark.e2e_group("site_settings")
 def test_site_settings_ai_form_saves_current_models_through_route(
-    get_user,
+    get_admin,
     browser_failures,
 ):
-    owner = get_user(Users.OWNER)
+    owner = get_admin()
+    original_ai_entity = site_database.ai()
+    original_ai = dict(original_ai_entity) if original_ai_entity else None
     admin, settings_panel = open_owner_site_settings(owner)
     ai_models = open_site_settings_section(settings_panel, "ai-models")
     form = ai_models.locator("[data-role='ai-settings']")
+
+    original_settings = {
+        name: form.locator(f"[name='{name}']").input_value()
+        for name in (
+            "AI_MODEL",
+            "AI_UTILITY_MODEL",
+            "AI_IMAGE_MODEL",
+            "AI_LOCATION",
+        )
+    }
+    auto_execute = form.locator('[name="AI_AUTO_EXECUTE"]').is_checked()
 
     primary = form.locator("select[name='AI_MODEL']")
     current_primary = primary.input_value()
@@ -265,66 +289,75 @@ def test_site_settings_ai_form_saves_current_models_through_route(
         None,
     )
     assert selected_primary, "AI model chooser did not offer an alternate model"
-    _select_ai_option(owner, form, "AI_MODEL", selected_primary)
-    expect(primary).to_have_value(selected_primary)
 
-    expected = {
-        name: form.locator(f"[name='{name}']").input_value()
-        for name in (
-            "AI_MODEL",
-            "AI_UTILITY_MODEL",
-            "AI_IMAGE_MODEL",
-            "AI_LOCATION",
+    try:
+        _select_ai_option(owner, form, "AI_MODEL", selected_primary)
+        expect(primary).to_have_value(selected_primary)
+
+        expected = {
+            name: form.locator(f"[name='{name}']").input_value()
+            for name in (
+                "AI_MODEL",
+                "AI_UTILITY_MODEL",
+                "AI_IMAGE_MODEL",
+                "AI_LOCATION",
+            )
+        }
+
+        with owner.page.expect_response("**/l/set-ai-settings") as response_info:
+            form.locator("button[type='submit']").click()
+
+        response = response_info.value
+        assert response.status == 200
+        expected_settings = {**expected, "AI_AUTO_EXECUTE": auto_execute}
+        assert response.json()["ai_settings"] == expected_settings
+        expect(form.locator("button[type='submit']")).to_contain_text(
+            "AI Model Settings Saved"
         )
-    }
+        saved = dict(site_database.ai())
+        assert {name: saved[name] for name in expected_settings} == expected_settings
 
-    auto_execute = form.locator('[name="AI_AUTO_EXECUTE"]').is_checked()
-    with owner.page.expect_response("**/l/set-ai-settings") as response_info:
-        form.locator("button[type='submit']").click()
+        owner.page.reload(wait_until="domcontentloaded")
+        reloaded_settings_panel = owner.locate(admin.SITE_SETTINGS_FORM)
+        expect(reloaded_settings_panel).to_have_attribute("initialized", "")
+        reloaded_ai_models = open_site_settings_section(
+            reloaded_settings_panel,
+            "ai-models",
+        )
+        reloaded_form = reloaded_ai_models.locator("[data-role='ai-settings']")
+        expect(reloaded_form.locator('[name="AI_AUTO_EXECUTE"]')).to_be_checked(
+            checked=auto_execute
+        )
+        for name, value in expected.items():
+            expect(reloaded_form.locator(f"[name='{name}']")).to_have_value(value)
 
-    response = response_info.value
-    assert response.status == 200
-    expected_settings = {**expected, "AI_AUTO_EXECUTE": auto_execute}
-    assert response.json()["ai_settings"] == expected_settings
-    expect(form.locator("button[type='submit']")).to_contain_text(
-        "AI Model Settings Saved"
-    )
-    saved = dict(site_database.ai())
-    assert {name: saved[name] for name in expected_settings} == expected_settings
-
-    owner.page.reload(wait_until="domcontentloaded")
-    reloaded_settings_panel = owner.locate(admin.SITE_SETTINGS_FORM)
-    expect(reloaded_settings_panel).to_have_attribute("initialized", "")
-    reloaded_ai_models = open_site_settings_section(
-        reloaded_settings_panel,
-        "ai-models",
-    )
-    reloaded_form = reloaded_ai_models.locator("[data-role='ai-settings']")
-    expect(reloaded_form.locator('[name="AI_AUTO_EXECUTE"]')).to_be_checked(checked=auto_execute)
-    for name, value in expected.items():
-        expect(reloaded_form.locator(f"[name='{name}']")).to_have_value(value)
-
-    with browser_failures.expect_http_error(
-        owner,
-        status=422,
-        path="/l/set-ai-settings",
-    ):
-        rejected = browser_fetch(
+        with browser_failures.expect_http_error(
             owner,
-            "/l/set-ai-settings",
-            data={**expected, "AI_LOCATION": "not-global"},
+            status=422,
+            path="/l/set-ai-settings",
+        ):
+            rejected = browser_fetch(
+                owner,
+                "/l/set-ai-settings",
+                data={**expected, "AI_LOCATION": "not-global"},
+            )
+        assert rejected["status"] == 422
+        assert "global" in rejected["text"]
+    finally:
+        site_database.save_ai(
+            original_ai
+            if original_ai is not None
+            else {**original_settings, "AI_AUTO_EXECUTE": auto_execute}
         )
-    assert rejected["status"] == 422
-    assert "global" in rejected["text"]
 
 
 # @template home/site_settings.html::site_settings
-@pytest.mark.e2e_group("owner")
+@pytest.mark.e2e_group("site_settings")
 def test_site_settings_public_page_indexing_saves_live_setting(
-    get_user,
+    get_admin,
     browser_failures,
 ):
-    owner = get_user(Users.OWNER)
+    owner = get_admin()
     _, settings_panel = open_owner_site_settings(owner)
     section = open_site_settings_section(settings_panel, "public-pages")
     form = section.locator("[data-role='public-page-settings']")
@@ -393,8 +426,8 @@ def test_site_settings_public_page_indexing_saves_live_setting(
 # @template home/site_settings.html::site_settings
 # Rebuild clears the entire test cache, including active document write locks.
 @pytest.mark.e2e_serial
-def test_site_maintenance_update_and_cache_refresh_use_real_routes(get_user):
-    owner = get_user(Users.OWNER)
+def test_site_maintenance_update_and_cache_refresh_use_real_routes(get_admin):
+    owner = get_admin()
     _, settings_panel = open_owner_site_settings(owner)
     maintenance = open_site_settings_section(settings_panel, "maintenance")
 
@@ -414,9 +447,9 @@ def test_site_maintenance_update_and_cache_refresh_use_real_routes(get_user):
 
 
 # @template home/site_settings.html::site_settings
-@pytest.mark.e2e_group("owner")
-def test_site_settings_image_upload_generates_and_persists_site_images(get_user):
-    owner = get_user(Users.OWNER)
+@pytest.mark.e2e_group("site_settings")
+def test_site_settings_image_upload_generates_and_persists_site_images(get_admin):
+    owner = get_admin()
     admin, settings_panel = open_owner_site_settings(owner)
 
     upload_form = settings_panel.locator("[data-role='upload-site-image']")

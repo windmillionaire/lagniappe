@@ -179,7 +179,8 @@ def edit_entity(entity: Entity, user: User, schemas: dict[str, list[dict[str, ob
             result.pop(ai_key, None)
         reference = hash_reference(form)
         assert reference is not None
-        result["form"] = form_details = {"hash": reference, "name": form.name, "generation": form.generation, "revision": form.version}
+        form_details: dict[str, object] = {"hash": reference, "name": form.name, "generation": form.generation, "revision": form.version}
+        result["form"] = form_details
         schema = deepcopy(form.schema)
         if schemas is None:
             form_details["schema"] = schema

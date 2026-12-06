@@ -1,4 +1,5 @@
 import { STYLES } from "../../generated/styles.mjs";
+import { Disposables } from "../../shared/disposables.ts";
 import { setIcon } from "../../shared/icons.ts";
 import type { FormFieldSchema } from "../../types/forms.d.ts";
 import { primitives } from "../primitives.ts";
@@ -42,6 +43,7 @@ export class BaseElement {
 	declare schema: ElementSchema;
 	declare readonly?: boolean;
 	declare element: HTMLElement | null;
+	declare disposables: Disposables;
 	declare destroyables: { destroy?(): void }[];
 	declare static: boolean;
 	declare _submission: unknown;
@@ -58,6 +60,7 @@ export class BaseElement {
 		this.schema = schema;
 		this.readonly = renderer.readonly;
 		this.element = null;
+		this.disposables = new Disposables();
 		this.destroyables = [];
 		this.submission = submission;
 		this.static = false;
@@ -376,10 +379,16 @@ export class BaseElement {
 	}
 
 	destroy() {
+		this.disposables.clear();
 		this.destroyables.forEach((d) => {
 			if (d.destroy) d.destroy();
 		});
 		this.destroyables = [];
+		const elt = this._elt as FormElementTarget | null;
+		if (elt && elt._lp_element === this) {
+			delete elt._lp_element;
+		}
+		this._elt = null;
 		this._read = null;
 		this._edit = null;
 	}

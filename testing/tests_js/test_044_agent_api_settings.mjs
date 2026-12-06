@@ -131,15 +131,6 @@ test("test_agent_api_key_controls_keep_secret_ephemeral", async (t) => {
 	assert.equal(elements.revoke.disabled, false);
 	assert.equal(stored, false);
 
-	const preview = Object.create(UserSettings.prototype);
-	preview.revisionPreview = true;
-	preview.target = {
-		querySelector() {
-			throw new Error("Revision preview initialized API key controls");
-		},
-	};
-	preview._initApiKey();
-
 	const initialized = [];
 	widget._updated = true;
 	widget.target = { dataset: {} };

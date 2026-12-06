@@ -21,13 +21,16 @@ routes continue to own HTML and full data.
 
 ## Watched forms
 
-The watcher, reconciler, review modals, and detached preview adapter live in
-`forms/revisions/`. Core loads the watcher through `ensureEditWatcher()`;
-the other modules remain internal to that service. Pure schema compatibility
-comparisons live below them in `forms/representation.ts`. Page/Task migration,
-remote-edit, and autofill notices share the FormWidget-owned `forms/reviewBar.ts`;
-`forms/migrationNotice.ts` owns the independent read-only **View changes** dialog,
-using the shared bar's action or a fallback banner for forms without review state.
+The watcher, reconciler, and review modals live in `forms/revisions/`. Core
+loads the watcher through `ensureEditWatcher()`; the other modules remain
+internal to that service. Pure schema compatibility comparisons live in
+`forms/representation.ts`, canonical pure-data snapshots live in
+`forms/stateSnapshot.ts`, and per-form reconciliation/operation state lives in
+`forms/syncState.ts` (`FormSyncState` + pure `deriveBanner()`). `forms/reviewBar.ts`
+(`renderBanner()`) is the sole DOM writer for `[lp-edited-marker]` across remote
+edits, form-change locks, autofill progress/reviews, and migration notices;
+`forms/migrationNotice.ts` owns the independent read-only **View changes**
+dialog.
 
 A server-rendered entity anchor carries `data-key`, `data-fingerprint`, and,
 for Page/Task forms, `data-modified`. An `lp-edited-marker` inside a form points
@@ -39,9 +42,10 @@ Each marker keeps its own baseline. The root entity subscription supplies the
 newest observed revision. An inactive form performs no replacement request; on
 activation it compares baselines and catches up once when stale.
 
-For a changed active form, `EditReconciler` uses
-`forms/revisions/preview.ts::loadRevisionPreview()` to render the focused
-response in a detached preview and compares normalized submissions:
+For a changed active form, `EditReconciler` verifies `widget.canApplyRevision(response)`
+and compares pure-data canonical snapshots (`widget.extractRemoteSnapshot(response)`,
+`widget.projectLocalSnapshot(response, local)`, and `widget.revisionSnapshot()`)
+without instantiating ghost widgets or touching live DOM:
 
 - an unchanged saved baseline and schema leave the live form and draft intact;
 - otherwise, equal state installs automatically unless projecting an unsaved or
@@ -53,21 +57,30 @@ response in a detached preview and compares normalized submissions:
 - a queued non-renderer form offers queued versus saved whole-form state; and
 - missing, inaccessible, or unsafe replacement falls back to **Reload page**.
 
-Revision modals use the same adapter for saved/local previews. It clones
-response DOM and delegates construction to the generic widget loader, leaving
-the original response available for application to the live form.
+`FormRevisionModal` renders saved/local/AI field previews using standalone
+readonly `FormRenderer` instances that are destroyed in `finally` (including on
+partial rejection). `WholeFormRevisionModal` formats canonical snapshot diffs
+directly.
 
-When an online Update or Autofill start fails with a structured form conflict,
-the response carries replacement HTML parsed by the request layer: the
+When an online Update or Autofill start fails with an HTTP `409` structured form
+conflict (`conflict_kind`: `"revision"`, `"offline_fingerprint"`, or
+`"generation"`), the request layer parses both replacement HTML and
+`X-Lagniappe-Entity-Revisions` without acknowledging the entity as synced. The
 reconciler refreshes saved values and opens the field chooser directly (clearing
 the conflict if latest values already match, and releasing any pending submitter
-on failure). If preview construction fails, the form retains its draft, falls
-back to **Reload page**, and releases the submit control.
+on failure). Lock conflicts (`conflict_kind: "lock"` / `already_running: true`)
+route to the deferred-lock handler instead of conflict review. If replacement
+handling fails, the form retains its draft, falls back to **Reload page**, and
+releases the submit control.
 
-A visible active form is protected even when clean, and focused forms are
-protected before the first input event. Probes are serialized per marker and
-revision: identical overlap shares a request, and a newer follow-up cannot let
-a slow earlier response overwrite current state.
+Widget protection is reported structurally via `widget.protectionState()`
+(`"conflict" | "dirty" | "active" | "none"`), which reads `FormSyncState.remoteConflict`
+instead of inspecting `[lp-edited-marker]` visibility (so passive migration
+notices never block collection refreshes). A visible active form is protected
+even when clean, and focused forms are protected before the first input event.
+Probes are serialized per marker via `CoalescingRunner` and guarded by
+`QueryLifecycle` tokens: identical overlap shares a request, and a newer
+follow-up cannot let a slow earlier response overwrite current state.
 
 Successful mutation responses carry `X-Lagniappe-Entity-Revisions`. The
 originating request normally acknowledges those revisions because its own
@@ -98,10 +111,18 @@ fragment replacement when their collection revision changes.
 Switching between regular and public Users follows all cursor pages before
 replacing the table. A failed continuation leaves the previous mode intact.
 
-Index-table deltas replace changed rows and insert or move only rows that are
-out of order. Unchanged rows remain attached, preserving focus and local input
-state. Existing sorting/filter controls still rebuild their row values and
-apply the user's active sort after the server order is reconciled.
+All keyed row collections (`IndexTable`, `Users`, `PageTaskList`, `BaseList`,
+`HomeTaskList`, `HomeActivityList`, and `OfflineQueue` row reconciliation) share
+the single engine in `views/base/keyedCollection.ts`
+(`reconcileKeyedCollection()`, `prepareKeyedDelta()`, `diffRowsToDelta()`).
+It replaces changed rows, inserts or moves only out-of-order rows with minimal
+DOM moves (preserving focus, sentinel rows, and unchanged mounted subtrees),
+routes rows across multi-bucket containers (e.g. open vs. completed tasks),
+defers order moves when a policy requests it, protects active/dirty/conflict
+rows via `protectedKeys`, fires `onBeforeRemove`/`onBeforeReplace` row-lifecycle
+hooks, and discards prepared async payloads if superseded before commit.
+Existing sorting/filter controls still rebuild their row values and apply the
+user's active sort after server order is reconciled.
 
 Forms never participate in generic collection replacement. Active, dirty,
 queued, or staged-review rows are protected. Hidden clean rows may refresh
@@ -143,16 +164,11 @@ rows or their deferred-operation markers. Collection replacements preserve the
 widget's selected categories and reapply counts and visibility. Its panel stays
 visible when empty, so users can change filters after clearing executed reports.
 
-Full-page saved Project filters subscribe to both their Filter/Project entity
-revision and the Tasks channel. Both subscriptions run periodically while active.
-Saved Category filters subscribe to their Filter/Category entity revision.
-Their durable filter key and hash let `/l/refresh` recompute membership through
-the saved filter cache. Restriction changes alter row fingerprints even when the
-entity's modification timestamp is unchanged.
-Only changed or newly visible rows need replacement HTML; unchanged authorized
-rows keep their DOM. Temporary project status filters use the Tasks
-channel but retain their complete focused route, including query parameters,
-and fall back to replacing that collection from the route.
+`/l/refresh` serves `page-tasks`, `page-index`, `task-index`, and `user-index`.
+Filtered table views (`FilterBar` saved or temporary filters) and Form indexes
+fall back to replacing their collection from their focused route. Restriction
+changes alter row fingerprints even when the entity's modification timestamp is
+unchanged.
 
 Star and delete are collection changes, not form revision changes. A committed
 delete removes exact entity-key DOM nodes before collection and supplemental
@@ -162,9 +178,17 @@ navigation refresh.
 
 An online deferred acknowledgement registers an opaque operation descriptor.
 Server-rendered operation markers seed their current phase and revision; a
-locally started operation requests an immediate check. The coordinator uses
-adaptive backoff and rejects a status revision older than the one already
-seen.
+locally started operation requests an immediate check. `PollingCoordinator`
+uses adaptive backoff, checks whether any subscriber needs another cycle after
+dispatching results (preventing wakeups triggered mid-flight from stalling), and
+rejects status revisions older than the one already seen.
+
+`DeferredOperationManager` supports pluggable scope adapters
+(`DeferredOperationAdapter`, registered via `registerAdapter()` or
+`registerDeferredOperationAdapter()`) for scan gating, decoration, rendering,
+poll-delay presentation, and terminal reconciliation checks; `FORM_REVIEW_ADAPTER`
+routes both `autofill` and `form-change` updates (including poll delays) through
+`renderBanner()` without injecting duplicate progress markup.
 
 Operation markers may live on the view root (Report detail) or inside a loaded
 widget (Home AI Reports). Startup checks both. All markers for one job share
@@ -191,15 +215,18 @@ fetch authoritative replacement state rather than applying model output from the
 poll payload.
 
 PageInfo and TaskForm also consume `form-lock` (`data-operation-scope` before
-the deferred manager starts; `data-form-state`, `data-operation-bootstrap`, and
-`data-migration-notice` seed state without polling). Key form-operation rules:
+the deferred manager starts; `data-form-state` and `data-migration-notice` seed
+operation, review, and migration state without polling, with
+`data-operation-status` fallback reserved for non-form operation markers). Key
+form-operation rules:
 
-- **Locking vs. review bar:** Only schema migration sets `deferredLock` and
-  disables editing. Autofill renders progress/review in `forms/reviewBar.ts`
-  inside the edited marker without disabling inputs or Submit; a focused
-  remote-form response carrying an active operation registers it for polling
-  while preserving newer local status, and progress banners never outlive their
-  subscription.
+- **Locking vs. review bar:** `FormSyncState` + `deriveBanner()` drive all
+  `[lp-edited-marker]` copy, actions, and form-change lock control disabling.
+  Only schema migration (`form-change` / `blocks_edit`) locks inputs and Submit;
+  autofill renders progress, delay, cancellation, failure, and review actions
+  without disabling editing. A focused remote-form response carrying an active
+  operation registers it for polling while preserving newer local status, and
+  progress banners never outlive their subscription.
 - **Autofill review semantics:** Autofill never auto-replaces an actively viewed
   form, even when clean. Opening Review fetches the latest saved values before
   showing the chooser; stale modal choices must reopen before applying.
@@ -244,14 +271,20 @@ history is loaded by the Messages view, not by the menu query.
 ## Offline replay
 
 Offline mutation records retain the request, entity revision precondition,
-structured submission, ordinary fields, and files. Reconnect replays in order.
-A revision mismatch hands the form to `EditReconciler`; a safely rebased form
-updates the queued precondition and retries in the same ordered replay. A
-choice-dependent conflict stays queued.
+structured submission, ordinary fields, and files. `OfflineQueue.replay()` is
+strictly single-flight and replays commands in order. An HTTP `409`
+`offline_fingerprint` mismatch (enforced on Page, Task, and Category updates)
+hands the form to `EditReconciler`; a safely rebased form updates the queued
+precondition and retries in the same ordered pass. An HTTP `409` `lock` response
+blocks replay without opening a conflict modal, and a choice-dependent conflict
+stays queued. Personal task offline creates (`POST /tasks/<key>/personal`) use
+`offline-id` deduplication matching `Note.save_idempotent()`.
 
-After server acceptance, the queue removes the durable record and live lookup
-before publishing replay success or requesting a fresh entity poll. That order
-prevents reconciliation from treating committed work as still queued.
+After server acceptance (returning minimal `{"ok": true}` +
+`X-Lagniappe-Entity-Revisions` + sync notification for Page and Task updates),
+the queue removes the durable record and live lookup before publishing replay
+success or requesting a fresh entity poll. That order prevents reconciliation
+from treating committed work as still queued.
 
 ## Change checklist
 

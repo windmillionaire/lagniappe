@@ -1,16 +1,21 @@
 import re
 from copy import copy
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from playwright.sync_api import expect
 
-from lagniappe.core.definitions import General, Levels, Site
+from config import SETTINGS
+from lagniappe.core.definitions import Fetch, General, Levels, Site
+from lagniappe.core.entities import Entities
 from testing.definitions import Groups, Permissions, SitePages, Users
 from testing.definitions.group_definitions import GroupDefinition
+from testing.definitions.user_definitions import UserDefinition
 from testing.elements import Buttons, Modal, PermissionsForm, SpinnerButtons
-from testing.resources import Group
+from testing.resources import Category, Group, Page, Project
 from testing.utility.polling import expect_poll_result
+from testing.utility.user_cache import acknowledge_user_cache_invalidation
 
 pytestmark = pytest.mark.e2e
 
@@ -58,9 +63,8 @@ def _create_group(user, user_index, group):
 
 # @template common.html::format_name
 # @template users/tools.html::group_permissions
-@pytest.mark.e2e_group("owner")
-def test_group_column_link_opens_group_tools_and_tracks_url(get_user):
-    owner = get_user(Users.OWNER)
+def test_group_column_link_opens_group_tools_and_tracks_url(get_admin, get_user):
+    owner = get_admin()
     member = get_user(Users.general_users_view_only, creator=owner)
     group = Groups.general_users_view_only.get(owner)
     user_index = owner.go(SitePages.USER_INDEX)
@@ -97,9 +101,8 @@ def test_group_column_link_opens_group_tools_and_tracks_url(get_user):
 
 # @template users/tools.html::create_user_group
 # @template users/tools.html::group_permissions
-@pytest.mark.e2e_group("owner")
-def test_set_general_permissions(get_user):
-    user = get_user(Users.OWNER)
+def test_set_general_permissions(get_admin):
+    user = get_admin()
     user_index = user.go(SitePages.USER_INDEX)
     group = _new_group(user, "Model View Group")
 
@@ -114,26 +117,250 @@ def test_set_general_permissions(get_user):
 
 # @template users/tools.html::create_user_group
 # @template users/tools.html::group_permissions
-@pytest.mark.e2e_group("owner")
-def test_set_entity_specific_permissions(get_user):
-    user = get_user(Users.OWNER)
-    user_index = user.go(SitePages.USER_INDEX)
-    group = _new_group(user, "Entity Specific Group")
+# @template users/tools.html::user_groups
+# @template users/permissions.html::sections
+def test_set_entity_specific_permissions(get_admin, get_user, browser_failures):
+    owner = get_admin()
+    suffix = uuid4().hex
+    granted_category_entity = Entities.CATEGORY.create(
+        {"name": f"Perm Category {suffix}"}
+    )
+    granted_category_entity.save()
+    granted_project_entity = Entities.PROJECT.create(
+        {"name": f"Perm Project {suffix}"}
+    )
+    granted_project_entity.save()
+    page_category_entity = Entities.CATEGORY.create(
+        {"name": f"Perm Page Parent {suffix}"}
+    )
+    page_category_entity.save()
+    granted_page_entity = Entities.PAGE.create(
+        {
+            "name": f"Perm Page {suffix}",
+            "model": page_category_entity,
+        }
+    )
+    granted_page_entity.save()
+    target_group_entity = Entities.USER_GROUP.create(f"Perm Target Group {suffix}")
+    target_group_entity.save()
 
-    nav_title = _create_group(user, user_index, group)
+    granted_category = Category(
+        user=owner,
+        definition=SimpleNamespace(name=granted_category_entity.name),
+    )
+    granted_category.entity = granted_category_entity
+    granted_project = Project(
+        user=owner,
+        definition=SimpleNamespace(name=granted_project_entity.name),
+    )
+    granted_project.entity = granted_project_entity
+    granted_page = Page(
+        user=owner,
+        definition=SimpleNamespace(name=granted_page_entity.name),
+    )
+    granted_page.entity = granted_page_entity
+    target_group = Group(
+        user=owner,
+        definition=GroupDefinition(name=target_group_entity.name),
+    )
+    target_group.entity = target_group_entity
 
-    groups_nav = user.locate(user_index.GROUPS_NAV)
-    expect(groups_nav.locator('[data-role="title"]')).to_have_text(nav_title)
-    permissions = Permissions.test_set_entity_specific.get(user)
+    group = _new_group(owner, "Entity Specific Group")
+    member = None
+    try:
+        user_index = owner.go(SitePages.USER_INDEX)
+        nav_title = _create_group(owner, user_index, group)
 
-    _set_and_verify_permissions(user, group, permissions)
+        groups_nav = owner.locate(user_index.GROUPS_NAV)
+        expect(groups_nav.locator('[data-role="title"]')).to_have_text(nav_title)
+        expect(owner.page).to_have_url(
+            re.compile(rf"/users/index\?group={re.escape(group.key)}$")
+        )
+
+        # Attach a fresh member to this group before saving so each UI save exercises
+        # real group-to-member permission propagation and cache invalidation.
+        member = get_user(
+            UserDefinition(
+                name=f"Entity Perm Member {suffix[:8]}",
+                email=f"entity-perm-member-{suffix}@example.test",
+            ),
+            creator=owner,
+        )
+        created_group_entity = Entities.fetch_one(group.key, request=Fetch.direct())
+        member_entity = Entities.fetch_one(member.entity.key, request=Fetch.direct())
+        member_entity.groups = [created_group_entity]
+        member_entity.properties.permissions.create()
+        Entities.save(member_entity)
+        acknowledge_user_cache_invalidation(member)
+
+        permissions_form = PermissionsForm(owner, group)
+        categories_section = permissions_form.form.locator("[data-section='categories']")
+        projects_section = permissions_form.form.locator("[data-section='projects']")
+        pages_section = permissions_form.form.locator("[data-section='pages']")
+        users_section = permissions_form.form.locator("[data-section='users']")
+        groups_section = permissions_form.form.locator("[data-section='groups']")
+
+        # PermissionSections mutual-exclusion rules:
+        # 1) Global MODELS != NONE hides Categories, Projects, and Pages sections.
+        permissions_form.set(General.MODELS, Levels.VIEW)
+        for section in (categories_section, projects_section, pages_section):
+            expect(section).to_have_attribute("data-visible", "false")
+            expect(section).to_be_hidden()
+        permissions_form.set(General.MODELS, Levels.NONE)
+        for section in (categories_section, projects_section, pages_section):
+            expect(section).to_have_attribute("data-visible", "true")
+            expect(section).to_be_visible()
+
+        # 2) Global USERS above VIEW hides the entity-specific Groups section.
+        permissions_form.set(General.USERS, Levels.ASSIGN)
+        expect(groups_section).to_have_attribute("data-visible", "false")
+        expect(groups_section).to_be_hidden()
+        permissions_form.set(General.USERS, Levels.NONE)
+        expect(groups_section).to_have_attribute("data-visible", "true")
+        expect(groups_section).to_be_visible()
+
+        # 3) Add Page, Category, Project, and Group grants via segmented controls;
+        # adding a Group grant hides the global USERS section.
+        permissions_form.set(granted_category, Levels.EDIT)
+        permissions_form.set(granted_project, Levels.PUBLISH)
+        permissions_form.set(granted_page, Levels.EDIT)
+        permissions_form.set(target_group, Levels.ASSIGN)
+        expect(users_section).to_have_attribute("data-visible", "false")
+        expect(users_section).to_be_hidden()
+
+        permissions_form.submit()
+        for resource, level in (
+            (granted_category, Levels.EDIT),
+            (granted_project, Levels.PUBLISH),
+            (granted_page, Levels.EDIT),
+            (target_group, Levels.ASSIGN),
+        ):
+            permissions_form.verify(resource, level)
+
+        saved_group = Entities.fetch_one(group.key, request=Fetch.direct())
+        assert saved_group.permissions[granted_category_entity.hash] == Levels.EDIT.value
+        assert saved_group.permissions[granted_project_entity.hash] == Levels.PUBLISH.value
+        assert saved_group.permissions[granted_page_entity.hash] == Levels.EDIT.value
+        assert saved_group.permissions[target_group_entity.hash] == Levels.ASSIGN.value
+
+        owner.reload(user_index)
+        permissions_form = PermissionsForm(owner, group)
+        for resource, level in (
+            (granted_category, Levels.EDIT),
+            (granted_project, Levels.PUBLISH),
+            (granted_page, Levels.EDIT),
+            (target_group, Levels.ASSIGN),
+        ):
+            permissions_form.verify(resource, level)
+        expect(
+            permissions_form.form.locator("[data-section='users']")
+        ).to_have_attribute("data-visible", "false")
+
+        # Verify member experiences the granted Page & Category access in browser.
+        granted_page_url = (
+            f"{SETTINGS.test_config['BASE_URL'].rstrip('/')}/pages/{granted_page.key}"
+        )
+        page_response = acknowledge_user_cache_invalidation(member, granted_page_url)
+        assert page_response.status == 200
+        expect(member.locate(Page.PAGE_TITLE)).to_contain_text(
+            granted_page.definition.name
+        )
+        expect(member.locate("[lp-view]")).to_have_attribute("data-readonly", "false")
+
+        member_category = Category(
+            user=member,
+            definition=granted_category.definition,
+        )
+        member_category.entity = granted_category_entity
+        member.go(member_category)
+        expect(member.page).to_have_title(
+            re.compile(re.escape(granted_category.definition.name))
+        )
+
+        # Remove Page and Group rows: removing the last Group grant restores USERS.
+        permissions_form.remove(granted_page)
+        permissions_form.remove(target_group)
+        expect(
+            permissions_form.form.locator("[data-section='users']")
+        ).to_have_attribute("data-visible", "true")
+        expect(permissions_form.form.locator("[data-section='users']")).to_be_visible()
+
+        permissions_form.submit()
+        updated_group = Entities.fetch_one(group.key, request=Fetch.direct())
+        assert granted_page_entity.hash not in updated_group.permissions
+        assert target_group_entity.hash not in updated_group.permissions
+        assert (
+            updated_group.permissions[granted_category_entity.hash] == Levels.EDIT.value
+        )
+        assert (
+            updated_group.permissions[granted_project_entity.hash]
+            == Levels.PUBLISH.value
+        )
+
+        owner.reload(user_index)
+        permissions_form = PermissionsForm(owner, group)
+        expect(permissions_form.specific_permission_row(granted_page)).to_have_count(0)
+        expect(permissions_form.specific_permission_row(target_group)).to_have_count(0)
+        permissions_form.verify(granted_category, Levels.EDIT)
+        permissions_form.verify(granted_project, Levels.PUBLISH)
+        expect(permissions_form.form.locator("[data-section='users']")).to_be_visible()
+
+        # Verify member loses access to the removed Page while keeping Category access.
+        with browser_failures.expect_http_error(
+            member, status=403, path=granted_page_url
+        ):
+            revoked_response = acknowledge_user_cache_invalidation(
+                member, granted_page_url
+            )
+        assert revoked_response.status == 403
+        expect(member.page).to_have_title("Error 403")
+
+        member.go(member_category)
+        expect(member.page).to_have_title(
+            re.compile(re.escape(granted_category.definition.name))
+        )
+
+        # Nested Back arrow returns to groups list, resets heading, and clears ?group=.
+        back_button = owner.locate(user_index.GROUPS_NAV).locator(
+            "button[lp-control='reset']"
+        )
+        expect(back_button).to_be_visible()
+        expect(back_button).to_have_attribute("aria-label", "Back to groups")
+        expect(back_button.locator("[data-icon='back']")).to_be_visible()
+        back_button.click()
+
+        expect(permissions_form.form).to_be_hidden()
+        expect(owner.locate("[data-role='group-selectors']")).to_be_visible()
+        expect(
+            owner.locate(user_index.GROUPS_NAV).locator("[data-role='title']")
+        ).to_have_text("User Groups")
+        expect(owner.page).to_have_url(re.compile(r"/users/index$"))
+    finally:
+        if member is not None:
+            saved_member = Entities.fetch_one(member.entity.key, request=Fetch.direct())
+            if saved_member:
+                saved_member.groups = []
+                saved_member.properties.permissions.create()
+                Entities.save(saved_member)
+        for key in (
+            group.key,
+            target_group_entity.key,
+            granted_page_entity.key,
+            page_category_entity.key,
+            granted_category_entity.key,
+            granted_project_entity.key,
+        ):
+            if not key:
+                continue
+            saved = Entities.fetch_one(key, request=Fetch.direct())
+            if saved:
+                Entities.delete(saved)
 
 
 # @template users/tools.html::group_permissions
 # @template users/tools.html::group_selector
-@pytest.mark.e2e_group("owner")
-def test_rename_group(get_user):
-    user = get_user(Users.OWNER)
+def test_rename_group(get_admin):
+    user = get_admin()
     user_index = user.go(SitePages.USER_INDEX)
     group = _new_group(user, "Rename Flow Group")
     _create_group(user, user_index, group)
@@ -164,9 +391,8 @@ def test_rename_group(get_user):
 
 # @template users/tools.html::group_permissions
 # @template users/permissions.html::sections
-@pytest.mark.e2e_group("owner")
-def test_permissions_html_preserves_dirty_form_until_explicit_reset(get_user):
-    owner = get_user(Users.OWNER)
+def test_permissions_html_preserves_dirty_form_until_explicit_reset(get_admin):
+    owner = get_admin()
     collaborator = copy(owner)
     collaborator.page = owner.page.context.new_page()
     user_index = owner.go(SitePages.USER_INDEX)
@@ -204,9 +430,9 @@ def test_permissions_html_preserves_dirty_form_until_explicit_reset(get_user):
 
 
 # @template users/tools.html::public_permissions
-@pytest.mark.e2e_group("owner")
-def test_set_public_permissions(get_user):
-    owner = get_user(Users.OWNER)
+@pytest.mark.e2e_group("public_users")
+def test_set_public_permissions(get_admin, get_user):
+    owner = get_admin()
     user_index = owner.go(SitePages.USER_INDEX)
     public_form = user_index.public_permissions_form
     permissions_form = PermissionsForm(owner, form=public_form)
@@ -260,9 +486,8 @@ def test_set_public_permissions(get_user):
 
 
 # @template users/tools.html::group_nav
-@pytest.mark.e2e_group("owner")
-def test_delete_group_refreshes_group_navigation(get_user):
-    user = get_user(Users.OWNER)
+def test_delete_group_refreshes_group_navigation(get_admin):
+    user = get_admin()
     user_index = user.go(SitePages.USER_INDEX)
     group = _new_group(user, "Delete Flow Group")
 

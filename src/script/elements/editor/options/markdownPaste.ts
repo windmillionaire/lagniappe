@@ -1,5 +1,6 @@
 import { STYLES } from "../../../generated/styles.mjs";
 import { ENDPOINTS } from "../../../shared/endpoints.ts";
+import { QueryLifecycle } from "../../../shared/queryLifecycle.ts";
 import { request } from "../../../shared/request.ts";
 import { generateElementId } from "../../../shared/utilities.ts";
 import { buttons } from "../../buttons.ts";
@@ -15,13 +16,13 @@ export class MarkdownPastePrompt {
 	declare toolbar: Toolbar;
 	declare editor: Toolbar["editor"];
 	declare applying: boolean;
-	declare requestGeneration: number;
+	declare converting: boolean;
+	declare requestLifecycle: QueryLifecycle;
 	declare confirm: MarkdownPastePrompt["open"];
 	declare submit: MarkdownPastePrompt["_submit"];
 	declare keydown: MarkdownPastePrompt["_keydown"];
 	declare transaction: MarkdownPastePrompt["_transaction"];
 	declare current: { rangeKey: string; submittedText: string | null } | null;
-	declare requestController: AbortController | null;
 	declare target: HTMLFormElement;
 	declare status: HTMLParagraphElement;
 	declare convertAction: ReturnType<typeof buttons.active>;
@@ -32,8 +33,8 @@ export class MarkdownPastePrompt {
 		this.toolbar = toolbar;
 		this.editor = toolbar.editor;
 		this.current = null;
-		this.requestController = null;
-		this.requestGeneration = 0;
+		this.requestLifecycle = new QueryLifecycle();
+		this.converting = false;
 		this.applying = false;
 		this.confirm = this.open.bind(this);
 		this.submit = this._submit.bind(this);
@@ -146,7 +147,7 @@ export class MarkdownPastePrompt {
 			this._close({ clearRange: false });
 			return;
 		}
-		if (this.requestController && this.current.submittedText !== source.text) {
+		if (this.converting && this.current.submittedText !== source.text) {
 			this._abortRequest();
 			this._setStatus("The source changed. Convert again when it is ready.");
 		}
@@ -154,32 +155,30 @@ export class MarkdownPastePrompt {
 
 	async _convert() {
 		const source = this._source();
-		if (!source || !this.current || this.requestController) return;
+		if (!source || !this.current || this.converting) return;
 		if (!source.text) {
 			this._setStatus("There is no source text to convert.");
 			return;
 		}
 
-		const generation = ++this.requestGeneration;
 		const rangeKey = this.current.rangeKey;
+		const token = this.requestLifecycle.begin(rangeKey);
+		if (!token) return;
+		this.converting = true;
 		this.current.submittedText = source.text;
-		this.requestController = new AbortController();
 		this._setStatus("");
 		this.convertAction.activate();
 
 		const response = await request.post<{ markup: string }>(
 			ENDPOINTS.markdown,
 			{ markdown: source.text },
-			{ signal: this.requestController.signal },
+			{ signal: token.signal },
 		);
-		if (
-			generation !== this.requestGeneration ||
-			this.current?.rangeKey !== rangeKey
-		) {
+		if (!this.requestLifecycle.isCurrent(token, this.current?.rangeKey)) {
 			return;
 		}
 
-		this.requestController = null;
+		this.converting = false;
 		this.convertAction.deactivate("Convert");
 		const currentSource = this._source();
 		if (!currentSource) {
@@ -211,9 +210,8 @@ export class MarkdownPastePrompt {
 	}
 
 	_abortRequest() {
-		this.requestGeneration += 1;
-		this.requestController?.abort();
-		this.requestController = null;
+		this.converting = false;
+		this.requestLifecycle.invalidate();
 		if (this.current) this.current.submittedText = null;
 		this.convertAction.deactivate("Convert");
 	}
@@ -226,6 +224,7 @@ export class MarkdownPastePrompt {
 		const rangeKey = this.current?.rangeKey;
 		this.current = null;
 		this._abortRequest();
+		this.requestLifecycle.destroy();
 		this._setStatus("");
 		this.target.dataset.active = "false";
 		if (clearRange && rangeKey && !this.editor.isDestroyed) {
@@ -238,6 +237,7 @@ export class MarkdownPastePrompt {
 		if (storage?.confirm === this.confirm) storage.confirm = null;
 		this.current = null;
 		this._abortRequest();
+		this.requestLifecycle.destroy();
 		this.target.removeEventListener("submit", this.submit);
 		this.target.removeEventListener("keydown", this.keydown);
 		this.editorElement?.removeEventListener("keydown", this.keydown);

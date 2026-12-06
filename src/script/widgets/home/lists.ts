@@ -10,6 +10,9 @@ import type Core from "../../views/base/core.ts";
 
 type HomeListAttributes = ListAttributes & {
 	component: ListAttributes["component"] & { elt: HTMLElement; name: string };
+	view: ListAttributes["view"] & {
+		syncHomeSectionState?(component: HomeListAttributes["component"]): void;
+	};
 };
 
 type ReportListAttributes = HomeListAttributes & {
@@ -118,8 +121,7 @@ class LoadedHomeList extends BaseList {
 		_syncEmptyCount(this._listToggle, this.name, unavailable);
 	}
 
-	postreconcile() {
-		super.postreconcile();
+	_syncToggleState() {
 		this._syncUnavailableToggle();
 		const ListClass = this.constructor as typeof LoadedHomeList;
 		if (
@@ -130,6 +132,15 @@ class LoadedHomeList extends BaseList {
 			this._listToggle.classList.remove("opacity-50", "pointer-events-none");
 		}
 		this.target.setAttribute("loaded", "");
+	}
+
+	onAfterCommitRefresh() {
+		this._syncToggleState();
+	}
+
+	postreconcile() {
+		super.postreconcile();
+		this._syncToggleState();
 	}
 }
 
@@ -209,7 +220,6 @@ export class ToolReportList extends BaseList {
 	declare _deleteModal?: Modal;
 	declare _openingDelete?: boolean;
 	declare _deleting?: boolean;
-	declare _destroyed?: boolean;
 	declare _watchedPendingKeys: Set<string>;
 	declare _watchedAnswersBaseline: number;
 
@@ -485,6 +495,29 @@ export class ToolReportList extends BaseList {
 		}
 	}
 
+	_syncReportState() {
+		this.target.dataset.visible = Boolean(
+			this.visible || this.component.active === this,
+		).toString();
+		const needsAnswerRefresh = this._followWatchedPending();
+		this._renderFilters();
+		if (needsAnswerRefresh && this.view.online) {
+			void this.view._refreshHomeWidget(this.component, this);
+		}
+		void this.view.ensureDeferredOperations?.().then((manager) => {
+			if (!this._destroyed) manager?.scan(this.target);
+		});
+		_syncReportCount(this._listToggle, this.name, this.totalReportCount);
+		if (this.totalReportCount > 0 && this._listToggle) {
+			this._listToggle.classList.remove("opacity-50", "pointer-events-none");
+		}
+		this.target.setAttribute("loaded", "");
+	}
+
+	onAfterCommitRefresh() {
+		this._syncReportState();
+	}
+
 	postreconcile() {
 		const created = this._created;
 		this._created = [];
@@ -495,22 +528,7 @@ export class ToolReportList extends BaseList {
 				?.prepend(...created);
 			for (const item of created) this.view.addFlash(item);
 		}
-		this.target.dataset.visible = Boolean(
-			this.visible || this.component.active === this,
-		).toString();
-		const needsAnswerRefresh = this._followWatchedPending();
-		this._renderFilters();
-		if (needsAnswerRefresh && this.view.online) {
-			void this.view._refreshHomeWidget(this.component, this);
-		}
-		void this.view
-			.ensureDeferredOperations?.()
-			.then((manager) => manager?.scan(this.target));
-		_syncReportCount(this._listToggle, this.name, this.totalReportCount);
-		if (this.totalReportCount > 0 && this._listToggle) {
-			this._listToggle.classList.remove("opacity-50", "pointer-events-none");
-		}
-		this.target.setAttribute("loaded", "");
+		this._syncReportState();
 	}
 
 	async _openDelete(trigger: HTMLButtonElement) {
@@ -551,9 +569,6 @@ export class ToolReportList extends BaseList {
 			this._deleteModal?.destroy();
 			const modal = new Modal(this.view, trigger);
 			this._deleteModal = modal;
-			content.setAttribute("role", "dialog");
-			content.setAttribute("aria-modal", "true");
-			content.setAttribute("aria-labelledby", "report-delete-title");
 			const noun = keys.length === 1 ? "proposal" : "proposals";
 			description.textContent = `Delete ${keys.length} executed ${noun}? Their reports, undo history, and report-only uploads will be deleted. Pages, tasks, and other workspace changes will remain.`;
 			confirmLabel.textContent = `Delete ${keys.length} ${noun}`;
@@ -643,15 +658,17 @@ export class ToolReportList extends BaseList {
 	}
 
 	destroy() {
-		this._destroyed = true;
+		if (this._destroyed) return;
 		this.component.elt.removeEventListener("click", this._click);
 		this.component.elt.removeEventListener("change", this._change);
 		this._deleteModal?.destroy();
+		super.destroy();
 	}
 }
 
 export class StarredList extends BaseList {
 	declare component: HomeListAttributes["component"];
+	declare view: HomeListAttributes["view"];
 	declare _listToggle: HTMLButtonElement | null;
 
 	constructor(attributes: HomeListAttributes) {
@@ -663,8 +680,7 @@ export class StarredList extends BaseList {
 		return this.component.elt.querySelector("[data-role='starred-count']");
 	}
 
-	postreconcile() {
-		super.postreconcile();
+	_syncStarredState() {
 		const count = this.countElt;
 		if (count) count.textContent = String(this.itemCount);
 		this._listToggle?.classList.toggle("opacity-50", this.itemCount === 0);
@@ -678,7 +694,17 @@ export class StarredList extends BaseList {
 				this.component.active = null;
 			}
 			this._listToggle?.setAttribute("aria-expanded", "false");
+			this.view.syncHomeSectionState?.(this.component);
 		}
 		this.target.setAttribute("loaded", "");
+	}
+
+	onAfterCommitRefresh() {
+		this._syncStarredState();
+	}
+
+	postreconcile() {
+		super.postreconcile();
+		this._syncStarredState();
 	}
 }

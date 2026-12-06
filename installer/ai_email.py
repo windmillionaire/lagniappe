@@ -102,14 +102,20 @@ class ResendSetupClient:
                 raise ProviderError("Resend returned an invalid response object.")
             return payload
 
-        retry_options = {
-            "description": f"Resend {method} {path}",
-            "attempts": 3,
-            "delays": (1, 2),
-        }
         if self.retry_sleep is not None:
-            retry_options["sleep"] = self.retry_sleep
-        return retry_provider_call(operation, **retry_options)
+            return retry_provider_call(
+                operation,
+                description=f"Resend {method} {path}",
+                attempts=3,
+                delays=(1, 2),
+                sleep=self.retry_sleep,
+            )
+        return retry_provider_call(
+            operation,
+            description=f"Resend {method} {path}",
+            attempts=3,
+            delays=(1, 2),
+        )
 
     def list_domains(self) -> list[dict[str, object]]:
         payload = self._request("GET", "/domains")

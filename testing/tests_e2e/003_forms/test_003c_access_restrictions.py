@@ -13,9 +13,8 @@ pytestmark = pytest.mark.e2e
 
 
 # @template forms/restrictions.html::restrict_access
-@pytest.mark.e2e_group("owner")
-def test_owner_can_restrict_form_to_site_owner(get_user, browser_failures):
-    owner = get_user(Users.OWNER)
+def test_owner_can_restrict_form_to_site_owner(get_admin, get_user, browser_failures):
+    owner = get_admin()
     form = Forms.test_owner_restricted_form.get(owner)
 
     form.builder.restrict_to_owner()
@@ -27,11 +26,10 @@ def test_owner_can_restrict_form_to_site_owner(get_user, browser_failures):
 
 
 # @template forms/restrictions.html::restrict_access
-@pytest.mark.e2e_group("owner")
 def test_group_restricted_form_opens_for_group_member_only(
-    get_user, browser_failures
+    get_admin, get_user, browser_failures
 ):
-    owner = get_user(Users.OWNER)
+    owner = get_admin()
     form = Forms.test_group_restricted_form.get(owner)
     group = Groups.general_forms_view_only.get(owner)
 
@@ -48,9 +46,10 @@ def test_group_restricted_form_opens_for_group_member_only(
         expect(outsider.page).to_have_title("Error 403")
 
 
-@pytest.mark.e2e_group("owner")
-def test_form_index_lists_group_restricted_form_only_for_group_member(get_user):
-    owner = get_user(Users.OWNER)
+def test_form_index_lists_group_restricted_form_only_for_group_member(
+    get_admin, get_user
+):
+    owner = get_admin()
     form = Forms.test_index_restricted_form.get(owner)
     group = Groups.general_forms_view_only.get(owner)
     form.builder.restrict_to_group(group)
@@ -67,9 +66,8 @@ def test_form_index_lists_group_restricted_form_only_for_group_member(get_user):
 
 
 # @template forms/restrictions.html::restrict_access
-@pytest.mark.e2e_group("owner")
-def test_form_admin_only_replaces_groups_until_explicitly_selected_again(get_user):
-    owner = get_user(Users.OWNER)
+def test_form_admin_only_replaces_groups_until_explicitly_selected_again(get_admin):
+    owner = get_admin()
     group = Groups.general_forms_view_only.get(owner)
     form = Form(user=owner)
     form.entity = Entities.FORM.create({

@@ -297,7 +297,7 @@ def _delete_entity(action, _report, user, created, context=None):
     if batch is not None and batch.indices:
         batch.commit()
 
-    if kind == "page":
+    if isinstance(entity, Entities.PAGE):
         categories = list(entity.categories)
         editable_categories = [
             category for category in categories if category.allowed(Action.EDIT, user=user)

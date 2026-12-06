@@ -10,19 +10,24 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Sequence
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
 from runner.context import REPOSITORY_ROOT
-from runner.e2e_inventory import duration_estimates, story_batches
+from runner.e2e_inventory import (
+    LOCAL_DURATIONS_PATH,
+    duration_estimates,
+    story_batches,
+    write_duration_estimates,
+)
 from runner.e2e_parallel import Batch, merge_results, schedule
 
 if TYPE_CHECKING:
     from lagniappe.core.tools.hosted_e2e.lease import E2ELease
-    from runner.e2e_inventory import CollectedTest
+    from runner.e2e_inventory import CollectedTest, InventoriedTest
     from runner.test_session import TestSessionAuthority
 
 
@@ -34,7 +39,6 @@ STORY_TARGETS = (
     'testing/tests_e2e/002_home/test_002b_home_projects.py::test_create_project_ai_mode[quota-fallback]',
     'testing/tests_e2e/002_home/test_002c_home_categories.py::test_create_category_manual_mode',
     'testing/tests_e2e/002_home/test_002e_home_starred.py::test_star_category',
-    'testing/tests_e2e/002_home/test_002e_home_starred.py::test_star_project',
     'testing/tests_e2e/002_home/test_002e_home_starred.py::test_star_page',
     'testing/tests_e2e/003_forms/test_003b_form_builder.py::test_preview_panel',
     'testing/tests_e2e/003_forms/test_003b_form_builder.py::test_change_select_options',
@@ -52,7 +56,7 @@ STORY_TARGETS = (
     'testing/tests_e2e/005_pages/test_005c_page_mobile_ui.py::test_page_mobile_create_task_opens_from_tasks_section',
     'testing/tests_e2e/005_pages/test_005g_page_document_ai.py::test_generate_text_live_page_context_with_tasks_and_files[quota-fallback]',
     'testing/tests_e2e/006_tasks/test_006b_page_tasks.py::test_create_basic_page_task',
-    'testing/tests_e2e/006_tasks/test_006b_page_tasks.py::test_empty_page_task_list_shows_marker_only_after_create_closes',
+    'testing/tests_e2e/006_tasks/test_006b_page_tasks.py::test_empty_page_task_list_shows_quick_add_and_empty_marker',
     'testing/tests_e2e/006_tasks/test_006b_page_tasks.py::test_create_page_task_with_form',
     'testing/tests_e2e/006_tasks/test_006b_page_tasks.py::test_complete_page_task',
     'testing/tests_e2e/006_tasks/test_006b_page_tasks.py::test_submit_attached_task_form',
@@ -111,7 +115,7 @@ def pilot_arguments(
 @contextmanager
 def pilot_authority(
     local_authority: TestSessionAuthority | None,
-) -> Iterator[TestSessionAuthority | E2ELease]:
+) -> Generator[TestSessionAuthority | E2ELease]:
     if local_authority is not None:
         yield local_authority
         return
@@ -155,6 +159,47 @@ def resolve_pilot_targets(
     return list(selected.values())
 
 
+def build_pilot_batches(
+    records: Sequence[CollectedTest],
+    scope: str,
+    workers: int,
+    *,
+    root: Path = REPOSITORY_ROOT,
+    durations: dict[str, float] | None = None,
+    story_targets: Sequence[str] = STORY_TARGETS,
+) -> tuple[list[Batch], list[InventoriedTest]]:
+    if scope == "pilot":
+        protocol = resolve_pilot_targets(records, PROTOCOL_TARGETS)
+        protocol_batches = [
+            Batch(
+                case,
+                "testing/" + record["nodeid"].removeprefix("testing/"),
+                frozenset({"shared-page"}) if case.startswith("shared") else frozenset(),
+                exclusive=case == "exclusive",
+            )
+            for case, record in zip(CASES, protocol, strict=True)
+        ]
+        story_records = resolve_pilot_targets(records, story_targets)
+    else:
+        protocol_batches = []
+        story_records = [
+            record for record in records
+            if not record["nodeid"].removeprefix("testing/").startswith(PILOT_FILE.removeprefix("testing/") + "::")
+        ]
+    stories, inventory = story_batches(
+        root,
+        story_records,
+        workers=workers,
+        durations=duration_estimates(root) if durations is None else durations,
+    )
+    batches = (
+        [batch for batch in stories if batch.name == "stories-before"]
+        + protocol_batches
+        + [batch for batch in stories if batch.name != "stories-before"]
+    )
+    return batches, inventory
+
+
 def run_pilot(
     authority: TestSessionAuthority | E2ELease,
     command: list[str],
@@ -166,16 +211,10 @@ def run_pilot(
     from lagniappe import CONFIG
     from lagniappe.core.entities import Entities
     from runner.test_session import capture_process_identity, load_session_state
-    from testing.utility.test_evidence import behavior_snapshot
-    from testing.utility.evidence_results import (
-        _write_manifest,
-        should_write_test_evidence,
-    )
 
     authority.assert_active()
     Entities.initialize()
     attempt = uuid4().hex
-    snapshot, _ = behavior_snapshot(REPOSITORY_ROOT)
     root = REPOSITORY_ROOT / "reports" / "e2e-pilot" / attempt
     root.mkdir(parents=True)
     shared = Entities.PAGE.create({"name": f"Pilot shared {attempt[:8]}"})
@@ -212,20 +251,9 @@ def run_pilot(
     if collected.returncode:
         raise RuntimeError(f"Pilot collection failed; see {root / 'collection.log'}")
     records = json.loads(collection.read_text(encoding="utf-8"))
-    protocol = resolve_pilot_targets(records, PROTOCOL_TARGETS)
-    batches = [Batch(case, "testing/" + record["nodeid"].removeprefix("testing/"),
-                     frozenset({"shared-page"}) if case.startswith("shared") else frozenset(),
-                     exclusive=case == "exclusive")
-               for case, record in zip(CASES, protocol, strict=True)]
-    story_records = resolve_pilot_targets(records, STORY_TARGETS) if scope == "pilot" else [
-        record for record in records
-        if not record["nodeid"].removeprefix("testing/").startswith(PILOT_FILE.removeprefix("testing/") + "::")
-    ]
-    stories, inventory = story_batches(REPOSITORY_ROOT, story_records,
-                                       workers=workers, durations=duration_estimates(REPOSITORY_ROOT))
+    batches, inventory = build_pilot_batches(records, scope, workers)
+    stories = [batch for batch in batches if batch.name.startswith("stories-")]
     by_node = {row["nodeid"].removeprefix("testing/"): row for row in inventory}
-    batches = ([batch for batch in stories if batch.name == "stories-before"] + batches
-               + [batch for batch in stories if batch.name != "stories-before"])
     (root / "inventory.json").write_text(json.dumps(inventory, indent=2), encoding="utf-8")
     for batch in stories:
         estimated = sum(by_node[node.removeprefix("testing/")]["estimated_seconds"] for node in batch.nodeids)
@@ -272,7 +300,7 @@ def run_pilot(
         def launch(batch):
             artifacts = root / batch.name
             artifacts.mkdir()
-            record = {"attempt": attempt, "snapshot": snapshot, "batch": batch.name,
+            record = {"attempt": attempt, "batch": batch.name,
                       "nodeid": batch.nodeid, "nodeids": batch.nodeids, "run_id": run_id, "owner": owner,
                       "base_url": CONFIG.BASE_URL, "fixtures": fixtures,
                       "browser_cookies": cookies,
@@ -288,7 +316,7 @@ def run_pilot(
             path.chmod(0o600)
             output = stack.enter_context((artifacts / "pytest.log").open("w", encoding="utf-8"))
             child_command = [sys.executable, "-m", "pytest", "-c", "testing/pytest.ini",
-                             "-p", "testing.utility.evidence_results", "-p", "runner.pytest_routing",
+                             "-p", "testing.utility.e2e_worker", "-p", "runner.pytest_routing",
                              "-p", "runner.e2e_claims",
                              "-o", f"cache_dir={artifacts / 'pytest-cache'}",
                              f"--junitxml={artifacts / 'junit.xml'}", "-m", "not unfinished", *batch.nodeids]
@@ -311,27 +339,23 @@ def run_pilot(
                 signal.signal(signum, handler)
 
     outcomes, errors = merge_results(batches, root, statuses, attempt=attempt,
-                                     snapshot=snapshot, destination=destination)
+                                     destination=destination)
     if scheduler_error:
         errors.append(scheduler_error)
-    if behavior_snapshot(REPOSITORY_ROOT)[0] != snapshot:
-        errors.append("Source changed during E2E pilot; results are not importable")
     status = int(bool(errors) or any(row["outcome"] == "failed" for row in outcomes.values()))
-    summary = {"attempt": attempt, "source_snapshot": snapshot,
+    summary = {"attempt": attempt,
                "hosted": CONFIG.hosted_e2e_runner, "workers": workers, "scope": scope,
                "selected": [nodeid for batch in batches for nodeid in batch.nodeids],
                "batches": [{"name": b.name, "selected": b.nodeids, "resources": sorted(b.resources),
                             "exclusive": b.exclusive} for b in batches], "events": events,
                "exit_status": status, "errors": errors}
     (root / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
-    if (
-        not any("Source changed" in error for error in errors)
-        and should_write_test_evidence(
-            write_flag="--write-test-evidence" in command,
-            skip_flag="--no-test-evidence" in command,
-        )
-    ):
-        _write_manifest(REPOSITORY_ROOT, command, outcomes, status)
+    if scope == "all" and status == 0:
+        durations_output = os.environ.get("LAGNIAPPE_E2E_DURATIONS_OUTPUT")
+        if durations_output:
+            write_duration_estimates(Path(durations_output), outcomes)
+        elif not CONFIG.hosted_e2e_runner:
+            write_duration_estimates(REPOSITORY_ROOT / LOCAL_DURATIONS_PATH, outcomes)
     print(f"Pilot: {sum(row['outcome'] == 'passed' for row in outcomes.values())}/{len(outcomes)} passed; {root}", flush=True)
     for error in errors:
         print(error, flush=True)

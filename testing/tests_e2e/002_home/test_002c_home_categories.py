@@ -42,7 +42,7 @@ from testing.elements import (
     Link,
     Modal,
 )
-from testing.utility.network import browser_fetch, expect_successful_response
+from testing.utility.network import expect_successful_response
 from testing.utility.live_ai import submit_live_ai
 
 
@@ -86,21 +86,12 @@ def _create_category(user, home, definition, *, results=None, browser_failures=N
     return new_category_key
 
 
+# @scaffolding testing/elements/containers.py::List.find_item
 @pytest.mark.e2e
-def test_create_category_form(get_admin, get_user):
-    """
-    Verify create category form opens with expected fields.
-
-    Tests:
-        - Form hidden initially, visible after toggle
-        - Name field present
-        - Form selector button visible (for attaching a form definition)
-        - Close button hides form
-
-    Note: Categories have a form selector (Buttons.ASSIGN_FORM) for
-    attaching a Form entity that defines page fields.
-    """
+def test_category_form_modes_and_list_navigation(get_admin, get_user):
+    """Create category form opens, toggles Manual/AI modes, closes, and category list navigates."""
     user = get_admin()
+    category = Categories.test_navigate_to_category.get(user)
     home = user.go(SitePages.HOME)
 
     form = user.locate(home.CREATE_CATEGORY_FORM)
@@ -109,33 +100,10 @@ def test_create_category_form(get_admin, get_user):
     user.locate(home.CREATE_CATEGORY_TOGGLE).click()
     expect(form).to_be_visible()
 
-    expect(form.locator(FormElements.NAME)).to_be_visible()
-    expect(form.get_by_role("button", name="Create Category")).to_be_visible()
-
-    form_button = FormSelect(form).button
-    expect(form_button).to_contain_text("Form")
-
-    form.locator(Buttons.LP_CLOSE).click()
-    expect(form).not_to_be_visible()
-
-
-@pytest.mark.e2e
-def test_category_form_generate_toggle(get_admin, get_user):
-    """
-    Verify manual/AI mode toggle switches form fields.
-
-    Manual mode shows name field.
-    AI mode shows AI description prompt field.
-    """
-    user = get_admin()
-    home = user.go(SitePages.HOME)
-
-    user.locate(home.CREATE_CATEGORY_TOGGLE).click()
-    form = user.locate(home.CREATE_CATEGORY_FORM)
-    expect(form).to_be_visible()
-
     manual_name = form.locator(FormElements.NAME)
     expect(manual_name).to_be_visible()
+    expect(form.get_by_role("button", name="Create Category")).to_be_visible()
+    expect(FormSelect(form).button).to_contain_text("Form")
 
     form.locator(Buttons.AI_MODE).click()
     ai_description = form.locator(FormElements.AI_DESCRIPTION)
@@ -147,29 +115,12 @@ def test_category_form_generate_toggle(get_admin, get_user):
     expect(manual_name).to_be_visible()
     expect(ai_description).not_to_be_visible()
 
+    form.locator(Buttons.LP_CLOSE).click()
+    expect(form).not_to_be_visible()
 
-@pytest.mark.e2e
-def test_retired_initial_prompt_request_cannot_create_category(
-    get_admin, get_user, browser_failures
-):
-    user = get_admin()
-    user.go(SitePages.HOME)
-
-    with browser_failures.expect_http_error(
-        user, status=422, path="/categories/create"
-    ):
-        response = browser_fetch(
-            user,
-            "/categories/create",
-            data={
-                "role": "explain",
-                "generate": "on",
-                "user_description": "A cached Initial Prompt preview request",
-            },
-        )
-
-    assert response["status"] == 422
-    assert response["text"] == "Initial Prompt is no longer available."
+    category_element = home.category_list.find_item(category)
+    Link(category_element).click()
+    expect(user.page).to_have_title(re.compile(category.definition.name))
 
 
 @pytest.mark.e2e
@@ -209,25 +160,6 @@ def test_create_category_ai_mode(get_admin, get_user, results, browser_failures)
     results.record("category", category.entity.db)
 
 
-# @scaffolding testing/elements/containers.py::List.find_item
-@pytest.mark.e2e
-def test_navigate_to_category(get_admin, get_user):
-    """
-    Verify navigation from category list to category index page.
-
-    Framework usage:
-        - home.category_list: Opens list and asserts List.is_loaded
-        - Link helper: Clicks the title link
-    """
-    user = get_admin()
-    category = Categories.test_navigate_to_category.get(user)
-    home = user.go(SitePages.HOME)
-
-    category_element = home.category_list.find_item(category)
-    Link(category_element).click()
-    expect(user.page).to_have_title(re.compile(category.definition.name))
-
-
 @pytest.mark.e2e
 def test_create_category_with_form(get_admin, get_user):
     """
@@ -255,6 +187,7 @@ def test_create_category_with_form(get_admin, get_user):
 # @template categories/index.html::view_header
 # @template menus.html::title
 # @template menus.html::delete
+@pytest.mark.e2e
 def test_delete_category(get_admin, get_user):
     """Deleting a category from its menu deletes pages created in it."""
     user = get_admin()

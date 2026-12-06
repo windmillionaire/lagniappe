@@ -2,7 +2,7 @@
 
 import os
 import tempfile
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 from xml.etree import ElementTree
@@ -24,7 +24,7 @@ def _without_junit(arguments):
 
 
 @contextmanager
-def partition_junit_reports(partitions: PytestPartitions) -> Iterator[PytestPartitions]:
+def partition_junit_reports(partitions: PytestPartitions) -> Generator[PytestPartitions]:
     """Give each process a fresh XML path, then atomically publish their union."""
     if partitions.root_args is None or partitions.mcp_args is None:
         yield partitions

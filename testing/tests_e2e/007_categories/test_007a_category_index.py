@@ -2,7 +2,6 @@ import re
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
-import pytest
 from playwright.sync_api import expect
 
 from lagniappe import CONFIG
@@ -42,7 +41,7 @@ def _open_visibility_panel(user, category):
     toggle = user.locate(category.TABLE_VISIBILITY_TOGGLE)
     expect(toggle).to_be_visible()
     toggle.click()
-    panel = user.locate(category.TABLE_VISIBILITY_PANEL)
+    panel = user.locate("[data-role='columns-popover']")
     expect(panel).to_be_visible()
     return panel
 
@@ -210,14 +209,7 @@ def test_page_creation_requires_name_and_rows_do_not_follow_attached_form(get_ad
 
 
 # @template categories/tools.html::create_page
-@pytest.mark.parametrize(
-    "live_ai_job_quota",
-    [
-        pytest.param(True, id="quota-fallback"),
-    ],
-    indirect=True,
-)
-def test_create_page_autofill_is_deferred(get_admin, get_user, monkeypatch, results, live_ai_job_quota):
+def test_create_page_autofill_is_deferred(get_admin, get_user, monkeypatch, results):
     user = get_admin()
     category = Categories.test_basic_inputs_submission.get(user)
     user.go(category)
@@ -250,7 +242,7 @@ def test_create_page_autofill_is_deferred(get_admin, get_user, monkeypatch, resu
     expect(page_form.locator("[data-role='form-operation']")).to_contain_text("Autofill is running")
 
     job = Entities.fetch_one(payload["operation"], request=Fetch.direct())
-    if CONFIG.hosted_e2e_runner or live_ai_job_quota:
+    if CONFIG.hosted_e2e_runner:
         def verify_submission():
             assert expected_text in job.parameters["user_context"]
             results.record("independent_workspace_verification", {"instruction": job.parameters["user_context"], "expected": expected_text})
@@ -515,17 +507,24 @@ def test_category_index_quick_edit_edits_radio_and_select_cells(get_admin, get_u
 
     patch_path = f"/pages/{page.key}/patch"
 
+    def cell_listbox(cell):
+        combobox = cell.locator("[lp-select] input[role='combobox']")
+        expect(combobox).to_be_visible()
+        expect(combobox).to_have_attribute("aria-controls", re.compile(r".+"))
+        panel_id = combobox.get_attribute("aria-controls")
+        listbox = user.page.locator(f"[role='listbox'][id='{panel_id}']")
+        expect(listbox).to_be_visible()
+        return listbox
+
     # Radio renders as a single-select combobox in edit mode, auto-commits on pick,
     # and clears back to null via the inline clear button.
     radio_cell = row.locator(f"td[data-column='{radio_field}']")
     expect(radio_cell).to_have_attribute("data-editable", "true")
     radio_cell.scroll_into_view_if_needed()
     radio_cell.click()
-    expect(radio_cell.locator("[lp-select] input[role='combobox']")).to_be_visible()
+    listbox = cell_listbox(radio_cell)
     expect(radio_cell.locator("input[type='radio']")).to_have_count(0)
 
-    listbox = user.page.locator("[role='listbox'][data-visible='true']")
-    expect(listbox).to_be_visible()
     with expect_successful_response(user.page, method="PATCH", path=patch_path):
         listbox.locator("[role='option']", has_text="High").click()
     expect(radio_cell).to_have_attribute("data-edit-value", '"high"')
@@ -539,7 +538,7 @@ def test_category_index_quick_edit_edits_radio_and_select_cells(get_admin, get_u
     expect(radio_cell).to_have_attribute("data-edit-value", "null")
 
     radio_cell.click()
-    expect(listbox).to_be_visible()
+    listbox = cell_listbox(radio_cell)
     with expect_successful_response(user.page, method="PATCH", path=patch_path):
         listbox.locator("[role='option']", has_text="Medium").click()
     expect(radio_cell).to_have_attribute("data-edit-value", '"medium"')
@@ -549,13 +548,13 @@ def test_category_index_quick_edit_edits_radio_and_select_cells(get_admin, get_u
     single_cell = row.locator(f"td[data-column='{single_field}']")
     expect(single_cell).to_have_attribute("data-editable", "true")
     single_cell.click()
-    expect(listbox).to_be_visible()
+    cell_listbox(single_cell)
     user.page.keyboard.press("Escape")
     expect(single_cell.locator("[lp-select]")).to_have_count(0)
     expect(single_cell).to_have_attribute("data-edit-value", "null")
 
     single_cell.click()
-    expect(listbox).to_be_visible()
+    listbox = cell_listbox(single_cell)
     with expect_successful_response(user.page, method="PATCH", path=patch_path):
         listbox.locator("[role='option']", has_text="Draft").click()
     expect(single_cell).to_have_attribute("data-edit-value", '"draft"')
@@ -565,7 +564,7 @@ def test_category_index_quick_edit_edits_radio_and_select_cells(get_admin, get_u
     multi_cell = row.locator(f"td[data-column='{multi_field}']")
     expect(multi_cell).to_have_attribute("data-editable", "true")
     multi_cell.click()
-    expect(listbox).to_be_visible()
+    listbox = cell_listbox(multi_cell)
     listbox.locator("[role='option']", has_text="Featured").click()
     expect(listbox).to_be_visible()
     listbox.locator("[role='option']", has_text="New").click()

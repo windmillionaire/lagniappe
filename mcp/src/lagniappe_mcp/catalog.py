@@ -219,7 +219,7 @@ START_RESULT_SCHEMA = {
         },
     },
 }
-ENRICHED_UPLOAD_RESULT_SCHEMA = {
+ENRICHED_UPLOAD_RESULT_SCHEMA: dict[str, object] = {
     **UPLOAD_RESULT_SCHEMA,
     "required": [*UPLOAD_RESULT_SCHEMA["required"], "context"],
     "properties": {

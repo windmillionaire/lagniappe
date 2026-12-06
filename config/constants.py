@@ -670,7 +670,7 @@ REQUIRED_GOOGLE_CLOUD_APIS = {
     "places.googleapis.com": "Places API",
 }
 
-THEME_COLOR = "#005b9a"
+THEME_COLOR = "#000000"
 
 MANIFEST = {
     "background_color": "#FFFFFF",

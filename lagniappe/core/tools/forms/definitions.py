@@ -483,11 +483,13 @@ def rendered_html_fields(
     """Render the selected definition, optionally without reading unrelated fields."""
     if definition is None:
         definition = original_completion(cast("Task", entity))["definition"] if original else definition_for(entity)
-    result = {}
+    result: dict[str, str] = {}
     for field in definition.schema:
         if field.get("type") != "html":
             continue
         field_id = field["id"]
+        if not isinstance(field_id, str):
+            raise ValueError("Static Form HTML requires a text field ID.")
         if only_field_id is not None and field_id != only_field_id:
             continue
         if not definition.content_available:
@@ -495,8 +497,6 @@ def rendered_html_fields(
             continue
         source = definition.source
         assert source is not None
-        if not isinstance(field_id, str):
-            raise ValueError("Static Form HTML requires a text field ID.")
         html = sanitize_form_content_html(source.get_html_field(field_id) or "", source, field_id)
         if definition.immutable:
             for name, asset_definition in source.assets.items():

@@ -11,6 +11,7 @@ import type {
 	SyncView,
 	SyncWidget,
 } from "../types/sync.d.ts";
+import { CoalescingRunner } from "./coalescingRunner.ts";
 import { ENDPOINTS } from "./endpoints.ts";
 import {
 	deleteSyncRecord,
@@ -28,6 +29,11 @@ import { request } from "./request.ts";
 import { waitForAttribute } from "./utilities.ts";
 
 type SyncSendResult = RequestResult<SyncResponse> | null | undefined;
+type QueuedSyncSend = {
+	save: boolean;
+	keepalive: boolean;
+	touchSyncIds: Set<string>;
+};
 
 // The legacy editor factory accepts replay options with no remote state yet.
 const loadReplayWidget = loadHeadlessWidget as (options: {
@@ -50,8 +56,8 @@ export class SyncManager {
 	declare _activating: Set<string>;
 	declare _offlineReplayAttempts: Map<string, number>;
 	declare _registerPromise: Promise<void> | null;
-	declare _sendPromise: Promise<SyncSendResult> | null;
-	declare _queuedSend: (Required<SyncSendOptions> & { save: boolean }) | null;
+	declare _sendRunner: CoalescingRunner<QueuedSyncSend, SyncSendResult>;
+	declare _explicitSendPromise: Promise<SyncSendResult> | null;
 	declare _offlineSnapshot: Map<string, PersistedSyncRecord> | null;
 	declare ready: Promise<this> | Promise<void>;
 	declare _syncSave: () => Promise<SyncSendResult>;
@@ -67,8 +73,24 @@ export class SyncManager {
 		this._activating = new Set();
 		this._offlineReplayAttempts = new Map();
 		this._registerPromise = null;
-		this._sendPromise = null;
-		this._queuedSend = null;
+		this._explicitSendPromise = null;
+		this._sendRunner = new CoalescingRunner<QueuedSyncSend, SyncSendResult>(
+			(item) =>
+				this._sendUpdatesNow(item.save, null, {
+					keepalive: item.keepalive,
+					touchSyncIds: item.touchSyncIds,
+				}),
+			{
+				coalesce: (pending, incoming) => ({
+					save: Boolean(pending.save || incoming.save),
+					keepalive: Boolean(pending.keepalive || incoming.keepalive),
+					touchSyncIds: new Set([
+						...pending.touchSyncIds,
+						...incoming.touchSyncIds,
+					]),
+				}),
+			},
+		);
 		this._offlineSnapshot = null;
 		this.ready = Promise.resolve(this);
 		this._syncSave = () => this.sendUpdates(true);
@@ -94,8 +116,17 @@ export class SyncManager {
 		return Object.fromEntries(entries);
 	}
 
-	_componentVisible(component: SyncComponent | null | undefined) {
-		if (component?.visible !== true) return false;
+	_componentVisible(
+		component:
+			| (SyncComponent & { isVisibleInTree?(): boolean })
+			| null
+			| undefined,
+	) {
+		if (!component) return false;
+		if (typeof component.isVisibleInTree === "function") {
+			return component.isVisibleInTree();
+		}
+		if (component.visible !== true) return false;
 		let ancestor =
 			component.elt?.parentElement?.closest?.<HTMLElement>("[lp-component]");
 		while (ancestor) {
@@ -736,41 +767,32 @@ export class SyncManager {
 		updates: SyncUpdate[] | null = null,
 		options: SyncSendOptions = {},
 	): Promise<SyncSendResult> {
-		if (this._sendPromise) {
-			if (updates) {
-				await this._sendPromise;
-				return this.sendUpdates(save, updates, options);
+		if (updates) {
+			while (this._sendRunner.active || this._explicitSendPromise) {
+				await (this._explicitSendPromise ?? this._sendRunner.active);
 			}
-			this._queuedSend = {
-				save: Boolean(this._queuedSend?.save || save),
-				keepalive: Boolean(this._queuedSend?.keepalive || options.keepalive),
-				touchSyncIds: new Set([
-					...(this._queuedSend?.touchSyncIds ?? []),
-					...(options.touchSyncIds ?? []),
-				]),
-			};
-			return this._sendPromise;
-		}
-		this._sendPromise = (async () => {
-			let response = await this._sendUpdatesNow(save, updates, options);
-			while (this._queuedSend) {
-				const queued = this._queuedSend;
-				this._queuedSend = null;
-				response = await this._sendUpdatesNow(queued.save, null, {
-					keepalive: queued.keepalive,
-					touchSyncIds: queued.touchSyncIds,
-				});
+			const pending = this._sendUpdatesNow(save, updates, options);
+			this._explicitSendPromise = pending;
+			try {
+				return await pending;
+			} finally {
+				if (this._explicitSendPromise === pending) {
+					this._explicitSendPromise = null;
+				}
 			}
-			return response;
-		})();
-		try {
-			return await this._sendPromise;
-		} finally {
-			this._sendPromise = null;
 		}
+		if (this._explicitSendPromise) {
+			await this._explicitSendPromise;
+		}
+		return await this._sendRunner.run({
+			save: Boolean(save),
+			keepalive: Boolean(options.keepalive),
+			touchSyncIds: new Set(options.touchSyncIds ?? []),
+		});
 	}
 
 	destroy() {
+		this._sendRunner.destroy();
 		for (const unsubscribe of this._subscriptions.values()) unsubscribe();
 		this._subscriptions.clear();
 		this._cursors.clear();

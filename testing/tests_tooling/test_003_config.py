@@ -349,7 +349,6 @@ def test_hosted_runtime_projection_preserves_validated_overrides(
         "LAGNIAPPE_HOSTED_E2E_RUNTIME_SERVICE_ACCOUNT_EMAIL": "runner@project-1.iam.gserviceaccount.com",
         "LAGNIAPPE_HOSTED_E2E_VERSION": "e2e-abcdef1234567890",
         "LAGNIAPPE_HOSTED_E2E_SOURCE": "a" * 40,
-        "LAGNIAPPE_HOSTED_E2E_SOURCE_SNAPSHOT": "b" * 64,
         "LAGNIAPPE_HOSTED_E2E_BUILD_ID": "b1234567",
         "LAGNIAPPE_HOSTED_E2E_SERVICE": "e2e",
         "LAGNIAPPE_HOSTED_E2E_CALLER_EMAIL": "runner@project-1.iam.gserviceaccount.com",
@@ -2207,6 +2206,7 @@ def test_manifest_theme_color_and_split_maskable_icons():
     legacy_manifest = {
         "name": "Old",
         "short_name": "Old",
+        "theme_color": "#005b9a",
         "icons": [
             {"src": "/images/logo-192x192.png", "sizes": "192x192", "type": "image/png"},
             {

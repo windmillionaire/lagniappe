@@ -20,6 +20,21 @@ export class SignatureElement extends BaseElement {
 		return this.signatureInput?.value ? this.submission : null;
 	}
 
+	get snapshotValue(): unknown {
+		const file = this.signature?.fileInput?.files?.[0];
+		if (file) {
+			return {
+				pendingFile: {
+					name: file.name,
+					size: file.size,
+					type: file.type,
+					lastModified: file.lastModified,
+				},
+			};
+		}
+		return this.signatureInput?.value ? (this.submission ?? null) : null;
+	}
+
 	changed(value: unknown) {
 		if (areEqual(this.value, value)) return false;
 		return true;
@@ -78,7 +93,7 @@ export class SignatureElement extends BaseElement {
 		);
 		reset.type = "button";
 		reset.className = STYLES.signature.reset;
-		reset.id = "reset-button";
+		reset.dataset.role = "reset-signature";
 		reset.setAttribute("aria-label", "Clear signature");
 		reset.title = "Clear signature";
 
@@ -173,7 +188,7 @@ export class Signature {
 		this.fileInput.accept = "image/png";
 		this.fileInput.style.display = "none";
 
-		this.ctx = this.canvas.getContext("2d", { willReadFrequently: false });
+		this.ctx = this.canvas.getContext("2d", { willReadFrequently: true });
 
 		this.setupCanvas();
 		this.attachEventListeners();

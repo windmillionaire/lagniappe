@@ -29,8 +29,9 @@ async function setupFormWidget(t, { name = "Original", loaded = true } = {}) {
 	const controllers = [];
 	let initialize = async () => {};
 	class FormController {
-		constructor(widget) {
+		constructor(widget, options = {}) {
 			this.widget = widget;
+			this.target = options.target ?? widget.target;
 			this.destroyed = 0;
 			controllers.push(this);
 		}
@@ -87,9 +88,11 @@ test("test_form_replacements_serialize_and_adopt_only_latest_controls", async (t
 	await widget.init();
 	const live = widget.form;
 	let release;
+	widget.afterMount = (mount) => {
+		mount.handles.selector = { target: mount.target };
+	};
 	setInitialize(async (controller) => {
-		controller.widget.selector = { target: controller.widget.target };
-		if (controller.widget.target.dataset.name === "First") {
+		if (controller.target.dataset.name === "First") {
 			await new Promise((resolve) => {
 				release = resolve;
 			});
@@ -100,7 +103,7 @@ test("test_form_replacements_serialize_and_adopt_only_latest_controls", async (t
 	while (!release) await Promise.resolve();
 	assert.equal(widget.target.inert, true);
 	assert.equal(
-		widget.selector,
+		widget._mount.handles.selector,
 		undefined,
 		"Detached initialization mutated the live widget",
 	);
@@ -118,7 +121,7 @@ test("test_form_replacements_serialize_and_adopt_only_latest_controls", async (t
 	assert.equal(live.destroyed, 0);
 	widget.postreconcile();
 	assert.equal(widget.formData.get("name"), "Latest");
-	assert.equal(widget.selector.target, widget.target);
+	assert.equal(widget._mount.handles.selector.target, widget.target);
 	assert.equal(live.destroyed, 1);
 	assert.equal(widget.form.destroyed, 0);
 	assert.equal(widget.target.inert, false);
@@ -259,7 +262,7 @@ test("test_form_discard_and_failure_leave_live_controls_intact", async (t) => {
 	assert.equal(live.destroyed, 0);
 	assert.equal(widget.formData.get("name"), "Original");
 	setInitialize(async (controller) => {
-		controller.widget.target.querySelector("[name='name']").value =
+		controller.target.querySelector("[name='name']").value =
 			"Partially initialized";
 		throw new Error("control initialization failed");
 	});
@@ -532,7 +535,7 @@ test("test_signature_reset_button_is_non_submit_and_destroy_cancels_debounced_sa
 		null,
 	);
 	const edit = document.body.appendChild(element.edit);
-	const resetButton = edit.querySelector("#reset-button");
+	const resetButton = edit.querySelector("[data-role='reset-signature']");
 	assert.equal(resetButton.type, "button");
 	assert.equal(resetButton.getAttribute("aria-label"), "Clear signature");
 

@@ -37,7 +37,13 @@ export class HomeActivityList extends BaseList {
 	}
 
 	init() {
+		this.target.removeEventListener("click", this._click);
 		this.target.addEventListener("click", this._click);
+	}
+
+	onAfterSwap(nextTarget: HTMLElement, prevTarget: HTMLElement) {
+		prevTarget.removeEventListener("click", this._click);
+		nextTarget.addEventListener("click", this._click);
 	}
 
 	async _click(e: Event) {
@@ -211,9 +217,7 @@ export class HomeActivityList extends BaseList {
 		});
 	}
 
-	postreconcile() {
-		const updated = this._updated;
-		super.postreconcile();
+	_syncActivityState() {
 		const isOpen = Boolean(this.visible || this.component.active === this);
 		if (this.itemCount === 0) {
 			this.ensureEmptyState();
@@ -221,15 +225,22 @@ export class HomeActivityList extends BaseList {
 				this.target.dataset.visible = "true";
 			}
 		}
-		if (updated) {
-			this.destroy();
-			this.init();
-		}
 		this.target.setAttribute("loaded", "");
 		this.view.syncNotesIndicator?.({ markSeen: isOpen });
 	}
 
+	onAfterCommitRefresh() {
+		this._syncActivityState();
+	}
+
+	postreconcile() {
+		super.postreconcile();
+		this._syncActivityState();
+	}
+
 	destroy() {
+		if (this._destroyed) return;
 		this.target.removeEventListener("click", this._click);
+		super.destroy();
 	}
 }

@@ -33,11 +33,14 @@ const rawStylesYaml = yaml.load(
 const BOOT_CONNECTIVITY_MODULE = "shared/connectivity.mjs";
 const INTERACTION_FOUNDATION_MODULES = new Set([
 	"generated/endpoints.mjs",
+	"shared/coalescingRunner.mjs",
+	"shared/disposables.mjs",
 	"shared/storage.mjs",
 	"shared/queryLifecycle.mjs",
 	"shared/endpoints.mjs",
 	"shared/errors.mjs",
 	"shared/notificationState.mjs",
+	"shared/popover.mjs",
 	"shared/request.mjs",
 	"shared/transitions.mjs",
 	"shared/utilities.mjs",
@@ -47,9 +50,11 @@ const CORE_FOUNDATION_MODULES = new Set([
 	"elements/nav.mjs",
 	"views/base/component.mjs",
 	"views/base/core.mjs",
+	"views/base/keyedCollection.mjs",
 	"views/base/reconciliation.mjs",
 	"views/base/services.mjs",
 	"views/base/task.mjs",
+	"widgets/base/widget.mjs",
 	"widgets/loader.mjs",
 ]);
 const INDEX_FOUNDATION_MODULES = new Set([
@@ -95,7 +100,7 @@ const DOCUMENT_PACKAGES = new Set([
 	"rope-sequence",
 ]);
 // Form infrastructure, small fields and picker adapters are used together by
-// Page Info and Task forms. Complex fields and upload UI remain lazy.
+// Builder, Page Info, and Task forms. Complex fields and upload UI remain lazy.
 const FORM_MODULES = new Set([
 	"elements/select.mjs",
 	"elements/link.mjs",
@@ -104,14 +109,9 @@ const FORM_MODULES = new Set([
 	"elements/combobox/submitter.mjs",
 	"elements/combobox/facets.mjs",
 	"elements/combobox/select.mjs",
-	"widgets/form.mjs",
 	"forms/controller.mjs",
 	"forms/renderer.mjs",
 	"forms/controls/loader.mjs",
-	"forms/migrationNotice.mjs",
-	"forms/representation.mjs",
-	"forms/reviewBar.mjs",
-	"widgets/base/formWidget.mjs",
 	"elements/loader.mjs",
 	"elements/base/baseElement.mjs",
 	"elements/input.mjs",
@@ -128,6 +128,15 @@ const FEATURE_CHUNK_MODULES = {
 		"generated/styles.mjs",
 		"generated/icons.mjs",
 		"shared/icons.mjs",
+	],
+	"form-widgets": [
+		"widgets/base/formWidget.mjs",
+		"widgets/form.mjs",
+		"forms/migrationNotice.mjs",
+		"forms/representation.mjs",
+		"forms/reviewBar.mjs",
+		"forms/syncState.mjs",
+		"forms/stateSnapshot.mjs",
 	],
 	"form-sections": [
 		"elements/sectionToggle.mjs",
@@ -689,6 +698,7 @@ const PRECACHE_CORE_CHUNKS = new Set([
 	"chunks/watcher.js",
 	"chunks/notifications.js",
 	"chunks/forms.js",
+	"chunks/form-widgets.js",
 	"chunks/form-sections.js",
 	"chunks/form-complex.js",
 	"chunks/submission.js",

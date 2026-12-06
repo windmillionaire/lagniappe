@@ -34,7 +34,7 @@ export class SiteServiceProviders extends SiteSetting {
 			card.target = "_blank";
 			card.rel = "noopener noreferrer";
 			card.className =
-				"group/link flex flex-col gap-1 rounded-lg border border-base-light/50 bg-white px-4 py-3 shadow-sm hover:bg-base-bg transition-colors";
+				"group/link flex flex-col gap-1 rounded-lg border border-base-light/50 bg-surface px-4 py-3 shadow-sm hover:bg-base-bg transition-colors";
 
 			const titleRow = document.createElement("div");
 			titleRow.className = "flex flex-row items-center gap-1";

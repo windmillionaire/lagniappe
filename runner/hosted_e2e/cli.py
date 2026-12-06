@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Sequence
 from pathlib import Path
+from typing import TypedDict
 
 from runner import cloud_checkpoints
 
@@ -13,9 +15,7 @@ from .candidate import create
 from .evidence import (
     _evidence_exit_status,
     format_execute_summary,
-    import_result_directory,
     results,
-    validate_release_evidence,
 )
 from .execution import execute
 from .lifecycle import status, teardown
@@ -26,6 +26,20 @@ from .runtime import (
     HostedE2EError,
     _environment,
 )
+
+
+class _ExecuteOptions(TypedDict, total=False):
+    targets: Sequence[str]
+    download_results: bool
+    experiments: bool | str
+    environment: str
+
+
+class _ResultsOptions(TypedDict, total=False):
+    execution: str | None
+    latest: bool
+    include_report_archive: bool
+    environment: str
 
 
 def run_hosted_e2e_command(arguments: list[str]) -> int:
@@ -79,36 +93,22 @@ def run_hosted_e2e_command(arguments: list[str]) -> int:
         help="Run one test nodeid from any suite; repeat for more. Omit to run all complete suites.",
     )
     execute_parser.add_argument(
-        "--no-import-results",
+        "--no-download-results",
         action="store_true",
-        help="Leave this execution in Cloud Storage without importing it locally.",
+        help="Leave this execution's artifacts in Cloud Storage without downloading them locally.",
     )
     results_parser = commands.add_parser(
-        "results", help="Download and import job artifacts."
+        "results", help="Download hosted job artifacts."
     )
     add_environment_argument(results_parser)
     result_selector = results_parser.add_mutually_exclusive_group()
     result_selector.add_argument("--execution")
     result_selector.add_argument("--latest", action="store_true")
-    results_parser.add_argument("--download-only", action="store_true")
     results_parser.add_argument(
         "--skip-report-archive",
         action="store_true",
-        help="Download manifest, evidence, and JUnit XML without reports.tar.gz.",
+        help="Download manifest, durations, and JUnit XML without reports.tar.gz.",
     )
-    import_parser = commands.add_parser(
-        "import-results",
-        help="Merge an already-downloaded result bundle into local evidence.",
-    )
-    import_parser.add_argument("--directory", required=True, type=Path)
-    import_parser.add_argument("--execution")
-    validate_parser = commands.add_parser(
-        "validate-release-evidence",
-        help="Validate hosted evidence for a release candidate or continuation.",
-    )
-    validate_parser.add_argument("--candidate", required=True)
-    validate_parser.add_argument("--evidence", required=True)
-    validate_parser.add_argument("--base", required=True)
     status_parser = commands.add_parser(
         "status", help="Show local and provider lifecycle state."
     )
@@ -151,9 +151,9 @@ def _dispatch_hosted_command(args: argparse.Namespace) -> int:
             payload = create(**create_options)
             print(f"Hosted E2E version ready: {payload['base_url']}")
         elif args.action == "execute":
-            execute_options = {
+            execute_options: _ExecuteOptions = {
                 "targets": args.targets or (),
-                "import_results": not args.no_import_results,
+                "download_results": not args.no_download_results,
             }
             if args.experiments:
                 execute_options["experiments"] = args.experiments
@@ -166,22 +166,14 @@ def _dispatch_hosted_command(args: argparse.Namespace) -> int:
                 _environment(args.environment).result_root if args.environment != "standard" else None
             )
             print(format_execute_summary(
-                payload, imported=not args.no_import_results,
+                payload, downloaded=not args.no_download_results,
                 environment=args.environment, result_root=result_root,
             ))
             return _evidence_exit_status(payload)
-        elif args.action == "import-results":
-            payload = import_result_directory(
-                args.directory,
-                expected_execution=args.execution,
-            )
-            print(json.dumps(payload, indent=2, sort_keys=True))
-            return 0
         elif args.action == "results":
-            result_options = {
+            result_options: _ResultsOptions = {
                 "execution": args.execution,
                 "latest": args.latest,
-                "merge": not args.download_only,
                 "include_report_archive": not args.skip_report_archive,
             }
             if args.environment != "standard":
@@ -191,14 +183,6 @@ def _dispatch_hosted_command(args: argparse.Namespace) -> int:
             )
             print(json.dumps(payload, indent=2, sort_keys=True))
             return _evidence_exit_status(payload)
-        elif args.action == "validate-release-evidence":
-            payload = validate_release_evidence(
-                args.candidate,
-                args.evidence,
-                base=args.base,
-            )
-            print(json.dumps(payload, indent=2, sort_keys=True))
-            return 0
         elif args.action == "status":
             status_options = {}
             if args.environment != "standard":

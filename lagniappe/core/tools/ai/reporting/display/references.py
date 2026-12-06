@@ -161,9 +161,9 @@ class ProposalReferenceResolver:
         return labels
 
     def file_labels(self) -> dict[object, str]:
-        labels = {}
+        labels: dict[object, str] = {}
         for file in self.entity.input_files or []:
-            label = file.name or file.filename
+            label = file.name or file.filename or ""
             for key in [file.urlsafe_key, file.key, file.name, file.filename]:
                 if key:
                     labels[key] = label

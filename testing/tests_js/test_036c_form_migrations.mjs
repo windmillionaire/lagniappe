@@ -536,12 +536,6 @@ test("test_projected_matching_values_do_not_discard_incompatible_drafts", async 
 	const { EditReconciler } = await esmock.strict(
 		"../../src/script/forms/revisions/reconciler.ts",
 		{
-			"../../src/script/forms/revisions/preview.ts": {
-				loadRevisionPreview: async (_widget, response) => ({
-					revisionSnapshot: () => JSON.stringify(response.submission),
-					destroy() {},
-				}),
-			},
 			"../../src/script/shared/transitions.ts": {
 				withTransition: async (commit) => commit(),
 			},
@@ -590,7 +584,11 @@ test("test_projected_matching_values_do_not_discard_incompatible_drafts", async 
 			widget.component = { active: widget };
 			widget._revisionBaseline = "baseline";
 			widget.revisionSnapshot = () => JSON.stringify(local);
-			widget.revisionCanReset = () => true;
+			widget.canApplyRevision = () => true;
+			widget.extractRemoteSnapshot = (response) =>
+				JSON.stringify(response.submission);
+			widget.projectLocalSnapshot = (_response, projected) =>
+				JSON.stringify(projected.response.submission);
 			widget.captureFormState = () => ({ renderer_submission: local });
 			widget._applyQueuedFields = () => {};
 			widget.prepareRevision = async (result) => () => {
@@ -646,5 +644,335 @@ test("test_projected_matching_values_do_not_discard_incompatible_drafts", async 
 			);
 			assert.equal(marker.dataset.visible, "false", scenario);
 		}
+	}
+});
+
+// @template forms/builder.html::main
+test("test_replacement_choices_and_explanations_match_component_types", async (t) => {
+	createBrowser(t);
+	class IntersectionObserver {
+		observe() {}
+		disconnect() {}
+	}
+	const previousOption = Object.getOwnPropertyDescriptor(globalThis, "Option");
+	Object.defineProperty(globalThis, "Option", {
+		configurable: true,
+		writable: true,
+		value: window.Option,
+	});
+	t.after(() => {
+		if (previousOption)
+			Object.defineProperty(globalThis, "Option", previousOption);
+		else delete globalThis.Option;
+	});
+	for (const host of [globalThis, window]) {
+		Object.defineProperty(host, "IntersectionObserver", {
+			configurable: true,
+			writable: true,
+			value: IntersectionObserver,
+		});
+	}
+	Object.defineProperty(window, "matchMedia", {
+		configurable: true,
+		writable: true,
+		value: () => ({ matches: false }),
+	});
+	const { default: Modify } = await import(
+		"../../src/script/views/builder/conditions/modify.ts"
+	);
+	const conversionCatalog = {
+		version: 2,
+		types: [
+			{
+				value: "text",
+				label: "Text",
+				schema: { type: "input", input: "text" },
+			},
+			{ value: "textarea", label: "Textarea", schema: { type: "textarea" } },
+			{
+				value: "number",
+				label: "Number",
+				schema: { type: "input", input: "number" },
+			},
+			{
+				value: "email",
+				label: "Email",
+				schema: { type: "input", input: "email" },
+			},
+			{ value: "tel", label: "Phone", schema: { type: "input", input: "tel" } },
+			{
+				value: "date",
+				label: "Date",
+				schema: { type: "input", input: "date" },
+			},
+			{
+				value: "time",
+				label: "Time",
+				schema: { type: "input", input: "time" },
+			},
+			{ value: "checkbox", label: "Checkbox", schema: { type: "checkbox" } },
+			{ value: "radio", label: "Radio", schema: { type: "radio" } },
+			{ value: "select", label: "Select", schema: { type: "select" } },
+			{
+				value: "multiple",
+				label: "Multiple select",
+				schema: { type: "select", multiple: true },
+			},
+			{
+				value: "out",
+				label: "External link",
+				schema: { type: "link", location: "out" },
+			},
+			{
+				value: "in",
+				label: "Internal link",
+				schema: { type: "link", location: "in" },
+			},
+			{ value: "bookmark", label: "Bookmark", schema: { type: "bookmark" } },
+			{ value: "location", label: "Location", schema: { type: "location" } },
+			{ value: "table", label: "Table", schema: { type: "table" } },
+			{ value: "todo", label: "Todo list", schema: { type: "todo" } },
+		],
+		rules: {
+			text: {
+				text: "scalar",
+				textarea: "scalar",
+				number: "scalar",
+				email: "scalar",
+				tel: "scalar",
+				date: "scalar",
+				time: "scalar",
+			},
+			textarea: { text: "scalar", textarea: "scalar", table: "ai", todo: "ai" },
+			number: { text: "scalar", textarea: "scalar", number: "scalar" },
+			email: { text: "scalar", textarea: "scalar", email: "scalar" },
+			tel: { text: "scalar", textarea: "scalar", tel: "scalar" },
+			date: { text: "scalar", textarea: "scalar", date: "scalar" },
+			time: { text: "scalar", textarea: "scalar", time: "scalar" },
+			checkbox: { text: "scalar", checkbox: "scalar", radio: "scalar" },
+			radio: {
+				text: "scalar",
+				radio: "scalar",
+				select: "scalar",
+				multiple: "scalar",
+			},
+			select: {
+				text: "scalar",
+				radio: "scalar",
+				select: "scalar",
+				multiple: "scalar",
+			},
+			multiple: {
+				text: "scalar",
+				radio: "scalar",
+				select: "scalar",
+				multiple: "scalar",
+			},
+			out: { text: "scalar", out: "scalar", bookmark: "scalar" },
+			in: { in: "scalar" },
+			bookmark: {
+				text: "scalar",
+				textarea: "scalar",
+				radio: "scalar",
+				select: "scalar",
+				multiple: "scalar",
+				out: "scalar",
+				bookmark: "scalar",
+			},
+			location: { text: "scalar", location: "scalar" },
+			table: { textarea: "text", table: "table", todo: "ai" },
+			todo: { textarea: "text", table: "ai", todo: "scalar" },
+		},
+	};
+	const options = [
+		{ value: "first", label: "First" },
+		{ value: "second", label: "Second" },
+	];
+	const fields = {
+		external: {
+			id: "external",
+			type: "link",
+			location: "out",
+			title: "External link",
+		},
+		internal: {
+			id: "internal",
+			type: "link",
+			location: "in",
+			title: "Internal link",
+		},
+		location: { id: "location", type: "location", title: "Address" },
+		text: { id: "text", type: "textarea", title: "Long text" },
+		radio: { id: "radio", type: "radio", title: "Radio choice", options },
+		select: { id: "select", type: "select", title: "Single choice", options },
+		multiple: {
+			id: "multiple",
+			type: "select",
+			multiple: true,
+			title: "Multiple choices",
+			options,
+		},
+		table: { id: "table", type: "table", title: "Items", columns: [] },
+		todo: { id: "todo", type: "todo", title: "Checklist" },
+		signature: { id: "signature", type: "signature", title: "Sign here" },
+		document: { id: "document", type: "html", title: "Instructions" },
+		status: { id: "status", type: "status", title: "Status" },
+	};
+	const scenarios = {
+		external: [
+			{
+				Text: "Values will be converted to a plain-text url",
+				Bookmark: "Values will not change",
+			},
+			[],
+		],
+		location: [
+			{ Text: "Values will be converted to plain-text addresses" },
+			[],
+		],
+		text: [
+			{ Text: "Values will be converted to text; newlines will be lost" },
+			["Table (requires AI)", "Todo list (requires AI)"],
+		],
+		radio: [
+			{
+				Text: "Values will be converted to the plain-text label of the option selected",
+				Select:
+					"Component will be converted into a Select component with the same options",
+			},
+			[],
+		],
+		select: [
+			{
+				Text: "Values will be converted to the plain-text label of the option selected",
+				Radio:
+					"Component will be converted into a Radio component with the same options",
+			},
+			[],
+		],
+		multiple: [
+			{
+				Text: "Values will be converted to the plain-text label of the option selected",
+				Radio:
+					"Component will be converted into a Radio component with the same options",
+			},
+			[],
+		],
+		table: [
+			{
+				Textarea:
+					"Values will be converted to a table with Markdown formatting",
+			},
+			["Todo list (requires AI)"],
+		],
+		todo: [
+			{
+				Textarea:
+					"Values will be converted to a todo list with Markdown formatting",
+			},
+			["Table (requires AI)"],
+		],
+		internal: [{}, []],
+		signature: [{}, []],
+		document: [{}, []],
+		status: [{}, []],
+	};
+
+	const builderElt = document.createElement("div");
+	builderElt.dataset.formType = "task";
+	builderElt.dataset.aiConversion = "true";
+	document.body.append(builderElt);
+
+	for (const [name, [messages, aiChoices]] of Object.entries(scenarios)) {
+		const schema = fields[name];
+		const element = { schema };
+		const builder = {
+			elt: builderElt,
+			selectedElement: element,
+			conversionCatalog,
+			savedField: () => schema,
+		};
+		const modify = new Modify(builder);
+		const target = modify.target;
+		document.body.append(target);
+		modify.init();
+
+		const messageEntries = Object.entries(messages);
+		if (messageEntries.length === 0 && aiChoices.length === 0) {
+			const notice = target.querySelector(
+				"[data-role='conversion-unavailable']",
+			);
+			assert.ok(notice, `${name}: missing unavailable notice`);
+			assert.equal(
+				notice.textContent,
+				"This component type cannot be converted",
+				name,
+			);
+			assert.equal(notice.dataset.kind, "error", name);
+			assert.equal(
+				target.querySelectorAll("[data-combobox-id]").length,
+				0,
+				name,
+			);
+			assert.ok(!target.textContent.includes("If you replace"), name);
+			const buttons = [...target.querySelectorAll("button")];
+			assert.equal(
+				buttons.filter((button) => button.textContent === "Convert").length,
+				0,
+				name,
+			);
+			const deleteButton = buttons.find(
+				(button) => button.textContent === "Delete",
+			);
+			assert.ok(deleteButton, `${name}: missing Delete button`);
+			assert.equal(deleteButton.disabled, false, name);
+		} else {
+			const combobox = target.querySelector("[data-combobox-id]");
+			assert.ok(combobox, `${name}: missing combobox`);
+			const select = combobox.querySelector("select");
+			assert.ok(select, `${name}: missing native select`);
+			const selectBox = modify.destroyables[0];
+			assert.equal(
+				selectBox.items.length,
+				messageEntries.length + aiChoices.length,
+				name,
+			);
+			for (const label of aiChoices) {
+				const item = selectBox.items.find((choice) => choice.name === label);
+				assert.ok(item, `${name}: missing AI choice ${label}`);
+				assert.equal(
+					item.disabled,
+					false,
+					`${name}: ${label} should be enabled`,
+				);
+			}
+			const description = target.querySelector(
+				"[data-role='conversion-description']",
+			);
+			const convertButton = [...target.querySelectorAll("button")].find(
+				(button) => button.textContent === "Convert",
+			);
+			assert.ok(convertButton, `${name}: missing Convert button`);
+			assert.equal(convertButton.disabled, true, name);
+			assert.ok(description, `${name}: missing conversion description`);
+			assert.equal(description.hidden, true, name);
+			for (const [label, expectedMessage] of messageEntries) {
+				const item = selectBox.items.find((choice) => choice.name === label);
+				assert.ok(item, `${name}: missing choice ${label}`);
+				select.value = item.id;
+				combobox.dispatchEvent(new window.Event("updated"));
+				assert.equal(convertButton.disabled, false, `${name}:${label}`);
+				assert.equal(description.hidden, false, `${name}:${label}`);
+				assert.equal(
+					description.textContent,
+					expectedMessage,
+					`${name}:${label}`,
+				);
+				assert.equal(description.dataset.kind, "success", `${name}:${label}`);
+			}
+		}
+
+		modify.destroy();
+		target.remove();
 	}
 });

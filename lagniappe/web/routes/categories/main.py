@@ -19,6 +19,7 @@ from lagniappe.core import exceptions
 from lagniappe.core.tools import filters
 from lagniappe.core.tools.ai import category as ai_category
 from lagniappe.core.tools.auth.references import SubmittedReferenceResolver
+from lagniappe.core.tools.polling.forms import offline_replay_conflicts
 from lagniappe.core.definitions import (
     AI,
     Action,
@@ -99,6 +100,9 @@ def update(
 ) -> ResponseReturnValue:
     category = kwargs["entity"]
 
+    if offline_replay_conflicts(category, request.form):
+        return responses.category_info_conflict(category)
+
     try:
         category.update(_category_data(request.form, category=category))
     except exceptions.ValidationError as error:
@@ -121,8 +125,9 @@ def patch(
     schema_id = payload.get("schema_id")
     value = payload.get("value")
 
+    data: CategoryData
     if schema_id == "name":
-        data: CategoryData = {
+        data = {
             "name": str(value) if value is not None else "",
             "description": category.description,
             "form": category.form,

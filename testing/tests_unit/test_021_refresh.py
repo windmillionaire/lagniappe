@@ -16,7 +16,6 @@ from lagniappe.core.tools.polling.refresh import (
     resolve_refresh_delta,
 )
 from lagniappe.core.tools.filters import FilterCache
-from lagniappe.core.tools.filters.contract import CompiledFilter
 from testing.utility.test_entities import TestEntities
 from lagniappe.core.tools.cache.add import _redis_details
 
@@ -96,37 +95,46 @@ def test_load_refresh_view_uses_entity_or_site_index_fingerprint():
 
 
 @pytest.mark.unit
-def test_saved_filter_refresh_reauthorizes_unchanged_rows_after_viewer_change(monkeypatch):
-    from lagniappe.core.tools.polling.projections import filter_result_revision
-
-    parent = TestEntities.get("PROJECT", {"hash": "reauthorize-project"})
-    entity = Entities.FILTER(testing=True)
-    entity.parent = parent
-    entity.modified = parent.modified
+def test_task_index_refresh_reauthorizes_unchanged_rows_after_viewer_change(monkeypatch):
     viewer = SimpleNamespace(authorization_fingerprint="before")
-    monkeypatch.setattr("lagniappe.core.tools.polling.refresh._view_entity", lambda _view: entity)
-    monkeypatch.setattr("lagniappe.core.tools.polling.projections.database_utility.site_fingerprint", lambda _path: "tasks")
-    view = {"key": "filter", "fingerprint": filter_result_revision(entity, viewer), "authorization": "before"}
+    view = {
+        "index": "tasks",
+        "fingerprint": "tasks-revision",
+        "authorization": "before",
+    }
     initial = load_refresh_view(view, viewer)
     assert initial.reauthorize is False
-    assert initial.fingerprint == view["fingerprint"]
+    assert initial.fingerprint == "tasks-revision"
+    assert initial.matches(view) is True
+
     viewer.authorization_fingerprint = "after"
     loaded = load_refresh_view(view, viewer)
     assert loaded.reauthorize is True
-    assert loaded.fingerprint != view["fingerprint"]
+    assert loaded.matches(view) is False
 
-    task = _task("Hidden now", "reauthorize-task", parent.modified)
+    task = _task("Hidden now", "reauthorize-task", datetime(2026, 1, 1, tzinfo=UTC))
     task.allowed = lambda _action, user: False
-    collection = RefreshCollection("filtered-task-index", entity, (task,))
-    monkeypatch.setattr("lagniappe.core.tools.polling.refresh._load_cached_details", lambda _hashes: {task.hash: _cached_row(task)})
+    collection = RefreshCollection("task-index", None, (task,))
+    monkeypatch.setattr(
+        "lagniappe.core.tools.polling.refresh._load_cached_details",
+        lambda _hashes: {task.hash: _cached_row(task)},
+    )
     monkeypatch.setattr(Entities, "fetch", lambda *_keys, request: [task])
-    delta = resolve_refresh_delta(collection, [_manifest(task)], viewer,
-                                  reauthorize=loaded.reauthorize)
+    delta = resolve_refresh_delta(
+        collection,
+        [_manifest(task)],
+        viewer,
+        reauthorize=loaded.reauthorize,
+    )
     assert delta.remove == (task.urlsafe_key,)
     assert delta.order == delta.upsert == ()
     task.allowed = lambda _action, user: True
-    delta = resolve_refresh_delta(collection, [_manifest(task)], viewer,
-                                  reauthorize=True)
+    delta = resolve_refresh_delta(
+        collection,
+        [_manifest(task)],
+        viewer,
+        reauthorize=True,
+    )
     assert delta.order == (task.urlsafe_key,)
     assert delta.remove == delta.upsert == ()
 
@@ -355,58 +363,24 @@ def test_filter_cache_query_roots_uses_root_fetch_without_permission_expansion()
 
 
 @pytest.mark.unit
-def test_load_refresh_collection_refreshes_saved_filter_cache_before_root_query():
+def test_load_refresh_collection_rejects_saved_filter_views():
     project = TestEntities.get(
         "PROJECT", {"name": "Refresh Filter Project", "hash": "filter-project"}
-    )
-    task = _task(
-        "Filtered Root",
-        "filtered-root",
-        datetime.now(UTC),
     )
     filter_entity = Entities.FILTER(testing=True)
     filter_entity.db["hash"] = "saved-filter"
     filter_entity.parent = project
-    filter_entity.allowed = lambda *_args, **_kwargs: True
-    filter_entity.related_entities_allowed = lambda *_args, **_kwargs: True
-    compiled = CompiledFilter(
-        definitions=(),
-        contract={"version": 1, "conditions": []},
-        related=(),
-    )
-    filter_entity.compile = lambda _user: compiled
-    filter_cache = SimpleNamespace(
-        update=lambda **_kwargs: None,
-        query_roots=lambda _filter: [task],
-    )
     viewer = _viewer()
 
-    with (
-        patch(
-            "lagniappe.core.tools.polling.refresh._view_entity",
-            return_value=filter_entity,
-        ),
-        patch(
-            "lagniappe.core.tools.polling.refresh.FilterCache",
-            return_value=filter_cache,
-        ) as cache_type,
-        patch.object(filter_cache, "update", wraps=filter_cache.update) as update,
-        patch.object(
-            filter_cache, "query_roots", wraps=filter_cache.query_roots
-        ) as query,
-    ):
-        collection = load_refresh_collection(
+    with patch(
+        "lagniappe.core.tools.polling.refresh._view_entity",
+        return_value=filter_entity,
+    ), pytest.raises(RefreshFallback):
+        load_refresh_collection(
             {"key": "filter-key", "hash": "saved-filter"},
             {"id": "table"},
             viewer,
         )
-
-    cache_type.assert_called_once_with(project, user=viewer)
-    update.assert_called_once_with(queue=False)
-    query.assert_called_once_with(compiled)
-    assert collection == RefreshCollection(
-        "filtered-task-index", filter_entity, (task,)
-    )
 
 
 @pytest.mark.unit

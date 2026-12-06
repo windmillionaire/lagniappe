@@ -137,9 +137,9 @@ These instructions apply to the whole repository unless a more specific
 - Require Python 3.14 for setup, development and deployment. Type public APIs,
   shared interfaces and external data at their boundaries. Use local inference
   for implementation details. Explain rule-specific suppressions at the site.
-- Run `venv/bin/python -m basedpyright --warnings` for the application.
+- Run `venv/bin/python -m ty check` for the application.
   After preparing the locked MCP environment, run the same command with
-  `--project mcp/pyrightconfig.json` for the adapter.
+  `--project mcp` for the adapter.
 - Author frontend modules under `src/script/` as strict, erasable `.ts`
   (explicit relative file extensions on runtime imports, `import type` for
   type-only imports; only `src/script/generated/*.mjs` remain generated JS).
@@ -147,7 +147,7 @@ These instructions apply to the whole repository unless a more specific
   `npm run check`.
 - Check the contracts affected by your changes:
   - `venv/bin/python run.py template-contracts --changed --check` for Jinja and DOM selectors.
-  - `venv/bin/python run.py style-contracts --check` for styles, icons and test evidence.
+  - `venv/bin/python run.py style-contracts --check` for styles, icons, and contract links.
   - `venv/bin/python run.py mutation-contracts --check` for entity mutations.
 
 - Update `documentation/` when changing architecture, commands, invariants,

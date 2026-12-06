@@ -1,6 +1,6 @@
 """Revisioned Redis state for collaborative documents and presence."""
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Generator, Mapping
 from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict, cast
 
 import hashlib
@@ -95,7 +95,7 @@ MAX_TRANSACTION_ATTEMPTS = 8
 
 
 @contextmanager
-def document_write_lock(sync_id: str) -> Iterator[bool]:
+def document_write_lock(sync_id: str) -> Generator[bool]:
     """Serialize checkpoint preparation; yield whether the lock was uncontended."""
     lock = cache.redis.lock(
         f"{Sync.DOCUMENTS.key(sync_id)}:write",
@@ -119,8 +119,8 @@ def document_write_lock(sync_id: str) -> Iterator[bool]:
 def _resolve_seed(
     seed: DocumentSeed | Callable[[], DocumentSeed],
 ) -> Callable[[], DocumentSeed]:
-    if not callable(seed):
-        resolved = seed
+    if isinstance(seed, Mapping):
+        resolved = cast(DocumentSeed, seed)
         return lambda: resolved
     loaded: list[DocumentSeed] = []
 
@@ -281,9 +281,8 @@ def _read_document_state(
 
     # Load durable assets outside WATCH, once even if initialization retries.
     # _mutate rechecks Redis so a concurrent generation wins over this seed.
-    if callable(seed):
-        seed = seed()
-    state, _result = _mutate(sync_id, seed, lambda current: None)
+    resolved_seed = seed if isinstance(seed, Mapping) else seed()
+    state, _result = _mutate(sync_id, resolved_seed, lambda current: None)
     return state
 
 
@@ -354,7 +353,7 @@ def _poll_state_and_presence(
     if state is None:
         # Load durable assets outside WATCH, once even if initialization retries.
         # _mutate rechecks Redis so a concurrent generation wins over this seed.
-        resolved_seed = seed() if callable(seed) else seed
+        resolved_seed = seed if isinstance(seed, Mapping) else seed()
         state, _result = _mutate(sync_id, resolved_seed, lambda current: None)
 
     users, digest = _finalize_presence(client_id, self_payload, results[-1])

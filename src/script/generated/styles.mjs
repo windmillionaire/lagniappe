@@ -2,20 +2,20 @@
 const STYLES = {
   "attributes": {
     "container": "flex flex-row items-center gap-2 flex-wrap",
-    "button": "font-semibold pl-2 pr-3 py-2 flex items-center rounded-md gap-1 border text-base-dark bg-white border-base-light/50",
+    "button": "font-semibold pl-2 pr-3 py-2 flex items-center rounded-md gap-1 border text-base-dark bg-surface border-base-light/50",
     "icon": "text-kind-default",
     "iconStack": "grid shrink-0",
-    "form": "font-semibold pl-2 pr-3 py-2 flex items-center rounded-md gap-1 outline outline-form-light/70 bg-form-bg/70 text-form-default hover:bg-white hover:outline-form-default focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-form-default data-[selected=false]:opacity-50 data-[selected=true]:bg-white data-[selected=true]:outline-2 data-[selected=true]:outline-form-default"
+    "form": "font-semibold pl-2 pr-3 py-2 flex items-center rounded-md gap-1 outline outline-form-light/70 bg-form-bg/70 text-form-default hover:bg-surface-raised hover:outline-form-default focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-form-default data-[selected=false]:opacity-50 data-[selected=true]:bg-surface-raised data-[selected=true]:outline-2 data-[selected=true]:outline-form-default"
   },
   "badge": {
-    "builder": "ring-kind-light inline-flex items-center gap-1.5 rounded-md bg-white py-1 pr-2.5 pl-2 text-sm/6 font-medium whitespace-nowrap text-base-default ring ring-inset sm:text-xs/5",
-    "default": "lp-badge ring-kind-light inline-flex min-w-0 max-w-full items-center gap-1 overflow-hidden rounded-md bg-white py-1 pl-2 pr-2.5 text-sm/6 font-medium whitespace-nowrap text-kind-default ring ring-inset",
+    "builder": "ring-kind-light inline-flex items-center gap-1.5 rounded-md bg-surface py-1 pr-2.5 pl-2 text-sm/6 font-medium whitespace-nowrap text-base-default ring ring-inset sm:text-xs/5",
+    "default": "lp-badge ring-kind-light inline-flex min-w-0 max-w-full items-center gap-1 overflow-hidden rounded-md bg-surface py-1 pl-2 pr-2.5 text-sm/6 font-medium whitespace-nowrap text-kind-default ring ring-inset",
     "icon": "icon-base text-kind-default"
   },
   "builder": {
     "view": "group/builder mx-auto hidden max-w-7xl flex-col gap-6 px-4 sm:px-0 lg:flex",
     "workspace": "flex flex-row justify-center gap-8",
-    "component": "text-base flex cursor-move flex-row items-center gap-2.5 rounded-md bg-form-bg px-3 py-1 font-semibold text-base-dark shadow-sm outline-2 outline-form-default hover:bg-form-light hover:outline-form-dark",
+    "component": "text-base flex cursor-move flex-row items-center gap-2.5 rounded-md bg-form-bg px-3 py-1 font-semibold text-base-dark shadow-sm outline outline-form-default hover:bg-form-light/50 hover:outline-2 hover:outline-form-dark",
     "header": {
       "model": "flex flex-row items-center justify-between gap-4 pb-4 border-b border-base-light/50 text-base-dark",
       "controls": "builder-header-controls flex shrink-0 flex-row items-center gap-2.5",
@@ -30,19 +30,19 @@ const STYLES = {
     "name": "border-b border-dashed focus:outline-none w-80 max-w-full bg-transparent border-base-medium focus:border-form-default",
     "switch": {
       "label": "builder-preview-label inline-flex shrink-0 cursor-pointer items-center gap-2 text-sm font-semibold text-base-default select-none",
-      "container": "relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-form-light bg-form-bg transition-colors ease-in-out focus:outline-none hover:border-form-dark focus-visible:border-form-dark focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-form-dark data-[active=true]:border-form-default data-[active=true]:bg-form-default",
+      "container": "relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-form-light bg-form-bg transition-colors ease-in-out focus:outline-none hover:border-form-dark focus-visible:border-form-dark focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-form-dark data-[active=true]:border-form-solid data-[active=true]:bg-form-solid",
       "toggle": "pointer-events-none h-5 w-5 transform rounded-full bg-white shadow-sm transition duration-200 ease-in-out grid place-items-center group-data-[active=true]/toggle:translate-x-5"
     },
     "model": "form-element rounded-md bg-base-bg p-2 text-sm data-[selected=true]:outline-2 data-[selected=true]:outline-kind-default",
-    "generate": "flex grow flex-row items-center gap-3 rounded-md bg-kind-bg px-3 py-1.5 text-base font-semibold text-base-dark shadow-sm outline-2 outline-kind-default hover:bg-kind-light hover:outline-kind-dark",
+    "generate": "flex grow flex-row items-center gap-3 rounded-md bg-kind-bg px-3 py-1.5 text-base font-semibold text-base-dark shadow-sm outline outline-kind-default hover:bg-kind-light/50 hover:outline-2 hover:outline-kind-dark",
     "sections": {
       "side": "p-1 basis-1/4 lg:sticky lg:top-20 self-start max-h-[calc(100vh-6rem)] overflow-y-auto group-data-[expanded=true]/builder:hidden",
-      "main": "basis-1/2 justify-self-center group-data-[expanded=true]/builder:basis-2/3"
+      "main": "p-1 basis-1/2 justify-self-center group-data-[expanded=true]/builder:basis-2/3"
     },
     "settings": {
       "item": "group flex flex-row items-center justify-between gap-2",
-      "open": "min-w-0 flex-1 cursor-pointer rounded-md border border-form-light bg-white px-2 py-1 text-left shadow-2xs sm:text-sm transition-colors duration-100 hover:bg-white hover:outline-2 hover:outline-form-default focus-visible:bg-white focus-visible:outline-2 focus-visible:outline-form-default focus-visible:outline-offset-0",
-      "section": "flex flex-col gap-1.5 sm:text-sm p-2.5 rounded-md outline-2 bg-form-bg outline-form-default",
+      "open": "min-w-0 flex-1 cursor-pointer rounded-md border border-form-light bg-surface px-2 py-1 text-left shadow-2xs sm:text-sm transition-colors duration-100 hover:bg-surface-raised hover:outline-2 hover:outline-form-default focus-visible:bg-surface-raised focus-visible:outline-2 focus-visible:outline-form-default focus-visible:outline-offset-0",
+      "section": "flex flex-col gap-1.5 sm:text-sm p-2.5 rounded-md outline bg-form-bg outline-form-default",
       "title": "sm:text-sm font-semibold flex justify-between items-center text-base-dark",
       "toggle": {
         "container": "action-icon-button size-5 transition-colors duration-100 disabled:pointer-events-none disabled:opacity-50",
@@ -51,18 +51,18 @@ const STYLES = {
     }
   },
   "button": {
-    "submit": "grid w-full grow place-items-center rounded-md bg-kind-default px-3 py-1.5 text-base font-semibold text-white shadow-sm action-button",
-    "secondary": "grid w-full grow place-items-center rounded-md bg-white px-3 py-1.5 text-base font-semibold text-kind-default shadow-xs action-button-secondary",
-    "autofill": "inline-flex min-h-11 w-11 shrink-0 items-center justify-center rounded-md bg-white px-0 py-1.5 text-base font-semibold text-kind-default shadow-xs sm:min-h-0 sm:w-full sm:grow sm:basis-1/2 sm:px-3 action-button-secondary",
+    "submit": "grid w-full grow place-items-center rounded-md bg-kind-solid px-3 py-1.5 text-base font-semibold text-white shadow-sm action-button",
+    "secondary": "grid w-full grow place-items-center rounded-md bg-surface px-3 py-1.5 text-base font-semibold text-kind-default shadow-xs action-button-secondary",
+    "autofill": "inline-flex min-h-11 w-11 shrink-0 items-center justify-center rounded-md bg-surface px-0 py-1.5 text-base font-semibold text-kind-default shadow-xs sm:min-h-0 sm:w-full sm:grow sm:basis-1/2 sm:px-3 action-button-secondary",
     "actionRow": "flex flex-row gap-2 sm:gap-3",
-    "close": "ml-2 shrink-0 min-h-9 text-center text-sm sm:text-base rounded-md px-3 py-1 font-semibold border border-base-light bg-white text-base-dark shadow-xs transition-colors hover:bg-base-bg hover:border-base-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-medium",
+    "close": "ml-2 shrink-0 min-h-9 text-center text-sm sm:text-base rounded-md px-3 py-1 font-semibold border border-base-light bg-surface text-base-dark shadow-xs transition-colors hover:bg-base-bg hover:border-base-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-base-medium",
     "group": "flex flex-col sm:flex-row gap-3",
     "cancel": "ml-auto grid size-6 translate-x-1 place-items-center rounded-md text-delete-default hover:outline-2 hover:outline-delete-default focus-visible:outline-2 focus-visible:outline-delete-default hover:bg-delete-bg focus-visible:bg-delete-bg transition-colors duration-100"
   },
   "card": {
-    "secondary": "group w-full border-base-light/50 bg-white sm:block sm:basis-1/3 sm:rounded-lg sm:border sm:shadow-sm shrink-0",
+    "secondary": "group w-full border-base-light/50 bg-surface sm:block sm:basis-1/3 sm:rounded-lg sm:border sm:shadow-sm shrink-0",
     "image": "group w-full sm:block sm:basis-1/3 sm:rounded-lg shrink-0",
-    "primary": "max-w-full w-full min-w-0 grow-0 border-base-light/50 bg-white sm:rounded-lg sm:border sm:shadow-sm"
+    "primary": "max-w-full w-full min-w-0 grow-0 border-base-light/50 bg-surface sm:rounded-lg sm:border sm:shadow-sm"
   },
   "checkbox": {
     "container": "grid size-5 shrink-0 place-items-center",
@@ -80,14 +80,14 @@ const STYLES = {
     "chevron": "shrink-0 text-base-medium transition-transform duration-150 motion-reduce:transition-none group-open:rotate-180"
   },
   "dropdown": {
-    "menu": "absolute z-101 flex min-w-37.5 flex-col gap-1 rounded-md bg-white p-1 shadow-lg outline outline-base-light/50",
+    "menu": "lp-popover-panel lp-popover-menu min-w-37.5 flex-col gap-1 rounded-md bg-surface p-1 shadow-lg outline outline-base-light/50",
     "icon": "dropdown-option-icon",
     "option": {
       "action": "dropdown-option dropdown-option-action cursor-default",
       "flow": "dropdown-option dropdown-option-flow cursor-default",
       "multiple": "dropdown-option-multiple"
     },
-    "panel": "p-1 scrollbar-thin scrollbar-thumb-base-light scrollbar-track-transparent absolute z-50 hidden max-h-96 min-w-64 overflow-y-auto rounded-md bg-white shadow-lg outline outline-base-light/50",
+    "panel": "lp-popover-panel p-1 scrollbar-thin scrollbar-thumb-base-light scrollbar-track-transparent max-h-96 min-w-64 overflow-y-auto rounded-md bg-surface shadow-lg outline outline-base-light/50",
     "empty": "px-3 py-2 text-sm italic text-base-medium",
     "emptyWithAction": "mt-1 border-t border-base-light/50 px-3 pt-2.5 pb-1.5 text-sm italic text-base-medium",
     "history": "text-left px-3 py-1.5 rounded-sm hover:bg-base-bg w-full",
@@ -109,14 +109,14 @@ const STYLES = {
       },
       "divider": "mx-1 hidden h-6 w-px bg-base-light/50 md:block md:first:hidden md:last:hidden",
       "section": "flex flex-row flex-wrap items-center gap-1.5 sm:gap-2",
-      "saveStatus": "pointer-events-none absolute top-[calc(100%+0.375rem)] right-3 z-10 inline-flex items-center rounded-md border border-base-light/60 bg-white/90 px-2 py-0.5 text-xs font-medium text-base-medium shadow-2xs backdrop-blur-xs whitespace-nowrap",
-      "tool": "grid size-8 place-items-center rounded-md bg-white outline outline-base-light/50 shadow-sm",
-      "menu": "flex min-h-8 w-fit flex-row items-center gap-0.5 sm:gap-1 rounded-md bg-white outline outline-base-light/50 px-1.5 sm:px-2 py-1 text-center text-base font-semibold shadow-sm",
+      "saveStatus": "pointer-events-none absolute top-[calc(100%+0.375rem)] right-3 z-10 inline-flex items-center rounded-md border border-base-light/60 bg-surface/90 px-2 py-0.5 text-xs font-medium text-base-medium shadow-2xs backdrop-blur-xs whitespace-nowrap",
+      "tool": "grid size-8 place-items-center rounded-md bg-surface outline outline-base-light/50 shadow-sm",
+      "menu": "flex min-h-8 w-fit flex-row items-center gap-0.5 sm:gap-1 rounded-md bg-surface outline outline-base-light/50 px-1.5 sm:px-2 py-1 text-center text-base font-semibold shadow-sm",
       "optionHeader": "text-lg font-bold pt-2 text-kind-default pb-1",
       "markdownPrompt": "mt-4 hidden flex-col gap-2 rounded-md border border-file-light bg-file-bg p-4 data-[active=true]:flex",
       "markdownPromptMessage": "text-sm text-base-default",
       "markdownPromptActions": "flex flex-col gap-2 sm:flex-row",
-      "markdownPromptKeep": "grid w-full grow place-items-center rounded-md border border-base-light bg-white px-3 py-1.5 text-base font-semibold text-base-dark shadow-sm hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-kind-default",
+      "markdownPromptKeep": "grid w-full grow place-items-center rounded-md border border-base-light bg-surface px-3 py-1.5 text-base font-semibold text-base-dark shadow-sm hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-kind-default",
       "markdownPromptStatus": "empty:hidden text-sm font-semibold text-delete-default",
       "tools": "flex flex-row flex-wrap items-center gap-2 sm:gap-3",
       "imageSettings": "group mt-4 hidden flex-row flex-wrap items-center gap-2 group-data-[open-form='setImage']/toolbar:flex",
@@ -134,7 +134,7 @@ const STYLES = {
     "name": {
       "wrapper": "min-w-0",
       "parent": "inline-block max-w-full overflow-hidden text-ellipsis align-bottom whitespace-nowrap",
-      "separator": "mx-1 text-base-medium",
+      "separator": "mx-2 text-base-medium",
       "anchor": "min-w-0"
     }
   },
@@ -142,7 +142,7 @@ const STYLES = {
   "form": {
     "default": "group/form flex flex-col gap-6 border-t border-base-light/50 bg-kind-bg px-4 py-4 sm:rounded-b-lg sm:px-6 sm:py-5",
     "tools": "group/form flex flex-col gap-6",
-    "login": "max-w-md mx-auto mt-8 p-6 rounded-lg border shadow-sm bg-white border-slate-300",
+    "login": "max-w-md mx-auto mt-8 p-6 rounded-lg border shadow-sm bg-surface border-base-light/60",
     "submit": {
       "group": "flex flex-col gap-2",
       "buttons": "flex flex-row justify-between gap-2"
@@ -156,13 +156,13 @@ const STYLES = {
       "title": "text-lg font-semibold text-kind-default flex flex-row items-center gap-2",
       "controls": "header-controls flex flex-row items-center gap-1"
     },
-    "icon": "form-field-action inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-kind-default transition-colors hover:bg-black/5 hover:text-kind-dark focus-visible:bg-white/80 focus-visible:text-kind-dark focus-visible:outline-2 focus-visible:outline-kind-default disabled:pointer-events-none disabled:opacity-50 cursor-pointer",
+    "icon": "form-field-action inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-kind-default transition-colors hover:bg-base-bg hover:text-kind-dark focus-visible:bg-surface-raised/80 focus-visible:text-kind-dark focus-visible:outline-2 focus-visible:outline-kind-default disabled:pointer-events-none disabled:opacity-50 cursor-pointer",
     "linkLabel": "form-link-label",
     "restriction": "flex flex-row items-center gap-2 px-3 py-2 justify-between",
     "table": {
       "body": "divide-y-kind-bg w-full border-t border-base-light",
       "container": "max-w-full flex flex-col gap-2 min-w-0",
-      "table": "w-max min-w-full table-auto border-collapse bg-white sm:text-sm",
+      "table": "w-max min-w-full table-auto border-collapse bg-surface sm:text-sm",
       "form": "table-container rounded-md p-4 flex flex-col gap-6 bg-base-bg",
       "cell": {
         "th": "w-72 min-w-48 max-w-88 p-3 text-left font-medium whitespace-nowrap",
@@ -181,7 +181,7 @@ const STYLES = {
     "todo": {
       "container": "max-w-full flex min-w-0 flex-col gap-2",
       "list": "flex min-w-0 flex-col gap-1",
-      "row": "flex min-h-8 min-w-0 items-center gap-2 rounded-md bg-white/60 px-2 py-1 sm:text-sm",
+      "row": "flex min-h-8 min-w-0 items-center gap-2 rounded-md bg-surface/80 px-2 py-1 sm:text-sm",
       "text": "min-w-0 flex-1 text-left text-base-dark [overflow-wrap:anywhere]",
       "completeText": "text-base-dark",
       "inlineInput": "min-w-0 flex-1 border-b border-dashed border-base-medium bg-transparent px-1 py-0.5 text-base-dark focus:border-kind-default focus:outline-none",
@@ -189,8 +189,8 @@ const STYLES = {
     },
     "elementLabel": "flex flex-col gap-1 font-semibold sm:text-sm text-base-dark",
     "submission": {
-      "default": "submission-outline flex min-h-10 min-w-0 w-full flex-row items-center justify-start rounded-md bg-white/60 px-3 py-1.25 font-medium shadow-xs sm:text-sm [overflow-wrap:anywhere]",
-      "grows": "submission-outline min-w-0 w-full rounded-md bg-white/60 px-3 py-2.5 font-medium shadow-xs sm:text-sm [overflow-wrap:anywhere]",
+      "default": "submission-outline flex min-h-10 min-w-0 w-full flex-row items-center justify-start rounded-md bg-surface/80 px-3 py-1.25 font-medium shadow-xs sm:text-sm [overflow-wrap:anywhere]",
+      "grows": "submission-outline min-w-0 w-full rounded-md bg-surface/80 px-3 py-2.5 font-medium shadow-xs sm:text-sm [overflow-wrap:anywhere]",
       "chip": "inline-flex items-center rounded-md bg-kind-bg px-2.5 py-0.5 sm:text-sm font-medium text-kind-dark"
     }
   },
@@ -202,21 +202,21 @@ const STYLES = {
       "item": "flex flex-row items-start justify-between gap-2 px-3 py-2 text-base font-semibold hover:bg-kind-bg group/item",
       "directory": "flex flex-row items-center gap-2 px-3 py-2 text-base font-semibold hover:bg-kind-bg group/item",
       "directoryAction": "flex w-full cursor-pointer flex-row items-center gap-2 text-left font-semibold text-kind-default focus-visible:outline-none",
-      "list": "bg-white rounded-md outline-2 outline-kind-default",
+      "list": "bg-surface rounded-md outline-2 outline-kind-default",
       "title": "min-w-0 flex-1 break-words [overflow-wrap:anywhere]",
       "actions": "flex shrink-0 flex-row items-center gap-1 max-sm:-my-0.5"
     },
     "column": "flex flex-col gap-4 sm:gap-6 lg:gap-8",
     "count": "font-bold ml-auto text-kind-default",
     "loading": "ml-auto hidden items-center justify-center text-kind-default group-data-[loading=true]/list-toggle:flex",
-    "create": "grid w-fit place-items-center flex-row items-center gap-2 rounded-md bg-white hover:bg-kind-bg px-3 py-1.5 font-semibold text-base-dark shadow-sm outline focus-visible:outline-kind-default hover:outline-kind-default outline-base-light/50 hover:outline-2 focus-visible:outline-2",
+    "create": "grid w-fit place-items-center flex-row items-center gap-2 rounded-md bg-surface hover:bg-kind-bg px-3 py-1.5 font-semibold text-base-dark shadow-sm outline focus-visible:outline-kind-default hover:outline-kind-default outline-base-light/50 hover:outline-2 focus-visible:outline-2",
     "component": "flex flex-col gap-4 group",
     "form": "home-form group/form flex flex-col gap-5 rounded-md bg-kind-bg p-3 sm:p-4 border-2 border-kind-light",
-    "generate": "home-generate-button flex w-full min-w-0 flex-row items-center justify-center gap-2 rounded-md bg-white p-2 px-3 font-semibold text-kind-default shadow-sm sm:grow data-[active=true]:bg-kind-light data-[active=true]:text-kind-dark",
+    "generate": "home-generate-button flex w-full min-w-0 flex-row items-center justify-center gap-2 rounded-md bg-surface p-2 px-3 font-semibold text-kind-default shadow-sm sm:grow data-[active=true]:bg-kind-solid data-[active=true]:text-white",
     "reportFilterSeg": "lp-report-seg",
     "reportFilter": "lp-report-seg-option",
     "reportFilterInput": "lp-report-sr-input",
-    "reportList": "rounded-md bg-white border border-base-light/60 text-base-dark",
+    "reportList": "rounded-md bg-surface border border-base-light/60 text-base-dark",
     "reportClear": "flex w-full items-center gap-2 rounded-t-md border-b border-base-light/50 bg-base-bg px-3 py-2 text-left text-sm font-semibold text-delete-default hover:bg-delete-bg focus-visible:outline-2 focus-visible:outline-delete-default",
     "ingress": {
       "details": "flex flex-col gap-1 text-sm px-3 pb-2",
@@ -227,9 +227,9 @@ const STYLES = {
       "button": "grow py-2 text-center hover:bg-kind-bg text-kind-default hover:text-kind-dark"
     },
     "section": "border-b border-base-light/50 flex flex-col gap-4 p-4 bg-base-bg sm:rounded-md sm:border sm:shadow-sm",
-    "toggle": "flex w-full flex-row items-center gap-2 rounded-md bg-white hover:bg-kind-bg px-2.5 py-1.5 font-semibold text-base-dark shadow-sm outline focus-visible:outline-kind-default hover:outline-kind-default outline-base-light/50 hover:outline-2 focus-visible:outline-2 group/toggle",
+    "toggle": "flex w-full flex-row items-center gap-2 rounded-md bg-surface hover:bg-kind-bg px-2.5 py-1.5 font-semibold text-base-dark shadow-sm outline focus-visible:outline-kind-default hover:outline-kind-default outline-base-light/50 hover:outline-2 focus-visible:outline-2 group/toggle",
     "toggleLabel": "flex min-w-0 flex-1 items-center gap-2 text-left",
-    "listToggle": "flex w-full flex-row items-center gap-2 rounded-md bg-white hover:bg-kind-bg px-2.5 py-1.5 font-semibold text-base-dark shadow-sm outline focus-visible:outline-kind-default hover:outline-kind-default outline-base-light/50 hover:outline-2 focus-visible:outline-2 group/list-toggle group/toggle",
+    "listToggle": "flex w-full flex-row items-center gap-2 rounded-md bg-surface hover:bg-kind-bg px-2.5 py-1.5 font-semibold text-base-dark shadow-sm outline focus-visible:outline-kind-default hover:outline-kind-default outline-base-light/50 hover:outline-2 focus-visible:outline-2 group/list-toggle group/toggle",
     "expandIndicator": "shrink-0 text-base-medium transition-transform duration-150 motion-reduce:transition-none group-aria-expanded/toggle:rotate-180",
     "linkIndicator": "shrink-0 text-base-medium",
     "taskFeedback": "flex flex-wrap sm:flex-nowrap items-center gap-2 rounded-md border border-kind-light bg-kind-bg px-3 py-2 text-sm text-base-dark",
@@ -244,8 +244,8 @@ const STYLES = {
       "page": "group/form flex w-full flex-col gap-5 rounded-md bg-note-bg p-4 outline-2 outline-note-default shadow-sm sm:p-5"
     },
     "textarea": {
-      "home": "min-h-24 resize-y bg-white/80",
-      "page": "min-h-36 resize-y bg-white/80"
+      "home": "min-h-24 resize-y bg-surface/80",
+      "page": "min-h-36 resize-y bg-surface/80"
     },
     "list": {
       "home": "flex flex-col gap-3",
@@ -262,7 +262,7 @@ const STYLES = {
       "page": "max-h-96 w-auto max-w-full rounded-md object-contain"
     },
     "meta": "flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-normal text-base-medium",
-    "discard": "grid size-7 shrink-0 place-items-center rounded-md text-base-medium hover:bg-white hover:text-delete-default focus-visible:outline-2 focus-visible:outline-delete-default",
+    "discard": "grid size-7 shrink-0 place-items-center rounded-md text-base-medium hover:bg-surface-raised hover:text-delete-default focus-visible:outline-2 focus-visible:outline-delete-default",
     "empty": "rounded-sm border border-dashed border-note-light/80 bg-note-bg/40 px-4 py-3 text-sm italic text-base-medium"
   },
   "icon": {
@@ -280,17 +280,17 @@ const STYLES = {
       "controls": "rounded-md border border-kind-light bg-kind-bg p-3 text-base flex flex-col font-semibold mt-4",
       "header": "flex flex-row items-center justify-between gap-3 border-b border-base-light/40 pb-2 mb-0.5 text-xs font-semibold uppercase tracking-wide text-base-medium",
       "row": "flex flex-row items-center justify-between gap-3 py-1.5 group/form",
-      "status": "inline-flex items-center rounded-md border border-kind-light bg-white/90 px-2 py-0.5 text-xs font-medium text-kind-dark",
+      "status": "inline-flex items-center rounded-md border border-kind-light bg-surface/90 px-2 py-0.5 text-xs font-medium text-kind-dark",
       "unchecked": "text-base-medium invisible group-data-[active=false]/toggle:visible"
     },
     "tools": {
       "dropdown": {
-        "toggle": "rounded-md px-2 py-1.5 font-semibold text-kind-default hover:bg-kind-light hover:text-kind-dark text-right",
+        "toggle": "rounded-md px-2 py-1.5 font-semibold text-kind-default hover:bg-surface-raised hover:text-kind-dark text-right",
         "panel": "outline-kind-light absolute z-101 flex min-w-37.5 flex-col gap-1 rounded-md outline-2 bg-kind-bg p-1 shadow-lg"
       },
       "selector": {
         "container": "flex flex-row flex-wrap items-center gap-4",
-        "show": "flex flex-row items-center gap-1 rounded-md bg-white px-3 py-2 font-semibold text-kind-default hover:bg-kind-light hover:text-kind-dark loader"
+        "show": "flex flex-row items-center gap-1 rounded-md bg-surface px-3 py-2 font-semibold text-kind-default hover:bg-kind-bg hover:text-kind-dark loader"
       }
     }
   },
@@ -304,19 +304,19 @@ const STYLES = {
   "layout": {
     "contentView": "mx-auto max-w-7xl px-4 sm:px-0",
     "view": {
-      "header": "pt-4 lg:pt-6 bg-white sm:border-none px-4 sm:px-0",
+      "header": "pt-4 lg:pt-6 bg-canvas sm:border-none px-4 sm:px-0",
       "title": "grid grid-cols-[minmax(0,1fr)_auto] items-start gap-4 font-semibold text-xl"
     },
-    "body": "h-full bg-white font-sans",
-    "main": "min-h-full pt-16 pb-16 text-slate-900 px-0 sm:px-6 lg:px-8 max-w-7xl mx-auto",
+    "body": "h-full bg-canvas font-sans",
+    "main": "min-h-full pt-16 pb-16 text-base-dark px-0 sm:px-6 lg:px-8 max-w-7xl mx-auto",
     "nav": {
-      "mobile": "group/nav flex flex-row items-center justify-between gap-4 border-y border-base-light/50 bg-base-bg pr-4 py-1 text-lg",
-      "flipper": "inline-grid min-w-9 min-h-9 place-items-center text-kind-default sm:hidden text-lg",
+      "mobile": "group/nav flex flex-row items-center justify-between gap-2 border-y border-base-light/50 bg-base-bg pr-4 py-1 text-lg",
+      "flipper": "relative inline-grid min-w-8 min-h-9 place-items-center text-kind-default sm:hidden text-lg",
       "group": "flex flex-row items-center",
       "header": "min-h-8 gap-2 flex min-w-0 flex-1 flex-row items-center justify-start",
       "title": "layout-nav-title gap-2 flex w-full flex-row items-center justify-between pl-4 py-3 sm:px-6 sm:py-5 text-lg font-semibold",
-      "toggles": "flex flex-row items-center gap-3 pl-2 slide-left",
-      "adminToggles": "flex flex-row items-center gap-3 pl-2 slide-left",
+      "toggles": "flex flex-row items-center gap-1 pl-0.5 sm:gap-3 sm:pl-2 slide-left",
+      "adminToggles": "flex flex-row items-center gap-1 pl-0.5 sm:gap-3 sm:pl-2 slide-left",
       "card": "flex flex-row items-center"
     }
   },
@@ -368,18 +368,18 @@ const STYLES = {
     "success": "border px-4 py-3 rounded-md mb-4 hidden bg-kind-bg border-kind-default text-kind-default"
   },
   "manual": {
-    "button": "flex grow flex-row items-center justify-center gap-2 rounded-md bg-kind-default px-3 py-1.5 text-base font-semibold text-white shadow-sm",
-    "codeShell": "bg-base-dark rounded-lg my-3.5 w-full min-w-0 max-w-full overflow-hidden",
+    "button": "flex grow flex-row items-center justify-center gap-2 rounded-md bg-kind-solid px-3 py-1.5 text-base font-semibold text-white shadow-sm",
+    "codeShell": "bg-code border border-base-light/25 rounded-lg my-3.5 w-full min-w-0 max-w-full overflow-hidden",
     "codeSingle": "flex items-center justify-between gap-2 px-3 py-2",
-    "codeInline": "text-project-light font-mono text-sm min-w-0 flex-1 overflow-x-auto whitespace-pre py-1",
+    "codeInline": "text-code-ink font-mono text-sm min-w-0 flex-1 overflow-x-auto whitespace-pre py-1",
     "codeToolbar": "flex justify-end px-2 pt-2",
-    "copyButton": "min-h-9 min-w-9 rounded-md border border-base-light/50 px-2 py-1 text-xs font-semibold text-white hover:bg-base-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:min-h-0 sm:min-w-0",
-    "code": "text-project-light px-4 pb-4 pt-2 font-mono text-sm block w-full min-w-0 max-w-full overflow-x-auto whitespace-pre",
-    "mobilePanel": "p-1 scroll-py-1 scrollbar-thin scrollbar-thumb-base-light scrollbar-track-transparent absolute z-50 hidden max-h-[min(30rem,68vh)] min-w-64 overflow-y-auto rounded-md bg-white shadow-lg outline outline-base-light/50",
-    "content": "sm:rounded-lg sm:shadow-sm w-full sm:border bg-white sm:border-base-light/50 sm:p-6",
+    "copyButton": "min-h-9 min-w-9 rounded-md border border-code-ink/30 px-2 py-1 text-xs font-semibold text-code-ink hover:bg-code-ink/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-code-ink sm:min-h-0 sm:min-w-0",
+    "code": "text-code-ink px-4 pb-4 pt-2 font-mono text-sm block w-full min-w-0 max-w-full overflow-x-auto whitespace-pre",
+    "mobilePanel": "lp-popover-panel p-1 scroll-py-1 scrollbar-thin scrollbar-thumb-base-light scrollbar-track-transparent max-h-[min(30rem,68vh)] min-w-64 overflow-y-auto rounded-md bg-surface shadow-lg outline outline-base-light/50",
+    "content": "sm:rounded-lg sm:shadow-sm w-full sm:border bg-surface sm:border-base-light/50 sm:p-6",
     "heading": "flex items-center gap-3 text-2xl font-semibold text-base-dark mb-4",
     "conceptTitle": "flex items-center gap-2.5 text-lg font-semibold mb-2",
-    "navButton": "flex items-center gap-3 rounded-md px-3 py-1.5 font-semibold shadow-sm outline w-full focus-visible:outline-2 hover:outline-2 bg-white hover:bg-page-bg outline-base-light text-base-dark focus-visible:outline-page-default hover:outline-page-default data-[active=true]:bg-page-bg data-[active=true]:outline-2 data-[active=true]:outline-page-default data-[active=true]:text-page-dark"
+    "navButton": "flex items-center gap-3 rounded-md px-3 py-1.5 font-semibold shadow-sm outline w-full focus-visible:outline-2 hover:outline-2 bg-surface hover:bg-page-bg outline-base-light text-base-dark focus-visible:outline-page-default hover:outline-page-default data-[active=true]:bg-page-bg data-[active=true]:outline-2 data-[active=true]:outline-page-default data-[active=true]:text-page-dark"
   },
   "message": "w-full sm:text-sm italic rounded-md px-3 py-2 outline-kind-default bg-kind-bg",
   "messages": {
@@ -388,7 +388,7 @@ const STYLES = {
       "container": "flex flex-1 flex-col items-center justify-center gap-2 py-12 px-4 text-center",
       "title": "text-base font-semibold text-base-dark",
       "body": "max-w-sm text-sm text-base-medium",
-      "action": "mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-user-default px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-user-dark hover:outline-2 hover:outline-offset-2 hover:outline-user-dark focus-visible:bg-user-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-user-dark"
+      "action": "mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-user-solid px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-user-solid-hover hover:outline-2 hover:outline-offset-2 hover:outline-user-dark focus-visible:bg-user-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-user-dark"
     }
   },
   "files": {
@@ -396,15 +396,15 @@ const STYLES = {
       "container": "flex flex-1 flex-col items-center justify-center gap-2 py-12 px-4 text-center",
       "title": "text-base font-semibold text-base-dark",
       "body": "max-w-sm text-sm text-base-medium",
-      "action": "mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-kind-default px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-kind-dark hover:outline-2 hover:outline-offset-2 hover:outline-kind-dark focus-visible:bg-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-dark"
+      "action": "mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-kind-solid px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-kind-solid-hover hover:outline-2 hover:outline-offset-2 hover:outline-kind-dark focus-visible:bg-kind-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-dark"
     }
   },
   "modal": {
-    "wrapper": "fixed inset-0 p-4 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center z-50 transition-opacity duration-100",
-    "content": "bg-white rounded-lg shadow-xl max-w-4xl max-h-[90vh] overflow-y-auto relative",
-    "header": "sticky top-0 z-50 bg-white border-b border-base-light/50 px-6 py-4 flex justify-between items-center",
-    "dialog": "bg-white rounded-lg shadow-xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden relative",
-    "dialogHeader": "shrink-0 bg-white border-b border-base-light/50 px-4 py-3.5 sm:px-6 sm:py-4 flex justify-between items-center gap-3",
+    "wrapper": "lp-modal",
+    "content": "bg-surface border border-base-light/40 rounded-lg shadow-xl max-w-4xl max-h-[90dvh] overflow-y-auto overscroll-contain relative",
+    "header": "sticky top-0 z-10 bg-surface border-b border-base-light/50 px-6 py-4 flex justify-between items-center",
+    "dialog": "bg-surface border border-base-light/40 rounded-lg shadow-xl w-[min(56rem,calc(100vw-2rem))] max-h-[90dvh] flex flex-col overflow-hidden relative",
+    "dialogHeader": "shrink-0 bg-surface border-b border-base-light/50 px-4 py-3.5 sm:px-6 sm:py-4 flex justify-between items-center gap-3",
     "dialogBody": "min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6",
     "actions": "flex flex-row gap-3"
   },
@@ -413,20 +413,20 @@ const STYLES = {
     "mobileButton": "action-icon-button size-7 transition-colors duration-100 mobile",
     "desktopButton": "action-icon-button size-7 transition-colors duration-100 desktop",
     "bar": {
-      "wrapper": "fixed top-0 z-50 w-full bg-page-default",
+      "wrapper": "fixed top-0 z-50 w-full bg-nav border-b border-nav-border",
       "contents": "mx-auto px-4 sm:px-6 lg:px-8 flex h-16 items-center justify-between w-full"
     },
     "link": "inline-grid size-9 place-items-center shrink-0 focus-visible:outline-2 hover:outline-2 focus-visible:outline-offset-2 hover:outline-offset-2 rounded-full focus-visible:outline-white hover:outline-white",
     "user": "size-8 flex rounded-full items-center justify-center",
     "search": {
-      "icon": "nav-search-icon pointer-events-none text-slate-400 absolute left-1.5 mr-1 z-10",
-      "input": "nav-search-input sm:text-sm rounded-md pl-8 pr-9 sm:pr-7 min-h-9 sm:min-h-0 sm:h-8 w-48 sm:w-64 bg-white text-slate-900 placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white",
-      "clearButton": "nav-search-clear absolute right-0 sm:right-1 z-10 inline-grid size-9 sm:size-6 cursor-pointer place-items-center rounded-sm text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 focus-visible:outline-2 focus-visible:outline-page-default"
+      "icon": "nav-search-icon pointer-events-none text-base-medium absolute left-1.5 mr-1 z-10",
+      "input": "nav-search-input sm:text-sm rounded-md pl-8 pr-9 sm:pr-7 min-h-9 sm:min-h-0 sm:h-8 w-48 sm:w-64 bg-surface text-base-dark placeholder:text-base-medium ring-1 ring-inset ring-nav-border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white",
+      "clearButton": "nav-search-clear absolute right-0 sm:right-1 z-10 inline-grid size-9 sm:size-6 cursor-pointer place-items-center rounded-sm text-base-medium transition-colors hover:bg-base-bg hover:text-base-dark focus-visible:outline-2 focus-visible:outline-page-default"
     },
     "menu": {
       "trigger": "group/navmenu inline-flex h-10 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-white transition-colors hover:bg-white/15 aria-expanded:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white",
       "chevron": "icon-sm text-white/90 transition-transform duration-150 group-aria-expanded/navmenu:rotate-180",
-      "panel": "absolute left-0 top-full z-50 mt-2 w-60 rounded-lg border border-base-light bg-white p-1.5 shadow-lg",
+      "panel": "nav-menu-panel w-60 rounded-lg border border-base-light bg-surface p-1.5 shadow-lg",
       "item": "flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm font-semibold text-base-dark transition-colors hover:bg-kind-bg hover:text-kind-dark focus-visible:bg-kind-bg focus-visible:text-kind-dark focus-visible:outline-none",
       "divider": "my-1.5 border-t border-base-light/60"
     }
@@ -440,15 +440,15 @@ const STYLES = {
     },
     "label": "flex items-center gap-2 font-semibold sm:text-sm text-base-dark"
   },
-  "section": "border border-base-light/60 rounded-md p-3 sm:p-4 bg-white w-full",
+  "section": "border border-base-light/60 rounded-md p-3 sm:p-4 bg-surface w-full",
   "search": {
-    "allFacet": "search-all-facet font-semibold px-3 py-2 flex items-center rounded-md gap-1.5 border text-base-dark bg-white border-base-light/50 cursor-pointer",
+    "allFacet": "search-all-facet font-semibold px-3 py-2 flex items-center rounded-md gap-1.5 border text-base-dark bg-surface border-base-light/50 cursor-pointer",
     "facetCount": "rounded-md bg-base-bg px-1.5 py-0.5 text-xs font-semibold tabular-nums text-base-medium",
     "pagination": {
       "footer": "flex flex-row items-center gap-3 border-t border-base-light/50 py-3",
       "summary": "text-xs text-base-medium sm:text-base",
       "navigation": "ml-auto flex flex-row items-center justify-end gap-2 sm:gap-4",
-      "button": "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md bg-kind-default px-3 py-1.5 text-sm font-semibold text-white shadow-sm"
+      "button": "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md bg-kind-solid px-3 py-1.5 text-sm font-semibold text-white shadow-sm"
     }
   },
   "select": {
@@ -463,25 +463,25 @@ const STYLES = {
     "expandIndicator": "ml-auto shrink-0 text-base-medium transition-transform duration-150 group-aria-expanded/toggle:rotate-180"
   },
   "signature": {
-    "pad": "relative rounded-md w-full h-40 bg-white outline-base-light outline",
-    "reset": "absolute top-2 left-2 px-2 py-1 text-base sm:text-sm border rounded shadow-sm text-base-dark border-base-light hover:bg-delete-default hover:text-white"
+    "pad": "relative rounded-md w-full h-40 bg-white text-slate-900 [color-scheme:light] outline-base-light outline",
+    "reset": "absolute top-2 left-2 px-2 py-1 text-base sm:text-sm border rounded shadow-sm bg-white text-slate-800 border-slate-300 hover:bg-delete-solid hover:text-white"
   },
   "table": {
-    "container": "min-w-0 overflow-hidden max-w-full rounded-md border border-kind-default bg-white",
+    "container": "min-w-0 overflow-hidden max-w-full rounded-md border border-kind-default bg-surface",
     "scrollWrapper": "table-scroll-wrapper w-full",
     "default": "w-full table-auto border-collapse divide-y divide-base-light/60 sm:text-sm mt-4",
     "card": "w-full table-auto border-collapse divide-y divide-base-light/60 sm:text-sm",
     "cardWrap": "w-full min-w-0",
-    "cardFrame": "min-w-0 overflow-x-auto max-w-full sm:rounded-b-lg sm:border-t sm:border-base-light/50 sm:bg-white",
-    "embedded": "w-full table-auto border-collapse divide-y divide-base-light/60 sm:text-sm min-w-max bg-white",
+    "cardFrame": "min-w-0 overflow-x-auto max-w-full sm:rounded-b-lg sm:border-t sm:border-base-light/50 sm:bg-surface",
+    "embedded": "w-full table-auto border-collapse divide-y divide-base-light/60 sm:text-sm min-w-max bg-surface",
     "body": "sm:divide-y w-full sm:divide-base-light/50",
     "thead": {
-      "default": "sticky top-16 z-30 bg-white",
-      "embedded": "bg-white",
+      "default": "sticky top-16 z-30 bg-canvas",
+      "embedded": "bg-surface",
       "th": "group/header max-w-48 gap-2 truncate py-2.5 px-3 text-left font-medium data-[active=false]:border-b data-[active=false]:border-base-light/70",
       "actionCell": "sticky right-0 z-20 w-px min-w-px max-w-px p-0 align-top overflow-visible",
       "actions": "absolute top-1/2 right-0 z-20 m-0 grid -translate-y-1/2 place-items-center",
-      "actionButton": "grid size-7 place-items-center rounded-md bg-white text-kind-default outline-offset-0 transition-colors duration-100 hover:text-kind-dark hover:outline-2 hover:outline-kind-default focus-visible:text-kind-dark focus-visible:outline-2 focus-visible:outline-kind-default",
+      "actionButton": "grid size-7 place-items-center rounded-md bg-surface text-kind-default outline-offset-0 transition-colors duration-100 hover:text-kind-dark hover:outline-2 hover:outline-kind-default focus-visible:text-kind-dark focus-visible:outline-2 focus-visible:outline-kind-default",
       "actionIcon": "embedded-table-action-icon"
     },
     "cell": {
@@ -499,10 +499,10 @@ const STYLES = {
       "title": "font-semibold align-middle group-data-[sorting=true]/header:text-kind-dark",
       "bar": "p-3 border-t border-base-light/50 bg-kind-bg",
       "barLabel": "text-xs font-semibold uppercase tracking-wide text-base-medium",
-      "panel": "mt-0.5 mb-2 flex flex-col gap-2 rounded-md border border-kind-light bg-white/90 p-2.5 shadow-xs",
-      "option": "table-sort-option inline-flex cursor-pointer items-center gap-2 rounded-md border border-base-light/60 bg-white px-3 py-1.5 text-sm font-medium text-base-dark transition-colors",
+      "panel": "mt-0.5 mb-2 flex flex-col gap-2 rounded-md border border-kind-light bg-surface/90 p-2.5 shadow-xs",
+      "option": "table-sort-option inline-flex cursor-pointer items-center gap-2 rounded-md border border-base-light/60 bg-surface px-3 py-1.5 text-sm font-medium text-base-dark transition-colors",
       "icon": {
-        "container": "ml-1.5 inline-grid align-middle text-slate-400",
+        "container": "ml-1.5 inline-grid align-middle text-base-medium",
         "active": "[grid-area:1/1] group-data-[sorting=true]/header:invisible hover:text-kind-default",
         "inactive": "[grid-area:1/1] invisible text-kind-default group-data-[sorting=true]/header:visible hover:text-delete-default"
       }
@@ -522,10 +522,10 @@ const STYLES = {
     "quickAdd": {
       "form": "flex flex-row items-center gap-2 border-t border-base-light/50 bg-task-bg px-4 py-3 sm:px-6 sm:py-3.5",
       "input": "form-input h-10 min-w-0 flex-1 rounded-md px-3 py-1.25 text-base sm:text-sm font-normal",
-      "submit": "h-10 shrink-0 rounded-md bg-task-default px-4 text-sm font-semibold text-white transition-colors hover:bg-task-dark disabled:opacity-40 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-task-default"
+      "submit": "h-10 shrink-0 cursor-pointer rounded-md border border-task-default bg-surface px-4 text-sm font-semibold text-task-default shadow-2xs transition-colors hover:bg-task-solid hover:border-task-solid hover:text-white disabled:border-task-light/75 disabled:text-task-default/65 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-task-default"
     },
     "chip": {
-      "editable": "lp-badge task-chip-editable ring-kind-light inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 overflow-hidden rounded-md bg-white py-0.5 pl-1.5 pr-2 text-xs/5 font-medium whitespace-nowrap text-kind-default ring ring-inset transition-colors hover:bg-kind-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default",
+      "editable": "lp-badge task-chip-editable ring-kind-light inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 overflow-hidden rounded-md bg-surface py-0.5 pl-1.5 pr-2 text-xs/5 font-medium whitespace-nowrap text-kind-default ring ring-inset transition-colors hover:bg-kind-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default",
       "form": "lp-badge task-chip-form ring-kind-light inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 overflow-hidden rounded-md bg-kind-bg py-0.5 pl-1.5 pr-2 text-xs/5 font-semibold whitespace-nowrap text-kind-default ring ring-inset transition-colors hover:bg-kind-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default",
       "add": "task-chip-add inline-flex cursor-pointer items-center gap-1 rounded-md border border-dashed border-kind-light bg-base-bg/60 py-px pl-1.5 pr-2 text-xs/5 font-medium whitespace-nowrap text-kind-default opacity-75 transition-all hover:border-solid hover:bg-kind-bg hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default",
       "drawer": "flex flex-col gap-3 border-t border-base-light/40 bg-base-bg px-4 py-3.5 max-sm:rounded-b-md sm:px-6 sm:py-4"
@@ -561,9 +561,9 @@ const STYLES = {
   },
   "textarea": "form-input block w-full rounded-md px-3 py-2 text-base font-normal placeholder:text-base-medium sm:text-sm",
   "toggle": {
-    "container": "group/toggle action-icon-button transition-colors duration-100 group-data-[visible=true]/form:shadow-sm group-data-[visible=true]/form:bg-white hover:bg-white shrink-0",
-    "tabAction": "tab-subtoggle group/toggle inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-md px-1 text-sm font-medium text-kind-default transition-colors duration-100 hover:bg-black/5 hover:text-kind-dark focus-visible:bg-white focus-visible:outline-2 focus-visible:outline-kind-default sm:px-1.5 sm:pr-2 cursor-pointer",
-    "plain": "group/toggle action-icon-button transition-colors duration-100 hover:bg-white",
+    "container": "group/toggle action-icon-button transition-colors duration-100 group-data-[visible=true]/form:shadow-sm group-data-[visible=true]/form:bg-surface-raised hover:bg-surface-raised shrink-0",
+    "tabAction": "tab-subtoggle group/toggle inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-md px-1 text-sm font-medium text-kind-default transition-colors duration-100 hover:bg-base-bg hover:text-kind-dark focus-visible:bg-surface-raised focus-visible:outline-2 focus-visible:outline-kind-default sm:px-1.5 sm:pr-2 cursor-pointer",
+    "plain": "group/toggle action-icon-button transition-colors duration-100 hover:bg-surface-raised",
     "icon": {
       "documentSettings": "page-document-settings-icon",
       "active": "invisible group-data-[active=false]/toggle:group-hover/toggle:visible group-data-[active=true]/toggle:group-[:not(:hover)]/toggle:visible",
@@ -573,12 +573,12 @@ const STYLES = {
     }
   },
   "upload": {
-    "options": "outline rounded-md px-4 pb-4 flex flex-col gap-4 bg-white outline-base-light",
-    "processing": "pt-4 border-t border-base-light/50 flex flex-col gap-2 bg-white",
+    "options": "outline rounded-md px-4 pb-4 flex flex-col gap-4 bg-surface outline-base-light",
+    "processing": "pt-4 border-t border-base-light/50 flex flex-col gap-2 bg-surface",
     "contextRow": "flex flex-col sm:flex-row gap-3",
     "header": "text-lg font-bold pt-2 pb-1 text-kind-default",
-    "dropzone": "relative flex min-h-24 w-full cursor-pointer select-none flex-col items-center justify-center gap-2 rounded-md border-2 border-dashed border-base-light bg-white p-3 text-center text-sm text-base-medium italic transition-colors hover:border-kind-default hover:bg-kind-bg",
-    "chip": "not-italic inline-flex cursor-pointer items-center gap-1 rounded-md border border-base-light/60 bg-white/90 px-2.5 py-1 text-xs font-semibold text-base-default shadow-xs backdrop-blur-xs transition-colors hover:border-kind-default hover:bg-kind-bg hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default",
+    "dropzone": "relative flex min-h-24 w-full cursor-pointer select-none flex-col items-center justify-center gap-2 rounded-md border-2 border-dashed border-base-light bg-surface p-3 text-center text-sm text-base-medium italic transition-colors hover:border-kind-default hover:bg-kind-bg",
+    "chip": "not-italic inline-flex cursor-pointer items-center gap-1 rounded-md border border-base-light/60 bg-surface/90 px-2.5 py-1 text-xs font-semibold text-base-default shadow-xs backdrop-blur-xs transition-colors hover:border-kind-default hover:bg-kind-bg hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default",
     "image": {
       "container": "relative aspect-square cursor-pointer select-none rounded-lg p-4 outline-2 outline-base-light outline-dashed transition-colors hover:outline-kind-default hover:bg-kind-bg",
       "text": "absolute top-0 right-0 w-full h-full flex flex-col items-center justify-center",
@@ -597,10 +597,10 @@ const STYLES = {
       "buttons": "ml-auto flex flex-row items-center gap-1.5",
       "remove": "cursor-pointer rounded px-2.5 py-1 text-xs font-medium text-base-medium transition-colors hover:bg-base-bg hover:text-delete-default focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-delete-default disabled:pointer-events-none disabled:opacity-50",
       "cancel": "cursor-pointer rounded px-2.5 py-1 text-xs font-medium text-base-dark transition-colors hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default disabled:pointer-events-none disabled:opacity-50",
-      "save": "inline-flex cursor-pointer items-center justify-center rounded bg-kind-default px-3 py-1 text-xs font-semibold text-white transition-colors hover:bg-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default disabled:pointer-events-none disabled:opacity-50"
+      "save": "inline-flex cursor-pointer items-center justify-center rounded bg-kind-solid px-3 py-1 text-xs font-semibold text-white transition-colors hover:bg-kind-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default disabled:pointer-events-none disabled:opacity-50"
     },
     "photo": {
-      "chip": "inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-base-light/70 bg-white px-2.5 py-1.5 text-sm font-semibold text-base-dark shadow-xs transition-colors hover:border-kind-default hover:bg-kind-bg hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default disabled:pointer-events-none disabled:opacity-50"
+      "chip": "inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-base-light/70 bg-surface px-2.5 py-1.5 text-sm font-semibold text-base-dark shadow-xs transition-colors hover:border-kind-default hover:bg-kind-bg hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default disabled:pointer-events-none disabled:opacity-50"
     }
   },
   "category": {
@@ -615,16 +615,16 @@ const STYLES = {
     "row": "flex flex-col gap-2",
     "chipsGroup": "flex min-w-0 flex-row flex-wrap items-center gap-2",
     "chips": "contents",
-    "savedButton": "inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md border border-base-light/80 bg-white px-2.5 py-1 text-sm font-medium text-base-dark transition-colors hover:border-base-medium hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default max-sm:min-h-9",
-    "addButton": "inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md border border-dashed border-base-medium/70 bg-white px-2.5 py-1 text-sm font-medium text-base-medium transition-colors hover:border-kind-default hover:bg-kind-bg hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default max-sm:min-h-9",
+    "savedButton": "inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md border border-base-light/80 bg-surface px-2.5 py-1 text-sm font-medium text-base-dark transition-colors hover:border-base-medium hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default max-sm:min-h-9",
+    "addButton": "inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md border border-dashed border-base-medium/70 bg-surface px-2.5 py-1 text-sm font-medium text-base-medium transition-colors hover:border-kind-default hover:bg-kind-bg hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default max-sm:min-h-9",
     "icon": "icon-sm text-base-medium",
     "chevron": "icon-xs text-base-medium",
-    "actions": "flex w-fit max-w-full flex-row flex-wrap items-center gap-3 rounded-md bg-white/80 px-3 py-1.5",
+    "actions": "flex w-fit max-w-full flex-row flex-wrap items-center gap-3 rounded-md bg-surface/80 px-3 py-1.5",
     "status": "text-xs font-medium text-base-medium",
-    "saveButton": "inline-flex cursor-pointer items-center gap-1 rounded-md border border-kind-light bg-white px-2.5 py-1 text-xs font-semibold text-kind-dark transition-colors hover:bg-kind-bg disabled:pointer-events-none disabled:opacity-50",
-    "clearButton": "cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-base-medium transition-colors hover:bg-white hover:text-base-dark disabled:pointer-events-none disabled:opacity-50",
-    "savedPopover": "absolute left-0 top-full z-40 mt-1.5 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-1 rounded-md bg-white p-1.5 shadow-lg outline outline-base-light/60",
-    "addPopover": "absolute left-0 top-full z-40 mt-1.5 flex w-88 max-w-[calc(100vw-2rem)] flex-col gap-2.5 rounded-md bg-white p-3 shadow-lg outline outline-base-light/60",
+    "saveButton": "inline-flex cursor-pointer items-center gap-1 rounded-md border border-kind-light bg-surface px-2.5 py-1 text-xs font-semibold text-kind-dark transition-colors hover:bg-kind-bg disabled:pointer-events-none disabled:opacity-50",
+    "clearButton": "cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-base-medium transition-colors hover:bg-surface-raised hover:text-base-dark disabled:pointer-events-none disabled:opacity-50",
+    "savedPopover": "lp-filter-popover w-80 max-w-[calc(100vw-2rem)] flex-col gap-1 rounded-md bg-surface p-1.5 shadow-lg outline outline-base-light/60",
+    "addPopover": "lp-filter-popover w-88 max-w-[calc(100vw-2rem)] flex-col gap-2.5 rounded-md bg-surface p-3 shadow-lg outline outline-base-light/60",
     "chip": "lp-filter-chip",
     "chipRemove": "ml-1.5 -my-1 inline-grid w-7 self-stretch cursor-pointer place-items-center border-l border-kind-light text-base-medium transition-colors hover:bg-delete-bg hover:text-delete-default focus-visible:bg-delete-bg focus-visible:text-delete-default focus-visible:outline-none",
     "searchInput": "form-input w-full rounded-md px-2.5 py-1.5 text-sm",
@@ -638,13 +638,13 @@ const STYLES = {
     "empty": "px-2.5 py-2 text-sm italic text-base-medium",
     "savedRow": "flex items-center justify-between gap-2 rounded-sm p-1.5 transition-colors hover:bg-base-bg",
     "savedApply": "flex min-w-0 flex-1 cursor-pointer flex-wrap items-center gap-1 text-left",
-    "savedDelete": "group/toggle action-icon-button size-7 shrink-0 cursor-pointer transition-colors duration-100 hover:bg-white",
+    "savedDelete": "group/toggle action-icon-button size-7 shrink-0 cursor-pointer transition-colors duration-100 hover:bg-surface-raised",
     "seg": "lp-filter-seg",
     "segOption": "lp-filter-seg-option",
     "srInput": "lp-filter-sr-input"
   },
   "permissions": {
-    "root": "lp-permissions flex flex-col rounded-lg border border-base-light/50 bg-white px-4 py-1 shadow-2xs sm:px-5",
+    "root": "lp-permissions flex flex-col rounded-lg border border-base-light/50 bg-surface px-4 py-1 shadow-2xs sm:px-5",
     "section": {
       "global": "flex w-full flex-col gap-2 py-3.5 sm:flex-row sm:items-center sm:gap-4",
       "scoped": "flex w-full flex-col gap-2.5 py-3.5"

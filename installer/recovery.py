@@ -482,8 +482,11 @@ def verify_recovery_resources(
             _probe_bucket(project_id, bucket_name),
         )
         if report[key]["state"] == AVAILABLE and expected_project_number:
-            provider_number = str(
-                (report[key]["details"] or {}).get("projectNumber") or ""
+            details = report[key]["details"]
+            provider_number = (
+                str(details.get("projectNumber") or "")
+                if isinstance(details, dict)
+                else ""
             )
             if provider_number and provider_number != expected_project_number:
                 raise RecoveryResourceError(

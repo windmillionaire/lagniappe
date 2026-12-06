@@ -1,6 +1,7 @@
 import { STYLES } from "../generated/styles.mjs";
 import { Modal } from "../shared/modal.ts";
 import type { FormMigrationNotice } from "../types/forms.d.ts";
+import type { FormSyncState } from "./syncState.ts";
 
 type MigrationNoticeWidget = {
 	target?: HTMLElement | null;
@@ -11,19 +12,36 @@ type MigrationNoticeWidget = {
 		| null;
 	component?: { kind?: string | null } | null;
 	kind?: string | null;
-	revisionPreview?: boolean;
+	syncState?: FormSyncState;
 	_migrationNotice?: { destroy(): void } | null;
 };
 
-export function installMigrationNotice(widget: MigrationNoticeWidget) {
-	widget._migrationNotice?.destroy();
-	const target = widget.target;
-	if (!target || widget.revisionPreview || target.dataset.completed === "true")
-		return;
-	const values: FormMigrationNotice[] = JSON.parse(
-		target.dataset.migrationNotice || "[]",
-	);
-	if (!values.length) return;
+function readMigrationValues(
+	target: HTMLElement,
+	widget: MigrationNoticeWidget,
+): FormMigrationNotice[] {
+	if (target.dataset.migrationNotice !== undefined) {
+		try {
+			const parsed = JSON.parse(target.dataset.migrationNotice || "[]");
+			return Array.isArray(parsed) ? parsed : [];
+		} catch {
+			return [];
+		}
+	}
+	return widget.syncState?.migrationNotice ?? [];
+}
+
+export function installMigrationNotice(
+	widget: MigrationNoticeWidget,
+	{
+		target = widget.target,
+		attach = true,
+	}: { target?: HTMLElement | null; attach?: boolean } = {},
+): { destroy(): void } | null {
+	if (attach) widget._migrationNotice?.destroy();
+	if (!target || target.dataset.completed === "true") return null;
+	const values = readMigrationValues(target, widget);
+	if (!values.length) return null;
 	let trigger = target.querySelector<HTMLButtonElement>(
 		"[data-role='migration-changes']",
 	);
@@ -40,25 +58,17 @@ export function installMigrationNotice(widget: MigrationNoticeWidget) {
 		target.prepend(banner);
 	}
 	const modal = new Modal(widget.view, trigger);
-	widget._migrationNotice = {
-		destroy: () => {
-			modal.destroy();
-			trigger.removeEventListener("click", click);
-			banner?.remove();
-		},
-	};
 	const click = async () => {
-		const root = document.createElement("div");
+		const root = document.createElement("dialog");
 		root.id = "modal";
+		root.setAttribute("closedby", "any");
+		root.setAttribute("aria-label", "Form changes");
 		root.className = STYLES.modal.wrapper;
 		root.dataset.kind =
 			widget.kind || widget.component?.kind || widget.view?.kind || "default";
 		const content = root.appendChild(document.createElement("section"));
 		content.id = "modal-content";
-		content.className = `${STYLES.modal.content} w-full sm:max-w-3xl`;
-		content.setAttribute("role", "dialog");
-		content.setAttribute("aria-modal", "true");
-		content.setAttribute("aria-label", "Form changes");
+		content.className = `${STYLES.modal.content} w-[min(48rem,calc(100vw-2rem))]`;
 		const header = content.appendChild(document.createElement("header"));
 		header.className = STYLES.modal.header;
 		const heading = header.appendChild(document.createElement("h2"));
@@ -89,7 +99,7 @@ export function installMigrationNotice(widget: MigrationNoticeWidget) {
 				const cell = cells.appendChild(document.createElement("div"));
 				cell.dataset.role = `migration-${key}`;
 				cell.className =
-					"min-w-0 rounded-md border border-base-light/50 bg-white p-3";
+					"min-w-0 rounded-md border border-base-light/50 bg-surface p-3";
 				const label = cell.appendChild(document.createElement("h4"));
 				label.className = "mb-2 text-xs font-semibold text-base-medium";
 				label.textContent = key === "before" ? "Before" : "After the update";
@@ -113,4 +123,13 @@ export function installMigrationNotice(widget: MigrationNoticeWidget) {
 		close.focus();
 	};
 	trigger.addEventListener("click", click);
+	const handle = {
+		destroy: () => {
+			modal.destroy();
+			trigger.removeEventListener("click", click);
+			banner?.remove();
+		},
+	};
+	if (attach) widget._migrationNotice = handle;
+	return handle;
 }

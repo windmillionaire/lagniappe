@@ -1,3 +1,5 @@
+import { Disposables } from "../shared/disposables.ts";
+
 interface NavComponent {
 	elt: HTMLElement;
 	view: { mobile?: boolean };
@@ -24,12 +26,14 @@ export class NavElement {
 	declare header: HTMLElement | null;
 	declare controls: HTMLElement | null;
 	declare navToggles: HTMLElement | null;
+	declare _disposables: Disposables;
 
 	constructor(component: NavComponent, elt: HTMLElement) {
 		this.component = component;
 		this.active = true;
 		this.modified = false;
 		this._widget = null;
+		this._disposables = new Disposables();
 
 		this.element = elt;
 		this.name = elt.dataset.nav;
@@ -45,7 +49,11 @@ export class NavElement {
 		this.componentToggles = this._initNavToggles();
 
 		if (this.nav.querySelector(".loader")) {
-			this.nav.addEventListener("click", this._click.bind(this));
+			this._disposables.listen(
+				this.nav,
+				"click",
+				this._click.bind(this) as EventListener,
+			);
 		}
 
 		this._hideNavContainer = new Set();
@@ -294,5 +302,10 @@ export class NavElement {
 		}
 
 		element.dataset.visible = "true";
+	}
+
+	destroy() {
+		this._disposables?.dispose();
+		this.active = false;
 	}
 }

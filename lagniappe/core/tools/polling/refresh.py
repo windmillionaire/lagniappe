@@ -20,9 +20,8 @@ from ...entities import Entities, index
 from lagniappe.core.tools.database import utility as database_utility
 from .. import cache
 from ..cache.details import _load_cached_details, identify_entity
-from ..filters import FilterCache
-from ..tasks.ordering import page_task_roots, sort_tasks
-from .projections import channel_revisions, filter_result_revision
+from ..tasks.ordering import page_task_roots
+from .projections import channel_revisions
 
 
 MAX_REFRESH_ROWS = 10_000
@@ -105,10 +104,6 @@ def load_refresh_view(
     if isinstance(key, str) and key and entity is None:
         raise RefreshFallback("Refresh view no longer exists")
     if entity is not None:
-        if isinstance(entity, Entities.FILTER) and user is not None:
-            return RefreshView(
-                entity, filter_result_revision(entity, user), reauthorize, authorization,
-            )
         return RefreshView(
             entity, getattr(entity, "fingerprint", None),
             reauthorize=reauthorize, authorization=authorization,
@@ -153,39 +148,6 @@ def load_refresh_view(
     )
 
 
-def _filtered_roots(filter_entity, user, *, unchanged=False):
-    if not filter_entity.allowed(Action.VIEW, user=user):
-        raise RefreshFallback("Filter context is no longer viewable")
-    if not filter_entity.related_entities_allowed(user):
-        raise RefreshFallback("Filter references are no longer viewable")
-
-    parent = filter_entity.parent
-    if not isinstance(parent, (Entities.PROJECT, Entities.CATEGORY)):
-        raise RefreshFallback("Unsupported filter parent")
-
-    if unchanged:
-        kind = (
-            "filtered-task-index"
-            if isinstance(parent, Entities.PROJECT) else "filtered-page-index"
-        )
-        return kind, None
-
-    try:
-        compiled = filter_entity.compile(user)
-    except exceptions.ValidationError as error:
-        raise RefreshFallback("Filter definition is no longer valid") from error
-
-    filter_cache = FilterCache(parent, user=user)
-    filter_cache.update(queue=False)
-    roots = filter_cache.query_roots(compiled)
-    if isinstance(parent, Entities.PROJECT):
-        tasks = [root for root in roots if isinstance(root, Entities.TASK)]
-        return "filtered-task-index", tuple(sort_tasks(tasks))
-
-    pages = [root for root in roots if isinstance(root, Entities.PAGE)]
-    return "filtered-page-index", tuple(pages)
-
-
 def load_refresh_collection(view: object, target: object, user: User, refresh_view: RefreshView | None = None) -> RefreshCollection:
     """Load one allowlisted collection without expanding its row relationships."""
     if not isinstance(view, dict) or not isinstance(target, dict):
@@ -195,12 +157,6 @@ def load_refresh_collection(view: object, target: object, user: User, refresh_vi
     refresh_view = refresh_view or load_refresh_view(view)
     entity = refresh_view.entity
     unchanged = refresh_view.matches(view)
-
-    if isinstance(entity, Entities.FILTER) and component_id == "table":
-        if view.get("hash") != entity.hash:
-            raise RefreshFallback("Filter view identity changed")
-        kind, roots = _filtered_roots(entity, user, unchanged=unchanged)
-        return RefreshCollection(kind, entity, roots)
 
     if isinstance(entity, Entities.PAGE) and component_id == "tasks":
         if not entity.allowed(Action.VIEW, user=user):
@@ -327,7 +283,7 @@ def resolve_refresh_delta(collection: RefreshCollection, rows: object, user: Use
         hashes = {key: value if isinstance(value := root.db.get("hash"), str) else None for key, root in roots.items()}
     kind = (
         "page"
-        if collection.kind in {"page-index", "filtered-page-index", "user-index"}
+        if collection.kind in {"page-index", "user-index"}
         else "task"
     )
     # User account columns can change without changing their Page fingerprint.
@@ -394,8 +350,8 @@ def resolve_refresh_delta(collection: RefreshCollection, rows: object, user: Use
         # teaches legacy rows their Form pointer after their first safe refresh.
         refreshed = {entity.key: entity for entity in upsert}
         for entity in upsert:
-            form = entity.form
-            if form and not form.reserved:
+            form = getattr(entity, "form", None)
+            if isinstance(form, Entities.FORM) and not form.reserved:
                 refreshed[form.key] = form
         try:
             cache.update(*refreshed.values(), update=False)

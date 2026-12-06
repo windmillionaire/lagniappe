@@ -4,7 +4,7 @@
   <section data-role="site-settings-section"
            data-section="{{ section }}"
            data-open="{{ open|yesno }}"
-           class="rounded-md border border-base-light/50 bg-white/60 shadow-sm scroll-mt-24">
+           class="rounded-md border border-base-light/50 bg-surface/80 shadow-sm scroll-mt-24">
     <header class="flex flex-row items-center justify-between gap-3 px-3 py-2 sm:px-4">
       <div class="min-w-0">
         <h2 class="text-base font-bold text-base-dark">{{ title }}</h2>
@@ -68,7 +68,7 @@
         </div>
         <div data-role="cache-status"
              data-visible="false"
-             class="rounded-md border border-base-light/70 bg-white/80 p-3 text-sm text-base-dark">
+             class="rounded-md border border-base-light/70 bg-surface/90 p-3 text-sm text-base-dark">
           <strong data-role="cache-status-title" class="block"></strong>
           <p data-role="cache-status-summary" class="mt-1 text-base-medium"></p>
           <ul data-role="cache-status-errors"
@@ -76,7 +76,7 @@
         </div>
         <div data-role="migration-status"
              data-visible="false"
-             class="rounded-md border border-base-light/70 bg-white/80 p-3 text-sm text-base-dark">
+             class="rounded-md border border-base-light/70 bg-surface/90 p-3 text-sm text-base-dark">
           <strong data-role="migration-status-title" class="block"></strong>
           <p data-role="migration-status-summary" class="mt-1 text-base-medium"></p>
           <ul data-role="migration-status-results"
@@ -125,7 +125,7 @@
             <strong class="block">Publishing and search discovery are separate</strong>
             <p class="mt-1">Public links remain available and shareable either way. This setting lets search crawlers discover eligible public pages in robots.txt and the sitemap.</p>
           </div>
-          <label class="flex items-start gap-3 rounded-md border border-base-light/70 bg-white p-3 text-sm text-base-dark">
+          <label class="flex items-start gap-3 rounded-md border border-base-light/70 bg-surface p-3 text-sm text-base-dark">
             <input type="checkbox"
                    name="PUBLIC_PAGE_INDEXING"
                    value="true"
@@ -157,27 +157,27 @@
             </div>
 
             <dl class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div class="rounded-md border border-base-light/60 bg-white p-3">
+              <div class="rounded-md border border-base-light/60 bg-surface p-3">
                 <dt class="text-xs font-semibold uppercase tracking-wide text-base-medium">Project</dt>
                 <dd class="mt-1 break-all font-semibold"><code data-field="project"></code></dd>
               </div>
-              <div class="rounded-md border border-base-light/60 bg-white p-3">
+              <div class="rounded-md border border-base-light/60 bg-surface p-3">
                 <dt class="text-xs font-semibold uppercase tracking-wide text-base-medium">Permanent Owner</dt>
                 <dd class="mt-1 break-all font-semibold"><code data-field="owner"></code></dd>
               </div>
-              <div class="rounded-md border border-base-light/60 bg-white p-3">
+              <div class="rounded-md border border-base-light/60 bg-surface p-3">
                 <dt class="text-xs font-semibold uppercase tracking-wide text-base-medium">Historical Installer</dt>
                 <dd class="mt-1 break-all font-semibold"><code data-field="installer"></code></dd>
               </div>
-              <div class="rounded-md border border-base-light/60 bg-white p-3">
+              <div class="rounded-md border border-base-light/60 bg-surface p-3">
                 <dt class="text-xs font-semibold uppercase tracking-wide text-base-medium">Current Deployer</dt>
                 <dd class="mt-1 break-all font-semibold"><code data-field="deployer"></code></dd>
               </div>
-              <div class="rounded-md border border-base-light/60 bg-white p-3">
+              <div class="rounded-md border border-base-light/60 bg-surface p-3">
                 <dt class="text-xs font-semibold uppercase tracking-wide text-base-medium">Bootstrap Administrator</dt>
                 <dd class="mt-1 break-all font-semibold"><code data-field="bootstrap"></code></dd>
               </div>
-              <div class="rounded-md border border-base-light/60 bg-white p-3">
+              <div class="rounded-md border border-base-light/60 bg-surface p-3">
                 <dt class="text-xs font-semibold uppercase tracking-wide text-base-medium">Runtime Service Account</dt>
                 <dd class="mt-1 break-all font-semibold"><code data-field="runtime"></code></dd>
               </div>
@@ -185,7 +185,7 @@
 
             <div data-role="authentication-email-details"
                  data-visible="false"
-                 class="rounded-md border border-base-light/60 bg-white p-4">
+                 class="rounded-md border border-base-light/60 bg-surface p-4">
               <strong class="block">Authentication email dependency</strong>
               <dl class="mt-2 grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-3">
                 <div>
@@ -228,7 +228,7 @@
                   It transfers Lagniappe’s managed bucket and runtime service-account roles, deploys the permanent Owner configuration, closes installer bootstrap, and removes the installer’s direct project IAM binding last.
                 </p>
               </div>
-              <div class="rounded-md border border-base-light/70 bg-white p-4 text-base-medium">
+              <div class="rounded-md border border-base-light/70 bg-surface p-4 text-base-medium">
                 <strong class="block text-base-dark">What it cannot prove or remove</strong>
                 <p class="mt-1">
                   Workspace accounts; billing and organization IAM; the installer’s account access to Redis Cloud, Cloudflare or DNS, Resend, or another mail provider; copies of configuration backups or exported archives stored outside Lagniappe’s managed Google Cloud buckets; and credentials on the installer’s computer require separate verification and cleanup.
@@ -254,7 +254,7 @@
               <strong class="block text-sm">Cost warning</strong>
               Basic scaling can idle down to zero. With automatic scaling, a positive Min target keeps instances running and can increase hosting costs.
             </div>
-            <div class="self-start rounded-md border border-base-light/70 bg-white/80 p-3 text-base-medium">
+            <div class="self-start rounded-md border border-base-light/70 bg-surface/90 p-3 text-base-medium">
               These settings are saved for the next setup update or upgrade. They do not redeploy the app immediately.
             </div>
           </div>
@@ -345,7 +345,7 @@
               <strong class="block text-sm">Primary model</strong>
               Use this for reports, workspace changes, page and form-schema generation, document text, autofill, and any tool-backed request.
             </div>
-            <div class="rounded-md border border-base-light/70 bg-white/80 p-3 text-base-medium">
+            <div class="rounded-md border border-base-light/70 bg-surface/90 p-3 text-base-medium">
               Utility handles short parsing, aspect ratio choice, and file summaries. Image is used for generated page visuals.
             </div>
           </div>
@@ -393,7 +393,7 @@
               <span class="text-xs font-normal text-base-medium">Global endpoint is kept on to reduce pay-as-you-go 429 pressure.</span>
             </div>
           </div>
-          <label class="flex items-start gap-3 rounded-md border border-base-light/70 bg-white p-3 text-sm text-base-dark">
+          <label class="flex items-start gap-3 rounded-md border border-base-light/70 bg-surface p-3 text-sm text-base-dark">
             <input type="checkbox"
                    name="AI_AUTO_EXECUTE"
                    value="true"
@@ -407,7 +407,7 @@
              href="https://cloud.google.com/gemini-enterprise-agent-platform/generative-ai/pricing"
              target="_blank"
              rel="noopener noreferrer"
-             class="inline-flex w-fit grow-0 flex-row items-center justify-center gap-2 rounded-md border border-base-light/50 bg-white px-3 py-1.5 text-base font-semibold text-base-dark shadow-sm hover:bg-kind-bg hover:text-kind-default">
+             class="inline-flex w-fit grow-0 flex-row items-center justify-center gap-2 rounded-md border border-base-light/50 bg-surface px-3 py-1.5 text-base font-semibold text-base-dark shadow-sm hover:bg-kind-bg hover:text-kind-default">
             {{ render_icon("link") }}
             <span>Pricing</span>
           </a>

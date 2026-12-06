@@ -1,7 +1,9 @@
+import re
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect
 
+from lagniappe.core.definitions import General, Site, Specific
 from testing.utility.network import expect_successful_response
 
 from .combobox import Select
@@ -9,17 +11,15 @@ from .forms_common import SpinnerButtons
 
 
 class PermissionsForm:
-    """
-    Form for managing user permissions.
-    """
+    """Form for managing user, group, and public permissions."""
 
-    PAGE_SELECT = "[data-section='pages'] [data-combobox-id='pages']"
+    PAGE_SELECT = "[data-section='pages'] [data-role='permission-picker']"
     PAGE_SECTION = "[data-section='pages']"
-    CATEGORY_SELECT = "[data-section='categories'] [data-combobox-id='categories']"
+    CATEGORY_SELECT = "[data-section='categories'] [data-role='permission-picker']"
     CATEGORY_SECTION = "[data-section='categories']"
-    PROJECT_SELECT = "[data-section='projects'] [data-combobox-id='projects']"
+    PROJECT_SELECT = "[data-section='projects'] [data-role='permission-picker']"
     PROJECT_SECTION = "[data-section='projects']"
-    GROUP_SELECT = "[data-section='groups'] [data-combobox-id='groups']"
+    GROUP_SELECT = "[data-section='groups'] [data-role='permission-picker']"
     GROUP_SECTION = "[data-section='groups']"
 
     def __init__(self, user, group=None, form=None):
@@ -32,59 +32,82 @@ class PermissionsForm:
         self.group = group
         self.user = user
 
+    def _section_name(self, kind: str) -> str:
+        return Specific.section(kind).value
+
     def section(self, kind):
-        return getattr(self, f"{kind.upper()}_SECTION")
+        return f"[data-section='{self._section_name(kind)}']"
 
     def select(self, kind):
-        return getattr(self, f"{kind.upper()}_SELECT")
+        return f"{self.section(kind)} [data-role='permission-picker']"
 
-    def level_selector(self, kind, name, level):
-        return f"{self.section(kind)} li:has-text('{name} input[value='{level}']')"
+    def _is_entity_resource(self, resource) -> bool:
+        entity = getattr(resource, "entity", None)
+        return getattr(entity, "kind", None) in {"page", "category", "project", "group"}
 
     def specific_permission_rows(self, resource):
         return self.form.locator(f"{self.section(resource.entity.kind)} li")
 
-    def set(self, resource, level):
-        from lagniappe.core.definitions import General, Site
-        from testing.definitions import Categories, Groups, Pages, Projects
+    def specific_permission_row(self, resource):
+        name = resource.definition.name
+        return self.specific_permission_rows(resource).filter(
+            has=self.user.page.locator(
+                "[data-role='permission-name']",
+                has_text=re.compile(rf"^{re.escape(name)}$"),
+            )
+        )
 
+    def _option_input(self, resource, level):
         if isinstance(resource, (General, Site)):
-            self.form.locator(
+            return self.form.locator(
                 f"[data-section='{resource.value}'] input[value='{level.value}']"
-            ).check()
-        elif isinstance(resource, (Pages, Categories, Projects, Groups)):
-            kind = resource.entity.kind
+            )
+        if self._is_entity_resource(resource):
+            return self.specific_permission_row(resource).locator(
+                f"input[value='{level.value}']"
+            )
+        raise TypeError(f"Unsupported permission target: {resource!r}")
 
-            select = Select(self.form.locator(self.select(kind)))
-            select.select_by_name(resource.definition.name)
-            rows = self.specific_permission_rows(resource)
-            expect(rows).to_have_count(1)
-            expect(rows).to_contain_text(resource.definition.name)
-            expect(rows).to_have_css("flex-direction", "row")
-            expect(rows).to_have_css("flex-wrap", "wrap")
-            expect(rows.locator("fieldset")).to_have_css("flex-wrap", "wrap")
-            self.form.locator(
-                self.level_selector(kind, resource.definition.name, level.value)
-            ).check()
+    def _option_label(self, resource, level):
+        if isinstance(resource, (General, Site)):
+            return self.form.locator(
+                f"[data-section='{resource.value}'] label:has(input[value='{level.value}'])"
+            )
+        if self._is_entity_resource(resource):
+            return self.specific_permission_row(resource).locator(
+                f"label:has(input[value='{level.value}'])"
+            )
+        raise TypeError(f"Unsupported permission target: {resource!r}")
+
+    def set(self, resource, level):
+        if isinstance(resource, (General, Site)):
+            self._option_label(resource, level).click()
+            expect(self._option_input(resource, level)).to_be_checked()
+        elif self._is_entity_resource(resource):
+            kind = resource.entity.kind
+            row = self.specific_permission_row(resource)
+            if row.count() == 0:
+                select = Select(self.form.locator(self.select(kind)))
+                select.select_by_key(resource.key, query=resource.definition.name)
+            expect(row).to_have_count(1)
+            expect(row.locator("[data-role='permission-name']")).to_have_text(
+                resource.definition.name
+            )
+            self._option_label(resource, level).click()
+            expect(self._option_input(resource, level)).to_be_checked()
+        else:
+            raise TypeError(f"Unsupported permission target: {resource!r}")
+
+    def remove(self, resource):
+        if not self._is_entity_resource(resource):
+            raise TypeError(f"Cannot remove non-entity permission target: {resource!r}")
+        row = self.specific_permission_row(resource)
+        expect(row).to_have_count(1)
+        row.locator("button[data-role='remove-permission']").click()
+        expect(row).to_have_count(0)
 
     def verify(self, resource, level):
-        from lagniappe.core.definitions import General, Site
-        from testing.definitions import Categories, Groups, Pages, Projects
-
-        if isinstance(resource, (General, Site)):
-            expect(
-                self.form.locator(
-                    f"[data-section='{resource.value}'] input[value='{level.value}']"
-                )
-            ).to_be_checked()
-        elif isinstance(resource, (Pages, Categories, Projects, Groups)):
-            kind = resource.entity.kind
-
-            expect(
-                self.form.locator(
-                    self.level_selector(kind, resource.definition.name, level.value)
-                )
-            ).to_be_checked()
+        expect(self._option_input(resource, level)).to_be_checked()
 
     def submit(self):
         route = self.form.get_attribute("data-route") or "/group-permissions/"

@@ -13,8 +13,8 @@ import {
 import { request } from "../../shared/request.ts";
 import { withTransition } from "../../shared/transitions.ts";
 import type { FormFieldSchema } from "../../types/forms.d.ts";
-import type { LoadedWidget } from "../../types/widgets.d.ts";
 import type ViewComponent from "../../views/base/component.ts";
+import { Widget } from "../base/widget.ts";
 import type { TableWidgets } from "./types.d.ts";
 import type { TableColumn, TableVisibilityState } from "./visibilityState.ts";
 
@@ -79,16 +79,10 @@ interface CellSave {
 	promise?: Promise<boolean>;
 }
 
-export class TableEditor {
-	declare component: TableEditorAttributes["component"];
-	declare view: TableEditorAttributes["view"];
-	declare kind?: string;
-	declare visible?: boolean;
-	declare name: LoadedWidget["name"];
-	declare enable: LoadedWidget["enable"];
-	declare disable: LoadedWidget["disable"];
-	declare prepareReconcile: LoadedWidget["prepareReconcile"];
-	declare reconcile: LoadedWidget["reconcile"];
+export class TableEditor extends Widget<
+	TableEditorAttributes["component"],
+	TableEditorAttributes["view"]
+> {
 	declare rows: { target: HTMLElement } | null;
 	declare columns: Map<string, TableEditorColumn>;
 	declare activeEdit: CellEdit | null;
@@ -100,7 +94,6 @@ export class TableEditor {
 	declare _saves: Map<Cell, CellSave>;
 	declare _savedTimers: Map<Cell, ReturnType<typeof setTimeout>>;
 	declare _savedToggleIcons: Map<HTMLButtonElement, Node[]>;
-	declare _destroyed: boolean;
 	declare _listenerTarget: HTMLElement | null;
 	declare _onClick: (event: MouseEvent) => void;
 	declare _onChange: (event: Event) => void;
@@ -108,7 +101,8 @@ export class TableEditor {
 	declare _onKeydown: (event: KeyboardEvent) => void;
 
 	constructor(attributes: TableEditorAttributes) {
-		Object.assign(this, attributes);
+		super(attributes as unknown as Record<string, unknown>);
+		this.widgetLayer = "mode";
 
 		this.rows = null;
 		this.kind = this.kind || this.component.kind;
@@ -132,7 +126,6 @@ export class TableEditor {
 		this._saves = new Map();
 		this._savedTimers = new Map();
 		this._savedToggleIcons = new Map();
-		this._destroyed = false;
 		this._listenerTarget = null;
 		this._onClick = (event) => void this._click(event).catch(captureError);
 		this._onChange = (event) => void this._change(event).catch(captureError);
@@ -154,10 +147,36 @@ export class TableEditor {
 		this.rows = { target: rows.target };
 		this._listenerTarget = rows.target;
 
-		this._listenerTarget.addEventListener("click", this._onClick);
-		this._listenerTarget.addEventListener("change", this._onChange);
-		this._listenerTarget.addEventListener("deactivate", this._onDeactivate);
-		this._listenerTarget.addEventListener("keydown", this._onKeydown);
+		this.disposables.listen(
+			this._listenerTarget,
+			"click",
+			this._onClick as EventListener,
+		);
+		this.disposables.listen(
+			this._listenerTarget,
+			"change",
+			this._onChange as EventListener,
+		);
+		this.disposables.listen(
+			this._listenerTarget,
+			"deactivate",
+			this._onDeactivate as EventListener,
+		);
+		this.disposables.listen(
+			this._listenerTarget,
+			"keydown",
+			this._onKeydown as EventListener,
+		);
+		this.disposables.add(
+			this.component.onBeforeRowsDetach?.((detached) =>
+				this.releaseRows(detached),
+			),
+		);
+		this.disposables.add(
+			this.component.onRowsCommitted?.(({ rowsChanged = true }) => {
+				if (rowsChanged) void this.refreshCheckboxes().catch(captureError);
+			}),
+		);
 	}
 
 	_ownsCell(cell: Cell | null | undefined): cell is Cell {
@@ -924,16 +943,6 @@ export class TableEditor {
 
 	async prereconcile() {
 		if (this._destroyed || !this.rows) return;
-		const visibility = this.component.widgets.TableVisibility;
-		const preserveForVisibility =
-			!this.visible &&
-			this.rows.target.dataset.editing === "true" &&
-			visibility &&
-			this.component.active === visibility;
-		if (preserveForVisibility) {
-			this.visible = true;
-			visibility.preserveEditor?.(this);
-		}
 		if (!this.visible) {
 			this._invalidatePreparation();
 			return;
@@ -1050,17 +1059,12 @@ export class TableEditor {
 
 	destroy() {
 		if (this._destroyed) return;
-		this._destroyed = true;
 		this.visible = false;
 		this._syncCompletedColumn(false);
 		this._syncEditStatus(false);
 		this._closeEdits();
 		this._openLifecycle.destroy();
 		this._checkboxLifecycle.destroy();
-		this._listenerTarget?.removeEventListener("click", this._onClick);
-		this._listenerTarget?.removeEventListener("change", this._onChange);
-		this._listenerTarget?.removeEventListener("deactivate", this._onDeactivate);
-		this._listenerTarget?.removeEventListener("keydown", this._onKeydown);
 		this._listenerTarget = null;
 		for (const cell of this._saves.keys()) this._unlockCell(cell);
 		this._saves.clear();
@@ -1068,5 +1072,6 @@ export class TableEditor {
 		this.checkboxEdits.clear();
 		this.columns.clear();
 		this.rows = null;
+		super.destroy();
 	}
 }

@@ -15,7 +15,6 @@ HOSTED_E2E_PREFIX = "LAGNIAPPE_HOSTED_E2E_PREFIX"
 HOSTED_E2E_RUNTIME_EMAIL = "LAGNIAPPE_HOSTED_E2E_RUNTIME_SERVICE_ACCOUNT_EMAIL"
 HOSTED_E2E_VERSION = "LAGNIAPPE_HOSTED_E2E_VERSION"
 HOSTED_E2E_SOURCE = "LAGNIAPPE_HOSTED_E2E_SOURCE"
-HOSTED_E2E_SOURCE_SNAPSHOT = "LAGNIAPPE_HOSTED_E2E_SOURCE_SNAPSHOT"
 HOSTED_E2E_BUILD_ID = "LAGNIAPPE_HOSTED_E2E_BUILD_ID"
 HOSTED_E2E_SERVICE = "LAGNIAPPE_HOSTED_E2E_SERVICE"
 HOSTED_E2E_JOB = "LAGNIAPPE_HOSTED_E2E_JOB"
@@ -126,16 +125,11 @@ def hosted_e2e_settings_overrides(
 
     version = _required(environ, HOSTED_E2E_VERSION)
     source = _required(environ, HOSTED_E2E_SOURCE).casefold()
-    source_snapshot = _required(environ, HOSTED_E2E_SOURCE_SNAPSHOT).casefold()
     build_id = _required(environ, HOSTED_E2E_BUILD_ID).casefold()
     if not HOSTED_E2E_VERSION_RE.fullmatch(version):
         raise RuntimeError("Hosted E2E version has an invalid App Engine ID.")
     if not HOSTED_E2E_SOURCE_RE.fullmatch(source):
         raise RuntimeError("Hosted E2E source must be a hexadecimal fingerprint.")
-    if not re.fullmatch(r"[0-9a-f]{64}", source_snapshot):
-        raise RuntimeError(
-            "Hosted E2E source snapshot must be a semantic SHA-256 fingerprint."
-        )
     if not re.fullmatch(r"b[0-9a-f]{7}", build_id):
         raise RuntimeError("Hosted E2E build ID is invalid.")
 
@@ -201,7 +195,6 @@ def hosted_e2e_settings_overrides(
         "HOSTED_E2E_ROLE": role,
         "HOSTED_E2E_VERSION": version,
         "HOSTED_E2E_SOURCE": source,
-        "HOSTED_E2E_SOURCE_SNAPSHOT": source_snapshot,
         "HOSTED_E2E_BUILD_ID": build_id,
         "HOSTED_E2E_SERVICE": service,
         "HOSTED_E2E_CALLER_EMAIL": caller_email,
@@ -223,7 +216,6 @@ __all__ = [
     "HOSTED_E2E_SERVICE_NAME",
     "HOSTED_E2E_SESSION_KEY",
     "HOSTED_E2E_SOURCE",
-    "HOSTED_E2E_SOURCE_SNAPSHOT",
     "HOSTED_E2E_VERSION",
     "hosted_e2e_settings_overrides",
     "is_reserved_hosted_e2e_hostname",

@@ -1,7 +1,10 @@
 """Unit coverage for note visibility, queries, and mutation ownership."""
 
 from datetime import datetime, timedelta, UTC
+import json
+import re
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -13,8 +16,11 @@ from lagniappe.core.definitions import (
 )
 from lagniappe.core.entities import Entities
 from lagniappe.core.entities import entity as entity_module
+from lagniappe.core.mutations import executor as mutation_executor
 from lagniappe.core.mutations.delete import DeleteCollector
 from lagniappe.core.mutations import plan_mutation
+from lagniappe.core.tools.cache import add as cache_add
+from lagniappe.core.tools.cache import utility as cache_utility
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.database import notifications as notification_database
 from testing.utility.test_entities import TestEntities
@@ -444,3 +450,205 @@ def test_note_delete_repairs_owners_and_parent_cascades(monkeypatch):
     assert home_note in collector.to_delete
     assert any(survivor.entity is author for survivor in collector.survivors)
     assert fetch_requests[-1] == ((home_note,), Fetch.direct())
+
+
+def test_note_delete_completes_with_root_only_owners(monkeypatch):
+    earlier = datetime.now(UTC) - timedelta(minutes=5)
+    author = _user("Author", "note-root-delete-author")
+    author.db["modified"] = earlier
+    page = TestEntities.get(
+        "PAGE",
+        {
+            "name": "Note owner",
+            "description": "Untouched page description",
+            "hash": "note-root-delete-page",
+        },
+    )
+    page.db["modified"] = earlier
+    page.db["active"] = True
+    page.properties.categories._value = []
+
+    photo_path = "private/notes/note-root-delete-photo.jpeg"
+    note = _note(
+        page,
+        author,
+        visibility="private",
+        scope="page",
+        body="Disposable note with a photo",
+    )
+    note.test_spec["assets"] = {
+        "photo": {
+            "name": "photo",
+            "type": "image",
+            "path": photo_path,
+            "visibility": "private",
+            "content_type": "image/jpeg",
+        }
+    }
+
+    original_page = dict(page.db)
+    original_author = dict(author.db)
+
+    filter_key = "filter:note-delete-unit:all-v2"
+    before_cached = {
+        "id": page.urlsafe_key,
+        "kind": "page",
+        "name": page.name,
+        "hash": page.hash,
+        "optional_items": [],
+    }
+    entity_hashes: dict[str, str] = {page.hash: json.dumps(before_cached)}
+    filter_entries: dict[tuple[str, str], dict[str, object]] = {
+        (filter_key, f"$.{page.hash}"): {
+            "cache_key": page.hash,
+            "id": page.urlsafe_key,
+            "name": "Before",
+        }
+    }
+
+    class _FakeJsonPipe:
+        def set(self, key, path, value, *, xx=False):
+            assert xx is True or not xx
+            if not xx or (key, path) in filter_entries:
+                filter_entries[(key, path)] = value
+
+        def delete(self, key, path):
+            filter_entries.pop((key, path), None)
+
+    class _FakePipeline:
+        def __init__(self):
+            self._json = _FakeJsonPipe()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def lpush(self, *_args, **_kwargs):
+            return self
+
+        def ltrim(self, *_args, **_kwargs):
+            return self
+
+        def delete(self, *_args, **_kwargs):
+            return self
+
+        def hset(self, hash_name, field=None, value=None, mapping=None):
+            if (
+                hash_name == cache_add.Keys.ENTITY_HASHES.value
+                and field is not None
+                and value is not None
+            ):
+                entity_hashes[field] = value
+            return self
+
+        def hdel(self, hash_name, *fields):
+            if hash_name == cache_add.Keys.ENTITY_HASHES.value:
+                for field in fields:
+                    entity_hashes.pop(field, None)
+            return self
+
+        def eval(self, script, _numkeys, hash_name, *fields):
+            assert script == cache_add._INVALIDATE_REVISIONS
+            assert hash_name == cache_add.Keys.ENTITY_HASHES.value
+            for field in fields:
+                raw = entity_hashes.get(field)
+                if not raw:
+                    continue
+                row = json.loads(raw)
+                if not row.get("revision_stale"):
+                    separator = "," if row else ""
+                    entity_hashes[field] = re.sub(
+                        r"}\s*$",
+                        f'{separator}"revision_stale":true}}',
+                        raw,
+                        count=1,
+                    )
+            return self
+
+        def json(self):
+            return self._json
+
+        def execute(self):
+            return []
+
+    class _FakeCache:
+        def pipeline(self):
+            return _FakePipeline()
+
+    class _FakeFilterCache:
+        def discover_parents(
+            self, hashes, *, new_parent_hashes=None, before_search=None
+        ):
+            if before_search is not None:
+                with _FakePipeline() as pipe:
+                    before_search(pipe)
+            parents = {
+                entity_hash: [filter_key]
+                for entity_hash in hashes
+                if entity_hash == page.hash
+            }
+            return parents, set()
+
+    saved_writes: list[tuple[Any, tuple[str, ...] | None]] = []
+    deleted_entities: list[object] = []
+    deleted_blobs: list[tuple[list[str], list[str]]] = []
+
+    def fake_save_mutations(writes, **_options):
+        for entity, mask in writes:
+            saved_writes.append((entity, mask))
+
+    def fake_delete_entities(entities):
+        deleted_entities.extend(entities)
+
+    def fake_delete_blobs(private_paths, public_paths):
+        deleted_blobs.append((list(private_paths), list(public_paths)))
+        return []
+
+    def unexpected_fetch(*_args, **_kwargs):
+        raise AssertionError("Note deletion must not fetch the owner's relations")
+
+    monkeypatch.setattr(Entities, "fetch", unexpected_fetch)
+    monkeypatch.setattr(
+        mutation_executor.database_utility, "save_mutations", fake_save_mutations
+    )
+    monkeypatch.setattr(
+        mutation_executor.database_utility, "delete_entities", fake_delete_entities
+    )
+    monkeypatch.setattr(
+        mutation_executor.database_utility, "delete_blobs", fake_delete_blobs
+    )
+    fake_cache = _FakeCache()
+    monkeypatch.setattr(cache_add, "cache", fake_cache)
+    monkeypatch.setattr(cache_utility, "cache", fake_cache)
+    monkeypatch.setattr(cache_add, "filter_cache", _FakeFilterCache())
+
+    outcome = Entities.delete(note)
+
+    assert outcome.durable_committed and outcome.post_commit_complete, outcome.errors
+    assert deleted_entities == [note]
+    assert deleted_blobs == [([photo_path], [])]
+    assert {(entity.key, mask) for entity, mask in saved_writes} == {
+        (page.key, ("modified",)),
+        (author.key, ("modified",)),
+    }
+    for entity, old in ((page, original_page), (author, original_author)):
+        assert entity.modified > old["modified"]
+        assert {k: v for k, v in entity.db.items() if k != "modified"} == {
+            k: v for k, v in old.items() if k != "modified"
+        }
+
+    after = json.loads(entity_hashes[page.hash])
+    assert after == {**before_cached, "revision_stale": True}
+    assert after["optional_items"] == []
+    assert filter_entries[(filter_key, f"$.{page.hash}")] == {
+        "refresh": 1,
+        "id": page.urlsafe_key,
+        "cache_key": page.hash,
+    }
+
+    # A normal authoritative cache refresh repairs the revision marker.
+    cache_add.update(page)
+    refreshed = json.loads(entity_hashes[page.hash])
+    assert "revision_stale" not in refreshed

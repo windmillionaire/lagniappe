@@ -69,12 +69,6 @@ def _advance_page_import_to_assign(user, upload):
     return file, wizard
 
 
-def _advance_page_import_to_verify(user, upload):
-    file, wizard = _advance_page_import_to_assign(user, upload)
-    wizard.continue_stage("VERIFY_IMPORT", "Verify Page Import")
-    return file, wizard
-
-
 def _create_task_target_pages(user):
     category = Categories.test_empty_category.get(user)
     existing_names = {
@@ -103,9 +97,16 @@ def _create_task_target_pages(user):
 # @template home/ingress.html::upload_ingress_file
 # @template files/ingress.html::ingress
 # @template files/status.html::column_values
-def test_import_wizard_opens_with_processed_csv_status(get_admin, get_user):
+# @template files/status.html::row_type_choices
+# @template files/status/parent.html::category_choice
+# @template files/status/form.html::form_choice
+# @template files/status/assign.html::assign_columns
+# @template files/status/verify.html::verify_import
+# @template files/status/results.html::importing
+# @template files/status/results.html::completed
+def test_import_wizard_page_import_full_lifecycle(get_admin, get_user):
     user = get_admin()
-    _, wizard = _upload_ingress_file(user, Uploads.ingress_pages_status_csv)
+    _, wizard = _upload_ingress_file(user, Uploads.ingress_pages_import_csv)
 
     wizard.expect_stage("PROCESS_CSV", "Row Count")
     expect(wizard.progress).to_contain_text("The file contains 2 rows.")
@@ -116,21 +117,35 @@ def test_import_wizard_opens_with_processed_csv_status(get_admin, get_user):
     expect(wizard.stage_button("PROCESS_CSV")).to_contain_text("Verify Columns")
     expect(wizard.stage_button("CHOOSE_TYPE")).to_contain_text("Select Entity Type")
 
+    wizard.continue_stage("CHOOSE_TYPE", "Row Type")
+    expect(wizard.progress.locator(wizard.ROW_TYPE_PAGE)).to_be_checked()
 
-# @template files/status.html::row_type_choices
-# @template files/status/parent.html::category_choice
-# @template files/status/form.html::form_choice
-# @template files/status/assign.html::assign_columns
-# @template files/status/verify.html::verify_import
-def test_import_wizard_advances_through_page_import_stages(get_admin, get_user):
-    user = get_admin()
-    _, wizard = _advance_page_import_to_verify(user, Uploads.ingress_pages_stages_csv)
+    wizard.continue_stage("CHOOSE_PARENT", "Choose or Create a Category")
+    wizard.fill_parent_name(PAGE_IMPORT_CATEGORY)
 
+    wizard.continue_stage("CHOOSE_FORM", "Choose or Create a Form")
+    wizard.choose_form_mode("use-columns")
+    wizard.fill_form_name(PAGE_IMPORT_FORM)
+
+    wizard.continue_stage("ASSIGN_COLUMNS", "Assign Columns")
+    expect(wizard.progress).to_contain_text("Form:")
+    expect(wizard.progress).to_contain_text(PAGE_IMPORT_FORM)
+    expect(wizard.progress.get_by_role("row", name="name")).to_be_visible()
+    expect(wizard.progress.get_by_role("row", name="description")).to_be_visible()
+
+    wizard.continue_stage("VERIFY_IMPORT", "Verify Page Import")
     expect(wizard.progress).to_contain_text(PAGE_IMPORT_CATEGORY)
     expect(wizard.progress).to_contain_text(PAGE_IMPORT_FORM)
     expect(wizard.progress).to_contain_text("Column Mapping")
     expect(wizard.progress).to_contain_text("{ name }")
     expect(wizard.progress).to_contain_text("{ description }")
+
+    wizard.start_import()
+
+    results = wizard.progress.locator(wizard.COMPLETED_RESULTS)
+    expect(results).to_be_visible()
+    expect(results).to_contain_text("Alpha Intake")
+    expect(results).to_contain_text("Beta Follow Up")
 
 
 # @template files/status.html::row_type_choices
@@ -138,8 +153,9 @@ def test_import_wizard_advances_through_page_import_stages(get_admin, get_user):
 # @template files/status/form.html::form_choice
 # @template files/status/assign.html::assign_columns
 # @template files/status/verify.html::verify_import
-def test_import_wizard_advances_through_task_import_stages(get_admin, get_user):
+def test_import_wizard_task_import_stages_and_page_form_lookup(get_admin, get_user):
     user = get_admin()
+    page_form = Forms.test_create_category_with_form.get(user)
     _create_task_target_pages(user)
     _, wizard = _upload_ingress_file(user, Uploads.ingress_tasks_stages_csv)
 
@@ -171,63 +187,33 @@ def test_import_wizard_advances_through_task_import_stages(get_admin, get_user):
     expect(wizard.progress).to_contain_text("Column Mapping")
     expect(wizard.progress).to_contain_text("{ name }")
 
+    wizard.set_stage("ASSIGN_COLUMNS", "Assign Columns")
+    wizard.ignore_column("name")
+
+    wizard.continue_stage("VERIFY_IMPORT", "Verify Task Import")
+    expect(wizard.section("page-index-field")).to_be_visible()
+    expect(wizard.section("page-form-index")).to_contain_text("name")
+    expect(wizard.section("page-form-index")).to_contain_text("Name")
+
+    wizard.choose_page_index_mode("page-form")
+    wizard.select_page_index_form(page_form.definition.name)
+    wizard.select_index_source("name")
+    wizard.select_index_destination("Pseudonym")
+
+    expect(
+        wizard.section("page-form-index").locator(
+            "[data-option='page-form'] input[role='combobox']"
+        )
+    ).to_have_attribute("placeholder", page_form.definition.name)
+    expect(wizard.section("page-form-index")).to_contain_text("Pseudonym")
+
 
 # @template files/status/parent.html::category_choice
-def test_import_wizard_stage_navigation_reconciles_downstream_status(get_admin, get_user):
+def test_import_wizard_error_persists_on_reopen_and_stage_navigation_reconciles(
+    get_admin, get_user
+):
     user = get_admin()
     file, wizard = _upload_ingress_file(user, Uploads.ingress_pages_stage_nav_csv)
-
-    wizard.continue_stage("CHOOSE_TYPE", "Row Type")
-    wizard.continue_stage("CHOOSE_PARENT", "Choose or Create a Category")
-    wizard.choose_parent_mode("existing-parent")
-    wizard.continue_stage()
-
-    wizard.expect_stage("CHOOSE_PARENT", "Choose or Create a Category")
-    expect(wizard.progress.locator(wizard.ERROR)).to_contain_text(
-        "Please select an existing option"
-    )
-
-    wizard.set_stage("CHOOSE_TYPE", "Row Type")
-    wizard.choose_row_type("task")
-    wizard.continue_stage("CHOOSE_PARENT", "Choose or Create a Project")
-
-
-# @template files/status/results.html::importing
-# @template files/status/results.html::completed
-def test_import_wizard_importing_stage_streams_results_and_completes(get_admin, get_user):
-    user = get_admin()
-    _, wizard = _advance_page_import_to_verify(user, Uploads.ingress_pages_import_csv)
-
-    wizard.start_import()
-
-    results = wizard.progress.locator(wizard.COMPLETED_RESULTS)
-    expect(results).to_be_visible()
-    expect(results).to_contain_text("Alpha Intake")
-    expect(results).to_contain_text("Beta Follow Up")
-
-
-def test_import_wizard_rejects_non_csv_upload(get_admin, get_user, browser_failures):
-    user = get_admin()
-    form = _open_import_upload_form(user)
-
-    Uploads.plain_text_file.set(form)
-    with browser_failures.expect_http_error(
-        user,
-        status=422,
-        path="/files/ingress",
-    ):
-        with user.page.expect_response("**/ingress") as response_info:
-            SpinnerButtons.UPLOAD.click(form)
-        assert response_info.value.status == 422
-        expect(form).to_be_visible()
-        expect(form.locator("[data-role='error']")).to_contain_text(
-            "File must be a CSV file."
-        )
-
-
-def test_import_wizard_error_state_persists_after_reopen(get_admin, get_user):
-    user = get_admin()
-    file, wizard = _upload_ingress_file(user, Uploads.ingress_pages_error_csv)
 
     wizard.continue_stage("CHOOSE_TYPE", "Row Type")
     wizard.continue_stage("CHOOSE_PARENT", "Choose or Create a Category")
@@ -247,6 +233,29 @@ def test_import_wizard_error_state_persists_after_reopen(get_admin, get_user):
     expect(reopened.progress.locator(reopened.ERROR)).to_contain_text(
         "Please select an existing option"
     )
+
+    reopened.set_stage("CHOOSE_TYPE", "Row Type")
+    reopened.choose_row_type("task")
+    reopened.continue_stage("CHOOSE_PARENT", "Choose or Create a Project")
+
+
+def test_import_wizard_rejects_non_csv_upload(get_admin, get_user, browser_failures):
+    user = get_admin()
+    form = _open_import_upload_form(user)
+
+    Uploads.plain_text_file.set(form)
+    with browser_failures.expect_http_error(
+        user,
+        status=422,
+        path="/files/ingress",
+    ):
+        with user.page.expect_response("**/ingress") as response_info:
+            SpinnerButtons.UPLOAD.click(form)
+        assert response_info.value.status == 422
+        expect(form).to_be_visible()
+        expect(form.locator("[data-role='error']")).to_contain_text(
+            "File must be a CSV file."
+        )
 
 
 def test_import_wizard_selects_existing_parent_and_form(get_admin, get_user):
@@ -287,36 +296,40 @@ def test_import_wizard_ignored_columns_are_not_imported(get_admin, get_user):
     expect(wizard.progress).to_contain_text("{ description }")
     expect(wizard.progress).not_to_contain_text("{ status }")
 
+    wizard.start_import()
 
-def test_import_wizard_task_page_form_lookup_updates_index_fields(get_admin, get_user):
-    user = get_admin()
-    page_form = Forms.test_create_category_with_form.get(user)
-    _create_task_target_pages(user)
-    _, wizard = _upload_ingress_file(user, Uploads.ingress_tasks_page_form_csv)
+    results = wizard.progress.locator(wizard.COMPLETED_RESULTS)
+    expect(results).to_be_visible()
+    expect(results).to_contain_text("Alpha Intake")
+    expect(results).to_contain_text("Beta Follow Up")
 
-    wizard.continue_stage("CHOOSE_TYPE", "Row Type")
-    wizard.choose_row_type("task")
-    wizard.continue_stage("CHOOSE_PARENT", "Choose or Create a Project")
-    wizard.fill_parent_name(TASK_IMPORT_PROJECT)
-    wizard.continue_stage("CHOOSE_FORM", "Choose or Create a Form")
-    wizard.choose_form_mode("use-columns")
-    wizard.fill_form_name(TASK_IMPORT_FORM)
-    wizard.continue_stage("ASSIGN_COLUMNS", "Assign Columns")
-    wizard.ignore_column("name")
+    items = results.locator("li[lp-entity][data-key]")
+    expect(items).to_have_count(2)
+    created_keys = items.evaluate_all("nodes => nodes.map(node => node.dataset.key)")
+    created_pages = [
+        Entities.fetch_one(key, request=Fetch.direct()) for key in created_keys
+    ]
+    by_name = {page.name: page for page in created_pages}
+    assert set(by_name) == {"Alpha Intake", "Beta Follow Up"}
+    assert by_name["Alpha Intake"].description == "First imported page"
+    assert by_name["Beta Follow Up"].description == "Second imported page"
 
-    wizard.continue_stage("VERIFY_IMPORT", "Verify Task Import")
-    expect(wizard.section("page-index-field")).to_be_visible()
-    expect(wizard.section("page-form-index")).to_contain_text("name")
-    expect(wizard.section("page-form-index")).to_contain_text("Name")
-
-    wizard.choose_page_index_mode("page-form")
-    wizard.select_page_index_form(page_form.definition.name)
-    wizard.select_index_source("name")
-    wizard.select_index_destination("Pseudonym")
-
-    expect(
-        wizard.section("page-form-index").locator(
-            "[data-option='page-form'] input[role='combobox']"
+    imported_form = Entities.fetch_one(
+        created_pages[0].properties.form.key,
+        request=Fetch.direct(),
+    )
+    status_field_ids = [
+        field["id"]
+        for field in (imported_form.schema or [])
+        if str(field.get("title", "")).casefold() == "status"
+    ]
+    assert status_field_ids
+    for page in created_pages:
+        submission = page.properties.submission.value or {}
+        for field_id in status_field_ids:
+            assert not submission.get(field_id)
+        serialized = " ".join(
+            str(value) for value in submission.values() if value is not None
         )
-    ).to_have_attribute("placeholder", page_form.definition.name)
-    expect(wizard.section("page-form-index")).to_contain_text("Pseudonym")
+        assert "Ready" not in serialized
+        assert "Waiting" not in serialized

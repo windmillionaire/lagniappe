@@ -119,9 +119,9 @@ def _detect_and_clean_empty(report: AIReport, *, skip_if_empty: bool) -> bool:
     proposal = report.proposal if isinstance(report.proposal, dict) else None
     if not proposal:
         return False
-    answer_md_raw = cast(str | None, proposal.get("answer_markdown"))
-    answer_html_raw = cast(str | None, proposal.get("answer_html"))
-    summary_raw = cast(str | None, proposal.get("summary"))
+    answer_md_raw = proposal.get("answer_markdown")
+    answer_html_raw = proposal.get("answer_html")
+    summary_raw = proposal.get("summary")
     answer_md_clean, answer_md_hit = _strip_sentinel(answer_md_raw)
     answer_html_clean, answer_html_hit = _strip_sentinel_html(answer_html_raw)
     summary_clean, summary_hit = _strip_sentinel(summary_raw)

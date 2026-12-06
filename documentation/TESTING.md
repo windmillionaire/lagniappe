@@ -165,15 +165,16 @@ of a helper they happen to import.
 
 ## Static typing, linting, and cross-boundary contracts
 
-The application and installer target Python 3.14. The root type check covers
+The application and installer target Python 3.14. The root `ty` check covers
 config, the application, runner, installer and entry points. The adapter shares
-the standard-mode policy and resolves dependencies against its locked `mcp/.venv`.
+the same warning-as-error policy and resolves dependencies against its locked
+`mcp/.venv`.
 
 ```bash
-venv/bin/python -m basedpyright --warnings
+venv/bin/python -m ty check
 venv/bin/python -m runner.uv_bootstrap install --non-interactive
 venv/bin/python -c 'from runner.mcp_environment import prepare_environment; prepare_environment()'
-venv/bin/python -m basedpyright --warnings --project mcp/pyrightconfig.json
+venv/bin/python -m ty check --project mcp
 venv/bin/python -m ruff check .
 npm run check
 venv/bin/python run.py template-contracts --check
@@ -189,7 +190,7 @@ exception should explain the supported behavior it preserves.
 
 Template checks resolve tagged tests to Jinja macros and inspect selectors used
 by JavaScript. Style checks match styles and icons to their consumers and
-recorded test evidence. Mutation checks verify declared entity relationships
+declared `@style`/`@template` test links. Mutation checks verify declared entity relationships
 and save requirements. In a checkout without an installation, CI loads the
 real entity registry with `FLASK_ENV=testing` and
 `LAGNIAPPE_CONFIG_ROOT="$PWD/testing/fixtures/offline-runtime"`.
@@ -199,7 +200,7 @@ callers and run tests that exercise the changed behavior. See
 [template contracts](TESTING_TEMPLATE_CONTRACTS.md) and
 [style review](INFRA_BUILD_STYLE_REVIEW.md).
 
-## Artifacts and evidence
+## Artifacts and reports
 
 Generated artifacts live under `reports/`:
 
@@ -209,20 +210,10 @@ Generated artifacts live under `reports/`:
 - managed/local E2E ownership: `reports/test-session.json` and
   `reports/test-session.lock`;
 - managed server log: `reports/test-server.log`;
+- local E2E worker duration hints: `reports/e2e-durations.json`;
 - hosted bundles: `reports/hosted-e2e/`; and
 - template and style reports at their respective report paths.
 
-`testing/evidence/latest.json` is tracked release/contract evidence, not a local
-run log. Ordinary local `run.py test` runs leave `testing/evidence/latest.json`
-untouched so focused development does not create diff noise or multi-agent merge
-conflicts. Pass `--write-test-evidence` (or set `LAGNIAPPE_WRITE_TEST_EVIDENCE=1`)
-to update it locally; hosted release validation (`LAGNIAPPE_HOSTED_E2E=true`)
-writes it automatically, and `--no-test-evidence` force-skips writing in any mode.
-When written, it keeps one result per exact nodeid and only the newest session
-invocation metadata. Semantic fingerprints ignore comments, documentation,
-generated evidence, GitHub workflow files, and the random build ID while retaining
-behavior-bearing source/template dependencies. Review failed tracebacks before
-commit because diagnostics must not contain credentials or private data.
-
-Hosted release testing imports evidence from the exact committed production
-candidate. See [TESTING_HOSTED_E2E.md](TESTING_HOSTED_E2E.md).
+Hosted release testing validates the exact committed production candidate on
+Cloud Run and App Engine without committing test manifests to Git. See
+[TESTING_HOSTED_E2E.md](TESTING_HOSTED_E2E.md).

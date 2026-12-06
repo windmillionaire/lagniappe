@@ -180,7 +180,7 @@ class Description(CacheMixin, ColumnMixin, AIMixin, FilterMixin, DBProperty[str]
         self._write_db_value(strip_tags(value, preserve_whitespace=True))
 
     @property
-    def kind(self) -> str:  # pyright: ignore[reportIncompatibleMethodOverride] -- Computed from the owner and intentionally read-only.
+    def kind(self) -> str:  # ty: ignore[incompatible-property-override] -- Computed from the owner and intentionally read-only.
         return (
             "page"
             if isinstance(self.entity, (Entities.PAGE, Entities.CATEGORY))
@@ -364,7 +364,7 @@ class Requires(CacheMixin, DetailsMixin, DBProperty[list[str]]):
             return value
 
         self._value = self._required()
-        return cast("list[str]", self._value)
+        return self._value
 
     @value.setter
     def value(self, value: str | list[str] | None) -> None:
@@ -442,7 +442,7 @@ class Hash(DetailsMixin, CacheMixin, FilterMixin, AIMixin, DBProperty[str]):
         return f"hash:{value}" if value else None
 
     @property
-    def value(self) -> str:  # pyright: ignore[reportIncompatibleMethodOverride] -- Computed from the owner and intentionally read-only.
+    def value(self) -> str:  # ty: ignore[incompatible-property-override] -- Computed from the owner and intentionally read-only.
         value = super().value
         if value:
             return value
@@ -467,7 +467,7 @@ class Hash(DetailsMixin, CacheMixin, FilterMixin, AIMixin, DBProperty[str]):
     _field_type = FieldType.STRING
 
     @property
-    def filter_key(self) -> str:  # pyright: ignore[reportIncompatibleMethodOverride] -- The index uses a fixed key.
+    def filter_key(self) -> str:  # ty: ignore[incompatible-property-override] -- The index uses a fixed key.
         return "cache_key"
 
 
@@ -495,7 +495,7 @@ class PublicID(DBProperty[str]):
     _kind = "page"
 
     @property
-    def value(self) -> str:  # pyright: ignore[reportIncompatibleMethodOverride] -- Computed from the owner and intentionally read-only.
+    def value(self) -> str:  # ty: ignore[incompatible-property-override] -- Computed from the owner and intentionally read-only.
         if self.entity.db.get("public_id"):
             return cast(str, self.entity.db["public_id"])
         return self._create_public_id()
@@ -562,7 +562,7 @@ class IsPublic(FilterMixin, DBProperty[bool, "Entity", bool]):
         return bool(self.value)
 
     @property
-    def filter_key(self) -> str:  # pyright: ignore[reportIncompatibleMethodOverride] -- The index uses a fixed key.
+    def filter_key(self) -> str:  # ty: ignore[incompatible-property-override] -- The index uses a fixed key.
         return "is_public"
 
     @property
@@ -689,7 +689,7 @@ class RestrictedTo(DBProperty[dict[str, list[str]], RestrictionOwner]):
     _icon = "group"
 
     @property
-    def value(self) -> dict[str, list[str]]:  # pyright: ignore[reportIncompatibleMethodOverride] -- Computed from the owner and intentionally read-only.
+    def value(self) -> dict[str, list[str]]:  # ty: ignore[incompatible-property-override] -- Computed from the owner and intentionally read-only.
         kind = getattr(self.entity, "entity_kind", None)
         if kind == "form":
             source = "task_form" if getattr(self.entity, "form_type", None) == "task" else "page_form"

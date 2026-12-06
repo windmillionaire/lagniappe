@@ -117,7 +117,7 @@ class FormChangeAdapter(DeferredJobAdapter):
                 context.ensure_active()
             targets = (
                 [
-                    cast("Page | Task", entity)
+                    entity
                     for entity in Entities.fetch(*raw_targets, request=Fetch.root())
                     if isinstance(entity, (Entities.PAGE, Entities.TASK))
                 ]

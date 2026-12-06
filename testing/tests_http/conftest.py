@@ -145,6 +145,33 @@ def in_memory_rate_limiter(
             return results
 
     class _InMemoryRateLimitRedis:
+        def get(self, key: str) -> str | None:
+            if key not in counts:
+                return None
+            return str(counts[key])
+
+        def set(
+            self,
+            key: str,
+            value: int | str,
+            ex: int | None = None,
+            **_kwargs: object,
+        ) -> bool:
+            counts[key] = int(value)
+            if ex is not None:
+                ttls[key] = ex
+            return True
+
+        def delete(self, *keys: str) -> int:
+            removed = 0
+            for key in keys:
+                existed = key in counts or key in ttls
+                counts.pop(key, None)
+                ttls.pop(key, None)
+                if existed:
+                    removed += 1
+            return removed
+
         def incr(self, key: str) -> int:
             counts[key] = counts.get(key, 0) + 1
             return counts[key]

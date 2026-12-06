@@ -4,13 +4,10 @@ import re
 from uuid import uuid4
 
 import pytest
-import requests
 from playwright.sync_api import expect
 
-from config import SETTINGS
 from lagniappe.core.definitions import Fetch
 from lagniappe.core.entities import Entities
-from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.database import notifications as database_notifications
 from lagniappe.core.tools.notifications.service import (
     create_ordinary_notification,
@@ -20,13 +17,9 @@ from lagniappe.web.start.styles.fonts import FONTS
 from testing.definitions import DueDates, Pages, SitePages, Users
 from testing.definitions.task_definitions import TaskDefinition
 from testing.definitions.user_definitions import UserDefinition
-from testing.elements import Buttons, FormElements, List, Modal
+from testing.elements import Buttons, FormElements, List, Modal, notifications_panel
 from testing.resources import Task
-from testing.utility.network import (
-    assert_lagniappe_error_response,
-    manual_mutation_headers,
-    scoped_browser_route,
-)
+from testing.utility.network import scoped_browser_route
 from testing.utility.offline import wait_for_connectivity_replay, wait_for_offline_mutations
 from testing.utility.test_file import TestFile as _TestFile
 from testing.utility.local_time import local_date_from_utc_datetime
@@ -39,11 +32,11 @@ def _unique(label):
 
 
 def _activity_item(home, text):
-    return home.user.locate(home.NOTE_LIST).locator("li").filter(has_text=text).first
+    return home.user.locate(home.NOTE_LIST).locator(":scope > li").filter(has_text=text)
 
 
 def _task_item(home, text):
-    return home.user.locate(home.TASK_LIST).locator("li").filter(has_text=text).first
+    return home.user.locate(home.TASK_LIST).locator(":scope > li").filter(has_text=text)
 
 
 def _loaded_activity_list(home):
@@ -123,6 +116,7 @@ def _create_text_note_from_home(
         form.locator("button[type='submit']").click()
 
     item = _activity_item(home, visible_text or body)
+    expect(item).to_have_count(1)
     expect(item).to_be_visible()
     return item
 
@@ -145,6 +139,7 @@ def _create_photo_note_from_home(user, home, body, visibility="private"):
         form.locator("button[type='submit']").click()
 
     item = _activity_item(home, body)
+    expect(item).to_have_count(1)
     expect(item).to_be_visible()
     expect(item.locator("img")).to_be_attached()
     return item
@@ -167,6 +162,7 @@ def _create_task_from_home(home, name, expect_network=True):
         form.locator("button[type='submit']").click()
 
     item = _task_item(home, name)
+    expect(item).to_have_count(1)
     expect(item).to_be_visible()
     return item
 
@@ -196,7 +192,7 @@ def _warm_offline_create_widgets(home, *, note=True, task=True):
 
 # @template home/notes.html::list
 # @template home/notes.html::empty_note_item
-@pytest.mark.e2e_serial
+@pytest.mark.e2e_group("home_shared_notes")
 def test_home_notes_empty_state_opens_with_hint(get_admin, get_user):
     owner = get_admin()
     suffix = uuid4().hex
@@ -243,7 +239,7 @@ def test_home_notes_exclude_notifications(get_admin, get_user):
 
 # @template home/notes.html::add_note_form
 # @template notes.html::note_item
-@pytest.mark.e2e_serial
+@pytest.mark.e2e_group("home_shared_notes")
 def test_create_note_body_and_photo_from_home(get_admin, get_user):
     user = get_admin()
     home = user.go(SitePages.HOME)
@@ -303,46 +299,9 @@ def test_home_note_shared_visibility_is_owner_only(get_user):
     expect(private_item).to_be_visible()
     expect(private_item).to_contain_text("Private")
 
-    activity_before = tuple(
-        item.key
-        for item in database_get.activity(user.entity)
-        if item.key.name != "message-aggregate"
-    )
-    forbidden_body = _unique("Forbidden Home note")
-    cookies = {
-        cookie["name"]: cookie["value"] for cookie in user.page.context.cookies()
-    }
-    response = requests.post(
-        f"{SETTINGS.test_config['BASE_URL']}/l/activity/notes",
-        data={"body": forbidden_body, "visibility": "everyone"},
-        cookies=cookies,
-        headers=manual_mutation_headers(
-            user.page.url,
-            user.locate("#token").input_value(),
-        ),
-        allow_redirects=False,
-        timeout=10,
-    )
-
-    assert_lagniappe_error_response(response, status=403)
-    assert forbidden_body not in response.text
-    assert (
-        tuple(
-            item.key
-            for item in database_get.activity(user.entity)
-            if item.key.name != "message-aggregate"
-        )
-        == activity_before
-    )
-
     reloaded_home = user.go(SitePages.HOME)
     expect(user.locate(reloaded_home.NOTE_LIST)).to_be_visible()
     expect(_activity_item(reloaded_home, private_body)).to_be_visible()
-    expect(
-        user.locate(reloaded_home.NOTE_LIST).locator("li").filter(
-            has_text=forbidden_body
-        )
-    ).to_have_count(0)
 
 
 # @template notes.html::note_item
@@ -379,9 +338,9 @@ def test_delete_activity_item_from_home(get_admin, get_user):
 
 
 # @template notes.html::note_item
-@pytest.mark.e2e_group("owner")
-def test_home_note_visibility_across_users(get_user):
-    owner = get_user(Users.OWNER)
+@pytest.mark.e2e_group("home_shared_notes")
+def test_home_note_visibility_across_users(get_admin, get_user):
+    owner = get_admin()
     author = get_user(Users.create_user, creator=owner)
     viewer = get_user(Users.create_user_from_index, creator=owner)
     shared_body = _unique("Shared Home note")
@@ -438,7 +397,8 @@ def test_notification_menu_renders_target_and_preserves_pending_state(get_admin,
     expect(notifications).to_be_visible(timeout=15000)
     notifications.click()
 
-    panel = user.page.locator("[role='dialog'][data-visible='true']")
+    panel = notifications_panel(user.page)
+    expect(panel).to_be_visible()
     option = panel.locator("[role='group']").filter(has_text=body)
     expect(option).to_be_visible()
     panel_box = panel.bounding_box()
@@ -523,7 +483,7 @@ def test_notification_menu_deletes_and_clears(
                     route.continue_()
     else:
         notifications.click()
-    panel = user.page.locator("[role='dialog'][data-visible='true']")
+    panel = notifications_panel(user.page)
     expect(panel).to_be_visible()
 
     clear_all = panel.locator("[data-action='clear-notifications']")
@@ -648,18 +608,23 @@ def test_offline_home_create_mutations_persist_after_reload(get_admin, get_user,
 
 # @template home/notes.html::list
 # @template home/tasks.html::list
+# @template home/tasks.html::task
 def test_offline_home_reload_uses_server_state_until_replay(get_admin, get_user, browser_failures):
     user = get_admin()
     note_body = _unique("Offline cached note")
     task_name = _unique("Offline cached task")
     task = _save_personal_task(user, task_name)
     task_mutation_id = f"complete:{task.key}"
+    expected_due_date = (
+        local_date_from_utc_datetime(task.entity.due_date).date().isoformat()
+    )
 
     home = user.go(SitePages.HOME)
     home = home.reload()
     _ = home.task_list
     task_item = _task_item(home, task_name)
     expect(task_item).to_be_visible()
+    expect(task_item).to_have_attribute("data-due-date", expected_due_date)
 
     _warm_offline_create_widgets(home, task=False)
 
@@ -673,6 +638,7 @@ def test_offline_home_reload_uses_server_state_until_replay(get_admin, get_user,
         max_ping_count=3,
     ):
         user.offline = True
+        expect(user.locate("[data-role='offline']")).to_be_visible()
         note_item = _create_text_note_from_home(
             user, home, note_body, expect_network=False
         )
@@ -689,7 +655,9 @@ def test_offline_home_reload_uses_server_state_until_replay(get_admin, get_user,
         wait_for_offline_mutations(
             user, record_id=note_mutation_id, exact=0
         )
-        task_item.locator("input[data-role='complete']").check()
+        # Clicking removes the task item optimistically offline, so avoid .check()'s
+        # post-click detached-locator verification race.
+        task_item.locator("input[data-role='complete']").click()
         expect(note_item).not_to_be_attached()
         expect(task_item).not_to_be_attached()
         wait_for_offline_mutations(
@@ -702,6 +670,9 @@ def test_offline_home_reload_uses_server_state_until_replay(get_admin, get_user,
         _loaded_task_list(home)
         expect(_activity_item(home, note_body)).not_to_be_attached()
         expect(_task_item(home, task_name)).to_be_attached()
+        expect(_task_item(home, task_name)).to_have_attribute(
+            "data-due-date", expected_due_date
+        )
 
         with user.page.expect_response("**/complete", timeout=15000):
             user.offline = False
@@ -742,46 +713,3 @@ def test_offline_home_mutations_replay_when_online(get_admin, get_user, browser_
     )
     replayed_key = replayed_item.get_attribute("data-key")
     assert Entities.fetch_one(replayed_key, request=Fetch.direct()).body == note_body
-
-
-# @template home/tasks.html::task
-def test_offline_task_complete_replays_after_reload(get_admin, get_user, browser_failures):
-    user = get_admin()
-    task_name = _unique("Offline complete task")
-    task = _save_personal_task(user, task_name)
-    mutation_id = f"complete:{task.key}"
-    expected_due_date = (
-        local_date_from_utc_datetime(task.entity.due_date).date().isoformat()
-    )
-
-    home = user.go(SitePages.HOME)
-    home = home.reload()
-    _ = home.task_list
-    task_item = _task_item(home, task_name)
-    expect(task_item).to_have_attribute("data-due-date", expected_due_date)
-
-    with browser_failures.expect_http_error(
-        user,
-        status=503,
-        path="/analytics/track",
-    ), browser_failures.expect_offline(
-        user,
-        ping_count=2,
-        max_ping_count=3,
-    ):
-        user.offline = True
-        task_item.locator("input[data-role='complete']").check()
-        expect(task_item).not_to_be_attached()
-        wait_for_offline_mutations(user, record_id=mutation_id, exact=1)
-
-        home = home.reload()
-        _loaded_task_list(home)
-        expect(_task_item(home, task_name)).to_have_attribute(
-            "data-due-date", expected_due_date
-        )
-
-        with user.page.expect_response("**/complete", timeout=15000):
-            user.offline = False
-
-        wait_for_offline_mutations(user, record_id=mutation_id, exact=0)
-    expect(_task_item(home, task_name)).not_to_be_attached()

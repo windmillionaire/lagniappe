@@ -330,7 +330,7 @@ def inspect_scope(
             if fields:
                 impact.append(
                     {
-                        "id": cast(str, entity.urlsafe_key),
+                        "id": entity.urlsafe_key,
                         "kind": entity.entity_kind,
                         "fields": fields,
                     }
@@ -392,4 +392,4 @@ def validate_candidates(
         raise ValidationError(
             "AI conversions are missing. Call preview_form_schema_update with include_values=true, follow every next_cursor, and prepare every required entity/field conversion."
         )
-    return cast(list[PreparedCandidate], deepcopy(candidates))
+    return deepcopy(candidates)

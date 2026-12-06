@@ -1,7 +1,7 @@
 {% from 'table.html' import table %}
 
 {% macro history_pager(pagination) %}
-  {% set pager_classes = "inline-grid size-7 cursor-pointer place-items-center rounded-md border border-base-light/80 bg-white text-base-dark shadow-2xs transition-colors hover:border-base-medium hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default disabled:pointer-events-none disabled:opacity-40" %}
+  {% set pager_classes = "inline-grid size-7 cursor-pointer place-items-center rounded-md border border-base-light/80 bg-surface text-base-dark shadow-2xs transition-colors hover:border-base-medium hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default disabled:pointer-events-none disabled:opacity-40" %}
   {% if pagination and pagination.total_pages > 1 %}
     <div data-role="history-pagination" class="inline-flex items-center gap-1">
       <button type="button"
@@ -61,18 +61,19 @@
                       aria-expanded="false"
                       aria-label="Choose visible columns"
                       title="Choose visible columns"
-                      class="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-base-light/80 bg-white px-2.5 text-xs font-medium text-base-dark shadow-2xs transition-colors hover:border-base-medium hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default">
+                      class="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-base-light/80 bg-surface px-2.5 text-xs font-medium text-base-dark shadow-2xs transition-colors hover:border-base-medium hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default">
                 {{ render_icon("column", styles.filterBar.icon) }}
                 <span>Columns</span>
               </button>
               <div data-widget="TableVisibility"
+                   popover="auto"
                    data-visible="false"
                    class="{{ styles.table.visibility.popover }}"></div>
             </div>
           </div>
         </div>
-        {% if group.definition.error %}<p role="status" class="rounded-md bg-white px-3 py-2 text-sm text-base-dark">{{ group.definition.error }}</p>{% endif %}
-        <div class="min-w-0 max-w-full sm:overflow-x-auto sm:rounded-md sm:border sm:border-base-light/50 sm:bg-white"
+        {% if group.definition.error %}<p role="status" class="rounded-md bg-surface px-3 py-2 text-sm text-base-dark">{{ group.definition.error }}</p>{% endif %}
+        <div class="min-w-0 max-w-full sm:overflow-x-auto sm:rounded-md sm:border sm:border-base-light/50 sm:bg-surface"
              data-role="history-table-frame">
           {{ table(group.records, group.index, 'history-table-' ~ loop.index, card=True) }}
         </div>

@@ -64,7 +64,7 @@
 
 {% macro header() %}
   <div class="{{ styles.builder.header.model }}" data-kind="form">
-    <h1 class="flex min-w-0 flex-1 flex-row items-center gap-2 text-xl font-semibold">
+    <h1 class="flex min-w-0 flex-1 flex-row items-center text-xl font-semibold">
       {%- if Resource.FORMS.allowed(Action.VIEW) -%}
         <span class="{{ styles.entity.name.parent }} shrink-0">
           <a href="{{ url_for('forms.form_index') }}"
@@ -73,7 +73,7 @@
           {{- name_separator() -}}
         </span>
       {%- endif -%}
-      {{ render_icon((form.form_type), "icon-lg text-kind-default shrink-0", form.form_type) }}
+      {{ render_icon((form.form_type), "icon-lg text-kind-default mr-2 shrink-0", form.form_type) }}
       <span data-menu-anchor class="{{ styles.entity.name.anchor }} inline-flex min-w-0 items-center">
         <span id="form-name-display"
               data-role="title"
@@ -178,7 +178,7 @@
        data-kind="form"
        class="mx-auto flex max-w-2xl flex-col gap-4 px-4 pt-4 pb-8 lg:hidden">
     <div class="flex flex-col gap-2 border-b border-base-light/50 pb-3">
-      <h1 class="flex min-w-0 flex-wrap items-center gap-1.5 text-xl font-semibold text-base-dark">
+      <h1 class="flex min-w-0 flex-wrap items-center gap-y-1 text-xl font-semibold text-base-dark">
         {%- if Resource.FORMS.allowed(Action.VIEW) -%}
           <span class="{{ styles.entity.name.parent }} shrink-0">
             <a href="{{ url_for('forms.form_index') }}"
@@ -187,21 +187,21 @@
             {{- name_separator() -}}
           </span>
         {%- endif -%}
-        {{ render_icon((form.form_type), "icon-lg text-kind-default shrink-0", form.form_type) }}
+        {{ render_icon((form.form_type), "icon-lg text-kind-default mr-1.5 shrink-0", form.form_type) }}
         <span class="min-w-0 break-words">{{ form.name }}</span>
       </h1>
       <div class="flex flex-wrap items-center gap-2 pt-1">
         {% if Resource.FORMS.allowed(Action.VIEW) %}
           <a href="{{ url_for('forms.form_index') }}"
              data-kind="form"
-             class="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-base-light bg-white px-3 py-1.5 text-sm font-semibold text-base-dark shadow-xs hover:bg-base-bg">
+             class="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-base-light bg-surface px-3 py-1.5 text-sm font-semibold text-base-dark shadow-xs hover:bg-base-bg">
             {{ render_icon("form", "icon-sm text-kind-default", "form") }}
             <span>Back to Forms</span>
           </a>
         {% endif %}
         <a href="{{ url_for('home.home_page') }}"
            data-kind="page"
-           class="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-base-light bg-white px-3 py-1.5 text-sm font-semibold text-base-dark shadow-xs hover:bg-base-bg">
+           class="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-base-light bg-surface px-3 py-1.5 text-sm font-semibold text-base-dark shadow-xs hover:bg-base-bg">
           {{ render_icon("home", "icon-sm text-kind-default", "page") }}
           <span>Go to Home</span>
         </a>
@@ -225,7 +225,7 @@
       </div>
     </div>
     <section aria-label="Form preview"
-             class="rounded-md border border-base-light/60 bg-white p-4 shadow-xs">
+             class="rounded-md border border-base-light/60 bg-surface p-4 shadow-xs">
       {% if form.schema %}
         <div id="mobile-preview-panel"
              class="flex flex-col gap-5"
@@ -266,7 +266,7 @@
           <h2>Components</h2>
           {{ help('form_components') }}
         </div>
-        <div class="flex flex-col gap-2 pb-2" id="components-panel"></div>
+        <div class="flex flex-col gap-3 pb-2" id="components-panel"></div>
       </section>
       <section class="{{ styles.builder.sections.main }}"
                id="main-column"

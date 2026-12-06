@@ -4,9 +4,17 @@ import { STYLES } from "../generated/styles.mjs";
 import { ENDPOINTS } from "../shared/endpoints.ts";
 import { createIcon } from "../shared/icons.ts";
 import { request } from "../shared/index.ts";
+import {
+	createTriggerToggleGuard,
+	hidePopover,
+	positionFixedPopover,
+	showPopover,
+} from "../shared/popover.ts";
+import { QueryLifecycle } from "../shared/queryLifecycle.ts";
 import type { RequestResult } from "../types/api";
 import type ViewComponent from "../views/base/component.ts";
 import type Core from "../views/base/core.ts";
+import { Widget } from "./base/widget.ts";
 import type { IndexTable } from "./tables/indexTable.ts";
 
 interface FilterConditionOption {
@@ -110,12 +118,9 @@ function contractSignature(conditions: unknown[]): string {
 	return JSON.stringify(normalized);
 }
 
-export class FilterBar {
+export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 	declare target: HTMLElement;
-	declare component: ViewComponent;
-	declare view: FilterBarView;
 	declare key: string;
-	declare kind?: string;
 	declare refreshScope: "collection";
 	declare conditions: FilterConditionOption[];
 	declare endpoints: ReturnType<typeof ENDPOINTS.Filters>;
@@ -141,19 +146,16 @@ export class FilterBar {
 	declare _savedLoading: boolean;
 	declare _openPopover: "saved" | "add" | null;
 	declare _optionSelect: FacetsBox | SelectBox | null;
-	declare _runToken: number;
+	declare _runLifecycle: QueryLifecycle;
 	declare _refreshContract: string | null;
 	declare _saveFeedbackTimer: ReturnType<typeof setTimeout> | null;
-	declare _onDocClick: (event: MouseEvent) => void;
-	declare _onDocKeydown: (event: KeyboardEvent) => void;
+	declare _cleanupPopover: (() => void) | null;
+	declare _savedToggleGuard: ReturnType<typeof createTriggerToggleGuard>;
+	declare _addToggleGuard: ReturnType<typeof createTriggerToggleGuard>;
 	declare _onRangeInput: (event: Event) => void;
 
 	constructor(attributes: FilterBarSettings) {
-		const assignable = { ...attributes } as FilterBarSettings & {
-			route?: unknown;
-		};
-		delete assignable.route;
-		Object.assign(this, assignable);
+		super(attributes as unknown as Record<string, unknown>);
 		this.refreshScope = "collection";
 		this.conditions = this.conditions ?? [];
 		this.endpoints = ENDPOINTS.Filters({ key: this.key });
@@ -188,39 +190,55 @@ export class FilterBar {
 		this._savedLoading = false;
 		this._openPopover = null;
 		this._optionSelect = null;
-		this._runToken = 0;
+		this._runLifecycle = new QueryLifecycle();
 		this._refreshContract = null;
 		this._saveFeedbackTimer = null;
-
-		this._onDocClick = this._handleDocumentClick.bind(this);
-		this._onDocKeydown = this._handleDocumentKeydown.bind(this);
+		this._cleanupPopover = null;
+		this.savedPopover.popover = "auto";
+		this.addPopover.popover = "auto";
+		this._savedToggleGuard = createTriggerToggleGuard(() => this.savedPopover);
+		this._addToggleGuard = createTriggerToggleGuard(() => this.addPopover);
 		this._onRangeInput = this._handleRangeInput.bind(this);
 	}
 
 	init() {
-		this.savedTrigger.addEventListener("click", (e) => {
+		this.disposables.listen(this.savedTrigger, "pointerdown", () => {
+			this._savedToggleGuard.onPointerDown();
+		});
+		this.disposables.listen(this.savedTrigger, "click", (e) => {
 			e.preventDefault();
 			e.stopPropagation();
+			if (this._savedToggleGuard.shouldSuppressOpen()) return;
 			void this.toggleSavedPopover();
 		});
-		this.addTrigger.addEventListener("click", (e) => {
+		this.disposables.listen(this.addTrigger, "pointerdown", () => {
+			this._addToggleGuard.onPointerDown();
+		});
+		this.disposables.listen(this.addTrigger, "click", (e) => {
 			e.preventDefault();
 			e.stopPropagation();
+			if (this._addToggleGuard.shouldSuppressOpen()) return;
 			this.toggleAddPopover();
 		});
-		this.clearButton.addEventListener("click", (e) => {
+		this.disposables.listen(this.clearButton, "click", (e) => {
 			e.preventDefault();
 			e.stopPropagation();
 			void this.clearAll();
 		});
-		this.saveButton?.addEventListener("click", (e) => {
+		this.disposables.listen(this.saveButton, "click", (e) => {
 			e.preventDefault();
 			e.stopPropagation();
 			void this.saveCurrentFilter();
 		});
 
-		document.addEventListener("click", this._onDocClick);
-		document.addEventListener("keydown", this._onDocKeydown);
+		this.disposables.listen(this.savedPopover, "toggle", (event) => {
+			if ((event as ToggleEvent).newState !== "closed") return;
+			this._syncPopoverClosed("saved");
+		});
+		this.disposables.listen(this.addPopover, "toggle", (event) => {
+			if ((event as ToggleEvent).newState !== "closed") return;
+			this._syncPopoverClosed("add");
+		});
 	}
 
 	_indexTable(): IndexTable | null {
@@ -232,90 +250,48 @@ export class FilterBar {
 	}
 
 	_clampPopover(popover: HTMLElement) {
-		popover.style.left = "";
-		popover.style.right = "";
-		popover.style.maxWidth = "";
-		popover.classList.remove("right-0");
-		popover.classList.add("left-0");
-		const margin = 12;
-		const viewportWidth =
-			document.documentElement.clientWidth || window.innerWidth;
-		const maxWidth = Math.max(0, viewportWidth - margin * 2);
-		popover.style.maxWidth = `${maxWidth}px`;
-		const rect = popover.getBoundingClientRect();
-		if (rect.right > viewportWidth - margin) {
-			popover.classList.remove("left-0");
-			popover.classList.add("right-0");
-			const flipped = popover.getBoundingClientRect();
-			if (flipped.left < margin) {
-				popover.classList.remove("right-0");
-				const parentRect = popover.offsetParent?.getBoundingClientRect();
-				if (parentRect) {
-					const maxLeft = Math.max(
-						margin,
-						viewportWidth - margin - flipped.width,
-					);
-					const desiredLeft = Math.min(
-						Math.max(margin, parentRect.left),
-						maxLeft,
-					);
-					popover.style.left = `${Math.round(desiredLeft - parentRect.left)}px`;
-				}
-			}
-		} else if (rect.left < margin) {
-			const parentRect = popover.offsetParent?.getBoundingClientRect();
-			if (parentRect) {
-				const maxLeft = Math.max(margin, viewportWidth - margin - rect.width);
-				const desiredLeft = Math.min(Math.max(margin, rect.left), maxLeft);
-				popover.style.left = `${Math.round(desiredLeft - parentRect.left)}px`;
-			}
+		this._cleanupPopover?.();
+		this._cleanupPopover = null;
+		const anchor =
+			popover === this.savedPopover ? this.savedTrigger : this.addTrigger;
+		this._cleanupPopover = positionFixedPopover(anchor, popover, {
+			placement: "bottom-start",
+			gap: 6,
+			viewportPadding: 12,
+		});
+	}
+
+	_syncPopoverClosed(kind: "saved" | "add") {
+		if (kind === "saved") {
+			this.savedPopover.dataset.visible = "false";
+			this.savedTrigger.setAttribute("aria-expanded", "false");
+		} else {
+			this._cleanupOptionSelect();
+			this.addPopover.dataset.visible = "false";
+			this.addTrigger.setAttribute("aria-expanded", "false");
+		}
+		if (this._openPopover === kind) {
+			this._cleanupPopover?.();
+			this._cleanupPopover = null;
+			this._openPopover = null;
 		}
 	}
 
 	closePopovers() {
+		this._cleanupPopover?.();
+		this._cleanupPopover = null;
 		this._cleanupOptionSelect();
 		if (this._openPopover === "saved") {
+			hidePopover(this.savedPopover);
 			this.savedPopover.dataset.visible = "false";
 			this.savedTrigger.setAttribute("aria-expanded", "false");
 		}
 		if (this._openPopover === "add") {
+			hidePopover(this.addPopover);
 			this.addPopover.dataset.visible = "false";
 			this.addTrigger.setAttribute("aria-expanded", "false");
 		}
 		this._openPopover = null;
-	}
-
-	_handleDocumentClick(event: MouseEvent) {
-		if (!this._openPopover) return;
-		const target = event.target as Element | null;
-		// Clicking inside a popover step can replaceChildren() synchronously before bubbling finishes.
-		if (!target?.isConnected) return;
-		if (
-			this.savedAnchor.contains(target) ||
-			this.addAnchor.contains(target) ||
-			target.closest(".lp-dp-popover") ||
-			target.closest("[role='listbox']")
-		) {
-			return;
-		}
-		this.closePopovers();
-	}
-
-	_handleDocumentKeydown(event: KeyboardEvent) {
-		if (
-			event.defaultPrevented ||
-			event.key !== "Escape" ||
-			!this._openPopover
-		) {
-			return;
-		}
-		if (document.querySelector(".lp-dp-popover")) return;
-		if (this._optionSelect?.panelOpen) return;
-		event.preventDefault();
-		const was = this._openPopover;
-		this.closePopovers();
-		if (was === "add") this.addTrigger.focus();
-		else if (was === "saved") this.savedTrigger.focus();
 	}
 
 	async toggleSavedPopover() {
@@ -326,6 +302,7 @@ export class FilterBar {
 		this.closePopovers();
 		this._openPopover = "saved";
 		this.savedPopover.dataset.visible = "true";
+		showPopover(this.savedPopover, this.savedTrigger);
 		this.savedTrigger.setAttribute("aria-expanded", "true");
 
 		if (this._savedFilters === null && !this._savedLoading) {
@@ -473,6 +450,7 @@ export class FilterBar {
 		this.closePopovers();
 		this._openPopover = "add";
 		this.addPopover.dataset.visible = "true";
+		showPopover(this.addPopover, this.addTrigger);
 		this.addTrigger.setAttribute("aria-expanded", "true");
 		this._renderFieldPicker();
 		this._clampPopover(this.addPopover);
@@ -1098,7 +1076,9 @@ export class FilterBar {
 	}
 
 	async _runFilter() {
-		const token = ++this._runToken;
+		const contract = this._chips.length ? this.contract : "";
+		const token = this._runLifecycle.begin(contract);
+		if (!token) return;
 		const indexTable = this._indexTable();
 		if (!indexTable) return;
 
@@ -1110,11 +1090,15 @@ export class FilterBar {
 
 		this.matchStatus.textContent = "Filtering…";
 		indexTable.showLoading("Filtering…");
-		const response = await request.get(this.endpoints.test, {
-			mode: "rows",
-			contract: this.contract,
-		});
-		if (token !== this._runToken) return;
+		const response = await request.get(
+			this.endpoints.test,
+			{
+				mode: "rows",
+				contract,
+			},
+			{ signal: token.signal },
+		);
+		if (!this._runLifecycle.isCurrent(token)) return;
 		if (!response?.ok || !response.html) {
 			indexTable.setEmptyRowVisibility();
 			this.matchStatus.textContent = response?.error || "Filter failed";
@@ -1178,9 +1162,14 @@ export class FilterBar {
 	}
 
 	destroy() {
+		this._savedToggleGuard.reset();
+		this._addToggleGuard.reset();
+		this._runLifecycle.destroy();
 		this.closePopovers();
-		if (this._saveFeedbackTimer) clearTimeout(this._saveFeedbackTimer);
-		document.removeEventListener("click", this._onDocClick);
-		document.removeEventListener("keydown", this._onDocKeydown);
+		if (this._saveFeedbackTimer) {
+			clearTimeout(this._saveFeedbackTimer);
+			this._saveFeedbackTimer = null;
+		}
+		super.destroy();
 	}
 }

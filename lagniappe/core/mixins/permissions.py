@@ -63,9 +63,9 @@ class PermissionsMixin[Owner: User | UserGroup]:
         entities = cache.get_details_by_hash(specific) if specific else {}
 
         # Group by section
-        sections = {}
+        sections: dict[str, list[dict[str, object]]] = {}
         for hash, data in entities.items():
-            permission = {
+            permission: dict[str, object] = {
                 "label": data.get("name"),
                 "level": Levels[permissions[hash]].name,
                 "name": data.get("id"),

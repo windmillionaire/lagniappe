@@ -63,12 +63,7 @@ def _render_empty(collection, order):
     if collection.kind == "page-tasks":
         render = get_template_attribute("pages/tasks.html", "task_empty")
         return render(collection.parent).strip()
-    empty_macro = (
-        "empty_row_filter"
-        if collection.kind.startswith("filtered-")
-        else "empty_row_index"
-    )
-    render = get_template_attribute("table.html", empty_macro)
+    render = get_template_attribute("table.html", "empty_row_index")
     return render(collection.parent).strip()
 
 

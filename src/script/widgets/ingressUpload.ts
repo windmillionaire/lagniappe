@@ -10,7 +10,6 @@ export class IngressFileUpload extends BaseUpload {
 	declare submitButton: HTMLButtonElement | null;
 	declare menuOptions: "paste"[];
 	declare createdFile?: boolean;
-	declare visible?: boolean;
 
 	constructor(attributes: ConstructorParameters<typeof BaseUpload>[0]) {
 		super(attributes);

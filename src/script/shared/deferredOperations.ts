@@ -1,4 +1,5 @@
-import { type ReviewBarWidget, renderReviewBar } from "../forms/reviewBar.ts";
+import { type ReviewBarWidget, renderBanner } from "../forms/reviewBar.ts";
+import { getFormSyncState } from "../forms/syncState.ts";
 import type { DeferredOperationStatus } from "../types/api.d.ts";
 import type { FormReviewOperation, FormReviewState } from "../types/forms.d.ts";
 import { captureError } from "./errors.ts";
@@ -9,13 +10,38 @@ import { withTransition } from "./transitions.ts";
 type RevisionInput = number | string | null | undefined;
 interface DeferredOperationWidget extends ReviewBarWidget {
 	visible?: boolean;
+	isVisibleInTree?(): boolean;
 	component?:
-		| (NonNullable<ReviewBarWidget["component"]> & { active?: unknown })
+		| (NonNullable<ReviewBarWidget["component"]> & {
+				active?: unknown;
+				isVisibleInTree?(): boolean;
+		  })
 		| null;
 }
 
-interface DeferredOperationNode extends HTMLElement {
+export interface DeferredOperationNode extends HTMLElement {
 	_lp_widget?: DeferredOperationWidget;
+}
+
+export interface DeferredOperationAdapter {
+	/** Return false to skip tracking this node during scan(). */
+	shouldScan?(
+		node: DeferredOperationNode,
+		status: FormReviewOperation | null,
+		root: Document | DeferredOperationNode,
+	): boolean;
+	/** Decorate a pending node when tracking begins. Return true if handled. */
+	decorate?(node: DeferredOperationNode, key: string): boolean;
+	/** Render operation progress/terminal status onto a node. Return true if handled. */
+	render?(
+		node: DeferredOperationNode,
+		status: FormReviewOperation,
+		elapsedSeconds: number,
+	): boolean;
+	/** Render poll-delay status onto a node. Return true if handled. */
+	renderDelay?(node: DeferredOperationNode, key: string): boolean;
+	/** Return false to keep polling if terminal reconciliation hasn't landed yet. */
+	isReconciled?(key: string, status: DeferredOperationStatus): boolean;
 }
 
 interface DeferredCompletion {
@@ -81,14 +107,61 @@ function elapsedLabel(value: unknown) {
 function operationNodes(key: string) {
 	return Array.from(
 		document.querySelectorAll<DeferredOperationNode>("[data-operation]"),
-	).filter((node) => node.dataset.operation === key);
+	).filter(
+		(node) =>
+			node.dataset.operation === key &&
+			node.dataset.role !== "document-ai-status",
+	);
+}
+
+function isWidgetVisible(
+	widget: DeferredOperationWidget | null | undefined,
+): widget is DeferredOperationWidget {
+	if (!widget) return false;
+	if (typeof widget.isVisibleInTree === "function") {
+		return widget.isVisibleInTree();
+	}
+	if (widget.visible !== true) return false;
+	const component = widget.component;
+	if (typeof component?.isVisibleInTree === "function") {
+		return component.isVisibleInTree();
+	}
+	return true;
 }
 
 function operationNodeVisible(node: DeferredOperationNode) {
 	if (!node || node.isConnected === false) return false;
+	const widget = node._lp_widget;
+	if (widget && !isWidgetVisible(widget)) return false;
+	const component = (
+		node.closest?.("[lp-component]") as
+			| (HTMLElement & { _lp_component?: { isVisibleInTree?(): boolean } })
+			| null
+	)?._lp_component;
+	if (
+		typeof component?.isVisibleInTree === "function" &&
+		!component.isVisibleInTree()
+	) {
+		return false;
+	}
 	if (node.closest?.("[hidden], .hidden, [data-visible='false']")) return false;
 	const rects = node.getClientRects?.();
 	return rects ? rects.length > 0 : true;
+}
+
+function parseFormStateOperation(
+	node: DeferredOperationNode,
+): FormReviewOperation | null {
+	const raw = node.dataset.formState;
+	if (!raw) return null;
+	try {
+		const parsed = JSON.parse(raw) as FormReviewState | null;
+		return parsed && typeof parsed === "object"
+			? (parsed.operation ?? null)
+			: null;
+	} catch {
+		return null;
+	}
 }
 
 function completedAutofillInMarkup(
@@ -97,7 +170,6 @@ function completedAutofillInMarkup(
 ) {
 	if (
 		node.dataset.widget !== "TaskForm" ||
-		!node.dataset.operationBootstrap ||
 		!node.dataset.formState ||
 		status?.type !== "autofill" ||
 		!status.terminal
@@ -116,6 +188,204 @@ function completedAutofillInMarkup(
 	}
 }
 
+const defaultAdapters = new Map<string, DeferredOperationAdapter>();
+
+/**
+ * Register a default deferred-operation adapter picked up by every new
+ * DeferredOperationManager instance. Returns an unregister callback.
+ */
+export function registerDeferredOperationAdapter(
+	name: string,
+	adapter: DeferredOperationAdapter,
+): () => void {
+	defaultAdapters.set(name, adapter);
+	return () => {
+		if (defaultAdapters.get(name) === adapter) {
+			defaultAdapters.delete(name);
+		}
+	};
+}
+
+export const FORM_REVIEW_ADAPTER: DeferredOperationAdapter = {
+	shouldScan(node, status, root) {
+		// Task forms in the page's initial HTML are cold until opened. Their
+		// operation state is already rendered, and opening the form scans it.
+		if (
+			root === document &&
+			node.dataset.widget === "TaskForm" &&
+			!isWidgetVisible(node._lp_widget)
+		) {
+			return false;
+		}
+		// A completed autofill and its review already came in this form's HTML.
+		// Re-polling it would initialize closed task forms and refresh every
+		// collection without adding any state the reader needs.
+		if (completedAutofillInMarkup(node, status)) {
+			return false;
+		}
+		return true;
+	},
+
+	decorate(node, key) {
+		const hasMarker = Boolean(node.querySelector?.("[lp-edited-marker]"));
+		if (hasMarker && (node._lp_widget || node.dataset.formState)) {
+			if (node._lp_widget) {
+				const syncState = getFormSyncState(node._lp_widget);
+				if (!syncState.operation || syncState.operation.key !== key) {
+					const isFormChange =
+						node.dataset.operationScope === "form-change" ||
+						node.dataset.deferredLock === "form";
+					const seeded: FormReviewOperation = {
+						key,
+						revision: operationRevision(node.dataset.operationRevision),
+						type: isFormChange ? "form-change" : "autofill",
+						scope: node.dataset.operationScope || null,
+						blocks_edit: isFormChange,
+						phase_label:
+							node.dataset.operationPhaseLabel ||
+							(isFormChange ? "Schema migration in progress" : "Queued"),
+						status: node.dataset.operationStatus || "queued",
+						elapsed_seconds: Number(node.dataset.operationElapsed) || 0,
+						terminal: node.dataset.operationTerminal === "true",
+					};
+					syncState.operation = seeded;
+					syncState.reviewState.operation = seeded;
+				}
+				renderBanner(node._lp_widget, null, {
+					target: node._lp_widget.target ?? node,
+				});
+			}
+			return true;
+		}
+		if (
+			node.dataset.formState &&
+			node.dataset.operationScope !== "form-change"
+		) {
+			if (node._lp_widget) renderBanner(node._lp_widget);
+			return true;
+		}
+		const formLocked = node.dataset.deferredLock === "form";
+		const autofill = node.querySelector("[data-role='autofill']");
+		const submitGroup = node.querySelector("[data-role='submit-group']");
+		const autofillSubmitGroup = node.querySelector(
+			"[data-role='autofill-submit-group']",
+		);
+		const autofillTarget = (autofill && submitGroup) || autofillSubmitGroup;
+		const isFormChange = node.dataset.operationScope === "form-change";
+		if (!formLocked && !autofillTarget && !isFormChange) return false;
+		if (formLocked) {
+			node.setAttribute("aria-busy", "true");
+			for (const control of node.querySelectorAll<
+				| HTMLInputElement
+				| HTMLTextAreaElement
+				| HTMLSelectElement
+				| HTMLButtonElement
+			>("input, textarea, select, button")) {
+				control.disabled = true;
+			}
+		}
+		if (node.querySelector("[data-role='deferred-phase']")) return true;
+		const progress = document.createElement("p");
+		progress.dataset.role = "deferred-progress";
+		progress.className = autofillTarget
+			? "flex min-h-10 items-center justify-center gap-2 rounded-md bg-kind-solid px-4 py-2 text-sm font-semibold text-white shadow-sm"
+			: "mt-2 text-sm text-base-medium";
+		progress.setAttribute("aria-live", "polite");
+		const phase = document.createElement("span");
+		phase.dataset.role = "deferred-phase";
+		phase.textContent =
+			node.dataset.operationPhaseLabel ||
+			(isFormChange
+				? "Schema migration in progress"
+				: autofillTarget
+					? "Autofill queued"
+					: "Waiting to start");
+		const separator = document.createElement("span");
+		separator.setAttribute("aria-hidden", "true");
+		separator.textContent = " · ";
+		const elapsed = document.createElement("span");
+		elapsed.dataset.role = "deferred-elapsed";
+		elapsed.textContent = "just now";
+		if (autofillTarget) {
+			const icon = createIcon("spinner");
+			icon.setAttribute("aria-hidden", "true");
+			progress.append(icon, phase, separator, elapsed);
+			autofillTarget.replaceWith(progress);
+			if (autofill && autofill !== autofillTarget) autofill.remove();
+		} else {
+			progress.append(phase, separator, elapsed);
+			node.append(progress);
+		}
+		return true;
+	},
+
+	render(node, status, elapsedSeconds) {
+		const widget = node._lp_widget;
+		if (!widget) return false;
+		const target = widget.target ?? node;
+		if (!target.querySelector?.("[lp-edited-marker]")) {
+			return false;
+		}
+		const isFormChange =
+			status.type === "form-change" ||
+			status.scope === "form-change" ||
+			status.blocks_edit === true ||
+			(status.type !== "autofill" &&
+				(node.dataset.operationScope === "form-change" ||
+					node.dataset.deferredLock === "form"));
+		renderBanner(
+			widget,
+			{
+				...status,
+				type: status.type || (isFormChange ? "form-change" : undefined),
+				scope: status.scope ?? (node.dataset.operationScope || null),
+				blocks_edit: status.blocks_edit ?? isFormChange,
+				elapsed_seconds: elapsedSeconds,
+			},
+			{ target },
+		);
+		return true;
+	},
+
+	renderDelay(node) {
+		const widget = node._lp_widget;
+		const target = widget?.target ?? node;
+		if (!widget || !target.querySelector?.("[lp-edited-marker]")) {
+			return false;
+		}
+		const syncState = getFormSyncState(widget);
+		syncState.ui.pollDelayed = true;
+		renderBanner(widget, null, { target });
+		return true;
+	},
+
+	isReconciled(key, status) {
+		if (status.type !== "autofill" || status.status !== "succeeded") {
+			return true;
+		}
+		// reconcileChange now awaits watcher.invalidate(formKeys) directly (no
+		// polling deadlock); this hook remains a lightweight eventual-consistency
+		// guard if a visible form's review still has not arrived.
+		return !operationNodes(key).some((node) => {
+			const widget = node._lp_widget;
+			if (!isWidgetVisible(widget) || widget.component?.active !== widget) {
+				return false;
+			}
+			const syncState = getFormSyncState(widget);
+			return (
+				!syncState.reviewedOperations.has(key) &&
+				!widget._reviewedOperations?.has(key) &&
+				!syncState.reviewState.stale_autofill &&
+				!widget.reviewState?.stale_autofill &&
+				!syncState.reviewState.reviews?.some(
+					(review) => review.operation === key,
+				) &&
+				!widget.reviewState?.reviews?.some((review) => review.operation === key)
+			);
+		});
+	},
+};
+
 /**
  * Reconcile every visible deferred operation through the shared poll contract.
  *
@@ -126,6 +396,7 @@ export class DeferredOperationManager {
 	declare destroyed: boolean;
 	declare readonly ignored: Set<string>;
 	declare readonly unsubscribers: Map<string, () => void>;
+	declare readonly adapters: Map<string, DeferredOperationAdapter>;
 
 	constructor(view: DeferredOperationView) {
 		this.view = view;
@@ -133,6 +404,19 @@ export class DeferredOperationManager {
 		this.destroyed = false;
 		this.ignored = new Set();
 		this.unsubscribers = new Map();
+		this.adapters = new Map([
+			["form-review", FORM_REVIEW_ADAPTER],
+			...defaultAdapters,
+		]);
+	}
+
+	registerAdapter(name: string, adapter: DeferredOperationAdapter): () => void {
+		this.adapters.set(name, adapter);
+		return () => {
+			if (this.adapters.get(name) === adapter) {
+				this.adapters.delete(name);
+			}
+		};
 	}
 
 	init() {
@@ -149,40 +433,53 @@ export class DeferredOperationManager {
 		const terminalKeys = new Set<string>();
 		const scannedKeys = new Set<string>();
 		for (const node of nodes) {
-			// Task forms in the page's initial HTML are cold until opened. Their
-			// operation state is already rendered, and opening the form scans it.
-			if (
-				root === document &&
-				node.dataset.widget === "TaskForm" &&
-				node._lp_widget?.visible !== true
-			)
-				continue;
+			if (node.dataset.role === "document-ai-status") continue;
 			const key = node.dataset.operation;
 			if (!key) continue;
 			const revision = operationRevision(node.dataset.operationRevision);
-			const status: FormReviewOperation | null = node.dataset.operationBootstrap
-				? JSON.parse(node.dataset.operationBootstrap)
-				: node.dataset.operationStatus
-					? {
-							key,
-							revision,
-							status: node.dataset.operationStatus,
-							phase: node.dataset.operationPhase || "unknown",
-							phase_label: node.dataset.operationPhaseLabel || "Working",
-							elapsed_seconds: Number(node.dataset.operationElapsed) || 0,
-							recovering: node.dataset.operationRecovering === "true",
-							terminal: node.dataset.operationTerminal === "true",
-							...(node.dataset.operationError
-								? { error: node.dataset.operationError }
-								: {}),
-						}
-					: null;
-			// A completed autofill and its review already came in this form's HTML.
-			// Re-polling it would initialize closed task forms and refresh every
-			// collection without adding any state the reader needs.
-			if (completedAutofillInMarkup(node, status)) continue;
+			const parsedFormStateOp = parseFormStateOperation(node);
+			const formStateOp =
+				parsedFormStateOp?.key === key ? parsedFormStateOp : null;
+			const liveStatus: FormReviewOperation | null = node.dataset
+				.operationStatus
+				? {
+						key,
+						...(revision !== undefined ? { revision } : {}),
+						status: node.dataset.operationStatus,
+						phase: node.dataset.operationPhase || "unknown",
+						phase_label: node.dataset.operationPhaseLabel || "Working",
+						elapsed_seconds: Number(node.dataset.operationElapsed) || 0,
+						recovering: node.dataset.operationRecovering === "true",
+						terminal: node.dataset.operationTerminal === "true",
+						...(node.dataset.operationError
+							? { error: node.dataset.operationError }
+							: {}),
+					}
+				: null;
+			const formStateRevision = formStateOp
+				? operationRevision(formStateOp.revision)
+				: undefined;
+			let status: FormReviewOperation | null = null;
+			if (liveStatus) {
+				if (formStateOp) {
+					if (
+						isInteger(formStateRevision) &&
+						(!isInteger(revision) || formStateRevision > revision)
+					) {
+						status = formStateOp;
+					} else {
+						status = { ...formStateOp, ...liveStatus };
+						if (!node.dataset.operationError) delete status.error;
+					}
+				} else {
+					status = liveStatus;
+				}
+			} else if (formStateOp) {
+				status = formStateOp;
+			}
+			if (!this._shouldScan(node, status, root)) continue;
 			const tracked = this.track(key, {
-				revision,
+				revision: status?.revision ?? revision,
 				node,
 				immediate: false,
 				status,
@@ -223,7 +520,7 @@ export class DeferredOperationManager {
 		if (
 			!key ||
 			operationNodes(key).some(
-				(other) => other !== node && other._lp_widget?.visible === true,
+				(other) => other !== node && isWidgetVisible(other._lp_widget),
 			)
 		)
 			return;
@@ -338,63 +635,25 @@ export class DeferredOperationManager {
 	decorate(node: DeferredOperationNode, key: string) {
 		if (!node || !key) return;
 		node.dataset.operation = key;
-		if (
-			node.dataset.formState &&
-			node.dataset.operationScope !== "form-change"
-		) {
-			if (node._lp_widget) renderReviewBar(node._lp_widget);
-			return;
-		}
-		const formLocked = node.dataset.deferredLock === "form";
-		if (formLocked) {
-			node.setAttribute("aria-busy", "true");
-			for (const control of node.querySelectorAll<
-				| HTMLInputElement
-				| HTMLTextAreaElement
-				| HTMLSelectElement
-				| HTMLButtonElement
-			>("input, textarea, select, button")) {
-				control.disabled = true;
-			}
+		for (const adapter of this.adapters.values()) {
+			if (adapter.decorate?.(node, key) === true) return;
 		}
 		if (node.querySelector("[data-role='deferred-phase']")) return;
-		const autofill = node.querySelector("[data-role='autofill']");
-		const submitGroup = node.querySelector("[data-role='submit-group']");
-		const autofillSubmitGroup = node.querySelector(
-			"[data-role='autofill-submit-group']",
-		);
-		const autofillTarget = (autofill && submitGroup) || autofillSubmitGroup;
 		const progress = document.createElement("p");
 		progress.dataset.role = "deferred-progress";
-		progress.className = autofillTarget
-			? "flex min-h-10 items-center justify-center gap-2 rounded-md bg-kind-default px-4 py-2 text-sm font-semibold text-white shadow-sm"
-			: "mt-2 text-sm text-base-medium";
+		progress.className = "mt-2 text-sm text-base-medium";
 		progress.setAttribute("aria-live", "polite");
-		const icon = createIcon("spinner");
-		icon.setAttribute("aria-hidden", "true");
 		const phase = document.createElement("span");
 		phase.dataset.role = "deferred-phase";
-		phase.textContent =
-			node.dataset.operationPhaseLabel ||
-			(node.dataset.operationScope === "form-change"
-				? "Schema migration in progress"
-				: autofillTarget
-					? "Autofill queued"
-					: "Waiting to start");
+		phase.textContent = node.dataset.operationPhaseLabel || "Waiting to start";
 		const separator = document.createElement("span");
 		separator.setAttribute("aria-hidden", "true");
 		separator.textContent = " · ";
 		const elapsed = document.createElement("span");
 		elapsed.dataset.role = "deferred-elapsed";
 		elapsed.textContent = "just now";
-		if (autofillTarget) {
-			progress.append(icon, phase, separator, elapsed);
-			autofillTarget.replaceWith(progress);
-			if (autofill && autofill !== autofillTarget) autofill.remove();
-		} else {
-			progress.append(phase, separator, elapsed);
-			node.append(progress);
-		}
+		progress.append(phase, separator, elapsed);
+		node.append(progress);
 	}
 
 	nudge(key: string | null | undefined, revision: RevisionInput = null) {
@@ -462,23 +721,7 @@ export class DeferredOperationManager {
 					destination: status.destination,
 					deferred_revision: `${status.key}:${revision}`,
 				});
-				if (status.type === "autofill" && status.status === "succeeded") {
-					// A terminal operation poll can enqueue the form probe instead of
-					// awaiting it. Do not retire the operation while its visible form
-					// still lacks the authoritative review candidate.
-					reconciled = !operationNodes(status.key).some((node) => {
-						const widget = node._lp_widget;
-						return (
-							widget?.visible === true &&
-							widget.component?.active === widget &&
-							!widget._reviewedOperations?.has(status.key) &&
-							!widget.reviewState?.stale_autofill &&
-							!widget.reviewState?.reviews?.some(
-								(review) => review.operation === status.key,
-							)
-						);
-					});
-				}
+				reconciled = this._isReconciled(status.key, status);
 			} catch {
 				reconciled = false;
 			}
@@ -495,18 +738,33 @@ export class DeferredOperationManager {
 		return true;
 	}
 
+	_shouldScan(
+		node: DeferredOperationNode,
+		status: FormReviewOperation | null,
+		root: Document | DeferredOperationNode,
+	): boolean {
+		for (const adapter of this.adapters.values()) {
+			if (adapter.shouldScan?.(node, status, root) === false) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	_isReconciled(key: string, status: DeferredOperationStatus): boolean {
+		for (const adapter of this.adapters.values()) {
+			if (adapter.isReconciled?.(key, status) === false) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	_render(
 		status: FormReviewOperation,
-		elapsedSeconds = status.elapsed_seconds,
+		elapsedSeconds: number = status.elapsed_seconds ?? 0,
 	) {
 		for (const node of operationNodes(status.key)) {
-			if (status.type === "autofill" && node._lp_widget) {
-				renderReviewBar(node._lp_widget, {
-					...status,
-					elapsed_seconds: elapsedSeconds,
-				});
-			}
-			delete node.dataset.operationBootstrap;
 			node.dataset.operationRevision = String(status.revision);
 			node.dataset.operationStatus = status.status || "unknown";
 			node.dataset.operationPhase = status.phase || "unknown";
@@ -516,6 +774,16 @@ export class DeferredOperationManager {
 			if (status.error) node.dataset.operationError = status.error;
 			else delete node.dataset.operationError;
 			node.dataset.operationTerminal = status.terminal ? "true" : "false";
+
+			let handled = false;
+			for (const adapter of this.adapters.values()) {
+				if (adapter.render?.(node, status, elapsedSeconds) === true) {
+					handled = true;
+					break;
+				}
+			}
+			if (handled) continue;
+
 			const phase = node.querySelector("[data-role='deferred-phase']");
 			if (phase) {
 				phase.textContent = status.error
@@ -547,6 +815,14 @@ export class DeferredOperationManager {
 	) {
 		for (const key of keys) {
 			for (const node of operationNodes(key)) {
+				let handled = false;
+				for (const adapter of this.adapters.values()) {
+					if (adapter.renderDelay?.(node, key) === true) {
+						handled = true;
+						break;
+					}
+				}
+				if (handled) continue;
 				const phase = node.querySelector("[data-role='deferred-phase']");
 				if (phase) phase.textContent = "Status check delayed. Retrying.";
 			}

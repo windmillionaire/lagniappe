@@ -15,10 +15,10 @@
   {% if context.skill_url %}
     <div data-role="external-ai-account-details" class="mt-4 rounded-lg border border-base-light/60 bg-base-bg/60 p-3.5 space-y-1.5 text-sm text-base-dark break-words">
       {% if context.mcp_url %}
-        <p>Connection name: <code class="whitespace-nowrap rounded bg-white px-1.5 py-0.5 font-mono text-xs border border-base-light/50">{{ context.connection_name }}</code></p>
-        <p>MCP server: <code class="rounded bg-white px-1.5 py-0.5 font-mono text-xs border border-base-light/50 break-all">{{ context.mcp_url }}</code></p>
+        <p>Connection name: <code class="whitespace-nowrap rounded bg-surface px-1.5 py-0.5 font-mono text-xs border border-base-light/50">{{ context.connection_name }}</code></p>
+        <p>MCP server: <code class="rounded bg-surface px-1.5 py-0.5 font-mono text-xs border border-base-light/50 break-all">{{ context.mcp_url }}</code></p>
       {% endif %}
-      <p>Skill URL (requires your API key): <code class="rounded bg-white px-1.5 py-0.5 font-mono text-xs border border-base-light/50 break-all">{{ context.skill_url }}</code></p>
+      <p>Skill URL (requires your API key): <code class="rounded bg-surface px-1.5 py-0.5 font-mono text-xs border border-base-light/50 break-all">{{ context.skill_url }}</code></p>
     </div>
   {% endif %}
   {% if topic.related %}

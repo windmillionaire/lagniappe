@@ -15,6 +15,14 @@ class GcloudConfiguration(TypedDict):
     properties: dict[str, dict[str, str]]
 
 
+class _AdcTargetOptions(TypedDict, total=False):
+    allowed_principals: tuple[str | None, ...]
+    select_gcloud_target: bool
+    announce: bool
+    allow_login: bool
+    credentials_path: Path
+
+
 def activate_repository_gcloud(
     *,
     ensure_adc: bool = False,
@@ -74,13 +82,16 @@ def activate_repository_gcloud(
     if ensure_adc:
         from runner.adc import ensure_adc_target
 
-        allowed_principals = ()
+        allowed_principals: tuple[str | None, ...] = ()
         if allow_runtime_adc:
-            allowed_principals = (
-                SETTINGS.APP.get("RUNTIME_SERVICE_ACCOUNT_EMAIL"),
-                SETTINGS.APP.get("INTERNAL_CALLER_SERVICE_ACCOUNT_EMAIL"),
+            allowed_principals = tuple(
+                value if isinstance(value, str) else None
+                for value in (
+                    SETTINGS.APP.get("RUNTIME_SERVICE_ACCOUNT_EMAIL"),
+                    SETTINGS.APP.get("INTERNAL_CALLER_SERVICE_ACCOUNT_EMAIL"),
+                )
             )
-        adc_options = {
+        adc_options: _AdcTargetOptions = {
             "allowed_principals": allowed_principals,
             "select_gcloud_target": select_adc_target,
             "announce": False,

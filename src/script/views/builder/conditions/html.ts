@@ -21,7 +21,7 @@ export default class HtmlEditor extends Condition {
 
 		const container = document.createElement("div");
 		container.className =
-			"border-1 border-slate-300 rounded-md overflow-hidden";
+			"border-1 border-base-light/60 rounded-md overflow-hidden";
 		container.dataset.aiCreate =
 			this.builder.elt.dataset.aiConversion || "false";
 

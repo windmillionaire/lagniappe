@@ -162,7 +162,7 @@ def synchronize_deferred_job_reconciler(
             }
         if delay is not None:
             sleep(delay)
-    if not acquired or not acquired.get("acquired"):
+    if not acquired.get("acquired"):
         raise DeferredJobSchedulerError(
             "Cloud Scheduler synchronization is already in progress."
         )

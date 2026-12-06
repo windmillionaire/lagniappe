@@ -175,7 +175,7 @@ class Note(Property[str, _Report]):
     _id = "note"
 
     @property
-    def value(self) -> str:  # pyright: ignore[reportIncompatibleMethodOverride] -- The report note is computed and read-only.
+    def value(self) -> str:  # ty: ignore[incompatible-property-override] -- The report note is computed and read-only.
         if not self.entity.available:
             from ..entities.ai_report import UNAVAILABLE_PLAN_MESSAGE
             return UNAVAILABLE_PLAN_MESSAGE

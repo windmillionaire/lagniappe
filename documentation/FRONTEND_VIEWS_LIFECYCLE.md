@@ -173,18 +173,24 @@ install the replay response as authoritative form state.
 
 ## Response envelope
 
-`successfulResponse()` recognizes:
+Shared envelope handling lives in `views/base/reconciliation.ts::handleResponseEnvelope()`
+(called by `Core`, `SubmissionManager`, and view helpers) and recognizes:
 
 - `reload` for a full navigation reload;
+- `redirect` for navigation redirects;
 - `error` for widget/component validation display;
 - `modal` for returned modal HTML; and
 - `html` for detached fragment parsing.
 
-Validation failures at the Task update route's final save, including migration
-locks, return the normal plain-text HTTP 422 response. The current Task stays in
-place. Open widgets display their own errors; closed components use the component
-message slot even when a previously opened widget is still loaded. These errors
-stay visible while the user waits or retries. An accepted completion/reopening
+Form conflict responses return HTTP `409` JSON with an explicit `conflict_kind`
+discriminator (`"lock"`, `"revision"`, `"offline_fingerprint"`, or
+`"generation"`). `SubmissionManager` routes `"lock"` (and `already_running`)
+before form-review conflicts so active deferred locks never open a revision
+chooser. Client validation errors and inline table cell patches (`PATCH`)
+continue returning plain-text HTTP `422`. The current Task stays in place. Open
+widgets display their own errors; closed components use the component message
+slot even when a previously opened widget is still loaded. These errors stay
+visible while the user waits or retries. An accepted completion/reopening
 replaces the task row and clears its error along with the old row.
 
 A deferred acknowledgement is handled separately from ordinary create/update
@@ -195,27 +201,38 @@ fetch.
 ## Destruction and navigation
 
 `destroy()` removes root, media-query, document bootstrap, and temporary
-pointer listeners, even when a lazy load is pending. Component/widget teardown
-must remove owned listeners, observers, editor instances, Floating UI loops,
-and polling subscriptions. Do not leave page-scoped work attached to globals
-after navigation.
+pointer listeners, even when a lazy load is pending. Views, components, and
+widgets compose `Disposables` (`shared/disposables.ts`) for listeners, timers,
+`AbortController`s, and nested disposables, and `CoalescingRunner`
+(`shared/coalescingRunner.ts`) for serialized latest-wins or batch-drain async
+workflows. `ViewComponent.destroy()` recursively destroys every nested
+`ViewComponent`, every loaded widget across all layers, and its `NavElement`,
+and removes itself from the view's component registry. Replacing a component
+stages the replacement off-DOM via `createDetachedComponent()`, commits it via
+`attachComponent()`, and destroys the displaced tree synchronously. Do not leave
+page-scoped work attached to globals after navigation.
 
-Asynchronous UI owners use an epoch or generation guard in addition to any
-transport cancellation. A prepared result must re-check that its view and
-logical input owner are current immediately before publishing connected DOM.
-Base combobox mutation/open methods reject work after destroy as defense in
-depth.
+Asynchronous UI owners use `QueryLifecycle` (`shared/queryLifecycle.ts`) epoch
+and token guards in addition to transport cancellation, and return pure
+`prepare() => commit()` closures where commits run inside `withTransition()`. A
+prepared result re-checks that its view and logical input owner are current
+immediately before publishing connected DOM. Base combobox mutation/open methods
+reject work after destroy as defense in depth.
 
-Table helpers follow this ownership boundary without adding navigation teardown
-to the multi-page app. `TableEditor` and `TableSorting` have terminal, idempotent
-`destroy()` hooks. Sorting removes its root listener and generated desktop/mobile
-controls without clearing persisted sort preferences. Quick Edit owns its field
+`ViewComponent` tracks widgets by explicit layer (`primary`, `mode`, `overlay`),
+so an overlay widget such as `TableVisibility` can open alongside an active
+`mode` widget such as `TableEditor` without deactivating it. Containers emit
+row-lifecycle notifications (`onRowLifecycle()`) before replacing or removing
+rows, allowing table helpers to release row state without hard-coded widget
+coupling. `TableEditor` and `TableSorting` have terminal, idempotent `destroy()`
+hooks. Sorting removes its root listener and generated desktop/mobile controls
+without clearing persisted sort preferences. Quick Edit owns its field
 instances, pending field preparation, row listeners, and saved-feedback timers.
-Cell opens and checkbox batches use `QueryLifecycle` tokens and re-check ownership
-inside the DOM commit. Replaced, superseded, or closed preparations release their
-fields. `IndexTable` calls `TableEditor.releaseRows()` before replacing/removing
-rows and refreshes checkbox controls for the current rows afterward. That cleanup
-also releases rows already detached by view-level deletion reconciliation.
+Cell opens and checkbox batches use `QueryLifecycle` tokens and re-check
+ownership inside the DOM commit. Replaced, superseded, or closed preparations
+release their fields. `IndexTable` notifies row-lifecycle subscribers before
+replacing/removing rows and refreshes checkbox controls for the current rows
+afterward, including rows detached by view-level deletion reconciliation.
 
 Closing Quick Edit discards unsent drafts and field preparation immediately.
 Already-submitted PATCHes continue independently of their field instances; the
@@ -226,9 +243,16 @@ editor retains its draft for retry. Settlement cannot close a newer editor or
 move its focus; removed rows and destroyed widgets reject late UI publication.
 Opening the column-visibility picker continues to preserve Quick Edit.
 
-Body portals are owned by exact instance references, never rediscovered by a
-global ID during teardown. `Modal.remove()` detaches a reusable modal instance;
-`destroy()` permanently rejects late attachment. `OfflineModal` stores one
-trigger callback so enable/disable/destroy are idempotent. Core and standalone
-Builder views retain their SearchBox and modal services, and destroy any manager
-whose initialization finishes after its view is gone.
+Top-layer overlays are owned by exact instance references, never rediscovered by
+a global ID during teardown. Modals render as native `<dialog id="modal" closedby="any">`
+elements via `showModal()` (with a Safari `closedBy` backdrop fallback and pure-CSS
+scroll containment); `Modal.remove()` detaches a reusable modal instance, while
+`destroy()` permanently rejects late attachment. Floating overlays use the native
+Popover API (`popover="auto"` for light-dismiss menus, `NavMenu`, `FilterBar`,
+`TableVisibility`, `EmbeddedTableVisibility`, `DatePicker`, and `Dropdown`;
+`popover="manual"` for text-input `Combobox` and editor `LinkPopover`/`Mention`
+overlays) mounted into `overlayHostFor(anchor)` (`[popover]:popover-open` →
+`dialog[open]` → `document.body`) so nested overlays stay interactive and stack in
+top-layer order. `OfflineModal` stores one trigger callback so enable/disable/destroy
+are idempotent. Core and standalone Builder views retain their SearchBox and modal
+services, and destroy any manager whose initialization finishes after its view is gone.

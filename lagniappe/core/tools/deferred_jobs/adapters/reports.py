@@ -207,7 +207,7 @@ class ReportAdapter(DeferredJobAdapter):
         )
 
         actor = Entities.fetch_one(context.actor.key, request=Fetch.direct())
-        if not can_auto_execute_onsite_plan(actor):
+        if actor is None or not can_auto_execute_onsite_plan(actor):
             return False
         pause_reason = plan_requires_review(report)
         if pause_reason:

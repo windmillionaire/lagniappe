@@ -2,10 +2,15 @@ import { InputElement } from "../elements/input.ts";
 import { primitives } from "../elements/primitives.ts";
 import { SectionToggle } from "../elements/sectionToggle.ts";
 import { TextareaElement } from "../elements/textarea.ts";
+import { extractPreloadIds } from "../forms/stateSnapshot.ts";
 import { STYLES } from "../generated/styles.mjs";
 import { setIcon } from "../shared/icons.ts";
 import type { FormRevisionResponse } from "../types/forms";
-import { FormWidget, type FormWidgetSettings } from "./base/formWidget.ts";
+import {
+	FormWidget,
+	type FormWidgetSettings,
+	type MountedFormState,
+} from "./base/formWidget.ts";
 
 type FileTaskRole = "extract" | "summarize";
 interface FileTaskSettings {
@@ -26,7 +31,9 @@ export class FileInfo extends FormWidget {
 	declare options?: FileTaskOptions;
 	declare _taskSettings: Record<FileTaskRole, FileTaskSettings>;
 	declare _refreshExtractOnReconcile: boolean;
-	declare view?: FormWidget["view"] & { showExtractReloadNotice?(): void };
+	declare view:
+		| (FormWidget["view"] & { showExtractReloadNotice?(): void })
+		| undefined;
 
 	constructor(attributes: FormWidgetSettings) {
 		super(attributes);
@@ -110,7 +117,7 @@ export class FileInfo extends FormWidget {
 
 		const value = wrapper.appendChild(document.createElement("p"));
 		value.className =
-			"min-h-10 flex items-center rounded-md border border-base-light/35 bg-white/70 px-3 py-2 sm:text-sm text-base-dark break-all";
+			"min-h-10 flex items-center rounded-md border border-base-light/35 bg-surface/80 px-3 py-2 sm:text-sm text-base-dark break-all";
 		value.textContent = this.target.dataset.filename ?? "";
 
 		return wrapper;
@@ -129,7 +136,7 @@ export class FileInfo extends FormWidget {
 
 		const value = wrapper.appendChild(document.createElement("p"));
 		value.className =
-			"min-h-10 flex items-center rounded-md border border-base-light/35 bg-white/70 px-3 py-2 sm:text-sm text-base-dark break-all";
+			"min-h-10 flex items-center rounded-md border border-base-light/35 bg-surface/80 px-3 py-2 sm:text-sm text-base-dark break-all";
 		const encoding = this.target.dataset.encoding;
 		value.textContent = encoding ? `${mimetype} (${encoding})` : mimetype;
 
@@ -138,6 +145,24 @@ export class FileInfo extends FormWidget {
 
 	get pagesElement() {
 		return this._facetElement('[data-role="owner"]');
+	}
+
+	extractRemoteFields(target: HTMLElement): Record<string, string[]> {
+		const fields: Record<string, string[]> = {
+			name: [target.dataset.name || ""],
+			description: [target.dataset.description || ""],
+		};
+		const owner = target.querySelector<HTMLElement>('[data-role="owner"]');
+		if (owner) {
+			if (owner.querySelector('input[name="owner-control"]')) {
+				fields["owner-control"] = ["true"];
+			}
+			if (this.readonly || owner.dataset.readonly !== "true") {
+				const ownerIds = extractPreloadIds(owner);
+				if (ownerIds.length) fields["owner-key"] = ownerIds;
+			}
+		}
+		return fields;
 	}
 
 	_facetElement(selector: string) {
@@ -151,7 +176,16 @@ export class FileInfo extends FormWidget {
 	}
 
 	_taskStatus(taskSettings: FileTaskSettings) {
-		const taskOptions = this.options?.[taskSettings.role];
+		let currentOptions = this.options;
+		const datasetOptions = this.target?.dataset?.options;
+		if (datasetOptions) {
+			try {
+				currentOptions = JSON.parse(datasetOptions) as FileTaskOptions;
+			} catch {
+				// Fall back to cached options.
+			}
+		}
+		const taskOptions = currentOptions?.[taskSettings.role];
 		if (
 			taskSettings.role === "summarize" &&
 			!this.aiCreate &&
@@ -219,6 +253,18 @@ export class FileInfo extends FormWidget {
 		const hasTextTab = Boolean(document.getElementById("text"));
 		this._refreshExtractOnReconcile =
 			fileOptions.extract?.complete === true && !hasTextTab;
+	}
+
+	onAfterMountCommit(mount: MountedFormState) {
+		const options = mount.target?.dataset?.options;
+		if (options) {
+			try {
+				this.options = JSON.parse(options) as FileTaskOptions;
+			} catch {
+				// Keep existing options if dataset JSON is malformed.
+			}
+		}
+		this.setEntityMetadata();
 	}
 
 	postreconcile() {

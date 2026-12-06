@@ -73,13 +73,14 @@ def _detail_hashes(hashes):
 
 
 def _load_cached_details(hashes: Iterable[str]) -> dict[str, CachedDetail]:
-    if not hashes:
+    hash_list = list(hashes)
+    if not hash_list:
         return {}
 
-    names = cache.hmget(Keys.ENTITY_HASHES.value, hashes)
+    names = cache.hmget(Keys.ENTITY_HASHES.value, hash_list)
     return {
         h: _redis_detail(json.loads(raw))
-        for i, h in enumerate(hashes)
+        for i, h in enumerate(hash_list)
         if (raw := names[i])
     }
 

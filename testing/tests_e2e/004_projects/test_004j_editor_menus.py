@@ -5,7 +5,10 @@ from uuid import uuid4
 from playwright.sync_api import expect
 import pytest
 
+from lagniappe.core.definitions import Fetch
+from lagniappe.core.entities import Entities
 from testing.definitions.project_definitions import ProjectDefinition
+from testing.elements import EditorAddLink, EditorFormOptions
 from testing.elements.combobox import Dropdown
 from testing.resources import Project
 from testing.utility.network import expect_successful_response
@@ -252,3 +255,88 @@ def test_table_menu_edits_pasted_table(get_admin):
     expect(table.locator("th, td")).to_have_count(9)
     expect(cell).to_be_visible()
     expect(table.get_by_role("cell", name="42", exact=True)).to_be_visible()
+
+
+def test_editor_toolbar_dropdown_mutual_exclusion_inline_form_escape_and_link_popover_focus(
+    get_admin,
+):
+    user, project, editor = open_editor(get_admin, False)
+
+    try:
+        # Toolbar dropdown mutual exclusion, Escape dismissal, and outside-click dismissal.
+        lists_btn = editor.toolbar.get_by_label("Lists", exact=True)
+        headings_btn = editor.toolbar.get_by_label("Headings", exact=True)
+        lists_dropdown = Dropdown(lists_btn)
+        headings_dropdown = Dropdown(headings_btn)
+
+        lists_panel = lists_dropdown.open()
+        expect(lists_panel).to_be_visible()
+        expect(lists_btn).to_have_attribute("aria-expanded", "true")
+
+        headings_btn.click()
+        expect(headings_dropdown.panel).to_be_visible()
+        expect(headings_btn).to_have_attribute("aria-expanded", "true")
+        expect(lists_panel).to_be_hidden()
+        expect(lists_btn).to_have_attribute("aria-expanded", "false")
+
+        user.page.keyboard.press("Escape")
+        expect(headings_dropdown.panel).to_be_hidden()
+        expect(headings_btn).to_have_attribute("aria-expanded", "false")
+
+        headings_dropdown.open()
+        expect(headings_dropdown.panel).to_be_visible()
+        user.locate(project.PROJECT_TITLE).click()
+        expect(headings_dropdown.panel).to_be_hidden()
+        expect(headings_btn).to_have_attribute("aria-expanded", "false")
+
+        # Inline toolbar form (Add Link) closes cleanly on Escape and restores editor focus.
+        editor.focus()
+        editor.type_text("Project reference")
+        editor.select_text()
+
+        link_form = EditorFormOptions.LINK.form(editor)
+        expect(link_form).to_be_visible()
+        expect(editor.toolbar).to_have_attribute("data-open-form", "addLink")
+        link_input = link_form.locator("input[name='link']")
+        link_input.click()
+        expect(link_input).to_be_focused()
+
+        user.page.keyboard.press("Escape")
+        expect(link_form).to_be_hidden()
+        expect(editor.toolbar).to_have_attribute("data-open-form", "false")
+        expect(editor.text_entry).to_be_focused()
+
+        # Insert an internal link and verify LinkPopover Escape focus return + outside-click dismissal.
+        link_href = f"/projects/{project.key}"
+        add_link = EditorAddLink(editor)
+        add_link.fill(link_href)
+        add_link.submit()
+
+        link = editor.get_element(f"a[href='{link_href}']")
+        expect(link).to_be_visible()
+
+        with expect_successful_response(user.page, method="GET", path="/l/preview"):
+            link.click()
+        popover = editor.link_popover
+        expect(popover).to_be_visible()
+        expect(popover).to_have_attribute("role", "dialog")
+
+        edit_button = popover.locator("button[data-action='edit']")
+        expect(edit_button).to_be_visible()
+        edit_button.focus()
+        expect(edit_button).to_be_focused()
+
+        user.page.keyboard.press("Escape")
+        expect(user.page.locator(editor.LINK_POPOVER)).to_have_count(0)
+        expect(editor.text_entry).to_be_focused()
+
+        user.page.mouse.move(1, 1)
+        link.click(position={"x": 6, "y": 6})
+        expect(editor.link_popover).to_be_visible()
+
+        user.locate(project.PROJECT_TITLE).click()
+        expect(user.page.locator(editor.LINK_POPOVER)).to_have_count(0)
+    finally:
+        saved = Entities.fetch_one(project.key, request=Fetch.direct())
+        if saved is not None:
+            Entities.delete(saved)

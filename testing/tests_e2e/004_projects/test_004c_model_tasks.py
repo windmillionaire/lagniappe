@@ -42,13 +42,15 @@ import re
 from uuid import uuid4
 
 from playwright.sync_api import expect
+from lagniappe.core.definitions import Fetch
 from lagniappe.core.entities import Entities
 from testing.definitions.form_definitions import FormDefinition
+from testing.definitions.project_definitions import ProjectDefinition
 from testing.resources.form import Form
 
 from testing.definitions import Forms, ModelTasks, SubmissionFields, Tasks
 from testing.elements import Buttons, FormSelect, Modal, SpinnerButtons
-from testing.resources import Task
+from testing.resources import Project, Task
 from testing.utility.network import expect_successful_response
 from testing.utility.polling import expect_poll_result
 
@@ -293,3 +295,53 @@ def test_delete_model_task(get_admin, get_user):
     modal.delete()
 
     expect(model_task.element).not_to_be_visible()
+
+
+def test_delete_model_task_modal_cancel_escape_backdrop_and_focus_return(get_admin):
+    user = get_admin()
+    suffix = uuid4().hex[:8]
+    project = Project(
+        user=user,
+        definition=ProjectDefinition(name=f"Model Delete Cancel Project {suffix}"),
+    ).create()
+    model_name = f"Retained Model Task {suffix}"
+    model_entity = Entities.MODEL_TASK.create(project.entity, {"name": model_name})
+    model_entity.save()
+
+    try:
+        user.go(project)
+        model_item = user.locate(
+            f"#model-tasks li[data-key='{model_entity.urlsafe_key}']"
+        )
+        expect(model_item).to_be_visible()
+        delete_button = model_item.locator(Buttons.LP_DELETE)
+        expect(delete_button).to_be_visible()
+
+        # Cancel closes modal, returns focus to trigger, and preserves the model task.
+        modal = Modal(user.page).open(delete_button)
+        expect(modal.element).to_contain_text(model_name)
+        expect(modal.element.locator("[lp-control='close']")).to_be_focused()
+        modal.close()
+        expect(delete_button).to_be_focused()
+        expect(model_item).to_be_visible()
+
+        # Escape closes modal, returns focus to trigger, and preserves the model task.
+        modal = Modal(user.page).open(delete_button)
+        expect(modal.element.locator("[lp-control='close']")).to_be_focused()
+        modal.dismiss_escape()
+        expect(delete_button).to_be_focused()
+        expect(model_item).to_be_visible()
+
+        # Backdrop click closes modal, returns focus to trigger, and preserves the model task.
+        modal = Modal(user.page).open(delete_button)
+        expect(modal.element.locator("[lp-control='close']")).to_be_focused()
+        modal.dismiss_backdrop()
+        expect(delete_button).to_be_focused()
+        expect(model_item).to_be_visible()
+
+        assert Entities.fetch_one(model_entity.key, request=Fetch.direct()) is not None
+    finally:
+        for key in (model_entity.key, project.key):
+            saved = Entities.fetch_one(key, request=Fetch.direct())
+            if saved is not None:
+                Entities.delete(saved)

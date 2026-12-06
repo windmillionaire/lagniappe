@@ -40,7 +40,7 @@ class Extract(ProcessProperty[_File]):
     section_id = "extract"
     attributes = ("status", "enabled", "search")
 
-    def update(self, data: Mapping[str, object]) -> bool:  # pyright: ignore[reportIncompatibleMethodOverride] -- File forms use the existing data keyword.
+    def update(self, data: Mapping[str, object]) -> bool:  # ty: ignore[lost-keyword-for-regular-parameter] -- File forms use the existing data keyword.
         if not _has_any(data, "enable-extract", "extract", "search-text"):
             return False
 
@@ -77,7 +77,7 @@ class Summarize(ProcessProperty[_File]):
     section_id = "summarize"
     attributes = ("status", "enabled", "search", "retrieval_terms")
 
-    def update(self, data: Mapping[str, object]) -> bool:  # pyright: ignore[reportIncompatibleMethodOverride] -- File forms use the existing data keyword.
+    def update(self, data: Mapping[str, object]) -> bool:  # ty: ignore[lost-keyword-for-regular-parameter] -- File forms use the existing data keyword.
         if not _has_any(data, "enable-summarize", "summarize", "search-summary"):
             return False
 
@@ -132,7 +132,7 @@ class Options(ColumnMixin, Property[dict[str, object], _File]):
     _id = "options"
 
     @property
-    def value(self) -> dict[str, object]:  # pyright: ignore[reportIncompatibleMethodOverride] -- This projection is computed and read-only.
+    def value(self) -> dict[str, object]:  # ty: ignore[incompatible-property-override] -- This projection is computed and read-only.
         if self.is_set:
             return cast("dict[str, object]", self._value)
 

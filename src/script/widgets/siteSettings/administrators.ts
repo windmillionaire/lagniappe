@@ -111,7 +111,7 @@ export class SiteAdministrators extends SiteSetting<AdministratorEndpoints> {
 		item.dataset.role = "administrator";
 		item.dataset.owner = administrator.is_owner ? "true" : "false";
 		item.className =
-			"flex flex-col gap-2 rounded-md border border-base-light/70 bg-white/80 p-3 sm:flex-row sm:items-center sm:justify-between";
+			"flex flex-col gap-2 rounded-md border border-base-light/70 bg-surface/90 p-3 sm:flex-row sm:items-center sm:justify-between";
 
 		const details = document.createElement("div");
 		const name = document.createElement("strong");

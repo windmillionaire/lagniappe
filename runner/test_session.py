@@ -11,7 +11,7 @@ import signal
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -126,7 +126,7 @@ def _state_paths():
 
 
 @contextmanager
-def session_transition_lock() -> Iterator[None]:
+def session_transition_lock() -> Generator[None]:
     """Serialize one short state transition; never hold this for a session."""
     _state_path, lock_path = _state_paths()
     lock_path.parent.mkdir(parents=True, exist_ok=True)

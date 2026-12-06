@@ -28,7 +28,7 @@
 /* @style dropdown.option.flow dropdown.search.link dropdown.search.more */
 [role="listbox"] > .dropdown-option-flow + .dropdown-option-flow {
 	border-top: 1px solid
-		color-mix(in oklch, var(--color-base-light) 30%, transparent);
+		color-mix(in oklab, var(--color-base-light) 30%, transparent);
 	border-top-left-radius: 0;
 	border-top-right-radius: 0;
 }
@@ -68,7 +68,7 @@
 	color: var(--color-page-dark);
 	font-weight: 600;
 	box-shadow: inset 0 0 0 1px
-		color-mix(in oklch, var(--color-page-default) 55%, transparent);
+		color-mix(in oklab, var(--color-page-default) 55%, transparent);
 }
 
 /* @style dropdown.option.action */
@@ -109,7 +109,7 @@
 		right: 0.25rem;
 		height: 1px;
 		background-color: color-mix(
-			in oklch,
+			in oklab,
 			var(--color-base-light) 50%,
 			transparent
 		);
@@ -167,8 +167,9 @@
 
 /* @style help.content */
 .help-content .help-section {
-	background: white;
-	border: 1px solid color-mix(in srgb, var(--color-base-light) 50%, transparent);
+	background: var(--color-surface);
+	border: 1px solid
+		color-mix(in oklab, var(--color-base-light) 50%, transparent);
 	border-radius: var(--radius-lg);
 	padding: 1rem 1.125rem;
 }
@@ -243,7 +244,8 @@
 /* @style manual.content */
 [data-role="manual-content"] :not(pre) > code {
 	padding: 0.0625rem 0.3125rem;
-	border: 1px solid color-mix(in oklch, var(--color-base-light) 55%, white);
+	border: 1px solid
+		color-mix(in oklab, var(--color-base-light) 55%, var(--color-surface));
 	border-radius: 0.25rem;
 	background-color: var(--color-base-bg);
 	color: var(--color-base-default);
@@ -389,7 +391,7 @@ li[data-kind="task"]:has(> [data-role="chip-drawer"][data-visible="true"])
 /* @style task.chip.form */
 li[data-open="TaskForm"] .task-chip-form[data-role="form-chip"],
 li[data-open="TaskHistory"] .task-chip-form[data-role="history-chip"] {
-	background-color: white;
+	background-color: var(--color-surface-raised);
 	box-shadow: 0 0 0 2px var(--kind-default);
 }
 
@@ -427,7 +429,8 @@ li[lp-component][data-open="false"]:not([data-kind="task"]) {
 /* @style error.debug.section */
 .error-debug-section {
 	margin-top: 1.5rem;
-	border: 1px solid #e5e7eb;
+	border: 1px solid
+		color-mix(in oklab, var(--color-base-light) 55%, transparent);
 	border-radius: 0.5rem;
 	overflow: hidden;
 }
@@ -435,11 +438,12 @@ li[lp-component][data-open="false"]:not([data-kind="task"]) {
 /* @style error.debug.section */
 .error-debug-section summary {
 	padding: 0.75rem 1rem;
-	background: linear-gradient(to right, #f9fafb, #f3f4f6);
+	background: var(--color-base-bg);
 	cursor: pointer;
 	font-weight: 600;
-	color: #374151;
-	border-bottom: 1px solid #e5e7eb;
+	color: var(--color-base-dark);
+	border-bottom: 1px solid
+		color-mix(in oklab, var(--color-base-light) 55%, transparent);
 	display: flex;
 	align-items: center;
 	gap: 0.5rem;
@@ -447,19 +451,24 @@ li[lp-component][data-open="false"]:not([data-kind="task"]) {
 
 /* @style error.debug.section */
 .error-debug-section summary:hover {
-	background: linear-gradient(to right, #f3f4f6, #e5e7eb);
+	background: color-mix(
+		in oklab,
+		var(--color-base-bg) 80%,
+		var(--color-base-light)
+	);
 }
 
 /* @style error.debug.section */
 .error-debug-section[open] summary {
-	background: linear-gradient(to right, #dbeafe, #eff6ff);
-	color: #1e40af;
+	background: var(--color-page-bg);
+	color: var(--color-page-dark);
 }
 
 /* @style error.debug.content */
 .error-debug-content {
 	padding: 1rem;
-	background: #fff;
+	background: var(--color-surface);
+	color: var(--color-base-dark);
 	font-family: ui-monospace, SFMono-Regular, monospace;
 	font-size: 0.8125rem;
 	line-height: 1.5;
@@ -485,28 +494,28 @@ li[lp-component][data-open="false"]:not([data-kind="task"]) {
 
 /* @style error.debug.badge.error */
 .error-debug-badge-error {
-	background: #fee2e2;
-	color: #991b1b;
+	background: var(--color-delete-bg);
+	color: var(--color-delete-dark);
 }
 
 /* @style error.debug.badge.request */
 .error-debug-badge-request {
-	background: #dbeafe;
-	color: #1e40af;
+	background: var(--color-page-bg);
+	color: var(--color-page-dark);
 }
 
 /* @style error.debug.badge.entity */
 .error-debug-badge-entity {
-	background: #d1fae5;
-	color: #065f46;
+	background: var(--color-project-bg);
+	color: var(--color-project-dark);
 }
 
 /* @style error.debug.type */
 .error-debug-type {
 	display: inline-block;
 	padding: 0.25rem 0.75rem;
-	background: #fee2e2;
-	color: #991b1b;
+	background: var(--color-delete-bg);
+	color: var(--color-delete-dark);
 	border-radius: 0.25rem;
 	font-family: ui-monospace, SFMono-Regular, monospace;
 	font-size: 0.875rem;
@@ -517,6 +526,65 @@ li[lp-component][data-open="false"]:not([data-kind="task"]) {
 /* @style error.debug.timestamp */
 .error-debug-timestamp {
 	font-size: 0.75rem;
-	color: #6b7280;
+	color: var(--color-base-medium);
 	margin-top: 0.5rem;
+}
+
+/* ==========================================================================
+   MODALS & TOP-LAYER OVERLAYS
+   ========================================================================== */
+
+/* @style dropdown.panel dropdown.menu manual.mobilePanel */
+.lp-popover-panel {
+	inset: auto;
+	margin: 0;
+	border: 0;
+}
+
+/* @style dropdown.menu */
+.lp-popover-menu:popover-open {
+	display: flex;
+}
+
+/* @style modal.wrapper */
+dialog.lp-modal {
+	margin: auto;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	max-width: calc(100vw - 2rem);
+	max-height: calc(100dvh - 2rem);
+	overflow: visible;
+}
+
+/* @style modal.wrapper */
+dialog.lp-modal:modal {
+	overscroll-behavior: contain;
+}
+
+/* @style modal.wrapper */
+dialog.lp-modal::backdrop {
+	background-color: var(--backdrop-scrim);
+	backdrop-filter: blur(4px);
+	overflow: hidden;
+	overscroll-behavior: contain;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	/* @style modal.wrapper */
+	dialog.lp-modal[open] {
+		transition: opacity 100ms ease-out;
+		@starting-style {
+			opacity: 0;
+		}
+	}
+
+	/* @style modal.wrapper */
+	dialog.lp-modal[open]::backdrop {
+		transition: opacity 100ms ease-out;
+		@starting-style {
+			opacity: 0;
+		}
+	}
 }

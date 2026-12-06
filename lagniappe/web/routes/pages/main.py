@@ -376,7 +376,12 @@ def update(
         abort(403)
 
     if offline_replay_conflicts(page, request.form):
-        return responses.page_info(page, conflict=True)
+        return responses.page_info(
+            page,
+            conflict=True,
+            conflict_kind="offline_fingerprint",
+            status=409,
+        )
 
     role = request.form.get("role")
     if role != "user-settings":
@@ -430,6 +435,10 @@ def update(
         if page.form:
             try:
                 draft = page.preview_form_submission(request, actor=current_user)
+            except exceptions.FormGenerationConflict as error:
+                return deferred_autofill.conflict_response(
+                    page, conflict_kind="generation", error=str(error)
+                )
             except exceptions.ValidationError as error:
                 return responses.error(str(error))
         target_context: dict[str, object] = {
@@ -452,6 +461,10 @@ def update(
         _apply_page_metadata_update(page, page_data, user=current_user)
         try:
             _apply_page_submission(page, request)
+        except exceptions.FormGenerationConflict as error:
+            return deferred_autofill.conflict_response(
+                page, conflict_kind="generation", error=str(error)
+            )
         except exceptions.ValidationError as error:
             return responses.error(str(error))
 

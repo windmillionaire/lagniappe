@@ -7,17 +7,24 @@ import { sections } from "../elements/sections.ts";
 import { SectionToggle } from "../elements/sectionToggle.ts";
 import { TextareaElement } from "../elements/textarea.ts";
 import type { FormSubmitOptions } from "../forms/controller.ts";
+import {
+	extractPreloadIds,
+	overlayDraftFields,
+} from "../forms/stateSnapshot.ts";
 import { captureError, request } from "../shared/index.ts";
 import { withTransition } from "../shared/transitions.ts";
-import type { FormRevisionFields } from "../types/forms";
+import type { FormRevisionFields, FormRevisionResponse } from "../types/forms";
 import type ViewComponent from "../views/base/component.ts";
 import type Core from "../views/base/core.ts";
 import type Page from "../views/page.ts";
 import {
-	type FormResetOptions,
 	FormWidget,
 	type FormWidgetSettings,
+	type MountedFormState,
+	type RevisionDraft,
 } from "./base/formWidget.ts";
+
+type PageFacet = ReturnType<typeof SectionToggle.facet>;
 
 type OfflineContext = Parameters<NonNullable<FormWidget["offline"]>>[0];
 type QueueContext = Parameters<
@@ -29,14 +36,46 @@ type FormSelection = CustomEvent<{
 }>;
 
 export class PageForm extends FormWidget {
-	declare formSelect: ReturnType<typeof SectionToggle.facet> | null;
-	declare categorySelect: ReturnType<typeof SectionToggle.facet> | null;
-	declare view?: FormWidget["view"] & Partial<Pick<Page, "_syncPhotoControls">>;
+	declare private _fallbackFormSelect?: PageFacet | null;
+	declare private _fallbackCategorySelect?: PageFacet | null;
+	declare view:
+		| (FormWidget["view"] & Partial<Pick<Page, "_syncPhotoControls">>)
+		| undefined;
 
 	constructor(attributes: FormWidgetSettings) {
 		super(attributes);
 		this.formSelect = null;
 		this.categorySelect = null;
+	}
+
+	get formSelect(): PageFacet | null {
+		if (this._mount) {
+			return (this._mount.handles.formSelect as PageFacet | null) ?? null;
+		}
+		return this._fallbackFormSelect ?? null;
+	}
+
+	set formSelect(value: PageFacet | null) {
+		if (this._mount) {
+			this._mount.handles.formSelect = value;
+		} else {
+			this._fallbackFormSelect = value;
+		}
+	}
+
+	get categorySelect(): PageFacet | null {
+		if (this._mount) {
+			return (this._mount.handles.categorySelect as PageFacet | null) ?? null;
+		}
+		return this._fallbackCategorySelect ?? null;
+	}
+
+	set categorySelect(value: PageFacet | null) {
+		if (this._mount) {
+			this._mount.handles.categorySelect = value;
+		} else {
+			this._fallbackCategorySelect = value;
+		}
 	}
 
 	get submitGroup() {
@@ -154,13 +193,10 @@ export class PageForm extends FormWidget {
 	}
 
 	get prepend() {
-		let imageControls = this.target.querySelector<HTMLElement>(
+		const imageControls = this.target.querySelector<HTMLElement>(
 			"[data-role='photo-prompt']",
 		);
-		if (this.revisionPreview) {
-			imageControls?.remove();
-			imageControls = null;
-		} else if (imageControls) {
+		if (imageControls) {
 			this.view?._syncPhotoControls?.(undefined, imageControls);
 		}
 		return [imageControls];
@@ -200,7 +236,7 @@ export class PageForm extends FormWidget {
 
 export class PageInfo extends PageForm {
 	declare view: PageForm["view"] & Pick<Core, "successfulResponse">;
-	declare component?: ViewComponent | null;
+	declare component: ViewComponent | null | undefined;
 
 	constructor(attributes: FormWidgetSettings) {
 		super(attributes);
@@ -213,25 +249,83 @@ export class PageInfo extends PageForm {
 		this._changeForm = this._changeForm.bind(this);
 	}
 
-	async init() {
-		await super.init();
-		this.target.addEventListener("updated", this._changeForm);
+	afterMount(mount: MountedFormState) {
+		mount.disposables.listen(mount.target, "updated", this._changeForm);
 	}
 
-	async prepareReset(options: FormResetOptions<this> = {}) {
-		const afterInit = options.afterInit;
-		await super.prepareReset({
-			...options,
-			afterInit: async (widget) => {
-				await afterInit?.(widget);
-				widget.target.addEventListener("updated", widget._changeForm);
-			},
+	extractCurrentNonSchemaFields(): Record<string, string[]> {
+		const data = this.formData;
+		const category = data.getAll("category").map(String).filter(Boolean);
+		const form = data.getAll("form").map(String).filter(Boolean);
+		const formGeneration = data.getAll("form-generation").map(String);
+		const generation =
+			formGeneration.length > 0
+				? formGeneration
+				: this.target?.dataset?.formGeneration !== undefined
+					? [this.target.dataset.formGeneration]
+					: [];
+		return {
+			...(category.length ? { category } : {}),
+			...(form.length ? { form } : {}),
+			...(generation.length ? { "form-generation": generation } : {}),
+		};
+	}
+
+	extractRemoteFields(
+		responseTarget: HTMLElement,
+		response?: FormRevisionResponse,
+	): Record<string, string[]> {
+		const fields: Record<string, string[]> = {};
+		const categoriesEl = responseTarget.querySelector<HTMLElement>(
+			'[data-role="categories"]',
+		);
+		if (
+			categoriesEl &&
+			(this.readonly || categoriesEl.dataset.readonly !== "true")
+		) {
+			const categoryIds = Array.isArray(response?.meta?.categories)
+				? response.meta.categories.filter(Boolean).map(String).sort()
+				: extractPreloadIds(categoriesEl);
+			if (categoryIds.length) fields.category = categoryIds;
+		}
+		const formEl = responseTarget.querySelector<HTMLElement>(
+			'[data-action="select-form"]',
+		);
+		if (
+			formEl &&
+			(this.readonly ||
+				(!(formEl as HTMLButtonElement).disabled &&
+					formEl.dataset.readonly !== "true"))
+		) {
+			const formIds =
+				response?.meta && Object.hasOwn(response.meta, "form")
+					? response.meta.form
+						? [String(response.meta.form)]
+						: []
+					: extractPreloadIds(formEl);
+			if (formIds.length) fields.form = formIds;
+		}
+		const generation =
+			response &&
+			Object.hasOwn(response, "generation") &&
+			response.generation !== null &&
+			response.generation !== undefined
+				? String(response.generation)
+				: responseTarget.dataset?.formGeneration;
+		if (generation !== undefined) {
+			fields["form-generation"] = [generation];
+		}
+		return fields;
+	}
+
+	projectLocalFields(
+		remoteFields: Record<string, string[]>,
+		draft: RevisionDraft,
+	): Record<string, string[]> {
+		return overlayDraftFields(remoteFields, draft, {
+			allowKeys: new Set(["category", "form"]),
+			replaceKeys: new Set(["category", "form"]),
 		});
-	}
-
-	async reset() {
-		await this.prepareReset();
-		this.commitReset();
 	}
 
 	offline({ data, method, route }: OfflineContext) {
@@ -325,8 +419,7 @@ export class PageInfo extends PageForm {
 		);
 	}
 
-	postreconcile() {
-		super.postreconcile();
+	_syncEntityPresentation() {
 		this.setEntityMetadata();
 		this.target
 			.querySelectorAll<HTMLElement>("[data-role='empty-info']")
@@ -358,6 +451,15 @@ export class PageInfo extends PageForm {
 				this.target.append(empty);
 			}
 		}
+	}
+
+	onAfterMountCommit() {
+		this._syncEntityPresentation();
+	}
+
+	postreconcile() {
+		super.postreconcile();
+		this._syncEntityPresentation();
 	}
 }
 

@@ -16,10 +16,14 @@ Related Files:
 """
 
 from contextlib import ExitStack, contextmanager
+import re
+from urllib.parse import urlsplit
+from uuid import uuid4
 
 import pytest
 
 from testing.definitions import Projects, SitePages
+from testing.elements import Modal
 from testing.utility.network import (
     expect_successful_response,
     scoped_browser_route,
@@ -232,30 +236,51 @@ def test_offline_prevents_sync_requests(get_admin, browser_failures):
     user = get_admin()
     project = user.go(Projects.test_toolbar_loads)
     editor = project.editor
+    user.page.evaluate("() => window.__CONNECTIVITY_READY__")
     document_sync_id = project.entity.sync_ids["document"]["id"]
+    edit_text = f"offline edit {uuid4().hex[:8]}"
+    offline_sync_posts = []
 
-    with browser_failures.expect_offline(user):
-        user.offline = True
-        editor.type_text("offline edit")
-        editor.text_entry.blur()
-        wait_for_offline_sync_records(
-            user,
-            sync_id=document_sync_id,
-            minimum=1,
-        )
+    def record_offline_sync(request):
+        if request.method == "POST" and urlsplit(request.url).path == "/l/sync":
+            offline_sync_posts.append(request.url)
 
-    with expect_successful_response(
-        user.page,
-        method="POST",
-        path="/l/sync",
-        request_payload_contains=document_sync_id,
-    ):
-        user.offline = False
+    indicator = user.locate(OFFLINE_INDICATOR)
+    with _allow_home_offline_background_requests(browser_failures, user):
+        with browser_failures.expect_offline(user, max_ping_count=3):
+            user.offline = True
+            expect(indicator).to_be_visible()
+            user.page.evaluate("() => window.__CONNECTIVITY_READY__")
+            user.page.on("request", record_offline_sync)
+            try:
+                editor.type_text(edit_text)
+                editor.text_entry.blur()
+                wait_for_offline_sync_records(
+                    user,
+                    sync_id=document_sync_id,
+                    minimum=1,
+                )
+            finally:
+                user.page.remove_listener("request", record_offline_sync)
+
+        assert offline_sync_posts == []
+
+        with expect_successful_response(
+            user.page,
+            method="POST",
+            path="/l/sync",
+            request_payload_contains=document_sync_id,
+        ):
+            user.offline = False
+        expect(indicator).to_be_hidden()
     wait_for_offline_sync_records(
         user,
         sync_id=document_sync_id,
         exact=0,
     )
+
+    user.reload(project)
+    expect(project.editor.text_entry).to_contain_text(edit_text)
 
 
 def test_testing_mode_navigation_resets_offline_state(get_admin, browser_failures):
@@ -263,30 +288,69 @@ def test_testing_mode_navigation_resets_offline_state(get_admin, browser_failure
     Test that a new testing-mode view rechecks server state after navigation.
 
     Flow:
-        1. Navigate to home, set offline
-        2. Verify indicator is visible
-        3. Navigate to a project (which re-initializes the view)
-        4. Verify indicator reflects online state after re-init
-
-    Verifies:
-        - View re-initialization from navigation resets online state
-          (since __TESTING__ forces server status to true on init)
+        1. Navigate to home and fail /l/ping so the view and service worker enter
+           server-offline state
+        2. Verify indicator is visible and connectivity reports server offline
+        3. Navigate directly to a project without calling user.go() to clear
+           offline state beforehand
+        4. Verify the new view re-pings /l/ping, restores server online state,
+           and hides the offline indicator
     """
     user = get_admin()
+    project = Projects.test_toolbar_loads.get(user)
     user.go(SitePages.HOME)
     user.page.evaluate("() => window.__CONNECTIVITY_READY__")
 
+    failed_pings = []
+
+    def fail_home_ping(route):
+        assert route.request.method == "HEAD"
+        if urlsplit(route.request.headers.get("referer", "")).path == "/":
+            failed_pings.append(route.request)
+            route.abort("connectionfailed")
+        else:
+            route.continue_()
+
     with (
-        _allow_home_offline_background_requests(browser_failures, user),
-        browser_failures.expect_offline(user, max_ping_count=3),
+        browser_failures.expect(
+            user,
+            kind="requestfailed",
+            count=1,
+            max_count=5,
+            method="HEAD",
+            path="/l/ping",
+            failure="net::ERR_CONNECTION_FAILED",
+        ),
+        browser_failures.expect(
+            user,
+            kind="console",
+            count=1,
+            max_count=5,
+            console_type="error",
+            text="Failed to load resource: net::ERR_CONNECTION_FAILED",
+            source_path="/l/ping",
+        ),
+        scoped_browser_route(user.page.context, "**/l/ping", fail_home_ping),
     ):
-        user.offline = True
+        user.reload()
         indicator = user.locate(OFFLINE_INDICATOR)
         expect(indicator).to_be_visible()
+        assert user.page.evaluate("() => window.__CONNECTIVITY__.server") == "offline"
 
-    user.go(Projects.test_toolbar_loads)
+        with expect_successful_response(
+            user.page,
+            method="HEAD",
+            path="/l/ping",
+        ):
+            user.navigate(project.url)
+            project.user = user
+            project.initialize_view()
+
+    assert failed_pings
+    user.page.evaluate("() => window.__CONNECTIVITY_READY__")
     indicator = user.locate(OFFLINE_INDICATOR)
     expect(indicator).to_be_hidden()
+    assert user.page.evaluate("() => window.__CONNECTIVITY__.server") == "online"
 
 
 def test_upstream_unavailable_preserves_current_form_state(
@@ -335,3 +399,72 @@ def test_upstream_unavailable_preserves_current_form_state(
     # The current form remains live after the unavailable result.
     search.fill(f"{entered} still editable")
     expect(search).to_have_value(f"{entered} still editable")
+
+
+def test_offline_modal_opens_from_button_and_dismisses_with_focus_return(
+    get_admin,
+    browser_failures,
+):
+    """Clicking the offline indicator opens an accessible modal and restores focus."""
+    user = get_admin()
+    user.go(SitePages.HOME)
+
+    # Wait until the active Service Worker finishes precaching modal.js so the
+    # lazy OfflineModal import succeeds while the browser context is offline.
+    user.page.wait_for_function(
+        """async () => {
+            if (!navigator.serviceWorker?.controller) return false;
+            await navigator.serviceWorker.ready;
+            const names = await caches.keys();
+            for (const name of names) {
+                if (!name.startsWith("static-cache")) continue;
+                const cache = await caches.open(name);
+                const keys = await cache.keys();
+                if (keys.some((req) => new URL(req.url).pathname === "/chunks/modal.js")) {
+                    return true;
+                }
+            }
+            return false;
+        }""",
+        timeout=30000,
+    )
+
+    indicator = user.locate(f"button{OFFLINE_INDICATOR}")
+    expect(indicator).to_be_hidden()
+
+    try:
+        with (
+            _allow_home_offline_background_requests(browser_failures, user),
+            browser_failures.expect_offline(user, max_ping_count=3),
+        ):
+            user.offline = True
+            expect(indicator).to_be_visible()
+
+            modal = Modal(user.page)
+            modal.open(indicator)
+            expect(
+                user.page.get_by_role("dialog", name="Offline")
+            ).to_be_visible()
+            assert modal.element.evaluate("el => el.matches('dialog:modal')") is True
+            expect(
+                modal.element.get_by_role("heading", name="Offline", exact=True)
+            ).to_be_visible()
+            expect(modal.element).to_contain_text("Cached pages remain available")
+            expect(modal.element).to_contain_text(
+                "saved locally and sync when you reconnect"
+            )
+            expect(modal.element).not_to_contain_text(
+                re.compile(r"read[- ]only", re.IGNORECASE)
+            )
+
+            modal.dismiss_escape()
+            expect(indicator).to_be_focused()
+
+            modal.open(indicator)
+            modal.close()
+            expect(indicator).to_be_focused()
+    finally:
+        user.offline = False
+
+    expect(indicator).to_be_hidden()
+

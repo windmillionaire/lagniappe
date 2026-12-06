@@ -1,5 +1,4 @@
 import type { SubcomponentEvent } from "./base/component.ts";
-import type { ReconcileChange } from "./base/core.ts";
 import Entity from "./base/entity.ts";
 import type { ViewRoot } from "./base/shell.ts";
 
@@ -123,14 +122,6 @@ export default class File extends Entity {
 				.find((button) => button.offsetParent !== null)
 				?.focus({ preventScroll: true });
 		}
-	}
-
-	afterReconcileChange(change: ReconcileChange) {
-		if (change.type !== "extract-complete") return;
-		if (change.key !== this.key) return;
-		if (this.elt.querySelector("#text")) return;
-
-		this.showExtractReloadNotice();
 	}
 
 	showExtractReloadNotice() {

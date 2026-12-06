@@ -10,6 +10,7 @@ import {
 	setTriggerValue,
 	syncAutomationSelect,
 } from "../shared/automationForm.ts";
+import { QueryLifecycle } from "../shared/queryLifecycle.ts";
 import { request } from "../shared/request.ts";
 import { moveNode } from "../shared/utilities.ts";
 import type ViewComponent from "./base/component.ts";
@@ -41,9 +42,20 @@ interface AutomationDraft {
 	unsupported_requests?: string[];
 }
 
+interface AutomationStatusResponse {
+	ok?: boolean;
+	report_url?: string | null;
+	automation?: { last_status?: string };
+	operation?: {
+		phase_label?: string;
+		elapsed_seconds?: number;
+	} | null;
+}
+
 export default class AutomationView extends Entity {
 	declare _activeCapture: InlineCaptureHandle | null;
 	declare _pollTimer: ReturnType<typeof setTimeout> | null;
+	declare _statusPoll: QueryLifecycle;
 	declare _selects: SelectBox[];
 	declare _selectsPromise: Promise<SelectBox[]> | null;
 	declare _captureOpening: boolean;
@@ -57,6 +69,7 @@ export default class AutomationView extends Entity {
 		this._defaultTabId = "configuration";
 		this._activeCapture = null;
 		this._pollTimer = null;
+		this._statusPoll = new QueryLifecycle();
 		this._selects = [];
 		this._selectsPromise = null;
 		this._captureOpening = false;
@@ -145,6 +158,7 @@ export default class AutomationView extends Entity {
 			clearTimeout(this._pollTimer);
 			this._pollTimer = null;
 		}
+		this._statusPoll?.destroy();
 		for (const box of this._selects) {
 			box.destroy();
 		}
@@ -973,38 +987,29 @@ export default class AutomationView extends Entity {
 	_pollUntilSettled() {
 		const root = this.elt;
 		const route = root?.dataset.statusRoute;
-		if (!route) return;
-		if (this._pollTimer) clearTimeout(this._pollTimer);
+		if (!route || this._destroyed) return;
+		if (this._pollTimer) {
+			clearTimeout(this._pollTimer);
+			this._pollTimer = null;
+		}
+		this._statusPoll ??= new QueryLifecycle();
+		const pollLifecycle = this._statusPoll;
+		const token = pollLifecycle.begin(route, { cancelTransport: true });
+		if (!token) return;
 		let consecutiveFailures = 0;
 		const MAX_POLL_FAILURES = 5;
 		const check = async () => {
-			if (this._destroyed) return;
-			let response:
-				| {
-						ok?: boolean;
-						report_url?: string | null;
-						automation?: { last_status?: string };
-						operation?: {
-							phase_label?: string;
-							elapsed_seconds?: number;
-						} | null;
-				  }
-				| null
-				| undefined;
+			if (this._destroyed || !pollLifecycle.isCurrent(token)) return;
+			this._pollTimer = null;
+			let response: AutomationStatusResponse | null | undefined;
 			try {
-				response = await request.get<{
-					ok?: boolean;
-					report_url?: string | null;
-					automation?: { last_status?: string };
-					operation?: {
-						phase_label?: string;
-						elapsed_seconds?: number;
-					} | null;
-				}>(route);
+				response = await request.get<AutomationStatusResponse>(route, null, {
+					signal: token.signal,
+				});
 			} catch {
 				response = null;
 			}
-			if (this._destroyed) return;
+			if (this._destroyed || !pollLifecycle.isCurrent(token)) return;
 			if (!response?.ok || !response.automation) {
 				consecutiveFailures += 1;
 				if (consecutiveFailures < MAX_POLL_FAILURES) {

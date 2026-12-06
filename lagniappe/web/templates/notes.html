@@ -5,7 +5,7 @@
     <legend class="mb-2 text-sm font-semibold text-note-dark">Who can see this?</legend>
     <div class="grid grid-cols-1 gap-2 {{ 'sm:grid-cols-2' if allow_everyone else '' }}">
       {% if allow_everyone %}
-        <label class="flex cursor-pointer items-center gap-2 rounded-md bg-white/70 px-3 py-2 text-sm font-medium text-base-dark outline outline-note-light has-checked:bg-white has-checked:outline-2 has-checked:outline-note-default">
+        <label class="flex cursor-pointer items-center gap-2 rounded-md bg-surface/80 px-3 py-2 text-sm font-medium text-base-dark outline outline-note-light has-checked:bg-surface has-checked:outline-2 has-checked:outline-note-default">
           <input type="radio"
                  name="visibility"
                  value="everyone"
@@ -16,7 +16,7 @@
           </span>
         </label>
       {% endif %}
-      <label class="flex cursor-pointer items-center gap-2 rounded-md bg-white/70 px-3 py-2 text-sm font-medium text-base-dark outline outline-note-light has-checked:bg-white has-checked:outline-2 has-checked:outline-note-default">
+      <label class="flex cursor-pointer items-center gap-2 rounded-md bg-surface/80 px-3 py-2 text-sm font-medium text-base-dark outline outline-note-light has-checked:bg-surface has-checked:outline-2 has-checked:outline-note-default">
         <input type="radio"
                name="visibility"
                value="private"
@@ -60,14 +60,14 @@
       </div>
       <div data-role="photo-selection"
            data-visible="false"
-           class="hidden items-center gap-3 rounded-md border border-note-light bg-white/70 p-2 data-[visible=true]:flex">
+           class="hidden items-center gap-3 rounded-md border border-note-light bg-surface/80 p-2 data-[visible=true]:flex">
         <img data-role="photo-preview"
              alt="Selected note photo preview"
              class="size-16 rounded-md object-cover">
         <span data-role="photo-name" class="min-w-0 flex-1 truncate text-sm text-base-dark"></span>
         <button type="button"
                 data-action="remove-photo"
-                class="rounded-md px-2 py-1 text-sm font-semibold text-delete-default hover:bg-white">
+                class="rounded-md px-2 py-1 text-sm font-semibold text-delete-default hover:bg-surface-raised">
           Remove
         </button>
       </div>

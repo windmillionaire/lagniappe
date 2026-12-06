@@ -155,11 +155,9 @@ export const initializeCoreServices = (view: Core): Core["servicesReady"] => {
 	view.syncReady = hasSyncCapability(view)
 		? start.then(() => ensureSyncManager(view))
 		: offlineWork.then(({ sync }) => (sync ? ensureSyncManager(view) : null));
-	view.initialReplayReady = view.offlineQueueReady.then(async (queue) => {
-		if (!queue) return 0;
-		const { replayOfflineQueue } = await import("./offlineReplay.ts");
-		return replayOfflineQueue(view, queue);
-	});
+	view.initialReplayReady = view.offlineQueueReady.then((queue) =>
+		queue ? view.scheduleOfflineReplay(queue) : 0,
+	);
 
 	const essential = start.then(
 		async (): Promise<PromiseSettledResult<EssentialService>[]> => {

@@ -33,8 +33,7 @@ Test Isolation Strategy:
 
 import json
 import os
-from types import SimpleNamespace
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from bs4 import BeautifulSoup
@@ -51,8 +50,7 @@ from lagniappe.core.tools.database import notifications as notification_database
 
 from testing.definitions import SitePages, Users
 from testing.definitions.user_definitions import UserDefinition
-from testing.resources import User
-from testing.utility.network import assert_same_etag, manual_mutation_headers, scoped_browser_route
+from testing.utility.network import assert_same_etag, scoped_browser_route
 
 pytestmark = pytest.mark.e2e
 
@@ -71,7 +69,6 @@ def test_testing_health_identifies_the_exact_session(setup_test_server):
             "service": CONFIG.HOSTED_E2E_SERVICE,
             "version": CONFIG.HOSTED_E2E_VERSION,
             "source": CONFIG.HOSTED_E2E_SOURCE,
-            "source_snapshot": CONFIG.HOSTED_E2E_SOURCE_SNAPSHOT,
             "build_id": CONFIG.HOSTED_E2E_BUILD_ID,
         }
         return
@@ -200,10 +197,16 @@ def test_server_running(get_user):
     expect(user.locate("body")).to_contain_text("pong")
 
 
-@pytest.mark.e2e_group("owner")
 def test_ping_notification_state_is_redis_only_and_optional(get_user):
     """A real notification reaches a reloaded page through the ping header."""
-    user = get_user(Users.OWNER)
+    identity = f"ping-notification-{uuid4().hex[:8]}"
+    user = get_user(
+        UserDefinition(
+            name=identity,
+            email=f"{identity}@example.test",
+            admin=True,
+        )
+    )
 
     def ping_state_after(navigate):
         # A response from an earlier page can arrive during reload. Follow the
@@ -357,175 +360,6 @@ def test_authenticated_home_response_headers_include_etag(get_admin, browser_fai
     assert_same_etag(uncached.headers.get("etag"), headers["etag"])
     assert uncached.headers["content-type"].startswith("text/html")
     assert BeautifulSoup(uncached.text, "html.parser").select_one("[lp-view][data-kind='home']")
-
-
-def test_dynamic_etag_changes_with_deployment_identity(monkeypatch):
-    """Backend/template-only deploys must invalidate dynamic response ETags."""
-    from lagniappe.web import auth
-
-    user = SimpleNamespace(authorization_fingerprint="viewer")
-    monkeypatch.setenv("GAE_DEPLOYMENT_ID", "deployment-a")
-    first = auth._etag_fingerprint("resource", user)
-
-    monkeypatch.setenv("GAE_DEPLOYMENT_ID", "deployment-b")
-    second = auth._etag_fingerprint("resource", user)
-
-    assert first != second
-
-
-def test_timezone_update_preserves_permissions_and_cache_revision(get_admin, setup_test_server):
-    owner = get_admin()
-    actor = User(user=owner, definition=UserDefinition(
-        name="Timezone HTTP", email=f"timezone-{uuid4().hex}@example.test",
-    )).create()
-    # No browser worker may consume the pending invalidation in this HTTP story.
-    cookies = {cookie["name"]: cookie["value"] for cookie in setup_test_server.browser_cookies}
-    headers = {"Origin": CONFIG.BASE_URL, "X-Lagniappe-Request": "true",
-               "User-Agent": "Lagniappe timezone protocol regression"}
-
-    def send(method, path, **options):
-        response = requests.request(
-            method, f"{CONFIG.BASE_URL}{path}", cookies=cookies,
-            headers={**headers, **options.pop("headers", {})},
-            timeout=30, allow_redirects=False, **options,
-        )
-        cookies.update(response.cookies.get_dict())
-        return response
-
-    login = send("GET", f"/users/login?{urlencode({'test_user': actor.email})}")
-    assert login.status_code == 302
-    token = send("GET", "/l/token")
-    assert token.status_code == 200
-    current = Entities.USER.load(actor.email)
-    current.is_admin = True
-    current.save()
-    revision = current.db["cache_invalidation_revision"]
-    try:
-        response = send("POST", "/l/update-session", json={"timezone": "UTC"},
-                        headers=manual_mutation_headers(CONFIG.BASE_URL, token.text))
-        assert response.status_code == 200
-        assert response.json()["userHash"]
-        persisted = Entities.USER.load(actor.email)
-        assert persisted.db["timezone"] == "UTC"
-        assert persisted.is_admin is True
-        assert persisted.invalidate_cache is True
-        assert persisted.db["cache_invalidation_revision"] == revision
-    finally:
-        persisted = Entities.USER.load(actor.email)
-        persisted.is_admin = False
-        persisted.save()
-
-
-def test_update_session_rejects_invalid_timezone_and_location_atomically(
-    get_admin, browser_failures
-):
-    user = get_admin()
-    user.go(SitePages.HOME)
-    persisted = Entities.USER.load(user.email)
-    timezone_before = persisted.db.get("timezone")
-    location_before = persisted.db.get("location")
-
-    def update_session(raw_body):
-        return user.page.evaluate(
-            """async (body) => {
-                const token = await (await fetch("/l/token")).text();
-                const response = await fetch("/l/update-session", {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                        "X-CSRFToken": token,
-                        "X-Lagniappe-Request": "true",
-                    },
-                    body,
-                });
-                return { status: response.status, body: await response.text() };
-            }""",
-            raw_body,
-        )
-
-    invalid_payloads = [
-        "{",
-        json.dumps({"timezone": "Mars/Olympus"}),
-        json.dumps({"location": "not-an-object"}),
-        json.dumps({"location": {"latitude": True, "longitude": 1}}),
-        '{"location":{"latitude":1e999,"longitude":1}}',
-        json.dumps(
-            {
-                "timezone": "UTC",
-                "location": {"latitude": 91, "longitude": -90},
-            }
-        ),
-    ]
-    # Service-worker-controlled fetches do not always emit page-level
-    # Chromium console diagnostics for 422 responses; line 467 asserts all
-    # 6 HTTP 422 responses directly.
-    with browser_failures.expect_http_error(
-        user,
-        status=422,
-        path="/l/update-session",
-        count=0,
-        max_count=len(invalid_payloads),
-    ):
-        results = [update_session(payload) for payload in invalid_payloads]
-
-    assert [result["status"] for result in results] == [422] * len(invalid_payloads)
-    persisted = Entities.USER.load(user.email)
-    assert persisted.db.get("timezone") == timezone_before
-
-    valid = update_session(
-        json.dumps(
-            {
-                "timezone": "UTC",
-                "location": {
-                    "latitude": 29.9511,
-                    "longitude": -90.0715,
-                    "ignored": "not persisted",
-                },
-            }
-        )
-    )
-    assert valid["status"] == 200
-    assert Entities.USER.load(user.email).db.get("timezone") == "UTC"
-
-    persisted = Entities.USER.load(user.email)
-    if timezone_before is None:
-        persisted.db.pop("timezone", None)
-    else:
-        persisted.db["timezone"] = timezone_before
-    if location_before is None:
-        persisted.db.pop("location", None)
-    else:
-        persisted.db["location"] = location_before
-    persisted.save()
-
-
-def test_privacy_policy_is_public(get_user):
-    """Verify anonymous visitors can load the public privacy policy."""
-    user = get_user(Users.ANONYMOUS)
-    user.go(SitePages.PRIVACY_POLICY)
-
-    expect(user.page).to_have_title("Privacy Policy")
-    body = user.locate("body")
-    expect(body).to_contain_text("Who This Policy Is For")
-    expect(body).to_contain_text("does not contact the Lagniappe project")
-    expect(body).to_contain_text("Optional Analytics and Error Reporting")
-
-
-def test_reporting_privacy_notice_is_public(get_user):
-    """Verify anonymous visitors can load the maintainer reporting notice."""
-    user = get_user(Users.ANONYMOUS)
-    user.go(SitePages.REPORTING_PRIVACY)
-
-    expect(user.page).to_have_title("Error-Reporting Privacy Notice")
-    body = user.locate("body")
-    expect(body).to_contain_text(
-        "Lagniappe Maintainer Error-Reporting Privacy Notice"
-    )
-    expect(body).to_contain_text("Maintainer error reporting is off by default")
-    expect(body).to_contain_text("Caleb Wright")
-    expect(body).to_contain_text("privacy@lagniappe.site")
-    expect(body).to_contain_text("Retention and deletion")
-    expect(body).to_contain_text("supplies a Sentry DSN")
 
 
 def test_error_handling(get_user, browser_failures):

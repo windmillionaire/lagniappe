@@ -20,6 +20,7 @@ interface WatchComponent {
 	elt?: HTMLElement | null;
 	visible?: boolean;
 	widgets?: Record<string, unknown>;
+	isVisibleInTree?(): boolean;
 }
 
 export interface EditWatcherView extends ReconcilerView {
@@ -122,7 +123,11 @@ export class EditWatcher {
 	}
 
 	_componentVisible(component?: WatchComponent | null) {
-		if (component?.visible !== true) return false;
+		if (!component) return false;
+		if (typeof component.isVisibleInTree === "function") {
+			return component.isVisibleInTree();
+		}
+		if (component.visible !== true) return false;
 		let ancestor =
 			component.elt?.parentElement?.closest?.<HTMLElement>("[lp-component]");
 		while (ancestor) {
@@ -524,6 +529,7 @@ export class EditWatcher {
 
 	destroy() {
 		this._destroyed = true;
+		this._reconciler.destroy();
 		for (const unsubscribe of this._unsubscribers.values()) unsubscribe();
 		this._unsubscribers.clear();
 		this._deferredCompletions.clear();

@@ -8,9 +8,6 @@ from playwright.sync_api import expect
 from config import SETTINGS
 from lagniappe import CONFIG
 from lagniappe.core.definitions.manual import MANUAL_SECTIONS
-from lagniappe.core.tools import cache
-from lagniappe.core.tools.database import site as site_database
-from lagniappe.core.tools.email.notifications.links import absolute_url
 from testing.definitions import Users
 
 
@@ -31,7 +28,7 @@ def test_public_directory_lists_manual_in_collapsed_group(get_user):
             "heading", name=f"{CONFIG.APP_NAME.upper()} PUBLIC DIRECTORY", exact=True
         )
     ).to_be_visible()
-    expect(anonymous.page.locator("nav")).to_have_class(re.compile(r"\bbg-page-default\b"))
+    expect(anonymous.page.locator("nav")).to_have_class(re.compile(r"\bbg-nav\b"))
     expect(anonymous.page.get_by_role("link", name="Sign in").first).to_have_attribute(
         "href", "/users/login"
     )
@@ -107,60 +104,3 @@ def test_public_manual_search_metadata_and_navigation(get_user):
     expect(anonymous.locate("link[rel='canonical']")).to_have_attribute(
         "href", re.compile(r"/manual/forms$")
     )
-
-
-def test_public_manual_discovery_follows_live_setting(get_user):
-    assert CONFIG.PUBLIC_MANUAL is True
-    anonymous = get_user(Users.ANONYMOUS)
-    base_url = SETTINGS.test_config["BASE_URL"].rstrip("/")
-    request = anonymous.page.context.request
-    stored = site_database.public_pages()
-    original = (
-        bool(stored.get("PUBLIC_PAGE_INDEXING"))
-        if stored
-        else bool(getattr(CONFIG, "PUBLIC_PAGE_INDEXING", False))
-    )
-
-    def set_indexing(enabled):
-        site_database.save_public_pages({"PUBLIC_PAGE_INDEXING": enabled})
-        cache.invalidate_public_discovery()
-
-    try:
-        set_indexing(True)
-        robots = request.get(f"{base_url}/robots.txt")
-        assert robots.status == 200
-        assert "Allow: /manual/" in robots.text()
-        assert "Disallow: /manual/section/" in robots.text()
-        assert f"Sitemap: {absolute_url('/sitemap.xml')}" in robots.text()
-
-        sitemap = request.get(f"{base_url}/sitemap.xml")
-        assert sitemap.status == 200
-        cached_sitemap = request.get(f"{base_url}/sitemap.xml")
-        assert cached_sitemap.status == 200
-        assert cached_sitemap.text() == sitemap.text()
-        for section in MANUAL_SECTIONS:
-            path = (
-                "/manual/"
-                if section["key"] == "overview"
-                else f"/manual/{section['key']}"
-            )
-            assert f"<loc>{absolute_url(path)}</loc>" in sitemap.text()
-        assert "/manual/overview" not in sitemap.text()
-        assert "/manual/section/" not in sitemap.text()
-
-        enabled_manual = request.get(f"{base_url}/manual/security")
-        assert enabled_manual.status == 200
-        assert enabled_manual.headers["x-robots-tag"] == "index, follow"
-
-        set_indexing(False)
-        robots = request.get(f"{base_url}/robots.txt")
-        assert "Allow: /manual/" in robots.text()
-        assert "Disallow: /manual/section/" in robots.text()
-        assert "Sitemap:" not in robots.text()
-        assert request.get(f"{base_url}/sitemap.xml").status == 404
-
-        disabled_manual = request.get(f"{base_url}/manual/security")
-        assert disabled_manual.status == 200
-        assert disabled_manual.headers["x-robots-tag"] == "noindex, follow"
-    finally:
-        set_indexing(original)

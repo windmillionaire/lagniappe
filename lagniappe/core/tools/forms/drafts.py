@@ -330,13 +330,14 @@ def _rewrite_images(content: str, replacements: Mapping[str, str]) -> str:
 def _stage_content(
     form: Form, html: dict[str, str], images: DraftImages
 ) -> dict[str, str]:
-    image_urls = {}
+    image_urls: dict[str, str] = {}
     for image_id, image in images.items():
-        source = image["file"]() if callable(image["file"]) else image["file"]
+        raw_file = image["file"]
+        source = cast("AssetUpload", raw_file() if callable(raw_file) else raw_file)
         enforce_file_consumer(source, FileConsumer.IMAGE_FINGERPRINT)
         asset_name = f"image_{image['field_id']}_{image_id}_{uuid4().hex}"
         asset = form.save_asset(source, asset_name, "image")
-        if asset is None:
+        if asset is None or not asset.url:
             raise exceptions.ValidationError("A draft image could not be stored.")
         record_attempt_asset(form, dict(asset.definition))
         image_urls[f"draft-image:{image_id}"] = asset.url
@@ -348,7 +349,7 @@ def _stage_content(
 def _stage_copy_content(
     copied: Form, source: Form, html: dict[str, str], images: DraftImages
 ) -> dict[str, str]:
-    replacements = {}
+    replacements: dict[str, str] = {}
     for asset_name, definition in source.assets.items():
         if definition.get("type") != "image" or not any(asset_name.startswith(f"image_{field_id}_") for field_id in html):
             continue
@@ -370,7 +371,10 @@ def _stage_copy_content(
         destination_asset = cast("ImageAsset | None", copied.get_asset(asset_name))
         if destination_asset is None:
             raise exceptions.ValidationError("The Form's images could not be copied.")
-        replacements[cast("ImageAsset", asset).url] = destination_asset.url
+        source_url = cast("ImageAsset", asset).url
+        destination_url = destination_asset.url
+        if source_url and destination_url:
+            replacements[source_url] = destination_url
     copied.db["assets"] = json.dumps(copied.assets)
     html = {field_id: _rewrite_images(content, replacements) for field_id, content in html.items()}
     return _stage_content(copied, html, images)

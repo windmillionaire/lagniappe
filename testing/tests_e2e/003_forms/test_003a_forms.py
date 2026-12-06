@@ -368,7 +368,9 @@ def test_generate_form_schema_live_saved_state(get_admin, get_user, request, bro
 
     assert generated_response.ok, response_text
     response_body = json.loads(response_text)
-    assert isinstance(response_body["operations"], list)
+    operations = response_body["operations"]
+    assert isinstance(operations, list)
+    assert len(operations) >= 3, operations
     expect(generate.get_by_role("button", name="Generated", exact=True)).to_be_visible()
     expect(user.locate(builder.SAVE_BUTTON)).to_have_attribute("data-saved", "false")
     schema = builder.schema
@@ -379,6 +381,43 @@ def test_generate_form_schema_live_saved_state(get_admin, get_user, request, bro
         field for field in schema if field["id"] not in {"name", "description"}
     ]
     report.record("schema", schema)
+
+    allowed_page_types = {
+        "bookmark",
+        "checkbox",
+        "input",
+        "link",
+        "location",
+        "radio",
+        "select",
+        "table",
+        "textarea",
+    }
+    assert len(generated_schema) >= 3, generated_schema
+    assert all(
+        isinstance(field.get("title"), str) and field["title"].strip()
+        for field in generated_schema
+    ), generated_schema
+    assert all(
+        field.get("type") in allowed_page_types for field in generated_schema
+    ), generated_schema
+    assert any(
+        field.get("type") == "input" for field in generated_schema
+    ), generated_schema
+    titles = " ".join(field["title"].lower() for field in generated_schema)
+    expected_topic_groups = (
+        ("name",),
+        ("email", "e-mail"),
+        ("phone", "tel", "mobile"),
+        ("role", "position", "interest"),
+        ("availab", "schedule", "shift", "hour", "day"),
+        ("note", "comment", "detail"),
+    )
+    matched_topics = sum(
+        any(keyword in titles for keyword in keywords)
+        for keywords in expected_topic_groups
+    )
+    assert matched_topics >= 3, generated_schema
 
     assert dict(Entities.fetch_one(form.key, request=Fetch.root()).db) == before
     expect(builder.default.locator(".form-element")).to_have_count(
@@ -418,3 +457,51 @@ def test_add_fields_to_form(get_admin, get_user):
     for field in schema:
         element = field.locate(builder.model)
         expect(element).to_be_visible()
+
+
+# @template forms/builder.html::header
+def test_builder_delete_modal_cancel_escape_backdrop_and_focus_return(get_admin):
+    user = get_admin()
+    form = Form(
+        user=user,
+        definition=FormDefinition(
+            name=f"Builder Delete Cancel {uuid4().hex[:8]}",
+            form_type="page",
+        ),
+    ).create()
+
+    try:
+        _ = form.builder
+        actions = user.page.get_by_role("button", name="Form actions", exact=True)
+        expect(actions).to_be_visible()
+
+        def open_delete_modal():
+            actions.click()
+            menu = user.page.get_by_role("menu", name="Form actions")
+            expect(menu).to_be_visible()
+            with expect_successful_response(
+                user.page, method="GET", path=f"/l/delete/{form.key}"
+            ):
+                menu.get_by_role("menuitem", name="Delete Form", exact=True).click()
+            modal = Modal(user.page)
+            expect(modal.element).to_be_visible()
+            expect(modal.element).to_contain_text(form.definition.name)
+            expect(modal.element.locator("[lp-control='close']")).to_be_focused()
+            return modal
+
+        # Cancel, Escape, and backdrop click each close the modal, return focus, and preserve the form.
+        for dismiss in (
+            lambda modal: modal.close(),
+            lambda modal: modal.dismiss_escape(),
+            lambda modal: modal.dismiss_backdrop(),
+        ):
+            modal = open_delete_modal()
+            dismiss(modal)
+            expect(actions).to_be_focused()
+            expect(user.locate(Builder.FORM_NAME)).to_have_text(form.definition.name)
+
+        assert Entities.fetch_one(form.key, request=Fetch.direct()) is not None
+    finally:
+        saved = Entities.fetch_one(form.key, request=Fetch.direct())
+        if saved is not None:
+            Entities.delete(saved)

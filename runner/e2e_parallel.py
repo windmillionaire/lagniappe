@@ -131,11 +131,10 @@ def merge_results(
     statuses: Mapping[str, int],
     *,
     attempt: str,
-    snapshot: str,
     destination: str | Path,
 ) -> tuple[dict[str, dict[str, object]], list[str]]:
-    """Account for every selected nodeid without consulting earlier evidence."""
-    outcomes = {}
+    """Account for every selected nodeid without consulting earlier runs."""
+    outcomes: dict[str, dict[str, object]] = {}
     errors = []
     combined = ET.Element("testsuites")
     for batch in batches:
@@ -146,7 +145,7 @@ def merge_results(
             path = Path(directory) / batch.name
             payload = json.loads((path / "outcomes.json").read_text(encoding="utf-8"))
             status = statuses[batch.name]
-            if (payload["attempt"] != attempt or payload["snapshot"] != snapshot
+            if (payload["attempt"] != attempt
                     or payload["batch"] != batch.name or payload["exit_status"] != status
                     or payload["selected"] != expected
                     or set(payload["outcomes"]) != set(expected)):
@@ -175,7 +174,7 @@ def merge_results(
             # Pytest can emit separate call/teardown failures for one case.
             xml_outcomes = {nodeid: "passed" for nodeid in expected}
             for case in cases:
-                nodeid = identities[(case.get("classname"), case.get("name"))]
+                nodeid = identities[(case.get("classname") or "", case.get("name") or "")]
                 if case.find("failure") is not None or case.find("error") is not None:
                     xml_outcomes[nodeid] = "failed"
                 elif case.find("skipped") is not None and xml_outcomes[nodeid] != "failed":

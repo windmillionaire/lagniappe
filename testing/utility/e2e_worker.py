@@ -1,5 +1,8 @@
-"""Internal worker protocol. Workers never acquire, renew or release the lease."""
+"""Internal worker protocol and pytest hooks. Workers never acquire, renew or release the lease."""
 
+from __future__ import annotations
+
+from collections.abc import Generator
 from contextlib import contextmanager
 import json
 import os
@@ -7,8 +10,81 @@ from pathlib import Path
 import re
 import signal
 import threading
+from typing import NotRequired, TypedDict
 
 from runner.test_session import inspect_process_identity
+
+
+class _WorkerOutcome(TypedDict):
+    outcome: str
+    duration: float
+    failed_phase: NotRequired[str]
+    traceback: NotRequired[str]
+    traceback_truncated: NotRequired[bool]
+
+
+_OUTCOMES: dict[str, _WorkerOutcome] = {}
+MAX_TRACEBACK_CHARS = 100_000
+TRACEBACK_TRUNCATION_MARKER = "\n... traceback truncated ...\n"
+
+
+def _failure_traceback(report) -> tuple[str, bool]:
+    text = getattr(report, "longreprtext", "")
+    if not text:
+        text = str(getattr(report, "longrepr", "") or "")
+    text = str(text).strip()
+    if len(text) <= MAX_TRACEBACK_CHARS:
+        return text, False
+
+    available = MAX_TRACEBACK_CHARS - len(TRACEBACK_TRUNCATION_MARKER)
+    head = available // 2
+    tail = available - head
+    return (
+        f"{text[:head]}{TRACEBACK_TRUNCATION_MARKER}{text[-tail:]}",
+        True,
+    )
+
+
+def pytest_sessionstart(session) -> None:
+    _OUTCOMES.clear()
+
+
+def pytest_runtest_logreport(report) -> None:
+    if not os.environ.get("LAGNIAPPE_E2E_WORKER_CONTEXT"):
+        return
+    row = _OUTCOMES.setdefault(
+        report.nodeid,
+        {
+            "outcome": "not_run",
+            "duration": 0.0,
+        },
+    )
+    row["duration"] = float(row["duration"]) + float(report.duration)
+
+    if report.failed:
+        row["outcome"] = "failed"
+        row["failed_phase"] = report.when
+        traceback, truncated = _failure_traceback(report)
+        if traceback:
+            row["traceback"] = traceback
+        else:
+            row.pop("traceback", None)
+        if truncated:
+            row["traceback_truncated"] = True
+        else:
+            row.pop("traceback_truncated", None)
+    elif report.when == "call":
+        row["outcome"] = "skipped" if report.skipped else "passed"
+    elif report.when == "setup" and report.skipped:
+        row["outcome"] = "skipped"
+
+    if report.when == "teardown":
+        write_progress(_OUTCOMES, report.nodeid)
+
+
+def pytest_sessionfinish(session, exitstatus: int) -> None:
+    if os.environ.get("LAGNIAPPE_E2E_WORKER_CONTEXT"):
+        write_results(session, _OUTCOMES, exitstatus)
 
 
 def context():
@@ -23,7 +99,7 @@ def assert_owner(record):
 
 
 @contextmanager
-def worker_runtime():
+def worker_runtime() -> Generator[object]:
     from lagniappe import CONFIG
     from lagniappe.core.entities import Entities
     from testing.utility.e2e_runtime import (
@@ -138,7 +214,7 @@ def write_results(session, outcomes, exitstatus):
     path = Path(record["artifacts"]) / "outcomes.json"
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps({
-        "attempt": record["attempt"], "snapshot": record["snapshot"],
+        "attempt": record["attempt"],
         "batch": record["batch"], "exit_status": int(exitstatus),
         "selected": selected, "outcomes": outcomes,
     }), encoding="utf-8")

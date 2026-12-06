@@ -513,7 +513,9 @@ def exchange_token(parameters: Mapping[str, str], *, now: datetime | None = None
         }
         common["grant"] = grant_name
         common.update(issued_at=now, generation=grant["generation"])
-        expires_at = min(now + timedelta(seconds=ACCESS_SECONDS), grant["expires_at"])
+        grant_expires_at = grant["expires_at"]
+        assert isinstance(grant_expires_at, datetime)
+        expires_at = min(now + timedelta(seconds=ACCESS_SECONDS), grant_expires_at)
         records.put(_name(access, "a"), {**common, "expires_at": expires_at})
         records.put(_name(refresh, "r"), {**common, "expires_at": grant["expires_at"]})
         return {

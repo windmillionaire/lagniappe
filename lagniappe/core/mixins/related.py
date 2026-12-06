@@ -142,7 +142,7 @@ class RelatedEntityListMixin[Related: Entity = "Entity"](_RelationHost):
 
         if isinstance(self, DBProperty) and self.entity:
             keys = [e.key for e in self._value]
-            if keys in self._blank_values:
+            if keys in DBProperty._blank_values:
                 self.entity.db.pop(self.id, None)
             else:
                 self.entity.db[self.id] = keys
@@ -158,7 +158,7 @@ class RelatedEntityListMixin[Related: Entity = "Entity"](_RelationHost):
             self.value.insert(0, value)
             if isinstance(self, DBProperty) and self.entity:
                 keys = [v.key for v in self.value]
-                if keys in self._blank_values:
+                if keys in DBProperty._blank_values:
                     self.entity.db.pop(self.id, None)
                 else:
                     self.entity.db[self.id] = keys

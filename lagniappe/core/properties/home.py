@@ -12,6 +12,9 @@ from lagniappe.core.tools.database import get as database_get
 from .base_property import UNSET
 
 
+type _List[T] = list[T]
+
+
 class HomeProperty[Cursor: str | int = str]:
     """Base class for home page list sections.
 
@@ -22,7 +25,7 @@ class HomeProperty[Cursor: str | int = str]:
 
     _id = "home"
     _label: str
-    _list: list[Entity]
+    _list: _List[Entity]
 
     def __init__(self, *args: object, user: User, cursor: Cursor | None = None, **kwargs: object) -> None:
         if user is None:
@@ -66,7 +69,7 @@ class ProjectList(HomeProperty):
     entity_kind = "project"
 
     @property
-    def list(self) -> list[Entity]:
+    def list(self) -> _List[Entity]:
         if super().list is not UNSET:
             return self._list
 
@@ -88,7 +91,7 @@ class CategoryList(HomeProperty):
     entity_kind = "category"
 
     @property
-    def list(self) -> list[Entity]:
+    def list(self) -> _List[Entity]:
         if super().list is not UNSET:
             return self._list
 
@@ -108,7 +111,7 @@ class PageList(HomeProperty):
     _label = "Pages"
 
     @property
-    def list(self) -> list[Entity]:
+    def list(self) -> _List[Entity]:
         if super().list is not UNSET:
             return self._list
 
@@ -129,7 +132,7 @@ class TaskList(HomeProperty):
     _label = "Tasks"
 
     @property
-    def list(self) -> list[Entity]:
+    def list(self) -> _List[Entity]:
         if super().list is not UNSET:
             return self._list
 
@@ -166,7 +169,7 @@ class StarredList(HomeProperty[str | int]):
     _label = "Starred"
 
     @property
-    def list(self) -> list[Entity]:
+    def list(self) -> _List[Entity]:
         if super().list is not UNSET:
             return self._list
 
@@ -215,7 +218,7 @@ class StarredList(HomeProperty[str | int]):
         return self._list
 
     @property
-    def items(self) -> list[dict[str, object]]:
+    def items(self) -> _List[dict[str, object]]:
         if super().list is UNSET:
             _ = self.list
         return self._items
@@ -230,7 +233,7 @@ class NoteList(HomeProperty):
     _label = "Notes"
 
     @property
-    def list(self) -> list[Entity]:
+    def list(self) -> _List[Entity]:
         if super().list is not UNSET:
             return self._list
 
@@ -244,7 +247,7 @@ class IngressList(HomeProperty):
     _label = "Import Data"
 
     @property
-    def list(self) -> list[Entity]:
+    def list(self) -> _List[Entity]:
         if super().list is not UNSET:
             return self._list
 
@@ -320,7 +323,7 @@ class ToolsList(HomeProperty):
         return ",".join(sorted(self._filters))
 
     @property
-    def list(self) -> list[Entity]:
+    def list(self) -> _List[Entity]:
         if super().list is not UNSET:
             return self._list
 
@@ -406,7 +409,7 @@ class AutomationsList(HomeProperty):
     _label = "Automations"
 
     @property
-    def list(self) -> list[Entity]:
+    def list(self) -> _List[Entity]:
         if super().list is not UNSET:
             return self._list
 

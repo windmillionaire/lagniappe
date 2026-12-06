@@ -759,3 +759,47 @@ test("test_submit_queues_offline_immediately_when_connectivity_transitions_offli
 	assert.deepEqual(queuedCalls[0].slice(1), ["/pages/p1/update", "PUT"]);
 	assert.equal(formQueued.length, 1);
 });
+
+test("test_lock_conflict_kind_routes_to_lock_handler_never_conflict_review", async (t) => {
+	const { SubmissionManager, request } = await setupSubmissionManager(t);
+	const messages = [];
+	const locked = [];
+	const tracked = [];
+	const widget = {
+		target: document.body.appendChild(document.createElement("form")),
+		revisionSnapshot: () => "draft",
+		lockDeferredOperation: (descriptor) => locked.push(descriptor),
+	};
+	const component = {
+		active: widget,
+		showError: (message) => messages.push(message),
+	};
+	const manager = new SubmissionManager({
+		online: true,
+		components: {},
+		ensureEditWatcher: async () => ({
+			async stageConflict() {
+				assert.fail("Lock conflict must never enter EditWatcher.stageConflict");
+			},
+		}),
+		ensureDeferredOperations: async () => ({
+			track: (key) => tracked.push(key),
+		}),
+	});
+	request.put.mock.mockImplementation(async () => ({
+		ok: false,
+		status: 409,
+		conflict: true,
+		conflict_kind: "lock",
+		operation: "schema-migration-1",
+		scope: "form-change",
+		blocks_edit: true,
+		message: "This Form is being updated.",
+	}));
+	await manager.update(component, new FormData(), "/page/update");
+	await new Promise(setImmediate);
+	assert.equal(locked.length, 1);
+	assert.equal(locked[0].operation, "schema-migration-1");
+	assert.deepEqual(tracked, ["schema-migration-1"]);
+	assert.deepEqual(messages, ["This Form is being updated."]);
+});

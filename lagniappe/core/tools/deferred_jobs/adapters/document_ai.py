@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from contextlib import suppress
 from html import escape
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -163,7 +163,7 @@ class DocumentAIAdapter(DeferredJobAdapter):
 
     def prepare(self, context: DeferredJobContext) -> Mapping[str, object]:
         target = required_input(context, "target")
-        actor = cast("User", context.actor)
+        actor = context.actor
         kind = str(context.parameters.get("kind") or "text")
         field = context.parameters.get("field")
         field_id = str(field) if isinstance(field, str) and field else None

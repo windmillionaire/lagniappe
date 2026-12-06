@@ -98,7 +98,7 @@
       data-description="{{ t.description or '' }}"
       data-route="{{ url_for('tasks.update', key=t.urlsafe_key) }}"
       data-open="false"
-      class="group scroll-mt-20 max-sm:rounded-md max-sm:border max-sm:border-task-light max-sm:bg-white max-sm:shadow-xs">
+      class="group scroll-mt-20 max-sm:rounded-md max-sm:border max-sm:border-task-light max-sm:bg-surface max-sm:shadow-xs">
     {{ task_nav(t, page, can_edit_chips, show_form, can_move, can_combine) }}
     {% if can_edit_chips %}
       <div data-role="chip-drawer"
@@ -236,7 +236,6 @@
         data-form-state='{{ review_state|tojson }}'
         {% if review_state.operation %}
           data-operation="{{ review_state.operation.key }}" data-operation-revision="{{ review_state.operation.revision }}"
-          data-operation-bootstrap='{{ review_state.operation|tojson }}'
           data-operation-scope="{{ review_state.operation.scope|default('form-autofill') }}"
           {% if review_state.operation.blocks_edit %}data-deferred-lock="form"{% endif %}
         {% endif %}
@@ -253,7 +252,7 @@
     {% endif %}
     {% if t.completed and t.properties.form.key and not t.form %}
       <section data-role="archived-submission-controls" class="flex flex-col gap-3">
-        <p role="status" class="rounded-md px-3 py-2 text-sm bg-amber-50 text-amber-900 ring-1 ring-amber-400">
+        <p role="status" class="rounded-md px-3 py-2 text-sm bg-note-bg text-note-dark ring-1 ring-note-light">
           This submission's form has been deleted.
           <button type="button" data-role="load-archived-submission"
                   data-route="{{ url_for('tasks.archived_submission', key=t.urlsafe_key) }}"
@@ -267,7 +266,7 @@
     {% if t.allowed(Action.EDIT) and t.has_converted_completion %}
       <section data-role="original-completion-controls" class="flex flex-col gap-3" {% if not t.form %}hidden{% endif %}>
         <div data-role="submission-changed-warning" role="status"
-           class="rounded-md px-3 py-2 text-sm bg-amber-50 text-amber-900 ring-1 ring-amber-400">
+           class="rounded-md px-3 py-2 text-sm bg-note-bg text-note-dark ring-1 ring-note-light">
           <p>
             This form was modified after this task was completed.
             <button type="button" data-role="view-original-completion"

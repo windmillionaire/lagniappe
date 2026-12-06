@@ -117,57 +117,62 @@ test("test_modal_locks_scroll_with_refcount_moves_focus_and_restores_on_close", 
 	const triggerTwo = document.querySelector("#trigger-two");
 	triggerOne.focus();
 
-	const firstDialog = document.createElement("div");
+	const firstDialog = document.createElement("dialog");
 	firstDialog.id = "modal";
 	firstDialog.innerHTML =
-		'<div id="modal-content" role="dialog"><button id="close-one" lp-control="close">Close</button></div>';
+		'<div id="modal-content"><button id="close-one" lp-control="close">Close</button></div>';
 
 	const modalOne = new Modal({}, triggerOne);
 	await modalOne.attach(firstDialog);
-	assert.equal(document.documentElement.style.overflow, "hidden");
-	assert.equal(document.documentElement.dataset.modalLockCount, "1");
+	assert.equal(firstDialog.open, true);
+	assert.equal(firstDialog.matches(":modal"), true);
+	assert.equal(firstDialog.getAttribute("closedby"), "any");
+	// Native modal <dialog> uses CSS scroll containment instead of mutating root overflow.
+	assert.equal(document.documentElement.style.overflow, "");
 	assert.equal(document.activeElement, firstDialog.querySelector("#close-one"));
 
-	const secondDialog = document.createElement("div");
+	const secondDialog = document.createElement("dialog");
 	secondDialog.id = "modal";
 	secondDialog.innerHTML =
-		'<div id="modal-content" role="dialog"><button id="close-two" autofocus>OK</button></div>';
+		'<div id="modal-content"><button id="close-two" autofocus>OK</button></div>';
 
 	triggerTwo.focus();
 	const modalTwo = new Modal({}, triggerTwo);
 	await modalTwo.attach(secondDialog);
-	assert.equal(document.documentElement.style.overflow, "hidden");
-	assert.equal(document.documentElement.dataset.modalLockCount, "2");
+	assert.equal(secondDialog.open, true);
+	assert.equal(secondDialog.matches(":modal"), true);
+	assert.equal(document.documentElement.style.overflow, "");
 	assert.equal(
 		document.activeElement,
 		secondDialog.querySelector("#close-two"),
 	);
 
-	// Closing the second modal keeps scroll locked while the first modal stays open.
+	// Closing the second modal keeps the first native <dialog> open in the top layer.
 	await modalTwo.remove();
-	assert.equal(document.documentElement.style.overflow, "hidden");
-	assert.equal(document.documentElement.dataset.modalLockCount, "1");
+	assert.equal(secondDialog.open, false);
+	assert.equal(firstDialog.open, true);
+	assert.equal(firstDialog.matches(":modal"), true);
 	assert.equal(document.activeElement, triggerTwo);
 
-	// Closing the last modal unlocks scroll and restores focus to its trigger.
+	// Closing the last modal closes the dialog and restores focus to its trigger.
 	await modalOne.remove();
+	assert.equal(firstDialog.open, false);
 	assert.equal(document.documentElement.style.overflow, "");
-	assert.equal(document.documentElement.dataset.modalLockCount, undefined);
 	assert.equal(document.activeElement, triggerOne);
 
-	// destroy() releases scroll lock without forcing focus back to the trigger.
-	const thirdDialog = document.createElement("div");
+	// destroy() closes the native dialog without forcing focus back to the trigger.
+	const thirdDialog = document.createElement("dialog");
 	thirdDialog.id = "modal";
 	thirdDialog.innerHTML =
-		'<div id="modal-content" role="dialog"><button id="inside">Inside</button></div>';
+		'<div id="modal-content"><button id="inside">Inside</button></div>';
 	triggerOne.focus();
 	const modalThree = new Modal({}, triggerOne);
 	await modalThree.attach(thirdDialog);
-	assert.equal(document.documentElement.style.overflow, "hidden");
+	assert.equal(thirdDialog.open, true);
 	document.body.focus();
 	modalThree.destroy();
-	assert.equal(document.documentElement.style.overflow, "");
-	assert.equal(document.documentElement.dataset.modalLockCount, undefined);
+	assert.equal(thirdDialog.open, false);
+	assert.equal(thirdDialog.isConnected, false);
 	assert.notEqual(document.activeElement, triggerOne);
 });
 
@@ -399,9 +404,9 @@ test("test_component_destroy_modal_enter_and_generate_image_reset", async (t) =>
 	assert.equal("tasks" in view.components, false);
 	assert.equal(view.components["page-1"], pageSentinel);
 
-	// 2. Modal._keydown does not synthetically click <button> on Enter (avoiding double activation).
+	// 2. Native <dialog> modal does not synthetically click <button> on Enter (avoiding double activation).
 	const modal = new Modal({});
-	const dialog = document.createElement("div");
+	const dialog = document.createElement("dialog");
 	dialog.id = "modal";
 	const modalBtn = dialog.appendChild(document.createElement("button"));
 	modalBtn.type = "button";
@@ -410,12 +415,12 @@ test("test_component_destroy_modal_enter_and_generate_image_reset", async (t) =>
 		clicks += 1;
 	});
 	await modal.attach(dialog);
-	const enterEvent = new window.KeyboardEvent("keydown", {
-		key: "Enter",
-		bubbles: true,
-	});
-	Object.defineProperty(enterEvent, "target", { value: modalBtn });
-	modal._keydown(enterEvent);
+	modalBtn.dispatchEvent(
+		new window.KeyboardEvent("keydown", {
+			key: "Enter",
+			bubbles: true,
+		}),
+	);
 	assert.equal(clicks, 0);
 	modal.destroy();
 

@@ -1,5 +1,6 @@
 import type { ToggleColumnFilterDetail } from "../../elements/base/baseTable.ts";
 import type ViewComponent from "../../views/base/component.ts";
+import { Widget } from "../base/widget.ts";
 import type { TableWidgets } from "./types.d.ts";
 import type { TableVisibilityToggle } from "./visibilityState.ts";
 
@@ -9,19 +10,17 @@ interface MobileTableControlAttributes {
 	visible?: boolean;
 }
 
-export class MobileTableControls {
-	declare view: MobileTableControlAttributes["view"];
-	declare component: MobileTableControlAttributes["component"];
-	declare visible?: boolean;
-
+export class MobileTableControls extends Widget<
+	MobileTableControlAttributes["component"],
+	MobileTableControlAttributes["view"]
+> {
 	constructor(attributes: MobileTableControlAttributes) {
-		Object.assign(this, attributes);
-	}
-
-	get target() {
-		return this.view.elt.querySelector<HTMLElement>(
-			"[data-widget='MobileTableControls']",
-		);
+		super(attributes as unknown as Record<string, unknown>);
+		this.widgetLayer = "overlay";
+		this.target ??=
+			this.view.elt.querySelector<HTMLElement>(
+				"[data-widget='MobileTableControls']",
+			) ?? undefined;
 	}
 
 	async init() {
@@ -29,8 +28,15 @@ export class MobileTableControls {
 			this.component.loadWidget("TableVisibility"),
 			this.component.loadWidget("TableSorting"),
 		]);
+		if (this._destroyed) return;
+		this.target ??=
+			this.view.elt.querySelector<HTMLElement>(
+				"[data-widget='MobileTableControls']",
+			) ?? undefined;
 		this.sync();
-		this.target?.addEventListener("click", (e) => this._handleButtonClick(e));
+		this.disposables.listen(this.target, "click", (e) =>
+			this._handleButtonClick(e as MouseEvent),
+		);
 	}
 
 	sync() {

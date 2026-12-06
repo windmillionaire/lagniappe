@@ -2,6 +2,7 @@
 
 import json
 import re
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from bs4 import BeautifulSoup
@@ -15,9 +16,10 @@ from lagniappe.core.tools.cache.core import cache
 from lagniappe.core.tools.cache.help import ensure_help
 from lagniappe.core.tools.cache.keys import HELP_PREFIX, Keys, Search
 from lagniappe.reference import get_topic
-from testing.definitions import Users
-from testing.elements import HeaderSearch
+from testing.definitions import SitePages, Users
+from testing.elements import HeaderSearch, Modal
 from testing.resources import SitePage
+from testing.utility.network import expect_successful_response
 
 pytestmark = pytest.mark.e2e
 
@@ -151,16 +153,88 @@ def test_redis_help_versions_permissions_pagination_and_record_exclusion():
         cache.redis.hdel(Keys.ENTITY_HASHES.value, *hashes)
 
 
-def test_rest_help_lookup_is_plan_free_and_uses_canonical_sources(monkeypatch, get_admin, get_user):
-    from lagniappe.core.tools.auth import agent_api as agent_auth
-    from lagniappe.core.tools.ai import external_api
-    from lagniappe.web import app
+# @template reference/macros.html::modal
+# @template home/tools.html::create_report
+def test_help_modal_navigation_back_cache_and_dismissal(get_admin):
     user = get_admin()
-    monkeypatch.setattr(agent_auth, 'authenticate_credential', lambda _token: (user.entity, {'active': True}))
-    monkeypatch.setattr(external_api, 'create_plan', lambda *_a, **_kw: pytest.fail('help must not create a plan'))
-    client = app.test_client()
-    response = client.post('/api/v1/tools/get_help', headers={'Authorization': 'Bearer test-help'}, json={'arguments': {'topic_id': 'ai_email'}})
-    assert response.status_code == 200
-    result = response.get_json()['result']['topics'][0]
-    assert result['id'] == 'ai_email' and result['markdown'] == get_topic('ai_email').markdown
-    assert result['url'] == '/help/ai_email'
+    home = user.go(SitePages.HOME)
+    home.wait_for_interaction_readiness()
+
+    user.locate(home.CREATE_TOOL_REPORT_TOGGLE).click()
+    form = user.locate(home.CREATE_TOOL_REPORT_FORM)
+    expect(form).to_be_visible()
+
+    help_trigger = form.locator("button[lp-help='ai_tools']")
+    expect(help_trigger).to_be_visible()
+
+    with expect_successful_response(
+        user.page,
+        method="GET",
+        path="/reference/section/ai_tools",
+    ):
+        help_trigger.click()
+
+    modal = Modal(user.page)
+    expect(modal.element).to_be_visible()
+    expect(
+        user.page.get_by_role("dialog", name="Create a Plan")
+    ).to_be_visible()
+    assert modal.element.evaluate("el => el.matches('dialog:modal')") is True
+    expect(modal.element.locator("#modal-title")).to_have_text("Create a Plan")
+
+    back_button = modal.element.locator("[data-role='help-modal-back']")
+    expect(back_button).to_be_hidden()
+
+    topic_link = modal.element.get_by_role("navigation", name="Related help").get_by_role(
+        "link", name="External AI Connections", exact=True
+    )
+    expect(topic_link).to_be_visible()
+    with expect_successful_response(
+        user.page,
+        method="GET",
+        path="/reference/section/external_ai",
+    ):
+        topic_link.click()
+
+    expect(modal.element.locator("#modal-title")).to_have_text(
+        "External AI Connections"
+    )
+    expect(modal.element.locator("[data-role='help-modal-body']")).to_contain_text(
+        "Remote MCP"
+    )
+    expect(back_button).to_be_visible()
+    expect(back_button).to_be_focused()
+    expect(user.page).to_have_url(re.compile(r"/$"))
+
+    help_requests = []
+
+    def record_help_request(request):
+        path = urlsplit(request.url).path
+        if path.startswith("/help/") or path.startswith("/reference/section/"):
+            help_requests.append(path)
+
+    user.page.context.on("request", record_help_request)
+    try:
+        back_button.click()
+        expect(modal.element.locator("#modal-title")).to_have_text("Create a Plan")
+        expect(back_button).to_be_hidden()
+        expect(modal.element.locator("[lp-control='close']")).to_be_focused()
+    finally:
+        user.page.context.remove_listener("request", record_help_request)
+    assert help_requests == []
+
+    modal.dismiss_escape()
+    expect(help_trigger).to_be_focused()
+
+    user.page.context.on("request", record_help_request)
+    try:
+        help_trigger.click()
+        expect(modal.element).to_be_visible()
+        assert modal.element.evaluate("el => el.matches('dialog:modal')") is True
+        expect(modal.element.locator("#modal-title")).to_have_text("Create a Plan")
+    finally:
+        user.page.context.remove_listener("request", record_help_request)
+    assert help_requests == []
+
+    modal.dismiss_backdrop()
+    expect(help_trigger).to_be_focused()

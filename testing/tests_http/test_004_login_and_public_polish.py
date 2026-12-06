@@ -457,6 +457,8 @@ def test_readonly_page_and_project_templates_hide_empty_document_tab(
             is_public=False,
             public_id=None,
             db={},
+            autofill_revision="rev-1",
+            deferred_job=None,
             sync_ids={
                 "document": {
                     "id": "hash12345678:document",
@@ -468,6 +470,7 @@ def test_readonly_page_and_project_templates_hide_empty_document_tab(
         )
 
     fake_user = SimpleNamespace(
+        urlsafe_key="viewer-user-key",
         page=SimpleNamespace(key="other-user-page"),
         is_public=False,
         is_owner=False,
@@ -483,20 +486,14 @@ def test_readonly_page_and_project_templates_hide_empty_document_tab(
         ),
         access=lambda _tier: False,
     )
+    from lagniappe.web import deferred_autofill
+    from lagniappe.web.start import jinja as web_jinja
+
     monkeypatch.setattr(Resource, "allowed", lambda self, _action, **_kw: False)
-    monkeypatch.setitem(app.jinja_env.globals, "owner_allows_assignments", lambda: False)
-    monkeypatch.setitem(
-        app.jinja_env.globals,
-        "form_state",
-        lambda *_a, **_k: SimpleNamespace(
-            is_locked=False,
-            review=None,
-            active_job=None,
-            failed_job=None,
-            has_review=False,
-            banner_state=None,
-        ),
-    )
+    monkeypatch.setattr(web_jinja.cache, "get_owner_projection", lambda: {})
+    monkeypatch.setattr(deferred_autofill, "authenticated_user", lambda: fake_user)
+    monkeypatch.setattr(deferred_autofill, "active_lock", lambda _entity: None)
+    monkeypatch.setattr(deferred_autofill.DeferredJobs, "statuses", lambda *_a, **_k: {})
 
     with app.test_request_context("/"):
         g._login_user = fake_user
@@ -739,3 +736,69 @@ def test_site_settings_includes_public_pages_payload(
     )
     assert response.status_code == 200
     assert response.json["public_pages"] == {"PUBLIC_PAGE_INDEXING": True}
+
+
+def test_document_templates_declare_automatic_color_scheme_under_strict_csp(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+):
+    from pathlib import Path
+    from bs4 import BeautifulSoup
+
+    _stub_login_page_state(monkeypatch, owner_setup=False)
+    monkeypatch.setattr(CONFIG, "GOOGLE_SIGNIN_ENABLED", True)
+    login_response = http_client.get("/users/login?next=%2Fpages%2Fcheck")
+    assert login_response.status_code == 200
+    login_html = login_response.get_data(as_text=True)
+    assert '<meta name="color-scheme" content="light dark">' in login_html
+    assert 'media="(prefers-color-scheme: light)" content="#ffffff"' in login_html
+    assert 'media="(prefers-color-scheme: dark)" content="#11151b"' in login_html
+
+    soup = BeautifulSoup(login_html, "html.parser")
+    google_slot = soup.select_one("#google-signin-method")
+    assert google_slot is not None
+    assert "[color-scheme:light]" in (google_slot.get("class") or [])
+    themes = {
+        node.get("data-theme"): node.get("data-state")
+        for node in google_slot.select(".g_id_signin")
+    }
+    assert themes == {
+        "outline": "/pages/check",
+        "filled_black": "/pages/check",
+    }
+
+    csp = login_response.headers.get("Content-Security-Policy", "")
+    script_src = next(
+        (part.strip() for part in csp.split(";") if part.strip().startswith("script-src ")),
+        "",
+    )
+    style_src_elem = next(
+        (
+            part.strip()
+            for part in csp.split(";")
+            if part.strip().startswith("style-src-elem ")
+        ),
+        "",
+    )
+    assert "'unsafe-inline'" not in script_src
+    assert "'unsafe-inline'" not in style_src_elem
+
+    with app.test_request_context("/color-scheme-check"):
+        for layout in ("layouts/base.html", "layouts/stripped.html"):
+            rendered = render_template_string(
+                f'{{% extends "{layout}" %}}{{% block content %}}<p>Body</p>{{% endblock %}}'
+            )
+            assert '<meta name="color-scheme" content="light dark">' in rendered
+
+    for template_path in (
+        "lagniappe/web/templates/public/index.html",
+        "lagniappe/web/templates/public/public.html",
+        "lagniappe/web/templates/public/file.html",
+        "lagniappe/web/templates/oauth/connection.html",
+        "lagniappe/web/templates/users/logged_in.html",
+        "lagniappe/web/static/404.html",
+    ):
+        source = Path(template_path).read_text(encoding="utf-8")
+        assert '<meta name="color-scheme" content="light dark">' in source, (
+            f"Missing color-scheme meta tag in {template_path}"
+        )

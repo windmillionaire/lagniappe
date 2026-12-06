@@ -160,23 +160,23 @@ def _normalized_cors(cors):
     normalized = []
     for rule in cors or []:
         normalized.append(
-            {
-                "origin": sorted(rule.get("origin") or []),
-                "method": sorted(rule.get("method") or []),
-                "responseHeader": sorted(rule.get("responseHeader") or []),
-                "maxAgeSeconds": int(rule.get("maxAgeSeconds") or 0),
-            }
+            (
+                (
+                    tuple(sorted(rule.get("origin") or [])),
+                    tuple(sorted(rule.get("method") or [])),
+                    tuple(sorted(rule.get("responseHeader") or [])),
+                    int(rule.get("maxAgeSeconds") or 0),
+                ),
+                {
+                    "origin": sorted(rule.get("origin") or []),
+                    "method": sorted(rule.get("method") or []),
+                    "responseHeader": sorted(rule.get("responseHeader") or []),
+                    "maxAgeSeconds": int(rule.get("maxAgeSeconds") or 0),
+                },
+            )
         )
 
-    return sorted(
-        normalized,
-        key=lambda rule: (
-            tuple(rule["origin"]),
-            tuple(rule["method"]),
-            tuple(rule["responseHeader"]),
-            rule["maxAgeSeconds"],
-        ),
-    )
+    return [entry for _key, entry in sorted(normalized, key=lambda item: item[0])]
 
 
 def _runtime_lifecycle_rules(rules):

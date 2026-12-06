@@ -6,14 +6,13 @@ from uuid import uuid4
 import pytest
 from playwright.sync_api import expect
 
-from lagniappe import CONFIG
 from lagniappe.core.definitions import DeferredJobStatus, Fetch, FetchReason
 from lagniappe.core.entities import Entities
 from lagniappe.core.tools.database import assets as storage_assets
 from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
 from testing.definitions import Pages, Tasks
+from testing.elements import Modal
 from testing.resources import Page, Task
-from testing.utility.live_ai import run_hosted_autofill
 from testing.utility.network import scoped_browser_route
 
 
@@ -75,6 +74,8 @@ def test_autofill_start_snapshots_draft_and_stages_file_without_saving_them(get_
     field = form.locator(f"[name='{FIELD_ID}']")
     field.fill("Current unsaved answer")
     form.locator("[data-role='show-autofill']").click()
+    prompt = "Use the original staged evidence and leave unsupported fields unchanged."
+    form.locator("textarea[name='autofill-description']").fill(prompt)
     form.locator("input[name='autofill-file']").set_input_files({
         "name": "current-evidence.txt", "mimeType": "text/plain", "buffer": b"New original evidence, not a summary",
     })
@@ -83,11 +84,14 @@ def test_autofill_start_snapshots_draft_and_stages_file_without_saving_them(get_
     response = started.value.json()
     assert started.value.ok, response
     job = Entities.fetch_one(response["operation"], request=Fetch.direct())
+    assert job.parameters["user_context"] == prompt
+    assert job.parameters["snapshot"]["prompt"]["user_context"] == prompt
     assert job.parameters["snapshot"]["prompt"]["submission"][FIELD_ID] == "Current unsaved answer"
     stored = Entities.fetch_one(task.entity.key, request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS))
     assert FIELD_ID not in stored.properties.submission.value
     assert not stored.files
-    assert job.parameters["upload_record"]
+    upload_record = job.parameters["upload_record"]
+    assert upload_record
     expect(field).to_have_value("Current unsaved answer")
     expect(field).to_be_enabled()
     expect(form.locator("[data-role='submit-group']")).to_be_visible()
@@ -108,54 +112,31 @@ def test_autofill_start_snapshots_draft_and_stages_file_without_saving_them(get_
     stored = Entities.fetch_one(task.entity.key, request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS))
     assert FIELD_ID not in stored.properties.submission.value
     assert not stored.files
-    with user.page.expect_response("**/tasks/*/update") as saved_response:
-        form.locator("[data-role='submit-group'] button[type='submit']").click()
-    assert saved_response.value.ok, saved_response.value.text()
-    stored = Entities.fetch_one(task.entity.key, request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS))
-    assert stored.properties.submission.value[FIELD_ID] == "Edit while autofill runs"
-    assert not stored.files
 
-
-# @template pages/tasks.html::task_form
-def test_cancelled_autofill_retry_reuses_prompt_and_file_with_current_draft(get_admin, get_user):
-    user = get_admin()
-    page, task = _create_autofill_fixture(user)
-    user.go(page, query_params={"tab": "tasks"})
-    form = task.task_form
-    field = form.locator(f"[name='{FIELD_ID}']")
-    field.fill("First draft")
-    form.locator("[data-role='show-autofill']").click()
-    prompt = "Use the original staged evidence and leave unsupported fields unchanged."
-    form.locator("textarea[name='autofill-description']").fill(prompt)
-    form.locator("input[name='autofill-file']").set_input_files({
-        "name": "retry-evidence.txt", "mimeType": "text/plain", "buffer": b"Original retry evidence",
-    })
-    with user.page.expect_response("**/tasks/*/update") as started:
-        form.locator("[data-role='autofill-submit']").click()
-    first_response = started.value.json()
-    assert started.value.ok, first_response
-    first = Entities.fetch_one(first_response["operation"], request=Fetch.direct())
-    assert first.parameters["user_context"] == prompt
-    assert first.parameters["snapshot"]["prompt"]["user_context"] == prompt
-    upload_record = first.parameters["upload_record"]
-    assert upload_record
-
-    with user.page.expect_response("**/operations/*/cancel") as cancelled:
-        form.locator("[data-role='autofill-cancel']").click()
-    assert cancelled.value.ok, cancelled.value.text()
-    field.fill("Current retry draft")
+    # Retrying after cancel reuses the prompt and staged upload with the current draft.
     retry = form.locator("[data-role='autofill-retry']")
     expect(retry).to_be_visible()
     with user.page.expect_response("**/tasks/*/update") as restarted:
         retry.click()
     retry_response = restarted.value.json()
     assert restarted.value.ok, retry_response
-    assert retry_response["operation"] != first_response["operation"]
+    assert retry_response["operation"] != response["operation"]
     second = Entities.fetch_one(retry_response["operation"], request=Fetch.direct())
     assert second.parameters["user_context"] == prompt
     assert second.parameters["snapshot"]["prompt"]["user_context"] == prompt
     assert second.parameters["upload_record"] == upload_record
-    assert second.parameters["snapshot"]["prompt"]["submission"][FIELD_ID] == "Current retry draft"
+    assert second.parameters["snapshot"]["prompt"]["submission"][FIELD_ID] == "Edit while autofill runs"
+
+    with user.page.expect_response("**/operations/*/cancel") as cancelled_retry:
+        form.locator("[data-role='autofill-cancel']").click()
+    assert cancelled_retry.value.ok, cancelled_retry.value.text()
+    assert Entities.fetch_one(second.key, request=Fetch.direct()).status == "cancelled"
+    with user.page.expect_response("**/tasks/*/update") as saved_response:
+        form.locator("[data-role='submit-group'] button[type='submit']").click()
+    assert saved_response.value.ok, saved_response.value.text()
+    stored = Entities.fetch_one(task.entity.key, request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS))
+    assert stored.properties.submission.value[FIELD_ID] == "Edit while autofill runs"
+    assert not stored.files
 
 
 # @template pages/tasks.html::task_form
@@ -182,13 +163,14 @@ def test_autofill_completion_reviews_open_draft_and_refinement_waits_for_save(ge
     expect(form.locator("[data-role='edited-message']")).to_contain_text("Autofill is complete", timeout=25000)
     expect(field).to_have_value("My later draft")
     form.locator("[data-role='edited-reset']").click()
-    modal = user.page.locator("#modal")
+    modal = Modal(user.page).element
+    expect(modal).to_be_visible()
     modal.get_by_label("Revise these values with AI").fill("Use the selected draft and improve the wording")
     with user.page.expect_response("**/autofill/*/revise") as revised:
         modal.get_by_role("button", name="Revise suggestions with AI", exact=True).click()
     private = revised.value.json()
     assert revised.value.ok, private
-    expect(modal).not_to_be_attached()
+    expect(modal).to_be_hidden()
     expect(form.locator("[data-role='form-operation']")).to_contain_text("running")
     expect(form.get_by_role("button", name="Cancel autofill", exact=True)).to_be_visible()
     monkeypatch.setattr(adapter.ai_autofill, "generate_autofilled_submission", lambda *args, **kwargs: {FIELD_ID: "Private revision"})
@@ -199,9 +181,11 @@ def test_autofill_completion_reviews_open_draft_and_refinement_waits_for_save(ge
     assert FIELD_ID not in saved.properties.submission.value
     expect(form.locator("[data-role='form-operation']")).to_be_hidden(timeout=25000)
     form.locator("[data-role='edited-reset']").click()
-    modal = user.page.locator("#modal")
+    modal = Modal(user.page).element
+    expect(modal).to_be_visible()
     modal.get_by_role("radio", name="Revised suggestion for Text Field", exact=True).click()
     modal.get_by_role("button", name="Use selected values", exact=True).click()
+    expect(modal).to_be_hidden()
     expect(form.locator(f"[name='{FIELD_ID}']")).to_have_value("Private revision")
     expect(form.locator("[data-role='form-operation']")).to_be_hidden()
     expect(form.locator("[lp-edited-marker]")).to_have_attribute("data-visible", "false")
@@ -289,7 +273,8 @@ def test_autofill_collection_review_applies_to_open_form_without_saving(get_admi
         "Autofill is complete", timeout=25000
     )
     task_form.locator("[data-role='edited-reset']").click()
-    modal = user.page.locator("#modal")
+    modal = Modal(user.page).element
+    expect(modal).to_be_visible()
     expect(modal.get_by_role("radio", name="Autofill suggestion for Line items")).to_have_attribute(
         "aria-checked", "true"
     )
@@ -297,7 +282,7 @@ def test_autofill_collection_review_applies_to_open_form_without_saving(get_admi
         "aria-checked", "true"
     )
     modal.get_by_role("button", name="Use selected values", exact=True).click()
-    expect(modal).to_have_count(0)
+    expect(modal).to_be_hidden()
     task_form = task.task_form
     expect(task_form.locator("[id^='table-items-'].form-element tbody tr[data-index]")).to_have_count(3)
     expect(task_form.locator("[id^='todo-list-'].form-element li[data-index]")).to_have_count(4)
@@ -331,9 +316,11 @@ def test_rejecting_file_backed_suggestion_discards_staged_upload_on_update(get_a
     assert result.success, result.error
     expect(form.locator("[data-role='edited-message']")).to_contain_text("Autofill is complete", timeout=25000)
     form.locator("[data-role='edited-reset']").click()
-    modal = user.page.locator("#modal")
+    modal = Modal(user.page).element
+    expect(modal).to_be_visible()
     modal.get_by_role("radio", name=f"{'Autofill suggestion' if accept else 'Value in this tab'} for Text Field", exact=True).click()
     modal.get_by_role("button", name="Use selected values", exact=True).click()
+    expect(modal).to_be_hidden()
     if accept:
         from flask_login import login_user
         from lagniappe.core.exceptions import ValidationError
@@ -382,14 +369,12 @@ def test_rejecting_file_backed_suggestion_discards_staged_upload_on_update(get_a
 
 
 # @template pages/tasks.html::task_form
-@pytest.mark.parametrize(
-    "live_ai_job_quota",
-    [
-        pytest.param(True, id="quota-fallback"),
-    ],
-    indirect=True,
-)
-def test_task_autofill_runs_deferred_with_page_file_context(get_admin, get_user, monkeypatch, results, live_ai_job_quota):
+def test_task_autofill_runs_deferred_with_page_file_context(get_admin, get_user, monkeypatch):
+    from lagniappe.web import app as web_app
+    from lagniappe.core.tools.deferred_jobs.adapters import (
+        autofill as autofill_adapter,
+    )
+
     user = get_admin()
     page, task = _create_autofill_fixture(user)
     evidence_file = _attach_task_evidence(task)
@@ -420,37 +405,31 @@ def test_task_autofill_runs_deferred_with_page_file_context(get_admin, get_user,
     expect(form).to_have_attribute("data-autofill-probe", "mounted")
     expect(form.locator(f"[name='{FIELD_ID}']")).to_be_enabled()
 
-    if CONFIG.hosted_e2e_runner or live_ai_job_quota:
-        def verify_submission():
-            evidence = Entities.fetch_one(evidence_file.key, request=Fetch.direct())
-            assert EXPECTED_VALUE in evidence.summary
-            results.record("independent_workspace_verification", {"file": evidence.urlsafe_key, "summary": evidence.summary})
-            return {FIELD_ID: EXPECTED_VALUE}
-        completed = run_hosted_autofill(user, job, results=results, verify_submission=verify_submission)
-        assert completed.status == DeferredJobStatus.SUCCEEDED.value
-        user.page.reload()
-        form = task.task_form
-    else:
-        from lagniappe.web import app as web_app
-        from lagniappe.core.tools.deferred_jobs.adapters import (
-            autofill as autofill_adapter,
-        )
-
-        monkeypatch.setattr(
-            autofill_adapter.ai_autofill,
-            "generate_autofilled_submission",
-            lambda prompt, **kwargs: {FIELD_ID: EXPECTED_VALUE},
-        )
-        with (
-            user.page.expect_response("**/tasks/*/replace"),
-            web_app.test_request_context("/"),
-        ):
-            result = DeferredJobs.run(job.urlsafe_key)
-        assert result.success is True
+    prompts = []
+    monkeypatch.setattr(
+        autofill_adapter.ai_autofill,
+        "generate_autofilled_submission",
+        lambda prompt, **kwargs: prompts.append(prompt)
+        or {FIELD_ID: EXPECTED_VALUE},
+    )
+    with (
+        user.page.expect_response("**/tasks/*/replace"),
+        web_app.test_request_context("/"),
+    ):
+        result = DeferredJobs.run(job.urlsafe_key)
+    assert result.success is True
+    assert prompts
+    preview = prompts[0].preview()
+    assert f"hash:{evidence_file.hash}" in preview
+    assert evidence_file.filename in preview
+    assert FIELD_ID in preview
 
     expect(form.locator("[data-role='edited-message']")).to_contain_text("Autofill is complete")
     form.locator("[data-role='edited-reset']").click()
-    user.page.get_by_role("button", name="Use selected values", exact=True).click()
+    modal = Modal(user.page).element
+    expect(modal).to_be_visible()
+    modal.get_by_role("button", name="Use selected values", exact=True).click()
+    expect(modal).to_be_hidden()
     expect(form.locator(f"[name='{FIELD_ID}']")).to_have_value(EXPECTED_VALUE)
     expect(form.locator("[data-role='form-operation']")).to_be_hidden()
     expect(form.locator("[data-role='submit-group']")).to_be_attached()

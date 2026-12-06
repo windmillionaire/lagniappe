@@ -10,8 +10,7 @@
     <span class="{{ styles.entity.name.wrapper }}">
       {%- if r.details.get("parent") -%}
         <span class="font-semibold text-kind-default {{ styles.entity.name.parent }}"
-              data-kind="{{ r.details.parent.kind }}">{{- r.details.parent.name -}}{{- name_separator() -}}</span>
-        <wbr>
+              data-kind="{{ r.details.parent.kind }}">{{- r.details.parent.name -}}{{- name_separator() -}}</span><wbr>
       {%- endif -%}
       <span class="font-semibold text-kind-default" data-kind="{{ r.kind }}">{{ r.name }}</span>
     </span>
@@ -35,8 +34,7 @@
     <span class="{{ styles.entity.name.wrapper }}">
       {%- if r.details.get("parent") -%}
         <span class="font-semibold text-kind-default {{ styles.entity.name.parent }}"
-              data-kind="{{ r.details.parent.kind }}">{{- r.details.parent.name -}}{{- name_separator() -}}</span>
-        <wbr>
+              data-kind="{{ r.details.parent.kind }}">{{- r.details.parent.name -}}{{- name_separator() -}}</span><wbr>
       {%- endif -%}
       <span class="font-medium text-kind-default" data-kind="{{ r.kind }}">{{ r.name }}</span>
     </span>
@@ -112,6 +110,7 @@
   <div data-role="nav-menu" class="relative inline-flex items-center">
     <button type="button"
             data-role="nav-menu-trigger"
+            popovertarget="nav-menu-panel"
             class="{{ styles.nav.menu.trigger }}"
             aria-label="Navigation menu"
             title="Navigation menu"
@@ -124,10 +123,11 @@
            height="32">
       {{ render_icon("menu", styles.nav.menu.chevron) }}
     </button>
-    <div data-role="nav-menu-panel"
+    <div id="nav-menu-panel"
+         data-role="nav-menu-panel"
+         popover="auto"
          role="menu"
          aria-label="Workspace directory"
-         hidden
          class="{{ styles.nav.menu.panel }}">
       <a href="{{ url_for('home.home_page') }}"
          role="menuitem"
@@ -273,12 +273,16 @@
               </button>
             </div>
           </form>
-          <div data-role="offline"
-               class="size-8"
-               data-visible="false"
-               aria-hidden="true">
+          <button type="button"
+                  data-role="offline"
+                  class="size-8 cursor-pointer"
+                  data-visible="false"
+                  aria-hidden="true"
+                  aria-label="Offline status"
+                  title="Offline status"
+                  tabindex="-1">
             <span class="grid place-items-center size-full">{{ render_icon("offline", "icon-2xl text-white") }}</span>
-          </div>
+          </button>
           {%- if current_user.is_authenticated -%}
             {# <a href="{{ url_for('pages.view', key=current_user.page.urlsafe_key) }}" #}
             <button type="button"
@@ -289,7 +293,7 @@
                     aria-hidden="false"
                     aria-busy="true"
                     aria-label="Notifications loading">
-              <div class="size-8 rounded-full bg-white">
+              <div class="size-8 rounded-full bg-surface text-base-dark ring-1 ring-inset ring-nav-border">
                 <span class="grid size-full place-items-center text-base font-bold"
                       data-role="notification-count"
                       aria-hidden="true">...</span>
@@ -314,7 +318,7 @@
        class="fixed top-0 left-0 right-0 z-50 notification-enter">
     <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-3">
       <div class="bg-note-bg border border-note-dark rounded-md shadow-md p-4">
-        <div class="{{ styles.iconLabel.wrapper }} text-sm text-slate-900">
+        <div class="{{ styles.iconLabel.wrapper }} text-sm text-base-dark">
           {{ render_icon("info", (styles.iconLabel.icon) ~ " icon-lg text-note-default") }}
           <span>{{ message }}</span>
         </div>

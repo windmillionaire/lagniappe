@@ -2,6 +2,7 @@ import type { SearchBox } from "../../elements/combobox/search.ts";
 import type { EntityMenu } from "../../elements/entityMenu.ts";
 import type { Notifications } from "../../elements/notifications.ts";
 import type { EditWatcher } from "../../forms/revisions/watcher.ts";
+import { CoalescingRunner } from "../../shared/coalescingRunner.ts";
 import { connectivity } from "../../shared/connectivity.ts";
 import type { DeferredOperationManager } from "../../shared/deferredOperations.ts";
 import { ENDPOINTS } from "../../shared/endpoints.ts";
@@ -20,6 +21,10 @@ import type {
 import { request } from "../../shared/request.ts";
 import type { SyncManager } from "../../shared/sync.ts";
 import { withTransition } from "../../shared/transitions.ts";
+import {
+	type ParsedTargetSpec,
+	parseTargetSpec,
+} from "../../shared/utilities.ts";
 import type { RequestResult } from "../../types/api";
 import ViewComponent from "./component.ts";
 import {
@@ -106,6 +111,58 @@ export type CoreServicesReady =
 			initialReplayCount: number,
 	  ];
 
+export interface ResponseEnvelopeView {
+	_destroyed?: boolean;
+	ensureModalClasses?(): Promise<ModalClasses | null>;
+}
+
+export interface ResponseEnvelopeOptions {
+	failOnNotOk?: boolean;
+	defaultError?: string;
+}
+
+export { type ParsedTargetSpec, parseTargetSpec };
+
+export interface ResolvedTarget extends ParsedTargetSpec {
+	component: ViewComponent;
+}
+
+export function handleResponseEnvelope(
+	view: ResponseEnvelopeView | null | undefined,
+	response: (RequestResult & { message?: string | null }) | null | undefined,
+	component?: { showError?(message: string): unknown } | null,
+	{
+		failOnNotOk = false,
+		defaultError = "The update was not saved. Please try again.",
+	}: ResponseEnvelopeOptions = {},
+): boolean {
+	if (!response) return false;
+	if (response.reload) {
+		window.location.reload();
+		return false;
+	}
+	if (response.error || (failOnNotOk && response.ok === false)) {
+		component?.showError?.(response.error || response.message || defaultError);
+		return false;
+	}
+	const { modal } = response;
+	if (modal) {
+		void view?.ensureModalClasses?.().then((classes) => {
+			if (!view || view._destroyed || !classes?.Modal) return;
+			if (typeof modal === "string") {
+				captureError(
+					new TypeError("Modal markup must be parsed before attachment"),
+					component,
+				);
+				return;
+			}
+			void new classes.Modal(view).attach(modal, component);
+		});
+		return false;
+	}
+	return true;
+}
+
 export default class Core extends ShellView {
 	declare servicesReady: Promise<this | CoreServicesReady>;
 
@@ -137,13 +194,11 @@ export default class Core extends ShellView {
 	declare blurred: boolean;
 	declare blurredAt: number | null;
 
-	declare _pendingChanges: ReconcileChange[];
-	declare _reconcilePromise: Promise<void> | null;
+	declare _reconcileRunner: CoalescingRunner<ReconcileChange[]> | null;
 	declare private _componentActions: Map<HTMLElement, Promise<boolean | null>>;
-	declare private _pollingReconcileTask: Promise<void> | null;
-	declare private _pollingReconcileRequested: boolean;
+	declare private _pollingReconcileRunner: CoalescingRunner<void> | null;
 	declare private _offlineReplayTask: Promise<number> | null;
-	declare private _coldControlListener: EventListener | null;
+	declare private _offlineColdListener: EventListener | null;
 
 	constructor(node: ViewRoot) {
 		super(node);
@@ -171,13 +226,11 @@ export default class Core extends ShellView {
 		this.replayReady = Promise.resolve(0);
 		this.connectivityGeneration = 0;
 
-		this._pendingChanges = [];
-		this._reconcilePromise = null;
+		this._reconcileRunner = null;
 		this._componentActions = new Map();
-		this._pollingReconcileTask = null;
-		this._pollingReconcileRequested = false;
+		this._pollingReconcileRunner = null;
 		this._offlineReplayTask = null;
-		this._coldControlListener = null;
+		this._offlineColdListener = null;
 		this.blurred = false;
 		this.blurredAt = null;
 	}
@@ -356,10 +409,6 @@ export default class Core extends ShellView {
 
 	async refreshSupplementalCollections(_changes: ReconcileChange[]) {}
 
-	afterReconcileChange(_change: ReconcileChange): void | Promise<void> {
-		return Promise.resolve();
-	}
-
 	onComponentRendered(_component: ViewComponent): void {}
 
 	_applyStarState({ key, starred, type }: ReconcileChange = {}) {
@@ -438,6 +487,7 @@ export default class Core extends ShellView {
 				"aria-hidden",
 				offline ? "false" : "true",
 			);
+			this.offlineIndicator.tabIndex = offline ? 0 : -1;
 		}
 		this.elt.dispatchEvent(
 			new CustomEvent("offline-status", {
@@ -511,10 +561,12 @@ export default class Core extends ShellView {
 	 * itself polls mounted updated forms as each replay succeeds.
 	 *
 	 */
-	scheduleOfflineReplay(): Promise<number> {
+	scheduleOfflineReplay(
+		existingQueue: OfflineQueue | null = null,
+	): Promise<number> {
 		if (this._offlineReplayTask) return this._offlineReplayTask;
 		const replay: Promise<number> = import("./offlineReplay.ts").then(
-			({ replayOfflineQueue }) => replayOfflineQueue(this),
+			({ replayOfflineQueue }) => replayOfflineQueue(this, existingQueue),
 		);
 		this._offlineReplayTask = replay;
 		this.replayReady = replay;
@@ -554,30 +606,20 @@ export default class Core extends ShellView {
 		if (this._destroyed || this.hidden || !this.online) {
 			return Promise.resolve();
 		}
-		this._pollingReconcileRequested = true;
-		if (this._pollingReconcileTask) return this._pollingReconcileTask;
-
-		const pending = Promise.resolve()
-			.then(async () => {
-				while (this._pollingReconcileRequested && !this._destroyed) {
-					this._pollingReconcileRequested = false;
-					await this.reconcilePollingSubscriptions();
-				}
-			})
-			.catch((error) => {
-				this.reportStartupError(
-					error,
-					this.elt,
-					"polling-subscription-reconciliation",
-				);
-			})
-			.finally(() => {
-				if (this._pollingReconcileTask === pending) {
-					this._pollingReconcileTask = null;
-				}
-			});
-		this._pollingReconcileTask = pending;
-		return pending;
+		this._pollingReconcileRunner ??= new CoalescingRunner<void>(
+			() => this.reconcilePollingSubscriptions(),
+			{
+				defer: true,
+				onError: (error) => {
+					this.reportStartupError(
+						error,
+						this.elt,
+						"polling-subscription-reconciliation",
+					);
+				},
+			},
+		);
+		return this._pollingReconcileRunner.run(undefined);
 	}
 
 	async prefetch() {
@@ -635,58 +677,30 @@ export default class Core extends ShellView {
 	}
 
 	_installColdControlListeners() {
-		this._coldControlListener = this._coldControlEvent.bind(this);
-		for (const type of ["input", "click"]) {
-			document.addEventListener(type, this._coldControlListener, true);
-		}
+		super._installColdControlListeners();
+		this._offlineColdListener = this._coldControlEvent.bind(this);
+		document.addEventListener("click", this._offlineColdListener, true);
 	}
 
 	_removeColdControlListeners() {
-		if (!this._coldControlListener) return;
-		for (const type of ["input", "click"]) {
-			document.removeEventListener(type, this._coldControlListener, true);
-		}
-		this._coldControlListener = null;
+		super._removeColdControlListeners();
+		if (!this._offlineColdListener) return;
+		document.removeEventListener("click", this._offlineColdListener, true);
+		this._offlineColdListener = null;
 	}
 
 	_coldControlEvent(event: Event) {
 		const { target } = event;
 		if (!(target instanceof Element)) return;
-		const search = target.closest("[lp-search]");
-		if (search && !this.SearchBox) {
-			this.runColdAction(
-				search,
-				() => this.ensureSearchBox(),
-				(box) => this._activateSearchBox(box),
-				search,
-			);
-			return;
-		}
-
 		const offline = target.closest("[data-role='offline']");
-		if (offline && !this.offlineModal && event.type === "click") {
-			event.preventDefault();
-			event.stopImmediatePropagation?.();
-			this.runColdAction(
-				offline,
-				() => this.ensureOfflineModal(),
-				(modal) => modal?.attach?.(),
-				offline,
-			);
-			return;
-		}
-
-		const notifications = target.closest("[data-role='notifications']");
-		if (!notifications || this.Notifications) return;
-		if (event.type === "click") {
-			event.preventDefault();
-			event.stopImmediatePropagation?.();
-		}
+		if (!offline || this.offlineModal || event.type !== "click") return;
+		event.preventDefault();
+		event.stopImmediatePropagation?.();
 		this.runColdAction(
-			notifications,
-			() => this.ensureNotifications(),
-			(manager) => manager?.dropdown?.showPanel?.(),
-			notifications,
+			offline,
+			() => this.ensureOfflineModal(),
+			(modal) => modal?.attach?.(),
+			offline,
 		);
 	}
 
@@ -744,14 +758,30 @@ export default class Core extends ShellView {
 		} else if (button && (control === "previous" || control === "next")) {
 			e.preventDefault();
 			if (!this.online) return;
-			const widget = target.closest<HTMLElement>("[data-widget]");
-			const widgetName = widget?.dataset.widget;
+			const widgetElt = target.closest<HTMLElement>("[data-widget]");
+			const widgetName = widgetElt?.dataset.widget;
 			const route = button.dataset.route;
 			if (!widgetName || !route) return;
-			const component = this.getComponent(widget);
-			void request.get(route).then((response) => {
-				component?.widgets[widgetName]?.refresh?.(response);
-			});
+			const component = this.getComponent(widgetElt);
+			void (async () => {
+				const response = await request.get(route);
+				if (this._destroyed || !response || component?._destroyed) return;
+				const loaded = component?.widgets[widgetName];
+				if (!loaded) return;
+				if (loaded.prepareRefresh) {
+					const commit = await loaded.prepareRefresh(response);
+					if (!commit || this._destroyed || component._destroyed) return;
+					await withTransition(commit, { label: `${component.name}:paginate` });
+				} else if (loaded.refresh) {
+					await withTransition(
+						() => {
+							if (this._destroyed || component._destroyed) return;
+							loaded.refresh?.(response);
+						},
+						{ label: `${component.name}:paginate` },
+					);
+				}
+			})().catch((error) => captureError(error, button));
 			return;
 		} else if (control || button?.hasAttribute("lp-show")) {
 			e.preventDefault();
@@ -799,57 +829,69 @@ export default class Core extends ShellView {
 		);
 	}
 
+	createDetachedComponent(itemElt?: Element | null): ViewComponent | null {
+		const target = itemElt?.closest<ComponentElement>("[lp-component]");
+		if (!target) return null;
+		if (target._lp_component) return target._lp_component;
+
+		const id = target.id || target.dataset?.key;
+		if (!id || !target.hasAttribute("lp-component")) return null;
+
+		const ComponentClass = target.matches("li[lp-component][data-kind='task']")
+			? Task
+			: ViewComponent;
+		const component = new ComponentClass(target, this);
+		target._lp_component = component;
+		target.setAttribute("initialized", "");
+		return component;
+	}
+
+	attachComponent(
+		component: ViewComponent | null | undefined,
+	): ViewComponent | null {
+		if (!component || component._destroyed) return null;
+		const id = component.registrationId || component.name || component.key;
+		if (id) {
+			this.components[id] = component;
+		}
+		const target = component.elt as ComponentElement | null | undefined;
+		if (target) {
+			target._lp_component = component;
+			target.setAttribute("initialized", "");
+		}
+		return component;
+	}
+
 	getComponent(itemElt?: Element | null): ViewComponent | null {
 		const target = itemElt?.closest<ComponentElement>("[lp-component]");
 		if (target?._lp_component) return target._lp_component;
 
-		const id = target?.id || target?.dataset?.key;
+		const component = this.createDetachedComponent(target);
+		if (!component) return null;
+		return this.attachComponent(component);
+	}
 
-		if (id && target?.hasAttribute("lp-component")) {
-			const ComponentClass = target.matches(
-				"li[lp-component][data-kind='task']",
-			)
-				? Task
-				: ViewComponent;
-			const component = new ComponentClass(target, this);
-			this.components[id] = component;
-			target._lp_component = component;
-			target.setAttribute("initialized", "");
-			return component;
-		}
-
-		return null;
+	resolveTarget(
+		spec: string | null | undefined,
+		{
+			currentComponent = null,
+		}: { currentComponent?: ViewComponent | null } = {},
+	): ResolvedTarget | null {
+		const parsed = parseTargetSpec(spec);
+		if (!parsed) return null;
+		const component =
+			currentComponent && currentComponent.name === parsed.componentId
+				? currentComponent
+				: this.getComponent(document.getElementById(parsed.componentId));
+		if (!component) return null;
+		return { ...parsed, component };
 	}
 
 	successfulResponse(
 		response: RequestResult | null | undefined,
 		component?: { showError?(message: string): unknown } | null,
 	) {
-		if (!response) return false;
-		if (response.reload) {
-			window.location.reload();
-			return false;
-		}
-		if (response.error) {
-			component?.showError?.(response.error);
-			return false;
-		}
-		const { modal } = response;
-		if (modal) {
-			void this.ensureModalClasses().then((classes) => {
-				if (this._destroyed || !classes?.Modal) return;
-				if (typeof modal === "string") {
-					captureError(
-						new TypeError("Modal markup must be parsed before attachment"),
-						component,
-					);
-					return;
-				}
-				void new classes.Modal(this).attach(modal, component);
-			});
-			return false;
-		}
-		return true;
+		return handleResponseEnvelope(this, response, component);
 	}
 
 	async update(
@@ -913,57 +955,53 @@ export default class Core extends ShellView {
 		const attribute =
 			trigger.getAttribute("lp-show") || trigger.getAttribute("lp-close") || "";
 
-		const [componentId, requestedWidget] = attribute.split(":");
-
-		if (!componentId) {
+		const parsed = parseTargetSpec(attribute);
+		if (!parsed) {
 			captureError(new Error("No component ID found"), trigger);
 			return;
 		}
 
-		const targetElt = document.getElementById(componentId);
-		const component = this.getComponent(targetElt);
-		if (!component) {
-			captureError(new Error("No component found"), trigger, { componentId });
+		const resolved = this.resolveTarget(attribute);
+		if (!resolved) {
+			captureError(new Error("No component found"), trigger, {
+				componentId: parsed.componentId,
+			});
 			return;
 		}
 
+		const { component, widgetName: requestedWidget } = resolved;
 		const activeWidget = component.active?.name;
 		let widgetName: string | null | undefined =
 			requestedWidget === "active" && activeWidget
 				? activeWidget
 				: requestedWidget;
 
-		const editor = component.widgets?.TableEditor;
-		const toggleEditorOff =
-			trigger.dataset.toggle === "true" &&
-			requestedWidget === "TableEditor" &&
-			editor?.visible === true;
-		const toggleWidget =
-			(trigger.dataset.toggle === "true" && activeWidget === widgetName) ||
-			toggleEditorOff;
+		const isToggle = trigger.dataset.toggle === "true";
 		const toggleComponent = component.visible && widgetName === "default";
 		const showActiveWidget = widgetName === "active" && component.active;
 
-		if (toggleWidget || toggleComponent) {
-			const active = component.active;
-			const activeTarget =
-				active && "target" in active && active.target instanceof HTMLElement
-					? active.target
-					: null;
-			const activeVisible =
-				Boolean(active && "visible" in active && active.visible) &&
-				activeTarget?.dataset.visible !== "false";
-			widgetName = activeVisible ? null : activeWidget;
-		} else if (showActiveWidget) {
-			widgetName = activeWidget;
+		let loadingTrigger: HTMLElement | null = null;
+		let action: Promise<boolean>;
+
+		if (isToggle && widgetName && component.isWidgetOpen(widgetName)) {
+			action = Promise.resolve(component.deactivateWidget(widgetName));
+		} else {
+			if (toggleComponent) {
+				widgetName =
+					activeWidget && component.isWidgetOpen(activeWidget)
+						? null
+						: activeWidget;
+			} else if (showActiveWidget) {
+				widgetName = activeWidget;
+			}
+
+			loadingTrigger = widgetName
+				? this._setLoadingTrigger(trigger, component, widgetName)
+				: null;
+			action = component.activate(widgetName);
 		}
 
-		const loadingTrigger = widgetName
-			? this._setLoadingTrigger(trigger, component, widgetName)
-			: null;
-
-		const pending = component
-			.activate(widgetName)
+		const pending = action
 			.then(async (activated) => {
 				if (this._destroyed || trigger.isConnected === false) return null;
 				await component.prepareRender(activated);
@@ -1019,7 +1057,8 @@ export default class Core extends ShellView {
 
 	destroy() {
 		super.destroy();
-		this._pollingReconcileRequested = false;
+		this._pollingReconcileRunner?.destroy();
+		this._reconcileRunner?.destroy();
 		this.SubmissionManager?.destroy();
 		this.SyncManager?.destroy();
 		this.DeferredOperations?.destroy();
@@ -1027,6 +1066,7 @@ export default class Core extends ShellView {
 		this.EditWatcher?.destroy();
 		this.Notifications?.destroy?.();
 		this.PollingCoordinator?.destroy();
+		this.offlineQueue?.destroy?.();
 		this.SearchBox?.destroy?.();
 		this.offlineModal?.destroy?.();
 		this._componentActions.clear();

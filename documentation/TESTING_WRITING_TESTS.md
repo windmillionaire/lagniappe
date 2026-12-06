@@ -90,7 +90,11 @@ An E2E test should read as one user story:
 4. Assert the final visible or persisted outcome.
 
 Prefer durable accessible roles, labels, and `data-role` or `data-widget`
-contracts. Avoid generated IDs, transient child nodes, CSS decoration, private
+contracts. For overlays, popovers, and modals, assert visibility via
+`role="dialog"`, `role="listbox"`, `role="menu"`, `to_be_visible()`, and
+`to_be_hidden()` rather than transport/layout internals (`data-positioned`,
+`data-visible`, inline `style.left/top`, or `not_to_be_attached()` on modals).
+Avoid generated IDs, transient child nodes, CSS decoration, private
 component fields, and unqualified `first` or `last` locators.
 
 Use `User.go()` for ordinary setup navigation. It checks the navigation status,
@@ -444,6 +448,11 @@ may already reference it. The next enum lookup resolves the shared identity.
 Unit tests belong in `testing/tests_unit/` and should isolate only true external
 boundaries. Prefer real domain objects over deep mocks. Use the project current-
 user fixture rather than patching unrelated authentication internals.
+
+HTTP tests belong in `testing/tests_http/` and exercise offline Flask
+`test_client()` routes without browser helpers or live cloud I/O. Never mutate
+`app.jinja_env.globals` in place—Jinja caches compiled template globals across
+tests; stub the underlying module function or pass template kwargs instead.
 
 JavaScript tests belong in `testing/tests_js/`. Use them for deterministic
 frontend algorithms, serialization, sync/replay mechanics, and module behavior

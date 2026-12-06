@@ -77,8 +77,8 @@ class ToolDefinition(TypedDict):
     name: str
     description: str
     input_schema: dict[str, object]
-    output_schema: dict[str, object]
-    result_paths: dict[str, object]
+    output_schema: Mapping[str, object]
+    result_paths: Mapping[str, object]
 
 
 MAX_TOOL_ITERATIONS = 12
@@ -172,13 +172,13 @@ def _provider_schema_to_json(value):
 
 
 TOOL_DEFINITIONS: dict[str, ToolDefinition] = {
-    name: {
-        "name": name,
-        "description": declaration.description or "",
-        "input_schema": cast(dict[str, object], _provider_schema_to_json(declaration.parameters)),
-        "output_schema": OUTPUT_SCHEMAS[name],
-        "result_paths": RESULT_PATHS[name],
-    }
+    name: ToolDefinition(
+        name=name,
+        description=declaration.description or "",
+        input_schema=cast(dict[str, object], _provider_schema_to_json(declaration.parameters)),
+        output_schema=OUTPUT_SCHEMAS[name],
+        result_paths=RESULT_PATHS[name],
+    )
     for name, declaration in DECLARATIONS.items()
 }
 
@@ -197,19 +197,22 @@ def tool_catalog(*, names: Iterable[str] | None = None, names_only: bool = False
         raise ValueError(f"Unknown tool names: {', '.join(unknown)}")
     if names_only:
         return selected
-    catalog = []
+    catalog: list[ToolDefinition] = []
     for name in selected:
         definition = TOOL_DEFINITIONS[name]
         if transport == "rest" and name == "get_file":
-            definition = {
-                **definition,
-                "description": (
+            definition = ToolDefinition(
+                name=definition["name"],
+                description=(
                     f"{definition['description']} In this REST API, "
                     "include_original=true returns a signed download_url that "
                     "expires after five minutes when original content is available; "
                     "treat that URL as a temporary credential and do not expose it."
                 ),
-            }
+                input_schema=definition["input_schema"],
+                output_schema=definition["output_schema"],
+                result_paths=definition["result_paths"],
+            )
         catalog.append(definition)
     return catalog
 

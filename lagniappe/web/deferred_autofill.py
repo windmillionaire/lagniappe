@@ -24,7 +24,7 @@ from lagniappe.web.auth import authenticated_user
 
 from lagniappe.core import exceptions
 from lagniappe.core.definitions import (
-    AI, Action, Fetch, FileConsumer, FileConsumerLimitError,
+    AI, Action, Fetch, FetchReason, FileConsumer, FileConsumerLimitError,
 )
 from lagniappe.core.entities import Entities
 from lagniappe.core.tools.forms import review
@@ -78,6 +78,7 @@ def locked_response(
             "deferred": True,
             "already_running": True,
             **descriptor,
+            "conflict_kind": "lock",
             "message": ("This Form is being updated. These changes were not saved; try again when the update finishes."
                         if descriptor["scope"] == "form-change" else "Autofill is already running. These changes were not saved."),
         },
@@ -243,13 +244,35 @@ def finish_task_list_validation(page: models.Page) -> None:
         g.NO_CACHE = True
 
 
-def conflict_response(entity: models.Page | models.Task) -> tuple[Response, int]:
+def conflict_response(
+    entity: models.Page | models.Task,
+    *,
+    conflict_kind: str = "revision",
+    error: str | None = None,
+) -> tuple[Response, int] | Response:
     """Return fresh typed values for the shared online/offline review flow."""
-    loaded = Entities.fetch_one(entity.key, request=Fetch.direct())
+    request_spec = (
+        Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS)
+        if isinstance(entity, Entities.TASK)
+        else Fetch.direct()
+    )
+    loaded = Entities.fetch_one(entity.key, request=request_spec)
     if isinstance(loaded, Entities.TASK):
-        response = responses.page_task(loaded, conflict=True)
+        response = (
+            responses.page_task(
+                loaded, conflict=True, conflict_kind=conflict_kind, error=error
+            )
+            if error
+            else responses.page_task(loaded, conflict=True, conflict_kind=conflict_kind)
+        )
     elif isinstance(loaded, Entities.PAGE):
-        response = responses.page_info(loaded, conflict=True)
+        response = (
+            responses.page_info(
+                loaded, conflict=True, conflict_kind=conflict_kind, error=error
+            )
+            if error
+            else responses.page_info(loaded, conflict=True, conflict_kind=conflict_kind)
+        )
     else:
         abort(404)
     if isinstance(response, tuple):
@@ -409,6 +432,7 @@ def start_deferred_autofill(
                 "locked": True,
                 "blocks_edit": False,
                 "already_running": True,
+                "conflict_kind": "lock",
                 "scope": AUTOFILL_FORM_LOCK_SCOPE,
                 "operation": error.job.urlsafe_key,
                 "revision": int(error.job.status_revision or 0),

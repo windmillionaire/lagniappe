@@ -220,7 +220,7 @@ envelope or Maintenance UI changes. Follow
 [TESTING_WRITING_TESTS.md](TESTING_WRITING_TESTS.md), then run:
 
 ```bash
-venv/bin/python -m basedpyright --warnings
+venv/bin/python -m ty check
 ```
 
 ## Fresh installations

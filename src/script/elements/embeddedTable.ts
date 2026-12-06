@@ -1,6 +1,12 @@
 import { STYLES } from "../generated/styles.mjs";
 import { ENDPOINTS } from "../shared/endpoints.ts";
 import { setIcon } from "../shared/icons.ts";
+import {
+	createTriggerToggleGuard,
+	hidePopover,
+	isPopoverOpen,
+	showPopover,
+} from "../shared/popover.ts";
 import { request } from "../shared/request.ts";
 import { withTransition } from "../shared/transitions.ts";
 import { attachPopoverPositioning } from "../widgets/tables/columnPopover.ts";
@@ -37,7 +43,11 @@ export class EmbeddedTableVisibility {
 	declare toggle: HTMLButtonElement | null;
 	declare _usesExternalBar: boolean;
 	declare _cleanupPopover: (() => void) | null;
+	declare _toggleGuard: ReturnType<typeof createTriggerToggleGuard>;
+	declare _onTogglePointerDown: () => void;
+	declare _onHeaderPointerDown: (e: Event) => void;
 	declare _onToggleClick: (e: MouseEvent) => void;
+	declare _onPopoverToggle: (e: Event) => void;
 
 	constructor(tableElt: HTMLTableElement, storageKey: string | null = null) {
 		const preload: unknown = JSON.parse(tableElt.dataset.preload ?? "{}");
@@ -71,15 +81,30 @@ export class EmbeddedTableVisibility {
 		this.actions = null;
 		this.toggle = this._usesExternalBar ? externalToggle : null;
 		this._cleanupPopover = null;
+		this._toggleGuard = createTriggerToggleGuard(() => this.popover);
+		this._onTogglePointerDown = () => {
+			this._toggleGuard.onPointerDown();
+		};
+		this._onHeaderPointerDown = (e: Event) => {
+			if (
+				e.target instanceof Element &&
+				e.target.closest("[data-role='embedded-table-visibility']")
+			) {
+				this._toggleGuard.onPointerDown();
+			}
+		};
 		this._headerClick = this._headerClick.bind(this);
 		this._onToggleClick = this._toggleClick.bind(this);
+		this._onPopoverToggle = this._handlePopoverToggle.bind(this);
 	}
 
 	init() {
 		if (this._usesExternalBar) {
+			this.toggle?.addEventListener("pointerdown", this._onTogglePointerDown);
 			this.toggle?.addEventListener("click", this._onToggleClick);
 		} else {
 			this._createHeaderAction();
+			this.header?.addEventListener("pointerdown", this._onHeaderPointerDown);
 			this.header?.addEventListener("click", this._headerClick);
 		}
 
@@ -94,11 +119,22 @@ export class EmbeddedTableVisibility {
 	}
 
 	destroy() {
+		this._toggleGuard.reset();
 		this._cleanupPopover?.();
 		this._cleanupPopover = null;
+		this.popover?.removeEventListener("toggle", this._onPopoverToggle);
+		hidePopover(this.popover);
 		if (this._usesExternalBar) {
+			this.toggle?.removeEventListener(
+				"pointerdown",
+				this._onTogglePointerDown,
+			);
 			this.toggle?.removeEventListener("click", this._onToggleClick);
 		} else {
+			this.header?.removeEventListener(
+				"pointerdown",
+				this._onHeaderPointerDown,
+			);
 			this.header?.removeEventListener("click", this._headerClick);
 		}
 	}
@@ -106,6 +142,7 @@ export class EmbeddedTableVisibility {
 	_toggleClick(e: MouseEvent) {
 		e.preventDefault();
 		e.stopPropagation();
+		if (this._toggleGuard.shouldSuppressOpen()) return;
 		this._toggleController();
 	}
 
@@ -171,12 +208,27 @@ export class EmbeddedTableVisibility {
 
 		e.preventDefault();
 		e.stopPropagation();
+		if (this._toggleGuard.shouldSuppressOpen()) return;
 		this._toggleController();
 	}
 
 	_toggleController() {
-		const visible = this.visibilityRow?.dataset.visible === "true";
+		const visible = isPopoverOpen(this.popover);
 		return this._setControllerVisible(!visible);
+	}
+
+	_handlePopoverToggle(event: Event) {
+		const toggleEvent = event as ToggleEvent;
+		if (toggleEvent.newState !== "closed") return;
+		this._cleanupPopover?.();
+		this._cleanupPopover = null;
+		if (this.visibilityRow) {
+			this.visibilityRow.dataset.visible = "false";
+		}
+		if (this.popover && this.popover !== this.visibilityRow) {
+			this.popover.dataset.visible = "false";
+		}
+		this.toggle?.setAttribute("aria-expanded", "false");
 	}
 
 	_setControllerVisible(visible: boolean) {
@@ -190,15 +242,13 @@ export class EmbeddedTableVisibility {
 		}
 		this.toggle?.setAttribute("aria-expanded", visible ? "true" : "false");
 		if (visible && this.toggle && this.popover) {
+			showPopover(this.popover, this.toggle);
 			this._cleanupPopover = attachPopoverPositioning(
 				this.toggle,
 				this.popover,
-				{
-					onDismiss: () => {
-						this._setControllerVisible(false);
-					},
-				},
 			);
+		} else if (!visible && this.popover) {
+			hidePopover(this.popover);
 		}
 		return visible;
 	}
@@ -223,6 +273,8 @@ export class EmbeddedTableVisibility {
 			popoverHost = this.visibilityRow;
 			popoverHost.dataset.role = "columns-popover";
 		}
+		popoverHost.popover = "auto";
+		popoverHost.addEventListener("toggle", this._onPopoverToggle);
 		this.popover = popoverHost;
 
 		const heading = popoverHost.appendChild(document.createElement("div"));

@@ -252,14 +252,20 @@ class DeferredJobService(DeferredJobDispatch, DeferredJobRecovery, DeferredJobRu
         )
         lock = adapter.start_lock(spec, job)
         writes, guards = adapter.start_writes(spec, job)
-        options = {"writes": writes, "guards": guards} if writes or guards else {}
-        creation = database_deferred_jobs.create_deferred_job_if_absent(job, notification, lock, **options)
+        if writes or guards:
+            creation = database_deferred_jobs.create_deferred_job_if_absent(
+                job, notification, lock, writes=writes, guards=guards
+            )
+        else:
+            creation = database_deferred_jobs.create_deferred_job_if_absent(
+                job, notification, lock
+            )
         if not creation.get("created"):
             # A duplicate creation always returns the persisted datastore row.
             raw = cast("DatastoreRow | None", creation.get("entity"))
             existing = Entities.DEFERRED_JOB(raw) if raw is not None else None
             existing = (
-                cast("DeferredJob | None", Entities.fetch_one(existing, request=Fetch.direct()))
+                Entities.fetch_one(existing, request=Fetch.direct())
                 if existing is not None
                 else None
             )
@@ -471,7 +477,7 @@ class DeferredJobService(DeferredJobDispatch, DeferredJobRecovery, DeferredJobRu
 
         if job.status in TERMINAL_STATUSES:
             return True
-        job = cast("DeferredJob", job)
+        job = job
         self.adapter(job.job_type).before_cancel(job)
         if not isinstance(status, DeferredJobStatus):
             status = DeferredJobStatus(status)
@@ -516,7 +522,7 @@ class DeferredJobService(DeferredJobDispatch, DeferredJobRecovery, DeferredJobRu
         if not transition.get("transitioned"):
             return transition.get("reason") == "terminal"
         job = Entities.DEFERRED_JOB(transition["entity"])
-        job = cast("DeferredJob | None", Entities.fetch_one(job, request=Fetch.direct())) or job
+        job = Entities.fetch_one(job, request=Fetch.direct()) or job
         _publish_operation_projection(job, operation="cancel_projection")
         self._sync_reconciler(control=transition.get("scheduler_control"))
         if task_identity:

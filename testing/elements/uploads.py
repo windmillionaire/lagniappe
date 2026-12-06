@@ -23,7 +23,9 @@ class UploadDropdown(Enum):
         trigger = page.locator(PHOTO_MENU_TRIGGER).first
         expect(trigger).to_be_visible()
         trigger.click()
+        menu = page.get_by_role("menu", name="Image actions")
+        expect(menu).to_be_visible()
         action = self.name.lower()
-        item = page.locator(f"[data-photo-action='{action}']:visible").first
+        item = menu.locator(f"[data-photo-action='{action}']")
         expect(item).to_be_visible()
         item.click()
