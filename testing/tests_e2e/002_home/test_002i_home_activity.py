@@ -654,7 +654,9 @@ def test_offline_home_reload_uses_server_state_until_replay(get_admin, get_user,
         wait_for_offline_mutations(
             user, record_id=note_mutation_id, exact=0
         )
-        task_item.locator("input[data-role='complete']").check()
+        # Clicking removes the task item optimistically offline, so avoid .check()'s
+        # post-click detached-locator verification race.
+        task_item.locator("input[data-role='complete']").click()
         expect(note_item).not_to_be_attached()
         expect(task_item).not_to_be_attached()
         wait_for_offline_mutations(
