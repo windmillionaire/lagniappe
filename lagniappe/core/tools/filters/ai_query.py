@@ -106,7 +106,8 @@ def query_workspace_filter(
                     because=FetchReason.AI_FILTER_RESULT_SERIALIZATION
                 ),
             )
-    serialized, serialization_errors = _serialize_results(selected, user)
+    schemas: dict[str, list[dict[str, object]]] = {}
+    serialized, serialization_errors = _serialize_results(selected, user, schemas=schemas)
     return {
         "parent": _entity_reference(parent),
         "result_kind": "task" if parent.kind == "project" else "page",
@@ -114,6 +115,7 @@ def query_workspace_filter(
         "returned": len(serialized),
         "truncated": len(visible) > len(selected),
         "results": serialized,
+        **({"schemas": schemas} if schemas else {}),
         **(
             {
                 "serialization_errors": serialization_errors,
@@ -125,14 +127,21 @@ def query_workspace_filter(
     }
 
 
-def _serialize_results(results, user):
+def _serialize_results(results, user, schemas=None):
     """Serialize rows independently so one legacy record cannot hide all matches."""
+    from lagniappe.core.tools.ai.function_definitions.get_entity import (
+        hoist_entity_form_schema,
+    )
+
     serialized = []
     errors = []
     omitted_errors = 0
     for result in results:
         try:
-            serialized.append(result.to_ai(user))
+            row = result.to_ai(user)
+            if schemas is not None:
+                row = hoist_entity_form_schema(row, schemas)
+            serialized.append(row)
         except RECOVERABLE_RESULT_ERRORS:
             if len(errors) < MAX_SERIALIZATION_ERRORS:
                 errors.append(

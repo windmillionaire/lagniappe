@@ -26,6 +26,7 @@ from .catalog import (
     SAFE_RECEIPT_SCHEMA,
     START_CONTRACT_FIELDS,
     START_SUBMISSION_INSTRUCTIONS,
+    UPLOAD_CONTRACT_FIELDS,
     UPLOAD_RESULT_SCHEMA,
     ToolDefinition,
     build_tool_registry,
@@ -196,17 +197,33 @@ def validate_file_result(value: object, *, arguments: Mapping[str, object], bear
     _reject_private_model_data(screened, bearer=bearer)
 
 
-def _start_contract(full: Mapping[str, object]) -> dict[str, object]:
-    """Keep a fresh Plan actionable while deferring the static contract guidance."""
-    working = {key: full[key] for key in START_CONTRACT_FIELDS if key in full}
+def _compact_lifecycle_contract(
+    full: Mapping[str, object], fields: tuple[str, ...]
+) -> dict[str, object]:
+    """Keep lifecycle working context actionable while deferring static guidance."""
+    working = {key: full[key] for key in fields if key in full}
     permissions = cast(JsonObject, full["permissions"])
+    allowed_actions = permissions.get("allowed_actions")
     working["permissions"] = (
-        {"allowed_actions": permissions["allowed_actions"]} if "allowed_actions" in permissions else {}
+        {"allowed_actions": allowed_actions} if "allowed_actions" in permissions else {}
     )
+    if working.get("schema_scope") == "summary":
+        working.pop("schema_actions", None)
     working["mcp_submission"] = {
-        **cast(JsonObject, full["mcp_submission"]), "instructions": START_SUBMISSION_INSTRUCTIONS,
+        **cast(JsonObject, full["mcp_submission"]),
+        "instructions": START_SUBMISSION_INSTRUCTIONS,
     }
     return working
+
+
+def _start_contract(full: Mapping[str, object]) -> dict[str, object]:
+    """Keep a fresh Plan actionable while deferring the static contract guidance."""
+    return _compact_lifecycle_contract(full, START_CONTRACT_FIELDS)
+
+
+def _upload_contract(full: Mapping[str, object]) -> dict[str, object]:
+    """Keep finalized upload context actionable while deferring static guidance."""
+    return _compact_lifecycle_contract(full, UPLOAD_CONTRACT_FIELDS)
 
 
 @dataclass(frozen=True, slots=True)
@@ -406,9 +423,12 @@ class LagniappeAdapter:
             enriched = AdapterResult({**value, "context": context})
             _reject_private_model_data(enriched.value, bearer=self.config.api_key)
             self._enforce_result_limits(enriched)
-            if "upload_inventory" not in value:
-                return AdapterResult({**value, "context": {"contract": _start_contract(result.value)}})
-            return enriched
+            compact = (
+                _upload_contract(result.value)
+                if "upload_inventory" in value
+                else _start_contract(result.value)
+            )
+            return AdapterResult({**value, "context": {"contract": compact}})
         except AdapterError as exc:
             # Never reflect the failed read's body or error details. The Plan
             # or finalized upload already exists, so recovery must be a read.

@@ -499,6 +499,23 @@ def test_query_workspace_filter_reports_bounded_row_serialization_errors():
     assert serialized == [
         {"kind": "task", "hash": "hash:good-task", "name": "Good"}
     ]
+    # Repeated attached Form schemas are hoisted once into top-level schemas.
+    form_schema = [{"id": "f1", "type": "input", "title": "Field"}]
+    row_a = _Entity("page", "page-a", "Page A")
+    row_b = _Entity("page", "page-b", "Page B")
+    row_a.to_ai = lambda _user: {
+        "hash": "hash:page-a",
+        "Form": {"hash": "hash:form-shared", "form_name": "Shared", "schema": form_schema},
+    }
+    row_b.to_ai = lambda _user: {
+        "hash": "hash:page-b",
+        "Form": {"hash": "hash:form-shared", "form_name": "Shared", "schema": form_schema},
+    }
+    hoisted_schemas = {}
+    hoisted_rows, hoisted_errors = ai_query._serialize_results([row_a, row_b], user, schemas=hoisted_schemas)
+    assert hoisted_errors == []
+    assert hoisted_schemas == {"hash:form-shared": form_schema}
+    assert all("schema" not in row["Form"] for row in hoisted_rows)
     assert len(errors) == ai_query.MAX_SERIALIZATION_ERRORS + 1
     assert all(
         error["code"] == "unrepresentable_result"

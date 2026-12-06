@@ -31,7 +31,9 @@ remote argument selects a server filesystem path.
   schemas in `context.contract` (`actions=[]` returns the saved-answer schema);
   omitting `actions` returns a compact summary (`proposal_schema: null`), and
   follow-up `get_plan_contract(actions=[...], view="schema")` or `view="full"`
-  loads additional schemas on the same Plan.
+  loads additional schemas on the same Plan. Upload and `page_image`
+  (`get_from_url`) responses return the same compact working contract plus
+  `upload_inventory`, `file_checklist`, and `file_usage_schema`.
 
 ## Read tools and projections
 
@@ -58,6 +60,11 @@ remote argument selects a server filesystem path.
   Editable Pages also expose `has_image` (boolean) and `page_document_markdown`
   (up to 64 KiB) with `page_document_markdown_complete` /
   `page_document_markdown_truncated` flags.
+- **Deduplicated form schemas:** Multi-entity read tools (`get_entities`,
+  `query_workspace_filter`, `get_category_pages`, `get_page_details`,
+  `get_page_tasks`) hoist shared attached `Form.schema` definitions into a
+  top-level `schemas` map keyed by form hash reference (consistent across
+  on-site AI, REST, and MCP).
 
 ### Schemas and task history
 - `get_schema(id=<Page or Task>, include_values=true)` returns the schema and

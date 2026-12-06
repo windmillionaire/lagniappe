@@ -68,7 +68,8 @@ QUERY_WORKSPACE_FILTER = types.FunctionDeclaration(
     description=(
         "Run a read-only structured filter over tasks in one project or pages in "
         "one category. The shared parent cache is warmed or refreshed first; "
-        "results are then filtered by the current user's view permissions. Use "
+        "results are then filtered by the current user's view permissions, with "
+        "attached Form schemas deduplicated in top-level schemas keyed by form hash. Use "
         "get_filter_schema to discover source_id, field, comparator, and choice "
         "values. All conditions are combined with AND. Values are strings even "
         "for numbers and dates; use ISO YYYY-MM-DD dates."

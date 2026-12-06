@@ -71,15 +71,24 @@ def test_bulk_detail_reads_match_single_records_and_hide_inaccessible_slots(monk
     ids = [f"hash:{r.hash}" for r in (task, hidden, form, task)] + ["hash:missing00001"]
     results, _ = functions.execute_registered_tool("get_entities", {"ids": ids, "view": view}, actor)
     assert set(loads[0]) == {task.key, hidden.key, form.key}
+    from lagniappe.core.tools.ai.function_definitions.get_entity import hoist_entity_form_schema
+
     single, _ = functions.execute_registered_tool("get_entity", {"id": ids[0], "view": view}, actor)
     other, _ = functions.execute_registered_tool("get_entity", {"id": ids[2], "view": view}, actor)
     assert "error" not in single and "error" not in other
-    assert results == {"results": [
-        {"entity": single}, {"error": "Entity unavailable"}, {"entity": other},
-        {"entity": single}, {"error": "Entity unavailable"},
-    ]}
+    expected_schemas = {}
+    hoisted_single = hoist_entity_form_schema(deepcopy(single), expected_schemas)
+    hoisted_other = hoist_entity_form_schema(deepcopy(other), expected_schemas)
+    assert expected_schemas == {"hash:form00000001": form.schema}
+    assert results == {
+        "results": [
+            {"entity": hoisted_single}, {"error": "Entity unavailable"}, {"entity": hoisted_other},
+            {"entity": hoisted_single}, {"error": "Entity unavailable"},
+        ],
+        "schemas": expected_schemas,
+    }
     singleton, _ = functions.execute_registered_tool("get_entities", {"ids": ids[:1], "view": view}, actor)
-    assert singleton == {"results": [{"entity": single}]}
+    assert singleton == {"results": [{"entity": hoisted_single}], "schemas": expected_schemas}
 
     def damaged_record(*_args):
         raise ValueError("Private stored data")
@@ -695,7 +704,9 @@ def test_edit_view_preserves_complete_descriptions_and_deduplicates_schema(monke
     monkeypatch.setattr(Entities, "fetch_one", lambda reference, **kwargs: reference if hasattr(reference, "entity_kind") else task)
     result = execute_get_entity({"id": task.urlsafe_key, "view": "edit"}, actor)
     assert result["description"] == task.description
+    assert "task_description" not in result
     assert result["answers"] == {"answer": "old answer", "kept": "preserve me"}
+    assert "Answer" not in result and "Keep" not in result
     assert "form" in result["editable_fields"]
     schemas = {}
     for _ in range(2):

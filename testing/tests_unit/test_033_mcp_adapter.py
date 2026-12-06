@@ -489,7 +489,12 @@ def test_page_image_mcp_tool_supports_url_staging_add_and_remove(execute_allowed
         )
         assert staged.value["file"] == staged_file
         assert staged.value["upload_inventory"] == [staged_file]
-        assert staged.value["context"]["contract"]["contract_version"] == CONTRACT_VERSION_MAX
+        staged_contract = staged.value["context"]["contract"]
+        assert staged_contract["contract_version"] == CONTRACT_VERSION_MAX
+        assert staged_contract["required_file_refs"] == ["hash:112233445566"]
+        assert "workflow_rules" not in staged_contract
+        assert "guidance_requirements" not in staged_contract
+        assert "schema_actions" not in staged_contract
         assert rest.requests[0] == (
             "POST",
             "plans/abcdefghijkl/uploads/from-url",
@@ -3237,6 +3242,11 @@ def test_upload_bundles_final_contract_without_replaying_successful_finalization
         assert contract["upload_inventory"]["count"] == 1
         assert contract["upload_inventory"]["files"] == finalized_files
         assert contract["required_file_refs"] == ["hash:mnopqrstuvwx"]
+        assert "workflow_rules" not in contract
+        assert "guidance_requirements" not in contract
+        assert "file_usage_schema" in contract
+        assert "file_checklist" in contract
+        assert len(compact_json(contract).encode()) < 2600
 
 
 def test_context_enrichment_remains_cancellable():

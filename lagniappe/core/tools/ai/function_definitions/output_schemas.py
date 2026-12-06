@@ -3,6 +3,11 @@
 
 ENTITY = {"type": "object", "additionalProperties": True}
 ENTITY_LIST = {"type": "array", "items": ENTITY}
+SCHEMAS_MAP = {
+    "type": "object",
+    "description": "Deduplicated attached Form schemas keyed by form hash reference.",
+    "additionalProperties": True,
+}
 REFERENCE = {
     "type": "object",
     "required": ["hash", "name"],
@@ -119,7 +124,7 @@ OUTPUT_SCHEMAS = {
             "oneOf": [{"required": ["entity"]}, {"required": ["error"]}],
             "additionalProperties": False,
         },
-    }}),
+    }, "schemas": SCHEMAS_MAP}),
     "get_file": _object(
         properties={
             "content": {"type": "string"},
@@ -151,6 +156,7 @@ OUTPUT_SCHEMAS = {
             "has_more": {"type": "boolean"},
             "next_cursor": {"type": ["string", "null"]},
             "pages": ENTITY_LIST,
+            "schemas": SCHEMAS_MAP,
         },
     ),
     "get_category_forms": _object(
@@ -171,6 +177,7 @@ OUTPUT_SCHEMAS = {
             "tasks": ENTITY_LIST,
             "files": ENTITY_LIST,
             "task_list": TASK_LIST_METADATA,
+            "schemas": SCHEMAS_MAP,
         },
     ),
     "get_page_file_list": _object(
@@ -187,6 +194,7 @@ OUTPUT_SCHEMAS = {
             "tasks": ENTITY_LIST,
             "completed_tasks": ENTITY_LIST,
             "task_list": TASK_LIST_METADATA,
+            "schemas": SCHEMAS_MAP,
         },
     ),
     "get_task_history": _object(
@@ -297,6 +305,7 @@ OUTPUT_SCHEMAS = {
             "returned": {"type": "integer"},
             "truncated": {"type": "boolean"},
             "results": ENTITY_LIST,
+            "schemas": SCHEMAS_MAP,
             "incomplete": {"type": "boolean"},
             "serialization_errors": {
                 "type": "array",

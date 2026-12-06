@@ -58,7 +58,7 @@ LIFECYCLE_SCHEMA_SHA256 = {
     ),
     "start_plan": (
         "febc18d7d91a25de641e364d358574079883b24e81ad2b961c816667ac2115bb",
-        "abe85e28f725a3a2098310680aba1dce310a82c10fff43895af89f3098c1435b",
+        "bc8bc8e0a040c094b702a1cb260901176c3741480be8733a56196461521ff2ba",
     ),
     "get_plan": (
         "6ddc49debd71ded568dc1b5928713313380901355a601ce131801d7a034fdc37",
@@ -70,7 +70,7 @@ LIFECYCLE_SCHEMA_SHA256 = {
     ),
     "upload_local_files": (
         "716aba2ac6b72fd22813194dcf1ea9c0b492c95d02857d691d62d5309c8db259",
-        "ebbd32a39f3fac55a24f6c1df8e31b0312d10a488ced85cc8b9b7c697c10bf56",
+        "04912d8f70c83f4f785c9186642e43a79c6ccc539f8e3dbfa3aa14e8c08d8587",
     ),
     "create_artifact": (
         "3b25fd58d0fe6d758a82a6c725f8ed4ba24287367ce98a65b8cbf53b4311268c",
@@ -78,7 +78,7 @@ LIFECYCLE_SCHEMA_SHA256 = {
     ),
     "page_image": (
         "c055d8fc72ec266cbdf35ba0a81933eb23c4071a4b7a59abe42c1f0757ccc909",
-        "77955db4fa6ee9271779203d83e7f120e049f8334a19defcbab06166a27ac5b4",
+        "a17225344f9582ec6fd83074414735ed9580c928090081831a4555d57ac99b24",
     ),
     "submit_plan": (
         "dd9ee98735d6b733ab37289d24e6bb18e7cbd584610223b99d6bfe983ee42ec9",
@@ -1032,7 +1032,8 @@ def test_managed_mcp_adapter_exercises_the_real_api_boundary(
         assert upload["plan"]["files"] == upload["upload_inventory"]
         assert str(upload_path) not in json.dumps(upload)
         organize_contract = upload["context"]["contract"]
-        _assert_mcp_contract(organize_contract, tool="organize")
+        _assert_mcp_contract(organize_contract, tool="organize", compact=True)
+        assert "schema_actions" not in organize_contract
         assert organize_contract["proposal_schema"] is None
         assert organize_contract["schema_scope"] == "summary"
         organize_selected = _structured(workflow["organize"]["selected_contract"])

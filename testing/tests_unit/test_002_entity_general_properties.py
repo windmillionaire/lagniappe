@@ -175,6 +175,8 @@ def test_context_exports_authentication_and_filter_index_neutrality():
 def test_entity_to_ai_merges_submission_fields_without_nested_duplicate():
     form = TestEntities.get("FORM", {"name": "Contact Form", "hash": "aiform"})
     form.schema = [
+        {"id": "name", "type": "input", "input": "text", "title": "Name"},
+        {"id": "description", "type": "textarea", "title": "Description"},
         {
             "id": "input-addressab12",
             "type": "input",
@@ -188,14 +190,21 @@ def test_entity_to_ai_merges_submission_fields_without_nested_duplicate():
         },
     ]
     page = TestEntities.get("PAGE", {"name": "Contractor", "hash": "aipage"})
+    page.description = "Primary electrical contractor"
     page.form = form
     page.submission = {
+        "name": "Contractor",
+        "description": "Primary electrical contractor",
         "input-addressab12": "123 Main St",
         "input-notescd34": "Use side entrance.",
     }
 
     ai_values = page.to_ai()
 
+    assert ai_values["page_name"] == "Contractor"
+    assert ai_values["page_description"] == "Primary electrical contractor"
+    assert "Name" not in ai_values
+    assert "Description" not in ai_values
     assert ai_values["Address"] == "123 Main St"
     assert ai_values["Notes"] == "Use side entrance."
     assert "input-addressab12" not in ai_values
