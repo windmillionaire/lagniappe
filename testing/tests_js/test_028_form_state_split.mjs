@@ -1684,6 +1684,38 @@ test("test_task_list_empty_marker_requires_closed_create_form_and_no_tasks", asy
 	assert.equal(activeTasks.dataset.visible, "true");
 });
 
+test("test_task_list_removes_empty_marker_when_task_is_added_so_last_row_has_no_extra_divider", async (t) => {
+	createBrowser(t);
+	const { PageTaskList } = await loadPageTaskList();
+	const target = document.createElement("div");
+	target.setAttribute("loaded", "");
+	target.innerHTML = `
+		<ul data-role="active-tasks" data-visible="false">
+			<li data-role="empty" data-visible="false">No tasks have been created for this page</li>
+		</ul>
+		<div data-role="completed-header" data-visible="true"></div>
+		<ul data-role="completed-tasks" data-visible="false">
+			<li lp-entity lp-component data-kind="task" data-key="done-1" data-completed="true"></li>
+		</ul>
+	`;
+	const list = Object.create(PageTaskList.prototype);
+	list.target = target;
+	list.component = { active: list, widgets: {} };
+
+	const newRow = document.createElement("li");
+	newRow.setAttribute("lp-entity", "");
+	newRow.setAttribute("lp-component", "");
+	newRow.dataset.kind = "task";
+	newRow.dataset.key = "active-1";
+	list.activeTasks.prepend(newRow);
+	list._setListVisibility();
+
+	assert.equal(list.activeTasks.querySelector("[data-role='empty']"), null);
+	assert.equal(list.activeTasks.lastElementChild, newRow);
+	assert.equal(list.activeTasks.dataset.visible, "true");
+	assert.equal(list.completedHeader.dataset.visible, "true");
+});
+
 test("test_task_list_reconciliation_rejects_incomplete_structure", async () => {
 	const { PageTaskList } = await loadPageTaskList();
 	const list = Object.create(PageTaskList.prototype);

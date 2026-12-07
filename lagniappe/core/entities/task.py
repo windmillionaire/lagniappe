@@ -37,6 +37,7 @@ from lagniappe.core.tools.forms.definitions import (
     completed_envelope,
     immutable_submission,
     preload_definitions,
+    require_mutable_submission,
     stage_completion_guards,
     validate_completion_values,
 )
@@ -356,11 +357,36 @@ class Task(AssetMixin, SubmitterMixin, Entity):
         return histories
 
     def save_submission(self) -> None:
+        require_mutable_submission(self)
+        target_keys = self.properties.submission.internal_link_keys()
+        resolved_by_key: dict[Key, Entity] = {}
+        fetch_keys: list[Key] = []
+        for key in target_keys:
+            if self.key is not None and key == self.key:
+                resolved_by_key[key] = self
+            else:
+                fetch_keys.append(key)
+        if fetch_keys:
+            for entity in Entities.fetch(*fetch_keys, request=Fetch.direct()):
+                if entity is None or entity.key is None:
+                    continue
+                resolved_by_key[entity.key] = entity
+                if isinstance(entity, Entities.USER) and entity.page and entity.page.key:
+                    resolved_by_key.setdefault(entity.page.key, entity.page)
+        if target_keys:
+            self.properties.submission.reconcile_internal_links(
+                target_keys=set(target_keys),
+                resolved_by_key=resolved_by_key,
+            )
         super().save_submission()
-        # derived_page_keys contains only internal Page/User-page link targets.
-        self.linked_pages = cast("list[Page]", Entities.fetch(
-            *self.derived_page_keys, request=Fetch.direct()
-        ))
+        linked_pages: list[Page] = []
+        for key in self.derived_page_keys:
+            target = resolved_by_key.get(key)
+            if isinstance(target, Entities.USER):
+                target = target.page
+            if isinstance(target, Entities.PAGE):
+                linked_pages.append(target)
+        self.linked_pages = linked_pages
 
     def postpone(self, due_date: str) -> None:
         """Push the due date forward, preserving the original as postponed_from."""

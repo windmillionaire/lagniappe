@@ -218,6 +218,7 @@ def record_message(message: DatastoreRow, conversation: DatastoreRow, recipient:
             "message_sequence": int(message.get("sequence") or 0),
             "sender": message.get("sender"),
             "sender_name": message.get("sender_name") or "a user",
+            "link": message.get("link"),
         }
     )
     if policy.mode(recipient) is NotificationEmailMode.DAILY:

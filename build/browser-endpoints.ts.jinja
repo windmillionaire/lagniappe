@@ -94,6 +94,7 @@ export const ENDPOINTS = {
 	messages: {
 		conversations: `{{ path("message_internal.conversations") }}`,
 		history: (key: string) => `{{ path("message_internal.history", key="key") }}`,
+		checkLink: `{{ path("message_internal.check_link") }}`,
 		send: `{{ path("message_internal.send") }}`,
 		read: (key: string) => `{{ path("message_internal.read", key="key") }}`,
 		remove: (key: string) => `{{ path("message_internal.hide_message", key="key") }}`,

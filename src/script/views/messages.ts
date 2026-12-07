@@ -8,11 +8,41 @@ import type { RequestResult } from "../types/api.d.ts";
 import type {
 	MessageConversation,
 	MessageEntry,
+	MessageLink,
 	MessageSendResponse,
 } from "../types/messaging.d.ts";
 import Core, { type ReconcileChange } from "./base/core.ts";
 
 const MESSAGE_POLL_SUBSCRIPTION = "view:channel:messages";
+
+const MESSAGE_LINK_ICONS: Record<string, string> = {
+	home: "home",
+	page: "page",
+	task: "task",
+	project: "project",
+	category: "category",
+	form: "form",
+	file: "file",
+	filter: "filter.list",
+	user: "users",
+	admin: "siteSettings",
+	analytics: "analytics",
+	manual: "manual",
+	help: "help",
+};
+
+function isSafeMessageLink(
+	link: MessageLink | null | undefined,
+): link is MessageLink {
+	return Boolean(
+		link &&
+			typeof link.path === "string" &&
+			link.path.startsWith("/") &&
+			!link.path.startsWith("//") &&
+			typeof link.label === "string" &&
+			link.label.trim().length > 0,
+	);
+}
 
 type Conversation = MessageConversation & { id: string };
 type SelectionGuard = QueryToken<string | null> | number;
@@ -816,6 +846,24 @@ export default class Messages extends Core {
 			const body = document.createElement("p");
 			body.className = "whitespace-pre-wrap break-words";
 			body.textContent = message.body;
+			const linkRow = isSafeMessageLink(message.link)
+				? (() => {
+						const row = document.createElement("div");
+						row.dataset.role = "message-link";
+						row.className =
+							"mt-2 flex items-center gap-1.5 border-t border-base-light/60 pt-2 text-sm";
+						const iconName = MESSAGE_LINK_ICONS[message.link.kind] || "link";
+						const anchor = document.createElement("a");
+						anchor.href = message.link.path;
+						anchor.className = `${STYLES.link.default} min-w-0 truncate font-medium`;
+						anchor.textContent = message.link.label;
+						row.append(
+							createIcon(iconName, "icon-xs shrink-0 text-base-medium"),
+							anchor,
+						);
+						return row;
+					})()
+				: null;
 			const footer = document.createElement("div");
 			footer.className =
 				"mt-1 flex items-center justify-between gap-3 text-xs text-base-medium";
@@ -832,7 +880,8 @@ export default class Messages extends Core {
 				"text-delete-default rounded inline-flex min-h-9 items-center px-2 opacity-100 sm:min-h-0 sm:px-0 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-delete-default";
 			remove.textContent = "Delete";
 			footer.append(time, remove);
-			article.append(body, footer);
+			if (linkRow) article.append(body, linkRow, footer);
+			else article.append(body, footer);
 			return article;
 		});
 		if (prepend) this.history.prepend(...nodes);

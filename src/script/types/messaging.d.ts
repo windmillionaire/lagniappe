@@ -13,9 +13,22 @@ export interface MessageConversation {
 	sequence?: number;
 }
 
+export interface MessageLink {
+	path: string;
+	label: string;
+	kind: string;
+}
+
+export interface MessageLinkCheckResponse {
+	allowed: boolean;
+	link?: MessageLink;
+	error?: string;
+}
+
 export interface MessageEntry {
 	id: string | null;
 	body: string;
+	link?: MessageLink | null;
 	mine: boolean;
 	created: string | null;
 	sequence?: number;

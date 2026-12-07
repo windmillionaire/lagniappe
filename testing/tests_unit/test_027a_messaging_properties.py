@@ -51,6 +51,7 @@ def test_messaging_entities_and_owner_toggles_are_fail_closed():
             "sender_name",
             "recipient_name",
             "hidden_for",
+            "link",
         }
     )
     assert marker.exclude_from_index == frozenset({"occurrence_id", "display_name"})

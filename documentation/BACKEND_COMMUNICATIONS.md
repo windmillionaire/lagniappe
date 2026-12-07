@@ -57,8 +57,17 @@ Neither delivery failure nor a retry can duplicate the durable alert or count.
 `MessageConversation` uses a deterministic key derived from two sorted User
 keys. It stores participant/name snapshots, per-user read/clear cursors,
 visibility, sequence, and revision. Message children store sender, recipient,
-sequence, a trimmed plain-text body of at most 1,000 characters, and each
-participant's hide state.
+sequence, a trimmed plain-text body of at most 1,000 characters, an optional
+unindexed same-origin `link` (`{path, label, kind}`), and each participant's
+hide state.
+
+Optional shared links are resolved server-side in `tools/messaging/links.py`
+for both the preflight `/l/messages/check-link` check and the authoritative
+`POST /l/messages` send boundary. Links must target a recognized browsable
+same-origin route (excluding `/messages`, creator-only reports/automations, and
+internal/auth paths). The server checks actor view access before recipient view
+access, derives canonical path/label/kind metadata, and preserves `link` in
+message idempotency checks and notification emails.
 
 A deterministic sender/operation key makes replay idempotent and conflicting
 reuse an error. All reads are participant-authorized; Owner status does not

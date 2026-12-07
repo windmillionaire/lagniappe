@@ -7,6 +7,7 @@ if TYPE_CHECKING:
     from google.cloud.datastore import Entity as DatastoreRow, Key
 
 from ...definitions import MessageRevisionConflict
+from ...exceptions import ValidationError
 from ...properties import message as message_values
 from ...properties import message_conversation as conversation_values
 from .. import collaboration
@@ -14,16 +15,17 @@ from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.database import messaging as database_messaging
 from ..email.notifications import capture as email_capture
 from ..notifications import service as notification_service
+from . import links as message_links
 from . import views
 
 
-def send_message(
+def _resolve_message_recipient(
     actor: User,
     recipient_identifier: str,
-    body: str,
-    operation_id: str,
     conversation_identifier: str | None = None,
-) -> dict[str, object]:
+    *,
+    verify_existing_conversation: bool = False,
+) -> tuple[User, bool]:
     recipient = collaboration.resolve_user(recipient_identifier)
     if not recipient:
         raise PermissionError("Recipient is not eligible for messages.")
@@ -40,14 +42,67 @@ def send_message(
         raise PermissionError("Conversation is unavailable.")
     if not can_initiate and not reply_matches:
         raise PermissionError("Recipient is not eligible for messages.")
+    if verify_existing_conversation and not can_initiate:
+        conversation = (
+            database_messaging.get_conversation(reply_key)
+            if reply_key is not None
+            else None
+        )
+        database_messaging.require_participant(conversation, actor)
+    return recipient, can_initiate
+
+
+def check_message_link(
+    actor: User,
+    recipient_identifier: str,
+    link_url: str | None,
+    conversation_identifier: str | None = None,
+) -> dict[str, object]:
+    if not str(recipient_identifier or "").strip():
+        raise ValidationError("Recipient is required.")
+    recipient, _can_initiate = _resolve_message_recipient(
+        actor,
+        recipient_identifier,
+        conversation_identifier,
+        verify_existing_conversation=True,
+    )
+    try:
+        link = message_links.resolve_message_link(
+            link_url, actor=actor, recipient=recipient
+        )
+    except ValidationError as error:
+        return {"allowed": False, "error": str(error)}
+    return {"allowed": True, "link": link}
+
+
+def send_message(
+    actor: User,
+    recipient_identifier: str,
+    body: str,
+    operation_id: str,
+    conversation_identifier: str | None = None,
+    link_url: str | None = None,
+) -> dict[str, object]:
+    recipient, can_initiate = _resolve_message_recipient(
+        actor, recipient_identifier, conversation_identifier
+    )
     body = message_values.normalize_body(body)
     operation_id = message_values.normalize_operation_id(operation_id)
+    cleaned_link_url = str(link_url or "").strip() if link_url is not None else ""
+    link = (
+        message_links.resolve_message_link(
+            cleaned_link_url, actor=actor, recipient=recipient
+        )
+        if cleaned_link_url
+        else None
+    )
     message, conversation, aggregate, created = database_messaging.send_message_record(
         actor,
         recipient,
         body,
         operation_id,
         require_existing=not can_initiate,
+        link=link,
     )
     if conversation is None:
         raise PermissionError("Conversation is unavailable.")

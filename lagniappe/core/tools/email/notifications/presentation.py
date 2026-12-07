@@ -74,6 +74,30 @@ def presentation(item: Mapping[str, object], app_name: str) -> NotificationCopy:
     return renderer(item, app_name)
 
 
+def _valid_item_link(value: object) -> tuple[str, str] | None:
+    if not isinstance(value, Mapping):
+        return None
+    path = str(value.get("path") or "").strip()
+    label = str(value.get("label") or "").strip()
+    if not path or not path.startswith("/") or path.startswith("//") or not label:
+        return None
+    return path, label
+
+
+def _item_links(item: Mapping[str, object]) -> list[tuple[str, str]]:
+    raw_links = item.get("links")
+    if isinstance(raw_links, Sequence) and not isinstance(raw_links, (str, bytes)):
+        entries = [
+            parsed
+            for entry in raw_links
+            if (parsed := _valid_item_link(entry)) is not None
+        ]
+        if entries:
+            return entries
+    single = _valid_item_link(item.get("link"))
+    return [single] if single is not None else []
+
+
 def group_digest_messages(items: Sequence[Mapping[str, object]]) -> list[Mapping[str, object]]:
     grouped = []
     by_sender = {}
@@ -89,9 +113,12 @@ def group_digest_messages(items: Sequence[Mapping[str, object]]) -> list[Mapping
             else sender_name.casefold()
         )
         existing = by_sender.get(sender_id)
+        item_link = _valid_item_link(item.get("link"))
         if existing is None:
             existing = dict(item)
             existing["title"] = f"Messages from {sender_name}"
+            if item_link is not None:
+                existing["links"] = [{"path": item_link[0], "label": item_link[1]}]
             grouped.append(existing)
             by_sender[sender_id] = existing
             continue
@@ -99,6 +126,14 @@ def group_digest_messages(items: Sequence[Mapping[str, object]]) -> list[Mapping
         existing["body"] = "\n\n".join(
             str(body).strip() for body in bodies if str(body or "").strip()
         )
+        if item_link is not None:
+            raw_existing = existing.get("links")
+            existing_links: list[dict[str, str]] = (
+                list(raw_existing) if isinstance(raw_existing, list) else []
+            )
+            if all(entry.get("path") != item_link[0] for entry in existing_links):
+                existing_links.append({"path": item_link[0], "label": item_link[1]})
+            existing["links"] = existing_links
     return grouped
 
 
@@ -116,12 +151,22 @@ def render_email(subject: str, items: Sequence[Mapping[str, object]], *, digest:
     html_items = []
     for item, item_presentation in zip(items, presentations, strict=True):
         url = links.absolute_url(str(item.get("target_path") or "/"))
+        shared_links = _item_links(item)
         if concise:
-            text_lines.extend((item_presentation["text"], url, ""))
+            text_lines.append(item_presentation["text"])
+            for link_path, link_label in shared_links:
+                text_lines.append(
+                    f"Linked page: {link_label} ({links.absolute_url(link_path)})"
+                )
+            text_lines.extend((url, ""))
         else:
             text_lines.append(item_presentation["title"])
             if item_presentation["text"]:
                 text_lines.append(item_presentation["text"])
+            for link_path, link_label in shared_links:
+                text_lines.append(
+                    f"Linked page: {link_label} ({links.absolute_url(link_path)})"
+                )
             text_lines.extend((url, ""))
         title_html = (
             ""
@@ -137,9 +182,15 @@ def render_email(subject: str, items: Sequence[Mapping[str, object]], *, digest:
             if item_presentation["html"]
             else ""
         )
+        links_html = "".join(
+            '<div style="margin:0 0 6px">Linked page: '
+            f'<a href="{escape(links.absolute_url(link_path), quote=True)}">'
+            f"{escape(link_label)}</a></div>"
+            for link_path, link_label in shared_links
+        )
         html_items.append(
             '<section style="margin:0 0 18px">'
-            f"{title_html}{body_html}"
+            f"{title_html}{body_html}{links_html}"
             f'<a href="{escape(url, quote=True)}">Open in {escape(app_name)}</a>'
             "</section>"
         )

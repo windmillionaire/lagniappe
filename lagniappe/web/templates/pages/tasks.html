@@ -51,7 +51,7 @@
     {%- for t in page.tasks %}
       {{ task(t, page) }}
     {% endfor -%}
-    {% if not page.tasks %}{{ task_empty(page) }}{% endif %}
+    {% if not page.tasks and not page.completed_tasks %}{{ task_empty(page) }}{% endif %}
   </ul>
   <div data-role="completed-header"
        class="flex flex-row items-center justify-between gap-2 border-y border-base-light/50 px-4 py-3 -mt-px bg-base-bg"

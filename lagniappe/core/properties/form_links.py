@@ -74,6 +74,20 @@ class Link(FilterMixin, ColumnMixin, AIMixin, SchemaProperty[LinkValue]):
     def icon(self, value: str) -> None:
         self._icon = value
 
+    @staticmethod
+    def normalize_internal_snapshot(
+        details: Mapping[str, object] | None,
+    ) -> LinkValue | None:
+        """Normalize an internal entity details snapshot without mutating the source."""
+        if not details:
+            return None
+        link = dict(details)
+        link.pop("parent", None)
+        if link.get("kind") == "user":
+            link["kind"] = "page"
+        cleaned = {k: v for k, v in link.items() if v}
+        return cast("LinkValue", cleaned) if cleaned else None
+
     @property
     def value(self) -> LinkValue | None:
         return super().value
@@ -84,7 +98,7 @@ class Link(FilterMixin, ColumnMixin, AIMixin, SchemaProperty[LinkValue]):
             self._value = None
             return
 
-        link = {}
+        link: dict[str, object] | None = {}
         existing_value = cast(dict[str, dict[str, str]], self.entity.submission).get(self.id) or {}
         if self["location"] == "out":
             value = cast(dict[str, str], value)
@@ -104,21 +118,15 @@ class Link(FilterMixin, ColumnMixin, AIMixin, SchemaProperty[LinkValue]):
                 return
             if id != existing_value.get("id", False):
                 entity = Entities.fetch_one(id, request=Fetch.direct())
-                link = entity.details if entity else None
+                link = dict(entity.details) if entity else None
             else:
-                link = existing_value
+                link = dict(existing_value)
 
         if not link:
             self._value = None
             return
 
-        link.pop("parent", None)
-        if link.get("kind") == "user":
-            link["kind"] = "page"
-
-        link = {k: v for k, v in link.items() if v}
-
-        self._value = link if link else None
+        self._value = self.normalize_internal_snapshot(link)
 
     # Ingress Attributes
     def validate_import(self, value: object) -> None:

@@ -608,7 +608,12 @@ export class PageTaskList extends BaseList {
 			!hasCompleted &&
 			this.component.active?.name !== "CreateTask";
 
-		if (empty) empty.dataset.visible = showEmpty ? "true" : "false";
+		if (empty) {
+			empty.dataset.visible = showEmpty ? "true" : "false";
+			if ((hasActive || hasCompleted) && typeof empty.remove === "function") {
+				empty.remove();
+			}
+		}
 		activeTasks.dataset.visible = hasActive || showEmpty ? "true" : "false";
 		completedHeader.dataset.visible = hasCompleted ? "true" : "false";
 	}
