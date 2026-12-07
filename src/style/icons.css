@@ -96,6 +96,12 @@ button[lp-show$=":TableEditor"][data-editing="true"] .icon {
 	--icon-offset-y: 0;
 }
 
+/* @style form.table.form */
+tbody[data-editing="true"] td [data-role="quick-edit-saved"] {
+	--icon-box-size: 1rem;
+	--icon-size: 0.875rem;
+}
+
 button[data-role="history-fill"] .icon[data-icon="historyFill"] {
 	--icon-offset-y: -1px;
 }

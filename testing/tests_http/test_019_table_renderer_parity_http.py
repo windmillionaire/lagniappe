@@ -461,3 +461,49 @@ def test_table_renderer_escapes_untrusted_html_identically_to_jinja():
 
         assert "<script>" not in python_html
         assert _canonical_dom(python_html) == _canonical_dom(jinja_html)
+
+
+@pytest.mark.parametrize(
+    ("is_filter", "card", "expect_prefetch"),
+    [
+        (False, False, True),
+        (True, False, False),
+        (False, True, False),
+    ],
+    ids=["index-prefetch", "filter-no-prefetch", "card-no-prefetch"],
+)
+def test_undefined_entities_preserves_lp_prefetch_parity(
+    is_filter, card, expect_prefetch
+):
+    from jinja2 import Undefined
+
+    user, category, _ = _build_category_fixture(admin=True)
+    with app.test_request_context("/tasks/"):
+        login_user(user)
+        idx = category.index(user=user)
+        parent = SimpleNamespace(
+            table=idx.table,
+            is_filter=is_filter,
+            route="/tasks/rows",
+            append=None,
+        )
+
+        # Direct call with jinja2.Undefined matches Jinja fallback identically.
+        undef = Undefined(name="tasks")
+        python_html = str(render_table_rows(undef, parent, card=card))
+        jinja_html = _render_jinja_fallback_rows(undef, parent, card=card)
+        assert _canonical_dom(python_html) == _canonical_dom(jinja_html)
+        assert ("lp-prefetch" in python_html) is expect_prefetch
+
+        # Full template macro invocation where `tasks` is omitted from context
+        # (how tasks/index.html, forms/index.html, and users/index.html render).
+        tpl = app.jinja_env.from_string(
+            "{% from 'table.html' import table %}{{ table(tasks, parent, card=card) }}"
+        )
+        rendered_table = tpl.render(parent=parent, card=card)
+        tbody_fragment = rendered_table[rendered_table.index("<tbody") :]
+        assert ("lp-prefetch" in tbody_fragment) is expect_prefetch
+
+        # Explicit empty list or None must not emit lp-prefetch.
+        assert "lp-prefetch" not in str(render_table_rows([], parent, card=card))
+        assert "lp-prefetch" not in str(render_table_rows(None, parent, card=card))

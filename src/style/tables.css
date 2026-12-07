@@ -344,8 +344,6 @@ tbody[data-editing="true"] td [data-role="quick-edit-value"] {
 
 /* @style form.table.form */
 tbody[data-editing="true"] td [data-role="quick-edit-saved"] {
-	--icon-box-size: 1rem;
-	--icon-size: 0.875rem;
 	flex: none;
 }
 

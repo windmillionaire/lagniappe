@@ -1346,7 +1346,13 @@ class _TableRenderContext:
         parts.append("</tr>")
         return "".join(parts)
 
-    def render_tbody(self, entities: Sequence[Entity], *, card: bool = False) -> str:
+    def render_tbody(
+        self,
+        entities: Sequence[Entity],
+        *,
+        card: bool = False,
+        prefetch: bool = False,
+    ) -> str:
         st = self.static
         is_filter = bool(getattr(self.parent, "is_filter", False))
         route = getattr(self.parent, "route", None)
@@ -1354,6 +1360,8 @@ class _TableRenderContext:
         widget = "IndexTable" if not self.embedded else "EmbeddedTable"
 
         parts: list[str] = [f'<tbody class="{st.tbody_class}"']
+        if prefetch and not is_filter and not card:
+            parts.append(" lp-prefetch")
         if route:
             parts.append(f' data-route="{escape(str(route))}"')
         parts.append(f' data-persistent="true" data-widget="{widget}">')
@@ -1417,7 +1425,13 @@ def render_table_rows(
 ) -> Markup:
     """Render a full ``<tbody>...</tbody>`` for an index or filter table."""
     ctx = _TableRenderContext(parent)
-    return Markup(ctx.render_tbody(_normalize_entities(entities), card=card))
+    return Markup(
+        ctx.render_tbody(
+            _normalize_entities(entities),
+            card=card,
+            prefetch=isinstance(entities, Undefined),
+        )
+    )
 
 
 def render_table_row(entity: Entity, parent: object) -> Markup:

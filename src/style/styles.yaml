@@ -581,7 +581,7 @@ form:
       intent: form presentation within form table
       surfaces: [frontend]
       hooks: [table-container]
-      css: [src/style/tables.css]
+      css: [src/style/tables.css, src/style/icons.css]
     cell:
       th:
         classes: "w-72 min-w-48 max-w-88 p-3 text-left font-medium whitespace-nowrap"
