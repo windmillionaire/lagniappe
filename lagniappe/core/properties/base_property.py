@@ -1,4 +1,5 @@
 from typing import TYPE_CHECKING, Protocol, cast
+from weakref import WeakSet
 
 from ..exceptions import PropertyError
 from ..tools.auth.context import current_context_user
@@ -20,6 +21,7 @@ def build_field[Field](field_type: type[Field], owner: Entity | Site) -> Field:
 
 
 UNSET = object()
+_CHECKED_GETTERS: WeakSet[object] = WeakSet()
 
 
 def _wrap_checked_getter(name: str, fget):
@@ -31,7 +33,7 @@ def _wrap_checked_getter(name: str, fget):
                 entity=getattr(self, "_entity", None),
             ) from error
 
-        missing_getter._lp_checked_property = True  # type: ignore[attr-defined]
+        _CHECKED_GETTERS.add(missing_getter)
         return missing_getter
 
     def checked_getter(self: object) -> object:
@@ -45,7 +47,7 @@ def _wrap_checked_getter(name: str, fget):
 
     checked_getter.__name__ = getattr(fget, "__name__", name)
     checked_getter.__qualname__ = getattr(fget, "__qualname__", name)
-    checked_getter._lp_checked_property = True  # type: ignore[attr-defined]
+    _CHECKED_GETTERS.add(checked_getter)
     return checked_getter
 
 
@@ -59,8 +61,8 @@ def _wrap_checked_properties(cls: type) -> None:
             if name in seen:
                 continue
             seen.add(name)
-            if type(attr) is property and not getattr(
-                attr.fget, "_lp_checked_property", False
+            if type(attr) is property and (
+                attr.fget is None or attr.fget not in _CHECKED_GETTERS
             ):
                 setattr(
                     cls,

@@ -102,7 +102,9 @@ def document_generation_context(
             context_data["existing_document"] = existing_content
         else:
             try:
-                context_data["existing_document"] = form.fields[field].ai_value
+                context_data["existing_document"] = getattr(
+                    form.fields[field], "ai_value", None
+                )
             except KeyError as e:
                 raise exceptions.ValidationError("field is not available") from e
     elif kind == "page":

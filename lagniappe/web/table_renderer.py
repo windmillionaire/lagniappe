@@ -8,11 +8,11 @@ dispatch and per-row ``SchemaField`` instantiation across large tables.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 import json
 import re
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import quote
 
 from flask import url_for
@@ -99,7 +99,7 @@ class _CompiledField:
     label_escaped: str
     editable: bool
     multiple: bool = False
-    choices: Mapping[str, str] = ()  # type: ignore[assignment]
+    choices: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -121,15 +121,18 @@ class _StaticFragments:
     loading_cell_class: str
 
 
+def _style_str(root: Mapping[str, object], *path: str) -> str:
+    current: object = root
+    for key in path:
+        if not isinstance(current, Mapping):
+            raise TypeError(f"Expected style mapping at {'.'.join(path)}")
+        current = current[key]
+    return str(current)
+
+
 def _build_static_fragments() -> _StaticFragments:
     st = styles.STYLES
-    toggle_icon = st["toggle"]["icon"]
-    checkbox = st["checkbox"]
-    entity_name = st["entity"]["name"]
-    link = st["link"]
-    table = st["table"]
-
-    toggle_container = str(escape(st["toggle"]["container"]))
+    toggle_container = str(escape(_style_str(st, "toggle", "container")))
     expand_btn = (
         f'<button class="{toggle_container}"'
         ' data-kind="base" data-open="false" data-visible="true"'
@@ -139,8 +142,8 @@ def _build_static_fragments() -> _StaticFragments:
         "</button>"
     )
     delete_icons = (
-        f'{render_icon("trash.active", toggle_icon["active"])}'
-        f'{render_icon("trash.inactive", toggle_icon["inactive"])}'
+        f'{render_icon("trash.active", _style_str(st, "toggle", "icon", "active"))}'
+        f'{render_icon("trash.inactive", _style_str(st, "toggle", "icon", "inactive"))}'
     )
     return _StaticFragments(
         true_icon=(
@@ -154,19 +157,19 @@ def _build_static_fragments() -> _StaticFragments:
         expand_btn=expand_btn,
         delete_btn_class=toggle_container,
         delete_icons=delete_icons,
-        task_checkbox_container=str(escape(checkbox["container"])),
-        task_checkbox_input=str(escape(checkbox["default"])),
-        task_checkbox_icon=str(render_icon("check", checkbox["icon"])),
-        name_wrapper_class=str(escape(entity_name["wrapper"])),
-        name_parent_class=str(escape(entity_name["parent"])),
+        task_checkbox_container=str(escape(_style_str(st, "checkbox", "container"))),
+        task_checkbox_input=str(escape(_style_str(st, "checkbox", "default"))),
+        task_checkbox_icon=str(render_icon("check", _style_str(st, "checkbox", "icon"))),
+        name_wrapper_class=str(escape(_style_str(st, "entity", "name", "wrapper"))),
+        name_parent_class=str(escape(_style_str(st, "entity", "name", "parent"))),
         name_separator=(
-            f'<span aria-hidden="true" class="{escape(entity_name["separator"])}">'
+            f'<span aria-hidden="true" class="{escape(_style_str(st, "entity", "name", "separator"))}">'
             "/</span>"
         ),
-        link_default_class=str(escape(link["default"])),
-        link_title_class=str(escape(link["title"])),
-        tbody_class=str(escape(table["body"])),
-        loading_cell_class=str(escape(table["loading"]["cell"])),
+        link_default_class=str(escape(_style_str(st, "link", "default"))),
+        link_title_class=str(escape(_style_str(st, "link", "title"))),
+        tbody_class=str(escape(_style_str(st, "table", "body"))),
+        loading_cell_class=str(escape(_style_str(st, "table", "loading", "cell"))),
     )
 
 
@@ -203,7 +206,13 @@ def _compile_form_schema(form: Form) -> dict[str, _CompiledField]:
         elif norm == "checkbox":
             compiled[field_id] = _CompiledField(field_id, "checkbox", label_escaped, True)
         elif norm in ("select", "radio"):
-            options = defn.get("options") or []
+            raw_options = defn.get("options")
+            options = (
+                raw_options
+                if isinstance(raw_options, Iterable)
+                and not isinstance(raw_options, (str, bytes, Mapping))
+                else ()
+            )
             choices = {
                 str(opt["value"]): str(opt["label"])
                 for opt in options
@@ -239,7 +248,10 @@ def _compile_form_schema(form: Form) -> dict[str, _CompiledField]:
 
 
 def _split_url_template(endpoint: str, param: str = "key") -> tuple[str, str]:
-    built = url_for(endpoint, **{param: _SENTINEL})
+    if param == "key":
+        built = url_for(endpoint, key=_SENTINEL)
+    else:
+        built = url_for(endpoint, **cast("dict[str, Any]", {param: _SENTINEL}))
     prefix, _, suffix = built.partition(_SENTINEL)
     return prefix, suffix
 
@@ -272,9 +284,9 @@ class _TableRenderContext:
         "_form_restrictions",
     )
 
-    def __init__(self, parent: object) -> None:
+    def __init__(self, parent: Any) -> None:
         self.parent = parent
-        self.table = parent.table  # type: ignore[attr-defined]
+        self.table: Any = parent.table
         self.embedded = bool(self.table.embedded)
         self.table_kind = str(self.table.kind)
         self.static = _static()
@@ -562,8 +574,8 @@ class _TableRenderContext:
     def _render_generic_cell(
         self, col: _ColumnSpec, entity: Entity, form_generation: int | None
     ) -> str:
-        field = entity.column(col.field_id)
-        if field is None:
+        field_obj: Any = entity.column(col.field_id)
+        if field_obj is None:
             compact_attr = ' data-compact="true"' if col.is_compact else ""
             textarea_attr = ' data-column-type="textarea"' if col.is_textarea else ""
             return (
@@ -572,16 +584,17 @@ class _TableRenderContext:
                 f' data-label="{col.label_escaped}"></td>'
             )
 
-        resolved_col = self.columns_by_id.get(field.id) or col
-        editable = bool(field.editable)
-        sort_value = field.sort_value
+        resolved_col = self.columns_by_id.get(field_obj.id) or col
+        editable = bool(field_obj.editable)
+        sort_value = field_obj.sort_value
         if resolved_col.is_exists_ordering:
             sort_value = bool(sort_value)
-        form_value = field.form_value if editable else None
+        form_value = field_obj.form_value if editable else None
+        col_label = getattr(resolved_col.col_obj, "label", None)
         field_label_escaped = (
             resolved_col.label_escaped
-            if field.label == resolved_col.col_obj.label  # type: ignore[attr-defined]
-            else str(escape(str(field.label or "")))
+            if field_obj.label == col_label
+            else str(escape(str(field_obj.label or "")))
         )
         td_open = self._render_td_open(
             is_compact=resolved_col.is_compact,
@@ -590,24 +603,24 @@ class _TableRenderContext:
             editable=editable,
             form_value=form_value,
             form_generation=form_generation if editable else None,
-            field_id=field.id,
+            field_id=field_obj.id,
             label_escaped=field_label_escaped,
         )
-        if field.value is None:
+        if field_obj.value is None:
             return f"{td_open}</td>"
 
-        inner = self._format_field_value(field, entity, resolved_col, editable)
+        inner = self._format_field_value(field_obj, entity, resolved_col, editable)
         return f"{td_open}{inner}</td>"
 
     def _format_field_value(
-        self, field: object, entity: Entity, col: _ColumnSpec, editable: bool
+        self, field_obj: Any, entity: Entity, col: _ColumnSpec, editable: bool
     ) -> str:
         st = self.static
-        field_id = field.id  # type: ignore[attr-defined]
-        value = (
+        field_id = str(field_obj.id)
+        value: Any = (
             entity.reference_details
             if field_id == "name" and not col.parent
-            else field.column_value  # type: ignore[attr-defined]
+            else field_obj.column_value
         )
 
         if field_id == "image" and value:
@@ -619,7 +632,7 @@ class _TableRenderContext:
                 ' loading="lazy" decoding="async" class="object-cover">'
             )
 
-        field_icon = getattr(field, "icon", "")
+        field_icon = getattr(field_obj, "icon", "")
         if field_icon == "table" and value:
             row_count = value.get("num_rows") if isinstance(value, Mapping) else None
             noun = "row" if row_count == 1 else "rows"
@@ -639,12 +652,16 @@ class _TableRenderContext:
                 value, link=col.link, parent=col.parent, icon=form_icon
             )
 
-        is_entity_valued = bool(getattr(field, "is_entity_valued", False))
+        is_entity_valued = bool(getattr(field_obj, "is_entity_valued", False))
         if is_entity_valued and isinstance(value, Mapping):
             return self.format_name(value)
 
         if is_entity_valued and isinstance(value, Iterable) and not isinstance(value, (str, bytes)):
-            items = [f"<p>{self.format_name(item)}</p>" for item in value]
+            items = [
+                f"<p>{self.format_name(item)}</p>"
+                for item in value
+                if isinstance(item, Mapping)
+            ]
             if items:
                 return "".join(items)
             if field_id == "groups":
@@ -667,7 +684,7 @@ class _TableRenderContext:
         if isinstance(value, str):
             return str(escape(value))
 
-        if field_id == "due_date" and value:
+        if field_id == "due_date" and isinstance(value, (datetime, date, str)):
             dt_date = value.date() if isinstance(value, datetime) else value
             formatted = str(escape(self.format_date(value)))
             if isinstance(dt_date, date):
@@ -1150,7 +1167,9 @@ class _TableRenderContext:
     def render_row(self, entity: Entity) -> str:
         entity_kind = entity.entity_kind
         is_user_row = entity_kind == "user"
-        identity = entity.page if is_user_row else entity  # type: ignore[attr-defined]
+        identity: Entity = (
+            cast("Entity", getattr(entity, "page", entity)) if is_user_row else entity
+        )
         db = entity.db
 
         is_standard_page = entity_kind == "page" and not db.get("user")
@@ -1158,11 +1177,11 @@ class _TableRenderContext:
         if is_standard_page:
             form_prop = entity.properties._instances.get("form")
             if form_prop is not None and getattr(form_prop, "is_set", False):
-                form = cast("Form | None", form_prop.value)
+                form = cast("Form | None", getattr(form_prop, "value", None))
             elif not db.get("form"):
                 form = None
             else:
-                form = cast("Form | None", entity.form)
+                form = cast("Form | None", getattr(entity, "form", None))
 
             entity_restricted_stored = db.get("restricted_to")
             form_restricted_stored = (
@@ -1201,17 +1220,18 @@ class _TableRenderContext:
             urlsafe_key = entity.urlsafe_key
             entity_hash = str(db.get("hash") or entity.hash)
             mod_val = db.get("modified")
-            modified_iso = (
-                mod_val.isoformat()
-                if isinstance(mod_val, datetime)
-                else entity.modified.isoformat()  # type: ignore[union-attr]
-            )
+            if isinstance(mod_val, datetime):
+                modified_iso = mod_val.isoformat()
+            else:
+                entity_mod = entity.modified
+                modified_iso = entity_mod.isoformat() if entity_mod is not None else ""
             entity_name = str(db.get("name") or "")
         else:
             urlsafe_key = identity.urlsafe_key
             entity_hash = str(identity.hash)
             fingerprint = identity.fingerprint
-            modified_iso = identity.modified.isoformat()  # type: ignore[union-attr]
+            identity_mod = identity.modified
+            modified_iso = identity_mod.isoformat() if identity_mod is not None else ""
             readonly = bool(entity.readonly)
             can_delete = (not self.embedded) and bool(entity.allowed(Action.DELETE))
             entity_name = str(entity.name or "")
@@ -1243,8 +1263,8 @@ class _TableRenderContext:
 
         if entity_kind in ("page", "task"):
             entity_gen = int(cast("int | str", db.get("generation", 0) or 0))
-            if not is_standard_page and entity.properties.form.is_set:  # type: ignore[attr-defined]
-                form = cast("Form | None", entity.form)  # type: ignore[attr-defined]
+            if not is_standard_page and getattr(entity.properties.form, "is_set", False):
+                form = cast("Form | None", getattr(entity, "form", None))
             stored_form_key = db.get("form")
             if (
                 form is not None
