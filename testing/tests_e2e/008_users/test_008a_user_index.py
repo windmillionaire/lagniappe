@@ -466,7 +466,7 @@ def test_delete_user_can_preserve_page(get_admin):
         expect(cascade_row).to_have_attribute("data-fingerprint", cascade_user.page.fingerprint)
         expect(cascade_row.locator(
             f"button[lp-delete][data-delete-modal-route='/l/delete/{cascade_user.urlsafe_key}']"
-        )).to_have_count(2)
+        )).to_have_count(1)
 
         cascade_row.locator("td[data-column='delete'] button[lp-delete]").click()
         cascade_modal = Modal(owner.page)
