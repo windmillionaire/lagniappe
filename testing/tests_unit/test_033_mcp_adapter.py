@@ -400,6 +400,145 @@ def test_create_artifact_submits_to_the_existing_draft_plan() -> None:
     asyncio.run(exercise())
 
 
+@pytest.mark.parametrize("execute_allowed", [False, True])
+def test_page_image_mcp_tool_supports_url_staging_add_and_remove(execute_allowed: bool) -> None:
+    staged_file = {
+        "ref": "hash:112233445566",
+        "name": "Sunset",
+        "filename": "sunset.png",
+        "mimetype": "image/png",
+        "size": 1024,
+    }
+
+    class PageImageREST(_WorkflowREST):
+        async def startup(self):
+            discovery, actor, catalog = await super().startup()
+            actor["capabilities"]["execute_plan"] = execute_allowed
+            return discovery, actor, catalog
+
+        async def request_json(self, method, target, *, body=None, **kwargs):
+            if target == "plans/abcdefghijkl/uploads/from-url":
+                self.requests.append((method, target, body))
+                plan = {**_plan(), "files": [staged_file]}
+                return {"file": staged_file, "plan": plan}, "req-from-url"
+            if target.split("?", 1)[0] == "plans/abcdefghijkl/contract":
+                self.requests.append((method, target, body))
+                contract = {
+                    **_contract(),
+                    "required_file_refs": [staged_file["ref"]],
+                    "upload_inventory": {
+                        "status": "finalized",
+                        "authoritative": True,
+                        "count": 1,
+                        "fingerprint": "a" * 64,
+                        "files": [staged_file],
+                    },
+                }
+                if parse_qs(urlsplit(target).query).get("view") == ["summary"]:
+                    contract.update(proposal_schema=None, schema_scope="summary")
+                return contract, "req-contract"
+            if target == "plans/abcdefghijkl/page-image":
+                self.requests.append((method, target, body))
+                receipt = {
+                    "id": "abcdefghijkl",
+                    "status": "ready",
+                    "preview_url": "https://example.com/tools/api-plan/abcdefghijkl",
+                    "review_url": "https://example.com/tools/reports/abcdefghijkl",
+                    "status_url": "https://example.com/api/v1/plans/abcdefghijkl",
+                    "contract_version": CONTRACT_VERSION_MAX,
+                    "proposal_fingerprint": "f" * 64,
+                }
+                if body and body.get("execute") is True:
+                    receipt["execution"] = {"started": True}
+                    receipt["operation"] = {"id": body["operation_id"], "status": "queued"}
+                return receipt, "req-page-image"
+            return await super().request_json(method, target, body=body, **kwargs)
+
+    async def exercise():
+        rest = PageImageREST()
+        adapter = LagniappeAdapter(
+            ConnectionConfig(normalize_site_url("https://example.com"), "api-secret"),
+            rest=rest,  # type: ignore[arg-type]
+        )
+        await adapter.initialize()
+        tool = adapter.tools["page_image"]
+        props = tool.input_schema["properties"]
+        assert ("execute" in props) is execute_allowed
+        assert ("operation_id" in props) is execute_allowed
+
+        # Invalid operation/field combinations fail schema validation before hitting REST.
+        for bad in (
+            {"plan_id": "abcdefghijkl", "operation": "get_from_url"},
+            {"plan_id": "abcdefghijkl", "operation": "get_from_url", "url": "https://example.com/a.png", "page": "hash:aabbccddeeff"},
+            {"plan_id": "abcdefghijkl", "operation": "add", "page": "hash:aabbccddeeff"},
+            {"plan_id": "abcdefghijkl", "operation": "remove", "page": "hash:aabbccddeeff", "file": "hash:112233445566"},
+        ):
+            with pytest.raises(SchemaError):
+                await adapter.execute("page_image", bad)
+        assert rest.requests == []
+
+        # 1. get_from_url stages the URL and returns file + upload_inventory + refreshed context.contract.
+        staged = await adapter.execute(
+            "page_image",
+            {
+                "plan_id": "abcdefghijkl",
+                "operation": "get_from_url",
+                "url": "https://cdn.example.com/sunset.png",
+                "filename": "sunset.png",
+            },
+        )
+        assert staged.value["file"] == staged_file
+        assert staged.value["upload_inventory"] == [staged_file]
+        staged_contract = staged.value["context"]["contract"]
+        assert staged_contract["contract_version"] == CONTRACT_VERSION_MAX
+        assert staged_contract["required_file_refs"] == ["hash:112233445566"]
+        assert "workflow_rules" not in staged_contract
+        assert "guidance_requirements" not in staged_contract
+        assert "schema_actions" not in staged_contract
+        assert rest.requests[0] == (
+            "POST",
+            "plans/abcdefghijkl/uploads/from-url",
+            {"url": "https://cdn.example.com/sunset.png", "filename": "sunset.png"},
+        )
+
+        # 2. add submits set_page_image (and forwards execute/operation_id when enabled).
+        add_args: dict[str, object] = {
+            "plan_id": "abcdefghijkl",
+            "operation": "add",
+            "page": "hash:aabbccddeeff",
+            "file": "hash:112233445566",
+        }
+        if execute_allowed:
+            add_args.update(execute=True, operation_id="img-op-1")
+        added = await adapter.execute("page_image", add_args)
+        assert added.value["status"] == "ready"
+        assert rest.requests[-1] == (
+            "POST",
+            "plans/abcdefghijkl/page-image",
+            {k: v for k, v in add_args.items() if k != "plan_id"},
+        )
+
+        # 3. remove submits remove_page_image.
+        removed = await adapter.execute(
+            "page_image",
+            {
+                "plan_id": "abcdefghijkl",
+                "operation": "remove",
+                "page": "hash:aabbccddeeff",
+                "require_review": True,
+            },
+        )
+        assert removed.value["status"] == "ready"
+        assert rest.requests[-1] == (
+            "POST",
+            "plans/abcdefghijkl/page-image",
+            {"operation": "remove", "page": "hash:aabbccddeeff", "require_review": True},
+        )
+        await adapter.aclose()
+
+    asyncio.run(exercise())
+
+
 @pytest.mark.parametrize("allowed", [False, True])
 def test_experiments_execution_is_advertised_only_when_authorized(allowed):
     class ExperimentsREST(_WorkflowREST):
@@ -3103,6 +3242,11 @@ def test_upload_bundles_final_contract_without_replaying_successful_finalization
         assert contract["upload_inventory"]["count"] == 1
         assert contract["upload_inventory"]["files"] == finalized_files
         assert contract["required_file_refs"] == ["hash:mnopqrstuvwx"]
+        assert "workflow_rules" not in contract
+        assert "guidance_requirements" not in contract
+        assert "file_usage_schema" in contract
+        assert "file_checklist" in contract
+        assert len(compact_json(contract).encode()) < 2600
 
 
 def test_context_enrichment_remains_cancellable():
@@ -3306,3 +3450,86 @@ def test_server_presents_matching_schemas_and_values_for_each_protocol(
             "pagination": None,
         }
     assert definitions == original_definitions
+
+
+def test_plan_mutations_use_extended_timeout_on_rest_requests():
+    from lagniappe_mcp.limits import PLAN_MUTATION_TIMEOUT_SECONDS
+    from lagniappe_mcp.rest import RESTClient
+
+    captured_requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_requests.append(request)
+        return httpx.Response(
+            200,
+            json={"ok": True},
+            headers={"Content-Type": "application/json"},
+        )
+
+    async def exercise_rest():
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        rest = RESTClient(
+            ConnectionConfig(normalize_site_url("https://example.com"), "api-secret"),
+            client=client,
+        )
+        try:
+            await rest.request_json("GET", "me")
+            await rest.request_json(
+                "POST",
+                "plans/abcdefghijkl/submit",
+                body={"contract_version": CONTRACT_VERSION_MAX},
+                timeout_seconds=PLAN_MUTATION_TIMEOUT_SECONDS,
+            )
+        finally:
+            await client.aclose()
+
+    asyncio.run(exercise_rest())
+    default_timeout = captured_requests[0].extensions.get("timeout")
+    assert default_timeout is None or default_timeout["read"] != PLAN_MUTATION_TIMEOUT_SECONDS
+    mutation_timeout = captured_requests[1].extensions.get("timeout")
+    assert isinstance(mutation_timeout, dict)
+    assert mutation_timeout["read"] == PLAN_MUTATION_TIMEOUT_SECONDS
+
+    recorded_timeouts: list[tuple[str, float | None]] = []
+
+    class _TimeoutTrackingREST(_WorkflowREST):
+        async def request_json(self, method, target, *, body=None, **kwargs):
+            recorded_timeouts.append((target, kwargs.get("timeout_seconds")))
+            if target.endswith("/uploads/finalize"):
+                return {
+                    **_plan(),
+                    "uploads_pending": False,
+                    "upload_batch_id": "batch-1234567890abcdef",
+                }, "finalize-req"
+            return await super().request_json(method, target, body=body, **kwargs)
+
+    async def exercise_adapter():
+        from lagniappe_mcp import terminal_files
+
+        rest = _TimeoutTrackingREST()
+        adapter = LagniappeAdapter(
+            ConnectionConfig(normalize_site_url("https://example.com"), "api-secret"),
+            rest=rest,
+        )
+        await adapter.initialize()
+        await adapter.execute(
+            "submit_plan",
+            {
+                "plan_id": "abcdefghijkl",
+                "contract_version": CONTRACT_VERSION_MAX,
+                "file_usage": [],
+                "proposal": {"summary": "Done", "confidence": 1.0, "actions": []},
+            },
+        )
+        await terminal_files.finalize_uploads(
+            adapter,
+            {
+                "plan_id": "abcdefghijkl",
+                "upload_batch_id": "batch-1234567890abcdef",
+            },
+        )
+
+    asyncio.run(exercise_adapter())
+    by_suffix = {target.rsplit("/", 1)[-1]: timeout for target, timeout in recorded_timeouts}
+    assert by_suffix["submit"] == PLAN_MUTATION_TIMEOUT_SECONDS
+    assert by_suffix["finalize"] == PLAN_MUTATION_TIMEOUT_SECONDS

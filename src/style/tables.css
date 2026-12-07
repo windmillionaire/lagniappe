@@ -207,45 +207,18 @@ tbody[data-editing="true"]
 
 /* @style form.table.form */
 tbody[data-editing="true"] td [data-editing="true"][lp-select] {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto;
-	align-items: center;
-	gap: 0.25rem;
+	display: block;
+	width: 0;
+	min-width: 100%;
 	height: 1.4em;
 	min-height: 0;
-	min-width: 6rem;
 	& > input[role="combobox"] {
-		grid-column: 1;
-		grid-row: 1;
-		padding-inline: 0;
+		overflow: hidden;
 		text-overflow: ellipsis;
-	}
-	& > [data-role="cell-select-clear"] {
-		grid-column: 2;
-		grid-row: 1;
-		display: inline-grid;
-		place-items: center;
-		padding: 0;
-		border: 0;
-		border-radius: var(--radius-xs);
-		background: transparent;
-		color: var(--color-base-medium);
+		caret-color: transparent;
 		cursor: pointer;
-		&:hover,
-		&:focus-visible {
-			color: var(--color-delete-default);
-		}
-		&[hidden] {
-			display: none;
-		}
 	}
 	& > .select-icon {
-		grid-column: 2;
-		grid-row: 1;
-		margin-right: 0;
-		z-index: auto;
-	}
-	&:has(> [data-role="cell-select-clear"]:not([hidden])) > .select-icon {
 		display: none;
 	}
 }
@@ -372,7 +345,6 @@ tbody[data-editing="true"] td [data-role="quick-edit-value"] {
 /* @style form.table.form */
 tbody[data-editing="true"] td [data-role="quick-edit-saved"] {
 	flex: none;
-	font-size: 0.8rem;
 }
 
 /* @style form.table.form */
@@ -548,6 +520,39 @@ tr[data-widget="TableVisibility"] {
 }
 
 /* @style table.default table.card table.embedded */
+table[lp-component] > tbody > :where(tr[lp-entity]) > :where(td[data-column]) {
+	max-width: 12rem;
+	padding: 0.875rem 0.75rem;
+	text-align: left;
+	font-weight: 500;
+}
+
+/* @style table.default table.card table.embedded */
+table[lp-component]
+	> tbody
+	> :where(tr[lp-entity])
+	> :where(td[data-compact="true"]) {
+	width: 9rem;
+	min-width: 8rem;
+	max-width: 11rem;
+	white-space: nowrap;
+}
+
+/* @style table.default table.card table.embedded */
+table[lp-component]
+	> tbody
+	> :where(tr[lp-entity])
+	> :where(td[data-column="delete"]) {
+	width: 1px;
+	max-width: none;
+	padding: 0.625rem 0.75rem;
+	text-align: right;
+	font-size: 1.125rem;
+	line-height: 1.75rem;
+	white-space: nowrap;
+}
+
+/* @style table.default table.card table.embedded */
 [data-column][hidden] {
 	display: none !important;
 }
@@ -604,6 +609,7 @@ tr[data-widget="TableVisibility"] {
 		}
 
 		& > tbody > tr[data-key] {
+			position: relative;
 			display: flex;
 			flex-direction: column;
 			padding: 0;
@@ -616,6 +622,10 @@ tr[data-widget="TableVisibility"] {
 			&[data-visible="false"] {
 				display: none;
 			}
+
+			&:has(> td[data-column="delete"]:not(:empty)) > td[data-column="name"] {
+				padding-inline-end: 2.75rem;
+			}
 		}
 
 		& > tbody > tr > td[data-column] {
@@ -627,11 +637,16 @@ tr[data-widget="TableVisibility"] {
 			max-width: 100%;
 			font-size: 0.875rem;
 
+			&[data-compact="true"] {
+				min-width: 0;
+				white-space: normal;
+			}
+
 			&[data-sort-value]:not([data-column="name"]) {
 				border-top: 1px solid var(--kind-light);
 			}
 
-			&:not([data-sort-value]) {
+			&:not([data-sort-value]):not([data-column="delete"]) {
 				display: none;
 			}
 
@@ -670,7 +685,25 @@ tr[data-widget="TableVisibility"] {
 		}
 
 		& > tbody > tr > td[data-column="delete"] {
-			display: none;
+			position: absolute;
+			inset-block-start: 0.375rem;
+			inset-inline-end: 0.5rem;
+			display: flex;
+			align-items: center;
+			width: auto;
+			min-width: 0;
+			max-width: none;
+			padding: 0;
+			border: 0;
+			background: transparent;
+
+			&:empty {
+				display: none;
+			}
+
+			&::before {
+				display: none;
+			}
 		}
 
 		&
@@ -823,5 +856,28 @@ tr[data-widget="TableVisibility"] {
 				color-mix(in oklab, var(--color-base-light) 70%, transparent),
 				var(--shadow-sticky-col);
 		}
+	}
+}
+
+/* @style table.thead.expandButton */
+.action-icon-button.table-expand-toggle {
+	display: none;
+	@media (min-width: 82rem) {
+		display: inline-grid;
+	}
+}
+
+/* @style table.thead.expandButton table.scrollWrapper */
+@media (min-width: 82rem) {
+	[data-role="table-scroll"][data-overflow-x="true"]
+		> table
+		> thead
+		> tr[data-role="column-header"]
+		> th[data-column="selector"]:has(> .table-expand-toggle) {
+		position: sticky;
+		right: 0;
+		z-index: 30;
+		box-shadow: inset 1px 0 0
+			color-mix(in oklab, var(--color-base-light) 45%, transparent);
 	}
 }

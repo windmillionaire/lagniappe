@@ -185,7 +185,7 @@ class IsOwner(DBProperty[bool, "User", object]):
     @property
     def value(self) -> bool:
         stored = bool(self._read_db_value())
-        if getattr(self.entity, "_testing", False):
+        if not stored or getattr(self.entity, "_testing", False):
             return stored
 
         email = str(self.entity.db.get("email") or "").strip().casefold()

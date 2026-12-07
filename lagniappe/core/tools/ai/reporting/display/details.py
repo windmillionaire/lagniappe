@@ -51,13 +51,23 @@ class ProposalDetailCollector:
         action_labels: Mapping[str, str],
         file_labels: Mapping[object, str],
         entity_label: Callable[[object], str | None],
+        *,
+        file_preview_url: Callable[[object], str | None] | None = None,
     ) -> None:
         self.action_labels = action_labels
         self.file_labels = file_labels
         self.entity_label = entity_label
+        self.file_preview_url = file_preview_url
         self.values = []
 
-    def add(self, label: str, value: object, *, preview: str | None = None) -> None:
+    def add(
+        self,
+        label: str,
+        value: object,
+        *,
+        preview: str | None = None,
+        alt: str | None = None,
+    ) -> None:
         if value:
             self.values.append(
                 {
@@ -68,6 +78,28 @@ class ProposalDetailCollector:
             )
             if preview:
                 self.values[-1]["preview"] = preview
+            if alt:
+                self.values[-1]["alt"] = alt
+
+    def image_preview(self, label: str, data: ActionData, *roots: str) -> None:
+        if self.file_preview_url is None:
+            return
+        raw_ref = None
+        for root in roots:
+            for key in (root, f"{root}_id", f"{root}_ref"):
+                value = data.get(key)
+                if value:
+                    raw_ref = value
+                    break
+            if raw_ref:
+                break
+        if not raw_ref:
+            return
+        url = self.file_preview_url(raw_ref)
+        if isinstance(url, str) and url.startswith("/assets/"):
+            resolved = self.resolve(self.first_value(data, *roots), "File")
+            alt = str(resolved) if resolved else "Proposed page image"
+            self.add(label, url, preview="image", alt=alt)
 
     def reference(self, label: str, data: ActionData, *roots: str) -> None:
         self.add_reference(label, self.first_value(data, *roots))

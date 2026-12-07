@@ -2802,3 +2802,46 @@ def test_run_py_version_set_updates_package_settings_and_release_file(
     assert "  Applies to: Lagniappe 1.25.0\n" in reporting_template.read_text()
     assert "  Effective date: July 26, 2026\n" in reporting_template.read_text()
     assert "VERSION set to 1.25.0" in capsys.readouterr().out
+
+
+def test_run_py_deploy_activates_repository_adc_before_deploying(monkeypatch):
+    events = []
+    deploy_module = types.ModuleType("runner.deploy")
+    deploy_module.deploy = lambda: events.append(("deploy",))
+    monkeypatch.setattr(run, "GCLOUD_CLI", "/usr/bin/gcloud")
+    monkeypatch.setattr(
+        run,
+        "activate_repository_gcloud",
+        lambda **kwargs: events.append(("activate", kwargs)) or True,
+    )
+    monkeypatch.setitem(sys.modules, "runner.deploy", deploy_module)
+
+    assert run.run_deploy_command([]) == 0
+    assert events == [
+        (
+            "activate",
+            {
+                "ensure_adc": True,
+                "allow_runtime_adc": False,
+                "allow_adc_login": False,
+            },
+        ),
+        ("deploy",),
+    ]
+
+
+def test_run_py_deploy_stops_when_adc_activation_fails(monkeypatch, capsys):
+    deploy_calls = []
+    deploy_module = types.ModuleType("runner.deploy")
+    deploy_module.deploy = lambda: deploy_calls.append("deploy")
+    monkeypatch.setattr(run, "GCLOUD_CLI", "/usr/bin/gcloud")
+    monkeypatch.setattr(
+        run,
+        "activate_repository_gcloud",
+        lambda **kwargs: (_ for _ in ()).throw(RuntimeError("ADC mismatch")),
+    )
+    monkeypatch.setitem(sys.modules, "runner.deploy", deploy_module)
+
+    assert run.run_deploy_command([]) == 1
+    assert deploy_calls == []
+    assert "Deployment stopped: ADC mismatch" in capsys.readouterr().out

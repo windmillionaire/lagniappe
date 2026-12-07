@@ -47,6 +47,7 @@ export class TableVisibilityState {
 	declare hiddenColumns: number[];
 	declare temporaryVisible: Set<number>;
 	declare activeFilterRefs: Set<string>;
+	declare activeSortRefs: Set<string>;
 	declare stylesheet: CSSStyleSheet | null;
 	declare initialized: boolean;
 
@@ -64,6 +65,7 @@ export class TableVisibilityState {
 		this.hiddenColumns = [];
 		this.temporaryVisible = new Set();
 		this.activeFilterRefs = new Set();
+		this.activeSortRefs = new Set();
 		this.stylesheet = null;
 		this.initialized = false;
 		this._toggle = this._toggle.bind(this);
@@ -122,9 +124,17 @@ export class TableVisibilityState {
 	isColumnAvailable(column: TableColumn): boolean {
 		if (!column.form_hash) return true;
 		if (column.default_form === true) return true;
-		if (this.activeFilterRefs.has(column.form_hash)) return true;
+		if (
+			this.activeFilterRefs.has(column.form_hash) ||
+			this.activeSortRefs.has(column.form_hash)
+		) {
+			return true;
+		}
 		return Boolean(
-			column.model_hashes?.some((hash) => this.activeFilterRefs.has(hash)),
+			column.model_hashes?.some(
+				(hash) =>
+					this.activeFilterRefs.has(hash) || this.activeSortRefs.has(hash),
+			),
 		);
 	}
 
@@ -145,30 +155,51 @@ export class TableVisibilityState {
 			});
 	}
 
-	setActiveFilterRefs(refs: Iterable<string>) {
+	_updateActiveRefs(
+		current: Set<string>,
+		refs: Iterable<string>,
+		assign: (next: Set<string>) => void,
+	) {
 		const next = new Set(refs);
 		if (
-			next.size === this.activeFilterRefs.size &&
-			[...next].every((ref) => this.activeFilterRefs.has(ref))
+			next.size === current.size &&
+			[...next].every((ref) => current.has(ref))
 		) {
 			return;
 		}
 		const previouslyAvailable = new Set(
 			this.availableColumns.map((column) => column.field),
 		);
-		this.activeFilterRefs = next;
+		assign(next);
+		let becameAvailable = false;
 		for (const column of this.columns) {
-			if (
-				previouslyAvailable.has(column.field) &&
-				!this.isColumnAvailable(column)
-			) {
+			const wasAvailable = previouslyAvailable.has(column.field);
+			const isAvailable = this.isColumnAvailable(column);
+			if (wasAvailable && !isAvailable) {
 				collapseEmbeddedTables(this.component.elt, column.field);
+			} else if (!wasAvailable && isAvailable) {
+				becameAvailable = true;
 			}
 		}
 		this.apply({ persist: false });
 		this.component.widgets.TableVisibility?.syncColumns?.();
 		this.component.widgets.MobileTableControls?.sync?.();
+		if (becameAvailable) {
+			void this.component.widgets.TableEditor?.refreshCheckboxes?.();
+		}
 		this.view.elt.dispatchEvent?.(new CustomEvent("table-columns-changed"));
+	}
+
+	setActiveFilterRefs(refs: Iterable<string>) {
+		this._updateActiveRefs(this.activeFilterRefs, refs, (next) => {
+			this.activeFilterRefs = next;
+		});
+	}
+
+	setActiveSortRefs(refs: Iterable<string>) {
+		this._updateActiveRefs(this.activeSortRefs, refs, (next) => {
+			this.activeSortRefs = next;
+		});
 	}
 
 	defaultHiddenColumns() {

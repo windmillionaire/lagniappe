@@ -31,6 +31,7 @@ TASK_LIMIT_SCHEMA = {
 def compact_task_list(
     page: Page, user: User, *, include_completed: object, limit: object = DEFAULT_TASK_LIMIT,
     cursor: object = None, view: object = None,
+    schemas: dict[str, list[dict[str, object]]] | None = None,
 ) -> dict[str, object]:
     """Page an authorized list without serializing task forms or submissions.
 
@@ -93,7 +94,8 @@ def compact_task_list(
 
     selected = tasks[offset : offset + limit]
     active, completed, errors = [], [], []
-    schemas = {}
+    if schemas is None:
+        schemas = {}
     tz = user_timezone(user)
     for task in selected:
         try:

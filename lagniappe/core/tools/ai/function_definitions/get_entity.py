@@ -54,8 +54,9 @@ GET_ENTITIES = types.FunctionDeclaration(
     name="get_entities",
     description=(
         "Load full details for one or more known entity hashes together, including "
-        "descriptions, dates, relationships and attached form schemas. Pass a one-item "
-        "array for one entity. Use view=edit for editable fields and Page document "
+        "descriptions, dates, relationships and attached form schemas (deduplicated "
+        "in top-level schemas keyed by form hash). Pass a one-item "
+        "array for one entity. Use view=edit for editable fields, answers, and Page document "
         "Markdown. Results follow input order, including repeats. Each position "
         "contains either an entity or an error. Reuse details already in search or page results."
     ),
@@ -94,16 +95,29 @@ def execute_get_entities(args: Mapping[str, object], user: User) -> Mapping[str,
         Entities.fetch(*roots, request=request)
 
     rows = {}
+    schemas: dict[str, list[dict[str, object]]] = {}
     for entity in entities:
         if entity.allowed(Action.VIEW, user):
             try:
-                rows[entity.key] = {"entity": _project_entity(entity, user, edit=view == "edit")}
+                rows[entity.key] = {
+                    "entity": _project_entity(
+                        entity,
+                        user,
+                        edit=view == "edit",
+                        schemas=schemas,
+                    )
+                }
             except Exception:
                 # A damaged record should neither hide its neighbors nor expose stored data.
                 rows[entity.key] = {"error": "Entity details could not be read"}
     # Position identifies unsuccessful inputs without exposing resolved storage keys
     # or distinguishing a missing entity from one the caller cannot view.
-    return {"results": [rows.get(key, {"error": "Entity unavailable"}) for key in keys]}
+    result: dict[str, object] = {
+        "results": [rows.get(key, {"error": "Entity unavailable"}) for key in keys]
+    }
+    if schemas:
+        result["schemas"] = schemas
+    return result
 
 
 def execute_get_entity(args: Mapping[str, object], user: User) -> Mapping[str, object]:
@@ -124,9 +138,37 @@ def execute_get_entity(args: Mapping[str, object], user: User) -> Mapping[str, o
     return _project_entity(entity, user, edit=args.get("view") == "edit")
 
 
-def _project_entity(entity: Entity, user: User, *, edit: bool) -> dict[str, object]:
+def hoist_entity_form_schema(
+    row: dict[str, object],
+    schemas: dict[str, list[dict[str, object]]],
+) -> dict[str, object]:
+    """Hoist attached Form.schema into ``schemas`` keyed by form hash."""
+    for key in ("Form", "form"):
+        form = row.get(key)
+        if not isinstance(form, dict):
+            continue
+        reference = form.get("hash")
+        schema = form.get("schema")
+        if isinstance(reference, str) and isinstance(schema, list):
+            schemas.setdefault(reference, schema)
+            row[key] = {k: v for k, v in form.items() if k != "schema"}
+    return row
+
+
+def _project_entity(
+    entity: Entity,
+    user: User,
+    *,
+    edit: bool,
+    schemas: dict[str, list[dict[str, object]]] | None = None,
+) -> dict[str, object]:
     _ensure_attached_form(entity)
-    return edit_entity(entity, user) if edit else entity.to_ai(user)
+    if edit:
+        return edit_entity(entity, user, schemas)
+    projected = entity.to_ai(user)
+    if schemas is not None:
+        return hoist_entity_form_schema(projected, schemas)
+    return projected
 
 
 def _relation_roots(entity: Entity) -> tuple[Fetch, list[Identifier]]:
@@ -156,6 +198,7 @@ def _ensure_attached_form(entity):
 
 def edit_entity(entity: Entity, user: User, schemas: dict[str, list[dict[str, object]]] | None = None) -> dict[str, object]:
     from copy import deepcopy
+    from lagniappe.core import mixins
     from ..references import hash_reference
     from lagniappe.core.tools.entity_patches import PATCH_FIELDS
     result = entity.to_ai(user)
@@ -163,6 +206,7 @@ def edit_entity(entity: Entity, user: User, schemas: dict[str, list[dict[str, ob
         result["description"] = entity.summary
     elif "description" in entity.properties:
         result["description"] = entity.description
+        result.pop(f"{entity.entity_kind}_description", None)
     result["revision"] = str(entity.modified)
     result["editable_fields"] = sorted(PATCH_FIELDS.get(entity.entity_kind, ())) if entity.allowed(Action.EDIT, user=user) and not (entity.entity_kind == "task" and entity.completed) else []
     if entity.entity_kind in {"page", "task"}:
@@ -173,8 +217,11 @@ def edit_entity(entity: Entity, user: User, schemas: dict[str, list[dict[str, ob
         result.update(document_edit_projection(
             page.properties.document.source_html, has_snapshot=bool(page.get_asset("snapshot")),
         ))
+        result["has_image"] = bool(page.get_asset("image"))
     form_owner = cast("Task | Page | ModelTask", entity)
+    has_visible_form_schema = False
     if entity.entity_kind in {"task", "page", "model"} and (form := form_owner.form) and form.allowed(Action.VIEW, user=user):
+        has_visible_form_schema = True
         if ai_key := form_owner.properties.form.ai_key:
             result.pop(ai_key, None)
         reference = hash_reference(form)
@@ -187,6 +234,22 @@ def edit_entity(entity: Entity, user: User, schemas: dict[str, list[dict[str, ob
         else:
             result.pop("schema", None)
             schemas[reference] = schema
+    elif entity.entity_kind == "task" and getattr(entity, "completed", False):
+        has_visible_form_schema = isinstance(result.get("Form"), dict) and "schema" in cast(dict[str, object], result["Form"])
+    if (
+        entity.entity_kind in {"page", "task"}
+        and has_visible_form_schema
+        and (submission_field := entity.properties.get("submission")) is not None
+    ):
+        entity_keys = {
+            p.ai_key
+            for p in entity.properties.implementing(mixins.AIMixin)
+            if p.ai_key is not None
+        }
+        for field in submission_field.fields.values():
+            ai_key = getattr(field, "ai_key", None)
+            if ai_key and ai_key not in entity_keys:
+                result.pop(ai_key, None)
     if entity.entity_kind == "project":
         result["model_tasks"] = [{"hash": hash_reference(model), "name": model.name, "order": model.order, "form": hash_reference(model.form) if model.form and model.form.allowed(Action.VIEW, user=user) else None} for model in cast("Project", entity).model_tasks if model.allowed(Action.VIEW, user=user)]
     return result

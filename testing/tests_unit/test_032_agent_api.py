@@ -1124,7 +1124,7 @@ def test_external_plan_contract_is_permission_and_file_scoped(monkeypatch):
     assert contract["timezone"] == "UTC"
     assert contract["personal_page"]["hash"] == "hash:personalpage"
     assert contract["submission_format"]["body"] == {"contract_version": external_api.CONTRACT_VERSION, "proposal": {}, "file_usage": []}
-    assert contract["file_usage_schema"]["items"]["properties"]["usage"]["enum"] == ["evidence", "organize"]
+    assert contract["file_usage_schema"]["items"]["properties"]["usage"]["enum"] == ["evidence", "organize", "page_image"]
     rules = "\n".join(contract["workflow_rules"])
     assert "exactly one {file, usage} entry per uploaded file" in rules
     assert "Every organize file needs an attachment" in rules
@@ -2605,4 +2605,210 @@ def test_validate_external_proposal_validates_create_task_and_page_submission_fi
     with pytest.raises(exceptions.AIException, match="no form is attached"):
         external_validation.validate_external_proposal(
             formless_proposal, report, actor, file_usage=[]
+        )
+
+
+@pytest.mark.unit
+def test_external_page_image_validation_stamps_and_strips_review_metadata(monkeypatch):
+    from io import BytesIO
+    from PIL import Image
+    from lagniappe.core.definitions.file_consumers import MIB
+    from lagniappe.core.entities import Entities
+
+    _patch_fake_keys(monkeypatch)
+    actor = _test_user("page-image-api-owner")
+
+    buf = BytesIO()
+    Image.new("RGB", (4, 4), color=(180, 30, 90)).save(buf, format="WEBP")
+    webp_bytes = buf.getvalue()
+
+    page_with_image = Entities.PAGE(FakeKey("img-page-1"))
+    page_with_image.kind = "page"
+    page_with_image.db["hash"] = "imgpage00001"
+    page_with_image.name = "Existing Photo Page"
+    page_with_image.db["assets"] = json.dumps(
+        {
+            "image": {
+                "type": "image",
+                "path": "imgpage00001_image-old.jpg",
+                "visibility": "private",
+            }
+        }
+    )
+    page_with_image.allowed = lambda action, user=None: True  # type: ignore[method-assign]
+
+    readonly_page = Entities.PAGE(FakeKey("img-page-2"))
+    readonly_page.kind = "page"
+    readonly_page.db["hash"] = "imgpage00002"
+    readonly_page.name = "Readonly"
+    readonly_page.allowed = lambda action, user=None: action is Action.VIEW  # type: ignore[method-assign]
+
+    def _real_upload(key_name, file_hash, filename, mimetype, size):
+        f = Entities.FILE(FakeKey(key_name))
+        f.kind = "file"
+        f.db["hash"] = file_hash
+        f.name = filename.rsplit(".", 1)[0]
+        f.filename = filename
+        f.mimetype = mimetype
+        f.db["assets"] = json.dumps(
+            {
+                "file": {
+                    "type": "file",
+                    "path": filename,
+                    "visibility": "private",
+                    "size": size,
+                }
+            }
+        )
+        return f
+
+    good_upload = _real_upload(
+        "img-file-1", "imgfile00001", "cover.webp", "image/webp", len(webp_bytes)
+    )
+    svg_upload = _real_upload("img-file-2", "imgfile00002", "xss.svg", "image/svg+xml", 64)
+    huge_upload = _real_upload(
+        "img-file-3", "imgfile00003", "huge.png", "image/png", 10 * MIB + 1
+    )
+
+    content_by_path = {
+        "cover.webp": webp_bytes,
+        "xss.svg": b"<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>",
+        "huge.png": webp_bytes,
+    }
+    monkeypatch.setattr(
+        database_assets,
+        "download_file",
+        lambda path, visibility: content_by_path[path],
+    )
+
+    entities = {
+        entity.urlsafe_key: entity
+        for entity in (page_with_image, readonly_page, good_upload, svg_upload, huge_upload)
+    }
+    monkeypatch.setattr(
+        external_validation.Entities,
+        "fetch",
+        lambda *ids, request=None: [entities[key] for key in ids if key in entities],
+    )
+    monkeypatch.setattr(
+        external_validation.Entities,
+        "fetch_one",
+        _fetch_one_from(entities),
+    )
+    monkeypatch.setattr(
+        external_validation.cache,
+        "get_details_by_hash",
+        lambda hashes: {
+            entity.hash: {
+                "id": entity.urlsafe_key,
+                "name": entity.name,
+                "kind": entity.entity_kind,
+            }
+            for entity in entities.values()
+            if entity.hash in hashes
+        },
+    )
+    monkeypatch.setattr(external_plans.Entities, "save", lambda *items: None)
+
+    assert external_api.CONTRACT_VERSION == 11
+    report = external_api.create_plan(actor, instructions="Set page cover image.")
+    report.input_files = [good_upload]
+    proposal = {
+        "summary": "Set the cover photo on Existing Photo Page.",
+        "confidence": 0.95,
+        "actions": [
+            {
+                "id": "set-cover",
+                "type": "set_page_image",
+                "data": {
+                    "page": f"hash:{page_with_image.hash}",
+                    "file": f"hash:{good_upload.hash}",
+                },
+            }
+        ],
+    }
+    usage = [{"file": f"hash:{good_upload.hash}", "usage": "page_image"}]
+    submitted = external_api.submit_plan(
+        report,
+        actor,
+        proposal,
+        contract_version=external_api.CONTRACT_VERSION,
+        file_usage=usage,
+    )
+    # Stored proposal carries server-stamped _page_image review annotation.
+    stored_action = submitted.proposal["actions"][0]
+    assert stored_action["_page_image"] == {
+        "replaces_existing": True,
+        "content_type": "image/webp",
+    }
+    # Public projection strips server-only _page_image annotation.
+    public_proposal = external_api.public_plan_proposal(submitted, actor)
+    assert "_page_image" not in public_proposal["actions"][0]
+
+    # Non-editable target Page is rejected at submit time.
+    readonly_proposal = {
+        "summary": "Set cover on read-only page.",
+        "confidence": 0.9,
+        "actions": [
+            {
+                "id": "set-ro",
+                "type": "set_page_image",
+                "data": {
+                    "page": f"hash:{readonly_page.hash}",
+                    "file": f"hash:{good_upload.hash}",
+                },
+            }
+        ],
+    }
+    with pytest.raises(exceptions.AIException, match="editable Page"):
+        external_validation.validate_external_proposal(
+            readonly_proposal, report, actor, file_usage=usage
+        )
+
+    # SVG upload is rejected by Pillow raster verification at submit time.
+    report.input_files = [svg_upload]
+    svg_proposal = {
+        "summary": "Set SVG as page image.",
+        "confidence": 0.9,
+        "actions": [
+            {
+                "id": "set-svg",
+                "type": "set_page_image",
+                "data": {
+                    "page": f"hash:{page_with_image.hash}",
+                    "file": f"hash:{svg_upload.hash}",
+                },
+            }
+        ],
+    }
+    with pytest.raises(exceptions.AIException, match="JPEG, PNG, GIF, or WebP"):
+        external_validation.validate_external_proposal(
+            svg_proposal,
+            report,
+            actor,
+            file_usage=[{"file": f"hash:{svg_upload.hash}", "usage": "page_image"}],
+        )
+
+    # >10 MiB upload is rejected by FileConsumer.PAGE_IMAGE before downloading.
+    report.input_files = [huge_upload]
+    huge_proposal = {
+        "summary": "Set oversized file as page image.",
+        "confidence": 0.9,
+        "actions": [
+            {
+                "id": "set-huge",
+                "type": "set_page_image",
+                "data": {
+                    "page": f"hash:{page_with_image.hash}",
+                    "file": f"hash:{huge_upload.hash}",
+                },
+            }
+        ],
+    }
+    with pytest.raises(exceptions.AIException, match="too large for page image"):
+        external_validation.validate_external_proposal(
+            huge_proposal,
+            report,
+            actor,
+            file_usage=[{"file": f"hash:{huge_upload.hash}", "usage": "page_image"}],
         )

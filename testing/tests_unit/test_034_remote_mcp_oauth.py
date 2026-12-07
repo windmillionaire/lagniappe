@@ -15,8 +15,6 @@ import pytest
 from config.remote_mcp import (
     ACCESS_SECONDS,
     CODE_SECONDS,
-    REFRESH_RACE_GRACE_SECONDS,
-    REFRESH_RACE_MAX_MINTS,
     REFRESH_SECONDS,
     CLIENT_ID,
     REDIRECT_URI,
@@ -130,9 +128,9 @@ def oauth(monkeypatch):
     )
 
 
-def _code(oauth):
-    pending = auth.begin_authorization(oauth.request)
-    target, response = auth.consent(pending, oauth.actor, allow=True)
+def _code(oauth, *, now=None):
+    pending = auth.begin_authorization(oauth.request, now=now)
+    target, response = auth.consent(pending, oauth.actor, allow=True, now=now)
     assert target == oauth.config["redirect_uri"]
     assert response["state"] == "opaque-state"
     assert response["iss"] == oauth.config["issuer"]
@@ -265,7 +263,8 @@ def test_authorization_without_scopes_preserves_consent_and_token_lifecycle(
         "refresh_token": token["refresh_token"],
     })
     assert "scope" not in refreshed
-    assert refreshed["refresh_token"] != token["refresh_token"]
+    assert refreshed["refresh_token"] == token["refresh_token"]
+    assert refreshed["access_token"] != token["access_token"]
     assert auth.authenticate_access(refreshed["access_token"])[0] is oauth.actor
 
 
@@ -308,7 +307,7 @@ def test_consent_deny_and_pending_replay_do_not_issue_tokens(oauth):
         auth.consent(pending, oauth.actor, allow=True, now=NOW + timedelta(hours=1))
 
 
-def test_code_is_single_use_and_refresh_replay_revokes_the_family(oauth):
+def test_code_is_single_use_and_refresh_token_stays_reusable_until_revoked(oauth):
     parameters = _code(oauth)
 
     def redeem():
@@ -323,101 +322,104 @@ def test_code_is_single_use_and_refresh_replay_revokes_the_family(oauth):
     first = next(result for result in results if result)
     assert first["expires_in"] == ACCESS_SECONDS
     second = auth.exchange_token(_refresh(oauth, first["refresh_token"]), now=NOW)
-    assert first["refresh_token"] != second["refresh_token"]
+    assert second["refresh_token"] == first["refresh_token"]
+    assert second["access_token"] != first["access_token"]
     assert auth.authenticate_access(first["access_token"], now=NOW)[0] is oauth.actor
     assert auth.authenticate_access(second["access_token"], now=NOW)[0] is oauth.actor
-    # Replay past the concurrent-refresh grace window revokes the entire family.
-    after_grace = NOW + timedelta(seconds=REFRESH_RACE_GRACE_SECONDS)
+
+    # Reusing the same refresh token hours later (e.g., a second terminal waking up
+    # after the first terminal refreshed) mints a fresh access token without revoking.
+    later = NOW + timedelta(hours=10)
+    third = auth.exchange_token(_refresh(oauth, first["refresh_token"]), now=later)
+    assert third["refresh_token"] == first["refresh_token"]
+    assert third["access_token"] not in {first["access_token"], second["access_token"]}
+    assert auth.authenticate_access(third["access_token"], now=later)[0] is oauth.actor
+    with pytest.raises(auth.OAuthError):
+        auth.authenticate_access(first["access_token"], now=later)
+
+    # Pre-existing refresh records marked used before rotation removal still work
+    # while their grant family remains live.
+    refresh_row = oauth.rows[auth._name(first["refresh_token"], "r")]
+    refresh_row["used"] = True
+    fourth = auth.exchange_token(
+        _refresh(oauth, first["refresh_token"]),
+        now=later + timedelta(hours=1),
+    )
+    assert fourth["refresh_token"] == first["refresh_token"]
+    assert auth.authenticate_access(
+        fourth["access_token"], now=later + timedelta(hours=1)
+    )[0] is oauth.actor
+
+    # Revoking the grant immediately invalidates the refresh token and all live access tokens.
+    auth.revoke_token(first["refresh_token"], oauth.config["client_id"])
     with pytest.raises(auth.OAuthError):
         auth.exchange_token(
             _refresh(oauth, first["refresh_token"]),
-            now=after_grace,
+            now=later + timedelta(hours=2),
         )
-    for value in (first, second):
+    for value in (third, fourth):
         with pytest.raises(auth.OAuthError):
-            auth.authenticate_access(value["access_token"], now=after_grace)
+            auth.authenticate_access(
+                value["access_token"], now=later + timedelta(hours=2)
+            )
     persisted = repr(oauth.rows)
     for secret in (
         parameters["code"],
         parameters["code_verifier"],
         first["access_token"],
         first["refresh_token"],
-        second["refresh_token"],
+        second["access_token"],
+        third["access_token"],
+        fourth["access_token"],
     ):
         assert secret not in persisted
 
 
-def test_concurrent_refresh_burst_succeeds_without_revoking_and_bounds_reuse(oauth):
+def test_concurrent_multi_terminal_refreshes_succeed_and_reconnect_replaces_family(oauth):
     first = auth.exchange_token(_code(oauth), now=NOW)
-    refresh_at = NOW + timedelta(minutes=30)
+    refresh_at = NOW + timedelta(hours=9)
 
-    def race_refresh():
+    def concurrent_refresh():
         return auth.exchange_token(
             _refresh(oauth, first["refresh_token"]),
             now=refresh_at,
         )
 
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        burst = list(pool.map(lambda _: race_refresh(), range(3)))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        burst = list(pool.map(lambda _: concurrent_refresh(), range(4)))
 
-    assert len({entry["access_token"] for entry in burst}) == 3
-    assert len({entry["refresh_token"] for entry in burst}) == 3
+    assert len({entry["access_token"] for entry in burst}) == 4
+    assert {entry["refresh_token"] for entry in burst} == {first["refresh_token"]}
     for entry in burst:
         assert auth.authenticate_access(entry["access_token"], now=refresh_at)[0] is oauth.actor
 
-    # Any sibling refresh token returned by the racing burst cleanly rotates to generation 3.
-    third_at = refresh_at + timedelta(minutes=30)
-    third = auth.exchange_token(_refresh(oauth, burst[-1]["refresh_token"]), now=third_at)
-    assert auth.authenticate_access(third["access_token"], now=third_at)[0] is oauth.actor
+    # A staggered refresh well after the burst also succeeds on the same refresh token.
+    staggered_at = refresh_at + timedelta(hours=4)
+    staggered = auth.exchange_token(
+        _refresh(oauth, first["refresh_token"]),
+        now=staggered_at,
+    )
+    assert staggered["refresh_token"] == first["refresh_token"]
+    assert auth.authenticate_access(staggered["access_token"], now=staggered_at)[0] is oauth.actor
 
-    # Replaying an older generation (gen 1 when grant is gen 3) revokes immediately,
-    # even within the grace window of the latest rotation.
+    # Re-authorizing creates a new grant family and rejects the previous refresh and access tokens.
+    reconnect_at = staggered_at + timedelta(minutes=1)
+    replacement = auth.exchange_token(_code(oauth, now=reconnect_at), now=reconnect_at)
+    assert replacement["refresh_token"] != first["refresh_token"]
     with pytest.raises(auth.OAuthError):
         auth.exchange_token(
             _refresh(oauth, first["refresh_token"]),
-            now=third_at + timedelta(seconds=1),
-        )
-    with pytest.raises(auth.OAuthError):
-        auth.authenticate_access(third["access_token"], now=third_at + timedelta(seconds=1))
-
-    # Reusing a stale sibling gen-2 refresh token past the grace window also revokes the family.
-    fresh = auth.exchange_token(_code(oauth), now=NOW)
-    t0 = NOW + timedelta(minutes=2)
-    gen2_a = auth.exchange_token(_refresh(oauth, fresh["refresh_token"]), now=t0)
-    gen2_b = auth.exchange_token(
-        _refresh(oauth, fresh["refresh_token"]),
-        now=t0 + timedelta(seconds=2),
-    )
-    t1 = t0 + timedelta(minutes=5)
-    gen3 = auth.exchange_token(_refresh(oauth, gen2_a["refresh_token"]), now=t1)
-    assert auth.authenticate_access(gen3["access_token"], now=t1)[0] is oauth.actor
-    with pytest.raises(auth.OAuthError):
-        auth.exchange_token(
-            _refresh(oauth, gen2_b["refresh_token"]),
-            now=t1 + timedelta(seconds=REFRESH_RACE_GRACE_SECONDS),
+            now=staggered_at + timedelta(minutes=2),
         )
     with pytest.raises(auth.OAuthError):
         auth.authenticate_access(
-            gen3["access_token"],
-            now=t1 + timedelta(seconds=REFRESH_RACE_GRACE_SECONDS),
+            staggered["access_token"],
+            now=staggered_at + timedelta(minutes=2),
         )
-
-    # Exceeding the concurrent-refresh burst cap revokes the grant family.
-    capped = auth.exchange_token(_code(oauth), now=NOW)
-    cap_time = NOW + timedelta(minutes=6)
-    latest = auth.exchange_token(_refresh(oauth, capped["refresh_token"]), now=cap_time)
-    for _ in range(REFRESH_RACE_MAX_MINTS):
-        latest = auth.exchange_token(
-            _refresh(oauth, capped["refresh_token"]),
-            now=cap_time + timedelta(seconds=1),
-        )
-    with pytest.raises(auth.OAuthError):
-        auth.exchange_token(
-            _refresh(oauth, capped["refresh_token"]),
-            now=cap_time + timedelta(seconds=2),
-        )
-    with pytest.raises(auth.OAuthError):
-        auth.authenticate_access(latest["access_token"], now=cap_time + timedelta(seconds=2))
+    assert auth.authenticate_access(
+        replacement["access_token"],
+        now=staggered_at + timedelta(minutes=2),
+    )[0] is oauth.actor
 
 
 def test_token_exchange_rejects_wrong_binding_expiry_and_scope_expansion(oauth, monkeypatch):
@@ -464,6 +466,11 @@ def test_token_exchange_rejects_wrong_binding_expiry_and_scope_expansion(oauth, 
         refreshed_without_resource["access_token"],
         now=NOW + timedelta(days=29, minutes=3),
     )[0] is oauth.actor
+    near_expiry = auth.exchange_token(
+        _refresh(oauth, tokens["refresh_token"]),
+        now=NOW + timedelta(days=29, hours=23),
+    )
+    assert near_expiry["expires_in"] == 3600
     with pytest.raises(auth.OAuthError):
         auth.exchange_token(
             _refresh(oauth, refreshed_without_resource["refresh_token"]),

@@ -285,6 +285,7 @@ class MessageProperties(StandardProperties):
     body: message_properties.Body
     hidden_for: message_properties.HiddenFor
     operation_id: message_properties.OperationID
+    link: message_properties.Link
 
 
 class ModelTaskProperties(StandardProperties):

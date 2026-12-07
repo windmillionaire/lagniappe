@@ -1709,3 +1709,113 @@ def test_csv_import_uses_saved_separator_for_multiple_choices(get_schema):
     page.import_submission({"select-ab12": ["Red|Blue"]}, IngressMutationPlanner(ingress))
 
     assert page.submission["select-ab12"] == ["red", "blue"]
+
+
+@pytest.mark.unit
+def test_importer_allows_unmapped_or_blank_external_url_field(monkeypatch):
+    category = TestEntities.get("CATEGORY", {"hash": "movies_cat", "name": "Movies"})
+    form = TestEntities.get("FORM", {"hash": "movies_form", "name": "Movies Form"})
+    form.form_type = "page"
+    form.schema = [
+        {"id": "name", "title": "Title", "type": "input", "input": "text"},
+        {"id": "input-year", "title": "Year", "type": "input", "input": "number"},
+        {"id": "link-trailer", "title": "Trailer", "type": "link", "location": "out"},
+    ]
+
+    created_pages = []
+
+    def create_page(data):
+        page = TestEntities.get(
+            "PAGE",
+            {"hash": f"movie_page_{len(created_pages)}", "name": data.get("name", "")},
+        )
+        page.form = data["form"]
+        page.model = data["model"]
+        created_pages.append(page)
+        return page
+
+    monkeypatch.setattr(
+        ingress_service.IngressMutationPlanner,
+        "Entities",
+        SimpleNamespace(PAGE=SimpleNamespace(create=create_page)),
+    )
+    monkeypatch.setattr(
+        "lagniappe.core.properties.form_links.external.get_link_attributes",
+        lambda _url: {"name": "Movie Trailer"},
+    )
+
+    unmapped_field_map = {"name": ["title"], "input-year": ["year"]}
+    unmapped_ingress = SimpleNamespace(
+        form=form,
+        parent=category,
+        properties=SimpleNamespace(
+            process_csv=SimpleNamespace(
+                columns={
+                    "title": {"label": "Title"},
+                    "year": {"label": "Year"},
+                }
+            ),
+            choose_type=SimpleNamespace(entity_type="page"),
+            choose_form=SimpleNamespace(separator=","),
+            assign_columns=SimpleNamespace(field_map=unmapped_field_map, column_map={}),
+            verify_import=SimpleNamespace(
+                field_map=unmapped_field_map,
+                column_map={},
+                fuzzy_page=False,
+                fuzzy_match=lambda _field_id: False,
+            ),
+        ),
+    )
+
+    unmapped_plan = ingress_service.IngressMutationPlanner(
+        unmapped_ingress, row_index=0
+    ).plan({"title": "Murder Party", "year": "2007"})
+
+    assert unmapped_plan.entities == (created_pages[0],)
+    assert not unmapped_plan.result.get("errors")
+    assert created_pages[0].name == "Murder Party"
+    assert json.loads(created_pages[0].db["submission"]) == {
+        "name": "Murder Party",
+        "input-year": 2007.0,
+    }
+
+    mapped_field_map = {
+        "name": ["title"],
+        "input-year": ["year"],
+        "link-trailer": ["trailer"],
+    }
+    mapped_ingress = SimpleNamespace(
+        form=form,
+        parent=category,
+        properties=SimpleNamespace(
+            process_csv=SimpleNamespace(
+                columns={
+                    "title": {"label": "Title"},
+                    "year": {"label": "Year"},
+                    "trailer": {"label": "Trailer"},
+                }
+            ),
+            choose_type=SimpleNamespace(entity_type="page"),
+            choose_form=SimpleNamespace(separator=","),
+            assign_columns=SimpleNamespace(field_map=mapped_field_map, column_map={}),
+            verify_import=SimpleNamespace(
+                field_map=mapped_field_map,
+                column_map={},
+                fuzzy_page=False,
+                fuzzy_match=lambda _field_id: False,
+            ),
+        ),
+    )
+
+    blank_url_plan = ingress_service.IngressMutationPlanner(
+        mapped_ingress, row_index=1
+    ).plan({"title": "Lake Mungo", "year": "2008", "trailer": "   "})
+    assert not blank_url_plan.result.get("errors")
+    assert "link-trailer" not in json.loads(created_pages[1].db["submission"])
+
+    invalid_url_plan = ingress_service.IngressMutationPlanner(
+        mapped_ingress, row_index=2
+    ).plan({"title": "Bad Link Movie", "year": "2009", "trailer": "not-a-url"})
+    assert invalid_url_plan.result["errors"] == [
+        "Invalid URL value 'not-a-url' in column '(Trailer)'"
+    ]

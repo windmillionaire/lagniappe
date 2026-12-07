@@ -340,8 +340,23 @@ test("test_message_composer_prefills_peer_and_reuses_operation_on_submit", async
 				createIcon: () => ({ outerHTML: "" }),
 			},
 			"../../src/script/shared/index.ts": {
-				ENDPOINTS: { messages: { send: "/l/messages" } },
+				ENDPOINTS: {
+					messages: {
+						send: "/l/messages",
+						checkLink: "/l/messages/check-link",
+					},
+				},
 				Modal: class {},
+				QueryLifecycle: class {
+					begin(key) {
+						return { key, signal: null };
+					}
+					isCurrent() {
+						return true;
+					}
+					invalidate() {}
+					destroy() {}
+				},
 				request: {
 					async post(endpoint, data) {
 						posts.push([
@@ -1240,8 +1255,23 @@ test("test_message_composer_reopen_passes_trigger_and_notifications_avoids_dupli
 				createIcon: () => ({ outerHTML: "" }),
 			},
 			"../../src/script/shared/index.ts": {
-				ENDPOINTS: { messages: { send: "/l/messages" } },
+				ENDPOINTS: {
+					messages: {
+						send: "/l/messages",
+						checkLink: "/l/messages/check-link",
+					},
+				},
 				Modal,
+				QueryLifecycle: class {
+					begin(key) {
+						return { key, signal: null };
+					}
+					isCurrent() {
+						return true;
+					}
+					invalidate() {}
+					destroy() {}
+				},
 				request: { post: async () => ({ ok: true }) },
 			},
 			"../../src/script/elements/combobox/index.ts": {
@@ -1348,4 +1378,425 @@ test("test_open_unread_conversation_boosts_message_polling", async (t) => {
 	assert.equal(boosts.length, 1);
 	assert.equal(boosts[0].id, "view:channel:messages");
 	assert.equal(boosts[0].options.pollAfterMs, 2000);
+});
+
+test("test_capture_current_page_link_captures_open_task_active_tab_and_hides_unshareable_routes", async (t) => {
+	const { window } = createBrowser(t, {
+		url: "https://example.test/pages/page-1",
+	});
+	const { Modal } = await import("../../src/script/shared/modal.ts");
+	const { QueryLifecycle } = await import(
+		"../../src/script/shared/queryLifecycle.ts"
+	);
+	const { captureCurrentPageLink } = await esmock.strict(
+		"../../src/script/elements/messageComposer.ts",
+		{
+			"../../src/script/generated/styles.mjs": {
+				STYLES: {
+					modal: { wrapper: "", content: "", header: "", actions: "" },
+					button: { close: "", submit: "" },
+					checkbox: { container: "", default: "", icon: "", label: "" },
+					input: "",
+					textarea: "",
+				},
+			},
+			"../../src/script/shared/icons.ts": {
+				createIcon: () => ({ outerHTML: "" }),
+			},
+			"../../src/script/shared/index.ts": {
+				ENDPOINTS: {
+					messages: {
+						send: "/l/messages",
+						checkLink: "/l/messages/check-link",
+					},
+				},
+				Modal,
+				QueryLifecycle,
+				request: {
+					get: async () => ({ ok: true }),
+					post: async () => ({ ok: true }),
+				},
+			},
+			"../../src/script/elements/combobox/index.ts": { FacetsBox: class {} },
+		},
+	);
+
+	// 1. Page view with Document tab visible -> /pages/page-1?tab=document.
+	document.body.innerHTML = `
+		<main lp-view data-kind="page" data-key="page-1">
+			<div id="tabs">
+				<div id="info" lp-component data-tab="true" data-visible="false"></div>
+				<div id="document" lp-component data-tab="true" data-visible="true"></div>
+				<div id="tasks" lp-component data-tab="true" data-visible="false">
+					<ul>
+						<li lp-component data-kind="task" data-key="task-9" data-open="true"></li>
+					</ul>
+				</div>
+			</div>
+		</main>
+	`;
+	const view = { elt: document.querySelector("[lp-view]") };
+	assert.equal(captureCurrentPageLink(view), "/pages/page-1?tab=document");
+
+	// 2. Tasks tab visible with open task -> /tasks/task-9.
+	document.getElementById("document").dataset.visible = "false";
+	document.getElementById("tasks").dataset.visible = "true";
+	assert.equal(captureCurrentPageLink(view), "/tasks/task-9");
+
+	// 3. Tasks tab visible with no open task -> /pages/page-1?tab=tasks.
+	document.querySelector("li[data-kind='task']").dataset.open = "false";
+	assert.equal(captureCurrentPageLink(view), "/pages/page-1?tab=tasks");
+
+	// 4. Navigated via /tasks/task-9 then switched to Document tab -> /pages/page-1?tab=document.
+	window.history.replaceState({}, "", "/tasks/task-9");
+	document.getElementById("tasks").dataset.visible = "false";
+	document.getElementById("document").dataset.visible = "true";
+	assert.equal(captureCurrentPageLink(view), "/pages/page-1?tab=document");
+
+	// 5. Project view on desktop: #tabs active tab wins over sidebar #model-tasks.
+	window.history.replaceState(
+		{},
+		"",
+		"/projects/proj-1?model=m-1&completed=false",
+	);
+	document.body.innerHTML = `
+		<main lp-view data-kind="project" data-key="proj-1">
+			<div id="model-tasks" lp-component data-tab="true" data-visible="true"></div>
+			<div id="tabs">
+				<div id="tasks" lp-component data-tab="true" data-visible="true"></div>
+			</div>
+		</main>
+	`;
+	assert.equal(
+		captureCurrentPageLink({ elt: document.querySelector("[lp-view]") }),
+		"/projects/proj-1?model=m-1&completed=false&tab=tasks",
+	);
+
+	// 6. Unshareable & creator-only routes return null so the checkbox stays hidden.
+	for (const hiddenPath of [
+		"/messages",
+		"/messages/",
+		"/tools/reports/report-1",
+		"/automations/auto-1",
+		"/tools/api-plan/plan-1",
+		"/users/login",
+		"/offline",
+		"/l/search-page",
+	]) {
+		window.history.replaceState({}, "", hiddenPath);
+		assert.equal(
+			captureCurrentPageLink({ elt: document.body }),
+			null,
+			`expected ${hiddenPath} to hide page-link checkbox`,
+		);
+	}
+});
+
+test("test_message_composer_page_link_checkbox_preflight_blocks_denied_and_sends_allowed_link", async (t) => {
+	const { window } = createBrowser(t, {
+		url: "https://example.test/pages/page-1",
+	});
+	document.body.innerHTML = `
+		<main lp-view data-kind="page" data-key="page-1">
+			<div id="tabs">
+				<div id="document" lp-component data-tab="true" data-visible="true"></div>
+			</div>
+		</main>
+	`;
+	const { Modal } = await import("../../src/script/shared/modal.ts");
+	const { QueryLifecycle } = await import(
+		"../../src/script/shared/queryLifecycle.ts"
+	);
+	const checkCalls = [];
+	const postPayloads = [];
+	class StubFacetsBox {
+		constructor(input) {
+			this.input = input;
+			this.selectedOptions = [];
+		}
+		init() {}
+		clear() {
+			this.selectedOptions = [];
+		}
+		addOption(option) {
+			this.selectedOptions = [option];
+		}
+		select(option) {
+			this.selectedOptions = option ? [option] : [];
+			this.input.dispatchEvent(
+				new CustomEvent("updated", {
+					detail: { options: option ? { [option.id]: option } : {} },
+				}),
+			);
+		}
+		destroy() {}
+	}
+	const { MessageComposer } = await esmock.strict(
+		"../../src/script/elements/messageComposer.ts",
+		{
+			"../../src/script/generated/styles.mjs": {
+				STYLES: {
+					modal: { wrapper: "", content: "", header: "", actions: "" },
+					button: { close: "", submit: "" },
+					checkbox: { container: "", default: "", icon: "", label: "" },
+					input: "",
+					textarea: "",
+				},
+			},
+			"../../src/script/shared/icons.ts": {
+				createIcon: () => {
+					const span = document.createElement("span");
+					return span;
+				},
+			},
+			"../../src/script/shared/index.ts": {
+				ENDPOINTS: {
+					messages: {
+						send: "/l/messages",
+						checkLink: "/l/messages/check-link",
+					},
+				},
+				Modal,
+				QueryLifecycle,
+				request: {
+					async get(endpoint, params) {
+						checkCalls.push([endpoint, params]);
+						if (params.recipient === "user-denied") {
+							return {
+								ok: true,
+								allowed: false,
+								error: "Bob does not have permission to view this page.",
+							};
+						}
+						return {
+							ok: true,
+							allowed: true,
+							link: {
+								path: params.url,
+								label: "Field Notes · Document",
+								kind: "page",
+							},
+						};
+					},
+					async post(endpoint, data) {
+						postPayloads.push({
+							endpoint,
+							recipient: data.get("recipient"),
+							body: data.get("body"),
+							link_url: data.get("link_url"),
+						});
+						return { ok: true, created: true };
+					},
+				},
+			},
+			"../../src/script/elements/combobox/index.ts": {
+				FacetsBox: StubFacetsBox,
+			},
+		},
+	);
+
+	const view = {
+		elt: document.querySelector("[lp-view]"),
+		operationId: () => "op-link-flow",
+	};
+	const composer = new MessageComposer(view).init();
+
+	// Default open (e.g. from /messages) hides checkbox.
+	await composer.open(null, null);
+	assert.equal(
+		composer.form.querySelector("[data-role='include-page-link']"),
+		null,
+	);
+	await composer.close();
+
+	// Creator-only route hides checkbox even when includePageLinkOption is true.
+	window.history.replaceState({}, "", "/tools/reports/report-1");
+	await composer.open(null, null, { includePageLinkOption: true });
+	assert.equal(
+		composer.form.querySelector("[data-role='include-page-link']"),
+		null,
+	);
+	await composer.close();
+
+	// Shareable route with includePageLinkOption shows checkbox.
+	window.history.replaceState({}, "", "/pages/page-1");
+	await composer.open(null, null, { includePageLinkOption: true });
+	const checkbox = composer.form.querySelector(
+		"[data-role='include-page-link']",
+	);
+	const preview = composer.form.querySelector(
+		"[data-role='message-link-preview']",
+	);
+	const linkError = composer.form.querySelector(
+		"[data-role='message-link-error']",
+	);
+	assert.ok(checkbox);
+
+	// Checking before choosing a recipient stays checked with no error and no premature request.
+	checkbox.checked = true;
+	checkbox.dispatchEvent(new Event("change"));
+	assert.equal(checkCalls.length, 0);
+	assert.equal(linkError.classList.contains("hidden"), true);
+	assert.equal(composer.submit.disabled, false);
+
+	// Picking a denied recipient triggers checkLink, shows inline error, and blocks send.
+	composer.recipient.select({
+		id: "bob-page",
+		recipient_key: "user-denied",
+		name: "Bob",
+	});
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.equal(checkCalls.length, 1);
+	assert.deepEqual(checkCalls[0], [
+		"/l/messages/check-link",
+		{ recipient: "user-denied", url: "/pages/page-1?tab=document" },
+	]);
+	assert.equal(linkError.classList.contains("hidden"), false);
+	assert.equal(
+		linkError.textContent,
+		"Bob does not have permission to view this page.",
+	);
+	assert.equal(composer.submit.disabled, true);
+
+	composer.body.value = "Take a look";
+	await composer._submit({ preventDefault() {} });
+	assert.equal(postPayloads.length, 0);
+
+	// Unchecking clears the error and re-enables Send.
+	checkbox.checked = false;
+	checkbox.dispatchEvent(new Event("change"));
+	assert.equal(linkError.classList.contains("hidden"), true);
+	assert.equal(composer.submit.disabled, false);
+
+	// Re-checking and switching to an allowed recipient shows preview and submits link_url.
+	checkbox.checked = true;
+	checkbox.dispatchEvent(new Event("change"));
+	composer.recipient.select({
+		id: "alice-page",
+		recipient_key: "user-allowed",
+		name: "Alice",
+	});
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.equal(linkError.classList.contains("hidden"), true);
+	assert.equal(preview.classList.contains("hidden"), false);
+	assert.equal(preview.textContent, "Links to: Field Notes · Document");
+	assert.equal(composer.submit.disabled, false);
+
+	await composer._submit({ preventDefault() {} });
+	assert.equal(postPayloads.length, 1);
+	assert.deepEqual(postPayloads[0], {
+		endpoint: "/l/messages",
+		recipient: "user-allowed",
+		body: "Take a look",
+		link_url: "/pages/page-1?tab=document",
+	});
+	composer.destroy();
+});
+
+test("test_notifications_opens_composer_with_page_link_option_and_messages_renders_safe_links", async (t) => {
+	createBrowser(t);
+	const openedArgs = [];
+	const { Notifications } = await loadNotifications({
+		request: { get: async () => ({ ok: true }) },
+		renderNotificationBadge() {},
+		composer: () => ({
+			open(...args) {
+				openedArgs.push(args);
+			},
+		}),
+	});
+	const menu = Object.create(Notifications.prototype);
+	menu.view = {};
+	const option = { dataset: { action: "message-user" } };
+	await menu._selectNotification(option, { preventDefault() {} });
+	assert.deepEqual(openedArgs, [
+		[null, option, { includePageLinkOption: true }],
+	]);
+
+	// Messages.renderMessages renders safe relative links with icon and ignores unsafe URLs.
+	const iconsUsed = [];
+	const { default: Messages } = await esmock.strict(
+		"../../src/script/views/messages.ts",
+		{
+			"../../src/script/generated/styles.mjs": {
+				STYLES: { link: { default: "link-default" } },
+			},
+			"../../src/script/shared/icons.ts": {
+				createIcon: (name) => {
+					iconsUsed.push(name);
+					const span = document.createElement("span");
+					span.dataset.icon = name;
+					return span;
+				},
+			},
+			"../../src/script/shared/index.ts": {
+				ENDPOINTS: { messages: {} },
+				request: {},
+			},
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (cb) => cb(),
+			},
+		},
+	);
+	const view = Object.create(Messages.prototype);
+	view.history = document.createElement("div");
+	view.loadMessagesButton = document.createElement("button");
+	view.messageCursor = null;
+
+	view.renderMessages([
+		{
+			id: "m-1",
+			body: "See the document",
+			mine: true,
+			created: "2026-12-07T10:00:00Z",
+			link: {
+				path: "/pages/p-1?tab=document",
+				label: "Field Notes · Document",
+				kind: "page",
+			},
+		},
+		{
+			id: "m-2",
+			body: "Filter link",
+			mine: false,
+			created: "2026-12-07T10:01:00Z",
+			link: {
+				path: "/filters/f-1",
+				label: "Active Clients",
+				kind: "filter",
+			},
+		},
+		{
+			id: "m-3",
+			body: "Unsafe link ignored",
+			mine: false,
+			created: "2026-12-07T10:02:00Z",
+			link: {
+				path: "https://evil.example/phish",
+				label: "Phish",
+				kind: "page",
+			},
+		},
+		{
+			id: "m-4",
+			body: "Protocol-relative ignored",
+			mine: false,
+			created: "2026-12-07T10:03:00Z",
+			link: {
+				path: "//evil.example/phish",
+				label: "Phish 2",
+				kind: "page",
+			},
+		},
+	]);
+
+	const linkRows = view.history.querySelectorAll("[data-role='message-link']");
+	assert.equal(linkRows.length, 2);
+	const firstAnchor = linkRows[0].querySelector("a");
+	assert.equal(firstAnchor.getAttribute("href"), "/pages/p-1?tab=document");
+	assert.equal(firstAnchor.textContent, "Field Notes · Document");
+	const secondAnchor = linkRows[1].querySelector("a");
+	assert.equal(secondAnchor.getAttribute("href"), "/filters/f-1");
+	assert.equal(secondAnchor.textContent, "Active Clients");
+	assert.deepEqual(iconsUsed, ["page", "filter.list"]);
 });

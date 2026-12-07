@@ -25,12 +25,10 @@ CIMD_LOOPBACK_CLIENTS: dict[str, tuple[str, ...]] = {
     PI_CLIENT_ID: ("http://127.0.0.1/callback", "http://localhost/callback"),
 }
 CODEX_CLIENT_ID = "lagniappe-codex"
-ACCESS_SECONDS = 30 * 60
+ACCESS_SECONDS = 8 * 60 * 60
 CODE_SECONDS = 5 * 60
 PENDING_SECONDS = 10 * 60
 REFRESH_SECONDS = 30 * 24 * 60 * 60
-REFRESH_RACE_GRACE_SECONDS = 15
-REFRESH_RACE_MAX_MINTS = 8
 
 
 def mcp_connection_name(value: object = "lagniappe-remote") -> str:

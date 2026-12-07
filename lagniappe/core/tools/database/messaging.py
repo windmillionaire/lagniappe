@@ -19,6 +19,7 @@ from .transactions import retry_aborted
 from .utility import create_named_key, stored_key, stored_row
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from lagniappe.core.entities.user import User
 
     from .get import Identifier
@@ -52,6 +53,7 @@ def _send_message_tx(
     operation_id: str,
     *,
     require_existing: bool = False,
+    link: Mapping[str, object] | None = None,
 ) -> tuple[Row, Row | None, Row | None, bool]:
     from ...entities.message import Message, MessageConversation
 
@@ -69,7 +71,7 @@ def _send_message_tx(
         conversation = loaded.get(current_conversation_key)
         if existing_message is not None:
             if not message_values.payload_matches(
-                existing_message, actor, recipient, body, operation_id
+                existing_message, actor, recipient, body, operation_id, link=link
             ):
                 raise MessageConflict("Operation ID was already used.")
             return existing_message, conversation, None, False
@@ -99,6 +101,7 @@ def _send_message_tx(
             operation_id=operation_id,
             sequence=sequence,
             now=now,
+            link=link,
         ))
         aggregate = notifications.mutate_notification_aggregate(
             transaction,
@@ -118,6 +121,7 @@ def send_message_record(
     operation_id: str,
     *,
     require_existing: bool = False,
+    link: Mapping[str, object] | None = None,
 ) -> tuple[Row, Row | None, Row | None, bool]:
     return notifications.run_with_notification_aggregate(
         lambda: _send_message_tx(
@@ -126,6 +130,7 @@ def send_message_record(
             body,
             operation_id,
             require_existing=require_existing,
+            link=link,
         )
     )
 

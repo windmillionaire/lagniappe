@@ -133,6 +133,23 @@ def execute_get_category_pages(args: Mapping[str, object], user: User) -> Mappin
     ]
     next_cursor = getattr(db, "next_cursor", None)
 
+    from .get_entity import hoist_entity_form_schema
+
+    schemas: dict[str, list[dict[str, object]]] = {}
+    projected_pages = [
+        {
+            "name": p.name,
+            "hash": f"hash:{p.hash}",
+            "kind": p.entity_kind,
+            "url": p._ai_url(),
+        }
+        if names_only
+        else _compact_page_reference(p, user)
+        if compact
+        else hoist_entity_form_schema(p.to_ai(user), schemas)
+        for p in pages
+    ]
+
     return {
         "category": category.name,
         "requested_limit": requested_limit,
@@ -142,19 +159,8 @@ def execute_get_category_pages(args: Mapping[str, object], user: User) -> Mappin
         "next_cursor": next_cursor,
         # Retained for older callers; returned_count is the unambiguous name.
         "page_count": len(pages),
-        "pages": [
-            {
-                "name": p.name,
-                "hash": f"hash:{p.hash}",
-                "kind": p.entity_kind,
-                "url": p._ai_url(),
-            }
-            if names_only
-            else _compact_page_reference(p, user)
-            if compact
-            else p.to_ai(user)
-            for p in pages
-        ],
+        "pages": projected_pages,
+        **({"schemas": schemas} if schemas else {}),
     }
 
 

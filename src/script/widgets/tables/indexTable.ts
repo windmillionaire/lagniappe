@@ -37,10 +37,29 @@ interface IndexTableComponent extends TableComponent {
 
 type IndexTableDelta = KeyedDelta<HTMLTableRowElement>;
 
+function asDocument(value: unknown): Document | null {
+	return value &&
+		typeof value === "object" &&
+		"querySelectorAll" in value &&
+		typeof value.querySelectorAll === "function"
+		? (value as Document)
+		: null;
+}
+
 interface UnfilteredTableSnapshot {
 	rows: HTMLTableRowElement[];
 	emptyRow: HTMLTableRowElement | null;
+	continuationRoute: string | null;
 	signature: string;
+}
+
+interface ContinuationBarElements {
+	bar: HTMLDivElement;
+	status: HTMLSpanElement;
+	loadMore: HTMLButtonElement;
+	loadAll: HTMLButtonElement;
+	error: HTMLParagraphElement;
+	abort: AbortController;
 }
 
 export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
@@ -54,6 +73,14 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 	declare _finishLoading?: boolean;
 	declare _filtered: boolean;
 	declare _unfilteredSnapshot: UnfilteredTableSnapshot | null;
+	declare _continuationRoute: string | null;
+	declare _continuationBar: ContinuationBarElements | null;
+	declare _continuationError: string | null;
+	declare _continuationEpoch: number;
+	declare _loadingMore: boolean;
+	declare _drainingAll: boolean;
+	declare _chunkPromise: Promise<boolean> | null;
+	declare _drainPromise: Promise<boolean> | null;
 	declare _completedSaves: Set<HTMLTableCellElement>;
 	declare _completedTimers: Map<
 		HTMLTableCellElement,
@@ -73,6 +100,14 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		this._created = [];
 		this._filtered = false;
 		this._unfilteredSnapshot = null;
+		this._continuationRoute = null;
+		this._continuationBar = null;
+		this._continuationError = null;
+		this._continuationEpoch = 0;
+		this._loadingMore = false;
+		this._drainingAll = false;
+		this._chunkPromise = null;
+		this._drainPromise = null;
 		this._completedSaves = new Set();
 		this._completedTimers = new Map();
 		this._onDirectCompletedChange = (event) =>
@@ -82,6 +117,10 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 			"change",
 			this._onDirectCompletedChange,
 		);
+		this._adoptLazyContinuation();
+		if (this.target.hasAttribute("loaded")) {
+			this._syncContinuationBar();
+		}
 	}
 
 	async _handleCompletedToggle(event: Event) {
@@ -181,12 +220,377 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		}
 	}
 
+	get hasMore(): boolean {
+		return Boolean(
+			this._continuationRoute || this.target.querySelector?.("tr[lp-load]"),
+		);
+	}
+
+	get isFiltered(): boolean {
+		return this._filtered;
+	}
+
+	_setContinuationRoute(route: string | null) {
+		this._continuationRoute = route || null;
+		this._continuationError = null;
+		if (!this.target.dataset) return;
+		if (this._continuationRoute) {
+			this.target.dataset.hasMore = "true";
+		} else {
+			delete this.target.dataset.hasMore;
+		}
+	}
+
+	_adoptLazyContinuation() {
+		const lazyMarker = this.target.querySelector?.<HTMLTableRowElement>(
+			"tr[lp-load][data-lazy='true']",
+		);
+		if (lazyMarker) {
+			const route = lazyMarker.dataset.route || null;
+			lazyMarker.remove();
+			this._setContinuationRoute(route);
+		} else {
+			this._setContinuationRoute(null);
+		}
+	}
+
+	_kindNoun(count: number): string {
+		const kind = this.component?.elt?.dataset?.kind || "item";
+		return count === 1 ? kind : `${kind}s`;
+	}
+
+	_continuationAnchor(): HTMLElement | null {
+		const tableElt = this.component?.elt;
+		if (!tableElt) return null;
+		return (
+			tableElt.closest<HTMLElement>("[data-role='table-scroll']") ?? tableElt
+		);
+	}
+
+	_ensureContinuationBar(): ContinuationBarElements | null {
+		if (this._continuationBar) return this._continuationBar;
+		const anchor = this._continuationAnchor();
+		if (!anchor?.parentElement) return null;
+
+		const bar = document.createElement("div");
+		bar.dataset.role = "table-continuation";
+		if (this.component.elt.id) bar.dataset.for = this.component.elt.id;
+		bar.dataset.kind = this.component.elt.dataset.kind || "item";
+		bar.className = STYLES.table.continuation.bar;
+
+		const status = document.createElement("span");
+		status.dataset.role = "continuation-status";
+		status.setAttribute("role", "status");
+		status.setAttribute("aria-live", "polite");
+		status.className = STYLES.table.continuation.status;
+
+		const loadMore = document.createElement("button");
+		loadMore.type = "button";
+		loadMore.dataset.role = "load-more";
+		loadMore.className = STYLES.table.continuation.button;
+		loadMore.textContent = "Load more";
+
+		const loadAll = document.createElement("button");
+		loadAll.type = "button";
+		loadAll.dataset.role = "load-all";
+		loadAll.className = STYLES.table.continuation.link;
+		loadAll.textContent = "Load all";
+
+		const error = document.createElement("p");
+		error.dataset.role = "continuation-error";
+		error.setAttribute("role", "alert");
+		error.className = STYLES.table.continuation.error;
+		error.hidden = true;
+
+		bar.append(status, loadMore, loadAll, error);
+		anchor.insertAdjacentElement("afterend", bar);
+
+		const abort = new AbortController();
+		loadMore.addEventListener(
+			"click",
+			() => {
+				void this.loadNextChunk({ trigger: loadMore }).catch(captureError);
+			},
+			{ signal: abort.signal },
+		);
+		loadAll.addEventListener(
+			"click",
+			() => {
+				void this.loadAllRows({ trigger: loadAll }).catch(captureError);
+			},
+			{ signal: abort.signal },
+		);
+
+		this._continuationBar = { bar, status, loadMore, loadAll, error, abort };
+		return this._continuationBar;
+	}
+
+	_removeContinuationBar() {
+		if (!this._continuationBar) return;
+		this._continuationBar.abort.abort();
+		this._continuationBar.bar.remove();
+		this._continuationBar = null;
+	}
+
+	_syncContinuationBar() {
+		if (
+			this._destroyed ||
+			this._filtered ||
+			!this._continuationRoute ||
+			!this.target.hasAttribute("loaded") ||
+			!this.target.isConnected
+		) {
+			this._removeContinuationBar();
+			return;
+		}
+		const els = this._ensureContinuationBar();
+		if (!els) return;
+
+		const count = this.target.querySelectorAll("tr[lp-entity]").length;
+		const plural = this._kindNoun(2);
+		const noun = this._kindNoun(count);
+		const busy = this._loadingMore || this._drainingAll;
+
+		if (this._drainingAll) {
+			els.status.textContent = `Loading remaining ${plural}… (${count} loaded)`;
+		} else if (this._loadingMore) {
+			els.status.textContent = `Loading more ${plural}…`;
+		} else {
+			els.status.textContent = `Showing ${count}+ ${noun}`;
+		}
+
+		els.loadMore.disabled = busy;
+		els.loadAll.disabled = busy;
+		els.loadMore.setAttribute("aria-disabled", busy ? "true" : "false");
+		els.loadAll.setAttribute("aria-disabled", busy ? "true" : "false");
+		els.loadMore.setAttribute(
+			"aria-busy",
+			this._loadingMore && !this._drainingAll ? "true" : "false",
+		);
+		els.loadAll.setAttribute("aria-busy", this._drainingAll ? "true" : "false");
+		els.loadMore.textContent =
+			this._loadingMore && !this._drainingAll ? "Loading…" : "Load more";
+		els.loadAll.textContent = this._drainingAll ? "Loading all…" : "Load all";
+
+		if (this._continuationError) {
+			els.error.textContent = this._continuationError;
+			els.error.hidden = false;
+		} else {
+			els.error.textContent = "";
+			els.error.hidden = true;
+		}
+	}
+
+	_appendDeduplicatedRows(html: Document): HTMLTableRowElement[] {
+		const existingKeys = new Set<string>();
+		for (const row of this.target.querySelectorAll<HTMLTableRowElement>(
+			"tr[lp-entity]",
+		)) {
+			if (row.dataset.key) existingKeys.add(row.dataset.key);
+		}
+		const added: HTMLTableRowElement[] = [];
+		for (const row of html.querySelectorAll<HTMLTableRowElement>(
+			"tr[lp-entity]",
+		)) {
+			const key = row.dataset.key;
+			if (key && existingKeys.has(key)) continue;
+			if (key) existingKeys.add(key);
+			added.push(row);
+		}
+		if (added.length) {
+			this.target.append(...added);
+		}
+		return added;
+	}
+
+	async _fetchNextChunk({
+		notify = true,
+		trigger = null,
+	}: {
+		notify?: boolean;
+		trigger?: HTMLButtonElement | null;
+	} = {}): Promise<boolean> {
+		if (this._destroyed || this._filtered || !this.target.isConnected) {
+			return false;
+		}
+		if (!this._continuationRoute) return true;
+		if (this._chunkPromise) return this._chunkPromise;
+
+		const hadFocus = Boolean(trigger && document.activeElement === trigger);
+		const epoch = this._continuationEpoch;
+		const plural = this._kindNoun(2);
+
+		this._chunkPromise = (async () => {
+			this._loadingMore = true;
+			this._continuationError = null;
+			this._syncContinuationBar();
+
+			try {
+				const { request } = await import("../../shared/request.ts");
+				let route: string | null = this._continuationRoute;
+				let totalAdded = 0;
+
+				while (route) {
+					const response: RequestResult | undefined = await request.get(route);
+					if (
+						this._destroyed ||
+						this._filtered ||
+						!this.target.isConnected ||
+						epoch !== this._continuationEpoch
+					) {
+						return false;
+					}
+					const html = response?.ok ? asDocument(response.html) : null;
+					if (!html) {
+						this._continuationError =
+							response?.error || `Could not load more ${plural}. Try again.`;
+						return false;
+					}
+
+					const added = this._appendDeduplicatedRows(html);
+					totalAdded += added.length;
+
+					const appendRow =
+						html.querySelector<HTMLTableRowElement>("tr[lp-load]");
+					route = appendRow?.dataset.route || null;
+					this._setContinuationRoute(route);
+
+					if (added.length > 0) break;
+				}
+
+				if (totalAdded > 0) {
+					this.invalidateUnfilteredSnapshot();
+				}
+				if (notify) {
+					this.setEmptyRowVisibility();
+					this._notifyRowsCommitted({ rowsChanged: totalAdded > 0 });
+				} else {
+					this._syncRowCount();
+					this._syncContinuationBar();
+				}
+				return true;
+			} catch (error) {
+				if (
+					!this._destroyed &&
+					!this._filtered &&
+					epoch === this._continuationEpoch
+				) {
+					this._continuationError = `Could not load more ${plural}. Try again.`;
+				}
+				captureError(error);
+				return false;
+			} finally {
+				this._loadingMore = false;
+				this._chunkPromise = null;
+				if (!this._destroyed) {
+					this._syncContinuationBar();
+					if (
+						hadFocus &&
+						trigger?.isConnected &&
+						!trigger.disabled &&
+						(document.activeElement === document.body ||
+							document.activeElement === null)
+					) {
+						trigger.focus({ preventScroll: true });
+					}
+				}
+			}
+		})();
+
+		return this._chunkPromise;
+	}
+
+	async loadNextChunk({
+		trigger = null,
+	}: {
+		trigger?: HTMLButtonElement | null;
+	} = {}): Promise<boolean> {
+		if (this._drainPromise) return this._drainPromise;
+		return this._fetchNextChunk({ notify: true, trigger });
+	}
+
+	async loadAllRows({
+		trigger = null,
+	}: {
+		trigger?: HTMLButtonElement | null;
+	} = {}): Promise<boolean> {
+		if (this._destroyed || this._filtered || !this.target.isConnected) {
+			return false;
+		}
+		if (!this._continuationRoute) return true;
+		if (this._drainPromise) return this._drainPromise;
+
+		const hadFocus = Boolean(trigger && document.activeElement === trigger);
+		const epoch = this._continuationEpoch;
+		const startCount = this.target.querySelectorAll("tr[lp-entity]").length;
+
+		this._drainPromise = (async () => {
+			this._drainingAll = true;
+			this._continuationError = null;
+			this._syncContinuationBar();
+
+			let ok = true;
+			try {
+				if (this._chunkPromise) {
+					ok = await this._chunkPromise;
+				}
+				while (
+					ok &&
+					this._continuationRoute &&
+					!this._destroyed &&
+					!this._filtered &&
+					this.target.isConnected &&
+					epoch === this._continuationEpoch
+				) {
+					ok = await this._fetchNextChunk({ notify: false });
+				}
+
+				if (
+					!this._destroyed &&
+					!this._filtered &&
+					this.target.isConnected &&
+					epoch === this._continuationEpoch
+				) {
+					const endCount = this.target.querySelectorAll("tr[lp-entity]").length;
+					this.setEmptyRowVisibility();
+					if (endCount !== startCount) {
+						this._notifyRowsCommitted({ rowsChanged: true });
+					}
+				}
+				return ok && !this._continuationRoute;
+			} finally {
+				this._drainingAll = false;
+				this._drainPromise = null;
+				if (!this._destroyed) {
+					this._syncContinuationBar();
+					if (
+						hadFocus &&
+						trigger?.isConnected &&
+						!trigger.disabled &&
+						(document.activeElement === document.body ||
+							document.activeElement === null)
+					) {
+						trigger.focus({ preventScroll: true });
+					}
+				}
+			}
+		})();
+
+		return this._drainPromise;
+	}
+
 	async updated(response: RequestResult) {
 		this.invalidateUnfilteredSnapshot();
 		const html = response.html || null;
 		const rows = html?.querySelectorAll<HTMLTableRowElement>("tr[lp-entity]");
 		if (rows?.length) this._updated.push(...rows);
 		const append = html?.querySelector<HTMLTableRowElement>("tr[lp-load]");
+		if (append?.dataset.lazy === "true") {
+			this._setContinuationRoute(append.dataset.route || null);
+			this.loaded = true;
+			return null;
+		}
+		this._setContinuationRoute(null);
 		this.loaded = !append;
 		return append;
 	}
@@ -216,9 +620,11 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		return (
 			!this._filtered &&
 			!this.loading &&
+			!this._loadingMore &&
+			!this._drainingAll &&
 			this.loaded &&
 			this.target.hasAttribute("loaded") &&
-			!this.target.querySelector("tr[lp-load]")
+			!this.target.querySelector?.("tr[lp-load]:not([data-lazy='true'])")
 		);
 	}
 
@@ -290,7 +696,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 			return;
 		}
 		const count = this.target.querySelectorAll("tr[lp-entity]").length;
-		const hasMore = Boolean(this.target.querySelector("tr[lp-load]"));
+		const hasMore = this.hasMore;
 		const kind = tableElt.dataset.kind || "item";
 		const noun = count === 1 ? kind : `${kind}s`;
 		if (this._filtered) {
@@ -320,6 +726,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 			this.target.setAttribute("loaded", "");
 		}
 		this._syncRowCount();
+		this._syncContinuationBar();
 	}
 
 	get prefetched() {
@@ -333,7 +740,8 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		}
 		if (
 			this.component.name !== "table" ||
-			!this.target.hasAttribute("loaded")
+			!this.target.hasAttribute("loaded") ||
+			this.hasMore
 		) {
 			return null;
 		}
@@ -445,6 +853,10 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		const emptyHtml =
 			response.html.querySelector<HTMLTableRowElement>("tr[data-role='empty']")
 				?.outerHTML ?? null;
+		const lazyAppend = response.html.querySelector<HTMLTableRowElement>(
+			"tr[lp-load][data-lazy='true']",
+		);
+		const nextLazyRoute = lazyAppend?.dataset.route || null;
 		const delta = diffRowsToDelta(existingRows, incomingRows, {
 			keyOf: (row) => row.dataset.key,
 			pruneMissing: !this.prefetched,
@@ -459,6 +871,10 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 				return;
 			}
 			this.invalidateUnfilteredSnapshot();
+			if (nextLazyRoute || this._continuationRoute) {
+				this._continuationEpoch += 1;
+				this._setContinuationRoute(nextLazyRoute);
+			}
 			plan.commit();
 		};
 	}
@@ -509,6 +925,8 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		this._created = [];
 		this._updated = [];
 		this._finishLoading = false;
+		this._continuationEpoch += 1;
+		this._adoptLazyContinuation();
 		this.invalidateUnfilteredSnapshot();
 		this.loading = false;
 		this.loaded = true;
@@ -532,6 +950,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 				this._unfilteredSnapshot = {
 					rows: currentRows,
 					emptyRow,
+					continuationRoute: this._continuationRoute,
 					signature: this._revisionSignature(),
 				};
 			} else {
@@ -558,6 +977,8 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		}
 
 		this._filtered = true;
+		this._continuationEpoch += 1;
+		this._setContinuationRoute(null);
 		this._updated = [];
 		this.loading = false;
 		this.loaded = true;
@@ -590,6 +1011,8 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 	async clearFilteredRows() {
 		if (!this._filtered) return;
 		this._filtered = false;
+		this._continuationEpoch += 1;
+		const epoch = this._continuationEpoch;
 		collapseEmbeddedTables(this.target);
 
 		const currentRows = Array.from(
@@ -612,6 +1035,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 			if (snapshot.emptyRow) {
 				this.target.append(snapshot.emptyRow);
 			}
+			this._setContinuationRoute(snapshot.continuationRoute);
 			this._updated = [];
 			this.loading = false;
 			this.loaded = true;
@@ -621,6 +1045,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 			return;
 		}
 
+		this._setContinuationRoute(null);
 		this._updated = [];
 		this.target.removeAttribute("loaded");
 		this.loaded = false;
@@ -638,11 +1063,17 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		}
 
 		const { request } = await import("../../shared/request.ts");
+		let nextLazyRoute: string | null = null;
 		while (route) {
 			const response: RequestResult | undefined = await request.get(route);
-			if (this._filtered || !this.target.isConnected) return;
-			const html: Document | null =
-				response?.html instanceof Document ? response.html : null;
+			if (
+				this._filtered ||
+				!this.target.isConnected ||
+				epoch !== this._continuationEpoch
+			) {
+				return;
+			}
+			const html: Document | null = asDocument(response?.html);
 			if (!html) break;
 
 			const incomingRows = Array.from(
@@ -659,10 +1090,21 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 
 			const continuation: HTMLTableRowElement | null =
 				html.querySelector<HTMLTableRowElement>("tr[lp-load]");
+			if (continuation?.dataset.lazy === "true") {
+				nextLazyRoute = continuation.dataset.route || null;
+				break;
+			}
 			route = continuation?.dataset.route || null;
 		}
 
-		if (this._filtered || !this.target.isConnected) return;
+		if (
+			this._filtered ||
+			!this.target.isConnected ||
+			epoch !== this._continuationEpoch
+		) {
+			return;
+		}
+		this._setContinuationRoute(nextLazyRoute);
 		this.loading = false;
 		this.loaded = true;
 		this.target.setAttribute("loaded", "");
@@ -719,6 +1161,12 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 	}
 
 	destroy() {
+		this._continuationEpoch += 1;
+		this._continuationRoute = null;
+		this._continuationError = null;
+		this._chunkPromise = null;
+		this._drainPromise = null;
+		this._removeContinuationBar();
 		this._unfilteredSnapshot = null;
 		for (const timer of this._completedTimers.values()) clearTimeout(timer);
 		this._completedTimers.clear();

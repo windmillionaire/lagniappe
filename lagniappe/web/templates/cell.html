@@ -1,9 +1,5 @@
 {% from 'common.html' import format_name %}
-{% from 'controls.html' import delete, expand %}
-
-{% macro table_cell_class(column) -%}
-  {{- styles.table.cell.compact.default if column.schema and column.schema.type == 'checkbox' else styles.table.cell.default -}}
-{%- endmacro %}
+{% from 'controls.html' import expand %}
 
 {% macro table_header_class(column) -%}
   {{- styles.table.cell.compact.th if column.schema and column.schema.type == 'checkbox' else styles.table.thead.th -}}
@@ -20,7 +16,7 @@
 {% macro cell(column, entity, parent) %}
   {% set field = entity.column(column.field) %}
   {% if field is none %}
-    <td class="{{ table_cell_class(column) }}"
+    <td {% if column.schema and column.schema.type == 'checkbox' %}data-compact="true"{% endif %}
         {% if column.icon == 'textarea' %}data-column-type="textarea"{% endif %}
         data-column="{{ column.field }}"
         data-label="{{ column.label }}"></td>
@@ -35,7 +31,7 @@
     {% if ordering == 'exists' %}
       {% set sort_value = true if sort_value else false %}
     {% endif %}
-  <td class="{{ table_cell_class(column) }}"
+  <td {% if column.schema and column.schema.type == 'checkbox' %}data-compact="true"{% endif %}
       {% if sort_value is not none %}data-sort-value='{{ sort_value|tojson }}'{% endif %}
       {% if editable %}
         data-editable="true"
@@ -63,9 +59,10 @@
 {% endmacro %}
 
 {% macro format_table_cell(field, entity, column, parent) %}
-  {%- set value = field.column_value -%}
+  {%- set value = entity.reference_details if field.id == 'name' and not column.parent else field.column_value -%}
   {%- if field.id == 'image' and value -%}
-    <img src="{{ value }}"
+    {%- set thumb_src = value ~ '?thumb=1' if value.startswith('/assets/') else value -%}
+    <img src="{{ thumb_src }}"
          width="80"
          height="40"
          alt="{{ entity.name }} image"
@@ -75,17 +72,7 @@
   {%- elif field.icon == 'table' and value -%}
     {{- table_cell(value) -}}
   {%- elif field.id == 'name' and value is mapping -%}
-    <div class="flex flex-row items-center justify-between gap-2">
-      <span class="min-w-0 flex items-center">
-        {{- format_name(value, link=column.link, parent=column.parent, icon=value.form_type if value.kind == 'form' else False) -}}
-      </span>
-      {% if not parent.table.embedded and entity.allowed(Action.DELETE) %}
-        <span class="flex shrink-0 items-center sm:hidden">
-          {{ delete(label='Delete ' ~ entity.name,
-                    modal_route=url_for('internal.delete', key=entity.urlsafe_key) if entity.entity_kind == 'user' else None) }}
-        </span>
-      {% endif %}
-    </div>
+    {{- format_name(value, link=column.link, parent=column.parent, icon=value.form_type if value.kind == 'form' else False) -}}
   {%- elif field.is_entity_valued and value is mapping -%}
     {{- format_name(value) -}}
   {%- elif field.is_entity_valued and value is iterable -%}

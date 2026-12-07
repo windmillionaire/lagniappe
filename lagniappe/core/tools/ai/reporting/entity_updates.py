@@ -51,6 +51,8 @@ def prepare_update_action(
     action: ReportAction,
     user: models.User,
     outputs: Mapping[str, Entity] | WorkingEntities | None = None,
+    *,
+    loaded_by_id: Mapping[str, Entity] | None = None,
 ) -> PreparedPatch:
     """Resolve one action against current entities or earlier successful outputs."""
     kind = UPDATE_TARGETS.get(action.get("type"))
@@ -61,7 +63,7 @@ def prepare_update_action(
     if not isinstance(changes, dict):
         raise ValidationError("Changes must be an object.")
     outputs = outputs if outputs is not None else {}
-    target = _resolve(data["entity"], kind, outputs)
+    target = _resolve(data["entity"], kind, outputs, loaded_by_id=loaded_by_id)
     resolved = deepcopy(changes)
     for field, expected in RELATION_FIELDS.items():
         if field not in changes:
@@ -70,9 +72,16 @@ def prepare_update_action(
         if field in {"categories", "model_tasks"}:
             if not isinstance(value, list):
                 raise ValidationError(f"{field} must be a list of exact references.")
-            resolved[field] = [_resolve(item, expected, outputs) for item in value]
+            resolved[field] = [
+                _resolve(item, expected, outputs, loaded_by_id=loaded_by_id)
+                for item in value
+            ]
         else:
-            resolved[field] = None if value is None else _resolve(value, expected, outputs)
+            resolved[field] = (
+                None
+                if value is None
+                else _resolve(value, expected, outputs, loaded_by_id=loaded_by_id)
+            )
     return prepare_patch(target, resolved, user)
 
 
@@ -80,9 +89,13 @@ def review_update_action(
     action: ReportAction,
     user: models.User,
     outputs: Mapping[str, Entity] | WorkingEntities | None = None,
+    *,
+    loaded_by_id: Mapping[str, Entity] | None = None,
 ) -> PreparedPatch:
     """Replace any submitted review metadata with a server-prepared snapshot."""
-    prepared = prepare_update_action(action, user, outputs)
+    prepared = prepare_update_action(
+        action, user, outputs, loaded_by_id=loaded_by_id
+    )
     action["_entity_update"] = {
         "proposal": _fingerprint({"type": action.get("type"), "data": action.get("data", {})}),
         "sources": _sources(prepared, outputs),
@@ -117,7 +130,13 @@ def execute_update_action(
     }
 
 
-def _resolve(reference, kind, outputs):
+def _resolve(
+    reference,
+    kind,
+    outputs,
+    *,
+    loaded_by_id: Mapping[str, Entity] | None = None,
+):
     if not isinstance(reference, str) or not reference:
         raise ValidationError("Use an exact entity reference or an earlier action reference.")
     if reference.startswith(("$", "action:")):
@@ -129,6 +148,8 @@ def _resolve(reference, kind, outputs):
         from .execution.actions.references import _fetch_report_entity
 
         entity = outputs.get(reference)
+        if entity is None and loaded_by_id is not None:
+            entity = loaded_by_id.get(reference)
         if entity is None:
             entity = outputs.resolve(reference) if hasattr(outputs, "resolve") else _fetch_report_entity(reference)
     if entity is None or entity.entity_kind != kind:
@@ -164,7 +185,10 @@ def _fingerprint(value):
 
 
 def prepare_entity_updates(
-    proposal: ReportProposal, user: models.User | None
+    proposal: ReportProposal,
+    user: models.User | None,
+    *,
+    loaded_by_id: Mapping[str, Entity] | None = None,
 ) -> ReportProposal:
     """Prepare updates in proposal order without creating workspace records."""
     if not any(action.get("type") in UPDATE_TARGETS for action in proposal.get("actions", [])):
@@ -205,7 +229,10 @@ def prepare_entity_updates(
             else:
                 model_entity = Entities.MODEL_TASK(row)
                 reference = data.get("project") or f"${data.get('project_action', '')}"
-                project = cast("Project", _resolve(reference, "project", outputs))
+                project = cast(
+                    "Project",
+                    _resolve(reference, "project", outputs, loaded_by_id=loaded_by_id),
+                )
                 if project.urlsafe_key not in outputs:
                     original = project
                     project = cast("Project", _copy_entity(project))
@@ -213,14 +240,20 @@ def prepare_entity_updates(
                     outputs[project.urlsafe_key] = project
                 model_entity.project = project
                 form_ref = data.get("form") or (f"${data['form_action']}" if data.get("form_action") else None)
-                model_entity.form = _resolve(form_ref, "form", outputs) if form_ref else None
+                model_entity.form = (
+                    _resolve(form_ref, "form", outputs, loaded_by_id=loaded_by_id)
+                    if form_ref
+                    else None
+                )
                 model_entity.order = len(project.model_tasks) + 1
                 project.properties.model_tasks._value = [*project.model_tasks, model_entity]
                 entity = model_entity
             outputs[action_id] = entity
             outputs[entity.urlsafe_key] = entity
         elif kind in UPDATE_TARGETS:
-            prepared = review_update_action(action, user, outputs)
+            prepared = review_update_action(
+                action, user, outputs, loaded_by_id=loaded_by_id
+            )
             target_id = prepared.entity.urlsafe_key
             if target_id in touched:
                 raise ValidationError("Combine edits to the same entity into one cohesive update.")

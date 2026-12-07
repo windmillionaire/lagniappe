@@ -80,3 +80,64 @@ def test_category_index(get_test_entities):
             # description - returns description string
             desc_col = page.column("description")
             assert desc_col.column_value == page.test_spec.get("description")
+
+
+@pytest.mark.unit
+def test_page_index_bounded_lazy_pagination_limits():
+    """PageIndex opts into lazy pagination and uses bounded continuation limits."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from google.cloud import datastore
+
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.entities.index import (
+        FormIndex,
+        PageIndex,
+        TaskIndex,
+        UserIndex,
+    )
+
+    raw_cat = datastore.Entity(datastore.Key("models", 101, project="test"))
+    raw_cat["name"] = "Movies"
+    raw_cat["hash"] = "cat101"
+    category = Entities.CATEGORY(raw_cat)
+
+    raw_user = datastore.Entity(datastore.Key("user", 1, project="test"))
+    raw_user["email"] = "viewer@example.com"
+    raw_user["admin"] = True
+    viewer = Entities.USER(raw_user)
+
+    assert PageIndex.lazy_pagination is True
+    assert TaskIndex.lazy_pagination is False
+    assert FormIndex.lazy_pagination is False
+    assert UserIndex.lazy_pagination is False
+
+    initial = PageIndex(entity=category, user=viewer)
+    assert initial.limit == PageIndex.INITIAL_LIMIT == 25
+
+    continuation = PageIndex(entity=category, cursor="cur-1", user=viewer)
+    assert continuation.limit == PageIndex.CONTINUATION_LIMIT == 100
+
+    explicit = PageIndex(entity=category, cursor="cur-1", limit=50, user=viewer)
+    assert explicit.limit == 50
+
+    unbounded = PageIndex(entity=category, cursor="cur-1", limit=None, user=viewer)
+    assert unbounded.limit is None
+
+    with (
+        patch(
+            "lagniappe.core.entities.index.database_get.pages",
+            return_value=SimpleNamespace(results=[], next_cursor="cur-2"),
+        ) as query_pages,
+        patch(
+            "lagniappe.core.entities.index.url_for",
+            return_value="/categories/test/rows?cursor=cur-2",
+        ),
+    ):
+        assert continuation.pages == []
+
+    assert query_pages.call_count == 1
+    assert query_pages.call_args.kwargs["start_cursor"] == "cur-1"
+    assert query_pages.call_args.kwargs["limit"] == PageIndex.CONTINUATION_LIMIT
+    assert continuation.append == "/categories/test/rows?cursor=cur-2"

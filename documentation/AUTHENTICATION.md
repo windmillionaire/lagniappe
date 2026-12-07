@@ -228,7 +228,7 @@ match the agent account's email. See
 The main app serves authorization-server metadata at
 `/.well-known/oauth-authorization-server` and the `/oauth/authorize`,
 `/oauth/token`, and `/oauth/revoke` endpoints. Only authorization code with PKCE
-S256 and rotating refresh tokens are supported. Client ID, redirect URI,
+S256 and grant-bound refresh tokens are supported. Client ID, redirect URI,
 issuer, and resource are checked exactly. OAuth does not advertise or request
 scopes: each request uses the connected user's current workspace permissions.
 New OAuth records and token responses omit scope. Previously issued credentials
@@ -250,8 +250,10 @@ with `X-Lagniappe-CSRF: invalid`, without issuing a code or redirecting to a cli
 
 Opaque codes and tokens have digest-addressed records in the `mcp_oauth`
 Datastore kind. Pending requests last ten minutes, codes five minutes, access
-tokens thirty minutes, and grants at most thirty days. Refresh rotates the
-token; reuse of an already-used refresh token revokes its grant family.
+tokens eight hours, and grants at most thirty days. Refreshing mints a new
+access token while keeping the grant's refresh token reusable until the grant
+expires, is replaced by a new connection, or is revoked, so concurrent
+multi-terminal clients sharing local OAuth state do not revoke each other.
 Per RFC 8707, `refresh_token` grants may omit `resource` and inherit the
 resource already bound to the stored grant (an explicit mismatched `resource`
 is still rejected with `invalid_target`).

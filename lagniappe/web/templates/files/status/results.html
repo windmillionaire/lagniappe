@@ -11,8 +11,10 @@
               data-role="delete-imported"
               data-kind="delete"
               class="{{ styles.button.submit }} mt-4">
-        {{ render_icon("trash.active", "mr-1") }}
-        <span>Delete All</span>
+        <span data-role="icon" data-visible="true" aria-hidden="true">
+          {{ render_icon("trash.active") }}
+        </span>
+        <span data-role="text">Delete All</span>
       </button>
     {% endif %}
   </div>

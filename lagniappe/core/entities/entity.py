@@ -175,6 +175,7 @@ class Entity:
     _processes: dict[str, dict[str, object]] | None = None
     _to_cache: dict[str, object] | None = None
     _details: dict[str, object] | None = None
+    _reference_details: dict[str, object] | None = None
     _readonly: bool | None = None
     _key: datastore.Key | None = None
     _db: datastore.Entity | dict[str, object] | None = None
@@ -237,6 +238,8 @@ class Entity:
         return properties
 
     def __getattr__(self, name: str) -> object:
+        if name.startswith("_"):
+            raise AttributeError(f"Property {name} not found")
         prop = self.properties.get(name)
         if prop is None:
             raise AttributeError(f"Property {name} not found")
@@ -244,6 +247,9 @@ class Entity:
         return getattr(prop, "value")  # noqa: B009
 
     def __setattr__(self, name: str, value: object) -> None:
+        if name.startswith("_"):
+            super().__setattr__(name, value)
+            return
         prop = self.properties.get(name)
         if prop is None:
             super().__setattr__(name, value)
@@ -301,13 +307,19 @@ class Entity:
         return loaded
 
     def attach(self, key_map: Mapping[datastore.Key, Entity], *, resolved_keys: Iterable[datastore.Key] | None = None) -> None:
-        known_keys = set(key_map)
-        if resolved_keys is not None:
-            known_keys.update(resolved_keys)
+        if resolved_keys is None:
+            for relation in self.relations:
+                relation.attach(key_map)
+            return
 
+        resolved_set = (
+            resolved_keys
+            if isinstance(resolved_keys, (set, frozenset))
+            else set(resolved_keys)
+        )
         for relation in self.relations:
             keys = [key for key in relation.keys if key]
-            if resolved_keys is None or all(key in known_keys for key in keys):
+            if not keys or all(key in key_map or key in resolved_set for key in keys):
                 relation.attach(key_map)
 
     @property
@@ -332,10 +344,20 @@ class Entity:
     @property
     def reference_details(self) -> dict[str, object]:
         """Return a non-recursive display projection for an entity reference."""
-        relation_ids = {id(relation) for relation in self.relations}
+        if self._reference_details is not None:
+            return dict(self._reference_details)
+
         details: dict[str, object] = {}
-        for prop in self.properties.implementing(mixins.DetailsMixin):
-            if id(prop) in relation_ids or prop.id == "requires":
+        relation_types = (mixins.RelatedEntityMixin, mixins.RelatedEntityListMixin)
+        for name, cls in self.properties._registry.items():
+            if (
+                name == "requires"
+                or not issubclass(cls, mixins.DetailsMixin)
+                or issubclass(cls, relation_types)
+            ):
+                continue
+            prop = cast("mixins.DetailsMixin", self.properties[name])
+            if prop.id == "requires":
                 continue
             value = prop.details_value
             if value and prop.details_key:
@@ -347,7 +369,8 @@ class Entity:
             details["id"] = database_get.urlsafe_key(page.key) if page else None
         else:
             details["id"] = self.urlsafe_key
-        return details
+        self._reference_details = details
+        return dict(details)
 
     @property
     def to_cache(self) -> dict[str, object]:
@@ -432,7 +455,9 @@ class Entity:
     def restricted_access(self, user: FieldUser) -> bool:
         if not user or not user.is_authenticated:
             return True
-        elif getattr(user, "is_admin", getattr(user, "is_owner", False)):
+        elif getattr(user, "is_admin", False) or (
+            not isinstance(user, Entity) and getattr(user, "is_owner", False)
+        ):
             return False
 
         restrictions = getattr(self, "restricted_to", {})

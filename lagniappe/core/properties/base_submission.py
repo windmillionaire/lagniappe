@@ -80,7 +80,14 @@ class SubmissionProperty:
     @property
     def ai_value(self) -> dict[str, object] | None:
         values: dict[str, object] = {}
+        entity_properties = getattr(getattr(self, "entity", None), "properties", None)
         for field in [f for f in self.fields.values() if isinstance(f, AIMixin)]:
+            if (
+                field.id in {"name", "description"}
+                and entity_properties is not None
+                and field.id in entity_properties
+            ):
+                continue
             field.user = self.user
             if field.ai_key is not None:
                 values[field.ai_key] = field.ai_value

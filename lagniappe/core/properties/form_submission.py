@@ -1,5 +1,7 @@
+from collections.abc import Container, Mapping
 from typing import TYPE_CHECKING
 
+from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.forms.definitions import require_mutable_submission
 
 from .base_db import DBProperty
@@ -10,6 +12,9 @@ from .form_table import Table
 from .schema import SchemaField, SchemaFields
 
 if TYPE_CHECKING:
+    from google.cloud.datastore import Key
+
+    from ..entities.entity import Entity
     from ..entities.history import TaskHistory
     from ..entities.page import Page
     from ..entities.task import Task
@@ -160,3 +165,53 @@ class FormSubmission(SubmissionProperty, DBProperty[dict[str, object], "Page | T
         for t in self.tables:
             links.extend([link.value for link in t.links])
         return links
+
+    def internal_link_keys(self) -> list[Key]:
+        """Collect unique Datastore keys for top-level and table internal links."""
+        keys: list[Key] = []
+        for link in self.links:
+            if not isinstance(link, dict):
+                continue
+            key = database_get.datastore_key(link.get("id"))
+            if key is not None and key not in keys:
+                keys.append(key)
+        return keys
+
+    def reconcile_internal_links(
+        self,
+        *,
+        target_keys: Container[Key],
+        resolved_by_key: Mapping[Key, Entity],
+    ) -> bool:
+        """Refresh surviving internal-link snapshots and clear deleted targets."""
+        changed = False
+        for field in self.fields.values():
+            if not isinstance(field, Link) or not field.is_entity_valued:
+                continue
+            current = field.value
+            if not isinstance(current, dict):
+                continue
+            key = database_get.datastore_key(current.get("id"))
+            if key is None or key not in target_keys:
+                continue
+            target = resolved_by_key.get(key)
+            refreshed = (
+                Link.normalize_internal_snapshot(target.details)
+                if target is not None
+                else None
+            )
+            if refreshed is None:
+                field.unset()
+                changed = True
+            elif refreshed != current:
+                field.db_value = refreshed
+                changed = True
+
+        for table in self.tables:
+            if table.reconcile_internal_links(
+                target_keys=target_keys,
+                resolved_by_key=resolved_by_key,
+            ):
+                changed = True
+
+        return changed

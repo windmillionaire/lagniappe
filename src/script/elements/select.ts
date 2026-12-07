@@ -1,42 +1,16 @@
 import { STYLES } from "../generated/styles.mjs";
-import { setIcon } from "../shared/icons.ts";
 import { areEqual } from "../shared/utilities.ts";
 import { BaseElement } from "./base/baseElement.ts";
 import { SelectBox } from "./combobox/index.ts";
 import { primitives } from "./primitives.ts";
 
-export function attachCellSelectClear(
-	wrapper: HTMLElement,
-	combobox: SelectBox,
-	required?: boolean,
-) {
-	if (required) return;
-	const button = document.createElement("button");
-	button.type = "button";
-	button.dataset.role = "cell-select-clear";
-	button.dataset.comboboxControl = "true";
-	button.setAttribute("aria-label", "Clear selection");
-	button.title = "Clear";
-	button.hidden = combobox.values.size === 0;
-	setIcon(button.appendChild(document.createElement("span")), "close");
-	const syncVisibility = () => {
-		button.hidden = combobox.values.size === 0;
-	};
-	combobox.element.addEventListener("updated", syncVisibility);
-	button.addEventListener("pointerdown", (event) => {
-		event.preventDefault();
-		event.stopPropagation();
-	});
-	button.addEventListener("click", (event) => {
-		event.preventDefault();
-		event.stopPropagation();
-		if (combobox.values.size === 0) return;
-		combobox.clear();
-		if (combobox.multiple) combobox.deactivate("clear");
-	});
-	const icon = wrapper.querySelector(".select-icon");
-	if (icon) wrapper.insertBefore(button, icon);
-	else wrapper.appendChild(button);
+export function configureCellSelect(combobox: SelectBox, required?: boolean) {
+	combobox.matchReferenceWidth = true;
+	combobox.clearable = !required;
+	combobox.init();
+	if (combobox.element instanceof HTMLInputElement) {
+		combobox.element.size = 1;
+	}
 }
 
 export class SelectElement extends BaseElement {
@@ -112,7 +86,9 @@ export class SelectElement extends BaseElement {
 			name: this.schema.id || this.schema.name,
 			kind: this.renderer.kind,
 			data: {
-				placeholder: this.schema.placeholder || "select an option...",
+				placeholder: this.cellEditing
+					? ""
+					: this.schema.placeholder || "select an option...",
 				multiple: this.schema.multiple,
 				preload: this.values
 					? JSON.stringify(this.values.map((value) => ({ id: value })))
@@ -121,12 +97,12 @@ export class SelectElement extends BaseElement {
 		});
 
 		this.combobox = new SelectBox(this._edit);
-		if (this.cellEditing) this.combobox.matchReferenceWidth = true;
-		this.combobox.init();
-		this.destroyables.push(this.combobox);
 		if (this.cellEditing) {
-			attachCellSelectClear(this._edit, this.combobox, this.schema.required);
+			configureCellSelect(this.combobox, this.schema.required);
+		} else {
+			this.combobox.init();
 		}
+		this.destroyables.push(this.combobox);
 
 		const select = this._edit.matches?.("[lp-select]")
 			? this._edit

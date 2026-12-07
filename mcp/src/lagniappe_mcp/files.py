@@ -31,6 +31,7 @@ from .limits import (
     MAX_UPLOAD_STATUS_PROBES,
     MAX_UPLOAD_TOTAL_BYTES,
     MIN_UPLOAD_CHUNK_BYTES,
+    PLAN_MUTATION_TIMEOUT_SECONDS,
     UPLOAD_OPERATION_TIMEOUT_SECONDS,
     UPLOAD_TIMEOUT_SECONDS,
 )
@@ -59,6 +60,7 @@ class _RESTLike(Protocol):
         *,
         body: object = None,
         max_bytes: int = MAX_STRUCTURED_RESULT_BYTES,
+        timeout_seconds: float | None = None,
     ) -> tuple[JsonValue, str | None]: ...
 
 
@@ -990,6 +992,7 @@ async def _upload_local_files(
             "POST",
             f"plans/{encoded_plan_id}/uploads",
             body={"files": declarations},
+            timeout_seconds=PLAN_MUTATION_TIMEOUT_SECONDS,
         )
         upload_batch_id, sessions = _validate_sessions(created, plan_id, declarations)
         uploader = ResumableUploader(rest.storage_client)
@@ -1009,6 +1012,7 @@ async def _upload_local_files(
                 "POST",
                 f"plans/{encoded_plan_id}/uploads/finalize",
                 body={"upload_batch_id": upload_batch_id},
+                timeout_seconds=PLAN_MUTATION_TIMEOUT_SECONDS,
             )
         except TransportError as error:
             # A timeout or connection loss can happen after the API committed

@@ -17,6 +17,7 @@ from .catalog import (
     ACTOR_SCHEMA,
     GET_FILE_PRIVATE_FIELDS,
     GET_FILE_SAFE_PROPERTIES,
+    PLAN_FILE_SCHEMA,
     REST_CONTRACT_SCHEMA,
     REST_SCHEMA_CONTRACT_SCHEMA,
     SAFE_CONTRACT_SCHEMA,
@@ -25,6 +26,7 @@ from .catalog import (
     SAFE_RECEIPT_SCHEMA,
     START_CONTRACT_FIELDS,
     START_SUBMISSION_INSTRUCTIONS,
+    UPLOAD_CONTRACT_FIELDS,
     UPLOAD_RESULT_SCHEMA,
     ToolDefinition,
     build_tool_registry,
@@ -37,6 +39,7 @@ from .limits import (
     MAX_STRUCTURED_RESULT_BYTES,
     MAX_TEXT_FALLBACK_BYTES,
     MCP_SUBMISSION_INSTRUCTIONS,
+    PLAN_MUTATION_TIMEOUT_SECONDS,
 )
 from .rest import RESTClient
 from .schema import compact_json, json_size, validate_schema_document, validate_value
@@ -195,17 +198,33 @@ def validate_file_result(value: object, *, arguments: Mapping[str, object], bear
     _reject_private_model_data(screened, bearer=bearer)
 
 
-def _start_contract(full: Mapping[str, object]) -> dict[str, object]:
-    """Keep a fresh Plan actionable while deferring the static contract guidance."""
-    working = {key: full[key] for key in START_CONTRACT_FIELDS if key in full}
+def _compact_lifecycle_contract(
+    full: Mapping[str, object], fields: tuple[str, ...]
+) -> dict[str, object]:
+    """Keep lifecycle working context actionable while deferring static guidance."""
+    working = {key: full[key] for key in fields if key in full}
     permissions = cast(JsonObject, full["permissions"])
+    allowed_actions = permissions.get("allowed_actions")
     working["permissions"] = (
-        {"allowed_actions": permissions["allowed_actions"]} if "allowed_actions" in permissions else {}
+        {"allowed_actions": allowed_actions} if "allowed_actions" in permissions else {}
     )
+    if working.get("schema_scope") == "summary":
+        working.pop("schema_actions", None)
     working["mcp_submission"] = {
-        **cast(JsonObject, full["mcp_submission"]), "instructions": START_SUBMISSION_INSTRUCTIONS,
+        **cast(JsonObject, full["mcp_submission"]),
+        "instructions": START_SUBMISSION_INSTRUCTIONS,
     }
     return working
+
+
+def _start_contract(full: Mapping[str, object]) -> dict[str, object]:
+    """Keep a fresh Plan actionable while deferring the static contract guidance."""
+    return _compact_lifecycle_contract(full, START_CONTRACT_FIELDS)
+
+
+def _upload_contract(full: Mapping[str, object]) -> dict[str, object]:
+    """Keep finalized upload context actionable while deferring static guidance."""
+    return _compact_lifecycle_contract(full, UPLOAD_CONTRACT_FIELDS)
 
 
 @dataclass(frozen=True, slots=True)
@@ -305,13 +324,17 @@ class LagniappeAdapter:
                 raw, _request_id = await self.rest.request_json(
                     "POST", f"plans/{quote_path_segment(plan_id)}/artifacts",
                     body={key: value[key] for key in ("page", "name", "html")},
+                    timeout_seconds=PLAN_MUTATION_TIMEOUT_SECONDS,
                 )
                 result = AdapterResult(self._safe_receipt(raw, expected_plan_id=plan_id))
+            elif definition.kind == "page_image":
+                result = await self._page_image(value)
             elif definition.kind == "execute_plan":
                 plan_id = cast(str, value["plan_id"])
                 raw, _request_id = await self.rest.request_json(
                     "POST", f"plans/{quote_path_segment(plan_id)}/execute",
                     body={key: value[key] for key in ("proposal_fingerprint", "operation_id")},
+                    timeout_seconds=PLAN_MUTATION_TIMEOUT_SECONDS,
                 )
                 if not isinstance(raw, dict) or set(raw) != {"plan", "operation"}:
                     raise TransportError("invalid_response", "Execution returned an invalid receipt.")
@@ -403,9 +426,12 @@ class LagniappeAdapter:
             enriched = AdapterResult({**value, "context": context})
             _reject_private_model_data(enriched.value, bearer=self.config.api_key)
             self._enforce_result_limits(enriched)
-            if "upload_inventory" not in value:
-                return AdapterResult({**value, "context": {"contract": _start_contract(result.value)}})
-            return enriched
+            compact = (
+                _upload_contract(result.value)
+                if "upload_inventory" in value
+                else _start_contract(result.value)
+            )
+            return AdapterResult({**value, "context": {"contract": compact}})
         except AdapterError as exc:
             # Never reflect the failed read's body or error details. The Plan
             # or finalized upload already exists, so recovery must be a read.
@@ -543,8 +569,53 @@ class LagniappeAdapter:
             "POST",
             submit_url,
             body=body,
+            timeout_seconds=PLAN_MUTATION_TIMEOUT_SECONDS,
         )
         return AdapterResult(self._safe_receipt(value, expected_plan_id=plan_id))
+
+    async def _page_image(self, arguments: dict[str, object]) -> AdapterResult:
+        plan_id = cast(str, arguments["plan_id"])
+        operation = cast(str, arguments["operation"])
+        encoded = quote_path_segment(plan_id)
+        if operation == "get_from_url":
+            body: dict[str, object] = {"url": arguments["url"]}
+            if "filename" in arguments:
+                body["filename"] = arguments["filename"]
+            raw, _request_id = await self.rest.request_json(
+                "POST",
+                f"plans/{encoded}/uploads/from-url",
+                body=body,
+                timeout_seconds=PLAN_MUTATION_TIMEOUT_SECONDS,
+            )
+            if not isinstance(raw, dict) or set(raw) != {"file", "plan"}:
+                raise TransportError(
+                    "invalid_response",
+                    "URL image upload returned an invalid result.",
+                )
+            file_entry = raw["file"]
+            validate_value(PLAN_FILE_SCHEMA, file_entry, phase="upstream_output")
+            safe_plan = self._safe_plan(raw["plan"], expected_plan_id=plan_id)
+            value = {
+                "file": file_entry,
+                "plan": safe_plan,
+                "upload_inventory": safe_plan["files"],
+            }
+            return await self._with_lifecycle_context(value, plan_id=plan_id)
+
+        body = {
+            "operation": operation,
+            "page": arguments["page"],
+        }
+        for field in ("file", "require_review", "execute", "operation_id"):
+            if field in arguments:
+                body[field] = arguments[field]
+        raw, _request_id = await self.rest.request_json(
+            "POST",
+            f"plans/{encoded}/page-image",
+            body=body,
+            timeout_seconds=PLAN_MUTATION_TIMEOUT_SECONDS,
+        )
+        return AdapterResult(self._safe_receipt(raw, expected_plan_id=plan_id))
 
     async def _upload_files(self, arguments: dict[str, object]) -> AdapterResult:
         from .files import upload_local_files

@@ -1,9 +1,10 @@
 import json
-from collections.abc import Iterable
+from collections.abc import Container, Iterable, Mapping
 from typing import TYPE_CHECKING, TypedDict, cast
 
 from ..definitions import Ordering
 from ..mixins import AIMixin, ColumnMixin, FilterMixin, SearchMixin
+from ..tools.database import get as database_get
 from .base_schema import FieldDefinition, SchemaProperty, SchemaSource
 from .base_submission import _is_blank_value
 from .form_links import Link
@@ -15,6 +16,8 @@ from .row_submission import (
 )
 
 if TYPE_CHECKING:
+    from google.cloud.datastore import Key
+
     from ..entities.entity import Entity
 
 
@@ -116,6 +119,63 @@ class Table(AIMixin, FilterMixin, ColumnMixin, SearchMixin, SchemaProperty[Table
             for f in r.fields.values()
             if isinstance(f, Link) and f.is_entity_valued
         ]
+
+    def reconcile_internal_links(
+        self,
+        *,
+        target_keys: Container[Key],
+        resolved_by_key: Mapping[Key, Entity],
+    ) -> bool:
+        """Refresh surviving row internal-link snapshots and clear deleted targets."""
+        table_changed = False
+        surviving_rows: list[RowSubmission] = []
+
+        for row in self.rows:
+            row_changed = False
+            for field in row.fields.values():
+                if not isinstance(field, Link) or not field.is_entity_valued:
+                    continue
+                current = field.value
+                if not isinstance(current, dict):
+                    continue
+                key = database_get.datastore_key(current.get("id"))
+                if key is None or key not in target_keys:
+                    continue
+                target = resolved_by_key.get(key)
+                refreshed = (
+                    Link.normalize_internal_snapshot(target.details)
+                    if target is not None
+                    else None
+                )
+                if refreshed is None:
+                    field.unset()
+                    row_changed = True
+                elif refreshed != current:
+                    field.db_value = refreshed
+                    row_changed = True
+
+            if row_changed:
+                table_changed = True
+                row_value = {
+                    k: v
+                    for k, v in row.db_value.items()
+                    if not _is_blank_value(v)
+                }
+                row._set_submission(row_value or None)
+                if row_value:
+                    surviving_rows.append(row)
+            else:
+                surviving_rows.append(row)
+
+        if not table_changed:
+            return False
+
+        self._rows = surviving_rows
+        if surviving_rows:
+            self._value = {"rows": [r.db_value for r in surviving_rows]}
+        else:
+            self.unset()
+        return True
 
     def reset(self) -> None:
         super().reset()

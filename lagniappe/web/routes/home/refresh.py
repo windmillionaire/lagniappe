@@ -44,16 +44,16 @@ def _render_upserts(collection, entities):
             for entity in entities
         ]
 
-    render = get_template_attribute("table.html", "row")
-    return [
-        {
-            "key": entity.urlsafe_key,
-            "html": render(
-                entity.user if collection.kind == "user-index" else entity,
-                collection.parent,
-            ).strip(),
-        }
+    from lagniappe.web.table_renderer import render_table_rows_batch
+
+    targets = [
+        entity.user if collection.kind == "user-index" else entity
         for entity in entities
+    ]
+    rendered = render_table_rows_batch(targets, collection.parent)
+    return [
+        {"key": entity.urlsafe_key, "html": html}
+        for entity, html in zip(entities, rendered, strict=True)
     ]
 
 

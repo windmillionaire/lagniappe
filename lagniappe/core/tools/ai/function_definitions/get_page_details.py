@@ -77,14 +77,23 @@ def execute_get_page_details(args: Mapping[str, object], user: User) -> Mapping[
     if not page.allowed(Action.VIEW, user):
         return {"error": "Access denied"}
 
-    from .get_entity import edit_entity
-    result: dict[str, object] = {"page": edit_entity(page, user) if args.get("view") == "edit" else page.to_ai(user)}
+    from .get_entity import edit_entity, hoist_entity_form_schema
+
+    schemas: dict[str, list[dict[str, object]]] = {}
+    is_edit = args.get("view") == "edit"
+    result: dict[str, object] = {
+        "page": (
+            edit_entity(page, user, schemas)
+            if is_edit
+            else hoist_entity_form_schema(page.to_ai(user), schemas)
+        )
+    }
 
     if page.model:
-        result["category"] = page.model.to_ai(user)
+        result["category"] = hoist_entity_form_schema(page.model.to_ai(user), schemas)
 
     if not args.get("exclude_tasks"):
-        if args.get("compact_tasks") or args.get("view") == "edit":
+        if args.get("compact_tasks") or is_edit:
             listing = compact_task_list(
                 page,
                 user,
@@ -92,6 +101,7 @@ def execute_get_page_details(args: Mapping[str, object], user: User) -> Mapping[
                 view=args.get("view"),
                 limit=args.get("task_limit", DEFAULT_TASK_LIMIT),
                 cursor=args.get("task_cursor"),
+                schemas=schemas,
             )
             if "error" in listing:
                 return listing
@@ -99,9 +109,14 @@ def execute_get_page_details(args: Mapping[str, object], user: User) -> Mapping[
         elif "task_limit" in args or "task_cursor" in args:
             return {"error": "task_limit and task_cursor require compact_tasks=true"}
         else:
-            result["tasks"] = [t.to_ai(user) for t in page.tasks]
+            result["tasks"] = [
+                hoist_entity_form_schema(t.to_ai(user), schemas) for t in page.tasks
+            ]
 
     if not args.get("exclude_files"):
         result["files"] = [f.to_ai(user) for f in page.files]
+
+    if schemas or is_edit:
+        result["schemas"] = schemas
 
     return result

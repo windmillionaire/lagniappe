@@ -115,6 +115,7 @@ class _RESTClient:
         *,
         body: Any = None,
         max_bytes: int = 0,
+        timeout_seconds: float | None = None,
     ) -> tuple[Any, str | None]:
         self.calls.append((method, target, body))
         if target.endswith("/uploads"):
@@ -704,6 +705,7 @@ def test_ambiguous_finalization_reads_plan_state_without_replaying(
             *,
             body: Any = None,
             max_bytes: int = 0,
+            timeout_seconds: float | None = None,
         ) -> tuple[Any, str | None]:
             if target.endswith("/uploads/finalize"):
                 self.calls.append((method, target, body))
@@ -730,7 +732,11 @@ def test_ambiguous_finalization_reads_plan_state_without_replaying(
                     "request-status",
                 )
             return await super().request_json(
-                method, target, body=body, max_bytes=max_bytes
+                method,
+                target,
+                body=body,
+                max_bytes=max_bytes,
+                timeout_seconds=timeout_seconds,
             )
 
     rest = AmbiguousFinalizeREST(storage)
@@ -794,6 +800,7 @@ def test_ambiguous_finalization_rejects_same_metadata_from_replaced_batch(
             *,
             body: Any = None,
             max_bytes: int = 0,
+            timeout_seconds: float | None = None,
         ) -> tuple[Any, str | None]:
             if target.endswith("/uploads/finalize"):
                 self.calls.append((method, target, body))

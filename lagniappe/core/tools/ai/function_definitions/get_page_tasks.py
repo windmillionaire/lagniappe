@@ -77,11 +77,21 @@ def execute_get_page_tasks(args: Mapping[str, object], user: User) -> Mapping[st
     if "limit" in args or "cursor" in args:
         return {"error": "limit and cursor require compact=true"}
 
+    from .get_entity import hoist_entity_form_schema
+
+    schemas: dict[str, list[dict[str, object]]] = {}
+    active_tasks = [
+        hoist_entity_form_schema(t.to_ai(user), schemas) for t in page.tasks
+    ]
+    done_tasks = [
+        hoist_entity_form_schema(t.to_ai(user), schemas) for t in page.completed_tasks
+    ]
     return {
         "page": {
             "hash": hash_reference(page),
             "name": page.name,
         },
-        "tasks": [t.to_ai(user) for t in page.tasks],
-        "completed_tasks": [t.to_ai(user) for t in page.completed_tasks],
+        "tasks": active_tasks,
+        "completed_tasks": done_tasks,
+        **({"schemas": schemas} if schemas else {}),
     }

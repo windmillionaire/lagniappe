@@ -1,4 +1,5 @@
 from typing import TYPE_CHECKING, Protocol, cast
+from weakref import WeakSet
 
 from ..exceptions import PropertyError
 from ..tools.auth.context import current_context_user
@@ -20,6 +21,59 @@ def build_field[Field](field_type: type[Field], owner: Entity | Site) -> Field:
 
 
 UNSET = object()
+_CHECKED_GETTERS: WeakSet[object] = WeakSet()
+
+
+def _wrap_checked_getter(name: str, fget):
+    if fget is None:
+        def missing_getter(self: object) -> object:
+            error = AttributeError(f"property {name!r} of {type(self).__name__!r} object has no getter")
+            raise PropertyError(
+                f"Error in {name!r} on property {getattr(self, '_id', None)!r}: {error}",
+                entity=getattr(self, "_entity", None),
+            ) from error
+
+        _CHECKED_GETTERS.add(missing_getter)
+        return missing_getter
+
+    def checked_getter(self: object) -> object:
+        try:
+            return fget(self)
+        except AttributeError as e:
+            raise PropertyError(
+                f"Error in {name!r} on property {getattr(self, '_id', None)!r}: {e}",
+                entity=getattr(self, "_entity", None),
+            ) from e
+
+    checked_getter.__name__ = getattr(fget, "__name__", name)
+    checked_getter.__qualname__ = getattr(fget, "__qualname__", name)
+    _CHECKED_GETTERS.add(checked_getter)
+    return checked_getter
+
+
+def _wrap_checked_properties(cls: type) -> None:
+    """Wrap property getters so descriptor AttributeError becomes PropertyError."""
+    seen: set[str] = set()
+    for base in cls.__mro__:
+        if base is object:
+            continue
+        for name, attr in base.__dict__.items():
+            if name in seen:
+                continue
+            seen.add(name)
+            if type(attr) is property and (
+                attr.fget is None or attr.fget not in _CHECKED_GETTERS
+            ):
+                setattr(
+                    cls,
+                    name,
+                    property(
+                        _wrap_checked_getter(name, attr.fget),
+                        attr.fset,
+                        attr.fdel,
+                        attr.__doc__,
+                    ),
+                )
 
 
 class Property[Value = object, Owner: Entity | Site = "Entity", Write = Value | None]:
@@ -28,9 +82,10 @@ class Property[Value = object, Owner: Entity | Site = "Entity", Write = Value | 
     Subclasses must set _id (unique within the entity). Optionally set
     _kind (UI theming), _label (display name), and _icon (UI icon).
 
-    ``__getattribute__`` intercepts descriptor-originated ``AttributeError``
-    and re-raises as ``PropertyError`` so errors are never silently swallowed
-    by ``getattr()`` or ``__getattr__`` higher in the call chain.
+    Descriptor getters on subclasses and mixins are wrapped via
+    ``__init_subclass__`` so descriptor-originated ``AttributeError`` is
+    re-raised as ``PropertyError`` rather than silently swallowed by
+    ``getattr()`` or ``__getattr__`` higher in the call chain.
     """
 
     _id: str | None = None
@@ -41,6 +96,10 @@ class Property[Value = object, Owner: Entity | Site = "Entity", Write = Value | 
     _value: object
     _is_entity_valued = False
 
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        super().__init_subclass__(**kwargs)
+        _wrap_checked_properties(cls)
+
     def __init__(self, *args: object, entity: Owner | None = None, **kwargs: object) -> None:
         if not self._id:
             raise NotImplementedError(f"{type(self).__name__} requires _id")
@@ -48,19 +107,6 @@ class Property[Value = object, Owner: Entity | Site = "Entity", Write = Value | 
             raise ValueError(f"{type(self).__name__} requires entity")
         self._entity = entity
         self._user = current_context_user(cast("FieldUser", kwargs.get("user")))
-
-    def __getattribute__(self, name: str) -> object:
-        try:
-            return object.__getattribute__(self, name)
-        except AttributeError as e:
-            for cls in type(self).__mro__:
-                if name in cls.__dict__:
-                    raise PropertyError(
-                        f"Error in {name!r} on property "
-                        f"{object.__getattribute__(self, '_id')!r}: {e}",
-                        entity=object.__getattribute__(self, "_entity"),
-                    ) from e
-            raise
 
     @property
     def entity(self) -> Owner:
@@ -161,3 +207,23 @@ class Property[Value = object, Owner: Entity | Site = "Entity", Write = Value | 
     @property
     def schema(self) -> dict[str, object] | None:
         return None
+
+
+# Trivial base getters that read guaranteed class/init slots cannot raise
+# AttributeError; leave them unwrapped for C-level property dispatch while
+# wrapping all other Property getters (and any subclass overrides).
+for _safe_prop in (
+    "entity",
+    "user",
+    "id",
+    "label",
+    "is_set",
+    "editable",
+    "is_entity_valued",
+    "schema",
+):
+    _prop_obj = Property.__dict__[_safe_prop]
+    if isinstance(_prop_obj, property) and _prop_obj.fget is not None:
+        _prop_obj.fget._lp_checked_property = True  # type: ignore[attr-defined]
+
+_wrap_checked_properties(Property)

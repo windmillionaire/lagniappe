@@ -258,7 +258,7 @@ def test_app_wide_auto_execute_api_key_compact_get_and_one_step_submit(monkeypat
             "preview_url": "https://example.test/tools/api-plan/plan-1",
             "review_url": "https://example.test/tools/reports/plan-1",
             "status_url": "https://example.test/api/v1/plans/plan-1",
-            "contract_version": 10,
+            "contract_version": api.external_api.CONTRACT_VERSION,
             "proposal": {"summary": "full"} if include_proposal else None,
         }
 
@@ -320,7 +320,7 @@ def test_app_wide_auto_execute_api_key_compact_get_and_one_step_submit(monkeypat
         "/api/v1/plans/plan-1/submit",
         headers=headers,
         json={
-            "contract_version": 10,
+            "contract_version": api.external_api.CONTRACT_VERSION,
             "proposal": {},
             "file_usage": [],
             "execute": True,
@@ -343,7 +343,7 @@ def test_app_wide_auto_execute_api_key_compact_get_and_one_step_submit(monkeypat
         "/api/v1/plans/plan-1/submit",
         headers=headers,
         json={
-            "contract_version": 10,
+            "contract_version": api.external_api.CONTRACT_VERSION,
             "proposal": {},
             "file_usage": [],
             "execute": True,
@@ -408,7 +408,7 @@ def test_app_wide_auto_execute_api_key_compact_get_and_one_step_submit(monkeypat
         "/api/v1/plans/plan-1/submit",
         headers=remote_headers,
         json={
-            "contract_version": 10,
+            "contract_version": api.external_api.CONTRACT_VERSION,
             "proposal": {},
             "file_usage": [],
             "execute": True,

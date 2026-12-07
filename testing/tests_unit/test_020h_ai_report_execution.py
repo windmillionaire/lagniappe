@@ -905,3 +905,118 @@ def test_create_note_executes_home_and_page_notes_and_enforces_permissions(monke
             {},
             context={},
         )
+
+
+@pytest.mark.unit
+def test_execution_batch_discards_staged_assets_and_preserves_retired_assets_on_failure(
+    monkeypatch,
+):
+    from io import BytesIO
+    import json
+    from types import SimpleNamespace
+    from PIL import Image
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.database import assets as storage_assets
+    from testing.utility.ai_report_fakes import FakeKey
+
+    _patch_fake_keys(monkeypatch)
+    user = _test_user("atomic-image-owner")
+    buf = BytesIO()
+    Image.new("RGB", (4, 4), color=(10, 200, 30)).save(buf, format="PNG")
+    png_bytes = buf.getvalue()
+
+    staged_file = Entities.FILE(FakeKey("staged-atomic-file"))
+    staged_file.kind = "file"
+    staged_file.db["hash"] = "atomicfile01"
+    staged_file.name = "new-cover"
+    staged_file.filename = "new-cover.png"
+    staged_file.mimetype = "image/png"
+    staged_file.db["assets"] = json.dumps(
+        {
+            "file": {
+                "type": "file",
+                "path": "new-cover.png",
+                "visibility": "private",
+                "size": len(png_bytes),
+            }
+        }
+    )
+    page = Entities.PAGE(FakeKey("atomic-page-key"))
+    page.kind = "page"
+    page.db["hash"] = "atomicpage01"
+    page.name = "Atomic Page"
+    page.db["assets"] = json.dumps(
+        {
+            "image": {
+                "type": "image",
+                "path": "atomicpage01_image-old.jpg",
+                "visibility": "private",
+                "generation": 77,
+                "content_type": "image/jpeg",
+            }
+        }
+    )
+    page.allowed = lambda action, user=None: True  # type: ignore[method-assign]
+
+    uploads = []
+    deleted_generations = []
+
+    def fake_save_file(content, path, content_type, visibility):
+        gen = 900 + len(uploads)
+        uploads.append((path, content_type, visibility, gen))
+        return SimpleNamespace(size=len(png_bytes), generation=gen, md5_hash=None)
+
+    monkeypatch.setattr(storage_assets, "download_file", lambda path, visibility: png_bytes)
+    monkeypatch.setattr(storage_assets, "save_file", fake_save_file)
+    monkeypatch.setattr(
+        storage_assets,
+        "delete_file_generation",
+        lambda path, visibility, generation: deleted_generations.append(
+            (path, visibility, generation)
+        )
+        or True,
+    )
+
+    report = TestEntities.get(
+        "REPORT",
+        {
+            "name": "Atomic rollback test",
+            "hash": "atomic-rollback-report",
+            "parent": user,
+            "user": user,
+            "status": "ready",
+            "pending": False,
+            "input_files": [staged_file],
+            "proposal": {
+                "summary": "Set page image then fail on Datastore commit.",
+                "confidence": 1,
+                "actions": [
+                    {
+                        "id": "set_img",
+                        "type": "set_page_image",
+                        "data": {"page": page.urlsafe_key, "file": staged_file.urlsafe_key},
+                    },
+                ],
+            },
+        },
+    )
+    stored, _ = _recovery_store(monkeypatch, page, user)
+    original_save = report_runner.Entities.save
+    committed_keys = []
+
+    def failing_commit(*items):
+        if any(getattr(item, "key", None) == page.key for item in items):
+            raise RuntimeError("Datastore commit failed")
+        committed_keys.extend(getattr(item, "key", None) for item in items)
+        return original_save(*items)
+
+    monkeypatch.setattr(report_runner.Entities, "save", failing_commit)
+
+    result = report_runner.run_report(report, user)
+    assert result["status"] == "failed"
+    assert len(uploads) == 1
+    staged_path, _, staged_vis, staged_gen = uploads[0]
+    # Failed commit deleted ONLY the newly staged GCS blob by exact generation,
+    # never committed the Page to Datastore, and left the retired image untouched!
+    assert deleted_generations == [(staged_path, staged_vis, str(staged_gen))]
+    assert page.key not in committed_keys

@@ -8,7 +8,9 @@ if TYPE_CHECKING:
     from lagniappe.web.auth import EntityContext
     from typing import Unpack
 
+from io import BytesIO
 from flask import g, redirect, request
+from PIL import Image, ImageOps
 
 from lagniappe.core.definitions.asset import FileAsset, ImageAsset
 from lagniappe.core.definitions import Action, Fetch
@@ -115,8 +117,64 @@ def serve_file_asset(
     return _file_response(asset, resolved_type)
 
 
+_THUMBNAIL_MAX_SIDE = 240
+_THUMBNAIL_QUALITY = 78
+
+
+def _is_thumbnail_request() -> bool:
+    return request.args.get("thumb") == "1"
+
+
+def _render_thumbnail(content: bytes, fallback_mimetype: str) -> tuple[bytes, str]:
+    """Resize an image in memory into a compact WebP thumbnail, falling back on error."""
+    try:
+        with Image.open(BytesIO(content)) as opened:
+            image = ImageOps.exif_transpose(opened)
+            has_alpha = image.mode in {"RGBA", "LA"} or (
+                image.mode == "P" and "transparency" in image.info
+            )
+            converted = image.convert("RGBA" if has_alpha else "RGB")
+            converted.thumbnail(
+                (_THUMBNAIL_MAX_SIDE, _THUMBNAIL_MAX_SIDE),
+                Image.Resampling.LANCZOS,
+            )
+            out = BytesIO()
+            converted.save(out, format="WEBP", quality=_THUMBNAIL_QUALITY, method=4)
+            return out.getvalue(), "image/webp"
+    except Exception:
+        return content, fallback_mimetype
+
+
+def _image_asset_fingerprint(entity: Entity, _user: object) -> str | None:
+    """Bind private ImageAsset ETags to stored blob content instead of Page edits/deploys."""
+    name = (request.view_args or {}).get("name")
+    if not isinstance(entity, AssetMixin) or not isinstance(name, str):
+        return None
+    asset = entity.get_asset(name)
+    if not isinstance(asset, ImageAsset):
+        return None
+    if asset.large is True or (
+        asset.size is not None and asset.size > LARGE_ASSET_BYTES
+    ):
+        return None
+    variant = ":thumb" if _is_thumbnail_request() else ""
+    content_identity = asset.generation or asset.fingerprint
+    if not content_identity:
+        fallback = entity.fingerprint
+        if not fallback:
+            return None
+        return (
+            f"{entity.hash}:{asset.name}:{asset.visibility.value}:{asset.path}:"
+            f"{fallback}{variant}"
+        )
+    return (
+        f"{entity.hash}:{asset.name}:{asset.visibility.value}:{asset.path}:"
+        f"{asset.generation or ''}:{asset.fingerprint or ''}{variant}"
+    )
+
+
 @assets.route("<key>/<name>", methods=["GET", "HEAD"])
-@permission(requested=Action.VIEW)
+@permission(requested=Action.VIEW, fingerprint=_image_asset_fingerprint, stable_etag=True)
 def get_image(
     key: str, name: str, **kwargs: Unpack[EntityContext[Entity]]
 ) -> ResponseReturnValue:
@@ -139,7 +197,10 @@ def get_image(
         content = asset.get()
         if not content:
             return responses.not_found("Content not found")
-        return responses.image_response(content, asset.content_type)
+        mimetype = asset.content_type
+        if _is_thumbnail_request():
+            content, mimetype = _render_thumbnail(content, mimetype)
+        return responses.image_response(content, mimetype)
     elif isinstance(asset, FileAsset):
         if isinstance(entity, Entities.FILE) and entity.is_artifact:
             return responses.not_found("Content not found")

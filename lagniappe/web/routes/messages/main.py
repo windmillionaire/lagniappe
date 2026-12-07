@@ -77,6 +77,25 @@ def clear_modal(key: str) -> ResponseReturnValue:
     return responses.message_clear_modal(key, peer_name=peer_name)
 
 
+@message_internal.route("/check-link", methods=["GET"])
+@logged_in
+def check_link() -> ResponseReturnValue:
+    _managed_only()
+    g.NO_CACHE = True
+    try:
+        payload = message_service.check_message_link(
+            authenticated_user(),
+            request.args.get("recipient", ""),
+            request.args.get("url"),
+            request.args.get("conversation"),
+        )
+    except PermissionError as error:
+        return responses.json_response({"error": str(error)}, 403)
+    except ValidationError as error:
+        return responses.json_response({"error": str(error)}, 422)
+    return responses.json_response(payload)
+
+
 @message_internal.route("", methods=["POST"])
 @logged_in
 def send() -> ResponseReturnValue:
@@ -88,6 +107,7 @@ def send() -> ResponseReturnValue:
             request.form.get("body", ""),
             request.form.get("operation_id", ""),
             request.form.get("conversation"),
+            request.form.get("link_url"),
         )
     except PermissionError as error:
         return responses.json_response({"error": str(error)}, 403)

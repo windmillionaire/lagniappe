@@ -5,7 +5,6 @@ from contextlib import suppress
 from dataclasses import dataclass
 from http.client import RemoteDisconnected
 from http.cookiejar import DefaultCookiePolicy
-from io import BytesIO
 from ipaddress import ip_address
 import re
 import socket
@@ -18,9 +17,13 @@ import time
 import unicodedata
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
-from PIL import Image
 import requests
 from requests.adapters import HTTPAdapter
+
+from lagniappe.core.tools.files.utility import (
+    ALL_RASTER_IMAGE_MEDIA_TYPES,
+    verify_raster_image,
+)
 
 from .models import (
     MAX_URL_BYTES,
@@ -35,13 +38,6 @@ _CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f]")
 _HOST_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _BLOCKED_HOSTS = frozenset({"localhost", "metadata", "metadata.google.internal"})
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
-_RASTER_MEDIA_TYPES = {
-    "JPEG": "image/jpeg",
-    "PNG": "image/png",
-    "GIF": "image/gif",
-    "WEBP": "image/webp",
-    "BMP": "image/bmp",
-}
 _STREAM_CHUNK_BYTES = 64 * 1024
 _HTTP_METHOD = re.compile(r"^[A-Z][A-Z0-9!#$%&'*+.^_`|~-]*$")
 _TRUSTED_SESSION_IDLE_SECONDS = 45.0
@@ -266,13 +262,7 @@ def _stream_body(response, max_bytes: int, deadline_at: float) -> tuple[bytes, i
 
 
 def _verified_raster_media_type(body: bytes) -> str | None:
-    try:
-        with Image.open(BytesIO(body)) as image:
-            detected_format = str(image.format or "").upper()
-            image.verify()
-    except Exception:
-        return None
-    return _RASTER_MEDIA_TYPES.get(detected_format)
+    return verify_raster_image(body, allowed_media_types=ALL_RASTER_IMAGE_MEDIA_TYPES)
 
 
 def _result(
@@ -452,7 +442,9 @@ def fetch_user_content(
                     )
                 if policy.verify_raster:
                     detected_media_type = _verified_raster_media_type(body)
-                    if not detected_media_type:
+                    if not detected_media_type or not _accepted_media_type(
+                        detected_media_type, policy.accepted_media_types
+                    ):
                         return _result(
                             OutboundStatus.WRONG_TYPE,
                             media_type=media_type,

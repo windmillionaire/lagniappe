@@ -93,17 +93,18 @@ export const Submitter = <Base extends ComboboxConstructor>(
 		updatePlaceholder() {
 			let displaySet: Set<string | undefined>;
 			const focusedOption = this.focusedOption();
-			if (focusedOption && !this.multiple) {
-				displaySet = new Set([focusedOption.dataset.id]);
-			} else if (focusedOption && this.multiple) {
-				displaySet = new Set([...this.values, focusedOption.dataset.id]);
+			const focusedId = focusedOption?.dataset.id;
+			if (focusedId !== undefined && !this.multiple) {
+				displaySet = new Set([focusedId]);
+			} else if (focusedId !== undefined && this.multiple) {
+				displaySet = new Set([...this.values, focusedId]);
 			} else {
 				displaySet = new Set(this.values);
 			}
 			const totalCount = displaySet.size;
 
 			if (totalCount === 0) {
-				this.element.placeholder = this.placeholder;
+				this.element.placeholder = this.placeholder ?? "";
 				this.element.dataset.values = "false";
 				return;
 			}
@@ -123,7 +124,7 @@ export const Submitter = <Base extends ComboboxConstructor>(
 			} else {
 				this.element.dataset.kind = this.kind || "default";
 			}
-			this.element.placeholder = names || this.placeholder;
+			this.element.placeholder = names || this.placeholder || "";
 		}
 
 		focusOption(index: number) {

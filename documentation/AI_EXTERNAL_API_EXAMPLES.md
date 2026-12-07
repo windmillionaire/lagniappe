@@ -97,14 +97,15 @@ curl --fail-with-body --silent --show-error \
 
 ### Example `submission.json`
 
-Every `required_file_refs` entry must appear once in `file_usage` (`organize` or
-`evidence`). Organized uploads require an attachment action and one
-`summarize_file` action with two distinct retrieval terms (case-only duplicates
-are rejected):
+Every `required_file_refs` entry must appear once in `file_usage` (`organize`,
+`evidence`, or `page_image`). Organized uploads require an attachment action and
+one `summarize_file` action with two distinct retrieval terms (case-only
+duplicates are rejected); `page_image` uploads must be used in `set_page_image`
+and require no attachment or summary action:
 
 ```json
 {
-  "contract_version": 10,
+  "contract_version": 11,
   "file_usage": [{"file": "hash:012345abcdef", "usage": "organize"}],
   "proposal": {
     "summary": "File the annual inspection record on a new page.",

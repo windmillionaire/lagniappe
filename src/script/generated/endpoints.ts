@@ -94,6 +94,7 @@ export const ENDPOINTS = {
 	messages: {
 		conversations: `/l/messages/conversations`,
 		history: (key: string) => `/l/messages/conversations/${key}`,
+		checkLink: `/l/messages/check-link`,
 		send: `/l/messages`,
 		read: (key: string) => `/l/messages/conversations/${key}/read`,
 		remove: (key: string) => `/l/messages/${key}`,

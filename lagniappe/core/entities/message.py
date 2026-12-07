@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from . import property_types
+    from collections.abc import Mapping
     from datetime import datetime
     from google.cloud.datastore import Entity as DatastoreEntity
     from google.cloud.datastore import Key
@@ -71,9 +72,9 @@ class MessageConversation(Entity):
     @classmethod
     def create(cls, actor: models.User, recipient: models.User, *, key: Key, now: datetime) -> Self:
         row = database_utility.create_entity(key)
+        row.update(message_conversation.initial_values(actor, recipient, now))
         conversation = cls(row)
         row.exclude_from_indexes = set(conversation.exclude_from_index)
-        conversation.db.update(message_conversation.initial_values(actor, recipient, now))
         return conversation
 
 
@@ -89,6 +90,7 @@ class Message(Entity):
         body: str | None
         hidden_for: list[Key] | None
         operation_id: str | None
+        link: dict[str, str] | None
 
         @property
         def properties(self) -> property_types.MessageProperties: ...
@@ -104,6 +106,7 @@ class Message(Entity):
                 "sender_name",
                 "recipient_name",
                 "hidden_for",
+                "link",
             }
         )
 
@@ -120,6 +123,7 @@ class Message(Entity):
                 "body": message_properties.Body,
                 "hidden_for": message_properties.HiddenFor,
                 "operation_id": message_properties.OperationID,
+                "link": message_properties.Link,
             }
         )
         return properties
@@ -136,11 +140,10 @@ class Message(Entity):
         operation_id: str,
         sequence: int,
         now: datetime,
+        link: Mapping[str, object] | None = None,
     ) -> Self:
         row = database_utility.create_entity(key)
-        message = cls(row)
-        row.exclude_from_indexes = set(message.exclude_from_index)
-        message.db.update(
+        row.update(
             message_properties.initial_values(
                 conversation,
                 actor,
@@ -149,6 +152,9 @@ class Message(Entity):
                 operation_id,
                 sequence,
                 now,
+                link=link,
             )
         )
+        message = cls(row)
+        row.exclude_from_indexes = set(message.exclude_from_index)
         return message

@@ -422,6 +422,37 @@ def run_auth_command(command_args: list[str]) -> int:
     return 0
 
 
+def run_deploy_command(command_args: list[str] | None = None) -> int:
+    """Activate the saved gcloud/ADC target and deploy the current checkout."""
+    parser = argparse.ArgumentParser(
+        prog="run.py deploy",
+        description="Build production assets if stale and deploy the current checkout.",
+    )
+    parser.parse_args(command_args or [])
+
+    if not GCLOUD_CLI:
+        print("gcloud CLI not found")
+        return 1
+
+    from runner.deploy import deploy
+    from runner.gcloud import config_gcloud
+
+    try:
+        activated = activate_repository_gcloud(
+            ensure_adc=True,
+            allow_runtime_adc=False,
+            allow_adc_login=False,
+        )
+        if not activated:
+            config_gcloud()
+    except RuntimeError as error:
+        print(f"Deployment stopped: {error}")
+        return 1
+
+    deploy()
+    return 0
+
+
 def _release_note_path(version: str) -> Path:
     return RELEASES_DIR / f"{version}.md"
 
@@ -996,6 +1027,8 @@ def run_release_check_command(
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "auth":
         sys.exit(run_auth_command(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] == "deploy":
+        sys.exit(run_deploy_command(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "test":
         sys.exit(run_tests(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "test-server":
@@ -1056,7 +1089,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     from runner.gcloud import config_gcloud
-    from runner.deploy import deploy
     from runner.development import run_dev_server
     from runner.icons import update_icons
     from runner.testing import update_test_indexes
@@ -1072,7 +1104,5 @@ if __name__ == "__main__":
         update_test_indexes()
     elif args.command == "dev":
         sys.exit(run_dev_server())
-    elif args.command == "deploy":
-        deploy()
     elif args.command == "icons":
         update_icons()

@@ -908,6 +908,99 @@ test("test_entity_index_syncs_table_scroll_overflow_attribute", async (t) => {
 	assert.deepEqual(canceled, [2]);
 });
 
+test("test_entity_index_toggles_full_width_without_persisting_state", async (t) => {
+	createBrowser(t, {
+		html: `
+			<div lp-view data-index="category">
+				<div data-role="table-scroll" data-overflow-x="true">
+					<table id="table">
+						<thead>
+							<tr data-role="column-header">
+								<th data-column="name">Name</th>
+								<th data-column="selector">
+									<button type="button"
+										data-role="table-expand"
+										data-active="false"
+										aria-pressed="false"
+										aria-label="Expand to full width"
+										title="Expand to full width">
+										<span class="icon" data-icon="maximize"></span>
+										<span class="icon" data-icon="minimize"></span>
+									</button>
+								</th>
+							</tr>
+						</thead>
+					</table>
+				</div>
+			</div>
+		`,
+	});
+	window.matchMedia = () => ({
+		matches: false,
+		addEventListener() {},
+		removeEventListener() {},
+	});
+	const { default: EntityIndex } = await import(
+		"../../src/script/views/base/index.ts"
+	);
+
+	const root = document.querySelector("[lp-view]");
+	const wrapper = document.querySelector("[data-role='table-scroll']");
+	const tableElt = document.querySelector("#table");
+	const button = document.querySelector("button[data-role='table-expand']");
+	const icon = button.querySelector("[data-icon='maximize']");
+
+	Object.defineProperty(wrapper, "clientWidth", {
+		configurable: true,
+		get: () => (root.dataset.fullWidth === "true" ? 1600 : 1200),
+	});
+	Object.defineProperty(tableElt, "scrollWidth", {
+		configurable: true,
+		get: () => 1400,
+	});
+
+	const view = new EntityIndex(root);
+	try {
+		assert.equal(root.dataset.fullWidth, undefined);
+		assert.equal(window.localStorage.length, 0);
+
+		const expandEvent = new window.MouseEvent("click", {
+			bubbles: true,
+			cancelable: true,
+		});
+		Object.defineProperty(expandEvent, "target", { value: icon });
+		view._click(expandEvent);
+		await new Promise((resolve) => setImmediate(resolve));
+
+		assert.equal(expandEvent.defaultPrevented, true);
+		assert.equal(root.dataset.fullWidth, "true");
+		assert.equal(button.dataset.active, "true");
+		assert.equal(button.getAttribute("aria-pressed"), "true");
+		assert.equal(button.getAttribute("aria-label"), "Exit full width");
+		assert.equal(button.title, "Exit full width");
+		assert.equal(wrapper.dataset.overflowX, "false");
+		assert.equal(window.localStorage.length, 0);
+
+		const collapseEvent = new window.MouseEvent("click", {
+			bubbles: true,
+			cancelable: true,
+		});
+		Object.defineProperty(collapseEvent, "target", { value: button });
+		view._click(collapseEvent);
+		await new Promise((resolve) => setImmediate(resolve));
+
+		assert.equal(root.dataset.fullWidth, "false");
+		assert.equal(button.dataset.active, "false");
+		assert.equal(button.getAttribute("aria-pressed"), "false");
+		assert.equal(button.getAttribute("aria-label"), "Expand to full width");
+		assert.equal(button.title, "Expand to full width");
+		assert.equal(wrapper.dataset.overflowX, "true");
+		assert.equal(window.localStorage.length, 0);
+	} finally {
+		view.destroy();
+	}
+});
+
 test("test_toggle_reopens_mobile_controls_when_dom_target_is_hidden", async (t) => {
 	createBrowser(t, {
 		html:
@@ -1381,4 +1474,571 @@ test("test_table_visibility_syncs_aria_expanded_and_escape_restores_trigger_focu
 
 	baseTable.destroy();
 	visibility.destroy();
+});
+
+test("test_table_sorting_single_form_unlocks_form_columns_and_clears_stale_sorts", async (t) => {
+	createBrowser(t, {
+		html: `
+			<div lp-view data-index="category">
+				<table id="table" data-kind="page">
+					<thead>
+						<tr data-role="column-header">
+							<th data-column="name" data-ordering="lexical"><span data-role="title">Name</span><button type="button" data-toggle="filter"></button></th>
+							<th data-column="form" data-ordering="categorical"><span data-role="title">Form</span><button type="button" data-toggle="filter"></button></th>
+							<th data-column="rating" data-ordering="categorical"><span data-role="title">Rating</span><button type="button" data-toggle="filter"></button></th>
+							<th data-column="director" data-ordering="lexical"><span data-role="title">Director</span><button type="button" data-toggle="filter"></button></th>
+							<th data-column="selector"></th>
+						</tr>
+						<tr data-widget="TableVisibility" data-visible="false"></tr>
+						<tr data-widget="TableSorting" data-visible="false"></tr>
+					</thead>
+					<tbody>
+						<tr lp-entity data-key="p1">
+							<td data-column="name" data-sort-value='"signs"'>Signs</td>
+							<td data-column="form" data-sort-value='{"form-movies":"Movies"}'>Movies</td>
+							<td data-column="rating" data-sort-value='{"good":"Good"}'>Good</td>
+							<td data-column="director" data-sort-value='"shyamalan"'>Shyamalan</td>
+						</tr>
+						<tr lp-entity data-key="p2">
+							<td data-column="name" data-sort-value='"jaws"'>Jaws</td>
+							<td data-column="form" data-sort-value='{"form-movies":"Movies"}'>Movies</td>
+							<td data-column="rating" data-sort-value='{"great":"Great"}'>Great</td>
+							<td data-column="director" data-sort-value='"spielberg"'>Spielberg</td>
+						</tr>
+						<tr lp-entity data-key="p3">
+							<td data-column="name" data-sort-value='"dune"'>Dune</td>
+							<td data-column="form" data-sort-value='{"form-books":"Books"}'>Books</td>
+							<td data-column="rating"></td>
+							<td data-column="director"></td>
+						</tr>
+					</tbody>
+				</table>
+			</div>
+		`,
+	});
+	const { TableVisibilityState } = await import(
+		"../../src/script/widgets/tables/visibilityState.ts"
+	);
+	const { TableSorting } = await import(
+		"../../src/script/widgets/tables/sorting.ts"
+	);
+
+	const previousCSSStyleSheet = globalThis.CSSStyleSheet;
+	globalThis.CSSStyleSheet = window.CSSStyleSheet;
+	t.after(() => {
+		globalThis.CSSStyleSheet = previousCSSStyleSheet;
+	});
+
+	// Persist "rating" as previously checked so unlocking form-movies restores it,
+	// while "director" stays unchecked in the Columns picker.
+	window.localStorage.setItem(
+		"columns-cat-sort-form",
+		JSON.stringify(["name", "form", "rating"]),
+	);
+
+	const root = document.querySelector("[lp-view]");
+	const tableElt = document.querySelector("#table");
+	const sortingTarget = tableElt.querySelector("[data-widget='TableSorting']");
+	const columns = [
+		{ field: "name", title: "Name", selected: true },
+		{ field: "form", title: "Form", selected: true },
+		{
+			field: "rating",
+			title: "Rating",
+			selected: false,
+			form_hash: "form-movies",
+			form_name: "Movies",
+			default_form: false,
+		},
+		{
+			field: "director",
+			title: "Director",
+			selected: false,
+			form_hash: "form-movies",
+			form_name: "Movies",
+			default_form: false,
+		},
+	];
+	let visibilitySyncCount = 0;
+	let columnChangeEvents = 0;
+	root.addEventListener("table-columns-changed", () => {
+		columnChangeEvents += 1;
+	});
+
+	const component = {
+		elt: tableElt,
+		widgets: {
+			TableVisibility: {
+				syncColumns() {
+					visibilitySyncCount += 1;
+				},
+			},
+		},
+		preload: (key) => (key === "columns" ? columns : ["name", "form"]),
+	};
+	const view = {
+		elt: root,
+		hash: "cat-sort-form",
+		mobile: false,
+		TableVisibilityState: null,
+	};
+	const visibilityState = new TableVisibilityState({
+		component,
+		view,
+		selected: ["name", "form"],
+		columns,
+	}).init();
+	view.TableVisibilityState = visibilityState;
+
+	const sorting = new TableSorting({
+		view,
+		component,
+		target: sortingTarget,
+		kind: "page",
+	});
+	sorting.init();
+
+	try {
+		assert.deepEqual(
+			visibilityState.availableColumns.map((c) => c.field),
+			["name", "form"],
+		);
+		assert.deepEqual(visibilityState.visibleColumns, ["name", "form"]);
+
+		// Select a single form in the Form header sort -> unlocks Movies columns.
+		const formSort = sorting.sorts.get("form");
+		sorting._enableSort(formSort);
+		const moviesCheckbox = sorting.containers
+			.get("form")
+			.querySelector("input[name='form-movies']");
+		moviesCheckbox.checked = true;
+		moviesCheckbox.dispatchEvent(new window.Event("change", { bubbles: true }));
+
+		assert.deepEqual(
+			visibilityState.availableColumns.map((c) => c.field),
+			["name", "form", "rating", "director"],
+		);
+		assert.deepEqual(
+			visibilityState.visibleColumns,
+			["name", "form", "rating"],
+			"Previously checked form field should reappear while unchecked ones stay hidden",
+		);
+		assert.ok(visibilitySyncCount >= 1);
+		assert.ok(columnChangeEvents >= 1);
+
+		// Apply a sort on the unlocked Movies column "rating", then add a second form ->
+		// Movies columns hide again AND the stale "rating" sort clears so Movies rows reappear.
+		const ratingSort = sorting.sorts.get("rating");
+		sorting._enableSort(ratingSort);
+		const greatCheckbox = sorting.containers
+			.get("rating")
+			.querySelector("input[name='great']");
+		greatCheckbox.checked = true;
+		greatCheckbox.dispatchEvent(new window.Event("change", { bubbles: true }));
+		assert.equal(
+			tableElt.querySelector("tr[data-key='p1']").dataset.visible,
+			"false",
+		);
+		assert.equal(
+			tableElt.querySelector("tr[data-key='p2']").dataset.visible,
+			"true",
+		);
+
+		const booksCheckbox = sorting.containers
+			.get("form")
+			.querySelector("input[name='form-books']");
+		booksCheckbox.checked = true;
+		booksCheckbox.dispatchEvent(new window.Event("change", { bubbles: true }));
+
+		assert.deepEqual(
+			visibilityState.availableColumns.map((c) => c.field),
+			["name", "form"],
+			"Selecting multiple forms should not unlock single-form columns",
+		);
+		assert.equal(ratingSort.active, false);
+		assert.equal(
+			tableElt.querySelector("tr[data-key='p1']").dataset.visible,
+			"true",
+			"Clearing the unavailable form column's sort should restore hidden rows",
+		);
+
+		// Uncheck Books -> back to single Movies form -> unlocks again.
+		booksCheckbox.checked = false;
+		booksCheckbox.dispatchEvent(new window.Event("change", { bubbles: true }));
+		assert.deepEqual(
+			visibilityState.availableColumns.map((c) => c.field),
+			["name", "form", "rating", "director"],
+		);
+
+		// Verify FilterBar refs are preserved when TableSorting resets.
+		visibilityState.setActiveFilterRefs(["form-movies"]);
+		sorting.reset();
+		assert.deepEqual(
+			visibilityState.availableColumns.map((c) => c.field),
+			["name", "form", "rating", "director"],
+		);
+		visibilityState.setActiveFilterRefs([]);
+		assert.deepEqual(
+			visibilityState.availableColumns.map((c) => c.field),
+			["name", "form"],
+		);
+	} finally {
+		sorting.destroy();
+	}
+
+	// Restoring a single-form sort from sessionStorage unlocks those columns on init().
+	window.sessionStorage.setItem(
+		"sorts-cat-sort-form",
+		JSON.stringify({ sorts: { form: { values: ["form-movies"] } } }),
+	);
+	const restoredSorting = new TableSorting({
+		view,
+		component,
+		target: sortingTarget,
+		kind: "page",
+	});
+	try {
+		restoredSorting.init();
+		assert.deepEqual(
+			visibilityState.availableColumns.map((c) => c.field),
+			["name", "form", "rating", "director"],
+		);
+	} finally {
+		restoredSorting.destroy();
+		assert.deepEqual(
+			visibilityState.availableColumns.map((c) => c.field),
+			["name", "form"],
+		);
+		visibilityState.destroy();
+	}
+});
+
+test("test_index_table_lazy_continuation_chunks_retry_snapshot_and_refresh_guard", async (t) => {
+	createBrowser(t);
+	const hadDocument = "Document" in globalThis;
+	const prevDocument = globalThis.Document;
+	globalThis.Document = window.Document;
+	t.after(() => {
+		if (hadDocument) globalThis.Document = prevDocument;
+		else delete globalThis.Document;
+	});
+
+	const getCalls = [];
+	const responses = new Map();
+	mockFetch(t, ({ url }) => {
+		const route = `${url.pathname}${url.search}`;
+		getCalls.push(route);
+		const handler = responses.get(route);
+		const result = typeof handler === "function" ? handler() : handler;
+		if (!result || result.status >= 400) {
+			return new Response(result?.body || "Temporary failure", {
+				status: result?.status || 503,
+				headers: { "content-type": "text/plain" },
+			});
+		}
+		return new Response(`<table><tbody>${result.body}</tbody></table>`, {
+			status: 200,
+			headers: { "content-type": "text/html" },
+		});
+	});
+	const { IndexTable } = await import(
+		"../../src/script/widgets/tables/indexTable.ts"
+	);
+
+	const parseDoc = (markup) =>
+		new DOMParser().parseFromString(
+			`<table><tbody>${markup}</tbody></table>`,
+			"text/html",
+		);
+
+	document.body.innerHTML =
+		'<main lp-view data-fingerprint="fp-1" data-collection-revision="rev-1">' +
+		'<span data-role="table-row-count" data-for="table"></span>' +
+		'<div data-role="table-scroll">' +
+		'<table id="table" data-kind="page"><thead><tr><th>Name</th></tr></thead>' +
+		'<tbody data-route="/categories/c1/rows" loaded="">' +
+		'<tr lp-entity data-key="p1"><td>Alpha 1</td></tr>' +
+		'<tr lp-entity data-key="p2"><td>Beta 2</td></tr>' +
+		'<tr lp-load data-route="/categories/c1/rows?cursor=c2" data-lazy="true" class="hidden"></tr>' +
+		"</tbody></table></div></main>";
+
+	const viewElt = document.querySelector("[lp-view]");
+	const tableEl = document.querySelector("#table");
+	const tbody = tableEl.querySelector("tbody");
+	let commitEvents = 0;
+	const component = {
+		name: "table",
+		elt: tableEl,
+		widgets: {},
+		emitBeforeRowsDetach() {},
+		emitRowsCommitted() {
+			commitEvents += 1;
+		},
+		async loadWidget() {
+			return null;
+		},
+		async load() {},
+	};
+
+	const indexTable = new IndexTable({
+		target: tbody,
+		component,
+		view: { elt: viewElt, key: "c1", addFlash() {} },
+	});
+
+	try {
+		// 1. Lazy continuation marker is adopted without firing requests; bar mounts after table-scroll.
+		assert.deepEqual(getCalls, []);
+		assert.equal(indexTable.hasMore, true);
+		assert.equal(tbody.querySelector("tr[lp-load]"), null);
+		assert.equal(indexTable.refreshDescriptor(), null);
+		const bar = document.querySelector("[data-role='table-continuation']");
+		assert.ok(bar);
+		assert.equal(
+			bar.previousElementSibling.getAttribute("data-role"),
+			"table-scroll",
+		);
+		assert.equal(
+			bar.querySelector("[data-role='continuation-status']").textContent,
+			"Showing 2+ pages",
+		);
+
+		// 2. Filter -> Clear restores BOTH loaded rows and pending lazy continuation in 0 RTTs.
+		const filtered = parseDoc(
+			'<tr lp-entity data-key="p1"><td>Alpha 1</td></tr>',
+		);
+		assert.equal(indexTable.applyFilteredRows(filtered), 1);
+		assert.equal(
+			document.querySelector("[data-role='table-continuation']"),
+			null,
+		);
+		await indexTable.clearFilteredRows();
+		assert.deepEqual(getCalls, []);
+		assert.equal(tbody.querySelectorAll("tr[lp-entity]").length, 2);
+		assert.equal(indexTable.hasMore, true);
+		assert.ok(document.querySelector("[data-role='table-continuation']"));
+
+		// 3. Invalidated snapshot Clear fallback stops at the lazy continuation cursor (no full drain).
+		responses.set("/categories/c1/rows", {
+			status: 200,
+			body:
+				'<tr lp-entity data-key="p1"><td>Alpha 1</td></tr>' +
+				'<tr lp-entity data-key="p2"><td>Beta 2</td></tr>' +
+				'<tr lp-load data-route="/categories/c1/rows?cursor=c2" data-lazy="true" class="hidden"></tr>',
+		});
+		indexTable.applyFilteredRows(filtered);
+		viewElt.dataset.fingerprint = "fp-2";
+		await indexTable.clearFilteredRows();
+		assert.deepEqual(getCalls, ["/categories/c1/rows"]);
+		assert.equal(indexTable.hasMore, true);
+
+		// 4. Failed Load more preserves cursor and shows retryable alert; retry appends deduplicated rows.
+		getCalls.length = 0;
+		let attempts = 0;
+		responses.set("/categories/c1/rows?cursor=c2", () => {
+			attempts += 1;
+			if (attempts === 1) return { status: 503, body: "Temporary failure" };
+			return {
+				status: 200,
+				body:
+					'<tr lp-entity data-key="p2"><td>Beta 2 dup</td></tr>' +
+					'<tr lp-entity data-key="p3"><td>Gamma 3</td></tr>' +
+					'<tr lp-load data-route="/categories/c1/rows?cursor=c3" data-lazy="true" class="hidden"></tr>',
+			};
+		});
+		assert.equal(await indexTable.loadNextChunk(), false);
+		const errorEl = document.querySelector("[data-role='continuation-error']");
+		assert.equal(errorEl.hidden, false);
+		assert.ok(errorEl.textContent.length > 0);
+		assert.equal(indexTable.hasMore, true);
+
+		assert.equal(await indexTable.loadNextChunk(), true);
+		assert.deepEqual(
+			Array.from(tbody.querySelectorAll("tr[lp-entity]"), (r) => r.dataset.key),
+			["p1", "p2", "p3"],
+		);
+		assert.equal(
+			document.querySelector("[data-role='continuation-error']").hidden,
+			true,
+		);
+
+		// 5. Load all drains remaining chunks with a single commit notification and removes bar.
+		responses.set("/categories/c1/rows?cursor=c3", {
+			status: 200,
+			body:
+				'<tr lp-entity data-key="p4"><td>Delta 4</td></tr>' +
+				'<tr lp-load data-route="/categories/c1/rows?cursor=c4" data-lazy="true" class="hidden"></tr>',
+		});
+		responses.set("/categories/c1/rows?cursor=c4", {
+			status: 200,
+			body: '<tr lp-entity data-key="p5"><td>Epsilon 5</td></tr>',
+		});
+		const commitsBefore = commitEvents;
+		assert.equal(await indexTable.loadAllRows(), true);
+		assert.equal(commitEvents, commitsBefore + 1);
+		assert.equal(indexTable.hasMore, false);
+		assert.equal(
+			document.querySelector("[data-role='table-continuation']"),
+			null,
+		);
+		assert.deepEqual(
+			Array.from(tbody.querySelectorAll("tr[lp-entity]"), (r) => r.dataset.key),
+			["p1", "p2", "p3", "p4", "p5"],
+		);
+		// Now fully loaded -> refreshDescriptor reports the complete row manifest.
+		assert.equal(indexTable.refreshDescriptor().rows.length, 5);
+	} finally {
+		indexTable.destroy();
+		assert.equal(
+			document.querySelector("[data-role='table-continuation']"),
+			null,
+		);
+	}
+});
+
+test("test_table_sorting_drains_lazy_rows_on_demand_for_toggle_and_saved_sort", async (t) => {
+	createBrowser(t);
+	const { TableSorting } = await esmock.strict(
+		"../../src/script/widgets/tables/sorting.ts",
+		{
+			"../../src/script/shared/transitions.ts": {
+				withTransition: (cb) => cb(),
+			},
+		},
+	);
+
+	document.body.innerHTML = `
+		<main lp-view>
+			<table id="table">
+				<thead>
+					<tr>
+						<th data-column="name" data-ordering="lexical" data-sorting="false">
+							<span data-role="title">Name</span>
+							<button type="button" data-toggle="filter" data-visible="false"></button>
+						</th>
+						<th data-column="tag" data-ordering="categorical" data-sorting="false">
+							<span data-role="title">Tag</span>
+							<button type="button" data-toggle="filter" data-visible="false"></button>
+						</th>
+					</tr>
+					<tr data-widget="TableSorting" data-visible="false"></tr>
+				</thead>
+				<tbody>
+					<tr lp-entity data-key="p1">
+						<td data-column="name" data-sort-value='"Beta"'>Beta</td>
+						<td data-column="tag" data-sort-value='{}'></td>
+					</tr>
+				</tbody>
+			</table>
+		</main>
+	`;
+
+	const viewElt = document.querySelector("[lp-view]");
+	const tableElt = document.querySelector("#table");
+	const tbody = tableElt.querySelector("tbody");
+	const sortingTarget = tableElt.querySelector(
+		"tr[data-widget='TableSorting']",
+	);
+	const rowsCommitted = new Set();
+	let loadAllCalls = 0;
+	const indexTableStub = {
+		hasMore: true,
+		isFiltered: false,
+		async loadAllRows() {
+			loadAllCalls += 1;
+			if (!this.hasMore) return true;
+			const tr = document.createElement("tr");
+			tr.setAttribute("lp-entity", "");
+			tr.dataset.key = "p2";
+			tr.innerHTML =
+				'<td data-column="name" data-sort-value=\'"Alpha"\'>Alpha</td>' +
+				'<td data-column="tag" data-sort-value=\'{"t1":"Sci-Fi"}\'>Sci-Fi</td>';
+			tbody.append(tr);
+			this.hasMore = false;
+			for (const cb of rowsCommitted) cb({ rowsChanged: true });
+			return true;
+		},
+	};
+	const component = {
+		elt: tableElt,
+		widgets: { IndexTable: indexTableStub },
+		active: null,
+		preload: () => [],
+		deactivateOverlays() {},
+		render(visible) {
+			sortingTarget.dataset.visible = visible ? "true" : "false";
+		},
+		onRowsCommitted(cb) {
+			rowsCommitted.add(cb);
+			return () => rowsCommitted.delete(cb);
+		},
+		onCellUpdated() {
+			return () => {};
+		},
+	};
+	const view = { elt: viewElt, hash: "cat-lazy-sort", mobile: false };
+	const sorting = new TableSorting({
+		view,
+		component,
+		target: sortingTarget,
+		kind: "page",
+	});
+
+	try {
+		sorting.init();
+		// Categorical toggle stays visible while more rows remain unloaded (even if first batch is empty).
+		assert.equal(loadAllCalls, 0);
+		assert.equal(
+			tableElt.querySelector(
+				"th[data-column='tag'] button[data-toggle='filter']",
+			).dataset.visible,
+			"true",
+		);
+
+		// Clicking sort toggle drains remaining rows on demand before opening the drawer.
+		const tagButton = tableElt.querySelector(
+			"th[data-column='tag'] button[data-toggle='filter']",
+		);
+		await sorting._toggleColumn("tag", tagButton);
+		assert.equal(loadAllCalls, 1);
+		assert.equal(indexTableStub.hasMore, false);
+		assert.equal(sorting.visible, true);
+		assert.ok(
+			sortingTarget.querySelector("input[type='checkbox'][name='t1']"),
+			"Categorical option discovered from lazily loaded chunk",
+		);
+	} finally {
+		sorting.destroy();
+	}
+
+	// Saved sort in sessionStorage automatically drains lazy rows and applies saved order.
+	tbody.querySelector("tr[data-key='p2']").remove();
+	indexTableStub.hasMore = true;
+	loadAllCalls = 0;
+	window.sessionStorage.setItem(
+		"sorts-cat-lazy-sort",
+		JSON.stringify({
+			lastReorderColumn: "name",
+			sorts: { name: { value: "asc" } },
+		}),
+	);
+	const restored = new TableSorting({
+		view,
+		component,
+		target: sortingTarget,
+		kind: "page",
+	});
+	try {
+		restored.init();
+		// Wait for async on-demand drain + restore.
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		assert.equal(loadAllCalls, 1);
+		assert.deepEqual(
+			Array.from(tbody.querySelectorAll("tr[lp-entity]"), (r) => r.dataset.key),
+			["p2", "p1"],
+		);
+	} finally {
+		restored.destroy();
+		window.sessionStorage.removeItem("sorts-cat-lazy-sort");
+	}
 });

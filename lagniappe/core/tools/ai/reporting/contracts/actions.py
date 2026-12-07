@@ -21,6 +21,7 @@ class ReportAction(ActionReferences, total=False):
     skip: bool
     _entity_update: dict[str, object]
     _schema_change: dict[str, object]
+    _page_image: dict[str, object]
 
 
 class ReportProposal(TypedDict, total=False):
@@ -201,6 +202,15 @@ REPORT_ACTION_DATA_CONTRACTS = {
         "fields": ("name", "page", "page_action", "artifact_html"),
         "required": ("name", "artifact_html"),
         "required_groups": (("page", "page_action"),),
+    },
+    "set_page_image": {
+        "fields": ("page", "page_action", "page_name", "file", "display_name"),
+        "required": ("file",),
+        "required_groups": (("page", "page_action"),),
+    },
+    "remove_page_image": {
+        "fields": ("page", "page_name"),
+        "required": ("page",),
     },
     "create_note": {
         "fields": ("body", "page", "page_action", "page_name", "visibility"),

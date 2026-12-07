@@ -4,7 +4,11 @@ import { sessionStore } from "../../shared/storage.ts";
 import { withTransition } from "../../shared/transitions.ts";
 import type ViewComponent from "../../views/base/component.ts";
 import { Widget } from "../base/widget.ts";
-import { collapseEmbeddedTables } from "./visibilityState.ts";
+import type { TableWidgets } from "./types.d.ts";
+import {
+	collapseEmbeddedTables,
+	type TableVisibilityState,
+} from "./visibilityState.ts";
 
 type Row = HTMLTableRowElement;
 type Sort = RadioSort | CheckboxSort;
@@ -17,7 +21,12 @@ interface SavedSortState {
 }
 
 interface TableSortingAttributes {
-	view: { elt: HTMLElement; hash?: string; mobile?: boolean };
+	view: {
+		elt: HTMLElement;
+		hash?: string;
+		mobile?: boolean;
+		TableVisibilityState?: TableVisibilityState | null;
+	};
 	component: ViewComponent;
 	target: HTMLElement;
 	kind?: string;
@@ -38,6 +47,7 @@ export class TableSorting extends Widget<
 	declare headers: Map<string, HTMLTableCellElement>;
 	declare lastReorderColumn: string | null;
 	declare initialized: boolean;
+	declare _pendingSortLoadSeq: number;
 	declare _onFilterToggle: (event: Event) => void;
 
 	constructor(attributes: TableSortingAttributes) {
@@ -50,6 +60,7 @@ export class TableSorting extends Widget<
 		this.headers = new Map();
 		this.lastReorderColumn = null;
 		this.initialized = false;
+		this._pendingSortLoadSeq = 0;
 		this._onFilterToggle = this._filterToggle.bind(this);
 	}
 
@@ -70,8 +81,66 @@ export class TableSorting extends Widget<
 	get rows() {
 		return Array.from(this.body?.querySelectorAll("tr") ?? []).filter(
 			(row) =>
-				row.dataset.visible !== "false" && row.dataset.role !== "loading",
+				row.dataset.visible !== "false" &&
+				row.dataset.role !== "loading" &&
+				!row.hasAttribute("lp-load"),
 		);
+	}
+
+	_indexTable() {
+		return (
+			(this.component?.widgets as TableWidgets | undefined)?.IndexTable ?? null
+		);
+	}
+
+	async _ensureAllRowsLoaded(button?: HTMLElement | null): Promise<boolean> {
+		const indexTable = this._indexTable();
+		if (!indexTable?.hasMore) return true;
+
+		const seq = ++this._pendingSortLoadSeq;
+		button?.setAttribute("aria-busy", "true");
+		try {
+			const loaded = await indexTable.loadAllRows();
+			if (
+				this._destroyed ||
+				!loaded ||
+				seq !== this._pendingSortLoadSeq ||
+				indexTable.hasMore
+			) {
+				return false;
+			}
+			return true;
+		} finally {
+			button?.removeAttribute("aria-busy");
+		}
+	}
+
+	async _restoreSavedAfterLoadAll(saved: SavedSortState) {
+		const indexTable = this._indexTable();
+		if (!indexTable?.hasMore) return;
+		const ok = await indexTable.loadAllRows();
+		if (
+			this._destroyed ||
+			!ok ||
+			indexTable.isFiltered ||
+			indexTable.hasMore ||
+			this._hasActiveSorts()
+		) {
+			return;
+		}
+		this.containers.forEach((container) => {
+			container.remove();
+		});
+		this.sorts = new Map();
+		this.containers = new Map();
+		this.toggles = new Map();
+		this.headers = new Map();
+		this.lastReorderColumn = null;
+		this._setSortingToggles();
+		this._registerColumns(saved, { clearIndicators: true });
+		this._restoreLastReorderColumn(saved);
+		if (this._hasActiveSorts()) this.sort();
+		else this._syncActiveSortColumns();
 	}
 
 	init() {
@@ -80,10 +149,19 @@ export class TableSorting extends Widget<
 
 		this._setSortingToggles();
 		const saved = this._loadState();
+		const hasSavedSorts = Boolean(
+			saved?.sorts && Object.keys(saved.sorts).length > 0,
+		);
+		const indexTable = this._indexTable();
 
-		this._registerColumns(saved);
-		this._restoreLastReorderColumn(saved);
-		if (this._hasActiveSorts()) this.sort();
+		if (hasSavedSorts && saved && indexTable?.hasMore) {
+			this._registerColumns(null);
+			void this._restoreSavedAfterLoadAll(saved);
+		} else {
+			this._registerColumns(saved);
+			this._restoreLastReorderColumn(saved);
+			if (this._hasActiveSorts()) this.sort();
+		}
 
 		this.disposables.listen(
 			this.view.elt,
@@ -110,28 +188,11 @@ export class TableSorting extends Widget<
 			return;
 		const { column } = detail;
 		if (this.view.mobile) {
-			void withTransition(
-				() => {
-					if (this._destroyed) return;
-					const current = this.sorts.get(column);
-					if (!current) return;
-					const sort = this._enableSort(current);
-					const container = this.containers.get(column);
-					if (!container) return;
-					const nextVisible = container.dataset.visible !== "true";
-					container.dataset.visible = nextVisible ? "true" : "false";
-					const toggle = this.toggles.get(column);
-					if (toggle) {
-						toggle.dataset.expanded = nextVisible ? "true" : "false";
-						toggle.setAttribute(
-							"aria-expanded",
-							nextVisible ? "true" : "false",
-						);
-						toggle.dataset.active = sort.active ? "true" : "false";
-					}
-				},
-				{ label: "table-sorting:toggle-mobile" },
-			);
+			if (this._indexTable()?.hasMore) {
+				void this._toggleMobileColumn(column);
+			} else {
+				void this._commitMobileToggle(column);
+			}
 		} else {
 			void this._toggleColumn(
 				column,
@@ -140,6 +201,36 @@ export class TableSorting extends Widget<
 					: null,
 			);
 		}
+	}
+
+	async _toggleMobileColumn(column: string) {
+		const ready = await this._ensureAllRowsLoaded(
+			this.toggles.get(column) ?? null,
+		);
+		if (!ready || this._destroyed) return;
+		await this._commitMobileToggle(column);
+	}
+
+	_commitMobileToggle(column: string) {
+		return withTransition(
+			() => {
+				if (this._destroyed) return;
+				const current = this.sorts.get(column);
+				if (!current) return;
+				const sort = this._enableSort(current);
+				const container = this.containers.get(column);
+				if (!container) return;
+				const nextVisible = container.dataset.visible !== "true";
+				container.dataset.visible = nextVisible ? "true" : "false";
+				const toggle = this.toggles.get(column);
+				if (toggle) {
+					toggle.dataset.expanded = nextVisible ? "true" : "false";
+					toggle.setAttribute("aria-expanded", nextVisible ? "true" : "false");
+					toggle.dataset.active = sort.active ? "true" : "false";
+				}
+			},
+			{ label: "table-sorting:toggle-mobile" },
+		);
 	}
 
 	reset() {
@@ -164,6 +255,7 @@ export class TableSorting extends Widget<
 			container.remove();
 		});
 		this._clearState();
+		this._syncActiveSortColumns();
 		this.containers = new Map();
 		this.toggles = new Map();
 		this.headers = new Map();
@@ -201,6 +293,7 @@ export class TableSorting extends Widget<
 		this._registerColumns(saved, { clearIndicators: true });
 		this._restoreLastReorderColumn(saved);
 		if (this._hasActiveSorts()) this.sort();
+		else this._syncActiveSortColumns();
 	}
 
 	/**
@@ -224,6 +317,7 @@ export class TableSorting extends Widget<
 				}
 				return;
 			}
+			const wasActive = sort.active;
 			const savedState = sort.state;
 			const wasVisible =
 				this.containers.get(column)?.dataset.visible === "true";
@@ -234,7 +328,7 @@ export class TableSorting extends Widget<
 			if (savedState) sort.restore(savedState);
 			const container = this.containers.get(column);
 			if (container && wasVisible) container.dataset.visible = "true";
-			if (sort.active) this.sort();
+			if (wasActive || sort.active) this.sort();
 			return;
 		}
 
@@ -298,7 +392,10 @@ export class TableSorting extends Widget<
 				if (ordering === "categorical") categorical.add(column);
 			});
 
-		const nonEmptyCategorical = this._categoricalColumnsWithValues(categorical);
+		const hasMore = Boolean(this._indexTable()?.hasMore);
+		const nonEmptyCategorical = hasMore
+			? categorical
+			: this._categoricalColumnsWithValues(categorical);
 
 		for (const { column, ordering } of columns) {
 			const sort = this.sorts.get(column);
@@ -312,7 +409,9 @@ export class TableSorting extends Widget<
 			const toggle = this.toggles.get(column);
 			if (toggle) {
 				const visible =
-					ordering !== "categorical" || nonEmptyCategorical.has(column);
+					ordering !== "categorical" ||
+					hasMore ||
+					nonEmptyCategorical.has(column);
 				toggle.dataset.visible = visible ? "true" : "false";
 			}
 		}
@@ -456,6 +555,12 @@ export class TableSorting extends Widget<
 	}
 
 	async _toggleColumn(column: string, button: HTMLElement | null) {
+		if (this._indexTable()?.hasMore) {
+			const ready = await this._ensureAllRowsLoaded(
+				button ?? this.toggles.get(column) ?? null,
+			);
+			if (!ready || this._destroyed) return;
+		}
 		await withTransition(
 			() => {
 				if (this._destroyed) return;
@@ -519,11 +624,57 @@ export class TableSorting extends Widget<
 		return initialOrder;
 	}
 
+	_visibilityState(): TableVisibilityState | null {
+		return (
+			this.view.TableVisibilityState ??
+			(this.component.widgets as TableWidgets | undefined)?.TableVisibility
+				?.state ??
+			null
+		);
+	}
+
+	_activeFormSortRefs(): string[] {
+		const formSort = this.sorts.get("form");
+		if (
+			formSort instanceof CheckboxSort &&
+			formSort.active &&
+			formSort.sortValues.length === 1
+		) {
+			return [formSort.sortValues[0]];
+		}
+		return [];
+	}
+
+	_syncActiveSortColumns() {
+		this._visibilityState()?.setActiveSortRefs?.(this._activeFormSortRefs());
+	}
+
 	sort() {
 		if (this._destroyed) return;
 		collapseEmbeddedTables(this.body);
+		this._syncActiveSortColumns();
 		let reorderRows = false;
 		const showRows = new Set<Row>();
+
+		const visibilityState = this._visibilityState();
+		if (visibilityState?.columns?.length) {
+			const unavailable = new Set(
+				visibilityState.columns
+					.filter((column) => !visibilityState.isColumnAvailable(column))
+					.map((column) => column.field),
+			);
+			this.sorts.forEach((sort) => {
+				if (!unavailable.has(sort.column)) return;
+				if (sort.reordering && sort.sorted) reorderRows = true;
+				for (const row of sort.hiddenRows ?? []) showRows.add(row);
+				if (this.lastReorderColumn === sort.column) {
+					this.lastReorderColumn = null;
+				}
+				if (sort.active || sort.sorted || this.containers.has(sort.column)) {
+					this._resetSort(sort);
+				}
+			});
+		}
 
 		// clear inactive sorts, track rows hidden by inactive sorts
 		this.sorts.forEach((sort) => {
@@ -691,11 +842,13 @@ export class TableSorting extends Widget<
 
 	destroy() {
 		if (this._destroyed) return;
+		this._pendingSortLoadSeq += 1;
 		this.initialized = false;
 		this.visible = false;
 		for (const container of this.containers.values()) container.remove();
 		this.containers.clear();
 		this.sorts.clear();
+		this._visibilityState()?.setActiveSortRefs?.([]);
 		this.toggles.clear();
 		this.headers.clear();
 		this.lastReorderColumn = null;

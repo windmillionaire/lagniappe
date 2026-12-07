@@ -35,8 +35,6 @@ from config.remote_mcp import (
     client_allowed,
     redirect_allowed,
     PENDING_SECONDS,
-    REFRESH_RACE_GRACE_SECONDS,
-    REFRESH_RACE_MAX_MINTS,
     REFRESH_SECONDS,
     LEGACY_SCOPE,
 )
@@ -388,31 +386,6 @@ def _grant_name(user, client_id: str | None = None) -> str:
     return "grant-" + credential_id(user) + suffix
 
 
-def _within_refresh_race_grace(
-    grant: Mapping[str, object],
-    row: Mapping[str, object],
-    now: datetime,
-) -> bool:
-    """Allow immediate concurrent refreshes of the just-rotated generation without revoking."""
-    rotated_at = grant.get("rotated_at")
-    if not isinstance(rotated_at, datetime):
-        return False
-    if rotated_at.tzinfo is None:
-        rotated_at = rotated_at.replace(tzinfo=UTC)
-    elapsed = now - rotated_at
-    generation = grant.get("generation")
-    row_generation = row.get("generation")
-    race_mints = grant.get("race_mints", 0)
-    return (
-        isinstance(generation, int)
-        and isinstance(row_generation, int)
-        and isinstance(race_mints, int)
-        and generation == row_generation + 1
-        and timedelta(0) <= elapsed < timedelta(seconds=REFRESH_RACE_GRACE_SECONDS)
-        and race_mints < REFRESH_RACE_MAX_MINTS
-    )
-
-
 def exchange_token(parameters: Mapping[str, str], *, now: datetime | None = None) -> dict[str, str | int]:
     config = settings()
     now = _now(now)
@@ -455,7 +428,9 @@ def exchange_token(parameters: Mapping[str, str], *, now: datetime | None = None
         )
         if not hmac.compare_digest(challenge, candidate["code_challenge"]):
             raise OAuthError()
-    access, refresh = _secret("a"), _secret("r")
+    access = _secret("a")
+    refresh = _secret("r") if is_code else incoming
+    assert isinstance(refresh, str)
     family = secrets.token_hex(16)
 
     def transition(records):
@@ -469,14 +444,13 @@ def exchange_token(parameters: Mapping[str, str], *, now: datetime | None = None
                 "family": family,
                 "issued_at": now,
                 "generation": 1,
-                "rotated_at": now,
-                "race_mints": 0,
                 "expires_at": now + timedelta(seconds=REFRESH_SECONDS),
                 "issuer": config["issuer"],
                 "client_id": candidate["client_id"],
                 "resource": config["resource"],
             }
             records.put(name, {**row, "used": True})
+            records.put(grant_name, grant)
         else:
             if (
                 not _live(row, now)
@@ -488,36 +462,18 @@ def exchange_token(parameters: Mapping[str, str], *, now: datetime | None = None
                 or not _bound(grant, config)
             ):
                 raise OAuthError()
-            if not row.get("used") and row.get("generation") == grant.get("generation"):
-                grant = {
-                    **grant,
-                    "generation": grant["generation"] + 1,
-                    "rotated_at": now,
-                    "race_mints": 0,
-                }
-                records.put(name, {**row, "used": True, "used_at": now})
-            elif _within_refresh_race_grace(grant, row, now):
-                grant = {
-                    **grant,
-                    "race_mints": int(grant.get("race_mints") or 0) + 1,
-                }
-                if not row.get("used"):
-                    records.put(name, {**row, "used": True, "used_at": now})
-            else:
-                records.put(grant_name, {**grant, "revoked": True})
-                return None
-        records.put(grant_name, grant)
         common = {
             key: grant[key]
             for key in ("user", "family", "issuer", "client_id", "resource")
         }
         common["grant"] = grant_name
-        common.update(issued_at=now, generation=grant["generation"])
+        common.update(issued_at=now, generation=grant.get("generation", 1))
         grant_expires_at = grant["expires_at"]
         assert isinstance(grant_expires_at, datetime)
         expires_at = min(now + timedelta(seconds=ACCESS_SECONDS), grant_expires_at)
         records.put(_name(access, "a"), {**common, "expires_at": expires_at})
-        records.put(_name(refresh, "r"), {**common, "expires_at": grant["expires_at"]})
+        if is_code:
+            records.put(_name(refresh, "r"), {**common, "expires_at": grant["expires_at"]})
         return {
             "access_token": access,
             "token_type": "Bearer",
@@ -525,10 +481,7 @@ def exchange_token(parameters: Mapping[str, str], *, now: datetime | None = None
             "refresh_token": refresh,
         }
 
-    result = store.atomic(transition)
-    if result is None:
-        raise OAuthError()
-    return result
+    return store.atomic(transition)
 
 
 def authenticate_access(token: str, *, now: datetime | None = None) -> tuple[User, dict[str, object]]:

@@ -275,7 +275,7 @@ class Page(AssetMixin, SubmitterMixin, Entity):
                 )
             ):
                 return False
-        return super().allowed(action, user=user)
+        return bool(user and user.has_permission(self, action))
 
     @classmethod
     def create(cls, data: PageData, *, key: Key | None = None) -> Self:

@@ -31,7 +31,9 @@ remote argument selects a server filesystem path.
   schemas in `context.contract` (`actions=[]` returns the saved-answer schema);
   omitting `actions` returns a compact summary (`proposal_schema: null`), and
   follow-up `get_plan_contract(actions=[...], view="schema")` or `view="full"`
-  loads additional schemas on the same Plan.
+  loads additional schemas on the same Plan. Upload and `page_image`
+  (`get_from_url`) responses return the same compact working contract plus
+  `upload_inventory`, `file_checklist`, and `file_usage_schema`.
 
 ## Read tools and projections
 
@@ -55,8 +57,14 @@ remote argument selects a server filesystem path.
 - `get_entities(ids=[...])` fetches 1–20 heterogeneous IDs in one positional
   batch. Use `view="edit"` (or `get_page_tasks(view="edit")`) for complete
   descriptions, exact answer IDs, revisions, relationships, and shared schemas.
-  Editable Pages also expose `page_document_markdown` (up to 64 KiB) with
-  `page_document_markdown_complete` / `page_document_markdown_truncated` flags.
+  Editable Pages also expose `has_image` (boolean) and `page_document_markdown`
+  (up to 64 KiB) with `page_document_markdown_complete` /
+  `page_document_markdown_truncated` flags.
+- **Deduplicated form schemas:** Multi-entity read tools (`get_entities`,
+  `query_workspace_filter`, `get_category_pages`, `get_page_details`,
+  `get_page_tasks`) hoist shared attached `Form.schema` definitions into a
+  top-level `schemas` map keyed by form hash reference (consistent across
+  on-site AI, REST, and MCP).
 
 ### Schemas and task history
 - `get_schema(id=<Page or Task>, include_values=true)` returns the schema and
@@ -114,6 +122,30 @@ remote argument selects a server filesystem path.
 - Limits: 512 KiB UTF-8 HTML (including bundled JS/CSS/data), 750 KiB total
   serialized proposal. The sandboxed File preview allows inline scripts/styles,
   blocks external subresources and Fetch/XHR, and expects `addEventListener`.
+
+### Page Images (`page_image`, `set_page_image`, `remove_page_image`)
+- Unified MCP tool `page_image` supports three operations on an existing draft
+  Plan:
+  - `operation: "get_from_url"`: calls `POST /api/v1/plans/{plan_id}/uploads/from-url`
+    to fetch a public HTTPS `JPEG`, `PNG`, `GIF`, or `WEBP` image (at most
+    10 MiB, verified via Pillow under SSRF-hardened `PAGE_IMAGE_POLICY`),
+    stages it as an unattached Plan `File`, and returns `{file, plan, upload_inventory, context}`.
+  - `operation: "add"`: calls `POST /api/v1/plans/{plan_id}/page-image` to
+    submit a standalone `set_page_image` Plan using a staged Plan `File` or an
+    existing viewable workspace `File` (supports `execute` + `operation_id` when
+    enabled).
+  - `operation: "remove"`: calls `POST /api/v1/plans/{plan_id}/page-image` to
+    submit a standalone `remove_page_image` Plan.
+- Mixed or multi-action plans (including `create_page` + `page_action`) submit
+  `set_page_image` / `remove_page_image` directly via `submit_plan` (at most one
+  Page Image action per Page; staged image uploads use `file_usage: "page_image"`).
+- Security & atomicity: non-public users with Page `EDIT` access only; SVG,
+  HTML, BMP, corrupted bytes, and payloads over 10 MiB fail fast with HTTP 422.
+  Browser review renders a same-origin `/assets/...` thumbnail preview.
+  Execution writes an isolated GCS object (deleted by exact generation on batch
+  discard) and deletes replaced/removed blobs only after Datastore commit.
+  Standard auto-execution pauses for browser confirmation on `remove_page_image`
+  and whenever `set_page_image` replaces an existing `page.image`.
 
 ### File ownership & updates (`attach_file`, `update_file`, `move_file`)
 - Each File has one owning Page or Task. `attach_file` binds an unowned upload

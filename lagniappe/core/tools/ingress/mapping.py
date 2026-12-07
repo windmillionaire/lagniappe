@@ -66,14 +66,15 @@ class IngressMapping:
 
     @staticmethod
     def _field_details(field: SchemaField) -> ImportField:
+        has_choices = bool(getattr(field, "choices", None))
         return {
             "label": field.label,
             "id": field.id,
             "kind": field.kind,
             "icon": field.icon,
-            "choices": bool(field.choices),
+            "choices": has_choices,
             "fuzzy_import": bool(
-                field.choices or isinstance(field, Link) and field.is_entity_valued
+                has_choices or isinstance(field, Link) and field.is_entity_valued
             ),
             "type": cast(str | None, field.get("type")),
         }

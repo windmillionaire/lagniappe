@@ -747,3 +747,178 @@ def test_validate_proposal_create_note_home_and_page_rules():
     bad_visibility["actions"][0]["data"]["visibility"] = "public"
     with pytest.raises(exceptions.AIException, match="'private' or 'everyone'"):
         proposal_validation.validate_proposal(bad_visibility, user=member)
+
+
+@pytest.mark.unit
+def test_page_image_file_usage_and_action_validation():
+    from lagniappe.core.tools.ai.planner import file_usage_schema, validate_file_usage
+    from lagniappe.core.tools.ai.reporting.contracts.permissions import (
+        allowed_report_actions,
+    )
+    from testing.utility.ai_report_fakes import _test_user
+
+    assert file_usage_schema()["items"]["properties"]["usage"]["enum"] == [
+        "evidence",
+        "organize",
+        "page_image",
+    ]
+
+    usage = validate_file_usage(
+        [{"file": "hash:aaaaaaaaaaaa", "usage": "page_image"}],
+        ["hash:aaaaaaaaaaaa"],
+    )
+    assert usage == [{"file": "hash:aaaaaaaaaaaa", "usage": "page_image"}]
+
+    with pytest.raises(exceptions.AIException, match="without instructions"):
+        validate_file_usage(
+            [{"file": "hash:aaaaaaaaaaaa", "usage": "page_image"}],
+            ["hash:aaaaaaaaaaaa"],
+            require_organization=True,
+        )
+    with pytest.raises(exceptions.AIException, match="evidence files only"):
+        validate_file_usage(
+            [{"file": "hash:aaaaaaaaaaaa", "usage": "page_image"}],
+            ["hash:aaaaaaaaaaaa"],
+            read_only=True,
+        )
+
+    # Public users never receive page image actions even if can_update_pages is true.
+    public_user = _test_user("public-img-user")
+    public_user.is_public = True
+    public_allowed = allowed_report_actions(public_user)
+    assert "set_page_image" not in public_allowed
+    assert "remove_page_image" not in public_allowed
+
+    # Valid create_page + set_page_image with page_image upload (no attach_file or summarize_file required).
+    valid = {
+        "summary": "Create page with cover photo.",
+        "confidence": 0.95,
+        "actions": [
+            {"id": "new_page", "type": "create_page", "data": {"name": "Cabin"}},
+            {
+                "id": "cover",
+                "type": "set_page_image",
+                "depends_on": ["new_page"],
+                "data": {"page_action": "new_page", "file": "file-1"},
+            },
+        ],
+    }
+    validated = proposal_validation.validate_proposal(
+        valid,
+        page_image_file_refs=["file-1"],
+        require_file_summaries=True,
+    )
+    assert len(validated["actions"]) == 2
+
+    # Missing set_page_image for a page_image upload is rejected.
+    with pytest.raises(exceptions.AIException, match="classified as page_image"):
+        proposal_validation.validate_proposal(
+            {"summary": "No image action.", "confidence": 0.9, "actions": []},
+            page_image_file_refs=["file-1"],
+        )
+
+    # Attaching or summarizing a page_image upload is rejected.
+    attach_conflict = copy.deepcopy(valid)
+    attach_conflict["actions"].append(
+        {
+            "id": "attach",
+            "type": "attach_file",
+            "depends_on": ["new_page"],
+            "data": {"entity_action": "new_page", "file": "file-1"},
+        }
+    )
+    with pytest.raises(exceptions.AIException, match="cannot be targeted by attach_file"):
+        proposal_validation.validate_proposal(
+            attach_conflict,
+            page_image_file_refs=["file-1"],
+        )
+
+    summary_conflict = copy.deepcopy(valid)
+    summary_conflict["actions"].append(
+        {
+            "id": "sum",
+            "type": "summarize_file",
+            "data": {
+                "file": "file-1",
+                "summary": "A cabin photo.",
+                "retrieval_terms": ["cabin", "photo"],
+            },
+        }
+    )
+    with pytest.raises(exceptions.AIException, match="classified as organize"):
+        proposal_validation.validate_proposal(
+            summary_conflict,
+            page_image_file_refs=["file-1"],
+            require_file_summaries=True,
+        )
+
+    # page_action must reference an earlier create_page.
+    bad_page_action = {
+        "summary": "Bad page_action.",
+        "confidence": 0.9,
+        "actions": [
+            {"id": "proj", "type": "create_project", "data": {"name": "Trips"}},
+            {
+                "id": "cover",
+                "type": "set_page_image",
+                "depends_on": ["proj"],
+                "data": {"page_action": "proj", "file": "file-1"},
+            },
+        ],
+    }
+    with pytest.raises(exceptions.AIException, match="earlier create_page"):
+        proposal_validation.validate_proposal(bad_page_action)
+
+    # Reject both page and page_action.
+    both_targets = {
+        "summary": "Both targets.",
+        "confidence": 0.9,
+        "actions": [
+            {"id": "new_page", "type": "create_page", "data": {"name": "Cabin"}},
+            {
+                "id": "cover",
+                "type": "set_page_image",
+                "depends_on": ["new_page"],
+                "data": {"page": "page-1", "page_action": "new_page", "file": "file-1"},
+            },
+        ],
+    }
+    with pytest.raises(exceptions.AIException, match="exactly one of data.page or data.page_action"):
+        proposal_validation.validate_proposal(both_targets)
+
+    # Reject duplicate Page Image mutations targeting the same Page.
+    duplicate_existing = {
+        "summary": "Duplicate image edits.",
+        "confidence": 0.9,
+        "actions": [
+            {
+                "id": "first",
+                "type": "set_page_image",
+                "data": {"page": "page-1", "file": "file-1"},
+            },
+            {
+                "id": "second",
+                "type": "remove_page_image",
+                "data": {"page": "page-1"},
+            },
+        ],
+    }
+    with pytest.raises(exceptions.AIException, match="duplicates a Page Image change"):
+        proposal_validation.validate_proposal(duplicate_existing)
+
+    # Reject remove_page_image targeting an action ref.
+    bad_remove = {
+        "summary": "Bad remove.",
+        "confidence": 0.9,
+        "actions": [
+            {"id": "new_page", "type": "create_page", "data": {"name": "Cabin"}},
+            {
+                "id": "rm",
+                "type": "remove_page_image",
+                "depends_on": ["new_page"],
+                "data": {"page": "$new_page"},
+            },
+        ],
+    }
+    with pytest.raises(exceptions.AIException, match="exact existing data.page"):
+        proposal_validation.validate_proposal(bad_remove)

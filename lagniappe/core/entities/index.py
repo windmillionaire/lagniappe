@@ -41,6 +41,7 @@ class Index(Site):
 
     _route = None
     _append: str | bool | None = False
+    lazy_pagination: bool = False
 
     def __init__(
         self, *args: object, cursor: str | None = None, limit: int | None = 25,
@@ -225,14 +226,44 @@ class TaskHistoryIndex(Index):
         }
 
 
+_UNSET_LIMIT: object = object()
+
+
 class PageIndex(Index):
     """Page list view for a category."""
 
     if TYPE_CHECKING:
         table: category.CategoryTable
 
+    INITIAL_LIMIT = 25
+    CONTINUATION_LIMIT = 100
+    lazy_pagination = True
+
     _kind = "page"
     _pages: list[Page] | None = None
+
+    def __init__(
+        self,
+        *args: object,
+        cursor: str | None = None,
+        limit: int | None | object = _UNSET_LIMIT,
+        user: User | None = None,
+        entity: Entity | None = None,
+        **kwargs: object,
+    ) -> None:
+        resolved_limit = (
+            (self.CONTINUATION_LIMIT if cursor else self.INITIAL_LIMIT)
+            if limit is _UNSET_LIMIT
+            else cast("int | None", limit)
+        )
+        super().__init__(
+            *args,
+            cursor=cursor,
+            limit=resolved_limit,
+            user=user,
+            entity=entity,
+            **kwargs,
+        )
 
     @property
     def _category(self) -> Category:
@@ -254,13 +285,12 @@ class PageIndex(Index):
             return self._pages
 
         restrictions = self._viewer.properties.restrictions.unrestricted_pages(self._category)
-        limit = self.limit if not self.cursor else None
 
         # Saved category indexes always use the paginated database result.
         db = database_get.pages(
             cast("Key", self._category.key),
             start_cursor=self.cursor,
-            limit=limit,
+            limit=self.limit,
             hashes=restrictions,
         )
         self.cursor = db.next_cursor

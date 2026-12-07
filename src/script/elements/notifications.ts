@@ -285,7 +285,7 @@ export class Notifications {
 					<button type="button"
 						class="${STYLES.dropdown.option.action} border-y border-base-light !rounded-none bg-base-bg text-delete-default">
 						${createIcon("trash.inactive", STYLES.dropdown.icon).outerHTML}
-						<span>Clear all notifications</span>
+						<span data-role="label">Clear all notifications</span>
 					</button>
 				</div>
 			`,
@@ -331,7 +331,9 @@ export class Notifications {
 		if (action === "message-user") {
 			event?.preventDefault();
 			const { ensureMessageComposer } = await import("./messageComposer.ts");
-			void ensureMessageComposer(this.view).open(null, option);
+			void ensureMessageComposer(this.view).open(null, option, {
+				includePageLinkOption: true,
+			});
 			return;
 		}
 		if (action === "load-notifications") {
@@ -370,7 +372,9 @@ export class Notifications {
 		button.disabled = pending;
 		if (pending) button.setAttribute("aria-busy", "true");
 		else button.removeAttribute("aria-busy");
-		const label = button.querySelector("span:last-of-type");
+		const label =
+			button.querySelector<HTMLElement>("[data-role='label']") ??
+			button.querySelector<HTMLElement>(":scope > span:not(.icon)");
 		if (label) {
 			label.textContent = pending ? "Clearing…" : "Clear all notifications";
 		}

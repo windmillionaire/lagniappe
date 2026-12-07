@@ -56,6 +56,7 @@ class RelatedEntityListMixin[Related: Entity = "Entity"](_RelationHost):
         self._column_value = None
         if self.entity:
             self.entity._details = None
+            self.entity._reference_details = None
             self.entity._to_cache = None
 
     @property
@@ -264,6 +265,7 @@ class RelatedEntityMixin[Related: Entity = "Entity"](_RelationHost):
         self._column_value = None
         if self.entity:
             self.entity._details = None
+            self.entity._reference_details = None
             self.entity._to_cache = None
 
     @property

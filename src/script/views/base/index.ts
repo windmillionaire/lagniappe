@@ -105,8 +105,9 @@ export default class EntityIndex extends Core {
 			this._scheduleTableLoading(table.elt);
 		}
 
-		const continuation =
-			indexTable?.target?.querySelector<HTMLTableRowElement>("tr[lp-load]");
+		const continuation = indexTable?.target?.querySelector<HTMLTableRowElement>(
+			"tr[lp-load]:not([data-lazy='true'])",
+		);
 		if (continuation && indexTable?.target) {
 			const route = continuation.dataset.route;
 			continuation.remove();
@@ -286,11 +287,38 @@ export default class EntityIndex extends Core {
 		return false;
 	}
 
+	_toggleTableFullWidth(button: HTMLButtonElement) {
+		const expanded = this.elt.dataset.fullWidth !== "true";
+		const label = expanded ? "Exit full width" : "Expand to full width";
+		const tableElt = this.elt.querySelector<HTMLElement>("#table");
+		void withTransition(
+			() => {
+				this.elt.dataset.fullWidth = expanded ? "true" : "false";
+				button.dataset.active = expanded ? "true" : "false";
+				button.setAttribute("aria-pressed", expanded ? "true" : "false");
+				button.setAttribute("aria-label", label);
+				button.title = label;
+				if (tableElt) this._syncTableScrollOverflow(tableElt);
+			},
+			{ label: "index:table-expand" },
+		);
+	}
+
 	_click(e: MouseEvent) {
 		const { target } = e;
 		if (!(target instanceof Element)) return;
 
 		if (this._handleCategoryHeaderClick(target, e)) return;
+
+		const tableExpand = target.closest<HTMLButtonElement>(
+			"button[data-role='table-expand']",
+		);
+		if (tableExpand && this.elt.contains(tableExpand)) {
+			e.preventDefault();
+			e.stopPropagation();
+			this._toggleTableFullWidth(tableExpand);
+			return;
+		}
 
 		const filterBarTrigger = target.closest<HTMLElement>(
 			"#filter-bar [data-role='add-trigger'], #filter-bar [data-role='saved-trigger']",

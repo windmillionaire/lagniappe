@@ -44,7 +44,7 @@ def index(
 
     filters.FilterCache(category).update()
 
-    category_index = category.index(**pagination_options())
+    category_index = category.index(**pagination_options(default_limit=None))
     pages = category_index.pages
 
     return responses.index("categories", category_index, pages=pages)
@@ -57,7 +57,7 @@ def rows(
 ) -> ResponseReturnValue:
     category = kwargs["entity"]
 
-    category_index = category.index(**pagination_options())
+    category_index = category.index(**pagination_options(default_limit=None))
     pages = category_index.pages
 
     return responses.rows(pages, category_index)

@@ -1,3 +1,4 @@
+import { STYLES } from "../../generated/styles.mjs";
 import {
 	Combobox,
 	type ComboboxOption,
@@ -9,11 +10,13 @@ import { Submitter } from "./submitter.ts";
 export class SelectBox extends Submitter(Combobox) {
 	declare select: HTMLSelectElement;
 	declare items: ResultDetails[];
+	declare clearable: boolean;
 
 	constructor(element: HTMLElement) {
 		super(element);
 		this.results = new Results();
 		this.items = [];
+		this.clearable = false;
 	}
 
 	init() {
@@ -59,9 +62,36 @@ export class SelectBox extends Submitter(Combobox) {
 		}
 
 		this.updatePlaceholder();
+		this._syncClearOption();
 
 		if (!preloading) {
 			this.dispatchChangeEvents();
+		}
+	}
+
+	_syncClearOption() {
+		if (!this.clearable || !this.panel) return;
+		const existing = this.panel.querySelector<ComboboxOptionElement>(
+			"[data-role='cell-select-clear']",
+		);
+		const shouldShow = this.values.size > 0;
+		if (shouldShow) {
+			if (existing) return;
+			const option = document.createElement("div") as ComboboxOptionElement;
+			option.className = STYLES.dropdown.option.clear;
+			option.setAttribute("role", this.optionRole);
+			option.dataset.role = "cell-select-clear";
+			option.dataset.index = String(this.options.length);
+			option.id = `${this.panel.id}-clear`;
+			option.textContent = "Clear";
+			this.panel.appendChild(option);
+			this.options.push({ id: option.id, name: "Clear" });
+		} else if (existing) {
+			if (this.focusedIndex === Number(existing.dataset.index)) {
+				this.unfocusOption(existing);
+			}
+			existing.remove();
+			this.options = this.options.filter((option) => option.id !== existing.id);
 		}
 	}
 
@@ -88,6 +118,11 @@ export class SelectBox extends Submitter(Combobox) {
 
 	selectOption(option: ComboboxOptionElement) {
 		if (option.getAttribute("aria-disabled") === "true") return;
+		if (option.dataset.role === "cell-select-clear") {
+			this.clear();
+			if (this.multiple) this.deactivate("clear");
+			return;
+		}
 		super.selectOption(option);
 	}
 

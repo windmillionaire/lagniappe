@@ -142,19 +142,27 @@ class AssetMixin(_AssetHost):
         if not content:
             self.delete_asset(name)
             return None
-        elif not asset:
+        content_type = getattr(
+            content, "lagniappe_content_type", None
+        ) or getattr(content, "content_type", None)
+        if not asset:
             asset = Assets.create(type, name, self)
             asset.visibility = visibility
-            asset.content_type = getattr(
-                content, "lagniappe_content_type", None
-            ) or getattr(content, "content_type", None)
+            asset.content_type = content_type
 
         if isolated:
             # A losing checkpoint must never overwrite the winning checkpoint's
             # blob before its guarded Datastore metadata commit.
             if type == "html" and asset.fingerprint == hashlib.md5(cast(str, content).strip().encode()).hexdigest():
                 return asset
+            raw_visibility = getattr(asset.visibility, "value", asset.visibility)
+            existing_visibility = str(raw_visibility) if raw_visibility else visibility
+            target_visibility = (
+                existing_visibility if visibility == "private" else visibility
+            )
             asset = Assets.create(type, name, self)
+            asset.visibility = target_visibility
+            asset.content_type = content_type
             # Reverse-timestamp prefix with '-' (ASCII 45 < '.' 46 < '_' 95) so GCS
             # lexicographical listing returns newest isolated backups first, ahead of
             # legacy bare and random-UUID paths, without ever reusing a retired path.

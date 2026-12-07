@@ -511,3 +511,64 @@ def test_cleanup_report_upload_manifest_deletes_all_temporary_sources(monkeypatc
 
     assert count == 2
     assert deleted == ["complete.pdf", "pending.pdf"]
+
+
+@pytest.mark.unit
+def test_finalize_report_upload_manifest_prefetches_and_cleans_multi_file_batches(monkeypatch):
+    _patch_fake_keys(monkeypatch)
+    user = _test_user("multi-upload-owner")
+    records = [
+        {
+            "token": f"signed-token-{index}",
+            "input_name": "tool-files",
+            "filename": f"poster-{index}.jpg",
+            "size": 100,
+        }
+        for index in range(4)
+    ]
+    assert len(report_uploads.prepare_report_upload_manifest(records, max_files=4)) == 4
+    with pytest.raises(exceptions.ValidationError, match="up to 3 files"):
+        report_uploads.prepare_report_upload_manifest(records, max_files=3)
+
+    report = AIReport.create(
+        {
+            "parent": user,
+            "user": user,
+            "name": "Multi-file batch",
+            "upload_manifest": copy.deepcopy(records),
+        }
+    )
+    loaded = []
+    created = []
+    cleaned = []
+
+    def load_upload(record):
+        loaded.append(record["filename"])
+        return SimpleNamespace(
+            filename=record["filename"],
+            content_type="image/jpeg",
+            size=100,
+        )
+
+    def create_file(*, upload, data):
+        created.append(upload.filename)
+        return _test_file(upload.filename)
+
+    def cleanup_upload(record):
+        cleaned.append(record["filename"])
+        return True
+
+    finalized = report_uploads.finalize_report_upload_manifest(
+        report,
+        user,
+        save=lambda *_entities: None,
+        upload_loader=load_upload,
+        file_factory=create_file,
+        upload_cleanup=cleanup_upload,
+    )
+
+    assert set(loaded) == {f"poster-{index}.jpg" for index in range(4)}
+    assert created == [f"poster-{index}.jpg" for index in range(4)]
+    assert [file.filename for file in finalized] == created
+    assert set(cleaned) == set(created)
+    assert report.upload_manifest is None

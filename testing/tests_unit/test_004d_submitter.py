@@ -410,3 +410,261 @@ def test_import_submission_preserves_table_row_lists_during_input_list_normaliza
             {"a": "Grace Brewster", "b": "Hopper"},
         ]}
     }
+
+
+@pytest.mark.unit
+def test_task_save_submission_reconciles_top_level_and_table_internal_links_in_one_batch(
+    monkeypatch,
+):
+    page_top = TestEntities.get("PAGE", {"name": "Top Renamed", "hash": "link_rec_top"})
+    page_row = TestEntities.get("PAGE", {"name": "Row Renamed", "hash": "link_rec_row"})
+    page_deleted = TestEntities.get(
+        "PAGE", {"name": "Deleted Page", "hash": "link_rec_del"}
+    )
+    project = TestEntities.get(
+        "PROJECT", {"name": "Project Renamed", "hash": "link_rec_proj"}
+    )
+    task = TestEntities.get(
+        "TASK",
+        {
+            "name": "Reconcile task",
+            "hash": "link_rec_task",
+            "page": {"name": "Task Parent", "hash": "link_rec_parent"},
+            "form": {"name": "Links Form", "hash": "link_rec_form"},
+        },
+    )
+    task.form.schema = [
+        {"id": "top_page", "type": "link", "location": "in", "title": "Top Page"},
+        {"id": "deleted_top", "type": "link", "location": "in", "title": "Deleted Top"},
+        {"id": "proj_link", "type": "link", "location": "in", "title": "Project"},
+        {"id": "ext_link", "type": "link", "location": "out", "title": "External"},
+        {
+            "id": "items",
+            "type": "table",
+            "title": "Items",
+            "columns": [
+                {"id": "note", "type": "input", "input": "text", "title": "Note"},
+                {"id": "target", "type": "link", "location": "in", "title": "Target"},
+            ],
+        },
+    ]
+    stale_top = {
+        "id": page_top.urlsafe_key,
+        "name": "Top Old Name",
+        "hash": page_top.hash,
+        "kind": "page",
+    }
+    stale_deleted = {
+        "id": page_deleted.urlsafe_key,
+        "name": "Deleted Page",
+        "hash": page_deleted.hash,
+        "kind": "page",
+    }
+    stale_row = {
+        "id": page_row.urlsafe_key,
+        "name": "Row Old Name",
+        "hash": page_row.hash,
+        "kind": "page",
+    }
+    stale_proj = {
+        "id": project.urlsafe_key,
+        "name": "Project Old Name",
+        "hash": project.hash,
+        "kind": "project",
+    }
+    ext_value = {"url": "https://example.com", "title": "Example"}
+    task.db["submission"] = json.dumps(
+        {
+            "top_page": stale_top,
+            "deleted_top": stale_deleted,
+            "proj_link": stale_proj,
+            "ext_link": ext_value,
+            "items": {
+                "rows": [
+                    {"note": "Keep row", "target": stale_row},
+                    {"note": "Clear cell only", "target": stale_deleted},
+                    {"target": stale_deleted},
+                ]
+            },
+        }
+    )
+
+    fetch_calls = []
+
+    def fake_fetch(*identifiers, request):
+        fetch_calls.append((identifiers, request))
+        by_key = {
+            page_top.key: page_top,
+            page_row.key: page_row,
+            project.key: project,
+        }
+        return [by_key[key] for key in identifiers if key in by_key]
+
+    key_map = {
+        page_top.urlsafe_key: page_top.key,
+        page_row.urlsafe_key: page_row.key,
+        page_deleted.urlsafe_key: page_deleted.key,
+        project.urlsafe_key: project.key,
+    }
+    monkeypatch.setattr(
+        "lagniappe.core.tools.database.get.datastore_key",
+        lambda identifier: key_map.get(identifier),
+    )
+    monkeypatch.setattr("lagniappe.core.entities.task.Entities.fetch", fake_fetch)
+
+    # Reading submission on load must neither fetch nor rewrite stored snapshots.
+    assert task.properties.submission.fields["top_page"].value["name"] == "Top Old Name"
+    assert fetch_calls == []
+
+    # Saving the active Task submission reconciles in one Fetch.direct() batch.
+    task.form_submission(
+        WebFormSubmission(
+            {
+                "top_page": page_top.urlsafe_key,
+                "deleted_top": page_deleted.urlsafe_key,
+                "proj_link": project.urlsafe_key,
+                "ext_link:url": ext_value["url"],
+                "ext_link:title": ext_value["title"],
+                "items": json.dumps(
+                    {
+                        "rows": [
+                            {"note": "Keep row", "target": stale_row},
+                            {"note": "Clear cell only", "target": stale_deleted},
+                            {"target": stale_deleted},
+                        ]
+                    }
+                ),
+            }
+        )
+    )
+
+    assert len(fetch_calls) == 1
+    fetched_keys, fetch_request = fetch_calls[0]
+    assert fetch_request == Fetch.direct()
+    assert set(fetched_keys) == {
+        page_top.key,
+        page_deleted.key,
+        page_row.key,
+        project.key,
+    }
+
+    saved = json.loads(task.db["submission"])
+    assert saved["top_page"]["name"] == "Top Renamed"
+    assert "deleted_top" not in saved
+    assert saved["proj_link"]["name"] == "Project Renamed"
+    assert saved["ext_link"] == ext_value
+    assert saved["items"] == {
+        "rows": [
+            {"note": "Keep row", "target": task.properties.submission.fields["items"].rows[0].fields["target"].db_value},
+            {"note": "Clear cell only"},
+        ]
+    }
+    assert saved["items"]["rows"][0]["target"]["name"] == "Row Renamed"
+    assert task.properties.submission.fields["deleted_top"].value is None
+    assert [p.key for p in task.linked_pages] == [page_top.key, page_row.key]
+    assert task.db["linked_pages"] == [page_top.key, page_row.key]
+
+
+@pytest.mark.unit
+def test_task_save_submission_drops_table_when_all_rows_only_had_deleted_links(
+    monkeypatch,
+):
+    deleted = TestEntities.get("PAGE", {"name": "Gone", "hash": "link_empty_gone"})
+    task = TestEntities.get(
+        "TASK",
+        {
+            "name": "Deleted table link task",
+            "hash": "link_empty_task",
+            "page": {"name": "Parent", "hash": "link_empty_parent"},
+            "form": {"name": "Table Link Form", "hash": "link_empty_form"},
+        },
+    )
+    task.form.schema = [
+        {
+            "id": "items",
+            "type": "table",
+            "title": "Items",
+            "columns": [
+                {"id": "target", "type": "link", "location": "in", "title": "Target"},
+            ],
+        },
+    ]
+    task.db["submission"] = json.dumps(
+        {
+            "items": {
+                "rows": [
+                    {
+                        "target": {
+                            "id": deleted.urlsafe_key,
+                            "name": "Gone",
+                            "hash": deleted.hash,
+                            "kind": "page",
+                        }
+                    }
+                ]
+            }
+        }
+    )
+    monkeypatch.setattr(
+        "lagniappe.core.tools.database.get.datastore_key",
+        lambda identifier: {deleted.urlsafe_key: deleted.key}.get(identifier),
+    )
+    monkeypatch.setattr(
+        "lagniappe.core.entities.task.Entities.fetch",
+        lambda *identifiers, request: [],
+    )
+
+    task.save_submission()
+
+    assert "submission" not in task.db
+    assert task.properties.submission.fields["items"].db_value is None
+    assert task.linked_pages == []
+
+
+@pytest.mark.unit
+def test_completed_task_and_history_never_reconcile_internal_links(monkeypatch):
+    from datetime import UTC, datetime
+
+    from lagniappe.core.entities.history import TaskHistory
+
+    target = TestEntities.get("PAGE", {"name": "Renamed", "hash": "link_imm_target"})
+    stale_snapshot = {
+        "id": target.urlsafe_key,
+        "name": "Historical Name",
+        "hash": target.hash,
+        "kind": "page",
+    }
+    task = TestEntities.get(
+        "TASK",
+        {
+            "name": "Completed task",
+            "hash": "link_imm_task",
+            "page": {"name": "Parent", "hash": "link_imm_parent"},
+            "form": {"name": "Links Form", "hash": "link_imm_form"},
+        },
+    )
+    task.completed = True
+    task.form.schema = [
+        {"id": "top_page", "type": "link", "location": "in", "title": "Top Page"},
+    ]
+    task.db["submission"] = json.dumps({"top_page": stale_snapshot})
+
+    history = TaskHistory(testing=True)
+    history.created = datetime.now(UTC)
+    history.task = task
+    history.page = task.page
+    history.form = task.form
+    history.db["submission"] = json.dumps({"top_page": stale_snapshot})
+
+    def fail_fetch(*_args, **_kwargs):
+        raise AssertionError("Immutable task/history must not fetch link targets")
+
+    monkeypatch.setattr("lagniappe.core.entities.task.Entities.fetch", fail_fetch)
+
+    with pytest.raises(ValidationError):
+        task.save_submission()
+    with pytest.raises(ValidationError):
+        history.save_submission()
+
+    assert json.loads(task.db["submission"])["top_page"]["name"] == "Historical Name"
+    assert json.loads(history.db["submission"])["top_page"]["name"] == "Historical Name"

@@ -34,6 +34,7 @@ from . import api, api_family
 
 
 _DOMAIN_ERROR_STATUSES = {
+    "fetch_failed": 422,
     "file_too_large": 422,
     "files_too_large": 422,
     "invalid_content_type": 422,
@@ -42,6 +43,7 @@ _DOMAIN_ERROR_STATUSES = {
     "invalid_files": 422,
     "invalid_upload_batch_id": 422,
     "invalid_upload_state": 409,
+    "invalid_url": 422,
     "not_found": 404,
     "plan_not_draft": 409,
     "plan_not_found": 404,
@@ -123,7 +125,14 @@ def _error(code, message, status, *, details=None, retry_after=None):
     return response
 
 
-def rate_limit(scope: str, identifier: object, limit: int, window_seconds: int) -> RateLimit:
+def rate_limit(
+    scope: str,
+    identifier: object,
+    limit: int,
+    window_seconds: int,
+    *,
+    message: str = "Too many API requests.",
+) -> RateLimit:
     try:
         state = check_limit(scope, identifier, limit, window_seconds)
     except Exception as error:
@@ -146,7 +155,7 @@ def rate_limit(scope: str, identifier: object, limit: int, window_seconds: int) 
     if not state["allowed"]:
         raise APIProblem(
             "rate_limited",
-            "Too many API requests.",
+            message,
             429,
             retry_after=state["retry_after"],
         )

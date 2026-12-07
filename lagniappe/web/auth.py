@@ -113,11 +113,16 @@ def verify_google_csrf(response: Request) -> None:
         abort(400, "Google: Failed to verify double submit cookie.")
 
 
-def _etag_fingerprint(base_fingerprint, user):
-    """Hash resource, deployment, frontend build, and viewer authorization."""
+def _viewer_authorization_fingerprint(user):
     authorization = getattr(user, "authorization_fingerprint", None)
     if authorization is None:
         authorization = user.permissions_fingerprint
+    return authorization
+
+
+def _etag_fingerprint(base_fingerprint, user):
+    """Hash resource, deployment, frontend build, and viewer authorization."""
+    authorization = _viewer_authorization_fingerprint(user)
     deployment_id = (
         os.environ.get("GAE_DEPLOYMENT_ID")
         or os.environ.get("GAE_VERSION")
@@ -126,6 +131,20 @@ def _etag_fingerprint(base_fingerprint, user):
     value = (
         f"{base_fingerprint}-{deployment_id}-{CONFIG.BUILD_ID}-{authorization}"
     )
+    return hashlib.md5(value.encode("utf-8")).hexdigest()
+
+
+def asset_etag_fingerprint(base_fingerprint: str | None, user) -> str | None:
+    """Hash content-addressed asset identity with viewer identity and authorization.
+
+    Unlike HTML/JSON entity ETags, binary image assets are unaffected by
+    deployment/build rollouts, starring, or unrelated edits on the owning Page.
+    """
+    if not base_fingerprint:
+        return None
+    viewer_hash = getattr(user, "hash", "")
+    authorization = _viewer_authorization_fingerprint(user)
+    value = f"asset:{base_fingerprint}:{viewer_hash}:{authorization}"
     return hashlib.md5(value.encode("utf-8")).hexdigest()
 
 
@@ -415,6 +434,7 @@ def permission[T](
     *,
     no_store: bool = False,
     fingerprint: Callable[[T, models.User], str | None] | None = None,
+    stable_etag: bool = False,
     context_keys: Callable[[], Sequence[Key]] | None = None,
 ) -> _PermissionDecorator:
     """Check route access and optionally use a route-specific revision resolver."""
@@ -449,7 +469,11 @@ def permission[T](
                     site_fp = database_utility.site_fingerprint(request.path)
                     g.setdefault("_site_fingerprints", {})[request.path] = site_fp
                     base_fingerprint = site_fp
-                g.fingerprint = entity_etag_fingerprint(base_fingerprint, entity, user)
+                g.fingerprint = (
+                    asset_etag_fingerprint(base_fingerprint, user)
+                    if stable_etag
+                    else entity_etag_fingerprint(base_fingerprint, entity, user)
+                )
 
             if entity and requested is not None:
                 allowed = entity.allowed(requested, user)

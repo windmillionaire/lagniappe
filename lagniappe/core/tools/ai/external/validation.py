@@ -914,6 +914,9 @@ def validate_external_proposal(
         required_file_refs=[
             item["file"] for item in usage if item["usage"] == "organize"
         ],
+        page_image_file_refs=[
+            item["file"] for item in usage if item["usage"] == "page_image"
+        ],
         require_file_summaries=True,
         validate_reference_kinds=True,
         user=user,
@@ -924,7 +927,18 @@ def validate_external_proposal(
 
     prepare_schema_updates(normalized, user)
     from ..reporting.entity_updates import prepare_entity_updates
-    prepare_entity_updates(normalized, user)
+    prepare_entity_updates(normalized, user, loaded_by_id=loaded_by_id)
+    from ..reporting.page_images import prepare_page_image_actions
+
+    try:
+        prepare_page_image_actions(
+            normalized,
+            user,
+            report=report,
+            loaded_by_id=loaded_by_id,
+        )
+    except exceptions.ValidationError as error:
+        raise exceptions.AIException(str(error)) from error
     _validate_creation_submissions(normalized, user, loaded_by_id)
     validate_artifact_proposal_size(normalized)
     if resolved_references is not None:

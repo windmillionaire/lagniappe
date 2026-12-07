@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from typing import Protocol, TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -50,6 +51,7 @@ CHECKPOINT_NOT_COMMITTED = "not_committed"
 CHECKPOINT_AMBIGUOUS = "ambiguous"
 MAX_REPORT_FILES = 12
 MAX_REPORT_FILES_ERROR = f"You can attach up to {MAX_REPORT_FILES} files per report."
+_UPLOAD_IO_WORKERS = 6
 
 
 def prepare_report_upload_manifest(
@@ -57,6 +59,7 @@ def prepare_report_upload_manifest(
     input_name: str = "tool-files",
     *,
     upload_batch_id: str | None = None,
+    max_files: int = MAX_REPORT_FILES,
 ) -> list[dict[str, object]]:
     """Return bounded signed-upload metadata safe to persist on a report."""
     if upload_batch_id is not None and (
@@ -66,8 +69,13 @@ def prepare_report_upload_manifest(
             "The upload batch identity could not be prepared."
         )
     record_list = list(records or [])
-    if len(record_list) > MAX_REPORT_FILES:
-        raise exceptions.ValidationError(MAX_REPORT_FILES_ERROR)
+    if len(record_list) > max_files:
+        error_message = (
+            MAX_REPORT_FILES_ERROR
+            if max_files == MAX_REPORT_FILES
+            else f"You can attach up to {max_files} files."
+        )
+        raise exceptions.ValidationError(error_message)
     manifest = []
     for record in record_list:
         if not isinstance(record, dict):
@@ -172,13 +180,33 @@ def finalize_report_upload_manifest(
                 "Temporary upload cleanup did not complete. Retry finalization."
             )
 
-    for record in manifest:
-        if ensure_active:
-            ensure_active()
+    pending_indices: list[int] = []
+    for index, record in enumerate(manifest):
         if not isinstance(record, dict):
             raise exceptions.ValidationError(
                 "One or more uploaded files could not be prepared."
             )
+        file_key = record.get("file_key")
+        if not (record.get("complete") is True and file_key in attached):
+            pending_indices.append(index)
+
+    prefetched_uploads: dict[int, DirectUploadFile] = {}
+    if len(pending_indices) > 1:
+        if ensure_active:
+            ensure_active()
+        workers = min(_UPLOAD_IO_WORKERS, len(pending_indices))
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            futures = [
+                (index, executor.submit(upload_loader, manifest[index]))
+                for index in pending_indices
+            ]
+            for index, future in futures:
+                prefetched_uploads[index] = future.result()
+
+    checkpointed_cleanups: list[dict[str, object]] = []
+    for index, record in enumerate(manifest):
+        if ensure_active:
+            ensure_active()
 
         file_key = record.get("file_key")
         if record.get("complete") is True and file_key in attached:
@@ -186,7 +214,7 @@ def finalize_report_upload_manifest(
             prepared += 1
             continue
 
-        upload = upload_loader(record)
+        upload = prefetched_uploads.get(index) or upload_loader(record)
         filename = getattr(upload, "filename", record.get("filename"))
         try:
             enforce_file_consumer(
@@ -250,8 +278,23 @@ def finalize_report_upload_manifest(
                     checkpoint_disposition=disposition,
                 )
             raise
-        cleanup_source(record)
+        checkpointed_cleanups.append(record)
         finalized.append(file)
+
+    if len(checkpointed_cleanups) == 1:
+        cleanup_source(checkpointed_cleanups[0])
+    elif len(checkpointed_cleanups) > 1:
+        workers = min(_UPLOAD_IO_WORKERS, len(checkpointed_cleanups))
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            cleanup_futures = [
+                executor.submit(upload_cleanup, record)
+                for record in checkpointed_cleanups
+            ]
+            for future in cleanup_futures:
+                if not future.result():
+                    raise exceptions.ValidationError(
+                        "Temporary upload cleanup did not complete. Retry finalization."
+                    )
 
     report.upload_manifest = None
     report.summary = None

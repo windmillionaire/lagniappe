@@ -107,7 +107,7 @@ def test_remote_attachment_uses_shared_upload_and_preserves_pending_failure(
                         "reference_rules": [],
                         "payload_sizes": {},
                         "limits": {
-                            "max_files": 20,
+                            "max_files": 10,
                             "max_file_bytes": len(content) + 1024,
                             "max_total_file_bytes": len(content) + 1024,
                         },
@@ -763,6 +763,12 @@ def test_remote_catalog_and_calls_reuse_adapter_behavior_and_isolate_users(versi
             bob = {item["name"]: item for item in b.json()["result"]["tools"]}
             assert "get_entity" in alice and "get_entity" not in bob
             assert "upload_files" in alice and "upload_local_files" not in alice
+            assert "page_image" in alice
+            assert alice["page_image"]["inputSchema"]["properties"]["operation"]["enum"] == [
+                "add",
+                "remove",
+                "get_from_url",
+            ]
             upload = alice["upload_files"]
             assert upload["_meta"]["openai/fileParams"] == ["files"]
             assert set(

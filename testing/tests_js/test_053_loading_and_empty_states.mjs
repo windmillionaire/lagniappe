@@ -337,7 +337,10 @@ test("test_notifications_empty_popover_opens_for_zero_notifications", async (t) 
 				},
 			},
 			"../../src/script/shared/icons.ts": {
-				createIcon: () => ({ outerHTML: "" }),
+				createIcon: () => ({
+					outerHTML:
+						'<span class="icon" data-icon="trash.inactive"><span class="icon-glyph">delete</span></span>',
+				}),
 			},
 			"../../src/script/shared/index.ts": {
 				ENDPOINTS: { notifications: "/l/notifications" },
@@ -596,7 +599,10 @@ test("test_notifications_swr_immediate_open_focus_stability_and_local_clear_all"
 				},
 			},
 			"../../src/script/shared/icons.ts": {
-				createIcon: () => ({ outerHTML: "" }),
+				createIcon: () => ({
+					outerHTML:
+						'<span class="icon" data-icon="trash.inactive"><span class="icon-glyph">delete</span></span>',
+				}),
 			},
 			"../../src/script/shared/index.ts": {
 				ENDPOINTS: { notifications: "/l/notifications" },
@@ -718,6 +724,30 @@ test("test_notifications_swr_immediate_open_focus_stability_and_local_clear_all"
 			"delete-notification",
 		);
 		assert.equal(document.activeElement?.dataset?.key, "n-1");
+
+		// 2b. Pending clear state updates the label span without touching the nested icon glyph.
+		const clearButton = notifications.dropdown.panel?.querySelector(
+			"[data-action='clear-notifications'] button",
+		);
+		assert.ok(clearButton);
+		notifications._setClearButtonPending(true);
+		assert.equal(
+			clearButton.querySelector(".icon-glyph")?.textContent,
+			"delete",
+		);
+		assert.equal(
+			clearButton.querySelector("[data-role='label']")?.textContent,
+			"Clearing…",
+		);
+		notifications._setClearButtonPending(false);
+		assert.equal(
+			clearButton.querySelector(".icon-glyph")?.textContent,
+			"delete",
+		);
+		assert.equal(
+			clearButton.querySelector("[data-role='label']")?.textContent,
+			"Clear all notifications",
+		);
 
 		// 3. Clear All sends only DELETE (0 follow-up GETs), drops ordinary + cursor rows, keeps message actions.
 		await notifications._clearNotifications();

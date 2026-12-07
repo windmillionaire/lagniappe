@@ -264,7 +264,8 @@
               "type": "string",
               "enum": [
                 "evidence",
-                "organize"
+                "organize",
+                "page_image"
               ]
             }
           },
@@ -277,7 +278,7 @@
       },
       "files": {
         "type": "array",
-        "maxItems": 20,
+        "maxItems": 10,
         "items": {
           "additionalProperties": false,
           "type": "object",
@@ -340,7 +341,7 @@
       },
       "contract_version": {
         "type": "integer",
-        "const": 10
+        "const": 11
       },
       "contract_url": {
         "type": "string",
@@ -449,7 +450,7 @@
       },
       "contract_version": {
         "type": "integer",
-        "const": 10
+        "const": 11
       },
       "action_summary": {
         "type": "object",
@@ -547,7 +548,7 @@
     "properties": {
       "contract_version": {
         "type": "integer",
-        "const": 10
+        "const": 11
       },
       "current_date": {
         "type": "string",
@@ -580,7 +581,7 @@
           },
           "contract_version": {
             "type": "integer",
-            "const": 10
+            "const": 11
           },
           "body": {
             "type": "object",
@@ -593,7 +594,7 @@
             "properties": {
               "contract_version": {
                 "type": "integer",
-                "const": 10
+                "const": 11
               },
               "file_usage": {
                 "type": "array",
@@ -701,7 +702,7 @@
     "properties": {
       "contract_version": {
         "type": "integer",
-        "const": 10
+        "const": 11
       },
       "submission_format": {
         "type": "object",
@@ -724,7 +725,7 @@
           },
           "contract_version": {
             "type": "integer",
-            "const": 10
+            "const": 11
           },
           "body": {
             "type": "object",
@@ -737,7 +738,7 @@
             "properties": {
               "contract_version": {
                 "type": "integer",
-                "const": 10
+                "const": 11
               },
               "file_usage": {
                 "type": "array",
@@ -813,7 +814,7 @@
     "properties": {
       "contract_version": {
         "type": "integer",
-        "const": 10
+        "const": 11
       },
       "proposal": {
         "type": "object"
@@ -830,7 +831,8 @@
               "type": "string",
               "enum": [
                 "evidence",
-                "organize"
+                "organize",
+                "page_image"
               ]
             }
           },
@@ -902,6 +904,62 @@
         "type": "string",
         "minLength": 1,
         "maxLength": 524288
+      }
+    }
+  },
+  "uploadFromUrl": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "url"
+    ],
+    "properties": {
+      "url": {
+        "type": "string",
+        "format": "uri",
+        "minLength": 1,
+        "maxLength": 2048
+      },
+      "filename": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 255,
+        "pattern": "\\S"
+      }
+    }
+  },
+  "pageImage": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "operation",
+      "page"
+    ],
+    "properties": {
+      "operation": {
+        "type": "string",
+        "enum": [
+          "add",
+          "remove"
+        ]
+      },
+      "page": {
+        "type": "string",
+        "pattern": "^hash:[0-9a-z]{12}$"
+      },
+      "file": {
+        "type": "string",
+        "pattern": "^hash:[0-9a-z]{12}$"
+      },
+      "require_review": {
+        "type": "boolean"
+      },
+      "execute": {
+        "type": "boolean"
+      },
+      "operation_id": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9._-]{1,128}$"
       }
     }
   }

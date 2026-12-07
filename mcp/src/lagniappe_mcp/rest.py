@@ -233,6 +233,7 @@ class RESTClient:
         *,
         body: object = None,
         max_bytes: int = MAX_STRUCTURED_RESULT_BYTES,
+        timeout_seconds: float | None = None,
     ) -> tuple[JsonValue, str | None]:
         """Make one authenticated API request without retries or redirects."""
         url = self._resolve_api_url(target)
@@ -256,9 +257,30 @@ class RESTClient:
         }
         if body is not None:
             headers["Content-Type"] = "application/json"
-        request = httpx.Request(method, url, headers=headers, content=content)
+        effective_timeout = (
+            RESPONSE_TIMEOUT_SECONDS
+            if timeout_seconds is None
+            else timeout_seconds
+        )
+        extensions = (
+            {
+                "timeout": httpx.Timeout(
+                    effective_timeout,
+                    connect=CONNECT_TIMEOUT_SECONDS,
+                ).as_dict()
+            }
+            if timeout_seconds is not None
+            else None
+        )
+        request = httpx.Request(
+            method,
+            url,
+            headers=headers,
+            content=content,
+            extensions=extensions,
+        )
         response: httpx.Response | None = None
-        deadline = asyncio.get_running_loop().time() + RESPONSE_TIMEOUT_SECONDS
+        deadline = asyncio.get_running_loop().time() + effective_timeout
         try:
             # Construct the request directly and explicitly disable client auth.
             # This prevents an injected/test client's cookies or authentication
@@ -270,7 +292,7 @@ class RESTClient:
                     auth=None,
                     follow_redirects=False,
                 ),
-                timeout=RESPONSE_TIMEOUT_SECONDS,
+                timeout=effective_timeout,
             )
             if 300 <= response.status_code < 400:
                 raise TransportError(

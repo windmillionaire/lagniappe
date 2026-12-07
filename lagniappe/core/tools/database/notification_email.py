@@ -32,6 +32,7 @@ DELIVERY_EXCLUDED_FIELDS = (
     "source_key",
     "sender_name",
     "lease_token",
+    "link",
 )
 
 
@@ -129,6 +130,9 @@ def upsert_message_candidate(
                 preference_epoch=preference_epoch,
                 now=now,
             )
+        row.exclude_from_indexes = set(row.exclude_from_indexes) | set(
+            DELIVERY_EXCLUDED_FIELDS
+        )
         row.update(values)
         row.update(
             {

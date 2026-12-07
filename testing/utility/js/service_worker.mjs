@@ -53,6 +53,7 @@ class CacheMock {
 
 export function createServiceWorkerContext() {
 	const responseCache = new CacheMock();
+	const assetCache = new CacheMock();
 	const staticCache = new CacheMock();
 	const fetchCalls = [];
 	const clientMessages = [];
@@ -61,6 +62,7 @@ export function createServiceWorkerContext() {
 	const cacheNames = new Set([
 		"static-cache",
 		"response-cache",
+		"asset-cache",
 		"third-party-cache",
 	]);
 	const context = {
@@ -109,7 +111,9 @@ export function createServiceWorkerContext() {
 		},
 		async open(name) {
 			cacheNames.add(name);
-			return name === "response-cache" ? responseCache : staticCache;
+			if (name === "response-cache") return responseCache;
+			if (name === "asset-cache") return assetCache;
+			return staticCache;
 		},
 	};
 
@@ -123,6 +127,7 @@ checkForCacheInvalidation = async () => {};`,
 	);
 
 	return {
+		assetCache,
 		cacheNames,
 		clientMessages,
 		context,

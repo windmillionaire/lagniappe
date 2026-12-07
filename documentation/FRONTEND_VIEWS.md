@@ -100,9 +100,16 @@ their feature-specific embedded tables; both reuse `EmbeddedTable` from
 `elements/base/baseTable.ts`, which also owns the shared `BaseTable`.
 
 Large tables have two readiness stages. `TableVisibilityState` applies saved
-column visibility before first paint. The interactive checkbox panel and
-sorting controls remain lazy; sorting appears only after chained row loading
-and `TableSorting` initialization complete. `widgets/tables/visibilityState.ts`
+column visibility before first paint. Category page indexes render the initial
+25 rows immediately with a bounded on-demand continuation footer (`Load more`
+fetches 100-row chunks; `Load all` drains the remaining chunks) instead of
+auto-draining every row on page open. `TableSorting` controls appear
+immediately; activating a column sort or restoring saved sort state while more
+rows remain drains the remaining chunks on demand before sorting all rows.
+`FilterBar` Clear snapshots preserve the loaded rows and pending continuation
+cursor for zero-round-trip restores, while collection refresh falls back to the
+first batch when a table is still partially loaded. Task, Form, and User
+indexes keep eager cursor continuation. `widgets/tables/visibilityState.ts`
 stays in the build's `index-foundation` chunk and is imported directly by the
 index view and the lazy visibility panel, which shares the view's state instance.
 

@@ -9,7 +9,11 @@ import pytest
 
 from lagniappe_mcp import attachments as files
 from lagniappe_mcp.errors import AdapterError
-from lagniappe_mcp.limits import MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_TOTAL_BYTES
+from lagniappe_mcp.limits import (
+    MAX_UPLOAD_FILES,
+    MAX_UPLOAD_FILE_BYTES,
+    MAX_UPLOAD_TOTAL_BYTES,
+)
 
 
 ITEM = {
@@ -304,19 +308,20 @@ def test_spooling_has_one_total_limit_and_cleans_on_cancellation(monkeypatch):
                 "file_id": str(index),
                 "download_url": f"https://files.example.com/{index}",
             }
-            for index in range(20)
+            for index in range(MAX_UPLOAD_FILES)
         ]
+        total_cap = 4 * MAX_UPLOAD_FILES
         async with files.spool_attachments(
-            items, max_file_bytes=10, max_total_bytes=80
+            items, max_file_bytes=10, max_total_bytes=total_cap
         ) as paths:
-            assert len(paths) == 20 and all(
+            assert len(paths) == MAX_UPLOAD_FILES and all(
                 Path(item["path"]).exists() for item in paths
             )
         assert caps[-1] == 4 and all(not directory.exists() for directory in locations)
         for invalid in ([], items + [ITEM], [ITEM, ITEM]):
             with pytest.raises(AdapterError):
                 async with files.spool_attachments(
-                    invalid, max_file_bytes=10, max_total_bytes=80
+                    invalid, max_file_bytes=10, max_total_bytes=total_cap
                 ):
                     pytest.fail("Invalid batch reached upload")
         with pytest.raises(asyncio.CancelledError):

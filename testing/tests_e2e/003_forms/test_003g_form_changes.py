@@ -371,7 +371,7 @@ def test_deleted_migrated_form_retains_completed_submissions_and_history(get_adm
     ):
         tasks[0].element.locator(TaskResource.TASK_HISTORY_TOGGLE).click()
     history = tasks[0].element.locator(TaskResource.TASK_HISTORY)
-    for generation, value in ((0, "009"), (1, "9.00")):
+    for generation, value in ((0, "009"), (1, "9")):
         group = history.locator(f"[data-role='history-group'][data-generation='{generation}']")
         group.locator("[data-role='embedded-table-visibility']").click()
         columns = group.locator("[data-widget='TableVisibility']")

@@ -906,6 +906,217 @@ def test_document_history_and_asset_redirect_caching_headers(http_client, monkey
     assert "ETag" in image_resp.headers
 
 
+def test_private_image_asset_etag_survives_deploys_and_page_edits_but_invalidates_on_change_or_revocation(
+    http_client, monkeypatch
+):
+    from google.cloud.datastore import Entity, Key
+    from lagniappe.core.definitions.asset import ImageAsset
+    from lagniappe.web import auth
+    from lagniappe.web.routes.assets import main as assets_main
+
+    starred = SimpleNamespace(keys=set())
+    actor = SimpleNamespace(
+        is_authenticated=True,
+        is_public=False,
+        hash="viewer-1",
+        fingerprint="user-v1",
+        authorization_fingerprint="perm-v1",
+        properties=SimpleNamespace(starred=starred),
+    )
+    page_row = Entity(key=Key("pages", "poster-page", project="offline"))
+    page_row.update(type="page", name="Poster Movie", hash="poster123456", fingerprint="page-v1")
+    page = Entities.PAGE(page_row)
+    can_view = True
+    page.allowed = lambda *_args, **_kw: can_view
+
+    reads = []
+    current_asset: ImageAsset | None = ImageAsset(
+        {
+            "path": "private/poster-v1.jpg",
+            "visibility": "private",
+            "large": False,
+            "size": 1200,
+            "generation": "101",
+            "fingerprint": "md5-poster-v1",
+        },
+        name="image",
+    )
+
+    def read_v1():
+        reads.append("v1")
+        return b"poster-v1-bytes"
+
+    monkeypatch.setattr(current_asset, "get", read_v1)
+    monkeypatch.setattr(
+        page,
+        "get_asset",
+        lambda name: current_asset if name.split(".")[0] == "image" else None,
+    )
+    monkeypatch.setattr(auth, "_load_request_context", lambda *_a, **_kw: (actor, page))
+    monkeypatch.setattr(assets_main, "load_route_entity", lambda entity, **_kw: entity)
+
+    url = f"/assets/{page.urlsafe_key}/image.jpg"
+    first = http_client.get(url)
+    assert first.status_code == 200
+    assert first.headers["Cache-Control"] == "private, no-cache"
+    assert first.data == b"poster-v1-bytes"
+    etag = first.headers["ETag"]
+    assert etag
+    assert reads == ["v1"]
+
+    # Backend deploy, frontend build bump, Page edits, and starring must keep returning 304 without reading GCS.
+    monkeypatch.setenv("GAE_DEPLOYMENT_ID", "deploy-999")
+    monkeypatch.setattr(CONFIG, "BUILD_ID", "build-999")
+    page.db["fingerprint"] = "page-v2"
+    starred.keys.add(page.key)
+    after_deploy_and_edit = http_client.get(url, headers={"If-None-Match": etag})
+    assert after_deploy_and_edit.status_code == 304
+    assert reads == ["v1"]
+
+    # Replacing the image changes content identity and serves fresh bytes with a new ETag.
+    next_asset = ImageAsset(
+        {
+            "path": "private/poster-v2.jpg",
+            "visibility": "private",
+            "large": False,
+            "size": 1400,
+            "generation": "202",
+            "fingerprint": "md5-poster-v2",
+        },
+        name="image",
+    )
+    monkeypatch.setattr(next_asset, "get", lambda: reads.append("v2") or b"poster-v2-bytes")
+    current_asset = next_asset
+    replaced = http_client.get(url, headers={"If-None-Match": etag})
+    assert replaced.status_code == 200
+    assert replaced.data == b"poster-v2-bytes"
+    new_etag = replaced.headers["ETag"]
+    assert new_etag and new_etag != etag
+    assert reads == ["v1", "v2"]
+
+    # Changing viewer authorization invalidates the ETag immediately.
+    actor.authorization_fingerprint = "perm-v2"
+    reauthed = http_client.get(url, headers={"If-None-Match": new_etag})
+    assert reauthed.status_code == 200
+    assert reauthed.headers["ETag"] != new_etag
+    auth_etag = reauthed.headers["ETag"]
+
+    # Revoking VIEW permission aborts 403 before 304 even with a matching ETag.
+    can_view = False
+    denied = http_client.get(url, headers={"If-None-Match": auth_etag})
+    assert denied.status_code == 403
+
+    # Removing the image returns 404 instead of 304.
+    can_view = True
+    current_asset = None
+    removed = http_client.get(url, headers={"If-None-Match": auth_etag})
+    assert removed.status_code == 404
+
+
+def test_private_image_thumbnail_resizes_to_webp_caches_separately_and_table_cell_uses_it(
+    http_client, monkeypatch
+):
+    from io import BytesIO
+    from flask import get_template_attribute
+    from google.cloud.datastore import Entity, Key
+    from PIL import Image
+    from lagniappe.core.definitions.asset import ImageAsset
+    from lagniappe.web import auth
+    from lagniappe.web.routes.assets import main as assets_main
+
+    buf = BytesIO()
+    Image.new("RGB", (600, 900), color=(40, 90, 160)).save(buf, format="JPEG", quality=95)
+    large_poster_bytes = buf.getvalue()
+
+    actor = SimpleNamespace(
+        is_authenticated=True,
+        is_public=False,
+        hash="viewer-thumb",
+        fingerprint="user-v1",
+        authorization_fingerprint="perm-v1",
+    )
+    page_row = Entity(key=Key("pages", "thumb-page", project="offline"))
+    page_row.update(type="page", name="Thumb Movie", hash="thumb1234567", fingerprint="page-v1")
+    page = Entities.PAGE(page_row)
+    page.allowed = lambda *_args, **_kw: True
+
+    reads = []
+    asset = ImageAsset(
+        {
+            "path": "private/poster.jpg",
+            "visibility": "private",
+            "large": False,
+            "size": len(large_poster_bytes),
+            "generation": "777",
+            "fingerprint": "md5-thumb-poster",
+        },
+        name="image",
+    )
+    current_bytes = large_poster_bytes
+    monkeypatch.setattr(asset, "get", lambda: reads.append(1) or current_bytes)
+    monkeypatch.setattr(
+        page,
+        "get_asset",
+        lambda name: asset if name.split(".")[0] == "image" else None,
+    )
+    monkeypatch.setattr(auth, "_load_request_context", lambda *_a, **_kw: (actor, page))
+    monkeypatch.setattr(assets_main, "load_route_entity", lambda entity, **_kw: entity)
+
+    full_url = f"/assets/{page.urlsafe_key}/image.jpg"
+    thumb_url = f"{full_url}?thumb=1"
+
+    full_resp = http_client.get(full_url)
+    assert full_resp.status_code == 200
+    assert full_resp.mimetype == "image/jpeg"
+    assert full_resp.data == large_poster_bytes
+
+    thumb_resp = http_client.get(thumb_url)
+    assert thumb_resp.status_code == 200
+    assert thumb_resp.mimetype == "image/webp"
+    assert thumb_resp.headers["Cache-Control"] == "private, no-cache"
+    assert thumb_resp.headers["ETag"] != full_resp.headers["ETag"]
+    with Image.open(BytesIO(thumb_resp.data)) as resized:
+        assert resized.format == "WEBP"
+        assert resized.size == (160, 240)
+    assert len(reads) == 2
+
+    # Thumbnail ETag returns 304 without reading GCS again, even across deploys/page edits.
+    monkeypatch.setenv("GAE_DEPLOYMENT_ID", "deploy-thumb-2")
+    page.db["fingerprint"] = "page-v2"
+    thumb_304 = http_client.get(thumb_url, headers={"If-None-Match": thumb_resp.headers["ETag"]})
+    assert thumb_304.status_code == 304
+    assert len(reads) == 2
+
+    # Corrupt/unparseable bytes fall back cleanly to the original bytes and mimetype.
+    current_bytes = b"not-an-image"
+    fallback_resp = http_client.get(thumb_url)
+    assert fallback_resp.status_code == 200
+    assert fallback_resp.mimetype == "image/jpeg"
+    assert fallback_resp.data == b"not-an-image"
+
+    # Table cell appends ?thumb=1 only for same-origin /assets/ URLs.
+    with app.test_request_context("/"):
+        render_cell = get_template_attribute("cell.html", "format_table_cell")
+        private_html = render_cell(
+            SimpleNamespace(id="image", icon="image", column_value=full_url),
+            SimpleNamespace(name="Thumb Movie"),
+            None,
+            None,
+        )
+        public_html = render_cell(
+            SimpleNamespace(
+                id="image",
+                icon="image",
+                column_value="https://storage.googleapis.com/bucket/poster.jpg",
+            ),
+            SimpleNamespace(name="Thumb Movie"),
+            None,
+            None,
+        )
+    assert f'src="{thumb_url}"' in private_html
+    assert 'src="https://storage.googleapis.com/bucket/poster.jpg"' in public_html
+
+
 def test_remote_mcp_envelope_rate_limit_allows_shared_broker_headroom(monkeypatch):
     from config.remote_mcp import USER_TOKEN_HEADER
     from lagniappe.core.tools.auth import remote_mcp as remote_auth

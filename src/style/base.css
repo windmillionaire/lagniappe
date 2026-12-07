@@ -26,6 +26,20 @@ html:has(.form-footer) {
 	scroll-padding-bottom: calc(5rem + env(safe-area-inset-bottom, 0px));
 }
 
+@media (min-width: 82rem) {
+	body:has(> main > [lp-view][data-full-width="true"]) {
+		& > main,
+		& > nav.main-nav > div {
+			max-width: none;
+		}
+
+		& > section[data-role="upstream-unavailable"] {
+			max-width: none;
+			margin-inline: 2rem;
+		}
+	}
+}
+
 /* :focus {
 	outline: none;
 } */

@@ -169,6 +169,31 @@ class ProposalReferenceResolver:
                     labels[key] = label
         return labels
 
+    def file_preview_url(self, value: object) -> str | None:
+        if isinstance(value, dict):
+            value = value.get("file") or value.get("id") or value.get("key")
+        if isinstance(value, str) and value.startswith("file:"):
+            value = value.split(":", 1)[1]
+        if not value:
+            return None
+        for file in self.entity.input_files or []:
+            if value in {
+                getattr(file, "urlsafe_key", None),
+                getattr(file, "key", None),
+                getattr(file, "name", None),
+                getattr(file, "filename", None),
+            }:
+                asset = file.get_asset("file") if hasattr(file, "get_asset") else None
+                url = getattr(asset, "url", None) if asset else None
+                if isinstance(url, str) and url.startswith("/assets/"):
+                    return url
+        details = self.entity_details(value)
+        if details:
+            url = details.get("asset_url")
+            if isinstance(url, str) and url.startswith("/assets/"):
+                return url
+        return None
+
     def action_label(self, action: ReportAction) -> str:
         data = action.get("data") or {}
         if (action.get("type") or "").startswith("create_"):
@@ -309,7 +334,8 @@ class ProposalReferenceResolver:
         return {
             entity.urlsafe_key: self.entity_detail(entity)
             for entity in loaded
-            if getattr(entity, "urlsafe_key", None) and getattr(entity, "name", None)
+            if getattr(entity, "urlsafe_key", None)
+            and (getattr(entity, "name", None) or getattr(entity, "filename", None))
         }
 
     def opaque_submission_references(self, value: object) -> list[str]:
@@ -329,10 +355,15 @@ class ProposalReferenceResolver:
         return []
 
     def entity_detail(self, entity: Entity) -> dict[str, object]:
-        detail = {
-            "label": entity.name,
+        detail: dict[str, object] = {
+            "label": getattr(entity, "name", None) or getattr(entity, "filename", None),
             "kind": getattr(entity, "kind", None),
         }
+        if isinstance(entity, Entities.FILE):
+            file_asset = entity.get_asset("file")
+            asset_url = getattr(file_asset, "url", None) if file_asset else None
+            if isinstance(asset_url, str) and asset_url.startswith("/assets/"):
+                detail["asset_url"] = asset_url
         category = self.entity_category_label(entity)
         if category:
             detail["category"] = category
