@@ -702,3 +702,140 @@ def test_message_composer_nested_escape_and_backdrop_dismiss_return_focus(
     expect(
         view.locator("[data-role='message-history'] [data-role='empty']")
     ).to_contain_text("No conversations yet")
+
+
+def test_message_composer_shares_current_page_tab_link_with_recipient_permission_check(
+    get_admin,
+    get_user,
+):
+    owner = get_admin()
+    allowed_recipient = get_user(
+        UserDefinition(
+            name=f"Link Allowed {uuid4().hex[:8]}",
+            email=f"messaging-link-allowed-{uuid4().hex}@example.test",
+            groups=[Groups.all_create],
+        ),
+        creator=owner,
+    )
+    denied_recipient = get_user(
+        _restricted_definition("Link Denied"),
+        creator=owner,
+    )
+    project = Project(
+        user=owner,
+        definition=replace(
+            Projects.test_sync_document_contract.value.definition,
+            name=f"Shared Link Project {uuid4().hex[:8]}",
+        ),
+    ).create()
+    assert project.entity.allowed(Action.VIEW, user=allowed_recipient.entity)
+    assert not project.entity.allowed(Action.VIEW, user=denied_recipient.entity)
+
+    # Open the Project's Document tab so the composer captures ?tab=document.
+    owner.go(project)
+    _ = project.editor
+
+    owner.locate("[data-role='notifications']").click()
+    panel = notifications_panel(owner.page)
+    expect(panel).to_be_visible()
+    panel.locator("[data-action='message-user']").click()
+
+    dialog = owner.locate("[data-role='message-composer']")
+    expect(dialog).to_be_visible()
+
+    checkbox = dialog.get_by_label("Include a link to this page")
+    expect(checkbox).to_be_visible()
+    expect(checkbox).not_to_be_checked()
+
+    link_preview = dialog.locator("[data-role='message-link-preview']")
+    link_error = dialog.locator("[data-role='message-link-error']")
+    send_button = dialog.get_by_role("button", name="Send", exact=True)
+    recipient_input = dialog.locator("input[data-permission='message']")
+    expect(recipient_input).to_have_attribute("id", re.compile(r".+"))
+    recipient_id = recipient_input.get_attribute("id")
+    results = owner.page.locator(
+        f"[role='listbox'][aria-labelledby='{recipient_id}'][data-kind='user']"
+    )
+
+    # Checking before selecting a recipient shows no premature error.
+    checkbox.check()
+    expect(link_error).to_be_hidden()
+
+    # Selecting an unauthorized recipient reports an inline error and blocks Send.
+    recipient_input.fill(denied_recipient.name)
+    expect(results).to_be_visible()
+    denied_option = results.locator("[role='option']").filter(
+        has_text=denied_recipient.name
+    )
+    expect(denied_option).to_be_visible()
+    with expect_successful_response(
+        owner.page,
+        method="GET",
+        path="/l/messages/check-link",
+    ):
+        denied_option.click()
+    expect(link_error).to_be_visible()
+    expect(link_error).to_contain_text(
+        f"{denied_recipient.name} does not have permission to view this page."
+    )
+    expect(send_button).to_be_disabled()
+
+    # Switching to a permitted recipient clears the error, shows the preview, and enables Send.
+    recipient_input.fill(allowed_recipient.name)
+    expect(results).to_be_visible()
+    allowed_option = results.locator("[role='option']").filter(
+        has_text=allowed_recipient.name
+    )
+    expect(allowed_option).to_be_visible()
+    with expect_successful_response(
+        owner.page,
+        method="GET",
+        path="/l/messages/check-link",
+    ):
+        allowed_option.click()
+    expect(link_error).to_be_hidden()
+    expect(link_preview).to_be_visible()
+    expect(link_preview).to_have_text(
+        f"Links to: {project.entity.name} · Document"
+    )
+    expect(send_button).to_be_enabled()
+
+    body = f"Please review this doc {uuid4().hex[:8]}"
+    dialog.locator("textarea[name='body']").fill(body)
+    with expect_successful_response(
+        owner.page,
+        method="POST",
+        path="/l/messages",
+    ) as response_info:
+        send_button.click()
+    assert response_info.value.status == 201
+    expect(dialog).to_be_hidden()
+
+    # Recipient sees the linked message in /messages and opens the Project Document tab directly.
+    messages_view = _go_messages(allowed_recipient)
+    history = messages_view.locator("[data-role='message-history']")
+    expect(history).to_contain_text(body)
+    shared_link = history.locator("[data-role='message-link'] a").filter(
+        has_text=f"{project.entity.name} · Document"
+    )
+    expect(shared_link).to_be_visible()
+
+    with allowed_recipient.page.expect_navigation():
+        shared_link.click()
+
+    project_view = allowed_recipient.locate("[lp-view][data-kind='project']")
+    expect(project_view).to_have_attribute(
+        "initialized", "", timeout=2 * VIEW_INITIALIZATION_TIMEOUT
+    )
+    assert f"/projects/{project.key}" in allowed_recipient.page.url
+    assert "tab=document" in allowed_recipient.page.url
+    expect(allowed_recipient.locate("#document")).to_be_visible()
+
+    # On /messages itself, New message hides the page-link checkbox.
+    owner_messages = _go_messages(owner)
+    owner_messages.locator("[data-action='compose-message']").click()
+    owner_dialog = owner.locate("[data-role='message-composer']")
+    expect(owner_dialog).to_be_visible()
+    expect(owner_dialog.locator("[data-role='include-page-link']")).to_have_count(0)
+    owner_dialog.get_by_role("button", name="Close", exact=True).click()
+    expect(owner_dialog).to_be_hidden()
