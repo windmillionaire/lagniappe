@@ -195,17 +195,14 @@ def test_task_index_delete_task_from_row(get_admin, get_user):
 
     row = user.locate(f"{TASK_ROW}[data-key='{task.key}']")
     expect(row).to_be_visible()
-    desktop_delete = row.locator(f"td[data-column='delete'] {Buttons.LP_DELETE}")
-    mobile_delete = row.locator(f"td[data-column='name'] {Buttons.LP_DELETE}")
-
-    expect(desktop_delete).to_be_visible()
-    expect(mobile_delete).to_be_hidden()
+    delete_button = row.locator(f"td[data-column='delete'] {Buttons.LP_DELETE}")
+    expect(delete_button).to_be_visible()
+    expect(row.locator(f"td[data-column='name'] {Buttons.LP_DELETE}")).to_have_count(0)
 
     user.mobile = True
 
-    expect(desktop_delete).to_be_hidden()
-    expect(mobile_delete).to_be_visible()
-    mobile_delete.click()
+    expect(delete_button).to_be_visible()
+    delete_button.click()
 
     Modal(user.page).delete()
 

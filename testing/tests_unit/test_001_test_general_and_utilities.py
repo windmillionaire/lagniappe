@@ -1204,6 +1204,33 @@ def test_entities_fetch_root_does_not_attach_cross_root_relations(monkeypatch):
     assert page.properties.categories.is_set is False
 
 
+def test_entities_fetch_root_keys_do_not_attach_cross_root_relations(monkeypatch):
+    from google.cloud.datastore import Entity as DatastoreEntity, Key
+
+    model_key = Key("models", "key-root-model", project="test-project")
+    page_key = Key("instances", "key-root-page", project="test-project")
+    model_row = DatastoreEntity(key=model_key)
+    model_row.update({"type": "category", "name": "Key Root Model", "hash": "key-root-model"})
+    page_row = DatastoreEntity(key=page_key)
+    page_row.update({
+        "type": "page",
+        "name": "Key Root Page",
+        "hash": "key-root-page",
+        "model": model_key,
+    })
+    rows = {page_key: page_row, model_key: model_row}
+
+    monkeypatch.setattr(
+        entities_module.database_get,
+        "entities",
+        lambda keys: [rows[k] for k in keys if k in rows],
+    )
+
+    loaded = Entities.fetch(page_key, model_key, request=Fetch.root())
+    assert [entity.key for entity in loaded] == [page_key, model_key]
+    assert loaded[0].properties.model.is_set is False
+
+
 def test_reference_details_does_not_derive_requirements_from_unloaded_relations():
     page = TestEntities.get(
         "PAGE",

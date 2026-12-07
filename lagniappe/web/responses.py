@@ -206,9 +206,10 @@ def index(name: str, index: Index | Entity, **context: object) -> tuple[str, int
 
 
 def rows[T: Entity](entities: T | list[T], parent: object) -> tuple[str, int]:
+    from lagniappe.web.table_renderer import render_table_rows
+
     entities = entities if isinstance(entities, list) else [entities]
-    template = get_template_attribute("table.html", "rows")
-    return f"<table>{template(entities, parent)}</table>", 200
+    return f"<table>{render_table_rows(entities, parent)}</table>", 200
 
 
 # --- Document Responses ---

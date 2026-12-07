@@ -101,10 +101,27 @@ class FilterCache:
 
     def query(self, filter: CompiledFilter) -> list[Entity]:
         """Query the cache with a filter and return matching entities."""
+        keys = self._query_keys(filter)
+        if not keys:
+            return []
+        if getattr(self.entity, "kind", None) == "category":
+            # Category pages need only direct relations (owning category, form,
+            # local groups), matching PageIndex.pages and _load_category_pages.
+            loaded = (
+                Entities.fetch(*keys, self.entity, request=Fetch.direct())
+                if hasattr(self.entity, "db")
+                else Entities.fetch(*keys, request=Fetch.direct())
+            )
+            return [
+                entity
+                for entity in loaded
+                if entity is not self.entity
+                and entity.allowed(Action.VIEW, user=self.user)
+            ]
         return [
             entity
             for entity in Entities.fetch(
-                *self._query_keys(filter),
+                *keys,
                 request=Fetch.nested(because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION),
             )
             if entity.allowed(Action.VIEW, user=self.user)

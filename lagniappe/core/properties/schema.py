@@ -194,19 +194,38 @@ class Schema(AIMixin, DBProperty[list[FieldDefinition], "Entity"]):
         self._fields: dict[str, SchemaField] | None = None
         self._table_fields: dict[str, ColumnField] | None = None
         self._previous: list[FieldDefinition] | Literal[False] = False
+        self._canonical: list[FieldDefinition] | None = None
+        self._canonical_source: tuple[int, object] | None = None
+
+    def unset(self) -> None:
+        self._canonical = None
+        self._canonical_source = None
+        self._fields = None
+        self._table_fields = None
+        super().unset()
 
     @property
     def value(self) -> list[FieldDefinition]:
-        value = super().value or []
+        value = super().value
+        if not value:
+            return []
         if self.entity.db.get("schema_format") == SCHEMA_FORMAT_VERSION:
             return value
 
+        form_type = getattr(self.entity, "form_type", None)
+        cache_key = (id(value), form_type)
+        if self._canonical is not None and self._canonical_source == cache_key:
+            return self._canonical
+
         try:
-            return canonicalize_schema(
+            canonical = canonicalize_schema(
                 value,
-                form_type=getattr(self.entity, "form_type", None),
+                form_type=form_type,
                 snapshot=getattr(self.entity, "entity_kind", None) == "form_history",
             )
+            self._canonical = canonical
+            self._canonical_source = cache_key
+            return canonical
         except SchemaValidationError:
             # Migration reports malformed rows for repair. Until Apply Updates
             # runs, preserve the old reader's ability to expose the raw schema.
@@ -215,6 +234,8 @@ class Schema(AIMixin, DBProperty[list[FieldDefinition], "Entity"]):
     @value.setter
     def value(self, value: object) -> None:
         self.fields = None
+        self._canonical = None
+        self._canonical_source = None
         self._previous = self._read_db_value() or []
         canonical = canonicalize_schema(
             value,

@@ -165,6 +165,7 @@ def initialize(app: Flask) -> None:
     )
     from lagniappe.core.tools.email.automations import automation_email_available
     from lagniappe.web.deferred_autofill import form_state
+    from lagniappe.web.table_renderer import render_table_rows
 
     cast("dict[str, object]", app.jinja_env.globals).update(
         {
@@ -175,6 +176,7 @@ def initialize(app: Flask) -> None:
             "help_sections": topic_sections,
             "help_context": topic_context,
             "render_icon": render_icon,
+            "render_table_rows": render_table_rows,
             "styles": styles.STYLES,
             "fonts": styles.FONTS,
             "view_preloads": styles.VIEW_PRELOADS,

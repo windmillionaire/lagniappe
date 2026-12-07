@@ -16,6 +16,7 @@ from testing.elements import (
     SpinnerButtons,
     Table,
 )
+from testing.elements.filters import CategoryFilterConditions, Filters
 from testing.utility.network import scoped_browser_route, expect_successful_response
 from testing.utility.reconnect import expect_reconnect_refresh
 from testing.utility.live_ai import run_hosted_autofill
@@ -81,6 +82,12 @@ def test_category_index_renders_first_batch_before_cursor_continuation(
             body="Test-only cursor continuation failure",
         )
 
+    rows_requests = []
+
+    def track_rows_requests(request):
+        if urlsplit(request.url).path == continuation_path:
+            rows_requests.append(request.url)
+
     try:
         category.user = user
         with browser_failures.expect_http_error(
@@ -92,30 +99,110 @@ def test_category_index_renders_first_batch_before_cursor_continuation(
             continuation_route,
             reject_continuation,
         ):
+            user.page.on("request", track_rows_requests)
+            try:
+                response = user.navigate(category.url)
+                assert response.ok
+                expect(user.locate("[lp-view]")).to_have_attribute(
+                    "initialized", ""
+                )
+                body = user.locate(category.TABLE_BODY)
+                rows = body.locator("tr[lp-entity]")
+                continuation = user.locate("[data-role='table-continuation']")
+                load_more = continuation.locator("button[data-role='load-more']")
+
+                # Initial visit renders the first 25 rows ready and idle with no automatic cursor fetch.
+                expect(rows).to_have_count(25)
+                expect(rows.first).to_be_visible()
+                expect(body).to_have_attribute("loaded", "")
+                expect(load_more).to_be_visible()
+            finally:
+                user.page.remove_listener("request", track_rows_requests)
+            assert rows_requests == []
+
+            # Clicking Load more handles a 503 failure gracefully while preserving the 25 rows.
             with user.page.expect_response(
                 lambda response: is_continuation_request(response.request)
                 and response.status == 503
             ):
-                response = user.navigate(category.url)
-            assert response.ok
-            expect(user.locate("[lp-view]")).to_have_attribute(
-                "initialized", ""
-            )
-            body = user.locate(category.TABLE_BODY)
-            rows = body.locator("tr[lp-entity]")
-
+                load_more.click()
             expect(rows).to_have_count(25)
-            expect(rows.first).to_be_visible()
-            expect(body).not_to_have_attribute("loaded", "")
+            expect(continuation.locator("[data-role='continuation-error']")).to_be_visible()
+            expect(load_more).to_be_enabled()
 
-        response = user.navigate(category.url)
-        assert response.ok
-        body = user.locate(category.TABLE_BODY)
-        rows = body.locator("tr[lp-entity]")
+        # Retrying Load more fetches the bounded continuation chunk and removes the footer when complete.
+        with user.page.expect_response(
+            lambda response: is_continuation_request(response.request)
+            and response.ok
+        ):
+            load_more.click()
         expect(body).to_have_attribute("loaded", "")
         expect(rows.nth(25)).to_be_visible()
+        expect(continuation).to_have_count(0)
         row_keys = set(rows.evaluate_all("rows => rows.map(row => row.dataset.key)"))
         assert {page.urlsafe_key for page in created}.issubset(row_keys)
+
+        # Fresh visit -> FilterBar Apply + 0-RTT Clear restores 25 rows and the continuation bar.
+        rows_requests.clear()
+        user.page.on("request", track_rows_requests)
+        try:
+            response = user.navigate(category.url)
+            assert response.ok
+            body = user.locate(category.TABLE_BODY)
+            rows = body.locator("tr[lp-entity]")
+            continuation = user.locate("[data-role='table-continuation']")
+            expect(rows).to_have_count(25)
+            expect(body).to_have_attribute("loaded", "")
+            expect(continuation).to_be_visible()
+        finally:
+            user.page.remove_listener("request", track_rows_requests)
+        assert rows_requests == []
+
+        target_name = f"Cursor Batch Page 25 {suffix}"
+        filters = Filters(user, category)
+        filters.set_condition(CategoryFilterConditions.NAME)
+        filters.name_contains(target_name).add_filter()
+        expect(rows.filter(has_text=target_name)).to_be_visible()
+        expect(continuation).to_have_count(0)
+
+        rows_requests.clear()
+        user.page.on("request", track_rows_requests)
+        try:
+            filters.reset()
+            expect(rows).to_have_count(25)
+            expect(continuation).to_be_visible()
+        finally:
+            user.page.remove_listener("request", track_rows_requests)
+        assert rows_requests == []
+
+        # Activating column sort on a partially-loaded table drains remaining chunks on demand before sorting.
+        name_sort_toggle = user.locate(
+            "#table thead th[data-column='name'] button[data-toggle='filter']"
+        )
+        expect(name_sort_toggle).to_have_attribute("data-visible", "true")
+        with user.page.expect_response(
+            lambda response: is_continuation_request(response.request)
+            and response.ok
+        ):
+            name_sort_toggle.click()
+        expect(continuation).to_have_count(0)
+        asc_radio = user.locate(
+            "#table thead tr[data-widget='TableSorting'] td[data-sorts='name'] input[name='name'][value='asc']"
+        )
+        expect(asc_radio).to_be_attached()
+        asc_radio.locator("xpath=..").click()
+        expect(user.locate("#table thead th[data-column='name']")).to_have_attribute(
+            "data-sorting", "true"
+        )
+        first_name = f"Cursor Batch Page 00 {suffix}"
+        row_names = rows.evaluate_all(
+            "rows => rows.map(row => row.querySelector(\"td[data-column='name']\")?.textContent?.trim() || '')"
+        )
+        assert row_names.index(first_name) < row_names.index(target_name)
+        name_sort_toggle.click()
+        expect(user.locate("#table thead th[data-column='name']")).to_have_attribute(
+            "data-sorting", "false"
+        )
     finally:
         Entities.delete(*created)
 

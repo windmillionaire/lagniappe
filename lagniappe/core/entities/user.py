@@ -156,10 +156,12 @@ class User(AssetMixin, UserMixin, Entity):
     @property
     def is_demo_guest(self) -> bool:
         """Return True when this user is the configured read-only demo guest."""
-        if not self.is_authenticated or self.is_admin or self.is_owner:
+        if not self.is_authenticated:
             return False
         configured = str(getattr(CONFIG, "DEMO_GUEST_EMAIL", "") or "").strip().casefold()
         if not configured:
+            return False
+        if self.is_admin or self.is_owner:
             return False
         email = str((self._db or {}).get("email") or "").strip().casefold()
         return bool(email and email == configured)
@@ -197,14 +199,17 @@ class User(AssetMixin, UserMixin, Entity):
         self.db["test_user"] = value
 
     def has_permission(self, resource: Entity | Resource, action: Action = Action.ALL) -> bool:
-        if self.is_demo_guest and action.value > Action.VIEW.value:
+        if action.value > Action.VIEW.value and self.is_demo_guest:
             return False
         if isinstance(resource, Entity):
+            if self.is_admin:
+                return True
             required, permissions = resource.requires, self.permissions
-            return self.is_admin or any(
-                Action[a].implies(action)
-                for a in (permissions.get(r, Action.NONE.name) for r in required)
-            )
+            for r in required:
+                level = permissions.get(r)
+                if level and Action[level].implies(action):
+                    return True
+            return False
         elif isinstance(resource, Resource):
             return resource.allowed(action, user=self)
 

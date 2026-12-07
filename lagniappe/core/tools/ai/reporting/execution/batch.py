@@ -113,7 +113,7 @@ class WorkingEntities(dict["Key | str | None", "Entity"]):
                 candidate._assets = deepcopy(current._assets)
             candidate._mutation_intents = list(current.mutation_intents)
             candidate._properties = candidate._relations = candidate._related_keys = None
-            candidate._details = candidate._to_cache = candidate._readonly = None
+            candidate._details = candidate._reference_details = candidate._to_cache = candidate._readonly = None
             for relation in current.relations:
                 if relation.is_set:
                     copied_relation = candidate.properties[relation.id]

@@ -94,7 +94,7 @@ class EntityRegistry:
         return factory(entity)
 
     def _load(
-        self, *identifiers: Identifier, related: bool = True,
+        self, *identifiers: Identifier, related: bool = True, attach: bool = True,
         _fetch: Fetch | None = None, _fetch_stage: str | None = None,
     ) -> list[Entity]:
         """Batch-load typed entities and attach resolved relationships."""
@@ -145,12 +145,14 @@ class EntityRegistry:
                 for key, related_entity in entity.related_entities.items():
                     pending.setdefault(key, related_entity)
 
-            related_keys = [
-                key
-                for entity in related_sources
-                for key in entity.related_keys
-                if key not in pending
-            ]
+            related_keys = list(
+                dict.fromkeys(
+                    key
+                    for entity in related_sources
+                    for key in entity.related_keys
+                    if key not in pending
+                )
+            )
             related_entities = {
                 entity.key: self._typed_entity(entity)
                 for entity in database_get.entities(related_keys)
@@ -160,11 +162,12 @@ class EntityRegistry:
 
         entities = {key: value for key, value in pending.items() if value}
 
-        # Unsaved explicit roots remain in the result but cannot identify a relation.
-        keyed_entities = {key: entity for key, entity in entities.items() if key is not None}
-        resolved_keys = {*secondary_keys, *related_keys}
-        for entity in entities.values():
-            entity.attach(keyed_entities, resolved_keys=resolved_keys)
+        if attach:
+            # Unsaved explicit roots remain in the result but cannot identify a relation.
+            keyed_entities = {key: entity for key, entity in entities.items() if key is not None}
+            resolved_keys = {*secondary_keys, *related_keys}
+            for entity in entities.values():
+                entity.attach(keyed_entities, resolved_keys=resolved_keys)
 
         primary_entities = {
             key: entities[key] for key in primary_keys if key in entities
@@ -209,6 +212,7 @@ class EntityRegistry:
         loaded = self._load(
             *[key for key, entity in roots.items() if entity is None],
             related=False,
+            attach=False,
             _fetch=request,
             _fetch_stage="roots",
         )

@@ -739,6 +739,7 @@ class RestrictedTo(DBProperty[dict[str, list[str]], RestrictionOwner]):
             self.entity.db.pop(self.id, None)
         self.unset()
         self.entity._details = None
+        self.entity._reference_details = None
         self.entity._to_cache = None
 
     @property

@@ -68,7 +68,7 @@
 	}
 }
 
-/* @style button.autofill button.secondary */
+/* @style button.autofill button.secondary table.continuation.button */
 .action-button-secondary {
 	background-color: var(--color-surface);
 	color: var(--kind-default);

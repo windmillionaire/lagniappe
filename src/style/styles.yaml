@@ -1632,22 +1632,14 @@ table:
       hooks: [action-icon-button, table-expand-toggle]
       css: [src/style/buttons.css, src/style/tables.css]
   cell:
-    default:
-      classes: max-w-48 py-3.5 px-3 text-left font-medium
-      intent: default presentation within table cell
-      surfaces: [server]
     action:
       classes: w-px px-3 py-2.5 text-right text-lg font-medium whitespace-nowrap
-      intent: action presentation within table cell
+      intent: action presentation within table header selector cell
       surfaces: [server]
     compact:
       th:
         classes: group/header w-36 min-w-32 max-w-44 py-2.5 px-3 text-left font-medium leading-snug whitespace-nowrap data-[active=false]:border-b data-[active=false]:border-base-light/70
         intent: th presentation within table cell compact
-        surfaces: [server]
-      default:
-        classes: w-36 min-w-32 max-w-44 py-3.5 px-3 text-left font-medium whitespace-nowrap
-        intent: default presentation within table cell compact
         surfaces: [server]
   visibility:
     popover:
@@ -1705,6 +1697,29 @@ table:
       classes: py-4 text-center text-sm italic text-base-medium
       intent: low-key single-column loading row inside a delayed or lazy-loaded entity table
       surfaces: [server, frontend]
+  continuation:
+    bar:
+      classes: flex flex-wrap items-center justify-center gap-3 px-4 py-4
+      intent: centered footer action strip below a lazily paginated entity table
+      surfaces: [frontend]
+    status:
+      classes: text-sm text-base-medium
+      intent: loaded row count or chunk progress label in the table continuation footer
+      surfaces: [frontend]
+    button:
+      classes: inline-flex min-h-9 cursor-pointer items-center justify-center rounded-md bg-surface px-4 py-1.5 text-sm font-semibold text-kind-default shadow-xs action-button-secondary disabled:cursor-not-allowed disabled:opacity-60
+      intent: outlined action button to load the next batch of table rows on demand
+      surfaces: [frontend]
+      hooks: [action-button-secondary]
+      css: [src/style/buttons.css]
+    link:
+      classes: inline-flex min-h-9 cursor-pointer items-center justify-center rounded-md px-3 py-1.5 text-sm font-medium text-base-medium transition-colors hover:bg-surface-raised hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default disabled:cursor-not-allowed disabled:opacity-60
+      intent: quiet secondary action to load all remaining table rows on demand
+      surfaces: [frontend]
+    error:
+      classes: w-full text-center text-sm font-medium text-delete-default
+      intent: inline retryable error feedback in the table continuation footer
+      surfaces: [frontend]
 
 task:
   actionIconContext:

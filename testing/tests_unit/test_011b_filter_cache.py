@@ -84,6 +84,56 @@ def test_filter_cache_query_filters_loaded_entities_by_view_permission():
 
 
 @pytest.mark.unit
+def test_filter_cache_query_category_uses_direct_fetch_and_reuses_parent():
+    viewer = _user()
+    parent = SimpleNamespace(
+        kind="category",
+        hash="cat-hash",
+        key="cat-key",
+        urlsafe_key="cat-key",
+        db={"type": "category", "name": "Movies"},
+        allowed=lambda action, user=None: True,
+    )
+    visible = SimpleNamespace(
+        allowed=lambda action, user=None: action == Action.VIEW and user is viewer
+    )
+    hidden = SimpleNamespace(allowed=lambda action, user=None: False)
+    entity_filter = CompiledFilter(
+        definitions=(FilterDefinition("source", "name", FieldType.STRING, Comparator.SUBSTRING, "alien", False),),
+        contract={"version": 1, "conditions": []},
+        related=(),
+    )
+
+    with patch(
+        "lagniappe.core.tools.filters.cache.FilterExpression", _FilterExpression
+    ), patch(
+        "lagniappe.core.tools.filters.cache.filter_cache.query",
+        return_value=["visible-key", "hidden-key"],
+    ), patch(
+        "lagniappe.core.tools.filters.cache.Entities.fetch",
+        return_value=[visible, hidden, parent],
+    ) as load:
+        results = FilterCache(parent, user=viewer).query(entity_filter)
+
+    load.assert_called_once_with(
+        "visible-key", "hidden-key", parent, request=Fetch.direct()
+    )
+    assert results == [visible]
+
+    with patch(
+        "lagniappe.core.tools.filters.cache.FilterExpression", _FilterExpression
+    ), patch(
+        "lagniappe.core.tools.filters.cache.filter_cache.query",
+        return_value=[],
+    ), patch(
+        "lagniappe.core.tools.filters.cache.Entities.fetch",
+    ) as empty_load:
+        assert FilterCache(parent, user=viewer).query(entity_filter) == []
+
+    empty_load.assert_not_called()
+
+
+@pytest.mark.unit
 def test_filter_cache_rejects_uncompiled_query_definitions():
     parent = _parent("project")
 

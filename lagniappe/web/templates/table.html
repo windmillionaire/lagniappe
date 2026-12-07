@@ -94,6 +94,9 @@
 {% endmacro %}
 
 {% macro rows(entities, parent, card=False) %}
+  {%- if render_table_rows is defined -%}
+    {{ render_table_rows(entities, parent, card=card) }}
+  {%- else -%}
   {% set entities = entities if entities is iterable else [] %}
   <tbody class="{{ styles.table.body }}"
          {% if entities is undefined and not parent.is_filter and not card %}lp-prefetch{% endif %}
@@ -114,9 +117,10 @@
     {% endif %}
     {% for e in entities %}{{ row(e, parent) }}{% endfor %}
     {% if parent.append and not parent.is_filter %}
-      <tr lp-load data-route="{{ parent.append }}" class="hidden"></tr>
+      <tr lp-load data-route="{{ parent.append }}"{% if parent.lazy_pagination %} data-lazy="true"{% endif %} class="hidden"></tr>
     {% endif %}
   </tbody>
+  {%- endif -%}
 {% endmacro %}
 
 {% macro row(e, parent) %}
@@ -132,12 +136,7 @@
       data-readonly="{{ e.readonly|yesno }}">
     {% for column in parent.table.fields.values() %}{{ cell(column, e, parent) }}{% endfor %}
     {% if not parent.table.embedded %}
-      <td class="{{ styles.table.cell.action }}" data-column="delete">
-        {% if e.allowed(Action.DELETE) %}
-          {{ delete(label='Delete ' ~ e.name,
-                    modal_route=url_for('internal.delete', key=e.urlsafe_key) if e.entity_kind == 'user' else None) }}
-        {% endif %}
-      </td>
+      <td data-column="delete">{% if e.allowed(Action.DELETE) %}{{ delete(label='Delete ' ~ e.name, modal_route=url_for('internal.delete', key=e.urlsafe_key) if e.entity_kind == 'user' else None) }}{% endif %}</td>
     {% endif %}
   </tr>
 {% endmacro %}

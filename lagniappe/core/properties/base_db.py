@@ -63,6 +63,8 @@ class DBProperty[Value = object, Owner: Entity = "Entity", Write = Value | None]
 
         if hasattr(self.entity, "_details"):
             self.entity._details = None
+        if hasattr(self.entity, "_reference_details"):
+            self.entity._reference_details = None
         if hasattr(self.entity, "_to_cache"):
             self.entity._to_cache = None
 

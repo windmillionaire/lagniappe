@@ -151,6 +151,7 @@ class File(AssetMixin, Entity):
         self.properties.requires.unset()
         self.properties.restricted_to.unset()
         self._details = None
+        self._reference_details = None
         self._to_cache = None
 
     @property

@@ -1134,3 +1134,83 @@ def test_property_registry_update_preserves_cached_instances_and_lazy_names():
     assert isinstance(properties.extra, _DBBlankProperty)
     assert properties.extra is properties["extra"]
     assert properties.get("missing") is None
+
+
+def test_property_mixin_descriptor_attribute_error_wraps_in_property_error():
+    class FragileMixin:
+        @property
+        def from_mixin(self):
+            raise AttributeError("broken mixin attr")
+
+    class MixedProperty(FragileMixin, Property):
+        _id = "mixed"
+
+        @property
+        def id(self):
+            raise AttributeError("overridden id failed")
+
+    entity = _FakeEntity("owner")
+    prop = MixedProperty(entity=entity, user=object())
+
+    with pytest.raises(PropertyError) as mixin_error:
+        _ = prop.from_mixin
+    assert mixin_error.value.entity is entity
+    assert isinstance(mixin_error.value.__cause__, AttributeError)
+    assert "from_mixin" in str(mixin_error.value)
+
+    with pytest.raises(PropertyError) as override_error:
+        _ = prop.id
+    assert override_error.value.entity is entity
+    assert isinstance(override_error.value.__cause__, AttributeError)
+    assert "id" in str(override_error.value)
+
+
+def test_reference_details_caches_isolates_copies_and_invalidates_on_mutation():
+    page = TestEntities.get("PAGE", {"name": "Initial Name", "hash": "refcachepage"})
+
+    first = page.reference_details
+    assert first["name"] == "Initial Name"
+    # reference_details must not eagerly instantiate relation or requires properties.
+    assert "model" not in page.properties._instances
+    assert "requires" not in page.properties._instances
+
+    first["name"] = "Mutated Caller Copy"
+    assert page.reference_details["name"] == "Initial Name"
+
+    page.name = "Updated Name"
+    assert page.reference_details["name"] == "Updated Name"
+
+
+def test_legacy_schema_canonicalization_caches_and_invalidates(monkeypatch):
+    import json
+    from lagniappe.core.properties import schema as schema_module
+
+    legacy_schema = [{"id": "input-1", "type": "input", "input": "text", "title": "Title"}]
+    form = TestEntities.get("FORM", {"name": "Legacy Form", "hash": "legacyform"})
+    form.db["schema"] = json.dumps(legacy_schema)
+    form.db.pop("schema_format", None)
+    form.properties.schema.unset()
+
+    calls = 0
+    real_canonicalize = schema_module.canonicalize_schema
+
+    def counted(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return real_canonicalize(*args, **kwargs)
+
+    monkeypatch.setattr(schema_module, "canonicalize_schema", counted)
+
+    first = form.schema
+    second = form.schema
+    assert first == second
+    assert calls == 1
+
+    form.properties.schema.unset()
+    _ = form.schema
+    assert calls == 2
+
+    form.schema = [{"id": "input-2", "type": "input", "input": "text", "title": "Next"}]
+    assert calls == 3
+    assert [field["id"] for field in form.schema] == ["input-2"]
+    assert calls == 3

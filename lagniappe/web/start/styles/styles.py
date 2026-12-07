@@ -487,11 +487,9 @@ STYLES = {
 			"expandButton": "group/toggle action-icon-button table-expand-toggle cursor-pointer transition-colors duration-100 hover:bg-surface-raised"
 		},
 		"cell": {
-			"default": "max-w-48 py-3.5 px-3 text-left font-medium",
 			"action": "w-px px-3 py-2.5 text-right text-lg font-medium whitespace-nowrap",
 			"compact": {
-				"th": "group/header w-36 min-w-32 max-w-44 py-2.5 px-3 text-left font-medium leading-snug whitespace-nowrap data-[active=false]:border-b data-[active=false]:border-base-light/70",
-				"default": "w-36 min-w-32 max-w-44 py-3.5 px-3 text-left font-medium whitespace-nowrap"
+				"th": "group/header w-36 min-w-32 max-w-44 py-2.5 px-3 text-left font-medium leading-snug whitespace-nowrap data-[active=false]:border-b data-[active=false]:border-base-light/70"
 			}
 		},
 		"visibility": {
@@ -512,6 +510,13 @@ STYLES = {
 		"editStatus": "table-edit-status hidden sm:inline-flex items-center text-xs font-semibold text-project-dark whitespace-nowrap",
 		"loading": {
 			"cell": "py-4 text-center text-sm italic text-base-medium"
+		},
+		"continuation": {
+			"bar": "flex flex-wrap items-center justify-center gap-3 px-4 py-4",
+			"status": "text-sm text-base-medium",
+			"button": "inline-flex min-h-9 cursor-pointer items-center justify-center rounded-md bg-surface px-4 py-1.5 text-sm font-semibold text-kind-default shadow-xs action-button-secondary disabled:cursor-not-allowed disabled:opacity-60",
+			"link": "inline-flex min-h-9 cursor-pointer items-center justify-center rounded-md px-3 py-1.5 text-sm font-medium text-base-medium transition-colors hover:bg-surface-raised hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default disabled:cursor-not-allowed disabled:opacity-60",
+			"error": "w-full text-center text-sm font-medium text-delete-default"
 		}
 	},
 	"task": {

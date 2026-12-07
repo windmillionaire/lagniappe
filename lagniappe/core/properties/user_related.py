@@ -196,6 +196,8 @@ class Starred(DBProperty[list["Key"], "User", Iterable["Entity | Key"] | None]):
             self.unset()
         if hasattr(self.entity, "_details"):
             self.entity._details = None
+        if hasattr(self.entity, "_reference_details"):
+            self.entity._reference_details = None
         if hasattr(self.entity, "_to_cache"):
             self.entity._to_cache = None
 

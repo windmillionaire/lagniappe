@@ -105,8 +105,9 @@ export default class EntityIndex extends Core {
 			this._scheduleTableLoading(table.elt);
 		}
 
-		const continuation =
-			indexTable?.target?.querySelector<HTMLTableRowElement>("tr[lp-load]");
+		const continuation = indexTable?.target?.querySelector<HTMLTableRowElement>(
+			"tr[lp-load]:not([data-lazy='true'])",
+		);
 		if (continuation && indexTable?.target) {
 			const route = continuation.dataset.route;
 			continuation.remove();
