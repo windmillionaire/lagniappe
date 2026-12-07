@@ -431,3 +431,33 @@ def test_pagination_options_default_and_clamping():
 
     with app.test_request_context("/categories/k/rows?cursor=abc&limit=-5"):
         assert pagination_options(default_limit=None) == {"cursor": "abc"}
+
+
+def test_table_renderer_escapes_untrusted_html_identically_to_jinja():
+    user, category, pages = _build_category_fixture(admin=True)
+    payload = "<script>alert('x')</script>\"&'"
+    pages[0].db["name"] = payload
+    pages[0].db["description"] = payload
+    pages[0].db["submission"] = {
+        "director": payload,
+        "notes": payload,
+        "homepage": f"https://example.com/?q={payload}",
+        "contact": f"{payload}@example.com",
+    }
+
+    with app.test_request_context(f"/categories/{category.urlsafe_key}/rows"):
+        login_user(user)
+        idx = category.index(user=user)
+        parent = SimpleNamespace(
+            table=idx.table, is_filter=False, route=idx.route, append=None
+        )
+        python_html = str(render_table_rows([pages[0]], parent))
+
+        _, _, fresh_pages = _build_category_fixture(admin=True)
+        fresh_pages[0].db["name"] = payload
+        fresh_pages[0].db["description"] = payload
+        fresh_pages[0].db["submission"] = dict(pages[0].db["submission"])
+        jinja_html = _render_jinja_fallback_rows([fresh_pages[0]], parent)
+
+        assert "<script>" not in python_html
+        assert _canonical_dom(python_html) == _canonical_dom(jinja_html)

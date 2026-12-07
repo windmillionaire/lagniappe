@@ -18,6 +18,7 @@ SAFE_HTML_SINKS = {
 MARKUP_EMITTERS = {
     "lagniappe/core/tools/cache/query.py": {"_highlighted_html"},
     "lagniappe/web/start/jinja.py": {"render_icon", "render_safe_html"},
+    "lagniappe/web/table_renderer.py": {"render_table_row", "render_table_rows"},
 }
 STAMPED_PRODUCERS = {
     "htmlize",
