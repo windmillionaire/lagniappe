@@ -165,10 +165,13 @@ export {
 	FormMenuItem as generateText, // Insert
 	TableMenuItem as insertTable, // Table
 	TableMenuItem as toggleHeaderRow, // Table
+	TableMenuItem as toggleHeaderColumn, // Table
 	TableMenuItem as addRowBefore, // Table
 	TableMenuItem as addRowAfter, // Table
 	TableMenuItem as addColumnBefore, // Table
 	TableMenuItem as addColumnAfter, // Table
+	TableMenuItem as mergeCells, // Table
+	TableMenuItem as splitCell, // Table
 	TableMenuItem as deleteRow, // Table
 	TableMenuItem as deleteColumn, // Table
 	TableMenuItem as deleteTable, // Table

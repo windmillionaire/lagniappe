@@ -19,7 +19,10 @@ import {
 } from "./config.ts";
 import { toolbarDropdown } from "./dropdowns.ts";
 import { SelectionBubbleMenu } from "./extensions/bubbleMenu.ts";
+import { ImagePopover } from "./extensions/imagePopover.ts";
+import { ImageUploadController } from "./extensions/imageUpload.ts";
 import { SlashCommandMenu } from "./extensions/slashCommands.ts";
+import { TablePopover } from "./extensions/tablePopover.ts";
 import { MarkdownPastePrompt } from "./options/markdownPaste.ts";
 import { FORM_REGISTRY, OPTION_REGISTRY } from "./options/registry.ts";
 import { UserManager } from "./users.ts";
@@ -140,6 +143,16 @@ const setMenuButtonState = (
 	}
 };
 
+const isCoarsePointer = () => {
+	try {
+		return Boolean(
+			globalThis.window?.matchMedia?.("(pointer: coarse)")?.matches,
+		);
+	} catch {
+		return false;
+	}
+};
+
 export const SAVED_HIDE_DELAY_MS = 2500;
 
 export class Toolbar {
@@ -180,6 +193,9 @@ export class Toolbar {
 	declare aiStatus: DocumentAIStatus | null;
 	declare bubbleMenu: SelectionBubbleMenu | null;
 	declare slashCommands: SlashCommandMenu | null;
+	declare imageUpload: ImageUploadController | null;
+	declare imagePopover: ImagePopover | null;
+	declare tablePopover: TablePopover | null;
 	declare saveStatus: HTMLSpanElement | null;
 	declare _saveState: DocumentSaveState;
 	declare _saveHideTimer: ReturnType<typeof setTimeout> | null;
@@ -209,6 +225,9 @@ export class Toolbar {
 		this.aiStatus = null;
 		this.bubbleMenu = null;
 		this.slashCommands = null;
+		this.imageUpload = null;
+		this.imagePopover = null;
+		this.tablePopover = null;
 		this.saveStatus = null;
 		this._saveState = "idle";
 		this._saveHideTimer = null;
@@ -242,6 +261,9 @@ export class Toolbar {
 		this.userManager = new UserManager(this);
 		this.bubbleMenu = new SelectionBubbleMenu(this).init();
 		this.slashCommands = new SlashCommandMenu(this).init();
+		this.imageUpload = new ImageUploadController(this).init();
+		this.imagePopover = new ImagePopover(this).init();
+		this.tablePopover = new TablePopover(this).init();
 		this.element.addEventListener("submit", this.formSubmit);
 		this.element.addEventListener("keydown", this.formKeydown);
 		this.editor.on("transaction", this.editorState);
@@ -276,7 +298,7 @@ export class Toolbar {
 		if (
 			this.element.contains(target) ||
 			target.closest(
-				"[role='listbox'], [role='menu'], [role='dialog'], dialog, #modal",
+				"[role='listbox'], [role='menu'], [role='dialog'], [data-role='editor-image-popover'], [data-role='editor-image-handles'], [data-role='editor-table-popover'], dialog, #modal",
 			)
 		) {
 			return;
@@ -330,7 +352,7 @@ export class Toolbar {
 		const image = this.editor.getAttributes("image");
 		const onImage = Object.keys(image).length > 0;
 		const setImageActive = this.forms.setImage?.active;
-		if (onImage && !setImageActive) {
+		if (onImage && !setImageActive && isCoarsePointer()) {
 			await this._toggleForm("setImage");
 		} else if (!onImage && setImageActive) {
 			await this._toggleForm("setImage");
@@ -368,6 +390,7 @@ export class Toolbar {
 			onImage &&
 			!setImageActive &&
 			!this._loadingForms?.setImage &&
+			isCoarsePointer() &&
 			this.element?.dataset.openForm === "false"
 		) {
 			void this._toggleForm("setImage");
@@ -715,6 +738,8 @@ export class Toolbar {
 				if (nextActive) {
 					this.bubbleMenu?.hide();
 					this.slashCommands?.hide();
+					this.imagePopover?.hide();
+					this.tablePopover?.hide();
 					for (const [otherCmd, otherForm] of Object.entries(this.forms)) {
 						if (otherCmd === command || !otherForm?.active) continue;
 						otherForm.active = false;
@@ -754,6 +779,9 @@ export class Toolbar {
 		this.markdownPastePrompt?.destroy();
 		this.bubbleMenu?.destroy();
 		this.slashCommands?.destroy();
+		this.imageUpload?.destroy();
+		this.imagePopover?.destroy();
+		this.tablePopover?.destroy();
 		for (const dropdown of this._dropdowns ?? []) {
 			dropdown.destroy();
 		}

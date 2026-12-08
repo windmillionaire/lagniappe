@@ -150,7 +150,7 @@ loading it creates no Undo step; the first Undo only reverses a user edit.
 **`previewEditor(target, content)`** -- a read-only history/backup preview with
 the document formatting and mention extensions, without collaboration or undo.
 
-The document editors include: `StarterKit` (with underline; built-in links disabled), `CustomLink`, `Typography`, `Color`, `TextStyle`, `TextAlign`, `Superscript`, `Subscript`, `Youtube`, `CustomImage`, `FontFamily`, `CharacterCount`, `TrackedRanges`, `SelectionHighlight`, `MarkdownSource`, `EditorPaste`, and `TabCharacter` (code-block indent/outdent). Collaborative and independent toolbars also mount `SelectionBubbleMenu` (selection-triggered formatting on fine-pointer devices) and `SlashCommandMenu` (`/` block insertion).
+The document editors include: `StarterKit` (with underline; built-in links disabled), `CustomLink`, `Typography`, `TableKit` (with `resizable: true` column resizing in editable mode), `Color`, `TextStyle`, `TextAlign`, `Superscript`, `Subscript`, `Youtube`, `CustomImage`, `FontFamily`, `CharacterCount`, `TrackedRanges`, `SelectionHighlight`, `MarkdownSource`, `EditorPaste`, `ImageUploadPlaceholder`, and `TabCharacter` (code-block indent/outdent). Collaborative and independent toolbars also mount `SelectionBubbleMenu` (selection-triggered formatting on fine-pointer devices), `SlashCommandMenu` (`/` block insertion), `ImageUploadController` (direct paste/drop image upload with non-persisted placeholders), `ImagePopover` (click-selected image floating bar, drag-to-resize handles, and inline alt text on fine-pointer devices), and `TablePopover` (caret-triggered floating table controls on fine-pointer devices).
 
 ## Custom Extensions (`extensions/`)
 
@@ -181,8 +181,10 @@ Extends TipTap's `Image` extension with width, float, and alignment attributes. 
 | Command | Description |
 |---|---|
 | `setImageWidth(delta)` | Adjust width by delta percentage (clamped 10-100%) |
+| `setImageWidthPercent(width)` | Set exact percentage width (clamped 10-100%) |
 | `setImageFloat(float)` | Set float direction, resets alignment to center |
 | `setImageAlignment(alignment)` | Set alignment, resets float to none |
+| `setImageAlt(alt)` | Set sanitized alt text (up to 500 characters) |
 
 Uses a custom `addNodeView()` that creates an `<img>` element and updates attributes in-place without recreating the DOM node.
 `renderHTML()` exports the same inline layout CSS used by that node view.

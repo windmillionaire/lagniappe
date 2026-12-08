@@ -301,7 +301,11 @@ export class CollaborativeDocument {
 		this.editor.on("blur", async ({ event }) => {
 			await this.waitForRender();
 			const activeElement = event.relatedTarget as Element | null;
-			if (activeElement?.closest("[data-role='toolbar'], [role='listbox']")) {
+			if (
+				activeElement?.closest(
+					"[data-role='toolbar'], [role='listbox'], [data-role='editor-image-popover'], [data-role='editor-table-popover']",
+				)
+			) {
 				return;
 			}
 			clearTimeout(this._idleSaveTimer);

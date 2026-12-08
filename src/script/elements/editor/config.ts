@@ -260,6 +260,11 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				title: "Toggle Header Row",
 			},
 			{
+				command: "toggleHeaderColumn",
+				icon: "column",
+				title: "Toggle Header Column",
+			},
+			{
 				command: "addRowBefore",
 				icon: "tableRowAbove",
 				title: "Add Row Above",
@@ -274,6 +279,16 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				command: "addColumnAfter",
 				icon: "tableColumnRight",
 				title: "Add Column Right",
+			},
+			{
+				command: "mergeCells",
+				icon: "tableEdit",
+				title: "Merge Cells",
+			},
+			{
+				command: "splitCell",
+				icon: "columns",
+				title: "Split Cell",
 			},
 			{ command: "deleteRow", icon: "delete", title: "Delete Row" },
 			{ command: "deleteColumn", icon: "delete", title: "Delete Column" },

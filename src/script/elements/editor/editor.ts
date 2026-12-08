@@ -18,6 +18,7 @@ import {
 	CustomLink,
 	EditorPaste,
 	FlashRemoteChanges,
+	ImageUploadPlaceholder,
 	LagniappeMention,
 	MarkdownSource,
 	SelectionHighlight,
@@ -61,6 +62,10 @@ const createFormattingExtensions = () => [
 				class: "editor-table",
 			},
 			renderWrapper: true,
+			resizable: true,
+			cellMinWidth: 80,
+			handleWidth: 5,
+			lastColumnResizable: true,
 		},
 	}),
 	Color,
@@ -93,6 +98,7 @@ const createEditingExtensions = () => [
 		HTMLAttributes: { class: STYLES.editor.markdownSource },
 	}),
 	EditorPaste,
+	ImageUploadPlaceholder,
 	TabCharacter,
 ];
 

@@ -14,15 +14,27 @@
 	background: var(--color-page-light);
 }
 
-.ProseMirror img.editor-image {
+.ProseMirror[contenteditable="true"] img.editor-image {
+	cursor: pointer;
 	&:hover {
-		outline: 2px solid var(--color-page-default);
+		outline: 2px solid
+			color-mix(in oklab, var(--color-page-default) 45%, transparent);
 	}
 }
 
 .ProseMirror img.ProseMirror-selectednode {
 	outline: 2px solid var(--color-page-default);
 	border-radius: 2px;
+}
+
+[data-role="editor"][data-image-drop="true"] {
+	outline: 2px dashed var(--color-page-default);
+	outline-offset: -2px;
+	background-color: color-mix(
+		in oklab,
+		var(--color-page-bg) 45%,
+		var(--color-surface)
+	);
 }
 
 /* @style editor.container */
@@ -344,6 +356,33 @@
 	margin-bottom: 0;
 }
 
+.ProseMirror .tableWrapper table {
+	table-layout: fixed;
+	min-width: 0;
+}
+
+.ProseMirror .tableWrapper th,
+.ProseMirror .tableWrapper td {
+	position: relative;
+	box-sizing: border-box;
+	min-width: 5rem;
+}
+
+.ProseMirror .column-resize-handle {
+	position: absolute;
+	top: 0;
+	right: -2px;
+	bottom: -2px;
+	width: 4px;
+	background-color: var(--color-page-default);
+	pointer-events: none;
+	z-index: 20;
+}
+
+.ProseMirror.resize-cursor {
+	cursor: col-resize;
+}
+
 .html-content thead {
 	background-color: var(--color-file-bg);
 }
@@ -379,7 +418,11 @@
 }
 
 .html-content .selectedCell {
-	background-color: var(--color-page-light);
+	background-color: color-mix(
+		in oklab,
+		var(--color-page-default) 16%,
+		transparent
+	);
 }
 
 .html-content .text-align-left {
@@ -725,6 +768,61 @@ img.ProseMirror-separator {
 [data-role="slash-commands"] {
 	inset: auto;
 	margin: 0;
+}
+
+[data-role="editor-image-popover"],
+[data-role="editor-table-popover"] {
+	inset: auto;
+	margin: 0;
+	border: 0;
+}
+
+[data-role="editor-image-popover"]:popover-open,
+[data-role="editor-table-popover"]:popover-open {
+	display: flex;
+}
+
+[data-role="editor-image-handles"] {
+	inset: auto;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	overflow: visible;
+}
+
+[data-role="editor-image-handles"]:popover-open {
+	display: block;
+}
+
+.image-resize-handle {
+	width: 0.4375rem;
+	height: 2.5rem;
+	max-height: calc(100% - 1rem);
+	padding: 0;
+	border: 2px solid var(--color-surface);
+	border-radius: 9999px;
+	background-color: var(--color-page-solid);
+	box-shadow: 0 1px 4px rgb(15 23 42 / 30%);
+	cursor: ew-resize;
+	touch-action: none;
+	-webkit-user-select: none;
+	user-select: none;
+	transition:
+		transform 120ms ease,
+		background-color 120ms ease;
+}
+
+.image-resize-handle:hover,
+.image-resize-handle.dragging,
+.image-resize-handle:focus-visible {
+	background-color: var(--color-page-solid-hover);
+	scale: 1.12;
+}
+
+.image-resize-handle:focus-visible {
+	outline: 2px solid var(--color-page-default);
+	outline-offset: 2px;
 }
 
 /* Remap saved TipTap inline text colors for dark-mode readability without mutating stored HTML. */

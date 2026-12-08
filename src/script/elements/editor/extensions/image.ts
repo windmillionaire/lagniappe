@@ -8,8 +8,10 @@ declare module "@tiptap/core" {
 	interface Commands<ReturnType> {
 		customImage: {
 			setImageWidth: (delta: number) => ReturnType;
+			setImageWidthPercent: (width: number) => ReturnType;
 			setImageFloat: (float: ImageFloat) => ReturnType;
 			setImageAlignment: (alignment: ImageAlignment) => ReturnType;
+			setImageAlt: (alt: string) => ReturnType;
 		};
 	}
 }
@@ -134,6 +136,49 @@ export const CustomImage = Image.extend({
 							tr.setNodeMarkup(selection.from, null, {
 								...node.attrs,
 								width: `${newWidth}%`,
+							});
+							dispatch(tr);
+						}
+						return true;
+					}
+					return false;
+				},
+			setImageWidthPercent:
+				(width) =>
+				({ tr, dispatch }) => {
+					const { selection } = tr;
+					const node = tr.doc.nodeAt(selection.from);
+					if (node && node.type.name === "image") {
+						const clamped = Math.max(10, Math.min(100, Math.round(width)));
+						if (dispatch) {
+							tr.setNodeMarkup(selection.from, null, {
+								...node.attrs,
+								width: `${clamped}%`,
+							});
+							dispatch(tr);
+						}
+						return true;
+					}
+					return false;
+				},
+			setImageAlt:
+				(alt) =>
+				({ tr, dispatch }) => {
+					const { selection } = tr;
+					const node = tr.doc.nodeAt(selection.from);
+					if (node && node.type.name === "image") {
+						const cleaned = Array.from(String(alt ?? ""))
+							.filter((char) => {
+								const code = char.charCodeAt(0);
+								return code >= 32 && code !== 127;
+							})
+							.join("")
+							.trim()
+							.slice(0, 500);
+						if (dispatch) {
+							tr.setNodeMarkup(selection.from, null, {
+								...node.attrs,
+								alt: cleaned || null,
 							});
 							dispatch(tr);
 						}

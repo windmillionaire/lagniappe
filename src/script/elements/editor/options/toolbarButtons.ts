@@ -139,7 +139,7 @@ class ToggleFocusButton extends ToolbarButton {
 		if (
 			this.toolbar.element.dataset.openForm !== "false" ||
 			document.querySelector(
-				"[role='listbox'][data-visible='true'], [data-role='editor-link-popover']:popover-open, [data-role='editor-bubble-menu']:popover-open, dialog[open]",
+				"[role='listbox'][data-visible='true'], [data-role='editor-link-popover']:popover-open, [data-role='editor-bubble-menu']:popover-open, [data-role='editor-image-popover']:popover-open, [data-role='editor-table-popover']:popover-open, dialog[open]",
 			)
 		) {
 			return;

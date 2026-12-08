@@ -314,7 +314,7 @@ export class SelectionBubbleMenu {
 		if (this.toolbar.element?.dataset.openForm !== "false") return false;
 		if (
 			document.querySelector(
-				"[role='listbox'][data-visible='true'], [data-role='editor-link-popover']:popover-open, dialog[open]",
+				"[role='listbox'][data-visible='true'], [data-role='editor-link-popover']:popover-open, [data-role='editor-image-popover']:popover-open, dialog[open]",
 			)
 		) {
 			return false;
@@ -387,6 +387,7 @@ export class SelectionBubbleMenu {
 		}
 		showPopover(panel);
 		this.visible = true;
+		this.toolbar.tablePopover?.hide();
 		if (!this._positionCleanup) {
 			this._startPositioning();
 		} else {
@@ -481,6 +482,13 @@ export class SelectionBubbleMenu {
 		this.visible = false;
 		this._cleanupPositioning();
 		hidePopover(this.panel);
+		if (
+			!this._destroyed &&
+			!this.editor.isDestroyed &&
+			this.editor.isActive("table")
+		) {
+			this.toolbar.tablePopover?._schedule?.();
+		}
 	}
 
 	destroy() {
