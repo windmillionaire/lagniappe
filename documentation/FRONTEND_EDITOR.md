@@ -314,20 +314,18 @@ On transactions (coalesced via `requestAnimationFrame`), the toolbar reads the c
 
 `toolbarDropdown(menu, items)` creates a menu button with a `Dropdown` combobox. After creating the dropdown, it queries the rendered `[role="option"]` elements and assigns them back to the toolbar items as `.button` references, so toolbar options can update their own visual state (active/inactive).
 
-`createMenuButton(settings)` is the shared factory for menu trigger buttons (icon + label + chevron). Used by both `toolbarDropdown` and `UserManager`.
+`createMenuButton(settings)` is the shared factory for menu trigger buttons (icon + label + chevron).
 
 ## UserManager (`users.ts`)
 
-Manages the list of active collaborators in a collaborative document. Displays a "Users" dropdown in the toolbar showing each user with a colored dot.
+Tracks active and known collaborators in a collaborative document to assign stable colors and author labels for `FlashRemoteChanges` without rendering a toolbar presence menu.
 
 **User colors** are assigned from a predefined palette (`USER_COLORS` from
 config). Colors are stable for the mounted document session, including after a
-collaborator leaves live presence. Departed users remain only in the in-memory
-color lookup and are not rendered in the Users menu.
+collaborator leaves live presence.
 
 **`setUsers(users)`** is called by `CollaborativeDocument.sync()` after
-the document poll returns a changed co-viewer list. It rebuilds the dropdown with
-the current user list.
+the document poll returns a changed co-viewer list so collaborators keep stable in-memory color assignments before edits arrive.
 
 **`remoteUpdate(userHash, user)`** is called by
 `CollaborativeDocument.sync()` when a remote revision arrives. Ordinary deltas
