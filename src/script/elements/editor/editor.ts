@@ -14,8 +14,11 @@ import { StarterKit } from "@tiptap/starter-kit";
 import type { Doc } from "yjs";
 import { STYLES } from "../../generated/styles.mjs";
 import {
+	Callout,
 	CustomImage,
 	CustomLink,
+	Details,
+	DetailsSummary,
 	EditorPaste,
 	FlashRemoteChanges,
 	ImageUploadPlaceholder,
@@ -96,6 +99,9 @@ const createFormattingExtensions = () => [
 	FontFamily.configure({
 		types: ["textStyle"],
 	}),
+	Callout,
+	Details,
+	DetailsSummary,
 ];
 
 const createEditingExtensions = () => [
@@ -107,8 +113,8 @@ const createEditingExtensions = () => [
 	MarkdownSource.configure({
 		HTMLAttributes: { class: STYLES.editor.markdownSource },
 	}),
-	EditorPaste,
 	ImageUploadPlaceholder,
+	EditorPaste,
 	TabCharacter,
 ];
 

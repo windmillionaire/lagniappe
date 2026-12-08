@@ -101,6 +101,10 @@ class ToolbarMenuItem {
 				chain.toggleCodeBlock().run();
 			} else if (this.command === "toggleBlockquote") {
 				chain.lift("blockquote").run();
+			} else if (this.command === "toggleCallout") {
+				chain.lift("callout").run();
+			} else if (this.command === "toggleDetails") {
+				chain.unsetDetails().run();
 			} else {
 				runToolCommand(chain, this.command, this.args);
 			}
@@ -188,5 +192,7 @@ export {
 	ToolbarMenuItem as setHorizontalRule, // Insert
 	ToolbarMenuItem as toggleCodeBlock, // Insert
 	ToolbarMenuItem as toggleBlockquote, // Insert
+	ToolbarMenuItem as toggleCallout, // Insert
+	ToolbarMenuItem as toggleDetails, // Insert
 	ToolbarMenuItem as setTextAlign, // Align
 };

@@ -103,9 +103,68 @@ export const SLASH_COMMANDS: SlashCommandItem[] = [
 		id: "blockquote",
 		title: "Blockquote",
 		icon: "quoteRight",
-		keywords: ["quote", "cite", "callout"],
+		keywords: ["quote", "cite", "blockquote"],
 		execute: (editor, range) => {
 			editor.chain().focus().deleteRange(range).toggleBlockquote().run();
+		},
+	},
+	{
+		id: "calloutNote",
+		title: "Callout",
+		icon: "calloutNote",
+		keywords: ["callout", "note", "info", "admonition", "box", "banner"],
+		execute: (editor, range) => {
+			editor
+				.chain()
+				.focus()
+				.deleteRange(range)
+				.setCallout({ kind: "note" })
+				.run();
+		},
+	},
+	{
+		id: "calloutTip",
+		title: "Tip Callout",
+		icon: "calloutTip",
+		keywords: ["tip", "hint", "idea", "callout", "admonition"],
+		execute: (editor, range) => {
+			editor
+				.chain()
+				.focus()
+				.deleteRange(range)
+				.setCallout({ kind: "tip" })
+				.run();
+		},
+	},
+	{
+		id: "calloutWarning",
+		title: "Warning Callout",
+		icon: "calloutWarning",
+		keywords: ["warning", "alert", "caution", "important", "callout"],
+		execute: (editor, range) => {
+			editor
+				.chain()
+				.focus()
+				.deleteRange(range)
+				.setCallout({ kind: "warning" })
+				.run();
+		},
+	},
+	{
+		id: "details",
+		title: "Toggle",
+		icon: "toggle",
+		keywords: [
+			"toggle",
+			"details",
+			"collapsible",
+			"accordion",
+			"expand",
+			"fold",
+			"summary",
+		],
+		execute: (editor, range) => {
+			editor.chain().focus().deleteRange(range).setDetails().run();
 		},
 	},
 	{
@@ -190,6 +249,7 @@ export const currentSlashQuery = (editor: Editor): SlashQuery | null => {
 	if (!selection.empty) return null;
 	const { $from } = selection;
 	if ($from.parent?.type?.spec?.code) return null;
+	if ($from.parent?.type?.name === "detailsSummary") return null;
 	const before = $from.parent.textBetween(0, $from.parentOffset, "\n", "\n");
 	const match = before.match(/(?:^|\s)\/([a-z0-9 -]{0,24})$/i);
 	if (!match) return null;

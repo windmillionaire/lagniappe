@@ -472,6 +472,8 @@ export class Toolbar {
 			"orderedList",
 			"taskList",
 			"blockquote",
+			"callout",
+			"details",
 		]) {
 			if (this.editor.isActive(node)) activeOptions.add(node);
 		}

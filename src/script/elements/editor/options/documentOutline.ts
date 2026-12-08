@@ -14,6 +14,7 @@ import {
 	overlayHostFor,
 	showPopover,
 } from "../../../shared/popover.ts";
+import { expandEnclosingDetails } from "../extensions/details.ts";
 import type { Toolbar } from "../toolbar.ts";
 
 export interface OutlineHeading {
@@ -601,6 +602,7 @@ export class DocumentOutline {
 			const el = headingElementAt(this.editor, heading.pos);
 			if (!el) continue;
 			const rect = el.getBoundingClientRect();
+			if (rect.height === 0 && rect.top === 0) continue;
 			if (rect.top <= threshold) {
 				active = heading.pos;
 			} else {
@@ -614,6 +616,7 @@ export class DocumentOutline {
 		if (this._destroyed || this.editor.isDestroyed) return;
 		this._lockActive(pos);
 		this._setActivePos(pos);
+		expandEnclosingDetails(this.editor, pos);
 
 		const headingEl = headingElementAt(this.editor, pos);
 		if (headingEl) {

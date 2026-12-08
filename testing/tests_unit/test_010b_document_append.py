@@ -204,6 +204,49 @@ def test_append_converts_supported_markdown_blocks():
     assert dict(root.children[4].children[0].attributes)["checked"] is True
 
 
+def test_append_converts_callouts_and_details_blocks():
+    from lagniappe.core.tools.ai.page_document import document_edit_projection
+
+    html = (
+        '<aside data-type="callout" data-callout="tip"><p>Helpful tip</p></aside>'
+        '<aside data-type="callout" data-callout="warning">Loose warning</aside>'
+        '<details open=""><summary>Question</summary><p>Answer body</p></details>'
+        "<details><summary>Collapsed</summary>Bare detail</details>"
+    )
+    snapshot, _ = crdt.append_fragment(None, html, "callouts-and-details")
+    root = crdt.load_document(snapshot)["default"]
+    assert [child.tag for child in root.children] == [
+        "callout",
+        "callout",
+        "details",
+        "details",
+    ]
+    assert dict(root.children[0].attributes)["kind"] == "tip"
+    assert str(root.children[0].children[0]) == "<paragraph>Helpful tip</paragraph>"
+    assert dict(root.children[1].attributes)["kind"] == "warning"
+    assert str(root.children[1].children[0]) == "<paragraph>Loose warning</paragraph>"
+
+    assert dict(root.children[2].attributes)["open"] is True
+    assert [child.tag for child in root.children[2].children] == [
+        "detailsSummary",
+        "paragraph",
+    ]
+    assert str(root.children[2].children[0]) == "<detailsSummary>Question</detailsSummary>"
+    assert str(root.children[2].children[1]) == "<paragraph>Answer body</paragraph>"
+
+    assert dict(root.children[3].attributes)["open"] is False
+    assert str(root.children[3].children[0]) == "<detailsSummary>Collapsed</detailsSummary>"
+    assert str(root.children[3].children[1]) == "<paragraph>Bare detail</paragraph>"
+
+    canonical = (
+        '<aside data-callout="tip" data-type="callout"><p>Helpful tip</p></aside>'
+        '<details open=""><summary>Question</summary><p>Answer body</p></details>'
+    )
+    projection = document_edit_projection(canonical, has_snapshot=True)
+    assert projection["page_document_markdown_complete"] is True
+    assert projection["page_document_markdown"] == canonical
+
+
 @pytest.mark.parametrize("list_tag", ["ol", "ul"])
 @pytest.mark.parametrize("source", ["markdown", "saved_html"])
 def test_append_list_paragraphs_do_not_gain_empty_spacer_paragraphs(list_tag, source):

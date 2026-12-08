@@ -18,7 +18,18 @@ def _structure(source: str) -> BeautifulSoup:
         if (
             parent
             and parent.name
-            in {"[document]", "table", "thead", "tbody", "tr", "ol", "ul", "blockquote"}
+            in {
+                "[document]",
+                "table",
+                "thead",
+                "tbody",
+                "tr",
+                "ol",
+                "ul",
+                "blockquote",
+                "aside",
+                "details",
+            }
             and not text.strip()
         ):
             text.extract()

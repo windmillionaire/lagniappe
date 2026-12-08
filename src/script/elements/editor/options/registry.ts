@@ -37,6 +37,8 @@ export const OPTION_REGISTRY = {
 	setHorizontalRule: () => import("./menuItems.ts"),
 	toggleCodeBlock: () => import("./menuItems.ts"),
 	toggleBlockquote: () => import("./menuItems.ts"),
+	toggleCallout: () => import("./menuItems.ts"),
+	toggleDetails: () => import("./menuItems.ts"),
 	setTextAlign: () => import("./menuItems.ts"),
 };
 

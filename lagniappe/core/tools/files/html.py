@@ -21,10 +21,10 @@ from .constants import CODE_MIMETYPES, TEXT_MIMETYPES
 
 
 NARROW_HTML_TAGS = {
-    "a", "blockquote", "br", "code", "em", "h1", "h2", "h3", "h4",
-    "h5", "h6", "hr", "li", "ol", "p", "pre", "s", "strike",
-    "strong", "sub", "sup", "table", "tbody", "td", "th", "thead",
-    "tr", "u", "ul", "del",
+    "a", "aside", "blockquote", "br", "code", "del", "details", "em",
+    "h1", "h2", "h3", "h4", "h5", "h6", "hr", "li", "ol", "p", "pre",
+    "s", "strike", "strong", "sub", "summary", "sup", "table", "tbody",
+    "td", "th", "thead", "tr", "u", "ul",
 }
 CLEAN_CONTENT_TAGS = {
     "applet", "audio", "base", "button", "canvas", "embed", "form", "frame",
@@ -35,14 +35,16 @@ CLEAN_CONTENT_TAGS = {
 SAFE_LINK_SCHEMES = {"http", "https", "mailto"}
 TASK_LIST_TYPE = "taskList"
 TASK_ITEM_TYPE = "taskItem"
+CALLOUT_TYPE = "callout"
+CALLOUT_KINDS = {"note", "tip", "warning"}
 HTML_FRAGMENT_PATTERN = re.compile(r"</?[a-z][^>]*>", re.IGNORECASE)
 TASK_BLOCK_TAGS = {
-    "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "ol",
-    "p", "pre", "table", "ul",
+    "aside", "blockquote", "details", "h1", "h2", "h3", "h4", "h5", "h6",
+    "hr", "ol", "p", "pre", "table", "ul",
 }
 FLOW_TEXT_TAGS = {
     "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "li", "p",
-    "td", "th",
+    "summary", "td", "th",
 }
 IMAGE_STYLE_PROPERTIES = {
     "display",
@@ -76,11 +78,18 @@ def _bounded_span_attribute(_tag, attribute, value):
     return str(span) if 1 < span <= 100 else None
 
 
-_TASK_ATTRIBUTE_VALUES = {
+_TAG_ATTRIBUTE_VALUES = {
     "ul": {"data-type": {TASK_LIST_TYPE}},
     "li": {
         "data-type": {TASK_ITEM_TYPE},
         "data-checked": {"true", "false"},
+    },
+    "aside": {
+        "data-type": {CALLOUT_TYPE},
+        "data-callout": CALLOUT_KINDS,
+    },
+    "details": {
+        "open": {"", "open"},
     },
 }
 _NARROW_ATTRIBUTES = {
@@ -95,7 +104,7 @@ _NARROW_CLEANER = nh3.Cleaner(
     attribute_filter=_bounded_span_attribute,
     strip_comments=True,
     link_rel="noopener noreferrer",
-    tag_attribute_values=_TASK_ATTRIBUTE_VALUES,
+    tag_attribute_values=_TAG_ATTRIBUTE_VALUES,
     url_schemes=SAFE_LINK_SCHEMES,
     url_relative="pass_through",
 )
@@ -109,7 +118,7 @@ _RICH_CLEANER = nh3.Cleaner(
     attribute_filter=_bounded_span_attribute,
     strip_comments=True,
     link_rel="noopener noreferrer",
-    tag_attribute_values=_TASK_ATTRIBUTE_VALUES,
+    tag_attribute_values=_TAG_ATTRIBUTE_VALUES,
     url_schemes=SAFE_LINK_SCHEMES,
     url_relative="pass_through",
     filter_style_properties=IMAGE_STYLE_PROPERTIES,
@@ -359,6 +368,39 @@ def _finalize_clean_html(content):
     for item in soup.find_all("li"):
         if id(item) not in valid_task_items:
             item.attrs = {}
+
+    for aside in soup.find_all("aside"):
+        if aside.get("data-type") == CALLOUT_TYPE:
+            kind = aside.get("data-callout")
+            aside.attrs = {
+                "data-type": CALLOUT_TYPE,
+                "data-callout": kind if kind in CALLOUT_KINDS else "note",
+            }
+        else:
+            aside.attrs = {}
+
+    valid_summaries = set()
+    for details in soup.find_all("details"):
+        details.attrs = {"open": ""} if details.has_attr("open") else {}
+        summaries = details.find_all("summary", recursive=False)
+        if summaries:
+            primary = summaries[0]
+            primary.attrs = {}
+            valid_summaries.add(id(primary))
+            for heading in list(primary.find_all(["h1", "h2", "h3", "h4", "h5", "h6"])):
+                heading.unwrap()
+            if details.contents and details.contents[0] is not primary:
+                details.insert(0, primary.extract())
+            for extra in summaries[1:]:
+                extra.unwrap()
+        else:
+            summary = soup.new_tag("summary")
+            details.insert(0, summary)
+            valid_summaries.add(id(summary))
+
+    for summary in list(soup.find_all("summary")):
+        if id(summary) not in valid_summaries:
+            summary.unwrap()
     return str(soup)
 
 

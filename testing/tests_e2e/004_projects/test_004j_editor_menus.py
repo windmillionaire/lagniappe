@@ -340,3 +340,77 @@ def test_editor_toolbar_dropdown_mutual_exclusion_inline_form_escape_and_link_po
         saved = Entities.fetch_one(project.key, request=Fetch.direct())
         if saved is not None:
             Entities.delete(saved)
+
+
+def test_insert_callout_and_toggle_persist_across_reload(get_admin):
+    user, project, editor = open_editor(get_admin, False)
+    insert_dropdown = Dropdown(editor.toolbar.get_by_label("Insert", exact=True))
+
+    try:
+        editor.focus()
+        editor.type_text("Careful note")
+        insert_dropdown.select_by_name("Callout")
+
+        callout = editor.get_element('aside[data-type="callout"]')
+        expect(callout).to_be_visible()
+        expect(callout).to_have_attribute("data-callout", "note")
+        expect(callout).to_contain_text("Careful note")
+
+        # Click the inline badge twice to switch Note -> Tip -> Warning.
+        kind_button = callout.locator(".editor-callout-kind")
+        kind_button.click()
+        expect(callout).to_have_attribute("data-callout", "tip")
+        kind_button.click()
+        expect(callout).to_have_attribute("data-callout", "warning")
+
+        # Mod+Enter exits the callout cleanly; insert a Toggle via Slash menu.
+        editor.text_entry.press("Control+Enter")
+        editor.type_text("/toggle")
+        slash_menu = user.page.locator('[data-role="slash-commands"]')
+        expect(slash_menu).to_be_visible()
+        slash_menu.get_by_role("option", name="Toggle", exact=True).click()
+
+        details = editor.get_element('[data-type="details"]')
+        expect(details).to_be_visible()
+        expect(details).to_have_attribute("data-open", "true")
+
+        editor.type_text("FAQ Summary")
+        editor.text_entry.press("Enter")
+        editor.type_text("Hidden answer")
+
+        details_toggle = details.locator(".editor-details-toggle")
+        details_toggle.click()
+        expect(details).to_have_attribute("data-open", "false")
+        expect(details.get_by_text("Hidden answer")).to_be_hidden()
+
+        with expect_successful_response(
+            user.page,
+            method="POST",
+            path="/l/sync",
+            request_payload_contains=(
+                project.entity.sync_ids["document"]["id"],
+                '"save":true',
+                "Careful note",
+                "FAQ Summary",
+            ),
+        ):
+            editor.text_entry.blur()
+
+        user.go(project, query_params={"tab": "document"})
+        editor = project.editor
+        reloaded_callout = editor.get_element('aside[data-type="callout"]')
+        expect(reloaded_callout).to_have_attribute("data-callout", "warning")
+        expect(reloaded_callout).to_contain_text("Careful note")
+
+        reloaded_details = editor.get_element('[data-type="details"]')
+        expect(reloaded_details).to_have_attribute("data-open", "false")
+        expect(reloaded_details).to_contain_text("FAQ Summary")
+        expect(reloaded_details.get_by_text("Hidden answer")).to_be_hidden()
+
+        reloaded_details.locator(".editor-details-toggle").click()
+        expect(reloaded_details).to_have_attribute("data-open", "true")
+        expect(reloaded_details.get_by_text("Hidden answer")).to_be_visible()
+    finally:
+        saved = Entities.fetch_one(project.key, request=Fetch.direct())
+        if saved is not None:
+            Entities.delete(saved)

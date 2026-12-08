@@ -84,6 +84,18 @@ const ICONS = {
     "glyph": "cloud_off",
     "fill": 1
   },
+  "calloutNote": {
+    "glyph": "info",
+    "fill": 0
+  },
+  "calloutTip": {
+    "glyph": "lightbulb",
+    "fill": 0
+  },
+  "calloutWarning": {
+    "glyph": "warning",
+    "fill": 0
+  },
   "category": {
     "glyph": "stacks",
     "fill": 1
@@ -722,6 +734,10 @@ const ICONS = {
       "glyph": "today",
       "fill": 1
     }
+  },
+  "toggle": {
+    "glyph": "chevron_right",
+    "fill": 1
   },
   "tomorrow": {
     "glyph": "fast_forward",

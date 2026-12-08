@@ -1,4 +1,6 @@
 import { SelectionBubbleMenu } from "./bubbleMenu.ts";
+import { Callout } from "./callout.ts";
+import { Details, DetailsSummary, expandEnclosingDetails } from "./details.ts";
 import { SelectionHighlight } from "./highlight.ts";
 import { CustomImage } from "./image.ts";
 import { ImagePopover } from "./imagePopover.ts";
@@ -21,10 +23,14 @@ import { TablePopover } from "./tablePopover.ts";
 import { TrackedRanges } from "./trackedRanges.ts";
 
 export {
+	Callout,
 	CustomImage,
 	CustomLink,
 	collectMentions,
+	Details,
+	DetailsSummary,
 	EditorPaste,
+	expandEnclosingDetails,
 	FlashRemoteChanges,
 	ImagePopover,
 	ImageUploadController,

@@ -96,6 +96,55 @@ def document_state(
     return vector, document_structure(snapshot), dict(report_receipts(doc).items()), dict(_replacements(doc).items())
 
 
+_BLOCK_CHILD_TAGS = {
+    "p",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "ul",
+    "ol",
+    "blockquote",
+    "pre",
+    "table",
+    "hr",
+    "img",
+    "aside",
+    "details",
+}
+_CALLOUT_KINDS = {"note", "tip", "warning"}
+
+
+def _append_block_children(element, contents, *, ensure_non_empty=True):
+    """Append mixed block/inline children, wrapping loose inline runs in paragraphs."""
+    pending = []
+    appended = False
+    for child in contents:
+        if getattr(child, "name", None) in _BLOCK_CHILD_TAGS:
+            if any(
+                not isinstance(part, NavigableString) or str(part).strip()
+                for part in pending
+            ):
+                paragraph = XmlElement("paragraph")
+                element.children.append(paragraph)
+                _append_nodes(paragraph, pending)
+                appended = True
+            pending = []
+            _append_nodes(element, [child])
+            appended = True
+        else:
+            pending.append(child)
+    if (ensure_non_empty and not appended) or any(
+        not isinstance(part, NavigableString) or str(part).strip()
+        for part in pending
+    ):
+        paragraph = XmlElement("paragraph")
+        element.children.append(paragraph)
+        _append_nodes(paragraph, pending)
+
+
 def _append_nodes(parent, nodes, marks=None):
     marks = marks or {}
     text = None
@@ -109,6 +158,8 @@ def _append_nodes(parent, nodes, marks=None):
                     or getattr(parent, "tag", None)
                     in {
                         "blockquote",
+                        "callout",
+                        "details",
                         "table",
                         "tableRow",
                         "bulletList",
@@ -169,7 +220,22 @@ def _append_nodes(parent, nodes, marks=None):
         if tag in {"thead", "tbody", "tfoot"}:
             _append_nodes(parent, node.contents)
             continue
-        if tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+        if tag == "summary":
+            _append_nodes(parent, node.contents, marks)
+            continue
+        if tag == "aside":
+            if node.get("data-type") != "callout":
+                _append_nodes(parent, node.contents, marks)
+                continue
+            callout_kind = node.get("data-callout")
+            kind = "callout"
+            attributes = {
+                "kind": callout_kind if callout_kind in _CALLOUT_KINDS else "note",
+            }
+        elif tag == "details":
+            kind = "details"
+            attributes = {"open": node.has_attr("open")}
+        elif tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
             kind, attributes = "heading", {"level": int(tag[1])}
         elif tag == "ol":
             attributes = {"start": int(node.get("start", 1))}
@@ -209,10 +275,23 @@ def _append_nodes(parent, nodes, marks=None):
             continue
         if tag == "pre":
             element.children.append(XmlText(node.get_text()))
+        elif tag == "aside":
+            _append_block_children(element, list(node.contents))
+        elif tag == "details":
+            summary_el = XmlElement("detailsSummary")
+            element.children.append(summary_el)
+            summary_consumed = False
+            body_contents = []
+            for child in node.contents:
+                if not summary_consumed and getattr(child, "name", None) == "summary":
+                    summary_consumed = True
+                    _append_nodes(summary_el, child.contents)
+                else:
+                    body_contents.append(child)
+            _append_block_children(element, body_contents)
         elif tag in {"li", "td", "th"}:
             # ProseMirror list items/cells require block children even for a
             # compact Markdown renderer's bare inline contents.
-            pending = []
             contents = []
             for child in node.contents:
                 if kind == "taskItem" and getattr(child, "name", None) == "label":
@@ -221,33 +300,7 @@ def _append_nodes(parent, nodes, marks=None):
                     contents.extend(child.contents)
                 else:
                     contents.append(child)
-            for child in contents:
-                if getattr(child, "name", None) in {
-                    "p",
-                    "ul",
-                    "ol",
-                    "blockquote",
-                    "pre",
-                    "table",
-                }:
-                    if any(
-                        not isinstance(part, NavigableString) or str(part).strip()
-                        for part in pending
-                    ):
-                        paragraph = XmlElement("paragraph")
-                        element.children.append(paragraph)
-                        _append_nodes(paragraph, pending)
-                    pending = []
-                    _append_nodes(element, [child])
-                else:
-                    pending.append(child)
-            if not len(element.children) or any(
-                not isinstance(part, NavigableString) or str(part).strip()
-                for part in pending
-            ):
-                paragraph = XmlElement("paragraph")
-                element.children.append(paragraph)
-                _append_nodes(paragraph, pending)
+            _append_block_children(element, contents)
         else:
             _append_nodes(element, node.contents, marks)
 

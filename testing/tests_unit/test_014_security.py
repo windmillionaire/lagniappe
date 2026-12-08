@@ -463,3 +463,85 @@ def test_file_summary_strips_tags():
     file.summary = "<p>First line\n\n  Indented\ttext  with spaces\nLast line</p>"
     assert file.summary == "First line\n\n  Indented\ttext  with spaces\nLast line"
     assert file.db["summary"] == file.summary
+
+
+@pytest.mark.unit
+def test_sanitize_html_preserves_callouts_and_normalizes_kinds():
+    content = (
+        '<aside data-type="callout" data-callout="tip" onclick="bad()">'
+        "<p>Use <strong>shortcuts</strong><script>alert(1)</script></p></aside>"
+        '<aside data-type="callout" data-callout="unknown"><p>Default note</p></aside>'
+        '<aside data-callout="warning"><p>Not a callout</p></aside>'
+        '<aside data-type="callout" data-callout="warning">'
+        '<p><a href="javascript:alert(1)">Bad</a> <a href="https://example.test">Good</a></p></aside>'
+    )
+
+    html = file_html.sanitize_html(content)
+    assert file_html.sanitize_html(html) == html
+    assert "onclick" not in html
+    assert "alert(1)" not in html
+
+    soup = BeautifulSoup(html, "html.parser")
+    asides = soup.find_all("aside")
+    assert len(asides) == 4
+    assert asides[0].attrs == {"data-type": "callout", "data-callout": "tip"}
+    assert asides[0].get_text() == "Use shortcuts"
+    assert asides[1].attrs == {"data-type": "callout", "data-callout": "note"}
+    assert asides[2].attrs == {}
+    assert asides[3].attrs == {"data-type": "callout", "data-callout": "warning"}
+    links = asides[3].find_all("a")
+    assert links[0].get("href") is None
+    assert links[1].get("href") == "https://example.test"
+
+    public_html = file_html.sanitize_public_document_html(content, [])
+    assert 'data-type="callout"' in public_html
+    assert 'data-callout="tip"' in public_html
+    form_html = file_html.sanitize_form_content_html(content, _image_owner("https://assets.test/form/image_intro_owned.png"), "intro")
+    assert 'data-callout="warning"' in form_html
+
+
+@pytest.mark.unit
+def test_sanitize_html_preserves_details_and_enforces_summary_structure():
+    content = (
+        '<details open onclick="bad()"><summary class="x"><h2>Section Title</h2></summary>'
+        "<p>Open body</p><script>bad()</script></details>"
+        '<details open="evil"><p>Body first</p><summary>Moved title</summary>'
+        "<summary>Extra summary</summary></details>"
+        "<details><p>Missing summary</p></details>"
+        "<summary>Orphan summary</summary>"
+    )
+
+    html = file_html.sanitize_html(content)
+    assert file_html.sanitize_html(html) == html
+    assert "onclick" not in html
+    assert "bad()" not in html
+
+    soup = BeautifulSoup(html, "html.parser")
+    details_list = soup.find_all("details")
+    assert len(details_list) == 3
+
+    assert details_list[0].attrs == {"open": ""}
+    first_summary = details_list[0].contents[0]
+    assert first_summary.name == "summary"
+    assert first_summary.attrs == {}
+    assert first_summary.find("h2") is None
+    assert first_summary.get_text() == "Section Title"
+
+    assert details_list[1].attrs == {}
+    assert details_list[1].contents[0].name == "summary"
+    assert details_list[1].contents[0].get_text() == "Moved title"
+    assert len(details_list[1].find_all("summary")) == 1
+    assert "Extra summary" in details_list[1].get_text()
+
+    assert details_list[2].attrs == {}
+    assert details_list[2].contents[0].name == "summary"
+    assert details_list[2].contents[0].get_text() == ""
+
+    # Orphan <summary> outside <details> is unwrapped while keeping its text.
+    assert len(soup.find_all("summary")) == 3
+    assert "Orphan summary" in soup.get_text()
+
+    public_html = file_html.sanitize_public_document_html(
+        '<details open=""><summary>FAQ</summary><p>Answer</p></details>', []
+    )
+    assert str(public_html) == '<details open=""><summary>FAQ</summary><p>Answer</p></details>'

@@ -375,6 +375,18 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				name: "blockquote",
 				shortcut: "Mod+Shift+B",
 			},
+			{
+				command: "toggleCallout",
+				title: "Callout",
+				icon: "calloutNote",
+				name: "callout",
+			},
+			{
+				command: "toggleDetails",
+				title: "Toggle",
+				icon: "toggle",
+				name: "details",
+			},
 		],
 	},
 	history: { command: "documentHistory", icon: "history", title: "History" },
