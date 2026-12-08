@@ -58,32 +58,17 @@ class ToolbarMenuItem {
 		return kbd.outerHTML;
 	}
 
-	_buttonCheck() {
-		const checkContainer = document.createElement("div");
-		const marginClass = this.shortcut ? "ml-1.5" : "ml-auto";
-		if (this.name || this.form) {
-			checkContainer.className = `invisible ${marginClass} grid size-lh place-items-center group-data-[active=true]:visible`;
-		} else {
-			checkContainer.className = `invisible ${marginClass} grid size-lh place-items-center`;
-		}
-
-		const check = checkContainer.appendChild(document.createElement("span"));
-		setIcon(check, "check");
-		return checkContainer.outerHTML;
-	}
-
 	init(settings: ToolSettings) {
 		Object.assign(this, settings);
 		this.button.role = "option";
 		(this.button as HTMLButtonElement).type = "button";
 		this.button.dataset.active = "false";
-		this.button.className = `${STYLES.dropdown.option.action} group`;
+		this.button.className = STYLES.dropdown.option.action;
 
 		this.button.innerHTML = [
 			this._buttonIcon(this.icon),
 			this._buttonText(this.title),
 			this._buttonShortcut(),
-			this._buttonCheck(),
 		].join("");
 	}
 

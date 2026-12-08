@@ -71,10 +71,14 @@ class GenerateText {
 		this._active = value;
 		if (value) {
 			this._captureSelection();
-			this.prompt.focus();
+			this.focus();
 		} else {
 			this.toolbar.editor.commands.clearSelectionHighlight();
 		}
+	}
+
+	focus() {
+		this.prompt?.focus();
 	}
 
 	_editorHasContent(): boolean {

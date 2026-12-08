@@ -484,7 +484,6 @@ export class Toolbar {
 		}
 
 		await this._toggleForm(command);
-		this._focusForm(command);
 	}
 
 	async closeForm(command: ToolbarFormCommand) {
@@ -496,6 +495,7 @@ export class Toolbar {
 
 	_focusForm(command: ToolbarFormCommand) {
 		const focus = () => {
+			if (this._destroyed) return;
 			const form = this.forms[command];
 			if (this.element.dataset.openForm === command && form?.active) {
 				form.focus?.();
@@ -503,7 +503,9 @@ export class Toolbar {
 		};
 
 		focus();
-		requestAnimationFrame(focus);
+		if (typeof requestAnimationFrame === "function") {
+			requestAnimationFrame(focus);
+		}
 	}
 
 	async _loadOption(command: ToolbarOptionCommand, settings: ToolSettings) {
@@ -705,7 +707,7 @@ export class Toolbar {
 		if (!existing) this.forms[command] = loaded;
 		if (!this._formToggleLifecycle.isCurrent(token)) return;
 
-		return withTransition(
+		const result = await withTransition(
 			() => {
 				if (this._destroyed || !this._formToggleLifecycle.isCurrent(token))
 					return;
@@ -720,13 +722,22 @@ export class Toolbar {
 						otherForm.reset?.();
 					}
 				}
-				loaded.active = nextActive;
 				this.element.dataset.openForm = nextActive ? command : "false";
+				loaded.active = nextActive;
 				nextActive ? toggle?.enable?.() : toggle?.disable?.();
 				if (!nextActive && loaded.reset) loaded.reset();
 			},
 			{ label: `editor:toggle-${command}` },
 		);
+		if (
+			!this._destroyed &&
+			this._formToggleLifecycle.isCurrent(token) &&
+			this.element.dataset.openForm === command &&
+			loaded.active
+		) {
+			this._focusForm(command);
+		}
+		return result;
 	}
 
 	destroy() {

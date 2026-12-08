@@ -56,7 +56,11 @@ class AddYouTube {
 
 	set active(value: boolean) {
 		this._active = value;
-		if (value) this.link.focus();
+		if (value) this.focus();
+	}
+
+	focus() {
+		this.link?.focus();
 	}
 
 	init() {

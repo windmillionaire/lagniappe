@@ -488,7 +488,7 @@ test("test_bubble_menu_slash_commands_shortcut_hints_and_toolbar_state", async (
 		"../../src/script/elements/editor/toolbar.ts"
 	);
 
-	// 1. Menu item shortcut hint is aria-hidden so accessible name stays exact.
+	// 1. Menu item shortcut hint is aria-hidden so accessible name stays exact, and no checkmark gutter is rendered.
 	const item = new toggleUnderline({});
 	item.init({
 		command: "toggleUnderline",
@@ -498,6 +498,7 @@ test("test_bubble_menu_slash_commands_shortcut_hints_and_toolbar_state", async (
 		shortcut: "Mod+U",
 	});
 	assert.match(item.html, /<kbd[^>]*aria-hidden="true"[^>]*>/);
+	assert.doesNotMatch(item.html, /data-icon="check"/);
 
 	const target = document.body.appendChild(document.createElement("div"));
 	target.dataset.aiCreate = "true";
@@ -519,6 +520,7 @@ test("test_bubble_menu_slash_commands_shortcut_hints_and_toolbar_state", async (
 		draftOnly: true,
 	});
 	toolbar.init();
+	target.appendChild(toolbar.element);
 	await new Promise((resolve) => setTimeout(resolve, 25));
 
 	try {
@@ -555,7 +557,23 @@ test("test_bubble_menu_slash_commands_shortcut_hints_and_toolbar_state", async (
 			bubble.panel.querySelector("button[data-action='bold']").click();
 			assert.equal(editor.isActive("bold"), true);
 
-			// Escape dismisses bubble menu for the current selection.
+			// Selecting Edit with AI from the bubble menu opens GenerateText and focuses its prompt textarea.
+			bubble.panel.querySelector("button[data-action='generateText']").click();
+			await new Promise((resolve) => setTimeout(resolve, 25));
+			assert.equal(bubble.visible, false);
+			assert.equal(toolbar.element.dataset.openForm, "generateText");
+			assert.ok(toolbar.forms.generateText?.prompt);
+			assert.equal(
+				document.activeElement,
+				toolbar.forms.generateText.prompt,
+				"Selecting AI from the bubble menu should focus the prompt textarea",
+			);
+			await toolbar.closeForm("generateText");
+
+			// Re-show bubble menu and confirm Escape dismisses it for the current selection.
+			editor.view.hasFocus = () => true;
+			bubble.update();
+			assert.equal(bubble.visible, true);
 			document.dispatchEvent(
 				new window.KeyboardEvent("keydown", {
 					key: "Escape",
