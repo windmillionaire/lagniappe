@@ -280,7 +280,6 @@ export const Callout = TiptapNode.create<{
 			kindButton.title = "Switch callout style";
 
 			const iconEl = document.createElement("span");
-			iconEl.className = "editor-callout-icon";
 
 			const labelEl = document.createElement("span");
 			labelEl.className = "editor-callout-label";
@@ -297,7 +296,7 @@ export const Callout = TiptapNode.create<{
 				const kind = normalizeCalloutKind(currentNode.attrs.kind);
 				const meta = CALLOUT_META[kind];
 				aside.dataset.callout = kind;
-				setIcon(iconEl, meta.icon);
+				setIcon(iconEl, meta.icon, "editor-callout-icon");
 				labelEl.textContent = meta.label;
 				kindButton.setAttribute(
 					"aria-label",

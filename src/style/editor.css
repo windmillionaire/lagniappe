@@ -471,15 +471,12 @@
 .html-content blockquote {
 	display: flex;
 	flex-direction: column;
-	gap: 1rem;
-	background-color: var(--color-note-bg);
-	padding-left: 1rem;
-	padding-right: 0.5rem;
-	padding-top: 0.5rem;
-	padding-bottom: 0.5rem;
-	margin-top: 1rem;
-	margin-bottom: 1rem;
-	border-left: 4px solid var(--color-note-default);
+	gap: 0.75rem;
+	padding: 0.125rem 0.5rem 0.125rem 1rem;
+	margin: 1rem 0;
+	border-left: 3px solid var(--color-base-light);
+	color: var(--color-base-medium);
+	font-style: italic;
 }
 
 .html-content blockquote > p {
@@ -493,9 +490,8 @@
 	--callout-label: var(--color-page-dark);
 	margin: 1rem 0;
 	padding: 0.75rem 1rem;
-	border: 1px solid color-mix(in oklab, var(--callout-border) 55%, transparent);
-	border-left: 3px solid var(--callout-accent);
-	border-radius: 0.5rem;
+	border: 1px solid color-mix(in oklab, var(--callout-border) 72%, transparent);
+	border-radius: 0.25rem;
 	background-color: var(--callout-bg);
 }
 
@@ -593,7 +589,7 @@
 	margin: 1rem 0;
 	border: 1px solid
 		color-mix(in oklab, var(--color-base-light) 35%, transparent);
-	border-radius: 0.5rem;
+	border-radius: 0.25rem;
 	background-color: color-mix(
 		in oklab,
 		var(--color-file-bg) 55%,
@@ -642,7 +638,7 @@
 .html-content details > summary:focus-visible {
 	outline: 2px solid var(--color-page-default);
 	outline-offset: -2px;
-	border-radius: 0.4375rem;
+	border-radius: 0.1875rem;
 }
 
 .html-content details::details-content {

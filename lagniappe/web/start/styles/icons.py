@@ -86,15 +86,15 @@ ICONS = {
 	},
 	"calloutNote": {
 		"glyph": "info",
-		"fill": 0
+		"fill": 1
 	},
 	"calloutTip": {
 		"glyph": "lightbulb",
-		"fill": 0
+		"fill": 1
 	},
 	"calloutWarning": {
 		"glyph": "warning",
-		"fill": 0
+		"fill": 1
 	},
 	"category": {
 		"glyph": "stacks",

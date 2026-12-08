@@ -81,7 +81,10 @@ test("test_callout_insert_cycle_kind_keyboard_exit_and_readonly_serialization", 
 		// Clicking the inline badge cycles Note -> Tip -> Warning -> Note.
 		const kindBtn = aside.querySelector(".editor-callout-kind");
 		const kindLabel = aside.querySelector(".editor-callout-label");
+		const kindIcon = aside.querySelector(".editor-callout-icon");
 		assert.ok(kindBtn);
+		assert.ok(kindIcon, "setIcon must preserve .editor-callout-icon class");
+		assert.equal(kindIcon.getAttribute("data-fill"), "1");
 		assert.equal(kindLabel.textContent.trim(), "Note");
 
 		kindBtn.click();
@@ -206,7 +209,12 @@ test("test_details_toggle_editing_keyboard_ergonomics_auto_open_and_readonly", a
 		// Clicking the chevron collapses the toggle and moves caret out of the hidden body to summary.
 		const toggleWrapper = host.querySelector('[data-type="details"]');
 		const toggleBtn = toggleWrapper.querySelector(".editor-details-toggle");
+		const chevron = toggleBtn?.querySelector(".editor-details-chevron");
 		assert.ok(toggleBtn);
+		assert.ok(
+			chevron,
+			"setIcon must preserve .editor-details-chevron class for rotation",
+		);
 		assert.equal(toggleWrapper.dataset.open, "true");
 
 		toggleBtn.click();

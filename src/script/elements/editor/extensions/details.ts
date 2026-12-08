@@ -541,8 +541,7 @@ export const Details = TiptapNode.create<{
 			toggleButton.contentEditable = "false";
 
 			const chevron = document.createElement("span");
-			chevron.className = "editor-details-chevron";
-			setIcon(chevron, "toggle");
+			setIcon(chevron, "toggle", "editor-details-chevron");
 			toggleButton.appendChild(chevron);
 
 			const content = document.createElement("div");
