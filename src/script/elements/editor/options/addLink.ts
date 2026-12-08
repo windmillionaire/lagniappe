@@ -17,6 +17,12 @@ import type { Toolbar } from "../toolbar.ts";
 const ABSOLUTE_URL_PATTERN = /^[a-z][a-z0-9+.-]*:/i;
 const BARE_DOMAIN_PATTERN = /^[^\s/]+\.[^\s]+(?:\/.*)?$/;
 
+const fallbackLinkLabel = (href: string) => {
+	const trimmed = href.trim();
+	if (!trimmed) return "";
+	return trimmed.replace(/^https?:\/\//i, "").replace(/\/$/, "") || trimmed;
+};
+
 class LinkSearchBox extends RemoteQueryCombobox {
 	declare addLink: AddLink;
 	declare results: Results;
@@ -42,7 +48,7 @@ class LinkSearchBox extends RemoteQueryCombobox {
 			return;
 		}
 
-		if (query.length > 2) {
+		if (query.length >= 2) {
 			return this._search(query);
 		}
 		this.settleQueryInput({ clear: true });
@@ -78,7 +84,12 @@ class LinkSearchBox extends RemoteQueryCombobox {
 
 		this.results.save(option);
 		this.hidePanel();
-		this.addLink.applySearchResult(option.dataset.url);
+		const title =
+			option.dataset.name?.trim() ||
+			option.querySelector("[data-role='name']")?.textContent?.trim() ||
+			option.textContent?.trim() ||
+			"";
+		this.addLink.applySearchResult(option.dataset.url, title);
 	}
 }
 
@@ -90,16 +101,24 @@ interface LinkState {
 class AddLink {
 	declare editor: Toolbar["editor"];
 	declare usedWithEditor: boolean;
+	declare trackUnsavedState: boolean;
 	declare _active: boolean;
 	declare toolbar: Toolbar;
 	declare name: "addLink";
 	declare messages: Record<string, string>;
 	declare target: HTMLFormElement;
 	declare link: HTMLInputElement;
+	declare text: HTMLInputElement;
+	declare submitButton: HTMLButtonElement;
+	declare removeButton: HTMLButtonElement;
+	declare submitGroup: HTMLDivElement;
 	declare html: HTMLElement[];
 	declare form: FormController;
 	declare linkState: LinkState | null;
 	declare combobox: LinkSearchBox | null;
+	declare _initialText: string;
+	declare _caretPos: number | null;
+	declare _pendingSearchTitle: string;
 
 	constructor(toolbar: Toolbar) {
 		this.toolbar = toolbar;
@@ -107,15 +126,18 @@ class AddLink {
 		this.submit = this.submit.bind(this);
 		this.name = "addLink" as const;
 		this.messages = {
-			select: "Please select some text first",
 			link: "Please add a URL",
 			submit: "Set Link",
 		};
 		this.usedWithEditor = false;
+		this.trackUnsavedState = false;
 		this._onSelectionUpdate = this._onSelectionUpdate.bind(this);
 		this._active = false;
 		this.linkState = null;
 		this.combobox = null;
+		this._initialText = "";
+		this._caretPos = null;
+		this._pendingSearchTitle = "";
 	}
 
 	get active() {
@@ -158,10 +180,33 @@ class AddLink {
 		});
 		this.combobox = new LinkSearchBox(this.link, this);
 
-		const submit = buttons.submit({
+		this.text = primitives.input({
+			name: "text",
+			placeholder: "Link text (optional)",
+			type: "text",
+		});
+
+		this.submitButton = buttons.submit({
 			kind: "editor",
 		});
-		this.html = [this.link, submit];
+		this.removeButton = buttons.default({
+			type: "button",
+			text: "Remove link",
+			style:
+				"cursor-pointer rounded-md border border-base-light bg-surface px-3 py-1.5 text-sm font-semibold text-delete-default shadow-sm hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-kind-default",
+			data: { role: "remove-link" },
+		});
+		this.removeButton.hidden = true;
+		this.removeButton.addEventListener("click", () =>
+			this._removeCurrentLink(),
+		);
+
+		this.submitGroup = document.createElement("div");
+		this.submitGroup.dataset.role = "submit-group";
+		this.submitGroup.className = "flex flex-row flex-wrap items-center gap-2";
+		this.submitGroup.append(this.submitButton, this.removeButton);
+
+		this.html = [this.link, this.text, this.submitGroup];
 
 		this.form = new FormController(this);
 		this.form.init();
@@ -182,7 +227,16 @@ class AddLink {
 			this.editor.commands.clearSelectionHighlight();
 		}
 		this.linkState = this.findCurrentLink();
+		const activeRange = this.activeRange();
+		this._caretPos = activeRange ? null : from;
+		this._pendingSearchTitle = "";
 		this.link.value = this.displayHref(this.linkState?.attrs?.href || "");
+		const currentText = activeRange
+			? this.editor.state.doc.textBetween(activeRange.from, activeRange.to, " ")
+			: "";
+		this._initialText = currentText;
+		if (this.text) this.text.value = currentText;
+		if (this.removeButton) this.removeButton.hidden = !this.linkState;
 	}
 
 	findCurrentLink() {
@@ -304,20 +358,37 @@ class AddLink {
 		return normalizeLinkAttributes({ href });
 	}
 
-	applySearchResult(url: string) {
+	applySearchResult(url: string, title = "") {
 		const href = this.emailMode ? this.fullyQualifiedUrl(url) : url;
 		if (!href) {
 			this.form.showError(this.messages.link);
 			return;
 		}
 
+		this._pendingSearchTitle = title.trim();
 		this.link.value = href;
 		this.submit();
 	}
 
+	_removeCurrentLink() {
+		const range = this.activeRange();
+		const linkRange =
+			this.linkState?.range ||
+			(range ? this.singleLinkInRange(range)?.range : null);
+		if (!linkRange) return;
+		this.editor.chain().focus().setTextSelection(linkRange).unsetLink().run();
+		this.form.resetSubmitButton();
+		void this.toolbar.closeForm(this.name);
+	}
+
 	reset() {
 		this.linkState = null;
+		this._initialText = "";
+		this._caretPos = null;
+		this._pendingSearchTitle = "";
 		this.link.value = "";
+		if (this.text) this.text.value = "";
+		if (this.removeButton) this.removeButton.hidden = true;
 		this.combobox?.hidePanel();
 		this.form?.resetSubmitButton();
 	}
@@ -325,16 +396,53 @@ class AddLink {
 	submit() {
 		const range = this.activeRange();
 		const href = this.linkHref(this.link.value);
+		const customText = this.text?.value.trim() || "";
 
 		if (href && range) {
+			const attrs = this.linkAttributes(href);
+			if (customText && customText !== this._initialText) {
+				this.editor
+					.chain()
+					.focus()
+					.insertContentAt(range, {
+						type: "text",
+						text: customText,
+						marks: [{ type: "link", attrs }],
+					})
+					.run();
+			} else {
+				this.editor
+					.chain()
+					.focus()
+					.setTextSelection(range)
+					.setLink(attrs)
+					.run();
+			}
+			this.form.resetSubmitButton();
+			void this.toolbar.closeForm(this.name);
+		} else if (href && !range) {
+			const attrs = this.linkAttributes(href);
+			const label =
+				customText || this._pendingSearchTitle || fallbackLinkLabel(href);
+			const insertPos = Math.min(
+				Math.max(0, this._caretPos ?? this.editor.state.selection.from),
+				this.editor.state.doc.content.size,
+			);
 			this.editor
 				.chain()
 				.focus()
-				.setTextSelection(range)
-				.setLink(this.linkAttributes(href))
+				.setTextSelection(insertPos)
+				.insertContent([
+					{
+						type: "text",
+						text: label,
+						marks: [{ type: "link", attrs }],
+					},
+					{ type: "text", text: " " },
+				])
 				.run();
 			this.form.resetSubmitButton();
-			this.toolbar.closeForm(this.name);
+			void this.toolbar.closeForm(this.name);
 		} else if (!this.link.value.trim() && range) {
 			const linkRange =
 				this.linkState?.range || this.singleLinkInRange(range)?.range;
@@ -344,9 +452,7 @@ class AddLink {
 			}
 			this.editor.chain().focus().setTextSelection(linkRange).unsetLink().run();
 			this.form.resetSubmitButton();
-			this.toolbar.closeForm(this.name);
-		} else if (!range) {
-			this.form.showError(this.messages.select);
+			void this.toolbar.closeForm(this.name);
 		} else {
 			this.form.showError(this.messages.link);
 		}

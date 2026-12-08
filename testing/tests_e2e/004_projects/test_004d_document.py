@@ -510,17 +510,22 @@ def test_keeping_pasted_markdown_preserves_source_block(get_admin, get_user):
     source = editor.get_element('pre[data-type="markdownSource"]')
     prompt = editor.toolbar.locator('[data-role="markdown-paste-prompt"]')
     expect(source).to_have_text(source_text)
+    expect(source).to_have_class("markdown-source")
     expect(prompt).to_be_visible()
     prompt.get_by_role("button", name="Keep as text").click()
     expect(prompt).not_to_be_visible()
-    expect(source).to_have_text(source_text)
+    expect(editor.get_element('pre[data-type="markdownSource"]')).to_have_count(0)
+    expect(editor.get_element("p")).to_have_text(
+        ["## Editable source", "- [ ] Keep this raw"]
+    )
 
     editor.blur()
     user.go(project)
     editor = project.editor
-    source = editor.get_element('pre[data-type="markdownSource"]')
-    expect(source).to_have_text(source_text)
-    expect(source).to_have_class("markdown-source")
+    expect(editor.get_element('pre[data-type="markdownSource"]')).to_have_count(0)
+    expect(editor.get_element("p")).to_have_text(
+        ["## Editable source", "- [ ] Keep this raw"]
+    )
 
 
 def test_task_list_persists(get_admin, get_user):

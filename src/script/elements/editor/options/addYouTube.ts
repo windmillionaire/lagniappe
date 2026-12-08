@@ -4,6 +4,28 @@ import { primitives } from "../../primitives.ts";
 
 import type { Toolbar } from "../toolbar.ts";
 
+const normalizeYoutubeUrl = (value: string) => {
+	const trimmed = value.trim();
+	if (!trimmed) return "";
+	try {
+		const url = new URL(trimmed);
+		const host = url.hostname.replace(/^www\./, "");
+		if (host === "youtube.com" || host === "m.youtube.com") {
+			const match = url.pathname.match(/^\/(?:shorts|live)\/([-\w]+)/);
+			if (match?.[1]) {
+				const watchUrl = new URL("https://www.youtube.com/watch");
+				watchUrl.searchParams.set("v", match[1]);
+				const t = url.searchParams.get("t");
+				if (t) watchUrl.searchParams.set("t", t);
+				return watchUrl.href;
+			}
+		}
+	} catch {
+		// Fall through to let extension validation reject invalid URLs.
+	}
+	return trimmed;
+};
+
 class AddYouTube {
 	declare endpoints: Toolbar["endpoints"];
 	declare _active: boolean;
@@ -22,6 +44,7 @@ class AddYouTube {
 		this.name = "addYouTube" as const;
 		this.messages = {
 			url: "Please add a YouTube URL",
+			invalid: "Please enter a valid YouTube URL",
 			submit: "Add YouTube Video",
 		};
 		this._active = false;
@@ -58,15 +81,26 @@ class AddYouTube {
 	}
 
 	submit() {
-		const url = this.link.value;
-		if (url) {
-			this.toolbar.editor.chain().focus().setYoutubeVideo({ src: url }).run();
-			this.form.resetSubmitButton();
-			this.toolbar.toggleForm(this.name);
-			this.link.value = "";
-		} else {
+		const url = normalizeYoutubeUrl(this.link.value);
+		if (!url) {
 			this.form.showError(this.messages.url);
+			this.form.resetSubmitButton();
+			return;
 		}
+		const inserted = this.toolbar.editor
+			.chain()
+			.focus()
+			.setYoutubeVideo({ src: url })
+			.run();
+		if (!inserted) {
+			this.form.showError(this.messages.invalid);
+			this.form.resetSubmitButton();
+			return;
+		}
+		this.form.hideError();
+		this.form.resetSubmitButton();
+		this.toolbar.toggleForm(this.name);
+		this.link.value = "";
 	}
 
 	destroy() {

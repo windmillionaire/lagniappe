@@ -1,9 +1,9 @@
 import type { Editor, Range } from "@tiptap/core";
 import { STYLES } from "../../generated/styles.mjs";
+import { setIcon } from "../../shared/icons.ts";
 import type { Modal } from "../../shared/modal.ts";
 import { QueryLifecycle } from "../../shared/queryLifecycle.ts";
 import { withTransition } from "../../shared/transitions.ts";
-import { debounce } from "../../shared/utilities.ts";
 import type { DocumentSaveState } from "../../types/sync.d.ts";
 import type { Dropdown, DropdownItem } from "../combobox/dropdown.ts";
 import { DocumentAIStatus } from "./aiStatus.ts";
@@ -18,6 +18,8 @@ import {
 	type ToolSettings,
 } from "./config.ts";
 import { toolbarDropdown } from "./dropdowns.ts";
+import { SelectionBubbleMenu } from "./extensions/bubbleMenu.ts";
+import { SlashCommandMenu } from "./extensions/slashCommands.ts";
 import { MarkdownPastePrompt } from "./options/markdownPaste.ts";
 import { FORM_REGISTRY, OPTION_REGISTRY } from "./options/registry.ts";
 import { UserManager } from "./users.ts";
@@ -59,6 +61,7 @@ export type ToolbarOption = Pick<DropdownItem, "name" | "html" | "onClick"> & {
 	init(settings: ToolSettings): void;
 	enable?(): void;
 	disable?(): void;
+	setDisabled?(disabled: boolean): void;
 	isAvailable?(): boolean;
 	show?(): void;
 	refresh?(): Promise<void>;
@@ -97,7 +100,46 @@ const isFormCommand = (
 ): command is ToolbarFormCommand =>
 	typeof command === "string" && Object.hasOwn(FORM_REGISTRY, command);
 
-const DEBOUNCE_DELAY_MS = 100;
+const createFrameCoalesced = (fn: () => void) => {
+	let frameId: number | null = null;
+	const scheduled = () => {
+		if (frameId !== null) return;
+		if (typeof requestAnimationFrame !== "function") {
+			fn();
+			return;
+		}
+		frameId = requestAnimationFrame(() => {
+			frameId = null;
+			fn();
+		});
+	};
+	scheduled.cancel = () => {
+		if (frameId !== null && typeof cancelAnimationFrame === "function") {
+			cancelAnimationFrame(frameId);
+			frameId = null;
+		}
+	};
+	return scheduled;
+};
+
+const setMenuButtonState = (
+	button: HTMLButtonElement | undefined,
+	active: boolean,
+	iconName?: string,
+) => {
+	if (!button) return;
+	const nextActive = active ? "true" : "false";
+	if (button.dataset.active !== nextActive) {
+		button.dataset.active = nextActive;
+	}
+	if (iconName) {
+		const iconEl = button.querySelector<HTMLElement>("[data-role='menu-icon']");
+		if (iconEl && iconEl.dataset.icon !== iconName) {
+			setIcon(iconEl, iconName, STYLES.editor.toolbar.menuIcon);
+		}
+	}
+};
+
 export const SAVED_HIDE_DELAY_MS = 2500;
 
 export class Toolbar {
@@ -110,7 +152,7 @@ export class Toolbar {
 	declare error: HTMLElement | null;
 	declare active: ToolbarOption | null;
 	declare _destroyed: boolean;
-	declare editorState: ReturnType<typeof debounce<Toolbar, []>>;
+	declare editorState: ReturnType<typeof createFrameCoalesced>;
 	declare toggleForm: Toolbar["_toggleForm"] & {
 		cancel?: () => void;
 	};
@@ -136,10 +178,13 @@ export class Toolbar {
 	declare userManager: UserManager | null;
 	declare markdownPastePrompt: MarkdownPastePrompt | null;
 	declare aiStatus: DocumentAIStatus | null;
+	declare bubbleMenu: SelectionBubbleMenu | null;
+	declare slashCommands: SlashCommandMenu | null;
 	declare saveStatus: HTMLSpanElement | null;
 	declare _saveState: DocumentSaveState;
 	declare _saveHideTimer: ReturnType<typeof setTimeout> | null;
 	declare _dropdowns: Dropdown[];
+	declare _menuButtons: Record<string, HTMLButtonElement>;
 
 	constructor(document: ToolbarDocument) {
 		this._destroyed = false;
@@ -162,14 +207,16 @@ export class Toolbar {
 		this.userManager = null;
 		this.markdownPastePrompt = null;
 		this.aiStatus = null;
+		this.bubbleMenu = null;
+		this.slashCommands = null;
 		this.saveStatus = null;
 		this._saveState = "idle";
 		this._saveHideTimer = null;
 		this._dropdowns = [];
-		this.editorState = debounce(
-			this._editorState.bind(this),
-			DEBOUNCE_DELAY_MS,
-		);
+		this._menuButtons = {};
+		this.editorState = createFrameCoalesced(() => {
+			void this._editorState();
+		});
 		this.windowClick = this._windowClick.bind(this);
 		this.editorClick = this._editorClick.bind(this);
 		this.editorKeydown = this._editorKeydown.bind(this);
@@ -193,6 +240,8 @@ export class Toolbar {
 		this.markdownPastePrompt = new MarkdownPastePrompt(this);
 		this.markdownPastePrompt.init();
 		this.userManager = new UserManager(this);
+		this.bubbleMenu = new SelectionBubbleMenu(this).init();
+		this.slashCommands = new SlashCommandMenu(this).init();
 		this.element.addEventListener("submit", this.formSubmit);
 		this.element.addEventListener("keydown", this.formKeydown);
 		this.editor.on("transaction", this.editorState);
@@ -309,9 +358,21 @@ export class Toolbar {
 		const activeOptions = new Set(marks.map((mark) => mark.type.name));
 
 		const image = this.editor.getAttributes("image");
-		if (Object.keys(image).length > 0) {
+		const onImage = Object.keys(image).length > 0;
+		if (onImage) {
 			activeOptions.add(`alignment:${image.alignment}`);
 			activeOptions.add(`float:${image.float}`);
+		}
+		const setImageActive = this.forms.setImage?.active;
+		if (
+			onImage &&
+			!setImageActive &&
+			!this._loadingForms?.setImage &&
+			this.element?.dataset.openForm === "false"
+		) {
+			void this._toggleForm("setImage");
+		} else if (!onImage && setImageActive) {
+			void this._toggleForm("setImage");
 		}
 
 		for (const [key, value] of Object.entries(attrs)) {
@@ -335,6 +396,71 @@ export class Toolbar {
 				isActive ? option.enable?.() : option.disable?.();
 			}
 		}
+
+		const can =
+			typeof this.editor.can === "function" ? this.editor.can() : null;
+		if (can) {
+			this.toggles.undo?.setDisabled?.(!can.undo());
+			this.toggles.redo?.setDisabled?.(!can.redo());
+		}
+
+		this._syncMenuTriggers(activeOptions, style);
+	}
+
+	_syncMenuTriggers(
+		activeOptions: Set<string>,
+		style: Record<string, unknown>,
+	) {
+		const headingLevel = activeOptions.has("level:1")
+			? "h1"
+			: activeOptions.has("level:2")
+				? "h2"
+				: activeOptions.has("level:3")
+					? "h3"
+					: null;
+		setMenuButtonState(
+			this._menuButtons.headings,
+			headingLevel !== null,
+			headingLevel ?? "h1",
+		);
+
+		const activeList = activeOptions.has("bulletList")
+			? "listUl"
+			: activeOptions.has("orderedList")
+				? "listOl"
+				: activeOptions.has("taskList")
+					? "checklist"
+					: null;
+		setMenuButtonState(
+			this._menuButtons.lists,
+			activeList !== null,
+			activeList ?? "lists",
+		);
+
+		const activeAlign = activeOptions.has("textAlign:center")
+			? "alignCenter"
+			: activeOptions.has("textAlign:right")
+				? "alignRight"
+				: activeOptions.has("textAlign:justify")
+					? "alignJustify"
+					: null;
+		setMenuButtonState(
+			this._menuButtons.align,
+			activeAlign !== null,
+			activeAlign ?? "alignMenu",
+		);
+
+		const styleActive =
+			activeOptions.has("underline") ||
+			activeOptions.has("strike") ||
+			activeOptions.has("code") ||
+			activeOptions.has("superscript") ||
+			activeOptions.has("subscript") ||
+			Boolean(style.color) ||
+			Boolean(style.fontFamily);
+		setMenuButtonState(this._menuButtons.style, styleActive);
+
+		setMenuButtonState(this._menuButtons.table, this.editor.isActive("table"));
 	}
 
 	_formSubmit(e: SubmitEvent) {
@@ -420,6 +546,8 @@ export class Toolbar {
 	async _createTools() {
 		const toolRow = document.createElement("div");
 		toolRow.className = STYLES.editor.toolbar.section;
+		toolRow.setAttribute("role", "toolbar");
+		toolRow.setAttribute("aria-label", "Document formatting");
 
 		const primaryTools = document.createElement("div");
 		primaryTools.className = "contents";
@@ -446,14 +574,15 @@ export class Toolbar {
 		const [buttons, dropdownButtons] = await Promise.all([
 			Promise.all(TOOLBAR_TOOLS.map((tool) => this._createToolbarButton(tool))),
 			Promise.all(
-				Object.values(TOOLBAR_MENUS).map((menu) =>
-					this._createToolbarMenu(menu),
+				Object.entries(TOOLBAR_MENUS).map(([key, menu]) =>
+					this._createToolbarMenu(key, menu),
 				),
 			),
 		]);
 		if (this._destroyed) return;
 		primaryTools.append(...buttons.filter((button) => button !== null));
 		menuTools.append(...dropdownButtons.filter((button) => button !== null));
+		void this._editorState();
 	}
 
 	_clearSaveHideTimer() {
@@ -526,7 +655,7 @@ export class Toolbar {
 		return option.button;
 	}
 
-	async _createToolbarMenu(menu: ToolbarMenu) {
+	async _createToolbarMenu(key: string, menu: ToolbarMenu) {
 		if ("command" in menu) return this._createToolbarButton(menu);
 		const menuItems = menu.items.filter((item) => this._toolAllowed(item));
 		const loadedItems = await Promise.all(
@@ -554,6 +683,7 @@ export class Toolbar {
 		if (!created) return null;
 		if ("dropdown" in created && created.dropdown) {
 			this._dropdowns.push(created.dropdown);
+			this._menuButtons[key] = created.button;
 			return created.button;
 		}
 		return created as unknown as HTMLButtonElement;
@@ -581,6 +711,8 @@ export class Toolbar {
 					return;
 				const nextActive = existing ? !existing.active : true;
 				if (nextActive) {
+					this.bubbleMenu?.hide();
+					this.slashCommands?.hide();
 					for (const [otherCmd, otherForm] of Object.entries(this.forms)) {
 						if (otherCmd === command || !otherForm?.active) continue;
 						otherForm.active = false;
@@ -609,6 +741,8 @@ export class Toolbar {
 		this.toggleForm.cancel?.();
 		this.aiStatus?.destroy();
 		this.markdownPastePrompt?.destroy();
+		this.bubbleMenu?.destroy();
+		this.slashCommands?.destroy();
 		for (const dropdown of this._dropdowns ?? []) {
 			dropdown.destroy();
 		}

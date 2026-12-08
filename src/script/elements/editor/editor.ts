@@ -9,6 +9,7 @@ import { TextAlign } from "@tiptap/extension-text-align";
 import { Color, TextStyle } from "@tiptap/extension-text-style";
 import { Typography } from "@tiptap/extension-typography";
 import { Youtube } from "@tiptap/extension-youtube";
+import { CharacterCount } from "@tiptap/extensions";
 import { StarterKit } from "@tiptap/starter-kit";
 import type { Doc } from "yjs";
 import { STYLES } from "../../generated/styles.mjs";
@@ -83,6 +84,9 @@ const createFormattingExtensions = () => [
 ];
 
 const createEditingExtensions = () => [
+	CharacterCount.configure({
+		wordCounter: (text) => text.trim().split(/\s+/).filter(Boolean).length,
+	}),
 	TrackedRanges,
 	SelectionHighlight,
 	MarkdownSource.configure({

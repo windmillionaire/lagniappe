@@ -13,12 +13,13 @@ const BLOCK_MARKDOWN_PATTERNS = [
 const INLINE_MARKDOWN_PATTERNS = [
 	/\x60[^\x60\n]+\x60/,
 	/\*\*[^*\n]+\*\*/,
-	/__[^_\n]+__/,
+	/(?:^|[^\w/])__(?!\s)[^_\n]+(?<!\s)__(?![\w/])/,
 	/~~[^~\n]+~~/,
-	/(^|[^*])\*(?!\s)[^*\n]+\*/,
-	/(^|[^_])_(?!\s)[^_\n]+_/,
+	/(?:^|[^\w*])\*(?!\s)[^*\n]+(?<!\s)\*(?![\w*])/,
+	/(?:^|[^\w/_])_(?!\s)[^_\n]+(?<!\s)_(?![\w/_])/,
 	/!?\[[^\]\n]+\]\([^\s)]+(?:\s+"[^"]*")?\)/,
 ];
+const SINGLE_URL_PATTERN = /^(?:https?:\/\/|mailto:|\/)[^\s]+$/i;
 const HTML_FRAGMENT_PATTERN = /<\/?[a-z][^>]*>/i;
 const TABLE_DIVIDER_PATTERN =
 	/^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/;
@@ -40,7 +41,8 @@ const normalizeLineEndings = (value: unknown) =>
  */
 export const looksLikeConvertibleMarkup = (content: unknown) => {
 	const source = normalizeLineEndings(content);
-	if (!source.trim()) return false;
+	const trimmed = source.trim();
+	if (!trimmed || SINGLE_URL_PATTERN.test(trimmed)) return false;
 	const lines = source.split("\n");
 
 	if (
@@ -159,7 +161,11 @@ export const EditorPaste = Extension.create<
 				props: {
 					handlePaste: (view, event) => {
 						const clipboard = event.clipboardData;
-						if (!clipboard || typeof storage.confirm !== "function") {
+						if (
+							!clipboard ||
+							typeof storage.confirm !== "function" ||
+							view.state.selection.$from.parent?.type?.spec?.code
+						) {
 							return false;
 						}
 

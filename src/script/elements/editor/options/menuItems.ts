@@ -3,10 +3,11 @@ import { STYLES } from "../../../generated/styles.mjs";
 import { setIcon } from "../../../shared/icons.ts";
 
 import type { ComboboxOptionElement } from "../../combobox/combobox.ts";
-import type {
-	ToolArgument,
-	ToolbarFormCommand,
-	ToolSettings,
+import {
+	formatShortcut,
+	type ToolArgument,
+	type ToolbarFormCommand,
+	type ToolSettings,
 } from "../config.ts";
 import type { Toolbar } from "../toolbar.ts";
 import { runToolCommand } from "./toolbarButtons.ts";
@@ -22,6 +23,7 @@ class ToolbarMenuItem {
 	declare icon: string;
 	declare name?: string;
 	declare form?: boolean;
+	declare shortcut?: string;
 
 	constructor(toolbar: Toolbar) {
 		this.toolbar = toolbar;
@@ -46,14 +48,23 @@ class ToolbarMenuItem {
 		return textElement.outerHTML;
 	}
 
+	_buttonShortcut() {
+		if (!this.shortcut) return "";
+		const kbd = document.createElement("kbd");
+		kbd.setAttribute("aria-hidden", "true");
+		kbd.className =
+			"ml-auto pl-4 font-sans text-xs font-normal text-base-medium opacity-70";
+		kbd.textContent = formatShortcut(this.shortcut);
+		return kbd.outerHTML;
+	}
+
 	_buttonCheck() {
 		const checkContainer = document.createElement("div");
+		const marginClass = this.shortcut ? "ml-1.5" : "ml-auto";
 		if (this.name || this.form) {
-			checkContainer.className =
-				"invisible ml-auto grid size-lh place-items-center group-data-[active=true]:visible";
+			checkContainer.className = `invisible ${marginClass} grid size-lh place-items-center group-data-[active=true]:visible`;
 		} else {
-			checkContainer.className =
-				"invisible ml-auto grid size-lh place-items-center";
+			checkContainer.className = `invisible ${marginClass} grid size-lh place-items-center`;
 		}
 
 		const check = checkContainer.appendChild(document.createElement("span"));
@@ -71,6 +82,7 @@ class ToolbarMenuItem {
 		this.button.innerHTML = [
 			this._buttonIcon(this.icon),
 			this._buttonText(this.title),
+			this._buttonShortcut(),
 			this._buttonCheck(),
 		].join("");
 	}

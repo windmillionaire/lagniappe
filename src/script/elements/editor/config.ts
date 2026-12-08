@@ -71,7 +71,26 @@ interface ToolLabel {
 	icon: string;
 	name?: string;
 	form?: boolean;
+	shortcut?: string;
 }
+
+const isApplePlatform = () => {
+	const platform =
+		globalThis.navigator?.platform || globalThis.navigator?.userAgent || "";
+	return /Mac|iPhone|iPad|iPod/i.test(platform);
+};
+
+export const formatShortcut = (shortcut: string): string => {
+	const apple = isApplePlatform();
+	const parts = shortcut.split("+");
+	const formatted = parts.map((part) => {
+		if (part === "Mod") return apple ? "⌘" : "Ctrl";
+		if (part === "Alt") return apple ? "⌥" : "Alt";
+		if (part === "Shift") return apple ? "⇧" : "Shift";
+		return part;
+	});
+	return apple ? formatted.join("") : formatted.join("+");
+};
 
 export type ToolSettings = ToolLabel &
 	(
@@ -88,10 +107,22 @@ export type ToolbarTool = ToolSettings & { command: ToolbarOptionCommand };
 export type ToolbarMenu = ToolbarTool | (ToolLabel & { items: ToolbarTool[] });
 
 const TOOLBAR_TOOLS: ToolbarTool[] = [
-	{ command: "toggleBold", icon: "bold", title: "Bold", name: "bold" },
-	{ command: "toggleItalic", icon: "italic", title: "Italic", name: "italic" },
-	{ command: "undo", icon: "undo", title: "Undo" },
-	{ command: "redo", icon: "redo", title: "Redo" },
+	{
+		command: "toggleBold",
+		icon: "bold",
+		title: "Bold",
+		name: "bold",
+		shortcut: "Mod+B",
+	},
+	{
+		command: "toggleItalic",
+		icon: "italic",
+		title: "Italic",
+		name: "italic",
+		shortcut: "Mod+I",
+	},
+	{ command: "undo", icon: "undo", title: "Undo", shortcut: "Mod+Z" },
+	{ command: "redo", icon: "redo", title: "Redo", shortcut: "Mod+Shift+Z" },
 	{ command: "toggleFocus", icon: "maximize", title: "Toggle Focus" },
 ];
 
@@ -117,30 +148,35 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				title: "Underline",
 				icon: "underline",
 				name: "underline",
+				shortcut: "Mod+U",
 			},
 			{
 				command: "toggleStrike",
 				title: "Strikethrough",
 				icon: "strikethrough",
 				name: "strike",
+				shortcut: "Mod+Shift+S",
 			},
 			{
 				command: "toggleCode",
 				title: "Inline Code",
 				icon: "code",
 				name: "code",
+				shortcut: "Mod+E",
 			},
 			{
 				command: "toggleSuperscript",
 				title: "Superscript",
 				icon: "superscript",
 				name: "superscript",
+				shortcut: "Mod+.",
 			},
 			{
 				command: "toggleSubscript",
 				title: "Subscript",
 				icon: "subscript",
 				name: "subscript",
+				shortcut: "Mod+,",
 			},
 			{ command: "clearFormat", title: "Clear Format", icon: "clearFormat" },
 		],
@@ -155,6 +191,7 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				icon: "h1",
 				args: { level: 1 },
 				name: "level:1",
+				shortcut: "Mod+Alt+1",
 			},
 			{
 				command: "toggleHeading",
@@ -162,6 +199,7 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				icon: "h2",
 				args: { level: 2 },
 				name: "level:2",
+				shortcut: "Mod+Alt+2",
 			},
 			{
 				command: "toggleHeading",
@@ -169,8 +207,14 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				icon: "h3",
 				args: { level: 3 },
 				name: "level:3",
+				shortcut: "Mod+Alt+3",
 			},
-			{ command: "setParagraph", title: "Paragraph", icon: "paragraph" },
+			{
+				command: "setParagraph",
+				title: "Paragraph",
+				icon: "paragraph",
+				shortcut: "Mod+Alt+0",
+			},
 		],
 	},
 	lists: {
@@ -182,18 +226,21 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				icon: "listUl",
 				title: "Bullet List",
 				name: "bulletList",
+				shortcut: "Mod+Shift+8",
 			},
 			{
 				command: "toggleOrderedList",
 				icon: "listOl",
 				title: "Ordered List",
 				name: "orderedList",
+				shortcut: "Mod+Shift+7",
 			},
 			{
 				command: "toggleTaskList",
 				icon: "checklist",
 				title: "Task List",
 				name: "taskList",
+				shortcut: "Mod+Shift+9",
 			},
 		],
 	},
@@ -243,6 +290,7 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				icon: "alignLeft",
 				args: "left",
 				name: "textAlign:left",
+				shortcut: "Mod+Shift+L",
 			},
 			{
 				command: "setTextAlign",
@@ -250,6 +298,7 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				icon: "alignCenter",
 				args: "center",
 				name: "textAlign:center",
+				shortcut: "Mod+Shift+E",
 			},
 			{
 				command: "setTextAlign",
@@ -257,6 +306,7 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				icon: "alignRight",
 				args: "right",
 				name: "textAlign:right",
+				shortcut: "Mod+Shift+R",
 			},
 			{
 				command: "setTextAlign",
@@ -264,6 +314,7 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				icon: "alignJustify",
 				args: "justify",
 				name: "textAlign:justify",
+				shortcut: "Mod+Shift+J",
 			},
 		],
 	},
@@ -271,7 +322,13 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 		icon: "insert",
 		title: "Insert",
 		items: [
-			{ command: "addLink", title: "Link", icon: "link", form: true },
+			{
+				command: "addLink",
+				title: "Link",
+				icon: "link",
+				form: true,
+				shortcut: "Mod+K",
+			},
 			{ command: "addImage", title: "Image", icon: "image", form: true },
 			{
 				command: "addYouTube",
@@ -291,12 +348,14 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				title: "Code Block",
 				icon: "code",
 				name: "codeBlock",
+				shortcut: "Mod+Alt+C",
 			},
 			{
 				command: "toggleBlockquote",
 				title: "Blockquote",
 				icon: "quoteRight",
 				name: "blockquote",
+				shortcut: "Mod+Shift+B",
 			},
 		],
 	},

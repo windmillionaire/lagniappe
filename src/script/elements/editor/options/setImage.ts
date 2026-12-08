@@ -49,12 +49,13 @@ class ImageOptions {
 	}
 
 	toggleOption(option: ToolbarButton) {
-		const currentOption = Object.values(this.toggles).find(
-			(toggle) => toggle.active && toggle.name,
-		);
-		option.active = !option.active;
-		option.active ? option.enable() : option.disable();
-		currentOption?.disable();
+		if (option.name) {
+			const currentOption = Object.values(this.toggles).find(
+				(toggle) => toggle.active && toggle.name && toggle !== option,
+			);
+			currentOption?.disable();
+			option.enable();
+		}
 
 		runToolCommand(
 			this.toolbar.editor.chain(),

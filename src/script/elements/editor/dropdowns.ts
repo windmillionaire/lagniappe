@@ -7,10 +7,12 @@ export const createMenuButton = (settings: { title: string; icon: string }) => {
 	const button = document.createElement("button");
 	button.title = settings.title;
 	button.type = "button";
+	button.dataset.active = "false";
 	button.setAttribute("aria-label", settings.title);
-	button.className = `${STYLES.editor.toolbar.menu}`;
+	button.className = `${STYLES.editor.toolbar.menu} data-[active=true]:bg-page-bg data-[active=true]:text-page-dark data-[active=true]:outline-page-default`;
 
 	const icon = button.appendChild(document.createElement("span"));
+	icon.dataset.role = "menu-icon";
 	setIcon(icon, settings.icon, STYLES.editor.toolbar.menuIcon);
 
 	const chevron = button.appendChild(document.createElement("span"));

@@ -250,6 +250,7 @@ export class DocumentVersions {
 		doc.target.insertBefore(this.previewPanel, doc.container);
 		if (this.banner) this.banner.hidden = true;
 		doc.container.hidden = true;
+		if (doc.wordCount) doc.wordCount.hidden = true;
 		if (doc.toolbar?.element) doc.toolbar.element.hidden = true;
 	}
 
@@ -261,6 +262,7 @@ export class DocumentVersions {
 		this.previewPanel = null;
 		if (this.banner) this.banner.hidden = false;
 		this.doc.container.hidden = false;
+		this.doc._updateWordCount();
 		if (this.doc.toolbar?.element) this.doc.toolbar.element.hidden = false;
 	}
 

@@ -150,7 +150,7 @@ loading it creates no Undo step; the first Undo only reverses a user edit.
 **`previewEditor(target, content)`** -- a read-only history/backup preview with
 the document formatting and mention extensions, without collaboration or undo.
 
-The document editors include: `StarterKit` (with underline; built-in links disabled), `CustomLink`, `Typography`, `Color`, `TextStyle`, `TextAlign`, `Superscript`, `Subscript`, `Youtube`, `CustomImage`, `FontFamily`, `TrackedRanges`, `SelectionHighlight`, `MarkdownSource`, and `EditorPaste`.
+The document editors include: `StarterKit` (with underline; built-in links disabled), `CustomLink`, `Typography`, `Color`, `TextStyle`, `TextAlign`, `Superscript`, `Subscript`, `Youtube`, `CustomImage`, `FontFamily`, `CharacterCount`, `TrackedRanges`, `SelectionHighlight`, `MarkdownSource`, `EditorPaste`, and `TabCharacter` (code-block indent/outdent). Collaborative and independent toolbars also mount `SelectionBubbleMenu` (selection-triggered formatting on fine-pointer devices) and `SlashCommandMenu` (`/` block insertion).
 
 ## Custom Extensions (`extensions/`)
 
@@ -236,8 +236,8 @@ The toolbar displays a nonmodal decision form for that tracked source block:
 - **Convert** posts the source to the authenticated internal `/l/markdown`
   route and replaces exactly the tracked block with the returned sanitized
   editor HTML.
-- **Keep as text** closes the prompt and leaves the editable source block in
-  the document.
+- **Keep as text** (or `Escape`) closes the prompt and unwraps the temporary
+  source block back into normal plain-text paragraphs.
 
 Conversion uses the backend's shared Markdown renderer, also used by Markdown
 file previews. It removes source newlines from flow text before TipTap's
@@ -305,7 +305,7 @@ Both `generateText` (simplified to a prompt with inline **Append** / **Inline** 
 
 ### State Tracking
 
-On `selectionUpdate`, the toolbar reads the current marks and node attributes from the editor state and enables/disables the corresponding toolbar options. Image selection triggers the `setImage` form.
+On transactions (coalesced via `requestAnimationFrame`), the toolbar reads the current marks and node attributes from the editor state, enables/disables the corresponding toolbar options and Undo/Redo availability, reflects active heading/list/alignment/style/table state on dropdown triggers, and syncs the `setImage` form when an image node is selected. Editable collaborative documents also display a quiet word count and reading time below the editor when non-empty.
 
 ### Toolbar Dropdowns (`dropdowns.ts`)
 

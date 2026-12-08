@@ -87,7 +87,7 @@ test("test_selection_highlight_decorations_and_range_mapping", () => {
 				to: 6,
 				attrs: {
 					"data-role": "selection-highlight",
-					style: "background: #a8cde9;",
+					style: "background: var(--color-page-light);",
 				},
 				kind: "inline",
 			},
@@ -96,7 +96,7 @@ test("test_selection_highlight_decorations_and_range_mapping", () => {
 				to: 10,
 				attrs: {
 					"data-role": "selection-highlight",
-					style: "background: #a8cde9;",
+					style: "background: var(--color-page-light);",
 				},
 				kind: "inline",
 			},

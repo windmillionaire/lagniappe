@@ -73,7 +73,7 @@ export const SelectionHighlight = Extension.create({
 						decorations.push(
 							Decoration.Inline(start, end, {
 								"data-role": "selection-highlight",
-								style: "background: #a8cde9;",
+								style: "background: var(--color-page-light);",
 							}),
 						);
 					}
