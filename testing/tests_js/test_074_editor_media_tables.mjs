@@ -500,6 +500,199 @@ test("test_image_popover_controls_alt_text_and_single_commit_drag_resize", async
 	}
 });
 
+test("test_image_captions_serialize_parse_drag_resize_and_edit_via_popover_and_click", async (t) => {
+	createBrowser(t, { url: "https://lagniappe.test/pages/page-1" });
+	installDomStubs(t);
+
+	const { independentEditor, previewEditor } = await import(
+		"../../src/script/elements/editor/editor.ts"
+	);
+	const { ImagePopover } = await import(
+		"../../src/script/elements/editor/extensions/imagePopover.ts"
+	);
+
+	const container = document.body.appendChild(document.createElement("div"));
+	const toolbarEl = document.body.appendChild(document.createElement("div"));
+	toolbarEl.dataset.openForm = "false";
+
+	const editor = independentEditor(
+		container,
+		'<p>Intro</p><img src="/assets/page-1/images/chart.png" alt="Metrics" />',
+	);
+	const toolbar = { editor, element: toolbarEl, document: { container } };
+	const popover = new ImagePopover(toolbar).init();
+
+	try {
+		let imagePos = -1;
+		editor.state.doc.descendants((node, pos) => {
+			if (node.type.name === "image") imagePos = pos;
+		});
+		assert.ok(imagePos >= 0);
+
+		Object.defineProperty(editor.view.dom, "clientWidth", {
+			configurable: true,
+			value: 800,
+		});
+		const mockRect = (el, width) => {
+			el.getBoundingClientRect = () => ({
+				left: 100,
+				top: 100,
+				right: 100 + width,
+				bottom: 400,
+				width,
+				height: 300,
+				x: 100,
+				y: 100,
+				toJSON: () => ({}),
+			});
+		};
+		const bareImg = editor.view.dom.querySelector("img");
+		assert.ok(bareImg);
+		mockRect(bareImg, 800);
+
+		editor.view.dispatch(
+			editor.state.tr.setSelection(
+				NodeSelection.create(editor.state.doc, imagePos),
+			),
+		);
+		popover.update();
+
+		// 1. Uncaptioned image renders bare <img> without <figure>.
+		assert.equal(editor.view.dom.querySelector("figure"), null);
+		assert.equal(
+			popover.panel.querySelector("button[data-action='caption']")?.dataset
+				.active,
+			"false",
+		);
+
+		// 2. Opening Caption closes Alt (mutual exclusion) and saves semantic <figure>.
+		popover.panel.querySelector("button[data-action='alt']").click();
+		assert.equal(popover.altOpen, true);
+		popover.panel.querySelector("button[data-action='caption']").click();
+		assert.equal(popover.altOpen, false);
+		assert.equal(popover.captionOpen, true);
+
+		popover.captionInput.value = "  Figure 1:   Quarterly metrics  ";
+		popover.captionInput.dispatchEvent(
+			new window.KeyboardEvent("keydown", {
+				key: "Enter",
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+		assert.equal(popover.captionOpen, false);
+		assert.equal(
+			editor.state.doc.nodeAt(imagePos)?.attrs.caption,
+			"Figure 1: Quarterly metrics",
+		);
+		editor.commands.setImageCaption("Figure 1:\nQuarterly metrics");
+		assert.equal(
+			editor.state.doc.nodeAt(imagePos)?.attrs.caption,
+			"Figure 1: Quarterly metrics",
+		);
+
+		const figure = editor.view.dom.querySelector("figure[data-type='image']");
+		assert.ok(figure, "Captioned image should render inside <figure>");
+		const figImg = figure.querySelector("img");
+		const figcaption = figure.querySelector("figcaption");
+		assert.ok(figImg);
+		assert.equal(figcaption?.textContent, "Figure 1: Quarterly metrics");
+		assert.equal(figImg.getAttribute("style"), null);
+		assert.equal(
+			popover.panel.querySelector("button[data-action='caption']")?.dataset
+				.active,
+			"true",
+		);
+
+		// 3. Exported HTML places layout styles on <figure> and plain text in <figcaption>.
+		popover.panel.querySelector("button[data-action='width-50']").click();
+		popover.panel.querySelector("button[data-action='float-left']").click();
+		const exported = editor.getHTML();
+		assert.match(
+			exported,
+			/<figure data-type="image" style="width: 50%;[^"]*float: left/,
+		);
+		assert.match(
+			exported,
+			/<figcaption>Figure 1: Quarterly metrics<\/figcaption><\/figure>/,
+		);
+
+		// 4. Drag-to-resize on a captioned figure previews width on <figure> with 1 commit.
+		mockRect(figImg, 400);
+		let docChanges = 0;
+		const onTx = ({ transaction }) => {
+			if (transaction.docChanged) docChanges += 1;
+		};
+		editor.on("transaction", onTx);
+		popover.rightHandle.dispatchEvent(
+			new window.MouseEvent("pointerdown", {
+				button: 0,
+				clientX: 500,
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+		document.dispatchEvent(
+			new window.MouseEvent("pointermove", { clientX: 660, bubbles: true }),
+		);
+		assert.equal(docChanges, 0);
+		assert.equal(figure.style.width, "70%");
+		assert.equal(figImg.style.width, "");
+		document.dispatchEvent(
+			new window.MouseEvent("pointerup", { clientX: 660, bubbles: true }),
+		);
+		editor.off("transaction", onTx);
+		assert.equal(docChanges, 1);
+		assert.equal(editor.state.doc.nodeAt(imagePos)?.attrs.width, "70%");
+
+		// 5. Clicking directly on <figcaption> opens the Caption editor with current value.
+		figcaption.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+		assert.equal(popover.captionOpen, true);
+		assert.equal(popover.captionInput.value, "Figure 1: Quarterly metrics");
+
+		// 6. Round-trip parsing in both editable and read-only preview editors preserves caption & layout.
+		const savedHtml = editor.getHTML();
+		const previewHost = document.body.appendChild(
+			document.createElement("div"),
+		);
+		const preview = previewEditor(previewHost, savedHtml);
+		try {
+			const previewFig = preview.view.dom.querySelector(
+				"figure[data-type='image']",
+			);
+			assert.ok(previewFig);
+			assert.equal(previewFig.style.width, "70%");
+			assert.equal(previewFig.style.float, "left");
+			assert.equal(
+				previewFig.querySelector("figcaption")?.textContent,
+				"Figure 1: Quarterly metrics",
+			);
+			assert.equal(previewFig.querySelector("img")?.alt, "Metrics");
+		} finally {
+			preview.destroy();
+		}
+
+		// 7. Clearing caption reverts cleanly back to bare <img> with no <figure>.
+		popover.captionInput.value = "   ";
+		popover.panel.querySelector("button[data-action='save-caption']").click();
+		assert.equal(popover.captionOpen, false);
+		assert.equal(editor.state.doc.nodeAt(imagePos)?.attrs.caption, null);
+		assert.equal(editor.view.dom.querySelector("figure"), null);
+		assert.equal(editor.view.dom.querySelector("figcaption"), null);
+		const restoredImg = editor.view.dom.querySelector("img");
+		assert.ok(restoredImg);
+		assert.equal(restoredImg.style.width, "70%");
+		assert.equal(
+			popover.panel.querySelector("button[data-action='caption']")?.dataset
+				.active,
+			"false",
+		);
+	} finally {
+		popover.destroy();
+		editor.destroy();
+	}
+});
+
 test("test_table_popover_resizable_columns_merge_split_and_bubble_menu_coordination", async (t) => {
 	createBrowser(t, { url: "https://lagniappe.test/pages/page-1" });
 	installDomStubs(t);

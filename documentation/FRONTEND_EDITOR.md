@@ -150,7 +150,7 @@ loading it creates no Undo step; the first Undo only reverses a user edit.
 **`previewEditor(target, content)`** -- a read-only history/backup preview with
 the document formatting and mention extensions, without collaboration or undo.
 
-The document editors include: `StarterKit` (with underline; built-in links and code blocks replaced by custom extensions), `CustomLink`, `Typography`, `TableKit` (with column resizing on fine-pointer editable views), `Color`, `TextStyle`, `TextAlign`, `Superscript`, `Subscript`, `Youtube`, `CustomImage`, `FontFamily`, `Callout`, `CustomCodeBlock`, `Details`, `DetailsSummary`, `CharacterCount`, `TrackedRanges`, `SelectionHighlight`, `MarkdownSource`, `EditorPaste`, `ImageUploadPlaceholder`, and `TabCharacter` (code-block indent/outdent). Collaborative and independent toolbars also mount `SelectionBubbleMenu` (selection-triggered formatting on fine-pointer devices), `SlashCommandMenu` (`/` block insertion), `ImageUploadController` (direct paste/drop image upload with non-persisted placeholders), `ImagePopover` (click-selected image floating bar, drag-to-resize handles, and inline alt text on fine-pointer devices), and `TablePopover` (caret-triggered floating table controls on fine-pointer devices).
+The document editors include: `StarterKit` (with underline; built-in links and code blocks replaced by custom extensions), `CustomLink`, `Typography`, `TableKit` (with column resizing on fine-pointer editable views), `Color`, `TextStyle`, `TextAlign`, `Superscript`, `Subscript`, `Youtube`, `CustomImage`, `FontFamily`, `Callout`, `CustomCodeBlock`, `Details`, `DetailsSummary`, `CharacterCount`, `TrackedRanges`, `SelectionHighlight`, `MarkdownSource`, `EditorPaste`, `ImageUploadPlaceholder`, and `TabCharacter` (code-block indent/outdent). Collaborative and independent toolbars also mount `SelectionBubbleMenu` (selection-triggered formatting on fine-pointer devices), `SlashCommandMenu` (`/` block insertion), `ImageUploadController` (direct paste/drop image upload with non-persisted placeholders), `ImagePopover` (click-selected image floating bar, drag-to-resize handles, and inline alt text / captions on fine-pointer devices), and `TablePopover` (caret-triggered floating table controls on fine-pointer devices).
 
 ## Custom Extensions (`extensions/`)
 
@@ -172,13 +172,14 @@ external links still use a new tab.
 
 ### CustomImage (`image.ts`)
 
-Extends TipTap's `Image` extension with width, float, and alignment attributes. Renders images with computed inline styles for positioning.
+Extends TipTap's `Image` extension with width, float, alignment, and optional caption attributes. Renders uncaptioned images as bare `<img>` elements with inline layout styles and captioned images as semantic `<figure data-type="image" style="..."><img><figcaption>...</figcaption></figure>` blocks so width, alignment, and float apply to the image and caption as one unit.
 
 **Attributes:**
 
 | Attribute | Default | Description |
 |---|---|---|
-| `width` | `"100%"` | Image width as percentage |
+| `caption` | `null` | Optional sanitized plain-text caption (up to 500 characters) |
+| `width` | `"100%"` | Image/figure width as percentage |
 | `float` | `"none"` | CSS float (`left`, `right`, `none`) |
 | `alignment` | `"center"` | Horizontal alignment when not floating |
 
@@ -191,13 +192,15 @@ Extends TipTap's `Image` extension with width, float, and alignment attributes. 
 | `setImageFloat(float)` | Set float direction, resets alignment to center |
 | `setImageAlignment(alignment)` | Set alignment, resets float to none |
 | `setImageAlt(alt)` | Set sanitized alt text (up to 500 characters) |
+| `setImageCaption(caption)` | Set or clear sanitized caption text (up to 500 characters) |
 
-Uses a custom `addNodeView()` that creates an `<img>` element and updates attributes in-place without recreating the DOM node.
+Uses a custom `addNodeView()` that renders an `<img>` when uncaptioned or `<figure data-type="image"><img><figcaption>` when captioned, updating attributes in-place without recreating DOM while the caption presence is unchanged.
 `renderHTML()` exports the same inline layout CSS used by that node view.
-Width, float and alignment are stored through this CSS, which the editor parser
-and Form-content sanitizer preserve; raw layout attributes are not exported.
-Both collaborative documents and independent/Form Document fields use this
-serialization.
+Width, float, alignment, and captioned `<figure>` markup are preserved by the
+editor parser, `document_crdt.py`, Form-content sanitizer, and public-document
+sanitizer (which strips orphan `<figure>`/`<figcaption>` elements if an unowned
+image is rejected); raw layout attributes are not exported. Both collaborative
+documents and independent/Form Document fields use this serialization.
 
 ### FlashRemoteChanges (`remote.ts`)
 

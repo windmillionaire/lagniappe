@@ -572,3 +572,110 @@ def test_sanitize_html_preserves_pre_code_language_class_only():
         '<pre><code class="language-rust">fn main() {}</code></pre>', []
     )
     assert '<code class="language-rust">' in str(public_html)
+
+
+@pytest.mark.unit
+def test_rich_policies_preserve_owned_image_figures_and_strip_orphans():
+    source = "https://private.test/page/image_fig.png?signature=old"
+    rewritten = "https://site.test/pages/public/id/images/image_fig.png"
+    content = (
+        '<figure data-type="image" onclick="bad()" '
+        'style="width: 50%; float: left; position: fixed">'
+        '<img src="https://private.test/page/image_fig.png" alt="Chart" style="width: 80%">'
+        '<figcaption onclick="bad()"><strong>Figure 1:</strong>\nOverview<script>alert(1)</script></figcaption>'
+        '</figure>'
+        '<figure data-type="image" style="width: 40%; margin-left: auto; margin-right: 0">'
+        '<img src="https://private.test/page/image_fig.png">'
+        '<figcaption>   </figcaption>'
+        '</figure>'
+        '<figure data-type="image">'
+        '<img src="https://external.test/tracker.png">'
+        '<figcaption>Rejected caption</figcaption>'
+        '</figure>'
+        '<figcaption>Orphan caption</figcaption>'
+    )
+
+    public_html = file_html.sanitize_public_document_html(content, [(source, rewritten)])
+    assert file_html.sanitize_public_document_html(
+        public_html, [(rewritten, rewritten)]
+    ) == public_html
+    assert "onclick" not in public_html
+    assert "script" not in public_html
+    assert "Rejected caption" not in public_html
+
+    soup = BeautifulSoup(public_html, "html.parser")
+    figures = soup.find_all("figure")
+    assert len(figures) == 1
+    assert figures[0]["data-type"] == "image"
+    declarations = (
+        part.split(":", 1) for part in figures[0]["style"].split(";") if part.strip()
+    )
+    assert {name.strip(): value.strip() for name, value in declarations} == {
+        "width": "50%",
+        "display": "block",
+        "float": "left",
+        "margin": "0 1em 1em 0",
+    }
+    fig_img = figures[0].find("img", recursive=False)
+    assert fig_img is not None
+    assert fig_img["src"] == rewritten
+    assert fig_img["alt"] == "Chart"
+    assert "style" not in fig_img.attrs
+    figcaption = figures[0].find("figcaption", recursive=False)
+    assert figcaption is not None
+    assert figcaption.attrs == {}
+    assert figcaption.find("strong") is None
+    assert figcaption.get_text() == "Figure 1: Overview"
+
+    # Empty caption figure unwrapped to bare <img> retaining canonical layout style.
+    bare_imgs = [img for img in soup.find_all("img") if img.parent.name != "figure"]
+    assert len(bare_imgs) == 1
+    bare_decls = {
+        name.strip(): value.strip()
+        for part in bare_imgs[0]["style"].split(";")
+        if part.strip()
+        for name, value in [part.split(":", 1)]
+    }
+    assert bare_decls["width"] == "40%"
+    assert bare_decls["margin-left"] == "auto"
+    assert len(soup.find_all("figcaption")) == 1
+    assert "Orphan caption" in soup.get_text()
+
+    # Form-content policy also preserves owned captioned figures.
+    owned_form_img = "https://assets.test/form/image_intro_owned.png?signature=current"
+    form_html = file_html.sanitize_form_content_html(
+        '<figure data-type="image" style="width: 75%; margin-left: auto; margin-right: auto">'
+        '<img src="https://assets.test/form/image_intro_owned.png" alt="Field photo">'
+        "<figcaption>Step 2 reference</figcaption></figure>",
+        _image_owner(owned_form_img),
+        "intro",
+    )
+    form_soup = BeautifulSoup(form_html, "html.parser")
+    assert form_soup.find("figure")["data-type"] == "image"
+    assert form_soup.find("img")["src"] == owned_form_img
+    assert form_soup.find("figcaption").get_text() == "Step 2 reference"
+
+    # Markdown rewrite with original_html retains captioned figure wrapper and layout.
+    rewritten_md = file_html.render_markdown(
+        f"Updated intro.\n\n![Chart]({rewritten})",
+        image_sources=[(rewritten, rewritten)],
+        original_html=str(public_html),
+    )
+    md_soup = BeautifulSoup(rewritten_md, "html.parser")
+    md_figure = md_soup.find("figure")
+    assert md_figure is not None
+    md_decls = {
+        name.strip(): value.strip()
+        for part in md_figure["style"].split(";")
+        if part.strip()
+        for name, value in [part.split(":", 1)]
+    }
+    assert md_decls["width"] == "50%"
+    assert md_figure.find("figcaption").get_text() == "Figure 1: Overview"
+
+    # Narrow policy never admits figure/figcaption/img elements.
+    narrow = file_html.sanitize_html(str(public_html))
+    narrow_soup = BeautifulSoup(narrow, "html.parser")
+    assert narrow_soup.find("figure") is None
+    assert narrow_soup.find("figcaption") is None
+    assert narrow_soup.find("img") is None

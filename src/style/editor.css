@@ -18,16 +18,26 @@
 	cursor: pointer;
 }
 
+.ProseMirror[contenteditable="true"] figure[data-type="image"] > figcaption {
+	cursor: pointer;
+}
+
 @media (hover: hover) and (pointer: fine) {
 	.ProseMirror[contenteditable="true"] img.editor-image:hover {
 		outline: 2px solid
 			color-mix(in oklab, var(--color-page-default) 45%, transparent);
 	}
+
+	.ProseMirror[contenteditable="true"]
+		figure[data-type="image"]
+		> figcaption:hover {
+		color: var(--color-base-dark);
+	}
 }
 
-.ProseMirror img.ProseMirror-selectednode {
+.ProseMirror img.ProseMirror-selectednode,
+.ProseMirror figure.ProseMirror-selectednode > img {
 	outline: 2px solid var(--color-page-default);
-	border-radius: 2px;
 }
 
 [data-role="editor"][data-image-drop="true"] {
@@ -287,6 +297,7 @@
 }
 
 .html-content img,
+.html-content figure[data-type="image"],
 .html-content iframe {
 	max-width: 100%;
 }
@@ -294,6 +305,28 @@
 .html-content img {
 	height: auto;
 	margin-bottom: 1rem;
+}
+
+.html-content figure[data-type="image"] {
+	margin-top: 0;
+	margin-bottom: 1rem;
+}
+
+.html-content figure[data-type="image"] > img {
+	display: block;
+	width: 100%;
+	height: auto;
+	margin: 0;
+}
+
+.html-content figure[data-type="image"] > figcaption {
+	margin-top: 0.45rem;
+	font-family: var(--font-sans);
+	font-size: 0.8125rem;
+	line-height: 1.45;
+	color: var(--color-base-medium);
+	text-align: center;
+	overflow-wrap: break-word;
 }
 
 .html-content iframe {

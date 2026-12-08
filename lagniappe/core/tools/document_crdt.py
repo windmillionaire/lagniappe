@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import re
 import secrets
 from collections.abc import Buffer
 from typing import NotRequired, TypedDict, cast
@@ -111,10 +112,47 @@ _BLOCK_CHILD_TAGS = {
     "table",
     "hr",
     "img",
+    "figure",
     "aside",
     "details",
 }
 _CALLOUT_KINDS = {"note", "tip", "warning"}
+
+
+def _image_layout_from_style(value: object) -> tuple[str, str, str]:
+    width = "100%"
+    float_value = "none"
+    alignment = "center"
+    if not isinstance(value, str) or not value.strip():
+        return width, float_value, alignment
+    declarations: dict[str, str] = {}
+    for declaration in value.split(";"):
+        if ":" not in declaration:
+            continue
+        name, raw = declaration.split(":", 1)
+        declarations[name.strip().lower()] = raw.strip().lower()
+    width_match = re.fullmatch(r"(\d{1,3})(?:\.0+)?%", declarations.get("width", ""))
+    if width_match:
+        width = f"{min(100, max(10, int(width_match.group(1))))}%"
+    if declarations.get("float") in {"left", "right"}:
+        float_value = declarations["float"]
+        return width, float_value, "center"
+    margin_left = declarations.get("margin-left")
+    margin_right = declarations.get("margin-right")
+    if margin_left == "auto" and margin_right != "auto":
+        alignment = "right"
+    elif margin_right == "auto" and margin_left != "auto":
+        alignment = "left"
+    return width, float_value, alignment
+
+
+def _bounded_caption_text(node) -> str | None:
+    if node is None:
+        return None
+    raw = node.get_text(" ", strip=True)
+    cleaned = re.sub(r"[\x00-\x1f\x7f]", "", raw)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned[:500] or None
 
 
 def _code_block_language(pre_node) -> str | None:
@@ -275,14 +313,34 @@ def _append_nodes(parent, nodes, marks=None):
             src = node.get("src")
             if not src:
                 continue
+            width, float_value, alignment = _image_layout_from_style(node.get("style"))
             kind = "image"
             attributes = {
                 "src": src,
                 "alt": node.get("alt") or None,
                 "title": node.get("title") or None,
-                "width": "100%",
-                "float": "none",
-                "alignment": "center",
+                "caption": None,
+                "width": width,
+                "float": float_value,
+                "alignment": alignment,
+            }
+        elif tag == "figure":
+            img = node.find("img")
+            src = img.get("src") if img is not None else None
+            if img is None or not src:
+                continue
+            width, float_value, alignment = _image_layout_from_style(
+                node.get("style") or img.get("style")
+            )
+            kind = "image"
+            attributes = {
+                "src": src,
+                "alt": img.get("alt") or None,
+                "title": img.get("title") or None,
+                "caption": _bounded_caption_text(node.find("figcaption")),
+                "width": width,
+                "float": float_value,
+                "alignment": alignment,
             }
         if kind is None:
             raise ValueError(f"Unsupported report document element: {tag}")
@@ -290,7 +348,7 @@ def _append_nodes(parent, nodes, marks=None):
         # persists the numeric heading level and list start used by the editor.
         element = XmlElement(kind, attributes=cast(dict[str, str], attributes))
         parent.children.append(element)
-        if tag == "img":
+        if tag in {"img", "figure"}:
             continue
         if tag == "pre":
             element.children.append(XmlText(node.get_text()))

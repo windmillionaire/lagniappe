@@ -262,6 +262,33 @@ def test_append_preserves_code_block_language_and_markdown_roundtrip():
     assert projection["page_document_markdown"].startswith("```python\n")
 
 
+def test_append_preserves_captioned_image_figure_attributes():
+    from lagniappe.core.tools.ai.page_document import document_edit_projection
+
+    figure_html = (
+        '<figure data-type="image" '
+        'style="width: 60%; display: block; float: right; margin: 0 0 1em 1em">'
+        '<img src="/assets/page-1/image_1" alt="Architecture diagram">'
+        "<figcaption>Figure 1: System layout</figcaption>"
+        "</figure>"
+    )
+    snapshot, _ = crdt.append_fragment(None, figure_html, "captioned-figure")
+    root = crdt.load_document(snapshot)["default"]
+    assert len(root.children) == 1
+    image_node = root.children[0]
+    assert image_node.tag == "image"
+    attrs = dict(image_node.attributes)
+    assert attrs["src"] == "/assets/page-1/image_1"
+    assert attrs["alt"] == "Architecture diagram"
+    assert attrs["caption"] == "Figure 1: System layout"
+    assert attrs["width"] == "60%"
+    assert attrs["float"] == "right"
+    assert attrs["alignment"] == "center"
+
+    projection = document_edit_projection(figure_html, has_snapshot=True)
+    assert projection["page_document_markdown_complete"] is False
+
+
 @pytest.mark.parametrize("list_tag", ["ol", "ul"])
 @pytest.mark.parametrize("source", ["markdown", "saved_html"])
 def test_append_list_paragraphs_do_not_gain_empty_spacer_paragraphs(list_tag, source):
