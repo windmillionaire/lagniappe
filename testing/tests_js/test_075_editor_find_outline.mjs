@@ -199,7 +199,8 @@ test("test_find_replace_matches_across_marks_steps_replaces_and_undoes_atomicall
 		editor.commands.undo();
 		assert.equal(editor.getHTML(), beforeReplaceAll);
 
-		// 8. Escape closes Find & Replace and clears all highlight decorations.
+		// 8. Escape closes Find & Replace, clears highlights, and places a collapsed caret (no Bubble Menu).
+		editor.commands.setTextSelection(1);
 		findInput.dispatchEvent(
 			new window.KeyboardEvent("keydown", {
 				key: "Escape",
@@ -210,6 +211,8 @@ test("test_find_replace_matches_across_marks_steps_replaces_and_undoes_atomicall
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		assert.equal(toolbar.element.dataset.openForm, "false");
 		assert.equal(findBtn?.dataset.active, "false");
+		assert.equal(editor.state.selection.empty, true);
+		assert.equal(toolbar.bubbleMenu?.visible, false);
 		assert.equal(
 			editor.view.dom.querySelectorAll(".editor-find-match").length,
 			0,
@@ -253,6 +256,18 @@ test("test_document_outline_visibility_navigation_and_focus_mode_docking", async
 	await new Promise((resolve) => setTimeout(resolve, 0));
 
 	try {
+		// 0. Trailing utility group orders Outline, Find, and Toggle Focus together at the end.
+		const utilityTitles = Array.from(
+			toolbar.element.querySelectorAll(
+				"[data-role='toolbar-utilities'] > button",
+			),
+		).map((btn) => btn.title);
+		assert.deepEqual(utilityTitles, [
+			"Document Outline",
+			"Find & Replace",
+			"Toggle Focus",
+		]);
+
 		const outlineBtn = toolbar.element.querySelector(
 			"button[data-action='documentOutline']",
 		);
@@ -289,21 +304,47 @@ test("test_document_outline_visibility_navigation_and_focus_mode_docking", async
 			],
 		);
 
-		// 4. Clicking a heading jumps selection, scrolls, and marks it aria-current.
-		let scrolledHeading = null;
-		const h2El = editor.view.dom.querySelector("h2");
-		h2El.scrollIntoView = (opts) => {
-			scrolledHeading = opts;
+		// 4. Clicking a heading scrolls below the sticky toolbar, keeps active state locked, and does NOT move the caret.
+		editor.commands.setTextSelection(3); // Inside "Overview"
+		const caretBeforeJump = editor.state.selection.from;
+		let scrolledTo = null;
+		window.scrollTo = (opts) => {
+			scrolledTo = opts;
 		};
+		toolbar.element.getBoundingClientRect = () => ({
+			top: 64,
+			bottom: 128,
+			height: 64,
+			left: 0,
+			right: 1280,
+			width: 1280,
+			x: 0,
+			y: 64,
+			toJSON() {},
+		});
+		const h2El = editor.view.dom.querySelector("h2");
+		h2El.getBoundingClientRect = () => ({
+			top: 520,
+			bottom: 552,
+			height: 32,
+			left: 0,
+			right: 800,
+			width: 800,
+			x: 0,
+			y: 520,
+			toJSON() {},
+		});
 		items[1].click();
-		assert.ok(scrolledHeading);
+		assert.ok(scrolledTo);
+		// 520 - 128 (toolbar bottom) - 16 (gap) = 376
+		assert.equal(scrolledTo.top, 376);
 		assert.equal(items[1].getAttribute("aria-current"), "true");
 		assert.equal(items[1].dataset.active, "true");
 		assert.equal(items[0].getAttribute("aria-current"), null);
-		assert.equal(
-			editor.state.selection.$from.parent.textContent,
-			"Architecture",
-		);
+		assert.equal(editor.state.selection.from, caretBeforeJump);
+		// Programmatic scroll events while settling must not revert the clicked heading.
+		toolbar.outline._syncActiveFromScroll();
+		assert.equal(items[1].getAttribute("aria-current"), "true");
 
 		// 5. Wide Focus Mode docks the outline into the left gutter and keeps it open on editor clicks.
 		setViewportWidth(1600);

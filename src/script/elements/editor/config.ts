@@ -123,6 +123,9 @@ const TOOLBAR_TOOLS: ToolbarTool[] = [
 	},
 	{ command: "undo", icon: "undo", title: "Undo", shortcut: "Mod+Z" },
 	{ command: "redo", icon: "redo", title: "Redo", shortcut: "Mod+Shift+Z" },
+];
+
+const TOOLBAR_UTILITY_TOOLS: ToolbarTool[] = [
 	{ command: "toggleFocus", icon: "maximize", title: "Toggle Focus" },
 ];
 
@@ -472,5 +475,6 @@ export {
 	IMAGE_GROUPS,
 	TOOLBAR_MENUS,
 	TOOLBAR_TOOLS,
+	TOOLBAR_UTILITY_TOOLS,
 	USER_COLORS,
 };

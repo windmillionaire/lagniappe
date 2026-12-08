@@ -713,13 +713,11 @@ class FindReplace {
 			if (
 				activeMatch &&
 				activeMatch.from >= 0 &&
-				activeMatch.to <= this.editor.state.doc.content.size
+				activeMatch.from <= this.editor.state.doc.content.size
 			) {
-				this.editor
-					.chain()
-					.focus()
-					.setTextSelection({ from: activeMatch.from, to: activeMatch.to })
-					.run();
+				// Place a collapsed caret at the match start so Escape doesn't pop open
+				// the selection bubble menu or risk overwriting the match on typing.
+				this.editor.chain().focus().setTextSelection(activeMatch.from).run();
 			} else {
 				this.editor.commands.focus();
 			}

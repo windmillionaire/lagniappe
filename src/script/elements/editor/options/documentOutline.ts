@@ -24,7 +24,9 @@ export interface OutlineHeading {
 
 const FOCUS_DOCK_MIN_WIDTH = 1440;
 const FOCUS_COLUMN_PX = 1024;
-const SCROLL_ACTIVE_OFFSET_PX = 150;
+const SCROLL_GAP_BELOW_TOOLBAR_PX = 16;
+const SCROLL_ACTIVE_MARGIN_PX = 32;
+const CLICK_LOCK_MS = 650;
 
 const isCoarsePointer = () => {
 	try {
@@ -95,6 +97,8 @@ export class DocumentOutline {
 	declare _headings: OutlineHeading[];
 	declare _signature: string;
 	declare _activePos: number | null;
+	declare _lockedPos: number | null;
+	declare _lockTimer: ReturnType<typeof setTimeout> | null;
 	declare _updateFrame: number | null;
 	declare _scrollFrame: number | null;
 	declare _positionCleanup: (() => void) | null;
@@ -103,6 +107,7 @@ export class DocumentOutline {
 	declare _onSelectionChange: () => void;
 	declare _onResize: () => void;
 	declare _onScroll: () => void;
+	declare _onManualScroll: () => void;
 	declare _onKeydown: (event: KeyboardEvent) => void;
 	declare _onPointerDownDoc: (event: PointerEvent) => void;
 	declare _onFullscreenChange: () => void;
@@ -120,17 +125,23 @@ export class DocumentOutline {
 		this._headings = [];
 		this._signature = "";
 		this._activePos = null;
+		this._lockedPos = null;
+		this._lockTimer = null;
 		this._updateFrame = null;
 		this._scrollFrame = null;
 		this._positionCleanup = null;
 		this._scrollContainer = null;
 
 		this._onEditorChange = () => this._scheduleRefresh();
-		this._onSelectionChange = () => this._syncActiveFromSelection();
+		this._onSelectionChange = () => {
+			this._clearActiveLock();
+			this._syncActiveFromSelection();
+		};
 		this._onResize = () => {
 			if (this.visible) this._position();
 		};
 		this._onScroll = () => this._scheduleScrollSync();
+		this._onManualScroll = () => this._clearActiveLock();
 		this._onKeydown = (event: KeyboardEvent) =>
 			this._handleDocumentKeydown(event);
 		this._onPointerDownDoc = (event: PointerEvent) =>
@@ -226,24 +237,31 @@ export class DocumentOutline {
 		this.editor.on("update", this._onEditorChange);
 		this.editor.on("selectionUpdate", this._onSelectionChange);
 		window.addEventListener("resize", this._onResize, { passive: true });
+		window.addEventListener("wheel", this._onManualScroll, { passive: true });
+		window.addEventListener("touchmove", this._onManualScroll, {
+			passive: true,
+		});
 		document.addEventListener("keydown", this._onKeydown, { capture: true });
 		document.addEventListener("pointerdown", this._onPointerDownDoc, {
 			capture: true,
 		});
 		this._position();
-		this._syncActiveFromSelection();
+		this._syncInitialActive();
 	}
 
 	hide() {
 		if (!this.visible && !this._positionCleanup) return;
 		this.visible = false;
 		this.docked = false;
+		this._clearActiveLock();
 		this._cleanupPositioning();
 		this._detachScrollListener();
 		this._cancelFrames();
 		this.editor.off("update", this._onEditorChange);
 		this.editor.off("selectionUpdate", this._onSelectionChange);
 		window.removeEventListener("resize", this._onResize);
+		window.removeEventListener("wheel", this._onManualScroll);
+		window.removeEventListener("touchmove", this._onManualScroll);
 		document.removeEventListener("keydown", this._onKeydown, { capture: true });
 		document.removeEventListener("pointerdown", this._onPointerDownDoc, {
 			capture: true,
@@ -259,6 +277,50 @@ export class DocumentOutline {
 		return this.trigger.closest<HTMLElement>("[data-fullscreen='true']");
 	}
 
+	_scrollParent(): HTMLElement | Window {
+		const fullscreen = this._fullscreenContainer();
+		if (fullscreen) return fullscreen;
+		let node = this.editor.view?.dom?.parentElement ?? null;
+		while (
+			node &&
+			node !== document.body &&
+			node !== document.documentElement
+		) {
+			const style = globalThis.getComputedStyle?.(node);
+			if (
+				style &&
+				/(auto|scroll)/.test(style.overflowY) &&
+				node.scrollHeight > node.clientHeight + 2
+			) {
+				return node;
+			}
+			node = node.parentElement;
+		}
+		return window;
+	}
+
+	_toolbarBottomOffset() {
+		const rect = this.toolbar.element?.getBoundingClientRect?.();
+		return rect && rect.height > 0 ? Math.max(0, rect.bottom) : 0;
+	}
+
+	_lockActive(pos: number) {
+		this._clearActiveLock();
+		this._lockedPos = pos;
+		this._lockTimer = setTimeout(() => {
+			this._lockTimer = null;
+			this._lockedPos = null;
+		}, CLICK_LOCK_MS);
+	}
+
+	_clearActiveLock() {
+		if (this._lockTimer !== null) {
+			clearTimeout(this._lockTimer);
+			this._lockTimer = null;
+		}
+		this._lockedPos = null;
+	}
+
 	_shouldDock() {
 		const viewportWidth =
 			globalThis.window?.innerWidth || document.documentElement.clientWidth;
@@ -268,7 +330,7 @@ export class DocumentOutline {
 	}
 
 	_attachScrollListener() {
-		const target: HTMLElement | Window = this._fullscreenContainer() || window;
+		const target = this._scrollParent();
 		if (this._scrollContainer === target) return;
 		this._detachScrollListener();
 		this._scrollContainer = target;
@@ -474,20 +536,72 @@ export class DocumentOutline {
 		this._setActivePos(active);
 	}
 
+	_syncInitialActive() {
+		if (!this.visible || this.editor.isDestroyed || this._headings.length === 0)
+			return;
+		const hasLayout = this._headings.some((heading) => {
+			const rect = headingElementAt(
+				this.editor,
+				heading.pos,
+			)?.getBoundingClientRect?.();
+			return Boolean(rect && (rect.height > 0 || rect.top !== 0));
+		});
+		if (hasLayout) {
+			this._syncActiveFromScroll();
+		} else {
+			this._syncActiveFromSelection();
+		}
+	}
+
 	_syncActiveFromScroll() {
 		if (
 			!this.visible ||
 			this.editor.isDestroyed ||
-			this._headings.length === 0
+			this._headings.length === 0 ||
+			this._lockedPos !== null
 		) {
 			return;
 		}
+		const scrollParent = this._scrollParent();
+		const threshold = this._toolbarBottomOffset() + SCROLL_ACTIVE_MARGIN_PX;
+		const isWindow = scrollParent === window;
+		const viewportBottom = isWindow
+			? window.innerHeight || document.documentElement.clientHeight
+			: (scrollParent as HTMLElement).getBoundingClientRect().bottom;
+		const atBottom = isWindow
+			? document.documentElement.scrollHeight > window.innerHeight + 4 &&
+				window.scrollY + window.innerHeight >=
+					document.documentElement.scrollHeight - 4
+			: (scrollParent as HTMLElement).scrollHeight >
+					(scrollParent as HTMLElement).clientHeight + 4 &&
+				(scrollParent as HTMLElement).scrollTop +
+					(scrollParent as HTMLElement).clientHeight >=
+					(scrollParent as HTMLElement).scrollHeight - 4;
+
+		if (atBottom) {
+			let bottomVisible: number | null = null;
+			for (const heading of this._headings) {
+				const rect = headingElementAt(
+					this.editor,
+					heading.pos,
+				)?.getBoundingClientRect?.();
+				if (!rect) continue;
+				if (rect.bottom > threshold && rect.top < viewportBottom) {
+					bottomVisible = heading.pos;
+				}
+			}
+			if (bottomVisible !== null) {
+				this._setActivePos(bottomVisible);
+				return;
+			}
+		}
+
 		let active = this._headings[0].pos;
 		for (const heading of this._headings) {
 			const el = headingElementAt(this.editor, heading.pos);
 			if (!el) continue;
 			const rect = el.getBoundingClientRect();
-			if (rect.top <= SCROLL_ACTIVE_OFFSET_PX) {
+			if (rect.top <= threshold) {
 				active = heading.pos;
 			} else {
 				break;
@@ -498,16 +612,58 @@ export class DocumentOutline {
 
 	jumpTo(pos: number) {
 		if (this._destroyed || this.editor.isDestroyed) return;
-		const docSize = this.editor.state.doc.content.size;
-		const targetPos = Math.min(Math.max(1, pos + 1), docSize);
-		this.editor.chain().focus().setTextSelection(targetPos).run();
-		const headingEl = headingElementAt(this.editor, pos);
-		headingEl?.scrollIntoView?.({
-			block: "start",
-			inline: "nearest",
-			behavior: prefersReducedMotion() ? "auto" : "smooth",
-		});
+		this._lockActive(pos);
 		this._setActivePos(pos);
+
+		const headingEl = headingElementAt(this.editor, pos);
+		if (headingEl) {
+			const behavior: ScrollBehavior = prefersReducedMotion()
+				? "auto"
+				: "smooth";
+			const scrollParent = this._scrollParent();
+			const toolbarBottom = this._toolbarBottomOffset();
+			const headingRect = headingEl.getBoundingClientRect();
+
+			if (scrollParent === window) {
+				const targetTop = Math.max(
+					0,
+					window.scrollY +
+						headingRect.top -
+						toolbarBottom -
+						SCROLL_GAP_BELOW_TOOLBAR_PX,
+				);
+				if (typeof window.scrollTo === "function") {
+					window.scrollTo({ top: targetTop, behavior });
+				} else {
+					headingEl.scrollIntoView?.({
+						block: "start",
+						inline: "nearest",
+						behavior,
+					});
+				}
+			} else {
+				const container = scrollParent as HTMLElement;
+				const containerRect = container.getBoundingClientRect();
+				const offsetBelowToolbar =
+					Math.max(0, toolbarBottom - containerRect.top) +
+					SCROLL_GAP_BELOW_TOOLBAR_PX;
+				const targetTop = Math.max(
+					0,
+					container.scrollTop +
+						(headingRect.top - containerRect.top) -
+						offsetBelowToolbar,
+				);
+				if (typeof container.scrollTo === "function") {
+					container.scrollTo({ top: targetTop, behavior });
+				} else {
+					headingEl.scrollIntoView?.({
+						block: "start",
+						inline: "nearest",
+						behavior,
+					});
+				}
+			}
+		}
 		if (!this.docked && isCoarsePointer()) {
 			this.hide();
 		}

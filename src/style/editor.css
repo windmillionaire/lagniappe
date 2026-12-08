@@ -73,7 +73,7 @@
 .html-content h1,
 .html-content h2,
 .html-content h3 {
-	scroll-margin-top: 6rem;
+	scroll-margin-top: 9.5rem;
 }
 
 .html-content h1 {
@@ -563,6 +563,11 @@ body.editor-focus-mode {
 		padding-bottom: 2rem;
 		box-sizing: border-box;
 		margin: 0 auto;
+		& h1,
+		& h2,
+		& h3 {
+			scroll-margin-top: 5.5rem;
+		}
 	}
 	& > [data-role="editor-word-count"] {
 		max-width: 64rem;

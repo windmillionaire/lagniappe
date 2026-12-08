@@ -11,6 +11,7 @@ import {
 	type EditorDocumentAttributes,
 	TOOLBAR_MENUS,
 	TOOLBAR_TOOLS,
+	TOOLBAR_UTILITY_TOOLS,
 	type ToolbarFormCommand,
 	type ToolbarMenu,
 	type ToolbarOptionCommand,
@@ -664,24 +665,9 @@ export class Toolbar {
 		toolRow.appendChild(menuTools);
 
 		const utilityTools = document.createElement("div");
-		utilityTools.className = "contents";
+		utilityTools.className = "flex items-center gap-1.5 sm:gap-2 lg:ml-auto";
 		utilityTools.dataset.role = "toolbar-utilities";
 		toolRow.appendChild(utilityTools);
-
-		const findButton = document.createElement("button");
-		findButton.type = "button";
-		findButton.title = "Find & Replace";
-		findButton.setAttribute("aria-label", "Find & Replace");
-		findButton.setAttribute("aria-pressed", "false");
-		findButton.dataset.active = "false";
-		findButton.dataset.action = "findReplace";
-		findButton.className = `${STYLES.editor.toolbar.tool} cursor-pointer data-[active=true]:bg-page-bg data-[active=true]:text-page-dark data-[active=true]:outline-page-default`;
-		const findIcon = findButton.appendChild(document.createElement("span"));
-		setIcon(findIcon, "search");
-		findButton.addEventListener("click", () => {
-			void this.toggleForm("findReplace");
-		});
-		this._findButton = findButton;
 
 		const outlineButton = document.createElement("button");
 		outlineButton.type = "button";
@@ -702,7 +688,22 @@ export class Toolbar {
 		});
 		this._outlineButton = outlineButton;
 
-		utilityTools.append(findButton, outlineButton);
+		const findButton = document.createElement("button");
+		findButton.type = "button";
+		findButton.title = "Find & Replace";
+		findButton.setAttribute("aria-label", "Find & Replace");
+		findButton.setAttribute("aria-pressed", "false");
+		findButton.dataset.active = "false";
+		findButton.dataset.action = "findReplace";
+		findButton.className = `${STYLES.editor.toolbar.tool} cursor-pointer data-[active=true]:bg-page-bg data-[active=true]:text-page-dark data-[active=true]:outline-page-default`;
+		const findIcon = findButton.appendChild(document.createElement("span"));
+		setIcon(findIcon, "search");
+		findButton.addEventListener("click", () => {
+			void this.toggleForm("findReplace");
+		});
+		this._findButton = findButton;
+
+		utilityTools.append(outlineButton, findButton);
 		this.element.appendChild(toolRow);
 		if (!this.document.draftOnly) {
 			const status = document.createElement("span");
@@ -717,17 +718,21 @@ export class Toolbar {
 			if (this._saveState !== "idle") this.setSaveState(this._saveState);
 		}
 
-		const [buttons, dropdownButtons] = await Promise.all([
+		const [buttons, dropdownButtons, utilityButtons] = await Promise.all([
 			Promise.all(TOOLBAR_TOOLS.map((tool) => this._createToolbarButton(tool))),
 			Promise.all(
 				Object.entries(TOOLBAR_MENUS).map(([key, menu]) =>
 					this._createToolbarMenu(key, menu),
 				),
 			),
+			Promise.all(
+				TOOLBAR_UTILITY_TOOLS.map((tool) => this._createToolbarButton(tool)),
+			),
 		]);
 		if (this._destroyed) return;
 		primaryTools.append(...buttons.filter((button) => button !== null));
 		menuTools.append(...dropdownButtons.filter((button) => button !== null));
+		utilityTools.append(...utilityButtons.filter((button) => button !== null));
 		void this._editorState();
 	}
 
