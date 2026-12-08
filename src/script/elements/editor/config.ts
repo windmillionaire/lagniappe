@@ -290,9 +290,9 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				icon: "columns",
 				title: "Split Cell",
 			},
-			{ command: "deleteRow", icon: "delete", title: "Delete Row" },
-			{ command: "deleteColumn", icon: "delete", title: "Delete Column" },
-			{ command: "deleteTable", icon: "delete", title: "Delete Table" },
+			{ command: "deleteRow", icon: "minus", title: "Delete Row" },
+			{ command: "deleteColumn", icon: "minus", title: "Delete Column" },
+			{ command: "deleteTable", icon: "trash.inactive", title: "Delete Table" },
 		],
 	},
 	align: {

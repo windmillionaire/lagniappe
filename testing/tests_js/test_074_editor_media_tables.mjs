@@ -414,11 +414,17 @@ test("test_table_popover_resizable_columns_merge_split_and_bubble_menu_coordinat
 		"../../src/script/elements/editor/extensions/tablePopover.ts"
 	);
 
-	// 1. Table dropdown config includes Header Column, Merge Cells, and Split Cell.
-	const tableCommands = TOOLBAR_MENUS.table.items.map((item) => item.command);
-	assert.ok(tableCommands.includes("toggleHeaderColumn"));
-	assert.ok(tableCommands.includes("mergeCells"));
-	assert.ok(tableCommands.includes("splitCell"));
+	// 1. Table dropdown config includes Header Column, Merge Cells, Split Cell, and calm delete icons.
+	const tableItems = new Map(
+		TOOLBAR_MENUS.table.items.map((item) => [item.command, item]),
+	);
+	assert.equal(tableItems.get("toggleHeaderRow")?.icon, "tableHeader");
+	assert.equal(tableItems.get("toggleHeaderColumn")?.icon, "tableHeaderColumn");
+	assert.ok(tableItems.has("mergeCells"));
+	assert.ok(tableItems.has("splitCell"));
+	assert.equal(tableItems.get("deleteRow")?.icon, "minus");
+	assert.equal(tableItems.get("deleteColumn")?.icon, "minus");
+	assert.equal(tableItems.get("deleteTable")?.icon, "trash.inactive");
 
 	const container = document.body.appendChild(document.createElement("div"));
 	const toolbarEl = document.body.appendChild(document.createElement("div"));
@@ -436,7 +442,7 @@ test("test_table_popover_resizable_columns_merge_split_and_bubble_menu_coordinat
 		bottom: 80,
 	});
 
-	// 2. Editable editor registers columnResizing plugin; read-only previewEditor omits it.
+	// 2. Editable desktop editor registers columnResizing; preview and coarse-pointer editors omit it.
 	const hasResizePlugin = (ed) =>
 		ed.state.plugins.some((plugin) =>
 			String(plugin.spec?.key?.key || "").includes("tableColumnResizing"),
@@ -448,6 +454,32 @@ test("test_table_popover_resizable_columns_merge_split_and_bubble_menu_coordinat
 		assert.equal(hasResizePlugin(preview), false);
 	} finally {
 		preview.destroy();
+	}
+
+	const originalMatchMedia = window.matchMedia;
+	const mobileHost = document.body.appendChild(document.createElement("div"));
+	window.matchMedia = (query) => ({
+		matches: query === "(pointer: coarse)",
+		media: query,
+		onchange: null,
+		addListener() {},
+		removeListener() {},
+		addEventListener() {},
+		removeEventListener() {},
+		dispatchEvent() {
+			return false;
+		},
+	});
+	const mobileEditor = independentEditor(
+		mobileHost,
+		"<table><tbody><tr><th>H1</th><th>H2</th></tr><tr><td>A1</td><td>B1</td></tr></tbody></table>",
+	);
+	try {
+		assert.equal(hasResizePlugin(mobileEditor), false);
+		assert.ok(mobileEditor.view.dom.querySelector(".tableWrapper table"));
+	} finally {
+		mobileEditor.destroy();
+		window.matchMedia = originalMatchMedia;
 	}
 
 	const toolbar = {

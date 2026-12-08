@@ -45,6 +45,16 @@ const focusEditorOnSurfacePointerDown = (
 	});
 };
 
+const isCoarsePointer = () => {
+	try {
+		return Boolean(
+			globalThis.window?.matchMedia?.("(pointer: coarse)")?.matches,
+		);
+	} catch {
+		return false;
+	}
+};
+
 const createFormattingExtensions = () => [
 	TaskList,
 	TaskItem.configure({
@@ -62,7 +72,7 @@ const createFormattingExtensions = () => [
 				class: "editor-table",
 			},
 			renderWrapper: true,
-			resizable: true,
+			resizable: !isCoarsePointer(),
 			cellMinWidth: 80,
 			handleWidth: 5,
 			lastColumnResizable: true,

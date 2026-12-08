@@ -16,7 +16,10 @@
 
 .ProseMirror[contenteditable="true"] img.editor-image {
 	cursor: pointer;
-	&:hover {
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.ProseMirror[contenteditable="true"] img.editor-image:hover {
 		outline: 2px solid
 			color-mix(in oklab, var(--color-page-default) 45%, transparent);
 	}
@@ -369,28 +372,36 @@
 	min-width: 5rem;
 }
 
-.ProseMirror .column-resize-handle {
-	position: absolute;
-	top: 0;
-	right: -2px;
-	bottom: 0;
-	width: 3px;
-	background-color: var(--color-page-default);
-	pointer-events: none;
-	z-index: 20;
+@media (hover: hover) and (pointer: fine) {
+	.ProseMirror .column-resize-handle {
+		position: absolute;
+		top: 0;
+		right: -2px;
+		bottom: 0;
+		width: 3px;
+		background-color: var(--color-page-default);
+		pointer-events: none;
+		z-index: 20;
+	}
+
+	.ProseMirror .tableWrapper th:last-child .column-resize-handle,
+	.ProseMirror .tableWrapper td:last-child .column-resize-handle {
+		right: 0;
+	}
+
+	.html-content > .ProseMirror[contenteditable="true"].resize-cursor,
+	.ProseMirror.resize-cursor,
+	.ProseMirror.resize-cursor table,
+	.ProseMirror.resize-cursor th,
+	.ProseMirror.resize-cursor td {
+		cursor: col-resize;
+	}
 }
 
-.ProseMirror .tableWrapper th:last-child .column-resize-handle,
-.ProseMirror .tableWrapper td:last-child .column-resize-handle {
-	right: 0;
-}
-
-.html-content > .ProseMirror[contenteditable="true"].resize-cursor,
-.ProseMirror.resize-cursor,
-.ProseMirror.resize-cursor table,
-.ProseMirror.resize-cursor th,
-.ProseMirror.resize-cursor td {
-	cursor: col-resize;
+@media (pointer: coarse), (hover: none) {
+	.ProseMirror .column-resize-handle {
+		display: none;
+	}
 }
 
 .html-content thead {
