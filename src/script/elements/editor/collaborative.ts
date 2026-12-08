@@ -303,7 +303,7 @@ export class CollaborativeDocument {
 			const activeElement = event.relatedTarget as Element | null;
 			if (
 				activeElement?.closest(
-					"[data-role='toolbar'], [role='listbox'], [data-role='editor-image-popover'], [data-role='editor-table-popover']",
+					"[data-role='toolbar'], [role='listbox'], [data-role='editor-image-popover'], [data-role='editor-table-popover'], [data-role='editor-outline-popover']",
 				)
 			) {
 				return;

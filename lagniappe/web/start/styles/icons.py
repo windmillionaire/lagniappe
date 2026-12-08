@@ -448,6 +448,10 @@ ICONS = {
 		"glyph": "open_in_new",
 		"fill": 1
 	},
+	"outline": {
+		"glyph": "toc",
+		"fill": 1
+	},
 	"overview": {
 		"glyph": "collections_bookmark",
 		"fill": 1

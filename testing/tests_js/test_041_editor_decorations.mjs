@@ -4,7 +4,10 @@ import { getSchema } from "@tiptap/core";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { StarterKit } from "@tiptap/starter-kit";
 import { SelectionHighlight } from "../../src/script/elements/editor/extensions/highlight.ts";
-import { FlashRemoteChanges } from "../../src/script/elements/editor/extensions/remote.ts";
+import {
+	FLASH_FADE_DURATION_MS,
+	FlashRemoteChanges,
+} from "../../src/script/elements/editor/extensions/remote.ts";
 import {
 	setTrackedRangeInTransaction,
 	TrackedRanges,
@@ -270,7 +273,7 @@ test("test_remote_change_flash_decorations_map_and_expire", (t) => {
 	assert.equal(flash.attrs["data-editor-author"], "Ada");
 	assert.match(flash.attrs["data-decoration-id"], /^flash-/);
 	assert.equal(scheduled.size, 1);
-	assert.equal([...scheduled.values()][0].delay, 1050);
+	assert.equal([...scheduled.values()][0].delay, FLASH_FADE_DURATION_MS + 50);
 
 	[...scheduled.values()][0].callback();
 	assert.equal(storage.flashes.length, 0);

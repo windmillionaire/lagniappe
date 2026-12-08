@@ -210,6 +210,8 @@ const FEATURE_CHUNK_MODULES = {
 		"elements/editor/options/addLink.mjs",
 		"elements/editor/options/addImage.mjs",
 		"elements/editor/options/addYouTube.mjs",
+		"elements/editor/options/findReplace.mjs",
+		"elements/editor/options/documentOutline.mjs",
 	],
 	"ui-controls": [
 		"elements/primitives.mjs",

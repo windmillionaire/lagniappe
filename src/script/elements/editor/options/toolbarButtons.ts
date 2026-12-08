@@ -125,6 +125,9 @@ class ToggleFocusButton extends ToolbarButton {
 		}
 		document.body.classList.toggle("editor-focus-mode", active);
 		this._addButtonIcon(active ? "minimize" : "maximize");
+		this.toolbar.element.dispatchEvent(
+			new CustomEvent("editor-fullscreen-change", { detail: { active } }),
+		);
 		if (active) {
 			document.addEventListener("keydown", this._onKeydown);
 		} else {
@@ -139,7 +142,7 @@ class ToggleFocusButton extends ToolbarButton {
 		if (
 			this.toolbar.element.dataset.openForm !== "false" ||
 			document.querySelector(
-				"[role='listbox'][data-visible='true'], [data-role='editor-link-popover']:popover-open, [data-role='editor-bubble-menu']:popover-open, [data-role='editor-image-popover']:popover-open, [data-role='editor-table-popover']:popover-open, dialog[open]",
+				"[role='listbox'][data-visible='true'], [data-role='editor-link-popover']:popover-open, [data-role='editor-bubble-menu']:popover-open, [data-role='editor-image-popover']:popover-open, [data-role='editor-table-popover']:popover-open, [data-role='editor-outline-popover']:not([data-docked='true']):popover-open, dialog[open]",
 			)
 		) {
 			return;

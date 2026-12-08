@@ -195,7 +195,7 @@ serialization.
 
 ### FlashRemoteChanges (`remote.ts`)
 
-A ProseMirror plugin that briefly highlights text inserted by remote collaborators. When a Yjs update arrives with `y-sync$` metadata, the plugin diffs the old and new document text, finds changed regions, and adds inline decorations with the remote user's color. Decorations are removed after 1 second.
+A ProseMirror plugin that briefly highlights text inserted by remote collaborators. When a Yjs update arrives with `y-sync$` metadata, the plugin diffs the old and new document text, finds changed regions, and adds inline decorations with the remote user's color over a translucent highlight wash. Decorations gently fade in, hold briefly, and dissolve back to normal text over 2.2 seconds (`FLASH_FADE_DURATION_MS = 2200`, respecting `prefers-reduced-motion`) before removal.
 
 **How the diff works:**
 
@@ -281,7 +281,7 @@ or modal owners.
 4. Creates a `UserManager` (for collaborative mode)
 5. Binds delegated submit handler, editor click/key listeners, and document capture-click dismissal for toolbar forms
 
-`Ctrl-K` / `Cmd-K` opens the link form while focus is inside the editor. Clicking or tapping outside the toolbar closes non-persistent forms (`addLink`, `addImage`, `addYouTube`, `generateText`, `pinVersion`); the toolbar checks `Core.isDragging` before closing so drag-selection does not immediately dismiss the form. Forms that stay open alongside editor interaction (`setColor`, `setFontFamily`, `setImage`) opt out via `usedWithEditor = true`.
+`Ctrl-K` / `Cmd-K` opens the link form while focus is inside the editor, and `Ctrl-F` / `Cmd-F` (or `Ctrl-H` / `Cmd-Alt-F`) opens the lazy-loaded in-editor Find & Replace bar. Clicking or tapping outside the toolbar closes non-persistent forms (`addLink`, `addImage`, `addYouTube`, `generateText`, `pinVersion`); the toolbar checks `Core.isDragging` before closing so drag-selection does not immediately dismiss the form. Forms that stay open alongside editor interaction (`setColor`, `setFontFamily`, `setImage`, `findReplace`) opt out via `usedWithEditor = true`. Trailing toolbar utility buttons (`[data-role="toolbar-utilities"]`) expose Find & Replace and Document Outline (`options/documentOutline.ts`, auto-hidden when a document has no headings, anchored as a popover in normal mode and docked in the left gutter during wide Focus Mode); both modules live in the lazy `editor-dialogs` chunk.
 
 The live save indicator (`[data-role="save-status"]`) renders as a floating text-only translucent badge anchored just below the bottom-right corner of the sticky toolbar (`pointer-events: none`), keeping toolbar wrapping completely independent of save state across desktop, split-layout, mobile, and fullscreen focus viewports. It stays hidden while reading (`idle`) or actively typing (`dirty`), shows `Saving…` during sync, displays `Saved` briefly before hiding automatically, and shows a calm `Queued` badge when changes are queued locally for sync later (`offline`/`error`).
 
@@ -304,6 +304,7 @@ Both `generateText` (simplified to a prompt with inline **Append** / **Inline** 
 | `addImage` | Image upload/URL for inserting images |
 | `addYouTube` | YouTube URL input |
 | `generateText` | AI text generation prompt |
+| `findReplace` | In-editor Find & Replace bar (`Cmd/Ctrl+F`, `Cmd/Ctrl+H`) |
 
 ### State Tracking
 

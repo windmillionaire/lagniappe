@@ -49,4 +49,5 @@ export const FORM_REGISTRY = {
 	addImage: () => import("./addImage.ts"),
 	addYouTube: () => import("./addYouTube.ts"),
 	generateText: () => import("./generateText.ts"),
+	findReplace: () => import("./findReplace.ts"),
 };

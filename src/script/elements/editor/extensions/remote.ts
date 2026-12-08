@@ -20,7 +20,7 @@ declare module "@tiptap/core" {
 	}
 }
 
-const FLASH_FADE_DURATION_MS = 1000;
+export const FLASH_FADE_DURATION_MS = 2200;
 
 const buildTextPosMap = (doc: ProseMirrorNode) => {
 	const map: number[] = [];

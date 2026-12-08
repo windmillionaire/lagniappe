@@ -23,6 +23,7 @@ import { ImagePopover } from "./extensions/imagePopover.ts";
 import { ImageUploadController } from "./extensions/imageUpload.ts";
 import { SlashCommandMenu } from "./extensions/slashCommands.ts";
 import { TablePopover } from "./extensions/tablePopover.ts";
+import type { DocumentOutline } from "./options/documentOutline.ts";
 import { MarkdownPastePrompt } from "./options/markdownPaste.ts";
 import { FORM_REGISTRY, OPTION_REGISTRY } from "./options/registry.ts";
 import { UserManager } from "./users.ts";
@@ -79,6 +80,7 @@ interface ToolbarForm {
 		submitter: HTMLButtonElement | HTMLInputElement | null,
 	): void | Promise<void>;
 	focus?(): void;
+	openWithMode?(showReplace: boolean): void;
 	reset?(): void;
 	destroy?(): void;
 	captureSelection?(): void;
@@ -153,6 +155,20 @@ const isCoarsePointer = () => {
 	}
 };
 
+const hasDocumentHeadings = (doc: Editor["state"]["doc"] | undefined) => {
+	if (typeof doc?.descendants !== "function") return false;
+	let found = false;
+	doc.descendants((node) => {
+		if (found) return false;
+		if (node.type.name === "heading" && node.textContent.trim()) {
+			found = true;
+			return false;
+		}
+		return true;
+	});
+	return found;
+};
+
 export const SAVED_HIDE_DELAY_MS = 2500;
 
 export class Toolbar {
@@ -196,6 +212,10 @@ export class Toolbar {
 	declare imageUpload: ImageUploadController | null;
 	declare imagePopover: ImagePopover | null;
 	declare tablePopover: TablePopover | null;
+	declare outline: DocumentOutline | null;
+	declare _outlinePromise: Promise<DocumentOutline | null> | null;
+	declare _findButton: HTMLButtonElement | null;
+	declare _outlineButton: HTMLButtonElement | null;
 	declare saveStatus: HTMLSpanElement | null;
 	declare _saveState: DocumentSaveState;
 	declare _saveHideTimer: ReturnType<typeof setTimeout> | null;
@@ -228,6 +248,10 @@ export class Toolbar {
 		this.imageUpload = null;
 		this.imagePopover = null;
 		this.tablePopover = null;
+		this.outline = null;
+		this._outlinePromise = null;
+		this._findButton = null;
+		this._outlineButton = null;
 		this.saveStatus = null;
 		this._saveState = "idle";
 		this._saveHideTimer = null;
@@ -298,7 +322,7 @@ export class Toolbar {
 		if (
 			this.element.contains(target) ||
 			target.closest(
-				"[role='listbox'], [role='menu'], [role='dialog'], [data-role='editor-image-popover'], [data-role='editor-image-handles'], [data-role='editor-table-popover'], dialog, #modal",
+				"[role='listbox'], [role='menu'], [role='dialog'], [data-role='editor-image-popover'], [data-role='editor-image-handles'], [data-role='editor-table-popover'], [data-role='editor-outline-popover'], dialog, #modal",
 			)
 		) {
 			return;
@@ -323,14 +347,54 @@ export class Toolbar {
 	}
 
 	async _editorKeydown(event: KeyboardEvent) {
-		if (
-			(event.ctrlKey || event.metaKey) &&
-			!event.altKey &&
-			event.key.toLowerCase() === "k"
-		) {
+		if (!(event.ctrlKey || event.metaKey)) return;
+		const key = event.key.toLowerCase();
+		if (!event.altKey && !event.shiftKey && key === "k") {
 			event.preventDefault();
 			event.stopPropagation();
 			await this.openForm("addLink");
+		} else if (!event.altKey && !event.shiftKey && key === "f") {
+			event.preventDefault();
+			event.stopPropagation();
+			await this.openFindReplace(false);
+		} else if (key === "h" || (event.altKey && key === "f")) {
+			event.preventDefault();
+			event.stopPropagation();
+			await this.openFindReplace(true);
+		}
+	}
+
+	async openFindReplace(showReplace: boolean) {
+		await this.openForm("findReplace");
+		if (this._destroyed) return;
+		const form = this.forms.findReplace;
+		if (this.element.dataset.openForm === "findReplace" && form?.active) {
+			form.openWithMode?.(showReplace);
+		}
+	}
+
+	async toggleOutline() {
+		if (this._destroyed || !this._outlineButton) return;
+		if (this.outline) {
+			this.outline.toggle();
+			return;
+		}
+		if (!this._outlinePromise) {
+			const trigger = this._outlineButton;
+			this._outlinePromise = import("./options/documentOutline.ts")
+				.then(({ DocumentOutline }) => {
+					if (this._destroyed) return null;
+					const outline = new DocumentOutline(this, trigger).init();
+					this.outline = outline;
+					return outline;
+				})
+				.finally(() => {
+					this._outlinePromise = null;
+				});
+		}
+		const outline = await this._outlinePromise;
+		if (!this._destroyed && outline) {
+			outline.show();
 		}
 	}
 
@@ -428,6 +492,22 @@ export class Toolbar {
 		}
 
 		this._syncMenuTriggers(activeOptions, style);
+		this._syncOutlineVisibility();
+	}
+
+	_syncOutlineVisibility() {
+		if (!this._outlineButton || this.editor.isDestroyed) return;
+		const visible =
+			Boolean(this.outline?.visible) ||
+			hasDocumentHeadings(this.editor.state.doc);
+		this._outlineButton.hidden = !visible;
+	}
+
+	_syncFindButton() {
+		if (!this._findButton) return;
+		const active = this.element.dataset.openForm === "findReplace";
+		this._findButton.dataset.active = active ? "true" : "false";
+		this._findButton.setAttribute("aria-pressed", active ? "true" : "false");
 	}
 
 	_syncMenuTriggers(
@@ -582,6 +662,47 @@ export class Toolbar {
 		menuTools.className = "contents";
 		menuTools.dataset.role = "toolbar-menus";
 		toolRow.appendChild(menuTools);
+
+		const utilityTools = document.createElement("div");
+		utilityTools.className = "contents";
+		utilityTools.dataset.role = "toolbar-utilities";
+		toolRow.appendChild(utilityTools);
+
+		const findButton = document.createElement("button");
+		findButton.type = "button";
+		findButton.title = "Find & Replace";
+		findButton.setAttribute("aria-label", "Find & Replace");
+		findButton.setAttribute("aria-pressed", "false");
+		findButton.dataset.active = "false";
+		findButton.dataset.action = "findReplace";
+		findButton.className = `${STYLES.editor.toolbar.tool} cursor-pointer data-[active=true]:bg-page-bg data-[active=true]:text-page-dark data-[active=true]:outline-page-default`;
+		const findIcon = findButton.appendChild(document.createElement("span"));
+		setIcon(findIcon, "search");
+		findButton.addEventListener("click", () => {
+			void this.toggleForm("findReplace");
+		});
+		this._findButton = findButton;
+
+		const outlineButton = document.createElement("button");
+		outlineButton.type = "button";
+		outlineButton.title = "Document Outline";
+		outlineButton.setAttribute("aria-label", "Document Outline");
+		outlineButton.setAttribute("aria-expanded", "false");
+		outlineButton.setAttribute("aria-pressed", "false");
+		outlineButton.dataset.active = "false";
+		outlineButton.dataset.action = "documentOutline";
+		outlineButton.hidden = true;
+		outlineButton.className = `${STYLES.editor.toolbar.tool} cursor-pointer data-[active=true]:bg-page-bg data-[active=true]:text-page-dark data-[active=true]:outline-page-default`;
+		const outlineIcon = outlineButton.appendChild(
+			document.createElement("span"),
+		);
+		setIcon(outlineIcon, "outline");
+		outlineButton.addEventListener("click", () => {
+			void this.toggleOutline();
+		});
+		this._outlineButton = outlineButton;
+
+		utilityTools.append(findButton, outlineButton);
 		this.element.appendChild(toolRow);
 		if (!this.document.draftOnly) {
 			const status = document.createElement("span");
@@ -740,6 +861,9 @@ export class Toolbar {
 					this.slashCommands?.hide();
 					this.imagePopover?.hide();
 					this.tablePopover?.hide();
+					if (this.outline?.visible && !this.outline.docked) {
+						this.outline.hide();
+					}
 					for (const [otherCmd, otherForm] of Object.entries(this.forms)) {
 						if (otherCmd === command || !otherForm?.active) continue;
 						otherForm.active = false;
@@ -751,6 +875,7 @@ export class Toolbar {
 				loaded.active = nextActive;
 				nextActive ? toggle?.enable?.() : toggle?.disable?.();
 				if (!nextActive && loaded.reset) loaded.reset();
+				this._syncFindButton();
 			},
 			{ label: `editor:toggle-${command}` },
 		);
@@ -782,6 +907,11 @@ export class Toolbar {
 		this.imageUpload?.destroy();
 		this.imagePopover?.destroy();
 		this.tablePopover?.destroy();
+		this.outline?.destroy();
+		this.outline = null;
+		this._outlinePromise = null;
+		this._findButton = null;
+		this._outlineButton = null;
 		for (const dropdown of this._dropdowns ?? []) {
 			dropdown.destroy();
 		}
