@@ -22,22 +22,46 @@ declare module "@tiptap/core" {
 
 export const FLASH_FADE_DURATION_MS = 2200;
 
-const buildTextPosMap = (doc: ProseMirrorNode) => {
-	const map: number[] = [];
-	let currentTextPos = 0;
+const extractDocText = (doc: ProseMirrorNode) => {
+	let text = "";
+	const posMap: number[] = [];
+	let firstBlock = true;
 
 	doc.descendants((node, pos) => {
 		if (node.isText && node.text) {
-			for (let i = 0; i < node.text.length; i++) {
-				map[currentTextPos++] = pos + i;
+			for (let i = 0; i < node.text.length; i += 1) {
+				text += node.text[i];
+				posMap.push(pos + i);
 			}
-		} else if (node.isBlock && currentTextPos > 0) {
-			// Account for newline in textBetween for block boundaries.
-			map[currentTextPos++] = pos;
+			return false;
 		}
+		if (node.isBlock && node.isTextblock) {
+			if (firstBlock) {
+				firstBlock = false;
+			} else {
+				text += "\n";
+				posMap.push(pos);
+			}
+			return true;
+		}
+		if (node.isLeaf) {
+			if (node.isBlock) {
+				if (firstBlock) {
+					firstBlock = false;
+				} else {
+					text += "\n";
+					posMap.push(pos);
+				}
+			}
+			// Keep a 1:1 sentinel for non-text leaf nodes (images, hard breaks, mentions, hrs).
+			text += "\ufffc";
+			posMap.push(pos);
+			return false;
+		}
+		return true;
 	});
 
-	return map;
+	return { text, posMap };
 };
 
 const mapFlashes = (flashes: RemoteFlash[], transaction: Transaction) => {
@@ -57,12 +81,7 @@ const remoteTransactionFlashes = (
 ) => {
 	const flashes: RemoteFlash[] = [];
 	let docBeforeStep = transaction.before;
-	let prevText = docBeforeStep.textBetween(
-		0,
-		docBeforeStep.content.size,
-		"\n",
-		"\n",
-	);
+	let prevText = extractDocText(docBeforeStep).text;
 
 	for (let i = 0; i < transaction.steps.length; i++) {
 		const step = transaction.steps[i];
@@ -75,12 +94,8 @@ const remoteTransactionFlashes = (
 			continue;
 		}
 
-		const newText = docAfterStep.textBetween(
-			0,
-			docAfterStep.content.size,
-			"\n",
-			"\n",
-		);
+		const { text: newText, posMap: stepTextPosMap } =
+			extractDocText(docAfterStep);
 
 		if (prevText === newText) {
 			docBeforeStep = docAfterStep;
@@ -114,7 +129,6 @@ const remoteTransactionFlashes = (
 
 		if (changeEndText > changeStartText) {
 			const afterMap = transaction.mapping.slice(i + 1);
-			const stepTextPosMap = buildTextPosMap(docAfterStep);
 			const changeStart = stepTextPosMap[changeStartText] ?? 0;
 			const finalTextPos = stepTextPosMap[changeEndText - 1];
 			const changeEnd =

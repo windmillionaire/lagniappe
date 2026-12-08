@@ -351,3 +351,124 @@ test("test_remote_change_flash_decorations_map_and_expire", (t) => {
 	assert.equal(scheduled.size, 0);
 	assert.equal(storage.timeouts.size, 0);
 });
+
+test("test_remote_change_flash_positions_stay_exact_after_wrapper_blocks_and_leaf_nodes", () => {
+	const schema = getSchema([StarterKit]);
+	const originalSetTimeout = globalThis.setTimeout;
+	const originalClearTimeout = globalThis.clearTimeout;
+	globalThis.setTimeout = () => 1;
+	globalThis.clearTimeout = () => {};
+
+	const runCase = (content, editFn) => {
+		const storage = FlashRemoteChanges.config.addStorage();
+		storage.color = "rgb(1, 2, 3)";
+		storage.author = "Ada";
+		const context = { storage };
+		const decorationSpec =
+			FlashRemoteChanges.config.addDecorations.call(context);
+		const editor = {
+			isDestroyed: false,
+			commands: { updateDecorations: () => true },
+		};
+		const doc = schema.nodeFromJSON({ type: "doc", content });
+		const state = EditorState.create({ schema, doc });
+		const tr = editFn(state).setMeta("y-sync$", { remote: true });
+		const nextState = state.apply(tr);
+		FlashRemoteChanges.config.onTransaction.call(context, {
+			editor,
+			transaction: tr,
+			appendedTransactions: [],
+		});
+		const highlighted = decorationSpec
+			.create()
+			.map(({ from, to }) => nextState.doc.textBetween(from, to));
+		FlashRemoteChanges.config.onDestroy.call(context);
+		return highlighted;
+	};
+
+	try {
+		// 1. Wrapper blocks (blockquote + bulletList) before the edited paragraph.
+		const afterWrappers = runCase(
+			[
+				{
+					type: "blockquote",
+					content: [
+						{ type: "paragraph", content: [{ type: "text", text: "quote" }] },
+					],
+				},
+				{
+					type: "bulletList",
+					content: [
+						{
+							type: "listItem",
+							content: [
+								{
+									type: "paragraph",
+									content: [{ type: "text", text: "item" }],
+								},
+							],
+						},
+					],
+				},
+				{ type: "paragraph", content: [{ type: "text", text: "dog" }] },
+			],
+			(state) => {
+				let dogPos = -1;
+				state.doc.descendants((node, pos) => {
+					if (node.isText && node.text === "dog") dogPos = pos;
+				});
+				// Simulate Yjs replacing selected "og" with "ogts" (delete then insert).
+				return state.tr
+					.delete(dogPos + 1, dogPos + 3)
+					.insertText("ogts", dogPos + 1);
+			},
+		);
+		assert.deepEqual(afterWrappers, ["ogts"]);
+
+		// 2. Leading empty paragraph before edited text.
+		const afterEmpty = runCase(
+			[
+				{ type: "paragraph" },
+				{ type: "paragraph", content: [{ type: "text", text: "dog" }] },
+			],
+			(state) => {
+				let dogPos = -1;
+				state.doc.descendants((node, pos) => {
+					if (node.isText && node.text === "dog") dogPos = pos;
+				});
+				return state.tr
+					.delete(dogPos + 1, dogPos + 3)
+					.insertText("ogts", dogPos + 1);
+			},
+		);
+		assert.deepEqual(afterEmpty, ["ogts"]);
+
+		// 3. Block leaf (horizontalRule) and inline leaf (hardBreak) before edited text.
+		const afterLeaves = runCase(
+			[
+				{ type: "horizontalRule" },
+				{
+					type: "paragraph",
+					content: [
+						{ type: "text", text: "hi" },
+						{ type: "hardBreak" },
+						{ type: "text", text: "dog" },
+					],
+				},
+			],
+			(state) => {
+				let dogPos = -1;
+				state.doc.descendants((node, pos) => {
+					if (node.isText && node.text === "dog") dogPos = pos;
+				});
+				return state.tr
+					.delete(dogPos + 1, dogPos + 3)
+					.insertText("ogts", dogPos + 1);
+			},
+		);
+		assert.deepEqual(afterLeaves, ["ogts"]);
+	} finally {
+		globalThis.setTimeout = originalSetTimeout;
+		globalThis.clearTimeout = originalClearTimeout;
+	}
+});
