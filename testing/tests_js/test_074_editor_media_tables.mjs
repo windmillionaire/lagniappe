@@ -218,7 +218,110 @@ test("test_direct_image_paste_drop_placeholder_and_rich_paste_guard", async (t) 
 		assert.ok(editor.view.dom.querySelector('img[src="blob:draft/img-1"]'));
 		assert.equal(postedForms.length, 3);
 
-		// 7. Public-limited users cannot upload via paste/drop.
+		// 7. Real DOM paste event ("Copy Image" with full <html><body><img> and URL in text/plain)
+		// intercepts BEFORE ProseMirror's default HTML parser and uploads with preserved alt text.
+		delete toolbar.document.addDraftImage;
+		directUploadShouldFail = false;
+		postResponse = { ok: true, src: "/assets/page-1/images/copied-dog.png" };
+		const copyImageEvent = new window.Event("paste", {
+			bubbles: true,
+			cancelable: true,
+		});
+		Object.defineProperty(copyImageEvent, "clipboardData", {
+			value: {
+				files: [png],
+				items: [],
+				getData: (type) => {
+					if (type === "text/html") {
+						return '<html><body><!--StartFragment--><img src="https://external.example/dog.jpg" alt="The 50 Most Popular Dog Breeds in the U.S."/><!--EndFragment--></body></html>';
+					}
+					if (type === "text/plain") {
+						return "https://external.example/dog.jpg";
+					}
+					return "";
+				},
+			},
+		});
+		editor.view.dom.dispatchEvent(copyImageEvent);
+		assert.equal(copyImageEvent.defaultPrevented, true);
+		await new Promise((resolve) => setTimeout(resolve, 25));
+		assert.equal(
+			editor.view.dom.querySelector(
+				'img[src="https://external.example/dog.jpg"]',
+			),
+			null,
+			"ProseMirror must not insert the raw external img URL when pasting a copied image",
+		);
+		const copiedImg = editor.view.dom.querySelector(
+			'img[src="/assets/page-1/images/copied-dog.png"]',
+		);
+		assert.ok(copiedImg, "Copied web image should upload and insert owned URL");
+		assert.equal(
+			copiedImg.getAttribute("alt"),
+			"The 50 Most Popular Dog Breeds in the U.S.",
+		);
+
+		// 8. Real DOM drop event with a data:image/png;base64 thumbnail decodes and uploads cleanly.
+		postResponse = { ok: true, src: "/assets/page-1/images/dropped-data.png" };
+		editor.view.posAtCoords = () => ({ pos: 1, inside: -1 });
+		const dataDropEvent = new window.Event("drop", {
+			bubbles: true,
+			cancelable: true,
+		});
+		Object.defineProperty(dataDropEvent, "dataTransfer", {
+			value: {
+				files: [],
+				items: [],
+				types: ["text/html"],
+				getData: (type) =>
+					type === "text/html"
+						? '<a href="https://example.test"><img src="data:image/png;base64,iVBORw0KGgo=" alt="Data thumb"/></a>'
+						: "",
+			},
+		});
+		editor.view.dom.dispatchEvent(dataDropEvent);
+		assert.equal(dataDropEvent.defaultPrevented, true);
+		await new Promise((resolve) => setTimeout(resolve, 25));
+		const dataImg = editor.view.dom.querySelector(
+			'img[src="/assets/page-1/images/dropped-data.png"]',
+		);
+		assert.ok(dataImg, "Dropped data:image thumbnail should decode and upload");
+		assert.equal(dataImg.getAttribute("alt"), "Data thumb");
+
+		// 9. Real DOM drop of a third-party external <img> (no file bytes) is blocked from inserting
+		// a CSP-broken image and surfaces a helpful notice.
+		const externalDropEvent = new window.Event("drop", {
+			bubbles: true,
+			cancelable: true,
+		});
+		Object.defineProperty(externalDropEvent, "dataTransfer", {
+			value: {
+				files: [],
+				items: [],
+				types: ["text/html", "text/uri-list"],
+				getData: (type) =>
+					type === "text/html"
+						? '<img src="https://external.example/labrador.jpg" alt="Image of Labrador"/>'
+						: "",
+			},
+		});
+		editor.view.dom.dispatchEvent(externalDropEvent);
+		assert.equal(externalDropEvent.defaultPrevented, true);
+		assert.equal(
+			editor.view.dom.querySelector(
+				'img[src="https://external.example/labrador.jpg"]',
+			),
+			null,
+			"External third-party img drop must not insert a CSP-broken URL",
+		);
+		const externalAlert = toolbarEl.querySelector(
+			"[data-role='image-upload-error']",
+		);
+		assert.ok(externalAlert);
+		assert.equal(externalAlert.hidden, false);
+		assert.match(externalAlert.textContent || "", /Copy Image/i);
+
+		// 10. Public-limited users cannot upload via paste/drop.
 		toolbar.publicLimited = true;
 		assert.equal(await controller.uploadFile(png, 1), null);
 	} finally {
