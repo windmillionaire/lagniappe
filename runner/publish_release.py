@@ -49,7 +49,7 @@ def verified_version(
     if not isinstance(statuses, list):
         raise ValueError("Expected GitHub commit statuses for the release head.")
     attestations = [
-        s for s in statuses if s["context"] == "Source quality and traceability"
+        s for s in statuses if s["context"] == "Release validation"
     ]
     # The individual statuses endpoint includes the issuer and puts the newest first.
     if not attestations or attestations[0]["state"] != "success":

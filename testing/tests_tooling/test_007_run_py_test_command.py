@@ -2371,7 +2371,7 @@ def test_main_release_workflow_contract():
     assert workflow["jobs"]["execute"]["permissions"] == {
         "id-token": "write"
     }
-    assert workflow["jobs"]["quality"]["name"] == "Source quality and traceability"
+    assert workflow["jobs"]["quality"]["name"] == "Release validation"
     assert workflow["jobs"]["attest"]["permissions"] == {"statuses": "write"}
     assert workflow["jobs"]["attest"]["needs"] == [
         "request",

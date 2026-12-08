@@ -185,8 +185,8 @@ the protected job executes the complete hosted suite on that candidate and
 verifies its Cloud Storage manifest against the candidate commit and frontend
 build ID. The unprivileged quality job then verifies that the pull request head
 still matches, runs both type checks, Ruff, Biome, all three contract checks,
-and the release tree check. The attestation job posts **Source quality and
-traceability** directly on the candidate commit without pushing bot commits to
+and the release tree check. The attestation job posts **Release validation**
+directly on the candidate commit without pushing bot commits to
 the branch. Manual diagnostic runs (`-f mode=manual`) cannot publish this
 status.
 
@@ -297,7 +297,7 @@ Verify these only when repository settings or release automation change:
 - `main` is the default branch.
 - Only squash merging is enabled; auto-merge and automatic head-branch deletion
   are enabled.
-- `main` requires a pull request, the **Source quality and traceability** status,
+- `main` requires a pull request, the **Release validation** status,
   an up-to-date branch, and linear history; force pushes and deletion are
   blocked.
 - `next/*` and `hotfix/*` have no rulesets.

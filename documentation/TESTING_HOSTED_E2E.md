@@ -342,8 +342,8 @@ The workflow runs one linear pipeline on the exact `candidate_sha`:
    verifies ancestry and that the hosted `build_id` matches the committed
    frontend release bundle, and runs Ruff, Biome, both Python type checks, the
    template, style, and mutation contracts, and `release-check`.
-4. **Attest (`attest`):** Publishes the required **Source quality and
-   traceability** commit status directly on `candidate_sha`.
+4. **Attest (`attest`):** Publishes the required **Release validation**
+   commit status directly on `candidate_sha`.
 
 Only the execution job enters the protected environment and can mint the GCP
 identity. Manual/local results remain diagnostic and cannot publish or replace

@@ -1521,7 +1521,7 @@ def test_hosted_workflow_runs_single_linear_release_pipeline():
     assert "needs.request.outputs.execute == 'true'" in execute["if"]
     assert execute["environment"] == "hosted-e2e"
     assert "environment" not in quality
-    assert quality["name"] == "Source quality and traceability"
+    assert quality["name"] == "Release validation"
     assert quality["needs"] == ["request", "execute"]
     assert "needs.request.outputs.release_pr == 'true'" in quality["if"]
     assert "needs.execute.result == 'success'" in quality["if"]
