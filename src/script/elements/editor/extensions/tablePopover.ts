@@ -187,7 +187,6 @@ const TABLE_BAR_GROUPS: TableBarAction[][] = [
 		},
 		{
 			id: "deleteTable",
-			icon: "delete",
 			label: "Delete table",
 			danger: true,
 			run: (editor) => {
@@ -292,17 +291,33 @@ export class TablePopover {
 		button.setAttribute("aria-label", action.label);
 		button.title = action.label;
 
-		if (action.icon) {
-			button.className = `grid min-h-7 min-w-7 cursor-pointer place-items-center rounded-sm hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-kind-default data-[active=true]:bg-page-bg data-[active=true]:text-page-dark ${
-				action.danger ? "text-delete-default" : "text-base-dark"
-			}`;
+		if (action.danger) {
+			button.dataset.active = "false";
+			button.className =
+				"group/toggle grid h-7 w-7 cursor-pointer place-items-center rounded-sm text-base-default/75 transition-colors hover:bg-base-bg hover:text-delete-default focus-visible:text-delete-default focus-visible:outline-2 focus-visible:outline-delete-default";
+			const activeIcon = button.appendChild(document.createElement("span"));
+			setIcon(
+				activeIcon,
+				"trash.active",
+				`${STYLES.toggle.icon.active} col-start-1 row-start-1`,
+			);
+			const inactiveIcon = button.appendChild(document.createElement("span"));
+			setIcon(
+				inactiveIcon,
+				"trash.inactive",
+				`${STYLES.toggle.icon.inactive} col-start-1 row-start-1`,
+			);
+		} else if (action.icon) {
+			button.className =
+				"grid h-7 w-7 cursor-pointer place-items-center rounded-sm text-base-dark hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-kind-default data-[active=true]:bg-page-bg data-[active=true]:text-page-dark";
 			const icon = button.appendChild(document.createElement("span"));
 			setIcon(icon, action.icon);
 		} else {
-			button.className = `cursor-pointer rounded-sm px-1.5 py-1 text-xs font-semibold hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-kind-default disabled:pointer-events-none disabled:opacity-40 ${
-				action.danger ? "text-delete-default" : "text-base-dark"
-			}`;
-			button.textContent = action.text || action.label;
+			button.className =
+				"inline-flex h-7 cursor-pointer items-center justify-center rounded-sm px-1.5 text-xs leading-none font-semibold text-base-dark hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-kind-default disabled:pointer-events-none disabled:opacity-40";
+			const span = button.appendChild(document.createElement("span"));
+			span.className = "translate-y-[0.5px]";
+			span.textContent = action.text || action.label;
 		}
 
 		if (action.dynamicVisibility) {

@@ -195,7 +195,7 @@ export class ImagePopover {
 		button.setAttribute("aria-label", label);
 		button.title = label;
 		button.className =
-			`grid min-h-7 min-w-7 cursor-pointer place-items-center rounded-sm text-base-dark hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-kind-default data-[active=true]:bg-page-bg data-[active=true]:text-page-dark ${extraClass}`.trim();
+			`grid h-7 w-7 cursor-pointer place-items-center rounded-sm text-base-dark hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-kind-default data-[active=true]:bg-page-bg data-[active=true]:text-page-dark ${extraClass}`.trim();
 		const iconEl = button.appendChild(document.createElement("span"));
 		setIcon(iconEl, icon);
 		button.addEventListener("click", (event) => {
@@ -204,6 +204,36 @@ export class ImagePopover {
 			onClick();
 		});
 		this.buttons.set(id, button);
+		return button;
+	}
+
+	_createDeleteButton(label: string, onClick: () => void) {
+		const button = document.createElement("button");
+		button.type = "button";
+		button.dataset.action = "delete";
+		button.dataset.active = "false";
+		button.setAttribute("aria-label", label);
+		button.title = label;
+		button.className =
+			"group/toggle grid h-7 w-7 cursor-pointer place-items-center rounded-sm text-base-default/75 transition-colors hover:bg-base-bg hover:text-delete-default focus-visible:text-delete-default focus-visible:outline-2 focus-visible:outline-delete-default";
+		const activeIcon = button.appendChild(document.createElement("span"));
+		setIcon(
+			activeIcon,
+			"trash.active",
+			`${STYLES.toggle.icon.active} col-start-1 row-start-1`,
+		);
+		const inactiveIcon = button.appendChild(document.createElement("span"));
+		setIcon(
+			inactiveIcon,
+			"trash.inactive",
+			`${STYLES.toggle.icon.inactive} col-start-1 row-start-1`,
+		);
+		button.addEventListener("click", (event) => {
+			event.preventDefault();
+			event.stopPropagation();
+			onClick();
+		});
+		this.buttons.set("delete", button);
 		return button;
 	}
 
@@ -219,9 +249,11 @@ export class ImagePopover {
 		button.dataset.active = "false";
 		button.setAttribute("aria-label", label);
 		button.title = label;
-		button.textContent = text;
 		button.className =
-			"cursor-pointer rounded-sm px-1.5 py-1 text-xs font-semibold tabular-nums text-base-dark hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-kind-default data-[active=true]:bg-page-bg data-[active=true]:text-page-dark";
+			"inline-flex h-7 cursor-pointer items-center justify-center rounded-sm px-1.5 text-xs leading-none font-semibold tabular-nums text-base-dark hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-kind-default data-[active=true]:bg-page-bg data-[active=true]:text-page-dark";
+		const span = button.appendChild(document.createElement("span"));
+		span.className = "translate-y-[0.5px]";
+		span.textContent = text;
 		button.addEventListener("click", (event) => {
 			event.preventDefault();
 			event.stopPropagation();
@@ -310,12 +342,8 @@ export class ImagePopover {
 		altBtn.setAttribute("aria-expanded", "false");
 		this.altButton = altBtn;
 
-		const deleteBtn = this._createIconButton(
-			"delete",
-			"delete",
-			"Delete image",
-			() => this._deleteSelectedImage(),
-			"text-delete-default",
+		const deleteBtn = this._createDeleteButton("Delete image", () =>
+			this._deleteSelectedImage(),
 		);
 
 		row.append(this._createSeparator(), altBtn, deleteBtn);
@@ -706,6 +734,7 @@ export class ImagePopover {
 		};
 
 		handle.classList.add("dragging");
+		document.body.style.cursor = "ew-resize";
 		if (this.resizeBadge) {
 			this.resizeBadge.textContent = `${startPercent}%`;
 			this.resizeBadge.classList.remove("hidden");
@@ -749,6 +778,7 @@ export class ImagePopover {
 		document.removeEventListener("pointerup", this._onDragEnd);
 		document.removeEventListener("pointercancel", this._onDragEnd);
 		drag.handle.classList.remove("dragging");
+		document.body.style.cursor = "";
 		try {
 			if (drag.handle.hasPointerCapture?.(drag.pointerId)) {
 				drag.handle.releasePointerCapture(drag.pointerId);
@@ -848,6 +878,7 @@ export class ImagePopover {
 			document.removeEventListener("pointerup", this._onDragEnd);
 			document.removeEventListener("pointercancel", this._onDragEnd);
 			this._drag.handle.classList.remove("dragging");
+			document.body.style.cursor = "";
 			this._drag = null;
 		}
 		if (!this.visible && !this._positionCleanup) return;

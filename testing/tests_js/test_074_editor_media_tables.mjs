@@ -381,8 +381,13 @@ test("test_image_popover_controls_alt_text_and_single_commit_drag_resize", async
 		);
 		assert.equal(editor.state.doc.nodeAt(imagePos)?.attrs.width, "75%");
 
-		// 7. Delete button removes image and hides popover.
-		popover.panel.querySelector("button[data-action='delete']").click();
+		// 7. Delete button uses standard trash.inactive/trash.active icons and removes image cleanly.
+		const deleteBtn = popover.panel.querySelector(
+			"button[data-action='delete']",
+		);
+		assert.ok(deleteBtn?.querySelector("[data-icon='trash.inactive']"));
+		assert.ok(deleteBtn?.querySelector("[data-icon='trash.active']"));
+		deleteBtn.click();
 		assert.equal(popover.visible, false);
 		assert.equal(editor.view.dom.querySelector("img"), null);
 		await new Promise((resolve) => setTimeout(resolve, 0));
@@ -527,7 +532,12 @@ test("test_table_popover_resizable_columns_merge_split_and_bubble_menu_coordinat
 		tablePopover.update();
 		assert.equal(editor.view.dom.querySelectorAll("td").length, 2);
 
-		// 7. Add row below and Escape dismissal work cleanly.
+		// 7. Add row below, standard trash icon, and Escape dismissal work cleanly.
+		const deleteTableBtn = tablePopover.panel.querySelector(
+			"button[data-action='deleteTable']",
+		);
+		assert.ok(deleteTableBtn?.querySelector("[data-icon='trash.inactive']"));
+		assert.ok(deleteTableBtn?.querySelector("[data-icon='trash.active']"));
 		tablePopover.panel
 			.querySelector("button[data-action='addRowAfter']")
 			.click();
