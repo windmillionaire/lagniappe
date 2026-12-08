@@ -37,6 +37,9 @@ TASK_LIST_TYPE = "taskList"
 TASK_ITEM_TYPE = "taskItem"
 CALLOUT_TYPE = "callout"
 CALLOUT_KINDS = {"note", "tip", "warning"}
+CODE_LANGUAGE_CLASS_PATTERN = re.compile(
+    r"^language-([a-z0-9][a-z0-9+#-]{0,30})$", re.IGNORECASE
+)
 HTML_FRAGMENT_PATTERN = re.compile(r"</?[a-z][^>]*>", re.IGNORECASE)
 TASK_BLOCK_TAGS = {
     "aside", "blockquote", "details", "h1", "h2", "h3", "h4", "h5", "h6",
@@ -68,7 +71,19 @@ def _stamp_safe_html(value):
     return SafeHTML(value)
 
 
-def _bounded_span_attribute(_tag, attribute, value):
+def _canonical_code_language_class(value):
+    if not isinstance(value, str):
+        return None
+    for token in value.split():
+        match = CODE_LANGUAGE_CLASS_PATTERN.fullmatch(token.strip())
+        if match:
+            return f"language-{match.group(1).lower()}"
+    return None
+
+
+def _filter_narrow_attribute(tag, attribute, value):
+    if tag == "code" and attribute == "class":
+        return _canonical_code_language_class(value)
     if attribute not in {"colspan", "rowspan"}:
         return value
     try:
@@ -94,6 +109,7 @@ _TAG_ATTRIBUTE_VALUES = {
 }
 _NARROW_ATTRIBUTES = {
     "a": {"href", "title"},
+    "code": {"class"},
     "td": {"colspan", "rowspan"},
     "th": {"colspan", "rowspan"},
 }
@@ -101,7 +117,7 @@ _NARROW_CLEANER = nh3.Cleaner(
     tags=NARROW_HTML_TAGS,
     clean_content_tags=CLEAN_CONTENT_TAGS,
     attributes=_NARROW_ATTRIBUTES,
-    attribute_filter=_bounded_span_attribute,
+    attribute_filter=_filter_narrow_attribute,
     strip_comments=True,
     link_rel="noopener noreferrer",
     tag_attribute_values=_TAG_ATTRIBUTE_VALUES,
@@ -115,7 +131,7 @@ _RICH_CLEANER = nh3.Cleaner(
         **_NARROW_ATTRIBUTES,
         "img": {"alt", "src", "style", "title"},
     },
-    attribute_filter=_bounded_span_attribute,
+    attribute_filter=_filter_narrow_attribute,
     strip_comments=True,
     link_rel="noopener noreferrer",
     tag_attribute_values=_TAG_ATTRIBUTE_VALUES,
@@ -401,6 +417,20 @@ def _finalize_clean_html(content):
     for summary in list(soup.find_all("summary")):
         if id(summary) not in valid_summaries:
             summary.unwrap()
+
+    for code in soup.find_all("code"):
+        if code.parent is None or code.parent.name != "pre":
+            code.attrs.pop("class", None)
+            continue
+        raw_classes = code.get("class")
+        class_text = (
+            " ".join(raw_classes) if isinstance(raw_classes, list) else raw_classes
+        )
+        canonical_class = _canonical_code_language_class(class_text)
+        if canonical_class:
+            code.attrs["class"] = canonical_class
+        else:
+            code.attrs.pop("class", None)
     return str(soup)
 
 

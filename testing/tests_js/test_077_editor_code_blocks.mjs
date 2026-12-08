@@ -1,0 +1,229 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createBrowser } from "../utility/js/environment.mjs";
+
+const installDomStubs = (t) => {
+	const prevIO = globalThis.IntersectionObserver;
+	const prevRO = globalThis.ResizeObserver;
+	globalThis.IntersectionObserver = class {
+		observe() {}
+		unobserve() {}
+		disconnect() {}
+	};
+	globalThis.ResizeObserver = class {
+		observe() {}
+		unobserve() {}
+		disconnect() {}
+	};
+	window.scrollBy = () => {};
+	window.matchMedia = (query) => ({
+		matches: false,
+		media: query,
+		onchange: null,
+		addListener() {},
+		removeListener() {},
+		addEventListener() {},
+		removeEventListener() {},
+		dispatchEvent() {
+			return false;
+		},
+	});
+	t.after(() => {
+		globalThis.IntersectionObserver = prevIO;
+		globalThis.ResizeObserver = prevRO;
+	});
+};
+
+const flushMicrotasks = async (rounds = 8) => {
+	for (let i = 0; i < rounds; i++) {
+		await new Promise((resolve) => setTimeout(resolve, 10));
+	}
+};
+
+test("test_code_block_lazy_syntax_highlighting_language_picker_and_copy", async (t) => {
+	createBrowser(t, { url: "https://app.test/projects/p1" });
+	installDomStubs(t);
+	const copied = [];
+	Object.defineProperty(navigator, "clipboard", {
+		configurable: true,
+		value: {
+			async writeText(text) {
+				copied.push(text);
+			},
+		},
+	});
+
+	const { independentEditor, previewEditor } = await import(
+		"../../src/script/elements/editor/editor.ts"
+	);
+	const { CODE_SYNTAX_PLUGIN_KEY, isSyntaxHighlighterLoaded } = await import(
+		"../../src/script/elements/editor/extensions/codeBlock.ts"
+	);
+
+	// 1. Prose + plain-text code blocks MUST NOT load the lazy syntax highlighter chunk.
+	const host = document.body.appendChild(document.createElement("div"));
+	const editor = independentEditor(
+		host,
+		"<p>Plain prose</p><pre><code>plain text only</code></pre>",
+	);
+	editor.view.coordsAtPos = () => ({
+		left: 40,
+		right: 90,
+		top: 60,
+		bottom: 80,
+	});
+
+	try {
+		await flushMicrotasks(3);
+		assert.equal(
+			isSyntaxHighlighterLoaded(),
+			false,
+			"Syntax highlighter must stay unloaded for plain-text code blocks",
+		);
+		assert.equal(
+			CODE_SYNTAX_PLUGIN_KEY.getState(editor.state)?.find().length,
+			0,
+		);
+
+		const select = host.querySelector("select.editor-code-language");
+		const copyBtn = host.querySelector("button.editor-code-copy");
+		const copyIcon = copyBtn?.querySelector(".editor-code-copy-icon");
+		assert.ok(select);
+		assert.ok(copyBtn);
+		assert.ok(copyIcon, "setIcon must preserve .editor-code-copy-icon");
+		assert.equal(select.value, "");
+
+		// 2. Copy button copies raw code text and shows brief "Copied" state.
+		copyBtn.click();
+		await flushMicrotasks(2);
+		assert.deepEqual(copied, ["plain text only"]);
+		assert.equal(copyBtn.dataset.copied, "true");
+		assert.equal(
+			copyBtn.querySelector(".editor-code-copy-label")?.textContent,
+			"Copied",
+		);
+
+		// 3. Selecting a language updates node attrs, HTML serialization, and lazily loads highlighting.
+		editor.commands.setContent(
+			'<pre><code>def greet(name):\n    return "hi"</code></pre>',
+		);
+		const activeSelect = host.querySelector("select.editor-code-language");
+		activeSelect.value = "python";
+		activeSelect.dispatchEvent(new window.Event("change", { bubbles: true }));
+
+		assert.ok(
+			editor
+				.getHTML()
+				.startsWith(
+					'<pre><code class="language-python">def greet(name):\n    return "hi"</code></pre>',
+				),
+		);
+
+		await flushMicrotasks(8);
+		assert.equal(isSyntaxHighlighterLoaded(), true);
+		const decorations = CODE_SYNTAX_PLUGIN_KEY.getState(editor.state)?.find();
+		assert.ok(
+			decorations && decorations.length > 0,
+			"Expected ProseMirror syntax highlight decorations after lazy load",
+		);
+		assert.ok(
+			host.querySelector(".hljs-keyword"),
+			"Expected .hljs-keyword decoration span in rendered DOM",
+		);
+		// Persisted HTML stays clean semantic <pre><code class="language-python"> without hljs spans.
+		assert.equal(editor.getHTML().includes("hljs-"), false);
+
+		// 4. Language aliases (e.g. py, ts) normalize to canonical slugs on parse.
+		editor.commands.setContent(
+			'<pre><code class="language-ts">const n: number = 42;</code></pre>',
+		);
+		assert.equal(
+			host.querySelector("select.editor-code-language")?.value,
+			"typescript",
+		);
+		assert.ok(editor.getHTML().includes('class="language-typescript"'));
+
+		// 5. Read-only preview renders static language label (no <select>), copy button, and syntax spans.
+		const previewHost = document.body.appendChild(
+			document.createElement("div"),
+		);
+		const preview = previewEditor(
+			previewHost,
+			'<pre><code class="language-python">def run():\n    return True</code></pre>',
+		);
+		try {
+			assert.equal(
+				previewHost.querySelector("select.editor-code-language"),
+				null,
+			);
+			assert.equal(
+				previewHost.querySelector(".editor-code-language-label")?.textContent,
+				"Python",
+			);
+			assert.ok(previewHost.querySelector(".hljs-keyword"));
+
+			const previewCopy = previewHost.querySelector("button.editor-code-copy");
+			assert.ok(previewCopy);
+			previewCopy.click();
+			await flushMicrotasks(2);
+			assert.equal(copied.at(-1), "def run():\n    return True");
+		} finally {
+			preview.destroy();
+		}
+	} finally {
+		editor.destroy();
+	}
+});
+
+test("test_public_code_blocks_lazy_loader_enhances_safely_and_skips_prose", async (t) => {
+	createBrowser(t, {
+		html: '<main><div class="html-content"><p>Just prose</p></div></main>',
+	});
+	const { initializePublicCodeBlocks } = await import(
+		"../../src/script/public.ts"
+	);
+
+	// 1. Prose-only public page skips dynamic import completely.
+	let loadedCount = 0;
+	const skipped = initializePublicCodeBlocks(document, async () => {
+		loadedCount += 1;
+		return import("../../src/script/shared/publicCodeBlocks.ts");
+	});
+	assert.equal(skipped, false);
+	assert.equal(loadedCount, 0);
+
+	// 2. Public page with code block loads enhancer, adds Copy + language label, and escapes HTML safely.
+	const copied = [];
+	Object.defineProperty(navigator, "clipboard", {
+		configurable: true,
+		value: {
+			async writeText(text) {
+				copied.push(text);
+			},
+		},
+	});
+	const container = document.querySelector(".html-content");
+	container.innerHTML =
+		'<pre><code class="language-html">&lt;script&gt;alert(1)&lt;/script&gt;</code></pre>';
+
+	const count = await initializePublicCodeBlocks(document, async () => {
+		loadedCount += 1;
+		return import("../../src/script/shared/publicCodeBlocks.ts");
+	});
+	assert.equal(loadedCount, 1);
+	assert.equal(count, 1);
+	assert.equal(document.querySelector("script"), null);
+	assert.equal(
+		document.querySelector(".editor-code-language-label")?.textContent,
+		"HTML / XML",
+	);
+	assert.ok(document.querySelector(".hljs-tag"));
+	assert.equal(
+		document.querySelector("pre > code")?.textContent,
+		"<script>alert(1)</script>",
+	);
+
+	document.querySelector("button.editor-code-copy").click();
+	await flushMicrotasks(2);
+	assert.deepEqual(copied, ["<script>alert(1)</script>"]);
+});

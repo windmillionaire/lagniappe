@@ -213,6 +213,10 @@ const FEATURE_CHUNK_MODULES = {
 		"elements/editor/options/findReplace.mjs",
 		"elements/editor/options/documentOutline.mjs",
 	],
+	"editor-syntax": [
+		"elements/editor/extensions/syntaxHighlight.mjs",
+		"shared/publicCodeBlocks.mjs",
+	],
 	"ui-controls": [
 		"elements/primitives.mjs",
 		"elements/buttons.mjs",
@@ -256,6 +260,8 @@ const interactionFoundationChunk = (id) => {
 	const dependency = normalized.split("/node_modules/").at(-1);
 	if (dependency !== normalized && dependency.startsWith("@floating-ui/"))
 		return "combobox";
+	if (dependency !== normalized && dependency.startsWith("highlight.js/"))
+		return "editor-syntax";
 	if (
 		dependency !== normalized &&
 		(dependency.startsWith("@tiptap/") ||

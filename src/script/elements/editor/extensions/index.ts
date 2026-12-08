@@ -1,5 +1,6 @@
 import { SelectionBubbleMenu } from "./bubbleMenu.ts";
 import { Callout } from "./callout.ts";
+import { CustomCodeBlock } from "./codeBlock.ts";
 import { Details, DetailsSummary, expandEnclosingDetails } from "./details.ts";
 import { SelectionHighlight } from "./highlight.ts";
 import { CustomImage } from "./image.ts";
@@ -24,6 +25,7 @@ import { TrackedRanges } from "./trackedRanges.ts";
 
 export {
 	Callout,
+	CustomCodeBlock,
 	CustomImage,
 	CustomLink,
 	collectMentions,

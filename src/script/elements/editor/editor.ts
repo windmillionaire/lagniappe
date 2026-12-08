@@ -15,6 +15,7 @@ import type { Doc } from "yjs";
 import { STYLES } from "../../generated/styles.mjs";
 import {
 	Callout,
+	CustomCodeBlock,
 	CustomImage,
 	CustomLink,
 	Details,
@@ -100,6 +101,7 @@ const createFormattingExtensions = () => [
 		types: ["textStyle"],
 	}),
 	Callout,
+	CustomCodeBlock,
 	Details,
 	DetailsSummary,
 ];
@@ -125,6 +127,7 @@ export const collaborativeEditor = (
 ) => {
 	const extensions = [
 		StarterKit.configure({
+			codeBlock: false,
 			link: false,
 			underline: {},
 			undoRedo: false,
@@ -166,6 +169,7 @@ export const independentEditor = (
 ) => {
 	const extensions = [
 		StarterKit.configure({
+			codeBlock: false,
 			link: false,
 			underline: {},
 		}),
@@ -198,7 +202,12 @@ export const previewEditor = (target: HTMLElement, content: Content) =>
 		editable: false,
 		content,
 		extensions: [
-			StarterKit.configure({ link: false, underline: {}, undoRedo: false }),
+			StarterKit.configure({
+				codeBlock: false,
+				link: false,
+				underline: {},
+				undoRedo: false,
+			}),
 			...createFormattingExtensions(),
 			LagniappeMention,
 		],

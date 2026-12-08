@@ -414,3 +414,58 @@ def test_insert_callout_and_toggle_persist_across_reload(get_admin):
         saved = Entities.fetch_one(project.key, request=Fetch.direct())
         if saved is not None:
             Entities.delete(saved)
+
+
+def test_code_block_language_picker_syntax_highlighting_and_copy_persist_across_reload(
+    get_admin,
+):
+    user, project, editor = open_editor(get_admin, False)
+    user.page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    insert_dropdown = Dropdown(editor.toolbar.get_by_label("Insert", exact=True))
+
+    try:
+        editor.focus()
+        insert_dropdown.select_by_name("Code Block")
+
+        code_block = editor.get_element('[data-type="codeBlock"]')
+        expect(code_block).to_be_visible()
+
+        language_select = code_block.locator("select.editor-code-language")
+        expect(language_select).to_have_value("")
+        language_select.select_option("python")
+        expect(code_block).to_have_attribute("data-language", "python")
+
+        code_block.locator("pre code").click()
+        editor.type_text('def greet():\n    return "hi"')
+        expect(code_block.locator(".hljs-keyword").first).to_be_visible()
+
+        copy_button = code_block.locator("button.editor-code-copy")
+        copy_button.click()
+        expect(copy_button).to_have_attribute("data-copied", "true")
+        assert (
+            user.page.evaluate("() => navigator.clipboard.readText()")
+            == 'def greet():\n    return "hi"'
+        )
+
+        with expect_successful_response(
+            user.page,
+            method="POST",
+            path="/l/sync",
+            request_payload_contains=(
+                project.entity.sync_ids["document"]["id"],
+                '"save":true',
+                "language-python",
+            ),
+        ):
+            editor.text_entry.blur()
+
+        user.go(project, query_params={"tab": "document"})
+        editor = project.editor
+        reloaded = editor.get_element('[data-type="codeBlock"]')
+        expect(reloaded).to_have_attribute("data-language", "python")
+        expect(reloaded.locator("select.editor-code-language")).to_have_value("python")
+        expect(reloaded.locator(".hljs-keyword").first).to_be_visible()
+    finally:
+        saved = Entities.fetch_one(project.key, request=Fetch.direct())
+        if saved is not None:
+            Entities.delete(saved)

@@ -160,6 +160,10 @@ ICONS = {
 		"glyph": "arrow_drop_down",
 		"fill": 1
 	},
+	"copy": {
+		"glyph": "content_copy",
+		"fill": 1
+	},
 	"create": {
 		"glyph": "wb_iridescent",
 		"fill": 1

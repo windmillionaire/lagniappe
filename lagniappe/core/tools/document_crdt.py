@@ -117,6 +117,21 @@ _BLOCK_CHILD_TAGS = {
 _CALLOUT_KINDS = {"note", "tip", "warning"}
 
 
+def _code_block_language(pre_node) -> str | None:
+    code = pre_node.find("code", recursive=False)
+    if code is None:
+        return None
+    classes = code.get("class") or []
+    if isinstance(classes, str):
+        classes = classes.split()
+    for token in classes:
+        if isinstance(token, str) and token.lower().startswith("language-"):
+            lang = token[9:].strip().lower()
+            if lang:
+                return lang
+    return None
+
+
 def _append_block_children(element, contents, *, ensure_non_empty=True):
     """Append mixed block/inline children, wrapping loose inline runs in paragraphs."""
     pending = []
@@ -237,6 +252,10 @@ def _append_nodes(parent, nodes, marks=None):
             attributes = {"open": node.has_attr("open")}
         elif tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
             kind, attributes = "heading", {"level": int(tag[1])}
+        elif tag == "pre":
+            language = _code_block_language(node)
+            if language:
+                attributes = {"language": language}
         elif tag == "ol":
             attributes = {"start": int(node.get("start", 1))}
         elif tag == "ul" and node.get("data-type") == "taskList":

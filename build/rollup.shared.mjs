@@ -21,6 +21,26 @@ export const stripFrontendTypes = () =>
 		tsconfig: false,
 	});
 
+// highlight.js/es/core.js re-exports ../lib/core.js which has one CommonJS
+// `module.exports = highlight;` footer and no require() calls. Rewrite that
+// single line so the Rollup build stays pure ESM without plugin-commonjs.
+const highlightJsCoreEsm = () => ({
+	name: "highlight-js-core-esm",
+	transform(code, id) {
+		if (
+			!id
+				.replaceAll("\\", "/")
+				.endsWith("/node_modules/highlight.js/lib/core.js")
+		) {
+			return null;
+		}
+		return code.replace(
+			"module.exports = highlight;",
+			"export default highlight;",
+		);
+	},
+});
+
 const browserPlugins = () => [
 	json(),
 	resolve({
@@ -28,6 +48,7 @@ const browserPlugins = () => [
 		extensions: [".js", ".mjs", ".json", ".ts", ".mts"],
 		preferBuiltins: false,
 	}),
+	highlightJsCoreEsm(),
 	stripFrontendTypes(),
 ];
 

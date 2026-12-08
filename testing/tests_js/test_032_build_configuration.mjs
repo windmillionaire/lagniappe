@@ -364,6 +364,22 @@ test("test_interaction_preloads_have_stable_manual_chunks", () => {
 	);
 	assert.equal(
 		interactionFoundationChunk(
+			`${root}elements/editor/extensions/syntaxHighlight.ts`,
+		),
+		"editor-syntax",
+	);
+	assert.equal(
+		interactionFoundationChunk(`${root}shared/publicCodeBlocks.ts`),
+		"editor-syntax",
+	);
+	assert.equal(
+		interactionFoundationChunk(
+			"/checkout/node_modules/highlight.js/es/core.js",
+		),
+		"editor-syntax",
+	);
+	assert.equal(
+		interactionFoundationChunk(
 			`${root}elements/editor/options/toolbarButtons.ts`,
 		),
 		"document",

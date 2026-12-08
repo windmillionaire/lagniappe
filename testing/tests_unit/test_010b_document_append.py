@@ -247,6 +247,21 @@ def test_append_converts_callouts_and_details_blocks():
     assert projection["page_document_markdown"] == canonical
 
 
+def test_append_preserves_code_block_language_and_markdown_roundtrip():
+    from lagniappe.core.tools.ai.page_document import document_edit_projection
+
+    md_html = render_markdown("```python\ndef hi():\n    return 1\n```")
+    snapshot, _ = crdt.append_fragment(None, str(md_html), "fenced-python")
+    root = crdt.load_document(snapshot)["default"]
+    assert len(root.children) == 1
+    assert root.children[0].tag == "codeBlock"
+    assert dict(root.children[0].attributes)["language"] == "python"
+
+    projection = document_edit_projection(str(md_html), has_snapshot=True)
+    assert projection["page_document_markdown_complete"] is True
+    assert projection["page_document_markdown"].startswith("```python\n")
+
+
 @pytest.mark.parametrize("list_tag", ["ol", "ul"])
 @pytest.mark.parametrize("source", ["markdown", "saved_html"])
 def test_append_list_paragraphs_do_not_gain_empty_spacer_paragraphs(list_tag, source):

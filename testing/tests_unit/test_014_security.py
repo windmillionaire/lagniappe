@@ -545,3 +545,30 @@ def test_sanitize_html_preserves_details_and_enforces_summary_structure():
         '<details open=""><summary>FAQ</summary><p>Answer</p></details>', []
     )
     assert str(public_html) == '<details open=""><summary>FAQ</summary><p>Answer</p></details>'
+
+
+@pytest.mark.unit
+def test_sanitize_html_preserves_pre_code_language_class_only():
+    content = (
+        '<pre><code class="evil LANGUAGE-Python extra">def f():\n    return 1</code></pre>'
+        '<pre><code class="language-bad! evil">plain</code></pre>'
+        '<p><code class="language-python">inline</code></p>'
+    )
+
+    html = file_html.sanitize_html(content)
+    assert file_html.sanitize_html(html) == html
+
+    soup = BeautifulSoup(html, "html.parser")
+    codes = soup.find_all("code")
+    assert len(codes) == 3
+    assert codes[0].attrs == {"class": ["language-python"]}
+    assert codes[1].attrs == {}
+    assert codes[2].attrs == {}
+
+    rendered = file_html.render_markdown("```typescript\nconst x: number = 1;\n```")
+    assert '<code class="language-typescript">' in str(rendered)
+
+    public_html = file_html.sanitize_public_document_html(
+        '<pre><code class="language-rust">fn main() {}</code></pre>', []
+    )
+    assert '<code class="language-rust">' in str(public_html)
