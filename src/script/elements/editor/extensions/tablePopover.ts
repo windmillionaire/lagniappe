@@ -138,7 +138,7 @@ const TABLE_BAR_GROUPS: TableBarAction[][] = [
 		},
 		{
 			id: "toggleHeaderColumn",
-			icon: "column",
+			icon: "tableHeaderColumn",
 			label: "Toggle header column",
 			isActive: (state) => state.hasHeaderCol,
 			run: (editor) => {

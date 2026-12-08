@@ -646,7 +646,11 @@ ICONS = {
 		"fill": 0
 	},
 	"tableHeader": {
-		"glyph": "table_chart",
+		"glyph": "toolbar",
+		"fill": 0
+	},
+	"tableHeaderColumn": {
+		"glyph": "dock_to_right",
 		"fill": 0
 	},
 	"tableRowAbove": {

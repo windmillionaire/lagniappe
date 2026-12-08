@@ -261,7 +261,7 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 			},
 			{
 				command: "toggleHeaderColumn",
-				icon: "column",
+				icon: "tableHeaderColumn",
 				title: "Toggle Header Column",
 			},
 			{
