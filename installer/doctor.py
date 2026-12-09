@@ -236,11 +236,13 @@ def _default_provider_checker(settings, project):
     )
     from installer.iam import inspect_operator_permissions
     from installer.recovery import verify_recovery_resources
-    from installer.commands import run_gcloud_command
+    from installer.commands import run_gcloud_command, run_gcloud_with_billing_project
 
-    result = run_gcloud_command(
+    result = run_gcloud_with_billing_project(
         ["projects", "describe", project, "--format=json"],
+        project,
         check=False,
+        runner=run_gcloud_command,
     )
     if result.returncode != 0:
         raise RuntimeError("target project is unavailable")

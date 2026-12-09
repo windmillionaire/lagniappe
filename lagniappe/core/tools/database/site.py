@@ -111,6 +111,11 @@ def save_public_pages(data: Mapping[str, object]) -> None:
     }
     entity.clear()
     entity.update({**canonical, "version": version})
+    if hasattr(entity, "exclude_from_indexes"):
+        entity.exclude_from_indexes = set(entity.exclude_from_indexes) | {
+            "PUBLIC_HOME_INTRO",
+            "PUBLIC_HOME_LINKS",
+        }
     DATA.datastore.put(entity)
 
 

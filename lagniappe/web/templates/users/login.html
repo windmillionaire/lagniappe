@@ -60,11 +60,11 @@
 
 {% macro google_signin(id, state=None) %}
   <div class="mb-6">
-    {# Isolate color-scheme to light so the cross-origin GIS iframe keeps a transparent backdrop in dark mode. #}
+    {# Isolate color-scheme to light so the cross-origin GIS iframe keeps a transparent backdrop in dark mode, and reserve the GIS button height to prevent layout shift. #}
     <div id="{{ id }}"
-         class="flex justify-center [color-scheme:light]"
+         class="flex h-11 items-center justify-center [color-scheme:light]"
          {% if state %}data-state="{{ state }}"{% endif %}>
-      <div class="dark:hidden">
+      <div class="dark:hidden h-10">
         <div class="g_id_signin"
              data-type="standard"
              data-theme="outline"
@@ -74,7 +74,7 @@
              {% if state %}data-state="{{ state }}"{% endif %}
              data-width="280"></div>
       </div>
-      <div class="hidden dark:block overflow-hidden rounded-sm has-[iframe]:ring-1 has-[iframe]:ring-base-light/60">
+      <div class="hidden dark:block h-10 overflow-hidden rounded-sm has-[iframe]:ring-1 has-[iframe]:ring-base-light/60">
         <div class="g_id_signin"
              data-type="standard"
              data-theme="filled_black"

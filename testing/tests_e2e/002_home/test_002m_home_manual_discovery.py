@@ -24,9 +24,7 @@ def test_public_directory_lists_manual_in_collapsed_group(get_user):
     assert response.status == 200
     expect(anonymous.page).to_have_title(f"Public — {CONFIG.APP_NAME}")
     expect(
-        anonymous.page.get_by_role(
-            "heading", name=f"{CONFIG.APP_NAME.upper()} PUBLIC DIRECTORY", exact=True
-        )
+        anonymous.page.get_by_role("heading", name=CONFIG.APP_NAME, exact=True)
     ).to_be_visible()
     expect(anonymous.page.locator("nav")).to_have_class(re.compile(r"\bbg-nav\b"))
     expect(anonymous.page.get_by_role("link", name="Sign in").first).to_have_attribute(

@@ -149,15 +149,20 @@
   {% if enabled %}
     <div data-role="autofill"
          data-visible="false"
-         class="flex flex-col gap-3 w-full max-h-[70dvh] overflow-y-auto overscroll-contain p-0.5 -m-0.5">
-      <div data-role="autofill-submit-group" class="{{ styles.button.group }}">
-        <button type="button"
-                data-kind="default"
-                data-role="cancel-autofill"
-                class="{{ styles.button.submit }} sm:basis-1/2">Cancel Autofill</button>
+         class="flex flex-col gap-2.5 sm:gap-3 w-full">
+      <div data-role="autofill-submit-group" class="{{ styles.button.actionRow }} shrink-0">
         <button type="submit"
                 data-role="autofill-submit"
                 class="{{ styles.button.submit }} sm:basis-1/2"></button>
+        <button type="button"
+                data-kind="default"
+                data-role="cancel-autofill"
+                aria-label="Cancel Autofill"
+                title="Cancel Autofill"
+                class="{{ styles.button.autofill }}">
+          <span class="inline-flex sm:hidden" aria-hidden="true">{{ render_icon("close") }}</span>
+          <span class="hidden sm:inline">Cancel Autofill</span>
+        </button>
       </div>
     </div>
   {% endif %}

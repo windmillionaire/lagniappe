@@ -205,6 +205,9 @@ test("test_site_public_pages_reads_initial_state_from_site_settings_response", a
 					active: () => ({ activate() {}, deactivate() {} }),
 				},
 			},
+			"../../src/script/generated/styles.mjs": {
+				STYLES: { input: "mock-input" },
+			},
 			"../../src/script/shared/index.ts": {
 				request: {
 					get: async (...args) => {
@@ -250,9 +253,176 @@ test("test_site_public_pages_reads_initial_state_from_site_settings_response", a
 	widget.updated({ public_pages: { PUBLIC_PAGE_INDEXING: true } });
 	widget.postreconcile();
 	assert.equal(checkbox.checked, true);
-	assert.equal(summary.textContent, "Search discovery is on");
+	assert.equal(summary.textContent, "Public homepage on · Search indexing on");
 	widget.destroy();
 	assert.equal(form.listeners.submit, undefined);
+});
+
+test("test_site_public_pages_manages_homepage_options_links_and_submission", async (t) => {
+	const { createBrowser } = await import("../utility/js/environment.mjs");
+	createBrowser(t, {
+		url: "https://lagniappe.test/l/site-settings",
+		html: `
+			<section data-role="site-settings-section" data-section="public-pages">
+				<span data-role="section-summary"></span>
+				<div data-widget="SitePublicPages">
+					<form data-role="public-page-settings">
+						<input type="checkbox" name="PUBLIC_DIRECTORY_ENABLED" />
+						<div data-role="public-homepage-options" hidden>
+							<textarea name="PUBLIC_HOME_INTRO"></textarea>
+							<div data-role="public-home-links"></div>
+							<button type="button" data-role="add-public-link">Add link</button>
+							<input type="checkbox" name="PUBLIC_FEED_ENABLED" />
+						</div>
+						<input type="checkbox" name="PUBLIC_PAGE_INDEXING" />
+						<a data-role="public-feed-link" href="/public/feed.xml" hidden>feed.xml</a>
+						<p data-role="public-pages-error" data-visible="false"></p>
+						<button type="submit">Save Public Page Settings</button>
+					</form>
+				</div>
+			</section>
+		`,
+	});
+
+	const postCalls = [];
+	let nextResponse = null;
+	const { SitePublicPages } = await esmock.strict(
+		"../../src/script/widgets/siteSettings/publicPages.ts",
+		{
+			"../../src/script/elements/buttons.ts": {
+				buttons: {
+					active: () => ({ activate() {}, deactivate() {} }),
+				},
+			},
+			"../../src/script/generated/styles.mjs": {
+				STYLES: { input: "mock-input" },
+			},
+			"../../src/script/shared/index.ts": {
+				request: {
+					post: async (url, data) => {
+						postCalls.push({ url, data });
+						return nextResponse;
+					},
+				},
+			},
+		},
+	);
+
+	const target = document.querySelector("[data-widget='SitePublicPages']");
+	const summary = document.querySelector("[data-role='section-summary']");
+	const form = target.querySelector("[data-role='public-page-settings']");
+	const dirBox = form.querySelector("[name='PUBLIC_DIRECTORY_ENABLED']");
+	const indexingBox = form.querySelector("[name='PUBLIC_PAGE_INDEXING']");
+	const feedBox = form.querySelector("[name='PUBLIC_FEED_ENABLED']");
+	const introField = form.querySelector("[name='PUBLIC_HOME_INTRO']");
+	const options = form.querySelector("[data-role='public-homepage-options']");
+	const feedLink = form.querySelector("[data-role='public-feed-link']");
+	const addLinkBtn = form.querySelector("[data-role='add-public-link']");
+	const errorEl = form.querySelector("[data-role='public-pages-error']");
+
+	const widget = new SitePublicPages({ target, endpoints: {} });
+	widget.init();
+	widget.updated({
+		public_pages: {
+			PUBLIC_DIRECTORY_ENABLED: true,
+			PUBLIC_PAGE_INDEXING: false,
+			PUBLIC_FEED_ENABLED: true,
+			PUBLIC_HOME_INTRO: "Public notes and articles.",
+			PUBLIC_HOME_LINKS: [
+				{ label: "GitHub", url: "https://github.com/example/lagniappe" },
+				{ label: "Manual", url: "/manual/" },
+			],
+		},
+	});
+	widget.postreconcile();
+
+	assert.equal(dirBox.checked, true);
+	assert.equal(indexingBox.checked, false);
+	assert.equal(feedBox.checked, true);
+	assert.equal(introField.value, "Public notes and articles.");
+	assert.equal(options.hidden, false);
+	assert.equal(feedLink.hidden, false);
+	assert.equal(
+		summary.textContent,
+		"Public homepage on · Search indexing off · Feed on",
+	);
+	assert.equal(
+		form.querySelectorAll("[data-role='public-home-link-row']").length,
+		2,
+	);
+	assert.equal(addLinkBtn.hidden, false);
+
+	// Toggling homepage off hides nested options and feed quick link.
+	dirBox.checked = false;
+	dirBox.dispatchEvent(new Event("change", { bubbles: true }));
+	assert.equal(options.hidden, true);
+	assert.equal(feedLink.hidden, true);
+	dirBox.checked = true;
+	dirBox.dispatchEvent(new Event("change", { bubbles: true }));
+	assert.equal(options.hidden, false);
+	assert.equal(feedLink.hidden, false);
+
+	// Adding rows caps at 4 and hides the add button; removing restores it.
+	addLinkBtn.click();
+	addLinkBtn.click();
+	const rows = form.querySelectorAll("[data-role='public-home-link-row']");
+	assert.equal(rows.length, 4);
+	assert.equal(addLinkBtn.hidden, true);
+	rows[2].querySelector("input[data-field='label']").value = "Docs";
+	rows[2].querySelector("input[data-field='url']").value =
+		"https://docs.example.test";
+	rows[3].querySelector("[data-role='remove-public-link']").click();
+	assert.equal(
+		form.querySelectorAll("[data-role='public-home-link-row']").length,
+		3,
+	);
+	assert.equal(addLinkBtn.hidden, false);
+
+	// Failed save renders error message.
+	nextResponse = {
+		ok: false,
+		error: "Link 3 must use https://, mailto:, or a site path.",
+	};
+	await widget._save(new Event("submit", { cancelable: true }));
+	assert.equal(errorEl.dataset.visible, "true");
+	assert.match(errorEl.textContent, /Link 3 must use/);
+
+	// Successful save submits all split fields and serialized links JSON.
+	nextResponse = {
+		ok: true,
+		public_pages: {
+			PUBLIC_DIRECTORY_ENABLED: true,
+			PUBLIC_PAGE_INDEXING: true,
+			PUBLIC_FEED_ENABLED: true,
+			PUBLIC_HOME_INTRO: "Updated intro.",
+			PUBLIC_HOME_LINKS: [
+				{ label: "GitHub", url: "https://github.com/example/lagniappe" },
+				{ label: "Manual", url: "/manual/" },
+				{ label: "Docs", url: "https://docs.example.test" },
+			],
+		},
+	};
+	indexingBox.checked = true;
+	introField.value = "Updated intro.";
+	await widget._save(new Event("submit", { cancelable: true }));
+	assert.equal(errorEl.dataset.visible, "false");
+	const submitted = postCalls.at(-1);
+	assert.equal(submitted.url, "/l/site-settings/public-pages");
+	assert.equal(submitted.data.get("PUBLIC_DIRECTORY_ENABLED"), "true");
+	assert.equal(submitted.data.get("PUBLIC_PAGE_INDEXING"), "true");
+	assert.equal(submitted.data.get("PUBLIC_FEED_ENABLED"), "true");
+	assert.equal(submitted.data.get("PUBLIC_HOME_INTRO"), "Updated intro.");
+	assert.deepEqual(JSON.parse(submitted.data.get("PUBLIC_HOME_LINKS")), [
+		{ label: "GitHub", url: "https://github.com/example/lagniappe" },
+		{ label: "Manual", url: "/manual/" },
+		{ label: "Docs", url: "https://docs.example.test" },
+	]);
+	assert.equal(
+		summary.textContent,
+		"Public homepage on · Search indexing on · Feed on",
+	);
+
+	widget.destroy();
 });
 
 async function loadAiModels() {

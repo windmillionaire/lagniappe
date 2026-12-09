@@ -28,7 +28,7 @@ from runner.console import format_prompt
 from installer import iam, wrap_text
 from installer.errors import ProviderTransientError, SetupError, retry_provider_call
 from installer.state import record_mutation, record_step
-from installer.commands import run_gcloud_command
+from installer.commands import run_gcloud_command, run_gcloud_with_billing_project
 from runner.context import REPOSITORY_ROOT, setup_command
 
 
@@ -159,9 +159,19 @@ def _deployment(settings, *, version=None):
 
 
 def _run(target, arguments, *, timeout=600, check=True):
+    command = [*arguments, f"--project={target.project}", "--quiet"]
+    if arguments[:1] == ["projects"]:
+        return run_gcloud_with_billing_project(
+            command,
+            target.project,
+            check=check,
+            timeout=timeout,
+            runner=run_gcloud_command,
+        )
     return run_gcloud_command(
-        [*arguments, f"--project={target.project}", "--quiet"],
-        check=check, timeout=timeout,
+        command,
+        check=check,
+        timeout=timeout,
     )
 
 

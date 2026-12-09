@@ -22,6 +22,43 @@ import { installUpstreamUnavailableBanner } from "./shared/upstreamUnavailable.t
 initializeLogoutForms();
 installUpstreamUnavailableBanner();
 
+const GIS_MIN_BUTTON_WIDTH = 240;
+const GIS_MAX_BUTTON_WIDTH = 400;
+const LOGIN_CARD_MAX_WIDTH = 448; // Tailwind max-w-md
+const LOGIN_CARD_CHROME_WIDTH = 50; // p-6 (48px) + border (2px)
+
+export function computeGoogleSignInWidth(viewportWidth: number): number {
+	const mainPadding =
+		viewportWidth >= 1024 ? 64 : viewportWidth >= 640 ? 48 : 32;
+	const cardWidth = Math.min(LOGIN_CARD_MAX_WIDTH, viewportWidth - mainPadding);
+	const innerWidth = Math.floor(cardWidth - LOGIN_CARD_CHROME_WIDTH);
+	return Math.max(
+		GIS_MIN_BUTTON_WIDTH,
+		Math.min(GIS_MAX_BUTTON_WIDTH, innerWidth),
+	);
+}
+
+export function syncGoogleSignInButtonWidths(
+	root: ParentNode = document,
+	viewportWidth = typeof window !== "undefined" ? window.innerWidth : 0,
+): number | null {
+	const buttons = root.querySelectorAll<HTMLElement>(".g_id_signin");
+	if (
+		!buttons.length ||
+		!Number.isFinite(viewportWidth) ||
+		viewportWidth <= 0
+	) {
+		return null;
+	}
+	const width = computeGoogleSignInWidth(viewportWidth);
+	for (const button of buttons) {
+		button.dataset.width = String(width);
+	}
+	return width;
+}
+
+syncGoogleSignInButtonWidths();
+
 const REMEMBER_COOKIE_NAME = "lagniappe_remember";
 
 function initializeAgentLoginForms(root = document) {

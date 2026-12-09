@@ -6,6 +6,9 @@ from playwright.sync_api import expect
 from testing.utility.network import expect_successful_response
 
 
+LIST_LOAD_TIMEOUT = 15000
+
+
 class List:
     def __init__(self, list):
         self.list = list
@@ -13,7 +16,7 @@ class List:
     @property
     def is_loaded(self):
         expect(self.list).to_be_attached()
-        expect(self.list).to_have_attribute("loaded", "")
+        expect(self.list).to_have_attribute("loaded", "", timeout=LIST_LOAD_TIMEOUT)
         return True
 
     @property

@@ -13,11 +13,15 @@ from .core import cache
 from .keys import Keys
 
 
+from config.public_pages import PublicHomeLink
+
+
 class DirectoryPage(TypedDict):
     path: str
     title: str
     description: NotRequired[str | None]
     order: NotRequired[int | None]
+    kind: NotRequired[str]
 
 
 class DirectoryGroup(TypedDict):
@@ -26,14 +30,30 @@ class DirectoryGroup(TypedDict):
     pages: list[DirectoryPage]
 
 
+class FeedItem(TypedDict):
+    path: str
+    title: str
+    summary: str | None
+    published: str
+    updated: str
+    kind: str
+
+
 class DirectorySnapshot(TypedDict):
     schema: int
+    site_directory: bool
     site_indexing: bool
+    feed_enabled: bool
+    home_intro: str
+    home_links: list[PublicHomeLink]
     groups: list[DirectoryGroup]
+    sitemap_paths: list[str]
+    feed_items: list[FeedItem]
 
 
-PUBLIC_DIRECTORY_SCHEMA = 1
+PUBLIC_DIRECTORY_SCHEMA = 3
 PUBLIC_DIRECTORY_TTL_SECONDS = 15 * 60
+PUBLIC_FEED_TTL_SECONDS = 15 * 60
 SITEMAP_TTL_SECONDS = 60 * 60
 PUBLIC_DISCOVERY_EPOCH_TTL_SECONDS = 7 * 24 * 60 * 60
 
@@ -52,10 +72,24 @@ def _decode_directory(value: str | bytes) -> DirectorySnapshot | None:
     if (
         not isinstance(snapshot, dict)
         or snapshot.get("schema") != PUBLIC_DIRECTORY_SCHEMA
+        or not isinstance(snapshot.get("site_directory"), bool)
         or not isinstance(snapshot.get("site_indexing"), bool)
+        or not isinstance(snapshot.get("feed_enabled"), bool)
+        or not isinstance(snapshot.get("home_intro"), str)
+        or not isinstance(snapshot.get("home_links"), list)
         or not isinstance(snapshot.get("groups"), list)
+        or not isinstance(snapshot.get("sitemap_paths"), list)
+        or not all(isinstance(path, str) for path in snapshot["sitemap_paths"])
+        or not isinstance(snapshot.get("feed_items"), list)
     ):
         return None
+    for link in snapshot["home_links"]:
+        if (
+            not isinstance(link, dict)
+            or not isinstance(link.get("label"), str)
+            or not isinstance(link.get("url"), str)
+        ):
+            return None
     for group in snapshot["groups"]:
         if (
             not isinstance(group, dict)
@@ -80,8 +114,26 @@ def _decode_directory(value: str | bytes) -> DirectorySnapshot | None:
                         or not isinstance(page.get("order"), int)
                     )
                 )
+                or (
+                    page.get("kind") is not None
+                    and not isinstance(page.get("kind"), str)
+                )
             ):
                 return None
+    for item in snapshot["feed_items"]:
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("path"), str)
+            or not isinstance(item.get("title"), str)
+            or (
+                item.get("summary") is not None
+                and not isinstance(item.get("summary"), str)
+            )
+            or not isinstance(item.get("published"), str)
+            or not isinstance(item.get("updated"), str)
+            or not isinstance(item.get("kind"), str)
+        ):
+            return None
     return cast(DirectorySnapshot, snapshot)  # Every nested field is validated above.
 
 
@@ -143,6 +195,20 @@ def cached_public_directory(
     )
 
 
+def cached_public_feed(builder: Callable[[], str]) -> str:
+    """Return cached Atom XML, publishing newly built XML only for a stable epoch."""
+    return _cached_revision(
+        Keys.PUBLIC_FEED.value,
+        builder,
+        ttl=PUBLIC_FEED_TTL_SECONDS,
+        encode=lambda value: value,
+        decode=lambda value: (
+            value.decode("utf-8") if isinstance(value, bytes) else value
+        ),
+        operation="public-feed-cache",
+    )
+
+
 def cached_sitemap(builder: Callable[[], str], *, public_manual: bool = False) -> str:
     """Return cached XML, publishing newly built XML only for a stable epoch."""
     return _cached_revision(
@@ -168,6 +234,7 @@ def invalidate_public_discovery() -> bool:
             )
             pipe.delete(
                 Keys.PUBLIC_DIRECTORY.value,
+                Keys.PUBLIC_FEED.value,
                 _sitemap_cache_key(False),
                 _sitemap_cache_key(True),
             )

@@ -384,6 +384,18 @@ def test_public_directory_snapshot_groups_safe_metadata_and_avoids_documents(
             settings={"allow_indexing": False},
             db={"public_id": "opted-out"},
         ),
+        _public_page(
+            "",
+            name="Unlisted Indexable",
+            settings={"allow_indexing": True, "show_in_directory": False},
+            db={"public_id": "unlisted-indexable"},
+        ),
+        _public_page(
+            "",
+            name="Home Only",
+            settings={"allow_indexing": False, "show_in_directory": True},
+            db={"public_id": "home-only"},
+        ),
         _public_page("", entity_kind="project", db={"public_id": "wrong-kind"}),
     ]
     monkeypatch.setattr(
@@ -410,8 +422,12 @@ def test_public_directory_snapshot_groups_safe_metadata_and_avoids_documents(
     snapshot = public_pages.public_directory_snapshot()
 
     assert snapshot == {
-        "schema": 1,
+        "schema": 3,
+        "site_directory": True,
         "site_indexing": True,
+        "feed_enabled": False,
+        "home_intro": "",
+        "home_links": [],
         "groups": [
             {
                 "id": "category:alpha-key",
@@ -421,6 +437,7 @@ def test_public_directory_snapshot_groups_safe_metadata_and_avoids_documents(
                         "path": "/pages/public/included",
                         "title": "A public title",
                         "description": "An explicit public description.",
+                        "kind": "page",
                     }
                 ],
             },
@@ -432,8 +449,46 @@ def test_public_directory_snapshot_groups_safe_metadata_and_avoids_documents(
                         "path": "/pages/public/fallback",
                         "title": "Fallback Page",
                         "description": None,
-                    }
+                        "kind": "page",
+                    },
+                    {
+                        "path": "/pages/public/home-only",
+                        "title": "Home Only",
+                        "description": None,
+                        "kind": "page",
+                    },
                 ],
+            },
+        ],
+        "sitemap_paths": [
+            "/pages/public/fallback",
+            "/pages/public/included",
+            "/pages/public/unlisted-indexable",
+        ],
+        "feed_items": [
+            {
+                "path": "/pages/public/included",
+                "title": "A public title",
+                "summary": "An explicit public description.",
+                "published": "1970-01-01T00:00:00Z",
+                "updated": "1970-01-01T00:00:00Z",
+                "kind": "page",
+            },
+            {
+                "path": "/pages/public/home-only",
+                "title": "Home Only",
+                "summary": None,
+                "published": "1970-01-01T00:00:00Z",
+                "updated": "1970-01-01T00:00:00Z",
+                "kind": "page",
+            },
+            {
+                "path": "/pages/public/fallback",
+                "title": "Fallback Page",
+                "summary": None,
+                "published": "1970-01-01T00:00:00Z",
+                "updated": "1970-01-01T00:00:00Z",
+                "kind": "page",
             },
         ],
     }
@@ -502,10 +557,350 @@ def test_public_directory_snapshot_skips_page_query_when_discovery_is_off(
     )
 
     assert public_pages.public_directory_snapshot() == {
-        "schema": 1,
+        "schema": 3,
+        "site_directory": False,
         "site_indexing": False,
+        "feed_enabled": False,
+        "home_intro": "",
+        "home_links": [],
         "groups": [],
+        "sitemap_paths": [],
+        "feed_items": [],
     }
+
+
+def test_public_directory_snapshot_handles_independent_site_switches(monkeypatch):
+    pages = [
+        _public_page(
+            "",
+            name="Both",
+            settings={
+                "allow_indexing": True,
+                "show_in_directory": True,
+                "published_at": "2026-12-08T10:00:00Z",
+            },
+            db={"public_id": "both"},
+        ),
+        _public_page(
+            "",
+            name="Index Only",
+            settings={"allow_indexing": True, "show_in_directory": False},
+            db={"public_id": "idx"},
+        ),
+    ]
+    monkeypatch.setattr(public_pages.database_get, "discoverable_page_rows", lambda: ["row"])
+    monkeypatch.setattr(public_pages.database_get, "discoverable_file_rows", lambda: [])
+    monkeypatch.setattr(public_pages.Entities, "fetch", lambda *_rows, request: pages)
+
+    # Directory on, indexing off: populates groups/feed, omits sitemap.
+    monkeypatch.setattr(
+        public_pages,
+        "runtime_settings",
+        lambda: {
+            "PUBLIC_DIRECTORY_ENABLED": True,
+            "PUBLIC_PAGE_INDEXING": False,
+            "PUBLIC_FEED_ENABLED": True,
+            "PUBLIC_HOME_INTRO": "Welcome",
+            "PUBLIC_HOME_LINKS": [{"label": "GitHub", "url": "https://github.com/example"}],
+        },
+    )
+    dir_only = public_pages.public_directory_snapshot()
+    assert dir_only["site_directory"] is True
+    assert dir_only["site_indexing"] is False
+    assert dir_only["feed_enabled"] is True
+    assert dir_only["home_intro"] == "Welcome"
+    assert [p["path"] for p in dir_only["groups"][0]["pages"]] == ["/pages/public/both"]
+    assert dir_only["sitemap_paths"] == []
+    assert [i["path"] for i in dir_only["feed_items"]] == ["/pages/public/both"]
+
+    # Directory off, indexing on: populates sitemap, omits groups/feed/intro.
+    monkeypatch.setattr(
+        public_pages,
+        "runtime_settings",
+        lambda: {
+            "PUBLIC_DIRECTORY_ENABLED": False,
+            "PUBLIC_PAGE_INDEXING": True,
+            "PUBLIC_FEED_ENABLED": True,
+            "PUBLIC_HOME_INTRO": "Welcome",
+            "PUBLIC_HOME_LINKS": [{"label": "GitHub", "url": "https://github.com/example"}],
+        },
+    )
+    idx_only = public_pages.public_directory_snapshot()
+    assert idx_only["site_directory"] is False
+    assert idx_only["site_indexing"] is True
+    assert idx_only["feed_enabled"] is False
+    assert idx_only["home_intro"] == ""
+    assert idx_only["home_links"] == []
+    assert idx_only["groups"] == []
+    assert idx_only["feed_items"] == []
+    assert idx_only["sitemap_paths"] == ["/pages/public/both", "/pages/public/idx"]
+
+
+def test_extract_public_toc_and_atom_feed_xml(monkeypatch):
+    from lagniappe.core.tools.files.html import sanitize_public_document_html
+
+    rendered = sanitize_public_document_html(
+        "<h1>Title</h1>"
+        "<h2>Main</h2>"
+        "<p>Intro</p>"
+        "<h2>Overview</h2>"
+        "<h3>Overview</h3>"
+        "<details><summary>Toggle</summary><h2>Hidden Heading</h2></details>"
+        "<h3>Final Notes!</h3>",
+        [],
+        heading_anchors=True,
+    )
+    toc = public_pages.extract_public_toc(rendered)
+    assert toc == [
+        {"id": "main-2", "text": "Main", "level": 2},
+        {"id": "overview", "text": "Overview", "level": 2},
+        {"id": "overview-2", "text": "Overview", "level": 3},
+        {"id": "final-notes", "text": "Final Notes!", "level": 3},
+    ]
+    assert 'id="main-2"' in str(rendered)
+    assert 'id="overview"' in str(rendered)
+    assert 'id="overview-2"' in str(rendered)
+    assert 'id="final-notes"' in str(rendered)
+    assert "Hidden Heading" in str(rendered)
+    assert 'id="hidden-heading"' not in str(rendered)
+
+    monkeypatch.setattr(public_pages, "absolute_url", lambda path: f"https://site.test{path}")
+    xml = public_pages.atom_feed_xml(
+        [
+            {
+                "path": "/pages/public/older",
+                "title": "Older",
+                "summary": None,
+                "published": "2026-12-01T00:00:00Z",
+                "updated": "2026-12-02T00:00:00Z",
+                "kind": "page",
+            },
+            {
+                "path": "/pages/public/newer",
+                "title": "Newer",
+                "summary": "Short summary",
+                "published": "2026-12-09T00:00:00Z",
+                "updated": "2026-12-09T01:00:00Z",
+                "kind": "page",
+            },
+        ],
+        feed_url="https://site.test/public/feed.xml",
+        home_url="https://site.test/public/",
+        title="Lagniappe",
+        subtitle="Self-deployed workspace",
+    )
+    assert 'xmlns="http://www.w3.org/2005/Atom"' in xml
+    assert "<subtitle>Self-deployed workspace</subtitle>" in xml
+    assert xml.index("<title>Newer</title>") < xml.index("<title>Older</title>")
+    assert "<summary>Short summary</summary>" in xml
+
+
+def test_public_slug_claims_stale_recovery_release_and_snapshot_paths(monkeypatch):
+    from contextlib import nullcontext
+    from io import BytesIO
+    import json
+    from google.cloud import datastore
+    from PIL import Image
+    from lagniappe.core.definitions.asset import FileAsset, ImageAsset
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.mutations.executor import _release_deleted_public_slugs
+    from lagniappe.core.tools.database import public_slugs
+    from lagniappe.core.tools.database import core as database_core
+    from testing.utility.test_entities import TestEntities
+
+    store: dict[tuple[str, object], dict[str, object]] = {}
+
+    class FakeEntity(dict):
+        def __init__(self, key, exclude_from_indexes=()):
+            super().__init__()
+            self.key = key
+            self.exclude_from_indexes = set(exclude_from_indexes)
+
+    class FakeDatastore:
+        def key(self, kind, ident):
+            return datastore.Key(kind, ident, project="test-project")
+
+        def entity(self, key, exclude_from_indexes=()):
+            return FakeEntity(key, exclude_from_indexes=exclude_from_indexes)
+
+        def transaction(self):
+            return nullcontext()
+
+        def get(self, key):
+            return store.get((key.kind, key.id_or_name))
+
+        def put(self, entity):
+            store[(entity.key.kind, entity.key.id_or_name)] = entity
+
+        def delete(self, key):
+            store.pop((key.kind, key.id_or_name), None)
+
+    fake_ds = FakeDatastore()
+    monkeypatch.setattr(public_slugs, "DATA", SimpleNamespace(datastore=fake_ds))
+    monkeypatch.setattr(database_core, "DATA", SimpleNamespace(datastore=fake_ds))
+
+    page_a_key = fake_ds.key("instances", 10)
+    page_b_key = fake_ds.key("instances", 20)
+    owner_a_row = fake_ds.entity(page_a_key)
+    owner_a_row["active"] = True
+    owner_a_row["public_settings"] = json.dumps({"slug": "why-app-engine"})
+    fake_ds.put(owner_a_row)
+
+    # Initial claim succeeds and re-claiming by same owner is idempotent.
+    public_slugs.claim_slug(
+        "why-app-engine",
+        entity_key=page_a_key,
+        entity_kind="page",
+        public_id="puba",
+    )
+    public_slugs.claim_slug(
+        "why-app-engine",
+        entity_key=page_a_key,
+        entity_kind="page",
+        public_id="puba",
+    )
+    assert public_slugs.get_claim("why-app-engine")["entity_key"] == page_a_key
+
+    # Conflicting live owner raises PublicSlugConflictError.
+    with pytest.raises(public_slugs.PublicSlugConflictError):
+        public_slugs.claim_slug(
+            "why-app-engine",
+            entity_key=page_b_key,
+            entity_kind="page",
+            public_id="pubb",
+        )
+
+    # Wrong owner cannot release another entity's claim.
+    public_slugs.release_slug("why-app-engine", entity_key=page_b_key)
+    assert public_slugs.get_claim("why-app-engine") is not None
+
+    # Stale claim (owner cleared slug or deleted) can be reclaimed cleanly.
+    owner_a_row["public_settings"] = json.dumps({"slug": None})
+    public_slugs.claim_slug(
+        "why-app-engine",
+        entity_key=page_b_key,
+        entity_kind="page",
+        public_id="pubb",
+    )
+    assert public_slugs.get_claim("why-app-engine")["entity_key"] == page_b_key
+
+    # Deleting an entity with a slug releases its claim via _release_deleted_public_slugs.
+    deleted_page = SimpleNamespace(
+        entity_kind="page",
+        key=page_b_key,
+        db={"public_settings": json.dumps({"slug": "why-app-engine"})},
+    )
+    _release_deleted_public_slugs([deleted_page])
+    assert public_slugs.get_claim("why-app-engine") is None
+
+    # prepare_file_preview_upload strips EXIF, resizes >1600px, keeps alpha PNG / opaque JPEG, rejects invalid.
+    opaque = Image.new("RGB", (2000, 1000), color=(20, 80, 140))
+    opaque_buf = BytesIO()
+    opaque.save(opaque_buf, format="JPEG")
+    prepared_jpg = public_pages.prepare_file_preview_upload(BytesIO(opaque_buf.getvalue()))
+    assert prepared_jpg.content_type == "image/jpeg"
+    with Image.open(prepared_jpg) as out_jpg:
+        assert max(out_jpg.size) == 1600
+
+    alpha = Image.new("RGBA", (320, 200), color=(10, 20, 30, 128))
+    alpha_buf = BytesIO()
+    alpha.save(alpha_buf, format="PNG")
+    prepared_png = public_pages.prepare_file_preview_upload(BytesIO(alpha_buf.getvalue()))
+    assert prepared_png.content_type == "image/png"
+
+    with pytest.raises(Exception, match="PNG, JPEG, GIF, or WebP"):
+        public_pages.prepare_file_preview_upload(BytesIO(b"<svg><script>alert(1)</script></svg>"))
+    with pytest.raises(Exception, match="empty"):
+        public_pages.prepare_file_preview_upload(BytesIO(b""))
+
+    # file_preview_images & resolve_file_preview_image cover custom upload, doc images, sibling image, and IDOR guard.
+    TestEntities.initialize(Entities)
+    owner_page = TestEntities.get("PAGE", {"name": "Owner Page"})
+    owner_page._key = fake_ds.key("instances", 501)
+    owner_page.db["active"] = True
+    other_page = TestEntities.get("PAGE", {"name": "Other Page"})
+    other_page._key = fake_ds.key("instances", 502)
+    other_page.db["active"] = True
+
+    doc_img = ImageAsset({"path": "doc_1.png", "visibility": "private", "fingerprint": "fpdoc"}, name="image_1", entity=owner_page)
+    owner_page.test_spec["assets"] = {"image_1": doc_img}
+    monkeypatch.setattr(
+        public_pages,
+        "document_images",
+        lambda p: [
+            public_pages.DocumentImage(
+                name="image_1",
+                url="/assets/owner/image_1.png",
+                alt="Hero diagram",
+                content_type="image/png",
+                fingerprint="fpdoc",
+                extension="png",
+            )
+        ] if p is owner_page else [],
+    )
+    monkeypatch.setattr(public_pages, "document_image_names", lambda p: frozenset({"image_1"}) if p is owner_page else frozenset())
+
+    sibling = TestEntities.get("FILE", {"name": "Cover Photo"})
+    sibling._key = fake_ds.key("files", 601)
+    sibling.db["active"] = True
+    sibling.mimetype = "image/png"
+    sibling.filename = "cover.png"
+    sibling.db["page"] = owner_page.key
+    sibling.properties.page._value = owner_page
+    sibling_asset = FileAsset({"path": "files/cover.png", "visibility": "private", "fingerprint": "fpsib"}, name="file", entity=sibling)
+    sibling.test_spec["assets"] = {"file": sibling_asset}
+
+    foreign_sibling = TestEntities.get("FILE", {"name": "Other Cover"})
+    foreign_sibling._key = fake_ds.key("files", 602)
+    foreign_sibling.db["active"] = True
+    foreign_sibling.mimetype = "image/png"
+    foreign_sibling.filename = "other.png"
+    foreign_sibling.db["page"] = other_page.key
+    foreign_sibling.properties.page._value = other_page
+    foreign_sibling.test_spec["assets"] = {
+        "file": FileAsset({"path": "files/other.png", "visibility": "private"}, name="file", entity=foreign_sibling)
+    }
+
+    artifact = TestEntities.get("FILE", {"name": "Interactive Tool"})
+    artifact._key = fake_ds.key("files", 600)
+    artifact.db["active"] = True
+    artifact.mimetype = "text/html"
+    artifact.filename = "tool.html"
+    artifact.db["page"] = owner_page.key
+    artifact.properties.page._value = owner_page
+    custom_asset = ImageAsset({"path": "files/custom_preview.jpg", "visibility": "private", "fingerprint": "fpcust"}, name="public_preview", entity=artifact)
+    artifact.test_spec["assets"] = {"public_preview": custom_asset}
+    owner_page.properties.files._value = [artifact, sibling]
+
+    choices = public_pages.file_preview_images(artifact)
+    assert [c["name"] for c in choices] == [
+        "file:public_preview",
+        "page_doc:image_1",
+        f"page_file:{sibling.urlsafe_key}",
+    ]
+
+    artifact.public_settings = {"preview_image_asset": "file:public_preview"}
+    assert public_pages.resolve_file_preview_image(artifact).fingerprint == "fpcust"
+
+    artifact.public_settings = {"preview_image_asset": "page_doc:image_1"}
+    assert public_pages.resolve_file_preview_image(artifact).fingerprint == "fpdoc"
+
+    monkeypatch.setattr(
+        Entities,
+        "fetch_one",
+        lambda key, **_kw: sibling if key == sibling.urlsafe_key else (foreign_sibling if key == foreign_sibling.urlsafe_key else None),
+    )
+    artifact.public_settings = {"preview_image_asset": f"page_file:{sibling.urlsafe_key}"}
+    assert public_pages.resolve_file_preview_image(artifact).fingerprint == "fpsib"
+
+    # IDOR guard: sibling from another page is rejected.
+    artifact.public_settings = {"preview_image_asset": f"page_file:{foreign_sibling.urlsafe_key}"}
+    assert public_pages.resolve_file_preview_image(artifact) is None
+
+    # Restricted owner page fails closed for doc & sibling images.
+    owner_page.db["restricted_to"] = ["admin"]
+    artifact.public_settings = {"preview_image_asset": "page_doc:image_1"}
+    assert public_pages.resolve_file_preview_image(artifact) is None
 
 
 def test_discoverable_page_urls_use_cached_directory_snapshot(monkeypatch):
@@ -519,16 +914,24 @@ def test_discoverable_page_urls_use_cached_directory_snapshot(monkeypatch):
             {
                 "pages": [
                     {
-                        "path": "/pages/public/included",
-                        "title": "Included",
+                        "path": "/pages/public/home-only",
+                        "title": "Home Only",
                         "description": None,
                     }
                 ]
             }
-        ]
+        ],
+        "sitemap_paths": [
+            "/pages/public/included",
+            "/pages/public/unlisted-indexable",
+        ],
     }
     assert public_pages.discoverable_page_urls(snapshot) == [
-        "https://site.test/pages/public/included"
+        "https://site.test/pages/public/included",
+        "https://site.test/pages/public/unlisted-indexable",
+    ]
+    assert public_pages.discoverable_page_urls({"groups": snapshot["groups"]}) == [
+        "https://site.test/pages/public/home-only"
     ]
 
 

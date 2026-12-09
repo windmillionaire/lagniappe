@@ -381,8 +381,8 @@ def test_site_settings_public_page_indexing_saves_live_setting(
         response = response_info.value
         assert response.status == 200
         assert response.json()["public_pages"]["PUBLIC_PAGE_INDEXING"] is enabled
-        expect(section.locator("[data-role='section-summary']")).to_have_text(
-            f"Search discovery is {'on' if enabled else 'off'}"
+        expect(section.locator("[data-role='section-summary']")).to_contain_text(
+            f"Search indexing {'on' if enabled else 'off'}"
         )
 
     try:

@@ -78,6 +78,7 @@ def _wire_page_and_file(
 
     monkeypatch.setattr(type(page), "allowed", page_allowed)
     page.properties.categories._value = []
+    page.properties.files._value = []
 
     task = None
     if via_task:
@@ -286,6 +287,7 @@ def test_public_artifact_serving_sandbox_headers_and_no_owner_leakage(
     assert 'sandbox="allow-scripts allow-forms allow-downloads"' in body
     assert 'referrerpolicy="no-referrer"' in body
     assert 'data-role="public-download"' not in body
+    assert 'data-role="public-footer"' not in body
     assert "Secret Owner Page" not in body
     assert view.headers["X-Robots-Tag"] == "index, follow"
 
@@ -349,6 +351,8 @@ def test_public_pdf_range_streaming_download_robots_and_directory_discovery(
     assert "max-w-5xl" in html
     assert 'data-url="/files/public/pdf456/content"' in html
     assert 'href="/files/public/pdf456/download"' in html
+    assert 'data-role="public-footer"' in html
+    assert 'href="/public/"' in html
     assert 'meta name="pdf-worker-src"' in html
     assert "Secret Owner Page" not in html
 
@@ -468,6 +472,11 @@ def test_file_and_page_views_lazy_load_publishing_settings_on_demand(
         public_page_service,
         "runtime_settings",
         lambda **_kw: {"PUBLIC_PAGE_INDEXING": True},
+    )
+    monkeypatch.setattr(
+        public_page_service,
+        "document_images",
+        lambda _p: [],
     )
     with flask_app.test_request_context("/files/file-key/visibility"):
         login_user(actor)
@@ -602,3 +611,954 @@ def test_ingress_stages_omit_importing_row_after_completion():
     assert "Import Complete" in completed_soup.get_text()
     assert completed_soup.select_one('[data-process="IMPORTING"]') is None
     assert len(completed_soup.select('.icon[data-icon="success"]')) == len(CONFIGURATION_STAGES) + 1
+
+
+def test_public_directory_defaults_badges_and_public_page_footer(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+):
+    from bs4 import BeautifulSoup
+    from lagniappe import CONFIG
+    from lagniappe.core.tools import cache as core_cache
+    from lagniappe.core.tools.files.html import SafeHTML
+
+    snapshot = {
+        "schema": 2,
+        "site_indexing": True,
+        "groups": [
+            {
+                "id": "category:cat-1",
+                "name": "Lagniappe",
+                "pages": [
+                    {
+                        "path": "/pages/public/about1",
+                        "title": "About Lagniappe",
+                        "description": "Overview essay",
+                        "kind": "page",
+                        "order": 1,
+                    },
+                    {
+                        "path": "/files/public/alt1",
+                        "title": "Lagniappe Alternatives",
+                        "description": "Interactive comparison",
+                        "kind": "artifact",
+                        "order": 2,
+                    },
+                ],
+            },
+            {
+                "id": "public-files",
+                "name": "Public Files",
+                "pages": [
+                    {
+                        "path": "/files/public/pdf1",
+                        "title": "Field Guide",
+                        "description": None,
+                        "kind": "pdf",
+                    }
+                ],
+            },
+        ],
+        "sitemap_paths": [
+            "/files/public/alt1",
+            "/files/public/pdf1",
+            "/pages/public/about1",
+            "/pages/public/unlisted-indexable",
+        ],
+    }
+    monkeypatch.setattr(
+        core_cache,
+        "cached_public_directory",
+        lambda _builder: snapshot,
+    )
+    monkeypatch.setattr(CONFIG, "PUBLIC_MANUAL", True)
+
+    dir_resp = http_client.get("/public/")
+    assert dir_resp.status_code == 200
+    soup = BeautifulSoup(dir_resp.get_data(as_text=True), "html.parser")
+    h1 = soup.select_one("h1")
+    assert h1 is not None
+    assert h1.get_text(strip=True) == CONFIG.APP_NAME
+
+    details_by_name = {
+        detail.select_one("summary").get_text(" ", strip=True): detail
+        for detail in soup.select("details")
+        if detail.select_one("summary") is not None
+    }
+    lagniappe_group = next(
+        detail for label, detail in details_by_name.items() if label.startswith("Lagniappe ")
+    )
+    files_group = next(
+        detail for label, detail in details_by_name.items() if label.startswith("Public Files ")
+    )
+    manual_group = next(
+        detail for label, detail in details_by_name.items() if label.startswith("Manual ")
+    )
+    assert lagniappe_group.has_attr("open")
+    assert files_group.has_attr("open")
+    assert not manual_group.has_attr("open")
+    assert "2 items" in lagniappe_group.select_one("summary").get_text(" ", strip=True)
+    assert "1 file" in files_group.select_one("summary").get_text(" ", strip=True)
+
+    # Regular pages carry no badge; interactive artifacts and PDFs carry subtle type badges.
+    about_link = lagniappe_group.select_one('a[href="/pages/public/about1"]')
+    assert about_link is not None
+    assert about_link.select_one('[data-role="directory-item-kind"]') is None
+    alt_link = lagniappe_group.select_one('a[href="/files/public/alt1"]')
+    assert alt_link is not None
+    assert alt_link.select_one('[data-role="directory-item-kind"]').get_text(strip=True) == "Interactive"
+    pdf_link = files_group.select_one('a[href="/files/public/pdf1"]')
+    assert pdf_link is not None
+    assert pdf_link.select_one('[data-role="directory-item-kind"]').get_text(strip=True) == "PDF"
+
+    # Public document footer appears when discovery or public manual is enabled, and hides when both are off.
+    page, _task, _file, _asset = _wire_page_and_file(monkeypatch)
+    page.db["public"] = True
+    page.db["public_id"] = "pubdoc1"
+    page.db["active"] = True
+    monkeypatch.setattr(database_get, "public_pages", lambda pid: [page] if pid == "pubdoc1" else [])
+    monkeypatch.setattr(Entities, "fetch", lambda *items, **kwargs: list(items))
+    monkeypatch.setattr(
+        public_page_service,
+        "public_document_html",
+        lambda *_args, **_kwargs: (SafeHTML("<p>Hello world</p>"), []),
+    )
+
+    monkeypatch.setattr(
+        public_page_service,
+        "runtime_settings",
+        lambda: {"PUBLIC_PAGE_INDEXING": True},
+    )
+    monkeypatch.setattr(CONFIG, "PUBLIC_MANUAL", False)
+    pub_on = http_client.get("/pages/public/pubdoc1")
+    assert pub_on.status_code == 200
+    pub_on_soup = BeautifulSoup(pub_on.get_data(as_text=True), "html.parser")
+    footer = pub_on_soup.select_one('footer[data-role="public-footer"]')
+    assert footer is not None
+    footer_link = footer.select_one('a[href="/public/"]')
+    assert footer_link is not None
+    assert f"More from {CONFIG.APP_NAME}" in footer_link.get_text(" ", strip=True)
+
+    monkeypatch.setattr(
+        public_page_service,
+        "runtime_settings",
+        lambda: {"PUBLIC_PAGE_INDEXING": False},
+    )
+    pub_off = http_client.get("/pages/public/pubdoc1")
+    assert pub_off.status_code == 200
+    assert 'data-role="public-footer"' not in pub_off.get_data(as_text=True)
+
+
+def test_page_and_file_visibility_routes_persist_show_in_directory_independently(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+):
+    page, _task, file, _asset = _wire_page_and_file(
+        monkeypatch,
+        mimetype=ARTIFACT_MIMETYPE,
+        filename="checklist.html",
+        content=b"<h1>Checklist</h1>",
+    )
+    page.db["public_id"] = "pubpg1"
+    file.db["public_id"] = "pubfl1"
+    actor = _make_actor(is_admin=True, can_publish=True)
+    monkeypatch.setattr(web_auth, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(file_routes, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(page_routes, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(file_routes, "abort_public_user_action", lambda: None)
+    monkeypatch.setattr(Entities, "save", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        public_page_service,
+        "runtime_settings",
+        lambda **_kwargs: {"PUBLIC_PAGE_INDEXING": True},
+    )
+    monkeypatch.setattr(public_page_service, "document_images", lambda _p: [])
+
+    with http_client.session_transaction() as sess, flask_app.test_request_context("/"):
+        csrf_token = generate_csrf()
+        from flask import session as req_session
+
+        sess["csrf_token"] = req_session["csrf_token"]
+    csrf_headers = {"X-CSRFToken": csrf_token}
+
+    # Page: indexable for search, hidden from /public/ homepage.
+    monkeypatch.setattr(
+        web_auth,
+        "_load_request_context",
+        lambda *args, **kwargs: (actor, page),
+    )
+    resp_page = http_client.put(
+        "/pages/page-key/visibility",
+        data={
+            "visibility": "public",
+            "public-settings-present": "true",
+            "allow-indexing": "true",
+            "public-title": "Direct Link Guide",
+        },
+        headers=csrf_headers,
+    )
+    assert resp_page.status_code == 200
+    assert page.is_public is True
+    assert page.public_settings["allow_indexing"] is True
+    assert page.public_settings["show_in_directory"] is False
+
+    # File: shown on /public/ homepage, opted out of search indexing.
+    monkeypatch.setattr(
+        web_auth,
+        "_load_request_context",
+        lambda *args, **kwargs: (actor, file),
+    )
+    resp_file = http_client.put(
+        "/files/file-key/visibility",
+        data={
+            "visibility": "public",
+            "public-settings-present": "true",
+            "show-in-directory": "true",
+            "public-title": "Checklist Demo",
+        },
+        headers=csrf_headers,
+    )
+    assert resp_file.status_code == 200
+    assert file.is_public is True
+    assert file.public_settings["allow_indexing"] is False
+    assert file.public_settings["show_in_directory"] is True
+    assert isinstance(page.public_settings.get("published_at"), str)
+    assert page.public_settings["published_at"].endswith("Z")
+    assert isinstance(file.public_settings.get("published_at"), str)
+    assert file.public_settings["published_at"].endswith("Z")
+
+    # Updating an already-public page preserves its original published_at timestamp.
+    original_published_at = page.public_settings["published_at"]
+    monkeypatch.setattr(
+        web_auth,
+        "_load_request_context",
+        lambda *args, **kwargs: (actor, page),
+    )
+    resp_page_update = http_client.put(
+        "/pages/page-key/visibility",
+        data={
+            "visibility": "public",
+            "public-settings-present": "true",
+            "allow-indexing": "true",
+            "show-in-directory": "true",
+            "public-title": "Direct Link Guide Updated",
+        },
+        headers=csrf_headers,
+    )
+    assert resp_page_update.status_code == 200
+    assert page.public_settings["published_at"] == original_published_at
+
+
+def test_public_home_intro_links_atom_feed_and_public_page_toc(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+):
+    import xml.etree.ElementTree as ET
+    from bs4 import BeautifulSoup
+    from lagniappe import CONFIG
+    from lagniappe.core.tools import cache as core_cache
+    from lagniappe.core.tools.files.html import sanitize_public_document_html
+
+    snapshot = {
+        "schema": 3,
+        "site_directory": True,
+        "site_indexing": False,
+        "feed_enabled": True,
+        "home_intro": "Essays and notes built with Lagniappe.",
+        "home_links": [
+            {"label": "GitHub", "url": "https://github.com/example/lagniappe"},
+            {"label": "Manual", "url": "/manual/"},
+            {"label": "Email", "url": "mailto:hello@example.test"},
+        ],
+        "groups": [
+            {
+                "id": "public-pages",
+                "name": "Public Pages",
+                "pages": [
+                    {
+                        "path": "/pages/public/essay1",
+                        "title": "Why App Engine",
+                        "description": "Architecture walkthrough",
+                        "kind": "page",
+                    }
+                ],
+            }
+        ],
+        "sitemap_paths": [],
+        "feed_items": [
+            {
+                "id": "page:essay1",
+                "path": "/pages/public/essay1",
+                "title": "Why App Engine",
+                "summary": "Architecture walkthrough",
+                "published": "2026-12-01T12:00:00Z",
+                "updated": "2026-12-05T15:30:00Z",
+            }
+        ],
+    }
+    monkeypatch.setattr(core_cache, "cached_public_directory", lambda _builder: snapshot)
+    monkeypatch.setattr(core_cache, "cached_public_feed", lambda builder: builder())
+    monkeypatch.setattr(CONFIG, "PUBLIC_MANUAL", False)
+
+    # /public/ renders intro, links, feed alternate link, and noindex when indexing is off.
+    dir_resp = http_client.get("/public/")
+    assert dir_resp.status_code == 200
+    assert dir_resp.headers["X-Robots-Tag"] == "noindex, follow"
+    dir_soup = BeautifulSoup(dir_resp.get_data(as_text=True), "html.parser")
+    intro = dir_soup.select_one('[data-role="public-home-intro"]')
+    assert intro is not None
+    assert intro.get_text(strip=True) == "Essays and notes built with Lagniappe."
+    meta_desc = dir_soup.select_one('meta[name="description"]')
+    og_desc = dir_soup.select_one('meta[property="og:description"]')
+    assert meta_desc is not None and meta_desc.get("content") == "Essays and notes built with Lagniappe."
+    assert og_desc is not None and og_desc.get("content") == "Essays and notes built with Lagniappe."
+    alt_feed = dir_soup.select_one('link[rel="alternate"][type="application/atom+xml"]')
+    assert alt_feed is not None and alt_feed.get("href") == "/public/feed.xml"
+
+    nav = dir_soup.select_one('nav[data-role="public-home-links"]')
+    assert nav is not None
+    gh = nav.select_one('a[href="https://github.com/example/lagniappe"]')
+    manual = nav.select_one('a[href="/manual/"]')
+    email = nav.select_one('a[href="mailto:hello@example.test"]')
+    rss = nav.select_one('a[data-role="public-feed-link"]')
+    assert gh is not None and gh.get("target") == "_blank" and gh.get("rel") == ["noopener", "noreferrer"]
+    assert manual is not None and manual.get("target") is None
+    assert email is not None and email.get("target") is None
+    assert rss is not None and rss.get("href") == "/public/feed.xml"
+
+    # /public/feed.xml returns valid Atom 1.0 with ETag, Cache-Control, and 304 support.
+    feed_resp = http_client.get("/public/feed.xml")
+    assert feed_resp.status_code == 200
+    assert feed_resp.content_type == "application/atom+xml; charset=utf-8"
+    assert feed_resp.headers["Cache-Control"] == "public, max-age=900"
+    assert feed_resp.headers["X-Robots-Tag"] == "noindex, follow"
+    etag = feed_resp.headers["ETag"]
+    assert etag.startswith('"') and etag.endswith('"')
+
+    atom_ns = {"atom": "http://www.w3.org/2005/Atom"}
+    root = ET.fromstring(feed_resp.get_data(as_text=True))
+    assert root.tag == "{http://www.w3.org/2005/Atom}feed"
+    assert root.findtext("atom:title", namespaces=atom_ns) == CONFIG.APP_NAME
+    assert root.findtext("atom:subtitle", namespaces=atom_ns) == "Essays and notes built with Lagniappe."
+    entries = root.findall("atom:entry", namespaces=atom_ns)
+    assert len(entries) == 1
+    assert entries[0].findtext("atom:title", namespaces=atom_ns) == "Why App Engine"
+    assert entries[0].findtext("atom:published", namespaces=atom_ns) == "2026-12-01T12:00:00Z"
+
+    not_modified = http_client.get("/public/feed.xml", headers={"If-None-Match": etag})
+    assert not_modified.status_code == 304
+    assert not_modified.data == b""
+    assert not_modified.headers["ETag"] == etag
+    assert not_modified.headers["Cache-Control"] == "public, max-age=900"
+
+    # Feed returns 404 when disabled or when public homepage is disabled.
+    snapshot["feed_enabled"] = False
+    assert http_client.get("/public/feed.xml").status_code == 404
+    snapshot["feed_enabled"] = True
+    snapshot["site_directory"] = False
+    assert http_client.get("/public/feed.xml").status_code == 404
+
+    # Public document width, automatic ToC (>= 3 H2/H3), and footer links/RSS.
+    page, _task, _file, _asset = _wire_page_and_file(monkeypatch)
+    page.db["public"] = True
+    page.db["public_id"] = "tocdoc1"
+    page.db["active"] = True
+    monkeypatch.setattr(database_get, "public_pages", lambda pid: [page] if pid == "tocdoc1" else [])
+    monkeypatch.setattr(Entities, "fetch", lambda *items, **kwargs: list(items))
+    monkeypatch.setattr(
+        public_page_service,
+        "runtime_settings",
+        lambda: {
+            "PUBLIC_DIRECTORY_ENABLED": True,
+            "PUBLIC_PAGE_INDEXING": False,
+            "PUBLIC_FEED_ENABLED": True,
+            "PUBLIC_HOME_INTRO": "Essays and notes built with Lagniappe.",
+            "PUBLIC_HOME_LINKS": snapshot["home_links"],
+        },
+    )
+
+    # Fewer than 3 headings: max-w-5xl measure, no ToC rendered.
+    monkeypatch.setattr(
+        public_page_service,
+        "public_document_html",
+        lambda *_args, **_kwargs: (
+            sanitize_public_document_html(
+                "<h2>One</h2><p>Alpha</p><h2>Two</h2><p>Beta</p>",
+                [],
+                heading_anchors=True,
+            ),
+            [],
+        ),
+    )
+    short_resp = http_client.get("/pages/public/tocdoc1")
+    assert short_resp.status_code == 200
+    short_html = short_resp.get_data(as_text=True)
+    assert "max-w-5xl" in short_html
+    assert "min-[88rem]:max-w-[84rem]" not in short_html
+    assert 'data-role="public-toc"' not in short_html
+    assert 'data-role="public-toc-mobile"' not in short_html
+
+    # 3+ top-level H2/H3 headings (plus a heading inside <details> that must be skipped).
+    monkeypatch.setattr(
+        public_page_service,
+        "public_document_html",
+        lambda *_args, **_kwargs: (
+            sanitize_public_document_html(
+                "<h2>Intro</h2><p>First</p>"
+                "<h3>Details</h3><p>Second</p>"
+                "<h2>Details</h2><p>Third</p>"
+                "<details><summary>More</summary><h2>Hidden Heading</h2></details>",
+                [],
+                heading_anchors=True,
+            ),
+            [],
+        ),
+    )
+    long_resp = http_client.get("/pages/public/tocdoc1")
+    assert long_resp.status_code == 200
+    long_soup = BeautifulSoup(long_resp.get_data(as_text=True), "html.parser")
+    nav_inner = long_soup.select_one("nav.main-nav > div")
+    assert nav_inner is not None
+    assert "min-[88rem]:max-w-[84rem]" in (nav_inner.get("class") or [])
+    assert long_soup.select_one('link[rel="alternate"][type="application/atom+xml"]') is not None
+    desktop_toc = long_soup.select_one('nav[data-role="public-toc"]')
+    mobile_toc = long_soup.select_one('details[data-role="public-toc-mobile"]')
+    assert desktop_toc is not None
+    assert mobile_toc is not None
+    toc_targets = [
+        (a.get("data-toc-target"), a.get("href"), a.get_text(strip=True))
+        for a in desktop_toc.select("a[data-toc-target]")
+    ]
+    assert toc_targets == [
+        ("intro", "#intro", "Intro"),
+        ("details", "#details", "Details"),
+        ("details-2", "#details-2", "Details"),
+    ]
+    content = long_soup.select_one("#content")
+    assert content is not None
+    assert content.select_one("h2#intro") is not None
+    assert content.select_one("h3#details") is not None
+    assert content.select_one("h2#details-2") is not None
+    assert "Hidden Heading" not in desktop_toc.get_text()
+    top_link = desktop_toc.select_one('a[data-role="public-toc-top"]')
+    assert top_link is not None
+    assert top_link.get("href") == "#main"
+    assert mobile_toc.select_one('a[data-role="public-toc-top"]') is None
+
+    footer = long_soup.select_one('footer[data-role="public-footer"]')
+    assert footer is not None
+    footer_links = footer.select_one('nav[data-role="public-footer-links"]')
+    assert footer_links is not None
+    assert footer_links.select_one('a[href="https://github.com/example/lagniappe"]') is not None
+    assert footer_links.select_one('a[href="/manual/"]') is not None
+    assert footer_links.select_one('a[data-role="public-feed-link"]') is not None
+
+
+def test_site_settings_public_pages_route_persists_split_settings_and_validates_links(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+):
+    import json
+    from lagniappe.core.tools import cache as core_cache
+    from lagniappe.core.tools.database import site as site_database
+    from lagniappe.web.routes.home import site as site_routes
+
+    actor = _make_actor(is_admin=True, can_publish=True)
+    actor.email = "owner@example.test"
+    actor.has_permission = lambda *_args, **_kwargs: True
+    actor.authorization_fingerprint = "fp-owner"
+    monkeypatch.setattr(web_auth, "_load_request_context", lambda *_a, **_k: (actor, {}))
+    monkeypatch.setattr(web_auth, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(site_routes, "current_user", actor)
+
+    saved: list[dict[str, object]] = []
+    invalidations: list[bool] = []
+    monkeypatch.setattr(
+        public_page_service,
+        "runtime_settings",
+        lambda **_kwargs: {
+            "PUBLIC_DIRECTORY_ENABLED": False,
+            "PUBLIC_PAGE_INDEXING": False,
+            "PUBLIC_FEED_ENABLED": False,
+            "PUBLIC_HOME_INTRO": "",
+            "PUBLIC_HOME_LINKS": [],
+        },
+    )
+    monkeypatch.setattr(site_database, "save_public_pages", lambda payload: saved.append(dict(payload)))
+    monkeypatch.setattr(
+        core_cache,
+        "invalidate_public_discovery",
+        lambda: invalidations.append(True),
+    )
+
+    with http_client.session_transaction() as sess, flask_app.test_request_context("/"):
+        csrf_token = generate_csrf()
+        from flask import session as req_session
+
+        sess["csrf_token"] = req_session["csrf_token"]
+        sess[web_auth.LOGIN_USER_KEY] = actor.email
+    csrf_headers = {"X-CSRFToken": csrf_token, "X-Lagniappe-Request": "true"}
+
+    # Invalid link URL returns 422 and does not persist.
+    invalid_resp = http_client.post(
+        "/l/site-settings/public-pages",
+        data={
+            "PUBLIC_DIRECTORY_ENABLED": "true",
+            "PUBLIC_PAGE_INDEXING": "false",
+            "PUBLIC_FEED_ENABLED": "false",
+            "PUBLIC_HOME_INTRO": "Hello",
+            "PUBLIC_HOME_LINKS": json.dumps(
+                [{"label": "Bad", "url": "javascript:alert(1)"}]
+            ),
+        },
+        headers=csrf_headers,
+    )
+    assert invalid_resp.status_code == 422
+    assert saved == []
+    assert invalidations == []
+
+    # Valid split payload persists and invalidates public discovery cache.
+    valid_resp = http_client.post(
+        "/l/site-settings/public-pages",
+        data={
+            "PUBLIC_DIRECTORY_ENABLED": "true",
+            "PUBLIC_PAGE_INDEXING": "false",
+            "PUBLIC_FEED_ENABLED": "true",
+            "PUBLIC_HOME_INTRO": "Field notes and public guides.",
+            "PUBLIC_HOME_LINKS": json.dumps(
+                [
+                    {"label": "GitHub", "url": "https://github.com/example/lagniappe"},
+                    {"label": "Manual", "url": "/manual/"},
+                ]
+            ),
+        },
+        headers=csrf_headers,
+    )
+    assert valid_resp.status_code == 200
+    expected = {
+        "PUBLIC_DIRECTORY_ENABLED": True,
+        "PUBLIC_PAGE_INDEXING": False,
+        "PUBLIC_FEED_ENABLED": True,
+        "PUBLIC_HOME_INTRO": "Field notes and public guides.",
+        "PUBLIC_HOME_LINKS": [
+            {"label": "GitHub", "url": "https://github.com/example/lagniappe"},
+            {"label": "Manual", "url": "/manual/"},
+        ],
+    }
+    assert valid_resp.json["public_pages"] == expected
+    assert saved == [expected]
+    assert invalidations == [True]
+
+
+def test_public_slugs_serve_redirect_claim_preserve_private_and_release(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+):
+    from bs4 import BeautifulSoup
+    from lagniappe.core.tools.database import public_slugs
+    from lagniappe.core.tools.files.html import sanitize_public_document_html
+
+    page, _task, file, _asset = _wire_page_and_file(
+        monkeypatch,
+        mimetype=ARTIFACT_MIMETYPE,
+        filename="alternatives.html",
+        content=b"<h1>Alternatives</h1>",
+    )
+    page.db["active"] = True
+    page.db["public_id"] = "pgslug1"
+    file.db["active"] = True
+    file.db["public_id"] = "flslug1"
+    actor = _make_actor(is_admin=True, can_publish=True)
+    monkeypatch.setattr(web_auth, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(file_routes, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(page_routes, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(file_routes, "abort_public_user_action", lambda: None)
+    monkeypatch.setattr(Entities, "save", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        public_page_service,
+        "runtime_settings",
+        lambda **_kwargs: {
+            "PUBLIC_DIRECTORY_ENABLED": True,
+            "PUBLIC_PAGE_INDEXING": True,
+        },
+    )
+    monkeypatch.setattr(public_page_service, "document_images", lambda _p: [])
+    monkeypatch.setattr(
+        public_page_service,
+        "public_document_html",
+        lambda *_args, **_kwargs: (
+            sanitize_public_document_html("<p>Slugged article</p>", [], heading_anchors=True),
+            [],
+        ),
+    )
+
+    claims: dict[str, dict[str, object]] = {}
+
+    def fake_claim(slug, *, entity_key, entity_kind, public_id=None):
+        existing = claims.get(slug)
+        if existing and existing["entity_key"] != entity_key:
+            raise public_slugs.PublicSlugConflictError("That public URL slug is already in use.")
+        claims[slug] = {
+            "entity_key": entity_key,
+            "entity_kind": entity_kind,
+            "public_id": public_id or "",
+        }
+
+    def fake_release(slug, *, entity_key):
+        existing = claims.get(slug)
+        if existing and existing["entity_key"] == entity_key:
+            claims.pop(slug, None)
+
+    monkeypatch.setattr(public_slugs, "claim_slug", fake_claim)
+    monkeypatch.setattr(public_slugs, "release_slug", fake_release)
+    monkeypatch.setattr(public_slugs, "get_claim", lambda slug: claims.get(slug))
+
+    with http_client.session_transaction() as sess, flask_app.test_request_context("/"):
+        csrf_token = generate_csrf()
+        from flask import session as req_session
+
+        sess["csrf_token"] = req_session["csrf_token"]
+    csrf_headers = {"X-CSRFToken": csrf_token}
+
+    # 1. Publish Page with custom slug.
+    monkeypatch.setattr(web_auth, "_load_request_context", lambda *_a, **_k: (actor, page))
+    resp_page = http_client.put(
+        "/pages/page-key/visibility",
+        data={
+            "visibility": "public",
+            "public-settings-present": "true",
+            "allow-indexing": "true",
+            "show-in-directory": "true",
+            "public-slug": "Why-App-Engine",
+            "public-title": "Why App Engine?",
+        },
+        headers=csrf_headers,
+    )
+    assert resp_page.status_code == 200
+    assert page.public_settings["slug"] == "why-app-engine"
+    assert 'data-url="/public/why-app-engine"' in resp_page.get_data(as_text=True)
+    assert claims["why-app-engine"]["entity_kind"] == "page"
+
+    # 2. Reserved slug rejected with 422.
+    bad_slug = http_client.put(
+        "/pages/page-key/visibility",
+        data={
+            "visibility": "public",
+            "public-settings-present": "true",
+            "public-slug": "feed",
+        },
+        headers=csrf_headers,
+    )
+    assert bad_slug.status_code == 422
+    assert "reserved" in bad_slug.get_data(as_text=True).lower()
+
+    # 3. File cannot steal Page's slug (422), then claims its own slug.
+    monkeypatch.setattr(web_auth, "_load_request_context", lambda *_a, **_k: (actor, file))
+    conflict_file = http_client.put(
+        "/files/file-key/visibility",
+        data={
+            "visibility": "public",
+            "public-settings-present": "true",
+            "public-slug": "why-app-engine",
+        },
+        headers=csrf_headers,
+    )
+    assert conflict_file.status_code == 422
+    assert "already in use" in conflict_file.get_data(as_text=True).lower()
+
+    resp_file = http_client.put(
+        "/files/file-key/visibility",
+        data={
+            "visibility": "public",
+            "public-settings-present": "true",
+            "allow-indexing": "true",
+            "show-in-directory": "true",
+            "public-slug": "alternatives",
+            "public-title": "Lagniappe Alternatives",
+        },
+        headers=csrf_headers,
+    )
+    assert resp_file.status_code == 200
+    assert file.public_settings["slug"] == "alternatives"
+    assert 'data-url="/public/alternatives"' in resp_file.get_data(as_text=True)
+
+    # 4. Serving /public/<slug> and 302 redirects from default public ID URLs.
+    monkeypatch.setattr(database_get, "public_pages", lambda pid: [page] if pid == "pgslug1" else [])
+    monkeypatch.setattr(database_get, "public_files", lambda pid: [file] if pid == "flslug1" else [])
+    monkeypatch.setattr(Entities, "fetch", lambda *items, **_kw: list(items))
+    monkeypatch.setattr(
+        Entities,
+        "fetch_one",
+        lambda key, **_kw: page if key == page.key else (file if key == file.key else None),
+    )
+
+    page_redirect = http_client.get("/pages/public/pgslug1")
+    assert page_redirect.status_code == 302
+    assert page_redirect.headers["Location"] == "/public/why-app-engine"
+
+    slug_page_resp = http_client.get("/public/why-app-engine")
+    assert slug_page_resp.status_code == 200
+    page_soup = BeautifulSoup(slug_page_resp.get_data(as_text=True), "html.parser")
+    canonical = page_soup.select_one('link[rel="canonical"]')
+    assert canonical is not None and canonical.get("href", "").endswith("/public/why-app-engine")
+
+    file_redirect = http_client.get("/files/public/flslug1")
+    assert file_redirect.status_code == 302
+    assert file_redirect.headers["Location"] == "/public/alternatives"
+
+    slug_file_resp = http_client.get("/public/alternatives")
+    assert slug_file_resp.status_code == 200
+    file_soup = BeautifulSoup(slug_file_resp.get_data(as_text=True), "html.parser")
+    file_canonical = file_soup.select_one('link[rel="canonical"]')
+    assert file_canonical is not None and file_canonical.get("href", "").endswith("/public/alternatives")
+
+    # 5. Toggling Page private preserves slug reservation while returning 404 on both routes.
+    monkeypatch.setattr(web_auth, "_load_request_context", lambda *_a, **_k: (actor, page))
+    private_resp = http_client.put(
+        "/pages/page-key/visibility",
+        data={
+            "visibility": "private",
+            "public-settings-present": "true",
+            "public-slug": "why-app-engine",
+        },
+        headers=csrf_headers,
+    )
+    assert private_resp.status_code == 200
+    assert page.is_public is False
+    assert page.public_settings["slug"] == "why-app-engine"
+    assert "why-app-engine" in claims
+    assert http_client.get("/public/why-app-engine").status_code == 404
+    assert http_client.get("/pages/public/pgslug1").status_code == 404
+
+    # 6. Clearing slug releases the claim.
+    clear_resp = http_client.put(
+        "/pages/page-key/visibility",
+        data={
+            "visibility": "private",
+            "public-settings-present": "true",
+            "public-slug": "",
+        },
+        headers=csrf_headers,
+    )
+    assert clear_resp.status_code == 200
+    assert page.public_settings["slug"] is None
+    assert "why-app-engine" not in claims
+
+    # 7. Restricted owner page fails closed for /public/<file_slug> and /files/public/<id>.
+    page.db["restricted_to"] = ["admin"]
+    assert http_client.get("/public/alternatives").status_code == 404
+    assert http_client.get("/files/public/flslug1").status_code == 404
+
+
+def test_public_file_preview_image_picker_upload_serving_and_fail_closed(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+):
+    from io import BytesIO
+    import json
+    from bs4 import BeautifulSoup
+    from PIL import Image
+    from lagniappe.core.definitions.asset import ImageAsset
+    from lagniappe.core.mixins.assets import AssetMixin
+
+    page, _task, file, main_asset = _wire_page_and_file(
+        monkeypatch,
+        mimetype=ARTIFACT_MIMETYPE,
+        filename="explorer.html",
+        content=b"<h1>Explorer</h1>",
+    )
+    page.db["active"] = True
+    page.db["public"] = False  # Owning page is PRIVATE!
+    file.db["active"] = True
+    file.db["public"] = True
+    file.db["public_id"] = "artprev1"
+
+    # Exercise real AssetMixin storage for page/file preview assets while keeping main_asset mocked.
+    monkeypatch.setattr(type(page), "assets", AssetMixin.assets)
+    monkeypatch.setattr(type(page), "get_asset", AssetMixin.get_asset)
+    monkeypatch.setattr(type(file), "assets", AssetMixin.assets)
+    monkeypatch.setattr(
+        type(file),
+        "get_asset",
+        lambda self, name: main_asset if name == "file" else AssetMixin.get_asset(self, name),
+    )
+
+    # Build real PNG bytes for owning page doc image and custom upload.
+    doc_png = BytesIO()
+    Image.new("RGBA", (120, 80), color=(40, 120, 200, 255)).save(doc_png, format="PNG")
+    doc_png_bytes = doc_png.getvalue()
+
+    upload_jpg = BytesIO()
+    Image.new("RGB", (200, 120), color=(200, 60, 40)).save(upload_jpg, format="JPEG")
+    upload_jpg_bytes = upload_jpg.getvalue()
+
+    stored_blobs: dict[str, bytes] = {}
+    deleted_blobs: list[tuple[str, str]] = []
+
+    def fake_save_file(content, path, content_type, visibility):
+        content.seek(0)
+        data = content.read()
+        stored_blobs[path] = data
+        return SimpleNamespace(size=len(data), generation="1")
+
+    def fake_download_file(path, visibility, **_kwargs):
+        return stored_blobs.get(path)
+
+    def fake_delete_file(path, visibility):
+        stored_blobs.pop(path, None)
+        deleted_blobs.append((path, visibility))
+
+    monkeypatch.setattr(database_assets, "save_file", fake_save_file)
+    monkeypatch.setattr(database_assets, "download_file", fake_download_file)
+    monkeypatch.setattr(database_assets, "delete_file", fake_delete_file)
+
+    doc_asset = ImageAsset(
+        {"path": "page_image_1.png", "visibility": "private", "fingerprint": "docfp12345678", "size": len(doc_png_bytes)},
+        name="image_1",
+        entity=page,
+    )
+    stored_blobs["page_image_1.png"] = doc_png_bytes
+    page.assets["image_1"] = doc_asset.definition
+    page.db["assets"] = json.dumps(page.assets)
+    monkeypatch.setattr(
+        public_page_service,
+        "document_images",
+        lambda p: [
+            public_page_service.DocumentImage(
+                name="image_1",
+                url="/assets/page/image_1.png",
+                alt="Chart preview",
+                content_type="image/png",
+                fingerprint="docfp12345678",
+                extension="png",
+            )
+        ] if p is page else [],
+    )
+    monkeypatch.setattr(
+        public_page_service,
+        "document_image_names",
+        lambda p: frozenset({"image_1"}) if p is page else frozenset(),
+    )
+
+    actor = _make_actor(is_admin=True, can_publish=True)
+    actor.authorization_fingerprint = "fp-admin"
+    monkeypatch.setattr(web_auth, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(file_routes, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(file_routes, "abort_public_user_action", lambda: None)
+    monkeypatch.setattr(web_auth, "_load_request_context", lambda *_a, **_k: (actor, file))
+    monkeypatch.setattr(file_routes.site_database, "key", lambda name: _make_key("site", 1))
+    monkeypatch.setattr(Entities, "save", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        public_page_service,
+        "runtime_settings",
+        lambda **_kwargs: {
+            "PUBLIC_DIRECTORY_ENABLED": True,
+            "PUBLIC_PAGE_INDEXING": True,
+        },
+    )
+    monkeypatch.setattr(database_get, "public_files", lambda pid: [file] if pid == "artprev1" else [])
+    monkeypatch.setattr(Entities, "fetch", lambda *items, **_kw: list(items))
+
+    with http_client.session_transaction() as sess, flask_app.test_request_context("/"):
+        csrf_token = generate_csrf()
+        from flask import session as req_session
+
+        sess["csrf_token"] = req_session["csrf_token"]
+    csrf_headers = {"X-CSRFToken": csrf_token}
+
+    # 1. GET /files/<key>/visibility exposes upload flag and owning page's image option.
+    settings_resp = http_client.get("/files/file-key/visibility")
+    assert settings_resp.status_code == 200
+    settings_html = settings_resp.get_data(as_text=True)
+    assert 'data-allow-preview-upload="true"' in settings_html
+    assert "page_doc:image_1" in settings_html
+
+    # 2. Pick owning page document image (works even though owning page is PRIVATE, no leakage).
+    pick_resp = http_client.put(
+        "/files/file-key/visibility",
+        data={
+            "visibility": "public",
+            "public-settings-present": "true",
+            "preview-image-asset": "page_doc:image_1",
+        },
+        headers=csrf_headers,
+    )
+    assert pick_resp.status_code == 200
+    assert file.public_settings["preview_image_asset"] == "page_doc:image_1"
+
+    public_view = http_client.get("/files/public/artprev1")
+    assert public_view.status_code == 200
+    soup = BeautifulSoup(public_view.get_data(as_text=True), "html.parser")
+    og_img = soup.select_one('meta[property="og:image"]')
+    tw_card = soup.select_one('meta[name="twitter:card"]')
+    assert og_img is not None and "/files/public/artprev1/preview?v=docfp1234567" in og_img.get("content", "")
+    assert tw_card is not None and tw_card.get("content") == "summary_large_image"
+    assert "Secret Owner Page" not in public_view.get_data(as_text=True)
+
+    preview_resp = http_client.get("/files/public/artprev1/preview")
+    assert preview_resp.status_code == 200
+    assert preview_resp.mimetype == "image/png"
+    assert preview_resp.data == doc_png_bytes
+
+    head_preview = http_client.head("/files/public/artprev1/preview")
+    assert head_preview.status_code == 200
+    assert head_preview.headers["Content-Length"] == str(len(doc_png_bytes))
+
+    # 3. Invalid custom upload (SVG) is rejected with 422.
+    bad_upload = http_client.put(
+        "/files/file-key/visibility",
+        data={
+            "visibility": "public",
+            "public-settings-present": "true",
+            "preview-image-upload": (BytesIO(b"<svg></svg>"), "bad.svg", "image/svg+xml"),
+        },
+        content_type="multipart/form-data",
+        headers=csrf_headers,
+    )
+    assert bad_upload.status_code == 422
+    assert "PNG, JPEG, GIF, or WebP" in bad_upload.get_data(as_text=True)
+
+    # 4. Valid custom preview upload saves asset, selects file:public_preview, and serves via /preview.
+    upload_resp = http_client.put(
+        "/files/file-key/visibility",
+        data={
+            "visibility": "public",
+            "public-settings-present": "true",
+            "preview-image-upload": (BytesIO(upload_jpg_bytes), "cover.jpg", "image/jpeg"),
+        },
+        content_type="multipart/form-data",
+        headers=csrf_headers,
+    )
+    assert upload_resp.status_code == 200
+    assert file.public_settings["preview_image_asset"] == "file:public_preview"
+    assert 'data-has-uploaded-preview="true"' in upload_resp.get_data(as_text=True)
+
+    custom_preview = http_client.get("/files/public/artprev1/preview")
+    assert custom_preview.status_code == 200
+    assert custom_preview.mimetype == "image/jpeg"
+    assert len(custom_preview.data) > 0
+
+    # 5. Fails closed when file becomes private or owning page becomes restricted.
+    file.db["public"] = False
+    assert http_client.get("/files/public/artprev1/preview").status_code == 404
+    file.db["public"] = True
+    page.db["restricted_to"] = ["admin"]
+    assert http_client.get("/files/public/artprev1/preview").status_code == 404
+    page.db.pop("restricted_to", None)
+
+    # 6. Removing uploaded preview cleans up blob and clears preview_image_asset.
+    remove_resp = http_client.put(
+        "/files/file-key/visibility",
+        data={
+            "visibility": "public",
+            "public-settings-present": "true",
+            "preview-image-asset": "file:public_preview",
+            "remove-preview-image": "true",
+        },
+        headers=csrf_headers,
+    )
+    assert remove_resp.status_code == 200
+    assert file.public_settings["preview_image_asset"] is None
+    assert "public_preview" not in file.assets
+    assert len(deleted_blobs) == 1
+    assert http_client.get("/files/public/artprev1/preview").status_code == 404

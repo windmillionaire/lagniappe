@@ -28,7 +28,10 @@ from testing.utility.network import (
     expect_successful_response,
     scoped_browser_route,
 )
-from testing.utility.offline import wait_for_offline_sync_records
+from testing.utility.offline import (
+    wait_for_offline_sync_records,
+    wait_for_sw_precached,
+)
 from playwright.sync_api import expect
 
 pytestmark = pytest.mark.e2e
@@ -411,23 +414,7 @@ def test_offline_modal_opens_from_button_and_dismisses_with_focus_return(
 
     # Wait until the active Service Worker finishes precaching modal.js so the
     # lazy OfflineModal import succeeds while the browser context is offline.
-    user.page.wait_for_function(
-        """async () => {
-            if (!navigator.serviceWorker?.controller) return false;
-            await navigator.serviceWorker.ready;
-            const names = await caches.keys();
-            for (const name of names) {
-                if (!name.startsWith("static-cache")) continue;
-                const cache = await caches.open(name);
-                const keys = await cache.keys();
-                if (keys.some((req) => new URL(req.url).pathname === "/chunks/modal.js")) {
-                    return true;
-                }
-            }
-            return false;
-        }""",
-        timeout=30000,
-    )
+    wait_for_sw_precached(user, "/chunks/modal.js")
 
     indicator = user.locate(f"button{OFFLINE_INDICATOR}")
     expect(indicator).to_be_hidden()

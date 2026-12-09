@@ -19,6 +19,7 @@ export class AutofillUpload extends BaseUpload {
 	declare context: ReturnType<typeof uploadElement.contextUpload>;
 	declare menuOptions: string[];
 	declare _initialized: boolean;
+	declare _keyboardInsetActive: boolean;
 
 	constructor(attributes: { target: HTMLElement; parent: AutofillParent }) {
 		super(attributes);
@@ -40,13 +41,16 @@ export class AutofillUpload extends BaseUpload {
 			text: AUTOFILL_DROPZONE_TEXT,
 			descriptionPlaceholder: "Describe what to extract or fill in…",
 		});
+		this.context.element.dataset.role = "autofill-context";
 		this.inputName = "autofill-file";
 		this.dropzone = this.context.dropzone;
 		this.menuOptions = ["remove", "replace", "paste"];
 		this.uploadMenu = new UploadMenu(this);
 
 		this._initialized = false;
+		this._keyboardInsetActive = false;
 		this._click = this._click.bind(this);
+		this._syncKeyboardInset = this._syncKeyboardInset.bind(this);
 	}
 
 	async init() {
@@ -65,6 +69,54 @@ export class AutofillUpload extends BaseUpload {
 				"button[type='submit']",
 			) ?? null
 		);
+	}
+
+	_footer(): HTMLElement | null {
+		return this.target.closest<HTMLElement>("[data-role='form-footer']");
+	}
+
+	_syncKeyboardInset() {
+		const footer = this._footer();
+		if (!footer) return;
+		const vv = typeof window !== "undefined" ? window.visualViewport : null;
+		if (!vv || this.target.dataset.visible !== "true") {
+			footer.style.removeProperty("--autofill-keyboard-inset");
+			return;
+		}
+		// Ignore pinch-zoom; only lift the sticky footer when an overlay keyboard
+		// (e.g. iOS Safari) obscures the bottom of the layout viewport.
+		const obscured =
+			vv.scale <= 1.01
+				? Math.max(
+						0,
+						Math.round(window.innerHeight - (vv.height + vv.offsetTop)),
+					)
+				: 0;
+		if (obscured > 0) {
+			footer.style.setProperty("--autofill-keyboard-inset", `${obscured}px`);
+		} else {
+			footer.style.removeProperty("--autofill-keyboard-inset");
+		}
+	}
+
+	_bindKeyboardInset() {
+		const vv = typeof window !== "undefined" ? window.visualViewport : null;
+		if (vv && !this._keyboardInsetActive) {
+			vv.addEventListener("resize", this._syncKeyboardInset);
+			vv.addEventListener("scroll", this._syncKeyboardInset);
+			this._keyboardInsetActive = true;
+		}
+		this._syncKeyboardInset();
+	}
+
+	_unbindKeyboardInset() {
+		const vv = typeof window !== "undefined" ? window.visualViewport : null;
+		if (vv && this._keyboardInsetActive) {
+			vv.removeEventListener("resize", this._syncKeyboardInset);
+			vv.removeEventListener("scroll", this._syncKeyboardInset);
+			this._keyboardInsetActive = false;
+		}
+		this._footer()?.style.removeProperty("--autofill-keyboard-inset");
 	}
 
 	_canFallbackToMultipart() {
@@ -92,9 +144,12 @@ export class AutofillUpload extends BaseUpload {
 				if (role === "show-autofill") {
 					this.target.dataset.visible = "true";
 					this.parent.form?.toggleSubForm(this);
+					this._bindKeyboardInset();
 					this.target.querySelector("textarea")?.focus({ preventScroll: true });
+					this.target.scrollIntoView?.({ block: "nearest" });
 				} else if (role === "cancel-autofill") {
 					this.target.dataset.visible = "false";
+					this._unbindKeyboardInset();
 					this.parent.form?.toggleSubForm();
 					this.reset();
 					const textarea = this.target.querySelector("textarea");
@@ -103,6 +158,19 @@ export class AutofillUpload extends BaseUpload {
 			},
 			{ label: `autofill:${role}` },
 		);
+	}
+
+	reset() {
+		if (this.target.dataset.visible !== "true") {
+			this._unbindKeyboardInset();
+		}
+		super.reset();
+	}
+
+	destroy() {
+		this._unbindKeyboardInset();
+		this.parent.target.removeEventListener("click", this._click);
+		super.destroy();
 	}
 
 	get html() {

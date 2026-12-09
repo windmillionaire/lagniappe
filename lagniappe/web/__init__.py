@@ -213,10 +213,14 @@ def record_authenticated_site_activity(response: Response) -> Response:
 @app.after_request
 def add_lagniappe_headers(response: Response) -> Response:
     """Add security headers, ETag fingerprinting, and cache invalidation flag."""
-    is_speculation_rules = request.endpoint == "internal.speculation_rules"
+    preserve_public_cache = request.endpoint == "internal.speculation_rules" or (
+        request.endpoint == "home.public_feed"
+        and response.status_code in {200, 304}
+        and "Cache-Control" in response.headers
+    )
     cache_control = (
         response.headers.get("Cache-Control", "public, max-age=3600")
-        if is_speculation_rules
+        if preserve_public_cache
         else ("no-store" if g.get("NO_CACHE") else "private, no-cache")
     )
     headers = {

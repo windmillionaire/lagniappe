@@ -683,3 +683,44 @@ def test_reconnect_wait_uses_native_offline_state_and_requires_refresh(monkeypat
         "offline=False",
         "hidden=[data-role='offline']",
     ]
+
+
+def test_wait_for_sw_precached_awaits_evaluate_and_reports_missing_paths():
+    calls = []
+
+    class FakeSwPage:
+        def __init__(self, response):
+            self.response = response
+
+        def evaluate(self, expression, arg):
+            calls.append((expression, arg))
+            return self.response
+
+    offline.wait_for_sw_precached(
+        SimpleNamespace(page=FakeSwPage({"ok": True, "missing": [], "controlled": True})),
+        "/chunks/modal.js",
+        timeout=12345,
+    )
+    assert len(calls) == 1
+    assert "navigator.serviceWorker" in calls[0][0]
+    assert calls[0][1] == {
+        "requiredPaths": ["/chunks/modal.js"],
+        "timeoutMs": 12345,
+    }
+
+    with pytest.raises(
+        AssertionError,
+        match=r"precache static paths \['/chunks/modal\.js'\] \(controller active: True\)",
+    ):
+        offline.wait_for_sw_precached(
+            SimpleNamespace(
+                page=FakeSwPage(
+                    {
+                        "ok": False,
+                        "missing": ["/chunks/modal.js"],
+                        "controlled": True,
+                    }
+                )
+            ),
+            "/chunks/modal.js",
+        )

@@ -163,11 +163,40 @@ def test_page_info_sticky_footer_and_mobile_autofill_icon(get_admin, get_user):
     assert row_metrics["autofillHeight"] >= 44
     assert row_metrics["submitWidth"] > row_metrics["autofillWidth"] * 2
 
-    # Expanding Autofill stays inside the sticky footer and keeps its panel visible.
+    # Expanding Autofill stays inside the sticky footer with a single-row submit + right-aligned cancel icon.
     autofill_btn.click()
     autofill_panel = footer.locator("[data-role='autofill']")
     expect(autofill_panel).to_be_visible()
     expect(autofill_panel.locator("textarea[name='autofill-description']")).to_be_focused()
-    autofill_panel.locator("[data-role='cancel-autofill']").click()
+    cancel_btn = autofill_panel.locator("[data-role='cancel-autofill']")
+    expect(cancel_btn.locator("[data-icon='close']")).to_be_visible()
+    expect(cancel_btn.locator("span", has_text="Cancel Autofill")).to_be_hidden()
+
+    autofill_row_metrics = autofill_panel.evaluate(
+        """(panelEl) => {
+            const submit = panelEl.querySelector('[data-role="autofill-submit"]');
+            const cancel = panelEl.querySelector('[data-role="cancel-autofill"]');
+            const sRect = submit.getBoundingClientRect();
+            const cRect = cancel.getBoundingClientRect();
+            return {
+                sameRow: Math.abs(sRect.top - cRect.top) <= 4,
+                cancelOnRight: cRect.left >= sRect.right - 1,
+                cancelWidth: Math.round(cRect.width),
+                cancelHeight: Math.round(cRect.height),
+                submitWidth: Math.round(sRect.width),
+                fitsViewport: cRect.bottom <= window.innerHeight + 1,
+            };
+        }"""
+    )
+    assert autofill_row_metrics["sameRow"], (
+        f"Expected single-row mobile autofill buttons: {autofill_row_metrics}"
+    )
+    assert autofill_row_metrics["cancelOnRight"]
+    assert autofill_row_metrics["cancelWidth"] >= 44
+    assert autofill_row_metrics["cancelHeight"] >= 44
+    assert autofill_row_metrics["submitWidth"] > autofill_row_metrics["cancelWidth"] * 2
+    assert autofill_row_metrics["fitsViewport"]
+
+    cancel_btn.click()
     expect(autofill_panel).to_be_hidden()
     expect(autofill_btn).to_be_visible()

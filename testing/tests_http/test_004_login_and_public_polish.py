@@ -757,7 +757,10 @@ def test_document_templates_declare_automatic_color_scheme_under_strict_csp(
     soup = BeautifulSoup(login_html, "html.parser")
     google_slot = soup.select_one("#google-signin-method")
     assert google_slot is not None
-    assert "[color-scheme:light]" in (google_slot.get("class") or [])
+    slot_classes = set(google_slot.get("class") or [])
+    assert {"[color-scheme:light]", "h-11", "items-center"}.issubset(slot_classes)
+    for wrapper in google_slot.select(":scope > div"):
+        assert "h-10" in (wrapper.get("class") or [])
     themes = {
         node.get("data-theme"): node.get("data-state")
         for node in google_slot.select(".g_id_signin")
@@ -766,6 +769,16 @@ def test_document_templates_declare_automatic_color_scheme_under_strict_csp(
         "outline": "/pages/check",
         "filled_black": "/pages/check",
     }
+
+    monkeypatch.setattr(type(CONFIG), "production", property(lambda _self: True))
+    monkeypatch.setattr(login_routes.identity_platform, "google_provider_enabled", lambda: True)
+    prod_login_response = http_client.get("/users/login?next=%2Fpages%2Fcheck")
+    assert prod_login_response.status_code == 200
+    prod_soup = BeautifulSoup(prod_login_response.get_data(as_text=True), "html.parser")
+    gsi_script = prod_soup.select_one('script[src="https://accounts.google.com/gsi/client"]')
+    assert gsi_script is not None
+    assert gsi_script.has_attr("defer")
+    assert not gsi_script.has_attr("async")
 
     csp = login_response.headers.get("Content-Security-Policy", "")
     script_src = next(
@@ -802,6 +815,40 @@ def test_document_templates_declare_automatic_color_scheme_under_strict_csp(
         assert '<meta name="color-scheme" content="light dark">' in source, (
             f"Missing color-scheme meta tag in {template_path}"
         )
+
+
+# @template common.html::autofill
+# @style button.autofill button.actionRow button.submit
+def test_autofill_macro_renders_single_row_mobile_cancel_icon_on_right():
+    from bs4 import BeautifulSoup
+    from flask import render_template_string
+
+    with app.test_request_context("/autofill-macro-check"):
+        rendered = render_template_string(
+            "{% from 'common.html' import autofill %}{{ autofill(enabled=True) }}"
+        )
+    soup = BeautifulSoup(rendered, "html.parser")
+    action_row = soup.select_one("[data-role='autofill-submit-group']")
+    assert action_row is not None
+    row_classes = set(action_row.get("class") or [])
+    assert {"flex", "flex-row", "shrink-0"}.issubset(row_classes)
+
+    buttons = action_row.select(":scope > button")
+    assert [button.get("data-role") for button in buttons] == [
+        "autofill-submit",
+        "cancel-autofill",
+    ]
+    cancel = buttons[1]
+    assert cancel.get("aria-label") == "Cancel Autofill"
+    assert cancel.get("data-kind") == "default"
+    cancel_classes = set(cancel.get("class") or [])
+    assert {"min-h-11", "w-11", "shrink-0", "action-button-secondary"}.issubset(
+        cancel_classes
+    )
+    close_icon = cancel.select_one("span.sm\\:hidden [data-icon='close']")
+    assert close_icon is not None
+    desktop_label = cancel.select_one("span.hidden.sm\\:inline")
+    assert desktop_label is not None and desktop_label.get_text(strip=True) == "Cancel Autofill"
 
 
 # @template table.html::table
