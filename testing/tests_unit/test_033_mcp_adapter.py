@@ -534,6 +534,59 @@ def test_page_image_mcp_tool_supports_url_staging_add_and_remove(execute_allowed
             "plans/abcdefghijkl/page-image",
             {"operation": "remove", "page": "hash:aabbccddeeff", "require_review": True},
         )
+
+        # 4. Contract v12 wire schema includes document_image and submit_plan forwards it unchanged.
+        assert CONTRACT_VERSION_MAX == 12
+        assert "document_image" in (
+            adapter.tools["page_image"].description
+        )
+        submitted = await adapter.execute(
+            "submit_plan",
+            {
+                "plan_id": "abcdefghijkl",
+                "contract_version": CONTRACT_VERSION_MAX,
+                "file_usage": [{"file": "hash:112233445566", "usage": "document_image"}],
+                "proposal": {
+                    "summary": "Embed document image.",
+                    "confidence": 0.95,
+                    "issues": [],
+                    "actions": [
+                        {
+                            "id": "p1",
+                            "type": "create_page",
+                            "data": {
+                                "name": "Guide",
+                                "document_markdown": '![Sunset](doc-image:hash:112233445566 "View")',
+                            },
+                        }
+                    ],
+                },
+            },
+        )
+        assert submitted.value["status"] == "ready"
+        assert rest.requests[-1] == (
+            "POST",
+            "https://example.com/api/v1/plans/abcdefghijkl/submit",
+            {
+                "contract_version": 12,
+                "file_usage": [{"file": "hash:112233445566", "usage": "document_image"}],
+                "proposal": {
+                    "summary": "Embed document image.",
+                    "confidence": 0.95,
+                    "issues": [],
+                    "actions": [
+                        {
+                            "id": "p1",
+                            "type": "create_page",
+                            "data": {
+                                "name": "Guide",
+                                "document_markdown": '![Sunset](doc-image:hash:112233445566 "View")',
+                            },
+                        }
+                    ],
+                },
+            },
+        )
         await adapter.aclose()
 
     asyncio.run(exercise())

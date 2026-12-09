@@ -37,6 +37,7 @@ def page_details(
             "Document", data.get("document_markdown") or data.get("document"),
             preview="document",
         )
+        details.document_image_previews(data)
 
 
 def document_details(
@@ -50,6 +51,7 @@ def document_details(
         "Replacement" if replacing else "Append", data.get("document_markdown") or data.get("document"),
         preview="document",
     )
+    details.document_image_previews(data)
     details.add("Recovery" if replacing else "Attribution", "The previous document will be pinned; this replaces its content as a collaborative edit." if replacing else "Server-recorded time and source; existing text is preserved.")
 
 

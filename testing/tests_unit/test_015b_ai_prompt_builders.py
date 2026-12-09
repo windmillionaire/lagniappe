@@ -343,6 +343,12 @@ def test_ai_prompt_builders_capture_product_context_and_tool_choices():
     ]
     assert text_prompt.output_format["type"] == "MARKDOWN"
     assert "never return HTML" in text_prompt.output_format["requirements"]
+    assert "[!NOTE]" in text_prompt.output_format["requirements"]
+    assert "[!TIP]" in text_prompt.output_format["requirements"]
+    assert "[!WARNING]" in text_prompt.output_format["requirements"]
+    assert "<details><summary>" in text_prompt.output_format["requirements"]
+    assert "```prompt" in text_prompt.output_format["requirements"]
+    assert "doc-image:" in text_prompt.output_format["requirements"]
     assert text_prompt.model_tier == "primary"
     assert _context_text(text_prompt, "User Request") == "Rewrite this"
     assert _context_json(text_prompt, "Page Info") == {"name": "Ada"}

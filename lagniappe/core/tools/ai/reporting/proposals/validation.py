@@ -24,6 +24,7 @@ from lagniappe.core.tools.files.constants import MAX_ARTIFACT_PROPOSAL_BYTES
 
 from ...debug import ai_debug
 from ...form_content import static_form_markdown
+from ...page_document import DOC_IMAGE_PREFIX
 from ...references import normalize_hash_references, render_ai_markdown
 from ..contracts.actions import ALLOWED_ACTIONS
 from ..schedules import validate_task_schedule
@@ -72,6 +73,7 @@ def validate_proposal(
     allow_pending_submissions: bool = False,
     required_file_refs: Iterable[str] | None = None,
     page_image_file_refs: Iterable[str] | None = None,
+    document_image_file_refs: Iterable[str] | None = None,
     require_file_summaries: bool = False,
     validate_reference_kinds: bool = False,
     user: models.User | None = None,
@@ -85,6 +87,7 @@ def validate_proposal(
     raw_proposal = proposal
     submitted_required_file_refs = list(required_file_refs or ())
     submitted_page_image_file_refs = list(page_image_file_refs or ())
+    submitted_document_image_file_refs = list(document_image_file_refs or ())
     if resolved_reference_details is None:
         resolved_reference_details = {}
     normalized = normalize_hash_references(
@@ -92,14 +95,17 @@ def validate_proposal(
             "proposal": proposal,
             "required_file_refs": submitted_required_file_refs,
             "page_image_file_refs": submitted_page_image_file_refs,
+            "document_image_file_refs": submitted_document_image_file_refs,
         },
         resolved_details=resolved_reference_details,
     )
     proposal = normalized["proposal"]
     normal_refs = normalized["required_file_refs"]
     normal_page_image_refs = normalized["page_image_file_refs"]
+    normal_document_image_refs = normalized["document_image_file_refs"]
     assert isinstance(normal_refs, list)
     assert isinstance(normal_page_image_refs, list)
+    assert isinstance(normal_document_image_refs, list)
     if not isinstance(proposal, dict):
         raise exceptions.AIException("Report proposal must be a JSON object.")
     if require_response:
@@ -217,7 +223,12 @@ def validate_proposal(
             seen_ids.add(action_id)
             seen_actions[action_id] = action
 
-    if normal_refs or normal_page_image_refs or require_file_summaries:
+    if (
+        normal_refs
+        or normal_page_image_refs
+        or normal_document_image_refs
+        or require_file_summaries
+    ):
         attached_file_refs = {
             action.get("data", {}).get("file")
             for action in actions
@@ -287,6 +298,42 @@ def validate_proposal(
                     f"{', '.join(str(file_ref) for file_ref in attached_page_image_refs)}"
                 )
 
+        if normal_document_image_refs:
+            from ..document_images import document_markdown_file_refs
+
+            embedded_doc_image_refs = document_markdown_file_refs(proposal)
+            missing_document_image_refs = [
+                submitted_file_ref
+                for file_ref, submitted_file_ref in zip(
+                    normal_document_image_refs,
+                    submitted_document_image_file_refs,
+                    strict=True,
+                )
+                if file_ref not in embedded_doc_image_refs
+            ]
+            if missing_document_image_refs:
+                raise exceptions.AIException(
+                    "The proposal must reference every upload classified as document_image "
+                    "in a create_page, append_page_document, or replace_page_document "
+                    "document_markdown image token. Missing report_file_ref values: "
+                    f"{', '.join(str(file_ref) for file_ref in missing_document_image_refs)}"
+                )
+            attached_document_image_refs = [
+                submitted_file_ref
+                for file_ref, submitted_file_ref in zip(
+                    normal_document_image_refs,
+                    submitted_document_image_file_refs,
+                    strict=True,
+                )
+                if file_ref in attached_file_refs
+            ]
+            if attached_document_image_refs:
+                raise exceptions.AIException(
+                    "Uploads classified as document_image cannot be targeted by attach_file; "
+                    "classify them as organize instead. Conflicting report_file_ref values: "
+                    f"{', '.join(str(file_ref) for file_ref in attached_document_image_refs)}"
+                )
+
         if require_file_summaries:
             summary_counts = {}
             for action in actions:
@@ -343,9 +390,11 @@ def validate_proposal(
         except exceptions.ValidationError as error:
             raise exceptions.AIException(f"update_form_schema: {error}") from error
         from ..page_images import prepare_page_image_actions
+        from ..document_images import prepare_document_image_actions
 
         try:
             prepare_page_image_actions(checked, user)
+            prepare_document_image_actions(checked, user)
         except exceptions.ValidationError as error:
             raise exceptions.AIException(str(error)) from error
 
@@ -425,6 +474,32 @@ def _validate_existing_reference_kinds(action, action_label, resolved_details):
             f"{field} reference; expected {expected}."
         )
 
+    if action.get("type") in {
+        "create_page",
+        "append_page_document",
+        "replace_page_document",
+    }:
+        source = data.get("document_markdown")
+        if isinstance(source, str) and DOC_IMAGE_PREFIX in source:
+            from ..document_images import extract_document_markdown_image_refs
+
+            for entry in extract_document_markdown_image_refs(source):
+                if entry["kind"] != "file":
+                    continue
+                match = re.fullmatch(r"hash:([0-9a-z]{12})", entry["target"])
+                if not match:
+                    continue
+                details = resolved_details.get(match.group(1)) or {}
+                actual_kind = details.get("kind")
+                if not actual_kind or actual_kind == "file":
+                    continue
+                name = details.get("name")
+                target = f" {name!r}" if name else ""
+                raise exceptions.AIException(
+                    f"Action {action_label} uses {actual_kind}{target} as its "
+                    "document image reference; expected file."
+                )
+
 
 def _direct_entity_data_reference(data, field):
     for key in (field, f"{field}_id", f"{field}_ref"):
@@ -489,7 +564,13 @@ def _validate_action_data_shape(
         _validate_create_form_action_data(data, action_label)
     if action_type in {"append_page_document", "replace_page_document"} and (
         not _first_data_reference(data, "page")
-        or not _proposal_string(data.get("document"))
+        or (
+            not _proposal_string(data.get("document"))
+            and not (
+                isinstance(data.get("document_markdown"), str)
+                and DOC_IMAGE_PREFIX in data["document_markdown"]
+            )
+        )
     ):
         raise exceptions.AIException(f"Action {action_label} requires a Page reference and non-empty document_markdown.")
     if action_type == "attach_file" and set(data) - {

@@ -160,18 +160,28 @@ def _create_page(action, _report, user, created, context=None):
     )
     if page_form is not None and "submission" in data:
         page.ai_submission(data.get("submission") or {})
-    if data.get("document"):
+    if data.get("document_markdown") or data.get("document"):
         from datetime import datetime
         from lagniappe.core.tools.document_crdt import append_fragment
-        from .documents import document_source_quote
+        from .documents import document_source_quote, render_action_document_html
 
         record = (context or {}).get("action_record") or {}
         from .checkpoints import _assign_preallocated_key
         _assign_preallocated_key(page, record, context or {})
-        if context and context.get("batch"):
-            context["batch"].add_document(page)
+        batch = (context or {}).get("batch")
+        if batch is not None:
+            batch.add_document(page)
         timestamp = record.get("document_at") or datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
-        html = document_source_quote(_report, timestamp) + data["document"]
+        body_html = render_action_document_html(
+            page,
+            data,
+            report=_report,
+            user=user,
+            created=created,
+            batch=batch,
+            replacing=False,
+        )
+        html = document_source_quote(_report, timestamp) + body_html
         snapshot, _receipt = append_fragment(None, html, record.get("idempotency_key") or "creation")
         page.properties.document.save(html=html, ydoc=snapshot)
     metadata = {}

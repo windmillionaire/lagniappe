@@ -1101,3 +1101,110 @@ def test_ai_report_proposal_display_renders_page_image_preview_and_remove(monkey
     assert actions[2]["details"] == [
         {"label": "Page", "value": "Sunset Beach", "kind": "page"}
     ]
+
+
+@pytest.mark.unit
+def test_document_image_browser_preview_thumbnails_are_same_origin(monkeypatch):
+    import json
+    from lagniappe.core.entities import Entities
+    from testing.utility.ai_report_fakes import FakeKey
+
+    _patch_fake_keys(monkeypatch)
+    user = _test_user("doc-preview-user")
+    page = Entities.PAGE(FakeKey("guideprev001"))
+    page.kind = "page"
+    page.name = "Guide Page"
+    page.db["hash"] = "guideprev001"
+    page.db["assets"] = json.dumps(
+        {
+            "image_existing9": {
+                "type": "image",
+                "path": "guideprev001_image_existing9.png",
+                "visibility": "private",
+            }
+        }
+    )
+
+    def _real_file(key_name, name, filename):
+        f = Entities.FILE(FakeKey(key_name))
+        f.kind = "file"
+        f.name = name
+        f.filename = filename
+        f.mimetype = "image/png"
+        f.db["assets"] = json.dumps(
+            {"file": {"type": "file", "path": filename, "visibility": "private"}}
+        )
+        return f
+
+    staged_file = _real_file("staged-doc-key", "staged-panel", "staged-panel.png")
+    workspace_file = _real_file(
+        "workspace-doc-key", "workspace-diagram", "workspace-diagram.png"
+    )
+
+    lookup = {
+        page.urlsafe_key: page,
+        workspace_file.urlsafe_key: workspace_file,
+    }
+    monkeypatch.setattr(
+        "lagniappe.core.entities.Entities.fetch",
+        lambda *ids, **_k: [lookup[i] for i in ids if i in lookup],
+    )
+
+    report = TestEntities.get(
+        "REPORT",
+        {
+            "name": "Doc image previews",
+            "hash": "doc-img-preview",
+            "parent": user,
+            "user": user,
+            "input_files": [staged_file],
+            "proposal": {
+                "summary": "Create and update pages with inline images.",
+                "actions": [
+                    {
+                        "id": "new-page",
+                        "type": "create_page",
+                        "data": {
+                            "name": "Panel Notes",
+                            "document_markdown": (
+                                f'![Breaker panel](doc-image:{staged_file.urlsafe_key} "Main panel")\n\n'
+                                f"![Wiring](doc-image:{workspace_file.urlsafe_key})\n\n"
+                                "![Untrusted](https://evil.example/hotlink.png)"
+                            ),
+                        },
+                    },
+                    {
+                        "id": "replace-page",
+                        "type": "replace_page_document",
+                        "data": {
+                            "page": page.urlsafe_key,
+                            "document_markdown": (
+                                '![Kept photo](doc-image:image_existing9 "Existing")\n\n'
+                                f"![New photo](doc-image:{staged_file.urlsafe_key})"
+                            ),
+                        },
+                    },
+                ],
+            },
+        },
+    )
+
+    actions = report.properties.proposal.display_actions
+    create_previews = [d for d in actions[0]["details"] if d.get("preview") == "image"]
+    assert len(create_previews) == 2
+    assert create_previews[0]["label"] == "Image 1"
+    assert create_previews[0]["value"].startswith("/assets/")
+    assert staged_file.urlsafe_key in create_previews[0]["value"]
+    assert create_previews[0]["alt"] == "Breaker panel"
+    assert create_previews[1]["label"] == "Image 2"
+    assert create_previews[1]["value"].startswith("/assets/")
+    assert workspace_file.urlsafe_key in create_previews[1]["value"]
+    assert create_previews[1]["alt"] == "Wiring"
+    assert all("evil.example" not in str(d.get("value")) for d in create_previews)
+
+    replace_previews = [d for d in actions[1]["details"] if d.get("preview") == "image"]
+    assert len(replace_previews) == 2
+    assert replace_previews[0]["value"].startswith("/assets/")
+    assert "image_existing9" in replace_previews[0]["value"]
+    assert replace_previews[1]["value"].startswith("/assets/")
+    assert staged_file.urlsafe_key in replace_previews[1]["value"]

@@ -681,3 +681,244 @@ def test_rich_policies_preserve_owned_image_figures_and_strip_orphans():
     assert narrow_soup.find("figure") is None
     assert narrow_soup.find("figcaption") is None
     assert narrow_soup.find("img") is None
+
+
+@pytest.mark.unit
+def test_render_markdown_converts_gfm_callout_alerts():
+    """GFM alert blockquotes should render into canonical sanitized callouts."""
+    content = """
+> [!NOTE]
+> Plain **note** with a [link](https://example.test).
+
+> [!tip]
+> - First tip
+> - Second tip
+
+> [!Warning]
+> Checklist:
+>
+> - [ ] Verify breaker
+> - [x] Label panel
+>
+> ```prompt
+> Summarize the inspection findings.
+> ```
+
+> [!TIP]
+> <script>alert(1)</script><a href="javascript:alert(1)">Bad</a> Safe text
+"""
+    rendered = file_html.render_markdown(content)
+    assert isinstance(rendered, file_html.SafeHTML)
+    assert "<script" not in rendered
+    assert "javascript:" not in rendered
+
+    soup = BeautifulSoup(rendered, "html.parser")
+    asides = soup.find_all("aside")
+    assert len(asides) == 4
+    assert [aside.attrs for aside in asides] == [
+        {"data-type": "callout", "data-callout": "note"},
+        {"data-type": "callout", "data-callout": "tip"},
+        {"data-type": "callout", "data-callout": "warning"},
+        {"data-type": "callout", "data-callout": "tip"},
+    ]
+    assert asides[0].find("strong").get_text() == "note"
+    assert asides[0].find("a")["href"] == "https://example.test"
+    assert [li.get_text() for li in asides[1].find_all("li")] == [
+        "First tip",
+        "Second tip",
+    ]
+    assert asides[2].find("ul", attrs={"data-type": "taskList"}) is not None
+    prompt_code = asides[2].find("code", class_="language-prompt")
+    assert prompt_code is not None
+    assert prompt_code.get_text() == "Summarize the inspection findings.\n"
+    assert asides[3].find("a").get("href") is None
+    assert "Safe text" in asides[3].get_text()
+
+    # Non-callout blockquotes remain ordinary blockquotes.
+    non_callout_cases = [
+        "> [!IMPORTANT]\n> Unsupported alert kind stays a blockquote.",
+        "> [!TIP] Inline text on marker line stays a blockquote.",
+        "> [!NOTE]",
+        "> Leading quote line\n> [!TIP]\n> Marker not on first line stays a blockquote.",
+    ]
+    for case in non_callout_cases:
+        quote_soup = BeautifulSoup(file_html.render_markdown(case), "html.parser")
+        assert quote_soup.find("aside") is None
+        assert quote_soup.find("blockquote") is not None
+
+
+@pytest.mark.unit
+def test_render_markdown_parses_markdown_inside_details():
+    """<details>/<summary> blocks should parse inner Markdown safely without markdown='1'."""
+    content = """
+<details>
+<summary>Checklist with **emphasis**</summary>
+- [ ] Verify backup
+- [x] Refresh cache
+</details>
+
+<details open>
+<summary>Prompt & Nested Callout</summary>
+
+> [!TIP]
+> Nested **callout** inside toggle.
+
+```prompt
+Turn these notes into three action items.
+```
+
+<details>
+<summary>Inner toggle</summary>
+Inner *italic* paragraph.
+</details>
+</details>
+
+<details open="evil" onclick="bad()">
+<summary>Sanitized<script>alert(1)</script></summary>
+<a href="javascript:alert(1)">Bad</a> and **good**.
+</details>
+
+```html
+<details><summary>Literal</summary>
+- not a list
+</details>
+```
+"""
+    rendered = file_html.render_markdown(content)
+    assert isinstance(rendered, file_html.SafeHTML)
+    assert "<script" not in rendered
+    assert "onclick" not in rendered
+    assert "javascript:" not in rendered
+
+    soup = BeautifulSoup(rendered, "html.parser")
+    top_details = soup.find_all("details", recursive=False)
+    assert len(top_details) == 3
+
+    assert top_details[0].attrs == {}
+    assert top_details[0].find("summary", recursive=False).find("strong").get_text() == "emphasis"
+    task_items = top_details[0].find_all("li", attrs={"data-type": "taskItem"})
+    assert [item["data-checked"] for item in task_items] == ["false", "true"]
+
+    assert top_details[1].attrs == {"open": ""}
+    nested_callout = top_details[1].find("aside", attrs={"data-type": "callout"})
+    assert nested_callout is not None
+    assert nested_callout["data-callout"] == "tip"
+    assert top_details[1].find("code", class_="language-prompt") is not None
+    inner_details = top_details[1].find("details")
+    assert inner_details is not None
+    assert inner_details.find("em").get_text() == "italic"
+
+    assert top_details[2].attrs == {}
+    assert top_details[2].find("a").get("href") is None
+    assert top_details[2].find("strong").get_text() == "good"
+
+    html_code = soup.find("code", class_="language-html")
+    assert html_code is not None
+    assert "<details><summary>Literal</summary>" in html_code.get_text()
+
+
+@pytest.mark.unit
+def test_render_markdown_supports_prompt_code_blocks():
+    """Prompt-tagged code fences should preserve the language-prompt class."""
+    rendered = file_html.render_markdown(
+        "```prompt\nSummarize the attached inspection PDF into three action items.\n```"
+    )
+    soup = BeautifulSoup(rendered, "html.parser")
+    code = soup.find("code")
+    assert code is not None
+    assert code.attrs == {"class": ["language-prompt"]}
+    assert code.get_text() == "Summarize the attached inspection PDF into three action items.\n"
+
+
+@pytest.mark.unit
+def test_render_markdown_doc_image_tokens_preserve_layout_and_update_alt_and_captions():
+    """doc-image: tokens should preserve layout, apply bounded alt/captions, and drop unknown sources."""
+    panel_url = "/assets/page-1/image_panel.png"
+    wiring_url = "/assets/page-1/image_wiring.jpg"
+    original_html = (
+        f'<img src="{panel_url}" alt="Old panel" class="editor-image" '
+        'style="width: 60%; display: block; float: left; margin: 0 1em 1em 0">'
+        '<figure data-type="image" '
+        'style="width: 75%; display: block; float: right; margin: 0 0 1em 1em">'
+        f'<img src="{wiring_url}" alt="Old wiring" class="editor-image">'
+        "<figcaption>Original wiring caption</figcaption>"
+        "</figure>"
+    )
+    image_sources = [
+        ("doc-image:image_panel", panel_url),
+        (panel_url, panel_url),
+        ("doc-image:image_wiring", wiring_url),
+        (wiring_url, wiring_url),
+    ]
+    long_alt = "A" * 620
+    long_caption = "C" * 620
+
+    # 1. Reorder images, add a caption to the uncaptioned image, update alt & caption on the
+    #    captioned image, and attempt to smuggle unknown/external/cross-scheme images.
+    markdown_source = (
+        f'![{long_alt}](doc-image:image_wiring "{long_caption}")\n\n'
+        "Updated prose between images.\n\n"
+        '![Labeled panel](doc-image:image_panel "Main subpanel after labeling")\n\n'
+        '![Missing](doc-image:image_missing "Should drop")\n\n'
+        '![Spoof](javascript:image_panel "Should drop")\n\n'
+        '![External](https://evil.test/tracker.png "Should drop")'
+    )
+    rendered = file_html.render_markdown(
+        markdown_source,
+        image_sources=image_sources,
+        original_html=original_html,
+        caption_from_title=True,
+    )
+    assert isinstance(rendered, file_html.SafeHTML)
+    assert "evil.test" not in rendered
+    assert "image_missing" not in rendered
+    assert "Should drop" not in rendered
+    assert "javascript:" not in rendered
+
+    soup = BeautifulSoup(rendered, "html.parser")
+    figures = soup.find_all("figure")
+    assert len(figures) == 2
+    assert all(fig.parent.name != "p" for fig in figures)
+
+    # First figure: wiring (moved before panel, keeps width: 75%; float: right, bounded alt/caption)
+    wiring_fig = figures[0]
+    assert "width: 75%" in wiring_fig["style"]
+    assert "float: right" in wiring_fig["style"]
+    wiring_img = wiring_fig.find("img", recursive=False)
+    assert wiring_img["src"] == wiring_url
+    assert wiring_img["alt"] == "A" * 500
+    assert "title" not in wiring_img.attrs
+    assert wiring_fig.find("figcaption", recursive=False).get_text() == "C" * 500
+
+    # Second figure: panel (upgraded to captioned figure, keeps width: 60%; float: left)
+    panel_fig = figures[1]
+    assert "width: 60%" in panel_fig["style"]
+    assert "float: left" in panel_fig["style"]
+    panel_img = panel_fig.find("img", recursive=False)
+    assert panel_img["src"] == panel_url
+    assert panel_img["alt"] == "Labeled panel"
+    assert panel_fig.find("figcaption", recursive=False).get_text() == "Main subpanel after labeling"
+
+    # 2. Removing a caption unwraps <figure> back to bare <img> while preserving layout style.
+    uncaptioned = file_html.render_markdown(
+        "![Clean wiring](doc-image:image_wiring)",
+        image_sources=image_sources,
+        original_html=original_html,
+        caption_from_title=True,
+    )
+    uncap_soup = BeautifulSoup(uncaptioned, "html.parser")
+    assert uncap_soup.find("figure") is None
+    assert uncap_soup.find("figcaption") is None
+    bare = uncap_soup.find("img")
+    assert bare is not None
+    assert bare.parent.name != "p"
+    assert bare["src"] == wiring_url
+    assert bare["alt"] == "Clean wiring"
+    bare_decls = {
+        k.strip(): v.strip()
+        for part in bare["style"].split(";")
+        if part.strip()
+        for k, v in [part.split(":", 1)]
+    }
+    assert bare_decls["width"] == "75%"
+    assert bare_decls["float"] == "right"

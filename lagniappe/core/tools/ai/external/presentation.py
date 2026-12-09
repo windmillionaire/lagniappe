@@ -13,7 +13,9 @@ from lagniappe.core.entities import Entities
 from lagniappe.core.report_contracts import MAX_PROPOSAL_ACTIONS as MAX_PROPOSAL_ACTIONS
 from lagniappe.core.tools.database import get as database_get
 
+from ..page_document import DOC_IMAGE_PREFIX
 from ..references import HASH_REFERENCE_REGEX, hash_reference
+from ..reporting.document_images import extract_document_markdown_image_refs
 from ..reporting.execution.failures import public_failure_reason
 from .validation import _walk_strings
 
@@ -188,6 +190,14 @@ def public_plan_proposal(report: AIReport, user: User | None = None) -> dict[str
     for value in _walk_strings(public):
         if value not in replacements and database_get.is_urlsafe_key(value):
             identifiers.append(value)
+        elif DOC_IMAGE_PREFIX in value:
+            for image in extract_document_markdown_image_refs(value):
+                if (
+                    image["kind"] == "file"
+                    and image["target"] not in replacements
+                    and database_get.is_urlsafe_key(image["target"])
+                ):
+                    identifiers.append(image["target"])
     entities = (
         Entities.fetch(
             *list(dict.fromkeys(identifiers)),

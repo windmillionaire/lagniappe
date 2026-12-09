@@ -141,7 +141,9 @@ def _prepare_action_checkpoint(action, report, user, created, context, record):
     if action.get("type") in {"append_page_document", "replace_page_document"}:
         prepare_document_append(action, report, user, created, record)
         return
-    if action.get("type") == "create_page" and _data(action).get("document"):
+    if action.get("type") == "create_page" and (
+        _data(action).get("document_markdown") or _data(action).get("document")
+    ):
         record["document_at"] = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
     # Only completion preparation needs a prior completion to decide whether
     # to create history. Ordinary writes commit their receipt with the batch;

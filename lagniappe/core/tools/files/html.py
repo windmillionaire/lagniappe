@@ -1,8 +1,9 @@
 """Named HTML safety policies, Markdown rendering, and text conversion."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 import html as html_module
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
+import xml.etree.ElementTree as etree
 
 if TYPE_CHECKING:
     from lagniappe.core.entities.form import Form
@@ -16,6 +17,9 @@ from urllib.parse import urlsplit
 from bs4 import BeautifulSoup
 from bs4.element import NavigableString
 import markdown
+from markdown import util as markdown_util
+from markdown.blockprocessors import BlockProcessor
+from markdown.extensions import md_in_html
 import nh3
 
 from .constants import CODE_MIMETYPES, TEXT_MIMETYPES
@@ -38,6 +42,11 @@ TASK_LIST_TYPE = "taskList"
 TASK_ITEM_TYPE = "taskItem"
 CALLOUT_TYPE = "callout"
 CALLOUT_KINDS = {"note", "tip", "warning"}
+CALLOUT_MARKER_PATTERN = re.compile(
+    r"^[ \t]*\[!(NOTE|TIP|WARNING)\][ \t]*$", re.IGNORECASE
+)
+_QUOTE_LINE_PATTERN = re.compile(r"(^|\n)[ ]{0,3}>[ ]?(.*)")
+_QUOTE_PREFIX_PATTERN = re.compile(r"^[ ]{0,3}>[ ]?(.*)")
 IMAGE_FIGURE_TYPE = "image"
 CODE_LANGUAGE_CLASS_PATTERN = re.compile(
     r"^language-([a-z0-9][a-z0-9+#-]{0,30})$", re.IGNORECASE
@@ -520,9 +529,42 @@ def _same_resource_url(source, target):
     target_url = urlsplit(str(target or ""))
     if not source_url.path or source_url.path != target_url.path:
         return False
+    source_web = source_url.scheme in {"", "http", "https"}
+    target_web = target_url.scheme in {"", "http", "https"}
+    if not source_web or not target_web:
+        return (
+            source_url.scheme == target_url.scheme
+            and not source_url.netloc
+            and not target_url.netloc
+            and not source_url.query
+            and not target_url.query
+            and not source_url.fragment
+            and not target_url.fragment
+        )
     if source_url.netloc or target_url.netloc:
         return bool(source_url.netloc and source_url.netloc == target_url.netloc)
     return True
+
+
+def _resolve_image_source(src, image_sources):
+    for original, rewritten in image_sources:
+        if _same_resource_url(src, original):
+            return rewritten
+    return None
+
+
+def _is_sole_in_paragraph(node):
+    parent = node.parent
+    return (
+        parent is not None
+        and parent.name == "p"
+        and not parent.attrs
+        and all(
+            child is node
+            or (isinstance(child, NavigableString) and not str(child).strip())
+            for child in parent.contents
+        )
+    )
 
 
 def _bounded_plain_attribute(value):
@@ -616,50 +658,116 @@ def _prepare_owned_images(content, image_sources):
     return str(soup)
 
 
-def _retain_original_images(content, original_html):
+def _retain_original_images(
+    content,
+    original_html,
+    *,
+    image_sources=None,
+    caption_from_title: bool = False,
+):
     """Keep existing image layout and captions when Markdown rewrites surrounding text."""
-    originals = BeautifulSoup(original_html, "html.parser").find_all("img")
+    originals = (
+        BeautifulSoup(original_html, "html.parser").find_all("img")
+        if original_html
+        else []
+    )
+    sources = list(image_sources or [])
     soup = BeautifulSoup(content, "html.parser")
     for image in list(soup.find_all("img")):
+        raw_src = image.get("src")
+        resolved_src = _resolve_image_source(raw_src, sources) if sources else None
+        matched_original = None
         for index, original in enumerate(originals):
-            if _same_resource_url(image.get("src"), original.get("src")):
-                image.attrs = dict(original.attrs)
-                orig_parent = original.parent
-                if orig_parent is not None and orig_parent.name == "figure":
-                    orig_caption = orig_parent.find("figcaption")
-                    caption_text = _bounded_caption_text(orig_caption)
-                    if caption_text and (
-                        image.parent is None or image.parent.name != "figure"
-                    ):
-                        figure = soup.new_tag("figure")
-                        figure.attrs = dict(orig_parent.attrs)
-                        figcaption = soup.new_tag("figcaption")
-                        figcaption.append(caption_text)
-                        parent = image.parent
-                        sole_in_paragraph = (
-                            parent is not None
-                            and parent.name == "p"
-                            and all(
-                                child is image
-                                or (
-                                    isinstance(child, NavigableString)
-                                    and not str(child).strip()
-                                )
-                                for child in parent.contents
-                            )
-                        )
-                        if sole_in_paragraph and parent is not None:
-                            parent.insert_before(figure)
-                            figure.append(image.extract())
-                            figure.append(figcaption)
-                            parent.decompose()
-                        else:
-                            image.replace_with(figure)
-                            figure.append(image)
-                            figure.append(figcaption)
+            orig_src = original.get("src")
+            if _same_resource_url(raw_src, orig_src) or (
+                resolved_src is not None
+                and _same_resource_url(resolved_src, orig_src)
+            ):
                 # Repeated uses of one image can have different layouts.
-                originals.pop(index)
+                matched_original = originals.pop(index)
                 break
+
+        if not caption_from_title:
+            if matched_original is None:
+                continue
+            image.attrs = dict(matched_original.attrs)
+            orig_parent = matched_original.parent
+            if orig_parent is not None and orig_parent.name == "figure":
+                orig_caption = orig_parent.find("figcaption")
+                caption_text = _bounded_caption_text(orig_caption)
+                if caption_text and (
+                    image.parent is None or image.parent.name != "figure"
+                ):
+                    figure = soup.new_tag("figure")
+                    figure.attrs = dict(orig_parent.attrs)
+                    figcaption = soup.new_tag("figcaption")
+                    figcaption.append(caption_text)
+                    parent = image.parent
+                    if _is_sole_in_paragraph(image) and parent is not None:
+                        parent.insert_before(figure)
+                        figure.append(image.extract())
+                        figure.append(figcaption)
+                        parent.decompose()
+                    else:
+                        image.replace_with(figure)
+                        figure.append(image)
+                        figure.append(figcaption)
+            continue
+
+        orig_parent = matched_original.parent if matched_original is not None else None
+        raw_layout_style = None
+        if matched_original is not None:
+            raw_layout_style = (
+                orig_parent.get("style")
+                if orig_parent is not None and orig_parent.name == "figure"
+                else None
+            ) or matched_original.get("style")
+        else:
+            raw_layout_style = (
+                image.parent.get("style")
+                if image.parent is not None and image.parent.name == "figure"
+                else None
+            ) or image.get("style")
+        layout_style = _canonical_image_style(raw_layout_style)
+
+        if image.parent is not None and image.parent.name == "figure":
+            if layout_style and not image.parent.get("style"):
+                image.parent.attrs["style"] = layout_style
+            continue
+
+        caption_text = _bounded_plain_attribute(image.get("title"))
+        image.attrs.pop("title", None)
+        alt_text = _bounded_plain_attribute(image.get("alt"))
+        if alt_text:
+            image.attrs["alt"] = alt_text
+        else:
+            image.attrs.pop("alt", None)
+
+        parent = image.parent
+        if caption_text:
+            image.attrs.pop("style", None)
+            figure = soup.new_tag("figure")
+            figure.attrs = {"data-type": IMAGE_FIGURE_TYPE}
+            if layout_style:
+                figure.attrs["style"] = layout_style
+            figcaption = soup.new_tag("figcaption")
+            figcaption.append(caption_text)
+            if _is_sole_in_paragraph(image) and parent is not None:
+                parent.insert_before(figure)
+                figure.append(image.extract())
+                figure.append(figcaption)
+                parent.decompose()
+            else:
+                image.replace_with(figure)
+                figure.append(image)
+                figure.append(figcaption)
+        else:
+            if layout_style:
+                image.attrs["style"] = layout_style
+            else:
+                image.attrs.pop("style", None)
+            if _is_sole_in_paragraph(image) and parent is not None:
+                parent.unwrap()
     return str(soup)
 
 
@@ -737,6 +845,100 @@ def sanitize_public_document_html(
     return _stamp_safe_html(finalized)
 
 
+class _CalloutBlockProcessor(BlockProcessor):
+    """Parse GitHub-style `[!NOTE]`, `[!TIP]`, and `[!WARNING]` alert blocks."""
+
+    def _split_block(self, block: str) -> tuple[str, str, list[str]] | None:
+        match = _QUOTE_LINE_PATTERN.search(block)
+        if not match:
+            return None
+        before = block[:match.start()]
+        quote_start = match.start() + (1 if block[match.start():match.start() + 1] == "\n" else 0)
+        lines = block[quote_start:].split("\n")
+        cleaned: list[str] = []
+        for line in lines:
+            if line.strip() == ">":
+                cleaned.append("")
+            else:
+                line_match = _QUOTE_PREFIX_PATTERN.match(line)
+                cleaned.append(line_match.group(1) if line_match else line)
+        if not cleaned:
+            return None
+        marker = CALLOUT_MARKER_PATTERN.match(cleaned[0])
+        if not marker or not any(line.strip() for line in cleaned[1:]):
+            return None
+        return before, marker.group(1).lower(), cleaned[1:]
+
+    def test(self, parent: etree.Element, block: str) -> bool:
+        return (
+            self._split_block(block) is not None
+            and not markdown_util.nearing_recursion_limit()
+        )
+
+    def run(self, parent: etree.Element, blocks: list[str]) -> bool:
+        block = blocks.pop(0)
+        split = self._split_block(block)
+        if split is None:
+            blocks.insert(0, block)
+            return False
+        before, kind, body_lines = split
+        if before.strip():
+            self.parser.parseBlocks(parent, [before])
+        aside = etree.SubElement(
+            parent,
+            "aside",
+            {"data-type": CALLOUT_TYPE, "data-callout": kind},
+        )
+        while body_lines and not body_lines[0].strip():
+            body_lines.pop(0)
+        for prep_name in ("fenced_code_block", "html_block"):
+            if prep_name in self.parser.md.preprocessors:
+                body_lines = self.parser.md.preprocessors[prep_name].run(body_lines)
+        body = "\n".join(body_lines).strip("\n")
+        if body:
+            self.parser.state.set("blockquote")
+            self.parser.parseChunk(aside, body)
+            self.parser.state.reset()
+        return True
+
+
+class _DetailsHTMLExtractor(md_in_html.HTMLExtractorExtra):
+    """Enable inner Markdown inside `<details>` and its `<summary>` automatically."""
+
+    def get_state(
+        self, tag: str, attrs: Mapping[str, str]
+    ) -> Literal["block", "span", "off", None]:
+        if (
+            tag == "details"
+            or (tag == "summary" and "details" in self.mdstack)
+        ) and "markdown" not in attrs:
+            attrs = {**attrs, "markdown": "1"}
+        return super().get_state(tag, attrs)
+
+
+class _DetailsHtmlBlockPreprocessor(md_in_html.HtmlBlockPreprocessor):
+    """Extract HTML blocks using `_DetailsHTMLExtractor`."""
+
+    def run(self, lines: list[str]) -> list[str]:
+        assert self.md is not None
+        source = "\n".join(lines)
+        parser = _DetailsHTMLExtractor(self.md)
+        parser.feed(source)
+        parser.close()
+        return "".join(parser.cleandoc).split("\n")
+
+
+class _RichBlocksExtension(md_in_html.MarkdownInHtmlExtension):
+    """Register GFM alert callouts and Markdown-inside-`<details>` support."""
+
+    def extendMarkdown(self, md: markdown.Markdown) -> None:
+        super().extendMarkdown(md)
+        md.preprocessors.register(_DetailsHtmlBlockPreprocessor(md), "html_block", 20)
+        md.parser.blockprocessors.register(
+            _CalloutBlockProcessor(md.parser), "callout", 25
+        )
+
+
 _MARKDOWN_LOCAL = threading.local()
 
 
@@ -744,14 +946,18 @@ def _markdown_converter(*, attr_list: bool) -> markdown.Markdown:
     key = "attr_list" if attr_list else "default"
     converter = getattr(_MARKDOWN_LOCAL, key, None)
     if converter is None:
+        extensions: list[str | markdown.Extension] = [
+            "fenced_code",
+            "sane_lists",
+            "tables",
+            "pymdownx.tasklist",
+            "pymdownx.tilde",
+            _RichBlocksExtension(),
+        ]
+        if attr_list:
+            extensions.append("attr_list")
         converter = markdown.Markdown(
-            extensions=[
-                "fenced_code",
-                "sane_lists",
-                "tables",
-                "pymdownx.tasklist",
-                "pymdownx.tilde",
-            ] + (["attr_list"] if attr_list else []),
+            extensions=extensions,
             extension_configs={
                 "pymdownx.tasklist": {
                     "custom_checkbox": True,
@@ -765,7 +971,33 @@ def _markdown_converter(*, attr_list: bool) -> markdown.Markdown:
     return converter
 
 
-def render_markdown(text: object, *, image_sources: Iterable[tuple[str, str]] | None = None, original_html: str | None = None) -> SafeHTML:
+def extract_markdown_images(text: object) -> list[dict[str, str]]:
+    """Return rendered `<img>` attributes from Markdown without matching code blocks."""
+    if not isinstance(text, str) or not text.strip():
+        return []
+    if text.lstrip().startswith("<") and HTML_FRAGMENT_PATTERN.search(text):
+        text = textwrap.dedent(text).strip()
+    converter = _markdown_converter(attr_list=False)
+    soup = BeautifulSoup(converter.convert(text), "html.parser")
+    images: list[dict[str, str]] = []
+    for image in soup.find_all("img"):
+        raw_src = image.get("src")
+        src = str(raw_src).strip() if raw_src is not None else ""
+        raw_alt = image.get("alt")
+        alt = str(raw_alt).strip() if isinstance(raw_alt, str) else ""
+        raw_title = image.get("title")
+        title = str(raw_title).strip() if isinstance(raw_title, str) else ""
+        images.append({"src": src, "alt": alt, "title": title})
+    return images
+
+
+def render_markdown(
+    text: object,
+    *,
+    image_sources: Iterable[tuple[str, str]] | None = None,
+    original_html: str | None = None,
+    caption_from_title: bool = False,
+) -> SafeHTML:
     """Render Markdown safely, optionally retaining images from existing content."""
     if not isinstance(text, str):
         return _stamp_safe_html("")
@@ -774,13 +1006,19 @@ def render_markdown(text: object, *, image_sources: Iterable[tuple[str, str]] | 
     converter = _markdown_converter(attr_list=image_sources is not None)
     normalized = _normalize_task_lists(converter.convert(text))
     if image_sources is not None:
-        if original_html:
-            normalized = _retain_original_images(normalized, original_html)
+        source_pairs = list(image_sources)
+        if original_html or caption_from_title:
+            normalized = _retain_original_images(
+                normalized,
+                original_html or "",
+                image_sources=source_pairs,
+                caption_from_title=caption_from_title,
+            )
         # Browser-local image identities are not general allowed URL schemes.
         # Carry only explicitly supplied identities through the rich sanitizer
         # using inert relative placeholders, then restore their draft tokens.
         sources, local_sources = [], {}
-        for original, rewritten in image_sources:
+        for original, rewritten in source_pairs:
             if re.fullmatch(r"draft-image:[A-Za-z0-9_-]{1,100}", str(rewritten)):
                 placeholder = f"/__builder_draft_image__/{rewritten.split(':', 1)[1]}"
                 local_sources[placeholder] = rewritten

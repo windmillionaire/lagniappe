@@ -15,6 +15,11 @@ if TYPE_CHECKING:
 
 import re
 from lagniappe.core.entities import Entities
+from ...page_document import DOC_IMAGE_PREFIX, owned_document_images
+from ..document_images import (
+    DOCUMENT_ACTION_TYPES,
+    extract_document_markdown_image_refs,
+)
 
 
 class ProposalReferenceResolver:
@@ -194,6 +199,21 @@ class ProposalReferenceResolver:
                 return url
         return None
 
+    def page_document_image_url(
+        self, page_ref: object, asset_name: str
+    ) -> str | None:
+        if not isinstance(asset_name, str) or not asset_name:
+            return None
+        details = self.entity_details(page_ref)
+        if not details:
+            return None
+        doc_images = details.get("document_images")
+        if isinstance(doc_images, dict):
+            url = doc_images.get(asset_name)
+            if isinstance(url, str) and url.startswith("/assets/"):
+                return url
+        return None
+
     def action_label(self, action: ReportAction) -> str:
         data = action.get("data") or {}
         if (action.get("type") or "").startswith("create_"):
@@ -327,6 +347,12 @@ class ProposalReferenceResolver:
             data = action.get("data") or {}
             references.extend(self.entity_reference_values(data))
             references.extend(self.opaque_submission_references(data.get("submission")))
+            if action.get("type") in DOCUMENT_ACTION_TYPES:
+                source = data.get("document_markdown")
+                if isinstance(source, str) and DOC_IMAGE_PREFIX in source:
+                    for entry in extract_document_markdown_image_refs(source):
+                        if entry["kind"] == "file":
+                            references.append(entry["target"])
         if not references:
             return {}
 
@@ -364,6 +390,14 @@ class ProposalReferenceResolver:
             asset_url = getattr(file_asset, "url", None) if file_asset else None
             if isinstance(asset_url, str) and asset_url.startswith("/assets/"):
                 detail["asset_url"] = asset_url
+        elif isinstance(entity, Entities.PAGE):
+            doc_images = {
+                name: url
+                for name, url in owned_document_images(entity).items()
+                if isinstance(url, str) and url.startswith("/assets/")
+            }
+            if doc_images:
+                detail["document_images"] = doc_images
         category = self.entity_category_label(entity)
         if category:
             detail["category"] = category

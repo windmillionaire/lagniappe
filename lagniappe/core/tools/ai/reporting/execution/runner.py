@@ -18,6 +18,7 @@ from lagniappe.core import exceptions
 from lagniappe.core.definitions import Fetch, FetchReason
 from lagniappe.core.entities import Entities
 
+from ...page_document import DOC_IMAGE_PREFIX
 from ..proposals.validation import validate_proposal
 from .actions.base import (
     ACTION_APPLIED,
@@ -70,10 +71,15 @@ def run_report(
     if not report.available:
         raise exceptions.ValidationError("this plan is no longer available")
     publish_pending_documents(report)
-    # Validation renders/removes authored Markdown. Keep the submitted proposal
-    # unchanged so request authorization and retries retain their original identity.
+    # Validation normalizes references while preserving authored Markdown so
+    # document actions can render against the live page's owned image assets.
+    # Keep the submitted proposal unchanged so request authorization and retries
+    # retain their original identity.
     proposal = validate_proposal(
-        deepcopy(report.proposal), allow_pending_submissions=False, user=user
+        deepcopy(report.proposal),
+        allow_pending_submissions=False,
+        user=user,
+        preserve_document_markdown=True,
     )
     fingerprint = proposal_fingerprint(proposal)
     existing = report.result if isinstance(report.result, dict) else {}
@@ -89,9 +95,20 @@ def run_report(
         result = _new_report_ledger(report, proposal, fingerprint)
 
     actions = proposal.get("actions", [])
-    if any(action["type"] in {"attach_file", "summarize_file", "set_page_image"} and not action.get("skip")
-           and record.get("status") not in {"complete", "skipped"}
-           for action, record in zip(actions, result["actions"], strict=False)):
+    if any(
+        (
+            action["type"] in {"attach_file", "summarize_file", "set_page_image"}
+            or (
+                action["type"]
+                in {"create_page", "append_page_document", "replace_page_document"}
+                and DOC_IMAGE_PREFIX
+                in str((action.get("data") or {}).get("document_markdown") or "")
+            )
+        )
+        and not action.get("skip")
+        and record.get("status") not in {"complete", "skipped"}
+        for action, record in zip(actions, result["actions"], strict=False)
+    ):
         attached_files = [file for file in report.input_files if file.has_references]
         if attached_files:
             Entities.fetch(*attached_files, request=Fetch.nested(because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION))

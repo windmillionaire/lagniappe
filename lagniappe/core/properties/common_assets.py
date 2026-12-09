@@ -2,7 +2,7 @@ import json
 from typing import TYPE_CHECKING, Self, cast
 
 if TYPE_CHECKING:
-    from ..definitions.asset import AssetUpload, HTMLAsset, YDocAsset
+    from ..definitions.asset import AssetUpload, HTMLAsset, ImageAsset, YDocAsset
     from ..entities.page import Page
     from ..entities.project import Project
 
@@ -99,12 +99,31 @@ class Document(CacheMixin, FilterMixin, AIMixin, Property["Document", DocumentOw
         self._ydoc = ydoc_asset.get() if ydoc_asset else None
         return self._ydoc
 
-    def add_image(self, image: AssetUpload, visibility: str = "private") -> str | None:
+    def add_image_asset(
+        self,
+        image: AssetUpload,
+        visibility: str = "private",
+        *,
+        isolated: bool = False,
+    ) -> ImageAsset:
         name = f"image_{short_uuid()}"
-        asset = self.entity.save_asset(image, name, "image", visibility=visibility)
+        asset = self.entity.save_asset(
+            image, name, "image", visibility=visibility, isolated=isolated
+        )
         if asset is None:
             raise AttributeError("Image upload did not create an asset")
-        return asset.url
+        return asset
+
+    def add_image(
+        self,
+        image: AssetUpload,
+        visibility: str = "private",
+        *,
+        isolated: bool = False,
+    ) -> str | None:
+        return self.add_image_asset(
+            image, visibility=visibility, isolated=isolated
+        ).url
 
     def save(self, *, html: str | None = None, ydoc: str | None = None, **kwargs: object) -> None:
         previous = {

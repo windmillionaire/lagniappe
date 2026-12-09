@@ -402,7 +402,8 @@ def build_openapi_document(*, app_name: str, server_url: str) -> dict[str, objec
                     "Downloads a public HTTPS JPEG, PNG, GIF, or WebP image (at most 10 MiB) "
                     "through the server's SSRF-hardened image fetch boundary, verifies its "
                     "raster image bytes, and stages it as an unattached Plan File for use in "
-                    "set_page_image or page-image submission."
+                    "set_page_image (file_usage='page_image'), page-image submission, or "
+                    "inline document_markdown images (file_usage='document_image')."
                 ),
                 "tags": ["Uploads"],
                 "parameters": [plan_parameter],
@@ -630,9 +631,10 @@ def build_openapi_document(*, app_name: str, server_url: str) -> dict[str, objec
                 "Answer ordinary questions with answer-context and plan-free read tools. Only save "
                 "answers when requested. Requested mutations require a proposal. Start with compact "
                 "context; load selected action schemas and get_guidelines task=filing for artifacts. "
-                "Classify every upload in file_usage as evidence, organize, or page_image. Only organize files "
+                "Classify every upload in file_usage as evidence, organize, page_image, or document_image. Only organize files "
                 "require an attachment, one summary and two retrieval terms; page_image files must be used in "
-                "set_page_image. The server does not call a model "
+                "set_page_image; document_image files must be embedded inline in create_page, append_page_document, "
+                "or replace_page_document document_markdown via ![alt](doc-image:hash:<12-character-hash>). The server does not call a model "
                 "to complete or repair external proposals. Proposals require authenticated browser approval "
                 "unless capabilities.execute_plan is enabled for this installation and user, in which case "
                 "safe proposals may be executed through executePlan or submitPlan(execute=true, operation_id=...). "

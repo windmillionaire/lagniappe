@@ -327,7 +327,7 @@ def _report_action_data_properties():
         },
         "document_markdown": {
             "type": "string",
-            "description": "Markdown for the new document, requested addition, or complete explicit replacement. append_page_document preserves existing text; replace_page_document pins it before replacement. The server prefixes trusted source/time attribution.",
+            "description": "Markdown for the new document, requested addition, or complete explicit replacement. append_page_document preserves existing text; replace_page_document pins it before replacement. The server prefixes trusted source/time attribution. Embed staged document_image uploads or viewable image Files via ![alt](doc-image:hash:<12-character-hash>) (optional \"Caption\" title); preserve existing page-owned images via ![alt](doc-image:image_...). External image URLs are rejected.",
         },
         "artifact_html": {
             "type": "string",

@@ -20,7 +20,7 @@ Use the sibling guides for transport specifics and client examples:
   `/api/v1/tools/{tool_name}` (with `/api/v1/answer-context` or MCP
   `answer_question`) without creating a Plan.
 - **Explicit Plans for persistence:** Create a Plan only when saving an answer
-  or proposing workspace changes. All requests share contract version `11`; the
+  or proposing workspace changes. All requests share contract version `12`; the
   server derives `output_kind` from `actions` (empty = saved answer, nonempty =
   proposal).
 - **Review and execution boundary:** By default, submitted proposals pause in
@@ -88,7 +88,8 @@ Claude Code, and Pi).
 - **Rate and size limits:** 60 general requests/minute, 100 Plan starts/hour,
   100 URL image fetches/hour per user/IP, and 10 URL image fetches/minute per
   target host; 100 tool calls and 100 proposal actions per plan; 10 files/plan
-  (30 MiB/file, 50 MiB total; 10 MiB max for JPEG/PNG/GIF/WebP Page Images);
+  (30 MiB/file, 50 MiB total; 10 MiB max for JPEG/PNG/GIF/WebP Page Images and
+  inline document images);
   1 MiB API envelope; 750 KiB serialized proposal guard (512 KiB UTF-8 max for
   interactive HTML artifacts).
 
@@ -117,7 +118,7 @@ contract after uploads and immediately before submission.
    a draft (`{instructions?, name?}`) and returns canonical `contract_url`,
    `submit_url`, and `status_url` links. Use `POST /api/v1/plans/{id}/tools/{tool_name}`
    for plan-scoped reads.
-7. `GET /api/v1/plans/{id}/contract` returns contract version `11`, permissions,
+7. `GET /api/v1/plans/{id}/contract` returns contract version `12`, permissions,
    limits, timezone/current date, finalized uploads, and submission wrapper.
    - Default `view=summary` lists allowed actions with `proposal_schema: null`.
    - Pass `actions=...` (or `actions=` for an empty saved-answer schema) with
@@ -125,7 +126,7 @@ contract after uploads and immediately before submission.
      rules. Submission always validates against full live permissions regardless
      of which subset was fetched.
 8. `POST /api/v1/plans/{id}/submit` validates and saves
-   `{contract_version: 11, proposal, file_usage, name?, instructions?}` and
+   `{contract_version: 12, proposal, file_usage, name?, instructions?}` and
    returns a compact receipt (`status`, `review_url`, `preview_url`,
    `status_url`, `proposal_fingerprint`, and `action_summary`). Standalone
    convenience endpoints also accept `POST /api/v1/plans/{id}/uploads/from-url`
@@ -147,13 +148,22 @@ never inside prompts or skill files.
   `actions`. Instructions and files are individually optional, with at least one
   required before publication.
 - **Upload classification:** Every finalized upload must appear once in
-  `file_usage` as `evidence`, `organize`, or `page_image`. Pending uploads block
-  submission. Uploads with no instructions must be `organize`. Each `organize`
-  upload requires an attachment action and one `summarize_file` action with two
-  distinct retrieval terms. Each `page_image` upload must be referenced by a
-  `set_page_image` action (never `attach_file` or `summarize_file`), stays
-  unattached so it never clutters `page.files` or search, and is cleaned up when
-  the completed Report is deleted while `page.image` retains its own GCS object.
+  `file_usage` as `evidence`, `organize`, `page_image`, or `document_image`.
+  Pending uploads block submission. Uploads with no instructions must be
+  `organize`. Each `organize` upload requires an attachment action and one
+  `summarize_file` action with two distinct retrieval terms. Each `page_image`
+  upload must be referenced by a `set_page_image` action (never `attach_file`
+  or `summarize_file`), stays unattached so it never clutters `page.files` or
+  search, and is cleaned up when the completed Report is deleted while
+  `page.image` retains its own GCS object. Each `document_image` upload must be
+  embedded inline in `create_page`, `append_page_document`, or
+  `replace_page_document` `document_markdown` via
+  `![alt](doc-image:hash:<12-character-hash>)` (optional `"Caption"` title;
+  never `attach_file` or `summarize_file`), stays unattached, and is cleaned up
+  when the Report is deleted while the Page retains its own isolated inline
+  document image asset. Existing viewable workspace image `File` records may
+  also be embedded the same way; arbitrary external image URLs in
+  `document_markdown` are rejected with HTTP `422`.
 - **Action references:** Existing entities use `hash:<12-character-hash>`.
   Earlier actions in the same proposal are referenced via `*_action` fields or
   `$action_id` tokens with `depends_on`. `data.submission` holds exact-field-ID

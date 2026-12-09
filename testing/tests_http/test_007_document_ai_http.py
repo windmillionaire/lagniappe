@@ -450,3 +450,57 @@ def test_page_template_gates_document_modulepreload_on_has_document():
         CONFIG=SimpleNamespace(BUILD_ID="btest"),
     )
     assert "/chunks/document.js?v=btest" in with_doc
+
+
+@pytest.mark.http
+def test_markdown_paste_endpoint_renders_210_blocks(
+    authenticated_http_client, monkeypatch
+):
+    """POST /l/markdown should convert GFM callouts, toggles, and prompt fences safely."""
+    from flask import session
+    from flask_wtf.csrf import generate_csrf
+    from google.cloud.datastore import Entity, Key
+    from lagniappe.web import auth
+
+    user_row = Entity(key=Key("users", "paste-user", project="offline"))
+    user_row.update(email="paste@example.test", hash="usrpaste0001")
+    user = Entities.USER(user_row)
+    user._is_authenticated = True
+    monkeypatch.setattr(auth, "_load_request_context", lambda *_a, **_kw: (user, None))
+    monkeypatch.setattr(auth, "authenticated_user", lambda: user)
+    monkeypatch.setattr(
+        "lagniappe.core.tools.email.notifications.presence.record_site_activity",
+        lambda *_args, **_kwargs: False,
+    )
+    with app.test_request_context():
+        csrf_token = generate_csrf()
+        raw_csrf = session["csrf_token"]
+    client = authenticated_http_client(user, session_values={"csrf_token": raw_csrf})
+
+    source = (
+        "> [!TIP]\n"
+        "> Paste **formatted** callouts.\n\n"
+        "<details open>\n"
+        "<summary>Checklist</summary>\n"
+        "- [ ] Verify backup\n"
+        "- [x] Refresh cache\n"
+        "</details>\n\n"
+        "```prompt\n"
+        "Summarize this inspection.\n"
+        "```\n\n"
+        "<script>alert(1)</script>"
+    )
+    response = client.post(
+        "/l/markdown",
+        json={"markdown": source},
+        headers={"X-CSRFToken": csrf_token},
+    )
+
+    assert response.status_code == 200
+    markup = response.get_json()["markup"]
+    assert '<aside data-callout="tip" data-type="callout">' in markup
+    assert "<strong>formatted</strong>" in markup
+    assert '<details open=""><summary>Checklist</summary>' in markup
+    assert 'data-type="taskList"' in markup
+    assert '<pre><code class="language-prompt">Summarize this inspection.\n</code></pre>' in markup
+    assert "<script" not in markup

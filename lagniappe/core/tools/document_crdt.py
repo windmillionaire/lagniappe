@@ -279,6 +279,10 @@ def _append_nodes(parent, nodes, marks=None):
         if tag in {"thead", "tbody", "tfoot"}:
             _append_nodes(parent, node.contents)
             continue
+        if tag == "p" and node.find(["img", "figure"]) is not None:
+            # TipTap images are block nodes; split any paragraph that wraps one.
+            _append_block_children(parent, list(node.contents), ensure_non_empty=False)
+            continue
         if tag == "summary":
             _append_nodes(parent, node.contents, marks)
             continue

@@ -31,8 +31,34 @@ REPORT_DOCUMENT_GUIDELINES = """
 - The server begins each new document/addition with a source and UTC timestamp
   quote. Do not invent or supply that header yourself. Manual editing is unchanged.
 - Use headings, paragraphs, emphasis, links, block quotes, tables, fenced code,
-  and Markdown task lists when they improve the document. Do not hand-author
-  HTML.
+  and Markdown task lists when they improve the document. Rich editor blocks are
+  also supported in clean Markdown:
+  - Callouts: GitHub alert syntax (`> [!NOTE]`, `> [!TIP]`, or `> [!WARNING]`
+    on the first line, followed by `> ` body lines).
+  - Collapsible toggles: `<details>` (or `<details open>`) with a
+    `<summary>...</summary>` title and ordinary Markdown inside the body.
+  - Prompt blocks: fenced code blocks tagged ```` ```prompt ```` for reusable
+    AI prompts, alongside standard language fences (e.g. ```` ```python ````).
+  - Existing inline images: page-owned document images appear in
+    `page_document_markdown` as opaque tokens — `![alt text](doc-image:<name>)`
+    (uncaptioned) or `![alt text](doc-image:<name> "Caption text")` (captioned).
+    Keep those exact `doc-image:<name>` tokens when replacing a document to
+    preserve the images and their editor layout (`width`, `float`, alignment).
+    You may move them, edit their alt text or caption title (up to 500 chars),
+    or remove them when asked.
+  - Inserting new inline images: in `create_page.document_markdown`,
+    `append_page_document`, or `replace_page_document`, embed a verified JPEG,
+    PNG, GIF, or WebP File (up to 10 MiB) — either a Plan upload staged with
+    `file_usage: "document_image"` (including images staged via `uploads/from-url`
+    or `page_image(operation="get_from_url")`) or an existing viewable workspace
+    image `File` — using `![alt text](doc-image:hash:<12-character-hash>)` or
+    `![alt text](doc-image:hash:<12-character-hash> "Caption text")`. Uploads
+    classified as `document_image` stay unattached (no `attach_file` or
+    `summarize_file` needed); execution copies their verified bytes into isolated
+    page-owned document storage. Do not invent unknown `doc-image:` tokens or
+    arbitrary external image URLs (they are rejected).
+- Do not hand-author arbitrary raw HTML or inline CSS beyond `<details>` /
+  `<summary>` toggles.
 - When a read tool returns both a related entity's `url` and `name`, Markdown
   links may use those exact values.
 - Keep documents concise and complementary; do not duplicate structured form

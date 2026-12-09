@@ -761,6 +761,7 @@ def test_page_image_file_usage_and_action_validation():
         "evidence",
         "organize",
         "page_image",
+        "document_image",
     ]
 
     usage = validate_file_usage(
@@ -922,3 +923,145 @@ def test_page_image_file_usage_and_action_validation():
     }
     with pytest.raises(exceptions.AIException, match="exact existing data.page"):
         proposal_validation.validate_proposal(bad_remove)
+
+
+@pytest.mark.unit
+def test_document_image_file_usage_and_proposal_validation():
+    from lagniappe.core.tools.ai.planner import validate_file_usage
+
+    usage = validate_file_usage(
+        [{"file": "hash:bbbbbbbbbbbb", "usage": "document_image"}],
+        ["hash:bbbbbbbbbbbb"],
+    )
+    assert usage == [{"file": "hash:bbbbbbbbbbbb", "usage": "document_image"}]
+
+    with pytest.raises(exceptions.AIException, match="without instructions"):
+        validate_file_usage(
+            [{"file": "hash:bbbbbbbbbbbb", "usage": "document_image"}],
+            ["hash:bbbbbbbbbbbb"],
+            require_organization=True,
+        )
+    with pytest.raises(exceptions.AIException, match="evidence files only"):
+        validate_file_usage(
+            [{"file": "hash:bbbbbbbbbbbb", "usage": "document_image"}],
+            ["hash:bbbbbbbbbbbb"],
+            read_only=True,
+        )
+
+    # Valid create_page / append_page_document / replace_page_document embedding document_image uploads.
+    for action in (
+        {
+            "id": "p1",
+            "type": "create_page",
+            "data": {
+                "name": "Panel Guide",
+                "document_markdown": '![Panel](doc-image:file-doc-1 "Main panel")',
+            },
+        },
+        {
+            "id": "a1",
+            "type": "append_page_document",
+            "data": {
+                "page": "page-1",
+                "document_markdown": "![Panel](doc-image:file-doc-1)",
+            },
+        },
+        {
+            "id": "r1",
+            "type": "replace_page_document",
+            "data": {
+                "page": "page-1",
+                "document_markdown": "![Panel](doc-image:file-doc-1)",
+            },
+        },
+    ):
+        validated = proposal_validation.validate_proposal(
+            {
+                "summary": "Embed inline document image.",
+                "confidence": 0.95,
+                "actions": [action],
+            },
+            document_image_file_refs=["file-doc-1"],
+            require_file_summaries=True,
+            preserve_document_markdown=True,
+        )
+        assert len(validated["actions"]) == 1
+
+    # Missing document_markdown reference for a document_image upload is rejected.
+    with pytest.raises(exceptions.AIException, match="classified as document_image"):
+        proposal_validation.validate_proposal(
+            {
+                "summary": "Create page without embedding.",
+                "confidence": 0.9,
+                "actions": [
+                    {
+                        "id": "p1",
+                        "type": "create_page",
+                        "data": {"name": "Empty", "document_markdown": "No images here."},
+                    }
+                ],
+            },
+            document_image_file_refs=["file-doc-1"],
+            preserve_document_markdown=True,
+        )
+
+    # Targeting a document_image upload with attach_file is rejected.
+    with pytest.raises(exceptions.AIException, match="cannot be targeted by attach_file"):
+        proposal_validation.validate_proposal(
+            {
+                "summary": "Attach document_image.",
+                "confidence": 0.9,
+                "actions": [
+                    {
+                        "id": "p1",
+                        "type": "create_page",
+                        "data": {
+                            "name": "Panel",
+                            "document_markdown": "![Panel](doc-image:file-doc-1)",
+                        },
+                    },
+                    {
+                        "id": "att",
+                        "type": "attach_file",
+                        "depends_on": ["p1"],
+                        "data": {"entity_action": "p1", "file": "file-doc-1"},
+                    },
+                ],
+            },
+            document_image_file_refs=["file-doc-1"],
+            preserve_document_markdown=True,
+        )
+
+    # Targeting a document_image upload with summarize_file is rejected.
+    with pytest.raises(
+        exceptions.AIException,
+        match="summarize_file actions must target uploads classified as organize",
+    ):
+        proposal_validation.validate_proposal(
+            {
+                "summary": "Summarize document_image.",
+                "confidence": 0.9,
+                "actions": [
+                    {
+                        "id": "p1",
+                        "type": "create_page",
+                        "data": {
+                            "name": "Panel",
+                            "document_markdown": "![Panel](doc-image:file-doc-1)",
+                        },
+                    },
+                    {
+                        "id": "sum",
+                        "type": "summarize_file",
+                        "data": {
+                            "file": "file-doc-1",
+                            "summary": "A panel photo.",
+                            "retrieval_terms": ["panel", "photo"],
+                        },
+                    },
+                ],
+            },
+            document_image_file_refs=["file-doc-1"],
+            require_file_summaries=True,
+            preserve_document_markdown=True,
+        )

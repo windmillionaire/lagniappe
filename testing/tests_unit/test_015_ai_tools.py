@@ -1507,6 +1507,13 @@ def test_get_guidelines_returns_named_bundle():
     assert "Write ordinary Markdown" in page_document["guidelines"]
     assert "Markdown task lists" in page_document["guidelines"]
     assert "Do not hand-author" in page_document["guidelines"]
+    assert "[!NOTE]" in page_document["guidelines"]
+    assert "[!TIP]" in page_document["guidelines"]
+    assert "[!WARNING]" in page_document["guidelines"]
+    assert "<details>" in page_document["guidelines"]
+    assert "<summary>" in page_document["guidelines"]
+    assert "```prompt" in page_document["guidelines"]
+    assert "doc-image:" in page_document["guidelines"]
 
     workspace_design = ai_get_guidelines.execute_get_guidelines(
         {"task": "workspace_design"},

@@ -33,6 +33,11 @@ from lagniappe.core.tools.ai import images as ai_images
 from lagniappe.core.tools.ai import references as ai_references
 from lagniappe.core.tools.ai import text as ai_text
 from lagniappe.core.tools.ai.core import GeneratedImage
+from lagniappe.core.tools.ai.page_document import (
+    document_edit_projection,
+    owned_document_image_sources,
+    owned_document_images,
+)
 from lagniappe.core.tools.cache.documents import (
     current_document_state,
     document_write_lock,
@@ -202,14 +207,52 @@ class DocumentAIAdapter(DeferredJobAdapter):
         mode: Literal["append", "replace"] = (
             "replace" if raw_mode == "replace" or isinstance(target, Entities.FORM) else "append"
         )
-        existing_content = context.parameters.get("existing_content")
+        raw_existing = context.parameters.get("existing_content")
+        existing_html = str(raw_existing) if isinstance(raw_existing, str) else None
+        owned_images: dict[str, str] = {}
+        original_html: str | None = None
+        context_existing = existing_html
+        if isinstance(target, (Entities.PAGE, Entities.PROJECT)):
+            owned_images = owned_document_images(target)
+            original_html = (
+                existing_html
+                if existing_html and existing_html.strip()
+                else (
+                    getattr(target.properties.document, "source_html", None)
+                    or target.properties.document.html
+                    or ""
+                )
+            )
+            if original_html:
+                projection = document_edit_projection(
+                    original_html,
+                    has_snapshot=bool(target.get_asset("snapshot")),
+                    owned_images=owned_images,
+                )
+                projected_markdown = projection.get("page_document_markdown")
+                context_existing = (
+                    str(projected_markdown) if projected_markdown else None
+                )
+            else:
+                context_existing = None
+        elif isinstance(target, Entities.FORM) and field_id:
+            owned_images = owned_document_images(target, field_id=field_id)
+            original_html = existing_html or ""
+            if original_html and owned_images:
+                projection = document_edit_projection(
+                    original_html,
+                    has_snapshot=False,
+                    owned_images=owned_images,
+                )
+                projected_markdown = projection.get("page_document_markdown")
+                if projected_markdown:
+                    context_existing = str(projected_markdown)
+
         context_data = ai_text.document_generation_context(
             target,
             user=actor,
             field=field_id,
-            existing_content=(
-                str(existing_content) if isinstance(existing_content, str) else None
-            ),
+            existing_content=context_existing,
         )
         selected_text = context.parameters.get("selected_text")
         if isinstance(selected_text, str) and selected_text.strip():
@@ -217,7 +260,13 @@ class DocumentAIAdapter(DeferredJobAdapter):
 
         prompt = ai_text.text_generation_prompt(user_prompt, context_data, mode=mode)
         markdown = ai_text.generate_ai_text(prompt)
-        rendered = ai_references.render_ai_markdown(markdown)
+        image_sources = owned_document_image_sources(owned_images)
+        rendered = ai_references.render_ai_markdown(
+            markdown,
+            image_sources=image_sources,
+            original_html=original_html if mode == "replace" else None,
+            caption_from_title=True,
+        )
         if isinstance(target, Entities.FORM) and field_id:
             rendered = sanitize_form_content_html(rendered, target, field_id)
         return {

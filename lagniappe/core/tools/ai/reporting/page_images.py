@@ -34,8 +34,12 @@ PAGE_IMAGE_REMOVE_PAUSE_REASON = (
 )
 
 
-def read_and_verify_page_image_file(file: models.File) -> tuple[bytes, str]:
-    """Enforce the 10 MiB Page Image cap and verify JPEG/PNG/GIF/WebP bytes via Pillow."""
+def read_and_verify_page_image_file(
+    file: models.File,
+    *,
+    label_kind: str = "Page Image",
+) -> tuple[bytes, str]:
+    """Enforce the 10 MiB raster image cap and verify JPEG/PNG/GIF/WebP bytes via Pillow."""
     label = getattr(file, "filename", None) or getattr(file, "name", None)
     asset = (
         file.get_asset("file")
@@ -62,7 +66,7 @@ def read_and_verify_page_image_file(file: models.File) -> tuple[bytes, str]:
     media_type = verify_raster_image(data)
     if not media_type:
         raise exceptions.ValidationError(
-            "Page Image must be a valid JPEG, PNG, GIF, or WebP image."
+            f"{label_kind} must be a valid JPEG, PNG, GIF, or WebP image."
         )
     return data, media_type
 

@@ -65,6 +65,7 @@ class ProposalDisplayProjector:
                 file_labels,
                 self.references.entity_label,
                 file_preview_url=self.references.file_preview_url,
+                page_document_image_url=self.references.page_document_image_url,
             )
             if definition.details:
                 # Display fields extend a copy of the registered report action.

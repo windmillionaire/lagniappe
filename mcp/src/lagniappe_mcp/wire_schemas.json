@@ -265,7 +265,8 @@
               "enum": [
                 "evidence",
                 "organize",
-                "page_image"
+                "page_image",
+                "document_image"
               ]
             }
           },
@@ -341,7 +342,7 @@
       },
       "contract_version": {
         "type": "integer",
-        "const": 11
+        "const": 12
       },
       "contract_url": {
         "type": "string",
@@ -450,7 +451,7 @@
       },
       "contract_version": {
         "type": "integer",
-        "const": 11
+        "const": 12
       },
       "action_summary": {
         "type": "object",
@@ -548,7 +549,7 @@
     "properties": {
       "contract_version": {
         "type": "integer",
-        "const": 11
+        "const": 12
       },
       "current_date": {
         "type": "string",
@@ -581,7 +582,7 @@
           },
           "contract_version": {
             "type": "integer",
-            "const": 11
+            "const": 12
           },
           "body": {
             "type": "object",
@@ -594,7 +595,7 @@
             "properties": {
               "contract_version": {
                 "type": "integer",
-                "const": 11
+                "const": 12
               },
               "file_usage": {
                 "type": "array",
@@ -702,7 +703,7 @@
     "properties": {
       "contract_version": {
         "type": "integer",
-        "const": 11
+        "const": 12
       },
       "submission_format": {
         "type": "object",
@@ -725,7 +726,7 @@
           },
           "contract_version": {
             "type": "integer",
-            "const": 11
+            "const": 12
           },
           "body": {
             "type": "object",
@@ -738,7 +739,7 @@
             "properties": {
               "contract_version": {
                 "type": "integer",
-                "const": 11
+                "const": 12
               },
               "file_usage": {
                 "type": "array",
@@ -814,7 +815,7 @@
     "properties": {
       "contract_version": {
         "type": "integer",
-        "const": 11
+        "const": 12
       },
       "proposal": {
         "type": "object"
@@ -832,7 +833,8 @@
               "enum": [
                 "evidence",
                 "organize",
-                "page_image"
+                "page_image",
+                "document_image"
               ]
             }
           },

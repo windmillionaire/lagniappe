@@ -685,7 +685,7 @@ def lifecycle_tools() -> tuple[ToolDefinition, ...]:
         ToolDefinition(
             "page_image",
             "Manage a Page's Page Image (Page Photo card) on an existing draft Plan. "
-            "Use operation='get_from_url' to download and verify a public HTTPS JPEG/PNG/GIF/WebP image (up to 10 MiB) into the draft Plan as an unattached File (returning its file.ref and refreshed context.contract). "
+            "Use operation='get_from_url' to download and verify a public HTTPS JPEG/PNG/GIF/WebP image (up to 10 MiB) into the draft Plan as an unattached File (returning its file.ref and refreshed context.contract) for set_page_image (file_usage='page_image') or inline document_markdown images (file_usage='document_image'). "
             "Use operation='add' with page and file (a staged Plan upload or existing viewable workspace File) to submit a standalone set_page_image Plan. "
             "Use operation='remove' with page to submit a standalone remove_page_image Plan. "
             "Present preview_url for authenticated browser review; removing or replacing an existing Page Image pauses for browser confirmation on ordinary accounts. "

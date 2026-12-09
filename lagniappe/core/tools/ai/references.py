@@ -1,5 +1,6 @@
 """AI-facing short reference helpers."""
 
+from collections.abc import Iterable
 import re
 from typing import TYPE_CHECKING, overload
 
@@ -28,9 +29,20 @@ def stored_file_identifiers(entity: Entity) -> list[Identifier]:
     return identifiers
 
 
-def render_ai_markdown(text: str) -> SafeHTML:
+def render_ai_markdown(
+    text: str,
+    *,
+    image_sources: Iterable[tuple[str, str]] | None = None,
+    original_html: str | None = None,
+    caption_from_title: bool = False,
+) -> SafeHTML:
     """Render model Markdown after resolving known AI references for browser use."""
-    return render_markdown(normalize_hash_references(text))
+    return render_markdown(
+        normalize_hash_references(text),
+        image_sources=image_sources,
+        original_html=original_html,
+        caption_from_title=caption_from_title,
+    )
 
 
 def hash_reference(entity: object) -> str | None:

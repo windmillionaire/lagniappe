@@ -17,7 +17,7 @@ from google.genai import types
 from lagniappe.core.definitions import Action, Fetch, FetchReason
 from lagniappe.core.entities import Entities
 from lagniappe.core.tools.database import get as database_get
-from ..page_document import document_edit_projection
+from ..page_document import document_edit_projection, owned_document_images
 from ..references import normalize_hash_references, stored_file_identifiers
 
 
@@ -215,7 +215,9 @@ def edit_entity(entity: Entity, user: User, schemas: dict[str, list[dict[str, ob
     if entity.entity_kind == "page" and entity.allowed(Action.EDIT, user=user):
         page = cast("Page", entity)
         result.update(document_edit_projection(
-            page.properties.document.source_html, has_snapshot=bool(page.get_asset("snapshot")),
+            page.properties.document.source_html,
+            has_snapshot=bool(page.get_asset("snapshot")),
+            owned_images=owned_document_images(page),
         ))
         result["has_image"] = bool(page.get_asset("image"))
     form_owner = cast("Task | Page | ModelTask", entity)

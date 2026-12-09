@@ -16,7 +16,7 @@ from .validation import validate_proposal
 
 def skip_proposal_actions(proposal: object, index: int) -> list[int]:
     """Mark one proposal action and all dependent actions as skipped."""
-    proposal = validate_proposal(proposal)
+    proposal = validate_proposal(proposal, preserve_document_markdown=True)
     actions = proposal.get("actions") or []
     if index < 0 or index >= len(actions):
         raise exceptions.ValidationError("Action not found.")
@@ -30,7 +30,7 @@ def skip_proposal_actions(proposal: object, index: int) -> list[int]:
 
 def toggle_proposal_action_skip(proposal: object, index: int) -> dict[str, list[int]]:
     """Toggle skipped state for an action and its dependent actions."""
-    proposal = validate_proposal(proposal)
+    proposal = validate_proposal(proposal, preserve_document_markdown=True)
     actions = proposal.get("actions") or []
     if index < 0 or index >= len(actions):
         raise exceptions.ValidationError("Action not found.")
@@ -46,7 +46,7 @@ def toggle_proposal_action_indexes(
     include_dependencies: bool = True,
 ) -> dict[str, list[int]]:
     """Toggle skipped state for a display group of proposal actions."""
-    proposal = validate_proposal(proposal)
+    proposal = validate_proposal(proposal, preserve_document_markdown=True)
     actions = proposal.get("actions") or []
     if index < 0 or index >= len(actions):
         raise exceptions.ValidationError("Action not found.")

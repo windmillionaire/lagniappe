@@ -211,3 +211,111 @@ def test_document_ai_adapter_inspect_detects_existing_receipt():
         job=SimpleNamespace(idempotency_key="op-new"),
     )
     assert adapter.inspect(pending_ctx) is DeferredJobInspection.NOT_APPLIED
+
+
+def test_document_ai_adapter_replace_preserves_owned_image_layout_and_updates_captions(
+    monkeypatch,
+):
+    from bs4 import BeautifulSoup
+
+    actor = TestEntities.get("USER", {"hash": "doc-ai-img", "ai_access": AI.CREATE.value})
+    page = TestEntities.get("PAGE", {"name": "Subpanel", "hash": "page-doc-ai-img"})
+    panel_url = "/assets/page-doc-ai-img/image_panel1.png"
+    wiring_url = "/assets/page-doc-ai-img/image_wiring2.jpg"
+    page.test_spec["assets"] = {
+        "image_panel1": {"type": "image", "path": "panel.png"},
+        "image_wiring2": {"type": "image", "path": "wiring.jpg"},
+        "snapshot": {"type": "ydoc", "path": "snap"},
+    }
+    asset_map = {
+        "image_panel1": SimpleNamespace(url=panel_url),
+        "image_wiring2": SimpleNamespace(url=wiring_url),
+        "snapshot": SimpleNamespace(get=lambda: None),
+    }
+    monkeypatch.setattr(page, "get_asset", asset_map.get)
+
+    existing_html = (
+        "<p>Original notes.</p>"
+        f'<img src="{panel_url}" alt="Old panel" class="editor-image" '
+        'style="width: 45%; display: block; float: none; margin-left: auto; margin-right: 0">'
+        '<figure data-type="image" '
+        'style="width: 70%; display: block; float: left; margin: 0 1em 1em 0">'
+        f'<img src="{wiring_url}" alt="Old wiring" class="editor-image">'
+        "<figcaption>Old caption</figcaption>"
+        "</figure>"
+    )
+    captured_prompt = {}
+
+    def fake_generate_ai_text(prompt):
+        captured_prompt["built"] = prompt.build()
+        return (
+            "## Reorganized Notes\n\n"
+            '![Updated wiring](doc-image:image_wiring2 "Updated caption")\n\n'
+            f'![{"B" * 540}](doc-image:image_panel1)\n\n'
+            '![Unknown](doc-image:image_other "Drop")\n\n'
+            "![External](https://evil.test/steal.png)"
+        )
+
+    monkeypatch.setattr(doc_ai_adapter.ai_text, "generate_ai_text", fake_generate_ai_text)
+
+    context = SimpleNamespace(
+        actor=actor,
+        input=lambda name: page if name == "target" else None,
+        parameters={
+            "kind": "text",
+            "mode": "replace",
+            "prompt": "Reorganize and update captions",
+            "existing_content": existing_html,
+        },
+        checkpoint={},
+        job=SimpleNamespace(idempotency_key="op-replace-img"),
+        set_phase=lambda _phase: None,
+    )
+    checkpoint = doc_ai_adapter.DocumentAIAdapter().prepare(context)
+
+    # Prompt context projected existing HTML into opaque doc-image: tokens.
+    assert "doc-image:image_panel1" in captured_prompt["built"]
+    assert 'doc-image:image_wiring2 "Old caption"' in captured_prompt["built"]
+    assert panel_url not in captured_prompt["built"]
+
+    markup = str(checkpoint["markup"])
+    assert "evil.test" not in markup
+    assert "image_other" not in markup
+    soup = BeautifulSoup(markup, "html.parser")
+    fig = soup.find("figure")
+    assert fig is not None
+    assert "width: 70%" in fig["style"]
+    assert "float: left" in fig["style"]
+    assert fig.find("img")["src"] == wiring_url
+    assert fig.find("img")["alt"] == "Updated wiring"
+    assert fig.find("figcaption").get_text() == "Updated caption"
+
+    bare_imgs = [img for img in soup.find_all("img") if img.parent.name != "figure"]
+    assert len(bare_imgs) == 1
+    assert bare_imgs[0]["src"] == panel_url
+    assert bare_imgs[0]["alt"] == "B" * 500
+    bare_decls = {
+        k.strip(): v.strip()
+        for part in bare_imgs[0]["style"].split(";")
+        if part.strip()
+        for k, v in [part.split(":", 1)]
+    }
+    assert bare_decls["width"] == "45%"
+    assert bare_decls["margin-left"] == "auto"
+
+    # Resulting markup cleanly converts into CRDT block image nodes.
+    snapshot, _ = document_crdt.replace_fragment(
+        None,
+        markup,
+        "op-replace-img",
+        previous_version="hist-1",
+        name="Before AI edit",
+    )
+    root = document_crdt.load_document(snapshot)["default"]
+    images = [child for child in root.children if child.tag == "image"]
+    assert len(images) == 2
+    assert dict(images[0].attributes)["width"] == "70%"
+    assert dict(images[0].attributes)["float"] == "left"
+    assert dict(images[0].attributes)["caption"] == "Updated caption"
+    assert dict(images[1].attributes)["width"] == "45%"
+    assert dict(images[1].attributes)["alignment"] == "right"

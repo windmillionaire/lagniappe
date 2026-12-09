@@ -109,8 +109,12 @@ def document_generation_context(
                 raise exceptions.ValidationError("field is not available") from e
     elif kind == "page":
         context_data["page_info"] = entity.to_ai(user=user)
+        if existing_content:
+            context_data["existing_document"] = existing_content
     elif kind == "project":
         context_data["project_info"] = entity.to_ai(user=user)
+        if existing_content:
+            context_data["existing_document"] = existing_content
     else:
         raise exceptions.ValidationError(
             "text generation is not available for this document"

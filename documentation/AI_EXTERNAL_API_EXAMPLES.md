@@ -98,14 +98,17 @@ curl --fail-with-body --silent --show-error \
 ### Example `submission.json`
 
 Every `required_file_refs` entry must appear once in `file_usage` (`organize`,
-`evidence`, or `page_image`). Organized uploads require an attachment action and
-one `summarize_file` action with two distinct retrieval terms (case-only
-duplicates are rejected); `page_image` uploads must be used in `set_page_image`
-and require no attachment or summary action:
+`evidence`, `page_image`, or `document_image`). Organized uploads require an
+attachment action and one `summarize_file` action with two distinct retrieval
+terms (case-only duplicates are rejected); `page_image` uploads must be used in
+`set_page_image` and `document_image` uploads must be embedded inline in
+`create_page`, `append_page_document`, or `replace_page_document`
+`document_markdown` as `![alt](doc-image:hash:<12-character-hash>)` (neither
+requires an attachment or summary action):
 
 ```json
 {
-  "contract_version": 11,
+  "contract_version": 12,
   "file_usage": [{"file": "hash:012345abcdef", "usage": "organize"}],
   "proposal": {
     "summary": "File the annual inspection record on a new page.",
