@@ -23,7 +23,7 @@ Open a page's **Document** tab (or a file's **Preview** tab) and select **Publis
 
 ## What visitors can see
 
-- **Included content**: Public pages display the document body, its embedded images, the public title and description, and an optional preview image selected from images already used inside the document.
+- **Included content**: Public pages display the document body, its embedded images, the public title and description, and an optional preview image selected from images already used inside the document. Longer public documents with three or more `H2`/`H3` headings automatically include a Table of Contents.
 - **Excluded private records**: Internal form fields, tasks, files, notes, and private page metadata stay private automatically.
 - **Directory category label**: If the page appears on the public homepage (`/public/`), you may pick one attached category label to show publicly (that category's name becomes visible; your page's other category links remain private).
 

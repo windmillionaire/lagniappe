@@ -1,5 +1,6 @@
 """Persisted public-page visibility and search-preview settings."""
 
+from datetime import UTC, datetime
 from typing import TypedDict
 
 from ..definitions import MutationIntent
@@ -17,6 +18,7 @@ class PageSettings(TypedDict):
     preview_image_asset: str | None
     directory_category: str | None
     directory_order: int | None
+    published_at: str | None
 
 
 PUBLIC_PAGE_SETTINGS_VERSION = 3
@@ -92,6 +94,20 @@ def normalize_public_settings(value: object = None) -> PageSettings:
             )
         directory_order = parsed_order
 
+    raw_published_at = incoming.get("published_at")
+    published_at: str | None = None
+    if raw_published_at is not None and str(raw_published_at).strip():
+        candidate = str(raw_published_at).strip()
+        try:
+            parsed_dt = datetime.fromisoformat(candidate.replace("Z", "+00:00"))
+        except ValueError as error:
+            raise ValidationError("Published timestamp must be ISO-8601.") from error
+        if parsed_dt.tzinfo is None:
+            parsed_dt = parsed_dt.replace(tzinfo=UTC)
+        published_at = (
+            parsed_dt.astimezone(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+        )
+
     return {
         "version": PUBLIC_PAGE_SETTINGS_VERSION,
         "allow_indexing": allow_indexing,
@@ -105,6 +121,7 @@ def normalize_public_settings(value: object = None) -> PageSettings:
         "preview_image_asset": preview,
         "directory_category": directory_category,
         "directory_order": directory_order,
+        "published_at": published_at,
     }
 
 
@@ -149,6 +166,7 @@ class PublicSettings(DBProperty[PageSettings]):
             or normalized["description"] != previous["description"]
             or normalized["directory_category"] != previous["directory_category"]
             or normalized["directory_order"] != previous["directory_order"]
+            or normalized["published_at"] != previous["published_at"]
         ):
             self.entity.add_mutation_intents(
                 MutationIntent.invalidate_public_discovery(

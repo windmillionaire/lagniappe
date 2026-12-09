@@ -1274,12 +1274,62 @@ def test_public_page_settings_normalize_boolean_values():
 
     assert normalize_public_page_settings(
         {"PUBLIC_PAGE_INDEXING": "true"}
-    ) == {"PUBLIC_PAGE_INDEXING": True}
+    ) == {
+        "PUBLIC_DIRECTORY_ENABLED": True,
+        "PUBLIC_PAGE_INDEXING": True,
+        "PUBLIC_FEED_ENABLED": False,
+        "PUBLIC_HOME_INTRO": "",
+        "PUBLIC_HOME_LINKS": [],
+    }
     assert normalize_public_page_settings(
         {"PUBLIC_PAGE_INDEXING": "off"}
-    ) == {"PUBLIC_PAGE_INDEXING": False}
+    ) == {
+        "PUBLIC_DIRECTORY_ENABLED": False,
+        "PUBLIC_PAGE_INDEXING": False,
+        "PUBLIC_FEED_ENABLED": False,
+        "PUBLIC_HOME_INTRO": "",
+        "PUBLIC_HOME_LINKS": [],
+    }
+    assert normalize_public_page_settings(
+        {
+            "PUBLIC_DIRECTORY_ENABLED": True,
+            "PUBLIC_PAGE_INDEXING": False,
+            "PUBLIC_FEED_ENABLED": "true",
+            "PUBLIC_HOME_INTRO": "  Hello\r\n\r\n\r\nworld  ",
+            "PUBLIC_HOME_LINKS": '[{"label":"GitHub","url":"https://github.com/example/repo"},{"label":"Contact","url":"mailto:hi@example.test"},{"label":"Demo","url":"/users/login"},{"label":"","url":""}]',
+        }
+    ) == {
+        "PUBLIC_DIRECTORY_ENABLED": True,
+        "PUBLIC_PAGE_INDEXING": False,
+        "PUBLIC_FEED_ENABLED": True,
+        "PUBLIC_HOME_INTRO": "Hello\n\nworld",
+        "PUBLIC_HOME_LINKS": [
+            {"label": "GitHub", "url": "https://github.com/example/repo"},
+            {"label": "Contact", "url": "mailto:hi@example.test"},
+            {"label": "Demo", "url": "/users/login"},
+        ],
+    }
     with pytest.raises(ConfigPublicPageSettingsError):
         normalize_public_page_settings({"PUBLIC_PAGE_INDEXING": "sometimes"})
+    with pytest.raises(ConfigPublicPageSettingsError):
+        normalize_public_page_settings({"PUBLIC_HOME_INTRO": "x" * 501})
+    with pytest.raises(ConfigPublicPageSettingsError):
+        normalize_public_page_settings(
+            {"PUBLIC_HOME_LINKS": [{"label": "Bad", "url": "javascript:alert(1)"}]}
+        )
+    with pytest.raises(ConfigPublicPageSettingsError):
+        normalize_public_page_settings(
+            {"PUBLIC_HOME_LINKS": [{"label": "No URL", "url": ""}]}
+        )
+    with pytest.raises(ConfigPublicPageSettingsError):
+        normalize_public_page_settings(
+            {
+                "PUBLIC_HOME_LINKS": [
+                    {"label": f"L{i}", "url": f"https://example.test/{i}"}
+                    for i in range(5)
+                ]
+            }
+        )
 
 
 def test_recovery_display_redacts_nested_and_flat_secrets_without_mutation():

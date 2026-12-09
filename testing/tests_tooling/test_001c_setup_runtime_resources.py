@@ -2905,7 +2905,11 @@ def test_public_page_settings_apply_preserves_unowned_app_config(monkeypatch):
 
     assert app_settings == {
         "APP_NAME": "Lagniappe",
+        "PUBLIC_DIRECTORY_ENABLED": True,
         "PUBLIC_PAGE_INDEXING": True,
+        "PUBLIC_FEED_ENABLED": False,
+        "PUBLIC_HOME_INTRO": "",
+        "PUBLIC_HOME_LINKS": [],
     }
 
 

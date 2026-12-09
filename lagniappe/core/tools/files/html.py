@@ -10,6 +10,7 @@ if TYPE_CHECKING:
 import re
 import textwrap
 import threading
+import unicodedata
 from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
@@ -59,6 +60,7 @@ IMAGE_STYLE_PROPERTIES = {
     "width",
 }
 MAX_IMAGE_TEXT_ATTRIBUTE = 500
+_RESERVED_HEADING_IDS = frozenset({"main", "content", "token"})
 
 
 class SafeHTML(str):
@@ -686,13 +688,53 @@ def sanitize_form_content_html(content: object, form: Form | FormHistory, field_
     return _stamp_safe_html(_finalize_clean_html(_RICH_CLEANER.clean(reduced)))
 
 
-def sanitize_public_document_html(content: object, image_sources: Iterable[tuple[str, str]]) -> SafeHTML:
+def _heading_slug(text: str) -> str:
+    normalized = unicodedata.normalize("NFKD", text)
+    ascii_text = normalized.encode("ascii", "ignore").decode("ascii").lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_text).strip("-")
+    return slug[:64].strip("-") or "section"
+
+
+def _add_public_heading_anchors(content: str) -> str:
+    """Stamp deterministic, non-reserved anchor IDs onto top-level H2/H3 tags."""
+    if not content or ("<h2" not in content and "<h3" not in content):
+        return content
+    soup = BeautifulSoup(content, "html.parser")
+    used_ids: set[str] = set(_RESERVED_HEADING_IDS)
+    mutated = False
+    for tag in soup.find_all(["h2", "h3"]):
+        if tag.find_parent("details") is not None:
+            continue
+        text = " ".join(tag.get_text(" ", strip=True).split())
+        if not text:
+            continue
+        base_slug = _heading_slug(text)
+        candidate = base_slug
+        counter = 2
+        while candidate in used_ids:
+            candidate = f"{base_slug}-{counter}"
+            counter += 1
+        used_ids.add(candidate)
+        tag["id"] = candidate
+        mutated = True
+    return str(soup) if mutated else content
+
+
+def sanitize_public_document_html(
+    content: object,
+    image_sources: Iterable[tuple[str, str]],
+    *,
+    heading_anchors: bool = False,
+) -> SafeHTML:
     """Apply the anonymous public-document policy to transformed editor HTML."""
     if not isinstance(content, str) or not content:
         return _stamp_safe_html("")
     prepared = _prepare_owned_images(content, image_sources)
     reduced = _prepare_canonical_task_lists(prepared)
-    return _stamp_safe_html(_finalize_clean_html(_RICH_CLEANER.clean(reduced)))
+    finalized = _finalize_clean_html(_RICH_CLEANER.clean(reduced))
+    if heading_anchors:
+        finalized = _add_public_heading_anchors(finalized)
+    return _stamp_safe_html(finalized)
 
 
 _MARKDOWN_LOCAL = threading.local()

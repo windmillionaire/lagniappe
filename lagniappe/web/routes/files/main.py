@@ -109,6 +109,14 @@ def _apply_file_visibility(file: models.File, form) -> ResponseReturnValue | Non
             return responses.error(
                 "Directory category must be attached to this file's page."
             )
+        existing_published_at = file.public_settings.get("published_at")
+        published_at = existing_published_at
+        if making_public and not published_at:
+            from datetime import UTC, datetime
+
+            published_at = (
+                datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+            )
         try:
             file.public_settings = {
                 "allow_indexing": form.get("allow-indexing") == "true",
@@ -118,6 +126,7 @@ def _apply_file_visibility(file: models.File, form) -> ResponseReturnValue | Non
                 "preview_image_asset": None,
                 "directory_category": directory_category,
                 "directory_order": form.get("directory-order"),
+                "published_at": published_at,
             }
         except ValidationError as error:
             return responses.error(error)

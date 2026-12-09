@@ -119,25 +119,75 @@
              class="{{ styles.link.default }} w-fit">Open Users to create or permanently delete an account</a>
         </div>
       {% endcall %}
-      {% call site_settings_section('public-pages', 'SitePublicPages', 'Public Pages', 'site_public_pages', 'Search discovery is off') %}
+      {% call site_settings_section('public-pages', 'SitePublicPages', 'Public Pages', 'site_public_pages', 'Public homepage off · Search indexing off') %}
         <form data-role="public-page-settings" class="flex flex-col gap-4">
           <div class="rounded-md border border-page-light/70 bg-page-bg p-4 text-sm text-page-dark">
-            <strong class="block">Publishing and search discovery are separate</strong>
-            <p class="mt-1">Public links remain available and shareable either way. This setting lets search crawlers discover eligible public pages in robots.txt and the sitemap.</p>
+            <strong class="block">Direct links, public homepage, and search indexing are separate</strong>
+            <p class="mt-1">Individual public links remain shareable either way. Enable the public homepage to publish a directory at <code>/public/</code>, and enable search indexing to expose <code>sitemap.xml</code> and allow search crawlers.</p>
           </div>
-          <label class="flex items-start gap-3 rounded-md border border-base-light/70 bg-surface p-3 text-sm text-base-dark">
+          <div class="flex flex-col gap-3 rounded-md border border-base-light/70 bg-surface p-3.5">
+            <label class="flex items-start gap-3 text-sm text-base-dark">
+              <input type="checkbox"
+                     name="PUBLIC_DIRECTORY_ENABLED"
+                     value="true"
+                     class="mt-1 size-4 shrink-0 accent-page-default">
+              <span>
+                <strong class="block">Enable public homepage (/public/)</strong>
+                <span class="text-base-medium">List public pages and files that have homepage visibility enabled, along with your optional intro and links.</span>
+              </span>
+            </label>
+            <div data-role="public-homepage-options"
+                 hidden
+                 class="ml-3 flex flex-col gap-4 border-l-2 border-base-light/60 pl-4 pt-1">
+              <div class="flex flex-col gap-1.5">
+                <label for="public-home-intro" class="text-sm font-semibold text-base-dark">Public homepage intro (optional)</label>
+                <textarea id="public-home-intro"
+                          name="PUBLIC_HOME_INTRO"
+                          rows="3"
+                          maxlength="500"
+                          placeholder="A short 1–2 sentence intro shown under your site name on /public/ and used for link previews."
+                          class="{{ styles.textarea }} text-sm"></textarea>
+              </div>
+              <fieldset class="flex flex-col gap-2">
+                <legend class="text-sm font-semibold text-base-dark">Homepage &amp; footer links (optional, up to 4)</legend>
+                <p class="text-xs leading-5 text-base-medium">Shown under the intro on <code>/public/</code> and in the footer of public pages. Accepts <code>https://</code>, <code>mailto:</code>, or a relative <code>/path</code>.</p>
+                <div data-role="public-home-links" class="flex flex-col gap-2"></div>
+                <div>
+                  <button type="button"
+                          data-role="add-public-link"
+                          data-kind="page"
+                          class="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-base-light/70 bg-surface px-3 py-1.5 text-sm font-semibold text-base-dark hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-default">
+                    Add link
+                  </button>
+                </div>
+              </fieldset>
+              <label class="flex items-start gap-3 border-t border-base-light/50 pt-3 text-sm text-base-dark">
+                <input type="checkbox"
+                       name="PUBLIC_FEED_ENABLED"
+                       value="true"
+                       class="mt-1 size-4 shrink-0 accent-page-default">
+                <span>
+                  <strong class="block">Enable Atom/RSS feed (/public/feed.xml)</strong>
+                  <span class="text-base-medium">Publishes public homepage items as an Atom feed and adds a quiet feed link. Note: RSS readers poll periodically and will wake scale-to-zero instances — best suited for always-warm sites or deployments behind a CDN.</span>
+                </span>
+              </label>
+            </div>
+          </div>
+          <label class="flex items-start gap-3 rounded-md border border-base-light/70 bg-surface p-3.5 text-sm text-base-dark">
             <input type="checkbox"
                    name="PUBLIC_PAGE_INDEXING"
                    value="true"
                    class="mt-1 size-4 shrink-0 accent-page-default">
             <span>
               <strong class="block">Allow search indexing of public pages</strong>
-              <span class="text-base-medium">Each public page can still opt out and will receive a noindex directive.</span>
+              <span class="text-base-medium">Advertises <code>sitemap.xml</code> in <code>robots.txt</code>. Each public page or file can still opt out and receive a <code>noindex</code> directive.</span>
             </span>
           </label>
           <div class="flex flex-wrap gap-x-4 gap-y-2 text-sm">
+            <a class="{{ styles.link.default }}" href="{{ url_for('home.public_directory') }}" target="_blank" rel="noopener noreferrer">Open /public/</a>
             <a class="{{ styles.link.default }}" href="{{ url_for('home.robots') }}" target="_blank" rel="noopener noreferrer">Open robots.txt</a>
             <a class="{{ styles.link.default }}" href="{{ url_for('home.sitemap') }}" target="_blank" rel="noopener noreferrer">Open sitemap.xml</a>
+            <a data-role="public-feed-link" hidden class="{{ styles.link.default }}" href="{{ url_for('home.public_feed') }}" target="_blank" rel="noopener noreferrer">Open feed.xml</a>
           </div>
           <p data-role="public-pages-error"
              data-visible="false"

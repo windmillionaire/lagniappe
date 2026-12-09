@@ -192,6 +192,7 @@ def test_page_public_settings_normalize_and_invalidate_discovery():
         "preview_image_asset": None,
         "directory_category": None,
         "directory_order": None,
+        "published_at": None,
     }
 
     # Legacy payloads without show_in_directory inherit allow_indexing safely.
@@ -248,6 +249,14 @@ def test_page_public_settings_normalize_and_invalidate_discovery():
         normalize_public_settings({"title": "x" * 121})
     with pytest.raises(ValidationError, match="homepage visibility"):
         normalize_public_settings({"show_in_directory": "yes"})
+    with pytest.raises(ValidationError, match="ISO-8601"):
+        normalize_public_settings({"published_at": "not-a-date"})
+    assert (
+        normalize_public_settings({"published_at": "2026-12-09T12:30:00+00:00"})[
+            "published_at"
+        ]
+        == "2026-12-09T12:30:00Z"
+    )
     with pytest.raises(ValidationError, match="URL-safe key"):
         normalize_public_settings({"directory_category": 123})
     for bad_order in (0, -1, 10000, True, "abc", "1.5"):

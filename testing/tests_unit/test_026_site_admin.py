@@ -422,8 +422,12 @@ def test_public_directory_snapshot_groups_safe_metadata_and_avoids_documents(
     snapshot = public_pages.public_directory_snapshot()
 
     assert snapshot == {
-        "schema": 2,
+        "schema": 3,
+        "site_directory": True,
         "site_indexing": True,
+        "feed_enabled": False,
+        "home_intro": "",
+        "home_links": [],
         "groups": [
             {
                 "id": "category:alpha-key",
@@ -460,6 +464,32 @@ def test_public_directory_snapshot_groups_safe_metadata_and_avoids_documents(
             "/pages/public/fallback",
             "/pages/public/included",
             "/pages/public/unlisted-indexable",
+        ],
+        "feed_items": [
+            {
+                "path": "/pages/public/included",
+                "title": "A public title",
+                "summary": "An explicit public description.",
+                "published": "1970-01-01T00:00:00Z",
+                "updated": "1970-01-01T00:00:00Z",
+                "kind": "page",
+            },
+            {
+                "path": "/pages/public/home-only",
+                "title": "Home Only",
+                "summary": None,
+                "published": "1970-01-01T00:00:00Z",
+                "updated": "1970-01-01T00:00:00Z",
+                "kind": "page",
+            },
+            {
+                "path": "/pages/public/fallback",
+                "title": "Fallback Page",
+                "summary": None,
+                "published": "1970-01-01T00:00:00Z",
+                "updated": "1970-01-01T00:00:00Z",
+                "kind": "page",
+            },
         ],
     }
     assert "document" not in str(snapshot).lower()
@@ -527,11 +557,142 @@ def test_public_directory_snapshot_skips_page_query_when_discovery_is_off(
     )
 
     assert public_pages.public_directory_snapshot() == {
-        "schema": 2,
+        "schema": 3,
+        "site_directory": False,
         "site_indexing": False,
+        "feed_enabled": False,
+        "home_intro": "",
+        "home_links": [],
         "groups": [],
         "sitemap_paths": [],
+        "feed_items": [],
     }
+
+
+def test_public_directory_snapshot_handles_independent_site_switches(monkeypatch):
+    pages = [
+        _public_page(
+            "",
+            name="Both",
+            settings={
+                "allow_indexing": True,
+                "show_in_directory": True,
+                "published_at": "2026-12-08T10:00:00Z",
+            },
+            db={"public_id": "both"},
+        ),
+        _public_page(
+            "",
+            name="Index Only",
+            settings={"allow_indexing": True, "show_in_directory": False},
+            db={"public_id": "idx"},
+        ),
+    ]
+    monkeypatch.setattr(public_pages.database_get, "discoverable_page_rows", lambda: ["row"])
+    monkeypatch.setattr(public_pages.database_get, "discoverable_file_rows", lambda: [])
+    monkeypatch.setattr(public_pages.Entities, "fetch", lambda *_rows, request: pages)
+
+    # Directory on, indexing off: populates groups/feed, omits sitemap.
+    monkeypatch.setattr(
+        public_pages,
+        "runtime_settings",
+        lambda: {
+            "PUBLIC_DIRECTORY_ENABLED": True,
+            "PUBLIC_PAGE_INDEXING": False,
+            "PUBLIC_FEED_ENABLED": True,
+            "PUBLIC_HOME_INTRO": "Welcome",
+            "PUBLIC_HOME_LINKS": [{"label": "GitHub", "url": "https://github.com/example"}],
+        },
+    )
+    dir_only = public_pages.public_directory_snapshot()
+    assert dir_only["site_directory"] is True
+    assert dir_only["site_indexing"] is False
+    assert dir_only["feed_enabled"] is True
+    assert dir_only["home_intro"] == "Welcome"
+    assert [p["path"] for p in dir_only["groups"][0]["pages"]] == ["/pages/public/both"]
+    assert dir_only["sitemap_paths"] == []
+    assert [i["path"] for i in dir_only["feed_items"]] == ["/pages/public/both"]
+
+    # Directory off, indexing on: populates sitemap, omits groups/feed/intro.
+    monkeypatch.setattr(
+        public_pages,
+        "runtime_settings",
+        lambda: {
+            "PUBLIC_DIRECTORY_ENABLED": False,
+            "PUBLIC_PAGE_INDEXING": True,
+            "PUBLIC_FEED_ENABLED": True,
+            "PUBLIC_HOME_INTRO": "Welcome",
+            "PUBLIC_HOME_LINKS": [{"label": "GitHub", "url": "https://github.com/example"}],
+        },
+    )
+    idx_only = public_pages.public_directory_snapshot()
+    assert idx_only["site_directory"] is False
+    assert idx_only["site_indexing"] is True
+    assert idx_only["feed_enabled"] is False
+    assert idx_only["home_intro"] == ""
+    assert idx_only["home_links"] == []
+    assert idx_only["groups"] == []
+    assert idx_only["feed_items"] == []
+    assert idx_only["sitemap_paths"] == ["/pages/public/both", "/pages/public/idx"]
+
+
+def test_extract_public_toc_and_atom_feed_xml(monkeypatch):
+    from lagniappe.core.tools.files.html import sanitize_public_document_html
+
+    rendered = sanitize_public_document_html(
+        "<h1>Title</h1>"
+        "<h2>Main</h2>"
+        "<p>Intro</p>"
+        "<h2>Overview</h2>"
+        "<h3>Overview</h3>"
+        "<details><summary>Toggle</summary><h2>Hidden Heading</h2></details>"
+        "<h3>Final Notes!</h3>",
+        [],
+        heading_anchors=True,
+    )
+    toc = public_pages.extract_public_toc(rendered)
+    assert toc == [
+        {"id": "main-2", "text": "Main", "level": 2},
+        {"id": "overview", "text": "Overview", "level": 2},
+        {"id": "overview-2", "text": "Overview", "level": 3},
+        {"id": "final-notes", "text": "Final Notes!", "level": 3},
+    ]
+    assert 'id="main-2"' in str(rendered)
+    assert 'id="overview"' in str(rendered)
+    assert 'id="overview-2"' in str(rendered)
+    assert 'id="final-notes"' in str(rendered)
+    assert "Hidden Heading" in str(rendered)
+    assert 'id="hidden-heading"' not in str(rendered)
+
+    monkeypatch.setattr(public_pages, "absolute_url", lambda path: f"https://site.test{path}")
+    xml = public_pages.atom_feed_xml(
+        [
+            {
+                "path": "/pages/public/older",
+                "title": "Older",
+                "summary": None,
+                "published": "2026-12-01T00:00:00Z",
+                "updated": "2026-12-02T00:00:00Z",
+                "kind": "page",
+            },
+            {
+                "path": "/pages/public/newer",
+                "title": "Newer",
+                "summary": "Short summary",
+                "published": "2026-12-09T00:00:00Z",
+                "updated": "2026-12-09T01:00:00Z",
+                "kind": "page",
+            },
+        ],
+        feed_url="https://site.test/public/feed.xml",
+        home_url="https://site.test/public/",
+        title="Lagniappe",
+        subtitle="Self-deployed workspace",
+    )
+    assert 'xmlns="http://www.w3.org/2005/Atom"' in xml
+    assert "<subtitle>Self-deployed workspace</subtitle>" in xml
+    assert xml.index("<title>Newer</title>") < xml.index("<title>Older</title>")
+    assert "<summary>Short summary</summary>" in xml
 
 
 def test_discoverable_page_urls_use_cached_directory_snapshot(monkeypatch):

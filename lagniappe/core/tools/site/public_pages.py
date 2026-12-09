@@ -3,15 +3,15 @@
 from collections import OrderedDict
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 import json
 import re
 import threading
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, TypedDict, cast
 
 if TYPE_CHECKING:
     from google.cloud.datastore import Entity as DatastoreEntity, Key
     from lagniappe import Config
-    from ..files.html import SafeHTML
     from lagniappe.core.definitions.asset import ImageAsset
     from lagniappe.core.entities.file import File
     from lagniappe.core.entities.page import Page
@@ -20,7 +20,7 @@ from xml.etree import ElementTree
 
 from bs4 import BeautifulSoup
 
-from config.public_pages import normalize_public_page_settings
+from config.public_pages import PublicPageSettings, normalize_public_page_settings
 from lagniappe import CONFIG
 from lagniappe.core.definitions import Fetch, FetchReason
 from lagniappe.core.definitions.manual import MANUAL_SECTIONS
@@ -34,11 +34,16 @@ from lagniappe.core.tools.cache.public_discovery import (
     DirectoryGroup,
     DirectoryPage,
     DirectorySnapshot,
+    FeedItem,
 )
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.database import site as site_database
 from lagniappe.core.tools.email.notifications.links import absolute_url
-from lagniappe.core.tools.files.html import sanitize_public_document_html, strip_tags
+from lagniappe.core.tools.files.html import (
+    SafeHTML,
+    sanitize_public_document_html,
+    strip_tags,
+)
 from lagniappe.core.tools.mentions.content import sanitize_mentions
 
 
@@ -50,9 +55,22 @@ PUBLIC_FILES_DIRECTORY_FALLBACK_NAME = "Public Files"
 MAX_PUBLIC_IMAGE_ALT = 500
 PUBLIC_DOCUMENT_IMAGES_CACHE_LIMIT = 256
 PUBLIC_DOCUMENT_IMAGES_TTL_SECONDS = 15 * 60
+_EPOCH_ISO = "1970-01-01T00:00:00Z"
 
 _DOCUMENT_IMAGE_NAMES_LOCK = threading.Lock()
 _DOCUMENT_IMAGE_NAMES_CACHE: OrderedDict[tuple[str, str], frozenset[str]] = OrderedDict()
+
+
+class TocHeading(TypedDict):
+    id: str
+    text: str
+    level: int
+
+
+class RenderedPublicLink(TypedDict):
+    label: str
+    url: str
+    external: bool
 
 
 class SitemapLimitError(RuntimeError):
@@ -76,11 +94,19 @@ def runtime_settings(
     *,
     records: Mapping[Key, DatastoreEntity] | None = None,
     context_keys: Collection[Key] | None = None,
-) -> dict[str, bool]:
+) -> PublicPageSettings:
     """Read live site discovery settings, falling back to deployed config."""
-    fallback = {
+    fallback: dict[str, object] = {
         "PUBLIC_PAGE_INDEXING": getattr(config, "PUBLIC_PAGE_INDEXING", False)
     }
+    for key in (
+        "PUBLIC_DIRECTORY_ENABLED",
+        "PUBLIC_FEED_ENABLED",
+        "PUBLIC_HOME_INTRO",
+        "PUBLIC_HOME_LINKS",
+    ):
+        if hasattr(config, key):
+            fallback[key] = getattr(config, key)
     try:
         if records is not None and context_keys:
             public_key = site_database.key("public_pages")
@@ -94,6 +120,30 @@ def runtime_settings(
     except Exception as error:
         capture(error, context={"operation": "public-page-settings-read"})
         return normalize_public_page_settings(fallback)
+
+
+def render_home_links(links: Iterable[Mapping[str, object]]) -> list[RenderedPublicLink]:
+    """Attach external-target metadata to already-normalized public links."""
+    rendered: list[RenderedPublicLink] = []
+    for link in links:
+        label = str(link.get("label") or "").strip()
+        url = str(link.get("url") or "").strip()
+        if not label or not url:
+            continue
+        rendered.append(
+            {
+                "label": label,
+                "url": url,
+                "external": url.startswith("https://"),
+            }
+        )
+    return rendered
+
+
+def public_home_links(settings: Mapping[str, object]) -> list[RenderedPublicLink]:
+    """Return normalized public homepage/footer links with external-target metadata."""
+    normalized = normalize_public_page_settings(settings)
+    return render_home_links(normalized["PUBLIC_HOME_LINKS"])
 
 
 def _same_asset_url(source, asset_url):
@@ -304,7 +354,36 @@ def public_document_html(page: Page, image_url: Callable[[DocumentImage], str], 
         )
         if rewritten:
             image_sources.append((candidate.url, rewritten))
-    return sanitize_public_document_html(content, image_sources), candidates
+    return sanitize_public_document_html(
+        content, image_sources, heading_anchors=True
+    ), candidates
+
+
+def extract_public_toc(document: SafeHTML) -> list[TocHeading]:
+    """Read anchored top-level H2/H3 headings from sanitized public HTML."""
+    raw = str(document or "")
+    if not raw or ("<h2" not in raw and "<h3" not in raw):
+        return []
+
+    soup = BeautifulSoup(raw, "html.parser")
+    headings: list[TocHeading] = []
+    for tag in soup.find_all(["h2", "h3"]):
+        if tag.find_parent("details") is not None:
+            continue
+        heading_id = str(tag.get("id") or "").strip()
+        if not heading_id:
+            continue
+        text = " ".join(tag.get_text(" ", strip=True).split())
+        if not text:
+            continue
+        headings.append(
+            {
+                "id": heading_id,
+                "text": text,
+                "level": 2 if tag.name == "h2" else 3,
+            }
+        )
+    return headings
 
 
 def metadata(page: Page, *, canonical_url: str, site_image_url: str, public_image_url: Callable[[DocumentImage], str], indexing: bool) -> dict[str, object]:
@@ -315,6 +394,7 @@ def metadata(page: Page, *, canonical_url: str, site_image_url: str, public_imag
         public_image_url,
         public_origin=canonical_url,
     )
+    toc = extract_public_toc(document)
     title = settings["title"] or page.name
     description = settings["description"] or strip_tags(document)[:300].strip()
     description = description or f"Public page: {title}"
@@ -347,6 +427,7 @@ def metadata(page: Page, *, canonical_url: str, site_image_url: str, public_imag
         "image_height": None if selected else 512,
         "twitter_card": "summary_large_image" if selected else "summary",
         "document": document,
+        "toc": toc,
     }
 
 
@@ -500,16 +581,102 @@ def _file_directory_kind(file_entity: File) -> str:
     return "file"
 
 
+def _iso_utc(value: object) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        dt = value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+        return dt.astimezone(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    if isinstance(value, str) and value.strip():
+        try:
+            dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        return dt.astimezone(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    return None
+
+
+def _entity_feed_timestamps(entity: object, published_setting: str | None) -> tuple[str, str]:
+    modified = _iso_utc(getattr(entity, "modified", None)) or _iso_utc(
+        getattr(entity, "db", {}).get("modified")
+    )
+    created = _iso_utc(getattr(entity, "created", None)) or _iso_utc(
+        getattr(entity, "db", {}).get("created")
+    )
+    published = _iso_utc(published_setting) or created or modified or _EPOCH_ISO
+    updated = modified or published
+    if updated < published:
+        updated = published
+    return published, updated
+
+
+def atom_feed_xml(
+    items: Iterable[FeedItem],
+    *,
+    feed_url: str,
+    home_url: str,
+    title: str,
+    subtitle: str = "",
+) -> str:
+    """Build a valid RFC 4287 Atom 1.0 feed from public directory entries."""
+    ordered = sorted(
+        items,
+        key=lambda item: (item["published"], item["updated"], item["path"]),
+        reverse=True,
+    )
+    feed = ElementTree.Element("feed", xmlns="http://www.w3.org/2005/Atom")
+    ElementTree.SubElement(feed, "id").text = home_url
+    ElementTree.SubElement(feed, "title").text = title
+    if subtitle.strip():
+        ElementTree.SubElement(feed, "subtitle").text = subtitle.strip()
+    ElementTree.SubElement(feed, "link", rel="alternate", href=home_url)
+    ElementTree.SubElement(
+        feed,
+        "link",
+        rel="self",
+        type="application/atom+xml",
+        href=feed_url,
+    )
+    feed_updated = (
+        max(item["updated"] for item in ordered)
+        if ordered
+        else _iso_utc(datetime.now(UTC)) or _EPOCH_ISO
+    )
+    ElementTree.SubElement(feed, "updated").text = feed_updated
+
+    for item in ordered:
+        item_url = absolute_url(item["path"])
+        entry = ElementTree.SubElement(feed, "entry")
+        ElementTree.SubElement(entry, "id").text = item_url
+        ElementTree.SubElement(entry, "title").text = item["title"] or item_url
+        ElementTree.SubElement(entry, "link", rel="alternate", href=item_url)
+        ElementTree.SubElement(entry, "published").text = item["published"]
+        ElementTree.SubElement(entry, "updated").text = item["updated"]
+        if item.get("summary"):
+            ElementTree.SubElement(entry, "summary").text = item["summary"]
+
+    return ElementTree.tostring(feed, encoding="unicode", xml_declaration=True)
+
+
 def public_directory_snapshot() -> DirectorySnapshot:
     """Build the privacy-bounded catalog stored for anonymous directory reads."""
-    indexing = runtime_settings()["PUBLIC_PAGE_INDEXING"]
+    live = normalize_public_page_settings(runtime_settings())
+    site_directory = live["PUBLIC_DIRECTORY_ENABLED"]
+    site_indexing = live["PUBLIC_PAGE_INDEXING"]
     snapshot: DirectorySnapshot = {
         "schema": PUBLIC_DIRECTORY_SCHEMA,
-        "site_indexing": indexing,
+        "site_directory": site_directory,
+        "site_indexing": site_indexing,
+        "feed_enabled": bool(site_directory and live["PUBLIC_FEED_ENABLED"]),
+        "home_intro": live["PUBLIC_HOME_INTRO"] if site_directory else "",
+        "home_links": live["PUBLIC_HOME_LINKS"] if site_directory else [],
         "groups": [],
         "sitemap_paths": [],
+        "feed_items": [],
     }
-    if not indexing:
+    if not site_directory and not site_indexing:
         return snapshot
 
     pages = Entities.fetch(
@@ -518,6 +685,7 @@ def public_directory_snapshot() -> DirectorySnapshot:
     )
     groups: dict[str, DirectoryGroup] = {}
     sitemap_paths: list[str] = []
+    feed_items: list[FeedItem] = []
     for page in pages:
         settings = normalize_public_settings(getattr(page, "public_settings", None))
         if (
@@ -527,7 +695,9 @@ def public_directory_snapshot() -> DirectorySnapshot:
             or bool(getattr(page, "restricted_to", None))
         ):
             continue
-        if not settings["allow_indexing"] and not settings["show_in_directory"]:
+        include_sitemap = site_indexing and settings["allow_indexing"]
+        include_directory = site_directory and settings["show_in_directory"]
+        if not include_sitemap and not include_directory:
             continue
         page = cast("Page", page)
         public_id = page.db.get("public_id")
@@ -535,9 +705,9 @@ def public_directory_snapshot() -> DirectorySnapshot:
             continue
 
         path = f"/pages/public/{public_id}"
-        if settings["allow_indexing"]:
+        if include_sitemap:
             sitemap_paths.append(path)
-        if not settings["show_in_directory"]:
+        if not include_directory:
             continue
 
         selected_key = settings["directory_category"]
@@ -562,9 +732,10 @@ def public_directory_snapshot() -> DirectorySnapshot:
                 "pages": [],
             },
         )
+        title = settings["title"] or page.name or ""
         page_entry: DirectoryPage = {
             "path": path,
-            "title": settings["title"] or page.name or "",
+            "title": title,
             # Directory cards never derive an excerpt from document content.
             "description": settings["description"],
             "kind": "page",
@@ -572,6 +743,17 @@ def public_directory_snapshot() -> DirectorySnapshot:
         if settings["directory_order"] is not None:
             page_entry["order"] = settings["directory_order"]
         group["pages"].append(page_entry)
+        published, updated = _entity_feed_timestamps(page, settings["published_at"])
+        feed_items.append(
+            {
+                "path": path,
+                "title": title,
+                "summary": settings["description"],
+                "published": published,
+                "updated": updated,
+                "kind": "page",
+            }
+        )
 
     file_rows = database_get.discoverable_file_rows()
     files = (
@@ -596,7 +778,9 @@ def public_directory_snapshot() -> DirectorySnapshot:
             or bool(getattr(file_entity, "restricted_to", None))
         ):
             continue
-        if not settings["allow_indexing"] and not settings["show_in_directory"]:
+        include_sitemap = site_indexing and settings["allow_indexing"]
+        include_directory = site_directory and settings["show_in_directory"]
+        if not include_sitemap and not include_directory:
             continue
         file_entity = cast("File", file_entity)
         public_id = file_entity.db.get("public_id")
@@ -604,9 +788,9 @@ def public_directory_snapshot() -> DirectorySnapshot:
             continue
 
         path = f"/files/public/{public_id}"
-        if settings["allow_indexing"]:
+        if include_sitemap:
             sitemap_paths.append(path)
-        if not settings["show_in_directory"]:
+        if not include_directory:
             continue
 
         owner_page = file_entity.owner_page
@@ -633,15 +817,28 @@ def public_directory_snapshot() -> DirectorySnapshot:
                 "pages": [],
             },
         )
+        title = settings["title"] or file_entity.name or ""
+        kind = _file_directory_kind(file_entity)
         file_entry: DirectoryPage = {
             "path": path,
-            "title": settings["title"] or file_entity.name or "",
+            "title": title,
             "description": settings["description"],
-            "kind": _file_directory_kind(file_entity),
+            "kind": kind,
         }
         if settings["directory_order"] is not None:
             file_entry["order"] = settings["directory_order"]
         group["pages"].append(file_entry)
+        published, updated = _entity_feed_timestamps(file_entity, settings["published_at"])
+        feed_items.append(
+            {
+                "path": path,
+                "title": title,
+                "summary": settings["description"],
+                "published": published,
+                "updated": updated,
+                "kind": kind,
+            }
+        )
 
     for group in groups.values():
         group["pages"].sort(key=directory_page_sort_key)
@@ -650,6 +847,11 @@ def public_directory_snapshot() -> DirectorySnapshot:
         key=directory_group_sort_key,
     )
     snapshot["sitemap_paths"] = sorted(set(sitemap_paths))
+    snapshot["feed_items"] = sorted(
+        feed_items,
+        key=lambda item: (item["published"], item["updated"], item["path"]),
+        reverse=True,
+    )
     return snapshot
 
 

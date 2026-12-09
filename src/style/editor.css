@@ -59,6 +59,11 @@
 }
 
 /* @style editor.container */
+.html-content :is(h2, h3)[id] {
+	scroll-margin-top: 5.5rem;
+}
+
+/* @style editor.container */
 .html-content > .ProseMirror[contenteditable="true"] {
 	min-height: 14rem;
 	cursor: text;

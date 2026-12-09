@@ -235,12 +235,22 @@ def public_document(entity: models.Page) -> Response:
             )
         )
 
-    indexing = public_pages.runtime_settings()["PUBLIC_PAGE_INDEXING"]
+    live = public_pages.normalize_public_page_settings(
+        public_pages.runtime_settings()
+    )
+    indexing = bool(live["PUBLIC_PAGE_INDEXING"])
+    site_directory = bool(live["PUBLIC_DIRECTORY_ENABLED"])
     directory_url = (
         url_for("home.public_directory")
-        if (indexing or CONFIG.PUBLIC_MANUAL)
+        if (site_directory or CONFIG.PUBLIC_MANUAL)
         else None
     )
+    feed_url = (
+        url_for("home.public_feed")
+        if (site_directory and live["PUBLIC_FEED_ENABLED"])
+        else None
+    )
+    footer_links = public_pages.public_home_links(live) if site_directory else []
     metadata = public_pages.metadata(
         entity,
         canonical_url=canonical_url,
@@ -254,9 +264,12 @@ def public_document(entity: models.Page) -> Response:
         render_template(
             "public/public.html",
             document=metadata.pop("document"),
+            toc=metadata.pop("toc", []),
             page=entity,
             metadata=metadata,
             directory_url=directory_url,
+            feed_url=feed_url,
+            footer_links=footer_links,
         )
     )
     response.headers["X-Robots-Tag"] = metadata["robots"]
@@ -413,6 +426,12 @@ def new_form_restriction(group: models.UserGroup) -> tuple[str, int]:
 def _public_page_settings_context(page):
     from lagniappe.core.tools.site import public_pages
 
+    live = public_pages.normalize_public_page_settings(
+        public_pages.runtime_settings(
+            records=g.get("request_context_records"),
+            context_keys=g.get("request_context_keys"),
+        )
+    )
     return {
         "settings": page.public_settings,
         "images": [
@@ -426,10 +445,8 @@ def _public_page_settings_context(page):
                 key=lambda category: category.name.casefold(),
             )
         ],
-        "site_indexing": public_pages.runtime_settings(
-            records=g.get("request_context_records"),
-            context_keys=g.get("request_context_keys"),
-        )["PUBLIC_PAGE_INDEXING"],
+        "site_indexing": bool(live["PUBLIC_PAGE_INDEXING"]),
+        "site_directory": bool(live["PUBLIC_DIRECTORY_ENABLED"]),
         "site_image": f"/images/logo-512x512.png?v={CONFIG.BUILD_ID}",
     }
 
@@ -672,6 +689,12 @@ def _public_file_settings_context(file: models.File) -> dict[str, object]:
         if isinstance(loaded, Entities.PAGE):
             owner_page = loaded
     categories = owner_page.categories if owner_page else ()
+    live = public_pages.normalize_public_page_settings(
+        public_pages.runtime_settings(
+            records=g.get("request_context_records"),
+            context_keys=g.get("request_context_keys"),
+        )
+    )
     return {
         "settings": file.public_settings,
         "images": [],
@@ -682,10 +705,8 @@ def _public_file_settings_context(file: models.File) -> dict[str, object]:
                 key=lambda category: (category.name or "").casefold(),
             )
         ],
-        "site_indexing": public_pages.runtime_settings(
-            records=g.get("request_context_records"),
-            context_keys=g.get("request_context_keys"),
-        )["PUBLIC_PAGE_INDEXING"],
+        "site_indexing": bool(live["PUBLIC_PAGE_INDEXING"]),
+        "site_directory": bool(live["PUBLIC_DIRECTORY_ENABLED"]),
         "site_image": f"/images/logo-512x512.png?v={CONFIG.BUILD_ID}",
     }
 
@@ -733,12 +754,22 @@ def public_file(file: models.File) -> Response:
         if file.is_artifact
         else url_for("files.public_download", public_id=file.public_id)
     )
-    indexing = public_pages.runtime_settings()["PUBLIC_PAGE_INDEXING"]
+    live = public_pages.normalize_public_page_settings(
+        public_pages.runtime_settings()
+    )
+    indexing = bool(live["PUBLIC_PAGE_INDEXING"])
+    site_directory = bool(live["PUBLIC_DIRECTORY_ENABLED"])
     directory_url = (
         url_for("home.public_directory")
-        if (indexing or CONFIG.PUBLIC_MANUAL)
+        if (site_directory or CONFIG.PUBLIC_MANUAL)
         else None
     )
+    feed_url = (
+        url_for("home.public_feed")
+        if (site_directory and live["PUBLIC_FEED_ENABLED"])
+        else None
+    )
+    footer_links = public_pages.public_home_links(live) if site_directory else []
     metadata = public_pages.file_metadata(
         file,
         canonical_url=canonical_url,
@@ -756,6 +787,8 @@ def public_file(file: models.File) -> Response:
             content_url=content_url,
             download_url=download_url,
             directory_url=directory_url,
+            feed_url=feed_url,
+            footer_links=footer_links,
         )
     )
     response.headers["X-Robots-Tag"] = str(metadata["robots"])

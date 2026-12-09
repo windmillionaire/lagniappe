@@ -149,6 +149,7 @@ def test_public_discovery_invalidation_advances_epoch_and_deletes_outputs(monkey
         (
             "delete",
             Keys.PUBLIC_DIRECTORY.value,
+            Keys.PUBLIC_FEED.value,
             discovery_cache._sitemap_cache_key(False),
             discovery_cache._sitemap_cache_key(True),
         ),
@@ -158,10 +159,15 @@ def test_public_discovery_invalidation_advances_epoch_and_deletes_outputs(monkey
 
 def test_public_directory_cache_only_publishes_for_unchanged_epoch(monkeypatch):
     snapshot = {
-        "schema": 2,
+        "schema": 3,
+        "site_directory": True,
         "site_indexing": True,
+        "feed_enabled": False,
+        "home_intro": "",
+        "home_links": [],
         "groups": [],
         "sitemap_paths": [],
+        "feed_items": [],
     }
     published = []
 
@@ -208,10 +214,15 @@ def test_public_directory_cache_only_publishes_for_unchanged_epoch(monkeypatch):
 
 def test_public_directory_publish_failure_does_not_repeat_durable_build(monkeypatch):
     snapshot = {
-        "schema": 2,
+        "schema": 3,
+        "site_directory": True,
         "site_indexing": True,
+        "feed_enabled": False,
+        "home_intro": "",
+        "home_links": [],
         "groups": [],
         "sitemap_paths": [],
+        "feed_items": [],
     }
     builds = []
 

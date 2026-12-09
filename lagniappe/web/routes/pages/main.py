@@ -715,6 +715,14 @@ def _apply_page_visibility(page, form) -> ResponseReturnValue | None:
             return responses.error(
                 "Directory category must be attached to this page."
             )
+        existing_published_at = page.public_settings.get("published_at")
+        published_at = existing_published_at
+        if making_public and not published_at:
+            from datetime import UTC, datetime
+
+            published_at = (
+                datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+            )
         try:
             page.public_settings = {
                 "allow_indexing": form.get("allow-indexing") == "true",
@@ -724,6 +732,7 @@ def _apply_page_visibility(page, form) -> ResponseReturnValue | None:
                 "preview_image_asset": preview,
                 "directory_category": directory_category,
                 "directory_order": form.get("directory-order"),
+                "published_at": published_at,
             }
         except ValidationError as error:
             return responses.error(error)

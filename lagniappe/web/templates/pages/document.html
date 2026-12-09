@@ -16,6 +16,7 @@
           data-preview-images='{{ public_context.images|tojson }}'
           data-directory-categories='{{ public_context.directory_categories|tojson }}'
           data-site-indexing="{{ public_context.site_indexing|yesno }}"
+          data-site-directory="{{ public_context.site_directory|yesno }}"
           data-site-image="{{ public_context.site_image }}"
         {% endif %}
         data-route="{{ url_for('pages.visibility', key=page.urlsafe_key) }}"

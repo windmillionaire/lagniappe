@@ -54,6 +54,7 @@ from .utility import (
 )
 from .public_discovery import (
     cached_public_directory,
+    cached_public_feed,
     cached_sitemap,
     invalidate_public_discovery,
 )
@@ -103,6 +104,7 @@ __all__ = [
     "owner_search_result",
     "update_owner_projection",
     "cached_public_directory",
+    "cached_public_feed",
     "cached_sitemap",
     "invalidate_public_discovery",
 ]

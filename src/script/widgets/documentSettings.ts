@@ -302,6 +302,10 @@ export class DocumentSettings extends FormWidget {
 		const label = this.entityLabel;
 		const isFile = label === "file";
 		const siteIndexingOn = this.target?.dataset.siteIndexing === "true";
+		const siteDirectoryOn =
+			this.target?.dataset.siteDirectory !== undefined
+				? this.target.dataset.siteDirectory === "true"
+				: siteIndexingOn;
 
 		const marker = document.createElement("input");
 		marker.type = "hidden";
@@ -322,16 +326,6 @@ export class DocumentSettings extends FormWidget {
 		discoveryBody.className = "flex flex-col gap-3";
 		discoveryFieldset.append(discoveryLegend, discoveryBody);
 
-		if (!siteIndexingOn) {
-			const siteState = document.createElement("p");
-			siteState.dataset.role = "site-discovery-state";
-			siteState.className =
-				"rounded-md bg-base-bg/70 px-3 py-2 text-xs leading-5 text-base-medium";
-			siteState.textContent =
-				"Site discovery is currently off in Site Settings. These preferences will take effect if it is enabled later.";
-			discoveryBody.append(siteState);
-		}
-
 		const homepageOption = document.createElement("div");
 		homepageOption.className = "flex flex-col gap-2";
 
@@ -350,7 +344,9 @@ export class DocumentSettings extends FormWidget {
 		const showOnHomeHint = document.createElement("p");
 		showOnHomeHint.id = showOnHomeHintId;
 		showOnHomeHint.className = "pl-7 text-xs leading-5 text-base-medium";
-		showOnHomeHint.textContent = `Include this ${label} in the public directory. Uncheck to keep it reachable only by direct link.`;
+		showOnHomeHint.textContent = siteDirectoryOn
+			? `Include this ${label} in the public directory. Uncheck to keep it reachable only by direct link.`
+			: `Include this ${label} in the public directory if the public homepage is enabled in Site Settings.`;
 
 		const placement = document.createElement("div");
 		placement.dataset.role = "directory-placement";
@@ -452,7 +448,9 @@ export class DocumentSettings extends FormWidget {
 		const indexingHint = document.createElement("p");
 		indexingHint.id = indexingHintId;
 		indexingHint.className = "pl-7 text-xs leading-5 text-base-medium";
-		indexingHint.textContent = `Include this ${label} in sitemap.xml and allow search engines to index it.`;
+		indexingHint.textContent = siteIndexingOn
+			? `Include this ${label} in sitemap.xml and allow search engines to index it.`
+			: `Include this ${label} in sitemap.xml if search indexing is enabled in Site Settings.`;
 		searchOption.append(indexing, indexingHint);
 
 		discoveryBody.append(homepageOption, searchOption);
@@ -584,6 +582,7 @@ export class DocumentSettings extends FormWidget {
 				"previewImages",
 				"directoryCategories",
 				"siteIndexing",
+				"siteDirectory",
 				"siteImage",
 			]) {
 				if (updatedTarget.dataset[name] !== undefined) {

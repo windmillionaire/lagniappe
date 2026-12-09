@@ -816,3 +816,321 @@ def test_page_and_file_visibility_routes_persist_show_in_directory_independently
     assert file.is_public is True
     assert file.public_settings["allow_indexing"] is False
     assert file.public_settings["show_in_directory"] is True
+    assert isinstance(page.public_settings.get("published_at"), str)
+    assert page.public_settings["published_at"].endswith("Z")
+    assert isinstance(file.public_settings.get("published_at"), str)
+    assert file.public_settings["published_at"].endswith("Z")
+
+    # Updating an already-public page preserves its original published_at timestamp.
+    original_published_at = page.public_settings["published_at"]
+    monkeypatch.setattr(
+        web_auth,
+        "_load_request_context",
+        lambda *args, **kwargs: (actor, page),
+    )
+    resp_page_update = http_client.put(
+        "/pages/page-key/visibility",
+        data={
+            "visibility": "public",
+            "public-settings-present": "true",
+            "allow-indexing": "true",
+            "show-in-directory": "true",
+            "public-title": "Direct Link Guide Updated",
+        },
+        headers=csrf_headers,
+    )
+    assert resp_page_update.status_code == 200
+    assert page.public_settings["published_at"] == original_published_at
+
+
+def test_public_home_intro_links_atom_feed_and_public_page_toc(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+):
+    import xml.etree.ElementTree as ET
+    from bs4 import BeautifulSoup
+    from lagniappe import CONFIG
+    from lagniappe.core.tools import cache as core_cache
+    from lagniappe.core.tools.files.html import sanitize_public_document_html
+
+    snapshot = {
+        "schema": 3,
+        "site_directory": True,
+        "site_indexing": False,
+        "feed_enabled": True,
+        "home_intro": "Essays and notes built with Lagniappe.",
+        "home_links": [
+            {"label": "GitHub", "url": "https://github.com/example/lagniappe"},
+            {"label": "Manual", "url": "/manual/"},
+            {"label": "Email", "url": "mailto:hello@example.test"},
+        ],
+        "groups": [
+            {
+                "id": "public-pages",
+                "name": "Public Pages",
+                "pages": [
+                    {
+                        "path": "/pages/public/essay1",
+                        "title": "Why App Engine",
+                        "description": "Architecture walkthrough",
+                        "kind": "page",
+                    }
+                ],
+            }
+        ],
+        "sitemap_paths": [],
+        "feed_items": [
+            {
+                "id": "page:essay1",
+                "path": "/pages/public/essay1",
+                "title": "Why App Engine",
+                "summary": "Architecture walkthrough",
+                "published": "2026-12-01T12:00:00Z",
+                "updated": "2026-12-05T15:30:00Z",
+            }
+        ],
+    }
+    monkeypatch.setattr(core_cache, "cached_public_directory", lambda _builder: snapshot)
+    monkeypatch.setattr(core_cache, "cached_public_feed", lambda builder: builder())
+    monkeypatch.setattr(CONFIG, "PUBLIC_MANUAL", False)
+
+    # /public/ renders intro, links, feed alternate link, and noindex when indexing is off.
+    dir_resp = http_client.get("/public/")
+    assert dir_resp.status_code == 200
+    assert dir_resp.headers["X-Robots-Tag"] == "noindex, follow"
+    dir_soup = BeautifulSoup(dir_resp.get_data(as_text=True), "html.parser")
+    intro = dir_soup.select_one('[data-role="public-home-intro"]')
+    assert intro is not None
+    assert intro.get_text(strip=True) == "Essays and notes built with Lagniappe."
+    meta_desc = dir_soup.select_one('meta[name="description"]')
+    og_desc = dir_soup.select_one('meta[property="og:description"]')
+    assert meta_desc is not None and meta_desc.get("content") == "Essays and notes built with Lagniappe."
+    assert og_desc is not None and og_desc.get("content") == "Essays and notes built with Lagniappe."
+    alt_feed = dir_soup.select_one('link[rel="alternate"][type="application/atom+xml"]')
+    assert alt_feed is not None and alt_feed.get("href") == "/public/feed.xml"
+
+    nav = dir_soup.select_one('nav[data-role="public-home-links"]')
+    assert nav is not None
+    gh = nav.select_one('a[href="https://github.com/example/lagniappe"]')
+    manual = nav.select_one('a[href="/manual/"]')
+    email = nav.select_one('a[href="mailto:hello@example.test"]')
+    rss = nav.select_one('a[data-role="public-feed-link"]')
+    assert gh is not None and gh.get("target") == "_blank" and gh.get("rel") == ["noopener", "noreferrer"]
+    assert manual is not None and manual.get("target") is None
+    assert email is not None and email.get("target") is None
+    assert rss is not None and rss.get("href") == "/public/feed.xml"
+
+    # /public/feed.xml returns valid Atom 1.0 with ETag, Cache-Control, and 304 support.
+    feed_resp = http_client.get("/public/feed.xml")
+    assert feed_resp.status_code == 200
+    assert feed_resp.content_type == "application/atom+xml; charset=utf-8"
+    assert feed_resp.headers["Cache-Control"] == "public, max-age=900"
+    assert feed_resp.headers["X-Robots-Tag"] == "noindex, follow"
+    etag = feed_resp.headers["ETag"]
+    assert etag.startswith('"') and etag.endswith('"')
+
+    atom_ns = {"atom": "http://www.w3.org/2005/Atom"}
+    root = ET.fromstring(feed_resp.get_data(as_text=True))
+    assert root.tag == "{http://www.w3.org/2005/Atom}feed"
+    assert root.findtext("atom:title", namespaces=atom_ns) == CONFIG.APP_NAME
+    assert root.findtext("atom:subtitle", namespaces=atom_ns) == "Essays and notes built with Lagniappe."
+    entries = root.findall("atom:entry", namespaces=atom_ns)
+    assert len(entries) == 1
+    assert entries[0].findtext("atom:title", namespaces=atom_ns) == "Why App Engine"
+    assert entries[0].findtext("atom:published", namespaces=atom_ns) == "2026-12-01T12:00:00Z"
+
+    not_modified = http_client.get("/public/feed.xml", headers={"If-None-Match": etag})
+    assert not_modified.status_code == 304
+    assert not_modified.data == b""
+    assert not_modified.headers["ETag"] == etag
+    assert not_modified.headers["Cache-Control"] == "public, max-age=900"
+
+    # Feed returns 404 when disabled or when public homepage is disabled.
+    snapshot["feed_enabled"] = False
+    assert http_client.get("/public/feed.xml").status_code == 404
+    snapshot["feed_enabled"] = True
+    snapshot["site_directory"] = False
+    assert http_client.get("/public/feed.xml").status_code == 404
+
+    # Public document width, automatic ToC (>= 3 H2/H3), and footer links/RSS.
+    page, _task, _file, _asset = _wire_page_and_file(monkeypatch)
+    page.db["public"] = True
+    page.db["public_id"] = "tocdoc1"
+    page.db["active"] = True
+    monkeypatch.setattr(database_get, "public_pages", lambda pid: [page] if pid == "tocdoc1" else [])
+    monkeypatch.setattr(Entities, "fetch", lambda *items, **kwargs: list(items))
+    monkeypatch.setattr(
+        public_page_service,
+        "runtime_settings",
+        lambda: {
+            "PUBLIC_DIRECTORY_ENABLED": True,
+            "PUBLIC_PAGE_INDEXING": False,
+            "PUBLIC_FEED_ENABLED": True,
+            "PUBLIC_HOME_INTRO": "Essays and notes built with Lagniappe.",
+            "PUBLIC_HOME_LINKS": snapshot["home_links"],
+        },
+    )
+
+    # Fewer than 3 headings: max-w-5xl measure, no ToC rendered.
+    monkeypatch.setattr(
+        public_page_service,
+        "public_document_html",
+        lambda *_args, **_kwargs: (
+            sanitize_public_document_html(
+                "<h2>One</h2><p>Alpha</p><h2>Two</h2><p>Beta</p>",
+                [],
+                heading_anchors=True,
+            ),
+            [],
+        ),
+    )
+    short_resp = http_client.get("/pages/public/tocdoc1")
+    assert short_resp.status_code == 200
+    short_html = short_resp.get_data(as_text=True)
+    assert "max-w-5xl" in short_html
+    assert 'data-role="public-toc"' not in short_html
+    assert 'data-role="public-toc-mobile"' not in short_html
+
+    # 3+ top-level H2/H3 headings (plus a heading inside <details> that must be skipped).
+    monkeypatch.setattr(
+        public_page_service,
+        "public_document_html",
+        lambda *_args, **_kwargs: (
+            sanitize_public_document_html(
+                "<h2>Intro</h2><p>First</p>"
+                "<h3>Details</h3><p>Second</p>"
+                "<h2>Details</h2><p>Third</p>"
+                "<details><summary>More</summary><h2>Hidden Heading</h2></details>",
+                [],
+                heading_anchors=True,
+            ),
+            [],
+        ),
+    )
+    long_resp = http_client.get("/pages/public/tocdoc1")
+    assert long_resp.status_code == 200
+    long_soup = BeautifulSoup(long_resp.get_data(as_text=True), "html.parser")
+    assert long_soup.select_one('link[rel="alternate"][type="application/atom+xml"]') is not None
+    desktop_toc = long_soup.select_one('nav[data-role="public-toc"]')
+    mobile_toc = long_soup.select_one('details[data-role="public-toc-mobile"]')
+    assert desktop_toc is not None
+    assert mobile_toc is not None
+    toc_targets = [
+        (a.get("data-toc-target"), a.get("href"), a.get_text(strip=True))
+        for a in desktop_toc.select("a[data-toc-target]")
+    ]
+    assert toc_targets == [
+        ("intro", "#intro", "Intro"),
+        ("details", "#details", "Details"),
+        ("details-2", "#details-2", "Details"),
+    ]
+    content = long_soup.select_one("#content")
+    assert content is not None
+    assert content.select_one("h2#intro") is not None
+    assert content.select_one("h3#details") is not None
+    assert content.select_one("h2#details-2") is not None
+    assert "Hidden Heading" not in desktop_toc.get_text()
+
+    footer = long_soup.select_one('footer[data-role="public-footer"]')
+    assert footer is not None
+    footer_links = footer.select_one('nav[data-role="public-footer-links"]')
+    assert footer_links is not None
+    assert footer_links.select_one('a[href="https://github.com/example/lagniappe"]') is not None
+    assert footer_links.select_one('a[href="/manual/"]') is not None
+    assert footer_links.select_one('a[data-role="public-feed-link"]') is not None
+
+
+def test_site_settings_public_pages_route_persists_split_settings_and_validates_links(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+):
+    import json
+    from lagniappe.core.tools import cache as core_cache
+    from lagniappe.core.tools.database import site as site_database
+    from lagniappe.web.routes.home import site as site_routes
+
+    actor = _make_actor(is_admin=True, can_publish=True)
+    actor.email = "owner@example.test"
+    actor.has_permission = lambda *_args, **_kwargs: True
+    actor.authorization_fingerprint = "fp-owner"
+    monkeypatch.setattr(web_auth, "_load_request_context", lambda *_a, **_k: (actor, {}))
+    monkeypatch.setattr(web_auth, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(site_routes, "current_user", actor)
+
+    saved: list[dict[str, object]] = []
+    invalidations: list[bool] = []
+    monkeypatch.setattr(
+        public_page_service,
+        "runtime_settings",
+        lambda **_kwargs: {
+            "PUBLIC_DIRECTORY_ENABLED": False,
+            "PUBLIC_PAGE_INDEXING": False,
+            "PUBLIC_FEED_ENABLED": False,
+            "PUBLIC_HOME_INTRO": "",
+            "PUBLIC_HOME_LINKS": [],
+        },
+    )
+    monkeypatch.setattr(site_database, "save_public_pages", lambda payload: saved.append(dict(payload)))
+    monkeypatch.setattr(
+        core_cache,
+        "invalidate_public_discovery",
+        lambda: invalidations.append(True),
+    )
+
+    with http_client.session_transaction() as sess, flask_app.test_request_context("/"):
+        csrf_token = generate_csrf()
+        from flask import session as req_session
+
+        sess["csrf_token"] = req_session["csrf_token"]
+        sess[web_auth.LOGIN_USER_KEY] = actor.email
+    csrf_headers = {"X-CSRFToken": csrf_token, "X-Lagniappe-Request": "true"}
+
+    # Invalid link URL returns 422 and does not persist.
+    invalid_resp = http_client.post(
+        "/l/site-settings/public-pages",
+        data={
+            "PUBLIC_DIRECTORY_ENABLED": "true",
+            "PUBLIC_PAGE_INDEXING": "false",
+            "PUBLIC_FEED_ENABLED": "false",
+            "PUBLIC_HOME_INTRO": "Hello",
+            "PUBLIC_HOME_LINKS": json.dumps(
+                [{"label": "Bad", "url": "javascript:alert(1)"}]
+            ),
+        },
+        headers=csrf_headers,
+    )
+    assert invalid_resp.status_code == 422
+    assert saved == []
+    assert invalidations == []
+
+    # Valid split payload persists and invalidates public discovery cache.
+    valid_resp = http_client.post(
+        "/l/site-settings/public-pages",
+        data={
+            "PUBLIC_DIRECTORY_ENABLED": "true",
+            "PUBLIC_PAGE_INDEXING": "false",
+            "PUBLIC_FEED_ENABLED": "true",
+            "PUBLIC_HOME_INTRO": "Field notes and public guides.",
+            "PUBLIC_HOME_LINKS": json.dumps(
+                [
+                    {"label": "GitHub", "url": "https://github.com/example/lagniappe"},
+                    {"label": "Manual", "url": "/manual/"},
+                ]
+            ),
+        },
+        headers=csrf_headers,
+    )
+    assert valid_resp.status_code == 200
+    expected = {
+        "PUBLIC_DIRECTORY_ENABLED": True,
+        "PUBLIC_PAGE_INDEXING": False,
+        "PUBLIC_FEED_ENABLED": True,
+        "PUBLIC_HOME_INTRO": "Field notes and public guides.",
+        "PUBLIC_HOME_LINKS": [
+            {"label": "GitHub", "url": "https://github.com/example/lagniappe"},
+            {"label": "Manual", "url": "/manual/"},
+        ],
+    }
+    assert valid_resp.json["public_pages"] == expected
+    assert saved == [expected]
+    assert invalidations == [True]

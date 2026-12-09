@@ -215,3 +215,130 @@ test("test_public_page_lazy_boots_pdf_preview_only_when_present", async (t) => {
 	assert.equal(await initializePublicPdfPreview(document, loadPreview), true);
 	assert.equal(calls, 11);
 });
+
+test("test_document_settings_shows_targeted_hints_when_site_homepage_or_indexing_off", async (t) => {
+	createBrowser(t, {
+		url: "https://lagniappe.test/pages/page-1",
+		html: `
+			<form data-widget="DocumentSettings"
+			      data-entity-label="page"
+			      data-directory-default-label="Public Pages"
+			      data-url="/pages/public/abc123"
+			      data-public-settings='{"allow_indexing":true,"show_in_directory":true}'
+			      data-preview-images='[]'
+			      data-directory-categories='[]'
+			      data-site-directory="false"
+			      data-site-indexing="true"
+			      data-site-image="/images/logo-512x512.png">
+				<button type="submit"></button>
+			</form>
+		`,
+	});
+	stubBrowserGlobals(t);
+
+	const { DocumentSettings } = await import(
+		"../../src/script/widgets/documentSettings.ts"
+	);
+	const form = document.querySelector("form[data-widget='DocumentSettings']");
+	const widget = new DocumentSettings({ target: form, kind: "page" });
+	const [_status, _visibility, discovery] = widget.html;
+
+	assert.match(
+		discovery.textContent,
+		/if the public homepage is enabled in Site Settings/,
+	);
+	assert.doesNotMatch(
+		discovery.textContent,
+		/if search indexing is enabled in Site Settings/,
+	);
+	widget.destroy();
+});
+
+test("test_public_page_lazy_boots_toc_and_tracks_active_heading", async (t) => {
+	createBrowser(t, {
+		url: "https://lagniappe.test/pages/public/tocdoc1",
+		html: `<div id="content"></div>`,
+	});
+
+	const { initializePublicToc: lazyBootToc } = await import(
+		"../../src/script/public.ts"
+	);
+	let loaded = 0;
+	const loadToc = async () => {
+		loaded += 1;
+		return await import("../../src/script/shared/publicToc.ts");
+	};
+
+	// Without [data-role="public-toc"], nothing is loaded.
+	assert.equal(lazyBootToc(document, loadToc), false);
+	assert.equal(loaded, 0);
+
+	// Mount a real ToC nav + matching headings and stub IntersectionObserver.
+	let observerCallback = null;
+	let disconnected = false;
+	const observed = [];
+	class TrackingIntersectionObserver {
+		constructor(callback) {
+			observerCallback = callback;
+		}
+		observe(element) {
+			observed.push(element.id);
+		}
+		disconnect() {
+			disconnected = true;
+		}
+	}
+	const prevIO = globalThis.IntersectionObserver;
+	globalThis.IntersectionObserver = TrackingIntersectionObserver;
+	window.IntersectionObserver = TrackingIntersectionObserver;
+	t.after(() => {
+		globalThis.IntersectionObserver = prevIO;
+	});
+
+	document.body.innerHTML = `
+		<div id="content">
+			<h2 id="intro">Intro</h2>
+			<h3 id="details">Details</h3>
+			<h2 id="summary">Summary</h2>
+		</div>
+		<nav data-role="public-toc">
+			<ol>
+				<li><a href="#intro" data-toc-target="intro">Intro</a></li>
+				<li><a href="#details" data-toc-target="details">Details</a></li>
+				<li><a href="#summary" data-toc-target="summary">Summary</a></li>
+			</ol>
+		</nav>
+	`;
+
+	assert.equal(await lazyBootToc(document, loadToc), true);
+	assert.equal(loaded, 1);
+	assert.deepEqual(observed, ["intro", "details", "summary"]);
+
+	const linkIntro = document.querySelector('a[data-toc-target="intro"]');
+	const linkDetails = document.querySelector('a[data-toc-target="details"]');
+	const linkSummary = document.querySelector('a[data-toc-target="summary"]');
+	assert.equal(linkIntro.getAttribute("aria-current"), "location");
+	assert.equal(linkDetails.getAttribute("aria-current"), null);
+
+	// IntersectionObserver updates active link.
+	const headingDetails = document.getElementById("details");
+	observerCallback([{ target: headingDetails, isIntersecting: true }]);
+	assert.equal(linkIntro.getAttribute("aria-current"), null);
+	assert.equal(linkDetails.getAttribute("aria-current"), "location");
+
+	// hashchange updates active link directly.
+	window.location.hash = "#summary";
+	window.dispatchEvent(new Event("hashchange"));
+	assert.equal(linkDetails.getAttribute("aria-current"), null);
+	assert.equal(linkSummary.getAttribute("aria-current"), "location");
+
+	// Direct initializePublicToc returns a working teardown callback.
+	const { initializePublicToc } = await import(
+		"../../src/script/shared/publicToc.ts"
+	);
+	disconnected = false;
+	const teardown = initializePublicToc(document);
+	assert.equal(typeof teardown, "function");
+	teardown();
+	assert.equal(disconnected, true);
+});

@@ -34,6 +34,17 @@ export function initializePublicCodeBlocks(
 	);
 }
 
+export function initializePublicToc(
+	root: ParentNode | null = typeof document !== "undefined" ? document : null,
+	loadToc: () => Promise<typeof import("./shared/publicToc.ts")> = () =>
+		import("./shared/publicToc.ts"),
+): Promise<boolean> | false {
+	if (!root?.querySelector('[data-role="public-toc"]')) return false;
+	return loadToc().then(({ initializePublicToc: bootToc }) => {
+		return bootToc(root) !== null;
+	});
+}
+
 export function startPublicPage() {
 	initializePublicSharing();
 	if (typeof document !== "undefined") {
@@ -46,6 +57,9 @@ export function startPublicPage() {
 			)
 		) {
 			void initializePublicCodeBlocks(document);
+		}
+		if (document.querySelector('[data-role="public-toc"]')) {
+			void initializePublicToc(document);
 		}
 	}
 }

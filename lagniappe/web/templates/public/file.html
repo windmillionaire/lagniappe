@@ -10,6 +10,12 @@
     <meta name="description" content="{{ metadata.description }}">
     <meta name="robots" content="{{ metadata.robots }}">
     <link rel="canonical" href="{{ metadata.canonical_url }}">
+    {% if feed_url %}
+      <link rel="alternate"
+            type="application/atom+xml"
+            title="{{ CONFIG.APP_NAME }}"
+            href="{{ feed_url }}">
+    {% endif %}
     <meta property="og:title" content="{{ metadata.title }}">
     <meta property="og:type" content="article">
     <meta property="og:url" content="{{ metadata.canonical_url }}">
@@ -133,16 +139,35 @@
           {% endif %}
         </div>
       </main>
-      {% if directory_url %}
+      {% set has_footer = directory_url or footer_links or feed_url %}
+      {% if has_footer %}
         <footer data-role="public-footer"
                 class="px-4 pb-10 text-sm text-base-medium sm:px-6 lg:px-8">
-          <div class="mx-auto flex max-w-5xl items-center justify-between gap-4 border-t border-base-light/50 pt-6">
-            <a href="{{ directory_url }}"
-               data-kind="file"
-               class="inline-flex min-h-9 items-center gap-1.5 font-medium text-base-medium hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-file-default">
-              <span aria-hidden="true">&larr;</span>
-              <span>More from {{ CONFIG.APP_NAME }}</span>
-            </a>
+          <div class="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-base-light/50 pt-6">
+            {% if directory_url %}
+              <a href="{{ directory_url }}"
+                 data-kind="file"
+                 class="inline-flex min-h-9 items-center gap-1.5 font-medium text-base-medium hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-file-default">
+                <span aria-hidden="true">&larr;</span>
+                <span>More from {{ CONFIG.APP_NAME }}</span>
+              </a>
+            {% endif %}
+            {% if footer_links or feed_url %}
+              <nav aria-label="Site links"
+                   data-role="public-footer-links"
+                   class="flex flex-wrap items-center gap-x-4 gap-y-1">
+                {% for link in footer_links %}
+                  <a href="{{ link.url }}"
+                     {% if link.external %}target="_blank" rel="noopener noreferrer"{% endif %}
+                     class="inline-flex min-h-9 items-center font-medium text-base-medium hover:text-base-dark hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-file-default">{{ link.label }}</a>
+                {% endfor %}
+                {% if feed_url %}
+                  <a href="{{ feed_url }}"
+                     data-role="public-feed-link"
+                     class="inline-flex min-h-9 items-center font-medium text-base-medium hover:text-base-dark hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-file-default">RSS</a>
+                {% endif %}
+              </nav>
+            {% endif %}
           </div>
         </footer>
       {% endif %}
