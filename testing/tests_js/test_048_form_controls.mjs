@@ -464,6 +464,188 @@ test("test_form_footer_skips_nested_subforms_and_toolbar_option_forms", async (t
 	assert.equal(optionForm.querySelector("[data-role='form-footer']"), null);
 });
 
+test("test_autofill_panel_pins_submit_row_and_tracks_mobile_keyboard_inset", async (t) => {
+	createBrowser(t);
+	const { AutofillUpload } = await import(
+		"../../src/script/elements/autofill.ts"
+	);
+
+	const listeners = new Map();
+	const fakeViewport = {
+		height: 844,
+		offsetTop: 0,
+		scale: 1,
+		addEventListener(type, fn) {
+			const set = listeners.get(type) ?? new Set();
+			set.add(fn);
+			listeners.set(type, set);
+		},
+		removeEventListener(type, fn) {
+			listeners.get(type)?.delete(fn);
+		},
+		emit(type) {
+			for (const fn of listeners.get(type) ?? []) fn();
+		},
+	};
+	Object.defineProperty(window, "innerHeight", {
+		configurable: true,
+		value: 844,
+	});
+	Object.defineProperty(window, "visualViewport", {
+		configurable: true,
+		value: fakeViewport,
+	});
+
+	const form = document.createElement("form");
+	const footer = document.createElement("div");
+	footer.dataset.role = "form-footer";
+	const inner = document.createElement("div");
+	inner.className = "form-footer-inner";
+
+	const submitGroup = document.createElement("div");
+	submitGroup.dataset.role = "submit-group";
+	const showBtn = document.createElement("button");
+	showBtn.type = "button";
+	showBtn.dataset.role = "show-autofill";
+	submitGroup.append(showBtn);
+
+	const panel = document.createElement("div");
+	panel.dataset.role = "autofill";
+	panel.dataset.visible = "false";
+	const autofillSubmitGroup = document.createElement("div");
+	autofillSubmitGroup.dataset.role = "autofill-submit-group";
+	const autofillSubmit = document.createElement("button");
+	autofillSubmit.type = "submit";
+	autofillSubmit.dataset.role = "autofill-submit";
+	const cancelBtn = document.createElement("button");
+	cancelBtn.type = "button";
+	cancelBtn.dataset.role = "cancel-autofill";
+	autofillSubmitGroup.append(autofillSubmit, cancelBtn);
+	panel.append(autofillSubmitGroup);
+
+	inner.append(panel, submitGroup);
+	footer.append(inner);
+	form.append(footer);
+	document.body.append(form);
+
+	const toggled = [];
+	const autofill = new AutofillUpload({
+		target: panel,
+		parent: {
+			target: form,
+			form: {
+				toggleSubForm(sub) {
+					toggled.push(sub ?? null);
+				},
+			},
+		},
+	});
+	await autofill.init();
+
+	// Open autofill panel.
+	await autofill._click(
+		new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+	);
+	assert.equal(panel.dataset.visible, "false");
+
+	const showEvent = new window.MouseEvent("click", {
+		bubbles: true,
+		cancelable: true,
+	});
+	Object.defineProperty(showEvent, "target", { value: showBtn });
+	await autofill._click(showEvent);
+
+	assert.equal(panel.dataset.visible, "true");
+	assert.equal(toggled.at(-1), autofill);
+	const contextEl = panel.querySelector("[data-role='autofill-context']");
+	assert.ok(contextEl);
+	assert.equal(panel.lastElementChild, autofillSubmitGroup);
+	assert.equal(
+		Boolean(
+			contextEl.compareDocumentPosition(autofillSubmitGroup) &
+				window.Node.DOCUMENT_POSITION_FOLLOWING,
+		),
+		true,
+	);
+	assert.equal(footer.style.getPropertyValue("--autofill-keyboard-inset"), "");
+	assert.equal(listeners.get("resize")?.size, 1);
+
+	// Simulate an iOS overlay virtual keyboard reducing visualViewport height.
+	fakeViewport.height = 520;
+	fakeViewport.offsetTop = 0;
+	fakeViewport.emit("resize");
+	assert.equal(
+		footer.style.getPropertyValue("--autofill-keyboard-inset"),
+		"324px",
+	);
+
+	// Pinch zoom must not trigger a keyboard inset lift.
+	fakeViewport.scale = 1.5;
+	fakeViewport.emit("resize");
+	assert.equal(footer.style.getPropertyValue("--autofill-keyboard-inset"), "");
+
+	// Restoring scale re-applies the keyboard inset; resetting a file while open keeps it bound.
+	fakeViewport.scale = 1;
+	fakeViewport.emit("resize");
+	assert.equal(
+		footer.style.getPropertyValue("--autofill-keyboard-inset"),
+		"324px",
+	);
+	autofill.reset();
+	assert.equal(listeners.get("resize")?.size, 1);
+	assert.equal(
+		footer.style.getPropertyValue("--autofill-keyboard-inset"),
+		"324px",
+	);
+
+	// Closing via cancel clears the keyboard inset and detaches viewport listeners.
+	const cancelEvent = new window.MouseEvent("click", {
+		bubbles: true,
+		cancelable: true,
+	});
+	Object.defineProperty(cancelEvent, "target", { value: cancelBtn });
+	await autofill._click(cancelEvent);
+	assert.equal(panel.dataset.visible, "false");
+	assert.equal(footer.style.getPropertyValue("--autofill-keyboard-inset"), "");
+	assert.equal(listeners.get("resize")?.size, 0);
+
+	// Post-submit hide + reset also clears any active keyboard inset cleanly.
+	await autofill._click(showEvent);
+	assert.equal(
+		footer.style.getPropertyValue("--autofill-keyboard-inset"),
+		"324px",
+	);
+	panel.dataset.visible = "false";
+	autofill.reset();
+	assert.equal(footer.style.getPropertyValue("--autofill-keyboard-inset"), "");
+	assert.equal(listeners.get("resize")?.size, 0);
+
+	autofill.destroy();
+});
+
+test("test_google_signin_width_matches_login_card_without_overflow", async (t) => {
+	createBrowser(t);
+	const { computeGoogleSignInWidth, syncGoogleSignInButtonWidths } =
+		await import("../../src/script/login.ts");
+
+	assert.equal(computeGoogleSignInWidth(1280), 398);
+	assert.equal(computeGoogleSignInWidth(390), 308);
+	assert.equal(computeGoogleSignInWidth(360), 278);
+	assert.equal(computeGoogleSignInWidth(280), 240);
+
+	const root = document.createElement("div");
+	root.innerHTML =
+		'<div class="g_id_signin" data-width="280"></div><div class="g_id_signin" data-width="280"></div>';
+	assert.equal(syncGoogleSignInButtonWidths(root, 1280), 398);
+	for (const node of root.querySelectorAll(".g_id_signin")) {
+		assert.equal(node.getAttribute("data-width"), "398");
+	}
+	assert.equal(syncGoogleSignInButtonWidths(root, 390), 308);
+	for (const node of root.querySelectorAll(".g_id_signin")) {
+		assert.equal(node.getAttribute("data-width"), "308");
+	}
+});
+
 test("test_form_controller_submitting_state_waits_for_submit_event_and_cleans_up", async (t) => {
 	createBrowser(t);
 	const { FormController } = await import(

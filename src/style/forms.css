@@ -971,6 +971,63 @@ form.bg-note-bg.sm\:p-5 > .form-footer {
 	}
 }
 
+/* @style form.footer.container */
+.form-footer:has(
+	> .form-footer-inner > [data-role="autofill"][data-visible="true"]
+) {
+	bottom: var(--autofill-keyboard-inset, 0px);
+}
+
+/* @style form.footer.inner */
+.form-footer-inner > [data-role="autofill"] {
+	max-height: calc(100dvh - var(--autofill-keyboard-inset, 0px) - 4.5rem);
+	overflow: hidden;
+
+	@media (min-width: 640px) {
+		max-height: 70dvh;
+	}
+
+	& > [data-role="autofill-context"] {
+		margin: -0.125rem;
+		min-height: 0;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		padding: 0.125rem;
+	}
+
+	@media (max-width: 639px) {
+		& h3 {
+			font-size: 0.875rem;
+			line-height: 1.25rem;
+		}
+
+		& [data-role="context"] {
+			gap: 0.5rem;
+		}
+
+		&
+			[data-role="dropzone"]:not(:has(img)):not(
+				:has([data-upload-action="remove"])
+			) {
+			flex-direction: row;
+			font-size: 0.8125rem;
+			gap: 0.5rem;
+			justify-content: space-between;
+			min-height: 2.75rem;
+			padding: 0.5rem 0.75rem;
+			text-align: left;
+
+			& > [data-role="upload-menu"] {
+				flex-shrink: 0;
+			}
+		}
+
+		& textarea[name="autofill-description"] {
+			height: 4rem;
+		}
+	}
+}
+
 /* @style form.footer.inner */
 @container form-footer scroll-state(stuck: bottom) {
 	.form-footer-inner {

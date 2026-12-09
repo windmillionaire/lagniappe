@@ -178,7 +178,7 @@ button:
     css: [src/style/buttons.css]
   autofill:
     classes: inline-flex min-h-11 w-11 shrink-0 items-center justify-center rounded-md bg-surface px-0 py-1.5 text-base font-semibold text-kind-default shadow-xs sm:min-h-0 sm:w-full sm:grow sm:basis-1/2 sm:px-3 action-button-secondary
-    intent: compact mobile CPU icon button and desktop secondary button for toggling form autofill
+    intent: compact mobile icon button and desktop secondary button for toggling or cancelling form autofill
     surfaces: [server]
     hooks: [action-button-secondary]
     css: [src/style/buttons.css]
