@@ -84,6 +84,37 @@ def test_setup_error_classification_and_retry_contract():
         ),
         ProviderConflict,
     )
+    gcloud_rate_limit = (
+        "gcloud projects describe decoded-core-439719-n9 failed: ERROR: "
+        "HttpError accessing <https://cloudresourcemanager.googleapis.com/v1/projects/decoded-core-439719-n9>: "
+        "response: <{'status': 429}>, content <{\"error\": {\"code\": 429, "
+        "\"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"reason\": \"RATE_LIMIT_EXHAUSTED\"}]}}>"
+    )
+    assert isinstance(
+        classify_provider_error(stderr_only, message=gcloud_rate_limit),
+        ProviderTransientError,
+    )
+    assert isinstance(
+        classify_provider_error(
+            stderr_only,
+            message="gcloud describe failed: RATE_LIMIT_EXCEEDED",
+        ),
+        ProviderTransientError,
+    )
+    assert isinstance(
+        classify_provider_error(
+            stderr_only,
+            message="429 RESOURCE_EXHAUSTED while querying API",
+        ),
+        ProviderTransientError,
+    )
+    assert isinstance(
+        classify_provider_error(
+            stderr_only,
+            message="gcloud projects describe project-429 failed: NOT_FOUND",
+        ),
+        ProviderNotFound,
+    )
     maps_terms_detail = (
         "FAILED_PRECONDITION: The terms of service 'maps' must be accepted. "
         "tos_id=maps reason: UREQ_TOS_NOT_ACCEPTED Help Token: secret-token"
@@ -4212,6 +4243,13 @@ def test_setup_deferred_job_reconciler_contract(monkeypatch):
         "cloudscheduler.googleapis.com",
         "--project=project-1",
     ]
+    assert commands[1][0] == [
+        "projects",
+        "describe",
+        "project-1",
+        "--format=value(projectNumber)",
+        "--billing-project=project-1",
+    ]
     assert not any(command[:1] == ["beta"] for command, _check in commands)
     assert iam_calls[:2] == [
         (
@@ -4281,6 +4319,256 @@ def test_setup_deferred_job_reconciler_contract(monkeypatch):
     assert "--update-headers=Content-Type=application/json" in scheduler
     assert not any(part.startswith("--headers=") for part in scheduler)
     assert not any(command[:1] == ["firestore"] for command, _check in commands)
+
+
+def test_gcloud_billing_project_fallback_and_transient_retry():
+    from installer.commands import run_gcloud_with_billing_project
+    from installer.errors import ProviderPermissionDenied, ProviderTransientError
+
+    seen = []
+    waits = []
+
+    def rate_limited_then_ok(command, check=True):
+        seen.append((list(command), check))
+        if len(seen) == 1:
+            raise ProviderTransientError(
+                'gcloud projects describe project-1 failed: {"code": 429, "reason": "RATE_LIMIT_EXHAUSTED"}'
+            )
+        return completed_process(command, stdout="123456789\n")
+
+    result = run_gcloud_with_billing_project(
+        ["projects", "describe", "project-1", "--format=value(projectNumber)"],
+        "project-1",
+        runner=rate_limited_then_ok,
+        sleep=waits.append,
+    )
+    assert result.stdout.strip() == "123456789"
+    assert waits == [1]
+    assert seen == [
+        (
+            [
+                "projects",
+                "describe",
+                "project-1",
+                "--format=value(projectNumber)",
+                "--billing-project=project-1",
+            ],
+            True,
+        ),
+        (
+            [
+                "projects",
+                "describe",
+                "project-1",
+                "--format=value(projectNumber)",
+                "--billing-project=project-1",
+            ],
+            True,
+        ),
+    ]
+
+    seen.clear()
+    waits.clear()
+
+    def quota_denied_then_rate_limited_then_ok(command, check=True):
+        seen.append((list(command), check))
+        if len(seen) == 1:
+            raise ProviderPermissionDenied(
+                "PERMISSION_DENIED: Caller does not have required permission to use project project-1 "
+                "(reason: USER_PROJECT_DENIED, permission: serviceusage.services.use)"
+            )
+        if len(seen) == 2:
+            raise ProviderTransientError(
+                'response: <{\'status\': 429}>, "reason": "RATE_LIMIT_EXHAUSTED"'
+            )
+        return completed_process(command, stdout="987654321\n")
+
+    result = run_gcloud_with_billing_project(
+        ["projects", "describe", "project-1", "--format=value(projectNumber)"],
+        "project-1",
+        runner=quota_denied_then_rate_limited_then_ok,
+        sleep=waits.append,
+    )
+    assert result.stdout.strip() == "987654321"
+    assert waits == [1]
+    assert seen == [
+        (
+            [
+                "projects",
+                "describe",
+                "project-1",
+                "--format=value(projectNumber)",
+                "--billing-project=project-1",
+            ],
+            True,
+        ),
+        (
+            ["projects", "describe", "project-1", "--format=value(projectNumber)"],
+            True,
+        ),
+        (
+            ["projects", "describe", "project-1", "--format=value(projectNumber)"],
+            True,
+        ),
+    ]
+
+    seen.clear()
+    waits.clear()
+
+    def unchecked_disabled_then_ok(command, check=False):
+        seen.append((list(command), check))
+        if len(seen) == 1:
+            return completed_process(
+                command,
+                returncode=1,
+                stderr="SERVICE_DISABLED: Cloud Resource Manager API has not been used in project project-1",
+            )
+        return completed_process(command, stdout='{"projectNumber": "555"}\n')
+
+    unchecked = run_gcloud_with_billing_project(
+        ["projects", "describe", "project-1", "--format=json"],
+        "project-1",
+        check=False,
+        runner=unchecked_disabled_then_ok,
+        sleep=waits.append,
+    )
+    assert unchecked.returncode == 0
+    assert waits == []
+    assert seen == [
+        (
+            [
+                "projects",
+                "describe",
+                "project-1",
+                "--format=json",
+                "--billing-project=project-1",
+            ],
+            False,
+        ),
+        (["projects", "describe", "project-1", "--format=json"], False),
+    ]
+
+    seen.clear()
+    waits.clear()
+
+    def unchecked_rate_limit_then_ok(command, check=False):
+        seen.append((list(command), check))
+        if len(seen) == 1:
+            return completed_process(
+                command,
+                returncode=1,
+                stderr='ERROR: response: <{\'status\': 429}> "reason": "RATE_LIMIT_EXHAUSTED"',
+            )
+        return completed_process(command, stdout='{"projectNumber": "555"}\n')
+
+    unchecked_retry = run_gcloud_with_billing_project(
+        ["projects", "describe", "project-1", "--format=json"],
+        "project-1",
+        check=False,
+        runner=unchecked_rate_limit_then_ok,
+        sleep=waits.append,
+    )
+    assert unchecked_retry.returncode == 0
+    assert waits == [1]
+    assert seen == [
+        (
+            [
+                "projects",
+                "describe",
+                "project-1",
+                "--format=json",
+                "--billing-project=project-1",
+            ],
+            False,
+        ),
+        (
+            [
+                "projects",
+                "describe",
+                "project-1",
+                "--format=json",
+                "--billing-project=project-1",
+            ],
+            False,
+        ),
+    ]
+
+
+def test_setup_deferred_job_reconciler_retries_transient_project_describe(monkeypatch):
+    import installer as setup_pkg
+    from installer import commands as installer_commands
+    from installer import gcloud
+
+    constants = _load_config_constants()
+    settings = _fake_settings(
+        app={
+            "APP_URL": "https://project-1.appspot.com/",
+            "RUNTIME_SERVICE_ACCOUNT_EMAIL": (
+                "app-runtime@project-1.iam.gserviceaccount.com"
+            ),
+            "RESOURCE_REGION": "us-central1",
+            "INTERNAL_CALLER_SERVICE_ACCOUNT_EMAIL": (
+                "app-runtime@project-1.iam.gserviceaccount.com"
+            ),
+        },
+        gcloud={"PROJECT": "project-1", "ACCOUNT": "deployer@example.com"},
+    )
+    _install_config_package(monkeypatch, constants, settings=settings)
+    monkeypatch.setattr(setup_pkg, "FORMATTER", _fake_formatter())
+    monkeypatch.setattr(gcloud.jobs, "FORMATTER", _fake_formatter())
+    monkeypatch.setattr(gcloud.jobs, "constants", constants)
+    monkeypatch.setattr(installer_commands.time, "sleep", lambda _delay: None)
+
+    describe_attempts = []
+
+    def fake_run(command, check=True):
+        if command[:2] == ["projects", "describe"]:
+            describe_attempts.append(list(command))
+            if len(describe_attempts) == 1:
+                raise subprocess.CalledProcessError(
+                    1,
+                    ["gcloud", *command],
+                    stderr=(
+                        "ERROR: (gcloud.projects.describe) HttpError accessing "
+                        "<https://cloudresourcemanager.googleapis.com/v1/projects/project-1>: "
+                        "response: <{'status': 429}>, content <{\"error\": {\"code\": 429, "
+                        "\"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"reason\": \"RATE_LIMIT_EXHAUSTED\"}]}}>"
+                    ),
+                )
+            return completed_process(command, stdout="123456789\n")
+        if command[:3] == ["scheduler", "jobs", "describe"]:
+            return completed_process(command, returncode=0)
+        return completed_process(command)
+
+    monkeypatch.setattr(gcloud.jobs, "run_gcloud_command", fake_run)
+    monkeypatch.setattr(
+        gcloud.iam_access,
+        "reconcile_project_service_agent",
+        lambda *_args: None,
+    )
+    monkeypatch.setattr(
+        gcloud.iam_access,
+        "reconcile_runtime_service_account_policy",
+        lambda *_args: None,
+    )
+
+    assert gcloud.create_deferred_job_reconciler()
+    assert describe_attempts == [
+        [
+            "projects",
+            "describe",
+            "project-1",
+            "--format=value(projectNumber)",
+            "--billing-project=project-1",
+        ],
+        [
+            "projects",
+            "describe",
+            "project-1",
+            "--format=value(projectNumber)",
+            "--billing-project=project-1",
+        ],
+    ]
 
 
 def test_setup_data_protection_contract(monkeypatch):

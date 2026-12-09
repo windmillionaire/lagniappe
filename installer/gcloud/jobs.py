@@ -5,7 +5,7 @@ from __future__ import annotations
 from config import constants
 from installer import FORMATTER
 from installer import iam as iam_access
-from installer.commands import run_gcloud_command
+from installer.commands import run_gcloud_command, run_gcloud_with_billing_project
 from installer.errors import ProviderNotFound, classify_provider_error, retry_provider_call
 from installer.package_install import install_if_missing
 from installer.state import record_mutation
@@ -146,21 +146,26 @@ def create_deferred_job_reconciler() -> bool:
         text="Configure background-job recovery",
         success_text='Background-job recovery configured',
     ) as sp:
-        run_gcloud_command(
-            [
-                "services",
-                "enable",
-                "cloudscheduler.googleapis.com",
-                f"--project={project_id}",
-            ]
+        retry_provider_call(
+            lambda: run_gcloud_command(
+                [
+                    "services",
+                    "enable",
+                    "cloudscheduler.googleapis.com",
+                    f"--project={project_id}",
+                ]
+            ),
+            description=f"Enable Cloud Scheduler API for {project_id}",
         )
-        project = run_gcloud_command(
+        project = run_gcloud_with_billing_project(
             [
                 "projects",
                 "describe",
                 project_id,
                 "--format=value(projectNumber)",
-            ]
+            ],
+            project_id,
+            runner=run_gcloud_command,
         )
         project_number = project.stdout.strip()
         if not project_number:

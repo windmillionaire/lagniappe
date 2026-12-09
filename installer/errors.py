@@ -80,6 +80,12 @@ class ProviderTimeout(ProviderTransientError):
 
 
 _TRANSIENT_STATUS_CODES = {408, 429, 500, 502, 503, 504}
+_TRANSIENT_HTTP_429_RE = re.compile(
+    r"(?:['\"](?:status|code)['\"]\s*:\s*['\"]?429\b"
+    r"|\bhttperror\s+429\b"
+    r"|\bhttp\s+429\b"
+    r"|\b429\s+resource_exhausted\b)"
+)
 _GOOGLE_SERVICE_TERMS_NAMES = {
     "cloud": "Google Cloud service terms",
     "maps": "Google Maps Platform terms",
@@ -151,7 +157,9 @@ def classify_provider_error(
     detail = str(message or error or "Provider operation failed.").strip()
     status = status_code if status_code is not None else _status_code(error)
     name = type(error).__name__.casefold()
-    text = f"{name} {error} {detail}".casefold()
+    stderr = getattr(error, "stderr", None) or ""
+    output = getattr(error, "output", None) or ""
+    text = f"{name} {error} {stderr} {output} {detail}".casefold()
 
     terms_error = google_service_terms_error(text)
     if terms_error is not None:
@@ -161,22 +169,30 @@ def classify_provider_error(
         "timeout" in name or "timed out" in text
     ):
         return ProviderTimeout(detail)
-    if status in _TRANSIENT_STATUS_CODES or any(
-        marker in text
-        for marker in (
-            "badgateway",
-            "deadlineexceeded",
-            "gatewaytimeout",
-            "internalservererror",
-            "serviceunavailable",
-            "toomanyrequests",
-            "connectionerror",
-            "temporarily unavailable",
-            "connection reset",
-            "connectionreset",
-            "connectionaborted",
-            "forcibly closed",
-            "service_disabled",
+    if (
+        status in _TRANSIENT_STATUS_CODES
+        or _TRANSIENT_HTTP_429_RE.search(text) is not None
+        or any(
+            marker in text
+            for marker in (
+                "badgateway",
+                "deadlineexceeded",
+                "gatewaytimeout",
+                "internalservererror",
+                "serviceunavailable",
+                "toomanyrequests",
+                "too many requests",
+                "rate_limit_exhausted",
+                "rate_limit_exceeded",
+                "ratelimitexceeded",
+                "connectionerror",
+                "temporarily unavailable",
+                "connection reset",
+                "connectionreset",
+                "connectionaborted",
+                "forcibly closed",
+                "service_disabled",
+            )
         )
     ):
         return ProviderTransientError(detail)

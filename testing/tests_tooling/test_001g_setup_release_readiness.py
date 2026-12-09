@@ -566,6 +566,7 @@ def test_default_doctor_provider_checker_targets_saved_project(monkeypatch):
                 "describe",
                 "demo-project",
                 "--format=json",
+                "--billing-project=demo-project",
             ],
             False,
         ),

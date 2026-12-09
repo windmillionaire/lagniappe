@@ -753,3 +753,90 @@ def test_cloud_operator_requires_preprovisioned_mcp_and_oauth_controls(cloud, mo
     cloud.service = None
     with pytest.raises(SetupError, match="existing MCP service"):
         mcp.prepare_deployment(config)
+
+
+def test_mcp_projects_commands_use_billing_project_with_fallback_and_retry(monkeypatch):
+    from installer import commands as installer_commands
+
+    target = mcp._deployment(settings())
+    seen = []
+    waits = []
+
+    def fake_gcloud(command, check=True, timeout=600):
+        seen.append((list(command), check, timeout))
+        if len(seen) == 1:
+            return SimpleNamespace(
+                returncode=1,
+                stdout="",
+                stderr='ERROR: response: <{\'status\': 429}> "reason": "RATE_LIMIT_EXHAUSTED"',
+            )
+        if len(seen) == 2:
+            return SimpleNamespace(
+                returncode=1,
+                stdout="",
+                stderr="PERMISSION_DENIED: USER_PROJECT_DENIED (serviceusage.services.use)",
+            )
+        return SimpleNamespace(returncode=0, stdout='{"projectNumber": "123"}', stderr="")
+
+    monkeypatch.setattr(mcp, "run_gcloud_command", fake_gcloud)
+    monkeypatch.setattr(installer_commands.time, "sleep", waits.append)
+
+    result = mcp.describe(target, ["projects", "describe", target.project])
+    assert result == {"projectNumber": "123"}
+    assert waits == [1]
+    assert seen == [
+        (
+            [
+                "projects",
+                "describe",
+                "demo-project",
+                "--format=json",
+                "--project=demo-project",
+                "--quiet",
+                "--billing-project=demo-project",
+            ],
+            False,
+            600,
+        ),
+        (
+            [
+                "projects",
+                "describe",
+                "demo-project",
+                "--format=json",
+                "--project=demo-project",
+                "--quiet",
+                "--billing-project=demo-project",
+            ],
+            False,
+            600,
+        ),
+        (
+            [
+                "projects",
+                "describe",
+                "demo-project",
+                "--format=json",
+                "--project=demo-project",
+                "--quiet",
+            ],
+            False,
+            600,
+        ),
+    ]
+
+    seen.clear()
+    mcp._run(target, ["services", "enable", "run.googleapis.com"])
+    assert seen == [
+        (
+            [
+                "services",
+                "enable",
+                "run.googleapis.com",
+                "--project=demo-project",
+                "--quiet",
+            ],
+            True,
+            600,
+        )
+    ]
