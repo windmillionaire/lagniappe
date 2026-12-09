@@ -246,14 +246,14 @@ def test_public_file_sharing_publish_anonymous_preview_download_directory_and_re
             == Uploads.editor_test_image.definition.file.content
         )
 
-        # Both published files appear in /public/ under Public Files.
+        # Both published files appear in /public/ under Public Files (expanded by default).
         directory_response = anonymous.navigate(f"{base_url}/public/")
         assert directory_response.status == 200
         public_files_group = anonymous.locate("details").filter(
             has=anonymous.page.locator("summary", has_text="Public Files")
         )
         expect(public_files_group).to_be_visible()
-        public_files_group.locator("summary").click()
+        expect(public_files_group).to_have_attribute("open", "")
         expect(
             public_files_group.locator(f"a[href='{pdf_public_path}']")
         ).to_be_visible()
@@ -276,7 +276,7 @@ def test_public_file_sharing_publish_anonymous_preview_download_directory_and_re
         public_files_group = anonymous.locate("details").filter(
             has=anonymous.page.locator("summary", has_text="Public Files")
         )
-        public_files_group.locator("summary").click()
+        expect(public_files_group).to_have_attribute("open", "")
         expect(
             public_files_group.locator(f"a[href='{image_public_path}']")
         ).to_be_visible()

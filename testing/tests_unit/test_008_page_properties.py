@@ -184,8 +184,9 @@ def test_page_public_settings_normalize_and_invalidate_discovery():
     page = TestEntities.get("PAGE", {"name": "Metadata", "hash": "metadata-page"})
 
     assert page.public_settings == {
-        "version": 2,
+        "version": 3,
         "allow_indexing": True,
+        "show_in_directory": True,
         "title": None,
         "description": None,
         "preview_image_asset": None,
@@ -193,20 +194,42 @@ def test_page_public_settings_normalize_and_invalidate_discovery():
         "directory_order": None,
     }
 
+    # Legacy payloads without show_in_directory inherit allow_indexing safely.
+    assert normalize_public_settings({"allow_indexing": False})["show_in_directory"] is False
+    assert normalize_public_settings({"allow_indexing": True})["show_in_directory"] is True
+    assert (
+        normalize_public_settings({"allow_indexing": True, "show_in_directory": False})[
+            "show_in_directory"
+        ]
+        is False
+    )
+    assert (
+        normalize_public_settings({"allow_indexing": False, "show_in_directory": True})[
+            "show_in_directory"
+        ]
+        is True
+    )
+
     page.public_settings = {
         "title": "  Public title  ",
         "description": " Public description ",
         "preview_image_asset": "image_preview",
         "allow_indexing": True,
+        "show_in_directory": False,
         "directory_category": "category-key",
         "directory_order": "2",
     }
     assert page.public_settings["title"] == "Public title"
     assert page.public_settings["description"] == "Public description"
+    assert page.public_settings["show_in_directory"] is False
     assert page.public_settings["directory_category"] == "category-key"
     assert page.public_settings["directory_order"] == 2
     assert page.mutation_intents[0].intent.value == "public-discovery-invalidate"
     assert "public_settings" in page.exclude_from_index
+
+    page.public_settings = {**page.public_settings, "show_in_directory": True}
+    assert page.public_settings["show_in_directory"] is True
+    assert page.mutation_intents[0].intent.value == "public-discovery-invalidate"
 
     page.public_settings = {**page.public_settings, "allow_indexing": False}
     assert page.public_settings["allow_indexing"] is False
@@ -223,6 +246,8 @@ def test_page_public_settings_normalize_and_invalidate_discovery():
 
     with pytest.raises(ValidationError, match="120"):
         normalize_public_settings({"title": "x" * 121})
+    with pytest.raises(ValidationError, match="homepage visibility"):
+        normalize_public_settings({"show_in_directory": "yes"})
     with pytest.raises(ValidationError, match="URL-safe key"):
         normalize_public_settings({"directory_category": 123})
     for bad_order in (0, -1, 10000, True, "abc", "1.5"):

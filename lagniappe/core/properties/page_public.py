@@ -11,6 +11,7 @@ from .common_entity import IsPublic
 class PageSettings(TypedDict):
     version: int
     allow_indexing: bool
+    show_in_directory: bool
     title: str | None
     description: str | None
     preview_image_asset: str | None
@@ -18,7 +19,7 @@ class PageSettings(TypedDict):
     directory_order: int | None
 
 
-PUBLIC_PAGE_SETTINGS_VERSION = 2
+PUBLIC_PAGE_SETTINGS_VERSION = 3
 PUBLIC_TITLE_LIMIT = 120
 PUBLIC_DESCRIPTION_LIMIT = 300
 PUBLIC_DIRECTORY_ORDER_MIN = 1
@@ -37,6 +38,10 @@ def normalize_public_settings(value: object = None) -> PageSettings:
     allow_indexing = incoming.get("allow_indexing", True)
     if not isinstance(allow_indexing, bool):
         raise ValidationError("Page indexing must be enabled or disabled.")
+
+    show_in_directory = incoming.get("show_in_directory", allow_indexing)
+    if not isinstance(show_in_directory, bool):
+        raise ValidationError("Public homepage visibility must be enabled or disabled.")
 
     def optional_text(name: str, limit: int, label: str) -> str | None:
         raw = incoming.get(name)
@@ -90,6 +95,7 @@ def normalize_public_settings(value: object = None) -> PageSettings:
     return {
         "version": PUBLIC_PAGE_SETTINGS_VERSION,
         "allow_indexing": allow_indexing,
+        "show_in_directory": show_in_directory,
         "title": optional_text("title", PUBLIC_TITLE_LIMIT, "Public title"),
         "description": optional_text(
             "description",
@@ -138,6 +144,9 @@ class PublicSettings(DBProperty[PageSettings]):
         self._write_db_value(normalized)
         if (
             normalized["allow_indexing"] != previous["allow_indexing"]
+            or normalized["show_in_directory"] != previous["show_in_directory"]
+            or normalized["title"] != previous["title"]
+            or normalized["description"] != previous["description"]
             or normalized["directory_category"] != previous["directory_category"]
             or normalized["directory_order"] != previous["directory_order"]
         ):

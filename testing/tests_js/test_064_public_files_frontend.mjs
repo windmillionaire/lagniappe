@@ -28,7 +28,7 @@ test("test_document_settings_adapts_copy_for_public_files", async (t) => {
 			      data-entity-label="file"
 			      data-directory-default-label="Public Files"
 			      data-url="/files/public/abc123"
-			      data-public-settings='{"allow_indexing":true,"title":"Public Guide"}'
+			      data-public-settings='{"allow_indexing":true,"show_in_directory":true,"title":"Public Guide"}'
 			      data-preview-images='[]'
 			      data-directory-categories='[{"id":"cat-1","name":"Guides"}]'
 			      data-site-indexing="true"
@@ -39,6 +39,16 @@ test("test_document_settings_adapts_copy_for_public_files", async (t) => {
 	});
 	stubBrowserGlobals(t);
 
+	const copiedUrls = [];
+	Object.defineProperty(navigator, "clipboard", {
+		configurable: true,
+		value: {
+			async writeText(text) {
+				copiedUrls.push(text);
+			},
+		},
+	});
+
 	const { DocumentSettings } = await import(
 		"../../src/script/widgets/documentSettings.ts"
 	);
@@ -46,9 +56,12 @@ test("test_document_settings_adapts_copy_for_public_files", async (t) => {
 	const widget = new DocumentSettings({ target: form, kind: "file" });
 
 	assert.equal(widget.messages.submit, "Update Public File");
-	const [status, _radios, discovery] = widget.html;
+	const [status, visibility, discovery] = widget.html;
+	form.prepend(status, visibility, discovery);
 	assert.match(status.textContent, /This file is public/);
 	assert.match(status.textContent, /\/files\/public\/abc123/);
+	assert.equal(discovery.hidden, false);
+	assert.match(discovery.textContent, /Show this file on the public homepage/);
 	assert.match(
 		discovery.textContent,
 		/Allow this file to appear in search results/,
@@ -63,6 +76,50 @@ test("test_document_settings_adapts_copy_for_public_files", async (t) => {
 		"textarea[name='public-description']",
 	);
 	assert.equal(descInput?.placeholder, "Uses the file summary when blank");
+
+	// Copy link button copies the absolute URL and updates feedback.
+	const copyButton = status.querySelector(
+		"button[data-role='copy-public-link']",
+	);
+	assert.ok(copyButton);
+	copyButton.click();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.deepEqual(copiedUrls, ["https://lagniappe.test/files/public/abc123"]);
+	assert.equal(
+		copyButton.querySelector("[data-role='copy-label']")?.textContent,
+		"Copied",
+	);
+	assert.equal(
+		status.querySelector("[data-role='copy-status']")?.textContent,
+		"Public link copied",
+	);
+
+	// Unchecking homepage visibility hides directory placement without touching search indexing.
+	const showOnHome = discovery.querySelector("input[name='show-in-directory']");
+	const placement = discovery.querySelector(
+		"[data-role='directory-placement']",
+	);
+	const allowIndexing = discovery.querySelector("input[name='allow-indexing']");
+	assert.equal(placement?.hidden, false);
+	showOnHome.checked = false;
+	showOnHome.dispatchEvent(new Event("change", { bubbles: true }));
+	assert.equal(placement?.hidden, true);
+	assert.equal(allowIndexing?.checked, true);
+
+	// Switching to Private hides public options; switching back to Public reveals them.
+	const privateRadio = visibility.querySelector(
+		"input[name='visibility'][value='private']",
+	);
+	const publicRadio = visibility.querySelector(
+		"input[name='visibility'][value='public']",
+	);
+	privateRadio.checked = true;
+	visibility.dispatchEvent(new Event("change", { bubbles: true }));
+	assert.equal(discovery.hidden, true);
+	publicRadio.checked = true;
+	visibility.dispatchEvent(new Event("change", { bubbles: true }));
+	assert.equal(discovery.hidden, false);
+	widget.destroy();
 });
 
 test("test_file_view_hides_expand_button_while_publishing_settings_are_open", async (t) => {

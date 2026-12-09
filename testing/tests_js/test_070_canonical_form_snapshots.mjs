@@ -1008,6 +1008,7 @@ test("test_snapshot_round_trip_equivalence_for_data_hydrated_forms", async (t) =
 			url: "https://lagniappe.test/public/p/abc",
 			publicSettings: {
 				allow_indexing: true,
+				show_in_directory: false,
 				title: "Public Guide",
 				description: "Field manual",
 				directory_category: "cat-1",
@@ -1938,6 +1939,7 @@ test("test_queued_offline_record_project_local_snapshot_pure_in_memory", async (
 					["visibility", "public"],
 					["public-settings-present", "true"],
 					["allow-indexing", "true"],
+					["show-in-directory", "true"],
 					["public-title", "Published Title"],
 					["public-description", "Published Description"],
 					["directory-category", "__public_pages__"],

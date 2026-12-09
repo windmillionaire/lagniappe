@@ -236,6 +236,11 @@ def public_document(entity: models.Page) -> Response:
         )
 
     indexing = public_pages.runtime_settings()["PUBLIC_PAGE_INDEXING"]
+    directory_url = (
+        url_for("home.public_directory")
+        if (indexing or CONFIG.PUBLIC_MANUAL)
+        else None
+    )
     metadata = public_pages.metadata(
         entity,
         canonical_url=canonical_url,
@@ -251,6 +256,7 @@ def public_document(entity: models.Page) -> Response:
             document=metadata.pop("document"),
             page=entity,
             metadata=metadata,
+            directory_url=directory_url,
         )
     )
     response.headers["X-Robots-Tag"] = metadata["robots"]
@@ -728,6 +734,11 @@ def public_file(file: models.File) -> Response:
         else url_for("files.public_download", public_id=file.public_id)
     )
     indexing = public_pages.runtime_settings()["PUBLIC_PAGE_INDEXING"]
+    directory_url = (
+        url_for("home.public_directory")
+        if (indexing or CONFIG.PUBLIC_MANUAL)
+        else None
+    )
     metadata = public_pages.file_metadata(
         file,
         canonical_url=canonical_url,
@@ -744,6 +755,7 @@ def public_file(file: models.File) -> Response:
             metadata=metadata,
             content_url=content_url,
             download_url=download_url,
+            directory_url=directory_url,
         )
     )
     response.headers["X-Robots-Tag"] = str(metadata["robots"])

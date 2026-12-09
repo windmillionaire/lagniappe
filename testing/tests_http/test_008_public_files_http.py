@@ -286,6 +286,7 @@ def test_public_artifact_serving_sandbox_headers_and_no_owner_leakage(
     assert 'sandbox="allow-scripts allow-forms allow-downloads"' in body
     assert 'referrerpolicy="no-referrer"' in body
     assert 'data-role="public-download"' not in body
+    assert 'data-role="public-footer"' not in body
     assert "Secret Owner Page" not in body
     assert view.headers["X-Robots-Tag"] == "index, follow"
 
@@ -349,6 +350,8 @@ def test_public_pdf_range_streaming_download_robots_and_directory_discovery(
     assert "max-w-5xl" in html
     assert 'data-url="/files/public/pdf456/content"' in html
     assert 'href="/files/public/pdf456/download"' in html
+    assert 'data-role="public-footer"' in html
+    assert 'href="/public/"' in html
     assert 'meta name="pdf-worker-src"' in html
     assert "Secret Owner Page" not in html
 
@@ -602,3 +605,214 @@ def test_ingress_stages_omit_importing_row_after_completion():
     assert "Import Complete" in completed_soup.get_text()
     assert completed_soup.select_one('[data-process="IMPORTING"]') is None
     assert len(completed_soup.select('.icon[data-icon="success"]')) == len(CONFIGURATION_STAGES) + 1
+
+
+def test_public_directory_defaults_badges_and_public_page_footer(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+):
+    from bs4 import BeautifulSoup
+    from lagniappe import CONFIG
+    from lagniappe.core.tools import cache as core_cache
+    from lagniappe.core.tools.files.html import SafeHTML
+
+    snapshot = {
+        "schema": 2,
+        "site_indexing": True,
+        "groups": [
+            {
+                "id": "category:cat-1",
+                "name": "Lagniappe",
+                "pages": [
+                    {
+                        "path": "/pages/public/about1",
+                        "title": "About Lagniappe",
+                        "description": "Overview essay",
+                        "kind": "page",
+                        "order": 1,
+                    },
+                    {
+                        "path": "/files/public/alt1",
+                        "title": "Lagniappe Alternatives",
+                        "description": "Interactive comparison",
+                        "kind": "artifact",
+                        "order": 2,
+                    },
+                ],
+            },
+            {
+                "id": "public-files",
+                "name": "Public Files",
+                "pages": [
+                    {
+                        "path": "/files/public/pdf1",
+                        "title": "Field Guide",
+                        "description": None,
+                        "kind": "pdf",
+                    }
+                ],
+            },
+        ],
+        "sitemap_paths": [
+            "/files/public/alt1",
+            "/files/public/pdf1",
+            "/pages/public/about1",
+            "/pages/public/unlisted-indexable",
+        ],
+    }
+    monkeypatch.setattr(
+        core_cache,
+        "cached_public_directory",
+        lambda _builder: snapshot,
+    )
+    monkeypatch.setattr(CONFIG, "PUBLIC_MANUAL", True)
+
+    dir_resp = http_client.get("/public/")
+    assert dir_resp.status_code == 200
+    soup = BeautifulSoup(dir_resp.get_data(as_text=True), "html.parser")
+    h1 = soup.select_one("h1")
+    assert h1 is not None
+    assert h1.get_text(strip=True) == CONFIG.APP_NAME
+
+    details_by_name = {
+        detail.select_one("summary").get_text(" ", strip=True): detail
+        for detail in soup.select("details")
+        if detail.select_one("summary") is not None
+    }
+    lagniappe_group = next(
+        detail for label, detail in details_by_name.items() if label.startswith("Lagniappe ")
+    )
+    files_group = next(
+        detail for label, detail in details_by_name.items() if label.startswith("Public Files ")
+    )
+    manual_group = next(
+        detail for label, detail in details_by_name.items() if label.startswith("Manual ")
+    )
+    assert lagniappe_group.has_attr("open")
+    assert files_group.has_attr("open")
+    assert not manual_group.has_attr("open")
+    assert "2 items" in lagniappe_group.select_one("summary").get_text(" ", strip=True)
+    assert "1 file" in files_group.select_one("summary").get_text(" ", strip=True)
+
+    # Regular pages carry no badge; interactive artifacts and PDFs carry subtle type badges.
+    about_link = lagniappe_group.select_one('a[href="/pages/public/about1"]')
+    assert about_link is not None
+    assert about_link.select_one('[data-role="directory-item-kind"]') is None
+    alt_link = lagniappe_group.select_one('a[href="/files/public/alt1"]')
+    assert alt_link is not None
+    assert alt_link.select_one('[data-role="directory-item-kind"]').get_text(strip=True) == "Interactive"
+    pdf_link = files_group.select_one('a[href="/files/public/pdf1"]')
+    assert pdf_link is not None
+    assert pdf_link.select_one('[data-role="directory-item-kind"]').get_text(strip=True) == "PDF"
+
+    # Public document footer appears when discovery or public manual is enabled, and hides when both are off.
+    page, _task, _file, _asset = _wire_page_and_file(monkeypatch)
+    page.db["public"] = True
+    page.db["public_id"] = "pubdoc1"
+    page.db["active"] = True
+    monkeypatch.setattr(database_get, "public_pages", lambda pid: [page] if pid == "pubdoc1" else [])
+    monkeypatch.setattr(Entities, "fetch", lambda *items, **kwargs: list(items))
+    monkeypatch.setattr(
+        public_page_service,
+        "public_document_html",
+        lambda *_args, **_kwargs: (SafeHTML("<p>Hello world</p>"), []),
+    )
+
+    monkeypatch.setattr(
+        public_page_service,
+        "runtime_settings",
+        lambda: {"PUBLIC_PAGE_INDEXING": True},
+    )
+    monkeypatch.setattr(CONFIG, "PUBLIC_MANUAL", False)
+    pub_on = http_client.get("/pages/public/pubdoc1")
+    assert pub_on.status_code == 200
+    pub_on_soup = BeautifulSoup(pub_on.get_data(as_text=True), "html.parser")
+    footer = pub_on_soup.select_one('footer[data-role="public-footer"]')
+    assert footer is not None
+    footer_link = footer.select_one('a[href="/public/"]')
+    assert footer_link is not None
+    assert f"More from {CONFIG.APP_NAME}" in footer_link.get_text(" ", strip=True)
+
+    monkeypatch.setattr(
+        public_page_service,
+        "runtime_settings",
+        lambda: {"PUBLIC_PAGE_INDEXING": False},
+    )
+    pub_off = http_client.get("/pages/public/pubdoc1")
+    assert pub_off.status_code == 200
+    assert 'data-role="public-footer"' not in pub_off.get_data(as_text=True)
+
+
+def test_page_and_file_visibility_routes_persist_show_in_directory_independently(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+):
+    page, _task, file, _asset = _wire_page_and_file(
+        monkeypatch,
+        mimetype=ARTIFACT_MIMETYPE,
+        filename="checklist.html",
+        content=b"<h1>Checklist</h1>",
+    )
+    page.db["public_id"] = "pubpg1"
+    file.db["public_id"] = "pubfl1"
+    actor = _make_actor(is_admin=True, can_publish=True)
+    monkeypatch.setattr(web_auth, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(file_routes, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(page_routes, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(file_routes, "abort_public_user_action", lambda: None)
+    monkeypatch.setattr(Entities, "save", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        public_page_service,
+        "runtime_settings",
+        lambda **_kwargs: {"PUBLIC_PAGE_INDEXING": True},
+    )
+    monkeypatch.setattr(public_page_service, "document_images", lambda _p: [])
+
+    with http_client.session_transaction() as sess, flask_app.test_request_context("/"):
+        csrf_token = generate_csrf()
+        from flask import session as req_session
+
+        sess["csrf_token"] = req_session["csrf_token"]
+    csrf_headers = {"X-CSRFToken": csrf_token}
+
+    # Page: indexable for search, hidden from /public/ homepage.
+    monkeypatch.setattr(
+        web_auth,
+        "_load_request_context",
+        lambda *args, **kwargs: (actor, page),
+    )
+    resp_page = http_client.put(
+        "/pages/page-key/visibility",
+        data={
+            "visibility": "public",
+            "public-settings-present": "true",
+            "allow-indexing": "true",
+            "public-title": "Direct Link Guide",
+        },
+        headers=csrf_headers,
+    )
+    assert resp_page.status_code == 200
+    assert page.is_public is True
+    assert page.public_settings["allow_indexing"] is True
+    assert page.public_settings["show_in_directory"] is False
+
+    # File: shown on /public/ homepage, opted out of search indexing.
+    monkeypatch.setattr(
+        web_auth,
+        "_load_request_context",
+        lambda *args, **kwargs: (actor, file),
+    )
+    resp_file = http_client.put(
+        "/files/file-key/visibility",
+        data={
+            "visibility": "public",
+            "public-settings-present": "true",
+            "show-in-directory": "true",
+            "public-title": "Checklist Demo",
+        },
+        headers=csrf_headers,
+    )
+    assert resp_file.status_code == 200
+    assert file.is_public is True
+    assert file.public_settings["allow_indexing"] is False
+    assert file.public_settings["show_in_directory"] is True

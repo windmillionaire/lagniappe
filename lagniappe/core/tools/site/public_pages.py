@@ -30,6 +30,7 @@ from lagniappe.core.properties.page_public import normalize_public_settings
 from lagniappe.core.tools.cache.core import cache
 from lagniappe.core.tools.cache.keys import Keys
 from lagniappe.core.tools.cache.public_discovery import (
+    PUBLIC_DIRECTORY_SCHEMA,
     DirectoryGroup,
     DirectoryPage,
     DirectorySnapshot,
@@ -42,7 +43,6 @@ from lagniappe.core.tools.mentions.content import sanitize_mentions
 
 
 SITEMAP_URL_LIMIT = 50_000
-PUBLIC_DIRECTORY_SCHEMA = 1
 PUBLIC_DIRECTORY_FALLBACK_ID = "public-pages"
 PUBLIC_DIRECTORY_FALLBACK_NAME = "Public Pages"
 PUBLIC_FILES_DIRECTORY_FALLBACK_ID = "public-files"
@@ -485,6 +485,21 @@ def directory_group_sort_key(group: DirectoryGroup) -> tuple[bool, int, str]:
     )
 
 
+def _file_directory_kind(file_entity: File) -> str:
+    if getattr(file_entity, "is_artifact", False):
+        return "artifact"
+    mimetype = str(getattr(file_entity, "mimetype", "") or "").casefold()
+    if mimetype == "application/pdf":
+        return "pdf"
+    if mimetype.startswith("image/"):
+        return "image"
+    if mimetype.startswith("video/"):
+        return "video"
+    if mimetype.startswith("audio/"):
+        return "audio"
+    return "file"
+
+
 def public_directory_snapshot() -> DirectorySnapshot:
     """Build the privacy-bounded catalog stored for anonymous directory reads."""
     indexing = runtime_settings()["PUBLIC_PAGE_INDEXING"]
@@ -492,6 +507,7 @@ def public_directory_snapshot() -> DirectorySnapshot:
         "schema": PUBLIC_DIRECTORY_SCHEMA,
         "site_indexing": indexing,
         "groups": [],
+        "sitemap_paths": [],
     }
     if not indexing:
         return snapshot
@@ -501,19 +517,27 @@ def public_directory_snapshot() -> DirectorySnapshot:
         request=Fetch.direct(),
     )
     groups: dict[str, DirectoryGroup] = {}
+    sitemap_paths: list[str] = []
     for page in pages:
         settings = normalize_public_settings(getattr(page, "public_settings", None))
         if (
             getattr(page, "entity_kind", None) != "page"
             or not getattr(page, "active", False)
             or not page.is_public
-            or not settings["allow_indexing"]
             or bool(getattr(page, "restricted_to", None))
         ):
+            continue
+        if not settings["allow_indexing"] and not settings["show_in_directory"]:
             continue
         page = cast("Page", page)
         public_id = page.db.get("public_id")
         if not public_id:
+            continue
+
+        path = f"/pages/public/{public_id}"
+        if settings["allow_indexing"]:
+            sitemap_paths.append(path)
+        if not settings["show_in_directory"]:
             continue
 
         selected_key = settings["directory_category"]
@@ -539,10 +563,11 @@ def public_directory_snapshot() -> DirectorySnapshot:
             },
         )
         page_entry: DirectoryPage = {
-            "path": f"/pages/public/{public_id}",
+            "path": path,
             "title": settings["title"] or page.name or "",
             # Directory cards never derive an excerpt from document content.
             "description": settings["description"],
+            "kind": "page",
         }
         if settings["directory_order"] is not None:
             page_entry["order"] = settings["directory_order"]
@@ -568,13 +593,20 @@ def public_directory_snapshot() -> DirectorySnapshot:
             or not getattr(file_entity, "active", False)
             or not file_entity.is_public
             or not getattr(file_entity, "is_publishable", False)
-            or not settings["allow_indexing"]
             or bool(getattr(file_entity, "restricted_to", None))
         ):
+            continue
+        if not settings["allow_indexing"] and not settings["show_in_directory"]:
             continue
         file_entity = cast("File", file_entity)
         public_id = file_entity.db.get("public_id")
         if not public_id:
+            continue
+
+        path = f"/files/public/{public_id}"
+        if settings["allow_indexing"]:
+            sitemap_paths.append(path)
+        if not settings["show_in_directory"]:
             continue
 
         owner_page = file_entity.owner_page
@@ -602,9 +634,10 @@ def public_directory_snapshot() -> DirectorySnapshot:
             },
         )
         file_entry: DirectoryPage = {
-            "path": f"/files/public/{public_id}",
+            "path": path,
             "title": settings["title"] or file_entity.name or "",
             "description": settings["description"],
+            "kind": _file_directory_kind(file_entity),
         }
         if settings["directory_order"] is not None:
             file_entry["order"] = settings["directory_order"]
@@ -616,11 +649,14 @@ def public_directory_snapshot() -> DirectorySnapshot:
         groups.values(),
         key=directory_group_sort_key,
     )
+    snapshot["sitemap_paths"] = sorted(set(sitemap_paths))
     return snapshot
 
 
 def discoverable_page_urls(snapshot: DirectorySnapshot) -> list[str]:
-    """Return absolute page URLs from the shared public-directory catalog."""
+    """Return absolute indexable URLs from the shared public-discovery catalog."""
+    if "sitemap_paths" in snapshot:
+        return [absolute_url(path) for path in snapshot["sitemap_paths"]]
     return [
         absolute_url(page["path"])
         for group in snapshot["groups"]

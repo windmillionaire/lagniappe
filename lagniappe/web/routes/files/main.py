@@ -112,6 +112,7 @@ def _apply_file_visibility(file: models.File, form) -> ResponseReturnValue | Non
         try:
             file.public_settings = {
                 "allow_indexing": form.get("allow-indexing") == "true",
+                "show_in_directory": form.get("show-in-directory") == "true",
                 "title": form.get("public-title"),
                 "description": form.get("public-description"),
                 "preview_image_asset": None,

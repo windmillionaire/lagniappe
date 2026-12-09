@@ -18,6 +18,7 @@ class DirectoryPage(TypedDict):
     title: str
     description: NotRequired[str | None]
     order: NotRequired[int | None]
+    kind: NotRequired[str]
 
 
 class DirectoryGroup(TypedDict):
@@ -30,9 +31,10 @@ class DirectorySnapshot(TypedDict):
     schema: int
     site_indexing: bool
     groups: list[DirectoryGroup]
+    sitemap_paths: list[str]
 
 
-PUBLIC_DIRECTORY_SCHEMA = 1
+PUBLIC_DIRECTORY_SCHEMA = 2
 PUBLIC_DIRECTORY_TTL_SECONDS = 15 * 60
 SITEMAP_TTL_SECONDS = 60 * 60
 PUBLIC_DISCOVERY_EPOCH_TTL_SECONDS = 7 * 24 * 60 * 60
@@ -54,6 +56,8 @@ def _decode_directory(value: str | bytes) -> DirectorySnapshot | None:
         or snapshot.get("schema") != PUBLIC_DIRECTORY_SCHEMA
         or not isinstance(snapshot.get("site_indexing"), bool)
         or not isinstance(snapshot.get("groups"), list)
+        or not isinstance(snapshot.get("sitemap_paths"), list)
+        or not all(isinstance(path, str) for path in snapshot["sitemap_paths"])
     ):
         return None
     for group in snapshot["groups"]:
@@ -79,6 +83,10 @@ def _decode_directory(value: str | bytes) -> DirectorySnapshot | None:
                         isinstance(page.get("order"), bool)
                         or not isinstance(page.get("order"), int)
                     )
+                )
+                or (
+                    page.get("kind") is not None
+                    and not isinstance(page.get("kind"), str)
                 )
             ):
                 return None

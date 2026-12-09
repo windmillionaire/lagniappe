@@ -384,6 +384,18 @@ def test_public_directory_snapshot_groups_safe_metadata_and_avoids_documents(
             settings={"allow_indexing": False},
             db={"public_id": "opted-out"},
         ),
+        _public_page(
+            "",
+            name="Unlisted Indexable",
+            settings={"allow_indexing": True, "show_in_directory": False},
+            db={"public_id": "unlisted-indexable"},
+        ),
+        _public_page(
+            "",
+            name="Home Only",
+            settings={"allow_indexing": False, "show_in_directory": True},
+            db={"public_id": "home-only"},
+        ),
         _public_page("", entity_kind="project", db={"public_id": "wrong-kind"}),
     ]
     monkeypatch.setattr(
@@ -410,7 +422,7 @@ def test_public_directory_snapshot_groups_safe_metadata_and_avoids_documents(
     snapshot = public_pages.public_directory_snapshot()
 
     assert snapshot == {
-        "schema": 1,
+        "schema": 2,
         "site_indexing": True,
         "groups": [
             {
@@ -421,6 +433,7 @@ def test_public_directory_snapshot_groups_safe_metadata_and_avoids_documents(
                         "path": "/pages/public/included",
                         "title": "A public title",
                         "description": "An explicit public description.",
+                        "kind": "page",
                     }
                 ],
             },
@@ -432,9 +445,21 @@ def test_public_directory_snapshot_groups_safe_metadata_and_avoids_documents(
                         "path": "/pages/public/fallback",
                         "title": "Fallback Page",
                         "description": None,
-                    }
+                        "kind": "page",
+                    },
+                    {
+                        "path": "/pages/public/home-only",
+                        "title": "Home Only",
+                        "description": None,
+                        "kind": "page",
+                    },
                 ],
             },
+        ],
+        "sitemap_paths": [
+            "/pages/public/fallback",
+            "/pages/public/included",
+            "/pages/public/unlisted-indexable",
         ],
     }
     assert "document" not in str(snapshot).lower()
@@ -502,9 +527,10 @@ def test_public_directory_snapshot_skips_page_query_when_discovery_is_off(
     )
 
     assert public_pages.public_directory_snapshot() == {
-        "schema": 1,
+        "schema": 2,
         "site_indexing": False,
         "groups": [],
+        "sitemap_paths": [],
     }
 
 
@@ -519,16 +545,24 @@ def test_discoverable_page_urls_use_cached_directory_snapshot(monkeypatch):
             {
                 "pages": [
                     {
-                        "path": "/pages/public/included",
-                        "title": "Included",
+                        "path": "/pages/public/home-only",
+                        "title": "Home Only",
                         "description": None,
                     }
                 ]
             }
-        ]
+        ],
+        "sitemap_paths": [
+            "/pages/public/included",
+            "/pages/public/unlisted-indexable",
+        ],
     }
     assert public_pages.discoverable_page_urls(snapshot) == [
-        "https://site.test/pages/public/included"
+        "https://site.test/pages/public/included",
+        "https://site.test/pages/public/unlisted-indexable",
+    ]
+    assert public_pages.discoverable_page_urls({"groups": snapshot["groups"]}) == [
+        "https://site.test/pages/public/home-only"
     ]
 
 

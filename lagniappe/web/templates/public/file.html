@@ -63,7 +63,7 @@
     <script type="module" src="/chunks/views/public.js?v={{ CONFIG.BUILD_ID }}"></script>
     <title>{{ metadata.title }}</title>
   </head>
-  <body class="{{ styles.layout.body }}">
+  <body class="{{ styles.layout.body }}{% if not file.is_artifact %} flex min-h-dvh flex-col{% endif %}">
     <input id="token" type="hidden" value="{{ csrf_token() }}" />
     {{ public_nav({"title": metadata.title, "description": metadata.description, "url": metadata.canonical_url, "kind": "file"}, download_url=download_url, max_width="max-w-7xl" if file.is_artifact else "max-w-5xl") }}
     {% if file.is_artifact %}
@@ -76,7 +76,7 @@
       </main>
     {% else %}
       <main id="main"
-            class="min-h-full pt-16 pb-16 text-base-dark px-0 sm:px-6 lg:px-8">
+            class="flex-1 pt-16 pb-12 text-base-dark px-0 sm:px-6 lg:px-8">
         <div class="mx-auto max-w-5xl sm:py-6">
           <header class="px-4 py-4 sm:px-0 sm:pt-0 sm:pb-4">
             <h1 class="text-xl font-semibold text-base-dark">{{ metadata.title }}</h1>
@@ -133,6 +133,19 @@
           {% endif %}
         </div>
       </main>
+      {% if directory_url %}
+        <footer data-role="public-footer"
+                class="px-4 pb-10 text-sm text-base-medium sm:px-6 lg:px-8">
+          <div class="mx-auto flex max-w-5xl items-center justify-between gap-4 border-t border-base-light/50 pt-6">
+            <a href="{{ directory_url }}"
+               data-kind="file"
+               class="inline-flex min-h-9 items-center gap-1.5 font-medium text-base-medium hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-file-default">
+              <span aria-hidden="true">&larr;</span>
+              <span>More from {{ CONFIG.APP_NAME }}</span>
+            </a>
+          </div>
+        </footer>
+      {% endif %}
     {% endif %}
   </body>
 </html>

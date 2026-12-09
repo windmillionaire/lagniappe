@@ -45,24 +45,37 @@
     <main class="min-h-full pt-16 pb-16 text-base-dark px-4 sm:px-6 lg:px-8">
       <div class="mx-auto max-w-4xl py-6 sm:mt-6">
         <header class="mb-6">
-          <h1 class="text-sm font-semibold tracking-wider text-base-medium">{{ CONFIG.APP_NAME|upper }} PUBLIC DIRECTORY</h1>
+          <h1 class="text-2xl font-semibold tracking-tight text-base-dark">{{ CONFIG.APP_NAME }}</h1>
         </header>
 
         {% if has_content %}
+          {% set kind_labels = {'artifact': 'Interactive', 'pdf': 'PDF', 'image': 'Image', 'video': 'Video', 'audio': 'Audio', 'file': 'File'} %}
           <div class="space-y-4">
             {% for group in groups if group.pages %}
-              <details class="group overflow-hidden rounded-md bg-surface outline outline-base-light/50">
+              {% set file_count = group.pages|selectattr('kind', 'defined')|rejectattr('kind', 'equalto', 'page')|list|length %}
+              {% set all_files = file_count == group.pages|length %}
+              {% set has_files = file_count > 0 %}
+              {% set count_noun = ('file' if group.pages|length == 1 else 'files') if all_files else (('item' if group.pages|length == 1 else 'items') if has_files else ('page' if group.pages|length == 1 else 'pages')) %}
+              <details class="group overflow-hidden rounded-md bg-surface outline outline-base-light/50"
+                       {% if group.id != 'manual' %}open{% endif %}>
                 <summary class="{{ styles.disclosure.summary }} px-4 py-3 font-semibold text-base-dark hover:bg-page-bg focus-visible:outline-2 focus-visible:outline-page-default">
                   <span class="flex-1">{{ group.name }}</span>
-                  <span class="text-sm font-normal text-base-medium">{{ group.pages|length }} {{ 'page' if group.pages|length == 1 else 'pages' }}</span>
+                  <span class="text-sm font-normal text-base-medium">{{ group.pages|length }} {{ count_noun }}</span>
                   {{ render_icon("down", styles.disclosure.chevron) }}
                 </summary>
                 <ul class="divide-y divide-base-light/50 border-t border-base-light/50">
                   {% for page in group.pages %}
+                    {% set badge_label = kind_labels.get(page.get('kind')) %}
                     <li>
                       <a class="block px-4 py-3 hover:bg-page-bg focus-visible:outline-2 focus-visible:outline-page-default"
                          href="{{ page.path }}">
-                        <span class="block font-semibold text-base-dark">{{ page.title }}</span>
+                        <span class="flex items-baseline justify-between gap-3">
+                          <span class="font-semibold text-base-dark">{{ page.title }}</span>
+                          {% if badge_label %}
+                            <span data-role="directory-item-kind"
+                                  class="shrink-0 rounded-full bg-base-bg px-2 py-0.5 text-xs font-medium text-base-medium ring-1 ring-inset ring-base-light/60">{{ badge_label }}</span>
+                          {% endif %}
+                        </span>
                         {% if page.description %}<span class="mt-1 block text-sm whitespace-pre-wrap leading-6 text-base-medium">{{ page.description }}</span>{% endif %}
                       </a>
                     </li>
