@@ -355,11 +355,19 @@ def _rebuild_task_item(soup, item):
     item.append(wrapper)
 
 
+def _is_internal_href(href: object) -> bool:
+    if not isinstance(href, str):
+        return False
+    value = href.strip()
+    return value.startswith(("/", "#", "?")) and not value.startswith("//")
+
+
 def _finalize_clean_html(content):
     """Canonicalize links and rebuild task controls after nh3 cleaning."""
     soup = BeautifulSoup(content, "html.parser")
     for link in soup.find_all("a"):
-        if link.get("href"):
+        href = link.get("href")
+        if href and not _is_internal_href(href):
             link.attrs["target"] = "_blank"
             link.attrs["rel"] = "noopener noreferrer"
         else:

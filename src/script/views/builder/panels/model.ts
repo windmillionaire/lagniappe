@@ -352,7 +352,7 @@ const radio = (schema: FormFieldSchema) => {
 
 	fieldset.appendChild(
 		primitives.label({
-			icon: "radio",
+			icon: "listUl",
 			tag: "legend",
 			label: display.title,
 		}),

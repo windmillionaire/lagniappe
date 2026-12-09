@@ -241,11 +241,17 @@ def _append_nodes(parent, nodes, marks=None):
             "a": "link",
         }.get(tag)
         if mark:
+            href = node.get("href")
+            internal_link = (
+                isinstance(href, str)
+                and href.strip().startswith(("/", "#", "?"))
+                and not href.strip().startswith("//")
+            )
             attrs = (
                 {
-                    "href": node.get("href"),
-                    "target": "_blank",
-                    "rel": "noopener noreferrer",
+                    "href": href,
+                    "target": None if internal_link else "_blank",
+                    "rel": None if internal_link else "noopener noreferrer",
                     "class": None,
                 }
                 if mark == "link"

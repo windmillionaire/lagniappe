@@ -281,6 +281,9 @@ export const CustomCodeBlock = CodeBlock.extend({
 				if (languageLabel) {
 					languageLabel.textContent = formatCodeLanguageLabel(lang);
 				}
+				const copyLabelText = lang === "prompt" ? "Copy prompt" : "Copy code";
+				copyButton.setAttribute("aria-label", copyLabelText);
+				copyButton.title = copyLabelText;
 			};
 			syncLanguage(node.attrs.language);
 

@@ -576,9 +576,7 @@ def test_file_info_update_persists_name_and_summary(get_admin, get_user):
 
     assert SpinnerButtons.UPDATE_SUCCESS.successful(info_form)
     expect(user.locate(file.FILE_TITLE)).to_contain_text(updated_name)
-    expect(user.locate("[data-role='description']")).to_contain_text(
-        updated_summary
-    )
+    expect(user.locate("[data-role='description']")).not_to_be_attached()
 
     file.reload()
     expect(user.locate(file.FILE_TITLE)).to_contain_text(updated_name)

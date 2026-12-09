@@ -53,8 +53,9 @@ export const enhancePublicCodeBlocks = (
 		const copyButton = document.createElement("button");
 		copyButton.type = "button";
 		copyButton.className = "editor-code-copy";
-		copyButton.setAttribute("aria-label", "Copy code");
-		copyButton.title = "Copy code";
+		const copyLabelText = language === "prompt" ? "Copy prompt" : "Copy code";
+		copyButton.setAttribute("aria-label", copyLabelText);
+		copyButton.title = copyLabelText;
 
 		const copyIcon = document.createElement("span");
 		setIcon(copyIcon, "copy", "editor-code-copy-icon");

@@ -31,13 +31,7 @@ function syncProjectMetadata(
 			"[data-role='description']",
 		);
 		if (descEl) {
-			if (updates.description) {
-				const span = document.createElement("span");
-				span.textContent = updates.description;
-				descEl.replaceChildren(span);
-			} else {
-				descEl.replaceChildren();
-			}
+			descEl.dataset.description = updates.description;
 		}
 		const actionLabel = view.elt.querySelector<HTMLElement>(
 			"[data-role='description-action-label']",
@@ -147,7 +141,7 @@ export function startProjectDescriptionEdit(view: ProjectHeaderView) {
 		return;
 	}
 
-	const original = descEl.textContent?.trim() || "";
+	const original = descEl.dataset.description || "";
 	descEl.hidden = true;
 
 	const form = document.createElement("form");
@@ -206,7 +200,6 @@ export function startProjectDescriptionEdit(view: ProjectHeaderView) {
 	let busy = false;
 	const close = () => {
 		form.remove();
-		descEl.hidden = false;
 	};
 
 	const save = async (nextValue: string) => {

@@ -3,7 +3,7 @@ import { buttons } from "../elements/buttons.ts";
 import { UploadMenu, uploadElement } from "../elements/upload.ts";
 
 const FILE_DROPZONE_TEXT =
-	"Drop file here, click to upload, or tap to choose camera/files";
+	"Drop file(s) here, click to upload, or tap to choose camera/files";
 
 export class FileUpload extends BaseUpload {
 	declare messages: Record<string, string>;
@@ -16,9 +16,9 @@ export class FileUpload extends BaseUpload {
 	constructor(attributes: ConstructorParameters<typeof BaseUpload>[0]) {
 		super(attributes);
 		this.messages = {
-			submit: "Upload File",
-			submitting: "Uploading File",
-			submitted: "File Uploaded",
+			submit: "Upload Files",
+			submitting: "Uploading Files",
+			submitted: "Files Uploaded",
 		};
 		this.inputName = "file-upload";
 		this.multiple = true;
@@ -41,10 +41,28 @@ export class FileUpload extends BaseUpload {
 		return [this.dropzone.element, this.processing.element];
 	}
 
+	_syncUploadMessages(fileCount: number) {
+		if (fileCount === 1) {
+			this.messages.submit = "Upload File";
+			this.messages.submitting = "Uploading File";
+			this.messages.submitted = "File Uploaded";
+		} else if (fileCount > 1) {
+			this.messages.submit = `Upload ${fileCount} Files`;
+			this.messages.submitting = `Uploading ${fileCount} Files`;
+			this.messages.submitted = `${fileCount} Files Uploaded`;
+		} else {
+			this.messages.submit = "Upload Files";
+			this.messages.submitting = "Uploading Files";
+			this.messages.submitted = "Files Uploaded";
+		}
+	}
+
 	onFileAttached(
 		...[_file, context]: Parameters<BaseUpload["onFileAttached"]>
 	) {
 		const fileCount = this.fileInput?.element.files?.length || 0;
+		this._syncUploadMessages(fileCount);
+		this.form?.resetSubmitButton();
 		this.processing.prefill({
 			filename: context.filename,
 			isTextFile: context.isTextFile,
@@ -54,6 +72,7 @@ export class FileUpload extends BaseUpload {
 
 	reset() {
 		super.reset();
+		this._syncUploadMessages(0);
 		this.processing.clear();
 	}
 

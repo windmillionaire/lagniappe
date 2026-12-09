@@ -40,11 +40,12 @@ def test_page_viewer_reads_page_without_page_editing_affordances(get_admin, get_
 
     info_form = page.info_form
     expect(viewer.locate(Page.PAGE_TITLE)).to_contain_text(page.definition.name)
-    expect(viewer.locate(Page.PAGE_DESCRIPTION)).to_contain_text(
-        page.definition.description
-    )
+    expect(viewer.locate("[data-role='description']")).not_to_be_attached()
     expect(viewer.locate("[data-page-action='rename']")).not_to_be_attached()
     expect(viewer.locate("[data-page-action='description']")).not_to_be_attached()
+    expect(info_form.locator("#description")).to_contain_text(
+        page.definition.description
+    )
     expect(info_form.locator(FormElements.NAME)).not_to_be_attached()
     expect(info_form.locator(FormElements.DESCRIPTION)).not_to_be_attached()
     expect(info_form.locator("[data-role='categories']")).not_to_be_attached()

@@ -59,12 +59,24 @@ test("test_code_block_lazy_syntax_highlighting_language_picker_and_copy", async 
 	const { CODE_SYNTAX_PLUGIN_KEY, isSyntaxHighlighterLoaded } = await import(
 		"../../src/script/elements/editor/extensions/codeBlock.ts"
 	);
+	const {
+		formatCodeLanguageLabel,
+		isHighlightableLanguage,
+		normalizeCodeLanguage,
+	} = await import(
+		"../../src/script/elements/editor/extensions/codeLanguages.ts"
+	);
 
-	// 1. Prose + plain-text code blocks MUST NOT load the lazy syntax highlighter chunk.
+	assert.equal(normalizeCodeLanguage("prompt"), "prompt");
+	assert.equal(normalizeCodeLanguage("prompts"), "prompt");
+	assert.equal(formatCodeLanguageLabel("prompt"), "Prompt");
+	assert.equal(isHighlightableLanguage("prompt"), false);
+
+	// 1. Prose, plain-text, and Prompt code blocks MUST NOT load the lazy syntax highlighter chunk.
 	const host = document.body.appendChild(document.createElement("div"));
 	const editor = independentEditor(
 		host,
-		"<p>Plain prose</p><pre><code>plain text only</code></pre>",
+		'<p>Plain prose</p><pre><code>plain text only</code></pre><pre><code class="language-prompt">Summarize the inspection findings.</code></pre>',
 	);
 	editor.view.coordsAtPos = () => ({
 		left: 40,
@@ -78,11 +90,33 @@ test("test_code_block_lazy_syntax_highlighting_language_picker_and_copy", async 
 		assert.equal(
 			isSyntaxHighlighterLoaded(),
 			false,
-			"Syntax highlighter must stay unloaded for plain-text code blocks",
+			"Syntax highlighter must stay unloaded for plain-text and prompt code blocks",
 		);
 		assert.equal(
 			CODE_SYNTAX_PLUGIN_KEY.getState(editor.state)?.find().length,
 			0,
+		);
+
+		const promptBlock = host.querySelector(
+			'.editor-code-block[data-language="prompt"]',
+		);
+		assert.ok(promptBlock, "Expected prompt code block wrapper");
+		assert.equal(
+			promptBlock.querySelector("select.editor-code-language")?.value,
+			"prompt",
+		);
+		assert.equal(
+			promptBlock
+				.querySelector("button.editor-code-copy")
+				?.getAttribute("aria-label"),
+			"Copy prompt",
+		);
+		assert.ok(
+			editor
+				.getHTML()
+				.includes(
+					'<pre><code class="language-prompt">Summarize the inspection findings.</code></pre>',
+				),
 		);
 
 		const select = host.querySelector("select.editor-code-language");
@@ -204,14 +238,15 @@ test("test_public_code_blocks_lazy_loader_enhances_safely_and_skips_prose", asyn
 	});
 	const container = document.querySelector(".html-content");
 	container.innerHTML =
-		'<pre><code class="language-html">&lt;script&gt;alert(1)&lt;/script&gt;</code></pre>';
+		'<pre><code class="language-html">&lt;script&gt;alert(1)&lt;/script&gt;</code></pre>' +
+		'<pre><code class="language-prompt">Draft a status summary for the team.</code></pre>';
 
 	const count = await initializePublicCodeBlocks(document, async () => {
 		loadedCount += 1;
 		return import("../../src/script/shared/publicCodeBlocks.ts");
 	});
 	assert.equal(loadedCount, 1);
-	assert.equal(count, 1);
+	assert.equal(count, 2);
 	assert.equal(document.querySelector("script"), null);
 	assert.equal(
 		document.querySelector(".editor-code-language-label")?.textContent,
@@ -223,7 +258,26 @@ test("test_public_code_blocks_lazy_loader_enhances_safely_and_skips_prose", asyn
 		"<script>alert(1)</script>",
 	);
 
+	const publicPrompt = document.querySelector(
+		'.editor-code-block[data-language="prompt"]',
+	);
+	assert.ok(publicPrompt, "Expected enhanced public prompt block");
+	assert.equal(
+		publicPrompt.querySelector(".editor-code-language-label")?.textContent,
+		"Prompt",
+	);
+	assert.equal(publicPrompt.querySelector("[class^='hljs-']"), null);
+	assert.equal(
+		publicPrompt
+			.querySelector("button.editor-code-copy")
+			?.getAttribute("aria-label"),
+		"Copy prompt",
+	);
+
 	document.querySelector("button.editor-code-copy").click();
 	await flushMicrotasks(2);
 	assert.deepEqual(copied, ["<script>alert(1)</script>"]);
+	publicPrompt.querySelector("button.editor-code-copy").click();
+	await flushMicrotasks(2);
+	assert.equal(copied.at(-1), "Draft a status summary for the team.");
 });

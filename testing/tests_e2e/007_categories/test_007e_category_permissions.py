@@ -70,9 +70,7 @@ def test_category_viewer_opens_readonly_settings(get_admin, get_user):
     expect(subject.locate(Category.CATEGORY_TITLE)).to_contain_text(
         category.definition.name
     )
-    description_el = subject.locate(Category.CATEGORY_DESCRIPTION)
-    expect(description_el).to_have_attribute("data-editable", "false")
-    expect(description_el).to_contain_text(description)
+    expect(subject.locate(Category.CATEGORY_DESCRIPTION)).not_to_be_attached()
     expect(subject.locate(Category.CREATE_PAGE_TOGGLE)).not_to_be_attached()
     expect(subject.locate("#tools")).not_to_be_attached()
 
@@ -110,5 +108,6 @@ def test_category_viewer_opens_readonly_settings(get_admin, get_user):
 
     assert_lagniappe_error_response(response, status=403)
 
+    assert category.refresh_entity().description == description
     subject.go(category)
-    expect(subject.locate(Category.CATEGORY_DESCRIPTION)).to_contain_text(description)
+    expect(subject.locate(Category.CATEGORY_DESCRIPTION)).not_to_be_attached()

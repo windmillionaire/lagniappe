@@ -1,4 +1,3 @@
-{% from 'common.html' import autofill %}
 {% from 'filters.html' import filter_form, filter_item %}
 {% import 'controls.html' as controls %}
 
@@ -68,7 +67,6 @@
   {% set related_forms = category.properties.forms.column_value %}
   <form data-widget="CreatePage"
         lp-create
-        lp-deferred
         data-route="{{ url_for('pages.create', key=category.urlsafe_key) }}"
         data-destination="table:IndexTable"
         data-title="Create a Page"
@@ -107,7 +105,7 @@
         </div>
       {% endif %}
     {% endif %}
-    {{ autofill(enabled=current_user.access(AI.CREATE)) }}
+    <button type="submit" class="{{ styles.button.submit }}"></button>
   </form>
 {% endmacro %}
 

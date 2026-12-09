@@ -41,27 +41,21 @@
 	}
 	&:not(:disabled):focus-visible {
 		background-color: var(--kind-solid-hover);
-		outline-style: solid;
-		outline-color: var(--kind-dark);
-		outline-width: 2px;
-		outline-offset: 2px;
+		outline: 2px solid var(--kind-dark);
+		outline-offset: 0;
 	}
 
 	@media (min-width: 640px) {
-		&:not(:disabled):hover,
-		&:not(:disabled):focus {
+		&:not(:disabled):hover {
 			background-color: var(--kind-solid-hover);
-			outline-style: solid;
-			outline-color: var(--kind-dark);
-			outline-width: 2px;
-			outline-offset: 2px;
 		}
 	}
 	&:disabled {
 		background-color: var(--color-base-bg);
 		color: var(--color-base-default);
-		border: 1px solid
+		outline: 1px solid
 			color-mix(in oklab, var(--color-base-light) 55%, transparent);
+		outline-offset: -1px;
 		box-shadow: none;
 		opacity: 0.85;
 		cursor: not-allowed;
@@ -99,13 +93,18 @@
 	color: var(--kind-dark);
 	font-size: 0.875rem;
 	outline: 1px solid var(--kind-light);
+	outline-offset: -1px;
 	padding-block: 0.5rem;
 	box-shadow: none;
-	&:hover,
+	&:hover {
+		background-color: var(--kind-bg);
+		outline: 1.5px solid var(--kind-default);
+		outline-offset: -1.5px;
+	}
 	&:focus-visible {
 		background-color: var(--kind-bg);
 		outline: 2px solid var(--kind-default);
-		outline-offset: 2px;
+		outline-offset: 0;
 	}
 	&:disabled {
 		opacity: 0.5;
@@ -328,18 +327,19 @@
 	& > .builder-save-label {
 		grid-area: 1 / 2;
 		justify-self: start;
-		visibility: hidden;
+		display: none;
 		line-height: 1;
 		transform: translateY(1px);
 	}
 	&[data-saved="true"]:not([aria-busy="true"]) {
+		padding-inline: 0.25rem;
 		color: var(--color-project-default);
 		cursor: default;
 		& > .builder-save-icon > [data-icon="builder.saved"] {
 			visibility: visible;
 		}
 		& > .builder-save-label[data-state="saved"] {
-			visibility: visible;
+			display: inline;
 		}
 	}
 	&[data-saved="false"]:not([aria-busy="true"]) {
@@ -360,7 +360,7 @@
 			visibility: visible;
 		}
 		& > .builder-save-label[data-state="unsaved"] {
-			visibility: visible;
+			display: inline;
 		}
 	}
 	&[aria-busy="true"] {
@@ -371,7 +371,7 @@
 			visibility: visible;
 		}
 		& > .builder-save-label[data-state="saving"] {
-			visibility: visible;
+			display: inline;
 		}
 	}
 }

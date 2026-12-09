@@ -444,30 +444,12 @@ export default class Page extends Entity {
 				this.startRename();
 				return true;
 			}
-			if (action === "description") {
-				this.startDescriptionEdit();
-				return true;
-			}
-		}
-
-		const editableDescription = target.closest<HTMLElement>(
-			"[data-role='description'][data-editable='true']",
-		);
-		if (
-			editableDescription &&
-			this.elt.contains(editableDescription) &&
-			!target.closest("a, button, input, textarea, form")
-		) {
-			event.preventDefault();
-			event.stopPropagation();
-			this.startDescriptionEdit();
-			return true;
 		}
 
 		return false;
 	}
 
-	_syncPageMetadata(updates: { name?: string; description?: string }) {
+	_syncPageMetadata(updates: { name?: string }) {
 		const pageInfoForm = this.elt.querySelector<HTMLElement>(
 			"form[data-widget='PageInfo']",
 		);
@@ -484,43 +466,6 @@ export default class Page extends Entity {
 			if (pageInfoForm) pageInfoForm.dataset.name = updates.name;
 			if (infoWidget?.initialTarget) {
 				infoWidget.initialTarget.dataset.name = updates.name;
-			}
-		}
-
-		if (updates.description !== undefined) {
-			const descEl = this.elt.querySelector<HTMLElement>(
-				"[data-role='description']",
-			);
-			if (descEl) {
-				if (updates.description) {
-					const span = document.createElement("span");
-					span.textContent = updates.description;
-					descEl.replaceChildren(span);
-				} else {
-					descEl.replaceChildren();
-				}
-			}
-			const actionLabel = this.elt.querySelector<HTMLElement>(
-				"[data-role='description-action-label']",
-			);
-			if (actionLabel) {
-				actionLabel.textContent = updates.description
-					? "Edit description"
-					: "Add description";
-			}
-			if (pageInfoForm) {
-				if (updates.description) {
-					pageInfoForm.dataset.description = updates.description;
-				} else {
-					delete pageInfoForm.dataset.description;
-				}
-			}
-			if (infoWidget?.initialTarget) {
-				if (updates.description) {
-					infoWidget.initialTarget.dataset.description = updates.description;
-				} else {
-					delete infoWidget.initialTarget.dataset.description;
-				}
 			}
 		}
 	}
@@ -599,124 +544,6 @@ export default class Page extends Entity {
 				e.preventDefault();
 				finished = true;
 				restore();
-			}
-		});
-	}
-
-	startDescriptionEdit() {
-		if (this.elt.dataset.canEdit !== "true") return;
-		const descEl = this.elt.querySelector<HTMLElement>(
-			"[data-role='description']",
-		);
-		if (!descEl) return;
-		const existing = this.elt.querySelector<HTMLElement>(
-			"[data-role='description-editor']",
-		);
-		if (existing) {
-			existing.querySelector<HTMLTextAreaElement>("textarea")?.focus();
-			return;
-		}
-
-		const original = descEl.textContent?.trim() || "";
-		descEl.hidden = true;
-
-		const form = document.createElement("form");
-		form.dataset.role = "description-editor";
-		form.dataset.kind = "page";
-		form.className = STYLES.page.description.editor;
-
-		const textarea = document.createElement("textarea");
-		textarea.name = "description";
-		textarea.rows = 2;
-		textarea.value = original;
-		textarea.placeholder = "Describe this page...";
-		textarea.setAttribute("aria-label", "Page description");
-		textarea.className = STYLES.page.description.input;
-		form.appendChild(textarea);
-
-		const actions = document.createElement("div");
-		actions.className = STYLES.page.description.actions;
-
-		if (original) {
-			const removeBtn = document.createElement("button");
-			removeBtn.type = "button";
-			removeBtn.dataset.role = "description-remove";
-			removeBtn.dataset.kind = "delete";
-			removeBtn.className = STYLES.page.description.remove;
-			removeBtn.textContent = "Remove";
-			removeBtn.addEventListener("click", () => {
-				void save("");
-			});
-			actions.appendChild(removeBtn);
-		}
-
-		const buttonGroup = document.createElement("div");
-		buttonGroup.className = STYLES.page.description.buttons;
-
-		const cancelBtn = document.createElement("button");
-		cancelBtn.type = "button";
-		cancelBtn.dataset.role = "description-cancel";
-		cancelBtn.className = STYLES.page.description.cancel;
-		cancelBtn.textContent = "Cancel";
-		buttonGroup.appendChild(cancelBtn);
-
-		const saveBtn = document.createElement("button");
-		saveBtn.type = "submit";
-		saveBtn.dataset.kind = "page";
-		saveBtn.className = STYLES.page.description.save;
-		saveBtn.textContent = "Save";
-		buttonGroup.appendChild(saveBtn);
-
-		actions.appendChild(buttonGroup);
-		form.appendChild(actions);
-		descEl.after(form);
-		textarea.focus({ preventScroll: true });
-		textarea.setSelectionRange(textarea.value.length, textarea.value.length);
-
-		let busy = false;
-		const close = () => {
-			form.remove();
-			descEl.hidden = false;
-		};
-
-		const save = async (nextValue: string) => {
-			if (busy) return;
-			const trimmed = nextValue.trim();
-			if (trimmed === original) {
-				close();
-				return;
-			}
-			busy = true;
-			textarea.disabled = true;
-			form.querySelectorAll("button").forEach((btn) => {
-				btn.disabled = true;
-			});
-			try {
-				const { request } = await import("../shared/index.ts");
-				const response = await request.patch(`/pages/${this.key}/patch`, {
-					schema_id: "description",
-					value: trimmed,
-				});
-				if (this.successfulResponse(response)) {
-					this._syncPageMetadata({ description: trimmed });
-				}
-			} finally {
-				close();
-			}
-		};
-
-		cancelBtn.addEventListener("click", close);
-		form.addEventListener("submit", (e) => {
-			e.preventDefault();
-			void save(textarea.value);
-		});
-		textarea.addEventListener("keydown", (e) => {
-			if (e.key === "Escape") {
-				e.preventDefault();
-				close();
-			} else if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-				e.preventDefault();
-				void save(textarea.value);
 			}
 		});
 	}

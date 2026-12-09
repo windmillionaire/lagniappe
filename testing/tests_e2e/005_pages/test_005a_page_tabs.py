@@ -675,81 +675,60 @@ def test_page_title_menu_rename_description_and_escape_focus_return(get_admin):
         page.wait_for_interaction_readiness()
         expect(user.locate(page.PAGE_TITLE)).to_have_text(renamed_title)
 
-        # Description lifecycle: Escape cancels, Add saves & persists, Edit updates, Remove clears.
-        trigger = user.page.get_by_role("button", name="Page actions")
-        menu = user.page.get_by_role("menu", name="Page actions")
-        description = user.locate("[data-role='description']")
-        expect(description).to_have_text("")
-
-        trigger.click()
-        expect(menu).to_be_visible()
-        menu.get_by_role("menuitem", name="Add description", exact=True).click()
-        desc_editor = user.locate("[data-role='description-editor']")
-        desc_input = desc_editor.locator("textarea[name='description']")
-        expect(desc_editor).to_be_visible()
-        expect(desc_input).to_be_focused()
-        expect(desc_editor.locator("[data-role='description-remove']")).to_have_count(0)
-        desc_input.fill("Discarded description")
-        desc_input.press("Escape")
-        expect(desc_editor).to_have_count(0)
-        expect(description).to_have_text("")
-
-        trigger.click()
-        expect(menu).to_be_visible()
-        menu.get_by_role("menuitem", name="Add description", exact=True).click()
-        desc_editor = user.locate("[data-role='description-editor']")
-        desc_editor.locator("textarea[name='description']").fill(first_description)
-        with expect_successful_response(user.page, method="PATCH", path=patch_path):
-            desc_editor.get_by_role("button", name="Save", exact=True).click()
-        expect(desc_editor).to_have_count(0)
-        expect(description).to_have_text(first_description)
-
-        page = page.reload()
-        page.wait_for_interaction_readiness()
-        description = user.locate("[data-role='description']")
-        expect(description).to_have_text(first_description)
-
+        # Description lives in Page Info rather than under the page header.
+        expect(user.locate("[data-role='description']")).to_have_count(0)
         trigger = user.page.get_by_role("button", name="Page actions")
         menu = user.page.get_by_role("menu", name="Page actions")
         trigger.click()
         expect(menu).to_be_visible()
-        menu.get_by_role("menuitem", name="Edit description", exact=True).click()
-        desc_editor = user.locate("[data-role='description-editor']")
-        desc_editor.locator("textarea[name='description']").fill(updated_description)
-        with expect_successful_response(user.page, method="PATCH", path=patch_path):
-            desc_editor.get_by_role("button", name="Save", exact=True).click()
-        expect(desc_editor).to_have_count(0)
-        expect(description).to_have_text(updated_description)
-
-        page = page.reload()
-        page.wait_for_interaction_readiness()
-        description = user.locate("[data-role='description']")
-        expect(description).to_have_text(updated_description)
-
-        trigger = user.page.get_by_role("button", name="Page actions")
-        menu = user.page.get_by_role("menu", name="Page actions")
-        trigger.click()
-        expect(menu).to_be_visible()
-        menu.get_by_role("menuitem", name="Edit description", exact=True).click()
-        desc_editor = user.locate("[data-role='description-editor']")
-        remove_btn = desc_editor.locator("[data-role='description-remove']")
-        expect(remove_btn).to_be_visible()
-        with expect_successful_response(user.page, method="PATCH", path=patch_path):
-            remove_btn.click()
-        expect(desc_editor).to_have_count(0)
-        expect(description).to_have_text("")
-
-        page = page.reload()
-        page.wait_for_interaction_readiness()
-        expect(user.locate("[data-role='description']")).to_have_text("")
-        trigger = user.page.get_by_role("button", name="Page actions")
-        menu = user.page.get_by_role("menu", name="Page actions")
-        trigger.click()
-        expect(
-            menu.get_by_role("menuitem", name="Add description", exact=True)
-        ).to_be_visible()
+        expect(menu.locator("[data-page-action='description']")).to_have_count(0)
         user.page.keyboard.press("Escape")
         expect(menu).to_be_hidden()
+
+        update_path = f"/pages/{page.key}/update"
+        info_form = page.info_form
+        desc_field = info_form.locator("#description")
+        desc_input = desc_field.locator("textarea[name='description']")
+        expect(desc_input).to_be_visible()
+        desc_input.fill(first_description)
+        with expect_successful_response(user.page, method="PUT", path=update_path):
+            SpinnerButtons.UPDATE.click(info_form)
+        assert SpinnerButtons.UPDATE_SUCCESS.successful(info_form)
+
+        page = page.reload()
+        page.wait_for_interaction_readiness()
+        info_form = page.info_form
+        desc_field = info_form.locator("#description")
+        expect(desc_field.locator("[data-role='read']")).to_have_text(first_description)
+
+        desc_field.locator("[data-role='label']").click()
+        desc_input = desc_field.locator("textarea[name='description']")
+        expect(desc_input).to_be_visible()
+        desc_input.fill(updated_description)
+        with expect_successful_response(user.page, method="PUT", path=update_path):
+            SpinnerButtons.UPDATE.click(info_form)
+        assert SpinnerButtons.UPDATE_SUCCESS.successful(info_form)
+
+        page = page.reload()
+        page.wait_for_interaction_readiness()
+        info_form = page.info_form
+        desc_field = info_form.locator("#description")
+        expect(desc_field.locator("[data-role='read']")).to_have_text(
+            updated_description
+        )
+
+        desc_field.locator("[data-role='label']").click()
+        desc_field.locator("[data-role='clear']").click()
+        with expect_successful_response(user.page, method="PUT", path=update_path):
+            SpinnerButtons.UPDATE.click(info_form)
+        assert SpinnerButtons.UPDATE_SUCCESS.successful(info_form)
+
+        page = page.reload()
+        page.wait_for_interaction_readiness()
+        info_form = page.info_form
+        expect(
+            info_form.locator("#description textarea[name='description']")
+        ).to_have_value("")
     finally:
         saved = Entities.fetch_one(page.key, request=Fetch.direct())
         if saved is not None:

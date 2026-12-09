@@ -229,22 +229,6 @@ class Project extends Entity {
 			return true;
 		}
 
-		const editableDescription = target.closest<HTMLElement>(
-			"[data-role='description'][data-editable='true']",
-		);
-		if (
-			editableDescription &&
-			this.elt.contains(editableDescription) &&
-			!target.closest("a, button, input, textarea, form")
-		) {
-			event.preventDefault();
-			event.stopPropagation();
-			void import("../widgets/projectHeader.ts").then((mod) => {
-				if (!this._destroyed) mod.startProjectDescriptionEdit(this);
-			});
-			return true;
-		}
-
 		return false;
 	}
 

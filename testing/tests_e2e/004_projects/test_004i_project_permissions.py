@@ -57,9 +57,7 @@ def test_project_viewer_reads_project_without_editing_controls(get_admin, get_us
     expect(viewer.locate(project.PROJECT_TITLE)).to_contain_text(
         project.definition.name
     )
-    description_el = viewer.locate(project.PROJECT_DESCRIPTION)
-    expect(description_el).to_have_attribute("data-editable", "false")
-    expect(description_el).to_contain_text(project.definition.description)
+    expect(viewer.locate(project.PROJECT_DESCRIPTION)).not_to_be_attached()
     expect(viewer.locate(project.CREATE_MODEL_BUTTON)).not_to_be_attached()
     expect(
         viewer.locate("[data-widget='ModelTaskList'] [data-role='move-model']")

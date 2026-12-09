@@ -1319,24 +1319,30 @@ def test_navbar_logout_purges_sw_cache_and_isolates_private_pages(
 
     # Save private text onto User A's personal page, wait for SW control, and
     # reload under SW control so response-cache stores the private page HTML.
-    user_a.page.get_by_role("button", name="Page actions", exact=True).click()
-    user_a.page.locator("[data-page-action='description']:visible").click()
-    description_editor = user_a.locate("[data-role='description-editor']")
-    description_input = description_editor.locator("textarea[name='description']")
+    user_a.page.locator("button[lp-show='info:active']:visible").click()
+    info_form = user_a.locate("form[data-widget='PageInfo']")
+    expect(info_form).to_have_attribute("rendered", "")
+    description_input = info_form.locator("#description textarea[name='description']")
+    if not description_input.is_visible():
+        info_form.locator("#description [data-role='label']").click()
     expect(description_input).to_be_visible()
     description_input.fill(secret_note)
     with expect_successful_response(
         user_a.page,
-        method="PATCH",
-        path=f"{private_path}/patch",
+        method="PUT",
+        path=f"{private_path}/update",
     ):
-        description_editor.get_by_role("button", name="Save", exact=True).click()
-    expect(user_a.locate("[data-role='description']")).to_have_text(secret_note)
+        info_form.locator("button[type='submit']:not([data-role])").click()
+    expect(info_form.locator("#description [data-role='read']")).to_have_text(
+        secret_note
+    )
 
     user_a.page.wait_for_function("Boolean(navigator.serviceWorker.controller)")
     user_a.page.reload(wait_until="load")
     expect(user_a.locate("[lp-view]")).to_have_attribute("initialized", "")
-    expect(user_a.locate("[data-role='description']")).to_have_text(secret_note)
+    expect(
+        user_a.locate("form[data-widget='PageInfo'] #description [data-role='read']")
+    ).to_have_text(secret_note)
 
     user_a.page.wait_for_function(
         """async (secret) => {

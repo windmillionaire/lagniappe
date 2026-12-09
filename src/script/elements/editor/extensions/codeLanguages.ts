@@ -2,6 +2,7 @@ export interface CodeLanguageOption {
 	value: string;
 	label: string;
 	aliases?: readonly string[];
+	highlightable?: boolean;
 }
 
 export const CODE_LANGUAGES: readonly CodeLanguageOption[] = [
@@ -9,6 +10,13 @@ export const CODE_LANGUAGES: readonly CodeLanguageOption[] = [
 		value: "",
 		label: "Plain text",
 		aliases: ["text", "txt", "plain", "plaintext", "none"],
+		highlightable: false,
+	},
+	{
+		value: "prompt",
+		label: "Prompt",
+		aliases: ["prompts"],
+		highlightable: false,
 	},
 	{
 		value: "javascript",
@@ -56,7 +64,9 @@ for (const option of CODE_LANGUAGES) {
 	if (option.value) {
 		LANGUAGE_ALIAS_MAP.set(option.value, option.value);
 		LANGUAGE_LABEL_MAP.set(option.value, option.label);
-		HIGHLIGHTABLE_LANGUAGES.add(option.value);
+		if (option.highlightable !== false) {
+			HIGHLIGHTABLE_LANGUAGES.add(option.value);
+		}
 	}
 	for (const alias of option.aliases ?? []) {
 		LANGUAGE_ALIAS_MAP.set(alias, option.value);

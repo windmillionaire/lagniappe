@@ -598,42 +598,12 @@ def create(
         return responses.error(str(error))
     role = request.form.get("role")
 
-    if role == "autofill-submit" and request.files.get("autofill-file"):
-        return responses.error(
-            "The autofill attachment was not uploaded. Try attaching it again."
-        )
-
     if role == "explain" or request.form.get("explain"):
         return responses.error("Initial Prompt is no longer available.")
 
     if role == "autofill-submit":
-        require_ai_access(AI.CREATE)
-        if page.form:
-            try:
-                _apply_page_submission(page, request)
-            except exceptions.ValidationError as error:
-                return responses.error(str(error))
-        page.save()
-        deferred_response = deferred_autofill.start_deferred_autofill(
-            page,
-            authenticated_user(),
-            request.form,
-            multipart_file=bool(request.files.get("autofill-file")),
-            key=category.urlsafe_key,
-            source_widget="CreatePage",
-            destination="table:IndexTable",
-        )
-        if not isinstance(deferred_response, tuple):
-            return responses.entity_response(deferred_response, category)
-
-        response, status = deferred_response
-        payload = response.get_json()
-        payload.pop("locked", None)
-        payload.pop("scope", None)
-        payload["background"] = True
-        payload["html"] = responses.rows(page, category.index())[0]
-        return responses.entity_response(
-            responses.json_response(payload, status=status), category
+        return responses.error(
+            "Create the page first, then use Autofill on the page form."
         )
 
     page.save()

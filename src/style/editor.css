@@ -930,6 +930,102 @@
 	min-height: 1.25rem;
 }
 
+/* Soft tinted card with wrapped prose typography for prompt blocks. */
+.html-content pre:has(> code.language-prompt) {
+	background-color: var(--color-file-bg);
+	color: var(--color-base-dark);
+	caret-color: var(--color-base-dark);
+	border-color: color-mix(in oklab, var(--color-base-light) 70%, transparent);
+	overflow-x: visible;
+}
+
+.html-content .editor-code-block[data-language="prompt"] {
+	background-color: var(--color-file-bg);
+	border-color: color-mix(in oklab, var(--color-base-light) 70%, transparent);
+}
+
+.html-content .editor-code-block[data-language="prompt"] > .editor-code-header {
+	border-bottom-color: color-mix(
+		in oklab,
+		var(--color-base-light) 50%,
+		transparent
+	);
+	background-color: color-mix(
+		in oklab,
+		var(--color-base-light) 14%,
+		transparent
+	);
+	color: var(--color-base-medium);
+}
+
+.html-content .editor-code-block[data-language="prompt"] .editor-code-language {
+	color: var(--color-base-dark);
+	color-scheme: light dark;
+}
+
+.html-content
+	.editor-code-block[data-language="prompt"]
+	.editor-code-language:hover {
+	background-color: color-mix(
+		in oklab,
+		var(--color-base-light) 26%,
+		transparent
+	);
+	border-color: color-mix(in oklab, var(--color-base-light) 45%, transparent);
+}
+
+.html-content
+	.editor-code-block[data-language="prompt"]
+	.editor-code-language
+	option {
+	background-color: var(--color-surface);
+	color: var(--color-base-dark);
+}
+
+.html-content
+	.editor-code-block[data-language="prompt"]
+	.editor-code-language-label {
+	color: var(--color-base-medium);
+}
+
+.html-content .editor-code-block[data-language="prompt"] .editor-code-copy {
+	color: var(--color-base-medium);
+}
+
+.html-content
+	.editor-code-block[data-language="prompt"]
+	.editor-code-copy:hover {
+	background-color: color-mix(
+		in oklab,
+		var(--color-base-light) 26%,
+		transparent
+	);
+	color: var(--color-base-dark);
+}
+
+.html-content
+	.editor-code-block[data-language="prompt"]
+	.editor-code-copy[data-copied="true"] {
+	color: var(--color-project-default);
+}
+
+.html-content .editor-code-block[data-language="prompt"] > pre {
+	border: 0;
+	background-color: transparent;
+	color: var(--color-base-dark);
+	caret-color: var(--color-base-dark);
+	overflow-x: visible;
+}
+
+.html-content .editor-code-block[data-language="prompt"] > pre > code,
+.html-content pre > code.language-prompt {
+	font-family: var(--font-sans);
+	font-size: 0.9375rem;
+	line-height: 1.6;
+	white-space: pre-wrap;
+	overflow-wrap: break-word;
+}
+
 /* Syntax highlighting tokens calibrated for the dark code surface (--color-code). */
 .html-content pre code .hljs-comment,
 .html-content pre code .hljs-quote {

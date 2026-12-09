@@ -302,8 +302,10 @@ def test_sanitize_html_keeps_reviewed_link_schemes_and_fixed_attributes():
         "mailto:test@example.test",
         None,
     ]
-    assert all(link.get("target") == "_blank" for link in links[:4])
-    assert all(link.get("rel") == ["noopener", "noreferrer"] for link in links[:4])
+    assert links[0].get("target") is None
+    assert links[0].get("rel") is None
+    assert all(link.get("target") == "_blank" for link in links[1:4])
+    assert all(link.get("rel") == ["noopener", "noreferrer"] for link in links[1:4])
     assert links[4].get("target") is None
     assert links[4].get("rel") is None
 

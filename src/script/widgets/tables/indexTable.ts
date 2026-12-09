@@ -5,6 +5,7 @@ import {
 } from "../../elements/base/baseTable.ts";
 import { STYLES } from "../../generated/styles.mjs";
 import { captureError } from "../../shared/errors.ts";
+import { setIcon } from "../../shared/icons.ts";
 import type { RequestResult } from "../../types/api.d.ts";
 import type { RowsCommittedDetail } from "../../views/base/component.ts";
 import {
@@ -62,6 +63,18 @@ interface ContinuationBarElements {
 	abort: AbortController;
 }
 
+interface BackToTopControls {
+	sentinel: HTMLDivElement;
+	button: HTMLButtonElement;
+	scrollWrapper: HTMLElement;
+	observer: IntersectionObserver | null;
+	abort: AbortController;
+	windowScrolledPast: boolean;
+	containerScrolledPast: boolean;
+}
+
+const BACK_TO_TOP_CONTAINER_THRESHOLD = 160;
+
 export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 	declare refreshScope: "collection";
 	declare route?: string | null;
@@ -75,6 +88,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 	declare _unfilteredSnapshot: UnfilteredTableSnapshot | null;
 	declare _continuationRoute: string | null;
 	declare _continuationBar: ContinuationBarElements | null;
+	declare _backToTop: BackToTopControls | null;
 	declare _continuationError: string | null;
 	declare _continuationEpoch: number;
 	declare _loadingMore: boolean;
@@ -102,6 +116,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		this._unfilteredSnapshot = null;
 		this._continuationRoute = null;
 		this._continuationBar = null;
+		this._backToTop = null;
 		this._continuationError = null;
 		this._continuationEpoch = 0;
 		this._loadingMore = false;
@@ -120,6 +135,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		this._adoptLazyContinuation();
 		if (this.target.hasAttribute("loaded")) {
 			this._syncContinuationBar();
+			this._syncBackToTop();
 		}
 	}
 
@@ -332,6 +348,140 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		this._continuationBar = null;
 	}
 
+	_ensureBackToTop(): BackToTopControls | null {
+		if (this._backToTop) return this._backToTop;
+		const tableElt = this.component?.elt;
+		if (!tableElt) return null;
+		const scrollWrapper = tableElt.closest<HTMLElement>(
+			"[data-role='table-scroll']",
+		);
+		if (!scrollWrapper?.parentElement) return null;
+
+		const sentinel = document.createElement("div");
+		sentinel.dataset.role = "table-top-sentinel";
+		sentinel.setAttribute("aria-hidden", "true");
+		sentinel.tabIndex = -1;
+		sentinel.className = "h-0 w-0 overflow-hidden focus:outline-none";
+
+		const button = document.createElement("button");
+		button.type = "button";
+		button.dataset.role = "back-to-top";
+		if (tableElt.id) button.dataset.for = tableElt.id;
+		button.dataset.kind = tableElt.dataset.kind || "default";
+		button.dataset.visible = "false";
+		button.setAttribute("aria-label", "Back to top");
+		button.title = "Back to top";
+		button.setAttribute("aria-hidden", "true");
+		button.tabIndex = -1;
+		button.className = STYLES.table.backToTop;
+		setIcon(button.appendChild(document.createElement("span")), "up");
+
+		scrollWrapper.insertAdjacentElement("beforebegin", sentinel);
+		scrollWrapper.parentElement.append(button);
+
+		const abort = new AbortController();
+		const controls: BackToTopControls = {
+			sentinel,
+			button,
+			scrollWrapper,
+			observer: null,
+			abort,
+			windowScrolledPast: false,
+			containerScrolledPast:
+				scrollWrapper.scrollTop > BACK_TO_TOP_CONTAINER_THRESHOLD,
+		};
+
+		if (typeof IntersectionObserver === "function") {
+			const observer = new IntersectionObserver((entries) => {
+				const entry = entries.at(-1);
+				if (!entry) return;
+				controls.windowScrolledPast =
+					!entry.isIntersecting && entry.boundingClientRect.top < 0;
+				this._updateBackToTopVisibility();
+			});
+			observer.observe(sentinel);
+			controls.observer = observer;
+		}
+
+		scrollWrapper.addEventListener(
+			"scroll",
+			() => {
+				controls.containerScrolledPast =
+					scrollWrapper.scrollTop > BACK_TO_TOP_CONTAINER_THRESHOLD;
+				this._updateBackToTopVisibility();
+			},
+			{ passive: true, signal: abort.signal },
+		);
+
+		button.addEventListener(
+			"click",
+			() => {
+				const reducedMotion = Boolean(
+					window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches,
+				);
+				const behavior: ScrollBehavior = reducedMotion ? "auto" : "smooth";
+				if (scrollWrapper.scrollTop > 0) {
+					scrollWrapper.scrollTo?.({ top: 0, behavior });
+				}
+				window.scrollTo?.({ top: 0, behavior });
+				if (document.activeElement === button) {
+					sentinel.focus({ preventScroll: true });
+				}
+			},
+			{ signal: abort.signal },
+		);
+
+		this._backToTop = controls;
+		return controls;
+	}
+
+	_updateBackToTopVisibility() {
+		const controls = this._backToTop;
+		if (!controls) return;
+		const tableElt = this.component?.elt;
+		const rowCount = this.target.querySelectorAll("tr[lp-entity]").length;
+		const tableHidden =
+			!tableElt ||
+			!this.target.isConnected ||
+			tableElt.dataset.visible === "false" ||
+			Boolean(tableElt.closest("[data-visible='false']"));
+		const visible =
+			!this._destroyed &&
+			!tableHidden &&
+			rowCount >= 2 &&
+			(controls.windowScrolledPast || controls.containerScrolledPast);
+		const wasVisible = controls.button.dataset.visible === "true";
+		if (visible === wasVisible) return;
+		controls.button.dataset.visible = visible ? "true" : "false";
+		controls.button.setAttribute("aria-hidden", visible ? "false" : "true");
+		controls.button.tabIndex = visible ? 0 : -1;
+		if (!visible && document.activeElement === controls.button) {
+			controls.sentinel.focus({ preventScroll: true });
+		}
+	}
+
+	_syncBackToTop() {
+		if (
+			this._destroyed ||
+			!this.target.hasAttribute("loaded") ||
+			!this.target.isConnected
+		) {
+			this._removeBackToTop();
+			return;
+		}
+		if (!this._ensureBackToTop()) return;
+		this._updateBackToTopVisibility();
+	}
+
+	_removeBackToTop() {
+		if (!this._backToTop) return;
+		this._backToTop.observer?.disconnect();
+		this._backToTop.abort.abort();
+		this._backToTop.sentinel.remove();
+		this._backToTop.button.remove();
+		this._backToTop = null;
+	}
+
 	_syncContinuationBar() {
 		if (
 			this._destroyed ||
@@ -341,6 +491,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 			!this.target.isConnected
 		) {
 			this._removeContinuationBar();
+			this._removeBackToTop();
 			return;
 		}
 		const els = this._ensureContinuationBar();
@@ -727,6 +878,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		}
 		this._syncRowCount();
 		this._syncContinuationBar();
+		this._syncBackToTop();
 	}
 
 	get prefetched() {
@@ -1167,6 +1319,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		this._chunkPromise = null;
 		this._drainPromise = null;
 		this._removeContinuationBar();
+		this._removeBackToTop();
 		this._unfilteredSnapshot = null;
 		for (const timer of this._completedTimers.values()) clearTimeout(timer);
 		this._completedTimers.clear();

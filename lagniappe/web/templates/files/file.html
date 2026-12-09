@@ -202,12 +202,6 @@
        data-readonly="{{ (file.readonly or current_user.is_public)|yesno }}">
     <div class="{{ styles.layout.view.header }}">
       {{ view_header(file) }}
-      <div data-role="description"
-           class="{{ styles.entity.description }}">
-        {%- if file.summary -%}
-          <span>{{- file.summary -}}</span>
-        {%- endif -%}
-      </div>
       {{ linked_badges(file) }}
     </div>
     {{ mobile_nav(file) }}

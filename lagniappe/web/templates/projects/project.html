@@ -142,14 +142,11 @@
        data-readonly="{{ project.readonly|yesno }}">
     <div class="{{ styles.layout.view.header }}">
       {{ view_header(project) }}
-      <div data-role="description"
-           data-editable="{{ can_edit_project|yesno }}"
-           {% if can_edit_project %}title="Click to edit description"{% endif %}
-           class="{{ styles.entity.description }}">
-        {%- if project.description -%}
-          <span>{{- project.description -}}</span>
-        {%- endif -%}
-      </div>
+      {% if can_edit_project %}
+        <div data-role="description"
+             data-description="{{ project.description or '' }}"
+             hidden></div>
+      {% endif %}
     </div>
     {{ mobile_nav() }}
     <div id="layout" class="{{ styles.entity.cards }} sm:mt-4">

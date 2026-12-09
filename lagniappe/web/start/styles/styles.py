@@ -130,7 +130,6 @@ STYLES = {
 	},
 	"entity": {
 		"cards": "flex flex-row flex-wrap items-start sm:flex-nowrap sm:gap-4 lg:gap-8",
-		"description": "rounded-md px-4 py-3 text-sm whitespace-pre-wrap flex flex-row items-center w-full slide-right bg-kind-bg empty:hidden mt-4",
 		"tabIcon": "relative inline-grid place-items-center text-kind-default hover:text-kind-dark tab-icon",
 		"name": {
 			"wrapper": "min-w-0",
@@ -389,7 +388,7 @@ STYLES = {
 			"container": "flex flex-1 flex-col items-center justify-center gap-2 py-12 px-4 text-center",
 			"title": "text-base font-semibold text-base-dark",
 			"body": "max-w-sm text-sm text-base-medium",
-			"action": "mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-user-solid px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-user-solid-hover hover:outline-2 hover:outline-offset-2 hover:outline-user-dark focus-visible:bg-user-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-user-dark"
+			"action": "mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-user-solid px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-user-solid-hover focus-visible:bg-user-solid-hover focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-user-dark"
 		}
 	},
 	"files": {
@@ -397,7 +396,7 @@ STYLES = {
 			"container": "flex flex-1 flex-col items-center justify-center gap-2 py-12 px-4 text-center",
 			"title": "text-base font-semibold text-base-dark",
 			"body": "max-w-sm text-sm text-base-medium",
-			"action": "mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-kind-solid px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-kind-solid-hover hover:outline-2 hover:outline-offset-2 hover:outline-kind-dark focus-visible:bg-kind-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-dark"
+			"action": "mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-kind-solid px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-kind-solid-hover focus-visible:bg-kind-solid-hover focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-kind-dark"
 		}
 	},
 	"modal": {
@@ -511,6 +510,7 @@ STYLES = {
 		"loading": {
 			"cell": "py-4 text-center text-sm italic text-base-medium"
 		},
+		"backToTop": "table-back-to-top fixed right-4 z-40 inline-grid size-10 cursor-pointer place-items-center rounded-full border border-base-light/70 bg-surface/95 text-base-dark shadow-md backdrop-blur-xs hover:border-kind-default hover:bg-kind-bg hover:text-kind-dark focus-visible:border-kind-default focus-visible:bg-kind-bg focus-visible:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-kind-default",
 		"continuation": {
 			"bar": "flex flex-wrap items-center justify-center gap-3 px-4 py-4",
 			"status": "text-sm text-base-medium",
