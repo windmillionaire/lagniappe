@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from lagniappe.web.auth import EntityContext
     from typing import Unpack
 
-from flask import Response, abort, g, request
+from flask import Response, abort, g, redirect, request, url_for
 from flask_login import current_user
 
 from lagniappe import CONFIG
@@ -27,6 +27,7 @@ from lagniappe.core.definitions import (
 )
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.database import assets as storage_assets
+from lagniappe.core.tools.database import public_slugs
 from lagniappe.core.tools.database import site as site_database
 from lagniappe.core.tools.deferred_jobs.locks import (
     AUTOFILL_FORM_LOCK_SCOPE,
@@ -695,12 +696,20 @@ def delete(
     return responses.ok()
 
 
-def _apply_page_visibility(page, form) -> ResponseReturnValue | None:
+def _apply_page_visibility(
+    page, form
+) -> tuple[ResponseReturnValue | None, str | None, str | None]:
     making_public = form.get("visibility") == "public"
     if making_public and bool(page.restricted_to):
-        return responses.error(
-            "Restricted pages cannot be made public. Remove access restrictions first."
+        return (
+            responses.error(
+                "Restricted pages cannot be made public. Remove access restrictions first."
+            ),
+            None,
+            None,
         )
+    old_slug = page.public_settings.get("slug")
+    new_slug = old_slug
     page.is_public = making_public
     if form.get("public-settings-present") == "true":
         preview = form.get("preview-image-asset") or None
@@ -709,11 +718,17 @@ def _apply_page_visibility(page, form) -> ResponseReturnValue | None:
             image.name for image in public_page_service.document_images(page)
         }
         if preview and preview not in valid_images:
-            return responses.error("Preview image must be used in this page's document.")
+            return (
+                responses.error("Preview image must be used in this page's document."),
+                old_slug,
+                old_slug,
+            )
         valid_categories = {category.urlsafe_key for category in page.categories}
         if directory_category and directory_category not in valid_categories:
-            return responses.error(
-                "Directory category must be attached to this page."
+            return (
+                responses.error("Directory category must be attached to this page."),
+                old_slug,
+                old_slug,
             )
         existing_published_at = page.public_settings.get("published_at")
         published_at = existing_published_at
@@ -723,6 +738,7 @@ def _apply_page_visibility(page, form) -> ResponseReturnValue | None:
             published_at = (
                 datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
             )
+        raw_slug = form.get("public-slug") if "public-slug" in form else old_slug
         try:
             page.public_settings = {
                 "allow_indexing": form.get("allow-indexing") == "true",
@@ -733,12 +749,14 @@ def _apply_page_visibility(page, form) -> ResponseReturnValue | None:
                 "directory_category": directory_category,
                 "directory_order": form.get("directory-order"),
                 "published_at": published_at,
+                "slug": raw_slug,
             }
         except ValidationError as error:
-            return responses.error(error)
+            return responses.error(error), old_slug, old_slug
+        new_slug = page.public_settings.get("slug")
     if page.is_public:
         _ = page.public_id
-    return None
+    return None, old_slug, new_slug
 
 
 @pages.route("<key>/visibility", methods=["GET", "PUT"])
@@ -749,30 +767,76 @@ def visibility(
     page = kwargs["entity"]
     if request.method == "GET":
         return responses.page_document_settings(page)
-    error_response = _apply_page_visibility(page, request.form)
+    error_response, old_slug, new_slug = _apply_page_visibility(page, request.form)
     if error_response is not None:
         return error_response
+    claimed_slug: str | None = None
+    if new_slug and new_slug != old_slug and page.key is not None:
+        try:
+            public_slugs.claim_slug(
+                new_slug,
+                entity_key=page.key,
+                entity_kind="page",
+                public_id=str(page.db.get("public_id") or "") or None,
+            )
+            claimed_slug = new_slug
+        except ValidationError as error:
+            return responses.error(error)
     try:
         Entities.save(page)
     except exceptions.MutationConflict:
         # Concurrent document syncs advance `assets`; reload once before reporting conflict.
         fresh = Entities.fetch_one(page.key, request=Fetch.direct())
         if not isinstance(fresh, Entities.PAGE):
+            if claimed_slug and page.key is not None:
+                public_slugs.release_slug(claimed_slug, entity_key=page.key)
             abort(404)
         if not fresh.allowed(Action.PUBLISH):
+            if claimed_slug and page.key is not None:
+                public_slugs.release_slug(claimed_slug, entity_key=page.key)
             abort(403)
         page = fresh
-        error_response = _apply_page_visibility(page, request.form)
+        error_response, old_slug, new_slug = _apply_page_visibility(page, request.form)
         if error_response is not None:
+            if claimed_slug and page.key is not None:
+                public_slugs.release_slug(claimed_slug, entity_key=page.key)
             return error_response
+        if new_slug and new_slug != claimed_slug and new_slug != old_slug and page.key is not None:
+            try:
+                public_slugs.claim_slug(
+                    new_slug,
+                    entity_key=page.key,
+                    entity_kind="page",
+                    public_id=str(page.db.get("public_id") or "") or None,
+                )
+                if claimed_slug:
+                    public_slugs.release_slug(claimed_slug, entity_key=page.key)
+                claimed_slug = new_slug
+            except ValidationError as error:
+                if claimed_slug:
+                    public_slugs.release_slug(claimed_slug, entity_key=page.key)
+                return responses.error(error)
         try:
             Entities.save(page)
         except exceptions.MutationConflict:
+            if claimed_slug and page.key is not None:
+                public_slugs.release_slug(claimed_slug, entity_key=page.key)
             return Response(
                 "This page changed while saving visibility settings. Please try again.",
                 status=409,
                 mimetype="text/plain",
             )
+        except Exception:
+            if claimed_slug and page.key is not None:
+                public_slugs.release_slug(claimed_slug, entity_key=page.key)
+            raise
+    except Exception:
+        if claimed_slug and page.key is not None:
+            public_slugs.release_slug(claimed_slug, entity_key=page.key)
+        raise
+
+    if old_slug and old_slug != new_slug and page.key is not None:
+        public_slugs.release_slug(old_slug, entity_key=page.key)
 
     return responses.page_document_settings(page)
 
@@ -795,6 +859,10 @@ def public(public_id: str) -> ResponseReturnValue:
 
     if not page:
         abort(404)
+
+    slug = page.public_settings.get("slug")
+    if slug:
+        return redirect(url_for("home.public_slug", slug=slug), code=302)
 
     return responses.public_document(page)
 

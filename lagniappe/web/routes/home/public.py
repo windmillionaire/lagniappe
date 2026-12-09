@@ -12,10 +12,15 @@ from flask import Response, abort, make_response, redirect, render_template, req
 from flask_login import current_user
 
 from lagniappe import CONFIG
-from lagniappe.core.exceptions import capture
+from lagniappe.core.definitions import Fetch, FetchReason
+from lagniappe.core.entities import Entities
+from lagniappe.core.exceptions import ValidationError, capture
+from lagniappe.core.properties.page_public import normalize_public_slug
 from lagniappe.core.tools import cache
+from lagniappe.core.tools.database import public_slugs
 from lagniappe.core.tools.email.notifications.links import absolute_url
 from lagniappe.core.tools.site import public_pages
+from lagniappe.web import responses
 
 from . import home
 
@@ -111,6 +116,57 @@ def public_feed() -> ResponseReturnValue:
     response.headers["Cache-Control"] = "public, max-age=900"
     response.headers["X-Robots-Tag"] = robots_header
     return response
+
+
+@home.route("/public/<slug>", methods=["GET"])
+def public_slug(slug: str) -> ResponseReturnValue:
+    try:
+        normalized = normalize_public_slug(slug)
+    except ValidationError:
+        abort(404)
+    if not normalized or normalized != slug:
+        abort(404)
+
+    claim = public_slugs.get_claim(normalized)
+    if not claim:
+        abort(404)
+
+    entity_kind = claim.get("entity_kind")
+    entity_key = claim.get("entity_key")
+    if entity_key is None:
+        abort(404)
+
+    if entity_kind == "page":
+        page = Entities.fetch_one(entity_key, request=Fetch.direct())
+        if (
+            not isinstance(page, Entities.PAGE)
+            or not page.active
+            or not page.is_public
+            or bool(page.restricted_to)
+            or page.public_settings.get("slug") != normalized
+        ):
+            abort(404)
+        return responses.public_document(page)
+
+    if entity_kind == "file":
+        file = Entities.fetch_one(
+            entity_key,
+            request=Fetch.nested(
+                because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION
+            ),
+        )
+        if (
+            not isinstance(file, Entities.FILE)
+            or not file.active
+            or not file.is_public
+            or not file.is_publishable
+            or bool(file.restricted_to)
+            or file.public_settings.get("slug") != normalized
+        ):
+            abort(404)
+        return responses.public_file(file)
+
+    abort(404)
 
 
 @home.route("/robots.txt", methods=["GET"])

@@ -21,6 +21,7 @@ interface PublicDocumentSettings {
 	directory_category?: string;
 	directory_order?: number | null;
 	preview_image_asset?: string;
+	slug?: string | null;
 }
 
 function resolveShowInDirectory(settings: PublicDocumentSettings): boolean {
@@ -87,6 +88,14 @@ export class DocumentSettings extends FormWidget {
 		}
 	}
 
+	get allowPreviewUpload(): boolean {
+		return this.target?.dataset.allowPreviewUpload === "true";
+	}
+
+	get hasUploadedPreview(): boolean {
+		return this.target?.dataset.hasUploadedPreview === "true";
+	}
+
 	get url() {
 		return this.target?.dataset.url || null;
 	}
@@ -118,6 +127,7 @@ export class DocumentSettings extends FormWidget {
 		const fields: Record<string, string[]> = {
 			visibility: [target.dataset.url ? "public" : "private"],
 			"public-settings-present": ["true"],
+			"public-slug": [settings.slug || ""],
 			"public-title": [settings.title || ""],
 			"public-description": [settings.description || ""],
 			"directory-category": [settings.directory_category || ""],
@@ -133,7 +143,8 @@ export class DocumentSettings extends FormWidget {
 		if (resolveShowInDirectory(settings)) {
 			fields["show-in-directory"] = ["true"];
 		}
-		if (images.length > 0) {
+		const allowUpload = target.dataset.allowPreviewUpload === "true";
+		if (images.length > 0 || allowUpload) {
 			const selected = settings.preview_image_asset || "";
 			if (selected === "" || images.some((img) => img.name === selected)) {
 				fields["preview-image-asset"] = [selected];
@@ -456,7 +467,7 @@ export class DocumentSettings extends FormWidget {
 		discoveryBody.append(homepageOption, searchOption);
 		discoveryCard.append(discoveryFieldset);
 
-		// Section 2: Title, description & social sharing preview
+		// Section 2: Custom URL, title, description & social sharing preview
 		const previewCard = document.createElement("div");
 		previewCard.dataset.role = "preview-section";
 		previewCard.className =
@@ -465,10 +476,59 @@ export class DocumentSettings extends FormWidget {
 		const previewFieldset = document.createElement("fieldset");
 		const previewLegend = document.createElement("legend");
 		previewLegend.className = "mb-3 text-sm font-semibold text-base-dark";
-		previewLegend.textContent = "Sharing and listing preview";
+		previewLegend.textContent = "Link and sharing preview";
 		const previewBody = document.createElement("div");
 		previewBody.className = "flex flex-col gap-3";
 		previewFieldset.append(previewLegend, previewBody);
+
+		const slugField = document.createElement("div");
+		slugField.dataset.role = "public-slug-field";
+		slugField.className = "flex flex-col gap-1.5";
+		const slugInputId = `${instanceId}-public-slug`;
+		const slugHintId = `${instanceId}-public-slug-hint`;
+		const slugLabel = document.createElement("label");
+		slugLabel.htmlFor = slugInputId;
+		slugLabel.className = "text-sm font-semibold text-base-dark";
+		slugLabel.textContent = "Custom public URL (optional)";
+		const slugGroup = document.createElement("div");
+		slugGroup.className =
+			"flex items-stretch overflow-hidden rounded-md border border-base-light/70 bg-surface focus-within:border-kind-default focus-within:ring-1 focus-within:ring-kind-default";
+		slugGroup.dataset.kind = this.kind;
+		const slugPrefix = document.createElement("span");
+		slugPrefix.className =
+			"inline-flex shrink-0 select-none items-center border-r border-base-light/70 bg-base-bg px-3 text-sm text-base-medium";
+		slugPrefix.textContent = "/public/";
+		const slugInput = document.createElement("input");
+		slugInput.id = slugInputId;
+		slugInput.name = "public-slug";
+		slugInput.type = "text";
+		slugInput.maxLength = 64;
+		slugInput.autocapitalize = "none";
+		slugInput.autocomplete = "off";
+		slugInput.spellcheck = false;
+		slugInput.placeholder = isFile
+			? "e.g. alternatives"
+			: "e.g. why-app-engine";
+		slugInput.value = settings.slug || "";
+		slugInput.setAttribute("aria-describedby", slugHintId);
+		slugInput.className =
+			"min-w-0 flex-1 bg-transparent px-3 py-1.5 text-sm text-base-dark placeholder:text-base-medium/70 focus:outline-none";
+		const onSlugBlur = () => {
+			slugInput.value = slugInput.value.trim().toLowerCase();
+		};
+		slugInput.addEventListener("blur", onSlugBlur);
+		this.destroyables.push({
+			destroy() {
+				slugInput.removeEventListener("blur", onSlugBlur);
+			},
+		});
+		slugGroup.append(slugPrefix, slugInput);
+		const slugHint = document.createElement("p");
+		slugHint.id = slugHintId;
+		slugHint.className = "text-xs leading-5 text-base-medium";
+		slugHint.textContent =
+			"Optional readable link under /public/. Use lowercase letters, numbers, and hyphens (3–64 characters). Leave blank to use the default link.";
+		slugField.append(slugLabel, slugGroup, slugHint);
 
 		const title = primitives.input({
 			label: "Public title (optional)",
@@ -493,7 +553,7 @@ export class DocumentSettings extends FormWidget {
 		const descriptionInput = description.querySelector("textarea");
 		if (descriptionInput) descriptionInput.maxLength = 300;
 
-		previewBody.append(title, description);
+		previewBody.append(slugField, title, description);
 		const previews = this.previewPickerElement;
 		if (previews) previewBody.append(previews);
 		previewCard.append(previewFieldset);
@@ -504,12 +564,13 @@ export class DocumentSettings extends FormWidget {
 
 	get previewPickerElement() {
 		const images = this.previewImages;
-		if (!images.length) return null;
+		const allowUpload = this.allowPreviewUpload;
+		if (!images.length && !allowUpload) return null;
 		const selected = this.publicSettings.preview_image_asset || "";
 		const fieldset = document.createElement("fieldset");
-		fieldset.className = "flex flex-col gap-2";
+		fieldset.className = "flex flex-col gap-3";
 		const legend = document.createElement("legend");
-		legend.className = "mb-2 font-semibold text-base-dark";
+		legend.className = "mb-2 text-sm font-semibold text-base-dark";
 		legend.textContent = "Sharing preview image";
 		fieldset.append(legend);
 
@@ -547,6 +608,116 @@ export class DocumentSettings extends FormWidget {
 			grid.append(choice);
 		}
 		fieldset.append(grid);
+
+		if (allowUpload) {
+			const uploadId = `doc-settings-upload-${++nextSettingsInstanceId}`;
+			const uploadHintId = `${uploadId}-hint`;
+			const uploadSection = document.createElement("div");
+			uploadSection.dataset.role = "preview-image-upload-section";
+			uploadSection.className =
+				"flex flex-col gap-2 rounded-md border border-dashed border-base-light/80 bg-base-bg/40 p-3";
+
+			const uploadLabel = document.createElement("label");
+			uploadLabel.htmlFor = uploadId;
+			uploadLabel.className = "text-xs font-semibold text-base-dark";
+			uploadLabel.textContent = "Upload custom preview image (optional)";
+
+			const uploadInput = document.createElement("input");
+			uploadInput.id = uploadId;
+			uploadInput.name = "preview-image-upload";
+			uploadInput.type = "file";
+			uploadInput.accept = "image/png,image/jpeg,image/gif,image/webp";
+			uploadInput.setAttribute("aria-describedby", uploadHintId);
+			uploadInput.className =
+				"block w-full text-xs text-base-medium file:mr-3 file:rounded-md file:border file:border-base-light/70 file:bg-surface file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-base-dark hover:file:bg-base-bg";
+
+			const uploadHint = document.createElement("p");
+			uploadHint.id = uploadHintId;
+			uploadHint.className = "text-xs leading-5 text-base-medium";
+			uploadHint.textContent =
+				"PNG, JPEG, GIF, or WebP up to 10 MB. Uploading selects it automatically when you save.";
+
+			const staging = document.createElement("div");
+			staging.dataset.role = "preview-upload-staging";
+			staging.hidden = true;
+			staging.className = "flex items-center gap-3 pt-1";
+
+			const stagingThumb = document.createElement("img");
+			stagingThumb.alt = "Selected preview image";
+			stagingThumb.className =
+				"h-12 w-20 shrink-0 rounded border border-base-light/60 object-cover";
+			const stagingName = document.createElement("span");
+			stagingName.dataset.role = "preview-upload-name";
+			stagingName.className = "min-w-0 flex-1 truncate text-xs text-base-dark";
+			const clearUpload = document.createElement("button");
+			clearUpload.type = "button";
+			clearUpload.dataset.role = "clear-preview-upload";
+			clearUpload.className =
+				"inline-flex min-h-8 shrink-0 items-center rounded-md border border-base-light/70 bg-surface px-2.5 py-1 text-xs font-semibold text-base-medium hover:bg-base-bg hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default";
+			clearUpload.dataset.kind = this.kind;
+			clearUpload.textContent = "Clear";
+			staging.append(stagingThumb, stagingName, clearUpload);
+
+			let removeWrapper: HTMLElement | null = null;
+			if (this.hasUploadedPreview) {
+				removeWrapper = primitives.checkbox({
+					label: "Remove uploaded preview image on save",
+					name: "remove-preview-image",
+					value: "true",
+					checked: false,
+					kind: this.kind,
+				});
+			}
+
+			let objectUrl: string | null = null;
+			const revokeUrl = () => {
+				if (objectUrl) {
+					URL.revokeObjectURL(objectUrl);
+					objectUrl = null;
+				}
+			};
+			const syncUploadPreview = () => {
+				revokeUrl();
+				const file = uploadInput.files?.[0] ?? null;
+				if (!file) {
+					staging.hidden = true;
+					stagingName.textContent = "";
+					stagingThumb.removeAttribute("src");
+					if (removeWrapper) removeWrapper.hidden = false;
+					return;
+				}
+				staging.hidden = false;
+				stagingName.textContent = file.name;
+				if (typeof URL.createObjectURL === "function") {
+					objectUrl = URL.createObjectURL(file);
+					stagingThumb.src = objectUrl;
+				}
+				if (removeWrapper) {
+					removeWrapper.hidden = true;
+					const cb = removeWrapper.querySelector<HTMLInputElement>("input");
+					if (cb) cb.checked = false;
+				}
+			};
+			const onClearUpload = () => {
+				uploadInput.value = "";
+				syncUploadPreview();
+				uploadInput.dispatchEvent(new Event("change", { bubbles: true }));
+			};
+			uploadInput.addEventListener("change", syncUploadPreview);
+			clearUpload.addEventListener("click", onClearUpload);
+			this.destroyables.push({
+				destroy() {
+					uploadInput.removeEventListener("change", syncUploadPreview);
+					clearUpload.removeEventListener("click", onClearUpload);
+					revokeUrl();
+				},
+			});
+
+			uploadSection.append(uploadLabel, uploadInput, staging, uploadHint);
+			if (removeWrapper) uploadSection.append(removeWrapper);
+			fieldset.append(uploadSection);
+		}
+
 		return fieldset;
 	}
 
@@ -580,6 +751,8 @@ export class DocumentSettings extends FormWidget {
 			for (const name of [
 				"publicSettings",
 				"previewImages",
+				"allowPreviewUpload",
+				"hasUploadedPreview",
 				"directoryCategories",
 				"siteIndexing",
 				"siteDirectory",

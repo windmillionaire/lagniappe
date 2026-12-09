@@ -695,6 +695,214 @@ def test_extract_public_toc_and_atom_feed_xml(monkeypatch):
     assert "<summary>Short summary</summary>" in xml
 
 
+def test_public_slug_claims_stale_recovery_release_and_snapshot_paths(monkeypatch):
+    from contextlib import nullcontext
+    from io import BytesIO
+    import json
+    from google.cloud import datastore
+    from PIL import Image
+    from lagniappe.core.definitions.asset import FileAsset, ImageAsset
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.mutations.executor import _release_deleted_public_slugs
+    from lagniappe.core.tools.database import public_slugs
+    from lagniappe.core.tools.database import core as database_core
+    from testing.utility.test_entities import TestEntities
+
+    store: dict[tuple[str, object], dict[str, object]] = {}
+
+    class FakeEntity(dict):
+        def __init__(self, key, exclude_from_indexes=()):
+            super().__init__()
+            self.key = key
+            self.exclude_from_indexes = set(exclude_from_indexes)
+
+    class FakeDatastore:
+        def key(self, kind, ident):
+            return datastore.Key(kind, ident, project="test-project")
+
+        def entity(self, key, exclude_from_indexes=()):
+            return FakeEntity(key, exclude_from_indexes=exclude_from_indexes)
+
+        def transaction(self):
+            return nullcontext()
+
+        def get(self, key):
+            return store.get((key.kind, key.id_or_name))
+
+        def put(self, entity):
+            store[(entity.key.kind, entity.key.id_or_name)] = entity
+
+        def delete(self, key):
+            store.pop((key.kind, key.id_or_name), None)
+
+    fake_ds = FakeDatastore()
+    monkeypatch.setattr(public_slugs, "DATA", SimpleNamespace(datastore=fake_ds))
+    monkeypatch.setattr(database_core, "DATA", SimpleNamespace(datastore=fake_ds))
+
+    page_a_key = fake_ds.key("instances", 10)
+    page_b_key = fake_ds.key("instances", 20)
+    owner_a_row = fake_ds.entity(page_a_key)
+    owner_a_row["active"] = True
+    owner_a_row["public_settings"] = json.dumps({"slug": "why-app-engine"})
+    fake_ds.put(owner_a_row)
+
+    # Initial claim succeeds and re-claiming by same owner is idempotent.
+    public_slugs.claim_slug(
+        "why-app-engine",
+        entity_key=page_a_key,
+        entity_kind="page",
+        public_id="puba",
+    )
+    public_slugs.claim_slug(
+        "why-app-engine",
+        entity_key=page_a_key,
+        entity_kind="page",
+        public_id="puba",
+    )
+    assert public_slugs.get_claim("why-app-engine")["entity_key"] == page_a_key
+
+    # Conflicting live owner raises PublicSlugConflictError.
+    with pytest.raises(public_slugs.PublicSlugConflictError):
+        public_slugs.claim_slug(
+            "why-app-engine",
+            entity_key=page_b_key,
+            entity_kind="page",
+            public_id="pubb",
+        )
+
+    # Wrong owner cannot release another entity's claim.
+    public_slugs.release_slug("why-app-engine", entity_key=page_b_key)
+    assert public_slugs.get_claim("why-app-engine") is not None
+
+    # Stale claim (owner cleared slug or deleted) can be reclaimed cleanly.
+    owner_a_row["public_settings"] = json.dumps({"slug": None})
+    public_slugs.claim_slug(
+        "why-app-engine",
+        entity_key=page_b_key,
+        entity_kind="page",
+        public_id="pubb",
+    )
+    assert public_slugs.get_claim("why-app-engine")["entity_key"] == page_b_key
+
+    # Deleting an entity with a slug releases its claim via _release_deleted_public_slugs.
+    deleted_page = SimpleNamespace(
+        entity_kind="page",
+        key=page_b_key,
+        db={"public_settings": json.dumps({"slug": "why-app-engine"})},
+    )
+    _release_deleted_public_slugs([deleted_page])
+    assert public_slugs.get_claim("why-app-engine") is None
+
+    # prepare_file_preview_upload strips EXIF, resizes >1600px, keeps alpha PNG / opaque JPEG, rejects invalid.
+    opaque = Image.new("RGB", (2000, 1000), color=(20, 80, 140))
+    opaque_buf = BytesIO()
+    opaque.save(opaque_buf, format="JPEG")
+    prepared_jpg = public_pages.prepare_file_preview_upload(BytesIO(opaque_buf.getvalue()))
+    assert prepared_jpg.content_type == "image/jpeg"
+    with Image.open(prepared_jpg) as out_jpg:
+        assert max(out_jpg.size) == 1600
+
+    alpha = Image.new("RGBA", (320, 200), color=(10, 20, 30, 128))
+    alpha_buf = BytesIO()
+    alpha.save(alpha_buf, format="PNG")
+    prepared_png = public_pages.prepare_file_preview_upload(BytesIO(alpha_buf.getvalue()))
+    assert prepared_png.content_type == "image/png"
+
+    with pytest.raises(Exception, match="PNG, JPEG, GIF, or WebP"):
+        public_pages.prepare_file_preview_upload(BytesIO(b"<svg><script>alert(1)</script></svg>"))
+    with pytest.raises(Exception, match="empty"):
+        public_pages.prepare_file_preview_upload(BytesIO(b""))
+
+    # file_preview_images & resolve_file_preview_image cover custom upload, doc images, sibling image, and IDOR guard.
+    TestEntities.initialize(Entities)
+    owner_page = TestEntities.get("PAGE", {"name": "Owner Page"})
+    owner_page._key = fake_ds.key("instances", 501)
+    owner_page.db["active"] = True
+    other_page = TestEntities.get("PAGE", {"name": "Other Page"})
+    other_page._key = fake_ds.key("instances", 502)
+    other_page.db["active"] = True
+
+    doc_img = ImageAsset({"path": "doc_1.png", "visibility": "private", "fingerprint": "fpdoc"}, name="image_1", entity=owner_page)
+    owner_page.test_spec["assets"] = {"image_1": doc_img}
+    monkeypatch.setattr(
+        public_pages,
+        "document_images",
+        lambda p: [
+            public_pages.DocumentImage(
+                name="image_1",
+                url="/assets/owner/image_1.png",
+                alt="Hero diagram",
+                content_type="image/png",
+                fingerprint="fpdoc",
+                extension="png",
+            )
+        ] if p is owner_page else [],
+    )
+    monkeypatch.setattr(public_pages, "document_image_names", lambda p: frozenset({"image_1"}) if p is owner_page else frozenset())
+
+    sibling = TestEntities.get("FILE", {"name": "Cover Photo"})
+    sibling._key = fake_ds.key("files", 601)
+    sibling.db["active"] = True
+    sibling.mimetype = "image/png"
+    sibling.filename = "cover.png"
+    sibling.db["page"] = owner_page.key
+    sibling.properties.page._value = owner_page
+    sibling_asset = FileAsset({"path": "files/cover.png", "visibility": "private", "fingerprint": "fpsib"}, name="file", entity=sibling)
+    sibling.test_spec["assets"] = {"file": sibling_asset}
+
+    foreign_sibling = TestEntities.get("FILE", {"name": "Other Cover"})
+    foreign_sibling._key = fake_ds.key("files", 602)
+    foreign_sibling.db["active"] = True
+    foreign_sibling.mimetype = "image/png"
+    foreign_sibling.filename = "other.png"
+    foreign_sibling.db["page"] = other_page.key
+    foreign_sibling.properties.page._value = other_page
+    foreign_sibling.test_spec["assets"] = {
+        "file": FileAsset({"path": "files/other.png", "visibility": "private"}, name="file", entity=foreign_sibling)
+    }
+
+    artifact = TestEntities.get("FILE", {"name": "Interactive Tool"})
+    artifact._key = fake_ds.key("files", 600)
+    artifact.db["active"] = True
+    artifact.mimetype = "text/html"
+    artifact.filename = "tool.html"
+    artifact.db["page"] = owner_page.key
+    artifact.properties.page._value = owner_page
+    custom_asset = ImageAsset({"path": "files/custom_preview.jpg", "visibility": "private", "fingerprint": "fpcust"}, name="public_preview", entity=artifact)
+    artifact.test_spec["assets"] = {"public_preview": custom_asset}
+    owner_page.properties.files._value = [artifact, sibling]
+
+    choices = public_pages.file_preview_images(artifact)
+    assert [c["name"] for c in choices] == [
+        "file:public_preview",
+        "page_doc:image_1",
+        f"page_file:{sibling.urlsafe_key}",
+    ]
+
+    artifact.public_settings = {"preview_image_asset": "file:public_preview"}
+    assert public_pages.resolve_file_preview_image(artifact).fingerprint == "fpcust"
+
+    artifact.public_settings = {"preview_image_asset": "page_doc:image_1"}
+    assert public_pages.resolve_file_preview_image(artifact).fingerprint == "fpdoc"
+
+    monkeypatch.setattr(
+        Entities,
+        "fetch_one",
+        lambda key, **_kw: sibling if key == sibling.urlsafe_key else (foreign_sibling if key == foreign_sibling.urlsafe_key else None),
+    )
+    artifact.public_settings = {"preview_image_asset": f"page_file:{sibling.urlsafe_key}"}
+    assert public_pages.resolve_file_preview_image(artifact).fingerprint == "fpsib"
+
+    # IDOR guard: sibling from another page is rejected.
+    artifact.public_settings = {"preview_image_asset": f"page_file:{foreign_sibling.urlsafe_key}"}
+    assert public_pages.resolve_file_preview_image(artifact) is None
+
+    # Restricted owner page fails closed for doc & sibling images.
+    owner_page.db["restricted_to"] = ["admin"]
+    artifact.public_settings = {"preview_image_asset": "page_doc:image_1"}
+    assert public_pages.resolve_file_preview_image(artifact) is None
+
+
 def test_discoverable_page_urls_use_cached_directory_snapshot(monkeypatch):
     monkeypatch.setattr(
         public_pages,

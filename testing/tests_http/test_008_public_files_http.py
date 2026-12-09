@@ -78,6 +78,7 @@ def _wire_page_and_file(
 
     monkeypatch.setattr(type(page), "allowed", page_allowed)
     page.properties.categories._value = []
+    page.properties.files._value = []
 
     task = None
     if via_task:
@@ -471,6 +472,11 @@ def test_file_and_page_views_lazy_load_publishing_settings_on_demand(
         public_page_service,
         "runtime_settings",
         lambda **_kw: {"PUBLIC_PAGE_INDEXING": True},
+    )
+    monkeypatch.setattr(
+        public_page_service,
+        "document_images",
+        lambda _p: [],
     )
     with flask_app.test_request_context("/files/file-key/visibility"):
         login_user(actor)
@@ -1030,6 +1036,10 @@ def test_public_home_intro_links_atom_feed_and_public_page_toc(
     assert content.select_one("h3#details") is not None
     assert content.select_one("h2#details-2") is not None
     assert "Hidden Heading" not in desktop_toc.get_text()
+    top_link = desktop_toc.select_one('a[data-role="public-toc-top"]')
+    assert top_link is not None
+    assert top_link.get("href") == "#main"
+    assert mobile_toc.select_one('a[data-role="public-toc-top"]') is None
 
     footer = long_soup.select_one('footer[data-role="public-footer"]')
     assert footer is not None
@@ -1134,3 +1144,417 @@ def test_site_settings_public_pages_route_persists_split_settings_and_validates_
     assert valid_resp.json["public_pages"] == expected
     assert saved == [expected]
     assert invalidations == [True]
+
+
+def test_public_slugs_serve_redirect_claim_preserve_private_and_release(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+):
+    from bs4 import BeautifulSoup
+    from lagniappe.core.tools.database import public_slugs
+    from lagniappe.core.tools.files.html import sanitize_public_document_html
+
+    page, _task, file, _asset = _wire_page_and_file(
+        monkeypatch,
+        mimetype=ARTIFACT_MIMETYPE,
+        filename="alternatives.html",
+        content=b"<h1>Alternatives</h1>",
+    )
+    page.db["active"] = True
+    page.db["public_id"] = "pgslug1"
+    file.db["active"] = True
+    file.db["public_id"] = "flslug1"
+    actor = _make_actor(is_admin=True, can_publish=True)
+    monkeypatch.setattr(web_auth, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(file_routes, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(page_routes, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(file_routes, "abort_public_user_action", lambda: None)
+    monkeypatch.setattr(Entities, "save", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        public_page_service,
+        "runtime_settings",
+        lambda **_kwargs: {
+            "PUBLIC_DIRECTORY_ENABLED": True,
+            "PUBLIC_PAGE_INDEXING": True,
+        },
+    )
+    monkeypatch.setattr(public_page_service, "document_images", lambda _p: [])
+    monkeypatch.setattr(
+        public_page_service,
+        "public_document_html",
+        lambda *_args, **_kwargs: (
+            sanitize_public_document_html("<p>Slugged article</p>", [], heading_anchors=True),
+            [],
+        ),
+    )
+
+    claims: dict[str, dict[str, object]] = {}
+
+    def fake_claim(slug, *, entity_key, entity_kind, public_id=None):
+        existing = claims.get(slug)
+        if existing and existing["entity_key"] != entity_key:
+            raise public_slugs.PublicSlugConflictError("That public URL slug is already in use.")
+        claims[slug] = {
+            "entity_key": entity_key,
+            "entity_kind": entity_kind,
+            "public_id": public_id or "",
+        }
+
+    def fake_release(slug, *, entity_key):
+        existing = claims.get(slug)
+        if existing and existing["entity_key"] == entity_key:
+            claims.pop(slug, None)
+
+    monkeypatch.setattr(public_slugs, "claim_slug", fake_claim)
+    monkeypatch.setattr(public_slugs, "release_slug", fake_release)
+    monkeypatch.setattr(public_slugs, "get_claim", lambda slug: claims.get(slug))
+
+    with http_client.session_transaction() as sess, flask_app.test_request_context("/"):
+        csrf_token = generate_csrf()
+        from flask import session as req_session
+
+        sess["csrf_token"] = req_session["csrf_token"]
+    csrf_headers = {"X-CSRFToken": csrf_token}
+
+    # 1. Publish Page with custom slug.
+    monkeypatch.setattr(web_auth, "_load_request_context", lambda *_a, **_k: (actor, page))
+    resp_page = http_client.put(
+        "/pages/page-key/visibility",
+        data={
+            "visibility": "public",
+            "public-settings-present": "true",
+            "allow-indexing": "true",
+            "show-in-directory": "true",
+            "public-slug": "Why-App-Engine",
+            "public-title": "Why App Engine?",
+        },
+        headers=csrf_headers,
+    )
+    assert resp_page.status_code == 200
+    assert page.public_settings["slug"] == "why-app-engine"
+    assert 'data-url="/public/why-app-engine"' in resp_page.get_data(as_text=True)
+    assert claims["why-app-engine"]["entity_kind"] == "page"
+
+    # 2. Reserved slug rejected with 422.
+    bad_slug = http_client.put(
+        "/pages/page-key/visibility",
+        data={
+            "visibility": "public",
+            "public-settings-present": "true",
+            "public-slug": "feed",
+        },
+        headers=csrf_headers,
+    )
+    assert bad_slug.status_code == 422
+    assert "reserved" in bad_slug.get_data(as_text=True).lower()
+
+    # 3. File cannot steal Page's slug (422), then claims its own slug.
+    monkeypatch.setattr(web_auth, "_load_request_context", lambda *_a, **_k: (actor, file))
+    conflict_file = http_client.put(
+        "/files/file-key/visibility",
+        data={
+            "visibility": "public",
+            "public-settings-present": "true",
+            "public-slug": "why-app-engine",
+        },
+        headers=csrf_headers,
+    )
+    assert conflict_file.status_code == 422
+    assert "already in use" in conflict_file.get_data(as_text=True).lower()
+
+    resp_file = http_client.put(
+        "/files/file-key/visibility",
+        data={
+            "visibility": "public",
+            "public-settings-present": "true",
+            "allow-indexing": "true",
+            "show-in-directory": "true",
+            "public-slug": "alternatives",
+            "public-title": "Lagniappe Alternatives",
+        },
+        headers=csrf_headers,
+    )
+    assert resp_file.status_code == 200
+    assert file.public_settings["slug"] == "alternatives"
+    assert 'data-url="/public/alternatives"' in resp_file.get_data(as_text=True)
+
+    # 4. Serving /public/<slug> and 302 redirects from default public ID URLs.
+    monkeypatch.setattr(database_get, "public_pages", lambda pid: [page] if pid == "pgslug1" else [])
+    monkeypatch.setattr(database_get, "public_files", lambda pid: [file] if pid == "flslug1" else [])
+    monkeypatch.setattr(Entities, "fetch", lambda *items, **_kw: list(items))
+    monkeypatch.setattr(
+        Entities,
+        "fetch_one",
+        lambda key, **_kw: page if key == page.key else (file if key == file.key else None),
+    )
+
+    page_redirect = http_client.get("/pages/public/pgslug1")
+    assert page_redirect.status_code == 302
+    assert page_redirect.headers["Location"] == "/public/why-app-engine"
+
+    slug_page_resp = http_client.get("/public/why-app-engine")
+    assert slug_page_resp.status_code == 200
+    page_soup = BeautifulSoup(slug_page_resp.get_data(as_text=True), "html.parser")
+    canonical = page_soup.select_one('link[rel="canonical"]')
+    assert canonical is not None and canonical.get("href", "").endswith("/public/why-app-engine")
+
+    file_redirect = http_client.get("/files/public/flslug1")
+    assert file_redirect.status_code == 302
+    assert file_redirect.headers["Location"] == "/public/alternatives"
+
+    slug_file_resp = http_client.get("/public/alternatives")
+    assert slug_file_resp.status_code == 200
+    file_soup = BeautifulSoup(slug_file_resp.get_data(as_text=True), "html.parser")
+    file_canonical = file_soup.select_one('link[rel="canonical"]')
+    assert file_canonical is not None and file_canonical.get("href", "").endswith("/public/alternatives")
+
+    # 5. Toggling Page private preserves slug reservation while returning 404 on both routes.
+    monkeypatch.setattr(web_auth, "_load_request_context", lambda *_a, **_k: (actor, page))
+    private_resp = http_client.put(
+        "/pages/page-key/visibility",
+        data={
+            "visibility": "private",
+            "public-settings-present": "true",
+            "public-slug": "why-app-engine",
+        },
+        headers=csrf_headers,
+    )
+    assert private_resp.status_code == 200
+    assert page.is_public is False
+    assert page.public_settings["slug"] == "why-app-engine"
+    assert "why-app-engine" in claims
+    assert http_client.get("/public/why-app-engine").status_code == 404
+    assert http_client.get("/pages/public/pgslug1").status_code == 404
+
+    # 6. Clearing slug releases the claim.
+    clear_resp = http_client.put(
+        "/pages/page-key/visibility",
+        data={
+            "visibility": "private",
+            "public-settings-present": "true",
+            "public-slug": "",
+        },
+        headers=csrf_headers,
+    )
+    assert clear_resp.status_code == 200
+    assert page.public_settings["slug"] is None
+    assert "why-app-engine" not in claims
+
+    # 7. Restricted owner page fails closed for /public/<file_slug> and /files/public/<id>.
+    page.db["restricted_to"] = ["admin"]
+    assert http_client.get("/public/alternatives").status_code == 404
+    assert http_client.get("/files/public/flslug1").status_code == 404
+
+
+def test_public_file_preview_image_picker_upload_serving_and_fail_closed(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+):
+    from io import BytesIO
+    import json
+    from bs4 import BeautifulSoup
+    from PIL import Image
+    from lagniappe.core.definitions.asset import ImageAsset
+    from lagniappe.core.mixins.assets import AssetMixin
+
+    page, _task, file, main_asset = _wire_page_and_file(
+        monkeypatch,
+        mimetype=ARTIFACT_MIMETYPE,
+        filename="explorer.html",
+        content=b"<h1>Explorer</h1>",
+    )
+    page.db["active"] = True
+    page.db["public"] = False  # Owning page is PRIVATE!
+    file.db["active"] = True
+    file.db["public"] = True
+    file.db["public_id"] = "artprev1"
+
+    # Exercise real AssetMixin storage for page/file preview assets while keeping main_asset mocked.
+    monkeypatch.setattr(type(page), "assets", AssetMixin.assets)
+    monkeypatch.setattr(type(page), "get_asset", AssetMixin.get_asset)
+    monkeypatch.setattr(type(file), "assets", AssetMixin.assets)
+    monkeypatch.setattr(
+        type(file),
+        "get_asset",
+        lambda self, name: main_asset if name == "file" else AssetMixin.get_asset(self, name),
+    )
+
+    # Build real PNG bytes for owning page doc image and custom upload.
+    doc_png = BytesIO()
+    Image.new("RGBA", (120, 80), color=(40, 120, 200, 255)).save(doc_png, format="PNG")
+    doc_png_bytes = doc_png.getvalue()
+
+    upload_jpg = BytesIO()
+    Image.new("RGB", (200, 120), color=(200, 60, 40)).save(upload_jpg, format="JPEG")
+    upload_jpg_bytes = upload_jpg.getvalue()
+
+    stored_blobs: dict[str, bytes] = {}
+    deleted_blobs: list[tuple[str, str]] = []
+
+    def fake_save_file(content, path, content_type, visibility):
+        content.seek(0)
+        data = content.read()
+        stored_blobs[path] = data
+        return SimpleNamespace(size=len(data), generation="1")
+
+    def fake_download_file(path, visibility, **_kwargs):
+        return stored_blobs.get(path)
+
+    def fake_delete_file(path, visibility):
+        stored_blobs.pop(path, None)
+        deleted_blobs.append((path, visibility))
+
+    monkeypatch.setattr(database_assets, "save_file", fake_save_file)
+    monkeypatch.setattr(database_assets, "download_file", fake_download_file)
+    monkeypatch.setattr(database_assets, "delete_file", fake_delete_file)
+
+    doc_asset = ImageAsset(
+        {"path": "page_image_1.png", "visibility": "private", "fingerprint": "docfp12345678", "size": len(doc_png_bytes)},
+        name="image_1",
+        entity=page,
+    )
+    stored_blobs["page_image_1.png"] = doc_png_bytes
+    page.assets["image_1"] = doc_asset.definition
+    page.db["assets"] = json.dumps(page.assets)
+    monkeypatch.setattr(
+        public_page_service,
+        "document_images",
+        lambda p: [
+            public_page_service.DocumentImage(
+                name="image_1",
+                url="/assets/page/image_1.png",
+                alt="Chart preview",
+                content_type="image/png",
+                fingerprint="docfp12345678",
+                extension="png",
+            )
+        ] if p is page else [],
+    )
+    monkeypatch.setattr(
+        public_page_service,
+        "document_image_names",
+        lambda p: frozenset({"image_1"}) if p is page else frozenset(),
+    )
+
+    actor = _make_actor(is_admin=True, can_publish=True)
+    actor.authorization_fingerprint = "fp-admin"
+    monkeypatch.setattr(web_auth, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(file_routes, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(file_routes, "abort_public_user_action", lambda: None)
+    monkeypatch.setattr(web_auth, "_load_request_context", lambda *_a, **_k: (actor, file))
+    monkeypatch.setattr(file_routes.site_database, "key", lambda name: _make_key("site", 1))
+    monkeypatch.setattr(Entities, "save", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        public_page_service,
+        "runtime_settings",
+        lambda **_kwargs: {
+            "PUBLIC_DIRECTORY_ENABLED": True,
+            "PUBLIC_PAGE_INDEXING": True,
+        },
+    )
+    monkeypatch.setattr(database_get, "public_files", lambda pid: [file] if pid == "artprev1" else [])
+    monkeypatch.setattr(Entities, "fetch", lambda *items, **_kw: list(items))
+
+    with http_client.session_transaction() as sess, flask_app.test_request_context("/"):
+        csrf_token = generate_csrf()
+        from flask import session as req_session
+
+        sess["csrf_token"] = req_session["csrf_token"]
+    csrf_headers = {"X-CSRFToken": csrf_token}
+
+    # 1. GET /files/<key>/visibility exposes upload flag and owning page's image option.
+    settings_resp = http_client.get("/files/file-key/visibility")
+    assert settings_resp.status_code == 200
+    settings_html = settings_resp.get_data(as_text=True)
+    assert 'data-allow-preview-upload="true"' in settings_html
+    assert "page_doc:image_1" in settings_html
+
+    # 2. Pick owning page document image (works even though owning page is PRIVATE, no leakage).
+    pick_resp = http_client.put(
+        "/files/file-key/visibility",
+        data={
+            "visibility": "public",
+            "public-settings-present": "true",
+            "preview-image-asset": "page_doc:image_1",
+        },
+        headers=csrf_headers,
+    )
+    assert pick_resp.status_code == 200
+    assert file.public_settings["preview_image_asset"] == "page_doc:image_1"
+
+    public_view = http_client.get("/files/public/artprev1")
+    assert public_view.status_code == 200
+    soup = BeautifulSoup(public_view.get_data(as_text=True), "html.parser")
+    og_img = soup.select_one('meta[property="og:image"]')
+    tw_card = soup.select_one('meta[name="twitter:card"]')
+    assert og_img is not None and "/files/public/artprev1/preview?v=docfp1234567" in og_img.get("content", "")
+    assert tw_card is not None and tw_card.get("content") == "summary_large_image"
+    assert "Secret Owner Page" not in public_view.get_data(as_text=True)
+
+    preview_resp = http_client.get("/files/public/artprev1/preview")
+    assert preview_resp.status_code == 200
+    assert preview_resp.mimetype == "image/png"
+    assert preview_resp.data == doc_png_bytes
+
+    head_preview = http_client.head("/files/public/artprev1/preview")
+    assert head_preview.status_code == 200
+    assert head_preview.headers["Content-Length"] == str(len(doc_png_bytes))
+
+    # 3. Invalid custom upload (SVG) is rejected with 422.
+    bad_upload = http_client.put(
+        "/files/file-key/visibility",
+        data={
+            "visibility": "public",
+            "public-settings-present": "true",
+            "preview-image-upload": (BytesIO(b"<svg></svg>"), "bad.svg", "image/svg+xml"),
+        },
+        content_type="multipart/form-data",
+        headers=csrf_headers,
+    )
+    assert bad_upload.status_code == 422
+    assert "PNG, JPEG, GIF, or WebP" in bad_upload.get_data(as_text=True)
+
+    # 4. Valid custom preview upload saves asset, selects file:public_preview, and serves via /preview.
+    upload_resp = http_client.put(
+        "/files/file-key/visibility",
+        data={
+            "visibility": "public",
+            "public-settings-present": "true",
+            "preview-image-upload": (BytesIO(upload_jpg_bytes), "cover.jpg", "image/jpeg"),
+        },
+        content_type="multipart/form-data",
+        headers=csrf_headers,
+    )
+    assert upload_resp.status_code == 200
+    assert file.public_settings["preview_image_asset"] == "file:public_preview"
+    assert 'data-has-uploaded-preview="true"' in upload_resp.get_data(as_text=True)
+
+    custom_preview = http_client.get("/files/public/artprev1/preview")
+    assert custom_preview.status_code == 200
+    assert custom_preview.mimetype == "image/jpeg"
+    assert len(custom_preview.data) > 0
+
+    # 5. Fails closed when file becomes private or owning page becomes restricted.
+    file.db["public"] = False
+    assert http_client.get("/files/public/artprev1/preview").status_code == 404
+    file.db["public"] = True
+    page.db["restricted_to"] = ["admin"]
+    assert http_client.get("/files/public/artprev1/preview").status_code == 404
+    page.db.pop("restricted_to", None)
+
+    # 6. Removing uploaded preview cleans up blob and clears preview_image_asset.
+    remove_resp = http_client.put(
+        "/files/file-key/visibility",
+        data={
+            "visibility": "public",
+            "public-settings-present": "true",
+            "preview-image-asset": "file:public_preview",
+            "remove-preview-image": "true",
+        },
+        headers=csrf_headers,
+    )
+    assert remove_resp.status_code == 200
+    assert file.public_settings["preview_image_asset"] is None
+    assert "public_preview" not in file.assets
+    assert len(deleted_blobs) == 1
+    assert http_client.get("/files/public/artprev1/preview").status_code == 404

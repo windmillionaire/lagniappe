@@ -13,10 +13,12 @@
         data-close="preview:{{ default_preview_widget }}"
         data-visible="false"
         data-controls="true"
-        {% if file.is_public %}data-url="{{ url_for('files.public', public_id=file.public_id) }}"{% endif %}
+        {% if file.is_public %}data-url="{{ url_for('home.public_slug', slug=file.public_settings.slug) if file.public_settings.slug else url_for('files.public', public_id=file.public_id) }}"{% endif %}
         {% if public_context is not none %}
           data-public-settings='{{ public_context.settings|tojson }}'
           data-preview-images='{{ public_context.images|tojson }}'
+          data-allow-preview-upload="{{ public_context.allow_preview_upload|yesno }}"
+          data-has-uploaded-preview="{{ public_context.has_uploaded_preview|yesno }}"
           data-directory-categories='{{ public_context.directory_categories|tojson }}'
           data-site-indexing="{{ public_context.site_indexing|yesno }}"
           data-site-directory="{{ public_context.site_directory|yesno }}"

@@ -342,3 +342,62 @@ test("test_public_page_lazy_boots_toc_and_tracks_active_heading", async (t) => {
 	teardown();
 	assert.equal(disconnected, true);
 });
+
+test("test_document_settings_renders_slug_input_and_file_preview_upload", async (t) => {
+	createBrowser(t, {
+		url: "https://lagniappe.test/files/file-1",
+		html: `
+			<form data-widget="DocumentSettings"
+			      data-entity-label="file"
+			      data-directory-default-label="Public Files"
+			      data-url="/public/alternatives"
+			      data-public-settings='{"allow_indexing":true,"show_in_directory":true,"slug":"alternatives","preview_image_asset":"file:public_preview"}'
+			      data-preview-images='[{"name":"file:public_preview","url":"/assets/file-1/public_preview.jpg","alt":"Uploaded preview"}]'
+			      data-allow-preview-upload="true"
+			      data-has-uploaded-preview="true"
+			      data-directory-categories='[]'
+			      data-site-directory="true"
+			      data-site-indexing="true"
+			      data-site-image="/images/logo-512x512.png">
+				<button type="submit"></button>
+			</form>
+		`,
+	});
+	stubBrowserGlobals(t);
+
+	const { DocumentSettings } = await import(
+		"../../src/script/widgets/documentSettings.ts"
+	);
+	const form = document.querySelector("form[data-widget='DocumentSettings']");
+	const widget = new DocumentSettings({ target: form, kind: "file" });
+	const [status, visibility, discovery] = widget.html;
+	form.prepend(status, visibility, discovery);
+
+	// Slug input renders with /public/ prefix, current value, and normalizes on blur.
+	const slugInput = discovery.querySelector("input[name='public-slug']");
+	assert.ok(slugInput);
+	assert.equal(slugInput.value, "alternatives");
+	slugInput.value = "  My-Tool  ";
+	slugInput.dispatchEvent(new Event("blur"));
+	assert.equal(slugInput.value, "my-tool");
+
+	// extractRemoteFields includes public-slug and preview-image-asset.
+	const remote = widget.extractRemoteFields(form);
+	assert.deepEqual(remote["public-slug"], ["alternatives"]);
+	assert.deepEqual(remote["preview-image-asset"], ["file:public_preview"]);
+
+	// Upload section and remove checkbox appear for non-image files with uploaded preview.
+	const uploadSection = discovery.querySelector(
+		"[data-role='preview-image-upload-section']",
+	);
+	assert.ok(uploadSection);
+	const uploadInput = uploadSection.querySelector(
+		"input[type='file'][name='preview-image-upload']",
+	);
+	const removeBox = uploadSection.querySelector(
+		"input[type='checkbox'][name='remove-preview-image']",
+	);
+	assert.ok(uploadInput);
+	assert.ok(removeBox);
+	widget.destroy();
+});

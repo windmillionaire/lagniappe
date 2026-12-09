@@ -127,6 +127,52 @@ def prepare_durable_writes(plan: MutationPlan) -> list[PreparedWrite]:
     return cast("list[PreparedWrite]", writes)
 
 
+def _release_deleted_public_slugs(entities: Iterable[Entity]) -> None:
+    """Release claimed /public/<slug> records owned by deleted pages or files."""
+    import json
+
+    from ..properties.page_public import normalize_public_slug
+    from ..tools.database import public_slugs
+
+    for entity in entities:
+        if getattr(entity, "entity_kind", None) not in {"page", "file"}:
+            continue
+        entity_key = getattr(entity, "key", None)
+        if entity_key is None:
+            continue
+        raw = getattr(entity, "db", {}).get("public_settings")
+        if not raw:
+            continue
+        if isinstance(raw, str):
+            try:
+                parsed = json.loads(raw)
+            except ValueError:
+                continue
+        elif isinstance(raw, dict):
+            parsed = raw
+        else:
+            continue
+        raw_slug = parsed.get("slug") if isinstance(parsed, dict) else None
+        if not raw_slug:
+            continue
+        try:
+            slug = normalize_public_slug(raw_slug)
+        except Exception:
+            continue
+        if not slug:
+            continue
+        try:
+            public_slugs.release_slug(slug, entity_key=entity_key)
+        except Exception as error:
+            capture(
+                error,
+                context={
+                    "operation": "public-slug-delete-release",
+                    "slug": slug,
+                },
+            )
+
+
 def execute_post_commit(
     plan: MutationPlan,
 ) -> tuple[list[MutationEffectType], list[str]]:
@@ -172,6 +218,7 @@ def execute_post_commit(
     ]
     if deleted:
         cache.delete(deleted)
+        _release_deleted_public_slugs(deleted)
         complete(MutationEffectType.CACHE_DELETE)
 
     for effect in post_commit:

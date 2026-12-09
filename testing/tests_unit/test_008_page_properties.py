@@ -184,7 +184,7 @@ def test_page_public_settings_normalize_and_invalidate_discovery():
     page = TestEntities.get("PAGE", {"name": "Metadata", "hash": "metadata-page"})
 
     assert page.public_settings == {
-        "version": 3,
+        "version": 4,
         "allow_indexing": True,
         "show_in_directory": True,
         "title": None,
@@ -193,6 +193,7 @@ def test_page_public_settings_normalize_and_invalidate_discovery():
         "directory_category": None,
         "directory_order": None,
         "published_at": None,
+        "slug": None,
     }
 
     # Legacy payloads without show_in_directory inherit allow_indexing safely.
@@ -257,6 +258,22 @@ def test_page_public_settings_normalize_and_invalidate_discovery():
         ]
         == "2026-12-09T12:30:00Z"
     )
+    assert normalize_public_settings({"slug": "  Why-App-Engine  "})["slug"] == "why-app-engine"
+    assert normalize_public_settings({"slug": "   "})["slug"] is None
+    with pytest.raises(ValidationError, match="3 and 64"):
+        normalize_public_settings({"slug": "ab"})
+    with pytest.raises(ValidationError, match="lowercase letters"):
+        normalize_public_settings({"slug": "bad--slug"})
+    with pytest.raises(ValidationError, match="lowercase letters"):
+        normalize_public_settings({"slug": "bad.slug"})
+    with pytest.raises(ValidationError, match="reserved"):
+        normalize_public_settings({"slug": "feed"})
+    slug_page = TestEntities.get("PAGE", {"name": "Slug", "hash": "slug-page"})
+    slug_page.public_settings = {**slug_page.public_settings, "slug": "why-app-engine"}
+    assert slug_page.public_settings["slug"] == "why-app-engine"
+    assert [intent.intent.value for intent in slug_page.mutation_intents] == [
+        "public-discovery-invalidate"
+    ]
     with pytest.raises(ValidationError, match="URL-safe key"):
         normalize_public_settings({"directory_category": 123})
     for bad_order in (0, -1, 10000, True, "abc", "1.5"):

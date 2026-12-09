@@ -61,6 +61,7 @@ class KINDS(Enum):
     mcp_oauth = f"{PREFIX}mcp_oauth"
     agent_api_plan_operation_claims = f"{PREFIX}agent_api_plan_operation_claims"
     automations = f"{PREFIX}automations"
+    public_slugs = f"{PREFIX}public_slugs"
 
     page = instances
     group = models

@@ -1940,6 +1940,7 @@ test("test_queued_offline_record_project_local_snapshot_pure_in_memory", async (
 					["public-settings-present", "true"],
 					["allow-indexing", "true"],
 					["show-in-directory", "true"],
+					["public-slug", ""],
 					["public-title", "Published Title"],
 					["public-description", "Published Description"],
 					["directory-category", "__public_pages__"],

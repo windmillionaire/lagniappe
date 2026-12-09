@@ -219,9 +219,7 @@ def public_document(entity: models.Page) -> Response:
     from lagniappe.core.tools.email.notifications.links import absolute_url
     from lagniappe.core.tools.site import public_pages
 
-    canonical_url = absolute_url(
-        url_for("pages.public", public_id=entity.public_id)
-    )
+    canonical_url = absolute_url(public_pages.public_page_path(entity))
 
     def image_url(candidate):
         name = candidate.name
@@ -695,9 +693,16 @@ def _public_file_settings_context(file: models.File) -> dict[str, object]:
             context_keys=g.get("request_context_keys"),
         )
     )
+    from lagniappe.core.definitions.asset import ImageAsset
+
     return {
         "settings": file.public_settings,
-        "images": [],
+        "images": public_pages.file_preview_images(file),
+        "allow_preview_upload": not bool(file.properties.file.image),
+        "has_uploaded_preview": isinstance(
+            file.get_asset(public_pages.FILE_PREVIEW_ASSET_NAME),
+            ImageAsset,
+        ),
         "directory_categories": [
             {"id": category.urlsafe_key, "name": category.name}
             for category in sorted(
@@ -744,9 +749,7 @@ def public_file(file: models.File) -> Response:
     from lagniappe.core.tools.email.notifications.links import absolute_url
     from lagniappe.core.tools.site import public_pages
 
-    canonical_url = absolute_url(
-        url_for("files.public", public_id=file.public_id)
-    )
+    canonical_url = absolute_url(public_pages.public_file_path(file))
     content_url = url_for("files.public_content", public_id=file.public_id)
     public_content_url = absolute_url(content_url)
     download_url = (
@@ -770,6 +773,16 @@ def public_file(file: models.File) -> Response:
         else None
     )
     footer_links = public_pages.public_home_links(live) if site_directory else []
+    resolved_preview = public_pages.resolve_file_preview_image(file)
+    public_preview_url: str | None = None
+    if resolved_preview is not None:
+        version = (resolved_preview.fingerprint or "")[:12]
+        preview_path = (
+            url_for("files.public_preview", public_id=file.public_id, v=version)
+            if version
+            else url_for("files.public_preview", public_id=file.public_id)
+        )
+        public_preview_url = absolute_url(preview_path)
     metadata = public_pages.file_metadata(
         file,
         canonical_url=canonical_url,
@@ -778,6 +791,8 @@ def public_file(file: models.File) -> Response:
         ),
         public_content_url=public_content_url,
         indexing=indexing,
+        public_preview_url=public_preview_url,
+        resolved_preview=resolved_preview,
     )
     response = make_response(
         render_template(

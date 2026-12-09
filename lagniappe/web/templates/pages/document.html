@@ -10,7 +10,7 @@
         data-close="document:CollaborativeDocument"
         data-visible="false"
         data-controls="true"
-        {% if page.is_public %}data-url="{{ url_for('pages.public', public_id=page.public_id) }}"{% endif %}
+        {% if page.is_public %}data-url="{{ url_for('home.public_slug', slug=page.public_settings.slug) if page.public_settings.slug else url_for('pages.public', public_id=page.public_id) }}"{% endif %}
         {% if public_context is not none %}
           data-public-settings='{{ public_context.settings|tojson }}'
           data-preview-images='{{ public_context.images|tojson }}'
