@@ -91,11 +91,29 @@ def _manifest(**overrides):
     return BackupManifest(**values)
 
 
-def _record(semantic_type="page", portable_id="abc123def456", properties=None, *, children=None):
+def _record(
+    semantic_type="page",
+    portable_id="abc123def456",
+    properties=None,
+    *,
+    children=None,
+    ancestors=None,
+):
     roles = {
         "user": "users",
+        "group": "models",
+        "public_group": "models",
+        "project": "models",
+        "category": "models",
+        "users": "models",
+        "model": "models",
+        "form": "models",
         "page": "instances",
         "task": "instances",
+        "file": "files",
+        "filter": "filters",
+        "note": "activity",
+        "report": "activity",
         "message_conversation": "message_conversations",
     }
     record = {
@@ -104,7 +122,7 @@ def _record(semantic_type="page", portable_id="abc123def456", properties=None, *
             "id": portable_id,
             "namespace": "",
             "kind_role": roles.get(semantic_type, "instances"),
-            "ancestors": [],
+            "ancestors": list(ancestors or []),
         },
         "exclude_from_indexes": [],
         "properties": properties or {"name": "Archived page"},
@@ -1568,6 +1586,58 @@ def test_html_sanitizer_removes_active_and_remote_content():
     assert "../abc123/index.html" in sanitized
 
 
+def test_html_sanitizer_preserves_editor_blocks_and_blocks_unsafe_markup():
+    source = (
+        "<aside data-type='callout' data-callout='tip' onclick='alert(1)'>"
+        "<p>Keep this tip</p></aside>"
+        "<aside data-type='callout' data-callout='bogus'><p>Fallback note</p></aside>"
+        "<details open onclick='evil()'><summary>Toggle heading</summary><p>Hidden detail</p></details>"
+        "<ul data-type='taskList'>"
+        "<li data-type='taskItem' data-checked='true'><label><input type='checkbox' checked><span></span></label><div><p>Done step</p></div></li>"
+        "<li data-type='taskItem' data-checked='false'><label><input type='checkbox'><span></span></label><div><p>Next step</p></div></li>"
+        "</ul>"
+        "<pre><code class='language-prompt evil-class'>Summarize the attached PDF.</code></pre>"
+        "<pre><code class='language-python'>print(42)</code></pre>"
+        "<table><thead><tr><th colspan='2'>Header</th><th colspan='999'>Wide</th></tr></thead>"
+        "<tbody><tr><td rowspan='2'>Cell A</td><td>Cell B</td></tr></tbody></table>"
+        "<figure data-type='image' style='width: 50%; float: right; margin-left: 1rem; background: url(https://evil.example/a.png)'>"
+        "<img src='local.png' alt='Diagram' style='width: 100%; expression(alert(1))'>"
+        "<figcaption>Figure caption</figcaption></figure>"
+        "<figure data-type='image'><img src='https://evil.example/remote.png' alt='Remote'></figure>"
+        "<p><img src='missing-asset:asset-123' alt='Missing'></p>"
+    )
+    sanitized = sanitize_stored_html(
+        source,
+        page_path="site/page/current/index.html",
+        identities=set(),
+        assets={"local.png": "assets/sha256/ab/abcdef/local.png"},
+    )
+    assert "onclick" not in sanitized
+    assert "evil" not in sanitized
+    assert "https://" not in sanitized
+    assert "<input" not in sanitized
+    assert "<label" not in sanitized
+    assert 'data-callout="tip"' in sanitized
+    assert 'data-callout="note"' in sanitized
+    assert "<details open" in sanitized
+    assert "<summary>Toggle heading</summary>" in sanitized
+    assert 'data-type="taskList"' in sanitized
+    assert 'data-checked="true"' in sanitized
+    assert 'data-checked="false"' in sanitized
+    assert 'data-language="prompt"' in sanitized
+    assert 'class="language-prompt"' in sanitized
+    assert 'data-language="python"' in sanitized
+    assert 'colspan="2"' in sanitized
+    assert 'colspan="999"' not in sanitized
+    assert 'rowspan="2"' in sanitized
+    assert 'class="table-scroll"' in sanitized
+    assert "../../../assets/sha256/ab/abcdef/local.png" in sanitized
+    assert "width: 50%; float: right; margin-left: 1rem" in sanitized
+    assert "Figure caption" in sanitized
+    assert "[Unavailable image]" in sanitized
+    assert sanitized.count("<figure") == 1
+
+
 def test_html_archive_renders_owner_sections_and_local_navigation(tmp_path):
     project = _record(
         "project",
@@ -1746,17 +1816,18 @@ def test_html_archive_renders_owner_sections_and_local_navigation(tmp_path):
     assert "Archive home" in conversation
 
 
-def _archive_bundle(root, *, records=None, warnings=None):
-    root.mkdir(parents=True)
+def _archive_bundle(root, *, records=None, assets=None, warnings=None):
+    root.mkdir(parents=True, exist_ok=True)
     backup = _manifest()
     records = list(records or [_record()])
+    assets = list(assets or [])
     warnings = list(warnings or [])
     created = "2026-08-23T12:02:00Z"
     catalog, html_result = _write_bundle(
         root,
         backup=backup,
         records=records,
-        assets=[],
+        assets=assets,
         warnings=warnings,
         asset_window={"started_at": created, "completed_at": created, "consistency": "recovery-set-generations"},
         created_at=created,
@@ -1872,6 +1943,338 @@ def test_archive_validation_counts_children_without_separate_identity_pages(tmp_
     assert "Pinned document versions (1)" in page_page
     assert "Approved version" in page_page
     assert not (bundle / "site" / "task_history").exists()
+
+
+def test_html_archive_renders_submissions_project_document_notes_and_form_schema(tmp_path):
+    bundle = tmp_path / "rich-bundle"
+    project_doc_html = (
+        "<h2>Project Charter</h2>"
+        "<aside data-type='callout' data-callout='warning'><p>Review quarterly.</p></aside>"
+        "<details open><summary>Milestones</summary><p>See <a href='ref:page:targetpage01'>Target Page</a>.</p></details>"
+        "<pre><code class='language-prompt'>Draft the weekly status summary.</code></pre>"
+    )
+    project_doc_bytes = project_doc_html.encode("utf-8")
+    project_doc_sha = hashlib.sha256(project_doc_bytes).hexdigest()
+    project_doc_path = f"assets/sha256/{project_doc_sha[:2]}/{project_doc_sha}/document.html"
+    project_canonical = f"data/documents/project/{project_doc_sha}/document.html"
+
+    sig_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+    sig_sha = hashlib.sha256(sig_bytes).hexdigest()
+    sig_path = f"assets/sha256/{sig_sha[:2]}/{sig_sha}/sig-field.png"
+
+    (bundle / project_doc_path).parent.mkdir(parents=True, exist_ok=True)
+    (bundle / project_doc_path).write_bytes(project_doc_bytes)
+    (bundle / project_canonical).parent.mkdir(parents=True, exist_ok=True)
+    (bundle / project_canonical).write_bytes(project_doc_bytes)
+    (bundle / sig_path).parent.mkdir(parents=True, exist_ok=True)
+    (bundle / sig_path).write_bytes(sig_bytes)
+
+    page_schema = [
+        {"id": "input-code", "type": "input", "input": "text", "title": "Asset Code", "required": True},
+        {"id": "input-rank", "type": "input", "input": "number", "title": "Priority Rank"},
+        {"id": "input-date", "type": "input", "input": "date", "title": "Inspect Date"},
+        {"id": "textarea-notes", "type": "textarea", "title": "Field Notes"},
+        {"id": "check-verified", "type": "checkbox", "title": "Verified"},
+        {
+            "id": "select-tags",
+            "type": "select",
+            "title": "Tags",
+            "multiple": True,
+            "options": [
+                {"value": "opt_hvac", "label": "HVAC System"},
+                {"value": "opt_urgent", "label": "High Priority"},
+            ],
+        },
+        {
+            "id": "radio-tier",
+            "type": "radio",
+            "title": "Service Tier",
+            "options": [{"value": "gold", "label": "Gold Plan"}],
+        },
+        {"id": "link-related", "type": "link", "location": "in", "title": "Related Page"},
+        {"id": "link-vendor", "type": "link", "location": "out", "title": "Vendor Portal"},
+        {"id": "bookmark-manual", "type": "bookmark", "title": "Manual"},
+        {"id": "loc-site", "type": "location", "title": "Site Location"},
+        {"id": "todo-steps", "type": "todo", "title": "Inspection Steps"},
+        {
+            "id": "table-parts",
+            "type": "table",
+            "title": "Parts List",
+            "columns": [
+                {"id": "col-part", "type": "input", "input": "text", "title": "Part"},
+                {"id": "col-qty", "type": "input", "input": "number", "title": "Qty"},
+                {"id": "col-ref", "type": "link", "location": "in", "title": "Linked"},
+                {"id": "col-ok", "type": "checkbox", "title": "In Stock"},
+            ],
+        },
+        {
+            "id": "status-ready",
+            "type": "status",
+            "title": "Readiness",
+            "status": [{"id": "check-verified", "type": "checkbox", "checked": True, "text": "Ready for Signoff"}],
+        },
+        {"id": "html-banner", "type": "html", "title": "Instructions"},
+    ]
+    task_schema = [
+        {"id": "select-outcome", "type": "select", "title": "Outcome", "options": [{"value": "pass", "label": "Passed Inspection"}]},
+        {"id": "todo-checks", "type": "todo", "title": "Checklist"},
+        {"id": "sig-field", "type": "signature", "title": "Inspector Signature"},
+    ]
+
+    page_form = _record(
+        "form",
+        "formpage0001",
+        {
+            "name": "Equipment Inspection Form",
+            "description": "Structured inspection fields.",
+            "form_type": "page",
+            "schema": json.dumps(page_schema),
+        },
+    )
+    task_form = _record(
+        "form",
+        "formtask0001",
+        {
+            "name": "Task Signoff Form",
+            "form_type": "task",
+            "schema": json.dumps(task_schema),
+        },
+    )
+    category_primary = _record("category", "catprimary01", {"name": "Equipment"})
+    category_secondary = _record("category", "catsecond001", {"name": "Safety"})
+    target_page = _record(
+        "page",
+        "targetpage01",
+        {
+            "name": "Target Page",
+            "model": {"$ref": {"type": "category", "id": "catprimary01"}},
+        },
+    )
+    page_submission = {
+        "input-code": "literal:ref:HVAC-01",
+        "input-rank": 1.0,
+        "input-date": "2026-08-23T00:00:00Z",
+        "textarea-notes": "Line one\nLine two",
+        "check-verified": True,
+        "select-tags": ["opt_hvac", "opt_urgent"],
+        "radio-tier": "gold",
+        "link-related": {"id": "ref:page:targetpage01", "name": "Target Page"},
+        "link-vendor": {"url": "https://vendor.example/portal", "title": "Vendor Docs"},
+        "bookmark-manual": {"url": "https://manual.example/guide", "title": "Owner Guide"},
+        "loc-site": {"name": "North Plant", "address": "100 Main St, Austin, TX", "address2": "Bay 4"},
+        "todo-steps": {
+            "items": [
+                {"text": "Check filter", "checked": True},
+                {"text": "Log pressure", "checked": False},
+            ]
+        },
+        "table-parts": {
+            "rows": [
+                {
+                    "col-part": "Belt A",
+                    "col-qty": 2.0,
+                    "col-ref": {"id": "ref:page:targetpage01", "name": "Target Page"},
+                    "col-ok": True,
+                }
+            ]
+        },
+    }
+    page = _record(
+        "page",
+        "equippage001",
+        {
+            "name": "Chiller Unit 1",
+            "description": "Main roof chiller.",
+            "model": {"$ref": {"type": "category", "id": "catprimary01"}},
+            "categories": [{"$ref": {"type": "category", "id": "catsecond001"}}],
+            "form": {"$ref": {"type": "form", "id": "formpage0001"}},
+            "submission": json.dumps(page_submission),
+        },
+    )
+    page_note = _record(
+        "note",
+        "notehash0001",
+        {
+            "body": "Replaced intake gasket during summer check.",
+            "parent": {"$ref": {"type": "page", "id": "equippage001"}},
+            "scope": "page",
+            "visibility": "everyone",
+            "created": {"$datetime": "2026-08-23T11:00:00Z"},
+        },
+    )
+    ancestor_note = _record(
+        "note",
+        "notehash0002",
+        {
+            "body": "Ancestor-linked follow-up note.",
+            "scope": "page",
+            "visibility": "private",
+            "created": {"$datetime": "2026-08-22T09:00:00Z"},
+        },
+        ancestors=[{"$ref": {"type": "page", "id": "equippage001"}}],
+    )
+    project = _record(
+        "project",
+        "projrich0001",
+        {
+            "name": "Facility Overhaul",
+            "description": "Annual modernization.",
+            "assets": {
+                "document": {
+                    "$asset": {"logical_id": "asset-proj-doc", "name": "document", "type": "html"}
+                }
+            },
+        },
+    )
+    task = _record(
+        "task",
+        "taskrich0001",
+        {
+            "name": "Quarterly Signoff",
+            "completed": True,
+            "page": {"$ref": {"type": "page", "id": "equippage001"}},
+            "form": {"$ref": {"type": "form", "id": "formtask0001"}},
+            "submission": json.dumps(
+                {
+                    "select-outcome": "pass",
+                    "todo-checks": {"items": [{"text": "Seal verified", "checked": True}]},
+                    "sig-field": "sig-field",
+                }
+            ),
+            "assets": {
+                "sig-field": {
+                    "$asset": {"logical_id": "asset-task-sig", "name": "sig-field", "type": "image"}
+                }
+            },
+        },
+        children={
+            "task_history": [
+                {
+                    "key": {"id": 101},
+                    "exclude_from_indexes": [],
+                    "properties": {
+                        "name": "Q2 Signoff",
+                        "completed_on": {"$datetime": "2026-06-01T15:00:00Z"},
+                        "submission": json.dumps(
+                            {
+                                "select-outcome": "pass",
+                                "todo-checks": {"items": [{"text": "Q2 seal check", "checked": True}]},
+                            }
+                        ),
+                    },
+                },
+                {
+                    "key": {"id": 102},
+                    "exclude_from_indexes": [],
+                    "properties": {
+                        "name": "Legacy Q1 Signoff",
+                        "submission": json.dumps({"legacy_meter": "412 kWh"}),
+                    },
+                },
+            ]
+        },
+    )
+    assets = [
+        {
+            "logical_id": "asset-proj-doc",
+            "entity": {"namespace": "", "type": "project", "id": "projrich0001"},
+            "name": "document",
+            "type": "html",
+            "status": "available",
+            "generation": "1",
+            "media_type": "text/html",
+            "size": len(project_doc_bytes),
+            "sha256": project_doc_sha,
+            "path": project_doc_path,
+            "canonical_document": project_canonical,
+        },
+        {
+            "logical_id": "asset-task-sig",
+            "entity": {"namespace": "", "type": "task", "id": "taskrich0001"},
+            "name": "sig-field",
+            "type": "image",
+            "status": "available",
+            "generation": "1",
+            "media_type": "image/png",
+            "size": len(sig_bytes),
+            "sha256": sig_sha,
+            "path": sig_path,
+        },
+    ]
+
+    manifest = _archive_bundle(
+        bundle,
+        records=[
+            page_form,
+            task_form,
+            category_primary,
+            category_secondary,
+            target_page,
+            page,
+            page_note,
+            ancestor_note,
+            project,
+            task,
+        ],
+        assets=assets,
+    )
+
+    # Full offline archive validation (directory + ZIP) guarantees zero outbound URLs and zero broken links.
+    assert validate_archive(bundle)["status"] == "clean"
+    zip_path = tmp_path / "rich-bundle.zip"
+    archive_module._publish_zip(bundle, zip_path, manifest)
+    assert validate_archive(zip_path)["status"] == "clean"
+
+    page_html = (bundle / "site" / "page" / "equippage001" / "index.html").read_text(encoding="utf-8")
+    assert "Form answers" in page_html
+    assert "Equipment Inspection Form" in page_html
+    assert "ref:HVAC-01" in page_html and "literal:ref:" not in page_html
+    assert "<dd>1</dd>" in page_html
+    assert "August 23, 2026" in page_html
+    assert "Line one\nLine two" in page_html
+    assert "HVAC System" in page_html and "High Priority" in page_html
+    assert "Gold Plan" in page_html
+    assert "../targetpage01/index.html" in page_html
+    assert "Vendor Docs" in page_html and "https://vendor.example/portal" in page_html
+    assert 'href="https://' not in page_html and "href='https://" not in page_html
+    assert "Owner Guide" in page_html and "https://manual.example/guide" in page_html
+    assert "North Plant, 100 Main St, Bay 4, Austin, TX" in page_html
+    assert "1 of 2 complete" in page_html and "Check filter" in page_html and "Log pressure" in page_html
+    assert "Parts List" in page_html and "Belt A" in page_html and "In Stock" in page_html
+    assert "Ready for Signoff" in page_html
+    assert "Notes (2)" in page_html
+    assert page_html.count("Replaced intake gasket during summer check.") == 1
+    assert "Ancestor-linked follow-up note." in page_html
+    assert "Safety" in page_html
+
+    secondary_cat_html = (bundle / "site" / "category" / "catsecond001" / "index.html").read_text(encoding="utf-8")
+    assert "Chiller Unit 1" in secondary_cat_html
+
+    project_html = (bundle / "site" / "project" / "projrich0001" / "index.html").read_text(encoding="utf-8")
+    assert "Project Charter" in project_html
+    assert 'data-callout="warning"' in project_html
+    assert "<details open" in project_html
+    assert 'data-language="prompt"' in project_html
+    assert "../../page/targetpage01/index.html" in project_html
+
+    task_html = (bundle / "site" / "task" / "taskrich0001" / "index.html").read_text(encoding="utf-8")
+    assert "Passed Inspection" in task_html
+    assert "Seal verified" in task_html
+    assert sig_path in task_html
+    assert "Task history (2)" in task_html
+    assert "Q2 seal check" in task_html
+    assert "legacy meter" in task_html and "412 kWh" in task_html
+
+    form_html = (bundle / "site" / "form" / "formpage0001" / "index.html").read_text(encoding="utf-8")
+    assert "Form fields (15)" in form_html
+    assert "Asset Code" in form_html and "required" in form_html
+    assert "Select (multiple)" in form_html and "HVAC System" in form_html
+    assert "Internal link" in form_html and "Columns:" in form_html and "Part, Qty, Linked, In Stock" in form_html
+
+    search_js = (bundle / "site" / "search-index.js").read_text(encoding="utf-8")
+    assert "HVAC System" in search_js
+    assert "Check filter" in search_js
+    assert "ref:page:targetpage01" not in search_js
 
 
 def test_archive_validation_rejects_traversal_extra_files_bad_checksums_and_keys(tmp_path):

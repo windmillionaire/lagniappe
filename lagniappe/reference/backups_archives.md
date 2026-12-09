@@ -38,4 +38,4 @@ Open **Navigation → Admin → Backups & Archives** to view backup status and c
 
 - Run `./setup.sh archive BACKUP_ID` to generate an independent, downloadable copy containing portable data, documents, and saved files.
 - Validate any archive offline—without Google Cloud access—using `./setup.sh archive validate "ARCHIVE_PATH"`.
-- A portable archive is an offline inspection and portability bundle; it is **not** itself the source used by `./setup.sh restore`. For importing or exporting workspace content tables, see [Importing and Exporting Data](/help/import_data) and [Installation](/manual/installation).
+- A portable archive is an offline inspection and portability bundle; it is **not** itself the source used by `./setup.sh restore`. For importing CSV spreadsheets into Pages or Tasks, see [Importing CSV Data](/help/import_data) and [Installation](/manual/installation).
