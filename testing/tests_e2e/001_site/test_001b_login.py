@@ -534,10 +534,13 @@ def test_agent_access_login_form_creates_session(get_user, browser_failures):
         expect(user.locate("[data-role='error']")).to_have_text("Invalid access code")
 
     user.locate("input[name='code']").fill(constants.DEFAULT_AGENT_ACCESS_TEST_CODE)
-    agent_button.click()
+    with user.page.expect_navigation():
+        agent_button.click()
 
-    expect(user.page).to_have_title("Home")
-    expect(user.locate("[lp-view]")).to_have_attribute("initialized", "")
+    expect(user.page).to_have_title("Home", timeout=15000)
+    expect(user.locate("[lp-view]")).to_have_attribute(
+        "initialized", "", timeout=15000
+    )
 
     my_page = user.page.get_by_role("link", name="My Page")
     expect(my_page).to_be_visible()

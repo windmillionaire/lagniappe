@@ -69,13 +69,12 @@ def _open_file_document_settings(user):
     return settings
 
 
-def _publish_file(user, file_resource, public_title, *, show_in_directory=False):
+def _publish_file(user, file_resource, public_title, *, show_in_directory=True):
     user.go(file_resource)
     settings = _open_file_document_settings(user)
     settings.locator("input[name='visibility'][value='public']").check()
     settings.locator("input[name='public-title']").fill(public_title)
-    if show_in_directory:
-        settings.locator("input[name='show-in-directory']").check()
+    settings.locator("input[name='show-in-directory']").set_checked(show_in_directory)
     with expect_successful_response(
         user.page,
         method="PUT",
