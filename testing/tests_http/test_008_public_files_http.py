@@ -994,6 +994,7 @@ def test_public_home_intro_links_atom_feed_and_public_page_toc(
     assert short_resp.status_code == 200
     short_html = short_resp.get_data(as_text=True)
     assert "max-w-5xl" in short_html
+    assert "min-[88rem]:max-w-[84rem]" not in short_html
     assert 'data-role="public-toc"' not in short_html
     assert 'data-role="public-toc-mobile"' not in short_html
 
@@ -1016,6 +1017,9 @@ def test_public_home_intro_links_atom_feed_and_public_page_toc(
     long_resp = http_client.get("/pages/public/tocdoc1")
     assert long_resp.status_code == 200
     long_soup = BeautifulSoup(long_resp.get_data(as_text=True), "html.parser")
+    nav_inner = long_soup.select_one("nav.main-nav > div")
+    assert nav_inner is not None
+    assert "min-[88rem]:max-w-[84rem]" in (nav_inner.get("class") or [])
     assert long_soup.select_one('link[rel="alternate"][type="application/atom+xml"]') is not None
     desktop_toc = long_soup.select_one('nav[data-role="public-toc"]')
     mobile_toc = long_soup.select_one('details[data-role="public-toc-mobile"]')

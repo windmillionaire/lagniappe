@@ -75,10 +75,10 @@
   {% set has_footer = directory_url or footer_links or feed_url %}
   <body class="{{ styles.layout.body }} flex min-h-dvh flex-col">
     <input id="token" type="hidden" value="{{ csrf_token() }}" />
-    {{ public_nav({"title": metadata.title, "description": metadata.description, "url": metadata.canonical_url}) }}
+    {{ public_nav({"title": metadata.title, "description": metadata.description, "url": metadata.canonical_url}, max_width="max-w-5xl min-[88rem]:max-w-[84rem]" if show_toc else "max-w-5xl") }}
     <main id="main" class="flex-1 pt-16 pb-12 text-base-dark">
-      <div class="mx-auto max-w-5xl px-4 sm:px-6{% if show_toc %} min-[88rem]:grid min-[88rem]:max-w-[84rem] min-[88rem]:grid-cols-[minmax(0,64rem)_14rem] min-[88rem]:items-start min-[88rem]:gap-10 min-[88rem]:px-6{% endif %}">
-        <div class="min-w-0{% if show_toc %} min-[88rem]:px-6{% endif %}">
+      <div class="mx-auto max-w-5xl px-4 sm:px-6{% if show_toc %} min-[88rem]:grid min-[88rem]:max-w-[84rem] min-[88rem]:grid-cols-[minmax(0,61rem)_14rem] min-[88rem]:items-start min-[88rem]:justify-between min-[88rem]:gap-10 min-[88rem]:px-8{% endif %}">
+        <div class="min-w-0">
           {% if show_toc %}
             <details data-role="public-toc-mobile"
                      class="group mt-6 mb-2 overflow-hidden rounded-md bg-surface outline outline-base-light/50 min-[88rem]:hidden">
@@ -129,8 +129,8 @@
     {% if has_footer %}
       <footer data-role="public-footer"
               class="pb-10 text-sm text-base-medium">
-        <div class="mx-auto max-w-5xl px-4 sm:px-6{% if show_toc %} min-[88rem]:max-w-[84rem]{% endif %}">
-          <div class="{% if show_toc %}min-[88rem]:max-w-5xl min-[88rem]:px-6 {% endif %}flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-base-light/50 pt-6">
+        <div class="mx-auto max-w-5xl px-4 sm:px-6{% if show_toc %} min-[88rem]:max-w-[84rem] min-[88rem]:px-8{% endif %}">
+          <div class="{% if show_toc %}min-[88rem]:max-w-[61rem] {% endif %}flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-base-light/50 pt-6">
             {% if directory_url %}
               <a href="{{ directory_url }}"
                  data-kind="page"
