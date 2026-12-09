@@ -535,8 +535,8 @@ def test_editor_bubble_menu_table_popover_find_replace_and_outline(get_admin):
         bubble_menu.locator('button[data-action="bold"]').click()
         expect(editor.get_element("strong")).to_have_text("beta")
 
-        # Clicking inside a table opens the floating table popover.
-        editor.text_entry.press("ArrowRight")
+        # Collapse the selection at the end of the paragraph before inserting a table.
+        editor.focus()
         editor.text_entry.press("Enter")
         table_dropdown.select_by_name("Insert Table")
         table = editor.get_element("table")
