@@ -51,7 +51,9 @@ def test_worker_page_and_task(get_user, case, results):
         page = Page(user=user)
         page.entity = entity
         user.go(page)
-        expect(user.locate(Page.PAGE_DESCRIPTION)).to_have_text("Pilot saved by shared-b")
+        expect(
+            page.info_form.locator("#description [data-role='read']")
+        ).to_have_text("Pilot saved by shared-b")
         results.record("verified_worker_fixtures", records)
         return
 
@@ -77,16 +79,20 @@ def test_worker_page_and_task(get_user, case, results):
     page = Page(user=user)
     page.entity = entity
     user.go(page)
-    user.page.get_by_role("button", name="Page actions", exact=True).click()
-    user.page.locator("[data-page-action='description']:visible").click()
-    editor = user.locate("[data-role='description-editor']")
-    control = editor.locator("textarea[name='description']")
+    info_form = page.info_form
+    control = info_form.locator("#description textarea[name='description']")
+    if not control.is_visible():
+        info_form.locator("#description [data-role='label']").click()
     expect(control).to_be_visible()
     description = f"Pilot saved by {case}"
     control.fill(description)
-    with expect_successful_response(user.page, method="PATCH", path=f"/pages/{page.key}/patch"):
-        editor.get_by_role("button", name="Save", exact=True).click()
-    expect(user.locate(Page.PAGE_DESCRIPTION)).to_have_text(description)
+    with expect_successful_response(
+        user.page, method="PUT", path=f"/pages/{page.key}/update"
+    ):
+        info_form.locator("button[type='submit']:not([data-role])").click()
+    expect(info_form.locator("#description [data-role='read']")).to_have_text(
+        description
+    )
 
     task_name = f"Task for {identity}"
     item, task_key = page.quick_add_task(task_name)

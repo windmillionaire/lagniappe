@@ -302,8 +302,10 @@ def test_sanitize_html_keeps_reviewed_link_schemes_and_fixed_attributes():
         "mailto:test@example.test",
         None,
     ]
-    assert all(link.get("target") == "_blank" for link in links[:4])
-    assert all(link.get("rel") == ["noopener", "noreferrer"] for link in links[:4])
+    assert links[0].get("target") is None
+    assert links[0].get("rel") is None
+    assert all(link.get("target") == "_blank" for link in links[1:4])
+    assert all(link.get("rel") == ["noopener", "noreferrer"] for link in links[1:4])
     assert links[4].get("target") is None
     assert links[4].get("rel") is None
 
@@ -463,3 +465,219 @@ def test_file_summary_strips_tags():
     file.summary = "<p>First line\n\n  Indented\ttext  with spaces\nLast line</p>"
     assert file.summary == "First line\n\n  Indented\ttext  with spaces\nLast line"
     assert file.db["summary"] == file.summary
+
+
+@pytest.mark.unit
+def test_sanitize_html_preserves_callouts_and_normalizes_kinds():
+    content = (
+        '<aside data-type="callout" data-callout="tip" onclick="bad()">'
+        "<p>Use <strong>shortcuts</strong><script>alert(1)</script></p></aside>"
+        '<aside data-type="callout" data-callout="unknown"><p>Default note</p></aside>'
+        '<aside data-callout="warning"><p>Not a callout</p></aside>'
+        '<aside data-type="callout" data-callout="warning">'
+        '<p><a href="javascript:alert(1)">Bad</a> <a href="https://example.test">Good</a></p></aside>'
+    )
+
+    html = file_html.sanitize_html(content)
+    assert file_html.sanitize_html(html) == html
+    assert "onclick" not in html
+    assert "alert(1)" not in html
+
+    soup = BeautifulSoup(html, "html.parser")
+    asides = soup.find_all("aside")
+    assert len(asides) == 4
+    assert asides[0].attrs == {"data-type": "callout", "data-callout": "tip"}
+    assert asides[0].get_text() == "Use shortcuts"
+    assert asides[1].attrs == {"data-type": "callout", "data-callout": "note"}
+    assert asides[2].attrs == {}
+    assert asides[3].attrs == {"data-type": "callout", "data-callout": "warning"}
+    links = asides[3].find_all("a")
+    assert links[0].get("href") is None
+    assert links[1].get("href") == "https://example.test"
+
+    public_html = file_html.sanitize_public_document_html(content, [])
+    assert 'data-type="callout"' in public_html
+    assert 'data-callout="tip"' in public_html
+    form_html = file_html.sanitize_form_content_html(content, _image_owner("https://assets.test/form/image_intro_owned.png"), "intro")
+    assert 'data-callout="warning"' in form_html
+
+
+@pytest.mark.unit
+def test_sanitize_html_preserves_details_and_enforces_summary_structure():
+    content = (
+        '<details open onclick="bad()"><summary class="x"><h2>Section Title</h2></summary>'
+        "<p>Open body</p><script>bad()</script></details>"
+        '<details open="evil"><p>Body first</p><summary>Moved title</summary>'
+        "<summary>Extra summary</summary></details>"
+        "<details><p>Missing summary</p></details>"
+        "<summary>Orphan summary</summary>"
+    )
+
+    html = file_html.sanitize_html(content)
+    assert file_html.sanitize_html(html) == html
+    assert "onclick" not in html
+    assert "bad()" not in html
+
+    soup = BeautifulSoup(html, "html.parser")
+    details_list = soup.find_all("details")
+    assert len(details_list) == 3
+
+    assert details_list[0].attrs == {"open": ""}
+    first_summary = details_list[0].contents[0]
+    assert first_summary.name == "summary"
+    assert first_summary.attrs == {}
+    assert first_summary.find("h2") is None
+    assert first_summary.get_text() == "Section Title"
+
+    assert details_list[1].attrs == {}
+    assert details_list[1].contents[0].name == "summary"
+    assert details_list[1].contents[0].get_text() == "Moved title"
+    assert len(details_list[1].find_all("summary")) == 1
+    assert "Extra summary" in details_list[1].get_text()
+
+    assert details_list[2].attrs == {}
+    assert details_list[2].contents[0].name == "summary"
+    assert details_list[2].contents[0].get_text() == ""
+
+    # Orphan <summary> outside <details> is unwrapped while keeping its text.
+    assert len(soup.find_all("summary")) == 3
+    assert "Orphan summary" in soup.get_text()
+
+    public_html = file_html.sanitize_public_document_html(
+        '<details open=""><summary>FAQ</summary><p>Answer</p></details>', []
+    )
+    assert str(public_html) == '<details open=""><summary>FAQ</summary><p>Answer</p></details>'
+
+
+@pytest.mark.unit
+def test_sanitize_html_preserves_pre_code_language_class_only():
+    content = (
+        '<pre><code class="evil LANGUAGE-Python extra">def f():\n    return 1</code></pre>'
+        '<pre><code class="language-bad! evil">plain</code></pre>'
+        '<p><code class="language-python">inline</code></p>'
+    )
+
+    html = file_html.sanitize_html(content)
+    assert file_html.sanitize_html(html) == html
+
+    soup = BeautifulSoup(html, "html.parser")
+    codes = soup.find_all("code")
+    assert len(codes) == 3
+    assert codes[0].attrs == {"class": ["language-python"]}
+    assert codes[1].attrs == {}
+    assert codes[2].attrs == {}
+
+    rendered = file_html.render_markdown("```typescript\nconst x: number = 1;\n```")
+    assert '<code class="language-typescript">' in str(rendered)
+
+    public_html = file_html.sanitize_public_document_html(
+        '<pre><code class="language-rust">fn main() {}</code></pre>', []
+    )
+    assert '<code class="language-rust">' in str(public_html)
+
+
+@pytest.mark.unit
+def test_rich_policies_preserve_owned_image_figures_and_strip_orphans():
+    source = "https://private.test/page/image_fig.png?signature=old"
+    rewritten = "https://site.test/pages/public/id/images/image_fig.png"
+    content = (
+        '<figure data-type="image" onclick="bad()" '
+        'style="width: 50%; float: left; position: fixed">'
+        '<img src="https://private.test/page/image_fig.png" alt="Chart" style="width: 80%">'
+        '<figcaption onclick="bad()"><strong>Figure 1:</strong>\nOverview<script>alert(1)</script></figcaption>'
+        '</figure>'
+        '<figure data-type="image" style="width: 40%; margin-left: auto; margin-right: 0">'
+        '<img src="https://private.test/page/image_fig.png">'
+        '<figcaption>   </figcaption>'
+        '</figure>'
+        '<figure data-type="image">'
+        '<img src="https://external.test/tracker.png">'
+        '<figcaption>Rejected caption</figcaption>'
+        '</figure>'
+        '<figcaption>Orphan caption</figcaption>'
+    )
+
+    public_html = file_html.sanitize_public_document_html(content, [(source, rewritten)])
+    assert file_html.sanitize_public_document_html(
+        public_html, [(rewritten, rewritten)]
+    ) == public_html
+    assert "onclick" not in public_html
+    assert "script" not in public_html
+    assert "Rejected caption" not in public_html
+
+    soup = BeautifulSoup(public_html, "html.parser")
+    figures = soup.find_all("figure")
+    assert len(figures) == 1
+    assert figures[0]["data-type"] == "image"
+    declarations = (
+        part.split(":", 1) for part in figures[0]["style"].split(";") if part.strip()
+    )
+    assert {name.strip(): value.strip() for name, value in declarations} == {
+        "width": "50%",
+        "display": "block",
+        "float": "left",
+        "margin": "0 1em 1em 0",
+    }
+    fig_img = figures[0].find("img", recursive=False)
+    assert fig_img is not None
+    assert fig_img["src"] == rewritten
+    assert fig_img["alt"] == "Chart"
+    assert "style" not in fig_img.attrs
+    figcaption = figures[0].find("figcaption", recursive=False)
+    assert figcaption is not None
+    assert figcaption.attrs == {}
+    assert figcaption.find("strong") is None
+    assert figcaption.get_text() == "Figure 1: Overview"
+
+    # Empty caption figure unwrapped to bare <img> retaining canonical layout style.
+    bare_imgs = [img for img in soup.find_all("img") if img.parent.name != "figure"]
+    assert len(bare_imgs) == 1
+    bare_decls = {
+        name.strip(): value.strip()
+        for part in bare_imgs[0]["style"].split(";")
+        if part.strip()
+        for name, value in [part.split(":", 1)]
+    }
+    assert bare_decls["width"] == "40%"
+    assert bare_decls["margin-left"] == "auto"
+    assert len(soup.find_all("figcaption")) == 1
+    assert "Orphan caption" in soup.get_text()
+
+    # Form-content policy also preserves owned captioned figures.
+    owned_form_img = "https://assets.test/form/image_intro_owned.png?signature=current"
+    form_html = file_html.sanitize_form_content_html(
+        '<figure data-type="image" style="width: 75%; margin-left: auto; margin-right: auto">'
+        '<img src="https://assets.test/form/image_intro_owned.png" alt="Field photo">'
+        "<figcaption>Step 2 reference</figcaption></figure>",
+        _image_owner(owned_form_img),
+        "intro",
+    )
+    form_soup = BeautifulSoup(form_html, "html.parser")
+    assert form_soup.find("figure")["data-type"] == "image"
+    assert form_soup.find("img")["src"] == owned_form_img
+    assert form_soup.find("figcaption").get_text() == "Step 2 reference"
+
+    # Markdown rewrite with original_html retains captioned figure wrapper and layout.
+    rewritten_md = file_html.render_markdown(
+        f"Updated intro.\n\n![Chart]({rewritten})",
+        image_sources=[(rewritten, rewritten)],
+        original_html=str(public_html),
+    )
+    md_soup = BeautifulSoup(rewritten_md, "html.parser")
+    md_figure = md_soup.find("figure")
+    assert md_figure is not None
+    md_decls = {
+        name.strip(): value.strip()
+        for part in md_figure["style"].split(";")
+        if part.strip()
+        for name, value in [part.split(":", 1)]
+    }
+    assert md_decls["width"] == "50%"
+    assert md_figure.find("figcaption").get_text() == "Figure 1: Overview"
+
+    # Narrow policy never admits figure/figcaption/img elements.
+    narrow = file_html.sanitize_html(str(public_html))
+    narrow_soup = BeautifulSoup(narrow, "html.parser")
+    assert narrow_soup.find("figure") is None
+    assert narrow_soup.find("figcaption") is None
+    assert narrow_soup.find("img") is None

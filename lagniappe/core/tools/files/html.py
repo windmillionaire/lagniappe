@@ -21,10 +21,10 @@ from .constants import CODE_MIMETYPES, TEXT_MIMETYPES
 
 
 NARROW_HTML_TAGS = {
-    "a", "blockquote", "br", "code", "em", "h1", "h2", "h3", "h4",
-    "h5", "h6", "hr", "li", "ol", "p", "pre", "s", "strike",
-    "strong", "sub", "sup", "table", "tbody", "td", "th", "thead",
-    "tr", "u", "ul", "del",
+    "a", "aside", "blockquote", "br", "code", "del", "details", "em",
+    "h1", "h2", "h3", "h4", "h5", "h6", "hr", "li", "ol", "p", "pre",
+    "s", "strike", "strong", "sub", "summary", "sup", "table", "tbody",
+    "td", "th", "thead", "tr", "u", "ul",
 }
 CLEAN_CONTENT_TAGS = {
     "applet", "audio", "base", "button", "canvas", "embed", "form", "frame",
@@ -35,14 +35,20 @@ CLEAN_CONTENT_TAGS = {
 SAFE_LINK_SCHEMES = {"http", "https", "mailto"}
 TASK_LIST_TYPE = "taskList"
 TASK_ITEM_TYPE = "taskItem"
+CALLOUT_TYPE = "callout"
+CALLOUT_KINDS = {"note", "tip", "warning"}
+IMAGE_FIGURE_TYPE = "image"
+CODE_LANGUAGE_CLASS_PATTERN = re.compile(
+    r"^language-([a-z0-9][a-z0-9+#-]{0,30})$", re.IGNORECASE
+)
 HTML_FRAGMENT_PATTERN = re.compile(r"</?[a-z][^>]*>", re.IGNORECASE)
 TASK_BLOCK_TAGS = {
-    "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "ol",
-    "p", "pre", "table", "ul",
+    "aside", "blockquote", "details", "figure", "h1", "h2", "h3", "h4", "h5", "h6",
+    "hr", "ol", "p", "pre", "table", "ul",
 }
 FLOW_TEXT_TAGS = {
-    "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "li", "p",
-    "td", "th",
+    "blockquote", "figcaption", "h1", "h2", "h3", "h4", "h5", "h6", "li", "p",
+    "summary", "td", "th",
 }
 IMAGE_STYLE_PROPERTIES = {
     "display",
@@ -66,7 +72,19 @@ def _stamp_safe_html(value):
     return SafeHTML(value)
 
 
-def _bounded_span_attribute(_tag, attribute, value):
+def _canonical_code_language_class(value):
+    if not isinstance(value, str):
+        return None
+    for token in value.split():
+        match = CODE_LANGUAGE_CLASS_PATTERN.fullmatch(token.strip())
+        if match:
+            return f"language-{match.group(1).lower()}"
+    return None
+
+
+def _filter_narrow_attribute(tag, attribute, value):
+    if tag == "code" and attribute == "class":
+        return _canonical_code_language_class(value)
     if attribute not in {"colspan", "rowspan"}:
         return value
     try:
@@ -76,15 +94,26 @@ def _bounded_span_attribute(_tag, attribute, value):
     return str(span) if 1 < span <= 100 else None
 
 
-_TASK_ATTRIBUTE_VALUES = {
+_TAG_ATTRIBUTE_VALUES = {
     "ul": {"data-type": {TASK_LIST_TYPE}},
     "li": {
         "data-type": {TASK_ITEM_TYPE},
         "data-checked": {"true", "false"},
     },
+    "aside": {
+        "data-type": {CALLOUT_TYPE},
+        "data-callout": CALLOUT_KINDS,
+    },
+    "details": {
+        "open": {"", "open"},
+    },
+    "figure": {
+        "data-type": {IMAGE_FIGURE_TYPE},
+    },
 }
 _NARROW_ATTRIBUTES = {
     "a": {"href", "title"},
+    "code": {"class"},
     "td": {"colspan", "rowspan"},
     "th": {"colspan", "rowspan"},
 }
@@ -92,24 +121,26 @@ _NARROW_CLEANER = nh3.Cleaner(
     tags=NARROW_HTML_TAGS,
     clean_content_tags=CLEAN_CONTENT_TAGS,
     attributes=_NARROW_ATTRIBUTES,
-    attribute_filter=_bounded_span_attribute,
+    attribute_filter=_filter_narrow_attribute,
     strip_comments=True,
     link_rel="noopener noreferrer",
-    tag_attribute_values=_TASK_ATTRIBUTE_VALUES,
+    tag_attribute_values=_TAG_ATTRIBUTE_VALUES,
     url_schemes=SAFE_LINK_SCHEMES,
     url_relative="pass_through",
 )
 _RICH_CLEANER = nh3.Cleaner(
-    tags=NARROW_HTML_TAGS | {"img"},
+    tags=NARROW_HTML_TAGS | {"figcaption", "figure", "img"},
     clean_content_tags=CLEAN_CONTENT_TAGS - {"img"},
     attributes={
         **_NARROW_ATTRIBUTES,
+        "figcaption": set(),
+        "figure": {"style"},
         "img": {"alt", "src", "style", "title"},
     },
-    attribute_filter=_bounded_span_attribute,
+    attribute_filter=_filter_narrow_attribute,
     strip_comments=True,
     link_rel="noopener noreferrer",
-    tag_attribute_values=_TASK_ATTRIBUTE_VALUES,
+    tag_attribute_values=_TAG_ATTRIBUTE_VALUES,
     url_schemes=SAFE_LINK_SCHEMES,
     url_relative="pass_through",
     filter_style_properties=IMAGE_STYLE_PROPERTIES,
@@ -324,11 +355,19 @@ def _rebuild_task_item(soup, item):
     item.append(wrapper)
 
 
+def _is_internal_href(href: object) -> bool:
+    if not isinstance(href, str):
+        return False
+    value = href.strip()
+    return value.startswith(("/", "#", "?")) and not value.startswith("//")
+
+
 def _finalize_clean_html(content):
     """Canonicalize links and rebuild task controls after nh3 cleaning."""
     soup = BeautifulSoup(content, "html.parser")
     for link in soup.find_all("a"):
-        if link.get("href"):
+        href = link.get("href")
+        if href and not _is_internal_href(href):
             link.attrs["target"] = "_blank"
             link.attrs["rel"] = "noopener noreferrer"
         else:
@@ -359,6 +398,76 @@ def _finalize_clean_html(content):
     for item in soup.find_all("li"):
         if id(item) not in valid_task_items:
             item.attrs = {}
+
+    for aside in soup.find_all("aside"):
+        if aside.get("data-type") == CALLOUT_TYPE:
+            kind = aside.get("data-callout")
+            aside.attrs = {
+                "data-type": CALLOUT_TYPE,
+                "data-callout": kind if kind in CALLOUT_KINDS else "note",
+            }
+        else:
+            aside.attrs = {}
+
+    valid_summaries = set()
+    for details in soup.find_all("details"):
+        details.attrs = {"open": ""} if details.has_attr("open") else {}
+        summaries = details.find_all("summary", recursive=False)
+        if summaries:
+            primary = summaries[0]
+            primary.attrs = {}
+            valid_summaries.add(id(primary))
+            for heading in list(primary.find_all(["h1", "h2", "h3", "h4", "h5", "h6"])):
+                heading.unwrap()
+            if details.contents and details.contents[0] is not primary:
+                details.insert(0, primary.extract())
+            for extra in summaries[1:]:
+                extra.unwrap()
+        else:
+            summary = soup.new_tag("summary")
+            details.insert(0, summary)
+            valid_summaries.add(id(summary))
+
+    for summary in list(soup.find_all("summary")):
+        if id(summary) not in valid_summaries:
+            summary.unwrap()
+
+    for code in soup.find_all("code"):
+        if code.parent is None or code.parent.name != "pre":
+            code.attrs.pop("class", None)
+            continue
+        raw_classes = code.get("class")
+        class_text = (
+            " ".join(raw_classes) if isinstance(raw_classes, list) else raw_classes
+        )
+        canonical_class = _canonical_code_language_class(class_text)
+        if canonical_class:
+            code.attrs["class"] = canonical_class
+        else:
+            code.attrs.pop("class", None)
+
+    valid_figcaptions = set()
+    for figure in list(soup.find_all("figure")):
+        img = figure.find("img", recursive=False)
+        caption = figure.find("figcaption", recursive=False)
+        caption_text = _bounded_caption_text(caption)
+        if img is None or caption is None or not caption_text:
+            if caption is not None:
+                caption.decompose()
+            figure.unwrap()
+            continue
+        style = _canonical_image_style(figure.get("style"))
+        figure.attrs = {"data-type": IMAGE_FIGURE_TYPE}
+        if style:
+            figure.attrs["style"] = style
+        caption.attrs = {}
+        caption.clear()
+        caption.append(caption_text)
+        valid_figcaptions.add(id(caption))
+
+    for figcaption in list(soup.find_all("figcaption")):
+        if id(figcaption) not in valid_figcaptions:
+            figcaption.unwrap()
     return str(soup)
 
 
@@ -421,9 +530,19 @@ def _bounded_plain_attribute(value):
     return value[:MAX_IMAGE_TEXT_ATTRIBUTE] or None
 
 
+def _bounded_caption_text(node):
+    if node is None:
+        return None
+    normalized = re.sub(r"\s+", " ", node.get_text(" ", strip=True))
+    return _bounded_plain_attribute(normalized)
+
+
 def _prepare_owned_images(content, image_sources):
     soup = BeautifulSoup(content, "html.parser")
     sources = list(image_sources or [])
+    figures_with_images = {
+        id(figure) for figure in soup.find_all("figure") if figure.find("img")
+    }
     for image in list(soup.find_all("img")):
         match = next(
             (
@@ -443,17 +562,99 @@ def _prepare_owned_images(content, image_sources):
         if style := _canonical_image_style(image.get("style")):
             attrs["style"] = style
         image.attrs = attrs
+
+    for figure in reversed(soup.find_all("figure")):
+        if figure.parent is None:
+            continue
+        images = figure.find_all("img")
+        if not images:
+            if id(figure) in figures_with_images:
+                figure.decompose()
+            else:
+                for caption in list(figure.find_all("figcaption")):
+                    caption.unwrap()
+                figure.unwrap()
+            continue
+
+        primary = images[0]
+        raw_caption = figure.find("figcaption")
+        caption_text = _bounded_caption_text(raw_caption)
+        layout_style = _canonical_image_style(
+            figure.get("style")
+        ) or _canonical_image_style(primary.get("style"))
+
+        if not caption_text:
+            if layout_style:
+                primary.attrs["style"] = layout_style
+            for caption in list(figure.find_all("figcaption")):
+                caption.decompose()
+            figure.unwrap()
+            continue
+
+        primary.extract()
+        for caption in list(figure.find_all("figcaption")):
+            caption.decompose()
+        stray_children = [
+            child.extract()
+            for child in list(figure.contents)
+            if not isinstance(child, NavigableString) or str(child).strip()
+        ]
+        for child in reversed(stray_children):
+            figure.insert_after(child)
+
+        figure.clear()
+        figure.attrs = {"data-type": IMAGE_FIGURE_TYPE}
+        if layout_style:
+            figure.attrs["style"] = layout_style
+        primary.attrs.pop("style", None)
+        figcaption = soup.new_tag("figcaption")
+        figcaption.append(caption_text)
+        figure.append(primary)
+        figure.append(figcaption)
     return str(soup)
 
 
 def _retain_original_images(content, original_html):
-    """Keep existing image layout when Markdown rewrites the surrounding text."""
+    """Keep existing image layout and captions when Markdown rewrites surrounding text."""
     originals = BeautifulSoup(original_html, "html.parser").find_all("img")
     soup = BeautifulSoup(content, "html.parser")
-    for image in soup.find_all("img"):
+    for image in list(soup.find_all("img")):
         for index, original in enumerate(originals):
             if _same_resource_url(image.get("src"), original.get("src")):
                 image.attrs = dict(original.attrs)
+                orig_parent = original.parent
+                if orig_parent is not None and orig_parent.name == "figure":
+                    orig_caption = orig_parent.find("figcaption")
+                    caption_text = _bounded_caption_text(orig_caption)
+                    if caption_text and (
+                        image.parent is None or image.parent.name != "figure"
+                    ):
+                        figure = soup.new_tag("figure")
+                        figure.attrs = dict(orig_parent.attrs)
+                        figcaption = soup.new_tag("figcaption")
+                        figcaption.append(caption_text)
+                        parent = image.parent
+                        sole_in_paragraph = (
+                            parent is not None
+                            and parent.name == "p"
+                            and all(
+                                child is image
+                                or (
+                                    isinstance(child, NavigableString)
+                                    and not str(child).strip()
+                                )
+                                for child in parent.contents
+                            )
+                        )
+                        if sole_in_paragraph and parent is not None:
+                            parent.insert_before(figure)
+                            figure.append(image.extract())
+                            figure.append(figcaption)
+                            parent.decompose()
+                        else:
+                            image.replace_with(figure)
+                            figure.append(image)
+                            figure.append(figcaption)
                 # Repeated uses of one image can have different layouts.
                 originals.pop(index)
                 break

@@ -340,3 +340,242 @@ def test_editor_toolbar_dropdown_mutual_exclusion_inline_form_escape_and_link_po
         saved = Entities.fetch_one(project.key, request=Fetch.direct())
         if saved is not None:
             Entities.delete(saved)
+
+
+def test_insert_callout_and_toggle_persist_across_reload(get_admin):
+    user, project, editor = open_editor(get_admin, False)
+    insert_dropdown = Dropdown(editor.toolbar.get_by_label("Insert", exact=True))
+
+    try:
+        editor.focus()
+        editor.type_text("Careful note")
+        insert_dropdown.select_by_name("Callout")
+
+        callout = editor.get_element('aside[data-type="callout"]')
+        expect(callout).to_be_visible()
+        expect(callout).to_have_attribute("data-callout", "note")
+        expect(callout).to_contain_text("Careful note")
+
+        # Click the inline badge twice to switch Note -> Tip -> Warning.
+        kind_button = callout.locator(".editor-callout-kind")
+        kind_button.click()
+        expect(callout).to_have_attribute("data-callout", "tip")
+        kind_button.click()
+        expect(callout).to_have_attribute("data-callout", "warning")
+
+        # Mod+Enter exits the callout cleanly; insert a Toggle via Slash menu.
+        editor.text_entry.press("Control+Enter")
+        editor.type_text("/toggle")
+        slash_menu = user.page.locator('[data-role="slash-commands"]')
+        expect(slash_menu).to_be_visible()
+        slash_menu.get_by_role("option", name="Toggle", exact=True).click()
+
+        details = editor.get_element('[data-type="details"]')
+        expect(details).to_be_visible()
+        expect(details).to_have_attribute("data-open", "true")
+
+        editor.type_text("FAQ Summary")
+        editor.text_entry.press("Enter")
+        editor.type_text("Hidden answer")
+
+        details_toggle = details.locator(".editor-details-toggle")
+        details_toggle.click()
+        expect(details).to_have_attribute("data-open", "false")
+        expect(details.get_by_text("Hidden answer")).to_be_hidden()
+
+        with expect_successful_response(
+            user.page,
+            method="POST",
+            path="/l/sync",
+            request_payload_contains=(
+                project.entity.sync_ids["document"]["id"],
+                '"save":true',
+                "Careful note",
+                "FAQ Summary",
+            ),
+        ):
+            editor.text_entry.blur()
+
+        user.go(project, query_params={"tab": "document"})
+        editor = project.editor
+        reloaded_callout = editor.get_element('aside[data-type="callout"]')
+        expect(reloaded_callout).to_have_attribute("data-callout", "warning")
+        expect(reloaded_callout).to_contain_text("Careful note")
+
+        reloaded_details = editor.get_element('[data-type="details"]')
+        expect(reloaded_details).to_have_attribute("data-open", "false")
+        expect(reloaded_details).to_contain_text("FAQ Summary")
+        expect(reloaded_details.get_by_text("Hidden answer")).to_be_hidden()
+
+        reloaded_details.locator(".editor-details-toggle").click()
+        expect(reloaded_details).to_have_attribute("data-open", "true")
+        expect(reloaded_details.get_by_text("Hidden answer")).to_be_visible()
+    finally:
+        saved = Entities.fetch_one(project.key, request=Fetch.direct())
+        if saved is not None:
+            Entities.delete(saved)
+
+
+def test_code_block_language_picker_syntax_highlighting_and_copy_persist_across_reload(
+    get_admin,
+):
+    user, project, editor = open_editor(get_admin, False)
+    user.page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    insert_dropdown = Dropdown(editor.toolbar.get_by_label("Insert", exact=True))
+
+    try:
+        editor.focus()
+        insert_dropdown.select_by_name("Code Block")
+
+        code_block = editor.get_element('[data-type="codeBlock"]')
+        expect(code_block).to_be_visible()
+
+        language_select = code_block.locator("select.editor-code-language")
+        expect(language_select).to_have_value("")
+        language_select.select_option("python")
+        expect(code_block).to_have_attribute("data-language", "python")
+
+        code_block.locator("pre code").click()
+        editor.type_text('def greet():\n    return "hi"')
+        expect(code_block.locator(".hljs-keyword").first).to_be_visible()
+
+        copy_button = code_block.locator("button.editor-code-copy")
+        copy_button.click()
+        expect(copy_button).to_have_attribute("data-copied", "true")
+        assert (
+            user.page.evaluate("() => navigator.clipboard.readText()")
+            == 'def greet():\n    return "hi"'
+        )
+
+        # Exit the code block and insert a Prompt block with Mod-e inline backtick code.
+        code_block.locator("pre code").click()
+        editor.text_entry.press("Control+Enter")
+        insert_dropdown.select_by_name("Code Block")
+
+        prompt_block = editor.get_element('[data-type="codeBlock"]').nth(1)
+        expect(prompt_block).to_be_visible()
+        prompt_block.locator("select.editor-code-language").select_option("prompt")
+        expect(prompt_block).to_have_attribute("data-language", "prompt")
+
+        prompt_block.locator("pre code").click()
+        editor.type_text("Review Books")
+        user.page.keyboard.press("Control+Shift+ArrowLeft")
+        # Wait for ProseMirror to sync the native word selection before Mod-e.
+        text_entry_handle = editor.text_entry.element_handle()
+        assert text_entry_handle is not None
+        user.page.wait_for_function(
+            """element => {
+                const ed = element.closest('[data-widget]')?._lp_widget?.editor;
+                const sel = ed?.state?.selection;
+                return Boolean(
+                    sel && !sel.empty && ed.state.doc.textBetween(sel.from, sel.to) === 'Books'
+                );
+            }""",
+            arg=text_entry_handle,
+        )
+        user.page.keyboard.press("Control+e")
+        expect(prompt_block.locator(".prompt-inline-code")).to_have_text("Books")
+
+        with expect_successful_response(
+            user.page,
+            method="POST",
+            path="/l/sync",
+            request_payload_contains=(
+                project.entity.sync_ids["document"]["id"],
+                '"save":true',
+                "language-python",
+                "language-prompt",
+            ),
+        ):
+            editor.text_entry.blur()
+
+        user.go(project, query_params={"tab": "document"})
+        editor = project.editor
+        reloaded_blocks = editor.get_element('[data-type="codeBlock"]')
+        expect(reloaded_blocks).to_have_count(2)
+
+        reloaded_python = reloaded_blocks.nth(0)
+        expect(reloaded_python).to_have_attribute("data-language", "python")
+        expect(reloaded_python.locator("select.editor-code-language")).to_have_value(
+            "python"
+        )
+        expect(reloaded_python.locator(".hljs-keyword").first).to_be_visible()
+
+        reloaded_prompt = reloaded_blocks.nth(1)
+        expect(reloaded_prompt).to_have_attribute("data-language", "prompt")
+        expect(reloaded_prompt.locator("select.editor-code-language")).to_have_value(
+            "prompt"
+        )
+        expect(reloaded_prompt.locator(".prompt-inline-code")).to_have_text("Books")
+    finally:
+        saved = Entities.fetch_one(project.key, request=Fetch.direct())
+        if saved is not None:
+            Entities.delete(saved)
+
+
+def test_editor_bubble_menu_table_popover_find_replace_and_outline(get_admin):
+    user, project, editor = open_editor(get_admin, False)
+    headings_dropdown = Dropdown(editor.toolbar.get_by_label("Headings", exact=True))
+    table_dropdown = Dropdown(editor.toolbar.get_by_label("Table", exact=True))
+
+    try:
+        editor.focus()
+        editor.type_text("Section One")
+        headings_dropdown.select_by_name("Heading 2")
+        editor.text_entry.press("Enter")
+        editor.type_text("Detail Two")
+        headings_dropdown.select_by_name("Heading 3")
+        editor.text_entry.press("Enter")
+        editor.type_text("alpha target beta")
+
+        # Selecting text opens the floating bubble menu and applies formatting.
+        editor.text_entry.press("Control+Shift+ArrowLeft")
+        bubble_menu = user.page.locator('[data-role="editor-bubble-menu"]')
+        expect(bubble_menu).to_be_visible()
+        bubble_menu.locator('button[data-action="bold"]').click()
+        expect(editor.get_element("strong")).to_have_text("beta")
+
+        # Collapse the selection at the end of the paragraph before inserting a table.
+        editor.focus()
+        editor.text_entry.press("Enter")
+        table_dropdown.select_by_name("Insert Table")
+        table = editor.get_element("table")
+        table.locator("td").first.click()
+        table_popover = user.page.locator('[data-role="editor-table-popover"]')
+        expect(table_popover).to_be_visible()
+        table_popover.locator('button[data-action="addRowAfter"]').click()
+        expect(table.locator("tr")).to_have_count(4)
+
+        # Document Outline loads its lazy chunk, lists headings, jumps, and closes on Escape.
+        editor.toolbar.get_by_label("Document Outline", exact=True).click()
+        outline = user.page.locator('[data-role="editor-outline-popover"]')
+        expect(outline).to_be_visible()
+        expect(
+            outline.get_by_role("button", name="Section One", exact=True)
+        ).to_be_visible()
+        detail_btn = outline.get_by_role("button", name="Detail Two", exact=True)
+        expect(detail_btn).to_be_visible()
+        detail_btn.click()
+        expect(detail_btn).to_have_attribute("data-active", "true")
+        user.page.keyboard.press("Escape")
+        expect(outline).to_be_hidden()
+
+        # Find & Replace loads its lazy chunk, replaces a match, and returns focus on Escape.
+        editor.toolbar.get_by_label("Find & Replace", exact=True).click()
+        find_bar = editor.toolbar.locator('[data-role="editor-find-replace"]')
+        expect(find_bar).to_be_visible()
+        find_bar.locator('[data-role="find-input"]').fill("alpha")
+        expect(find_bar.locator('[data-role="find-status"]')).to_have_text("1 / 1")
+        find_bar.locator('button[data-action="toggle-replace"]').click()
+        replace_input = find_bar.locator('[data-role="replace-input"]')
+        expect(replace_input).to_be_visible()
+        replace_input.fill("omega")
+        find_bar.locator('button[data-action="replace-one"]').click()
+        expect(editor.text_entry).to_contain_text("omega target beta")
+        user.page.keyboard.press("Escape")
+        expect(find_bar).to_be_hidden()
+        expect(editor.text_entry).to_be_focused()
+    finally:
+        saved = Entities.fetch_one(project.key, request=Fetch.direct())
+        if saved is not None:
+            Entities.delete(saved)

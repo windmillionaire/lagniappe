@@ -223,10 +223,11 @@ def test_image_layout_survives_document_autosave_and_reload(get_admin, get_user)
     expect(image).to_be_visible()
     image_src = image.get_attribute("src")
     image.click()
-    editor.toolbar.locator("button[title='Decrease size']").click()
-    editor.toolbar.locator("button[title='Decrease size']").click()
-    editor.toolbar.locator("button[title='Align right']").click()
-    expect(image).to_have_attribute("style", re.compile(r"width:\s*80%"))
+    image_popover = user.page.locator('[data-role="editor-image-popover"]')
+    expect(image_popover).to_be_visible()
+    image_popover.locator('button[data-action="width-75"]').click()
+    image_popover.locator('button[data-action="align-right"]').click()
+    expect(image).to_have_attribute("style", re.compile(r"width:\s*75%"))
     expect(image).to_have_css("float", "none")
     assert image.evaluate("image => image.style.marginLeft") == "auto"
     assert image.evaluate("image => image.style.marginRight") == "0px"
@@ -239,7 +240,7 @@ def test_image_layout_survives_document_autosave_and_reload(get_admin, get_user)
         user.page,
         method="POST",
         path="/l/sync",
-        request_payload_contains=(document_sync_id, '"save":true', image_src, "80%"),
+        request_payload_contains=(document_sync_id, '"save":true', image_src, "75%"),
     ):
         editor.text_entry.blur()
 
@@ -255,7 +256,7 @@ def test_image_layout_survives_document_autosave_and_reload(get_admin, get_user)
         if declaration.strip()
     )
     styles = {name.strip(): value.strip() for name, value in styles.items()}
-    assert styles["width"] == "80%"
+    assert styles["width"] == "75%"
     assert styles["float"] == "none"
     assert styles["margin-left"] == "auto"
     assert styles["margin-right"] in {"0", "0px"}
@@ -264,11 +265,97 @@ def test_image_layout_survives_document_autosave_and_reload(get_admin, get_user)
     editor = project.editor
     image = editor.get_element("img")
     expect(image).to_be_visible()
-    expect(image).to_have_attribute("style", re.compile(r"width:\s*80%"))
+    expect(image).to_have_attribute("style", re.compile(r"width:\s*75%"))
     expect(image).to_have_css("float", "none")
     assert image.evaluate("image => image.style.marginLeft") == "auto"
     assert image.evaluate("image => image.style.marginRight") == "0px"
     expect(editor.text_entry).to_contain_text("Keep this document instruction.")
+
+
+def test_document_image_caption_persists_as_semantic_figure_across_reload(get_admin):
+    user = get_admin()
+    project = Project(
+        user=user,
+        definition=ProjectDefinition(name=f"Document image caption {uuid4().hex[:8]}"),
+    ).create()
+
+    try:
+        user.go(project)
+        editor = project.editor
+
+        form = EditorAddImage(editor).form
+        Uploads.editor_test_image.set(form)
+        SpinnerButtons.UPLOAD.click(form)
+        image = editor.get_element("img")
+        expect(image).to_be_visible()
+        image_src = image.get_attribute("src")
+
+        image.click()
+        image_popover = user.page.locator('[data-role="editor-image-popover"]')
+        expect(image_popover).to_be_visible()
+        image_popover.locator('button[data-action="width-50"]').click()
+        image_popover.locator('button[data-action="caption"]').click()
+
+        caption_input = image_popover.locator('[data-role="image-caption-input"]')
+        expect(caption_input).to_be_visible()
+        caption_input.fill("Figure 1: System diagram")
+        caption_input.press("Enter")
+
+        figure = editor.get_element('figure[data-type="image"]')
+        expect(figure).to_be_visible()
+        expect(figure).to_have_attribute("style", re.compile(r"width:\s*50%"))
+        expect(figure.locator("figcaption")).to_have_text("Figure 1: System diagram")
+
+        document_sync_id = project.entity.sync_ids["document"]["id"]
+        editor.wait_for_render()
+        with expect_successful_response(
+            user.page,
+            method="POST",
+            path="/l/sync",
+            request_payload_contains=(
+                document_sync_id,
+                '"save":true',
+                "Figure 1: System diagram",
+                "<figcaption>",
+            ),
+        ):
+            editor.text_entry.blur()
+
+        persisted = Entities.fetch_one(project.key, request=Fetch.direct())
+        saved_html = persisted.properties.document.html
+        saved_figure = BeautifulSoup(saved_html, "html.parser").find(
+            "figure", attrs={"data-type": "image"}
+        )
+        assert saved_figure is not None
+        assert "width: 50%" in saved_figure.get("style", "")
+        saved_img = saved_figure.find("img", src=image_src)
+        assert saved_img is not None
+        assert saved_figure.find("figcaption").get_text() == "Figure 1: System diagram"
+
+        user.go(project)
+        editor = project.editor
+        reloaded_figure = editor.get_element('figure[data-type="image"]')
+        expect(reloaded_figure).to_be_visible()
+        expect(reloaded_figure.locator("figcaption")).to_have_text(
+            "Figure 1: System diagram"
+        )
+
+        # Clicking the caption directly reopens the inline caption editor; clearing reverts to bare <img>.
+        reloaded_figure.locator("figcaption").click()
+        reloaded_popover = user.page.locator('[data-role="editor-image-popover"]')
+        reloaded_input = reloaded_popover.locator('[data-role="image-caption-input"]')
+        expect(reloaded_input).to_be_visible()
+        reloaded_input.fill("")
+        reloaded_input.press("Enter")
+
+        expect(editor.get_element('figure[data-type="image"]')).to_have_count(0)
+        restored_img = editor.get_element("img")
+        expect(restored_img).to_be_visible()
+        expect(restored_img).to_have_attribute("style", re.compile(r"width:\s*50%"))
+    finally:
+        saved = Entities.fetch_one(project.key, request=Fetch.direct())
+        if saved is not None:
+            Entities.delete(saved)
 
 
 def test_inline_code_style_formats_selected_text_and_persists(get_admin, get_user):
@@ -510,17 +597,22 @@ def test_keeping_pasted_markdown_preserves_source_block(get_admin, get_user):
     source = editor.get_element('pre[data-type="markdownSource"]')
     prompt = editor.toolbar.locator('[data-role="markdown-paste-prompt"]')
     expect(source).to_have_text(source_text)
+    expect(source).to_have_class("markdown-source")
     expect(prompt).to_be_visible()
     prompt.get_by_role("button", name="Keep as text").click()
     expect(prompt).not_to_be_visible()
-    expect(source).to_have_text(source_text)
+    expect(editor.get_element('pre[data-type="markdownSource"]')).to_have_count(0)
+    expect(editor.get_element("p")).to_have_text(
+        ["## Editable source", "- [ ] Keep this raw"]
+    )
 
     editor.blur()
     user.go(project)
     editor = project.editor
-    source = editor.get_element('pre[data-type="markdownSource"]')
-    expect(source).to_have_text(source_text)
-    expect(source).to_have_class("markdown-source")
+    expect(editor.get_element('pre[data-type="markdownSource"]')).to_have_count(0)
+    expect(editor.get_element("p")).to_have_text(
+        ["## Editable source", "- [ ] Keep this raw"]
+    )
 
 
 def test_task_list_persists(get_admin, get_user):

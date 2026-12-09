@@ -230,6 +230,10 @@ def test_ai_model_discovery_falls_back_to_catalog_and_preserves_custom():
         fallback_options,
         kind="text",
     )
+    assert "gemini-nano-banana-3" in config_ai_models.known_model_ids(
+        fallback_options,
+        kind="image",
+    )
     assert "gemini-3.1-flash-image" in config_ai_models.known_model_ids(
         fallback_options,
         kind="image",
@@ -285,6 +289,12 @@ def test_ai_model_discovery_uses_agent_platform_catalog_and_filters_specialized_
                 SimpleNamespace(name="publishers/google/models/gemini-3.5-flash-lite"),
                 SimpleNamespace(name="publishers/google/models/gemini-3.6-flash"),
                 SimpleNamespace(name="publishers/google/models/gemini-3.7-flash"),
+                SimpleNamespace(
+                    name="publishers/google/models/gemini-nano-banana-3"
+                ),
+                SimpleNamespace(
+                    name="publishers/google/models/gemini-nano-banana-3-preview"
+                ),
                 SimpleNamespace(name="publishers/google/models/gemini-3.1-flash-image"),
                 SimpleNamespace(
                     name="publishers/google/models/gemini-3.1-flash-image-preview"
@@ -324,7 +334,10 @@ def test_ai_model_discovery_uses_agent_platform_catalog_and_filters_specialized_
         "gemini-3.6-flash",
         "gemini-3.5-flash-lite",
     ]
-    assert [option["id"] for option in options["image"]] == ["gemini-3.1-flash-image"]
+    assert [option["id"] for option in options["image"]] == [
+        "gemini-nano-banana-3",
+        "gemini-3.1-flash-image",
+    ]
     assert options["text"][0]["label"] == "Gemini 3.7 Flash"
     assert all(option["source"] == "provider" for option in options["text"])
 

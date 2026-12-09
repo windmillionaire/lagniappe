@@ -1,3 +1,4 @@
+import type { JSONContent } from "@tiptap/core";
 import { STYLES } from "../../../generated/styles.mjs";
 import { ENDPOINTS } from "../../../shared/endpoints.ts";
 import { QueryLifecycle } from "../../../shared/queryLifecycle.ts";
@@ -7,11 +8,21 @@ import { buttons } from "../../buttons.ts";
 import type { MarkdownPasteContext } from "../extensions/paste.ts";
 import type { Toolbar } from "../toolbar.ts";
 
-/**
- * Own the nonmodal decision and asynchronous replacement for one pasted
- * Markdown source block at a time.
- *
- */
+const plainTextBlocks = (sourceText: string): JSONContent[] => {
+	const normalized = sourceText.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+	const paragraphs = normalized.split(/\n{2,}/);
+	return paragraphs.map((block) => {
+		const lines = block.split("\n");
+		const content: JSONContent[] = [];
+		lines.forEach((line, index) => {
+			if (index > 0) content.push({ type: "hardBreak" });
+			if (line.length > 0) content.push({ type: "text", text: line });
+		});
+		return content.length > 0
+			? { type: "paragraph", content }
+			: { type: "paragraph" };
+	});
+};
 export class MarkdownPastePrompt {
 	declare toolbar: Toolbar;
 	declare editor: Toolbar["editor"];
@@ -127,7 +138,7 @@ export class MarkdownPastePrompt {
 		event.preventDefault();
 		event.stopPropagation();
 		if ((event.submitter as HTMLElement | null)?.dataset.action === "keep") {
-			this._close({ clearRange: true });
+			this._keepAsPlainText();
 			return;
 		}
 		void this._convert();
@@ -137,6 +148,32 @@ export class MarkdownPastePrompt {
 		if (event.key !== "Escape" || !this.current) return;
 		event.preventDefault();
 		event.stopPropagation();
+		this._keepAsPlainText();
+	}
+
+	_keepAsPlainText() {
+		const source = this._source();
+		if (!source) {
+			this._close({ clearRange: true });
+			return;
+		}
+		const blocks = plainTextBlocks(source.text);
+		const doc = this.editor.state.doc;
+		const afterNode = doc.nodeAt(source.range.to);
+		const replaceTo =
+			afterNode &&
+			afterNode.type.name === "paragraph" &&
+			afterNode.content.size === 0 &&
+			source.range.to + afterNode.nodeSize === doc.content.size
+				? source.range.to + afterNode.nodeSize
+				: source.range.to;
+		this.applying = true;
+		this.editor
+			.chain()
+			.focus()
+			.insertContentAt({ from: source.range.from, to: replaceTo }, blocks)
+			.run();
+		this.applying = false;
 		this._close({ clearRange: true });
 	}
 

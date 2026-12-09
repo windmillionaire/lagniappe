@@ -37,7 +37,6 @@ def _wait_for_services_ready(user):
 
 # @template projects/project.html::view_header
 # @template projects/project.html::main
-# @style entity.description
 def test_project_info_form(get_admin, get_user):
     user = get_admin()
     project = Projects.test_project_info_form.get(user)
@@ -74,16 +73,24 @@ def test_project_info_form(get_admin, get_user):
         desc_editor.get_by_role("button", name="Save", exact=True).click()
 
     description = user.locate(project.PROJECT_DESCRIPTION)
-    expect(description).to_contain_text(new_description)
-    expect(description).to_have_css("white-space", "pre-wrap")
-    assert description.text_content() == new_description
+    expect(description).to_be_hidden()
+    expect(description).to_have_attribute("data-description", new_description)
 
     user.reload()
     expect(user.locate(project.PROJECT_TITLE)).to_contain_text(new_name)
     description = user.locate(project.PROJECT_DESCRIPTION)
-    expect(description).to_contain_text(new_description)
-    expect(description).to_have_css("white-space", "pre-wrap")
-    assert description.text_content() == new_description
+    expect(description).to_be_hidden()
+    expect(description).to_have_attribute("data-description", new_description)
+
+    menu = project.open_actions_menu()
+    menu.locator("[data-project-action='description']").click()
+    desc_editor = user.locate("[data-role='description-editor']")
+    expect(desc_editor).to_be_visible()
+    expect(desc_editor.locator("textarea[name='description']")).to_have_value(
+        new_description
+    )
+    desc_editor.locator("textarea[name='description']").press("Escape")
+    expect(desc_editor).to_have_count(0)
 
 
 # @template projects/model_tasks.html::model_task
@@ -178,7 +185,6 @@ def test_project_revision_notice_only_resets_changed_form(
 
 # @template projects/project.html::view_header
 # @template projects/project.html::main
-# @style entity.description
 def test_project_tasks_expand_collapse_and_header_edit_escape_remove(get_admin):
     user = get_admin()
     suffix = uuid4().hex[:8]
@@ -246,20 +252,25 @@ def test_project_tasks_expand_collapse_and_header_edit_escape_remove(get_admin):
             rename_input.press("Enter")
         expect(title).to_have_text(updated_name)
 
-        # Direct-click description edit: Escape cancels; Save persists across reload; Remove clears across reload.
+        # Menu-driven description edit: Escape cancels; Save persists across reload; Remove clears across reload.
         description = user.locate(project.PROJECT_DESCRIPTION)
-        expect(description).to_have_text(initial_description)
-        description.click()
+        expect(description).to_be_hidden()
+        expect(description).to_have_attribute("data-description", initial_description)
+        menu = project.open_actions_menu()
+        menu.locator("[data-project-action='description']").click()
         desc_editor = user.locate("[data-role='description-editor']")
         expect(desc_editor).to_be_visible()
         desc_textarea = desc_editor.locator("textarea[name='description']")
+        expect(desc_textarea).to_have_value(initial_description)
         desc_textarea.fill("Discarded description edit")
         desc_textarea.press("Escape")
         expect(desc_editor).to_have_count(0)
-        expect(description).to_have_text(initial_description)
+        expect(description).to_be_hidden()
+        expect(description).to_have_attribute("data-description", initial_description)
 
         updated_description = f"Persisted project notes {suffix}"
-        description.click()
+        menu = project.open_actions_menu()
+        menu.locator("[data-project-action='description']").click()
         expect(desc_editor).to_be_visible()
         desc_textarea.fill(updated_description)
         with expect_successful_response(
@@ -267,14 +278,17 @@ def test_project_tasks_expand_collapse_and_header_edit_escape_remove(get_admin):
         ):
             desc_editor.get_by_role("button", name="Save", exact=True).click()
         expect(desc_editor).to_have_count(0)
-        expect(description).to_have_text(updated_description)
+        expect(description).to_be_hidden()
+        expect(description).to_have_attribute("data-description", updated_description)
 
         user.reload(project)
         expect(user.locate(project.PROJECT_TITLE)).to_have_text(updated_name)
         description = user.locate(project.PROJECT_DESCRIPTION)
-        expect(description).to_have_text(updated_description)
+        expect(description).to_be_hidden()
+        expect(description).to_have_attribute("data-description", updated_description)
 
-        description.click()
+        menu = project.open_actions_menu()
+        menu.locator("[data-project-action='description']").click()
         expect(desc_editor).to_be_visible()
         remove_btn = desc_editor.locator("button[data-role='description-remove']")
         expect(remove_btn).to_be_visible()
@@ -283,11 +297,15 @@ def test_project_tasks_expand_collapse_and_header_edit_escape_remove(get_admin):
         ):
             remove_btn.click()
         expect(desc_editor).to_have_count(0)
-        expect(description).to_have_text("")
+        expect(description).to_be_hidden()
+        expect(description).to_have_attribute("data-description", "")
 
         user.reload(project)
         expect(user.locate(project.PROJECT_TITLE)).to_have_text(updated_name)
-        expect(user.locate(project.PROJECT_DESCRIPTION)).to_have_text("")
+        expect(user.locate(project.PROJECT_DESCRIPTION)).to_be_hidden()
+        expect(user.locate(project.PROJECT_DESCRIPTION)).to_have_attribute(
+            "data-description", ""
+        )
         menu = project.open_actions_menu()
         expect(
             menu.locator("[data-project-action='description']")

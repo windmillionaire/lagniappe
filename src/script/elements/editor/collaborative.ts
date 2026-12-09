@@ -64,6 +64,8 @@ export class CollaborativeDocument {
 	declare editor: Editor;
 	declare toolbar?: Toolbar;
 	declare loadingStatus?: HTMLDivElement;
+	declare wordCount?: HTMLDivElement;
+	declare _wordCountFrame?: number | null;
 	declare _loadingTimer?: ReturnType<typeof setTimeout>;
 	declare _idleSaveTimer?: ReturnType<typeof setTimeout>;
 	declare _saveState: DocumentSaveState;
@@ -172,6 +174,7 @@ export class CollaborativeDocument {
 		this.container.inert = false;
 		this.container.classList.remove("opacity-50", "pointer-events-none");
 		if (this.toolbar?.element) this.toolbar.element.inert = false;
+		this._updateWordCount();
 	}
 
 	get fingerprint() {
@@ -190,6 +193,51 @@ export class CollaborativeDocument {
 		if (this.readonly)
 			this.container.classList.add("border-base-light/50", "border-t");
 		this.target.replaceChildren(this.container);
+		if (!this.headless && !this.readonly) {
+			this.wordCount = document.createElement("div");
+			this.wordCount.dataset.role = "editor-word-count";
+			this.wordCount.className =
+				"px-4 pb-3 text-right text-xs text-base-medium tabular-nums sm:px-6";
+			this.wordCount.hidden = true;
+			this.target.appendChild(this.wordCount);
+		}
+	}
+
+	_scheduleWordCount() {
+		if (this._destroyed || !this.wordCount || this._wordCountFrame != null) {
+			return;
+		}
+		if (typeof requestAnimationFrame !== "function") {
+			this._updateWordCount();
+			return;
+		}
+		this._wordCountFrame = requestAnimationFrame(() => {
+			this._wordCountFrame = null;
+			this._updateWordCount();
+		});
+	}
+
+	_updateWordCount() {
+		if (this._destroyed || !this.wordCount || this.editor?.isDestroyed) return;
+		const storage = this.editor?.storage?.characterCount;
+		const words =
+			typeof storage?.words === "function"
+				? storage.words()
+				: (this.editor?.getText() || "").trim().split(/\s+/).filter(Boolean)
+						.length;
+		if (words <= 0) {
+			this.wordCount.hidden = true;
+			this.wordCount.textContent = "";
+			return;
+		}
+		const wordLabel = `${words.toLocaleString()} ${words === 1 ? "word" : "words"}`;
+		if (words >= 100) {
+			const minutes = Math.max(1, Math.round(words / 225));
+			this.wordCount.textContent = `${wordLabel} · ${minutes} min read`;
+		} else {
+			this.wordCount.textContent = wordLabel;
+		}
+		this.wordCount.hidden = false;
 	}
 
 	_initEditor() {
@@ -253,11 +301,19 @@ export class CollaborativeDocument {
 		this.editor.on("blur", async ({ event }) => {
 			await this.waitForRender();
 			const activeElement = event.relatedTarget as Element | null;
-			if (activeElement?.closest("[data-role='toolbar'], [role='listbox']")) {
+			if (
+				activeElement?.closest(
+					"[data-role='toolbar'], [role='listbox'], [data-role='editor-image-popover'], [data-role='editor-table-popover'], [data-role='editor-outline-popover']",
+				)
+			) {
 				return;
 			}
 			clearTimeout(this._idleSaveTimer);
 			window.dispatchEvent(new CustomEvent("sync-save"));
+		});
+
+		this.editor.on("update", () => {
+			this._scheduleWordCount();
 		});
 
 		this.ydoc.on("update", (update, origin) => {
@@ -514,7 +570,15 @@ export class CollaborativeDocument {
 		this.versions?.destroy();
 		clearTimeout(this._loadingTimer);
 		clearTimeout(this._idleSaveTimer);
+		if (
+			this._wordCountFrame != null &&
+			typeof cancelAnimationFrame === "function"
+		) {
+			cancelAnimationFrame(this._wordCountFrame);
+			this._wordCountFrame = null;
+		}
 		this.loadingStatus?.remove();
+		this.wordCount?.remove();
 		this.mentionSuggestions?.destroy();
 		this.editor?.destroy();
 		this.toolbar?.destroy();

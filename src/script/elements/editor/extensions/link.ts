@@ -26,7 +26,7 @@ import { request } from "../../../shared/request.ts";
 import { normalizeLinkAttributes } from "./linkAttributes.ts";
 
 const LINK_EDIT_EVENT = "editor-link-edit";
-type LinkAction = "open" | "edit" | "remove";
+type LinkAction = "open" | "edit" | "copy" | "remove";
 
 interface LinkPreview {
 	title?: string;
@@ -45,7 +45,7 @@ declare global {
 	}
 }
 
-const ACTIONS = new Set<string>(["open", "edit", "remove"]);
+const ACTIONS = new Set<string>(["open", "edit", "copy", "remove"]);
 
 const equalLinkAttributes = (
 	left: Record<string, unknown> = {},
@@ -360,6 +360,7 @@ class LinkPopover {
 	declare observer: IntersectionObserver | null;
 	declare isMention: boolean;
 	declare href: string | null;
+	declare _copyResetTimer: ReturnType<typeof setTimeout> | null;
 
 	constructor(editor: Editor) {
 		this.editor = editor;
@@ -369,6 +370,7 @@ class LinkPopover {
 		this.cleanup = null;
 		this.observer = null;
 		this.requestId = 0;
+		this._copyResetTimer = null;
 
 		this._documentPointerDown = this._documentPointerDown.bind(this);
 		this._documentKeydown = this._documentKeydown.bind(this);
@@ -441,6 +443,7 @@ class LinkPopover {
 			"flex flex-row flex-wrap items-center gap-1 border-t border-base-light/50 pt-2";
 		actions.append(this._button("open", "Open"));
 		if (!this.isMention) actions.append(this._button("edit", "Edit"));
+		actions.append(this._button("copy", "Copy"));
 		actions.append(this._button("remove", "Remove", "text-delete-default"));
 
 		return panel;
@@ -574,9 +577,39 @@ class LinkPopover {
 			if (link) navigateLink(link);
 		} else if (action === "edit") {
 			this._editLink();
+		} else if (action === "copy") {
+			void this._copyLink(button as HTMLButtonElement);
 		} else if (action === "remove") {
 			this._removeLink();
 		}
+	}
+
+	async _copyLink(button: HTMLButtonElement) {
+		if (!this.href) return;
+		let copyValue = this.href;
+		try {
+			copyValue = new URL(this.href, globalThis.window?.location?.href).href;
+		} catch {
+			// Keep original href if URL resolution fails.
+		}
+		let copied = false;
+		try {
+			if (navigator.clipboard?.writeText) {
+				await navigator.clipboard.writeText(copyValue);
+				copied = true;
+			}
+		} catch {
+			copied = false;
+		}
+		if (!this.panel?.contains(button)) return;
+		if (this._copyResetTimer !== null) {
+			clearTimeout(this._copyResetTimer);
+		}
+		button.textContent = copied ? "Copied" : "Copy failed";
+		this._copyResetTimer = setTimeout(() => {
+			this._copyResetTimer = null;
+			if (this.panel?.contains(button)) button.textContent = "Copy";
+		}, 1500);
 	}
 
 	_currentRange() {
@@ -649,6 +682,10 @@ class LinkPopover {
 
 	close() {
 		this.requestId += 1;
+		if (this._copyResetTimer !== null) {
+			clearTimeout(this._copyResetTimer);
+			this._copyResetTimer = null;
+		}
 		this._removeHandlers();
 		this._cleanupAutoUpdate();
 		this._cleanupObserver();
@@ -784,7 +821,7 @@ export const CustomLink: Mark<LinkOptions, LinkStorage> = Link.extend<
 						if (event.defaultPrevented && !isMention) return false;
 
 						event.preventDefault();
-						if (!this.editor.isEditable) {
+						if (!this.editor.isEditable || event.metaKey || event.ctrlKey) {
 							return navigateLink(link);
 						}
 

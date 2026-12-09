@@ -102,12 +102,16 @@ const currentQuery = (editor: Editor): MentionQuery | null => {
 	const { selection } = editor.state;
 	if (!selection.empty) return null;
 	const { $from } = selection;
+	if ($from.parent?.type?.spec?.code) return null;
 	const before = $from.parent.textBetween(0, $from.parentOffset, "\n", "\n");
-	const match = before.match(/@([^@\n]{1,50})$/u);
-	if (!match?.[1].trim()) return null;
+	const match = before.match(/(?:^|[\s([{"'])@([^@\n]{0,50})$/u);
+	if (!match) return null;
+	const raw = match[1];
+	if (/^\s/.test(raw)) return null;
+	const atLength = raw.length + 1;
 	return {
-		query: match[1].trim(),
-		from: selection.from - match[0].length,
+		query: raw.trim(),
+		from: selection.from - atLength,
 		to: selection.from,
 	};
 };
@@ -149,6 +153,8 @@ export class MentionSuggestions {
 		this._refresh = this._refresh.bind(this);
 		this._keydown = this._keydown.bind(this);
 		this._click = this._click.bind(this);
+		this._popupPointerDown = this._popupPointerDown.bind(this);
+		this._documentPointerDown = this._documentPointerDown.bind(this);
 		this._debouncedSearch = debounce(() => {
 			this.search().catch((error) => captureError(error, this.popup));
 		}, 120);
@@ -172,6 +178,7 @@ export class MentionSuggestions {
 		this.editor.on("update", this._refresh);
 		this.editor.on("selectionUpdate", this._refresh);
 		this.editor.view.dom.addEventListener("keydown", this._keydown, true);
+		this.popup.addEventListener("pointerdown", this._popupPointerDown);
 		this.popup.addEventListener("click", this._click);
 		return this;
 	}
@@ -196,8 +203,10 @@ export class MentionSuggestions {
 			else if (this._inFlightQueries > 0) this.queries.invalidate();
 			return;
 		}
-		if (this._hasOpenPopup()) this.hide();
-		else if (this._inFlightQueries > 0) this.queries.invalidate();
+		if (this.active && this.active.from === active.from) {
+			this.active = active;
+		}
+		if (this._inFlightQueries > 0) this.queries.invalidate();
 		this._debouncedSearch();
 	}
 
@@ -215,6 +224,9 @@ export class MentionSuggestions {
 			permission: "mention",
 			document: this.documentKey,
 		});
+		if (!active.query) {
+			params.set("browse", "true");
+		}
 		const key = queryKey(active);
 		this._inFlightQueries += 1;
 		try {
@@ -272,12 +284,22 @@ export class MentionSuggestions {
 		popup.dataset.visible = "true";
 		showPopover(popup);
 		this.editor.view.dom.setAttribute("aria-expanded", "true");
-		const focused = popup.querySelector(`[data-index='${this.focused}']`);
+		const focused = popup.querySelector<HTMLElement>(
+			`[data-index='${this.focused}']`,
+		);
 		if (focused) {
 			this.editor.view.dom.setAttribute("aria-activedescendant", focused.id);
+			focused.scrollIntoView?.({ block: "nearest" });
 		} else {
 			this.editor.view.dom.removeAttribute("aria-activedescendant");
 		}
+		globalThis.document?.addEventListener(
+			"pointerdown",
+			this._documentPointerDown,
+			{
+				capture: true,
+			},
+		);
 		this._startPositioning();
 	}
 
@@ -331,9 +353,16 @@ export class MentionSuggestions {
 	}
 
 	_keydown(event: KeyboardEvent) {
-		if (this.popup?.classList.contains("hidden")) return;
+		if (
+			!this.popup ||
+			this.popup.classList.contains("hidden") ||
+			this.popup.dataset?.visible === "false"
+		) {
+			return;
+		}
 		if (event.key === "Escape") {
 			event.preventDefault();
+			event.stopPropagation?.();
 			this.dismissedFrom = this.active?.from ?? null;
 			this.hide();
 		} else if (
@@ -341,14 +370,33 @@ export class MentionSuggestions {
 			(event.key === "ArrowDown" || event.key === "ArrowUp")
 		) {
 			event.preventDefault();
+			event.stopPropagation?.();
 			const direction = event.key === "ArrowDown" ? 1 : -1;
 			this.focused =
 				(this.focused + direction + this.options.length) % this.options.length;
 			this.render();
-		} else if (this.options.length && event.key === "Enter") {
+		} else if (
+			this.options.length &&
+			(event.key === "Enter" || event.key === "Tab")
+		) {
 			event.preventDefault();
+			event.stopPropagation?.();
 			this.insert(this.options[this.focused]);
 		}
+	}
+
+	_popupPointerDown(event: PointerEvent) {
+		event.preventDefault();
+	}
+
+	_documentPointerDown(event: PointerEvent) {
+		const target = event.target as globalThis.Node | null;
+		if (!target) return;
+		if (this.popup?.contains(target) || this.editor.view.dom.contains(target)) {
+			return;
+		}
+		this.dismissedFrom = this.active?.from ?? null;
+		this.hide();
 	}
 
 	_click(event: MouseEvent) {
@@ -397,6 +445,13 @@ export class MentionSuggestions {
 	hide() {
 		this.queries.invalidate();
 		this._cleanupPositioning();
+		globalThis.document?.removeEventListener(
+			"pointerdown",
+			this._documentPointerDown,
+			{
+				capture: true,
+			},
+		);
 		hidePopover(this.popup);
 		this.popup?.classList.add("hidden");
 		if (this.popup) this.popup.dataset.visible = "false";
@@ -413,9 +468,17 @@ export class MentionSuggestions {
 		this._debouncedSearch.cancel();
 		this.queries.destroy();
 		this._cleanupPositioning();
+		globalThis.document?.removeEventListener(
+			"pointerdown",
+			this._documentPointerDown,
+			{
+				capture: true,
+			},
+		);
 		this.editor.off("update", this._refresh);
 		this.editor.off("selectionUpdate", this._refresh);
 		this.editor.view.dom.removeEventListener("keydown", this._keydown, true);
+		this.popup?.removeEventListener("pointerdown", this._popupPointerDown);
 		this.popup?.removeEventListener("click", this._click);
 		hidePopover(this.popup);
 		this.popup?.remove();

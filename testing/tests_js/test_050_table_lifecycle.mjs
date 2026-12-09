@@ -2042,3 +2042,158 @@ test("test_table_sorting_drains_lazy_rows_on_demand_for_toggle_and_saved_sort", 
 		window.sessionStorage.removeItem("sorts-cat-lazy-sort");
 	}
 });
+
+test("test_index_table_back_to_top_button_scroll_focus_and_cleanup", async (t) => {
+	createBrowser(t, {
+		html:
+			'<div lp-view data-kind="category">' +
+			'  <div data-role="table-scroll" data-overflow-x="false">' +
+			'    <table id="table" data-kind="page" data-visible="true">' +
+			'      <thead><tr data-role="column-header"><th>Name</th></tr></thead>' +
+			'      <tbody data-widget="IndexTable" loaded>' +
+			'        <tr lp-entity data-key="p1"><td>Alpha</td></tr>' +
+			'        <tr lp-entity data-key="p2"><td>Beta</td></tr>' +
+			"      </tbody>" +
+			"    </table>" +
+			"  </div>" +
+			"</div>",
+	});
+
+	let ioCallback = null;
+	let observedEl = null;
+	let disconnected = false;
+	const prevIO = globalThis.IntersectionObserver;
+	globalThis.IntersectionObserver = class {
+		constructor(callback) {
+			ioCallback = callback;
+		}
+		observe(el) {
+			observedEl = el;
+		}
+		unobserve() {}
+		disconnect() {
+			disconnected = true;
+		}
+	};
+	t.after(() => {
+		globalThis.IntersectionObserver = prevIO;
+	});
+
+	let reducedMotion = false;
+	window.matchMedia = (query) => ({
+		matches: query === "(prefers-reduced-motion: reduce)" && reducedMotion,
+		media: query,
+		onchange: null,
+		addListener() {},
+		removeListener() {},
+		addEventListener() {},
+		removeEventListener() {},
+		dispatchEvent() {
+			return false;
+		},
+	});
+
+	const windowScrollCalls = [];
+	window.scrollTo = (options) => {
+		windowScrollCalls.push(options);
+	};
+
+	const scrollWrapper = document.querySelector("[data-role='table-scroll']");
+	const containerScrollCalls = [];
+	scrollWrapper.scrollTo = (options) => {
+		containerScrollCalls.push(options);
+		scrollWrapper.scrollTop = options.top ?? 0;
+	};
+
+	const { IndexTable } = await import(
+		"../../src/script/widgets/tables/indexTable.ts"
+	);
+	const viewElt = document.querySelector("[lp-view]");
+	const tableElt = document.getElementById("table");
+	const tbody = tableElt.querySelector("tbody");
+	const indexTable = new IndexTable({
+		name: "IndexTable",
+		target: tbody,
+		kind: "page",
+		view: { elt: viewElt, mobile: false, addFlash() {} },
+		component: {
+			name: "table",
+			elt: tableElt,
+			widgets: {},
+			load: async () => null,
+			loadWidget: async () => null,
+		},
+	});
+
+	try {
+		const sentinel = document.querySelector("[data-role='table-top-sentinel']");
+		const button = document.querySelector("button[data-role='back-to-top']");
+		assert.ok(sentinel, "Expected top sentinel before table scroll wrapper");
+		assert.ok(button, "Expected floating back-to-top button");
+		assert.equal(observedEl, sentinel);
+		assert.equal(button.dataset.visible, "false");
+		assert.equal(button.getAttribute("aria-hidden"), "true");
+		assert.equal(button.tabIndex, -1);
+		assert.equal(button.getAttribute("aria-label"), "Back to top");
+
+		// Scrolling the sentinel above the viewport reveals the button.
+		ioCallback([
+			{
+				isIntersecting: false,
+				boundingClientRect: { top: -120 },
+			},
+		]);
+		assert.equal(button.dataset.visible, "true");
+		assert.equal(button.getAttribute("aria-hidden"), "false");
+		assert.equal(button.tabIndex, 0);
+
+		// Clicking scrolls smoothly to top and moves focus to the top sentinel if focused.
+		button.focus();
+		button.click();
+		assert.deepEqual(windowScrollCalls.at(-1), { top: 0, behavior: "smooth" });
+		assert.equal(document.activeElement, sentinel);
+
+		// Respects prefers-reduced-motion: reduce and resets inner table-scroll container too.
+		reducedMotion = true;
+		scrollWrapper.scrollTop = 240;
+		scrollWrapper.dispatchEvent(new window.Event("scroll"));
+		assert.equal(button.dataset.visible, "true");
+		button.click();
+		assert.deepEqual(containerScrollCalls.at(-1), { top: 0, behavior: "auto" });
+		assert.deepEqual(windowScrollCalls.at(-1), { top: 0, behavior: "auto" });
+
+		// Returning to the top hides the button and recovers focus if still held.
+		scrollWrapper.scrollTop = 0;
+		scrollWrapper.dispatchEvent(new window.Event("scroll"));
+		button.focus();
+		ioCallback([
+			{
+				isIntersecting: true,
+				boundingClientRect: { top: 24 },
+			},
+		]);
+		assert.equal(button.dataset.visible, "false");
+		assert.equal(button.getAttribute("aria-hidden"), "true");
+		assert.equal(button.tabIndex, -1);
+		assert.equal(document.activeElement, sentinel);
+
+		// Single-row tables keep the button hidden even if scrolled.
+		tbody.querySelector("tr[data-key='p2']").remove();
+		ioCallback([
+			{
+				isIntersecting: false,
+				boundingClientRect: { top: -120 },
+			},
+		]);
+		assert.equal(button.dataset.visible, "false");
+	} finally {
+		indexTable.destroy();
+	}
+
+	assert.equal(disconnected, true);
+	assert.equal(
+		document.querySelector("[data-role='table-top-sentinel']"),
+		null,
+	);
+	assert.equal(document.querySelector("button[data-role='back-to-top']"), null);
+});

@@ -88,12 +88,16 @@ def test_ai_report_create_and_file_cleanup(monkeypatch):
     ask_report.proposal = {
         "summary": "Read the Shfl task.",
         "answer_html": (
-            '<p>Read <a href="/tasks/task-1">Dance-Punk</a>.</p>'
+            '<p>Read <a href="/tasks/task-1">Dance-Punk</a> and '
+            '<a href="https://example.test/guide">Guide</a>.</p>'
             "<script>alert('bad')</script>"
         ),
         "actions": [],
     }
-    assert '<a href="/tasks/task-1" rel="noopener noreferrer" target="_blank">' in (
+    assert '<a href="/tasks/task-1">Dance-Punk</a>' in (
+        ask_report.properties.proposal.answer_html
+    )
+    assert '<a href="https://example.test/guide" rel="noopener noreferrer" target="_blank">Guide</a>' in (
         ask_report.properties.proposal.answer_html
     )
     assert "<script" not in ask_report.properties.proposal.answer_html

@@ -57,9 +57,6 @@
         {#- Prevent indentation from becoming leading inline title space. -#}
         <span data-role="title">{{- page.name -}}</span>{%- if has_page_menu -%}{%- call menus.title("Page actions") -%}
           {% if can_rename_page %}{{ menus.page_action("Rename", "edit", "rename", "page") }}{% endif %}
-          {% if can_edit_page %}
-            {{ menus.page_action("Edit description" if page.description else "Add description", "textarea", "description", "page", "description-action-label") }}
-          {% endif %}
           {% if can_star %}{{ menus.star(is_starred(page)) }}{% endif %}
           {% if can_edit_page %}{{ menus.show("Add note", "notes", "page-notes:CreateNote", "note") }}{% endif %}
           {% if page.allowed(Action.DELETE) %}{{ menus.delete("/") }}{% endif %}
@@ -152,8 +149,8 @@
             lp-show="files:FileUpload"
             data-kind="file"
             data-visible="false"
-            aria-label="Upload file"
-            title="Upload file"
+            aria-label="Upload files"
+            title="Upload files"
             class="{{ styles.toggle.tabAction }}">
       {{ render_icon("add") }}<span class="hidden sm:inline">Upload</span>
     </button>
@@ -205,10 +202,6 @@
        data-readonly="{{ page.readonly|yesno }}">
     <div class="{{ styles.layout.view.header }}">
       {{ view_header(page) }}
-      <div data-role="description"
-           data-editable="{{ can_edit_page|yesno }}"
-           {% if can_edit_page %}title="Click to edit description"{% endif %}
-           class="{{ styles.entity.description }}">{%- if page.description -%}<span>{{- page.description -}}</span>{%- endif -%}</div>
       {{ notes_section(page) }}
     </div>
     {{ mobile_nav(page, has_image) }}

@@ -9,14 +9,20 @@ import { TextAlign } from "@tiptap/extension-text-align";
 import { Color, TextStyle } from "@tiptap/extension-text-style";
 import { Typography } from "@tiptap/extension-typography";
 import { Youtube } from "@tiptap/extension-youtube";
+import { CharacterCount } from "@tiptap/extensions";
 import { StarterKit } from "@tiptap/starter-kit";
 import type { Doc } from "yjs";
 import { STYLES } from "../../generated/styles.mjs";
 import {
+	Callout,
+	CustomCodeBlock,
 	CustomImage,
 	CustomLink,
+	Details,
+	DetailsSummary,
 	EditorPaste,
 	FlashRemoteChanges,
+	ImageUploadPlaceholder,
 	LagniappeMention,
 	MarkdownSource,
 	SelectionHighlight,
@@ -43,6 +49,16 @@ const focusEditorOnSurfacePointerDown = (
 	});
 };
 
+const isCoarsePointer = () => {
+	try {
+		return Boolean(
+			globalThis.window?.matchMedia?.("(pointer: coarse)")?.matches,
+		);
+	} catch {
+		return false;
+	}
+};
+
 const createFormattingExtensions = () => [
 	TaskList,
 	TaskItem.configure({
@@ -60,6 +76,10 @@ const createFormattingExtensions = () => [
 				class: "editor-table",
 			},
 			renderWrapper: true,
+			resizable: !isCoarsePointer(),
+			cellMinWidth: 80,
+			handleWidth: 5,
+			lastColumnResizable: true,
 		},
 	}),
 	Color,
@@ -80,14 +100,22 @@ const createFormattingExtensions = () => [
 	FontFamily.configure({
 		types: ["textStyle"],
 	}),
+	Callout,
+	CustomCodeBlock,
+	Details,
+	DetailsSummary,
 ];
 
 const createEditingExtensions = () => [
+	CharacterCount.configure({
+		wordCounter: (text) => text.trim().split(/\s+/).filter(Boolean).length,
+	}),
 	TrackedRanges,
 	SelectionHighlight,
 	MarkdownSource.configure({
 		HTMLAttributes: { class: STYLES.editor.markdownSource },
 	}),
+	ImageUploadPlaceholder,
 	EditorPaste,
 	TabCharacter,
 ];
@@ -99,6 +127,7 @@ export const collaborativeEditor = (
 ) => {
 	const extensions = [
 		StarterKit.configure({
+			codeBlock: false,
 			link: false,
 			underline: {},
 			undoRedo: false,
@@ -140,6 +169,7 @@ export const independentEditor = (
 ) => {
 	const extensions = [
 		StarterKit.configure({
+			codeBlock: false,
 			link: false,
 			underline: {},
 		}),
@@ -172,7 +202,12 @@ export const previewEditor = (target: HTMLElement, content: Content) =>
 		editable: false,
 		content,
 		extensions: [
-			StarterKit.configure({ link: false, underline: {}, undoRedo: false }),
+			StarterKit.configure({
+				codeBlock: false,
+				link: false,
+				underline: {},
+				undoRedo: false,
+			}),
 			...createFormattingExtensions(),
 			LagniappeMention,
 		],

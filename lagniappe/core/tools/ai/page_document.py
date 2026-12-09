@@ -18,7 +18,18 @@ def _structure(source: str) -> BeautifulSoup:
         if (
             parent
             and parent.name
-            in {"[document]", "table", "thead", "tbody", "tr", "ol", "ul", "blockquote"}
+            in {
+                "[document]",
+                "table",
+                "thead",
+                "tbody",
+                "tr",
+                "ol",
+                "ul",
+                "blockquote",
+                "aside",
+                "details",
+            }
             and not text.strip()
         ):
             text.extract()
@@ -31,9 +42,27 @@ def _structure(source: str) -> BeautifulSoup:
     return tree
 
 
+def _code_language(element) -> str:
+    code = element.find("code", recursive=False)
+    if code is None:
+        return ""
+    classes = code.get("class") or []
+    if isinstance(classes, str):
+        classes = classes.split()
+    for token in classes:
+        if isinstance(token, str) and token.lower().startswith("language-"):
+            return token[9:].strip().lower()
+    return ""
+
+
 def _as_markdown(source: str) -> tuple[str, bool]:
     clean = str(sanitize_html(source))
-    text = markdownify(clean, heading_style="ATX", bullets="-").strip()
+    text = markdownify(
+        clean,
+        heading_style="ATX",
+        bullets="-",
+        code_language_callback=_code_language,
+    ).strip()
     tree = _structure(clean)
     round_trips = _structure(str(render_markdown(text))) == tree
     if not round_trips:

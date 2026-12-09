@@ -310,7 +310,7 @@ jobs:
         needs.request.outputs.release_pr == 'true' &&
         needs.execute.result == 'success'
       }}
-    name: Source quality and traceability
+    name: Release validation
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -458,7 +458,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          STATUS_CONTEXT: Source quality and traceability
+          STATUS_CONTEXT: Release validation
         run: |
           if [[ ! "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
             echo "The validated release status requires an exact candidate SHA."

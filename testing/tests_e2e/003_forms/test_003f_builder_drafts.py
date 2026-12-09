@@ -474,11 +474,11 @@ def test_form_undo_preserves_document_edits(get_admin, get_user):
 
 
 # @template forms/builder.html::header
-@pytest.mark.parametrize(("position", "float_value", "right_margin"), [
-    ("Align right", "none", "0px"),
-    ("Float left", "left", "1em"),
+@pytest.mark.parametrize(("action", "float_value", "right_margin"), [
+    ("align-right", "none", "0px"),
+    ("float-left", "left", "1em"),
 ])
-def test_image_layout_survives_builder_save_and_reload(get_admin, get_user, position, float_value, right_margin):
+def test_image_layout_survives_builder_save_and_reload(get_admin, get_user, action, float_value, right_margin):
     user = get_admin()
     document = SchemaFields.HTML.get(_id="instructions", title="Instructions")
     form = Form(user=user, definition=FormDefinition(
@@ -504,10 +504,11 @@ def test_image_layout_survives_builder_save_and_reload(get_admin, get_user, posi
     # it sooner lets that pending close hide the newly opened image controls.
     expect(image_form).not_to_be_visible()
     image.click()
-    toolbar.locator("button[title='Decrease size']").click()
-    toolbar.locator("button[title='Decrease size']").click()
-    toolbar.locator(f"button[title='{position}']").click()
-    expect(image).to_have_attribute("style", re.compile("width: 80%"))
+    image_popover = user.page.locator('[data-role="editor-image-popover"]')
+    expect(image_popover).to_be_visible()
+    image_popover.locator('button[data-action="width-75"]').click()
+    image_popover.locator(f'button[data-action="{action}"]').click()
+    expect(image).to_have_attribute("style", re.compile("width: 75%"))
     expect(image).to_have_css("float", float_value)
     assert image.evaluate("image => image.style.marginRight") == right_margin
     builder.condition.locator("button[data-role='close']").click()
@@ -516,7 +517,7 @@ def test_image_layout_survives_builder_save_and_reload(get_admin, get_user, posi
 
     preview = builder.toggle_preview()
     image = preview.locator(".html-content img")
-    expect(image).to_have_attribute("style", re.compile(r"width:\s*80%"))
+    expect(image).to_have_attribute("style", re.compile(r"width:\s*75%"))
     expect(image).to_have_css("float", float_value)
     assert image.evaluate("image => image.style.marginRight") == right_margin
     form.reload()
@@ -524,7 +525,7 @@ def test_image_layout_survives_builder_save_and_reload(get_admin, get_user, posi
     preview = builder.toggle_preview()
     image = preview.locator(".html-content img")
     expect(image).to_be_visible()
-    expect(image).to_have_attribute("style", re.compile(r"width:\s*80%"))
+    expect(image).to_have_attribute("style", re.compile(r"width:\s*75%"))
     expect(image).to_have_css("float", float_value)
     assert image.evaluate("image => image.style.marginRight") == right_margin
     expect(preview.locator(".html-content strong")).to_have_text("Keep this instruction.")
@@ -533,7 +534,7 @@ def test_image_layout_survives_builder_save_and_reload(get_admin, get_user, posi
     builder.open_condition("html", role="edit")
     expect(builder.condition.locator("[data-role='editor']")).to_have_attribute("loaded", "")
     image = builder.condition.locator(".ProseMirror img")
-    expect(image).to_have_attribute("style", re.compile("width: 80%"))
+    expect(image).to_have_attribute("style", re.compile("width: 75%"))
     expect(image).to_have_css("float", float_value)
     assert image.evaluate("image => image.style.marginRight") == right_margin
 
@@ -565,10 +566,10 @@ def test_generated_instructions_preserve_current_image_layout(get_admin, get_use
     expect(editor).to_have_attribute("loaded", "")
     image = editor.locator(".ProseMirror img")
     image.click()
-    toolbar = builder.condition.locator("[data-role='toolbar']")
-    for _ in range(3):
-        toolbar.locator("button[title='Decrease size']").click()
-    toolbar.locator("button[title='Align right']").click()
+    image_popover = user.page.locator('[data-role="editor-image-popover"]')
+    expect(image_popover).to_be_visible()
+    image_popover.locator('button[data-action="width-50"]').click()
+    image_popover.locator('button[data-action="align-right"]').click()
     expect(image).to_have_attribute("style", re.compile(r"width:\s*50%"))
     builder.condition.locator("button[data-role='close']").click()
     expect(builder.condition).not_to_be_visible()

@@ -64,6 +64,7 @@ export default class Report extends Entity {
 
 	async init() {
 		await super.init();
+		this._normalizeAnswerLinks();
 		this._receiveDeferredOperation = this._receiveDeferredOperation.bind(this);
 		window.addEventListener(
 			"deferred-operation",
@@ -76,6 +77,33 @@ export default class Report extends Entity {
 				await this.ensureReportForms();
 			} catch (error) {
 				this.reportStartupError(error, hasForms, "report-forms");
+			}
+		}
+	}
+
+	_normalizeAnswerLinks() {
+		const container = this.elt.querySelector(
+			"[data-role='report-answer-html']",
+		);
+		if (!container || !window.location?.origin) return;
+		for (const link of container.querySelectorAll<HTMLAnchorElement>(
+			"a[href]",
+		)) {
+			const rawHref = link.getAttribute("href")?.trim();
+			if (!rawHref) continue;
+			try {
+				const parsed = new URL(rawHref, window.location.href);
+				if (parsed.origin !== window.location.origin) continue;
+				if (/^[a-z][a-z0-9+.-]*:/i.test(rawHref) || rawHref.startsWith("//")) {
+					link.setAttribute(
+						"href",
+						`${parsed.pathname}${parsed.search}${parsed.hash}` || "/",
+					);
+				}
+				link.removeAttribute("target");
+				link.removeAttribute("rel");
+			} catch {
+				// Leave malformed URLs untouched.
 			}
 		}
 	}

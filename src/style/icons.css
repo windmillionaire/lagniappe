@@ -382,6 +382,16 @@ button.tab-icon .icon {
 	font-size: 1rem;
 }
 
+.html-content .editor-callout-icon {
+	--icon-box-size: 1rem;
+	--icon-size: 1rem;
+}
+
+.html-content .editor-code-copy-icon {
+	--icon-box-size: 0.9375rem;
+	--icon-size: 0.9375rem;
+}
+
 /* @style nav.search.icon */
 .nav-search-icon {
 	--icon-offset-y: 1px;

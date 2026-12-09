@@ -168,7 +168,7 @@ def reported_case(name, passed=True):
 def test_isolated_launch_error_preserves_verified_siblings_and_assertions(tmp_path, monkeypatch):
     path = tmp_path / "test_mixed.mjs"
     fault = OSError(errno.EFAULT, "Bad address")
-    launch = Mock(side_effect=[reported_case("test_ok"), fault, reported_case("test_assert", False)])
+    launch = Mock(side_effect=[reported_case("test_ok"), fault, fault, reported_case("test_assert", False)])
     monkeypatch.setattr(native_js, "node_binary", lambda: "/test/node")
     monkeypatch.setattr(native_js.subprocess, "Popen", launch)
     monkeypatch.setenv("LAGNIAPPE_JS_BATCH", "1")
@@ -183,10 +183,10 @@ def test_isolated_launch_error_preserves_verified_siblings_and_assertions(tmp_pa
         assert detail in str(error)
     assert error.__notes__ == ["Isolated fallback from 3 selected cases: test_ok, test_fault, test_assert"]
     assert isinstance(outcomes["test_assert"], native_js.JavaScriptFailure)
-    assert launch.call_count == 3
+    assert launch.call_count == 4
 
 
-@pytest.mark.parametrize("number,attempts", [(errno.EAGAIN, 2), (errno.EINTR, 2), (errno.ENOENT, 1)])
+@pytest.mark.parametrize("number,attempts", [(errno.EAGAIN, 2), (errno.EINTR, 2), (errno.EFAULT, 2), (errno.ENOENT, 1)])
 def test_file_batch_launch_error_identifies_all_affected_cases(tmp_path, monkeypatch, number, attempts):
     path = tmp_path / "test_batch.mjs"
     fault = OSError(number, "injected launch failure")

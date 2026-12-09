@@ -112,18 +112,25 @@ MODEL_CATALOG = [
         "description": "Higher-capability option for complex reasoning when cost is less important.",
     },
     {
+        "id": "gemini-nano-banana-3",
+        "label": "Gemini Nano Banana 3",
+        "kind": "image",
+        "tier": "image",
+        "description": "Default image generation/editing model for page and visual asset workflows.",
+    },
+    {
         "id": "gemini-3.1-flash-image",
         "label": "Gemini 3.1 Flash Image",
         "kind": "image",
         "tier": "image",
-        "description": "Default image generation/editing model for page and visual asset workflows.",
+        "description": "Fast image fallback when the default image model is unavailable.",
     },
     {
         "id": "gemini-2.5-flash-image",
         "label": "Gemini 2.5 Flash Image",
         "kind": "image",
         "tier": "image",
-        "description": "Stable image fallback when the default image model is unavailable.",
+        "description": "Stable legacy image fallback.",
     },
 ]
 
@@ -146,8 +153,17 @@ def _model_label(model_id):
     return label.replace("Flash Lite", "Flash-Lite")
 
 
+def _is_nano_banana_model(model_id):
+    tokens = set(re.findall(r"[a-z0-9]+", model_id.lower()))
+    return {"nano", "banana"} <= tokens
+
+
 def _model_version(model_id):
-    match = re.match(r"gemini-(\d+)(?:\.(\d+))?(?:\.(\d+))?", model_id.lower())
+    lowered = model_id.lower()
+    banana_match = re.search(r"nano-banana-(\d+)(?:\.(\d+))?(?:\.(\d+))?", lowered)
+    if banana_match:
+        return tuple(int(part or 0) for part in banana_match.groups())
+    match = re.match(r"gemini-(\d+)(?:\.(\d+))?(?:\.(\d+))?", lowered)
     if not match:
         return None
     return tuple(int(part or 0) for part in match.groups())
@@ -157,15 +173,20 @@ def _model_kind(model_id):
     tokens = set(re.findall(r"[a-z0-9]+", model_id.lower()))
     if tokens & UNSUPPORTED_MODEL_FAMILIES:
         return None
+    is_nano_banana = _is_nano_banana_model(model_id)
     version = _model_version(model_id)
-    if version and version < MINIMUM_GEMINI_GENERATION_VERSION:
+    if not is_nano_banana and version and version < MINIMUM_GEMINI_GENERATION_VERSION:
         return None
-    return "image" if "image" in tokens else "text"
+    return "image" if ("image" in tokens or is_nano_banana) else "text"
 
 
 def _model_sort_key(option):
     model_id = option["id"].lower()
     version = _model_version(model_id) or (0, 0, 0)
+    if _is_nano_banana_model(model_id):
+        # Nano Banana generations (e.g. nano-banana-3) outrank older
+        # gemini-3.1-flash-image releases with the same major number.
+        version = (version[0], 99, version[1])
     prerelease = int(any(marker in model_id for marker in ("preview", "-exp")))
     family_rank = 0 if "-pro" in model_id else 2 if "-lite" in model_id else 1
     return tuple(-part for part in version) + (prerelease, family_rank, model_id)
@@ -191,7 +212,7 @@ def _catalog_options():
 
 def _option_from_model(model):
     model_id = _model_id(getattr(model, "name", None))
-    if not model_id.startswith("gemini-"):
+    if not model_id.startswith(("gemini-", "nano-banana-")):
         return None
 
     kind = _model_kind(model_id)

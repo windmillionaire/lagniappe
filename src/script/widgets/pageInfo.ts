@@ -192,6 +192,19 @@ export class PageForm extends FormWidget {
 		return sections.autofill(this);
 	}
 
+	_hasSchemaDescription(schema: unknown = this.schema): boolean {
+		return (
+			Array.isArray(schema) &&
+			schema.some(
+				(elt) =>
+					Boolean(elt) &&
+					typeof elt === "object" &&
+					"id" in elt &&
+					(elt as { id?: unknown }).id === "description",
+			)
+		);
+	}
+
 	get prepend() {
 		const imageControls = this.target.querySelector<HTMLElement>(
 			"[data-role='photo-prompt']",
@@ -199,7 +212,7 @@ export class PageForm extends FormWidget {
 		if (imageControls) {
 			this.view?._syncPhotoControls?.(undefined, imageControls);
 		}
-		return [imageControls];
+		return [imageControls, this.descriptionElement];
 	}
 
 	get append() {
@@ -255,6 +268,10 @@ export class PageInfo extends PageForm {
 
 	extractCurrentNonSchemaFields(): Record<string, string[]> {
 		const data = this.formData;
+		const hasSchemaDescription = this._hasSchemaDescription();
+		const description = !hasSchemaDescription
+			? data.getAll("description").map(String)
+			: [];
 		const category = data.getAll("category").map(String).filter(Boolean);
 		const form = data.getAll("form").map(String).filter(Boolean);
 		const formGeneration = data.getAll("form-generation").map(String);
@@ -265,6 +282,9 @@ export class PageInfo extends PageForm {
 					? [this.target.dataset.formGeneration]
 					: [];
 		return {
+			...(!hasSchemaDescription
+				? { description: description.length ? description : [""] }
+				: {}),
 			...(category.length ? { category } : {}),
 			...(form.length ? { form } : {}),
 			...(generation.length ? { "form-generation": generation } : {}),
@@ -276,6 +296,23 @@ export class PageInfo extends PageForm {
 		response?: FormRevisionResponse,
 	): Record<string, string[]> {
 		const fields: Record<string, string[]> = {};
+		let remoteSchema: unknown = null;
+		if (response && Object.hasOwn(response, "schema")) {
+			remoteSchema = response.schema;
+		} else if (responseTarget.dataset?.schema) {
+			try {
+				remoteSchema = JSON.parse(responseTarget.dataset.schema);
+			} catch {
+				remoteSchema = null;
+			}
+		}
+		if (!this._hasSchemaDescription(remoteSchema)) {
+			const description =
+				response?.meta && Object.hasOwn(response.meta, "description")
+					? String(response.meta.description ?? "")
+					: (responseTarget.dataset?.description ?? "");
+			fields.description = [description];
+		}
 		const categoriesEl = responseTarget.querySelector<HTMLElement>(
 			'[data-role="categories"]',
 		);
@@ -322,8 +359,11 @@ export class PageInfo extends PageForm {
 		remoteFields: Record<string, string[]>,
 		draft: RevisionDraft,
 	): Record<string, string[]> {
+		const allowKeys = this._hasSchemaDescription()
+			? new Set(["category", "form"])
+			: new Set(["description", "category", "form"]);
 		return overlayDraftFields(remoteFields, draft, {
-			allowKeys: new Set(["category", "form"]),
+			allowKeys,
 			replaceKeys: new Set(["category", "form"]),
 		});
 	}
@@ -534,7 +574,6 @@ export class CreatePage extends PageForm {
 			this.formSelectElement,
 			this.relatedFormsElement,
 			this.categoriesElement,
-			this.autofillElement,
 		];
 	}
 

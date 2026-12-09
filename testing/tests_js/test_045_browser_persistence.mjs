@@ -306,6 +306,7 @@ async function loadToolbar() {
 		"../../src/script/elements/editor/config.ts": {
 			TOOLBAR_MENUS: {},
 			TOOLBAR_TOOLS: [],
+			TOOLBAR_UTILITY_TOOLS: [],
 		},
 		"../../src/script/elements/editor/dropdowns.ts": {
 			toolbarDropdown() {},

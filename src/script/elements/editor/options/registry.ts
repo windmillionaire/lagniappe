@@ -7,10 +7,13 @@ export const OPTION_REGISTRY = {
 	toggleTaskList: () => import("./menuItems.ts"),
 	insertTable: () => import("./menuItems.ts"),
 	toggleHeaderRow: () => import("./menuItems.ts"),
+	toggleHeaderColumn: () => import("./menuItems.ts"),
 	addRowBefore: () => import("./menuItems.ts"),
 	addRowAfter: () => import("./menuItems.ts"),
 	addColumnBefore: () => import("./menuItems.ts"),
 	addColumnAfter: () => import("./menuItems.ts"),
+	mergeCells: () => import("./menuItems.ts"),
+	splitCell: () => import("./menuItems.ts"),
 	deleteRow: () => import("./menuItems.ts"),
 	deleteColumn: () => import("./menuItems.ts"),
 	deleteTable: () => import("./menuItems.ts"),
@@ -34,6 +37,8 @@ export const OPTION_REGISTRY = {
 	setHorizontalRule: () => import("./menuItems.ts"),
 	toggleCodeBlock: () => import("./menuItems.ts"),
 	toggleBlockquote: () => import("./menuItems.ts"),
+	toggleCallout: () => import("./menuItems.ts"),
+	toggleDetails: () => import("./menuItems.ts"),
 	setTextAlign: () => import("./menuItems.ts"),
 };
 
@@ -46,4 +51,5 @@ export const FORM_REGISTRY = {
 	addImage: () => import("./addImage.ts"),
 	addYouTube: () => import("./addYouTube.ts"),
 	generateText: () => import("./generateText.ts"),
+	findReplace: () => import("./findReplace.ts"),
 };

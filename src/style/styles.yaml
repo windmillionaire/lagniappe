@@ -456,12 +456,6 @@ entity:
     classes: flex flex-row flex-wrap items-start sm:flex-nowrap sm:gap-4 lg:gap-8
     intent: cards presentation within entity
     surfaces: [server]
-  description:
-    classes: rounded-md px-4 py-3 text-sm whitespace-pre-wrap flex flex-row items-center w-full slide-right bg-kind-bg empty:hidden mt-4
-    intent: entity description presentation preserving line breaks and spacing
-    surfaces: [server]
-    hooks: [slide-right]
-    css: [src/style/navigation.css]
   tabIcon:
     classes: relative inline-grid place-items-center text-kind-default hover:text-kind-dark tab-icon
     intent: consistently sized tab control distinguished by its selected underline
@@ -1301,7 +1295,7 @@ messages:
       intent: empty-state explanation inside the Messages history pane
       surfaces: [frontend]
     action:
-      classes: mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-user-solid px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-user-solid-hover hover:outline-2 hover:outline-offset-2 hover:outline-user-dark focus-visible:bg-user-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-user-dark
+      classes: mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-user-solid px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-user-solid-hover focus-visible:bg-user-solid-hover focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-user-dark
       intent: primary call-to-action button inside the Messages empty pane
       surfaces: [frontend]
 
@@ -1320,7 +1314,7 @@ files:
       intent: empty-state explanation inside an empty Page Files tab
       surfaces: [server]
     action:
-      classes: mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-kind-solid px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-kind-solid-hover hover:outline-2 hover:outline-offset-2 hover:outline-kind-dark focus-visible:bg-kind-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-dark
+      classes: mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-kind-solid px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-kind-solid-hover focus-visible:bg-kind-solid-hover focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-kind-dark
       intent: primary upload call-to-action inside an empty Page Files tab
       surfaces: [server]
 
@@ -1697,6 +1691,12 @@ table:
       classes: py-4 text-center text-sm italic text-base-medium
       intent: low-key single-column loading row inside a delayed or lazy-loaded entity table
       surfaces: [server, frontend]
+  backToTop:
+    classes: table-back-to-top fixed right-4 z-40 inline-grid size-10 cursor-pointer place-items-center rounded-full border border-base-light/70 bg-surface/95 text-base-dark shadow-md backdrop-blur-xs hover:border-kind-default hover:bg-kind-bg hover:text-kind-dark focus-visible:border-kind-default focus-visible:bg-kind-bg focus-visible:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-kind-default
+    intent: quiet floating button in the bottom-right corner that returns long index tables to the top
+    surfaces: [frontend]
+    hooks: [table-back-to-top]
+    css: [src/style/tables.css]
   continuation:
     bar:
       classes: flex flex-wrap items-center justify-center gap-3 px-4 py-4

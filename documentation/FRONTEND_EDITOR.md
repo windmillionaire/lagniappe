@@ -150,9 +150,15 @@ loading it creates no Undo step; the first Undo only reverses a user edit.
 **`previewEditor(target, content)`** -- a read-only history/backup preview with
 the document formatting and mention extensions, without collaboration or undo.
 
-The document editors include: `StarterKit` (with underline; built-in links disabled), `CustomLink`, `Typography`, `Color`, `TextStyle`, `TextAlign`, `Superscript`, `Subscript`, `Youtube`, `CustomImage`, `FontFamily`, `TrackedRanges`, `SelectionHighlight`, `MarkdownSource`, and `EditorPaste`.
+The document editors include: `StarterKit` (with underline; built-in links and code blocks replaced by custom extensions), `CustomLink`, `Typography`, `TableKit` (with column resizing on fine-pointer editable views), `Color`, `TextStyle`, `TextAlign`, `Superscript`, `Subscript`, `Youtube`, `CustomImage`, `FontFamily`, `Callout`, `CustomCodeBlock`, `Details`, `DetailsSummary`, `CharacterCount`, `TrackedRanges`, `SelectionHighlight`, `MarkdownSource`, `EditorPaste`, `ImageUploadPlaceholder`, and `TabCharacter` (code-block indent/outdent). Collaborative and independent toolbars also mount `SelectionBubbleMenu` (selection-triggered formatting on fine-pointer devices), `SlashCommandMenu` (`/` block insertion), `ImageUploadController` (direct paste/drop image upload with non-persisted placeholders), `ImagePopover` (click-selected image floating bar, drag-to-resize handles, and inline alt text / captions on fine-pointer devices), and `TablePopover` (caret-triggered floating table controls on fine-pointer devices).
 
 ## Custom Extensions (`extensions/`)
+
+### Callout and Collapsible Toggle (`callout.ts`, `details.ts`)
+
+- **`Callout`**: Block container (`content: "block+"`) with `kind` (`"note" | "tip" | "warning"`). Serializes to pure semantic `<aside data-type="callout" data-callout="...">` (preserved by the narrow, Form-content, and public-document sanitizers and `document_crdt.py`). Editable editors mount a NodeView with a click-to-cycle badge (`Note → Tip → Warning`), `Backspace` unwrap at the start of the first paragraph, and double-`Enter` / `Mod-Enter` exit; read-only and public renders use plain `<aside>` markup with CSS-only labels.
+- **`Details` / `DetailsSummary`**: Collapsible block (`content: "detailsSummary block+"`, `detailsSummary` restricted to `inline*` so headings cannot nest inside `<summary>`). Serializes to native HTML5 `<details [open]><summary>...</summary>...</details>` so read-only and public pages work natively with zero JS. Editable editors wrap it in a custom NodeView with a dedicated chevron toggle (preventing native `<summary>` click/Space interference), auto-open collapsed toggles when selection or Document Outline jumps inside, and support `Enter` jump/split from summary, `Backspace` unwrap, and double-`Enter` / `Mod-Enter` exit.
+- **`CustomCodeBlock` (`codeBlock.ts`, `codeLanguages.ts`, `syntaxHighlight.ts`)**: Extends TipTap's `CodeBlock` with a quiet header bar holding a native language `<select>` (read-only label on previews/public pages) and a one-click **Copy** button. Includes non-highlighted `Plain text` and `Prompt` (`data-language="prompt"`, wrapped proportional prose on a soft card surface with decorated single-line `` `inline code` `` spans and `Mod-e` backtick toggling) options alongside 20 curated highlightable languages. Serializes cleanly as `<pre><code class="language-...">` (preserved by backend HTML sanitization, `document_crdt.py`, and Markdown projection). Syntax highlighting (`highlight.js/lib/core`) lives in the lazy `editor-syntax` chunk and is dynamically imported only when a document contains a highlightable code block (or when a public page has `<pre><code>` via `shared/publicCodeBlocks.ts`), rendering as non-persisted ProseMirror inline decorations so Yjs and saved HTML stay clean.
 
 ### CustomLink (`link.ts`)
 
@@ -166,13 +172,14 @@ external links still use a new tab.
 
 ### CustomImage (`image.ts`)
 
-Extends TipTap's `Image` extension with width, float, and alignment attributes. Renders images with computed inline styles for positioning.
+Extends TipTap's `Image` extension with width, float, alignment, and optional caption attributes. Renders uncaptioned images as bare `<img>` elements with inline layout styles and captioned images as semantic `<figure data-type="image" style="..."><img><figcaption>...</figcaption></figure>` blocks so width, alignment, and float apply to the image and caption as one unit.
 
 **Attributes:**
 
 | Attribute | Default | Description |
 |---|---|---|
-| `width` | `"100%"` | Image width as percentage |
+| `caption` | `null` | Optional sanitized plain-text caption (up to 500 characters) |
+| `width` | `"100%"` | Image/figure width as percentage |
 | `float` | `"none"` | CSS float (`left`, `right`, `none`) |
 | `alignment` | `"center"` | Horizontal alignment when not floating |
 
@@ -181,19 +188,23 @@ Extends TipTap's `Image` extension with width, float, and alignment attributes. 
 | Command | Description |
 |---|---|
 | `setImageWidth(delta)` | Adjust width by delta percentage (clamped 10-100%) |
+| `setImageWidthPercent(width)` | Set exact percentage width (clamped 10-100%) |
 | `setImageFloat(float)` | Set float direction, resets alignment to center |
 | `setImageAlignment(alignment)` | Set alignment, resets float to none |
+| `setImageAlt(alt)` | Set sanitized alt text (up to 500 characters) |
+| `setImageCaption(caption)` | Set or clear sanitized caption text (up to 500 characters) |
 
-Uses a custom `addNodeView()` that creates an `<img>` element and updates attributes in-place without recreating the DOM node.
+Uses a custom `addNodeView()` that renders an `<img>` when uncaptioned or `<figure data-type="image"><img><figcaption>` when captioned, updating attributes in-place without recreating DOM while the caption presence is unchanged.
 `renderHTML()` exports the same inline layout CSS used by that node view.
-Width, float and alignment are stored through this CSS, which the editor parser
-and Form-content sanitizer preserve; raw layout attributes are not exported.
-Both collaborative documents and independent/Form Document fields use this
-serialization.
+Width, float, alignment, and captioned `<figure>` markup are preserved by the
+editor parser, `document_crdt.py`, Form-content sanitizer, and public-document
+sanitizer (which strips orphan `<figure>`/`<figcaption>` elements if an unowned
+image is rejected); raw layout attributes are not exported. Both collaborative
+documents and independent/Form Document fields use this serialization.
 
 ### FlashRemoteChanges (`remote.ts`)
 
-A ProseMirror plugin that briefly highlights text inserted by remote collaborators. When a Yjs update arrives with `y-sync$` metadata, the plugin diffs the old and new document text, finds changed regions, and adds inline decorations with the remote user's color. Decorations are removed after 1 second.
+A ProseMirror plugin that briefly highlights text inserted by remote collaborators. When a Yjs update arrives with `y-sync$` metadata, the plugin diffs the old and new document text, finds changed regions, and adds inline decorations with the remote user's color over a translucent highlight wash. Decorations gently fade in, hold briefly, and dissolve back to normal text over 2.2 seconds (`FLASH_FADE_DURATION_MS = 2200`, respecting `prefers-reduced-motion`) before removal.
 
 **How the diff works:**
 
@@ -236,8 +247,8 @@ The toolbar displays a nonmodal decision form for that tracked source block:
 - **Convert** posts the source to the authenticated internal `/l/markdown`
   route and replaces exactly the tracked block with the returned sanitized
   editor HTML.
-- **Keep as text** closes the prompt and leaves the editable source block in
-  the document.
+- **Keep as text** (or `Escape`) closes the prompt and unwraps the temporary
+  source block back into normal plain-text paragraphs.
 
 Conversion uses the backend's shared Markdown renderer, also used by Markdown
 file previews. It removes source newlines from flow text before TipTap's
@@ -279,7 +290,7 @@ or modal owners.
 4. Creates a `UserManager` (for collaborative mode)
 5. Binds delegated submit handler, editor click/key listeners, and document capture-click dismissal for toolbar forms
 
-`Ctrl-K` / `Cmd-K` opens the link form while focus is inside the editor. Clicking or tapping outside the toolbar closes non-persistent forms (`addLink`, `addImage`, `addYouTube`, `generateText`, `pinVersion`); the toolbar checks `Core.isDragging` before closing so drag-selection does not immediately dismiss the form. Forms that stay open alongside editor interaction (`setColor`, `setFontFamily`, `setImage`) opt out via `usedWithEditor = true`.
+`Ctrl-K` / `Cmd-K` opens the link form while focus is inside the editor, and `Ctrl-F` / `Cmd-F` (or `Ctrl-H` / `Cmd-Alt-F`) opens the lazy-loaded in-editor Find & Replace bar. Clicking or tapping outside the toolbar closes non-persistent forms (`addLink`, `addImage`, `addYouTube`, `generateText`, `pinVersion`); the toolbar checks `Core.isDragging` before closing so drag-selection does not immediately dismiss the form. Forms that stay open alongside editor interaction (`setColor`, `setFontFamily`, `setImage`, `findReplace`) opt out via `usedWithEditor = true`. Trailing toolbar utility buttons (`[data-role="toolbar-utilities"]`) expose Find & Replace, Document Outline (`options/documentOutline.ts`, auto-hidden when a document has no headings, anchored as a popover in normal mode and docked in the left gutter during wide Focus Mode), and Toggle Focus; Find & Replace and Document Outline live in the lazy `editor-dialogs` chunk.
 
 The live save indicator (`[data-role="save-status"]`) renders as a floating text-only translucent badge anchored just below the bottom-right corner of the sticky toolbar (`pointer-events: none`), keeping toolbar wrapping completely independent of save state across desktop, split-layout, mobile, and fullscreen focus viewports. It stays hidden while reading (`idle`) or actively typing (`dirty`), shows `Saving…` during sync, displays `Saved` briefly before hiding automatically, and shows a calm `Queued` badge when changes are queued locally for sync later (`offline`/`error`).
 
@@ -302,29 +313,28 @@ Both `generateText` (simplified to a prompt with inline **Append** / **Inline** 
 | `addImage` | Image upload/URL for inserting images |
 | `addYouTube` | YouTube URL input |
 | `generateText` | AI text generation prompt |
+| `findReplace` | In-editor Find & Replace bar (`Cmd/Ctrl+F`, `Cmd/Ctrl+H`) |
 
 ### State Tracking
 
-On `selectionUpdate`, the toolbar reads the current marks and node attributes from the editor state and enables/disables the corresponding toolbar options. Image selection triggers the `setImage` form.
+On transactions (coalesced via `requestAnimationFrame`), the toolbar reads the current marks and node attributes from the editor state, enables/disables the corresponding toolbar options and Undo/Redo availability, reflects active heading/list/alignment/style/table state on dropdown triggers, and syncs the `setImage` form when an image node is selected. Editable collaborative documents also display a quiet word count and reading time below the editor when non-empty.
 
 ### Toolbar Dropdowns (`dropdowns.ts`)
 
 `toolbarDropdown(menu, items)` creates a menu button with a `Dropdown` combobox. After creating the dropdown, it queries the rendered `[role="option"]` elements and assigns them back to the toolbar items as `.button` references, so toolbar options can update their own visual state (active/inactive).
 
-`createMenuButton(settings)` is the shared factory for menu trigger buttons (icon + label + chevron). Used by both `toolbarDropdown` and `UserManager`.
+`createMenuButton(settings)` is the shared factory for menu trigger buttons (icon + label + chevron).
 
 ## UserManager (`users.ts`)
 
-Manages the list of active collaborators in a collaborative document. Displays a "Users" dropdown in the toolbar showing each user with a colored dot.
+Tracks active and known collaborators in a collaborative document to assign stable colors and author labels for `FlashRemoteChanges` without rendering a toolbar presence menu.
 
 **User colors** are assigned from a predefined palette (`USER_COLORS` from
 config). Colors are stable for the mounted document session, including after a
-collaborator leaves live presence. Departed users remain only in the in-memory
-color lookup and are not rendered in the Users menu.
+collaborator leaves live presence.
 
 **`setUsers(users)`** is called by `CollaborativeDocument.sync()` after
-the document poll returns a changed co-viewer list. It rebuilds the dropdown with
-the current user list.
+the document poll returns a changed co-viewer list so collaborators keep stable in-memory color assignments before edits arrive.
 
 **`remoteUpdate(userHash, user)`** is called by
 `CollaborativeDocument.sync()` when a remote revision arrives. Ordinary deltas

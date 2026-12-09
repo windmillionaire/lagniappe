@@ -5,6 +5,7 @@ import pytest
 
 from lagniappe.core.entities import Entities
 from lagniappe.core.definitions import Action
+from lagniappe.core.tools.files.constants import ARTIFACT_MIMETYPE
 from lagniappe.core.tools.http import HTML_METADATA_POLICY, OutboundResult, OutboundStatus
 from lagniappe.core.tools.links import preview as link_preview
 from lagniappe.core.tools.database import get as database_get
@@ -167,6 +168,157 @@ def test_internal_preview_hides_missing_or_forbidden_entities(monkeypatch):
     )
     assert denied["title"] == "Access Restricted"
     assert denied["description"] == "You do not have access to preview this link."
+
+
+def test_public_file_and_page_previews_resolve_published_entities(monkeypatch):
+    def stored(entity_type, name):
+        entity = entity_type(Key(entity_type.entity_kind, name, project="preview-unit-test"))
+        entity._db = {
+            "name": name,
+            "hash": name,
+            "kind": entity.entity_kind,
+            "type": entity.entity_kind,
+            "requires": ["pages"],
+            "active": True,
+        }
+        return entity
+
+    owner_page = stored(Entities.PAGE, "Guide Page")
+    owner_page.db["public"] = True
+    owner_page.db["public_id"] = "page42"
+    owner_page.db["description"] = "Private internal notes"
+    owner_page.db["public_settings"] = {
+        "title": "Published Guide",
+        "description": "Public guide summary",
+    }
+    owner_page.form = None
+
+    public_file = stored(Entities.FILE, "Checklist")
+    public_file.page = owner_page
+    public_file.db["mimetype"] = ARTIFACT_MIMETYPE
+    public_file.db["public"] = True
+    public_file.db["public_id"] = "39fe2608"
+    public_file.db["summary"] = "Interactive checklist artifact"
+    public_file.db["public_settings"] = {"title": "Interactive Checklist"}
+
+    public_pdf = stored(Entities.FILE, "Guide PDF")
+    public_pdf.page = owner_page
+    public_pdf.db["mimetype"] = "application/pdf"
+    public_pdf.properties.preview._value = "https://storage.test/guide.pdf"
+    public_pdf.db["public"] = True
+    public_pdf.db["public_id"] = "pdf456"
+    public_pdf.db["summary"] = "Downloadable PDF guide"
+
+    viewer = UtilityTestUser(owner=False, permissions={})
+    monkeypatch.setattr(
+        link_preview.CONFIG,
+        "CUSTOM_DOMAIN",
+        "lagniappe.site",
+        raising=False,
+    )
+    monkeypatch.setattr(
+        link_preview.database_get,
+        "public_files",
+        lambda pid: (
+            [public_file]
+            if pid == "39fe2608"
+            else [public_pdf]
+            if pid == "pdf456"
+            else []
+        ),
+    )
+    monkeypatch.setattr(
+        link_preview.database_get,
+        "public_pages",
+        lambda pid: [owner_page] if pid == "page42" else [],
+    )
+    original_fetch = link_preview.Entities.fetch
+    monkeypatch.setattr(
+        link_preview.Entities,
+        "fetch",
+        lambda *entities, request: original_fetch(*entities, request=request),
+    )
+
+    file_preview = link_preview.preview_for_url(
+        "/files/public/39fe2608",
+        user=viewer,
+        base_url="https://app.test/",
+    )
+    assert file_preview == {
+        "title": "Interactive Checklist",
+        "description": "Interactive checklist artifact",
+        "url": "/files/public/39fe2608",
+        "display_url": "/files/public/39fe2608",
+        "kind": "file",
+        "internal": True,
+    }
+
+    domain_file_preview = link_preview.preview_for_url(
+        "https://lagniappe.site/files/public/39fe2608/content",
+        user=viewer,
+        base_url="https://app.test/",
+    )
+    assert domain_file_preview["title"] == "Interactive Checklist"
+    assert domain_file_preview["url"] == "/files/public/39fe2608/content"
+
+    # Artifact files do not expose /download, while publishable non-artifact files do.
+    artifact_download = link_preview.preview_for_url(
+        "/files/public/39fe2608/download",
+        user=viewer,
+        base_url="https://app.test/",
+    )
+    assert artifact_download["title"] == "Access Restricted"
+
+    pdf_download = link_preview.preview_for_url(
+        "/files/public/pdf456/download",
+        user=viewer,
+        base_url="https://app.test/",
+    )
+    assert pdf_download["title"] == "Guide PDF"
+    assert pdf_download["description"] == "Downloadable PDF guide"
+
+    # Public page links resolve their published metadata.
+    page_preview = link_preview.preview_for_url(
+        "/pages/public/page42",
+        user=viewer,
+        base_url="https://app.test/",
+    )
+    assert page_preview == {
+        "title": "Published Guide",
+        "description": "Public guide summary",
+        "url": "/pages/public/page42",
+        "display_url": "/pages/public/page42",
+        "kind": "page",
+        "internal": True,
+    }
+
+    # Unpublished or restricted public links remain Access Restricted.
+    public_file.db["public"] = False
+    public_file.properties.is_public.unset()
+    unpublished = link_preview.preview_for_url(
+        "/files/public/39fe2608",
+        user=viewer,
+        base_url="https://app.test/",
+    )
+    assert unpublished["title"] == "Access Restricted"
+
+    public_file.db["public"] = True
+    public_file.properties.is_public.unset()
+    owner_page.db["restricted_to"] = ["members"]
+    owner_page.properties.restricted_to.unset()
+    public_file.properties.restricted_to.unset()
+    restricted_file = link_preview.preview_for_url(
+        "/files/public/39fe2608",
+        user=viewer,
+        base_url="https://app.test/",
+    )
+    restricted_page = link_preview.preview_for_url(
+        "/pages/public/page42",
+        user=viewer,
+        base_url="https://app.test/",
+    )
+    assert restricted_file["title"] == "Access Restricted"
+    assert restricted_page["title"] == "Access Restricted"
 
 
 def test_external_preview_maps_metadata_and_falls_back(monkeypatch):

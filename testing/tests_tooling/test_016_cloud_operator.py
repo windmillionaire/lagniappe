@@ -629,7 +629,7 @@ def test_release_rejects_unverified_heads():
         "head": dict(identity, ref="hotfix/3.0.1", sha=head),
     }
     status = {
-        "context": "Source quality and traceability",
+        "context": "Release validation",
         "state": "success",
         "creator": {"login": "github-actions[bot]"},
         "target_url": "https://github.com/owner/lagniappe/actions/runs/42",

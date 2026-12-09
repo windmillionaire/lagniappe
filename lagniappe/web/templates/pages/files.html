@@ -3,7 +3,7 @@
 {% macro files_form(page) %}
   <form lp-create
         data-widget="FileUpload"
-        data-title="Upload File"
+        data-title="Upload Files"
         data-help="upload_file"
         data-ai-create="{{ current_user.access(AI.CREATE)|yesno }}"
         data-close="files:nav"
@@ -28,7 +28,7 @@
               data-kind="file"
               class="{{ styles.files.empty.action }}">
         {{ render_icon("add") }}
-        <span>Upload file</span>
+        <span>Upload files</span>
       </button>
     {% endif %}
   </li>

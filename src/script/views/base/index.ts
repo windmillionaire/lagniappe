@@ -268,22 +268,6 @@ export default class EntityIndex extends Core {
 			return true;
 		}
 
-		const editableDescription = target.closest<HTMLElement>(
-			"[data-role='description'][data-editable='true']",
-		);
-		if (
-			editableDescription &&
-			this.elt.contains(editableDescription) &&
-			!target.closest("a, button, input, textarea, form")
-		) {
-			e.preventDefault();
-			e.stopPropagation();
-			void import("../../widgets/categoryHeader.ts").then((mod) => {
-				if (!this._destroyed) mod.startCategoryDescriptionEdit(this);
-			});
-			return true;
-		}
-
 		return false;
 	}
 

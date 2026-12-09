@@ -104,10 +104,11 @@
        class="group/view">
     <div class="{{ styles.layout.view.header }}">
       {{ view_header(category, can_edit, can_view_forms) }}
-      <div data-role="description"
-           data-editable="{{ can_edit|yesno }}"
-           {% if can_edit %}title="Click to edit description"{% endif %}
-           class="{{ styles.entity.description }}">{%- if category.description -%}<span>{{- category.description -}}</span>{%- endif -%}</div>
+      {% if can_edit %}
+        <div data-role="description"
+             data-description="{{ category.description or '' }}"
+             hidden></div>
+      {% endif %}
       {% if can_view_forms %}
         <div data-role="default-form"
              data-editable="{{ can_edit|yesno }}"

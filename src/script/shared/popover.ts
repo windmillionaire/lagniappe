@@ -4,8 +4,54 @@ export interface FixedPopoverOptions {
 	viewportPadding?: number;
 }
 
+export interface ViewportPadding {
+	top: number;
+	right: number;
+	bottom: number;
+	left: number;
+}
+
 const DEFAULT_VIEWPORT_PADDING = 8;
 const DEFAULT_POPOVER_GAP = 6;
+
+/**
+ * Compute Floating UI viewport padding that reserves space below the fixed
+ * top navbar and any sticky bar (such as the editor toolbar) above the anchor,
+ * so top-placed floating popovers flip below rather than overlapping chrome.
+ */
+export function floatingViewportPadding(
+	stickyTopElement?: HTMLElement | null,
+	basePadding = DEFAULT_VIEWPORT_PADDING,
+): ViewportPadding {
+	let top = basePadding;
+	const viewportHeight =
+		globalThis.window?.innerHeight || document.documentElement.clientHeight;
+	const maxTop = viewportHeight > 0 ? Math.floor(viewportHeight * 0.6) : 0;
+
+	const reserveBelow = (el: HTMLElement | null | undefined) => {
+		if (!el?.isConnected) return;
+		const rect = el.getBoundingClientRect();
+		if (rect.height <= 0 || rect.bottom <= 0) return;
+		const candidate = Math.ceil(rect.bottom) + basePadding;
+		if (maxTop <= 0 || candidate <= maxTop) {
+			top = Math.max(top, candidate);
+		}
+	};
+
+	const nav = document.querySelector<HTMLElement>("nav.main-nav");
+	if (nav) {
+		const navRect = nav.getBoundingClientRect();
+		if (navRect.top <= 4) reserveBelow(nav);
+	}
+	reserveBelow(stickyTopElement);
+
+	return {
+		top,
+		right: basePadding,
+		bottom: basePadding,
+		left: basePadding,
+	};
+}
 
 const openPopovers = new WeakSet<HTMLElement>();
 

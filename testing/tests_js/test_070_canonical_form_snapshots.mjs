@@ -1834,6 +1834,23 @@ test("test_queued_offline_record_project_local_snapshot_pure_in_memory", async (
 				"Divergent renderer_submission must not equal remoteSnapshot",
 			);
 
+			// Divergent non-schema description
+			const divergentDescriptionLocal = widget.buildLocalRevision(
+				remoteResponse,
+				{
+					...matchingDraft,
+					fields: [
+						["form-generation", "3"],
+						["description", "Offline summary"],
+					],
+				},
+			);
+			assert.notEqual(
+				widget.projectLocalSnapshot(remoteResponse, divergentDescriptionLocal),
+				remoteSnapshot,
+				"Divergent PageInfo description must not equal remoteSnapshot",
+			);
+
 			// Divergent form_controls selection
 			const divergentControlsLocal = widget.buildLocalRevision(remoteResponse, {
 				...matchingDraft,
@@ -2248,7 +2265,7 @@ test("test_page_info_extract_remote_fields_prefers_meta_and_falls_back_to_dom", 
 		);
 		assert.ok(responseTarget);
 
-		// When response.meta is provided, prefer meta.categories and meta.form over DOM preload.
+		// When response.meta is provided, prefer meta.categories, meta.form, and meta.description over DOM preload.
 		assert.deepEqual(
 			widget.extractRemoteFields(responseTarget, {
 				ok: true,
@@ -2261,6 +2278,7 @@ test("test_page_info_extract_remote_fields_prefers_meta_and_falls_back_to_dom", 
 				},
 			}),
 			{
+				description: ["Meta Description"],
 				category: ["cat-a", "cat-z"],
 				form: ["form-meta"],
 				"form-generation": ["5"],
@@ -2280,12 +2298,14 @@ test("test_page_info_extract_remote_fields_prefers_meta_and_falls_back_to_dom", 
 				},
 			}),
 			{
+				description: [""],
 				"form-generation": ["4"],
 			},
 		);
 
 		// When response.meta is omitted, fall back to DOM preload attributes.
 		assert.deepEqual(widget.extractRemoteFields(responseTarget, { ok: true }), {
+			description: ["Annual check"],
 			category: ["cat-dom"],
 			form: ["form-dom"],
 			"form-generation": ["3"],

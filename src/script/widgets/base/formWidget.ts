@@ -1553,22 +1553,14 @@ export class FormWidget extends Widget<
 		const pageTitle = document.querySelector(
 			"[data-nav='view'] [data-role='title']",
 		);
-		const pageDescription = document.querySelector("[data-role='description']");
 
 		const name =
 			this.target.querySelector<HTMLInputElement>("[name='name']")?.value ||
 			this.target.dataset.name ||
 			"";
-		const description =
-			this.target.querySelector<HTMLTextAreaElement>("[name='description']")
-				?.value ||
-			this.target.dataset.description ||
-			"";
 
 		if (pageTitle && pageTitle.textContent !== name)
 			pageTitle.textContent = name;
-		if (pageDescription && pageDescription.textContent !== description)
-			pageDescription.textContent = description;
 	}
 
 	created(response?: RequestResult): void;

@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import re
 import secrets
 from collections.abc import Buffer
 from typing import NotRequired, TypedDict, cast
@@ -96,6 +97,107 @@ def document_state(
     return vector, document_structure(snapshot), dict(report_receipts(doc).items()), dict(_replacements(doc).items())
 
 
+_BLOCK_CHILD_TAGS = {
+    "p",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "ul",
+    "ol",
+    "blockquote",
+    "pre",
+    "table",
+    "hr",
+    "img",
+    "figure",
+    "aside",
+    "details",
+}
+_CALLOUT_KINDS = {"note", "tip", "warning"}
+
+
+def _image_layout_from_style(value: object) -> tuple[str, str, str]:
+    width = "100%"
+    float_value = "none"
+    alignment = "center"
+    if not isinstance(value, str) or not value.strip():
+        return width, float_value, alignment
+    declarations: dict[str, str] = {}
+    for declaration in value.split(";"):
+        if ":" not in declaration:
+            continue
+        name, raw = declaration.split(":", 1)
+        declarations[name.strip().lower()] = raw.strip().lower()
+    width_match = re.fullmatch(r"(\d{1,3})(?:\.0+)?%", declarations.get("width", ""))
+    if width_match:
+        width = f"{min(100, max(10, int(width_match.group(1))))}%"
+    if declarations.get("float") in {"left", "right"}:
+        float_value = declarations["float"]
+        return width, float_value, "center"
+    margin_left = declarations.get("margin-left")
+    margin_right = declarations.get("margin-right")
+    if margin_left == "auto" and margin_right != "auto":
+        alignment = "right"
+    elif margin_right == "auto" and margin_left != "auto":
+        alignment = "left"
+    return width, float_value, alignment
+
+
+def _bounded_caption_text(node) -> str | None:
+    if node is None:
+        return None
+    raw = node.get_text(" ", strip=True)
+    cleaned = re.sub(r"[\x00-\x1f\x7f]", "", raw)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned[:500] or None
+
+
+def _code_block_language(pre_node) -> str | None:
+    code = pre_node.find("code", recursive=False)
+    if code is None:
+        return None
+    classes = code.get("class") or []
+    if isinstance(classes, str):
+        classes = classes.split()
+    for token in classes:
+        if isinstance(token, str) and token.lower().startswith("language-"):
+            lang = token[9:].strip().lower()
+            if lang:
+                return lang
+    return None
+
+
+def _append_block_children(element, contents, *, ensure_non_empty=True):
+    """Append mixed block/inline children, wrapping loose inline runs in paragraphs."""
+    pending = []
+    appended = False
+    for child in contents:
+        if getattr(child, "name", None) in _BLOCK_CHILD_TAGS:
+            if any(
+                not isinstance(part, NavigableString) or str(part).strip()
+                for part in pending
+            ):
+                paragraph = XmlElement("paragraph")
+                element.children.append(paragraph)
+                _append_nodes(paragraph, pending)
+                appended = True
+            pending = []
+            _append_nodes(element, [child])
+            appended = True
+        else:
+            pending.append(child)
+    if (ensure_non_empty and not appended) or any(
+        not isinstance(part, NavigableString) or str(part).strip()
+        for part in pending
+    ):
+        paragraph = XmlElement("paragraph")
+        element.children.append(paragraph)
+        _append_nodes(paragraph, pending)
+
+
 def _append_nodes(parent, nodes, marks=None):
     marks = marks or {}
     text = None
@@ -109,6 +211,8 @@ def _append_nodes(parent, nodes, marks=None):
                     or getattr(parent, "tag", None)
                     in {
                         "blockquote",
+                        "callout",
+                        "details",
                         "table",
                         "tableRow",
                         "bulletList",
@@ -137,11 +241,17 @@ def _append_nodes(parent, nodes, marks=None):
             "a": "link",
         }.get(tag)
         if mark:
+            href = node.get("href")
+            internal_link = (
+                isinstance(href, str)
+                and href.strip().startswith(("/", "#", "?"))
+                and not href.strip().startswith("//")
+            )
             attrs = (
                 {
-                    "href": node.get("href"),
-                    "target": "_blank",
-                    "rel": "noopener noreferrer",
+                    "href": href,
+                    "target": None if internal_link else "_blank",
+                    "rel": None if internal_link else "noopener noreferrer",
                     "class": None,
                 }
                 if mark == "link"
@@ -169,8 +279,27 @@ def _append_nodes(parent, nodes, marks=None):
         if tag in {"thead", "tbody", "tfoot"}:
             _append_nodes(parent, node.contents)
             continue
-        if tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+        if tag == "summary":
+            _append_nodes(parent, node.contents, marks)
+            continue
+        if tag == "aside":
+            if node.get("data-type") != "callout":
+                _append_nodes(parent, node.contents, marks)
+                continue
+            callout_kind = node.get("data-callout")
+            kind = "callout"
+            attributes = {
+                "kind": callout_kind if callout_kind in _CALLOUT_KINDS else "note",
+            }
+        elif tag == "details":
+            kind = "details"
+            attributes = {"open": node.has_attr("open")}
+        elif tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
             kind, attributes = "heading", {"level": int(tag[1])}
+        elif tag == "pre":
+            language = _code_block_language(node)
+            if language:
+                attributes = {"language": language}
         elif tag == "ol":
             attributes = {"start": int(node.get("start", 1))}
         elif tag == "ul" and node.get("data-type") == "taskList":
@@ -190,14 +319,34 @@ def _append_nodes(parent, nodes, marks=None):
             src = node.get("src")
             if not src:
                 continue
+            width, float_value, alignment = _image_layout_from_style(node.get("style"))
             kind = "image"
             attributes = {
                 "src": src,
                 "alt": node.get("alt") or None,
                 "title": node.get("title") or None,
-                "width": "100%",
-                "float": "none",
-                "alignment": "center",
+                "caption": None,
+                "width": width,
+                "float": float_value,
+                "alignment": alignment,
+            }
+        elif tag == "figure":
+            img = node.find("img")
+            src = img.get("src") if img is not None else None
+            if img is None or not src:
+                continue
+            width, float_value, alignment = _image_layout_from_style(
+                node.get("style") or img.get("style")
+            )
+            kind = "image"
+            attributes = {
+                "src": src,
+                "alt": img.get("alt") or None,
+                "title": img.get("title") or None,
+                "caption": _bounded_caption_text(node.find("figcaption")),
+                "width": width,
+                "float": float_value,
+                "alignment": alignment,
             }
         if kind is None:
             raise ValueError(f"Unsupported report document element: {tag}")
@@ -205,14 +354,27 @@ def _append_nodes(parent, nodes, marks=None):
         # persists the numeric heading level and list start used by the editor.
         element = XmlElement(kind, attributes=cast(dict[str, str], attributes))
         parent.children.append(element)
-        if tag == "img":
+        if tag in {"img", "figure"}:
             continue
         if tag == "pre":
             element.children.append(XmlText(node.get_text()))
+        elif tag == "aside":
+            _append_block_children(element, list(node.contents))
+        elif tag == "details":
+            summary_el = XmlElement("detailsSummary")
+            element.children.append(summary_el)
+            summary_consumed = False
+            body_contents = []
+            for child in node.contents:
+                if not summary_consumed and getattr(child, "name", None) == "summary":
+                    summary_consumed = True
+                    _append_nodes(summary_el, child.contents)
+                else:
+                    body_contents.append(child)
+            _append_block_children(element, body_contents)
         elif tag in {"li", "td", "th"}:
             # ProseMirror list items/cells require block children even for a
             # compact Markdown renderer's bare inline contents.
-            pending = []
             contents = []
             for child in node.contents:
                 if kind == "taskItem" and getattr(child, "name", None) == "label":
@@ -221,33 +383,7 @@ def _append_nodes(parent, nodes, marks=None):
                     contents.extend(child.contents)
                 else:
                     contents.append(child)
-            for child in contents:
-                if getattr(child, "name", None) in {
-                    "p",
-                    "ul",
-                    "ol",
-                    "blockquote",
-                    "pre",
-                    "table",
-                }:
-                    if any(
-                        not isinstance(part, NavigableString) or str(part).strip()
-                        for part in pending
-                    ):
-                        paragraph = XmlElement("paragraph")
-                        element.children.append(paragraph)
-                        _append_nodes(paragraph, pending)
-                    pending = []
-                    _append_nodes(element, [child])
-                else:
-                    pending.append(child)
-            if not len(element.children) or any(
-                not isinstance(part, NavigableString) or str(part).strip()
-                for part in pending
-            ):
-                paragraph = XmlElement("paragraph")
-                element.children.append(paragraph)
-                _append_nodes(paragraph, pending)
+            _append_block_children(element, contents)
         else:
             _append_nodes(element, node.contents, marks)
 

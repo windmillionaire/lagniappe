@@ -17,13 +17,36 @@ export function initializePublicPdfPreview(
 	});
 }
 
+export function initializePublicCodeBlocks(
+	root: ParentNode | null = typeof document !== "undefined" ? document : null,
+	loadCodeBlocks: () => Promise<
+		typeof import("./shared/publicCodeBlocks.ts")
+	> = () => import("./shared/publicCodeBlocks.ts"),
+): Promise<number> | false {
+	const hasCodeBlock = Boolean(
+		root?.querySelector(
+			'.html-content pre:not(.markdown-source):not([data-type="markdownSource"]) > code',
+		),
+	);
+	if (!hasCodeBlock) return false;
+	return loadCodeBlocks().then(({ enhancePublicCodeBlocks }) =>
+		enhancePublicCodeBlocks(root),
+	);
+}
+
 export function startPublicPage() {
 	initializePublicSharing();
-	if (
-		typeof document !== "undefined" &&
-		document.querySelector("[data-widget='PDFPreview']")
-	) {
-		void initializePublicPdfPreview(document);
+	if (typeof document !== "undefined") {
+		if (document.querySelector("[data-widget='PDFPreview']")) {
+			void initializePublicPdfPreview(document);
+		}
+		if (
+			document.querySelector(
+				'.html-content pre:not(.markdown-source):not([data-type="markdownSource"]) > code',
+			)
+		) {
+			void initializePublicCodeBlocks(document);
+		}
 	}
 }
 

@@ -91,7 +91,6 @@ class Page(SiteResource):
 
     # --- Project Page Header ---
     PAGE_TITLE = "[data-nav='view'] [data-role='title']"
-    PAGE_DESCRIPTION = "[data-role='description']"
 
     def create(self):
         """

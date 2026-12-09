@@ -3,10 +3,11 @@ import { STYLES } from "../../../generated/styles.mjs";
 import { setIcon } from "../../../shared/icons.ts";
 
 import type { ComboboxOptionElement } from "../../combobox/combobox.ts";
-import type {
-	ToolArgument,
-	ToolbarFormCommand,
-	ToolSettings,
+import {
+	formatShortcut,
+	type ToolArgument,
+	type ToolbarFormCommand,
+	type ToolSettings,
 } from "../config.ts";
 import type { Toolbar } from "../toolbar.ts";
 import { runToolCommand } from "./toolbarButtons.ts";
@@ -22,6 +23,7 @@ class ToolbarMenuItem {
 	declare icon: string;
 	declare name?: string;
 	declare form?: boolean;
+	declare shortcut?: string;
 
 	constructor(toolbar: Toolbar) {
 		this.toolbar = toolbar;
@@ -46,19 +48,14 @@ class ToolbarMenuItem {
 		return textElement.outerHTML;
 	}
 
-	_buttonCheck() {
-		const checkContainer = document.createElement("div");
-		if (this.name || this.form) {
-			checkContainer.className =
-				"invisible ml-auto grid size-lh place-items-center group-data-[active=true]:visible";
-		} else {
-			checkContainer.className =
-				"invisible ml-auto grid size-lh place-items-center";
-		}
-
-		const check = checkContainer.appendChild(document.createElement("span"));
-		setIcon(check, "check");
-		return checkContainer.outerHTML;
+	_buttonShortcut() {
+		if (!this.shortcut) return "";
+		const kbd = document.createElement("kbd");
+		kbd.setAttribute("aria-hidden", "true");
+		kbd.className =
+			"ml-auto pl-4 font-sans text-xs font-normal text-base-medium opacity-70";
+		kbd.textContent = formatShortcut(this.shortcut);
+		return kbd.outerHTML;
 	}
 
 	init(settings: ToolSettings) {
@@ -66,12 +63,12 @@ class ToolbarMenuItem {
 		this.button.role = "option";
 		(this.button as HTMLButtonElement).type = "button";
 		this.button.dataset.active = "false";
-		this.button.className = `${STYLES.dropdown.option.action} group`;
+		this.button.className = STYLES.dropdown.option.action;
 
 		this.button.innerHTML = [
 			this._buttonIcon(this.icon),
 			this._buttonText(this.title),
-			this._buttonCheck(),
+			this._buttonShortcut(),
 		].join("");
 	}
 
@@ -104,6 +101,10 @@ class ToolbarMenuItem {
 				chain.toggleCodeBlock().run();
 			} else if (this.command === "toggleBlockquote") {
 				chain.lift("blockquote").run();
+			} else if (this.command === "toggleCallout") {
+				chain.lift("callout").run();
+			} else if (this.command === "toggleDetails") {
+				chain.unsetDetails().run();
 			} else {
 				runToolCommand(chain, this.command, this.args);
 			}
@@ -168,10 +169,13 @@ export {
 	FormMenuItem as generateText, // Insert
 	TableMenuItem as insertTable, // Table
 	TableMenuItem as toggleHeaderRow, // Table
+	TableMenuItem as toggleHeaderColumn, // Table
 	TableMenuItem as addRowBefore, // Table
 	TableMenuItem as addRowAfter, // Table
 	TableMenuItem as addColumnBefore, // Table
 	TableMenuItem as addColumnAfter, // Table
+	TableMenuItem as mergeCells, // Table
+	TableMenuItem as splitCell, // Table
 	TableMenuItem as deleteRow, // Table
 	TableMenuItem as deleteColumn, // Table
 	TableMenuItem as deleteTable, // Table
@@ -188,5 +192,7 @@ export {
 	ToolbarMenuItem as setHorizontalRule, // Insert
 	ToolbarMenuItem as toggleCodeBlock, // Insert
 	ToolbarMenuItem as toggleBlockquote, // Insert
+	ToolbarMenuItem as toggleCallout, // Insert
+	ToolbarMenuItem as toggleDetails, // Insert
 	ToolbarMenuItem as setTextAlign, // Align
 };

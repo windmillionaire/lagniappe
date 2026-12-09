@@ -84,6 +84,18 @@ const ICONS = {
     "glyph": "cloud_off",
     "fill": 1
   },
+  "calloutNote": {
+    "glyph": "info",
+    "fill": 1
+  },
+  "calloutTip": {
+    "glyph": "lightbulb",
+    "fill": 1
+  },
+  "calloutWarning": {
+    "glyph": "warning",
+    "fill": 1
+  },
   "category": {
     "glyph": "stacks",
     "fill": 1
@@ -146,6 +158,10 @@ const ICONS = {
   },
   "contract": {
     "glyph": "arrow_drop_down",
+    "fill": 1
+  },
+  "copy": {
+    "glyph": "content_copy",
     "fill": 1
   },
   "create": {
@@ -448,6 +464,10 @@ const ICONS = {
     "glyph": "open_in_new",
     "fill": 1
   },
+  "outline": {
+    "glyph": "toc",
+    "fill": 1
+  },
   "overview": {
     "glyph": "collections_bookmark",
     "fill": 1
@@ -646,7 +666,11 @@ const ICONS = {
     "fill": 0
   },
   "tableHeader": {
-    "glyph": "table_chart",
+    "glyph": "toolbar",
+    "fill": 0
+  },
+  "tableHeaderColumn": {
+    "glyph": "dock_to_right",
     "fill": 0
   },
   "tableRowAbove": {
@@ -714,6 +738,10 @@ const ICONS = {
       "glyph": "today",
       "fill": 1
     }
+  },
+  "toggle": {
+    "glyph": "chevron_right",
+    "fill": 1
   },
   "tomorrow": {
     "glyph": "fast_forward",

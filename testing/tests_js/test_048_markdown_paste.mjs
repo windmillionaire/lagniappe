@@ -28,6 +28,12 @@ test("test_markdown_detection_is_conservative", () => {
 		"Short line\nAnother short line",
 		"This is a long line with an intentional Markdown hard break.  \nNext line",
 		"    const longIndentedCodeLine = 'not wrapped prose despite its length';\n    return longIndentedCodeLine;",
+		"https://en.wikipedia.org/wiki/Rich_text_editor",
+		"https://www.youtube.com/watch?v=ab_cd_ef123",
+		"/pages/my_project_notes_v2",
+		"report_2026_final.pdf",
+		"my__var__name and my_snake_case_name",
+		"2*3*4",
 	]) {
 		assert.equal(looksLikeConvertibleMarkup(source), false, source);
 	}

@@ -4,6 +4,8 @@ from typing import TYPE_CHECKING, TypedDict, cast
 
 if TYPE_CHECKING:
     from lagniappe.core.entities.entity import Entity
+    from lagniappe.core.entities.file import File
+    from lagniappe.core.entities.page import Page
     from lagniappe.core.entities.user import User
     from lagniappe.core.entities.project import Project
     from urllib.parse import ParseResult
@@ -13,6 +15,8 @@ from urllib.parse import parse_qs, urljoin, urlparse, urlunparse
 from lagniappe import CONFIG
 from lagniappe.core.definitions import Action, Fetch, FetchReason
 from lagniappe.core.entities import Entities
+from lagniappe.core.properties.page_public import normalize_public_settings
+from lagniappe.core.tools.database import get as database_get
 from ..http import HTML_METADATA_POLICY, OutboundStatus, fetch_user_content
 from . import metadata as link_metadata
 
@@ -22,6 +26,7 @@ class RoutePreview(TypedDict, total=False):
     kind: str
     title: str | None
     description: str | None
+    public: bool
 
 
 ALLOWED_EXTERNAL_SCHEMES = {"http", "https"}
@@ -152,6 +157,103 @@ def _status_route_preview(
     }
 
 
+def _public_file_route_preview(parts: list[str]) -> RoutePreview:
+    if (
+        len(parts) < 3
+        or len(parts) > 4
+        or (len(parts) == 4 and parts[3] not in {"content", "download"})
+    ):
+        return {"recognized": True, "entity": None, "kind": "file"}
+
+    rows = database_get.public_files(parts[2])
+    if not rows:
+        return {"recognized": True, "entity": None, "kind": "file"}
+
+    candidates = Entities.fetch(
+        *rows,
+        request=Fetch.nested(
+            because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION
+        ),
+    )
+    file = next(
+        (
+            candidate
+            for candidate in candidates
+            if isinstance(candidate, Entities.FILE)
+            and candidate.active
+            and candidate.is_public
+            and candidate.is_publishable
+            and not candidate.restricted_to
+        ),
+        None,
+    )
+    if not file:
+        return {"recognized": True, "entity": None, "kind": "file"}
+    if len(parts) == 4 and parts[3] == "download" and file.is_artifact:
+        return {"recognized": True, "entity": None, "kind": "file"}
+
+    file = cast("File", file)
+    settings = normalize_public_settings(getattr(file, "public_settings", None))
+    title = (
+        settings["title"]
+        or file.name
+        or getattr(file, "filename", None)
+        or "Public File"
+    )
+    summary = (getattr(file, "summary", None) or "").strip()[:300].strip()
+    description = settings["description"] or summary or None
+    return {
+        "recognized": True,
+        "entity": file,
+        "kind": "file",
+        "title": title,
+        "description": description,
+        "public": True,
+    }
+
+
+def _public_page_route_preview(parts: list[str]) -> RoutePreview:
+    if len(parts) != 3:
+        return {"recognized": True, "entity": None, "kind": "page"}
+
+    rows = database_get.public_pages(parts[2])
+    if not rows:
+        return {"recognized": True, "entity": None, "kind": "page"}
+
+    candidates = Entities.fetch(
+        *rows,
+        request=Fetch.nested(
+            because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION
+        ),
+    )
+    page = next(
+        (
+            candidate
+            for candidate in candidates
+            if isinstance(candidate, Entities.PAGE)
+            and candidate.active
+            and candidate.is_public
+            and not candidate.restricted_to
+        ),
+        None,
+    )
+    if not page:
+        return {"recognized": True, "entity": None, "kind": "page"}
+
+    page = cast("Page", page)
+    settings = normalize_public_settings(getattr(page, "public_settings", None))
+    title = settings["title"] or page.name
+    description = settings["description"] or None
+    return {
+        "recognized": True,
+        "entity": page,
+        "kind": "page",
+        "title": title,
+        "description": description,
+        "public": True,
+    }
+
+
 def _route_preview(parsed: ParseResult) -> RoutePreview:
     parts = _route_parts(parsed.path or "")
     if len(parts) < 2:
@@ -170,6 +272,12 @@ def _route_preview(parsed: ParseResult) -> RoutePreview:
             return _status_route_preview(
                 parts[1], model_key, parsed, default_completed=None
             )
+
+    if parts[0] == "files" and parts[1] == "public":
+        return _public_file_route_preview(parts)
+
+    if parts[0] == "pages" and parts[1] == "public":
+        return _public_page_route_preview(parts)
 
     expected_kinds = DIRECT_ENTITY_ROUTES.get(parts[0])
     if not expected_kinds:
@@ -203,7 +311,8 @@ def _internal_preview(parsed: ParseResult, user: User | None = None, route_previ
 
     entity = route_preview.get("entity")
     kind = route_preview.get("kind", "internal")
-    if not entity or not entity.allowed(Action.VIEW, user=user):
+    is_public = bool(route_preview.get("public"))
+    if not entity or (not is_public and not entity.allowed(Action.VIEW, user=user)):
         return _restricted_preview(parsed, kind=kind)
 
     url = _internal_url(parsed)

@@ -4,10 +4,8 @@ from uuid import uuid4
 
 from playwright.sync_api import expect
 
-from lagniappe import CONFIG
-from lagniappe.core.definitions import DeferredJobStatus, Fetch
+from lagniappe.core.definitions import Fetch
 from lagniappe.core.entities import Entities
-from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
 from testing.definitions import Categories, Forms, Pages
 from testing.elements import (
     FormElements,
@@ -19,7 +17,6 @@ from testing.elements import (
 from testing.elements.filters import CategoryFilterConditions, Filters
 from testing.utility.network import scoped_browser_route, expect_successful_response
 from testing.utility.reconnect import expect_reconnect_refresh
-from testing.utility.live_ai import run_hosted_autofill
 
 
 def _create_page(user, page, create_form):
@@ -296,87 +293,36 @@ def test_page_creation_requires_name_and_rows_do_not_follow_attached_form(get_ad
 
 
 # @template categories/tools.html::create_page
-def test_create_page_autofill_is_deferred(get_admin, get_user, monkeypatch, results):
+def test_create_page_form_omits_autofill_and_keeps_it_on_page_form(get_admin):
     user = get_admin()
     category = Categories.test_basic_inputs_submission.get(user)
     user.go(category)
 
     create_form = category.new_page_form()
-    expect(create_form).to_have_attribute("lp-deferred", "")
+    expect(create_form.locator("[data-role='show-autofill']")).to_have_count(0)
+    expect(create_form.locator("[data-role='autofill']")).to_have_count(0)
+
     suffix = uuid4().hex[:8]
-    page_name = f"Deferred Create Autofill {suffix}"
-    expected_text = f"Hosted autofill completed {suffix}"
+    page_name = f"Category Create Page {suffix}"
     create_form.locator(FormElements.NAME).fill(page_name)
-    create_form.locator("[data-role='show-autofill']").click()
-    create_form.locator("textarea[name='autofill-description']").fill(
-        f"Set Text Field to exactly '{expected_text}' and leave every "
-        "other field blank."
-    )
 
-    with user.page.expect_response("**/create") as response_info:
-        create_form.locator("button[data-role='autofill-submit']").click()
+    with user.page.expect_response("**/create"):
+        SpinnerButtons.CREATE.click(create_form)
 
-    payload = response_info.value.json()
     row = Table(user).get_row(page_name)
     expect(row).to_be_visible()
+    page_key = row.get_attribute("data-key")
 
-    row.locator(Table.ENTITY_URL).click()
-
-    page_form = user.page.locator("[data-widget='PageInfo']")
-    expect(page_form).to_have_attribute("data-operation", payload["operation"])
-    expect(page_form).not_to_have_attribute("data-deferred-lock", "form")
-    expect(page_form.locator("[name='input-textab12']")).to_be_enabled()
-    expect(page_form.locator("[data-role='form-operation']")).to_contain_text("Autofill is running")
-
-    job = Entities.fetch_one(payload["operation"], request=Fetch.direct())
-    if CONFIG.hosted_e2e_runner:
-        def verify_submission():
-            assert expected_text in job.parameters["user_context"]
-            results.record("independent_workspace_verification", {"instruction": job.parameters["user_context"], "expected": expected_text})
-            return {"input-textab12": expected_text}
-        completed = run_hosted_autofill(user, job, results=results, verify_submission=verify_submission)
-        assert completed.status == DeferredJobStatus.SUCCEEDED.value
-
-        user.page.reload()
+    try:
+        row.locator(Table.ENTITY_URL).click()
         page_form = user.page.locator("[data-widget='PageInfo']")
         expect(page_form).to_have_attribute("initialized", "")
-        expect(page_form).not_to_have_attribute("data-deferred-lock", "form")
-    else:
-        from lagniappe.web import app as web_app
-        from lagniappe.core.tools.deferred_jobs.adapters import (
-            autofill as autofill_adapter,
-        )
-
-        prompts = []
-        monkeypatch.setattr(
-            autofill_adapter.ai_autofill,
-            "generate_autofilled_submission",
-            lambda prompt, *, entity, user, schema: prompts.append(prompt)
-            or {"input-textab12": expected_text},
-        )
-        with (
-            user.page.expect_response("**/pages/*/info/replace"),
-            web_app.test_request_context("/"),
-        ):
-            result = DeferredJobs.run(job.urlsafe_key)
-        assert result.success is True
-        preview = prompts[0].preview()
-        assert page_name in preview
-        assert expected_text in preview
-        assert "input-textab12" in preview
-
-    expect(page_form.locator("[data-role='edited-message']")).to_contain_text("Autofill is complete")
-    page_form.locator("[data-role='edited-reset']").click()
-    user.page.get_by_role("button", name="Use selected values", exact=True).click()
-    expect(page_form.locator("[name='input-textab12']")).to_have_value(expected_text)
-    expect(page_form.locator("[data-role='form-operation']")).to_be_hidden()
-    page_key = job.inputs["target"]["id"]
-    before = Entities.fetch_one(page_key, request=Fetch.direct())
-    assert "input-textab12" not in before.properties.submission.value
-    with expect_successful_response(user.page, method="PUT", path=f"/pages/{page_key}/update"):
-        page_form.locator("[data-role='submit-group'] button[type='submit']").click()
-    saved = Entities.fetch_one(page_key, request=Fetch.direct())
-    assert saved.properties.submission.value["input-textab12"] == expected_text
+        expect(page_form.locator("[data-role='show-autofill']")).to_be_visible()
+    finally:
+        if page_key:
+            created = Entities.fetch_one(page_key, request=Fetch.direct())
+            if created is not None:
+                Entities.delete(created)
 
 # @template categories/index.html::view_header
 def test_update_category_info_from_tools(get_admin, get_user):
@@ -417,8 +363,10 @@ def test_update_category_info_from_tools(get_admin, get_user):
             path=f"/categories/{category.key}/patch",
         ):
             desc_editor.get_by_role("button", name="Save", exact=True).click()
-        expect(user.locate(category.CATEGORY_DESCRIPTION)).to_have_text(
-            updated_description
+        expect(desc_editor).to_have_count(0)
+        expect(user.locate(category.CATEGORY_DESCRIPTION)).to_be_hidden()
+        expect(user.locate(category.CATEGORY_DESCRIPTION)).to_have_attribute(
+            "data-description", updated_description
         )
 
         menu = category.open_actions_menu()
@@ -441,9 +389,18 @@ def test_update_category_info_from_tools(get_admin, get_user):
         expect(user.locate(category.TABLE_BODY)).to_have_attribute("loaded", "")
 
         expect(user.locate(category.CATEGORY_TITLE)).to_have_text(updated_name)
-        expect(user.locate(category.CATEGORY_DESCRIPTION)).to_have_text(
+        expect(user.locate(category.CATEGORY_DESCRIPTION)).to_be_hidden()
+        expect(user.locate(category.CATEGORY_DESCRIPTION)).to_have_attribute(
+            "data-description", updated_description
+        )
+        menu = category.open_actions_menu()
+        menu.locator("[data-category-action='description']").click()
+        desc_editor = user.locate("[data-role='description-editor']")
+        expect(desc_editor.locator("textarea[name='description']")).to_have_value(
             updated_description
         )
+        desc_editor.locator("textarea[name='description']").press("Escape")
+        expect(desc_editor).to_have_count(0)
         create_form = category.new_page_form()
         FormSelect(create_form).contains(updated_form)
     finally:

@@ -82,7 +82,7 @@ def test_page_mobile_section_switching_updates_visible_panel_and_title(get_admin
 
     mobile_nav.select_section("files")
     expect(user.locate(Tabs.FILES_TAB)).to_be_visible()
-    assert mobile_nav.get_section_title() in {"Files", "Upload File"}
+    assert mobile_nav.get_section_title() in {"Files", "Upload Files"}
 
     mobile_nav.select_section("info")
     expect(user.locate(Tabs.INFO_TAB)).to_be_visible()

@@ -12,8 +12,10 @@ from playwright.sync_api import expect
 from lagniappe.core.definitions import Fetch, FetchReason
 from lagniappe.core.entities import Entities
 from testing.definitions import Categories, Forms, Pages, Submissions, Uploads
+from testing.definitions.page_definitions import PageDefinition
 from testing.elements import (
     Buttons,
+    Dropdown,
     EditorAddImage,
     FormSelect,
     Modal,
@@ -334,6 +336,100 @@ def test_public_document_images_are_anonymous_and_revocable(
     ):
         private_response = user.page.goto(public_url)
     assert private_response.status == 404
+
+
+def test_public_document_enhances_code_and_prompt_blocks(
+    get_admin,
+    browser,
+    setup_test_server,
+):
+    user = get_admin()
+    page = Page(
+        user=user,
+        definition=PageDefinition(
+            name=f"Public Code Blocks {uuid4().hex[:8]}",
+            category=Categories.test_create_page,
+        ),
+    ).create()
+
+    try:
+        user.go(page, query_params={"tab": "document"})
+        editor = page.editor
+        insert_dropdown = Dropdown(editor.toolbar.get_by_label("Insert", exact=True))
+
+        editor.focus()
+        insert_dropdown.select_by_name("Code Block")
+        python_block = editor.get_element('[data-type="codeBlock"]').nth(0)
+        python_block.locator("select.editor-code-language").select_option("python")
+        python_block.locator("pre code").click()
+        editor.type_text("def hello():\n    return 1")
+
+        editor.text_entry.press("Control+Enter")
+        insert_dropdown.select_by_name("Code Block")
+        prompt_block = editor.get_element('[data-type="codeBlock"]').nth(1)
+        prompt_block.locator("select.editor-code-language").select_option("prompt")
+        prompt_block.locator("pre code").click()
+        editor.type_text("Ask `Books` for ideas")
+
+        editor.wait_for_render()
+        with user.page.expect_response(
+            _document_save_response("language-prompt")
+        ) as save_response:
+            editor.text_entry.blur()
+        assert save_response.value.ok
+
+        user.go(page)
+        settings = _open_document_settings(user, page)
+        settings.locator("input[value='public']").check()
+        with user.page.expect_response("**/visibility"):
+            SpinnerButtons.UPDATE.click(settings)
+        public_url = settings.locator("a").evaluate("element => element.href")
+
+        anonymous_context = browser.new_context()
+        if setup_test_server.browser_cookies:
+            anonymous_context.add_cookies(list(setup_test_server.browser_cookies))
+        try:
+            anonymous = anonymous_context.new_page()
+            anonymous.add_init_script(
+                """
+                Object.defineProperty(navigator, "clipboard", {
+                  configurable: true,
+                  value: { writeText: async () => {} },
+                });
+                """
+            )
+            response = anonymous.goto(public_url)
+            assert response.status == 200
+
+            public_python = anonymous.locator(
+                '#content .editor-code-block[data-language="python"]'
+            )
+            expect(public_python).to_be_visible()
+            expect(
+                public_python.locator(".editor-code-language-label")
+            ).to_have_text("Python")
+            expect(public_python.locator(".hljs-keyword").first).to_be_visible()
+            public_python_copy = public_python.locator("button.editor-code-copy")
+            public_python_copy.click()
+            expect(public_python_copy).to_have_attribute("data-copied", "true")
+
+            public_prompt = anonymous.locator(
+                '#content .editor-code-block[data-language="prompt"]'
+            )
+            expect(public_prompt).to_be_visible()
+            expect(
+                public_prompt.locator(".editor-code-language-label")
+            ).to_have_text("Prompt")
+            expect(public_prompt.locator(".prompt-inline-code")).to_have_text("Books")
+            public_prompt_copy = public_prompt.locator("button.editor-code-copy")
+            public_prompt_copy.click()
+            expect(public_prompt_copy).to_have_attribute("data-copied", "true")
+        finally:
+            anonymous_context.close()
+    finally:
+        saved = Entities.fetch_one(page.key, request=Fetch.direct())
+        if saved is not None:
+            Entities.delete(saved)
 
 
 # @template pages/files.html::file_list_item
@@ -675,81 +771,60 @@ def test_page_title_menu_rename_description_and_escape_focus_return(get_admin):
         page.wait_for_interaction_readiness()
         expect(user.locate(page.PAGE_TITLE)).to_have_text(renamed_title)
 
-        # Description lifecycle: Escape cancels, Add saves & persists, Edit updates, Remove clears.
-        trigger = user.page.get_by_role("button", name="Page actions")
-        menu = user.page.get_by_role("menu", name="Page actions")
-        description = user.locate("[data-role='description']")
-        expect(description).to_have_text("")
-
-        trigger.click()
-        expect(menu).to_be_visible()
-        menu.get_by_role("menuitem", name="Add description", exact=True).click()
-        desc_editor = user.locate("[data-role='description-editor']")
-        desc_input = desc_editor.locator("textarea[name='description']")
-        expect(desc_editor).to_be_visible()
-        expect(desc_input).to_be_focused()
-        expect(desc_editor.locator("[data-role='description-remove']")).to_have_count(0)
-        desc_input.fill("Discarded description")
-        desc_input.press("Escape")
-        expect(desc_editor).to_have_count(0)
-        expect(description).to_have_text("")
-
-        trigger.click()
-        expect(menu).to_be_visible()
-        menu.get_by_role("menuitem", name="Add description", exact=True).click()
-        desc_editor = user.locate("[data-role='description-editor']")
-        desc_editor.locator("textarea[name='description']").fill(first_description)
-        with expect_successful_response(user.page, method="PATCH", path=patch_path):
-            desc_editor.get_by_role("button", name="Save", exact=True).click()
-        expect(desc_editor).to_have_count(0)
-        expect(description).to_have_text(first_description)
-
-        page = page.reload()
-        page.wait_for_interaction_readiness()
-        description = user.locate("[data-role='description']")
-        expect(description).to_have_text(first_description)
-
+        # Description lives in Page Info rather than under the page header.
+        expect(user.locate("[data-role='description']")).to_have_count(0)
         trigger = user.page.get_by_role("button", name="Page actions")
         menu = user.page.get_by_role("menu", name="Page actions")
         trigger.click()
         expect(menu).to_be_visible()
-        menu.get_by_role("menuitem", name="Edit description", exact=True).click()
-        desc_editor = user.locate("[data-role='description-editor']")
-        desc_editor.locator("textarea[name='description']").fill(updated_description)
-        with expect_successful_response(user.page, method="PATCH", path=patch_path):
-            desc_editor.get_by_role("button", name="Save", exact=True).click()
-        expect(desc_editor).to_have_count(0)
-        expect(description).to_have_text(updated_description)
-
-        page = page.reload()
-        page.wait_for_interaction_readiness()
-        description = user.locate("[data-role='description']")
-        expect(description).to_have_text(updated_description)
-
-        trigger = user.page.get_by_role("button", name="Page actions")
-        menu = user.page.get_by_role("menu", name="Page actions")
-        trigger.click()
-        expect(menu).to_be_visible()
-        menu.get_by_role("menuitem", name="Edit description", exact=True).click()
-        desc_editor = user.locate("[data-role='description-editor']")
-        remove_btn = desc_editor.locator("[data-role='description-remove']")
-        expect(remove_btn).to_be_visible()
-        with expect_successful_response(user.page, method="PATCH", path=patch_path):
-            remove_btn.click()
-        expect(desc_editor).to_have_count(0)
-        expect(description).to_have_text("")
-
-        page = page.reload()
-        page.wait_for_interaction_readiness()
-        expect(user.locate("[data-role='description']")).to_have_text("")
-        trigger = user.page.get_by_role("button", name="Page actions")
-        menu = user.page.get_by_role("menu", name="Page actions")
-        trigger.click()
-        expect(
-            menu.get_by_role("menuitem", name="Add description", exact=True)
-        ).to_be_visible()
+        expect(menu.locator("[data-page-action='description']")).to_have_count(0)
         user.page.keyboard.press("Escape")
         expect(menu).to_be_hidden()
+
+        update_path = f"/pages/{page.key}/update"
+        info_form = page.info_form
+        desc_field = info_form.locator("#description")
+        desc_input = desc_field.locator("textarea[name='description']")
+        expect(desc_input).to_be_visible()
+        desc_input.fill(first_description)
+        with expect_successful_response(user.page, method="PUT", path=update_path):
+            SpinnerButtons.UPDATE.click(info_form)
+        assert SpinnerButtons.UPDATE_SUCCESS.successful(info_form)
+
+        page = page.reload()
+        page.wait_for_interaction_readiness()
+        info_form = page.info_form
+        desc_field = info_form.locator("#description")
+        expect(desc_field.locator("[data-role='read']")).to_have_text(first_description)
+
+        desc_field.locator("[data-role='label']").click()
+        desc_input = desc_field.locator("textarea[name='description']")
+        expect(desc_input).to_be_visible()
+        desc_input.fill(updated_description)
+        with expect_successful_response(user.page, method="PUT", path=update_path):
+            SpinnerButtons.UPDATE.click(info_form)
+        assert SpinnerButtons.UPDATE_SUCCESS.successful(info_form)
+
+        page = page.reload()
+        page.wait_for_interaction_readiness()
+        info_form = page.info_form
+        desc_field = info_form.locator("#description")
+        expect(desc_field.locator("[data-role='read']")).to_have_text(
+            updated_description
+        )
+
+        desc_field.locator("[data-role='label']").click()
+        desc_field.locator("[data-role='clear']").click()
+        with expect_successful_response(user.page, method="PUT", path=update_path):
+            SpinnerButtons.UPDATE.click(info_form)
+        assert SpinnerButtons.UPDATE_SUCCESS.successful(info_form)
+
+        page = page.reload()
+        page.wait_for_interaction_readiness()
+        info_form = page.info_form
+        expect(
+            info_form.locator("#description textarea[name='description']")
+        ).to_have_value("")
     finally:
         saved = Entities.fetch_one(page.key, request=Fetch.direct())
         if saved is not None:
