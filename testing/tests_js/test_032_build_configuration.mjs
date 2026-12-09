@@ -331,6 +331,8 @@ test("test_interaction_preloads_have_stable_manual_chunks", () => {
 		"elements/editor/toolbar.ts",
 		"elements/editor/aiStatus.ts",
 		"elements/editor/options/documentHistory.ts",
+		"elements/editor/extensions/ui.ts",
+		"elements/editor/extensions/controllers.ts",
 		"elements/editor/editor.ts",
 	]) {
 		assert.equal(interactionFoundationChunk(`${root}${module}`), "document");
@@ -358,10 +360,16 @@ test("test_interaction_preloads_have_stable_manual_chunks", () => {
 		"forms",
 	);
 	// Optional editor dialogs and specialized form fields keep their lazy boundary.
-	assert.equal(
-		interactionFoundationChunk(`${root}elements/editor/options/addLink.ts`),
-		"editor-dialogs",
-	);
+	for (const module of [
+		"elements/editor/options/addLink.ts",
+		"elements/editor/options/findReplace.ts",
+		"elements/editor/options/documentOutline.ts",
+	]) {
+		assert.equal(
+			interactionFoundationChunk(`${root}${module}`),
+			"editor-dialogs",
+		);
+	}
 	assert.equal(
 		interactionFoundationChunk(
 			`${root}elements/editor/extensions/syntaxHighlight.ts`,

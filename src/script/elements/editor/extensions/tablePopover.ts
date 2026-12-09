@@ -14,7 +14,11 @@ import {
 	overlayHostFor,
 	showPopover,
 } from "../../../shared/popover.ts";
-import type { Toolbar } from "../toolbar.ts";
+import {
+	attachEditorUIEvents,
+	type EditorUIContext,
+	getEditorUIController,
+} from "./ui.ts";
 
 const isCoarsePointer = () => {
 	try {
@@ -198,7 +202,7 @@ const TABLE_BAR_GROUPS: TableBarAction[][] = [
 ];
 
 export class TablePopover {
-	declare toolbar: Toolbar;
+	declare toolbar: EditorUIContext;
 	declare editor: Editor;
 	declare panel: HTMLDivElement | null;
 	declare buttons: Map<
@@ -214,10 +218,11 @@ export class TablePopover {
 	declare _scheduleUpdate: () => void;
 	declare _onKeydown: (event: KeyboardEvent) => void;
 	declare _onBlur: () => void;
+	declare _detachEditorEvents: (() => void) | null;
 	declare _onEditorPointerDown: (event: PointerEvent) => void;
 	declare _onPanelPointerDown: (event: PointerEvent) => void;
 
-	constructor(toolbar: Toolbar) {
+	constructor(toolbar: EditorUIContext) {
 		this.toolbar = toolbar;
 		this.editor = toolbar.editor;
 		this.panel = null;
@@ -228,6 +233,7 @@ export class TablePopover {
 		this._dismissedTable = null;
 		this._frameId = null;
 		this._positionCleanup = null;
+		this._detachEditorEvents = null;
 
 		this._scheduleUpdate = this._schedule.bind(this);
 		this._onKeydown = this._handleKeydown.bind(this);
@@ -251,10 +257,12 @@ export class TablePopover {
 		this.editor.on("transaction", this._scheduleUpdate);
 		this.editor.on("focus", this._scheduleUpdate);
 		this.editor.on("blur", this._onBlur);
-		this.editor.view.dom.addEventListener(
-			"pointerdown",
-			this._onEditorPointerDown,
-		);
+		this._detachEditorEvents = attachEditorUIEvents(this.editor, {
+			pointerdown: (_view, event) => {
+				this._onEditorPointerDown(event);
+				return false;
+			},
+		});
 		document.addEventListener("keydown", this._onKeydown, { capture: true });
 		return this;
 	}
@@ -341,8 +349,14 @@ export class TablePopover {
 		}
 		if (isCoarsePointer()) return null;
 		if (this.toolbar.element?.dataset.openForm !== "false") return null;
-		if (this.toolbar.bubbleMenu?.visible) return null;
-		if (this.toolbar.imagePopover?.visible) return null;
+		const bubbleMenu =
+			getEditorUIController(this.editor, "bubbleMenu") ??
+			this.toolbar.bubbleMenu;
+		if (bubbleMenu?.visible) return null;
+		const imagePopover =
+			getEditorUIController(this.editor, "imagePopover") ??
+			this.toolbar.imagePopover;
+		if (imagePopover?.visible) return null;
 		if (
 			document.querySelector(
 				"[role='listbox'][data-visible='true'], [data-role='editor-link-popover']:popover-open, [data-role='editor-bubble-menu']:popover-open, dialog[open]",
@@ -514,10 +528,8 @@ export class TablePopover {
 		this.editor.off("transaction", this._scheduleUpdate);
 		this.editor.off("focus", this._scheduleUpdate);
 		this.editor.off("blur", this._onBlur);
-		this.editor.view?.dom?.removeEventListener(
-			"pointerdown",
-			this._onEditorPointerDown,
-		);
+		this._detachEditorEvents?.();
+		this._detachEditorEvents = null;
 		document.removeEventListener("keydown", this._onKeydown, { capture: true });
 		this.panel?.removeEventListener("pointerdown", this._onPanelPointerDown);
 		this.panel?.remove();

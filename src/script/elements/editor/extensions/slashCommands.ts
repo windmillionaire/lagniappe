@@ -14,15 +14,15 @@ import {
 	showPopover,
 } from "../../../shared/popover.ts";
 import { generateElementId } from "../../../shared/utilities.ts";
-import type { Toolbar } from "../toolbar.ts";
+import { attachEditorUIEvents, type EditorUIContext } from "./ui.ts";
 
 export interface SlashCommandItem {
 	id: string;
 	title: string;
 	icon: string;
 	keywords: string[];
-	isAvailable?: (editor: Editor, toolbar: Toolbar) => boolean;
-	execute: (editor: Editor, range: Range, toolbar: Toolbar) => void;
+	isAvailable?: (editor: Editor, toolbar: EditorUIContext) => boolean;
+	execute: (editor: Editor, range: Range, toolbar: EditorUIContext) => void;
 }
 
 export interface SlashQuery extends Range {
@@ -265,7 +265,7 @@ export const currentSlashQuery = (editor: Editor): SlashQuery | null => {
 export const filterSlashCommands = (
 	query: string,
 	editor: Editor,
-	toolbar: Toolbar,
+	toolbar: EditorUIContext,
 ): SlashCommandItem[] => {
 	const needle = query.trim().toLowerCase();
 	return SLASH_COMMANDS.filter((item) => {
@@ -279,7 +279,7 @@ export const filterSlashCommands = (
 };
 
 export class SlashCommandMenu {
-	declare toolbar: Toolbar;
+	declare toolbar: EditorUIContext;
 	declare editor: Editor;
 	declare popup: HTMLDivElement | null;
 	declare active: SlashQuery | null;
@@ -289,12 +289,12 @@ export class SlashCommandMenu {
 	declare _destroyed: boolean;
 	declare _positionCleanup: (() => void) | null;
 	declare _refresh: () => void;
-	declare _keydown: (event: KeyboardEvent) => void;
+	declare _detachEditorEvents: (() => void) | null;
 	declare _click: (event: MouseEvent) => void;
 	declare _popupPointerDown: (event: PointerEvent) => void;
 	declare _documentPointerDown: (event: PointerEvent) => void;
 
-	constructor(toolbar: Toolbar) {
+	constructor(toolbar: EditorUIContext) {
 		this.toolbar = toolbar;
 		this.editor = toolbar.editor;
 		this.popup = null;
@@ -304,9 +304,9 @@ export class SlashCommandMenu {
 		this.dismissedFrom = null;
 		this._destroyed = false;
 		this._positionCleanup = null;
+		this._detachEditorEvents = null;
 
 		this._refresh = this._handleRefresh.bind(this);
-		this._keydown = this._handleKeydown.bind(this);
 		this._click = this._handleClick.bind(this);
 		this._popupPointerDown = (event: PointerEvent) => {
 			event.preventDefault();
@@ -328,7 +328,9 @@ export class SlashCommandMenu {
 
 		this.editor.on("update", this._refresh);
 		this.editor.on("selectionUpdate", this._refresh);
-		this.editor.view.dom.addEventListener("keydown", this._keydown, true);
+		this._detachEditorEvents = attachEditorUIEvents(this.editor, {
+			keydown: (_view, event) => this._handleKeydown(event),
+		});
 		this.popup.addEventListener("pointerdown", this._popupPointerDown);
 		this.popup.addEventListener("click", this._click);
 		return this;
@@ -476,14 +478,16 @@ export class SlashCommandMenu {
 		this._positionCleanup = null;
 	}
 
-	_handleKeydown(event: KeyboardEvent) {
-		if (!this._isOpen()) return;
+	_handleKeydown(event: KeyboardEvent): boolean {
+		if (!this._isOpen()) return false;
 		if (event.key === "Escape") {
 			event.preventDefault();
 			event.stopPropagation();
 			this.dismissedFrom = this.active?.from ?? null;
 			this.hide();
-		} else if (
+			return true;
+		}
+		if (
 			this.items.length &&
 			(event.key === "ArrowDown" || event.key === "ArrowUp")
 		) {
@@ -493,14 +497,15 @@ export class SlashCommandMenu {
 			this.focused =
 				(this.focused + direction + this.items.length) % this.items.length;
 			this.render();
-		} else if (
-			this.items.length &&
-			(event.key === "Enter" || event.key === "Tab")
-		) {
+			return true;
+		}
+		if (this.items.length && (event.key === "Enter" || event.key === "Tab")) {
 			event.preventDefault();
 			event.stopPropagation();
 			this._execute(this.items[this.focused]);
+			return true;
 		}
+		return false;
 	}
 
 	_handleClick(event: MouseEvent) {
@@ -558,7 +563,8 @@ export class SlashCommandMenu {
 		this.hide();
 		this.editor.off("update", this._refresh);
 		this.editor.off("selectionUpdate", this._refresh);
-		this.editor.view?.dom?.removeEventListener("keydown", this._keydown, true);
+		this._detachEditorEvents?.();
+		this._detachEditorEvents = null;
 		this.popup?.removeEventListener("pointerdown", this._popupPointerDown);
 		this.popup?.removeEventListener("click", this._click);
 		this.popup?.remove();

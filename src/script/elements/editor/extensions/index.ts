@@ -22,6 +22,7 @@ import { SlashCommandMenu } from "./slashCommands.ts";
 import { TabCharacter } from "./tab.ts";
 import { TablePopover } from "./tablePopover.ts";
 import { TrackedRanges } from "./trackedRanges.ts";
+import { EditorUI } from "./ui.ts";
 
 export {
 	Callout,
@@ -32,6 +33,7 @@ export {
 	Details,
 	DetailsSummary,
 	EditorPaste,
+	EditorUI,
 	expandEnclosingDetails,
 	FlashRemoteChanges,
 	ImagePopover,

@@ -15,7 +15,7 @@ import {
 	overlayHostFor,
 	showPopover,
 } from "../../../shared/popover.ts";
-import type { Toolbar } from "../toolbar.ts";
+import { attachEditorUIEvents, type EditorUIContext } from "./ui.ts";
 
 const WIDTH_PRESETS = [25, 50, 75, 100] as const;
 const MIN_WIDTH = 10;
@@ -89,7 +89,7 @@ interface ResizeDragState {
 }
 
 export class ImagePopover {
-	declare toolbar: Toolbar;
+	declare toolbar: EditorUIContext;
 	declare editor: Editor;
 	declare panel: HTMLDivElement | null;
 	declare handlesLayer: HTMLDivElement | null;
@@ -120,11 +120,12 @@ export class ImagePopover {
 	declare _scheduleUpdate: () => void;
 	declare _onKeydown: (event: KeyboardEvent) => void;
 	declare _onPointerDownDoc: (event: PointerEvent) => void;
+	declare _detachEditorEvents: (() => void) | null;
 	declare _onEditorClick: (event: MouseEvent) => void;
 	declare _onDragMove: (event: PointerEvent) => void;
 	declare _onDragEnd: (event: PointerEvent) => void;
 
-	constructor(toolbar: Toolbar) {
+	constructor(toolbar: EditorUIContext) {
 		this.toolbar = toolbar;
 		this.editor = toolbar.editor;
 		this.panel = null;
@@ -153,6 +154,7 @@ export class ImagePopover {
 		this._resizeObserver = null;
 		this._drag = null;
 		this._announceTimer = null;
+		this._detachEditorEvents = null;
 
 		this._scheduleUpdate = this._schedule.bind(this);
 		this._onKeydown = this._handleKeydown.bind(this);
@@ -187,7 +189,12 @@ export class ImagePopover {
 
 		this.editor.on("selectionUpdate", this._scheduleUpdate);
 		this.editor.on("transaction", this._scheduleUpdate);
-		this.editor.view.dom.addEventListener("click", this._onEditorClick);
+		this._detachEditorEvents = attachEditorUIEvents(this.editor, {
+			click: (_view, event) => {
+				this._onEditorClick(event);
+				return false;
+			},
+		});
 		document.addEventListener("keydown", this._onKeydown, { capture: true });
 		document.addEventListener("pointerdown", this._onPointerDownDoc, {
 			capture: true,
@@ -1082,7 +1089,8 @@ export class ImagePopover {
 		this.hide();
 		this.editor.off("selectionUpdate", this._scheduleUpdate);
 		this.editor.off("transaction", this._scheduleUpdate);
-		this.editor.view?.dom?.removeEventListener("click", this._onEditorClick);
+		this._detachEditorEvents?.();
+		this._detachEditorEvents = null;
 		document.removeEventListener("keydown", this._onKeydown, { capture: true });
 		document.removeEventListener("pointerdown", this._onPointerDownDoc, {
 			capture: true,

@@ -196,4 +196,4 @@ class DocumentHistoryButton {
 	}
 }
 
-export { DocumentHistoryButton as documentHistory };
+export { DocumentHistoryButton, DocumentHistoryButton as documentHistory };

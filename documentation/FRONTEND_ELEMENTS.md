@@ -155,7 +155,14 @@ combobox positioning (flipping alignment before shifting into the viewport while
 retaining preferred placement across resize). Menu actions preserve editor
 selection and delegate to existing TipTap commands and autosave (including
 table insertion, row/column edits, and toggling the first row as header from any
-cell).
+cell). Tool descriptors in `elements/editor/config.ts` declare active-state
+checks (`editor.isActive`), menu trigger states, and optional deactivation
+commands so `Toolbar` and `ToolbarMenuItem` stay declarative without per-command
+switches. Contextual editor overlays (`SelectionBubbleMenu`, `SlashCommandMenu`,
+`ImagePopover`, `TablePopover`, `ImageUploadController`, `MarkdownPastePrompt`,
+`DocumentAIStatus`, and lazy `DocumentOutline`) mount through
+`EditorUIControllers` and register editor-surface DOM events and teardown with
+the `EditorUI` TipTap extension (`elements/editor/extensions/ui.ts`).
 
 ## Messaging and mention elements
 

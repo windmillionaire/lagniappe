@@ -16,6 +16,7 @@ import { collaborativeEditor } from "./editor.ts";
 import { MentionSuggestions } from "./extensions/index.ts";
 import { DocumentReadCache } from "./readCache.ts";
 import { Toolbar } from "./toolbar.ts";
+import { UserManager } from "./users.ts";
 import { DocumentVersions } from "./versions.ts";
 
 export interface CollaborativeDocumentAttributes
@@ -63,6 +64,7 @@ export class CollaborativeDocument {
 	declare container: HTMLDivElement;
 	declare editor: Editor;
 	declare toolbar?: Toolbar;
+	declare userManager?: UserManager;
 	declare loadingStatus?: HTMLDivElement;
 	declare wordCount?: HTMLDivElement;
 	declare _wordCountFrame?: number | null;
@@ -246,6 +248,7 @@ export class CollaborativeDocument {
 			this.ydoc,
 			!this.readonly,
 		);
+		this.userManager = new UserManager(this.editor);
 		const mentionDocument = this.component?.key || this.key;
 		if (
 			!this.readonly &&
@@ -469,14 +472,14 @@ export class CollaborativeDocument {
 			}
 		}
 		if (
-			this.toolbar &&
+			this.userManager &&
 			this.remote &&
 			"users" in this.remote &&
 			this.remote.users
 		) {
 			const userHash = this.remote.user?.hash;
 			const others = this.remote.users.filter((u) => u.hash !== userHash);
-			this.toolbar.userManager?.setUsers(others);
+			this.userManager.setUsers(others);
 		}
 
 		if (!this.remote) {
@@ -492,7 +495,7 @@ export class CollaborativeDocument {
 		}
 
 		if (this.remote.mode === "snapshot" && this.remote.ydoc) {
-			this.toolbar?.userManager?.remoteUpdate(
+			this.userManager?.remoteUpdate(
 				"user_hash" in this.remote ? this.remote.user_hash : undefined,
 				"user_hash" in this.remote && this.remote.user_hash
 					? this.remote.authors?.[this.remote.user_hash]
@@ -505,7 +508,7 @@ export class CollaborativeDocument {
 					"remote",
 				);
 			} finally {
-				this.toolbar?.userManager?.clearRemoteUpdate();
+				this.userManager?.clearRemoteUpdate();
 			}
 			this.snapshot = this.remote.ydoc;
 			this.fingerprint = this.remote.fingerprint;
@@ -539,7 +542,7 @@ export class CollaborativeDocument {
 				"user_hash" in update && typeof update.user_hash === "string"
 					? update.user_hash
 					: undefined;
-			this.toolbar?.userManager?.remoteUpdate(
+			this.userManager?.remoteUpdate(
 				userHash,
 				"authors" in this.remote && userHash
 					? this.remote.authors?.[userHash]
@@ -548,7 +551,7 @@ export class CollaborativeDocument {
 			try {
 				Y.applyUpdate(this.ydoc, base64ToUint8Array(update.update), "remote");
 			} finally {
-				this.toolbar?.userManager?.clearRemoteUpdate();
+				this.userManager?.clearRemoteUpdate();
 			}
 		}
 		if (this.remote.fingerprint) this.fingerprint = this.remote.fingerprint;
@@ -580,6 +583,7 @@ export class CollaborativeDocument {
 		this.loadingStatus?.remove();
 		this.wordCount?.remove();
 		this.mentionSuggestions?.destroy();
+		this.userManager?.destroy();
 		this.editor?.destroy();
 		this.toolbar?.destroy();
 		this.ydoc?.destroy();

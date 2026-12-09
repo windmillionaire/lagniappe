@@ -16,7 +16,11 @@ import {
 	showPopover,
 } from "../../../shared/popover.ts";
 import { formatShortcut } from "../config.ts";
-import type { Toolbar } from "../toolbar.ts";
+import {
+	attachEditorUIEvents,
+	type EditorUIContext,
+	getEditorUIController,
+} from "./ui.ts";
 
 interface BubbleAction {
 	id: string;
@@ -25,7 +29,11 @@ interface BubbleAction {
 	shortcut?: string;
 	toggle?: boolean;
 	isActive?: (editor: Editor) => boolean;
-	run: (editor: Editor, toolbar: Toolbar, menu: SelectionBubbleMenu) => void;
+	run: (
+		editor: Editor,
+		toolbar: EditorUIContext,
+		menu: SelectionBubbleMenu,
+	) => void;
 }
 
 const BUBBLE_FORMAT_ACTIONS: BubbleAction[] = [
@@ -182,7 +190,7 @@ const selectionRect = (editor: Editor) => {
 };
 
 export class SelectionBubbleMenu {
-	declare toolbar: Toolbar;
+	declare toolbar: EditorUIContext;
 	declare editor: Editor;
 	declare panel: HTMLDivElement | null;
 	declare buttons: Map<
@@ -196,13 +204,13 @@ export class SelectionBubbleMenu {
 	declare _positionCleanup: (() => void) | null;
 	declare _frameId: number | null;
 	declare _scheduleUpdate: () => void;
-	declare _onPointerDown: (event: PointerEvent) => void;
+	declare _detachEditorEvents: (() => void) | null;
 	declare _onPointerUp: () => void;
 	declare _onKeydown: (event: KeyboardEvent) => void;
 	declare _onBlur: () => void;
 	declare _onPanelPointerDown: (event: PointerEvent) => void;
 
-	constructor(toolbar: Toolbar) {
+	constructor(toolbar: EditorUIContext) {
 		this.toolbar = toolbar;
 		this.editor = toolbar.editor;
 		this.panel = null;
@@ -213,9 +221,9 @@ export class SelectionBubbleMenu {
 		this._dismissedSelection = null;
 		this._positionCleanup = null;
 		this._frameId = null;
+		this._detachEditorEvents = null;
 
 		this._scheduleUpdate = this._schedule.bind(this);
-		this._onPointerDown = this._handlePointerDown.bind(this);
 		this._onPointerUp = this._handlePointerUp.bind(this);
 		this._onKeydown = this._handleKeydown.bind(this);
 		this._onBlur = this._handleBlur.bind(this);
@@ -231,7 +239,12 @@ export class SelectionBubbleMenu {
 		this.editor.on("selectionUpdate", this._scheduleUpdate);
 		this.editor.on("transaction", this._scheduleUpdate);
 		this.editor.on("blur", this._onBlur);
-		this.editor.view.dom.addEventListener("pointerdown", this._onPointerDown);
+		this._detachEditorEvents = attachEditorUIEvents(this.editor, {
+			pointerdown: (_view, event) => {
+				this._handlePointerDown(event);
+				return false;
+			},
+		});
 		document.addEventListener("pointerup", this._onPointerUp, {
 			passive: true,
 		});
@@ -240,6 +253,18 @@ export class SelectionBubbleMenu {
 		});
 		document.addEventListener("keydown", this._onKeydown, { capture: true });
 		return this;
+	}
+
+	_tablePopover() {
+		return (
+			getEditorUIController<{
+				hide(): void;
+				_schedule?: () => void;
+				destroy(): void;
+			}>(this.editor, "tablePopover") ??
+			this.toolbar.tablePopover ??
+			null
+		);
 	}
 
 	_createPanel() {
@@ -388,7 +413,7 @@ export class SelectionBubbleMenu {
 		}
 		showPopover(panel);
 		this.visible = true;
-		this.toolbar.tablePopover?.hide();
+		this._tablePopover()?.hide();
 		if (!this._positionCleanup) {
 			this._startPositioning();
 		} else {
@@ -489,7 +514,7 @@ export class SelectionBubbleMenu {
 			!this.editor.isDestroyed &&
 			this.editor.isActive("table")
 		) {
-			this.toolbar.tablePopover?._schedule?.();
+			this._tablePopover()?._schedule?.();
 		}
 	}
 
@@ -504,10 +529,8 @@ export class SelectionBubbleMenu {
 		this.editor.off("selectionUpdate", this._scheduleUpdate);
 		this.editor.off("transaction", this._scheduleUpdate);
 		this.editor.off("blur", this._onBlur);
-		this.editor.view?.dom?.removeEventListener(
-			"pointerdown",
-			this._onPointerDown,
-		);
+		this._detachEditorEvents?.();
+		this._detachEditorEvents = null;
 		document.removeEventListener("pointerup", this._onPointerUp);
 		document.removeEventListener("pointercancel", this._onPointerUp);
 		document.removeEventListener("keydown", this._onKeydown, { capture: true });

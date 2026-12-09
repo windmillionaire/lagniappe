@@ -15,7 +15,7 @@ import {
 	showPopover,
 } from "../../../shared/popover.ts";
 import { expandEnclosingDetails } from "../extensions/details.ts";
-import type { Toolbar } from "../toolbar.ts";
+import type { EditorUIContext } from "../extensions/ui.ts";
 
 export interface OutlineHeading {
 	pos: number;
@@ -86,7 +86,7 @@ const headingElementAt = (editor: Editor, pos: number): HTMLElement | null => {
 };
 
 export class DocumentOutline {
-	declare toolbar: Toolbar;
+	declare toolbar: EditorUIContext;
 	declare editor: Editor;
 	declare trigger: HTMLButtonElement;
 	declare panel: HTMLElement | null;
@@ -113,7 +113,7 @@ export class DocumentOutline {
 	declare _onPointerDownDoc: (event: PointerEvent) => void;
 	declare _onFullscreenChange: () => void;
 
-	constructor(toolbar: Toolbar, trigger: HTMLButtonElement) {
+	constructor(toolbar: EditorUIContext, trigger: HTMLButtonElement) {
 		this.toolbar = toolbar;
 		this.editor = toolbar.editor;
 		this.trigger = trigger;
@@ -271,7 +271,7 @@ export class DocumentOutline {
 		this.trigger.dataset.active = "false";
 		this.trigger.setAttribute("aria-expanded", "false");
 		this.trigger.setAttribute("aria-pressed", "false");
-		this.toolbar._syncOutlineVisibility();
+		this.toolbar._syncOutlineVisibility?.();
 	}
 
 	_fullscreenContainer() {

@@ -21,6 +21,7 @@ import {
 	Details,
 	DetailsSummary,
 	EditorPaste,
+	EditorUI,
 	FlashRemoteChanges,
 	ImageUploadPlaceholder,
 	LagniappeMention,
@@ -117,6 +118,7 @@ const createEditingExtensions = () => [
 	}),
 	ImageUploadPlaceholder,
 	EditorPaste,
+	EditorUI,
 	TabCharacter,
 ];
 

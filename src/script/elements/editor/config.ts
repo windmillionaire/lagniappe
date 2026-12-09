@@ -1,8 +1,8 @@
-import type { ChainedCommands } from "@tiptap/core";
+import type { ChainedCommands, Editor } from "@tiptap/core";
 import type { STYLES } from "../../generated/styles.mjs";
 import type { PollingCoordinator } from "../../shared/polling.ts";
 import type { SyncManager } from "../../shared/sync.ts";
-import type { FORM_REGISTRY, OPTION_REGISTRY } from "./options/registry.ts";
+import type { FORM_REGISTRY } from "./options/registry.ts";
 
 type EditorSyncManager = Pick<SyncManager, "state" | "sendUpdates"> &
 	Partial<Pick<SyncManager, "pull">>;
@@ -55,8 +55,14 @@ export interface EditorDocumentAttributes {
 	view?: EditorView | null;
 }
 
-export type ToolbarOptionCommand = keyof typeof OPTION_REGISTRY;
 export type ToolbarFormCommand = keyof typeof FORM_REGISTRY;
+type EditorChainCommand = Exclude<keyof ChainedCommands, "run" | "focus">;
+export type ToolbarOptionCommand =
+	| EditorChainCommand
+	| ToolbarFormCommand
+	| "toggleFocus"
+	| "documentHistory"
+	| "clearFormat";
 type ImageCommand = "setImageAlignment" | "setImageFloat" | "setImageWidth";
 type ToolCommand = ToolbarOptionCommand | ImageCommand;
 type CommandWithArgument =
@@ -65,6 +71,12 @@ type CommandWithArgument =
 	| "insertTable"
 	| ImageCommand;
 export type ToolArgument = Parameters<ChainedCommands[CommandWithArgument]>[0];
+export type ToolActiveCheck = (editor: Editor) => boolean;
+export type ToolCommandRunner = (chain: ChainedCommands) => ChainedCommands;
+export type MenuTriggerState = (editor: Editor) => {
+	active: boolean;
+	icon?: string;
+};
 
 interface ToolLabel {
 	title: string;
@@ -72,6 +84,11 @@ interface ToolLabel {
 	name?: string;
 	form?: boolean;
 	shortcut?: string;
+	kind?: "table";
+	collapseEmpty?: boolean;
+	isActive?: ToolActiveCheck;
+	run?: ToolCommandRunner;
+	deactivate?: ToolCommandRunner;
 }
 
 const isApplePlatform = () => {
@@ -104,7 +121,28 @@ export type ToolSettings = ToolLabel &
 	);
 
 export type ToolbarTool = ToolSettings & { command: ToolbarOptionCommand };
-export type ToolbarMenu = ToolbarTool | (ToolLabel & { items: ToolbarTool[] });
+export type ToolbarMenu =
+	| ToolbarTool
+	| (Pick<ToolLabel, "title" | "icon"> & {
+			items: ToolbarTool[];
+			triggerState?: MenuTriggerState;
+	  });
+
+export const isToolActive = (
+	editor: Editor | null | undefined,
+	settings: Pick<ToolSettings, "name" | "isActive">,
+): boolean => {
+	if (!editor || editor.isDestroyed) return false;
+	if (settings.isActive) return settings.isActive(editor);
+	if (
+		settings.name &&
+		!settings.name.includes(":") &&
+		typeof editor.isActive === "function"
+	) {
+		return editor.isActive(settings.name);
+	}
+	return false;
+};
 
 const TOOLBAR_TOOLS: ToolbarTool[] = [
 	{
@@ -113,6 +151,7 @@ const TOOLBAR_TOOLS: ToolbarTool[] = [
 		title: "Bold",
 		name: "bold",
 		shortcut: "Mod+B",
+		collapseEmpty: true,
 	},
 	{
 		command: "toggleItalic",
@@ -120,6 +159,7 @@ const TOOLBAR_TOOLS: ToolbarTool[] = [
 		title: "Italic",
 		name: "italic",
 		shortcut: "Mod+I",
+		collapseEmpty: true,
 	},
 	{ command: "undo", icon: "undo", title: "Undo", shortcut: "Mod+Z" },
 	{ command: "redo", icon: "redo", title: "Redo", shortcut: "Mod+Shift+Z" },
@@ -133,6 +173,19 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 	style: {
 		icon: "textStyle",
 		title: "Style",
+		triggerState: (editor) => {
+			const style = editor.getAttributes("textStyle");
+			return {
+				active:
+					editor.isActive("underline") ||
+					editor.isActive("strike") ||
+					editor.isActive("code") ||
+					editor.isActive("superscript") ||
+					editor.isActive("subscript") ||
+					Boolean(style.color) ||
+					Boolean(style.fontFamily),
+			};
+		},
 		items: [
 			{
 				command: "setFontFamily",
@@ -152,6 +205,7 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				icon: "underline",
 				name: "underline",
 				shortcut: "Mod+U",
+				deactivate: (chain) => chain.unsetUnderline(),
 			},
 			{
 				command: "toggleStrike",
@@ -159,6 +213,7 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				icon: "strikethrough",
 				name: "strike",
 				shortcut: "Mod+Shift+S",
+				deactivate: (chain) => chain.unsetStrike(),
 			},
 			{
 				command: "toggleCode",
@@ -166,6 +221,7 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				icon: "code",
 				name: "code",
 				shortcut: "Mod+E",
+				deactivate: (chain) => chain.unsetCode(),
 			},
 			{
 				command: "toggleSuperscript",
@@ -173,6 +229,7 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				icon: "superscript",
 				name: "superscript",
 				shortcut: "Mod+.",
+				deactivate: (chain) => chain.unsetSuperscript(),
 			},
 			{
 				command: "toggleSubscript",
@@ -180,13 +237,29 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				icon: "subscript",
 				name: "subscript",
 				shortcut: "Mod+,",
+				deactivate: (chain) => chain.unsetSubscript(),
 			},
-			{ command: "clearFormat", title: "Clear Format", icon: "clearFormat" },
+			{
+				command: "clearFormat",
+				title: "Clear Format",
+				icon: "clearFormat",
+				run: (chain) => chain.clearNodes().unsetAllMarks(),
+			},
 		],
 	},
 	headings: {
 		icon: "h1",
 		title: "Headings",
+		triggerState: (editor) => {
+			const icon = editor.isActive("heading", { level: 1 })
+				? "h1"
+				: editor.isActive("heading", { level: 2 })
+					? "h2"
+					: editor.isActive("heading", { level: 3 })
+						? "h3"
+						: null;
+			return { active: icon !== null, icon: icon ?? "h1" };
+		},
 		items: [
 			{
 				command: "toggleHeading",
@@ -195,6 +268,8 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				args: { level: 1 },
 				name: "level:1",
 				shortcut: "Mod+Alt+1",
+				isActive: (editor) => editor.isActive("heading", { level: 1 }),
+				deactivate: (chain) => chain.setParagraph(),
 			},
 			{
 				command: "toggleHeading",
@@ -203,6 +278,8 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				args: { level: 2 },
 				name: "level:2",
 				shortcut: "Mod+Alt+2",
+				isActive: (editor) => editor.isActive("heading", { level: 2 }),
+				deactivate: (chain) => chain.setParagraph(),
 			},
 			{
 				command: "toggleHeading",
@@ -211,6 +288,8 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				args: { level: 3 },
 				name: "level:3",
 				shortcut: "Mod+Alt+3",
+				isActive: (editor) => editor.isActive("heading", { level: 3 }),
+				deactivate: (chain) => chain.setParagraph(),
 			},
 			{
 				command: "setParagraph",
@@ -223,6 +302,16 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 	lists: {
 		icon: "lists",
 		title: "Lists",
+		triggerState: (editor) => {
+			const icon = editor.isActive("bulletList")
+				? "listUl"
+				: editor.isActive("orderedList")
+					? "listOl"
+					: editor.isActive("taskList")
+						? "checklist"
+						: null;
+			return { active: icon !== null, icon: icon ?? "lists" };
+		},
 		items: [
 			{
 				command: "toggleBulletList",
@@ -230,6 +319,7 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				title: "Bullet List",
 				name: "bulletList",
 				shortcut: "Mod+Shift+8",
+				collapseEmpty: true,
 			},
 			{
 				command: "toggleOrderedList",
@@ -237,6 +327,7 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				title: "Ordered List",
 				name: "orderedList",
 				shortcut: "Mod+Shift+7",
+				collapseEmpty: true,
 			},
 			{
 				command: "toggleTaskList",
@@ -244,63 +335,103 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				title: "Task List",
 				name: "taskList",
 				shortcut: "Mod+Shift+9",
+				collapseEmpty: true,
 			},
 		],
 	},
 	table: {
 		icon: "table",
 		title: "Table",
+		triggerState: (editor) => ({ active: editor.isActive("table") }),
 		items: [
 			{
 				command: "insertTable",
 				icon: "table",
 				title: "Insert Table",
 				args: { rows: 3, cols: 3, withHeaderRow: true },
+				kind: "table",
 			},
 			{
 				command: "toggleHeaderRow",
 				icon: "tableHeader",
 				title: "Toggle Header Row",
+				kind: "table",
 			},
 			{
 				command: "toggleHeaderColumn",
 				icon: "tableHeaderColumn",
 				title: "Toggle Header Column",
+				kind: "table",
 			},
 			{
 				command: "addRowBefore",
 				icon: "tableRowAbove",
 				title: "Add Row Above",
+				kind: "table",
 			},
-			{ command: "addRowAfter", icon: "tableRowBelow", title: "Add Row Below" },
+			{
+				command: "addRowAfter",
+				icon: "tableRowBelow",
+				title: "Add Row Below",
+				kind: "table",
+			},
 			{
 				command: "addColumnBefore",
 				icon: "tableColumnLeft",
 				title: "Add Column Left",
+				kind: "table",
 			},
 			{
 				command: "addColumnAfter",
 				icon: "tableColumnRight",
 				title: "Add Column Right",
+				kind: "table",
 			},
 			{
 				command: "mergeCells",
 				icon: "tableEdit",
 				title: "Merge Cells",
+				kind: "table",
 			},
 			{
 				command: "splitCell",
 				icon: "columns",
 				title: "Split Cell",
+				kind: "table",
 			},
-			{ command: "deleteRow", icon: "minus", title: "Delete Row" },
-			{ command: "deleteColumn", icon: "minus", title: "Delete Column" },
-			{ command: "deleteTable", icon: "trash.inactive", title: "Delete Table" },
+			{
+				command: "deleteRow",
+				icon: "minus",
+				title: "Delete Row",
+				kind: "table",
+			},
+			{
+				command: "deleteColumn",
+				icon: "minus",
+				title: "Delete Column",
+				kind: "table",
+			},
+			{
+				command: "deleteTable",
+				icon: "trash.inactive",
+				title: "Delete Table",
+				kind: "table",
+			},
 		],
 	},
 	align: {
 		icon: "alignMenu",
 		title: "Align",
+		triggerState: (editor) => {
+			const icon = editor.isActive({ textAlign: "center" })
+				? "alignCenter"
+				: editor.isActive({ textAlign: "right" })
+					? "alignRight"
+					: editor.isActive({ textAlign: "justify" })
+						? "alignJustify"
+						: null;
+			return { active: icon !== null, icon: icon ?? "alignMenu" };
+		},
 		items: [
 			{
 				command: "setTextAlign",
@@ -309,6 +440,7 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				args: "left",
 				name: "textAlign:left",
 				shortcut: "Mod+Shift+L",
+				isActive: (editor) => editor.isActive({ textAlign: "left" }),
 			},
 			{
 				command: "setTextAlign",
@@ -317,6 +449,7 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				args: "center",
 				name: "textAlign:center",
 				shortcut: "Mod+Shift+E",
+				isActive: (editor) => editor.isActive({ textAlign: "center" }),
 			},
 			{
 				command: "setTextAlign",
@@ -325,6 +458,7 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				args: "right",
 				name: "textAlign:right",
 				shortcut: "Mod+Shift+R",
+				isActive: (editor) => editor.isActive({ textAlign: "right" }),
 			},
 			{
 				command: "setTextAlign",
@@ -333,6 +467,7 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				args: "justify",
 				name: "textAlign:justify",
 				shortcut: "Mod+Shift+J",
+				isActive: (editor) => editor.isActive({ textAlign: "justify" }),
 			},
 		],
 	},
@@ -374,6 +509,7 @@ const TOOLBAR_MENUS: Record<string, ToolbarMenu> = {
 				icon: "quoteRight",
 				name: "blockquote",
 				shortcut: "Mod+Shift+B",
+				deactivate: (chain) => chain.lift("blockquote"),
 			},
 			{
 				command: "toggleCallout",
@@ -401,6 +537,8 @@ const IMAGE_GROUPS: ToolSettings[][] = [
 			args: "left",
 			title: "Align left",
 			name: "alignment:left",
+			isActive: (editor) =>
+				editor.isActive("image", { alignment: "left", float: "none" }),
 		},
 		{
 			icon: "imageAlign.center",
@@ -408,6 +546,8 @@ const IMAGE_GROUPS: ToolSettings[][] = [
 			args: "center",
 			title: "Align center",
 			name: "alignment:center",
+			isActive: (editor) =>
+				editor.isActive("image", { alignment: "center", float: "none" }),
 		},
 		{
 			icon: "imageAlign.right",
@@ -415,6 +555,8 @@ const IMAGE_GROUPS: ToolSettings[][] = [
 			args: "right",
 			title: "Align right",
 			name: "alignment:right",
+			isActive: (editor) =>
+				editor.isActive("image", { alignment: "right", float: "none" }),
 		},
 	],
 	[
@@ -425,6 +567,7 @@ const IMAGE_GROUPS: ToolSettings[][] = [
 			args: "left",
 			title: "Float left",
 			name: "float:left",
+			isActive: (editor) => editor.isActive("image", { float: "left" }),
 		},
 		{
 			icon: "floatRight",
@@ -432,6 +575,7 @@ const IMAGE_GROUPS: ToolSettings[][] = [
 			args: "right",
 			title: "Float right",
 			name: "float:right",
+			isActive: (editor) => editor.isActive("image", { float: "right" }),
 		},
 	],
 	[
