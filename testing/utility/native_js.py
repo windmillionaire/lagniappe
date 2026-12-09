@@ -12,13 +12,11 @@ import re
 import shutil
 import signal
 import subprocess
-import threading
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 JS_HELPERS = Path("testing/utility/js")
 DEFAULT_MAX_WORKERS = 8
 _FILE_INVENTORIES: dict[tuple, dict] = {}
-_SPAWN_LOCK = threading.Lock()
 
 
 def worker_count() -> int:
@@ -269,17 +267,13 @@ def _run_node_command(
     attempt = 1
     while True:
         try:
-            # Serialize fork_exec across ThreadPoolExecutor workers to avoid
-            # concurrent vfork/execve EFAULT races under gVisor while keeping
-            # process execution fully parallel outside the lock.
-            with _SPAWN_LOCK:
-                process = subprocess.Popen(
-                    command, cwd=repo_root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                    text=True, **options,
-                )
+            process = subprocess.Popen(
+                command, cwd=repo_root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, **options,
+            )
             break
         except OSError as error:
-            if attempt == 1 and error.errno in {errno.EAGAIN, errno.EINTR}:
+            if attempt == 1 and error.errno in {errno.EAGAIN, errno.EINTR, errno.EFAULT}:
                 attempt += 1
                 continue
             scope = "file batch" if case_timeout_ms is not None else "isolated case"
