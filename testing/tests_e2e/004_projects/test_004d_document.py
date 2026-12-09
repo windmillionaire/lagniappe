@@ -223,10 +223,11 @@ def test_image_layout_survives_document_autosave_and_reload(get_admin, get_user)
     expect(image).to_be_visible()
     image_src = image.get_attribute("src")
     image.click()
-    editor.toolbar.locator("button[title='Decrease size']").click()
-    editor.toolbar.locator("button[title='Decrease size']").click()
-    editor.toolbar.locator("button[title='Align right']").click()
-    expect(image).to_have_attribute("style", re.compile(r"width:\s*80%"))
+    image_popover = user.page.locator('[data-role="editor-image-popover"]')
+    expect(image_popover).to_be_visible()
+    image_popover.locator('button[data-action="width-75"]').click()
+    image_popover.locator('button[data-action="align-right"]').click()
+    expect(image).to_have_attribute("style", re.compile(r"width:\s*75%"))
     expect(image).to_have_css("float", "none")
     assert image.evaluate("image => image.style.marginLeft") == "auto"
     assert image.evaluate("image => image.style.marginRight") == "0px"
@@ -239,7 +240,7 @@ def test_image_layout_survives_document_autosave_and_reload(get_admin, get_user)
         user.page,
         method="POST",
         path="/l/sync",
-        request_payload_contains=(document_sync_id, '"save":true', image_src, "80%"),
+        request_payload_contains=(document_sync_id, '"save":true', image_src, "75%"),
     ):
         editor.text_entry.blur()
 
@@ -255,7 +256,7 @@ def test_image_layout_survives_document_autosave_and_reload(get_admin, get_user)
         if declaration.strip()
     )
     styles = {name.strip(): value.strip() for name, value in styles.items()}
-    assert styles["width"] == "80%"
+    assert styles["width"] == "75%"
     assert styles["float"] == "none"
     assert styles["margin-left"] == "auto"
     assert styles["margin-right"] in {"0", "0px"}
@@ -264,7 +265,7 @@ def test_image_layout_survives_document_autosave_and_reload(get_admin, get_user)
     editor = project.editor
     image = editor.get_element("img")
     expect(image).to_be_visible()
-    expect(image).to_have_attribute("style", re.compile(r"width:\s*80%"))
+    expect(image).to_have_attribute("style", re.compile(r"width:\s*75%"))
     expect(image).to_have_css("float", "none")
     assert image.evaluate("image => image.style.marginLeft") == "auto"
     assert image.evaluate("image => image.style.marginRight") == "0px"

@@ -327,19 +327,18 @@
 	& > .builder-save-label {
 		grid-area: 1 / 2;
 		justify-self: start;
-		display: none;
+		visibility: hidden;
 		line-height: 1;
 		transform: translateY(1px);
 	}
 	&[data-saved="true"]:not([aria-busy="true"]) {
-		padding-inline: 0.25rem;
 		color: var(--color-project-default);
 		cursor: default;
 		& > .builder-save-icon > [data-icon="builder.saved"] {
 			visibility: visible;
 		}
 		& > .builder-save-label[data-state="saved"] {
-			display: inline;
+			visibility: visible;
 		}
 	}
 	&[data-saved="false"]:not([aria-busy="true"]) {
@@ -360,7 +359,7 @@
 			visibility: visible;
 		}
 		& > .builder-save-label[data-state="unsaved"] {
-			display: inline;
+			visibility: visible;
 		}
 	}
 	&[aria-busy="true"] {
@@ -371,7 +370,7 @@
 			visibility: visible;
 		}
 		& > .builder-save-label[data-state="saving"] {
-			display: inline;
+			visibility: visible;
 		}
 	}
 }

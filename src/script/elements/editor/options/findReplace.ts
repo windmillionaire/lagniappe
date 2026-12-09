@@ -172,6 +172,7 @@ class FindReplace {
 	declare replaceAllButton: HTMLButtonElement;
 	declare statusEl: HTMLSpanElement;
 	declare _onEditorUpdate: () => void;
+	declare _onDocumentKeydown: (event: KeyboardEvent) => void;
 
 	constructor(toolbar: Toolbar) {
 		this.toolbar = toolbar;
@@ -187,6 +188,7 @@ class FindReplace {
 		this._statusNotice = null;
 		this._updateFrame = null;
 		this._onEditorUpdate = this._scheduleRefresh.bind(this);
+		this._onDocumentKeydown = this._handleDocumentKeydown.bind(this);
 	}
 
 	get active() {
@@ -200,9 +202,11 @@ class FindReplace {
 			this._ensurePlugin();
 			this._prefillFromSelection();
 			this.editor.on("update", this._onEditorUpdate);
+			document.addEventListener("keydown", this._onDocumentKeydown);
 			this._refreshMatches({ scroll: true, preserveNearSelection: true });
 		} else {
 			this.editor.off("update", this._onEditorUpdate);
+			document.removeEventListener("keydown", this._onDocumentKeydown);
 			this._cancelRefresh();
 			this._matches = [];
 			this._activeIndex = -1;
@@ -596,11 +600,29 @@ class FindReplace {
 		const hasQuery = Boolean(this.findInput?.value);
 		const count = this._matches.length;
 		const hasMatches = count > 0 && this._activeIndex >= 0;
+		const activeEl =
+			typeof document !== "undefined" ? document.activeElement : null;
 
 		if (this.prevButton) this.prevButton.disabled = !hasMatches;
 		if (this.nextButton) this.nextButton.disabled = !hasMatches;
 		if (this.replaceButton) this.replaceButton.disabled = !hasMatches;
 		if (this.replaceAllButton) this.replaceAllButton.disabled = !hasMatches;
+
+		// Keep keyboard focus inside the bar when replacing/stepping disables the focused button.
+		if (this._active && !hasMatches && activeEl) {
+			if (
+				(activeEl === this.replaceButton ||
+					activeEl === this.replaceAllButton) &&
+				this.replaceInput
+			) {
+				this.replaceInput.focus();
+			} else if (
+				(activeEl === this.prevButton || activeEl === this.nextButton) &&
+				this.findInput
+			) {
+				this.findInput.focus();
+			}
+		}
 
 		if (!this.statusEl) return;
 		if (this._statusNotice) {
@@ -705,6 +727,22 @@ class FindReplace {
 		this._refreshMatches({ scroll: false, preserveNearSelection: false });
 	}
 
+	_handleDocumentKeydown(event: KeyboardEvent) {
+		if (!this._active || event.key !== "Escape" || event.defaultPrevented) {
+			return;
+		}
+		if (
+			document.querySelector(
+				"dialog[open], [role='listbox'][data-visible='true'], [role='menu'][data-visible='true'], [data-role='editor-outline-popover']:popover-open",
+			)
+		) {
+			return;
+		}
+		event.preventDefault();
+		event.stopPropagation();
+		this._closeToEditor();
+	}
+
 	_closeToEditor() {
 		const activeMatch =
 			this._activeIndex >= 0 ? this._matches[this._activeIndex] : null;
@@ -737,6 +775,7 @@ class FindReplace {
 		this._destroyed = true;
 		this._cancelRefresh();
 		this.editor.off("update", this._onEditorUpdate);
+		document.removeEventListener("keydown", this._onDocumentKeydown);
 		if (!this.editor.isDestroyed) {
 			this.editor.unregisterPlugin(FIND_PLUGIN_KEY);
 		}

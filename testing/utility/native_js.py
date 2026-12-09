@@ -12,6 +12,7 @@ import re
 import shutil
 import signal
 import subprocess
+import time
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 JS_HELPERS = Path("testing/utility/js")
@@ -273,7 +274,8 @@ def _run_node_command(
             )
             break
         except OSError as error:
-            if attempt == 1 and error.errno in {errno.EAGAIN, errno.EINTR}:
+            if attempt < 3 and error.errno in {errno.EAGAIN, errno.EINTR, errno.EFAULT}:
+                time.sleep(0.05 * attempt)
                 attempt += 1
                 continue
             scope = "file batch" if case_timeout_ms is not None else "isolated case"

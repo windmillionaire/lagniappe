@@ -74,6 +74,7 @@ test("test_find_replace_matches_across_marks_steps_replaces_and_undoes_atomicall
 		kind: "project",
 	});
 	toolbar.init();
+	root.prepend(toolbar.element);
 	await new Promise((resolve) => setTimeout(resolve, 0));
 
 	try {
@@ -189,19 +190,26 @@ test("test_find_replace_matches_across_marks_steps_replaces_and_undoes_atomicall
 		assert.ok(editor.getHTML().includes("<strong>delta</strong>gamma"));
 		assert.equal(statusEl.textContent, "1 / 2");
 
-		// 7. Replace all replaces all remaining matches in one atomic Undo step.
+		// 7. Replace all replaces all remaining matches in one atomic Undo step and keeps focus in the bar.
 		const beforeReplaceAll = editor.getHTML();
-		panel.querySelector("button[data-action='replace-all']").click();
+		const replaceAllBtn = panel.querySelector(
+			"button[data-action='replace-all']",
+		);
+		replaceAllBtn.focus();
+		replaceAllBtn.click();
 		assert.equal(statusEl.textContent, "Replaced 2");
+		assert.equal(replaceAllBtn.disabled, true);
+		assert.equal(document.activeElement, replaceInput);
 		assert.equal(findMatchesInDoc(editor.state.doc, "beta", false).length, 0);
 		assert.equal(findMatchesInDoc(editor.state.doc, "delta", false).length, 3);
 
 		editor.commands.undo();
 		assert.equal(editor.getHTML(), beforeReplaceAll);
 
-		// 8. Escape closes Find & Replace, clears highlights, and places a collapsed caret (no Bubble Menu).
+		// 8. Escape closes Find & Replace even from document level, clears highlights, and places a collapsed caret (no Bubble Menu).
 		editor.commands.setTextSelection(1);
-		findInput.dispatchEvent(
+		document.body.focus();
+		document.dispatchEvent(
 			new window.KeyboardEvent("keydown", {
 				key: "Escape",
 				bubbles: true,

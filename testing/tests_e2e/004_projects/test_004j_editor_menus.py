@@ -459,8 +459,21 @@ def test_code_block_language_picker_syntax_highlighting_and_copy_persist_across_
 
         prompt_block.locator("pre code").click()
         editor.type_text("Review Books")
-        editor.text_entry.press("Control+Shift+ArrowLeft")
-        editor.text_entry.press("Control+e")
+        user.page.keyboard.press("Control+Shift+ArrowLeft")
+        # Wait for ProseMirror to sync the native word selection before Mod-e.
+        text_entry_handle = editor.text_entry.element_handle()
+        assert text_entry_handle is not None
+        user.page.wait_for_function(
+            """element => {
+                const ed = element.closest('[data-widget]')?._lp_widget?.editor;
+                const sel = ed?.state?.selection;
+                return Boolean(
+                    sel && !sel.empty && ed.state.doc.textBetween(sel.from, sel.to) === 'Books'
+                );
+            }""",
+            arg=text_entry_handle,
+        )
+        user.page.keyboard.press("Control+e")
         expect(prompt_block.locator(".prompt-inline-code")).to_have_text("Books")
 
         with expect_successful_response(

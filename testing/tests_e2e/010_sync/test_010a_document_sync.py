@@ -1,4 +1,3 @@
-import re
 from uuid import uuid4
 
 import pytest
@@ -66,30 +65,49 @@ def test_two_users_see_document_edits_without_reload(
     expect(project.editor.text_entry).to_contain_text(text)
 
 
+def _poll_presence_names(response_info, subscription_id):
+    results = response_info.value.json().get("results") or []
+    result = next(
+        (
+            item
+            for item in results
+            if isinstance(item, dict) and item.get("id") == subscription_id
+        ),
+        None,
+    )
+    assert result is not None, results
+    payload = result.get("payload") or {}
+    users = payload.get("users") or []
+    return {entry.get("name") for entry in users if isinstance(entry, dict)}
+
+
 def test_document_presence_appears_and_clears(get_admin, get_user, browser_failures):
     owner = get_admin()
     collaborator = get_user(Users.admin, creator=owner)
     project = Projects.test_sync_document_presence.get(owner)
-
-    owner.go(project)
-    # Presence is document-scoped; the owner must mount the document to join it.
-    expect(project.editor.text_entry).to_be_visible()
     document_sync_id = project.entity.sync_ids["document"]["id"]
+    subscription_id = f"document:{document_sync_id}"
 
-    collaborator.go(project)
+    # Presence is document-scoped; the owner must mount and poll the document to join it.
+    with expect_poll_result(
+        owner.page,
+        subscription_id=subscription_id,
+        status=None,
+    ):
+        owner.go(project)
+    expect(project.editor.text_entry).to_be_visible()
+
+    with expect_poll_result(
+        collaborator.page,
+        subscription_id=subscription_id,
+        status=None,
+    ) as initial_poll:
+        collaborator.go(project)
     collaborator_editor = project.editor
-
-    users_button = collaborator_editor.toolbar.locator("button[title='Users']")
-    expect(users_button).to_be_visible(timeout=15000)
-    expect(users_button).to_have_attribute("id", re.compile(r".+"))
-    users_button_id = users_button.get_attribute("id")
-    users_button.click()
-
-    users_panel = collaborator.page.locator(
-        f"[role='listbox'][aria-labelledby='{users_button_id}']"
-    )
-    expect(users_panel).to_be_visible()
-    expect(users_panel).to_contain_text(owner.entity.name)
+    expect(collaborator_editor.text_entry).to_be_visible()
+    # The retired toolbar Users presence dropdown stays removed while presence continues syncing.
+    expect(collaborator_editor.toolbar.locator("button[title='Users']")).to_have_count(0)
+    assert owner.entity.name in _poll_presence_names(initial_poll, subscription_id)
 
     collaborator.page.wait_for_function(
         "() => !document.fonts || document.fonts.status === 'loaded'"
@@ -110,11 +128,12 @@ def test_document_presence_appears_and_clears(get_admin, get_user, browser_failu
 
         with expect_poll_result(
             collaborator.page,
-            subscription_id=f"document:{document_sync_id}",
-        ):
+            subscription_id=subscription_id,
+        ) as cleared_poll:
             collaborator.offline = False
     finally:
         if collaborator.offline:
             collaborator.offline = False
 
+    assert owner.entity.name not in _poll_presence_names(cleared_poll, subscription_id)
     expect(collaborator_editor.toolbar.locator("button[title='Users']")).to_have_count(0)
