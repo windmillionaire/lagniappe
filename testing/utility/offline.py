@@ -285,22 +285,45 @@ def wait_for_connectivity_replay(user):
 def wait_for_sw_precached(user, *paths, timeout=30000):
     """Wait until the active Service Worker has precached the given static paths."""
     required = list(paths)
-    user.page.wait_for_function(
-        """async (requiredPaths) => {
-            if (!navigator.serviceWorker?.controller) return false;
-            await navigator.serviceWorker.ready;
-            const names = await caches.keys();
-            const cachedPaths = new Set();
-            for (const name of names) {
-                if (!name.startsWith("static-cache")) continue;
-                const cache = await caches.open(name);
-                const keys = await cache.keys();
-                for (const req of keys) {
-                    cachedPaths.add(new URL(req.url).pathname);
+    # Playwright's wait_for_function evaluates predicates synchronously, so an
+    # async callback returns a truthy Promise and exits immediately without
+    # waiting. Poll inside page.evaluate(), which awaits the returned Promise.
+    result = user.page.evaluate(
+        """async ({ requiredPaths, timeoutMs }) => {
+            const deadline = Date.now() + timeoutMs;
+            let lastMissing = requiredPaths;
+            while (true) {
+                if (navigator.serviceWorker?.controller) {
+                    await navigator.serviceWorker.ready;
+                    const names = await caches.keys();
+                    const cachedPaths = new Set();
+                    for (const name of names) {
+                        if (!name.startsWith("static-cache")) continue;
+                        const cache = await caches.open(name);
+                        const keys = await cache.keys();
+                        for (const req of keys) {
+                            cachedPaths.add(new URL(req.url).pathname);
+                        }
+                    }
+                    lastMissing = requiredPaths.filter((path) => !cachedPaths.has(path));
+                    if (lastMissing.length === 0) {
+                        return { ok: true, missing: [], controlled: true };
+                    }
                 }
+                if (Date.now() >= deadline) {
+                    return {
+                        ok: false,
+                        missing: lastMissing,
+                        controlled: Boolean(navigator.serviceWorker?.controller),
+                    };
+                }
+                await new Promise((resolve) => setTimeout(resolve, 100));
             }
-            return requiredPaths.every((path) => cachedPaths.has(path));
         }""",
-        arg=required,
-        timeout=timeout,
+        {"requiredPaths": required, "timeoutMs": timeout},
     )
+    if not result["ok"]:
+        raise AssertionError(
+            "Timed out waiting for Service Worker to precache static paths "
+            f"{result['missing']!r} (controller active: {result['controlled']})."
+        )

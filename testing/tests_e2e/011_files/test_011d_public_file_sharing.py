@@ -17,6 +17,7 @@ from lagniappe.core.definitions import Fetch
 from lagniappe.core.entities import Entities
 from lagniappe.core.tools import cache
 from lagniappe.core.tools.database import site as site_database
+from lagniappe.core.tools.site import public_pages as public_page_service
 from lagniappe.core.tools.files.artifacts import artifact_content
 from lagniappe.core.tools.files.constants import ARTIFACT_MIMETYPE
 from testing.definitions import SitePages, Uploads, Users
@@ -68,11 +69,13 @@ def _open_file_document_settings(user):
     return settings
 
 
-def _publish_file(user, file_resource, public_title):
+def _publish_file(user, file_resource, public_title, *, show_in_directory=False):
     user.go(file_resource)
     settings = _open_file_document_settings(user)
     settings.locator("input[name='visibility'][value='public']").check()
     settings.locator("input[name='public-title']").fill(public_title)
+    if show_in_directory:
+        settings.locator("input[name='show-in-directory']").check()
     with expect_successful_response(
         user.page,
         method="PUT",
@@ -85,6 +88,7 @@ def _publish_file(user, file_resource, public_title):
     assert saved is not None
     assert saved.is_public is True
     assert saved.public_id
+    assert saved.public_settings["show_in_directory"] is show_in_directory
 
     public_path = f"/files/public/{saved.public_id}"
     public_link = settings.locator("a[href*='/files/public/']")
@@ -129,12 +133,7 @@ def test_public_file_sharing_publish_anonymous_preview_download_directory_and_re
 ):
     owner = get_admin()
     owner.go(SitePages.HOME)
-    stored = site_database.public_pages()
-    original_indexing = (
-        bool(stored.get("PUBLIC_PAGE_INDEXING"))
-        if stored
-        else bool(getattr(CONFIG, "PUBLIC_PAGE_INDEXING", False))
-    )
+    original_public_pages = public_page_service.runtime_settings(config=CONFIG)
 
     suffix = uuid4().hex[:8]
     category_entity, page_entity, page = _create_isolated_page(
@@ -143,12 +142,18 @@ def test_public_file_sharing_publish_anonymous_preview_download_directory_and_re
     pdf_file = None
     image_file = None
     try:
-        if not original_indexing:
+        if not (
+            original_public_pages["PUBLIC_DIRECTORY_ENABLED"]
+            and original_public_pages["PUBLIC_PAGE_INDEXING"]
+        ):
             enabled = browser_fetch(
                 owner,
                 "/l/site-settings/public-pages",
                 "POST",
-                data={"PUBLIC_PAGE_INDEXING": "true"},
+                data={
+                    "PUBLIC_DIRECTORY_ENABLED": "true",
+                    "PUBLIC_PAGE_INDEXING": "true",
+                },
             )
             assert enabled["status"] == 200
 
@@ -157,7 +162,9 @@ def test_public_file_sharing_publish_anonymous_preview_download_directory_and_re
 
         pdf_title = f"Shared Public PDF {suffix}"
         image_title = f"Shared Public Image {suffix}"
-        pdf_public_id, pdf_public_path = _publish_file(owner, pdf_file, pdf_title)
+        pdf_public_id, pdf_public_path = _publish_file(
+            owner, pdf_file, pdf_title, show_in_directory=True
+        )
         # Verify published state persists across full page reload.
         pdf_file.reload()
         reloaded_pdf_settings = _open_file_document_settings(owner)
@@ -165,16 +172,22 @@ def test_public_file_sharing_publish_anonymous_preview_download_directory_and_re
             reloaded_pdf_settings.locator("input[name='visibility'][value='public']")
         ).to_be_checked()
         expect(
+            reloaded_pdf_settings.locator("input[name='show-in-directory']")
+        ).to_be_checked()
+        expect(
             reloaded_pdf_settings.locator(f"a[href='{pdf_public_path}']")
         ).to_be_visible()
 
         image_public_id, image_public_path = _publish_file(
-            owner, image_file, image_title
+            owner, image_file, image_title, show_in_directory=True
         )
         image_file.reload()
         reloaded_image_settings = _open_file_document_settings(owner)
         expect(
             reloaded_image_settings.locator("input[name='visibility'][value='public']")
+        ).to_be_checked()
+        expect(
+            reloaded_image_settings.locator("input[name='show-in-directory']")
         ).to_be_checked()
         expect(
             reloaded_image_settings.locator(f"a[href='{image_public_path}']")
@@ -294,7 +307,7 @@ def test_public_file_sharing_publish_anonymous_preview_download_directory_and_re
         anonymous.navigate(f"{base_url}/public/")
         expect(anonymous.locate(f"a[href='{image_public_path}']")).to_have_count(0)
     finally:
-        site_database.save_public_pages({"PUBLIC_PAGE_INDEXING": original_indexing})
+        site_database.save_public_pages(original_public_pages)
         cache.invalidate_public_discovery()
         _delete_entities(
             pdf_file.key if pdf_file else None,
