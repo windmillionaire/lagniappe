@@ -239,7 +239,7 @@ test("test_public_code_blocks_lazy_loader_enhances_safely_and_skips_prose", asyn
 	const container = document.querySelector(".html-content");
 	container.innerHTML =
 		'<pre><code class="language-html">&lt;script&gt;alert(1)&lt;/script&gt;</code></pre>' +
-		'<pre><code class="language-prompt">Draft a status summary for the team.</code></pre>';
+		'<pre><code class="language-prompt">Draft a status summary for `&lt;b&gt;team&lt;/b&gt;` using ```json``` fences.</code></pre>';
 
 	const count = await initializePublicCodeBlocks(document, async () => {
 		loadedCount += 1;
@@ -248,6 +248,7 @@ test("test_public_code_blocks_lazy_loader_enhances_safely_and_skips_prose", asyn
 	assert.equal(loadedCount, 1);
 	assert.equal(count, 2);
 	assert.equal(document.querySelector("script"), null);
+	assert.equal(document.querySelector("b"), null);
 	assert.equal(
 		document.querySelector(".editor-code-language-label")?.textContent,
 		"HTML / XML",
@@ -267,6 +268,19 @@ test("test_public_code_blocks_lazy_loader_enhances_safely_and_skips_prose", asyn
 		"Prompt",
 	);
 	assert.equal(publicPrompt.querySelector("[class^='hljs-']"), null);
+	const promptInlineSpans = publicPrompt.querySelectorAll(
+		".prompt-inline-code",
+	);
+	assert.equal(promptInlineSpans.length, 1);
+	assert.equal(promptInlineSpans[0].textContent, "<b>team</b>");
+	assert.equal(
+		publicPrompt.querySelectorAll(".prompt-inline-code-start").length,
+		1,
+	);
+	assert.equal(
+		publicPrompt.querySelectorAll(".prompt-inline-code-end").length,
+		1,
+	);
 	assert.equal(
 		publicPrompt
 			.querySelector("button.editor-code-copy")
@@ -279,5 +293,119 @@ test("test_public_code_blocks_lazy_loader_enhances_safely_and_skips_prose", asyn
 	assert.deepEqual(copied, ["<script>alert(1)</script>"]);
 	publicPrompt.querySelector("button.editor-code-copy").click();
 	await flushMicrotasks(2);
-	assert.equal(copied.at(-1), "Draft a status summary for the team.");
+	assert.equal(
+		copied.at(-1),
+		"Draft a status summary for `<b>team</b>` using ```json``` fences.",
+	);
+});
+
+test("test_prompt_inline_code_decorations_and_mod_e_shortcut", async (t) => {
+	createBrowser(t, { url: "https://app.test/projects/p1" });
+	installDomStubs(t);
+
+	const { findPromptInlineCodeRanges } = await import(
+		"../../src/script/elements/editor/extensions/codeLanguages.ts"
+	);
+	const { independentEditor } = await import(
+		"../../src/script/elements/editor/editor.ts"
+	);
+	const { CODE_SYNTAX_PLUGIN_KEY } = await import(
+		"../../src/script/elements/editor/extensions/codeBlock.ts"
+	);
+
+	assert.deepEqual(
+		findPromptInlineCodeRanges(
+			"Inspect `buttons.css` and ```json\n{}\n``` then `editor.css` plus `` and `unclosed\n`ok`",
+		).map((r) =>
+			"Inspect `buttons.css` and ```json\n{}\n``` then `editor.css` plus `` and `unclosed\n`ok`".slice(
+				r.from,
+				r.to,
+			),
+		),
+		["`buttons.css`", "`editor.css`", "`ok`"],
+	);
+
+	const host = document.body.appendChild(document.createElement("div"));
+	const editor = independentEditor(
+		host,
+		'<pre><code class="language-prompt">Inspect buttons.css for focus rings.</code></pre>',
+	);
+	editor.view.coordsAtPos = () => ({
+		left: 40,
+		right: 90,
+		top: 60,
+		bottom: 80,
+	});
+
+	const pressModE = () => {
+		const event = new window.KeyboardEvent("keydown", {
+			key: "e",
+			ctrlKey: true,
+			bubbles: true,
+			cancelable: true,
+		});
+		editor.view.dom.dispatchEvent(event);
+		return event;
+	};
+
+	try {
+		// 1. Selecting text inside a Prompt block and pressing Ctrl+E wraps it in backticks and prevents browser search.
+		const startPos = 1 + "Inspect ".length;
+		const endPos = startPos + "buttons.css".length;
+		editor.commands.setTextSelection({ from: startPos, to: endPos });
+		const wrapEvent = pressModE();
+		assert.equal(wrapEvent.defaultPrevented, true);
+		assert.equal(
+			editor.state.doc.textContent,
+			"Inspect `buttons.css` for focus rings.",
+		);
+		assert.equal(
+			host.querySelectorAll(".prompt-inline-code").length,
+			1,
+			"Expected inline code decoration in Prompt block",
+		);
+		assert.equal(
+			host.querySelector(".prompt-inline-code")?.textContent,
+			"buttons.css",
+		);
+		assert.equal(host.querySelectorAll(".prompt-inline-code-start").length, 1);
+		assert.equal(host.querySelectorAll(".prompt-inline-code-end").length, 1);
+		// Persisted HTML remains clean <pre><code class="language-prompt"> without decoration spans.
+		assert.equal(editor.getHTML().includes("prompt-inline-code"), false);
+		assert.equal(
+			CODE_SYNTAX_PLUGIN_KEY.getState(editor.state)?.find().length,
+			3,
+		);
+
+		// 2. Pressing Ctrl+E again toggles the surrounding backticks back off.
+		const unwrapEvent = pressModE();
+		assert.equal(unwrapEvent.defaultPrevented, true);
+		assert.equal(
+			editor.state.doc.textContent,
+			"Inspect buttons.css for focus rings.",
+		);
+		assert.equal(host.querySelectorAll(".prompt-inline-code").length, 0);
+
+		// 3. Collapsed caret + Ctrl+E inserts an empty backtick pair with caret centered, and Ctrl+E again removes it.
+		editor.commands.setTextSelection(1);
+		const insertEmpty = pressModE();
+		assert.equal(insertEmpty.defaultPrevented, true);
+		assert.ok(editor.state.doc.textContent.startsWith("``Inspect "));
+		assert.equal(editor.state.selection.from, 2);
+
+		const removeEmpty = pressModE();
+		assert.equal(removeEmpty.defaultPrevented, true);
+		assert.ok(editor.state.doc.textContent.startsWith("Inspect "));
+
+		// 4. Inside a non-prompt code block, Ctrl+E still prevents browser hijack without altering code text.
+		editor.commands.setContent(
+			'<pre><code class="language-python">x = 1</code></pre>',
+		);
+		editor.commands.setTextSelection({ from: 1, to: 2 });
+		const nonPromptEvent = pressModE();
+		assert.equal(nonPromptEvent.defaultPrevented, true);
+		assert.equal(editor.state.doc.textContent, "x = 1");
+	} finally {
+		editor.destroy();
+	}
 });

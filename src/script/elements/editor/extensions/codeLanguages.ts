@@ -99,6 +99,54 @@ export const formatCodeLanguageLabel = (
 	return LANGUAGE_LABEL_MAP.get(normalized) ?? normalized;
 };
 
+export interface PromptInlineCodeRange {
+	from: number;
+	to: number;
+}
+
+export const findPromptInlineCodeRanges = (
+	text: string,
+): PromptInlineCodeRange[] => {
+	const ranges: PromptInlineCodeRange[] = [];
+	let i = 0;
+	while (i < text.length) {
+		if (text[i] !== "`") {
+			i += 1;
+			continue;
+		}
+		let ticks = 1;
+		while (i + ticks < text.length && text[i + ticks] === "`") {
+			ticks += 1;
+		}
+		if (ticks > 1) {
+			i += ticks;
+			continue;
+		}
+		let j = i + 1;
+		let closed = -1;
+		while (j < text.length && text[j] !== "\n") {
+			if (text[j] === "`") {
+				let closeTicks = 1;
+				while (j + closeTicks < text.length && text[j + closeTicks] === "`") {
+					closeTicks += 1;
+				}
+				if (closeTicks === 1 && j > i + 1) {
+					closed = j;
+				}
+				break;
+			}
+			j += 1;
+		}
+		if (closed !== -1) {
+			ranges.push({ from: i, to: closed + 1 });
+			i = closed + 1;
+		} else {
+			i += 1;
+		}
+	}
+	return ranges;
+};
+
 export const copyCodeText = async (text: string): Promise<boolean> => {
 	try {
 		if (globalThis.navigator?.clipboard?.writeText) {

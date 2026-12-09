@@ -4,12 +4,13 @@ import CodeBlock, {
 	tildeInputRegex,
 } from "@tiptap/extension-code-block";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { setIcon } from "../../../shared/icons.ts";
 import {
 	CODE_LANGUAGES,
 	copyCodeText,
+	findPromptInlineCodeRanges,
 	formatCodeLanguageLabel,
 	isHighlightableLanguage,
 	normalizeCodeLanguage,
@@ -75,15 +76,33 @@ const buildCodeDecorations = (
 	doc: ProseMirrorNode,
 	syntax: SyntaxHighlightModule | null,
 ): DecorationSet => {
-	if (!syntax) return DecorationSet.empty;
 	const decorations: Decoration[] = [];
 	doc.descendants((node, pos) => {
 		if (node.type.name !== "codeBlock") return true;
 		const language = normalizeCodeLanguage(node.attrs.language);
-		if (!language || !isHighlightableLanguage(language)) return false;
 		const text = node.textContent;
-		if (!text) return false;
+		if (!language || !text) return false;
 		const basePos = pos + 1;
+		if (language === "prompt") {
+			for (const range of findPromptInlineCodeRanges(text)) {
+				const from = basePos + range.from;
+				const to = basePos + range.to;
+				if (to - from < 3 || to > basePos + text.length) continue;
+				decorations.push(
+					Decoration.inline(from, from + 1, {
+						class: "prompt-inline-code-start",
+					}),
+					Decoration.inline(from + 1, to - 1, {
+						class: "prompt-inline-code",
+					}),
+					Decoration.inline(to - 1, to, {
+						class: "prompt-inline-code-end",
+					}),
+				);
+			}
+			return false;
+		}
+		if (!syntax || !isHighlightableLanguage(language)) return false;
 		for (const span of syntax.highlightCodeTokens(text, language)) {
 			const from = basePos + span.from;
 			const to = basePos + span.to;
@@ -190,6 +209,91 @@ export const CustomCodeBlock = CodeBlock.extend({
 			mergeAttributes(this.options.HTMLAttributes, HTMLAttributes),
 			["code", lang ? { class: `${prefix}${lang}` } : {}, 0],
 		];
+	},
+
+	addKeyboardShortcuts() {
+		return {
+			...(this.parent?.() ?? {}),
+			"Mod-e": () => {
+				const { state, view } = this.editor;
+				const { $from, $to, from, to } = state.selection;
+				if ($from.parent !== $to.parent || $from.parent.type !== this.type) {
+					return false;
+				}
+				if (
+					!this.editor.isEditable ||
+					normalizeCodeLanguage($from.parent.attrs.language) !== "prompt"
+				) {
+					return true;
+				}
+				const text = $from.parent.textContent;
+				const relFrom = $from.parentOffset;
+				const relTo = $to.parentOffset;
+				const tr = state.tr;
+
+				if (relFrom < relTo) {
+					const selected = text.slice(relFrom, relTo);
+					if (selected.includes("\n")) return true;
+					const hasWrappedSelf =
+						selected.length >= 3 &&
+						selected.startsWith("`") &&
+						selected.endsWith("`") &&
+						!selected.slice(1, -1).includes("`");
+					if (hasWrappedSelf) {
+						tr.insertText(selected.slice(1, -1), from, to);
+						tr.setSelection(TextSelection.create(tr.doc, from, to - 2));
+						view.dispatch(tr);
+						return true;
+					}
+					const surroundedBySingleTicks =
+						relFrom > 0 &&
+						relTo < text.length &&
+						text[relFrom - 1] === "`" &&
+						text[relTo] === "`" &&
+						text[relFrom - 2] !== "`" &&
+						text[relTo + 1] !== "`" &&
+						!selected.includes("`");
+					if (surroundedBySingleTicks) {
+						tr.delete(to, to + 1);
+						tr.delete(from - 1, from);
+						tr.setSelection(TextSelection.create(tr.doc, from - 1, to - 1));
+						view.dispatch(tr);
+						return true;
+					}
+					if (selected.includes("`")) return true;
+					tr.insertText(`\`${selected}\``, from, to);
+					tr.setSelection(TextSelection.create(tr.doc, from + 1, to + 1));
+					view.dispatch(tr);
+					return true;
+				}
+
+				if (
+					relFrom > 0 &&
+					relFrom < text.length &&
+					text[relFrom - 1] === "`" &&
+					text[relFrom] === "`"
+				) {
+					tr.delete(from - 1, from + 1);
+					tr.setSelection(TextSelection.create(tr.doc, from - 1));
+					view.dispatch(tr);
+					return true;
+				}
+				if (relFrom < text.length && text[relFrom] === "`") {
+					const insideRange = findPromptInlineCodeRanges(text).some(
+						(range) => relFrom === range.to - 1,
+					);
+					if (insideRange) {
+						tr.setSelection(TextSelection.create(tr.doc, from + 1));
+						view.dispatch(tr);
+						return true;
+					}
+				}
+				tr.insertText("``", from, to);
+				tr.setSelection(TextSelection.create(tr.doc, from + 1));
+				view.dispatch(tr);
+				return true;
+			},
+		};
 	},
 
 	addProseMirrorPlugins() {

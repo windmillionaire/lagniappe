@@ -1,5 +1,6 @@
 import {
 	copyCodeText,
+	findPromptInlineCodeRanges,
 	formatCodeLanguageLabel,
 	isHighlightableLanguage,
 	normalizeCodeLanguage,
@@ -17,6 +18,37 @@ const extractLanguageFromCode = (codeEl: HTMLElement): string | null => {
 		}
 	}
 	return null;
+};
+
+const applyPromptInlineCode = (codeEl: HTMLElement, text: string) => {
+	const ranges = findPromptInlineCodeRanges(text);
+	if (!ranges.length) return;
+	const doc = codeEl.ownerDocument;
+	const fragment = doc.createDocumentFragment();
+	let cursor = 0;
+	for (const range of ranges) {
+		if (range.from > cursor) {
+			fragment.appendChild(doc.createTextNode(text.slice(cursor, range.from)));
+		}
+		const openTick = doc.createElement("span");
+		openTick.className = "prompt-inline-code-start";
+		openTick.textContent = "`";
+
+		const body = doc.createElement("span");
+		body.className = "prompt-inline-code";
+		body.textContent = text.slice(range.from + 1, range.to - 1);
+
+		const closeTick = doc.createElement("span");
+		closeTick.className = "prompt-inline-code-end";
+		closeTick.textContent = "`";
+
+		fragment.append(openTick, body, closeTick);
+		cursor = range.to;
+	}
+	if (cursor < text.length) {
+		fragment.appendChild(doc.createTextNode(text.slice(cursor)));
+	}
+	codeEl.replaceChildren(fragment);
 };
 
 export const enhancePublicCodeBlocks = (
@@ -87,7 +119,9 @@ export const enhancePublicCodeBlocks = (
 		pre.parentNode?.insertBefore(wrapper, pre);
 		wrapper.append(header, pre);
 
-		if (language && isHighlightableLanguage(language)) {
+		if (language === "prompt") {
+			applyPromptInlineCode(codeEl, rawText);
+		} else if (language && isHighlightableLanguage(language)) {
 			applyHighlightToCodeElement(codeEl, language);
 		}
 		enhanced += 1;

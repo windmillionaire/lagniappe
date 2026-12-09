@@ -1026,6 +1026,37 @@
 	overflow-wrap: break-word;
 }
 
+.html-content
+	.editor-code-block[data-language="prompt"]
+	:is(.prompt-inline-code, .prompt-inline-code-start, .prompt-inline-code-end) {
+	font-family: var(--font-mono);
+	font-size: 0.875em;
+	background-color: color-mix(
+		in oklab,
+		var(--color-base-light) 28%,
+		transparent
+	);
+	padding-block: 0.08em;
+}
+
+.html-content
+	.editor-code-block[data-language="prompt"]
+	.prompt-inline-code-start {
+	border-top-left-radius: 0.25rem;
+	border-bottom-left-radius: 0.25rem;
+	padding-left: 0.3em;
+	color: var(--color-base-medium);
+}
+
+.html-content
+	.editor-code-block[data-language="prompt"]
+	.prompt-inline-code-end {
+	border-top-right-radius: 0.25rem;
+	border-bottom-right-radius: 0.25rem;
+	padding-right: 0.3em;
+	color: var(--color-base-medium);
+}
+
 /* Syntax highlighting tokens calibrated for the dark code surface (--color-code). */
 .html-content pre code .hljs-comment,
 .html-content pre code .hljs-quote {
