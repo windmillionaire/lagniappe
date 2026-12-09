@@ -10,6 +10,7 @@ import { NodeSelection } from "@tiptap/pm/state";
 import { STYLES } from "../../../generated/styles.mjs";
 import { setIcon } from "../../../shared/icons.ts";
 import {
+	floatingViewportPadding,
 	hidePopover,
 	overlayHostFor,
 	showPopover,
@@ -697,10 +698,15 @@ export class ImagePopover {
 			});
 		}
 
+		const padding = floatingViewportPadding(this.toolbar.element);
 		void computePosition(img, panel, {
 			placement: "top",
 			strategy: "fixed",
-			middleware: [offset(8), flip({ padding: 8 }), shift({ padding: 8 })],
+			middleware: [
+				offset(8),
+				flip({ padding }),
+				shift({ padding, crossAxis: true }),
+			],
 		})
 			.then(({ x, y }) => {
 				if (this._destroyed || !this.panel || !this.visible) return;

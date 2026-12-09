@@ -10,6 +10,7 @@ import { TextSelection } from "@tiptap/pm/state";
 import { STYLES } from "../../../generated/styles.mjs";
 import { setIcon } from "../../../shared/icons.ts";
 import {
+	floatingViewportPadding,
 	hidePopover,
 	overlayHostFor,
 	showPopover,
@@ -417,10 +418,11 @@ export class SelectionBubbleMenu {
 			this.hide();
 			return;
 		}
+		const padding = floatingViewportPadding(this.toolbar.element);
 		void computePosition(this._reference(), panel, {
 			placement: "top",
 			strategy: "fixed",
-			middleware: [offset(8), flip({ padding: 8 }), shift({ padding: 8 })],
+			middleware: [offset(8), flip({ padding }), shift({ padding })],
 		})
 			.then(({ x, y }) => {
 				if (this._destroyed || !this.panel || !this.visible) return;

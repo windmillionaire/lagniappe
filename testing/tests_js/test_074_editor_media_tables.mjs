@@ -886,3 +886,136 @@ test("test_table_popover_resizable_columns_merge_split_and_bubble_menu_coordinat
 		editor.destroy();
 	}
 });
+
+test("test_image_popover_flips_below_sticky_toolbar_and_navbar", async (t) => {
+	createBrowser(t, { url: "https://app.test/pages/p1" });
+	installDomStubs(t);
+	Object.defineProperty(window, "innerHeight", {
+		configurable: true,
+		value: 900,
+	});
+	Object.defineProperty(window, "innerWidth", {
+		configurable: true,
+		value: 1200,
+	});
+	Object.defineProperty(document.documentElement, "clientHeight", {
+		configurable: true,
+		value: 900,
+	});
+	Object.defineProperty(document.documentElement, "clientWidth", {
+		configurable: true,
+		value: 1200,
+	});
+
+	const { floatingViewportPadding } = await import(
+		"../../src/script/shared/popover.ts"
+	);
+	const { independentEditor } = await import(
+		"../../src/script/elements/editor/editor.ts"
+	);
+	const { ImagePopover } = await import(
+		"../../src/script/elements/editor/extensions/imagePopover.ts"
+	);
+
+	const nav = document.createElement("nav");
+	nav.className = "main-nav";
+	nav.getBoundingClientRect = () => ({
+		top: 0,
+		bottom: 64,
+		left: 0,
+		right: 1200,
+		width: 1200,
+		height: 64,
+		x: 0,
+		y: 0,
+		toJSON() {},
+	});
+	document.body.appendChild(nav);
+
+	const container = document.createElement("div");
+	const toolbarEl = document.createElement("div");
+	toolbarEl.dataset.openForm = "false";
+	toolbarEl.getBoundingClientRect = () => ({
+		top: 64,
+		bottom: 112,
+		left: 100,
+		right: 1100,
+		width: 1000,
+		height: 48,
+		x: 100,
+		y: 64,
+		toJSON() {},
+	});
+	const editorHost = document.createElement("div");
+	container.append(toolbarEl, editorHost);
+	document.body.appendChild(container);
+
+	assert.deepEqual(floatingViewportPadding(toolbarEl), {
+		top: 120,
+		right: 8,
+		bottom: 8,
+		left: 8,
+	});
+
+	const editor = independentEditor(
+		editorHost,
+		'<p>Intro</p><img src="/files/tall.png" style="width: 40%; display: block; float: left; margin: 0 1em 1em 0">',
+	);
+	const toolbar = {
+		editor,
+		element: toolbarEl,
+		document: { container },
+		bubbleMenu: null,
+		tablePopover: null,
+	};
+	const popover = new ImagePopover(toolbar).init();
+
+	try {
+		const img = editor.view.dom.querySelector("img");
+		assert.ok(img);
+		// Tall image partially scrolled behind sticky toolbar (top=70 < toolbar bottom=112).
+		img.getBoundingClientRect = () => ({
+			top: 70,
+			bottom: 680,
+			left: 120,
+			right: 480,
+			width: 360,
+			height: 610,
+			x: 120,
+			y: 70,
+			toJSON() {},
+		});
+		popover.panel.getBoundingClientRect = () => ({
+			top: 0,
+			bottom: 40,
+			left: 0,
+			right: 440,
+			width: 440,
+			height: 40,
+			x: 0,
+			y: 0,
+			toJSON() {},
+		});
+
+		let imagePos = null;
+		editor.state.doc.descendants((node, pos) => {
+			if (node.type.name === "image") imagePos = pos;
+		});
+		assert.notEqual(imagePos, null);
+		editor.commands.setNodeSelection(imagePos);
+		popover.update();
+		await new Promise((resolve) => setTimeout(resolve, 20));
+
+		assert.equal(popover.visible, true);
+		const placedTop = Number.parseInt(popover.panel.style.top, 10);
+		assert.ok(
+			placedTop >= 680,
+			`Expected popover to flip below tall image (>=680px) instead of overlapping navbar/toolbar, got ${placedTop}px`,
+		);
+	} finally {
+		popover.destroy();
+		editor.destroy();
+		nav.remove();
+		container.remove();
+	}
+});

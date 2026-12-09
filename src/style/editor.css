@@ -329,6 +329,35 @@
 	overflow-wrap: break-word;
 }
 
+/* Stack floated images on narrow mobile viewports so adjacent prose and blocks stay readable. */
+@media (max-width: 639.98px) {
+	.html-content
+		img:is(
+			[style*="float:left" i],
+			[style*="float: left" i],
+			[style*="float:right" i],
+			[style*="float: right" i]
+		) {
+		float: none !important;
+		width: auto !important;
+		max-width: 100%;
+		margin: 0 auto 1rem !important;
+	}
+
+	.html-content
+		figure[data-type="image"]:is(
+			[style*="float:left" i],
+			[style*="float: left" i],
+			[style*="float:right" i],
+			[style*="float: right" i]
+		) {
+		float: none !important;
+		width: fit-content !important;
+		max-width: 100%;
+		margin: 0 auto 1rem !important;
+	}
+}
+
 .html-content iframe {
 	display: block;
 	margin: 1rem auto;
