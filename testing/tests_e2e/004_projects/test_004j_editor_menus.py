@@ -447,6 +447,22 @@ def test_code_block_language_picker_syntax_highlighting_and_copy_persist_across_
             == 'def greet():\n    return "hi"'
         )
 
+        # Exit the code block and insert a Prompt block with Mod-e inline backtick code.
+        code_block.locator("pre code").click()
+        editor.text_entry.press("Control+Enter")
+        insert_dropdown.select_by_name("Code Block")
+
+        prompt_block = editor.get_element('[data-type="codeBlock"]').nth(1)
+        expect(prompt_block).to_be_visible()
+        prompt_block.locator("select.editor-code-language").select_option("prompt")
+        expect(prompt_block).to_have_attribute("data-language", "prompt")
+
+        prompt_block.locator("pre code").click()
+        editor.type_text("Review Books")
+        editor.text_entry.press("Control+Shift+ArrowLeft")
+        editor.text_entry.press("Control+e")
+        expect(prompt_block.locator(".prompt-inline-code")).to_have_text("Books")
+
         with expect_successful_response(
             user.page,
             method="POST",
@@ -455,16 +471,97 @@ def test_code_block_language_picker_syntax_highlighting_and_copy_persist_across_
                 project.entity.sync_ids["document"]["id"],
                 '"save":true',
                 "language-python",
+                "language-prompt",
             ),
         ):
             editor.text_entry.blur()
 
         user.go(project, query_params={"tab": "document"})
         editor = project.editor
-        reloaded = editor.get_element('[data-type="codeBlock"]')
-        expect(reloaded).to_have_attribute("data-language", "python")
-        expect(reloaded.locator("select.editor-code-language")).to_have_value("python")
-        expect(reloaded.locator(".hljs-keyword").first).to_be_visible()
+        reloaded_blocks = editor.get_element('[data-type="codeBlock"]')
+        expect(reloaded_blocks).to_have_count(2)
+
+        reloaded_python = reloaded_blocks.nth(0)
+        expect(reloaded_python).to_have_attribute("data-language", "python")
+        expect(reloaded_python.locator("select.editor-code-language")).to_have_value(
+            "python"
+        )
+        expect(reloaded_python.locator(".hljs-keyword").first).to_be_visible()
+
+        reloaded_prompt = reloaded_blocks.nth(1)
+        expect(reloaded_prompt).to_have_attribute("data-language", "prompt")
+        expect(reloaded_prompt.locator("select.editor-code-language")).to_have_value(
+            "prompt"
+        )
+        expect(reloaded_prompt.locator(".prompt-inline-code")).to_have_text("Books")
+    finally:
+        saved = Entities.fetch_one(project.key, request=Fetch.direct())
+        if saved is not None:
+            Entities.delete(saved)
+
+
+def test_editor_bubble_menu_table_popover_find_replace_and_outline(get_admin):
+    user, project, editor = open_editor(get_admin, False)
+    headings_dropdown = Dropdown(editor.toolbar.get_by_label("Headings", exact=True))
+    table_dropdown = Dropdown(editor.toolbar.get_by_label("Table", exact=True))
+
+    try:
+        editor.focus()
+        editor.type_text("Section One")
+        headings_dropdown.select_by_name("Heading 2")
+        editor.text_entry.press("Enter")
+        editor.type_text("Detail Two")
+        headings_dropdown.select_by_name("Heading 3")
+        editor.text_entry.press("Enter")
+        editor.type_text("alpha target beta")
+
+        # Selecting text opens the floating bubble menu and applies formatting.
+        editor.text_entry.press("Control+Shift+ArrowLeft")
+        bubble_menu = user.page.locator('[data-role="editor-bubble-menu"]')
+        expect(bubble_menu).to_be_visible()
+        bubble_menu.locator('button[data-action="bold"]').click()
+        expect(editor.get_element("strong")).to_have_text("beta")
+
+        # Clicking inside a table opens the floating table popover.
+        editor.text_entry.press("ArrowRight")
+        editor.text_entry.press("Enter")
+        table_dropdown.select_by_name("Insert Table")
+        table = editor.get_element("table")
+        table.locator("td").first.click()
+        table_popover = user.page.locator('[data-role="editor-table-popover"]')
+        expect(table_popover).to_be_visible()
+        table_popover.locator('button[data-action="addRowAfter"]').click()
+        expect(table.locator("tr")).to_have_count(4)
+
+        # Document Outline loads its lazy chunk, lists headings, jumps, and closes on Escape.
+        editor.toolbar.get_by_label("Document Outline", exact=True).click()
+        outline = user.page.locator('[data-role="editor-outline-popover"]')
+        expect(outline).to_be_visible()
+        expect(
+            outline.get_by_role("button", name="Section One", exact=True)
+        ).to_be_visible()
+        detail_btn = outline.get_by_role("button", name="Detail Two", exact=True)
+        expect(detail_btn).to_be_visible()
+        detail_btn.click()
+        expect(detail_btn).to_have_attribute("data-active", "true")
+        user.page.keyboard.press("Escape")
+        expect(outline).to_be_hidden()
+
+        # Find & Replace loads its lazy chunk, replaces a match, and returns focus on Escape.
+        editor.toolbar.get_by_label("Find & Replace", exact=True).click()
+        find_bar = editor.toolbar.locator('[data-role="editor-find-replace"]')
+        expect(find_bar).to_be_visible()
+        find_bar.locator('[data-role="find-input"]').fill("alpha")
+        expect(find_bar.locator('[data-role="find-status"]')).to_have_text("1 / 1")
+        find_bar.locator('button[data-action="toggle-replace"]').click()
+        replace_input = find_bar.locator('[data-role="replace-input"]')
+        expect(replace_input).to_be_visible()
+        replace_input.fill("omega")
+        find_bar.locator('button[data-action="replace-one"]').click()
+        expect(editor.text_entry).to_contain_text("omega target beta")
+        user.page.keyboard.press("Escape")
+        expect(find_bar).to_be_hidden()
+        expect(editor.text_entry).to_be_focused()
     finally:
         saved = Entities.fetch_one(project.key, request=Fetch.direct())
         if saved is not None:

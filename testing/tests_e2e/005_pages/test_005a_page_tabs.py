@@ -12,8 +12,10 @@ from playwright.sync_api import expect
 from lagniappe.core.definitions import Fetch, FetchReason
 from lagniappe.core.entities import Entities
 from testing.definitions import Categories, Forms, Pages, Submissions, Uploads
+from testing.definitions.page_definitions import PageDefinition
 from testing.elements import (
     Buttons,
+    Dropdown,
     EditorAddImage,
     FormSelect,
     Modal,
@@ -334,6 +336,100 @@ def test_public_document_images_are_anonymous_and_revocable(
     ):
         private_response = user.page.goto(public_url)
     assert private_response.status == 404
+
+
+def test_public_document_enhances_code_and_prompt_blocks(
+    get_admin,
+    browser,
+    setup_test_server,
+):
+    user = get_admin()
+    page = Page(
+        user=user,
+        definition=PageDefinition(
+            name=f"Public Code Blocks {uuid4().hex[:8]}",
+            category=Categories.test_create_page,
+        ),
+    ).create()
+
+    try:
+        user.go(page, query_params={"tab": "document"})
+        editor = page.editor
+        insert_dropdown = Dropdown(editor.toolbar.get_by_label("Insert", exact=True))
+
+        editor.focus()
+        insert_dropdown.select_by_name("Code Block")
+        python_block = editor.get_element('[data-type="codeBlock"]').nth(0)
+        python_block.locator("select.editor-code-language").select_option("python")
+        python_block.locator("pre code").click()
+        editor.type_text("def hello():\n    return 1")
+
+        editor.text_entry.press("Control+Enter")
+        insert_dropdown.select_by_name("Code Block")
+        prompt_block = editor.get_element('[data-type="codeBlock"]').nth(1)
+        prompt_block.locator("select.editor-code-language").select_option("prompt")
+        prompt_block.locator("pre code").click()
+        editor.type_text("Ask `Books` for ideas")
+
+        editor.wait_for_render()
+        with user.page.expect_response(
+            _document_save_response("language-prompt")
+        ) as save_response:
+            editor.text_entry.blur()
+        assert save_response.value.ok
+
+        user.go(page)
+        settings = _open_document_settings(user, page)
+        settings.locator("input[value='public']").check()
+        with user.page.expect_response("**/visibility"):
+            SpinnerButtons.UPDATE.click(settings)
+        public_url = settings.locator("a").evaluate("element => element.href")
+
+        anonymous_context = browser.new_context()
+        if setup_test_server.browser_cookies:
+            anonymous_context.add_cookies(list(setup_test_server.browser_cookies))
+        try:
+            anonymous = anonymous_context.new_page()
+            anonymous.add_init_script(
+                """
+                Object.defineProperty(navigator, "clipboard", {
+                  configurable: true,
+                  value: { writeText: async () => {} },
+                });
+                """
+            )
+            response = anonymous.goto(public_url)
+            assert response.status == 200
+
+            public_python = anonymous.locator(
+                '#content .editor-code-block[data-language="python"]'
+            )
+            expect(public_python).to_be_visible()
+            expect(
+                public_python.locator(".editor-code-language-label")
+            ).to_have_text("Python")
+            expect(public_python.locator(".hljs-keyword").first).to_be_visible()
+            public_python_copy = public_python.locator("button.editor-code-copy")
+            public_python_copy.click()
+            expect(public_python_copy).to_have_attribute("data-copied", "true")
+
+            public_prompt = anonymous.locator(
+                '#content .editor-code-block[data-language="prompt"]'
+            )
+            expect(public_prompt).to_be_visible()
+            expect(
+                public_prompt.locator(".editor-code-language-label")
+            ).to_have_text("Prompt")
+            expect(public_prompt.locator(".prompt-inline-code")).to_have_text("Books")
+            public_prompt_copy = public_prompt.locator("button.editor-code-copy")
+            public_prompt_copy.click()
+            expect(public_prompt_copy).to_have_attribute("data-copied", "true")
+        finally:
+            anonymous_context.close()
+    finally:
+        saved = Entities.fetch_one(page.key, request=Fetch.direct())
+        if saved is not None:
+            Entities.delete(saved)
 
 
 # @template pages/files.html::file_list_item
