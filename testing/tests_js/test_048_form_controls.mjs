@@ -818,3 +818,171 @@ test("test_form_controller_synchronizes_aria_invalid_and_describedby_without_pre
 
 	controller.destroy();
 });
+
+test("test_form_widget_subclasses_use_explicit_mount_builders_not_fragment_getters", async (t) => {
+	createBrowser(t);
+	const { WIDGETS } = await import("../../src/script/widgets/loader.ts");
+	const { FormWidget } = await import(
+		"../../src/script/widgets/base/formWidget.ts"
+	);
+
+	const offenders = [];
+	for (const [name, load] of Object.entries(WIDGETS)) {
+		const mod = await load();
+		const WidgetClass = mod[name];
+		if (!(WidgetClass?.prototype instanceof FormWidget)) continue;
+		for (const prop of ["html", "prepend", "append"]) {
+			let proto = WidgetClass.prototype;
+			while (proto && proto !== Object.prototype) {
+				const descriptor = Object.getOwnPropertyDescriptor(proto, prop);
+				if (descriptor?.get) {
+					offenders.push(`${name}.${prop}`);
+					break;
+				}
+				proto = Object.getPrototypeOf(proto);
+			}
+		}
+	}
+	assert.deepEqual(
+		offenders,
+		[],
+		`FormWidget subclasses must use buildHtml/buildPrepend/buildAppend instead of getters: ${offenders.join(", ")}`,
+	);
+});
+
+test("test_task_form_build_prepend_registers_listeners_on_mount_disposables", async (t) => {
+	createBrowser(t, {
+		html: `
+			<form data-widget="TaskForm" data-key="task-1">
+				<div data-role="archived-submission-controls">
+					<button type="button" data-role="load-archived-submission" data-route="/archived"></button>
+					<div data-role="archived-submission-detail" hidden></div>
+				</div>
+				<div data-role="original-completion-controls">
+					<button type="button" data-role="view-original-completion" data-route="/original"></button>
+					<div data-role="completion-submission-options">
+						<input type="radio" name="completion_submission" value="original" />
+					</div>
+					<div data-role="original-completion-detail" hidden></div>
+				</div>
+			</form>
+		`,
+	});
+	const { TaskForm } = await import("../../src/script/widgets/taskForm.ts");
+	const target = document.querySelector("[data-widget='TaskForm']");
+	const widget = new TaskForm({
+		target,
+		name: "TaskForm",
+		key: "task-1",
+	});
+
+	let archivedClicks = 0;
+	let originalClicks = 0;
+	let optionChanges = 0;
+	widget._showArchivedSubmission = () => {
+		archivedClicks += 1;
+	};
+	widget._showOriginalCompletion = () => {
+		originalClicks += 1;
+	};
+	widget._selectCompletionSubmission = () => {
+		optionChanges += 1;
+	};
+
+	const mount = widget._ensureMount();
+	widget.buildPrepend(mount);
+
+	const archivedBtn = target.querySelector(
+		"[data-role='load-archived-submission']",
+	);
+	const originalBtn = target.querySelector(
+		"[data-role='view-original-completion']",
+	);
+	const radio = target.querySelector("input[name='completion_submission']");
+
+	archivedBtn.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+	originalBtn.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+	radio.dispatchEvent(new window.Event("change", { bubbles: true }));
+	assert.deepEqual([archivedClicks, originalClicks, optionChanges], [1, 1, 1]);
+
+	widget.destroy();
+
+	archivedBtn.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+	originalBtn.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+	radio.dispatchEvent(new window.Event("change", { bubbles: true }));
+	assert.deepEqual(
+		[archivedClicks, originalClicks, optionChanges],
+		[1, 1, 1],
+		"TaskForm prepend listeners must be removed when mount disposables are disposed",
+	);
+});
+
+test("test_page_form_detached_mount_builder_isolates_handles_and_disposables", async (t) => {
+	const markup = `
+		<form data-widget="CreatePage" data-name="Live Page" data-description="Live desc">
+			<div data-role="related-forms">
+				<button type="button" data-role="related-form" data-form-id="form-1" data-details='{"id":"form-1","name":"Checklist"}'>Checklist</button>
+			</div>
+			<button type="button" data-action="select-form" data-index="form" data-title="Form" data-kind="form"></button>
+		</form>
+	`;
+	createBrowser(t, { html: markup });
+	const { CreatePage } = await import("../../src/script/widgets/pageInfo.ts");
+	const { Disposables } = await import(
+		"../../src/script/shared/disposables.ts"
+	);
+
+	const liveTarget = document.querySelector("[data-widget='CreatePage']");
+	const widget = new CreatePage({
+		target: liveTarget,
+		name: "CreatePage",
+		key: "page-1",
+	});
+	const liveMount = widget._ensureMount();
+	widget.buildHtml(liveMount);
+	const liveFormSelect = widget.formSelect;
+	const liveDisposablesCount = liveMount.disposables.size;
+	assert.ok(liveFormSelect);
+	assert.ok(liveDisposablesCount > 0);
+
+	// Build fragments against a detached mount without mutating the live mount.
+	const detachedTarget = document.createElement("form");
+	detachedTarget.innerHTML = liveTarget.innerHTML;
+	detachedTarget.dataset.name = "Detached Page";
+	const detachedMount = {
+		target: detachedTarget,
+		initialTarget: null,
+		form: null,
+		disposables: new Disposables(),
+		destroyables: [],
+		initialized: false,
+		loaded: undefined,
+		reviewBar: null,
+		migrationNotice: null,
+		revisionBaseline: null,
+		baselineSubmission: {},
+		schema: null,
+		submission: null,
+		handles: {},
+	};
+
+	const fragments = widget.buildHtml(detachedMount);
+	assert.equal(fragments.length, 5);
+	assert.equal(
+		widget.formSelect,
+		liveFormSelect,
+		"building a detached mount must not overwrite live widget.formSelect",
+	);
+	assert.equal(
+		liveMount.disposables.size,
+		liveDisposablesCount,
+		"building a detached mount must not add listeners to live mount disposables",
+	);
+	assert.ok(detachedMount.handles.formSelect);
+	assert.notEqual(detachedMount.handles.formSelect, liveFormSelect);
+	assert.ok(detachedMount.disposables.size > 0);
+
+	detachedMount.disposables.dispose();
+	for (const item of detachedMount.destroyables) item.destroy?.();
+	widget.destroy();
+});

@@ -3,27 +3,31 @@ import { sections } from "../elements/sections.ts";
 import { SectionToggle } from "../elements/sectionToggle.ts";
 import { TextareaElement } from "../elements/textarea.ts";
 import { extractPreloadIds } from "../forms/stateSnapshot.ts";
-import { FormWidget, type FormWidgetSettings } from "./base/formWidget.ts";
+import {
+	FormWidget,
+	type FormWidgetSettings,
+	type MountedFormState,
+} from "./base/formWidget.ts";
 
 class CategoryForm extends FormWidget {
-	get nameElement() {
+	_buildNameElement(mount: MountedFormState) {
 		return new InputElement(
-			{ kind: "category", readonly: this.readonly },
+			{ kind: "category", readonly: this._isMountReadonly(mount) },
 			{
 				id: "name",
 				title: "Category Name",
 				placeholder: "name this category...",
 				input: "text",
 			},
-			this.target.dataset.name || "",
+			mount.target.dataset.name || "",
 		).elt;
 	}
 
-	get descriptionElement() {
+	_buildDescriptionElement(mount: MountedFormState) {
 		return new TextareaElement(
 			{
 				kind: "category",
-				readonly: this.readonly,
+				readonly: this._isMountReadonly(mount),
 			},
 			{
 				id: "description",
@@ -31,19 +35,19 @@ class CategoryForm extends FormWidget {
 				input: "textarea",
 				placeholder: "describe this category...",
 			},
-			this.target.dataset.description || "",
+			mount.target.dataset.description || "",
 		).elt;
 	}
 
-	get formSelectElement() {
-		const target = this.target.querySelector<HTMLElement>(
+	_buildFormSelectElement(mount: MountedFormState) {
+		const target = mount.target.querySelector<HTMLElement>(
 			'[data-action="select-form"]',
 		);
 		if (!target) return null;
 
 		const control = SectionToggle.facet(this, target);
 		control.init();
-		this.destroyables.push(control);
+		mount.destroyables.push(control);
 		return control.elt;
 	}
 }
@@ -93,8 +97,12 @@ export class CategoryInfo extends CategoryForm {
 		}
 	}
 
-	get html() {
-		return [this.nameElement, this.descriptionElement, this.formSelectElement];
+	buildHtml(mount: MountedFormState = this._ensureMount()) {
+		return [
+			this._buildNameElement(mount),
+			this._buildDescriptionElement(mount),
+			this._buildFormSelectElement(mount),
+		];
 	}
 
 	extractRemoteFields(target: HTMLElement): Record<string, string[]> {
@@ -144,17 +152,17 @@ export class CreateCategory extends CategoryForm {
 		await super.init();
 	}
 
-	get html() {
-		const name = this.nameElement;
-		const description = this.descriptionElement;
+	buildHtml(mount: MountedFormState = this._ensureMount()) {
+		const name = this._buildNameElement(mount);
+		const description = this._buildDescriptionElement(mount);
 		if (name) name.dataset.role = "manual";
 		if (description) description.dataset.role = "manual";
 
 		return [
-			sections.generateEntityForm(this),
+			sections.generateEntityForm(this, mount),
 			name,
 			description,
-			this.formSelectElement,
+			this._buildFormSelectElement(mount),
 		];
 	}
 }

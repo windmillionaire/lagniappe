@@ -3,7 +3,11 @@ import { InputElement } from "../elements/input.ts";
 import { RadioElement } from "../elements/radio.ts";
 import type { RequestResult } from "../types/api";
 import type ViewComponent from "../views/base/component.ts";
-import { FormWidget, type FormWidgetSettings } from "./base/formWidget.ts";
+import {
+	FormWidget,
+	type FormWidgetSettings,
+	type MountedFormState,
+} from "./base/formWidget.ts";
 
 export class CreateUser extends FormWidget {
 	declare private _fallbackNameElement?: InputElement;
@@ -34,18 +38,19 @@ export class CreateUser extends FormWidget {
 		return super.init();
 	}
 
-	get html() {
+	buildHtml(mount: MountedFormState = this._ensureMount()) {
 		const details = document.createElement("div");
 		details.className = "flex flex-col gap-4 sm:flex-row";
 
-		this.nameElement = new InputElement(this, {
+		const nameElement = new InputElement(this, {
 			id: "name",
 			required: true,
 			input: "text",
 			label: "Name",
 		});
-		this.nameElement.edit.classList.add("w-full", "sm:basis-1/2");
-		details.appendChild(this.nameElement.edit);
+		mount.handles.nameElement = nameElement;
+		nameElement.edit.classList.add("w-full", "sm:basis-1/2");
+		details.appendChild(nameElement.edit);
 
 		const email = new InputElement(this, {
 			id: "email",
@@ -76,10 +81,10 @@ export class CreateUser extends FormWidget {
 		};
 		const group = new FacetedSearchElement(this, groupOptions);
 
-		this.destroyables.push(page, group);
+		mount.destroyables.push(page, group);
 
 		const aiAccess =
-			this.target.dataset.canEditAi === "true"
+			mount.target.dataset.canEditAi === "true"
 				? new RadioElement(
 						this,
 						{
@@ -139,7 +144,7 @@ export class CreateUserGroup extends FormWidget {
 		this._newGroupForm = null;
 	}
 
-	get html() {
+	buildHtml() {
 		const name = new InputElement(this, {
 			id: "name",
 			required: true,

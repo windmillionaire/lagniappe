@@ -1,14 +1,18 @@
 import { InputElement } from "../elements/input.ts";
 import { sections } from "../elements/sections.ts";
 import { TextareaElement } from "../elements/textarea.ts";
-import { FormWidget, type FormWidgetSettings } from "./base/formWidget.ts";
+import {
+	FormWidget,
+	type FormWidgetSettings,
+	type MountedFormState,
+} from "./base/formWidget.ts";
 
 class ProjectForm extends FormWidget {
-	get nameElement() {
+	_buildNameElement(mount: MountedFormState) {
 		return new InputElement(
 			{
 				kind: "project",
-				readonly: this.readonly,
+				readonly: this._isMountReadonly(mount),
 			},
 			{
 				id: "name",
@@ -16,15 +20,15 @@ class ProjectForm extends FormWidget {
 				input: "text",
 				placeholder: "name this project...",
 			},
-			this.target.dataset.name || "",
+			mount.target.dataset.name || "",
 		).elt;
 	}
 
-	get descriptionElement() {
+	_buildDescriptionElement(mount: MountedFormState) {
 		return new TextareaElement(
 			{
 				kind: "project",
-				readonly: this.readonly,
+				readonly: this._isMountReadonly(mount),
 			},
 			{
 				id: "description",
@@ -32,7 +36,7 @@ class ProjectForm extends FormWidget {
 				input: "textarea",
 				placeholder: "describe this project...",
 			},
-			this.target.dataset.description || "",
+			mount.target.dataset.description || "",
 		).elt;
 	}
 }
@@ -47,8 +51,11 @@ export class ProjectInfo extends ProjectForm {
 		};
 	}
 
-	get html() {
-		return [this.nameElement, this.descriptionElement];
+	buildHtml(mount: MountedFormState = this._ensureMount()) {
+		return [
+			this._buildNameElement(mount),
+			this._buildDescriptionElement(mount),
+		];
 	}
 
 	extractRemoteFields(target: HTMLElement): Record<string, string[]> {
@@ -80,13 +87,13 @@ export class CreateProject extends ProjectForm {
 		this.target.dataset.role = "generate";
 	}
 
-	get html() {
-		const name = this.nameElement;
-		const description = this.descriptionElement;
+	buildHtml(mount: MountedFormState = this._ensureMount()) {
+		const name = this._buildNameElement(mount);
+		const description = this._buildDescriptionElement(mount);
 		if (name) name.dataset.role = "manual";
 		if (description) description.dataset.role = "manual";
 
-		return [sections.generateEntityForm(this), name, description];
+		return [sections.generateEntityForm(this, mount), name, description];
 	}
 
 	postreconcile() {

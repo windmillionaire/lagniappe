@@ -78,50 +78,46 @@ export class PageForm extends FormWidget {
 		}
 	}
 
-	get submitGroup() {
-		return this.target.querySelector<HTMLElement>("[data-role='submit-group']");
-	}
-
-	get nameElement() {
-		if (this.schema?.find((elt) => elt.id === "name")) return null;
+	_buildNameElement(mount: MountedFormState) {
+		if (mount.schema?.find((elt) => elt.id === "name")) return null;
 
 		return new InputElement(
-			{ kind: "page", readonly: this.readonly },
+			{ kind: "page", readonly: this._isMountReadonly(mount) },
 			{
 				input: "text",
 				id: "name",
 				title: "Name",
 				placeholder: "name this page...",
 			},
-			this.target.dataset.name || "",
+			mount.target.dataset.name || "",
 		).elt;
 	}
 
-	get descriptionElement() {
-		if (this.schema?.find((elt) => elt.id === "description")) return null;
+	_buildDescriptionElement(mount: MountedFormState) {
+		if (mount.schema?.find((elt) => elt.id === "description")) return null;
 
 		return new TextareaElement(
-			{ kind: "page", readonly: this.readonly },
+			{ kind: "page", readonly: this._isMountReadonly(mount) },
 			{
 				input: "textarea",
 				id: "description",
 				title: "Description",
 				placeholder: "describe this page...",
 			},
-			this.target.dataset.description || "",
+			mount.target.dataset.description || "",
 		).elt;
 	}
 
-	get formSelectElement() {
-		return this._facetElement('[data-action="select-form"]');
+	_buildFormSelectElement(mount: MountedFormState) {
+		return this._facetElement(mount, '[data-action="select-form"]');
 	}
 
-	get relatedFormsElement() {
-		const section = this.target.querySelector('[data-role="related-forms"]');
-		if (!section || this.readonly) return section;
+	_buildRelatedFormsElement(mount: MountedFormState) {
+		const section = mount.target.querySelector('[data-role="related-forms"]');
+		if (!section || this._isMountReadonly(mount)) return section;
 
-		const controller = new AbortController();
-		const signal = controller.signal;
+		const getFormSelect = () =>
+			(mount.handles.formSelect as PageFacet | null) ?? this.formSelect;
 
 		const setSelected = (formId: string | null = null) => {
 			section
@@ -136,60 +132,45 @@ export class PageForm extends FormWidget {
 		section
 			.querySelectorAll<HTMLElement>("[data-role='related-form']")
 			.forEach((badge) => {
-				badge.addEventListener(
-					"click",
-					(e) => {
-						e.preventDefault();
-						e.stopPropagation();
+				mount.disposables.listen(badge, "click", (e) => {
+					e.preventDefault();
+					e.stopPropagation();
 
-						const details = this._relatedFormDetails(badge);
-						if (!details?.id || !this.formSelect) return;
+					const details = this._relatedFormDetails(badge);
+					const formSelect = getFormSelect();
+					if (!details?.id || !formSelect) return;
 
-						this.formSelect.select?.values?.clear();
-						this.formSelect.addOption(details);
-						setSelected(details.id);
-					},
-					{ signal },
-				);
+					formSelect.select?.values?.clear();
+					formSelect.addOption(details);
+					setSelected(details.id);
+				});
 			});
 
-		this.target.addEventListener(
-			"updated",
-			(e) => {
-				const detail = (e as FormSelection).detail;
-				if (detail?.name !== "form") return;
+		mount.disposables.listen(mount.target, "updated", (e) => {
+			const detail = (e as FormSelection).detail;
+			if (detail?.name !== "form") return;
 
-				const details = Object.values(detail.options || {})[0];
-				setSelected(details?.id || null);
-			},
-			{ signal },
-		);
-		this.target.addEventListener(
-			"change",
-			(e) => {
-				const target = e.target as HTMLInputElement | null;
-				if (target?.name !== "form") return;
-
-				setSelected(target.value || null);
-			},
-			{ signal },
-		);
-
-		setSelected(this.formSelect?.details?.id || null);
-
-		this.destroyables.push({
-			destroy: () => controller.abort(),
+			const details = Object.values(detail.options || {})[0];
+			setSelected(details?.id || null);
 		});
+		mount.disposables.listen(mount.target, "change", (e) => {
+			const target = e.target as HTMLInputElement | null;
+			if (target?.name !== "form") return;
+
+			setSelected(target.value || null);
+		});
+
+		setSelected(getFormSelect()?.details?.id || null);
 
 		return section;
 	}
 
-	get categoriesElement() {
-		return this._facetElement('[data-role="categories"]');
+	_buildCategoriesElement(mount: MountedFormState) {
+		return this._facetElement(mount, '[data-role="categories"]');
 	}
 
-	get autofillElement() {
-		return sections.autofill(this);
+	_buildAutofillElement(mount: MountedFormState) {
+		return sections.autofill(this, mount);
 	}
 
 	_hasSchemaDescription(schema: unknown = this.schema): boolean {
@@ -205,35 +186,35 @@ export class PageForm extends FormWidget {
 		);
 	}
 
-	get prepend() {
-		const imageControls = this.target.querySelector<HTMLElement>(
+	buildPrepend(mount: MountedFormState = this._ensureMount()) {
+		const imageControls = mount.target.querySelector<HTMLElement>(
 			"[data-role='photo-prompt']",
 		);
 		if (imageControls) {
 			this.view?._syncPhotoControls?.(undefined, imageControls);
 		}
-		return [imageControls, this.descriptionElement];
+		return [imageControls, this._buildDescriptionElement(mount)];
 	}
 
-	get append() {
+	buildAppend(mount: MountedFormState = this._ensureMount()) {
 		return [
-			this.formSelectElement,
-			this.categoriesElement,
-			this.autofillElement,
+			this._buildFormSelectElement(mount),
+			this._buildCategoriesElement(mount),
+			this._buildAutofillElement(mount),
 		];
 	}
 
-	_facetElement(selector: string) {
-		const target = this.target.querySelector<HTMLElement>(selector);
+	_facetElement(mount: MountedFormState, selector: string) {
+		const target = mount.target.querySelector<HTMLElement>(selector);
 		if (!target) return null;
 
 		const control = SectionToggle.facet(this, target);
 		control.init();
-		this.destroyables.push(control);
+		mount.destroyables.push(control);
 		if (target.matches('[data-action="select-form"]')) {
-			this.formSelect = control;
+			mount.handles.formSelect = control;
 		} else if (target.matches('[data-role="categories"]')) {
-			this.categorySelect = control;
+			mount.handles.categorySelect = control;
 		}
 		return control.elt;
 	}
@@ -567,21 +548,21 @@ export class CreatePage extends PageForm {
 		return false;
 	}
 
-	get html() {
+	buildHtml(mount: MountedFormState = this._ensureMount()) {
 		return [
-			this.nameElement,
-			this.descriptionElement,
-			this.formSelectElement,
-			this.relatedFormsElement,
-			this.categoriesElement,
+			this._buildNameElement(mount),
+			this._buildDescriptionElement(mount),
+			this._buildFormSelectElement(mount),
+			this._buildRelatedFormsElement(mount),
+			this._buildCategoriesElement(mount),
 		];
 	}
 
-	get prepend() {
+	buildPrepend() {
 		return [];
 	}
 
-	get append() {
+	buildAppend() {
 		return [];
 	}
 

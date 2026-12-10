@@ -1,27 +1,40 @@
+import type { Disposables } from "../shared/disposables.ts";
 import { withTransition } from "../shared/transitions.ts";
 import { type AutofillParent, AutofillUpload } from "./autofill.ts";
 import { buttons } from "./buttons.ts";
 import { primitives } from "./primitives.ts";
 
+interface SectionMountContext {
+	target: HTMLElement;
+	destroyables?: { destroy?(): void }[];
+	disposables?: Disposables;
+}
+
 const autofill = (
 	form: AutofillParent & { destroyables: { destroy?(): void }[] },
+	mount?: SectionMountContext,
 ) => {
-	const section = form.target.querySelector<HTMLElement>(
-		'[data-role="autofill"]',
-	);
+	const target = mount?.target ?? form.target;
+	const destroyables = mount?.destroyables ?? form.destroyables;
+	const section = target.querySelector<HTMLElement>('[data-role="autofill"]');
 	if (!section) return null;
 
 	const autofill = new AutofillUpload({
 		target: section,
 		parent: form,
+		listenerTarget: target,
 	});
 	autofill.init();
-	form.destroyables.push(autofill);
+	destroyables.push(autofill);
 	return section;
 };
 
-const generateEntityForm = (form: { target: HTMLElement }) => {
-	const section = form.target.querySelector<HTMLElement>(
+const generateEntityForm = (
+	form: { target: HTMLElement },
+	mount?: SectionMountContext,
+) => {
+	const target = mount?.target ?? form.target;
+	const section = target.querySelector<HTMLElement>(
 		'div[data-role="generate"]',
 	);
 	if (!section) return null;
@@ -42,11 +55,11 @@ const generateEntityForm = (form: { target: HTMLElement }) => {
 	if (!manualButton || !aiButton || !generate || !description) return section;
 
 	const setMode = (mode: string) => {
-		form.target.dataset.mode = mode;
+		target.dataset.mode = mode;
 		aiFields.forEach((element) => {
 			element.dataset.visible = mode === "ai" ? "true" : "false";
 		});
-		form.target
+		target
 			.querySelectorAll<HTMLElement>('[data-role="manual"]')
 			.forEach((element) => {
 				if (!section.contains(element)) {
@@ -55,9 +68,9 @@ const generateEntityForm = (form: { target: HTMLElement }) => {
 			});
 	};
 
-	setMode(form.target.dataset.mode || "manual");
+	setMode(target.dataset.mode || "manual");
 
-	aiButton.addEventListener("click", () => {
+	const onAiClick = () => {
 		withTransition(() => {
 			const changed = !generate.checked;
 			setMode("ai");
@@ -68,9 +81,9 @@ const generateEntityForm = (form: { target: HTMLElement }) => {
 				generate.dispatchEvent(new Event("change", { bubbles: true }));
 			description.focus();
 		});
-	});
+	};
 
-	manualButton.addEventListener("click", () => {
+	const onManualClick = () => {
 		withTransition(() => {
 			const changed = generate.checked;
 			setMode("manual");
@@ -80,7 +93,15 @@ const generateEntityForm = (form: { target: HTMLElement }) => {
 			if (changed)
 				generate.dispatchEvent(new Event("change", { bubbles: true }));
 		});
-	});
+	};
+
+	if (mount?.disposables) {
+		mount.disposables.listen(aiButton, "click", onAiClick);
+		mount.disposables.listen(manualButton, "click", onManualClick);
+	} else {
+		aiButton.addEventListener("click", onAiClick);
+		manualButton.addEventListener("click", onManualClick);
+	}
 
 	return section;
 };

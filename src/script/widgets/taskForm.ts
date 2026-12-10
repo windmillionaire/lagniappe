@@ -14,6 +14,7 @@ import {
 	type FormResetOptions,
 	FormWidget,
 	type FormWidgetSettings,
+	type MountedFormState,
 	type RevisionDraft,
 } from "./base/formWidget.ts";
 
@@ -98,9 +99,9 @@ export class TaskForm extends FormWidget {
 			this._selectCompletionSubmission.bind(this);
 	}
 
-	get autofillElement() {
-		if (this.readonly) return null;
-		return sections.autofill(this);
+	_buildAutofillElement(mount: MountedFormState) {
+		if (this._isMountReadonly(mount)) return null;
+		return sections.autofill(this, mount);
 	}
 
 	get historyFillRoute() {
@@ -160,50 +161,56 @@ export class TaskForm extends FormWidget {
 		);
 	}
 
-	get prepend() {
-		const archived = this.target.querySelector(
+	buildPrepend(mount: MountedFormState = this._ensureMount()) {
+		const archived = mount.target.querySelector(
 			"[data-role='archived-submission-controls']",
 		);
-		archived
-			?.querySelector("[data-role='load-archived-submission']")
-			?.addEventListener("click", this._showArchivedSubmission);
-		const original = this.target.querySelector<HTMLElement>(
+		mount.disposables.listen(
+			archived?.querySelector("[data-role='load-archived-submission']"),
+			"click",
+			this._showArchivedSubmission,
+		);
+		const original = mount.target.querySelector<HTMLElement>(
 			"[data-role='original-completion-controls']",
 		);
-		original
-			?.querySelector("[data-role='view-original-completion']")
-			?.addEventListener("click", this._showOriginalCompletion);
-		original
-			?.querySelector<HTMLElement>(
+		mount.disposables.listen(
+			original?.querySelector("[data-role='view-original-completion']"),
+			"click",
+			this._showOriginalCompletion,
+		);
+		mount.disposables.listen(
+			original?.querySelector<HTMLElement>(
 				"[data-role='completion-submission-options']",
-			)
-			?.addEventListener("change", this._selectCompletionSubmission);
+			),
+			"change",
+			this._selectCompletionSubmission,
+		);
 		return [
 			archived,
 			original,
-			this.target.querySelector("[data-role='empty-completed-submission']"),
+			mount.target.querySelector("[data-role='empty-completed-submission']"),
 		];
 	}
 
-	get append() {
-		const error = this.target?.dataset.schemaError;
+	buildAppend(mount: MountedFormState = this._ensureMount()) {
+		const error = mount.target?.dataset.schemaError;
 		const notice = error ? document.createElement("p") : null;
 		if (notice) {
 			notice.textContent = error ?? null;
 			notice.setAttribute("role", "status");
 		}
 		let raw = null;
-		if (error && this.target?.dataset.rawSubmission) {
+		if (error && mount.target?.dataset.rawSubmission) {
 			raw = document.createElement("pre");
 			raw.dataset.role = "original-raw-answers";
 			raw.className = "whitespace-pre-wrap break-words";
 			raw.textContent = JSON.stringify(
-				JSON.parse(this.target.dataset.rawSubmission),
+				JSON.parse(mount.target.dataset.rawSubmission),
 				null,
 				2,
 			);
 		}
-		return [this.autofillElement, notice, raw];
+		return [this._buildAutofillElement(mount), notice, raw];
 	}
 
 	_setCompletionView(showOriginal: boolean) {
