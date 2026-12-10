@@ -834,10 +834,18 @@
                             Updated schema for {{ format_name(action.entity, parent=False) }}
                           {% elif action.status == "complete" and action.entity and action.type in ["append_page_document", "replace_page_document"] %}
                             Page Document Updated: {{ format_name(action.entity, parent=False) }}
+                          {% elif action.status == "complete" and action.entity and action.type == "set_page_image" %}
+                            {% if action.replaced %}Updated{% else %}Set{% endif %} Page Image: {{ format_name(action.entity, parent=False) }}
+                          {% elif action.status == "complete" and action.entity and action.type == "remove_page_image" %}
+                            {% if action.removed is sameas false %}Page Image Already Absent:{% else %}Removed Page Image:{% endif %} {{ format_name(action.entity, parent=False) }}
                           {% elif action.status == "complete" and action.entity and action.type == "complete_task" %}
                             Completed Task: {{ format_name(action.entity, parent=False) }}
-                          {% elif action.status == "complete" and action.entity and action.type in ["update_task", "update_page", "update_project", "update_model_task"] %}
-                            {{ action.entity.kind|title }} Updated: {{ format_name(action.entity, parent=False) }}
+                          {% elif action.status == "complete" and action.entity and action.type == "update_artifact" %}
+                            Artifact Updated: {{ format_name(action.entity, parent=False) }}
+                          {% elif action.status == "complete" and action.entity and action.type in ["update_task", "update_page", "update_project", "update_model_task", "update_category", "update_file"] %}
+                            {{ "Model Task" if action.entity.kind == "model" else action.entity.kind|title }} Updated: {{ format_name(action.entity, parent=False) }}
+                          {% elif action.status == "complete" and action.entity and (action.deleted or action.type in ["delete_page", "delete_task", "delete_category", "delete_project", "delete_model_task", "delete_file"]) %}
+                            Deleted {{ "Model Task" if action.entity.kind == "model" else action.entity.kind|title }}: {{ action.entity.name or action_label }}
                           {% elif action.status == "complete" and action.type == "create_note" %}
                             {% if action.target %}
                               Created Note on {{ format_name(action.target, parent=False) }}

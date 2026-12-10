@@ -11,6 +11,15 @@ from .ai_report_process import ReportProcessValue
 
 type _Ledger = ReportLedger
 
+_NON_GROUPING_PAGE_ACTIONS = frozenset(
+    {
+        "set_page_image",
+        "remove_page_image",
+        "delete_page",
+        "suggest_page_deletion",
+    }
+)
+
 
 class Result(ReportProcessValue[_Ledger]):
     """Structured deterministic run result for an AI report."""
@@ -101,12 +110,14 @@ class Result(ReportProcessValue[_Ledger]):
 
             if entity.get("kind") == "page" and entity.get("id"):
                 grouped.append(item)
-                by_entity_id[entity["id"]] = item
-                page_groups[entity["id"]] = item
+                if action_type not in _NON_GROUPING_PAGE_ACTIONS and not item.get("deleted"):
+                    by_entity_id[entity["id"]] = item
+                    if action_type == "create_page" or entity["id"] not in page_groups:
+                        page_groups[entity["id"]] = item
                 continue
 
             grouped.append(item)
-            if entity.get("id"):
+            if entity.get("id") and not item.get("deleted") and action_type != "delete_task":
                 by_entity_id[entity["id"]] = item
                 if entity.get("kind") == "task":
                     task_groups[entity["id"]] = item

@@ -306,6 +306,8 @@ def start_automation_run(
             "pending": True,
         }
     )
+    if has_voice or has_image:
+        report.db["originals_first"] = True
     if downgrade_reason:
         report.db["auto_execute_pause_reason"] = downgrade_reason
     Entities.save(report)

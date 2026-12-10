@@ -72,7 +72,11 @@ completed file so retries reuse saved summaries. The primary planner then plans
 over compact text summaries and can call `get_file(include_original=true)` when
 it needs direct inspection of a specific original.
 
-On an Experiments installation, you can compare summary-first planning against
+Automation runs with attached voice or image inputs also enable direct-originals
+planning (`originals_first`) so the primary planner receives the captured media
+on the first turn without a separate utility summary pass (falling back to
+summary-first automatically if the upload exceeds the token budget or is
+rejected). On an Experiments installation, you can compare summary-first planning against
 sending originals directly to the primary planner by sending the
 `X-Lagniappe-Experiments-Report-Files: originals` (or `summaries`) header on
 `POST /tools/ai`. Direct-originals mode attaches fresh readable bundles up to

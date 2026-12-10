@@ -938,3 +938,57 @@ def test_prepare_automation_upload_manifest_and_runtime_instructions(monkeypatch
             trigger_source="manual",
             upload_manifest=[voice_record],
         )
+
+
+@pytest.mark.parametrize(
+    ("input_kind", "expected_originals_first"),
+    [
+        (None, False),
+        ("image", True),
+        ("voice", True),
+    ],
+)
+def test_start_automation_run_enables_originals_first_only_for_voice_or_image_uploads(
+    monkeypatch, input_kind, expected_originals_first
+):
+    from lagniappe.core.definitions import AI
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.automations import runner as automation_runner
+    from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
+    from testing.utility.ai_report_fakes import _test_user
+
+    user = _test_user("orig-first-owner")
+    monkeypatch.setattr(type(user), "access", lambda self, level: level in {AI.ASK, AI.CREATE})
+    automation = _make_automation(
+        trigger="manual",
+        execution_mode="review",
+    )
+    monkeypatch.setattr(automation_runner, "CONFIG", SimpleNamespace(AI_ENABLED=True))
+    monkeypatch.setattr(automation, "allowed", lambda _action, user=None: True)
+    monkeypatch.setattr(automation_runner, "_active_report_still_running", lambda _a: None)
+    monkeypatch.setattr(Entities, "save", lambda *_a, **_kw: None)
+    monkeypatch.setattr(Entities, "save_root", lambda *_a, **_kw: None)
+    monkeypatch.setattr(Entities, "touch", lambda *_a, **_kw: None)
+    monkeypatch.setattr(DeferredJobs, "start", lambda *_a, **_kw: None)
+
+    created_report = SimpleNamespace(
+        urlsafe_key="report-auto-1",
+        name=automation.name,
+        db={},
+    )
+    monkeypatch.setattr(Entities.REPORT, "create", lambda data: created_report)
+
+    manifest = None
+    if input_kind == "image":
+        manifest = [{"input_name": automation_runner.IMAGE_UPLOAD_INPUT_NAME, "token": "t1"}]
+    elif input_kind == "voice":
+        manifest = [{"input_name": automation_runner.VOICE_UPLOAD_INPUT_NAME, "token": "t2"}]
+
+    report, started = automation_runner.start_automation_run(
+        automation,
+        user,
+        trigger_source="manual",
+        upload_manifest=manifest,
+    )
+    assert started is True
+    assert bool(report.db.get("originals_first")) is expected_originals_first
