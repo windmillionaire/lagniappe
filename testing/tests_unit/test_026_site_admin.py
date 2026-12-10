@@ -15,6 +15,7 @@ from lagniappe.core.entities.task import Task
 from lagniappe.core.exceptions import UnloadedRelationError
 from lagniappe.core.tools.site import admin as site_admin
 from lagniappe.core.tools.site import cache_rebuild
+from lagniappe.core.tools.site import images as site_images
 from lagniappe.core.tools.site import recovery
 from lagniappe.core.tools.site import public_pages
 
@@ -1334,3 +1335,55 @@ def test_recovery_snapshot_failures_use_safe_public_messages(monkeypatch):
 
     assert "No settings were downloaded" in error.value.public_message
     assert "application-secret" not in error.value.public_message
+
+
+def test_create_ico_file_embeds_all_expected_favicon_sizes():
+    from io import BytesIO
+    from PIL import IcoImagePlugin, Image
+
+    source = Image.new("RGBA", (256, 256), color=(32, 96, 180, 192))
+    ico_bytes = site_images.create_ico_file(source)
+
+    with Image.open(BytesIO(ico_bytes)) as ico:
+        assert isinstance(ico, IcoImagePlugin.IcoImageFile)
+        assert ico.ico.sizes() == {(16, 16), (32, 32), (48, 48)}
+
+
+def test_generate_site_images_produces_expected_icons_ico_and_splash_screens():
+    from io import BytesIO
+    from PIL import IcoImagePlugin, Image
+
+    source = Image.new("RGBA", (256, 256), color=(32, 96, 180, 192))
+    generated = site_images.generate_site_images(source)
+
+    expected_png_sizes = {
+        "favicon-16x16.png": (16, 16),
+        "favicon-32x32.png": (32, 32),
+        "apple-touch-icon.png": (180, 180),
+        "logo-192x192.png": (192, 192),
+        "logo-512x512.png": (512, 512),
+        "logo-144x144.png": (144, 144),
+        "logo-72x72.png": (72, 72),
+        "logo-96x96.png": (96, 96),
+        "splash-1242x2688.png": (1242, 2688),
+        "splash-1170x2532.png": (1170, 2532),
+        "splash-1242x2208.png": (1242, 2208),
+        "splash-1125x2436.png": (1125, 2436),
+        "splash-828x1792.png": (828, 1792),
+        "splash-2048x2732.png": (2048, 2732),
+        "splash-1668x2388.png": (1668, 2388),
+        "splash-1536x2048.png": (1536, 2048),
+    }
+
+    assert set(generated) == set(expected_png_sizes) | {"favicon.ico"}
+
+    with Image.open(BytesIO(generated["favicon.ico"])) as ico:
+        assert isinstance(ico, IcoImagePlugin.IcoImageFile)
+        assert ico.ico.sizes() == {(16, 16), (32, 32), (48, 48)}
+
+    for filename, expected_size in expected_png_sizes.items():
+        with Image.open(BytesIO(generated[filename])) as image:
+            assert image.format == "PNG"
+            assert image.size == expected_size
+            if not filename.startswith("splash-"):
+                assert image.mode == "RGBA"

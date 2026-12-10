@@ -791,9 +791,33 @@ def test_schema_rejects_dangling_refs_and_non_finite_json() -> None:
     with pytest.raises(SchemaError) as error:
         compact_json({"value": float("nan")})
     assert error.value.code == "invalid_json"
-    with pytest.raises(SchemaError) as dynamic:
-        validate_schema_document({"$dynamicRef": "https://attacker.invalid/schema"})
-    assert dynamic.value.code == "unsupported_schema"
+    for dynamic_schema in (
+        {"$dynamicRef": "https://attacker.invalid/schema"},
+        {"$recursiveRef": "#"},
+        {"type": "object", "properties": {"child": {"$dynamicRef": "#meta"}}},
+        {"type": "object", "properties": {"child": {"$recursiveRef": "#"}}},
+    ):
+        with pytest.raises(SchemaError, match="Dynamic or recursive") as dynamic:
+            validate_schema_document(dynamic_schema)
+        assert dynamic.value.code == "unsupported_schema"
+
+    # Literal property and $defs names happen to be ordinary JSON keys, not
+    # schema keywords, and must not be rejected as dynamic/recursive refs.
+    literal_ref_names = {
+        "type": "object",
+        "$defs": {"$dynamicRef": {"type": "string"}},
+        "properties": {
+            "$dynamicRef": {"$ref": "#/$defs/$dynamicRef"},
+            "$recursiveRef": {"type": "string"},
+        },
+        "additionalProperties": False,
+    }
+    validated_literal = validate_schema_document(literal_ref_names, input_root=True)
+    validate_value(
+        validated_literal,
+        {"$dynamicRef": "ok", "$recursiveRef": "ok"},
+        phase="input",
+    )
     with pytest.raises(SchemaError) as recursive:
         validate_schema_document(
             {
@@ -1935,10 +1959,32 @@ def test_rest_operations_have_total_wall_clock_deadlines(
 def test_structured_and_complete_frame_limits_fail_as_tool_errors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from lagniappe_mcp import adapter as adapter_module
+
     oversized = AdapterResult({"value": "x" * MAX_STRUCTURED_RESULT_BYTES})
     with pytest.raises(TransportError) as structured:
         LagniappeAdapter._enforce_result_limits(oversized)
     assert structured.value.code == "result_too_large"
+
+    calls = 0
+    original_compact_json = schema_module.compact_json
+
+    def counting_compact_json(value: object) -> str:
+        nonlocal calls
+        calls += 1
+        return original_compact_json(value)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(schema_module, "compact_json", counting_compact_json)
+        LagniappeAdapter._enforce_result_limits(AdapterResult({"value": "bounded"}))
+        assert calls == 1
+
+        scoped.setattr(adapter_module, "MAX_TEXT_FALLBACK_BYTES", 8)
+        calls = 0
+        with pytest.raises(TransportError, match="text fallback") as fallback:
+            LagniappeAdapter._enforce_result_limits(AdapterResult({"value": "bounded"}))
+        assert fallback.value.code == "result_too_large"
+        assert calls == 1
 
     from lagniappe_mcp import presentation as server_module
 

@@ -42,7 +42,7 @@ from .limits import (
     PLAN_MUTATION_TIMEOUT_SECONDS,
 )
 from .rest import RESTClient
-from .schema import compact_json, json_size, validate_schema_document, validate_value
+from .schema import json_size, validate_schema_document, validate_value
 from .url_security import (
     quote_path_segment, validate_api_url, validate_human_url, validate_storage_url,
 )
@@ -866,13 +866,12 @@ class LagniappeAdapter:
 
     @staticmethod
     def _enforce_result_limits(result: AdapterResult) -> None:
-        structured_size = json_size(result.value)
-        if structured_size > MAX_STRUCTURED_RESULT_BYTES:
+        encoded_size = json_size(result.value)
+        if encoded_size > MAX_STRUCTURED_RESULT_BYTES:
             raise TransportError(
                 "result_too_large", "Structured tool result exceeds the MCP limit."
             )
-        text_size = len(compact_json(result.value).encode("utf-8"))
-        if text_size > MAX_TEXT_FALLBACK_BYTES:
+        if encoded_size > MAX_TEXT_FALLBACK_BYTES:
             raise TransportError(
                 "result_too_large", "Tool result text fallback exceeds the MCP limit."
             )
