@@ -463,3 +463,21 @@ test("test_style_candidate_validator_uses_the_authored_tailwind_design_system", 
 	assert.deepEqual(result.ignored, ["group/example"]);
 	assert.deepEqual(result.invalid, ["not-a-real-utility"]);
 });
+
+test("test_autofill_panel_does_not_clip_focus_outlines", () => {
+	const formsCss = readFileSync("./src/style/forms.css", "utf8");
+	const block = formsCss.match(
+		/\.form-footer-inner > \[data-role="autofill"\]\s*\{([\s\S]*?)@media \(max-width: 639px\)/,
+	);
+	assert.ok(block, "Expected .form-footer-inner > [data-role='autofill'] rule");
+	assert.doesNotMatch(
+		block[1],
+		/\boverflow\s*:\s*hidden\b/,
+		"Autofill container must not clip focus outlines with overflow: hidden",
+	);
+	assert.match(
+		block[1],
+		/& > \[data-role="autofill-context"\]\s*\{[\s\S]*?margin:\s*-0\.25rem;[\s\S]*?min-height:\s*0;[\s\S]*?overflow-y:\s*auto;[\s\S]*?padding:\s*0\.25rem;/,
+		"Autofill scroll container must keep 0.25rem focus-outline bleed while clamping height",
+	);
+});

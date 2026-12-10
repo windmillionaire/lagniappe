@@ -999,18 +999,17 @@ form.bg-note-bg.sm\:p-5 > .form-footer {
 /* @style form.footer.inner */
 .form-footer-inner > [data-role="autofill"] {
 	max-height: calc(100dvh - var(--autofill-keyboard-inset, 0px) - 4.5rem);
-	overflow: hidden;
 
 	@media (min-width: 640px) {
 		max-height: 70dvh;
 	}
 
 	& > [data-role="autofill-context"] {
-		margin: -0.125rem;
+		margin: -0.25rem;
 		min-height: 0;
 		overflow-y: auto;
 		overscroll-behavior: contain;
-		padding: 0.125rem;
+		padding: 0.25rem;
 	}
 
 	@media (max-width: 639px) {
