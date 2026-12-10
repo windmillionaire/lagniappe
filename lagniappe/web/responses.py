@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from lagniappe.core.properties.form_table import Table
     from lagniappe.core.properties.home import HomeProperty, TaskList
     from lagniappe.core.tools.cache.notification_state import NotificationState
+    from lagniappe.core.tools.exports import ExportedCsv
     from lagniappe.core.tools.files.ranges import ByteRange
 
 from types import SimpleNamespace
@@ -1106,6 +1107,7 @@ def _serialize_bar_filter(filter_entity: models.Filter) -> dict[str, object]:
         "key": filter_entity.urlsafe_key,
         "fingerprint": filter_entity.fingerprint,
         "url": url_for("filters.run", key=filter_entity.urlsafe_key),
+        "export_url": url_for("filters.export_csv", key=filter_entity.urlsafe_key),
         "unavailable": unavailable,
         "can_edit": filter_entity.allowed(Action.EDIT),
         "conditions": conditions,
@@ -1409,3 +1411,26 @@ def site_configuration(variables: Mapping[str, object]) -> tuple[str, int]:
     return render_template(
         "reference/site_configuration.html", environment_variables=yaml_content
     ), 200
+
+
+def csv_export(exported: ExportedCsv, filename: str) -> Response:
+    response = make_response(exported.content)
+    response.headers["Content-Type"] = "text/csv; charset=utf-8"
+    response.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Lagniappe-Export-Row-Count"] = str(exported.row_count)
+    response.headers["X-Lagniappe-Export-Truncated"] = (
+        "true" if exported.truncated else "false"
+    )
+    response.headers["X-Lagniappe-Export-Max-Rows"] = str(exported.max_rows)
+    return response
+
+
+def document_export(content: str, filename: str, *, media_type: str) -> Response:
+    response = make_response(content)
+    response.headers["Content-Type"] = f"{media_type}; charset=utf-8"
+    response.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response

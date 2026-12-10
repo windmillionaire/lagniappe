@@ -86,6 +86,14 @@
         {{ card_controls(t) }}
       </div>
       <nav data-nav="{{ t.hash }}" class="flex shrink-0 items-center gap-1">
+        <a href="{{ url_for('projects.export_csv', key=project_key, model=task_key) }}"
+           download
+           data-kind="file"
+           aria-label="Export {{ t.name }} tasks CSV"
+           title="Export tasks CSV"
+           class="{{ styles.builder.settings.toggle.container }}">
+          {{ render_icon("download", styles.builder.settings.toggle.icon) }}
+        </a>
         {% if t.allowed(Action.EDIT) %}
           {% for direction in ['down', 'up'] %}
             <button type="button" data-role="move-model" data-direction="{{ direction }}"

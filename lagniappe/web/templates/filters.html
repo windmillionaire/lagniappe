@@ -161,7 +161,17 @@
       {% endif %}
     </div>
     <div class="flex flex-row items-center gap-2">
-      {% if not f.unavailable %}{{ controls.run(f) }}{% endif %}
+      {% if not f.unavailable %}
+        {{ controls.run(f) }}
+        <a href="{{ url_for('filters.export_csv', key=f.urlsafe_key) }}"
+           download
+           data-kind="file"
+           aria-label="Export saved filter as CSV"
+           title="Export CSV"
+           class="{{ styles.builder.settings.toggle.container }}">
+          {{ render_icon("download", styles.builder.settings.toggle.icon) }}
+        </a>
+      {% endif %}
       {% if f.allowed(Action.EDIT) %}{{ controls.delete() }}{% endif %}
     </div>
   </li>
@@ -271,6 +281,14 @@
            data-visible="false"
            class="{{ styles.filterBar.actions }}">
         <span data-role="match-status" class="{{ styles.filterBar.status }}"></span>
+        <a data-role="export-filtered-csv"
+           data-kind="file"
+           href="#"
+           download
+           class="{{ styles.filterBar.saveButton }}">
+          {{ render_icon("download", "icon-xs") }}
+          <span>Export CSV</span>
+        </a>
         {% if entity.allowed(Action.EDIT) %}
           <button type="button"
                   data-role="save-filter"

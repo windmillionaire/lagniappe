@@ -17,6 +17,11 @@ from flask import abort, jsonify, request
 
 from lagniappe.core.entities import Entities
 from lagniappe.core.tools import filters
+from lagniappe.core.tools.exports import (
+    export_document_html,
+    export_document_markdown,
+    safe_export_filename,
+)
 from lagniappe.core.tools.ai import project as ai_project
 from lagniappe.core.tools.database import utility as database_utility
 from lagniappe.core.tools.deferred_jobs.locks import (
@@ -71,6 +76,31 @@ def view(
     filters.FilterCache(project).update()
 
     return responses.project_view(project)
+
+
+@projects.route("/<key>/document/export", methods=["GET"])
+@permission(Resource.PROJECT, Action.VIEW, no_store=True)
+def export_document(
+    key: str, **kwargs: Unpack[EntityContext[models.Project]]
+) -> ResponseReturnValue:
+    project = kwargs["entity"]
+    if not isinstance(project, Entities.PROJECT):
+        abort(404)
+    fmt = (request.args.get("format") or "md").strip().lower()
+    if fmt in {"md", "markdown"}:
+        content = export_document_markdown(project)
+        ext, media_type = "md", "text/markdown"
+    elif fmt == "html":
+        content = export_document_html(project)
+        ext, media_type = "html", "text/html"
+    else:
+        return responses.bad_request("format must be 'md' or 'html'")
+
+    if content is None:
+        return responses.not_found("Document not found")
+
+    filename = safe_export_filename(project.name, ext, default="document")
+    return responses.document_export(content, filename, media_type=media_type)
 
 
 @projects.route("/<key>/info/replace", methods=["GET"])

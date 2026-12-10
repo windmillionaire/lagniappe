@@ -45,6 +45,7 @@ interface SavedFilterItem {
 	key: string;
 	fingerprint: string;
 	url: string;
+	export_url?: string;
 	unavailable: boolean;
 	can_edit: boolean;
 	conditions: SavedConditionData[];
@@ -134,6 +135,7 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 	declare chipsContainer: HTMLElement;
 	declare barActions: HTMLElement;
 	declare matchStatus: HTMLElement;
+	declare exportLink: HTMLAnchorElement | null;
 	declare saveButton: HTMLButtonElement | null;
 	declare clearButton: HTMLButtonElement;
 
@@ -175,6 +177,9 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 		this.chipsContainer = requireEl("chips");
 		this.barActions = requireEl("bar-actions");
 		this.matchStatus = requireEl("match-status");
+		this.exportLink = this.target.querySelector<HTMLAnchorElement>(
+			"[data-role='export-filtered-csv']",
+		);
 		this.saveButton = this.target.querySelector<HTMLButtonElement>(
 			"[data-role='save-filter']",
 		);
@@ -379,6 +384,22 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 					this._applySavedFilter(item);
 				});
 				row.appendChild(applyBtn);
+			}
+
+			if (!item.unavailable && item.export_url) {
+				const exportAnchor = document.createElement("a");
+				exportAnchor.href = item.export_url;
+				exportAnchor.download = "";
+				exportAnchor.dataset.role = "saved-export";
+				exportAnchor.dataset.kind = "file";
+				exportAnchor.className = STYLES.filterBar.savedDelete;
+				exportAnchor.setAttribute("aria-label", "Export saved filter as CSV");
+				exportAnchor.title = "Export CSV";
+				exportAnchor.appendChild(createIcon("download", "icon-sm"));
+				exportAnchor.addEventListener("click", (e) => {
+					e.stopPropagation();
+				});
+				row.appendChild(exportAnchor);
 			}
 
 			if (item.can_edit) {
@@ -1016,6 +1037,14 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 		this._syncActiveFilterColumns();
 		const hasChips = this._chips.length > 0;
 		this.barActions.dataset.visible = hasChips ? "true" : "false";
+		if (this.exportLink) {
+			if (hasChips) {
+				const params = new URLSearchParams({ contract: this.contract });
+				this.exportLink.href = `${this.endpoints.testExportCsv}?${params.toString()}`;
+			} else {
+				this.exportLink.href = "#";
+			}
+		}
 		if (!hasChips) {
 			this.matchStatus.textContent = "";
 		}

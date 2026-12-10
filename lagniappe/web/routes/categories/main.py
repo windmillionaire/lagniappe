@@ -17,6 +17,7 @@ from flask_login import current_user
 from lagniappe.core.entities import Entities
 from lagniappe.core import exceptions
 from lagniappe.core.tools import filters
+from lagniappe.core.tools.exports import export_category_csv, safe_export_filename
 from lagniappe.core.tools.ai import category as ai_category
 from lagniappe.core.tools.auth.references import SubmittedReferenceResolver
 from lagniappe.core.tools.polling.forms import offline_replay_conflicts
@@ -61,6 +62,17 @@ def rows(
     pages = category_index.pages
 
     return responses.rows(pages, category_index)
+
+
+@categories.route("/<key>/export.csv", methods=["GET"])
+@permission(Resource.CATEGORY, Action.RESTRICTED, no_store=True)
+def export_csv(
+    key: str, **kwargs: Unpack[EntityContext[models.Category]]
+) -> ResponseReturnValue:
+    category = kwargs["entity"]
+    exported = export_category_csv(category, current_user)
+    filename = safe_export_filename(category.name, "csv", default="category")
+    return responses.csv_export(exported, filename)
 
 
 @categories.route("/<key>/info/replace", methods=["GET"])

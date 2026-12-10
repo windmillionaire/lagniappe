@@ -29,6 +29,11 @@ from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.database import assets as storage_assets
 from lagniappe.core.tools.database import public_slugs
 from lagniappe.core.tools.database import site as site_database
+from lagniappe.core.tools.exports import (
+    export_document_html,
+    export_document_markdown,
+    safe_export_filename,
+)
 from lagniappe.core.tools.deferred_jobs.locks import (
     AUTOFILL_FORM_LOCK_SCOPE,
     DOCUMENT_AI_LOCK_SCOPE,
@@ -146,6 +151,29 @@ def view(key: str, **kwargs: Unpack[EntityContext[models.Page]]) -> ResponseRetu
         Entities.save(page)
 
     return responses.page(page)
+
+
+@pages.route("/<key>/document/export", methods=["GET"])
+@permission(Resource.PAGE, Action.VIEW, no_store=True)
+def export_document(
+    key: str, **kwargs: Unpack[EntityContext[models.Page]]
+) -> ResponseReturnValue:
+    page = kwargs["entity"]
+    fmt = (request.args.get("format") or "md").strip().lower()
+    if fmt in {"md", "markdown"}:
+        content = export_document_markdown(page)
+        ext, media_type = "md", "text/markdown"
+    elif fmt == "html":
+        content = export_document_html(page)
+        ext, media_type = "html", "text/html"
+    else:
+        return responses.bad_request("format must be 'md' or 'html'")
+
+    if content is None:
+        return responses.not_found("Document not found")
+
+    filename = safe_export_filename(page.name, ext, default="document")
+    return responses.document_export(content, filename, media_type=media_type)
 
 
 @pages.route("<key>/info/replace", methods=["GET"])

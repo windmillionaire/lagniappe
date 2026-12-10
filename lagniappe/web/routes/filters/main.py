@@ -18,6 +18,11 @@ from lagniappe.core.definitions import Action, Comparator, Fetch
 from lagniappe.core.entities import Entities
 from lagniappe.core.mixins.date import DateMixin
 from lagniappe.core.tools.database import get as database_get
+from lagniappe.core.tools.exports import (
+    export_pages_csv,
+    export_tasks_csv,
+    safe_export_filename,
+)
 from lagniappe.core.tools.filters import (
     FilterCache,
     FilterContractError,
@@ -145,6 +150,80 @@ def test(key: str, **kwargs: Unpack[EntityContext[Entity]]) -> ResponseReturnVal
 
     response_owner = _filter_results_owner(compiled.definitions)
     return response_owner(entity, compiled)
+
+
+def _export_compiled_filter_csv(
+    parent: models.Category | models.Project,
+    compiled,
+    *,
+    suffix: str = "filtered",
+) -> ResponseReturnValue:
+    cache = FilterCache(parent)
+    cache.update(queue=False)
+    results = cache.query(compiled)
+    extra_forms = [item for item in compiled.related if isinstance(item, Entities.FORM)]
+
+    if isinstance(parent, Entities.CATEGORY):
+        pages = [item for item in results if isinstance(item, Entities.PAGE)]
+        exported = export_pages_csv(
+            pages,
+            current_user,
+            category=parent,
+            extra_forms=extra_forms,
+        )
+        filename = safe_export_filename(
+            parent.name, "csv", default="filtered-pages", suffix=suffix
+        )
+        return responses.csv_export(exported, filename)
+
+    if not isinstance(parent, Entities.PROJECT):
+        return responses.not_found("Filter parent not found")
+
+    tasks = sort_tasks([item for item in results if isinstance(item, Entities.TASK)])
+    exported = export_tasks_csv(
+        tasks,
+        current_user,
+        project=parent,
+        extra_forms=extra_forms,
+    )
+    filename = safe_export_filename(
+        parent.name, "csv", default="filtered-tasks", suffix=suffix
+    )
+    return responses.csv_export(exported, filename)
+
+
+@filters.route("/<key>/test/export.csv", methods=["GET"])
+@permission(requested=Action.VIEW, no_store=True)
+def test_export_csv(
+    key: str, **kwargs: Unpack[EntityContext[Entity]]
+) -> ResponseReturnValue:
+    entity = kwargs["entity"]
+    if not isinstance(entity, (Entities.CATEGORY, Entities.PROJECT)):
+        return responses.not_found("Filter parent not found")
+    try:
+        compiled = _compiled_from_request(entity)
+    except FilterContractError as error:
+        return _contract_error_response(error)
+    return _export_compiled_filter_csv(entity, compiled)
+
+
+@filters.route("/<key>/export.csv", methods=["GET"])
+@permission(requested=Action.VIEW, no_store=True)
+def export_csv(
+    key: str, **kwargs: Unpack[EntityContext[models.Filter]]
+) -> ResponseReturnValue:
+    saved_filter = kwargs["entity"]
+    if not isinstance(saved_filter, Entities.FILTER):
+        return responses.not_found("Filter not found")
+    Entities.fetch(saved_filter, saved_filter.parent, request=Fetch.direct())
+    try:
+        compiled = saved_filter.compile(current_user)
+    except exceptions.ValidationError:
+        return responses.error("This saved filter is no longer available")
+    parent = saved_filter.parent
+    if not isinstance(parent, (Entities.CATEGORY, Entities.PROJECT)):
+        return responses.not_found("Filter parent not found")
+    return _export_compiled_filter_csv(parent, compiled)
 
 
 @filters.route("<key>/save", methods=["POST"])
