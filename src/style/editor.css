@@ -519,22 +519,6 @@
 	);
 }
 
-.html-content .text-align-left {
-	text-align: left;
-}
-
-.html-content .text-align-center {
-	text-align: center;
-}
-
-.html-content .text-align-right {
-	text-align: right;
-}
-
-.html-content .text-align-justify {
-	text-align: justify;
-}
-
 .html-content blockquote {
 	display: flex;
 	flex-direction: column;

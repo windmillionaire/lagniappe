@@ -50,10 +50,6 @@ type PickerMode = "days" | "months" | "years";
 let activePicker: DatePicker | null = null;
 const pickers = new WeakMap<HTMLInputElement, DatePicker>();
 
-export function closeActiveDatePicker() {
-	activePicker?.close();
-}
-
 export function toggleDatePicker(
 	input: HTMLInputElement,
 	trigger: HTMLButtonElement,

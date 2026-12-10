@@ -12,13 +12,11 @@ export const Submitter = <Base extends ComboboxConstructor>(
 ) => {
 	const ComboboxBase: ComboboxConstructor = BaseClass;
 	abstract class SubmittingCombobox extends ComboboxBase {
-		declare create?: boolean;
 		declare results: Results;
 		declare select?: HTMLSelectElement;
 
 		init() {
 			this.multiple ??= JSON.parse(this.parent.dataset.multiple || "false");
-			this.create = !!this.create;
 			if (this.element?.name) {
 				this.name = this.element.name;
 				this.element.removeAttribute("name");

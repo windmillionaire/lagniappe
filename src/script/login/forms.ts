@@ -264,7 +264,6 @@ class EmailCheckForm extends LoginForms {
 	declare backButton: HTMLElement;
 
 	init() {
-		this.error = this.form.querySelector("[data-role='error']");
 		this.email = requiredControl<HTMLInputElement>(
 			this.form,
 			"input[type='email']",
@@ -407,7 +406,6 @@ class SignInForm extends LoginForms {
 	declare email: HTMLInputElement;
 	declare selectedEmail: HTMLElement;
 	declare password: HTMLInputElement;
-	declare rememberMe: HTMLInputElement | null;
 	declare signinButton: HTMLElement | null;
 	declare backButton: HTMLElement;
 	declare forgotPasswordButton: HTMLElement;
@@ -416,9 +414,6 @@ class SignInForm extends LoginForms {
 		this.signinButton = this.initEmailPasswordStep(
 			this.handleSignIn.bind(this),
 			{ requireSignInButton: false },
-		);
-		this.rememberMe = this.form.querySelector<HTMLInputElement>(
-			"input[type='checkbox']",
 		);
 		this.forgotPasswordButton = requiredControl(
 			this.form,

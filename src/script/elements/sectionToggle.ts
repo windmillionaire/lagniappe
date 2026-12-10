@@ -1,6 +1,5 @@
 import { STYLES } from "../generated/styles.mjs";
 import { iconDefinition, setIcon } from "../shared/icons.ts";
-import { withTransition } from "../shared/transitions.ts";
 import type { ComboboxOption, ComboboxTrigger } from "./combobox/combobox.ts";
 import { FacetsBox, isFacetOption } from "./combobox/facets.ts";
 import { DueDate, type TaskSchedule } from "./dueDate.ts";
@@ -336,7 +335,6 @@ export class FacetControl {
 	declare details: ComboboxOption;
 	declare select: FacetsBox | null;
 	declare element: HTMLInputElement | null;
-	declare toggle: SectionToggle | null;
 	declare open: boolean;
 
 	constructor(widget: SectionToggleWidget, element: HTMLElement | null) {
@@ -357,11 +355,9 @@ export class FacetControl {
 		this.details = this._preload()[0] || {};
 		this.select = null;
 		this.element = null;
-		this.toggle = null;
 		this.open = false;
 
 		this._updated = this._updated.bind(this);
-		this._deactivate = this._deactivate.bind(this);
 	}
 
 	_container() {
@@ -527,55 +523,18 @@ export class FacetControl {
 				? (Object.values(options).find(isFacetOption) ?? {})
 				: {};
 		this.open = false;
-		if (this.toggle) {
-			this._reconcile();
-		} else {
-			this._syncHeadingActions();
-		}
-	}
-
-	_deactivate() {
-		this.open = false;
-		this._reconcile();
+		this._syncHeadingActions();
 	}
 
 	toggleVisibility() {
 		if (this.readonly) return;
-		if (!this.toggle) {
-			this.element?.focus({ preventScroll: true });
-			return;
-		}
-		this.open = !this.open;
-		this._reconcile();
-	}
-
-	_reconcile() {
-		const { button, element, select, toggle } = this;
-		if (!button || !element || !toggle) return;
-
-		withTransition(() => {
-			if (!this.open) {
-				button.dataset.visible = "true";
-				element.dataset.visible = "false";
-				button.focus({ preventScroll: true });
-			} else {
-				button.dataset.visible = "false";
-				element.dataset.visible = "true";
-				element.focus({ preventScroll: true });
-				select?.showPanel();
-			}
-			toggle.display();
-		});
+		this.element?.focus({ preventScroll: true });
 	}
 
 	addOption(option?: ComboboxOption) {
 		this.details = option || {};
 		this.select?.addOption(option);
-		if (this.toggle) {
-			this.toggle.display();
-		} else {
-			this._syncHeadingActions();
-		}
+		this._syncHeadingActions();
 	}
 
 	clear() {
@@ -583,17 +542,12 @@ export class FacetControl {
 		this.details = {};
 		this.select?.clear();
 		this.open = false;
-		if (this.toggle) {
-			this._reconcile();
-		} else {
-			this._syncHeadingActions();
-		}
+		this._syncHeadingActions();
 	}
 
 	destroy() {
 		if (this.select?.element) {
 			this.select.element.removeEventListener("updated", this._updated);
-			this.select.element.removeEventListener("deactivate", this._deactivate);
 		}
 		this.select?.destroy();
 	}

@@ -242,15 +242,6 @@ export default class Entity extends Core {
 		return await this.updateLayout();
 	}
 
-	async _renderLayoutBody() {
-		const prepared = await this._prepareLayoutBody();
-		await withTransition(() => this._commitLayoutBody(prepared), {
-			label: "entity:render-layout",
-		});
-		if (this.postRender) await this.postRender();
-		return prepared.activeTabId;
-	}
-
 	async _prepareLayoutBody(
 		secondaryElement?: HTMLElement | null,
 	): Promise<PreparedEntityLayout> {

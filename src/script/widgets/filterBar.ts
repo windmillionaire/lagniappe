@@ -150,7 +150,6 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 	declare _optionSelect: FacetsBox | SelectBox | null;
 	declare _runLifecycle: QueryLifecycle;
 	declare _refreshContract: string | null;
-	declare _saveFeedbackTimer: ReturnType<typeof setTimeout> | null;
 	declare _cleanupPopover: (() => void) | null;
 	declare _savedToggleGuard: ReturnType<typeof createTriggerToggleGuard>;
 	declare _addToggleGuard: ReturnType<typeof createTriggerToggleGuard>;
@@ -197,7 +196,6 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 		this._optionSelect = null;
 		this._runLifecycle = new QueryLifecycle();
 		this._refreshContract = null;
-		this._saveFeedbackTimer = null;
 		this._cleanupPopover = null;
 		this.savedPopover.popover = "auto";
 		this.addPopover.popover = "auto";
@@ -1049,10 +1047,6 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 			this.matchStatus.textContent = "";
 		}
 		if (this.saveButton) {
-			if (this._saveFeedbackTimer) {
-				clearTimeout(this._saveFeedbackTimer);
-				this._saveFeedbackTimer = null;
-			}
 			const alreadySaved =
 				hasChips && this._savedContracts.has(this._currentContractSignature());
 			if (alreadySaved) {
@@ -1195,10 +1189,6 @@ export class FilterBar extends Widget<ViewComponent, FilterBarView> {
 		this._addToggleGuard.reset();
 		this._runLifecycle.destroy();
 		this.closePopovers();
-		if (this._saveFeedbackTimer) {
-			clearTimeout(this._saveFeedbackTimer);
-			this._saveFeedbackTimer = null;
-		}
 		super.destroy();
 	}
 }

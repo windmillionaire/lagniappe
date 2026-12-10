@@ -892,3 +892,178 @@ test("test_task_chips_escape_respects_body_portaled_nested_overlays", async (t) 
 	assert.equal(drawer.dataset.visible, "false");
 	controller.closeAll();
 });
+
+test("test_inline_rename_keep_open_replaced_and_stop_propagation", async (t) => {
+	createBrowser(t, {
+		html: `
+			<div id="outer">
+				<div data-menu-anchor>
+					<span data-role="title">Initial Task</span>
+					<span lp-menu="title">Menu</span>
+				</div>
+			</div>
+		`,
+	});
+	const { startInlineRename } = await import(
+		"../../src/script/widgets/inlineRename.ts"
+	);
+	const outer = document.getElementById("outer");
+	const anchor = outer.querySelector("[data-menu-anchor]");
+	const titleSpan = anchor.querySelector("[data-role='title']");
+	let outerSubmits = 0;
+	let outerEscapes = 0;
+	outer.addEventListener("submit", () => {
+		outerSubmits += 1;
+	});
+	outer.addEventListener("keydown", (event) => {
+		if (event.key === "Escape") outerEscapes += 1;
+	});
+
+	let calls = 0;
+	startInlineRename({
+		anchor,
+		ariaLabel: "Task name",
+		stopPropagation: true,
+		onSave: async (nextName, ctx) => {
+			calls += 1;
+			assert.equal(ctx.titleSpan, titleSpan);
+			if (calls === 1) return "keep-open";
+			titleSpan.textContent = nextName;
+			return "replaced";
+		},
+	});
+
+	const form = anchor.querySelector("[data-role='rename-form']");
+	const input = form.querySelector("input[name='name']");
+	assert.equal(titleSpan.hidden, true);
+
+	// 1. keep-open re-enables and focuses input without restoring titleSpan.
+	input.value = "Retry Name";
+	form.dispatchEvent(
+		new window.Event("submit", { bubbles: true, cancelable: true }),
+	);
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.equal(calls, 1);
+	assert.equal(outerSubmits, 0);
+	assert.equal(input.disabled, false);
+	assert.equal(document.activeElement, input);
+	assert.equal(form.isConnected, true);
+	assert.equal(titleSpan.hidden, true);
+
+	// 2. Second submit returns "replaced": skips restore so caller owns DOM swap.
+	input.value = "Final Name";
+	form.dispatchEvent(
+		new window.Event("submit", { bubbles: true, cancelable: true }),
+	);
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.equal(calls, 2);
+	assert.equal(titleSpan.textContent, "Final Name");
+	assert.equal(form.isConnected, true);
+	form.remove();
+	titleSpan.hidden = false;
+
+	// 3. Escape respects stopPropagation and restores titleSpan.
+	startInlineRename({
+		anchor,
+		ariaLabel: "Task name",
+		stopPropagation: true,
+		onSave: () => {},
+	});
+	const escInput = anchor.querySelector("input[name='name']");
+	escInput.dispatchEvent(
+		new window.KeyboardEvent("keydown", {
+			key: "Escape",
+			bubbles: true,
+			cancelable: true,
+		}),
+	);
+	assert.equal(outerEscapes, 0);
+	assert.equal(anchor.querySelector("[data-role='rename-form']"), null);
+	assert.equal(titleSpan.hidden, false);
+});
+
+test("test_entity_header_description_edit_and_metadata_sync", async (t) => {
+	createBrowser(t, {
+		html: `
+			<div id="view" data-can-edit="true" data-fingerprint="fp-1">
+				<div data-nav="view">
+					<div data-menu-anchor><span data-role="title">Old Project</span></div>
+				</div>
+				<p data-role="description" data-description="Old details">Old details</p>
+				<span data-role="description-action-label">Edit description</span>
+			</div>
+		`,
+	});
+	const patchCalls = [];
+	const { startProjectDescriptionEdit, startProjectRename } =
+		await esmock.strict(
+			"../../src/script/widgets/projectHeader.ts",
+			{},
+			{
+				"../../src/script/shared/index.ts": {
+					request: {
+						async patch(route, payload) {
+							patchCalls.push({ route, payload });
+							if (payload.schema_id === "name") {
+								return { ok: true, name: payload.value, fingerprint: "fp-2" };
+							}
+							return {
+								ok: true,
+								description: payload.value,
+								fingerprint: "fp-3",
+							};
+						},
+					},
+				},
+			},
+		);
+
+	const elt = document.getElementById("view");
+	const view = {
+		elt,
+		key: "proj-1",
+		successfulResponse: (response) => Boolean(response?.ok),
+	};
+
+	startProjectRename(view);
+	const renameForm = elt.querySelector("[data-role='rename-form']");
+	renameForm.querySelector("input[name='name']").value = "Renamed Project";
+	renameForm.dispatchEvent(
+		new window.Event("submit", { bubbles: true, cancelable: true }),
+	);
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.equal(
+		elt.querySelector("[data-role='title']").textContent,
+		"Renamed Project",
+	);
+	assert.equal(elt.dataset.fingerprint, "fp-2");
+
+	startProjectDescriptionEdit(view);
+	const editor = elt.querySelector("[data-role='description-editor']");
+	assert.ok(editor);
+	const removeBtn = editor.querySelector("[data-role='description-remove']");
+	assert.ok(removeBtn);
+	removeBtn.click();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+
+	assert.equal(elt.querySelector("[data-role='description-editor']"), null);
+	assert.equal(
+		elt.querySelector("[data-role='description']").dataset.description,
+		"",
+	);
+	assert.equal(
+		elt.querySelector("[data-role='description-action-label']").textContent,
+		"Add description",
+	);
+	assert.equal(elt.dataset.fingerprint, "fp-3");
+	assert.deepEqual(patchCalls, [
+		{
+			route: "/projects/proj-1/patch",
+			payload: { schema_id: "name", value: "Renamed Project" },
+		},
+		{
+			route: "/projects/proj-1/patch",
+			payload: { schema_id: "description", value: "" },
+		},
+	]);
+});

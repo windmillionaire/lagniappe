@@ -1,46 +1,23 @@
 import type { SelectBox } from "../elements/combobox/index.ts";
-import { STYLES } from "../generated/styles.mjs";
 import type {
 	AutomationRunPayload,
 	InlineCaptureHandle,
 } from "../shared/automationCapture.ts";
 import {
-	readTriggerValue,
+	type AutomationDraft,
+	applyAutomationDraft,
+	collectAutomationPayload,
 	setActionButtonBusy,
-	setTriggerValue,
-	syncAutomationSelect,
+	syncAutomationDynamicFields,
 } from "../shared/automationForm.ts";
 import { QueryLifecycle } from "../shared/queryLifecycle.ts";
 import { request } from "../shared/request.ts";
 import { moveNode } from "../shared/utilities.ts";
+import { startInlineRename } from "../widgets/inlineRename.ts";
 import type ViewComponent from "./base/component.ts";
 import type { SubcomponentEvent } from "./base/component.ts";
 import Entity from "./base/entity.ts";
 import type { ViewRoot } from "./base/shell.ts";
-
-interface AutomationDraft {
-	name: string;
-	prompt: string;
-	trigger: string;
-	schedule: {
-		time?: string;
-		weekdays?: number[];
-		day_of_month?: number;
-		last_day_of_month?: boolean;
-	};
-	inputs: {
-		types?: string[];
-		text_placeholder?: string;
-		keep_voice_file?: boolean;
-	};
-	execution_mode: string;
-	delivery: {
-		notify?: boolean;
-		email_self?: boolean;
-		skip_if_empty?: boolean;
-	};
-	unsupported_requests?: string[];
-}
 
 interface AutomationStatusResponse {
 	ok?: boolean;
@@ -384,55 +361,15 @@ export default class AutomationView extends Entity {
 	startRename() {
 		const root = this.elt;
 		if (!root) return;
-		const anchor = root.querySelector<HTMLElement>(
-			"[data-nav='view'] [data-menu-anchor]",
-		);
-		const titleSpan = anchor?.querySelector<HTMLElement>("[data-role='title']");
-		if (!anchor || !titleSpan) return;
-		if (anchor.querySelector("[data-role='rename-form']")) return;
-
-		const originalName = titleSpan.textContent?.trim() || "";
-		const menuWrap = anchor.querySelector<HTMLElement>("[lp-menu='title']");
-		titleSpan.hidden = true;
-		if (menuWrap) menuWrap.hidden = true;
-
-		const form = document.createElement("form");
-		form.dataset.role = "rename-form";
-		form.className = STYLES.page.rename.form;
-
-		const input = document.createElement("input");
-		input.type = "text";
-		input.name = "name";
-		input.autocomplete = "off";
-		input.setAttribute("data-1p-ignore", "");
-		input.maxLength = 100;
-		input.value = originalName;
-		input.setAttribute("aria-label", "Automation name");
-		input.className = STYLES.page.rename.input;
-		form.appendChild(input);
-
-		anchor.appendChild(form);
-		input.focus({ preventScroll: true });
-		input.select();
-
-		let finished = false;
-		const restore = () => {
-			form.remove();
-			titleSpan.hidden = false;
-			if (menuWrap) menuWrap.hidden = false;
-		};
-
-		const commit = async () => {
-			if (finished) return;
-			finished = true;
-			const nextName = input.value.trim();
-			const route = root.dataset.updateRoute;
-			if (!nextName || nextName === originalName || !route) {
-				restore();
-				return;
-			}
-			input.disabled = true;
-			try {
+		startInlineRename({
+			anchor: root.querySelector<HTMLElement>(
+				"[data-nav='view'] [data-menu-anchor]",
+			),
+			ariaLabel: "Automation name",
+			maxLength: 100,
+			onSave: async (nextName, { titleSpan }) => {
+				const route = root.dataset.updateRoute;
+				if (!route) return;
 				const response = await request.post<{ ok?: boolean; error?: string }>(
 					route,
 					{ name: nextName },
@@ -450,24 +387,7 @@ export default class AutomationView extends Entity {
 						response?.error || "Could not rename automation.",
 					);
 				}
-			} finally {
-				restore();
-			}
-		};
-
-		form.addEventListener("submit", (event) => {
-			event.preventDefault();
-			void commit();
-		});
-		input.addEventListener("blur", () => {
-			void commit();
-		});
-		input.addEventListener("keydown", (event) => {
-			if (event.key === "Escape") {
-				event.preventDefault();
-				finished = true;
-				restore();
-			}
+			},
 		});
 	}
 
@@ -542,39 +462,8 @@ export default class AutomationView extends Entity {
 	}
 
 	_syncEditFields() {
-		const root = this.elt;
-		if (!root) return;
-		const trigger = readTriggerValue(root, "edit-trigger");
-		const isScheduled = trigger !== "manual";
-
-		const setHidden = (role: string, hidden: boolean) => {
-			const el = root.querySelector<HTMLElement>(`[data-role='${role}']`);
-			if (el) el.hidden = hidden;
-		};
-
-		setHidden("edit-schedule-fields", !isScheduled);
-		setHidden("edit-weekly-fields", trigger !== "weekly");
-		setHidden("edit-monthly-fields", trigger !== "monthly");
-
-		const lastDayChecked = Boolean(
-			root.querySelector<HTMLInputElement>("[data-role='edit-last-day']")
-				?.checked,
-		);
-		setHidden("edit-monthly-day-wrap", lastDayChecked);
-
-		setHidden("edit-input-fields", isScheduled);
-
-		const locationChecked = Boolean(
-			root.querySelector<HTMLInputElement>("[data-role='edit-input-location']")
-				?.checked,
-		);
-		setHidden("edit-location-note", !locationChecked || isScheduled);
-
-		const textChecked = Boolean(
-			root.querySelector<HTMLInputElement>("[data-role='edit-input-text']")
-				?.checked,
-		);
-		setHidden("edit-placeholder", !textChecked || isScheduled);
+		if (!this.elt) return;
+		syncAutomationDynamicFields(this.elt, "edit-");
 	}
 
 	async _reviseWithAi() {
@@ -638,137 +527,15 @@ export default class AutomationView extends Entity {
 	}
 
 	_applyDraft(draft: AutomationDraft) {
-		const root = this.elt;
-		if (!root) return;
-		const setVal = (role: string, val: string) => {
-			const el = root.querySelector<HTMLInputElement | HTMLTextAreaElement>(
-				`[data-role='${role}']`,
-			);
-			if (el) el.value = val;
-		};
-		const setChk = (role: string, checked: boolean) => {
-			const el = root.querySelector<HTMLInputElement>(`[data-role='${role}']`);
-			if (el) el.checked = checked;
-		};
-
-		setVal("edit-name", draft.name || "");
-		setTriggerValue(root, "edit-trigger", draft.trigger || "manual");
-		syncAutomationSelect(
-			root.querySelector<HTMLSelectElement>("[data-role='edit-mode']"),
-			draft.execution_mode || "review",
-		);
-		syncAutomationSelect(
-			root.querySelector<HTMLSelectElement>("[data-role='edit-time']"),
-			draft.schedule?.time || "08:00",
-			{ formatAsTime: true },
-		);
-		syncAutomationSelect(
-			root.querySelector<HTMLSelectElement>("[data-role='edit-day']"),
-			String(draft.schedule?.day_of_month ?? 1),
-		);
-		setChk("edit-last-day", Boolean(draft.schedule?.last_day_of_month));
-		const weekdays = new Set(draft.schedule?.weekdays || []);
-		for (const box of root.querySelectorAll<HTMLInputElement>(
-			"[data-role='edit-weekday']",
-		)) {
-			box.checked = weekdays.has(Number(box.value));
-		}
-		const types = new Set(draft.inputs?.types || []);
-		setChk("edit-input-location", types.has("location"));
-		setChk("edit-input-voice", types.has("voice"));
-		setChk("edit-input-text", types.has("text"));
-		setVal("edit-placeholder", draft.inputs?.text_placeholder || "");
-		setChk("edit-delivery-notify", draft.delivery?.notify !== false);
-		setChk("edit-delivery-email", Boolean(draft.delivery?.email_self));
-		setChk("edit-delivery-skip", Boolean(draft.delivery?.skip_if_empty));
-		setVal("edit-prompt", draft.prompt || "");
-
-		const warnList = root.querySelector<HTMLElement>(
-			"[data-role='detail-revise-warnings']",
-		);
-		const warnings = draft.unsupported_requests || [];
-		if (warnList) {
-			warnList.replaceChildren();
-			for (const msg of warnings) {
-				const li = document.createElement("li");
-				li.textContent = msg;
-				warnList.appendChild(li);
-			}
-			warnList.hidden = warnings.length === 0;
-		}
-		this._syncEditFields();
+		if (!this.elt) return;
+		applyAutomationDraft(this.elt, "edit-", draft, {
+			listRole: "detail-revise-warnings",
+		});
 		this._setDirty(true);
 	}
 
 	_collectEditPayload(root: HTMLElement) {
-		const weekdays: number[] = [];
-		for (const box of root.querySelectorAll<HTMLInputElement>(
-			"[data-role='edit-weekday']",
-		)) {
-			if (box.checked) weekdays.push(Number(box.value));
-		}
-		const inputTypes: string[] = [];
-		for (const name of ["location", "voice", "text"]) {
-			if (
-				root.querySelector<HTMLInputElement>(`[data-role='edit-input-${name}']`)
-					?.checked
-			) {
-				inputTypes.push(name);
-			}
-		}
-
-		return {
-			name:
-				root
-					.querySelector<HTMLInputElement>("[data-role='edit-name']")
-					?.value.trim() || "",
-			prompt:
-				root
-					.querySelector<HTMLTextAreaElement>("[data-role='edit-prompt']")
-					?.value.trim() || "",
-			trigger: readTriggerValue(root, "edit-trigger"),
-			schedule: {
-				time:
-					root.querySelector<HTMLSelectElement>("[data-role='edit-time']")
-						?.value || "08:00",
-				weekdays,
-				day_of_month: Number(
-					root.querySelector<HTMLSelectElement>("[data-role='edit-day']")
-						?.value || "1",
-				),
-				last_day_of_month: Boolean(
-					root.querySelector<HTMLInputElement>("[data-role='edit-last-day']")
-						?.checked,
-				),
-			},
-			inputs: {
-				types: inputTypes,
-				text_placeholder:
-					root
-						.querySelector<HTMLInputElement>("[data-role='edit-placeholder']")
-						?.value.trim() || "",
-			},
-			execution_mode:
-				root.querySelector<HTMLSelectElement>("[data-role='edit-mode']")
-					?.value || "review",
-			delivery: {
-				notify: Boolean(
-					root.querySelector<HTMLInputElement>(
-						"[data-role='edit-delivery-notify']",
-					)?.checked,
-				),
-				email_self: Boolean(
-					root.querySelector<HTMLInputElement>(
-						"[data-role='edit-delivery-email']",
-					)?.checked,
-				),
-				skip_if_empty: Boolean(
-					root.querySelector<HTMLInputElement>(
-						"[data-role='edit-delivery-skip']",
-					)?.checked,
-				),
-			},
-		};
+		return collectAutomationPayload(root, "edit-");
 	}
 
 	async _saveEdit() {

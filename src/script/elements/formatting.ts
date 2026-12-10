@@ -1,5 +1,5 @@
 import { STYLES } from "../generated/styles.mjs";
-import { createIcon, iconDefinition, setIcon } from "../shared/icons.ts";
+import { iconDefinition, setIcon } from "../shared/icons.ts";
 
 const ROUTES: Partial<Record<string, string>> = {
 	task: "pages",
@@ -107,16 +107,6 @@ const email = (email: string) => {
 	return emailElement;
 };
 
-const icon = (data: { icon?: string | null; kind?: string | null }) => {
-	if (data.icon || data.kind) {
-		const iconElement = document.createElement("span");
-		iconElement.dataset.kind = data.kind || "default";
-		setIcon(iconElement, data.icon || data.kind, "text-kind-default");
-		return iconElement;
-	}
-	return null;
-};
-
 /**
  * Keep a decorative leading icon on the first line without reserving an
  * icon-sized column for every wrapped line of its label.
@@ -203,28 +193,13 @@ const text = (data: { kind?: string; text?: string | null }) => {
 	return textElement;
 };
 
-const working = (button: HTMLElement, newText: string) => {
-	const iconWrapper = document.createElement("span");
-	iconWrapper.dataset.role = "icon";
-	iconWrapper.dataset.visible = "true";
-	iconWrapper.appendChild(createIcon("spinner"));
-
-	const textElement = document.createElement("span");
-	textElement.dataset.role = "text";
-	textElement.textContent = newText;
-
-	button.replaceChildren(iconWrapper, textElement);
-};
-
 export const formatting = {
 	date,
 	time,
 	tel,
 	url,
 	email,
-	icon,
 	iconLabel,
 	name,
 	text,
-	working,
 };

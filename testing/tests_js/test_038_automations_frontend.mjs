@@ -612,3 +612,162 @@ test("test_automation_pollers_abort_and_discard_stale_responses_on_retrigger_and
 	assert.deepEqual(bannerCalls, []);
 	assert.equal(timers.size, 0);
 });
+
+test("test_automation_form_helpers_support_both_warning_shapes_and_optional_extra_inputs", async (t) => {
+	createBrowser(t, {
+		html: `
+			<div id="edit-form">
+				<input data-role="edit-name" />
+				<textarea data-role="edit-prompt"></textarea>
+				<input type="radio" name="edit-trigger" data-role="edit-trigger" value="manual" checked />
+				<input type="radio" name="edit-trigger" data-role="edit-trigger" value="weekly" />
+				<input type="radio" name="edit-trigger" data-role="edit-trigger" value="monthly" />
+				<div data-role="edit-schedule-fields"></div>
+				<div data-role="edit-weekly-fields">
+					<input type="checkbox" data-role="edit-weekday" value="1" />
+					<input type="checkbox" data-role="edit-weekday" value="5" />
+				</div>
+				<div data-role="edit-monthly-fields">
+					<div data-role="edit-monthly-day-wrap">
+						<select data-role="edit-day"><option value="1">1</option><option value="15">15</option></select>
+					</div>
+					<input type="checkbox" data-role="edit-last-day" />
+				</div>
+				<select data-role="edit-time"><option value="08:00">8:00 AM</option></select>
+				<select data-role="edit-mode"><option value="review">Review</option><option value="execute">Auto</option></select>
+				<div data-role="edit-input-fields">
+					<input type="checkbox" data-role="edit-input-location" />
+					<div data-role="edit-location-note"></div>
+					<input type="checkbox" data-role="edit-input-voice" />
+					<input type="checkbox" data-role="edit-input-text" />
+					<input data-role="edit-placeholder" />
+				</div>
+				<input type="checkbox" data-role="edit-delivery-notify" />
+				<input type="checkbox" data-role="edit-delivery-email" />
+				<input type="checkbox" data-role="edit-delivery-skip" />
+				<ul data-role="detail-revise-warnings" hidden></ul>
+			</div>
+			<div id="create-form">
+				<input data-role="automation-field-name" />
+				<textarea data-role="automation-field-prompt"></textarea>
+				<input type="radio" name="c-trigger" data-role="automation-field-trigger" value="manual" checked />
+				<input type="radio" name="c-trigger" data-role="automation-field-trigger" value="monthly" />
+				<div data-role="automation-field-schedule-fields"></div>
+				<div data-role="automation-field-weekly-fields"></div>
+				<div data-role="automation-field-monthly-fields">
+					<div data-role="automation-field-monthly-day-wrap">
+						<select data-role="automation-field-day"><option value="1">1</option></select>
+					</div>
+					<input type="checkbox" data-role="automation-field-last-day" />
+				</div>
+				<select data-role="automation-field-time"><option value="08:00">8:00 AM</option></select>
+				<select data-role="automation-field-mode"><option value="review">Review</option></select>
+				<div data-role="automation-field-input-fields">
+					<input type="checkbox" data-role="automation-field-input-location" />
+					<div data-role="automation-field-location-note"></div>
+					<input type="checkbox" data-role="automation-field-input-voice" />
+					<input type="checkbox" data-role="automation-field-input-text" />
+					<input data-role="automation-field-placeholder" />
+				</div>
+				<input type="checkbox" data-role="automation-field-delivery-notify" />
+				<input type="checkbox" data-role="automation-field-delivery-email" />
+				<input type="checkbox" data-role="automation-field-delivery-skip" />
+				<div data-role="automation-unsupported" hidden>
+					<ul data-role="automation-unsupported-list"></ul>
+				</div>
+			</div>
+		`,
+	});
+
+	const { applyAutomationDraft, collectAutomationPayload } = await import(
+		"../../src/script/shared/automationForm.ts"
+	);
+
+	// 1. Detail edit shape: single warning list toggle, no keep_voice_file key.
+	const editRoot = document.getElementById("edit-form");
+	applyAutomationDraft(
+		editRoot,
+		"edit-",
+		{
+			name: "Weekly Review",
+			prompt: "Summarize updates",
+			trigger: "weekly",
+			schedule: { time: "09:30", weekdays: [1, 5], day_of_month: 15 },
+			inputs: { types: ["text"], text_placeholder: "Notes" },
+			execution_mode: "execute",
+			delivery: { notify: false, email_self: true, skip_if_empty: true },
+			unsupported_requests: ["Slack integration"],
+		},
+		{ listRole: "detail-revise-warnings" },
+	);
+	assert.equal(
+		editRoot.querySelector("[data-role='edit-weekly-fields']").hidden,
+		false,
+	);
+	assert.equal(
+		editRoot.querySelector("[data-role='edit-input-fields']").hidden,
+		true,
+	);
+	const editWarnings = editRoot.querySelector(
+		"[data-role='detail-revise-warnings']",
+	);
+	assert.equal(editWarnings.hidden, false);
+	assert.equal(editWarnings.querySelectorAll("li").length, 1);
+
+	const editPayload = collectAutomationPayload(editRoot, "edit-");
+	assert.equal("keep_voice_file" in editPayload.inputs, false);
+	assert.deepEqual(editPayload.schedule.weekdays, [1, 5]);
+	assert.equal(editPayload.schedule.time, "09:30");
+	assert.equal(editPayload.execution_mode, "execute");
+	assert.deepEqual(editPayload.delivery, {
+		notify: false,
+		email_self: true,
+		skip_if_empty: true,
+	});
+
+	// 2. Create shape: wrapper + list warning toggle and extraInputs keep_voice_file.
+	const createRoot = document.getElementById("create-form");
+	applyAutomationDraft(
+		createRoot,
+		"automation-field-",
+		{
+			name: "Field Voice Log",
+			prompt: "Log observations",
+			trigger: "manual",
+			schedule: { last_day_of_month: true },
+			inputs: {
+				types: ["voice", "location"],
+				text_placeholder: "",
+				keep_voice_file: true,
+			},
+			execution_mode: "review",
+			delivery: { notify: true },
+			unsupported_requests: ["SMS alerts"],
+		},
+		{
+			wrapRole: "automation-unsupported",
+			listRole: "automation-unsupported-list",
+		},
+	);
+	assert.equal(
+		createRoot.querySelector("[data-role='automation-unsupported']").hidden,
+		false,
+	);
+	assert.equal(
+		createRoot.querySelectorAll("[data-role='automation-unsupported-list'] li")
+			.length,
+		1,
+	);
+	assert.equal(
+		createRoot.querySelector("[data-role='automation-field-location-note']")
+			.hidden,
+		false,
+	);
+	const createPayload = collectAutomationPayload(
+		createRoot,
+		"automation-field-",
+		{ keep_voice_file: true },
+	);
+	assert.equal(createPayload.inputs.keep_voice_file, true);
+	assert.deepEqual(createPayload.inputs.types, ["location", "voice"]);
+});

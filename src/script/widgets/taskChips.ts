@@ -10,6 +10,7 @@ import { withTransition } from "../shared/transitions.ts";
 import type { RequestResult } from "../types/api";
 import type Core from "../views/base/core.ts";
 import type { Task } from "../views/base/task.ts";
+import { startInlineRename } from "./inlineRename.ts";
 
 export type TaskChipField =
 	| "project"
@@ -818,91 +819,36 @@ export class TaskChipController {
 
 	startRename(taskRow: HTMLLIElement) {
 		if (taskRow.dataset.canEditChips !== "true") return;
-		const anchor = taskRow.querySelector<HTMLElement>("[data-menu-anchor]");
-		const titleSpan = anchor?.querySelector<HTMLElement>("[data-role='title']");
-		if (!anchor || !titleSpan) return;
-		if (anchor.querySelector("[data-role='rename-form']")) return;
+		startInlineRename({
+			anchor: taskRow.querySelector<HTMLElement>("[data-menu-anchor]"),
+			ariaLabel: "Task name",
+			originalName: taskRow.dataset.name || undefined,
+			formClass: STYLES.task.rename.form,
+			inputClass: STYLES.task.rename.input,
+			stopPropagation: true,
+			onSave: async (nextName) => {
+				const route = taskRow.dataset.route;
+				const task = this.view.getComponent(taskRow) as Task | null;
+				if (!route || !task) return;
+				const data = new FormData();
+				data.append("active", "TaskChip");
+				data.append("chip_field", "name");
+				data.append("name", nextName);
 
-		const originalName =
-			taskRow.dataset.name || titleSpan.textContent?.trim() || "";
-		const menuWrap = anchor.querySelector<HTMLElement>("[lp-menu='title']");
-		titleSpan.hidden = true;
-		if (menuWrap) menuWrap.hidden = true;
-
-		const form = document.createElement("form");
-		form.dataset.role = "rename-form";
-		form.className = STYLES.task.rename.form;
-
-		const input = document.createElement("input");
-		input.type = "text";
-		input.name = "name";
-		input.autocomplete = "off";
-		input.setAttribute("data-1p-ignore", "");
-		input.value = originalName;
-		input.setAttribute("aria-label", "Task name");
-		input.className = STYLES.task.rename.input;
-		form.appendChild(input);
-
-		anchor.appendChild(form);
-		input.focus({ preventScroll: true });
-		input.select();
-
-		let finished = false;
-		const restore = () => {
-			form.remove();
-			titleSpan.hidden = false;
-			if (menuWrap) menuWrap.hidden = false;
-		};
-
-		const commit = async () => {
-			if (finished) return;
-			finished = true;
-			const nextName = input.value.trim();
-			if (!nextName || nextName === originalName) {
-				restore();
-				return;
-			}
-			const route = taskRow.dataset.route;
-			const task = this.view.getComponent(taskRow) as Task | null;
-			if (!route || !task) {
-				restore();
-				return;
-			}
-			input.disabled = true;
-			const data = new FormData();
-			data.append("active", "TaskChip");
-			data.append("chip_field", "name");
-			data.append("name", nextName);
-
-			const response = await request.put<RequestResult>(route, data);
-			if (!response?.ok) {
-				finished = false;
-				input.disabled = false;
-				const error = taskRow.querySelector<HTMLElement>("[data-role='error']");
-				if (error) {
-					error.textContent = response?.error || "Could not rename task.";
-					error.dataset.visible = "true";
+				const response = await request.put<RequestResult>(route, data);
+				if (!response?.ok) {
+					const error = taskRow.querySelector<HTMLElement>(
+						"[data-role='error']",
+					);
+					if (error) {
+						error.textContent = response?.error || "Could not rename task.";
+						error.dataset.visible = "true";
+					}
+					return "keep-open";
 				}
-				input.focus({ preventScroll: true });
-				return;
-			}
-			await applyTaskChipUpdate(task, response, { chipField: "name" });
-		};
-
-		form.addEventListener("submit", (e) => {
-			e.preventDefault();
-			e.stopPropagation();
-			void commit();
-		});
-		input.addEventListener("keydown", (e) => {
-			if (e.key !== "Escape") return;
-			e.preventDefault();
-			e.stopPropagation();
-			finished = true;
-			restore();
-		});
-		input.addEventListener("blur", () => {
-			void commit();
+				await applyTaskChipUpdate(task, response, { chipField: "name" });
+				return "replaced";
+			},
 		});
 	}
 

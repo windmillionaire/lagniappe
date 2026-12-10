@@ -2,14 +2,13 @@ import { getMarkRange, type Range } from "@tiptap/core";
 import { FormController } from "../../../forms/controller.ts";
 import { STYLES } from "../../../generated/styles.mjs";
 import { ENDPOINTS } from "../../../shared/endpoints.ts";
-import { request } from "../../../shared/request.ts";
 import { buttons } from "../../buttons.ts";
 import {
-	type ComboboxQueryResponse,
 	type RemoteInputEvent,
 	RemoteQueryCombobox,
 } from "../../combobox/remote.ts";
 import { Results } from "../../combobox/results.ts";
+import { querySearchBar } from "../../combobox/search.ts";
 import { primitives } from "../../primitives.ts";
 import { normalizeLinkAttributes } from "../extensions/linkAttributes.ts";
 import type { Toolbar } from "../toolbar.ts";
@@ -60,23 +59,7 @@ class LinkSearchBox extends RemoteQueryCombobox {
 	}
 
 	_search(query: string) {
-		const params = new URLSearchParams();
-		params.set("q", query);
-		return this.runQuery(
-			query,
-			(token) =>
-				request.get<ComboboxQueryResponse>(this.endpoints.bar, params, {
-					signal: token.signal,
-				}),
-			(response) => {
-				if (response?.ok) {
-					this.updatePanel(response.results || null);
-				} else {
-					this.clearQueryResults();
-				}
-				return this.showPanel();
-			},
-		);
+		return querySearchBar(this, query);
 	}
 
 	selectOption(option: HTMLElement) {

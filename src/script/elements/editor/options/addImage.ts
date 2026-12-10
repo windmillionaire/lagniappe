@@ -1,21 +1,12 @@
 import { Modal } from "../../../shared/modal.ts";
 import { request } from "../../../shared/request.ts";
 import { withTransition } from "../../../shared/transitions.ts";
+import { newOperationId } from "../../../shared/utilities.ts";
 import { BaseUpload } from "../../base/baseUpload.ts";
 import { buttons } from "../../buttons.ts";
 import { UploadMenu, uploadElement } from "../../upload.ts";
 import type { DocumentAIStartResponse } from "../aiStatus.ts";
 import type { Toolbar } from "../toolbar.ts";
-
-function newOperationId(): string {
-	if (
-		typeof crypto !== "undefined" &&
-		typeof crypto.randomUUID === "function"
-	) {
-		return crypto.randomUUID().replace(/-/g, "");
-	}
-	return `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
-}
 
 const IMAGE_DROPZONE_TEXT =
 	"Drop image here, click to upload, or tap to choose camera/files<br>All images will be sized down to 1280x720";

@@ -52,29 +52,6 @@ interface UploadMenuHost {
 	processPaste(): unknown;
 }
 
-const visibility = () => {
-	const group = document.createElement("fieldset");
-	group.className = "flex flex-row items-center gap-4";
-	group.name = "visibility";
-
-	const options = [
-		{ text: "Public", value: "public", checked: false },
-		{ text: "Private", value: "private", checked: false },
-	];
-
-	options.forEach((option) => {
-		group.appendChild(
-			primitives.radio({
-				...option,
-				name: "visibility",
-				required: true,
-			}),
-		);
-	});
-
-	return group;
-};
-
 const hiddenFileInput = (widget: FileInputSettings) => {
 	const hiddenInput = document.createElement("input");
 	hiddenInput.name = `${widget.inputName}`;
@@ -102,25 +79,6 @@ const mimeType = () => {
 			mimeTypeInput.value = "";
 		},
 	};
-};
-
-const access = () => {
-	const accessGroup = document.createElement("div");
-	accessGroup.className = `${STYLES.upload.options} hidden`;
-	accessGroup.dataset.role = "access";
-
-	const accessHeader = accessGroup.appendChild(document.createElement("h3"));
-	accessHeader.className = `${STYLES.upload.header} -mb-2`;
-	accessHeader.textContent = "Access";
-
-	const accessText = accessGroup.appendChild(document.createElement("p"));
-	accessText.innerHTML =
-		"Public files can be viewed by anyone on the web with the address.<br />" +
-		"Private files can only be viewed by logged-in users with permission to view this page.";
-	accessText.className = "sm:text-sm text-base-dark";
-
-	accessGroup.appendChild(visibility());
-	return accessGroup;
 };
 
 const processing = ({ aiCreate = true }: ProcessingSettings = {}) => {
@@ -539,7 +497,6 @@ export const uploadElement = {
 	contextDescription,
 	hiddenFileInput,
 	mimeType,
-	access,
 	processing,
 	menuButton,
 	contextUpload,

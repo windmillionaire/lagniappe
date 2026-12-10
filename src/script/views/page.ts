@@ -1,7 +1,7 @@
-import { STYLES } from "../generated/styles.mjs";
 import { Disposables } from "../shared/disposables.ts";
 import { setIcon } from "../shared/icons.ts";
 import { withTransition } from "../shared/transitions.ts";
+import { startInlineRename } from "../widgets/inlineRename.ts";
 import type { PagePhoto } from "../widgets/pagePhoto.ts";
 import type { SubcomponentEvent } from "./base/component.ts";
 import Entity, {
@@ -486,53 +486,12 @@ export default class Page extends Entity {
 
 	startRename() {
 		if (this.elt.dataset.canRename !== "true") return;
-		const anchor = this.elt.querySelector<HTMLElement>(
-			"[data-nav='view'] [data-menu-anchor]",
-		);
-		const titleSpan = anchor?.querySelector<HTMLElement>("[data-role='title']");
-		if (!anchor || !titleSpan) return;
-		if (anchor.querySelector("[data-role='rename-form']")) return;
-
-		const originalName = titleSpan.textContent?.trim() || "";
-		const menuWrap = anchor.querySelector<HTMLElement>("[lp-menu='title']");
-		titleSpan.hidden = true;
-		if (menuWrap) menuWrap.hidden = true;
-
-		const form = document.createElement("form");
-		form.dataset.role = "rename-form";
-		form.className = STYLES.page.rename.form;
-
-		const input = document.createElement("input");
-		input.type = "text";
-		input.name = "name";
-		input.autocomplete = "off";
-		input.setAttribute("data-1p-ignore", "");
-		input.value = originalName;
-		input.setAttribute("aria-label", "Page name");
-		input.className = STYLES.page.rename.input;
-		form.appendChild(input);
-
-		anchor.appendChild(form);
-		input.focus({ preventScroll: true });
-		input.select();
-
-		let finished = false;
-		const restore = () => {
-			form.remove();
-			titleSpan.hidden = false;
-			if (menuWrap) menuWrap.hidden = false;
-		};
-
-		const commit = async () => {
-			if (finished) return;
-			finished = true;
-			const nextName = input.value.trim();
-			if (!nextName || nextName === originalName) {
-				restore();
-				return;
-			}
-			input.disabled = true;
-			try {
+		startInlineRename({
+			anchor: this.elt.querySelector<HTMLElement>(
+				"[data-nav='view'] [data-menu-anchor]",
+			),
+			ariaLabel: "Page name",
+			onSave: async (nextName) => {
 				const { request } = await import("../shared/index.ts");
 				const response = await request.patch(`/pages/${this.key}/patch`, {
 					schema_id: "name",
@@ -541,24 +500,7 @@ export default class Page extends Entity {
 				if (this.successfulResponse(response)) {
 					this._syncPageMetadata({ name: nextName });
 				}
-			} finally {
-				restore();
-			}
-		};
-
-		form.addEventListener("submit", (e) => {
-			e.preventDefault();
-			void commit();
-		});
-		input.addEventListener("blur", () => {
-			void commit();
-		});
-		input.addEventListener("keydown", (e) => {
-			if (e.key === "Escape") {
-				e.preventDefault();
-				finished = true;
-				restore();
-			}
+			},
 		});
 	}
 

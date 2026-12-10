@@ -4,6 +4,7 @@ import { createIcon, setIcon } from "../shared/icons.ts";
 import { request } from "../shared/request.ts";
 import { withTransition } from "../shared/transitions.ts";
 import type { DeferredOperationStatus } from "../types/api.d.ts";
+import { startInlineRename } from "../widgets/inlineRename.ts";
 import type { SubcomponentEvent } from "./base/component.ts";
 import Entity from "./base/entity.ts";
 import type { ViewRoot } from "./base/shell.ts";
@@ -246,55 +247,16 @@ export default class Report extends Entity {
 
 	startRename() {
 		if (this.elt.dataset.canRename !== "true") return;
-		const anchor = this.elt.querySelector<HTMLElement>(
-			"[data-nav='view'] [data-menu-anchor]",
-		);
-		const titleSpan = anchor?.querySelector<HTMLElement>("[data-role='title']");
-		if (!anchor || !titleSpan) return;
-		if (anchor.querySelector("[data-role='rename-form']")) return;
-
-		const originalName = titleSpan.textContent?.trim() || "";
-		const menuWrap = anchor.querySelector<HTMLElement>("[lp-menu='title']");
-		titleSpan.hidden = true;
-		if (menuWrap) menuWrap.hidden = true;
-
-		const form = document.createElement("form");
-		form.dataset.role = "rename-form";
-		form.className = STYLES.page.rename.form;
-
-		const input = document.createElement("input");
-		input.type = "text";
-		input.name = "name";
-		input.autocomplete = "off";
-		input.setAttribute("data-1p-ignore", "");
-		input.maxLength = 120;
-		input.value = originalName;
-		input.setAttribute("aria-label", "Plan name");
-		input.className = STYLES.page.rename.input;
-		form.appendChild(input);
-
-		anchor.appendChild(form);
-		input.focus({ preventScroll: true });
-		input.select();
-
-		let finished = false;
-		const restore = () => {
-			form.remove();
-			titleSpan.hidden = false;
-			if (menuWrap) menuWrap.hidden = false;
-		};
-
-		const commit = async () => {
-			if (finished) return;
-			finished = true;
-			const nextName = input.value.replace(/\s+/g, " ").trim();
-			const route = this.elt.dataset.renameRoute;
-			if (!nextName || nextName === originalName || !route) {
-				restore();
-				return;
-			}
-			input.disabled = true;
-			try {
+		startInlineRename({
+			anchor: this.elt.querySelector<HTMLElement>(
+				"[data-nav='view'] [data-menu-anchor]",
+			),
+			ariaLabel: "Plan name",
+			maxLength: 120,
+			normalize: (value) => value.replace(/\s+/g, " ").trim(),
+			onSave: async (nextName, { titleSpan }) => {
+				const route = this.elt.dataset.renameRoute;
+				if (!route) return;
 				const response = await request.post<{
 					name?: string;
 					fingerprint?: string;
@@ -313,24 +275,7 @@ export default class Report extends Entity {
 						window.location.reload();
 					}
 				}
-			} finally {
-				restore();
-			}
-		};
-
-		form.addEventListener("submit", (event) => {
-			event.preventDefault();
-			void commit();
-		});
-		input.addEventListener("blur", () => {
-			void commit();
-		});
-		input.addEventListener("keydown", (event) => {
-			if (event.key === "Escape") {
-				event.preventDefault();
-				finished = true;
-				restore();
-			}
+			},
 		});
 	}
 

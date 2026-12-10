@@ -2390,3 +2390,102 @@ test("test_render_service_worker_minifies_when_enabled", async () => {
 	// Verify the minified worker parses cleanly in strict JS.
 	new Function(minified);
 });
+
+test("test_304_invalidation_reload_network_error_does_not_return_stale_cache", async () => {
+	for (const headers of [
+		{ "X-Lagniappe-Invalidate-Cache": "true" },
+		{ "Cache-Control": "private, no-store" },
+	]) {
+		const { context, fetchCalls, responseCache } = createServiceWorkerContext();
+		context.fetch = async (request) => {
+			fetchCalls.push(request);
+			if (request.headers.get("If-None-Match") === '"cached-etag"') {
+				return new Response(null, { status: 304, headers });
+			}
+			throw new Error("reload network failure");
+		};
+
+		const request = new Request("https://example.test/pages/example/tasks", {
+			credentials: "include",
+			headers: { "X-Lagniappe-Request": "true" },
+		});
+		responseCache.entries.set(
+			request.url,
+			new Response("stale pre-invalidation content", {
+				headers: { ETag: '"cached-etag"' },
+			}),
+		);
+
+		const waitUntil = [];
+		const response = await context.handleCacheable(
+			{
+				request,
+				waitUntil: (promise) => waitUntil.push(Promise.resolve(promise)),
+			},
+			"/pages/example/tasks",
+		);
+		await Promise.all(waitUntil);
+
+		assert.ok(response instanceof Response);
+		assert.equal(response.status, 503);
+		const body = await response.json();
+		assert.equal(body.ok, false);
+		assert.equal(body.error, "You are offline");
+		assert.equal(responseCache.entries.has(request.url), false);
+		assert.equal(fetchCalls.length, 2);
+	}
+});
+
+test("test_304_invalidation_reload_upstream_503_does_not_return_stale_cache", async () => {
+	const { clientMessages, context, fetchCalls, responseCache } =
+		createServiceWorkerContext();
+	context.fetch = async (request) => {
+		fetchCalls.push(request);
+		if (request.headers.get("If-None-Match") === '"cached-etag"') {
+			return new Response(null, {
+				status: 304,
+				headers: { "X-Lagniappe-Invalidate-Cache": "true" },
+			});
+		}
+		return new Response("<html>upstream failure</html>", {
+			status: 503,
+			headers: {
+				"Content-Type": "text/html",
+				Server: "Google Frontend",
+			},
+		});
+	};
+
+	const request = new Request("https://example.test/pages/example/tasks", {
+		credentials: "include",
+		headers: { "X-Lagniappe-Request": "true" },
+	});
+	responseCache.entries.set(
+		request.url,
+		new Response("stale pre-invalidation content", {
+			headers: { ETag: '"cached-etag"' },
+		}),
+	);
+
+	const waitUntil = [];
+	const response = await context.handleCacheable(
+		{
+			request,
+			waitUntil: (promise) => waitUntil.push(Promise.resolve(promise)),
+		},
+		"/pages/example/tasks",
+	);
+	await Promise.all(waitUntil);
+
+	assert.equal(response.status, 503);
+	assert.equal(
+		response.headers.get("X-Lagniappe-Upstream-Unavailable"),
+		"true",
+	);
+	assert.equal(response.headers.get("X-Lagniappe-Stale-Cache"), "false");
+	const body = await response.json();
+	assert.equal(body.stale, false);
+	assert.equal(responseCache.entries.has(request.url), false);
+	assert.equal(clientMessages[0]?.state?.stale, false);
+	assert.equal(fetchCalls.length, 2);
+});

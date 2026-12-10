@@ -275,13 +275,6 @@ export const extractPastedImageFiles = (
 		(candidate) => candidate.file,
 	);
 
-export const extractDroppedImageFiles = (
-	dataTransfer: DataTransfer | null | undefined,
-): File[] =>
-	extractImageTransfer(dataTransfer, { allowRawFiles: true }).candidates.map(
-		(candidate) => candidate.file,
-	);
-
 const resizeImageIfNeeded = async (file: File): Promise<File> => {
 	const normalized = ensureImageFilename(file);
 	// Preserve animated GIFs and vector SVGs without rasterizing them.

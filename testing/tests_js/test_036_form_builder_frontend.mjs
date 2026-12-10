@@ -112,7 +112,6 @@ test("test_builder_save_releases_for_retry_and_only_acknowledges_submitted_state
 		{
 			"../../src/script/forms/renderer.ts": { FormRenderer: class {} },
 			"../../src/script/shared/index.ts": {
-				areEqual: (a, b) => JSON.stringify(a) === JSON.stringify(b),
 				captureError() {},
 				request,
 			},
@@ -933,7 +932,6 @@ test("test_readonly_builder_skips_beforeunload_and_title_rename", async (t) => {
 		{
 			"../../src/script/forms/renderer.ts": { FormRenderer: emptyClass() },
 			"../../src/script/shared/index.ts": {
-				areEqual: () => true,
 				captureError() {},
 				request: {},
 			},

@@ -137,17 +137,6 @@ export class Dropdown extends Combobox<[menu: DropdownMenu]> {
 		}
 	}
 
-	addOption(option: DropdownItem) {
-		this.items.splice(0, 0, option);
-		this._renderOptions();
-	}
-
-	removeOptions(identifiers: readonly (string | undefined)[]) {
-		this.hidePanel();
-		this.items = this.items.filter((item) => !identifiers.includes(item.id));
-		this._renderOptions();
-	}
-
 	updateOptions(options: DropdownItem[] = []) {
 		this.items = Array.isArray(options) ? options : [];
 		this._renderOptions();

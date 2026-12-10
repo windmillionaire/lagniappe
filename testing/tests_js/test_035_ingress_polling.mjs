@@ -20,7 +20,13 @@ const buttons = {
 	},
 };
 
-async function loadImportData({ request = {} } = {}) {
+async function loadImportData({
+	request = {},
+	Modal = class {},
+	captureError = (error) => {
+		throw error;
+	},
+} = {}) {
 	const { ImportData } = await esmock.strict(
 		"../../src/script/widgets/ingress.ts",
 		{
@@ -35,10 +41,8 @@ async function loadImportData({ request = {} } = {}) {
 			},
 			"../../src/script/elements/primitives.ts": { primitives: {} },
 			"../../src/script/shared/index.ts": {
-				captureError(error) {
-					throw error;
-				},
-				Modal: class {},
+				captureError,
+				Modal,
 				request,
 			},
 			"../../src/script/shared/transitions.ts": {
@@ -279,4 +283,117 @@ test("test_ingress_choose_parent_toggles_and_resets_create_model", async (t) => 
 	);
 	assert.equal(createModel.dataset.parentKind, "none");
 	assert.equal(createModel.dataset.visible, "false");
+});
+
+test("test_ingress_delete_imported_retries_after_failure_and_rejection", async (t) => {
+	createBrowser(t);
+	const captured = [];
+	const deleteCalls = [];
+	let pendingResolve = null;
+	let pendingReject = null;
+	let attempt = 0;
+
+	const request = {
+		delete(route) {
+			deleteCalls.push(route);
+			attempt += 1;
+			if (attempt === 1) {
+				return new Promise((resolve) => {
+					pendingResolve = resolve;
+				});
+			}
+			if (attempt === 2) {
+				return new Promise((_resolve, reject) => {
+					pendingReject = reject;
+				});
+			}
+			return Promise.resolve({ ok: true, stage: "UPLOAD" });
+		},
+	};
+
+	let modalRemoved = 0;
+	let modalEl = null;
+	class FakeModal {
+		async load(_route, onLoad) {
+			modalEl = document.createElement("dialog");
+			const closeBtn = document.createElement("button");
+			closeBtn.setAttribute("lp-control", "close");
+			const deleteBtn = document.createElement("button");
+			deleteBtn.dataset.role = "delete-imported";
+			deleteBtn.dataset.route = "/ingress/ingress-key/delete";
+			const spinner = document.createElement("span");
+			spinner.id = "spinner";
+			spinner.dataset.visible = "false";
+			deleteBtn.append(spinner);
+			modalEl.append(closeBtn, deleteBtn);
+			document.body.append(modalEl);
+			this.modal = modalEl;
+			onLoad(modalEl);
+		}
+		async remove() {
+			modalRemoved += 1;
+			this.modal?.remove();
+		}
+	}
+
+	const ImportData = await loadImportData({
+		request,
+		Modal: FakeModal,
+		captureError: (error, _target, context) => {
+			captured.push({ error, context });
+		},
+	});
+	const { target } = ingressTarget("COMPLETE");
+	const stages = [];
+	const widget = new ImportData({
+		endpoints: {
+			deleteImported: (key) => `/ingress/${key}/delete-modal`,
+		},
+		key: "ingress-key",
+		target,
+		view: {},
+	});
+	widget._setStage = (response) => {
+		stages.push(response);
+		return true;
+	};
+
+	const trigger = document.createElement("button");
+	await widget._deleteImported(trigger);
+	const deleteButton = modalEl.querySelector("[data-role='delete-imported']");
+	const spinner = deleteButton.querySelector("#spinner");
+
+	// Attempt 1: !response.ok + duplicate click while in flight is ignored
+	deleteButton.click();
+	deleteButton.dispatchEvent(new MouseEvent("click"));
+	assert.equal(deleteCalls.length, 1);
+	assert.equal(deleteButton.disabled, true);
+	assert.equal(spinner.dataset.visible, "true");
+
+	pendingResolve({ ok: false });
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.equal(deleteButton.disabled, false);
+	assert.equal(spinner.dataset.visible, "false");
+	assert.equal(modalRemoved, 0);
+
+	// Attempt 2: rejected promise recovers button and spinner instead of sticking
+	deleteButton.click();
+	assert.equal(deleteCalls.length, 2);
+	assert.equal(deleteButton.disabled, true);
+	assert.equal(spinner.dataset.visible, "true");
+
+	pendingReject(new Error("network failure"));
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.equal(captured.length, 1);
+	assert.equal(captured[0].context.context, "ingress-delete-imported");
+	assert.equal(deleteButton.disabled, false);
+	assert.equal(spinner.dataset.visible, "false");
+	assert.equal(modalRemoved, 0);
+
+	// Attempt 3: retry succeeds, closes modal, and updates stage
+	deleteButton.click();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.equal(deleteCalls.length, 3);
+	assert.equal(modalRemoved, 1);
+	assert.deepEqual(stages, [{ ok: true, stage: "UPLOAD" }]);
 });
