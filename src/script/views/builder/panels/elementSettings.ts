@@ -97,17 +97,7 @@ const _condition = (condition: FieldCondition, index: number) => {
 	return elt;
 };
 
-const _option = (option: FieldOption, index: number, length: number) => {
-	const wrapper = document.createElement("li");
-	wrapper.className = STYLES.builder.settings.item;
-	wrapper.dataset.index = String(index);
-
-	const name = wrapper.appendChild(document.createElement("button"));
-	name.type = "button";
-	name.textContent = option.label;
-	name.className = STYLES.builder.settings.open;
-	name.dataset.role = "open";
-
+const _reorderToggles = (index: number, length: number) => {
 	const toggles = document.createElement("div");
 	toggles.className = `flex shrink-0 flex-row items-center gap-1`;
 	if (length > 1) {
@@ -121,8 +111,21 @@ const _option = (option: FieldOption, index: number, length: number) => {
 	toggles.appendChild(
 		_toggle("trash.inactive", "remove", "delete", false, "Remove item"),
 	);
+	return toggles;
+};
 
-	wrapper.append(name, toggles);
+const _option = (option: FieldOption, index: number, length: number) => {
+	const wrapper = document.createElement("li");
+	wrapper.className = STYLES.builder.settings.item;
+	wrapper.dataset.index = String(index);
+
+	const name = document.createElement("button");
+	name.type = "button";
+	name.textContent = option.label;
+	name.className = STYLES.builder.settings.open;
+	name.dataset.role = "open";
+
+	wrapper.append(name, _reorderToggles(index, length));
 
 	return wrapper;
 };
@@ -144,23 +147,76 @@ const _column = (column: FormFieldSchema, index: number, length: number) => {
 	});
 	(name as HTMLButtonElement).type = "button";
 
-	const toggles = document.createElement("div");
-	toggles.className = `flex shrink-0 flex-row items-center gap-1`;
-	if (length > 1) {
-		toggles.appendChild(
-			_toggle("down", "moveDown", "form", index === length - 1, "Move down"),
-		);
-		toggles.appendChild(
-			_toggle("up", "moveUp", "form", index === 0, "Move up"),
-		);
-	}
-	toggles.appendChild(
-		_toggle("trash.inactive", "remove", "delete", false, "Remove item"),
-	);
-
-	wrapper.append(name, toggles);
+	wrapper.append(name, _reorderToggles(index, length));
 	return wrapper;
 };
+
+const _listSection = <T>(
+	setting: string,
+	heading: string,
+	addLabel: string,
+	items: T[] | null | undefined,
+	renderItem: (item: T, index: number, length: number) => HTMLElement,
+) => {
+	const title = document.createElement("div");
+	title.className = STYLES.builder.settings.title;
+	const label = primitives.label({
+		label: heading,
+		tag: "h3",
+	});
+	const toggle = _toggle("add", "add", "form", false, addLabel);
+	title.append(label, toggle);
+
+	if (items) {
+		const list = document.createElement("ul");
+		list.className = `flex flex-col gap-1`;
+		const length = items.length;
+		items.forEach((item, index) => {
+			list.appendChild(renderItem(item, index, length));
+		});
+		return _section(setting, [title, list]);
+	}
+	return _section(setting, [title]);
+};
+
+const _radioSection = (
+	name: string,
+	heading: string,
+	kind: string,
+	choices: readonly { readonly type: string; readonly name: string }[],
+	selected: string | undefined,
+) => {
+	const fieldset = document.createElement("fieldset");
+	fieldset.className = STYLES.radio.fieldset.column;
+	fieldset.dataset.kind = kind;
+
+	const legend = fieldset.appendChild(document.createElement("legend"));
+	legend.textContent = heading;
+	legend.className = `${STYLES.label.sectionHeading}`;
+
+	choices.forEach((choice) => {
+		fieldset.appendChild(
+			primitives.radio({
+				icon: choice.type,
+				label: choice.name,
+				name,
+				value: choice.type,
+				checked: choice.type === selected,
+			}),
+		);
+	});
+
+	return _section(name, [fieldset]);
+};
+
+const _checkboxSection = (name: string, label: string, checked: boolean) =>
+	_section(name, [
+		primitives.checkbox({
+			label,
+			name,
+			checked,
+		}),
+	]);
 
 const title = (schema: FormFieldSchema) => {
 	const title = primitives.input({
@@ -180,77 +236,26 @@ const placeholder = (schema: FormFieldSchema) => {
 	return _section("placeholder", [placeholder]);
 };
 
-const visibility = (schema: FormFieldSchema) => {
-	const title = document.createElement("div");
-	title.className = STYLES.builder.settings.title;
-	const label = primitives.label({
-		label: "Visibility",
-		tag: "h3",
-	});
-	const toggle = _toggle(
-		"add",
-		"add",
-		"form",
-		false,
+const visibility = (schema: FormFieldSchema) =>
+	_listSection(
+		"visibility",
+		"Visibility",
 		"Add visibility condition",
+		schema.visibility,
+		_condition,
 	);
-	title.append(label, toggle);
 
-	if (schema.visibility) {
-		const visibilityList = document.createElement("ul");
-		visibilityList.className = `flex flex-col gap-1`;
-		schema.visibility.forEach((condition, index) => {
-			visibilityList.appendChild(_condition(condition, index));
-		});
-		return _section("visibility", [title, visibilityList]);
-	}
-	return _section("visibility", [title]);
-};
+const status = (schema: FormFieldSchema) =>
+	_listSection(
+		"status",
+		"Status",
+		"Add status message",
+		schema.status,
+		_condition,
+	);
 
-const status = (schema: FormFieldSchema) => {
-	const title = document.createElement("div");
-	title.className = STYLES.builder.settings.title;
-	const label = primitives.label({
-		label: "Status",
-		tag: "h3",
-	});
-	const toggle = _toggle("add", "add", "form", false, "Add status message");
-	title.append(label, toggle);
-
-	if (schema.status) {
-		const statusList = document.createElement("ul");
-		statusList.className = `flex flex-col gap-1`;
-		schema.status.forEach((status, index) => {
-			statusList.appendChild(_condition(status, index));
-		});
-		return _section("status", [title, statusList]);
-	} else {
-		return _section("status", [title]);
-	}
-};
-
-const options = (schema: FormFieldSchema) => {
-	const title = document.createElement("div");
-	title.className = STYLES.builder.settings.title;
-	const label = primitives.label({
-		label: "Options",
-		tag: "h3",
-	});
-	const toggle = _toggle("add", "add", "form", false, "Add option");
-	title.append(label, toggle);
-
-	if (schema.options) {
-		const optionList = document.createElement("ul");
-		optionList.className = `flex flex-col gap-1`;
-		const length = schema.options.length;
-		schema.options.forEach((option, index) => {
-			optionList.appendChild(_option(option, index, length));
-		});
-		return _section("options", [title, optionList]);
-	} else {
-		return _section("options", [title]);
-	}
-};
+const options = (schema: FormFieldSchema) =>
+	_listSection("options", "Options", "Add option", schema.options, _option);
 
 const editor = () => {
 	const title = document.createElement("div");
@@ -264,105 +269,41 @@ const editor = () => {
 	return _section("html", [title]);
 };
 
-const input = (schema: FormFieldSchema) => {
-	const display = _presentation(schema);
-	const fieldset = document.createElement("fieldset");
-	fieldset.className = STYLES.radio.fieldset.column;
-	fieldset.dataset.kind = "base";
+const input = (schema: FormFieldSchema) =>
+	_radioSection(
+		"input",
+		"Input Type",
+		"base",
+		CONFIG.INPUTS,
+		_presentation(schema).input,
+	);
 
-	const legend = fieldset.appendChild(document.createElement("legend"));
-	legend.textContent = "Input Type";
-	legend.className = `${STYLES.label.sectionHeading}`;
+const location = (schema: FormFieldSchema) =>
+	_radioSection(
+		"location",
+		"Link Type",
+		"form",
+		CONFIG.LINKS,
+		_presentation(schema).location,
+	);
 
-	CONFIG.INPUTS.forEach((type) => {
-		fieldset.appendChild(
-			primitives.radio({
-				icon: type.type,
-				label: type.name,
-				name: "input",
-				value: type.type,
-				checked: type.type === display.input,
-			}),
-		);
-	});
+const columns = (schema: FormFieldSchema) =>
+	_listSection(
+		"columns",
+		"Columns",
+		"Add column",
+		schema.columns?.length ? schema.columns : undefined,
+		_column,
+	);
 
-	return _section("input", [fieldset]);
-};
+const required = (schema: FormFieldSchema) =>
+	_checkboxSection("required", "Required", !!schema.required);
 
-const location = (schema: FormFieldSchema) => {
-	const display = _presentation(schema);
-	const fieldset = document.createElement("fieldset");
-	fieldset.className = STYLES.radio.fieldset.column;
-	fieldset.dataset.kind = "form";
+const multiple = (schema: FormFieldSchema) =>
+	_checkboxSection("multiple", "Multiple", !!schema.multiple);
 
-	const legend = fieldset.appendChild(document.createElement("legend"));
-	legend.textContent = "Link Type";
-	legend.className = `${STYLES.label.sectionHeading}`;
-
-	CONFIG.LINKS.forEach((type) => {
-		fieldset.appendChild(
-			primitives.radio({
-				icon: type.type,
-				label: type.name,
-				name: "location",
-				value: type.type,
-				checked: type.type === display.location,
-			}),
-		);
-	});
-
-	return _section("location", [fieldset]);
-};
-
-const columns = (schema: FormFieldSchema) => {
-	const title = document.createElement("div");
-	title.className = STYLES.builder.settings.title;
-	const label = primitives.label({
-		label: "Columns",
-		tag: "h3",
-	});
-	const toggle = _toggle("add", "add", "form", false, "Add column");
-	title.append(label, toggle);
-
-	if (schema.columns?.length) {
-		const columnList = document.createElement("ul");
-		columnList.className = `flex flex-col gap-1`;
-		const length = schema.columns.length;
-		schema.columns.forEach((column, index) => {
-			columnList.appendChild(_column(column, index, length));
-		});
-		return _section("columns", [title, columnList]);
-	} else {
-		return _section("columns", [title]);
-	}
-};
-
-const required = (schema: FormFieldSchema) => {
-	const required = primitives.checkbox({
-		label: "Required",
-		name: "required",
-		checked: !!schema.required,
-	});
-	return _section("required", [required]);
-};
-
-const multiple = (schema: FormFieldSchema) => {
-	const multiple = primitives.checkbox({
-		label: "Multiple",
-		name: "multiple",
-		checked: !!schema.multiple,
-	});
-	return _section("multiple", [multiple]);
-};
-
-const checked = (schema: FormFieldSchema) => {
-	const checked = primitives.checkbox({
-		label: "Default",
-		name: "checked",
-		checked: !!schema.checked,
-	});
-	return _section("checked", [checked]);
-};
+const checked = (schema: FormFieldSchema) =>
+	_checkboxSection("checked", "Default", !!schema.checked);
 
 const deleteButton = () => {
 	const button = document.createElement("button");
@@ -483,6 +424,17 @@ export class ElementSettings {
 		if (this.builder.draft) this.builder.draft.group = null;
 	}
 
+	_commitSchemaListMutation() {
+		this.builder.updateSchema();
+		withTransition(() => {
+			const selected = this.builder.selectedElement;
+			if (!selected) return;
+			this.builder.model.updateItem();
+			selected.settings = this.create(selected.schema);
+			this.updateItem();
+		});
+	}
+
 	_removeSchemaListItem(
 		schema:
 			| FieldCondition[]
@@ -494,14 +446,7 @@ export class ElementSettings {
 	) {
 		if (!schema) return;
 		schema.splice(index, 1);
-		this.builder.updateSchema();
-		withTransition(() => {
-			const selected = this.builder.selectedElement;
-			if (!selected) return;
-			this.builder.model.updateItem();
-			selected.settings = this.create(selected.schema);
-			this.updateItem();
-		});
+		this._commitSchemaListMutation();
 	}
 
 	_moveSchemaListItem(
@@ -518,14 +463,7 @@ export class ElementSettings {
 		const newIndex = direction === "moveUp" ? index - 1 : index + 1;
 		if (newIndex < 0 || newIndex >= arr.length) return;
 		[arr[index], arr[newIndex]] = [arr[newIndex], arr[index]];
-		this.builder.updateSchema();
-		withTransition(() => {
-			const selected = this.builder.selectedElement;
-			if (!selected) return;
-			this.builder.model.updateItem();
-			selected.settings = this.create(selected.schema);
-			this.updateItem();
-		});
+		this._commitSchemaListMutation();
 	}
 
 	_setTitle(element: BuilderElement, value: string) {

@@ -248,8 +248,8 @@ def process_csv(text: str, *, mimetype: str | None = None) -> ParsedCSV:
 
 
 def create_options(values: Sequence[str], column_schema: dict[str, object]) -> list[dict[str, str]]:
-    """Build option objects for a select column, switching to radio for small sets."""
-    if len(values) < 6:
+    """Build option objects for a select column, switching small single-select sets to radio."""
+    if len(values) < 6 and not column_schema.get("multiple"):
         column_schema["type"] = "radio"
         column_schema["id"] = f"{column_schema['type']}-{short_uuid()}"
 

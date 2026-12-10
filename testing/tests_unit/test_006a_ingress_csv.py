@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from lagniappe.core.tools.files.validate import process_csv
+from lagniappe.core.tools.files.validate import create_schema, process_csv
 from lagniappe.core import exceptions
 
 
@@ -253,3 +253,37 @@ def test_string_fallback():
     name_col = next(c for c in result["columns"].values() if c["label"] == "first_name")
     assert name_col["type"] == "string"
     assert name_col["icon"] == "text"
+
+
+def test_create_schema_keeps_small_multi_categorical_columns_as_multi_select():
+    """Multi-categorical columns with 2-5 unique options must stay multi-select, not radio."""
+    csv_text = "\n".join(
+        [
+            "Name,Status,Tags",
+            "Item 1,Open,red;blue",
+            "Item 2,Closed,blue;green",
+            "Item 3,Open,red;green",
+            "Item 4,Pending,red;blue",
+            "Item 5,Closed,blue;green",
+            "Item 6,Open,red;blue",
+            "Item 7,Pending,blue;green",
+            "Item 8,Open,red;green",
+        ]
+    )
+    parsed = process_csv(csv_text)
+    schema, separator = create_schema(parsed["columns"], parsed["rows"], form_type="page")
+
+    assert separator == ";"
+    fields_by_title = {field["title"]: field for field in schema}
+
+    tags_field = fields_by_title["Tags"]
+    assert tags_field["type"] == "select"
+    assert tags_field["multiple"] is True
+    assert str(tags_field["id"]).startswith("select-")
+    assert [opt["label"] for opt in tags_field["options"]] == ["blue", "green", "red"]
+
+    status_field = fields_by_title["Status"]
+    assert status_field["type"] == "radio"
+    assert "multiple" not in status_field
+    assert str(status_field["id"]).startswith("radio-")
+    assert [opt["label"] for opt in status_field["options"]] == ["Closed", "Open", "Pending"]

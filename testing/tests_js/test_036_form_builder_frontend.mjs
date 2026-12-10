@@ -1048,3 +1048,109 @@ test("test_builder_link_location_toggle_rebuilds_canvas_preview_in_both_directio
 	);
 	assert.equal(schemaUpdates, 2);
 });
+
+test("test_builder_element_settings_preserves_radio_kinds_empty_columns_and_list_mutations", async (t) => {
+	createBrowser(t, { html: '<div id="settings-panel"></div>' });
+	const { ElementSettings } = await import(
+		"../../src/script/views/builder/panels/elementSettings.ts"
+	);
+
+	let schemaUpdates = 0;
+	let modelUpdates = 0;
+	const optionSchema = {
+		id: "select-1",
+		type: "select",
+		title: "Priority",
+		options: [
+			{ value: "o1", label: "First" },
+			{ value: "o2", label: "Second" },
+		],
+	};
+	const selectedElement = {
+		id: optionSchema.id,
+		schema: optionSchema,
+		item: document.createElement("div"),
+		settings: [],
+	};
+	const builder = {
+		elements: new Map([[optionSchema.id, selectedElement]]),
+		selectedElement,
+		formSettings: { visible: false },
+		savedField: () => null,
+		model: {
+			updateItem() {
+				modelUpdates += 1;
+			},
+		},
+		updateSchema() {
+			schemaUpdates += 1;
+		},
+	};
+	const settings = new ElementSettings(builder);
+	settings.init();
+	t.after(() => settings.destroy());
+
+	const inputSections = settings.create({
+		id: "input-1",
+		type: "input",
+		input: "email",
+	});
+	const inputFieldset = inputSections
+		.find((section) => section.dataset.setting === "input")
+		?.querySelector("fieldset");
+	assert.equal(inputFieldset?.dataset.kind, "base");
+
+	const linkSections = settings.create({
+		id: "link-1",
+		type: "link",
+		location: "in",
+	});
+	const linkFieldset = linkSections
+		.find((section) => section.dataset.setting === "location")
+		?.querySelector("fieldset");
+	assert.equal(linkFieldset?.dataset.kind, "form");
+
+	const emptyColumnsSection = settings
+		.create({ id: "table-1", type: "table", columns: [] })
+		.find((section) => section.dataset.setting === "columns");
+	assert.equal(
+		emptyColumnsSection?.querySelector("ul"),
+		null,
+		"empty table columns omit the list element",
+	);
+
+	const emptyOptionsSection = settings
+		.create({ id: "select-empty", type: "select", options: [] })
+		.find((section) => section.dataset.setting === "options");
+	assert.ok(
+		emptyOptionsSection?.querySelector("ul"),
+		"empty options array still renders its list container",
+	);
+
+	settings.selectItem();
+	const moveDown = document.querySelector(
+		"#settings-panel [data-setting='options'] [data-index='0'] [data-role='moveDown']",
+	);
+	moveDown.click();
+	await nextTurn();
+	assert.deepEqual(
+		optionSchema.options.map((opt) => opt.label),
+		["Second", "First"],
+		"moveDown reorders schema list items",
+	);
+	assert.equal(schemaUpdates, 1);
+	assert.equal(modelUpdates, 1);
+
+	const removeFirst = document.querySelector(
+		"#settings-panel [data-setting='options'] [data-index='0'] [data-role='remove']",
+	);
+	removeFirst.click();
+	await nextTurn();
+	assert.deepEqual(
+		optionSchema.options.map((opt) => opt.label),
+		["First"],
+		"remove deletes schema list item and rebuilds settings",
+	);
+	assert.equal(schemaUpdates, 2);
+	assert.equal(modelUpdates, 2);
+});

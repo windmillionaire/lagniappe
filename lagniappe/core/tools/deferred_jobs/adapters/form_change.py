@@ -452,13 +452,31 @@ class FormChangeAdapter(DeferredJobAdapter):
 
     def cleanup(self, context: DeferredJobContext, *, terminal: bool) -> None:
         # A failed/expired job does not release ownership of partially converted values.
+        if not terminal:
+            return
         from lagniappe.core.tools.database import deferred_jobs
 
-        form = Entities.fetch_one(required_input(context, "form").key, request=Fetch.root())
-        if form and not form.db.get(contracts.PENDING):
+        raw_form: object = context.input("form")
+        form_reference = (getattr(context.job, "inputs", None) or {}).get("form", {})
+        if not isinstance(form_reference, Mapping):
+            form_reference = {}
+        form_key = (
+            getattr(raw_form, "urlsafe_key", None)
+            or (raw_form.get("id") if isinstance(raw_form, Mapping) else None)
+            or form_reference.get("id")
+        )
+        if not isinstance(form_key, str) or not form_key:
+            return
+        form = Entities.fetch_one(form_key, request=Fetch.root())
+        if form is not None and form.db.get(contracts.PENDING):
+            return
+        if form is not None:
             from lagniappe.core.tools import cache
 
             cache.update(form)
+        operation = getattr(context.job, "urlsafe_key", None)
+        if isinstance(operation, str) and operation:
             deferred_jobs.release_deferred_job_lock(
-                deferred_job_lock_key(form, "form-change"), context.job.urlsafe_key
+                deferred_job_lock_key(form_key, "form-change"),
+                operation,
             )

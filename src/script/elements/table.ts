@@ -243,6 +243,40 @@ export class TableElement extends BaseElement {
 		this._commitRows(rows);
 	}
 
+	async _mountRowForm(
+		label: string,
+		rowIndex?: string,
+		{ scrollIntoView = false } = {},
+	) {
+		const requestId = ++this._formRequestId;
+		const { form, elements } = await this.form(rowIndex);
+		if (this._destroyed || requestId !== this._formRequestId) {
+			this._destroyFormElements(elements);
+			return;
+		}
+		const success = await withTransition(
+			() => {
+				if (
+					this._destroyed ||
+					requestId !== this._formRequestId ||
+					!this._container ||
+					!this._edit
+				) {
+					this._destroyFormElements(elements);
+					return;
+				}
+				this._removeForm();
+				this._container.dataset.visible = "false";
+				this._form = form;
+				this._formElements = elements;
+				this._edit.appendChild(this._form);
+			},
+			{ label },
+		);
+		if (requestId === this._formRequestId) this._formRequestId = 0;
+		if (scrollIntoView && success) this._scrollFormIntoView();
+	}
+
 	async _click(e: MouseEvent) {
 		e.stopPropagation();
 		const target = e.target;
@@ -269,32 +303,7 @@ export class TableElement extends BaseElement {
 
 		if (role === "create") {
 			if (this._form || this._formRequestId > 0) return;
-			const requestId = ++this._formRequestId;
-			const { form, elements } = await this.form();
-			if (this._destroyed || requestId !== this._formRequestId) {
-				this._destroyFormElements(elements);
-				return;
-			}
-			await withTransition(
-				() => {
-					if (
-						this._destroyed ||
-						requestId !== this._formRequestId ||
-						!this._container ||
-						!this._edit
-					) {
-						this._destroyFormElements(elements);
-						return;
-					}
-					this._removeForm();
-					this._container.dataset.visible = "false";
-					this._form = form;
-					this._formElements = elements;
-					this._edit.appendChild(this._form);
-				},
-				{ label: "embedded-form:create" },
-			);
-			if (requestId === this._formRequestId) this._formRequestId = 0;
+			await this._mountRowForm("embedded-form:create");
 		} else if (role === "cancel") {
 			this._formRequestId = 0;
 			withTransition(() => {
@@ -304,33 +313,9 @@ export class TableElement extends BaseElement {
 			const index = this._actionRow(target)?.dataset.index;
 			if (index === undefined) return;
 			this._hideActions();
-			const requestId = ++this._formRequestId;
-			const { form, elements } = await this.form(index);
-			if (this._destroyed || requestId !== this._formRequestId) {
-				this._destroyFormElements(elements);
-				return;
-			}
-			const success = await withTransition(
-				() => {
-					if (
-						this._destroyed ||
-						requestId !== this._formRequestId ||
-						!this._container ||
-						!this._edit
-					) {
-						this._destroyFormElements(elements);
-						return;
-					}
-					this._removeForm();
-					this._container.dataset.visible = "false";
-					this._form = form;
-					this._formElements = elements;
-					this._edit.appendChild(this._form);
-				},
-				{ label: "embedded-form:edit" },
-			);
-			if (requestId === this._formRequestId) this._formRequestId = 0;
-			if (success) this._scrollFormIntoView();
+			await this._mountRowForm("embedded-form:edit", index, {
+				scrollIntoView: true,
+			});
 		} else if (role === "delete") {
 			const index = Number.parseInt(
 				this._actionRow(target)?.dataset.index ?? "",
