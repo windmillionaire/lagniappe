@@ -58,7 +58,6 @@ def test_category_create_scoped_to_one_category(get_admin, get_user):
 def test_category_viewer_opens_readonly_settings(get_admin, get_user):
     owner = get_admin()
     category = Categories.test_category_readonly_settings.get(owner)
-    form = category.definition.form.get(owner)
     description = "Readonly category settings description."
     if category.entity.description != description:
         category.entity.description = description
@@ -90,12 +89,11 @@ def test_category_viewer_opens_readonly_settings(get_admin, get_user):
         for cookie in subject.page.context.cookies()
     }
     forbidden_description = "Forbidden category settings description."
-    response = requests.put(
-        f"{category.url}/update",
-        data={
-            "name": category.entity.name,
-            "description": forbidden_description,
-            "form": form.key,
+    response = requests.patch(
+        f"{category.url}/patch",
+        json={
+            "schema_id": "description",
+            "value": forbidden_description,
         },
         cookies=cookies,
         headers=manual_mutation_headers(

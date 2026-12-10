@@ -712,28 +712,28 @@ def test_managed_mcp_adapter_exercises_the_real_api_boundary(
         )
         assert openapi["openapi"] == "3.1.0"
         expected_methods = {
-            "/api/v1/answer-context": "get",
-            "/api/v1/tools/{tool_name}": "post",
-            "/api/v1": "get",
-            "/api/v1/client-skill.md": "get",
-            "/api/v1/me": "get",
-            "/api/v1/plans": "post",
-            "/api/v1/plans/{plan_id}": "get",
-            "/api/v1/plans/{plan_id}/artifacts": "post",
-            "/api/v1/plans/{plan_id}/contract": "get",
-            "/api/v1/plans/{plan_id}/page-image": "post",
-            "/api/v1/plans/{plan_id}/submit": "post",
-            "/api/v1/plans/{plan_id}/execute": "post",
-            "/api/v1/plans/{plan_id}/tools/{tool_name}": "post",
-            "/api/v1/plans/{plan_id}/uploads": "post",
-            "/api/v1/plans/{plan_id}/uploads/finalize": "post",
-            "/api/v1/plans/{plan_id}/uploads/from-url": "post",
-            "/api/v1/tools": "get",
+            "/api/v1/answer-context": {"get"},
+            "/api/v1/tools/{tool_name}": {"post"},
+            "/api/v1": {"get"},
+            "/api/v1/client-skill.md": {"get"},
+            "/api/v1/me": {"get"},
+            "/api/v1/plans": {"post"},
+            "/api/v1/plans/{plan_id}": {"get"},
+            "/api/v1/plans/{plan_id}/artifacts": {"post", "patch"},
+            "/api/v1/plans/{plan_id}/contract": {"get"},
+            "/api/v1/plans/{plan_id}/page-image": {"post"},
+            "/api/v1/plans/{plan_id}/submit": {"post"},
+            "/api/v1/plans/{plan_id}/execute": {"post"},
+            "/api/v1/plans/{plan_id}/tools/{tool_name}": {"post"},
+            "/api/v1/plans/{plan_id}/uploads": {"post"},
+            "/api/v1/plans/{plan_id}/uploads/finalize": {"post"},
+            "/api/v1/plans/{plan_id}/uploads/from-url": {"post"},
+            "/api/v1/tools": {"get"},
         }
         assert set(openapi["paths"]) == set(expected_methods)
         assert all(
-            set(openapi["paths"][path]) == {method}
-            for path, method in expected_methods.items()
+            set(openapi["paths"][path]) == methods
+            for path, methods in expected_methods.items()
         )
         upload_schema = openapi["components"]["schemas"]["UploadFile"]
         assert upload_schema["additionalProperties"] is False

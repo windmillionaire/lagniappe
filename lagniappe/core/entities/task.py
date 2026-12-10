@@ -250,6 +250,10 @@ class Task(AssetMixin, SubmitterMixin, Entity):
 
     def allowed(self, action: Action, user: FieldUser = None) -> bool:
         user = current_context_user(user)
+        page_prop = self.properties.page
+        if page_prop.key and page_prop.is_set and page_prop.value is None:
+            # Parent page was explicitly queried and confirmed deleted concurrently.
+            return False
         if self.restricted_access(user):
             return False
         if getattr(user, "is_demo_guest", False) and action.value > Action.VIEW.value:

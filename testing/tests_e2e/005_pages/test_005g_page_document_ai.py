@@ -537,7 +537,13 @@ def test_generate_text_live_page_context_with_tasks_and_files(
         if saved_job is not None:
             badge = editor.toolbar.locator("[data-role='document-ai-status']")
             expect(badge).to_contain_text("AI edit applied", timeout=120_000)
-            expect(editor.text_entry).to_contain_text(source_text, timeout=15_000)
+            expect(editor.text_entry).to_have_text(
+                re.compile(
+                    rf"(?:\S.*{re.escape(source_text)}|{re.escape(source_text)}.*\S)",
+                    re.DOTALL,
+                ),
+                timeout=30_000,
+            )
             final_text = editor.get_text()
             report.record("document_after", final_text)
             assert source_text in final_text

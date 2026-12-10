@@ -47,6 +47,7 @@ from lagniappe.core.entities import Entities
 from testing.definitions.form_definitions import FormDefinition
 from testing.definitions.project_definitions import ProjectDefinition
 from testing.resources.form import Form
+from testing.resources.model_task import ModelTask
 
 from testing.definitions import Forms, ModelTasks, SubmissionFields, Tasks
 from testing.elements import FormSelect, Modal, SpinnerButtons
@@ -262,24 +263,48 @@ def test_in_progress_button(get_admin, get_user):
 # @template tasks/index.html::view
 def test_status_filter_loads_task_page_form_permissions(get_admin):
     user = get_admin()
-    model_task = ModelTasks.test_status_filter_model_task.get(user)
-    form = Form(user=user, definition=FormDefinition(
-        name=f"Status page form {uuid4().hex}", form_type="page",
-    )).create()
-    page = Entities.PAGE.create({"name": f"Status page {uuid4().hex}", "form": form.entity})
+    suffix = uuid4().hex[:8]
+    project = Project(
+        user=user,
+        definition=ProjectDefinition(name=f"Status Filter Project {suffix}"),
+    ).create()
+    model_entity = Entities.MODEL_TASK.create(
+        project.entity, {"name": f"Status Filter Model {suffix}"}
+    )
+    model_entity.save()
+    model_task = ModelTask(user=user)
+    model_task.entity = model_entity
+    form = Form(
+        user=user,
+        definition=FormDefinition(
+            name=f"Status page form {suffix}", form_type="page",
+        ),
+    ).create()
+    page = Entities.PAGE.create(
+        {"name": f"Status page {suffix}", "form": form.entity}
+    )
     page.save()
-    task = Entities.TASK.create({"page": page, "name": "Task on a page with a form",
-                                "model": model_task.entity, "project": model_task.project.entity})
+    task = Entities.TASK.create(
+        {
+            "page": page,
+            "name": "Task on a page with a form",
+            "model": model_entity,
+            "project": project.entity,
+        }
+    )
     task.save()
     try:
-        user.go(model_task.project)
+        user.go(project)
         results, _status_href = _click_status_filter(model_task, "In Progress")
         row = results.locator(f"tr[data-key='{task.urlsafe_key}']")
         expect(row).to_be_visible()
         expect(row).to_have_attribute("data-fingerprint", re.compile(r".+"))
         expect(row).to_contain_text(task.name)
     finally:
-        Entities.delete(page, form.entity)
+        for key in (task.key, page.key, model_entity.key, project.key, form.key):
+            saved = Entities.fetch_one(key, request=Fetch.direct())
+            if saved is not None:
+                Entities.delete(saved)
 
 
 # @template projects/model_tasks.html::model_task

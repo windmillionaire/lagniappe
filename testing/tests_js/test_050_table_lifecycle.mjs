@@ -2477,3 +2477,52 @@ test("test_embedded_table_scopes_click_listener_to_target_not_document", async (
 	assert.equal(clickSpy.mock.callCount(), 1);
 	assert.equal(expandSpy.mock.callCount(), 1);
 });
+
+test("test_base_table_handles_thead_sort_clicks_and_outside_dismissal", async (t) => {
+	createBrowser(t, {
+		html:
+			'<main><div id="outside">Outside</div>' +
+			'<table id="table"><thead>' +
+			'<tr><th data-column="name" data-ordering="alpha">' +
+			'<button type="button" id="sort-btn" data-toggle="filter">Sort</button>' +
+			"</th></tr>" +
+			"</thead><tbody id='tbody'></tbody></table></main>",
+	});
+	const { BaseTable } = await import(
+		"../../src/script/elements/base/baseTable.ts"
+	);
+	const table = document.getElementById("table");
+	const tbody = document.getElementById("tbody");
+	const deactivated = [];
+	const sortingPanel = { visible: true, disable() {}, reconcile() {} };
+	const component = {
+		elt: table,
+		active: sortingPanel,
+		deactivateOverlay(widget) {
+			deactivated.push(widget);
+			widget.visible = false;
+			return true;
+		},
+		widgets: { TableSorting: sortingPanel },
+	};
+	const widget = new BaseTable({
+		view: { elt: document.querySelector("main") },
+		component,
+		target: tbody,
+	});
+	const dispatched = [];
+	tbody.addEventListener("toggle-column-filter", (event) => {
+		dispatched.push(event.detail);
+	});
+	widget.init();
+	t.after(() => widget.destroy());
+
+	document.getElementById("sort-btn").click();
+	assert.equal(dispatched.length, 1);
+	assert.equal(dispatched[0].column, "name");
+	assert.equal(dispatched[0].button, document.getElementById("sort-btn"));
+
+	document.getElementById("outside").click();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.deepEqual(deactivated, [sortingPanel]);
+});

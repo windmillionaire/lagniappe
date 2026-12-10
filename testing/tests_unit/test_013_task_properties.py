@@ -791,6 +791,22 @@ def test_task_allowed_requires_loaded_page_even_with_stored_permission():
 
 
 @pytest.mark.unit
+def test_task_allowed_returns_false_when_resolved_page_was_deleted():
+    """A task whose page was explicitly resolved as missing is treated as inaccessible."""
+    task = TestEntities.get(
+        "TASK",
+        {"name": "Concurrently Deleted Parent Task", "hash": "tsk013gone"},
+    )
+    task.db["page"] = "deleted-parent-page"
+    task.properties.page.attach({})
+
+    assert task.properties.page.is_set is True
+    assert task.properties.page.value is None
+    assert task.allowed(Action.VIEW, user=UtilityTestUser(owner=True)) is False
+    assert task.allowed(Action.VIEW, user=UtilityTestUser(owner=False)) is False
+
+
+@pytest.mark.unit
 def test_task_allowed_restricted_form_blocks_page_permission():
     """Task/form restrictions are a ceiling even when the parent page is visible."""
     outsider = TestEntities.get(

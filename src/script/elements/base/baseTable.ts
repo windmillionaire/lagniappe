@@ -67,8 +67,16 @@ export class EmbeddedTable<
 		this._visibility = null;
 	}
 
+	protected _clickEventTarget(): EventTarget {
+		return this.target;
+	}
+
 	init() {
-		this.disposables.listen(this.target, "click", this.click as EventListener);
+		this.disposables.listen(
+			this._clickEventTarget(),
+			"click",
+			this.click as EventListener,
+		);
 		this.modified = true;
 		this.visible = true;
 	}
@@ -137,6 +145,10 @@ export class BaseTable<
 	constructor(attributes: BaseTableAttributes<View, Component>) {
 		super(attributes);
 		this.keydown = this._keydown.bind(this);
+	}
+
+	protected _clickEventTarget(): EventTarget {
+		return document;
 	}
 
 	init() {
