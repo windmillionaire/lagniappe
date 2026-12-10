@@ -86,13 +86,6 @@ def _core_matches(config, app_url):
     )
 
 
-def identity_platform_config_matches(
-    config: Mapping[str, object] | None, app_url: str
-) -> bool:
-    """Return whether the live standalone provider matches Lagniappe's contract."""
-    return _core_matches(config, app_url)
-
-
 def _wait_for_config(session, project_id, headers, predicate):
     deadline = time.monotonic() + PROVIDER_OPERATION_TIMEOUT_SECONDS
     attempt = 0

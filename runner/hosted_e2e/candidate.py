@@ -272,7 +272,6 @@ def _update_job(infrastructure, state, *, environment="standard"):
         "LAGNIAPPE_HOSTED_E2E_ARTIFACT_BUCKET": infrastructure.artifact_bucket,
         "LAGNIAPPE_HOSTED_E2E_WORKERS": str(state.get("experiments_workers", 3)),
     }
-    secret_argument = "--clear-secrets"
     job_image = state["image"]
     job_environment.update(
         {

@@ -7,7 +7,6 @@ and resumable ``needs_input`` / ``needs_action`` checkpoints.
 
 from __future__ import annotations
 
-import re
 import zipfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -28,10 +27,16 @@ from installer.agent_mode import (
     AgentNeedsActionError,
     AgentNeedsInputError,
     MissingField,
+    _default_validate_oauth,
+    _default_validate_smtp,
+    _missing_auth_email_provider_fields,
     agent_stream_guard,
     as_bool,
     build_agent_vault_ready_callback,
+    build_non_secret_auth_email,
     load_agent_answers,
+    validate_oauth_vault_submission,
+    validate_smtp_vault_submission,
     verify_no_leaked_secrets_on_disk,
 )
 from installer.errors import ProviderError, ProviderInvalidInput, ProviderTimeout, SetupError
@@ -43,12 +48,17 @@ from installer.secret_vault import (
     build_install_vault_sections,
     build_redis_tls_vault_section,
     build_resend_ai_email_vault_section,
-    parse_oauth_vault_inputs,
     run_secret_vault,
 )
 from installer.state import record_step
 
-_EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+from ._common import (
+    _default_deploy as _default_deploy_app,
+    _effective_app_url,
+    _resolve_draft,
+    _run_prepare,
+    _save_app_settings,
+)
 
 URL_ALLOWED_KEYS = frozenset(
     {
@@ -115,27 +125,6 @@ VaultRunner = Callable[
 ]
 
 
-def _resolve_draft(draft: SettingsDraft | None) -> SettingsDraft:
-    if draft is not None:
-        return draft
-    from config import SETTINGS
-
-    return SETTINGS
-
-
-def _save_app_settings(draft: SettingsDraft) -> None:
-    from config import File
-
-    draft.save(File.APP_SETTINGS_YAML)
-
-
-def _effective_app_url(settings: Mapping[str, object]) -> str:
-    custom_domain = str(settings.get("CUSTOM_DOMAIN") or "").strip()
-    if custom_domain:
-        return f"https://{custom_domain}"
-    return str(settings.get("APP_URL") or "").strip()
-
-
 def _local_yaml_hint(settings: Mapping[str, object]) -> list[str]:
     if uses_secret_manager(settings):
         return []
@@ -173,12 +162,6 @@ def _check_secret_leaks(settings: Mapping[str, object]) -> None:
         raise SetupError(
             "Aborted: secret keys were detected on disk (" + ", ".join(leaked) + ")."
         )
-
-
-def _default_deploy_app() -> None:
-    from installer.deploy import deploy_to_app_engine
-
-    deploy_to_app_engine(print_final_summary=False)
 
 
 def _format_app_engine_dns_records(
@@ -229,13 +212,7 @@ def run_agent_url(
 ) -> tuple[int, dict[str, object]]:
     """Configure a custom domain non-interactively with browser vault Cloudflare DNS."""
     answers = load_agent_answers(answers_path, allowed_keys=URL_ALLOWED_KEYS)
-    with agent_stream_guard(json_output):
-        if prepare_fn is not None:
-            prepare_fn()
-        else:
-            from installer.verify import prepare_existing_installation
-
-            prepare_existing_installation()
+    _run_prepare(prepare_fn, json_output)
 
     active_draft = _resolve_draft(draft)
     from installer.domain.gcp import domain_matches_verified_list
@@ -259,7 +236,7 @@ def run_agent_url(
             "cloudflare"
             if active_draft.APP.get("CLOUDFLARE_ZONE_ID")
             or active_draft.APP.get("CLOUDFLARE_ACCOUNT_ID")
-            else "cloudflare"
+            else "manual"
         )
         missing.append(
             MissingField(
@@ -572,61 +549,6 @@ def run_agent_url(
     }
 
 
-def _build_candidate_non_secret_email(
-    answers: Mapping[str, Any],
-    settings: Mapping[str, object],
-    provider: str,
-) -> dict[str, Any]:
-    app_name = str(settings.get("APP_NAME") or "Lagniappe").strip()
-    admin_email = str(settings.get("ADMIN_EMAIL") or "").strip()
-    existing = settings.get("AUTH_EMAIL_CONFIG")
-    existing_map = existing if isinstance(existing, Mapping) else {}
-    sender_name = str(
-        answers.get("auth_email_sender_name")
-        or existing_map.get("senderName")
-        or app_name
-    ).strip()
-
-    if provider == "resend":
-        return {
-            "provider": "smtp",
-            "service": "Resend",
-            "host": "smtp.resend.com",
-            "port": 465,
-            "security": "ssl",
-            "username": "resend",
-            "senderEmail": str(answers.get("auth_email_sender_email") or "").strip(),
-            "senderName": sender_name,
-        }
-    if provider == "custom_smtp":
-        return {
-            "provider": "smtp",
-            "service": str(answers.get("auth_email_service") or "SMTP").strip(),
-            "host": str(answers.get("auth_email_host") or "").strip(),
-            "port": int(answers.get("auth_email_port") or 587),
-            "security": str(answers.get("auth_email_security") or "starttls")
-            .strip()
-            .casefold(),
-            "username": str(answers.get("auth_email_username") or "").strip(),
-            "senderEmail": str(answers.get("auth_email_sender_email") or "").strip(),
-            "senderName": sender_name,
-        }
-    sender_email = str(
-        answers.get("auth_email_sender_email") or admin_email
-    ).strip()
-    username = str(answers.get("auth_email_username") or sender_email).strip()
-    return {
-        "provider": "smtp",
-        "service": "Gmail",
-        "host": "smtp.gmail.com",
-        "port": 587,
-        "security": "starttls",
-        "username": username,
-        "senderEmail": sender_email,
-        "senderName": sender_name,
-    }
-
-
 def run_agent_email(
     *,
     answers_path: str | Path | None = None,
@@ -640,13 +562,7 @@ def run_agent_email(
 ) -> tuple[int, dict[str, object]]:
     """Configure or replace authentication-email delivery via the one-shot browser vault."""
     answers = load_agent_answers(answers_path, allowed_keys=EMAIL_ALLOWED_KEYS)
-    with agent_stream_guard(json_output):
-        if prepare_fn is not None:
-            prepare_fn()
-        else:
-            from installer.verify import prepare_existing_installation
-
-            prepare_existing_installation()
+    _run_prepare(prepare_fn, json_output)
 
     active_draft = _resolve_draft(draft)
     custom_domain = str(active_draft.APP.get("CUSTOM_DOMAIN") or "").strip()
@@ -663,44 +579,21 @@ def run_agent_email(
                 help_text="Provider for sign-in links and password resets.",
             )
         )
-    elif provider == "resend":
-        sender = str(answers.get("auth_email_sender_email") or "").strip()
-        if not sender or not _EMAIL_PATTERN.fullmatch(sender):
-            missing.append(
-                MissingField(
-                    key="auth_email_sender_email",
-                    label="Verified Resend sender email",
-                help_text=(
-                    f"Sender address on your verified Resend sending domain "
-                    f"(for example, noreply@mail.{custom_domain} — using a dedicated "
-                    f"sending subdomain like mail.{custom_domain} avoids colliding with "
-                    f"root-domain email, or use noreply@{custom_domain})."
-                    if custom_domain
-                    else "Sender address on your verified Resend sending domain "
-                    "(for example, noreply@mail.example.com)."
-                ),
-                )
+    else:
+        resend_help_text = (
+            f"Sender address on your verified Resend sending domain "
+            f"(for example, noreply@mail.{custom_domain} — using a dedicated "
+            f"sending subdomain like mail.{custom_domain} avoids colliding with "
+            f"root-domain email, or use noreply@{custom_domain})."
+            if custom_domain
+            else "Sender address on your verified Resend sending domain "
+            "(for example, noreply@mail.example.com)."
+        )
+        missing.extend(
+            _missing_auth_email_provider_fields(
+                answers, provider, resend_help_text=resend_help_text
             )
-    elif provider == "custom_smtp":
-        for key, label, ftype in (
-            ("auth_email_host", "SMTP server host", "string"),
-            ("auth_email_port", "SMTP port", "integer"),
-            ("auth_email_security", "SMTP security mode", "string"),
-            ("auth_email_username", "SMTP login username", "string"),
-            ("auth_email_sender_email", "Sender email address", "string"),
-        ):
-            val = answers.get(key)
-            if val in (None, ""):
-                missing.append(
-                    MissingField(
-                        key=key,
-                        label=label,
-                        field_type=ftype,
-                        choices=("starttls", "ssl")
-                        if key == "auth_email_security"
-                        else (),
-                    )
-                )
+        )
 
     if missing:
         raise AgentNeedsInputError(
@@ -709,8 +602,11 @@ def run_agent_email(
             context={"custom_domain": custom_domain or None},
         )
 
-    non_secret_email = _build_candidate_non_secret_email(
-        answers, active_draft.APP, provider
+    non_secret_email = build_non_secret_auth_email(
+        answers,
+        active_draft.APP,
+        provider=provider,
+        fallback_existing_sender_name=True,
     )
     sender_email = str(non_secret_email["senderEmail"])
     sender_domain = sender_email.rsplit("@", 1)[-1].strip().lower()
@@ -732,11 +628,6 @@ def run_agent_email(
     else:
         dmarc_mode = "cloudflare" if cloudflare_configured else "manual"
 
-    from installer.auth_email import (
-        normalize_app_password,
-        normalize_auth_email_config,
-        test_smtp_delivery,
-    )
     from installer.domain.cloudflare import DMARC_DEFAULT_POLICY
     from installer.domain.validation import validate_cloudflare_api_token
 
@@ -749,46 +640,21 @@ def run_agent_email(
     dmarc_holder: dict[str, object] = {}
 
     def _on_email_submit(values: dict[str, str]) -> VaultSubmitResult:
-        raw_password = values.get("auth_email_password", "")
-        password = (
-            normalize_app_password(raw_password)
-            if provider == "gmail"
-            else raw_password.strip()
+        normalized, failure = validate_smtp_vault_submission(
+            values,
+            provider=provider,
+            non_secret_email=non_secret_email,
+            recipient=test_recipient,
+            validate_smtp=validate_smtp_fn or _default_validate_smtp,
+            missing_secret_field_error=(
+                "Authentication email password or API key is required."
+            ),
+            incomplete_field_error="Check SMTP host, port, sender, and credential.",
+            include_smtp_error_detail=True,
         )
-        if not password:
-            return VaultSubmitResult(
-                ok=False,
-                error="Authentication email credential is invalid.",
-                field_errors={
-                    "auth_email_password": (
-                        "Enter the 16-character Gmail App Password."
-                        if provider == "gmail"
-                        else "Authentication email password or API key is required."
-                    )
-                },
-            )
-        candidate = {**non_secret_email, "password": password}
-        normalized = normalize_auth_email_config(candidate)
-        if not normalized:
-            return VaultSubmitResult(
-                ok=False,
-                error="Authentication email configuration is incomplete.",
-                field_errors={
-                    "auth_email_password": "Check SMTP host, port, sender, and credential."
-                },
-            )
-        try:
-            if validate_smtp_fn is not None:
-                validate_smtp_fn(normalized, test_recipient)
-            else:
-                test_smtp_delivery(normalized, recipient=test_recipient)
-        except Exception as error:
-            return VaultSubmitResult(
-                ok=False,
-                error=f"SMTP verification failed: {error}",
-                field_errors={
-                    "auth_email_password": "SMTP sign-in or test message failed."
-                },
+        if failure is not None or normalized is None:
+            return failure or VaultSubmitResult(
+                ok=False, error="Authentication email configuration is incomplete."
             )
 
         summary_lines = [
@@ -931,13 +797,7 @@ def run_agent_ai_email(
 ) -> tuple[int, dict[str, object]]:
     """Configure, resume, or disable Resend AI email submissions non-interactively."""
     answers = load_agent_answers(answers_path, allowed_keys=AI_EMAIL_ALLOWED_KEYS)
-    with agent_stream_guard(json_output):
-        if prepare_fn is not None:
-            prepare_fn()
-        else:
-            from installer.verify import prepare_existing_installation
-
-            prepare_existing_installation()
+    _run_prepare(prepare_fn, json_output)
 
     active_draft = _resolve_draft(draft)
     from installer import ai_email as ai_email_mod
@@ -1293,13 +1153,7 @@ def run_agent_oauth(
 ) -> tuple[int, dict[str, object]]:
     """Replace and verify Google Sign-In OAuth credentials via the browser vault."""
     answers = load_agent_answers(answers_path, allowed_keys=OAUTH_ALLOWED_KEYS)
-    with agent_stream_guard(json_output):
-        if prepare_fn is not None:
-            prepare_fn()
-        else:
-            from installer.verify import prepare_existing_installation
-
-            prepare_existing_installation()
+    _run_prepare(prepare_fn, json_output)
 
     active_draft = _resolve_draft(draft)
     project_id = str(
@@ -1317,29 +1171,18 @@ def run_agent_oauth(
     updated_client_id: dict[str, str] = {}
 
     def _on_oauth_submit(values: dict[str, str]) -> VaultSubmitResult:
-        try:
-            client_id, client_secret = parse_oauth_vault_inputs(
-                values,
-                project_id=project_id,
-                javascript_origin=javascript_origin,
-                redirect_uri=redirect_uri,
+        oauth_pair, failure = validate_oauth_vault_submission(
+            values,
+            project_id=project_id,
+            javascript_origin=javascript_origin,
+            redirect_uri=redirect_uri,
+            validate_oauth=validate_oauth_fn or _default_validate_oauth,
+        )
+        if failure is not None or oauth_pair is None:
+            return failure or VaultSubmitResult(
+                ok=False, error="Google OAuth validation failed."
             )
-            if validate_oauth_fn is not None:
-                validate_oauth_fn(client_id, client_secret, redirect_uri)
-            else:
-                from installer import admin, identity
-
-                if not admin.validate_oauth_client_id(client_id):
-                    raise ValueError("Invalid Google OAuth Client ID format.")
-                if redirect_uri:
-                    admin.verify_oauth_web_client(client_id, redirect_uri)
-                identity.setup_google_provider(client_id, client_secret)
-        except Exception as error:
-            return VaultSubmitResult(
-                ok=False,
-                error="Google OAuth validation failed.",
-                field_errors={"oauth_credentials_json": str(error)},
-            )
+        client_id = oauth_pair[0]
         updated_client_id["client_id"] = client_id
         active_draft.APP["GOOGLE_CLIENT_ID"] = client_id
         active_draft.APP["GOOGLE_SIGNIN_ENABLED"] = True
@@ -1434,13 +1277,7 @@ def run_agent_security(
 ) -> tuple[int, dict[str, object]]:
     """Enable, refresh, or disable verified Redis TLS non-interactively."""
     answers = load_agent_answers(answers_path, allowed_keys=SECURITY_ALLOWED_KEYS)
-    with agent_stream_guard(json_output):
-        if prepare_fn is not None:
-            prepare_fn()
-        else:
-            from installer.verify import prepare_existing_installation
-
-            prepare_existing_installation()
+    _run_prepare(prepare_fn, json_output)
 
     active_draft = _resolve_draft(draft)
     currently_enabled = redis_tls_enabled(active_draft.APP)

@@ -736,6 +736,7 @@ def test_hosted_all_scope_runs_every_complete_suite_and_opt_in_contract():
 
     assert command[command.index("--strict") + 1 : -1] == [
         "unit",
+        "http",
         "js",
         "tooling",
         "e2e",

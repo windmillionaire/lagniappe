@@ -10,67 +10,16 @@ from runner.presentation import output as print, read_input as input
 from runner.console import format_prompt
 from runner.context import setup_command
 from installer import FORMATTER, wrap_text
+from .errors import ProviderError
+from .google_provider import (
+    _api_request,
+    _get_access_token,
+    _google_request_headers,
+)
 from .package_install import install_if_missing
 from .verify import prepare_existing_installation
 
-AI_API_TIMEOUT = 10
 VERTEX_AI_REGION = "us-central1"
-
-
-def _get_access_token():
-    """Get OAuth2 access token for Vertex AI Management API."""
-    from installer import FORMATTER
-
-    f = FORMATTER.initialize()
-
-    install_if_missing(
-        "google.auth", "Google authentication library", package_name="google-auth"
-    )
-    import google.auth
-    import google.auth.transport.requests
-
-    credentials, project = google.auth.default(
-        scopes=["https://www.googleapis.com/auth/cloud-platform"]
-    )
-    if not credentials:
-        print(
-            f.error(
-                wrap_text(
-                    "Failed to get Application Default Credentials for Vertex AI."
-                )
-            )
-        )
-        return None
-
-    request = google.auth.transport.requests.Request()
-    credentials.refresh(request)
-    return credentials.token
-
-
-def _api_request(session, method, url, headers, json_data=None, allow_codes=None):
-    """Make an API request, returning (response, json) or None on error."""
-    from installer import FORMATTER
-
-    f = FORMATTER.initialize()
-    allow_codes = allow_codes or []
-
-    if method == "GET":
-        resp = session.get(url, headers=headers, timeout=AI_API_TIMEOUT)
-    elif method == "PATCH":
-        resp = session.patch(
-            url, headers=headers, json=json_data or {}, timeout=AI_API_TIMEOUT
-        )
-    else:
-        resp = session.post(
-            url, headers=headers, json=json_data or {}, timeout=AI_API_TIMEOUT
-        )
-
-    if resp.status_code == 200 or resp.status_code in allow_codes:
-        return resp, resp.json() if resp.text else {}
-
-    print(f.error(wrap_text(f"API request failed: {method} {url}")))
-    print(f.error(f"Status {resp.status_code}", resp.text[:1000]), raw=True)
-    return None
 
 
 def print_ai_cache_instructions(project_id: object) -> None:
@@ -112,10 +61,7 @@ def _configure_ai_cache(sp):
         sp.fail()
         return False
 
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Content-Type": "application/json",
-    }
+    headers = _google_request_headers(access_token, project_id, json_content=True)
     session = requests.Session()
     cache_url = (
         f"https://{VERTEX_AI_REGION}-aiplatform.googleapis.com/v1/"
@@ -126,7 +72,18 @@ def _configure_ai_cache(sp):
         "disableCache": True,
     }
 
-    if _api_request(session, "PATCH", cache_url, headers, payload) is None:
+    try:
+        _api_request(
+            session,
+            "PATCH",
+            cache_url,
+            headers,
+            payload,
+            retry_label="Vertex AI cache configuration",
+        )
+    except ProviderError as error:
+        print(f.error(wrap_text(f"API request failed: PATCH {cache_url}")))
+        print(f.error(str(error)))
         print_ai_cache_instructions(project_id)
         sp.fail()
         return False

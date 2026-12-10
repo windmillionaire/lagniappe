@@ -2,34 +2,12 @@
 
 from __future__ import annotations
 
-from contextlib import suppress
 from importlib import reload as _reload
-import re
 import time
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 import webbrowser
 
-from config import constants
-from installer import FORMATTER, wrap_text
 from installer import iam as iam_access
-from installer.commands import run_gcloud_command
-from installer.errors import (
-    ProviderConflict,
-    ProviderInvalidInput,
-    ProviderNotFound,
-    ProviderTimeout,
-    ProviderTransientError,
-    SetupCancelled,
-    classify_provider_error,
-    google_service_terms_error,
-    retry_provider_call,
-)
-from installer.package_install import install_if_missing
-from installer.state import record_mutation
-from runner import presentation as ui
-from runner.console import format_prompt
-from runner.presentation import output as print, read_input as input
 
 from . import accounts, app_engine, jobs, ocr, services, storage
 
@@ -77,34 +55,10 @@ __all__ = [
     "create_task_queue",
     "enable_gcloud_apis",
     "setup_app_engine",
-    # The original module also exposed these imports to callers.
-    "FORMATTER",
-    "ProviderConflict",
-    "ProviderInvalidInput",
-    "ProviderNotFound",
-    "ProviderTimeout",
-    "ProviderTransientError",
-    "SetupCancelled",
-    "SimpleNamespace",
-    "TYPE_CHECKING",
-    "annotations",
-    "classify_provider_error",
-    "constants",
-    "format_prompt",
-    "google_service_terms_error",
+    # Retained for test monkeypatch compatibility.
     "iam_access",
-    "input",
-    "install_if_missing",
-    "print",
-    "re",
-    "record_mutation",
-    "retry_provider_call",
-    "run_gcloud_command",
-    "suppress",
     "time",
-    "ui",
     "webbrowser",
-    "wrap_text",
 ]
 
 

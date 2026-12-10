@@ -11,7 +11,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Sequence
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from time import monotonic, sleep
 from typing import TYPE_CHECKING, Protocol, TypedDict
@@ -505,8 +505,8 @@ def _require_test_cleanup_scope(config):
         )
 
 
-def cleanup_test_data(authority: TestAuthority) -> None:
-    """Clear the reserved test namespace only for the active lease owner."""
+@contextmanager
+def _prepare_test_data_scope(authority: TestAuthority):
     authority.assert_active()
     os.environ["FLASK_ENV"] = Environment.TESTING.value
     _configure_test_gcloud()
@@ -514,12 +514,18 @@ def cleanup_test_data(authority: TestAuthority) -> None:
     from lagniappe import CONFIG
 
     _require_test_cleanup_scope(CONFIG)
-    from lagniappe.core.tools import cache
-    from lagniappe.core.tools.database import utility as database_utility
-
-    database_utility.cleanup_test_data()
-    cache.cleanup_test_data()
+    yield
     authority.assert_active()
+
+
+def cleanup_test_data(authority: TestAuthority) -> None:
+    """Clear the reserved test namespace only for the active lease owner."""
+    with _prepare_test_data_scope(authority):
+        from lagniappe.core.tools import cache
+        from lagniappe.core.tools.database import utility as database_utility
+
+        database_utility.cleanup_test_data()
+        cache.cleanup_test_data()
 
 
 def _initialize_test_services(database, cache, migrations):
@@ -532,19 +538,42 @@ def _initialize_test_services(database, cache, migrations):
 
 def initialize_test_data(authority: TestAuthority) -> bool:
     """Seed clean test persistence without starting another Flask process."""
-    authority.assert_active()
-    os.environ["FLASK_ENV"] = Environment.TESTING.value
-    _configure_test_gcloud()
+    with _prepare_test_data_scope(authority):
+        from lagniappe.core.tools import cache
+        from lagniappe.core.tools.database import migrations, utility as database_utility
 
-    from lagniappe import CONFIG
+        return _initialize_test_services(database_utility, cache, migrations)
 
-    _require_test_cleanup_scope(CONFIG)
-    from lagniappe.core.tools import cache
-    from lagniappe.core.tools.database import migrations, utility as database_utility
 
-    result = _initialize_test_services(database_utility, cache, migrations)
-    authority.assert_active()
-    return result
+def _signal_verified_process_group(
+    identity,
+    *,
+    timeout: float,
+    lost_msg: str,
+    stop_msg: str,
+    return_if_unmatched: bool = False,
+) -> bool:
+    from runner.test_session import inspect_process_identity
+
+    os.killpg(identity["pgid"], signal.SIGTERM)
+    deadline = monotonic() + timeout
+    while monotonic() < deadline:
+        status = inspect_process_identity(identity)
+        if status in {"missing", "mismatch"}:
+            return True
+        if status == "unknown":
+            raise RuntimeError(lost_msg)
+        sleep(0.2)
+    if inspect_process_identity(identity) == "match":
+        os.killpg(identity["pgid"], signal.SIGKILL)
+    elif return_if_unmatched:
+        return True
+    deadline = monotonic() + 2
+    while monotonic() < deadline:
+        if inspect_process_identity(identity) in {"missing", "mismatch"}:
+            return True
+        sleep(0.2)
+    raise RuntimeError(stop_msg)
 
 
 def _terminate_verified_process_group(identity, timeout=15):
@@ -558,25 +587,12 @@ def _terminate_verified_process_group(identity, timeout=15):
         raise RuntimeError("Recorded test-session process cannot be inspected safely.")
     if identity["pid"] != identity["pgid"]:
         raise RuntimeError("Recorded test-session owner is not a process-group leader.")
-    os.killpg(identity["pgid"], signal.SIGTERM)
-    deadline = monotonic() + timeout
-    while monotonic() < deadline:
-        status = inspect_process_identity(identity)
-        if status in {"missing", "mismatch"}:
-            return True
-        if status == "unknown":
-            raise RuntimeError("Lost permission to inspect the test-session owner.")
-        sleep(0.2)
-    if inspect_process_identity(identity) != "match":
-        return True
-    os.killpg(identity["pgid"], signal.SIGKILL)
-    deadline = monotonic() + 2
-    while monotonic() < deadline:
-        if inspect_process_identity(identity) in {"missing", "mismatch"}:
-            return True
-        sleep(0.2)
-    raise RuntimeError(
-        f"Could not stop verified test-session process {identity['pid']}."
+    return _signal_verified_process_group(
+        identity,
+        timeout=timeout,
+        lost_msg="Lost permission to inspect the test-session owner.",
+        stop_msg=f"Could not stop verified test-session process {identity['pid']}.",
+        return_if_unmatched=True,
     )
 
 
@@ -900,23 +916,13 @@ def _terminate_recoverable_server(state, timeout=15):
     if server["pgid"] != expected_pgid:
         raise RuntimeError("Orphaned server process group does not match its owner.")
 
-    os.killpg(server["pgid"], signal.SIGTERM)
-    deadline = monotonic() + timeout
-    while monotonic() < deadline:
-        status = inspect_process_identity(server)
-        if status in {"missing", "mismatch"}:
-            return True
-        if status == "unknown":
-            raise RuntimeError("Lost permission to inspect the orphaned server.")
-        sleep(0.2)
-    if inspect_process_identity(server) == "match":
-        os.killpg(server["pgid"], signal.SIGKILL)
-    deadline = monotonic() + 2
-    while monotonic() < deadline:
-        if inspect_process_identity(server) in {"missing", "mismatch"}:
-            return True
-        sleep(0.2)
-    raise RuntimeError(f"Could not stop orphaned server process {server['pid']}.")
+    return _signal_verified_process_group(
+        server,
+        timeout=timeout,
+        lost_msg="Lost permission to inspect the orphaned server.",
+        stop_msg=f"Could not stop orphaned server process {server['pid']}.",
+        return_if_unmatched=False,
+    )
 
 
 def recover_managed_test_server() -> dict[str, object]:

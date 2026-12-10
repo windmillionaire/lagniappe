@@ -349,14 +349,27 @@ def collect_missing_inputs(
                 help_text="Provider used to send sign-in and password-reset emails.",
             )
         )
-    elif provider == "resend":
+    else:
+        missing.extend(_missing_auth_email_provider_fields(answers, provider))
+
+    return missing
+
+
+def _missing_auth_email_provider_fields(
+    answers: Mapping[str, Any],
+    provider: str,
+    *,
+    resend_help_text: str = "Email address on your verified Resend sending domain.",
+) -> list[MissingField]:
+    missing: list[MissingField] = []
+    if provider == "resend":
         sender = str(answers.get("auth_email_sender_email") or "").strip()
         if not sender or not _EMAIL_PATTERN.fullmatch(sender):
             missing.append(
                 MissingField(
                     key="auth_email_sender_email",
                     label="Verified Resend sender email",
-                    help_text="Email address on your verified Resend sending domain.",
+                    help_text=resend_help_text,
                 )
             )
     elif provider == "custom_smtp":
@@ -374,24 +387,39 @@ def collect_missing_inputs(
                         key=key,
                         label=label,
                         field_type=ftype,
-                        choices=("starttls", "ssl") if key == "auth_email_security" else (),
+                        choices=("starttls", "ssl")
+                        if key == "auth_email_security"
+                        else (),
                     )
                 )
-
     return missing
 
 
-def _build_non_secret_auth_email(
-    answers: Mapping[str, Any], draft: SettingsDraft
-) -> dict[str, Any]:
-    existing = draft.APP.get("AUTH_EMAIL_CONFIG")
-    if isinstance(existing, Mapping) and existing.get("host"):
-        return dict(existing)
+def _effective_app_url(settings: Mapping[str, object]) -> str:
+    custom_domain = str(settings.get("CUSTOM_DOMAIN") or "").strip()
+    if custom_domain:
+        return f"https://{custom_domain}"
+    return str(settings.get("APP_URL") or "").strip()
 
-    provider = str(answers.get("auth_email_provider") or "gmail").strip().casefold()
-    app_name = str(draft.APP.get("APP_NAME") or "Lagniappe").strip()
-    admin_email = str(draft.APP.get("ADMIN_EMAIL") or "").strip()
-    sender_name = str(answers.get("auth_email_sender_name") or app_name).strip()
+
+def build_non_secret_auth_email(
+    answers: Mapping[str, Any],
+    settings: Mapping[str, object],
+    *,
+    provider: str,
+    fallback_existing_sender_name: bool = False,
+) -> dict[str, Any]:
+    app_name = str(settings.get("APP_NAME") or "Lagniappe").strip()
+    admin_email = str(settings.get("ADMIN_EMAIL") or "").strip()
+    existing = settings.get("AUTH_EMAIL_CONFIG")
+    existing_sender_name = (
+        existing.get("senderName")
+        if fallback_existing_sender_name and isinstance(existing, Mapping)
+        else None
+    )
+    sender_name = str(
+        answers.get("auth_email_sender_name") or existing_sender_name or app_name
+    ).strip()
 
     if provider == "resend":
         sender_email = str(answers.get("auth_email_sender_email") or "").strip()
@@ -433,6 +461,17 @@ def _build_non_secret_auth_email(
         "senderEmail": sender_email,
         "senderName": sender_name,
     }
+
+
+def _build_non_secret_auth_email(
+    answers: Mapping[str, Any], draft: SettingsDraft
+) -> dict[str, Any]:
+    existing = draft.APP.get("AUTH_EMAIL_CONFIG")
+    if isinstance(existing, Mapping) and existing.get("host"):
+        return dict(existing)
+
+    provider = str(answers.get("auth_email_provider") or "gmail").strip().casefold()
+    return build_non_secret_auth_email(answers, draft.APP, provider=provider)
 
 
 def _apply_non_secret_answers(
@@ -630,33 +669,12 @@ def _sync_settings_singleton(source: SettingsDraft, target: SettingsDraft) -> No
 
 def _populate_generated_documents(draft: SettingsDraft) -> None:
     """Build all generated configuration documents on a SettingsDraft in memory."""
-    from installer import config_builders
+    from installer.create_config import apply_generated_documents
 
-    version = str(draft.NODE.get("version") or "2.5.0").strip()
-    built_app = config_builders.build_app_settings(
-        draft.APP,
-        draft.GCLOUD_CONFIG,
-        version=version,
-        secret_defaults={},
-    )
-    built_app, deploy_doc = config_builders.build_deploy_yaml(
-        built_app, draft.DEPLOY
-    )
-    dev_cfg, test_cfg = config_builders.build_dev_yaml(
-        draft.DEV_CONFIG, draft.TEST_CONFIG
-    )
-    indexes = config_builders.build_index_yaml(draft.INDEX)
-    manifest = config_builders.build_manifest(built_app, draft.MANIFEST)
-    for target, generated in (
-        (draft.APP, built_app),
-        (draft.DEPLOY, deploy_doc),
-        (draft.DEV_CONFIG, dev_cfg),
-        (draft.TEST_CONFIG, test_cfg),
-        (draft.INDEX, indexes),
-        (draft.MANIFEST, manifest),
-    ):
-        target.clear()
-        target.update(generated)
+    version = str(draft.NODE.get("version") or "").strip()
+    if not version:
+        raise RuntimeError("package.json must define the current application version.")
+    apply_generated_documents(draft, version=version, secret_defaults={})
 
 
 def _ensure_project_and_billing(
@@ -971,13 +989,93 @@ def _default_deploy(draft: SettingsDraft) -> bool:
     monitoring.reconcile_memory_alert()
     _sync_settings_singleton(SETTINGS, draft)
     record_step("verify live site responds")
-    custom_domain = str(SETTINGS.APP.get("CUSTOM_DOMAIN") or "").strip()
-    app_url = (
-        f"https://{custom_domain}"
-        if custom_domain
-        else str(SETTINGS.APP.get("APP_URL") or "").strip()
-    )
+    app_url = _effective_app_url(SETTINGS.APP)
     return not app_url or _verify_live_site_responds(app_url)
+
+
+def validate_oauth_vault_submission(
+    values: Mapping[str, str],
+    *,
+    project_id: str,
+    javascript_origin: str,
+    redirect_uri: str,
+    validate_oauth: Callable[[str, str, str], object] = _default_validate_oauth,
+) -> tuple[tuple[str, str] | None, VaultSubmitResult | None]:
+    try:
+        client_id, client_secret = parse_oauth_vault_inputs(
+            values,
+            project_id=project_id,
+            javascript_origin=javascript_origin,
+            redirect_uri=redirect_uri,
+        )
+        validate_oauth(client_id, client_secret, redirect_uri)
+    except Exception as error:
+        return None, VaultSubmitResult(
+            ok=False,
+            error="Google OAuth validation failed.",
+            field_errors={"oauth_credentials_json": str(error)},
+        )
+    return (client_id, client_secret), None
+
+
+def validate_smtp_vault_submission(
+    values: Mapping[str, str],
+    *,
+    provider: str,
+    non_secret_email: Mapping[str, Any],
+    recipient: str | None = None,
+    validate_smtp: Callable[[Mapping[str, object], str], object] = _default_validate_smtp,
+    missing_secret_field_error: str = "Authentication email password/API key is required.",
+    incomplete_field_error: str = "Check SMTP host, port, sender, and password.",
+    include_smtp_error_detail: bool = False,
+) -> tuple[dict[str, Any] | None, VaultSubmitResult | None]:
+    from installer.auth_email import (
+        normalize_app_password,
+        normalize_auth_email_config,
+    )
+
+    raw_password = values.get("auth_email_password", "")
+    password = (
+        normalize_app_password(raw_password)
+        if provider == "gmail"
+        else raw_password.strip()
+    )
+    if not password:
+        return None, VaultSubmitResult(
+            ok=False,
+            error="Authentication email credential is invalid.",
+            field_errors={
+                "auth_email_password": (
+                    "Enter the 16-character Gmail App Password."
+                    if provider == "gmail"
+                    else missing_secret_field_error
+                )
+            },
+        )
+    candidate = {**non_secret_email, "password": password}
+    normalized = normalize_auth_email_config(candidate)
+    if not normalized:
+        return None, VaultSubmitResult(
+            ok=False,
+            error="Authentication email configuration is incomplete.",
+            field_errors={"auth_email_password": incomplete_field_error},
+        )
+    try:
+        target_recipient = recipient or str(normalized["senderEmail"])
+        validate_smtp(normalized, target_recipient)
+    except Exception as error:
+        return None, VaultSubmitResult(
+            ok=False,
+            error=(
+                f"SMTP verification failed: {error}"
+                if include_smtp_error_detail
+                else "SMTP verification failed. Check the password/API key and try again."
+            ),
+            field_errors={
+                "auth_email_password": "SMTP sign-in or test message failed."
+            },
+        )
+    return dict(normalized), None
 
 
 def _default_doctor() -> int:
@@ -996,7 +1094,6 @@ def build_vault_submit_handler(
     validate_redis: Callable[[Mapping[str, object]], None] = _default_validate_redis,
 ) -> Callable[[dict[str, str]], VaultSubmitResult]:
     """Build an in-RAM validation and persistence callback for the localhost vault."""
-    from installer.auth_email import normalize_app_password, normalize_auth_email_config
     from installer.redis import _parse_redis_cli_command
 
     def on_submit(values: dict[str, str]) -> VaultSubmitResult:
@@ -1005,72 +1102,38 @@ def build_vault_submit_handler(
         oauth_pair: tuple[str, str] | None = None
 
         if flags.get("include_oauth"):
-            try:
-                project_id = str(draft.APP.get("GOOGLE_CLOUD_PROJECT") or "").strip()
-                custom_domain = str(draft.APP.get("CUSTOM_DOMAIN") or "").strip()
-                javascript_origin = (
-                    f"https://{custom_domain}"
-                    if custom_domain
-                    else str(draft.APP.get("APP_URL") or "").strip()
+            project_id = str(draft.APP.get("GOOGLE_CLOUD_PROJECT") or "").strip()
+            javascript_origin = _effective_app_url(draft.APP)
+            redirect_uri = str(draft.APP.get("GOOGLE_LOGIN_URI") or "").strip()
+            oauth_pair, oauth_failure = validate_oauth_vault_submission(
+                values,
+                project_id=project_id,
+                javascript_origin=javascript_origin,
+                redirect_uri=redirect_uri,
+                validate_oauth=validate_oauth,
+            )
+            if oauth_failure is not None or oauth_pair is None:
+                return oauth_failure or VaultSubmitResult(
+                    ok=False, error="Google OAuth validation failed."
                 )
-                redirect_uri = str(draft.APP.get("GOOGLE_LOGIN_URI") or "").strip()
-                client_id, client_secret = parse_oauth_vault_inputs(
-                    values,
-                    project_id=project_id,
-                    javascript_origin=javascript_origin,
-                    redirect_uri=redirect_uri,
-                )
-                validate_oauth(client_id, client_secret, redirect_uri)
-            except Exception as error:
-                return VaultSubmitResult(
-                    ok=False,
-                    error="Google OAuth validation failed.",
-                    field_errors={"oauth_credentials_json": str(error)},
-                )
-            oauth_pair = (client_id, client_secret)
-            pending_updates["GOOGLE_CLIENT_ID"] = client_id
+            pending_updates["GOOGLE_CLIENT_ID"] = oauth_pair[0]
             pending_updates["GOOGLE_SIGNIN_ENABLED"] = True
-            summary.append("Google Sign-In OAuth client verified and configured in Identity Platform.")
+            summary.append(
+                "Google Sign-In OAuth client verified and configured in Identity Platform."
+            )
 
         if flags.get("include_auth_email"):
             provider = str(answers.get("auth_email_provider") or "gmail").strip().casefold()
-            raw_password = values.get("auth_email_password", "")
-            password = (
-                normalize_app_password(raw_password)
-                if provider == "gmail"
-                else raw_password.strip()
+            normalized_email, smtp_failure = validate_smtp_vault_submission(
+                values,
+                provider=provider,
+                non_secret_email=_build_non_secret_auth_email(answers, draft),
+                recipient=str(draft.APP.get("ADMIN_EMAIL") or "") or None,
+                validate_smtp=validate_smtp,
             )
-            if not password:
-                return VaultSubmitResult(
-                    ok=False,
-                    error="Authentication email credential is invalid.",
-                    field_errors={
-                        "auth_email_password": (
-                            "Enter the 16-character Gmail App Password."
-                            if provider == "gmail"
-                            else "Authentication email password/API key is required."
-                        )
-                    },
-                )
-            candidate_email = {
-                **_build_non_secret_auth_email(answers, draft),
-                "password": password,
-            }
-            normalized_email = normalize_auth_email_config(candidate_email)
-            if not normalized_email:
-                return VaultSubmitResult(
-                    ok=False,
-                    error="Authentication email configuration is incomplete.",
-                    field_errors={"auth_email_password": "Check SMTP host, port, sender, and password."},
-                )
-            try:
-                recipient = str(draft.APP.get("ADMIN_EMAIL") or normalized_email["senderEmail"])
-                validate_smtp(normalized_email, recipient)
-            except Exception:
-                return VaultSubmitResult(
-                    ok=False,
-                    error="SMTP verification failed. Check the password/API key and try again.",
-                    field_errors={"auth_email_password": "SMTP sign-in or test message failed."},
+            if smtp_failure is not None or normalized_email is None:
+                return smtp_failure or VaultSubmitResult(
+                    ok=False, error="Authentication email configuration is incomplete."
                 )
             pending_updates["AUTH_EMAIL_CONFIG"] = normalized_email
             summary.append(

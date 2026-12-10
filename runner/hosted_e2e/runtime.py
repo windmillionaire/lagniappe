@@ -60,7 +60,6 @@ class HostedE2EEnvironment:
     @property
     def state_path(self) -> Path:
         return STATE_PATH
-        return STATE_ROOT / self.state_filename
 
     @property
     def result_root(self) -> Path:
@@ -257,7 +256,7 @@ def _validate_state_infrastructure(state, infrastructure, *, environment=None):
         "job": selected.job if selected is not None else infrastructure.job,
         "artifact_bucket": infrastructure.artifact_bucket,
     }
-    if selected is not None and (not 'environment' not in state):
+    if selected is not None and "environment" in state:
         expected["environment"] = selected.name
     mismatches = [name for name, value in expected.items() if state.get(name) != value]
     if mismatches:

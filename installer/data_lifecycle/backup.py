@@ -6,7 +6,7 @@ from runner import presentation as ui
 from runner.presentation import output as print, read_input as input
 
 from collections.abc import Callable
-from contextlib import contextmanager, suppress
+from contextlib import suppress
 from datetime import datetime, timedelta, UTC
 import hashlib
 import json
@@ -32,7 +32,7 @@ from .provider import (
     validate_backup_id,
     validate_database_id,
 )
-from .state import LifecycleCheckpoint
+from .state import LifecycleCheckpoint, _progress
 from .recovery_set import capture_assets, catalog_descriptor, inventory_database
 
 
@@ -41,17 +41,6 @@ CONSISTENCY_NOTICE = (
     "generations to one exact point-in-time snapshot."
 )
 RUNTIME_CATALOG_OBJECT = "data-lifecycle/recovery-catalog.json"
-
-
-@contextmanager
-def _progress(formatter, message):
-    with formatter.progress(text=message) as spinner:
-        try:
-            yield spinner
-        except BaseException:
-            spinner.fail()
-            raise
-        spinner.ok()
 
 
 def _print_backup_summary(formatter, manifest):

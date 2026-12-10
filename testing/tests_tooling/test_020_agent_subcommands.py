@@ -946,5 +946,24 @@ def test_dispatch_agent_command_emits_needs_input_json_end_to_end(
     }
 
 
+def test_agent_url_defaults_dns_provider_to_manual_without_cloudflare_config(
+    isolated_install,
+):
+    _, _cfg, _secrets_mod, _session, draft = isolated_install
+    draft.APP.pop("CLOUDFLARE_ZONE_ID", None)
+    draft.APP.pop("CLOUDFLARE_ACCOUNT_ID", None)
+
+    with pytest.raises(agent_mode.AgentNeedsInputError) as exc_manual:
+        run_agent_url(answers_path=None, draft=draft, prepare_fn=lambda: True)
+    dns_fields = {f.key: f for f in exc_manual.value.missing_fields}
+    assert dns_fields["dns_provider"].default == "manual"
+
+    draft.APP["CLOUDFLARE_ZONE_ID"] = "zone-123"
+    with pytest.raises(agent_mode.AgentNeedsInputError) as exc_cf:
+        run_agent_url(answers_path=None, draft=draft, prepare_fn=lambda: True)
+    dns_fields_cf = {f.key: f for f in exc_cf.value.missing_fields}
+    assert dns_fields_cf["dns_provider"].default == "cloudflare"
+
+
 def assert_eq(actual: object, expected: object) -> None:
     assert actual == expected

@@ -62,65 +62,28 @@ def dispatch_agent_command(args: Any) -> int:
     answers_path = getattr(args, "answers", None)
     json_output = bool(getattr(args, "json_output", False))
 
+    simple_handlers = {
+        "doctor": run_agent_doctor,
+        "repair": run_agent_repair,
+        "auth": run_agent_auth,
+        "url": run_agent_url,
+        "email": run_agent_email,
+        "ai-email": run_agent_ai_email,
+        "oauth": run_agent_oauth,
+        "security": run_agent_security,
+        "ai": run_agent_ai,
+        "mcp": run_agent_mcp,
+        "secrets": run_agent_secrets_migrate,
+        "jobs": run_agent_jobs,
+        "monitoring": run_agent_monitoring,
+        "development": run_agent_development,
+        "update": run_agent_update,
+        "handoff": run_agent_handoff,
+    }
+
     try:
-        if command == "doctor":
-            code, payload = run_agent_doctor(
-                answers_path=answers_path, json_output=json_output
-            )
-        elif command == "repair":
-            code, payload = run_agent_repair(
-                answers_path=answers_path, json_output=json_output
-            )
-        elif command == "auth":
-            code, payload = run_agent_auth(
-                answers_path=answers_path, json_output=json_output
-            )
-        elif command == "url":
-            code, payload = run_agent_url(
-                answers_path=answers_path, json_output=json_output
-            )
-        elif command == "email":
-            code, payload = run_agent_email(
-                answers_path=answers_path, json_output=json_output
-            )
-        elif command == "ai-email":
-            code, payload = run_agent_ai_email(
-                answers_path=answers_path, json_output=json_output
-            )
-        elif command == "oauth":
-            code, payload = run_agent_oauth(
-                answers_path=answers_path, json_output=json_output
-            )
-        elif command == "security":
-            code, payload = run_agent_security(
-                answers_path=answers_path, json_output=json_output
-            )
-        elif command == "ai":
-            code, payload = run_agent_ai(
-                answers_path=answers_path, json_output=json_output
-            )
-        elif command == "mcp":
-            code, payload = run_agent_mcp(
-                answers_path=answers_path, json_output=json_output
-            )
-        elif command == "secrets":
-            code, payload = run_agent_secrets_migrate(
-                answers_path=answers_path, json_output=json_output
-            )
-        elif command == "jobs":
-            code, payload = run_agent_jobs(
-                answers_path=answers_path, json_output=json_output
-            )
-        elif command == "monitoring":
-            code, payload = run_agent_monitoring(
-                answers_path=answers_path, json_output=json_output
-            )
-        elif command == "development":
-            code, payload = run_agent_development(
-                answers_path=answers_path, json_output=json_output
-            )
-        elif command == "update":
-            code, payload = run_agent_update(
+        if command in simple_handlers:
+            code, payload = simple_handlers[command](
                 answers_path=answers_path, json_output=json_output
             )
         elif command == "upgrade":
@@ -151,10 +114,6 @@ def dispatch_agent_command(args: Any) -> int:
                 dry_run=bool(getattr(args, "dry_run", False)),
                 answers_path=answers_path,
                 json_output=json_output,
-            )
-        elif command == "handoff":
-            code, payload = run_agent_handoff(
-                answers_path=answers_path, json_output=json_output
             )
         else:
             emit_agent_result(

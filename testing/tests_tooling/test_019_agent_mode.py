@@ -456,6 +456,12 @@ def test_populate_generated_documents_fills_index_and_deploy_before_provisioning
     )
     assert agent_mode._missing_vault_flags(draft_custom)["include_sentry"] is True
 
+    # Missing package.json version fails fast instead of falling back to a stale default.
+    draft_no_version = cfg.SettingsDraft()
+    draft_no_version.NODE.pop("version", None)
+    with pytest.raises(RuntimeError, match="package.json must define"):
+        agent_mode._populate_generated_documents(draft_no_version)
+
 
 def test_secret_manager_publish_retries_transient_403_propagation(monkeypatch):
     from config import secrets as runtime_secrets

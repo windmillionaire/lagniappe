@@ -2,28 +2,10 @@
 
 from __future__ import annotations
 
-import codecs
-from contextlib import suppress
-from dataclasses import dataclass, field
-from datetime import datetime
-import hashlib
-import json
-import os
 from pathlib import Path
-import re
-import shlex
 import shutil
-import signal
-import subprocess
-import sys
 import tempfile
-import threading
 import time
-from typing import TypedDict
-from urllib.request import Request, urlopen
-
-from config import Directory
-from runner.context import NODE_CLI, NPM_CLI
 
 from .commands import run_command, run_nvm_command
 from .node import (
@@ -93,32 +75,10 @@ __all__ = [
     "upgrade_npm_packages",
     "upgrade_pip_packages",
     "write_upgrade_report",
-    # Existing callers could also import these names from the single-file runner.
-    "Directory",
-    "NODE_CLI",
-    "NPM_CLI",
+    # Retained for test monkeypatch compatibility.
     "Path",
-    "Request",
-    "TypedDict",
-    "annotations",
-    "codecs",
-    "dataclass",
-    "datetime",
-    "field",
-    "hashlib",
-    "json",
-    "os",
-    "re",
-    "shlex",
     "shutil",
-    "signal",
-    "subprocess",
-    "suppress",
-    "sys",
     "tempfile",
-    "threading",
-    "time",
-    "urlopen",
 ]
 
 

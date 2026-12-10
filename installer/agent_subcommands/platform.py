@@ -27,7 +27,15 @@ from installer.agent_mode import (
 from installer.errors import SetupError
 from installer.state import record_step
 
-EMPTY_ALLOWED_KEYS: frozenset[str] = frozenset()
+from ._common import (
+    EMPTY_ALLOWED_KEYS,
+    _call_prepare,
+    _default_deploy,
+    _effective_app_url,
+    _resolve_draft,
+    _run_prepare,
+    _save_app_settings,
+)
 
 AI_ALLOWED_KEYS = frozenset(
     {
@@ -58,33 +66,6 @@ UPGRADE_ALLOWED_KEYS = frozenset(
         "deploy_now",
     }
 )
-
-
-def _resolve_draft(draft: SettingsDraft | None) -> SettingsDraft:
-    if draft is not None:
-        return draft
-    from config import SETTINGS
-
-    return SETTINGS
-
-
-def _save_app_settings(draft: SettingsDraft) -> None:
-    from config import File
-
-    draft.save(File.APP_SETTINGS_YAML)
-
-
-def _effective_app_url(settings: Mapping[str, object]) -> str:
-    custom_domain = str(settings.get("CUSTOM_DOMAIN") or "").strip()
-    if custom_domain:
-        return f"https://{custom_domain}"
-    return str(settings.get("APP_URL") or "").strip()
-
-
-def _default_deploy() -> None:
-    from installer.deploy import deploy_to_app_engine
-
-    deploy_to_app_engine(print_final_summary=False)
 
 
 def run_agent_doctor(
@@ -179,13 +160,7 @@ def run_agent_ai(
 ) -> tuple[int, dict[str, object]]:
     """Configure AI policy, external AI/MCP, observability, and Vertex AI caching."""
     answers = load_agent_answers(answers_path, allowed_keys=AI_ALLOWED_KEYS)
-    with agent_stream_guard(json_output):
-        if prepare_fn is not None:
-            prepare_fn()
-        else:
-            from installer.verify import prepare_existing_installation
-
-            prepare_existing_installation()
+    _run_prepare(prepare_fn, json_output)
 
     active_draft = _resolve_draft(draft)
     app = active_draft.APP
@@ -309,13 +284,7 @@ def run_agent_mcp(
 ) -> tuple[int, dict[str, object]]:
     """Reconcile and deploy the remote MCP service non-interactively."""
     answers = load_agent_answers(answers_path, allowed_keys=MCP_ALLOWED_KEYS)
-    with agent_stream_guard(json_output):
-        if prepare_fn is not None:
-            prepare_fn()
-        else:
-            from installer.verify import prepare_existing_installation
-
-            prepare_existing_installation()
+    _run_prepare(prepare_fn, json_output)
 
     active_draft = _resolve_draft(draft)
     from installer.mcp import requested
@@ -362,13 +331,7 @@ def run_agent_secrets_migrate(
 ) -> tuple[int, dict[str, object]]:
     """Migrate local_yaml runtime secrets into GCP Secret Manager non-interactively."""
     answers = load_agent_answers(answers_path, allowed_keys=SECRETS_MIGRATE_ALLOWED_KEYS)
-    with agent_stream_guard(json_output):
-        if prepare_fn is not None:
-            prepare_fn()
-        else:
-            from installer.verify import prepare_existing_installation
-
-            prepare_existing_installation()
+    _run_prepare(prepare_fn, json_output)
 
     active_draft = _resolve_draft(draft)
     secret_name = str(
@@ -422,12 +385,7 @@ def run_agent_jobs(
     """Reconcile deferred-job Cloud Scheduler recovery non-interactively."""
     load_agent_answers(answers_path, allowed_keys=EMPTY_ALLOWED_KEYS)
     with agent_stream_guard(json_output):
-        if prepare_fn is not None:
-            prepare_fn()
-        else:
-            from installer.verify import prepare_existing_installation
-
-            prepare_existing_installation()
+        _call_prepare(prepare_fn)
         if reconcile_fn is not None:
             result = reconcile_fn()
         else:
@@ -462,12 +420,7 @@ def run_agent_monitoring(
     """Reconcile App Engine memory monitoring alert non-interactively."""
     load_agent_answers(answers_path, allowed_keys=EMPTY_ALLOWED_KEYS)
     with agent_stream_guard(json_output):
-        if prepare_fn is not None:
-            prepare_fn()
-        else:
-            from installer.verify import prepare_existing_installation
-
-            prepare_existing_installation()
+        _call_prepare(prepare_fn)
         if reconcile_fn is not None:
             reconcile_fn()
         else:

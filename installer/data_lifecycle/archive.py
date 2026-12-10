@@ -5,7 +5,6 @@ from __future__ import annotations
 from runner import presentation as ui
 from runner.presentation import output as print
 
-from contextlib import contextmanager
 from datetime import datetime, UTC
 import hashlib
 import json
@@ -37,7 +36,7 @@ from .provider import (
     validate_database_id,
 )
 from .staging import portable_records, stage_database
-from .state import ArchiveState, LifecycleCheckpoint, secure_directory
+from .state import ArchiveState, LifecycleCheckpoint, _progress, secure_directory
 from .validation import file_descriptor, validate_archive
 
 
@@ -45,17 +44,6 @@ PRIVATE_ARCHIVE_NOTICE = (
     "This archive contains private owner-visible content and is not encrypted. "
     "Protect it as sensitive data."
 )
-
-
-@contextmanager
-def _progress(formatter, message):
-    with formatter.progress(text=message) as spinner:
-        try:
-            yield spinner
-        except BaseException:
-            spinner.fail()
-            raise
-        spinner.ok()
 
 
 def _now():

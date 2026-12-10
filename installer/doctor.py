@@ -179,52 +179,26 @@ def _read_adc_identity(
     token_lookup=None,
 ):
     """Return a secret-free view of ADC without login, install, or file writes."""
-    if auth_default is None:
-        import google.auth
+    from runner.adc import read_adc_identity
 
-        auth_default = google.auth.default
-    try:
-        credentials, project = auth_default(
-            scopes=[
-                "https://www.googleapis.com/auth/cloud-platform",
-                "https://www.googleapis.com/auth/userinfo.email",
-                "openid",
-            ]
-        )
-        principal = getattr(credentials, "service_account_email", None) or getattr(
-            credentials, "signer_email", None
-        )
-        if not principal:
-            if request_factory is None:
-                from google.auth.transport.requests import Request
-
-                request_factory = Request
-            credentials.refresh(request_factory())
-            if credentials.token:
-                if token_lookup is None:
-                    import requests
-
-                    token_lookup = requests.get
-                response = token_lookup(
-                    "https://oauth2.googleapis.com/tokeninfo",
-                    params={"access_token": credentials.token},
-                    timeout=5,
-                )
-                if response.status_code == 200:
-                    principal = response.json().get("email")
-        return {
-            "state": "success",
-            "principal": principal,
-            "project": project,
-            "quota_project": getattr(credentials, "quota_project_id", None),
-        }
-    except Exception:
+    identity = read_adc_identity(
+        auth_default=auth_default,
+        request_factory=request_factory,
+        token_lookup=token_lookup,
+    )
+    if identity.get("state") != "success":
         return {
             "state": "unavailable",
             "principal": None,
             "project": None,
             "quota_project": None,
         }
+    return {
+        "state": "success",
+        "principal": identity.get("principal") or None,
+        "project": identity.get("project") or None,
+        "quota_project": identity.get("quota_project") or None,
+    }
 
 
 def _default_provider_checker(settings, project):
