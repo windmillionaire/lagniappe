@@ -24,7 +24,6 @@ if TYPE_CHECKING:
         Page,
         Task,
         TaskHistory,
-        User,
     )
 
 
@@ -140,25 +139,6 @@ class TaskHistoryMutation(StandardMutation["TaskHistory"]):
         for owner in owners:
             if owner:
                 builder.touch(owner, reason="task-history-list-owner")
-
-
-class UserMutation(StandardMutation["User"]):
-    def plan_save(
-        self,
-        entity: User,
-        builder: MutationPlanBuilder,
-        *,
-        reason: str,
-        depends_on: Iterable[Entity] = (),
-    ) -> None:
-        # A newly assigned canonical page is an explicit STANDARD intent from
-        # UserPage. Ordinary permission/profile saves do not mutate that page.
-        super().plan_save(
-            entity,
-            builder,
-            reason=reason,
-            depends_on=depends_on,
-        )
 
 
 class FormMutation(StandardMutation["Form"]):

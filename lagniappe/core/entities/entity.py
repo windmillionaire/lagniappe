@@ -199,6 +199,11 @@ class Entity:
         self._temporary = temporary
         self._testing = testing
 
+    def invalidate_projections(self) -> None:
+        self._details = None
+        self._reference_details = None
+        self._to_cache = None
+
     @property
     def exclude_from_index(self) -> frozenset[str]:
         return frozenset()

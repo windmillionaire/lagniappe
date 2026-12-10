@@ -49,7 +49,6 @@ class Checkbox(ColumnMixin, AIMixin, FilterMixin, SchemaProperty[bool]):
     # Filter Attributes
     _field_type = FieldType.BOOLEAN
     _field_options = FilterOptions.CHECKBOX.value
-    _field_text = "is"
     _default = "IS_TRUE"
 
     # Column Attributes

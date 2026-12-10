@@ -64,10 +64,6 @@ class Document(CacheMixin, FilterMixin, AIMixin, Property["Document", DocumentOw
         return asset.fingerprint
 
     @property
-    def state(self) -> str | None:
-        return self.ydoc
-
-    @property
     def html(self) -> str | None:
         if self._html is not UNSET:
             return cast("str | None", self._html)
@@ -184,22 +180,14 @@ class Document(CacheMixin, FilterMixin, AIMixin, Property["Document", DocumentOw
         return strip_tags(source).strip() if source is not None else None
 
     # Filter Attributes
+    _inherit_filter_kind = True
     _field_type = FieldType.BOOLEAN
     _field_options = FilterOptions.DOCUMENT.value
-    _field_text = "has"
     _filter_key = "has_document"
 
     @property
     def filter_value(self) -> bool:
         return bool(self.entity.get_asset(self.id))
-
-    @property
-    def filter_kind(self) -> str | None:
-        return self._filter_kind or self._kind
-
-    @filter_kind.setter
-    def filter_kind(self, value: str | None) -> None:
-        self._filter_kind = value
 
     @property
     def filter_label(self) -> str:

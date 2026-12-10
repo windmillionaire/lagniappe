@@ -25,9 +25,60 @@ else:
         """The host contracts come from each concrete field at runtime."""
 
 
-class RelatedEntityListMixin[Related: Entity = "Entity"](_RelationHost):
+class _RelatedEntityBase[Related: Entity = "Entity", ColumnValue = object](_RelationHost):
     _value: object
+    _column_value: ColumnValue | None
+    _attached: dict[Key, Related] | None
+    _multi_filter_text: str
+
+    def _invalidate_projections(self) -> None:
+        self._column_value = None
+        entity = self.entity
+        if not entity or not hasattr(entity, "invalidate_projections"):
+            return
+        if isinstance(self, DBProperty) or (
+            (properties := getattr(entity, "properties", None)) is not None
+            and properties.get(self.id) is self
+        ):
+            entity.invalidate_projections()
+
+    def _attached_entities_from_value(self) -> dict[Key, Related]:
+        raise NotImplementedError
+
+    def _cache_attached_entities(self) -> dict[Key, Related]:
+        self._attached = self._attached_entities_from_value()
+        return self._attached
+
+    @property
+    def attached_entities(self) -> dict[Key, Related]:
+        if (attached := getattr(self, "_attached", None)) is None:
+            return self._cache_attached_entities()
+
+        return attached
+
+    def filter_details(self, condition: Condition) -> dict[str, object]:
+        details = super().filter_details(condition)
+        # Entity-valued conditions store hashes in their value list.
+        hashes = cast("list[str]", condition.value_list)
+        if len(hashes) > 1:
+            details["text"] = self._multi_filter_text
+            details["or"] = [
+                condition.entity_map[h].reference_details
+                for h in hashes
+            ]
+        elif len(hashes) == 1:
+            details["text"] = "is"
+            details["entity"] = condition.entity_map[
+                hashes[0]
+            ].reference_details
+        return details
+
+
+class RelatedEntityListMixin[Related: Entity = "Entity"](
+    _RelatedEntityBase[Related, list[dict[str, object]]]
+):
     _touch_members = True
+    _multi_filter_text = "is any of"
     """Adds storage for a list of related entities.
 
     Stores entity keys in entity.db and expects loaded values to be attached
@@ -49,15 +100,6 @@ class RelatedEntityListMixin[Related: Entity = "Entity"](_RelationHost):
 
     # Column Attributes
     _ordering = Ordering.CATEGORICAL
-    _column_value: list[dict[str, object]] | None
-    _attached: dict[Key, Related] | None
-
-    def _invalidate_projections(self) -> None:
-        self._column_value = None
-        if self.entity:
-            self.entity._details = None
-            self.entity._reference_details = None
-            self.entity._to_cache = None
 
     @property
     def sort_value(self) -> dict[str, str | None] | int | None:
@@ -96,17 +138,6 @@ class RelatedEntityListMixin[Related: Entity = "Entity"](_RelationHost):
             return {}
 
         return {item.key: item for item in value if getattr(item, "key", None)}
-
-    def _cache_attached_entities(self) -> dict[Key, Related]:
-        self._attached = self._attached_entities_from_value()
-        return self._attached
-
-    @property
-    def attached_entities(self) -> dict[Key, Related]:
-        if (attached := getattr(self, "_attached", None)) is None:
-            return self._cache_attached_entities()
-
-        return attached
 
     # Property Attributes
     @property
@@ -215,25 +246,10 @@ class RelatedEntityListMixin[Related: Entity = "Entity"](_RelationHost):
         hashes = [e.hash for e in self.value if not e.reserved]
         return hashes if hashes else None
 
-    def filter_details(self, condition: Condition) -> dict[str, object]:
-        details = super().filter_details(condition)
-        # Entity-valued conditions store hashes in their value list.
-        hashes = cast("list[str]", condition.value_list)
-        if len(hashes) > 1:
-            details["text"] = "is any of"
-            details["or"] = [
-                condition.entity_map[h].reference_details
-                for h in hashes
-            ]
-        elif len(hashes) == 1:
-            details["text"] = "is"
-            details["entity"] = condition.entity_map[
-                hashes[0]
-            ].reference_details
-        return details
 
-
-class RelatedEntityMixin[Related: Entity = "Entity"](_RelationHost):
+class RelatedEntityMixin[Related: Entity = "Entity"](
+    _RelatedEntityBase[Related, dict[str, object]]
+):
     """Adds storage for a single related entity.
 
     Stores the entity key in entity.db and expects loaded values to be attached
@@ -256,18 +272,9 @@ class RelatedEntityMixin[Related: Entity = "Entity"](_RelationHost):
         attach(key_map): Populate from a pre-loaded key map.
     """
 
-    _value: object
-    _column_value: dict[str, object] | None
-    _attached: dict[Key, Related] | None
+    _multi_filter_text = "is one of"
 
     # Entity Attributes
-    def _invalidate_projections(self) -> None:
-        self._column_value = None
-        if self.entity:
-            self.entity._details = None
-            self.entity._reference_details = None
-            self.entity._to_cache = None
-
     @property
     def keys(self) -> list[Key | None]:
         if not isinstance(self, DBProperty) or not self.entity:
@@ -289,17 +296,6 @@ class RelatedEntityMixin[Related: Entity = "Entity"](_RelationHost):
 
         value = cast("Related", value)
         return {cast("Key", value.key): value}
-
-    def _cache_attached_entities(self) -> dict[Key, Related]:
-        self._attached = self._attached_entities_from_value()
-        return self._attached
-
-    @property
-    def attached_entities(self) -> dict[Key, Related]:
-        if (attached := getattr(self, "_attached", None)) is None:
-            return self._cache_attached_entities()
-
-        return attached
 
     @property
     def key(self) -> Key | None:
@@ -419,23 +415,6 @@ class RelatedEntityMixin[Related: Entity = "Entity"](_RelationHost):
             return None
 
         return self.value.hash if not self.value.reserved else None
-
-    def filter_details(self, condition: Condition) -> dict[str, object]:
-        details = super().filter_details(condition)
-        # Entity-valued conditions store hashes in their value list.
-        hashes = cast("list[str]", condition.value_list)
-        if len(hashes) > 1:
-            details["text"] = "is one of"
-            details["or"] = [
-                condition.entity_map[h].reference_details
-                for h in hashes
-            ]
-        elif len(hashes) == 1:
-            details["text"] = "is"
-            details["entity"] = condition.entity_map[
-                hashes[0]
-            ].reference_details
-        return details
 
 
 def _ai_entity_reference(entity: Entity) -> dict[str, object]:

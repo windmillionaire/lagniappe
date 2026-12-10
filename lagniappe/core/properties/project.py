@@ -21,7 +21,7 @@ from lagniappe.core.tools.database import get as database_get
 from .base_db import DBProperty
 from .base_property import Property
 from .base_filters import Filters
-from .common_related import AttachedForm, AttachedModelTask
+from .common_related import AttachedForm, RelatedForm, RelatedModelTask
 from .common_entity import Name
 from .task_dates import Completed, DueDate
 from .task_related import AssignedTo, HasSignature, HasStatus, TaskCategories
@@ -95,11 +95,11 @@ class ProjectFilters(Filters["Project"]):
 
         self._entity_fields = {}
         for model in self.entity.model_tasks:
-            model_field = AttachedModelTask(entity=self.entity)
+            model_field = RelatedModelTask(entity=self.entity)
             model_field.value = model
             self._entity_fields[model.hash] = model_field
             if model.form:
-                form_field = AttachedForm(entity=model)
+                form_field = RelatedForm(entity=model)
                 form_field.value = model.form
                 self._entity_fields[model.form.hash] = form_field
 

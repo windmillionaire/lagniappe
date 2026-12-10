@@ -224,6 +224,6 @@ for _safe_prop in (
 ):
     _prop_obj = Property.__dict__[_safe_prop]
     if isinstance(_prop_obj, property) and _prop_obj.fget is not None:
-        _prop_obj.fget._lp_checked_property = True  # type: ignore[attr-defined]
+        _CHECKED_GETTERS.add(_prop_obj.fget)
 
 _wrap_checked_properties(Property)

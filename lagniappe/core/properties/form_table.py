@@ -4,7 +4,6 @@ from typing import TYPE_CHECKING, TypedDict, cast
 
 from ..definitions import Ordering
 from ..mixins import AIMixin, ColumnMixin, FilterMixin, SearchMixin
-from ..tools.database import get as database_get
 from .base_schema import FieldDefinition, SchemaProperty, SchemaSource
 from .base_submission import _is_blank_value
 from .form_links import Link
@@ -131,28 +130,11 @@ class Table(AIMixin, FilterMixin, ColumnMixin, SearchMixin, SchemaProperty[Table
         surviving_rows: list[RowSubmission] = []
 
         for row in self.rows:
-            row_changed = False
-            for field in row.fields.values():
-                if not isinstance(field, Link) or not field.is_entity_valued:
-                    continue
-                current = field.value
-                if not isinstance(current, dict):
-                    continue
-                key = database_get.datastore_key(current.get("id"))
-                if key is None or key not in target_keys:
-                    continue
-                target = resolved_by_key.get(key)
-                refreshed = (
-                    Link.normalize_internal_snapshot(target.details)
-                    if target is not None
-                    else None
-                )
-                if refreshed is None:
-                    field.unset()
-                    row_changed = True
-                elif refreshed != current:
-                    field.db_value = refreshed
-                    row_changed = True
+            row_changed = Link.reconcile_fields(
+                row.fields.values(),
+                target_keys=target_keys,
+                resolved_by_key=resolved_by_key,
+            )
 
             if row_changed:
                 table_changed = True
@@ -257,7 +239,7 @@ class Table(AIMixin, FilterMixin, ColumnMixin, SearchMixin, SchemaProperty[Table
 
     @property
     def sort_value(self) -> bool:
-        return bool(self.value)
+        return bool(self.value.get("rows"))
 
     @property
     def column_value(self) -> dict[str, int] | None:
@@ -331,10 +313,4 @@ class Table(AIMixin, FilterMixin, ColumnMixin, SearchMixin, SchemaProperty[Table
 
     @db_value.setter
     def db_value(self, value: object) -> None:
-        value = cast(TableValue | list[dict[str, object]], value or {})
-        rows = value if isinstance(value, list) else value.get("rows", [])
-        self._rows = [RowSubmission(self, row) for row in rows]
-        if self._rows:
-            self._value = {"rows": [r.db_value for r in self._rows]}
-        else:
-            self.unset()
+        self.value = value

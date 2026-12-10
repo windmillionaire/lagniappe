@@ -184,28 +184,11 @@ class FormSubmission(SubmissionProperty, DBProperty[dict[str, object], "Page | T
         resolved_by_key: Mapping[Key, Entity],
     ) -> bool:
         """Refresh surviving internal-link snapshots and clear deleted targets."""
-        changed = False
-        for field in self.fields.values():
-            if not isinstance(field, Link) or not field.is_entity_valued:
-                continue
-            current = field.value
-            if not isinstance(current, dict):
-                continue
-            key = database_get.datastore_key(current.get("id"))
-            if key is None or key not in target_keys:
-                continue
-            target = resolved_by_key.get(key)
-            refreshed = (
-                Link.normalize_internal_snapshot(target.details)
-                if target is not None
-                else None
-            )
-            if refreshed is None:
-                field.unset()
-                changed = True
-            elif refreshed != current:
-                field.db_value = refreshed
-                changed = True
+        changed = Link.reconcile_fields(
+            self.fields.values(),
+            target_keys=target_keys,
+            resolved_by_key=resolved_by_key,
+        )
 
         for table in self.tables:
             if table.reconcile_internal_links(

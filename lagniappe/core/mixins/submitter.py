@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from ..entities.task import Task
     from ..entities.user import User
     from ..mixins.field_host import FieldUser
+    from ..properties.form_submission import FormSubmission
     from ..properties.row_submission import ImportSettings
     from ..tools.forms.definitions import SubmissionDefinition
 
@@ -156,42 +157,22 @@ class SubmitterMixin:
         # These three registered entity classes supply the concrete field and datastore contracts.
         return cast("SubmissionOwner", self)
 
-    def preview_form_submission(self, values: Request | FormValues, *, actor: SubmissionActor) -> dict[str, dict[str, object]]:
-        """Validate a browser draft without changing the entity or its saved answers."""
-        from ..properties.form_submission import FormSubmission
-        from ..tools.ai.submission_values import values_by_id
-
-        owner = self._submission_owner
-        require_mutable_submission(owner)
+    def _apply_browser_submission(
+        self,
+        submission: FormSubmission,
+        values: Request | FormValues,
+        *,
+        actor: SubmissionActor | None,
+        files: Mapping[str, object] | None = None,
+    ) -> None:
         form_values = cast(FormValues, getattr(values, "form", values))
-        if str(form_values.get("form-generation", "0")) != str(self.submission_definition.generation):
-            raise FormGenerationConflict("The form fields changed. Your answers were not saved. Review the updated form before trying again.")
-        submission = FormSubmission(entity=owner)
-        updated = normalize_submission_values(form_values, submission.fields)
-        preserved = self.validate_browser_submission_references(
-            updated, actor=actor, normalized=True,
-        )
-        for field_id, field in submission.fields.items():
-            if field_id in preserved:
-                continue
-            value = updated.get(field_id)
-            if isinstance(value, list) and not field.multiple and value:
-                value = value[0]
-            field.validate_submission(value)
-        return {
-            "answers": submission.db_value,
-            "values": submission.form_value,
-            "ai_values": values_by_id(submission.fields, actor),
-        }
-
-    def form_submission(self, values: Request | FormValues, *, actor: SubmissionActor | None = None) -> None:
-        owner = self._submission_owner
-        require_mutable_submission(owner)
-        submission = owner.properties.submission
-        form_values = cast(FormValues, getattr(values, "form", values))
-        if actor is not None and str(form_values.get("form-generation", "0")) != str(self.submission_definition.generation):
-            raise FormGenerationConflict("The form fields changed. Your answers were not saved. Review the updated form before trying again.")
-        files = getattr(values, "files", None)
+        if actor is not None and str(form_values.get("form-generation", "0")) != str(
+            self.submission_definition.generation
+        ):
+            raise FormGenerationConflict(
+                "The form fields changed. Your answers were not saved. "
+                "Review the updated form before trying again."
+            )
         updated = normalize_submission_values(form_values, submission.fields)
         preserved = (
             self.validate_browser_submission_references(
@@ -202,7 +183,6 @@ class SubmitterMixin:
             if actor is not None
             else set()
         )
-
         for field_id, field in submission.fields.items():
             if field_id in preserved:
                 continue
@@ -213,9 +193,34 @@ class SubmitterMixin:
                 uploaded = files.get(value)
                 if uploaded:
                     value = uploaded
-
             field.validate_submission(value)
 
+    def preview_form_submission(
+        self, values: Request | FormValues, *, actor: SubmissionActor
+    ) -> dict[str, dict[str, object]]:
+        """Validate a browser draft without changing the entity or its saved answers."""
+        from ..properties.form_submission import FormSubmission
+        from ..tools.ai.submission_values import values_by_id
+
+        owner = self._submission_owner
+        require_mutable_submission(owner)
+        submission = FormSubmission(entity=owner)
+        self._apply_browser_submission(submission, values, actor=actor)
+        return {
+            "answers": submission.db_value,
+            "values": submission.form_value,
+            "ai_values": values_by_id(submission.fields, actor),
+        }
+
+    def form_submission(
+        self, values: Request | FormValues, *, actor: SubmissionActor | None = None
+    ) -> None:
+        owner = self._submission_owner
+        require_mutable_submission(owner)
+        files = cast("Mapping[str, object] | None", getattr(values, "files", None))
+        self._apply_browser_submission(
+            owner.properties.submission, values, actor=actor, files=files
+        )
         self.save_submission()
 
     def validate_browser_submission_references(
@@ -293,21 +298,6 @@ class SubmitterMixin:
                     break
 
         return preserved
-
-    def patch_submission(self, update: str | Mapping[str, object], *, actor: SubmissionActor | None = None) -> None:
-        owner = self._submission_owner
-        require_mutable_submission(owner)
-        updated = json.loads(update) if isinstance(update, str) else update
-        if actor is not None:
-            self.validate_browser_submission_references(
-                updated,
-                actor=actor,
-                normalized=True,
-            )
-        for field_id, field_value in updated.items():
-            owner.properties.submission.patch(field_id, field_value)
-
-        self.save_submission()
 
     def ai_submission(self, generated_submission: Mapping[str, object], *, actor: FieldUser = None, preserve_existing: bool = False) -> None:
         from ..properties.schema import SchemaFields
@@ -421,15 +411,10 @@ class SubmitterMixin:
         # TaskHistory resolves Entity.fingerprint before this mixin.
         owner = cast("Page | Task", self._submission_owner)
         form = owner.form
-        version = (
-            str(self.generation)
-            if owner.entity_kind == "task_history"
-            else (form.version if form else "")
-        )
         return restricted_fingerprint(
             cast(_Revision, super()).fingerprint,
             owner.restricted_to,
-            form_version=version or "",
+            form_version=form.version if form else "",
         )
 
     @property

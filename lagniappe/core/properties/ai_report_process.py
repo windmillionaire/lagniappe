@@ -109,14 +109,6 @@ class ReportProcessValue[V = object](Property[V, _Report, V | None]):
     def process(self) -> ReportProcess:
         return self.entity.properties.process
 
-    def _clear_cached_entity_views(self) -> None:
-        if hasattr(self.entity, "_details"):
-            self.entity._details = None
-        if hasattr(self.entity, "_reference_details"):
-            self.entity._reference_details = None
-        if hasattr(self.entity, "_to_cache"):
-            self.entity._to_cache = None
-
     @property
     def value(self) -> V | None:
         return getattr(self.process, self.process_attribute)
@@ -126,7 +118,8 @@ class ReportProcessValue[V = object](Property[V, _Report, V | None]):
         if value in self._blank_values:
             value = None
         setattr(self.process, self.process_attribute, value)
-        self._clear_cached_entity_views()
+        if hasattr(self.entity, "invalidate_projections"):
+            self.entity.invalidate_projections()
 
 
 class Status(ReportProcessValue[str]):
@@ -168,7 +161,8 @@ class Pending(ReportProcessValue[bool]):
         pending = value in self._truthy
         setattr(self.process, self.process_attribute, True if pending else None)
         self.entity.db.pop(self.id, None)
-        self._clear_cached_entity_views()
+        if hasattr(self.entity, "invalidate_projections"):
+            self.entity.invalidate_projections()
 
 
 class Note(Property[str, _Report]):

@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from google.cloud.datastore import Key
 
     from ..definitions import MutationPlan
-    from ..entities import EntityRegistry
+    from ..entities import EntityRegistry, Identifier
     from ..entities.entity import Entity
     from ..entities.types import (
         Category,
@@ -139,21 +139,19 @@ class DeleteCollector:
                 reason="category-delete-page-unlink",
             )
 
-    def page_files(self, page: Page) -> None:
+    def _delete_files(self, rows: Iterable[Identifier]) -> None:
         files = [
             entity
-            for entity in self.entities.fetch(
-                *database_get.page_files(page.key),
-                request=Fetch.direct(),
-            )
+            for entity in self.entities.fetch(*rows, request=Fetch.direct())
             if isinstance(entity, self.entities.FILE)
         ]
         for file in files:
             self.delete(file)
-        if len(files) == 1:
-            self.file_tasks(files[0])
-        elif files:
+        if files:
             self.files_tasks(files)
+
+    def page_files(self, page: Page) -> None:
+        self._delete_files(database_get.page_files(page.key))
 
     def page_tasks(self, page: Page) -> None:
         tasks = [
@@ -199,33 +197,13 @@ class DeleteCollector:
     def task_files(self, task: Task | TaskHistory) -> None:
         if task.entity_kind == "task_history":
             return
-        files = [
-            file
-            for file in self.entities.fetch(*database_get.task_files(task.key), request=Fetch.direct())
-            if isinstance(file, self.entities.FILE)
-        ]
-        for file in files:
-            self.delete(file)
-        if len(files) == 1:
-            self.file_tasks(files[0])
-        elif files:
-            self.files_tasks(files)
+        self._delete_files(database_get.task_files(task.key))
 
     def tasks_files(self, tasks: Iterable[Task]) -> None:
         task_keys = [task.key for task in tasks if task.key is not None]
         if not task_keys:
             return
-        files = [
-            file
-            for file in self.entities.fetch(*database_get.tasks_files(task_keys), request=Fetch.direct())
-            if isinstance(file, self.entities.FILE)
-        ]
-        for file in files:
-            self.delete(file)
-        if len(files) == 1:
-            self.file_tasks(files[0])
-        elif files:
-            self.files_tasks(files)
+        self._delete_files(database_get.tasks_files(task_keys))
 
     def file_tasks(self, file: File) -> None:
         self.files_tasks((file,))

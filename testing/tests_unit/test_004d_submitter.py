@@ -64,7 +64,9 @@ def test_patch_submission_merges_multiple_fields(get_test_entities, get_schema):
         entity.form.schema = get_schema(entity.test_spec["form"]["schema"])
         spec = entity.test_spec
         entity.form_submission(WebFormSubmission(spec["initial_submission"]))
-        entity.patch_submission(spec["patch_payload"])
+        for field_id, field_value in spec["patch_payload"].items():
+            entity.properties.submission.patch(field_id, field_value)
+        entity.save_submission()
         assert json.loads(entity.db["submission"]) == spec["expected_submission"]
 
 

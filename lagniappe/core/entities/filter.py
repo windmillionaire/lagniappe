@@ -79,16 +79,6 @@ class Filter(Entity):
         return url_for("filters.run", key=self.urlsafe_key)
 
     @property
-    def parent_filters_url(self) -> str:
-        if isinstance(self.parent, Entities.PROJECT):
-            return url_for("projects.view", key=self.parent.urlsafe_key, tab="tasks")
-        if isinstance(self.parent, Entities.CATEGORY):
-            return url_for(
-                "categories.index", key=self.parent.urlsafe_key, tool="filters"
-            )
-        return self._filter_parent.url
-
-    @property
     def exclude_from_index(self) -> frozenset[str]:
         return frozenset({"definitions"})
 

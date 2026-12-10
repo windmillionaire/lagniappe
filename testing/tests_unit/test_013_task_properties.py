@@ -505,6 +505,35 @@ def test_task_assignment_records_assigned_by_user_page():
 
 
 @pytest.mark.unit
+def test_assigned_by_accepts_page_directly_and_persists():
+    """Assigning a Page directly to task.assigned_by persists without current_user."""
+    from lagniappe.core.entities import Entities
+
+    task = TestEntities.get(
+        "TASK",
+        {
+            "name": "Direct assigner task",
+            "hash": "tsk013bp",
+            "page": {"name": "Parent", "hash": "pg013bp"},
+        },
+    )
+    actor_page = TestEntities.get(
+        "PAGE", {"name": "Actor Page", "hash": "pgact13b"}
+    )
+    unauthenticated = Entities.USER(testing=True)
+    assert not unauthenticated.is_authenticated
+
+    task.assigned_by = actor_page
+    assert task.assigned_by is actor_page
+    assert task.db["assigned_by"] == actor_page.key
+
+    # Unauthenticated users remain ignored and do not clear or overwrite assigned_by.
+    task.assigned_by = unauthenticated
+    assert task.assigned_by is actor_page
+    assert task.db["assigned_by"] == actor_page.key
+
+
+@pytest.mark.unit
 def test_task_related_lists_replace_linked_pages_and_report_unloaded_files(
     monkeypatch,
 ):

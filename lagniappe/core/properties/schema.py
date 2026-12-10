@@ -112,21 +112,6 @@ class SchemaFields(Enum):
         return _member_name(schema_type) in cls.__members__
 
 
-PAGE_DEFAULT_SCHEMA = [
-    {
-        "id": "name",
-        "input": "text",
-        "title": "Name",
-        "placeholder": "give this page a name...",
-        "type": "input",
-    },
-    {
-        "id": "description",
-        "title": "Description",
-        "type": "textarea",
-    },
-]
-
 def canonicalize_schema(
     value: object,
     *,
@@ -141,21 +126,6 @@ def canonicalize_schema(
         snapshot=snapshot,
         discard_invalid=discard_invalid,
     )
-
-
-SCHEMA_ATTRIBUTES = [
-    "id",
-    "label",
-    "icon",
-    "kind",
-    "required",
-    "visibility",
-    "placeholder",
-    "input",
-    "type",
-    "options",
-    "multiple",
-]
 
 
 class SchemaFormat(DBProperty[int, "Entity"]):

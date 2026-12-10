@@ -1,78 +1,17 @@
 """Search facet definitions for filtering search results by entity type."""
 
+from dataclasses import dataclass
 from enum import Enum
 
 
-class Categories:
-    """Facet configuration for category search results."""
+@dataclass(frozen=True)
+class SearchFacet:
+    """Metadata for a search result facet."""
 
-    name = "categories"
-    icon = "category"
-    kind = "category"
-    title = "Categories"
-
-
-class Pages:
-    """Facet configuration for page search results."""
-
-    name = "pages"
-    icon = "page"
-    kind = "page"
-    title = "Pages"
-
-
-class Projects:
-    """Facet configuration for project search results."""
-
-    name = "projects"
-    icon = "project"
-    kind = "project"
-    title = "Projects"
-
-
-class Tasks:
-    """Facet configuration for task search results."""
-
-    name = "tasks"
-    icon = "task"
-    kind = "task"
-    title = "Tasks"
-
-
-class Forms:
-    """Facet configuration for form search results."""
-
-    name = "forms"
-    icon = "form"
-    kind = "form"
-    title = "Forms"
-
-
-class Users:
-    """Facet configuration for user search results."""
-
-    name = "users"
-    icon = "user"
-    kind = "user"
-    title = "Users"
-
-
-class Files:
-    """Facet configuration for file search results."""
-
-    name = "files"
-    icon = "file"
-    kind = "file"
-    title = "Files"
-
-
-class Help:
-    """Facet for general application reference topics."""
-
-    name = "help"
-    icon = "help"
-    kind = "help"
-    title = "Help"
+    name: str
+    icon: str
+    kind: str
+    title: str
 
 
 class SearchFacets(Enum):
@@ -83,11 +22,11 @@ class SearchFacets(Enum):
     name, icon, kind, and display title.
     """
 
-    CATEGORIES = Categories
-    PAGES = Pages
-    PROJECTS = Projects
-    TASKS = Tasks
-    HELP = Help
-    FILES = Files
-    FORMS = Forms
-    USERS = Users
+    CATEGORIES = SearchFacet("categories", "category", "category", "Categories")
+    PAGES = SearchFacet("pages", "page", "page", "Pages")
+    PROJECTS = SearchFacet("projects", "project", "project", "Projects")
+    TASKS = SearchFacet("tasks", "task", "task", "Tasks")
+    HELP = SearchFacet("help", "help", "help", "Help")
+    FILES = SearchFacet("files", "file", "file", "Files")
+    FORMS = SearchFacet("forms", "form", "form", "Forms")
+    USERS = SearchFacet("users", "user", "user", "Users")

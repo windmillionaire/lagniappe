@@ -156,9 +156,7 @@ class File(AssetMixin, Entity):
             self.task_page = None
         self.properties.requires.unset()
         self.properties.restricted_to.unset()
-        self._details = None
-        self._reference_details = None
-        self._to_cache = None
+        self.invalidate_projections()
 
     @property
     def has_references(self) -> bool:
@@ -235,9 +233,7 @@ class File(AssetMixin, Entity):
         self.properties.file._value = saved
         self.properties.size.unset()
         self.properties.large.unset()
-        self._details = None
-        self._reference_details = None
-        self._to_cache = None
+        self.invalidate_projections()
 
         previous_path = previous.get("path")
         if (

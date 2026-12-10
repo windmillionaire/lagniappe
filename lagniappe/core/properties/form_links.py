@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Container, Iterable, Mapping
 from typing import TYPE_CHECKING, TypedDict, cast
 from urllib.parse import urlencode, urlparse
 
@@ -6,6 +6,7 @@ from ..definitions import Fetch, FieldType, FilterOptions, Ordering
 from ..entities import Entities
 from ..exceptions import ValidationError
 from ..mixins import AIMixin, ColumnMixin, FilterMixin
+from ..tools.database import get as database_get
 from ..tools.files.downloads import download_image, downloaded_image_file
 from ..tools.files.find_page import find_page
 from ..tools.links import metadata as external
@@ -13,6 +14,8 @@ from ..tools.services import places as location
 from .base_schema import SchemaProperty, SchemaSource
 
 if TYPE_CHECKING:
+    from google.cloud.datastore import Key
+
     from ..entities.entity import Entity
     from ..entities.page import Page
     from ..entities.task import Task
@@ -87,6 +90,38 @@ class Link(FilterMixin, ColumnMixin, AIMixin, SchemaProperty[LinkValue]):
             link["kind"] = "page"
         cleaned = {k: v for k, v in link.items() if v}
         return cast("LinkValue", cleaned) if cleaned else None
+
+    @staticmethod
+    def reconcile_fields(
+        fields: Iterable[object],
+        *,
+        target_keys: Container[Key],
+        resolved_by_key: Mapping[Key, Entity],
+    ) -> bool:
+        """Refresh surviving internal-link snapshots and clear deleted targets."""
+        changed = False
+        for field in fields:
+            if not isinstance(field, Link) or not field.is_entity_valued:
+                continue
+            current = field.value
+            if not isinstance(current, dict):
+                continue
+            key = database_get.datastore_key(current.get("id"))
+            if key is None or key not in target_keys:
+                continue
+            target = resolved_by_key.get(key)
+            refreshed = (
+                Link.normalize_internal_snapshot(target.details)
+                if target is not None
+                else None
+            )
+            if refreshed is None:
+                field.unset()
+                changed = True
+            elif refreshed != current:
+                field.db_value = refreshed
+                changed = True
+        return changed
 
     @property
     def value(self) -> LinkValue | None:

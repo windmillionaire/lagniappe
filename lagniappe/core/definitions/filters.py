@@ -20,7 +20,6 @@ class Comparator(Enum):
     IS_TRUE = "is_true"
     IS_FALSE = "is_false"
     EQUALS = "eq"
-    NOT_EQUALS = "ne"
     GREATER_THAN = "gt"
     LESS_THAN = "lt"
     GREATER_EQUAL = "gte"
@@ -32,7 +31,6 @@ class Comparator(Enum):
     CONTAINS_ANY = "contains_any"
     BETWEEN = "between"
     EXISTS = "exists"
-    NOT_EXISTS = "not_exists"
 
 
 class DateOptions(Enum):
@@ -62,13 +60,6 @@ class StringOptions(Enum):
     EQUALS = "matches"
     IN = "is in"
     NOT_IN = "is not in"
-
-
-class FormOptions(Enum):
-    """UI display labels for form comparators."""
-
-    IN = "is in"
-    EQUALS = "matches"
 
 
 class ListOptions(Enum):
@@ -112,20 +103,6 @@ class ImageOptions(Enum):
     IS_FALSE = "no image"
 
 
-class NotesOptions(Enum):
-    """UI display labels for notes existence."""
-
-    IS_TRUE = "notes"
-    IS_FALSE = "no notes"
-
-
-class TasksOptions(Enum):
-    """UI display labels for task existence."""
-
-    IS_TRUE = "active tasks"
-    IS_FALSE = "no active tasks"
-
-
 class PublicOptions(Enum):
     """UI display labels for public visibility."""
 
@@ -160,14 +137,11 @@ class FilterOptions(Enum):
     DATE = DateOptions
     TIME = TimeOptions
     STRING = StringOptions
-    FORM = FormOptions
     LIST = ListOptions
     NUMBER = NumberOptions
     COMPLETED = CompletedOptions
     DOCUMENT = DocumentOptions
     IMAGE = ImageOptions
-    NOTES = NotesOptions
-    TASKS = TasksOptions
     PUBLIC = PublicOptions
     SIGNATURE = SignatureOptions
     STATUS = StatusOptions

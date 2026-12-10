@@ -81,7 +81,7 @@ Types of filterable fields: `STRING`, `NUMBER`, `BOOLEAN`, `TIMESTAMP`, `LIST`.
 
 ### Comparator
 
-Comparison operators: `EQUALS`, `NOT_EQUALS`, `GREATER_THAN`, `LESS_THAN`, `CONTAINS`, `IN`, `NOT_IN`, `SUBSTRING`, `CONTAINS_ANY`, `BETWEEN`, `EXISTS`, `NOT_EXISTS`, `IS_TRUE`, `IS_FALSE`, and range variants.
+Comparison operators: `EQUALS`, `GREATER_THAN`, `LESS_THAN`, `GREATER_EQUAL`, `LESS_EQUAL`, `CONTAINS`, `IN`, `NOT_IN`, `SUBSTRING`, `CONTAINS_ANY`, `BETWEEN`, `EXISTS`, `IS_TRUE`, and `IS_FALSE`.
 
 ### FilterOptions
 
@@ -96,7 +96,7 @@ Maps field types to their available comparator UI labels. Each option enum provi
 | `CompletedOptions` | "completed", "in progress" |
 | `PublicOptions` | "public", "not public" |
 
-Also includes domain-specific boolean options: `DocumentOptions`, `ImageOptions`, `NotesOptions`, `TasksOptions`, `SignatureOptions`, `CheckboxOptions`.
+Also includes domain-specific boolean options: `DocumentOptions`, `ImageOptions`, `SignatureOptions`, `StatusOptions`, `CheckboxOptions`.
 
 ### FilterDefinition
 
@@ -198,7 +198,7 @@ raising `KeyError` on unknown lookups. Used by enums such as `IngressStage`,
 Extracts debug information from an exception:
 
 - Error type, message, timestamp
-- Entity data if an entity is found in frame locals (`extract_entity_from_frames()`)
+- Entity data if an entity is found in frame locals (`extract_entity_from_traceback()`)
 - Privacy-reduced Flask request structure (`extract_request_info()`)
 - Full traceback string
 

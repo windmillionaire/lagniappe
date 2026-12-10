@@ -101,5 +101,8 @@ class Site:
 
         return self._db
 
+    def invalidate_projections(self) -> None:
+        pass
+
     def save(self) -> None:
         database_utility.save(self)

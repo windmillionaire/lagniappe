@@ -238,7 +238,7 @@ def test_completed_mutations_are_rejected_before_changing_values():
     task.completed = True
     before = deepcopy(dict(task.db))
     for mutate in (
-        lambda: task.patch_submission({"note": "Changed"}),
+        lambda: task.properties.submission.patch("note", "Changed"),
         lambda: task.ai_submission({"note": "Changed"}),
         lambda: task.form_submission({"note": "Changed"}),
         lambda: task.update({"name": "Changed"}),
