@@ -8,7 +8,7 @@ from io import BytesIO
 import json
 import re
 import threading
-from typing import TYPE_CHECKING, TypedDict, cast
+from typing import TYPE_CHECKING, Any, Literal, TypedDict, cast
 
 if TYPE_CHECKING:
     from google.cloud.datastore import Entity as DatastoreEntity, Key
@@ -908,22 +908,113 @@ def atom_feed_xml(
     return ElementTree.tostring(feed, encoding="unicode", xml_declaration=True)
 
 
+def _public_entity_path(
+    entity: Page | File,
+    segment: str,
+    settings: Mapping[str, object] | None = None,
+) -> str:
+    normalized = (
+        settings
+        if settings is not None
+        else normalize_public_settings(getattr(entity, "public_settings", None))
+    )
+    slug = normalized.get("slug")
+    if slug:
+        return f"/public/{slug}"
+    public_id = entity.db.get("public_id") or entity.public_id
+    return f"/{segment}/public/{public_id}"
+
+
 def public_page_path(page: Page) -> str:
     """Return the canonical path for a public Page (/public/<slug> or /pages/public/<id>)."""
-    settings = normalize_public_settings(getattr(page, "public_settings", None))
-    if settings["slug"]:
-        return f"/public/{settings['slug']}"
-    public_id = page.db.get("public_id") or page.public_id
-    return f"/pages/public/{public_id}"
+    return _public_entity_path(page, "pages")
 
 
 def public_file_path(file: File) -> str:
     """Return the canonical path for a public File (/public/<slug> or /files/public/<id>)."""
-    settings = normalize_public_settings(getattr(file, "public_settings", None))
-    if settings["slug"]:
-        return f"/public/{settings['slug']}"
-    public_id = file.db.get("public_id") or file.public_id
-    return f"/files/public/{public_id}"
+    return _public_entity_path(file, "files")
+
+
+def _collect_discoverable_entry[EntityT: Page | File](
+    entity: object,
+    *,
+    expected_kind: Literal["page", "file"],
+    segment: str,
+    site_indexing: bool,
+    site_directory: bool,
+    groups: dict[str, DirectoryGroup],
+    sitemap_paths: list[str],
+    feed_items: list[FeedItem],
+    categories_fn: Callable[[EntityT], Iterable[Any]],
+    fallback_group: tuple[str, str],
+    kind_fn: Callable[[EntityT], str],
+    extra_eligible: Callable[[object], bool] | None = None,
+) -> None:
+    settings = normalize_public_settings(getattr(entity, "public_settings", None))
+    if (
+        getattr(entity, "entity_kind", None) != expected_kind
+        or not getattr(entity, "active", False)
+        or not getattr(entity, "is_public", False)
+        or (extra_eligible is not None and not extra_eligible(entity))
+        or bool(getattr(entity, "restricted_to", None))
+    ):
+        return
+    include_sitemap = site_indexing and settings["allow_indexing"]
+    include_directory = site_directory and settings["show_in_directory"]
+    if not include_sitemap and not include_directory:
+        return
+    typed_entity = cast("EntityT", entity)
+    if not typed_entity.db.get("public_id"):
+        return
+
+    path = _public_entity_path(typed_entity, segment, settings=settings)
+    if include_sitemap:
+        sitemap_paths.append(path)
+    if not include_directory:
+        return
+
+    selected_key = settings["directory_category"]
+    selected = next(
+        (
+            category
+            for category in categories_fn(typed_entity)
+            if selected_key and category.urlsafe_key == selected_key
+        ),
+        None,
+    )
+    fallback_id, fallback_name = fallback_group
+    group_id = f"category:{selected.urlsafe_key}" if selected else fallback_id
+    group = groups.setdefault(
+        group_id,
+        {
+            "id": group_id,
+            "name": (selected.name if selected else None) or fallback_name,
+            "pages": [],
+        },
+    )
+    title = settings["title"] or typed_entity.name or ""
+    kind = kind_fn(typed_entity)
+    entry: DirectoryPage = {
+        "path": path,
+        "title": title,
+        # Directory cards never derive an excerpt from document content.
+        "description": settings["description"],
+        "kind": kind,
+    }
+    if settings["directory_order"] is not None:
+        entry["order"] = settings["directory_order"]
+    group["pages"].append(entry)
+    published, updated = _entity_feed_timestamps(typed_entity, settings["published_at"])
+    feed_items.append(
+        {
+            "path": path,
+            "title": title,
+            "summary": settings["description"],
+            "published": published,
+            "updated": updated,
+            "kind": kind,
+        }
+    )
 
 
 def public_directory_snapshot() -> DirectorySnapshot:
@@ -953,72 +1044,21 @@ def public_directory_snapshot() -> DirectorySnapshot:
     sitemap_paths: list[str] = []
     feed_items: list[FeedItem] = []
     for page in pages:
-        settings = normalize_public_settings(getattr(page, "public_settings", None))
-        if (
-            getattr(page, "entity_kind", None) != "page"
-            or not getattr(page, "active", False)
-            or not page.is_public
-            or bool(getattr(page, "restricted_to", None))
-        ):
-            continue
-        include_sitemap = site_indexing and settings["allow_indexing"]
-        include_directory = site_directory and settings["show_in_directory"]
-        if not include_sitemap and not include_directory:
-            continue
-        page = cast("Page", page)
-        public_id = page.db.get("public_id")
-        if not public_id:
-            continue
-
-        path = f"/public/{settings['slug']}" if settings["slug"] else f"/pages/public/{public_id}"
-        if include_sitemap:
-            sitemap_paths.append(path)
-        if not include_directory:
-            continue
-
-        selected_key = settings["directory_category"]
-        selected = next(
-            (
-                category
-                for category in page.categories
-                if selected_key and category.urlsafe_key == selected_key
+        _collect_discoverable_entry(
+            page,
+            expected_kind="page",
+            segment="pages",
+            site_indexing=site_indexing,
+            site_directory=site_directory,
+            groups=groups,
+            sitemap_paths=sitemap_paths,
+            feed_items=feed_items,
+            categories_fn=lambda p: p.categories,
+            fallback_group=(
+                PUBLIC_DIRECTORY_FALLBACK_ID,
+                PUBLIC_DIRECTORY_FALLBACK_NAME,
             ),
-            None,
-        )
-        group_id = (
-            f"category:{selected.urlsafe_key}"
-            if selected
-            else PUBLIC_DIRECTORY_FALLBACK_ID
-        )
-        group = groups.setdefault(
-            group_id,
-            {
-                "id": group_id,
-                "name": (selected.name if selected else None) or PUBLIC_DIRECTORY_FALLBACK_NAME,
-                "pages": [],
-            },
-        )
-        title = settings["title"] or page.name or ""
-        page_entry: DirectoryPage = {
-            "path": path,
-            "title": title,
-            # Directory cards never derive an excerpt from document content.
-            "description": settings["description"],
-            "kind": "page",
-        }
-        if settings["directory_order"] is not None:
-            page_entry["order"] = settings["directory_order"]
-        group["pages"].append(page_entry)
-        published, updated = _entity_feed_timestamps(page, settings["published_at"])
-        feed_items.append(
-            {
-                "path": path,
-                "title": title,
-                "summary": settings["description"],
-                "published": published,
-                "updated": updated,
-                "kind": "page",
-            }
+            kind_fn=lambda _p: "page",
         )
 
     file_rows = database_get.discoverable_file_rows()
@@ -1033,77 +1073,24 @@ def public_directory_snapshot() -> DirectorySnapshot:
         else []
     )
     for file_entity in files:
-        settings = normalize_public_settings(
-            getattr(file_entity, "public_settings", None)
-        )
-        if (
-            getattr(file_entity, "entity_kind", None) != "file"
-            or not getattr(file_entity, "active", False)
-            or not file_entity.is_public
-            or not getattr(file_entity, "is_publishable", False)
-            or bool(getattr(file_entity, "restricted_to", None))
-        ):
-            continue
-        include_sitemap = site_indexing and settings["allow_indexing"]
-        include_directory = site_directory and settings["show_in_directory"]
-        if not include_sitemap and not include_directory:
-            continue
-        file_entity = cast("File", file_entity)
-        public_id = file_entity.db.get("public_id")
-        if not public_id:
-            continue
-
-        path = f"/public/{settings['slug']}" if settings["slug"] else f"/files/public/{public_id}"
-        if include_sitemap:
-            sitemap_paths.append(path)
-        if not include_directory:
-            continue
-
-        owner_page = file_entity.owner_page
-        selected_key = settings["directory_category"]
-        selected = next(
-            (
-                category
-                for category in (owner_page.categories if owner_page else ())
-                if selected_key and category.urlsafe_key == selected_key
+        _collect_discoverable_entry(
+            file_entity,
+            expected_kind="file",
+            segment="files",
+            site_indexing=site_indexing,
+            site_directory=site_directory,
+            groups=groups,
+            sitemap_paths=sitemap_paths,
+            feed_items=feed_items,
+            categories_fn=lambda f: (
+                owner_page.categories if (owner_page := f.owner_page) else ()
             ),
-            None,
-        )
-        group_id = (
-            f"category:{selected.urlsafe_key}"
-            if selected
-            else PUBLIC_FILES_DIRECTORY_FALLBACK_ID
-        )
-        group = groups.setdefault(
-            group_id,
-            {
-                "id": group_id,
-                "name": (selected.name if selected else None)
-                or PUBLIC_FILES_DIRECTORY_FALLBACK_NAME,
-                "pages": [],
-            },
-        )
-        title = settings["title"] or file_entity.name or ""
-        kind = _file_directory_kind(file_entity)
-        file_entry: DirectoryPage = {
-            "path": path,
-            "title": title,
-            "description": settings["description"],
-            "kind": kind,
-        }
-        if settings["directory_order"] is not None:
-            file_entry["order"] = settings["directory_order"]
-        group["pages"].append(file_entry)
-        published, updated = _entity_feed_timestamps(file_entity, settings["published_at"])
-        feed_items.append(
-            {
-                "path": path,
-                "title": title,
-                "summary": settings["description"],
-                "published": published,
-                "updated": updated,
-                "kind": kind,
-            }
+            fallback_group=(
+                PUBLIC_FILES_DIRECTORY_FALLBACK_ID,
+                PUBLIC_FILES_DIRECTORY_FALLBACK_NAME,
+            ),
+            kind_fn=_file_directory_kind,
+            extra_eligible=lambda f: bool(getattr(f, "is_publishable", False)),
         )
 
     for group in groups.values():

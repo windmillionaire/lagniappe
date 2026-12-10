@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="#000000">
+    <meta name="description" content="{{ metadata.description }}">
+    <meta name="robots" content="{{ metadata.robots }}">
+    <link rel="canonical" href="{{ metadata.canonical_url }}">
+    {% if feed_url %}
+      <link rel="alternate"
+            type="application/atom+xml"
+            title="{{ CONFIG.APP_NAME }}"
+            href="{{ feed_url }}">
+    {% endif %}
+    <meta property="og:title" content="{{ metadata.title }}">
+    <meta property="og:type" content="{% block og_type %}article{% endblock og_type %}">
+    <meta property="og:url" content="{{ metadata.canonical_url }}">
+    <meta property="og:site_name" content="{{ metadata.site_name }}">
+    <meta property="og:description" content="{{ metadata.description }}">
+    <meta property="og:image" content="{{ metadata.image }}">
+    {% block og_image_meta %}
+      <meta property="og:image:alt" content="{{ metadata.image_alt }}">
+      <meta property="og:image:type" content="{{ metadata.image_type }}">
+      {% if metadata.image_width %}<meta property="og:image:width" content="{{ metadata.image_width }}">{% endif %}
+      {% if metadata.image_height %}<meta property="og:image:height" content="{{ metadata.image_height }}">{% endif %}
+    {% endblock og_image_meta %}
+    <meta name="twitter:card" content="{% block twitter_card %}{{ metadata.twitter_card }}{% endblock twitter_card %}">
+    <meta name="twitter:title" content="{{ metadata.title }}">
+    <meta name="twitter:description" content="{{ metadata.description }}">
+    <meta name="twitter:image" content="{{ metadata.image }}">
+    {% block twitter_image_meta %}
+      <meta name="twitter:image:alt" content="{{ metadata.image_alt }}">
+    {% endblock twitter_image_meta %}
+    <meta name="mode" content="public">
+    {% block head_extra %}{% endblock head_extra %}
+    <link rel="apple-touch-icon"
+          sizes="180x180"
+          href="/images/apple-touch-icon.png?v={{ CONFIG.BUILD_ID }}">
+    <link rel="icon"
+          type="image/png"
+          sizes="32x32"
+          href="/images/favicon-32x32.png?v={{ CONFIG.BUILD_ID }}">
+    {% block icon_extra %}
+      <link rel="icon"
+            type="image/png"
+            sizes="16x16"
+            href="/images/favicon-16x16.png?v={{ CONFIG.BUILD_ID }}">
+    {% endblock icon_extra %}
+    <link rel="preload"
+          href="{{ fonts['source-sans-latin'] }}"
+          as="font"
+          type="font/woff2"
+          crossorigin>
+    <link rel="preload"
+          href="{{ fonts['material-symbols-rounded'] }}"
+          as="font"
+          type="font/woff2"
+          crossorigin>
+    {% block font_preloads %}{% endblock font_preloads %}
+    <link rel="stylesheet" href="/style.css?v={{ CONFIG.BUILD_ID }}">
+    {% block scripts %}
+      <script type="module" src="/script.js?v={{ CONFIG.BUILD_ID }}"></script>
+      <script type="module" src="/chunks/views/public.js?v={{ CONFIG.BUILD_ID }}"></script>
+    {% endblock scripts %}
+    <title>
+      {% block title %}{{ metadata.title }}{% endblock title %}
+    </title>
+  </head>
+  <body class="{{ styles.layout.body }}{% block body_class %}{% endblock body_class %}">
+    {% block body %}{% endblock body %}
+  </body>
+</html>

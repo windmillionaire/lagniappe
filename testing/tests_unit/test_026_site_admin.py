@@ -637,6 +637,66 @@ def test_public_directory_snapshot_handles_independent_site_switches(monkeypatch
     assert idx_only["sitemap_paths"] == ["/pages/public/both", "/pages/public/idx"]
 
 
+def test_public_directory_snapshot_skips_missing_db_public_id_and_defers_owner_page(
+    monkeypatch,
+):
+    class NoFallbackPage:
+        entity_kind = "page"
+        active = True
+        is_public = True
+        restricted_to = None
+        name = "No DB ID"
+        db: dict[str, object] = {}
+        public_settings = {"allow_indexing": True, "show_in_directory": True}
+        categories: list[object] = []
+
+        @property
+        def public_id(self):
+            raise AssertionError("snapshot must not fall back to entity.public_id")
+
+    class SitemapOnlyFile:
+        entity_kind = "file"
+        active = True
+        is_public = True
+        is_publishable = True
+        restricted_to = None
+        name = "Guide.pdf"
+        db = {"public_id": "file-idx"}
+        public_settings = {"allow_indexing": True, "show_in_directory": False}
+
+        @property
+        def owner_page(self):
+            raise AssertionError("sitemap-only files must not touch owner_page")
+
+    monkeypatch.setattr(
+        public_pages.database_get, "discoverable_page_rows", lambda: ["page-row"]
+    )
+    monkeypatch.setattr(
+        public_pages.database_get, "discoverable_file_rows", lambda: ["file-row"]
+    )
+    monkeypatch.setattr(
+        public_pages.Entities,
+        "fetch",
+        lambda *rows, request: [NoFallbackPage()]
+        if rows == ("page-row",)
+        else [SitemapOnlyFile()],
+    )
+    monkeypatch.setattr(
+        public_pages,
+        "runtime_settings",
+        lambda: {
+            "PUBLIC_DIRECTORY_ENABLED": True,
+            "PUBLIC_PAGE_INDEXING": True,
+            "PUBLIC_FEED_ENABLED": True,
+        },
+    )
+
+    snapshot = public_pages.public_directory_snapshot()
+    assert snapshot["groups"] == []
+    assert snapshot["feed_items"] == []
+    assert snapshot["sitemap_paths"] == ["/files/public/file-idx"]
+
+
 def test_extract_public_toc_and_atom_feed_xml(monkeypatch):
     from lagniappe.core.tools.files.html import sanitize_public_document_html
 

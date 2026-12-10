@@ -214,6 +214,7 @@ const FEATURE_CHUNK_MODULES = {
 		"elements/editor/options/findReplace.mjs",
 		"elements/editor/options/documentOutline.mjs",
 	],
+	"code-languages": ["elements/editor/extensions/codeLanguages.mjs"],
 	"editor-syntax": [
 		"elements/editor/extensions/syntaxHighlight.mjs",
 		"shared/publicCodeBlocks.mjs",

@@ -22,8 +22,6 @@ from lagniappe.core.tools.ai.reporting.completion import files as report_files
 from lagniappe.core.tools.auth.references import SubmittedReferenceResolver
 from lagniappe.core.tools.database import assets as database_assets
 from lagniappe.core.tools.database import get as database_get
-from lagniappe.core.tools.database import public_slugs
-from lagniappe.core.tools.database import site as site_database
 from lagniappe.core.tools.files.artifacts import artifact_etag
 from lagniappe.core.tools.files.constants import MAX_ARTIFACT_BYTES
 from lagniappe.core.tools.site import public_pages as public_page_service
@@ -33,6 +31,7 @@ from lagniappe.web.auth import (
     permission,
     require_ai_access,
 )
+from lagniappe.web import public_visibility
 from lagniappe.web import responses
 from lagniappe.web import direct_uploads
 from lagniappe.web.routes.assets.main import serve_file_asset
@@ -100,15 +99,6 @@ def _owner_page_categories(file: models.File):
     return list(owner_page.categories)
 
 
-@dataclass
-class _FileVisibilityResult:
-    error: ResponseReturnValue | None = None
-    old_slug: str | None = None
-    new_slug: str | None = None
-    staged_preview_blob: tuple[str, str] | None = None
-    replaced_preview_blob: tuple[str, str] | None = None
-
-
 def _delete_blob_quietly(blob_ref: tuple[str, str] | None) -> None:
     if not blob_ref:
         return
@@ -127,14 +117,14 @@ def _apply_file_visibility(
     form,
     *,
     prepared_preview=None,
-) -> _FileVisibilityResult:
+) -> public_visibility.VisibilityApplyResult[tuple[str, str]]:
     if not file.is_publishable:
-        return _FileVisibilityResult(
+        return public_visibility.VisibilityApplyResult(
             error=responses.error("This file type cannot be made public.")
         )
     making_public = form.get("visibility") == "public"
     if making_public and bool(file.restricted_to):
-        return _FileVisibilityResult(
+        return public_visibility.VisibilityApplyResult(
             error=responses.error(
                 "Files on restricted pages or tasks cannot be made public. Remove access restrictions first."
             )
@@ -150,7 +140,7 @@ def _apply_file_visibility(
             category.urlsafe_key for category in _owner_page_categories(file)
         }
         if directory_category and directory_category not in valid_categories:
-            return _FileVisibilityResult(
+            return public_visibility.VisibilityApplyResult(
                 error=responses.error(
                     "Directory category must be attached to this file's page."
                 ),
@@ -175,7 +165,7 @@ def _apply_file_visibility(
 
         if prepared_preview is not None:
             if is_image:
-                return _FileVisibilityResult(
+                return public_visibility.VisibilityApplyResult(
                     error=responses.error(
                         "Image files use the image itself as their sharing preview."
                     ),
@@ -191,7 +181,7 @@ def _apply_file_visibility(
                 isolated=True,
             )
             if saved_asset is None:
-                return _FileVisibilityResult(
+                return public_visibility.VisibilityApplyResult(
                     error=responses.error("Unable to save preview image."),
                     old_slug=old_slug,
                     new_slug=old_slug,
@@ -214,7 +204,7 @@ def _apply_file_visibility(
             }
             if preview not in valid_previews:
                 _delete_blob_quietly(staged_blob)
-                return _FileVisibilityResult(
+                return public_visibility.VisibilityApplyResult(
                     error=responses.error(
                         "Preview image must belong to this file or its owning page."
                     ),
@@ -222,30 +212,17 @@ def _apply_file_visibility(
                     new_slug=old_slug,
                 )
 
-        existing_published_at = file.public_settings.get("published_at")
-        published_at = existing_published_at
-        if making_public and not published_at:
-            from datetime import UTC, datetime
-
-            published_at = (
-                datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-            )
-        raw_slug = form.get("public-slug") if "public-slug" in form else old_slug
         try:
-            file.public_settings = {
-                "allow_indexing": form.get("allow-indexing") == "true",
-                "show_in_directory": form.get("show-in-directory") == "true",
-                "title": form.get("public-title"),
-                "description": form.get("public-description"),
-                "preview_image_asset": preview,
-                "directory_category": directory_category,
-                "directory_order": form.get("directory-order"),
-                "published_at": published_at,
-                "slug": raw_slug,
-            }
+            file.public_settings = public_visibility.build_public_settings_payload(
+                form,
+                existing_settings=file.public_settings,
+                making_public=making_public,
+                preview=preview,
+                directory_category=directory_category,
+            )
         except ValidationError as error:
             _delete_blob_quietly(staged_blob)
-            return _FileVisibilityResult(
+            return public_visibility.VisibilityApplyResult(
                 error=responses.error(error),
                 old_slug=old_slug,
                 new_slug=old_slug,
@@ -253,20 +230,20 @@ def _apply_file_visibility(
         new_slug = file.public_settings.get("slug")
     if file.is_public:
         _ = file.public_id
-    return _FileVisibilityResult(
+    return public_visibility.VisibilityApplyResult(
         old_slug=old_slug,
         new_slug=new_slug,
-        staged_preview_blob=staged_blob,
-        replaced_preview_blob=replaced_blob,
+        staged_ref=staged_blob,
+        replaced_ref=replaced_blob,
     )
 
 
-def _public_pages_context_keys():
-    return (site_database.key("public_pages"),)
-
-
 @files.route("/<key>/visibility", methods=["GET", "PUT"])
-@permission(Resource.FILE, Action.PUBLISH, context_keys=_public_pages_context_keys)
+@permission(
+    Resource.FILE,
+    Action.PUBLISH,
+    context_keys=public_visibility.public_pages_context_keys,
+)
 def visibility(
     key: str, **kwargs: Unpack[EntityContext[models.File]]
 ) -> ResponseReturnValue:
@@ -285,97 +262,35 @@ def visibility(
         except ValidationError as error:
             return responses.error(error)
 
-    result = _apply_file_visibility(
-        file, request.form, prepared_preview=prepared_preview
-    )
-    if result.error is not None:
-        return result.error
-
-    claimed_slug: str | None = None
-    if result.new_slug and result.new_slug != result.old_slug and file.key is not None:
-        try:
-            public_slugs.claim_slug(
-                result.new_slug,
-                entity_key=file.key,
-                entity_kind="file",
-                public_id=str(file.db.get("public_id") or "") or None,
-            )
-            claimed_slug = result.new_slug
-        except ValidationError as error:
-            _delete_blob_quietly(result.staged_preview_blob)
-            return responses.error(error)
-
-    def _rollback_attempt(staged_blob: tuple[str, str] | None) -> None:
-        _delete_blob_quietly(staged_blob)
-        if claimed_slug and file.key is not None:
-            public_slugs.release_slug(claimed_slug, entity_key=file.key)
-
-    try:
-        Entities.save(file)
-    except exceptions.MutationConflict:
-        _delete_blob_quietly(result.staged_preview_blob)
+    def _reload_file(current: models.File) -> models.File | None:
         fresh = Entities.fetch_one(
-            file.key,
+            current.key,
             request=Fetch.nested(
                 because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION
             ),
         )
-        if not isinstance(fresh, Entities.FILE) or not fresh.is_publishable:
-            if claimed_slug and file.key is not None:
-                public_slugs.release_slug(claimed_slug, entity_key=file.key)
-            abort(404)
-        if not fresh.allowed(Action.PUBLISH):
-            if claimed_slug and file.key is not None:
-                public_slugs.release_slug(claimed_slug, entity_key=file.key)
-            abort(403)
-        file = fresh
-        result = _apply_file_visibility(
-            file, request.form, prepared_preview=prepared_preview
+        return (
+            fresh
+            if isinstance(fresh, Entities.FILE) and fresh.is_publishable
+            else None
         )
-        if result.error is not None:
-            if claimed_slug and file.key is not None:
-                public_slugs.release_slug(claimed_slug, entity_key=file.key)
-            return result.error
-        if (
-            result.new_slug
-            and result.new_slug != claimed_slug
-            and result.new_slug != result.old_slug
-            and file.key is not None
-        ):
-            try:
-                public_slugs.claim_slug(
-                    result.new_slug,
-                    entity_key=file.key,
-                    entity_kind="file",
-                    public_id=str(file.db.get("public_id") or "") or None,
-                )
-                if claimed_slug:
-                    public_slugs.release_slug(claimed_slug, entity_key=file.key)
-                claimed_slug = result.new_slug
-            except ValidationError as error:
-                _rollback_attempt(result.staged_preview_blob)
-                return responses.error(error)
-        try:
-            Entities.save(file)
-        except exceptions.MutationConflict:
-            _rollback_attempt(result.staged_preview_blob)
-            return Response(
-                "This file changed while saving visibility settings. Please try again.",
-                status=409,
-                mimetype="text/plain",
-            )
-        except Exception:
-            _rollback_attempt(result.staged_preview_blob)
-            raise
-    except Exception:
-        _rollback_attempt(result.staged_preview_blob)
-        raise
 
-    if result.old_slug and result.old_slug != result.new_slug and file.key is not None:
-        public_slugs.release_slug(result.old_slug, entity_key=file.key)
-    _delete_blob_quietly(result.replaced_preview_blob)
-
-    return responses.file_visibility_settings(file)
+    saved_file, error_response = public_visibility.save_visibility_with_slug_retry(
+        file,
+        entity_kind="file",
+        apply_fn=lambda current: _apply_file_visibility(
+            current, request.form, prepared_preview=prepared_preview
+        ),
+        reload_fn=_reload_file,
+        conflict_message="This file changed while saving visibility settings. Please try again.",
+        on_staged_cleanup=_delete_blob_quietly,
+        on_replaced_cleanup=_delete_blob_quietly,
+    )
+    if error_response is not None:
+        return error_response
+    if saved_file is None:
+        abort(404)
+    return responses.file_visibility_settings(saved_file)
 
 
 def _fetch_public_file(public_id: str) -> models.File | None:
@@ -421,16 +336,7 @@ def public_preview(public_id: str) -> ResponseReturnValue:
     resolved = public_page_service.resolve_file_preview_image(file)
     if resolved is None:
         abort(404)
-    g.NO_CACHE = True
-    if request.method == "HEAD":
-        response = Response("", mimetype=resolved.content_type)
-        if resolved.asset.size is not None:
-            response.headers["Content-Length"] = str(resolved.asset.size)
-        return response
-    content = resolved.asset.get()
-    if content is None:
-        abort(404)
-    return Response(content, mimetype=resolved.content_type)
+    return responses.public_binary_asset(resolved.asset, resolved.content_type)
 
 
 @files.route("/public/<public_id>/content", methods=["GET", "HEAD"])

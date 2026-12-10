@@ -1564,7 +1564,9 @@ def test_public_file_preview_image_picker_upload_serving_and_fail_closed(
     monkeypatch.setattr(file_routes, "authenticated_user", lambda: actor)
     monkeypatch.setattr(file_routes, "abort_public_user_action", lambda: None)
     monkeypatch.setattr(web_auth, "_load_request_context", lambda *_a, **_k: (actor, file))
-    monkeypatch.setattr(file_routes.site_database, "key", lambda name: _make_key("site", 1))
+    from lagniappe.core.tools.database import site as site_database
+
+    monkeypatch.setattr(site_database, "key", lambda name: _make_key("site", 1))
     monkeypatch.setattr(Entities, "save", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         public_page_service,

@@ -686,6 +686,7 @@
         "lagniappe/web/routes/oauth/main.py"
       ],
       "templates": [
+        "public/base.html",
         "public/file.html",
         "public/index.html",
         "public/nav.html",

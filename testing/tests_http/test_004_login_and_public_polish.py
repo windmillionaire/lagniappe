@@ -813,9 +813,7 @@ def test_document_templates_declare_automatic_color_scheme_under_strict_csp(
             assert '<meta name="color-scheme" content="light dark">' in rendered
 
     for template_path in (
-        "lagniappe/web/templates/public/index.html",
-        "lagniappe/web/templates/public/public.html",
-        "lagniappe/web/templates/public/file.html",
+        "lagniappe/web/templates/public/base.html",
         "lagniappe/web/templates/oauth/connection.html",
         "lagniappe/web/templates/users/logged_in.html",
         "lagniappe/web/static/404.html",
@@ -823,6 +821,16 @@ def test_document_templates_declare_automatic_color_scheme_under_strict_csp(
         source = Path(template_path).read_text(encoding="utf-8")
         assert '<meta name="color-scheme" content="light dark">' in source, (
             f"Missing color-scheme meta tag in {template_path}"
+        )
+
+    for public_template in (
+        "lagniappe/web/templates/public/index.html",
+        "lagniappe/web/templates/public/public.html",
+        "lagniappe/web/templates/public/file.html",
+    ):
+        source = Path(public_template).read_text(encoding="utf-8")
+        assert "{% extends 'public/base.html' %}" in source, (
+            f"Expected {public_template} to extend public/base.html"
         )
 
 

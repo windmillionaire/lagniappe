@@ -71,10 +71,6 @@ export class DocumentSettings extends FormWidget {
 		);
 	}
 
-	get defaultDirectoryLabel(): string {
-		return this._defaultDirectoryLabel(this.target);
-	}
-
 	_publicSettings(
 		target: HTMLElement | undefined = this.target,
 	): PublicDocumentSettings {
@@ -85,22 +81,15 @@ export class DocumentSettings extends FormWidget {
 		}
 	}
 
-	get publicSettings(): PublicDocumentSettings {
-		return this._publicSettings(this.target);
-	}
-
 	_previewImages(
 		target: HTMLElement | undefined = this.target,
 	): DocumentPreviewImage[] {
 		try {
-			return JSON.parse(target?.dataset.previewImages || "[]");
+			const parsed = JSON.parse(target?.dataset.previewImages || "[]");
+			return Array.isArray(parsed) ? (parsed as DocumentPreviewImage[]) : [];
 		} catch {
 			return [];
 		}
-	}
-
-	get previewImages(): DocumentPreviewImage[] {
-		return this._previewImages(this.target);
 	}
 
 	_directoryCategories(
@@ -113,24 +102,12 @@ export class DocumentSettings extends FormWidget {
 		}
 	}
 
-	get directoryCategories(): DirectoryCategory[] {
-		return this._directoryCategories(this.target);
-	}
-
 	_allowPreviewUpload(target: HTMLElement | undefined = this.target): boolean {
 		return target?.dataset.allowPreviewUpload === "true";
 	}
 
-	get allowPreviewUpload(): boolean {
-		return this._allowPreviewUpload(this.target);
-	}
-
 	_hasUploadedPreview(target: HTMLElement | undefined = this.target): boolean {
 		return target?.dataset.hasUploadedPreview === "true";
-	}
-
-	get hasUploadedPreview(): boolean {
-		return this._hasUploadedPreview(this.target);
 	}
 
 	_url(target: HTMLElement | undefined = this.target) {
@@ -150,21 +127,8 @@ export class DocumentSettings extends FormWidget {
 	}
 
 	extractRemoteFields(target: HTMLElement): Record<string, string[]> {
-		let settings: PublicDocumentSettings = {};
-		try {
-			settings = JSON.parse(
-				target.dataset.publicSettings || "{}",
-			) as PublicDocumentSettings;
-		} catch {
-			settings = {};
-		}
-		let images: DocumentPreviewImage[] = [];
-		try {
-			const parsed = JSON.parse(target.dataset.previewImages || "[]");
-			if (Array.isArray(parsed)) images = parsed as DocumentPreviewImage[];
-		} catch {
-			images = [];
-		}
+		const settings = this._publicSettings(target);
+		const images = this._previewImages(target);
 		const fields: Record<string, string[]> = {
 			visibility: [target.dataset.url ? "public" : "private"],
 			"public-settings-present": ["true"],
@@ -184,8 +148,7 @@ export class DocumentSettings extends FormWidget {
 		if (resolveShowInDirectory(settings)) {
 			fields["show-in-directory"] = ["true"];
 		}
-		const allowUpload = target.dataset.allowPreviewUpload === "true";
-		if (images.length > 0 || allowUpload) {
+		if (images.length > 0 || this._allowPreviewUpload(target)) {
 			const selected = settings.preview_image_asset || "";
 			if (selected === "" || images.some((img) => img.name === selected)) {
 				fields["preview-image-asset"] = [selected];

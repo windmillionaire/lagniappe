@@ -216,6 +216,41 @@ def rows[T: Entity](entities: T | list[T], parent: object) -> tuple[str, int]:
 # --- Document Responses ---
 
 
+def _public_site_chrome():
+    from lagniappe.core.tools.site import public_pages
+
+    live = public_pages.normalize_public_page_settings(
+        public_pages.runtime_settings()
+    )
+    indexing = bool(live["PUBLIC_PAGE_INDEXING"])
+    site_directory = bool(live["PUBLIC_DIRECTORY_ENABLED"])
+    directory_url = (
+        url_for("home.public_directory")
+        if (site_directory or CONFIG.PUBLIC_MANUAL)
+        else None
+    )
+    feed_url = (
+        url_for("home.public_feed")
+        if (site_directory and live["PUBLIC_FEED_ENABLED"])
+        else None
+    )
+    footer_links = public_pages.public_home_links(live) if site_directory else []
+    return indexing, directory_url, feed_url, footer_links
+
+
+def public_binary_asset(asset: FileAsset, content_type: str | None) -> Response:
+    g.NO_CACHE = True
+    if request.method == "HEAD":
+        response = Response("", mimetype=content_type)
+        if asset.size is not None:
+            response.headers["Content-Length"] = str(asset.size)
+        return response
+    content = asset.get()
+    if content is None:
+        abort(404)
+    return Response(content, mimetype=content_type)
+
+
 def public_document(entity: models.Page) -> Response:
     from lagniappe.core.tools.email.notifications.links import absolute_url
     from lagniappe.core.tools.site import public_pages
@@ -234,22 +269,7 @@ def public_document(entity: models.Page) -> Response:
             )
         )
 
-    live = public_pages.normalize_public_page_settings(
-        public_pages.runtime_settings()
-    )
-    indexing = bool(live["PUBLIC_PAGE_INDEXING"])
-    site_directory = bool(live["PUBLIC_DIRECTORY_ENABLED"])
-    directory_url = (
-        url_for("home.public_directory")
-        if (site_directory or CONFIG.PUBLIC_MANUAL)
-        else None
-    )
-    feed_url = (
-        url_for("home.public_feed")
-        if (site_directory and live["PUBLIC_FEED_ENABLED"])
-        else None
-    )
-    footer_links = public_pages.public_home_links(live) if site_directory else []
+    indexing, directory_url, feed_url, footer_links = _public_site_chrome()
     metadata = public_pages.metadata(
         entity,
         canonical_url=canonical_url,
@@ -767,22 +787,7 @@ def public_file(file: models.File) -> Response:
         if file.is_artifact
         else url_for("files.public_download", public_id=file.public_id)
     )
-    live = public_pages.normalize_public_page_settings(
-        public_pages.runtime_settings()
-    )
-    indexing = bool(live["PUBLIC_PAGE_INDEXING"])
-    site_directory = bool(live["PUBLIC_DIRECTORY_ENABLED"])
-    directory_url = (
-        url_for("home.public_directory")
-        if (site_directory or CONFIG.PUBLIC_MANUAL)
-        else None
-    )
-    feed_url = (
-        url_for("home.public_feed")
-        if (site_directory and live["PUBLIC_FEED_ENABLED"])
-        else None
-    )
-    footer_links = public_pages.public_home_links(live) if site_directory else []
+    indexing, directory_url, feed_url, footer_links = _public_site_chrome()
     resolved_preview = public_pages.resolve_file_preview_image(file)
     public_preview_url: str | None = None
     if resolved_preview is not None:

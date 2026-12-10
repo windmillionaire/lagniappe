@@ -6,10 +6,10 @@ import CodeBlock, {
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
-import { setIcon } from "../../../shared/icons.ts";
 import {
 	CODE_LANGUAGES,
-	copyCodeText,
+	createCodeCopyButton,
+	extractCodeLanguage,
 	findPromptInlineCodeRanges,
 	formatCodeLanguageLabel,
 	isHighlightableLanguage,
@@ -21,8 +21,6 @@ type SyntaxHighlightModule = typeof import("./syntaxHighlight.ts");
 export const CODE_SYNTAX_PLUGIN_KEY = new PluginKey<DecorationSet>(
 	"editorCodeSyntaxHighlight",
 );
-
-const COPY_FEEDBACK_MS = 1800;
 
 let loadedSyntax: SyntaxHighlightModule | null = null;
 let loadingSyntax: Promise<SyntaxHighlightModule | null> | null = null;
@@ -167,16 +165,8 @@ export const CustomCodeBlock = CodeBlock.extend({
 		return {
 			language: {
 				default: this.options.defaultLanguage ?? null,
-				parseHTML: (element) => {
-					const code = element.firstElementChild;
-					const classAttr = code?.getAttribute("class") || "";
-					for (const token of classAttr.split(/\s+/)) {
-						if (token.toLowerCase().startsWith(prefix.toLowerCase())) {
-							return normalizeCodeLanguage(token.slice(prefix.length));
-						}
-					}
-					return null;
-				},
+				parseHTML: (element) =>
+					extractCodeLanguage(element.firstElementChild, prefix),
 				rendered: false,
 			},
 		};
@@ -332,25 +322,23 @@ export const CustomCodeBlock = CodeBlock.extend({
 				header.appendChild(languageLabel);
 			}
 
-			const copyButton = document.createElement("button");
-			copyButton.type = "button";
-			copyButton.className = "editor-code-copy";
-			copyButton.setAttribute("aria-label", "Copy code");
-			copyButton.title = "Copy code";
-
-			const copyIcon = document.createElement("span");
-			setIcon(copyIcon, "copy", "editor-code-copy-icon");
-
-			const copyTextEl = document.createElement("span");
-			copyTextEl.className = "editor-code-copy-label";
-			copyTextEl.textContent = "Copy";
-
-			copyButton.append(copyIcon, copyTextEl);
-			header.appendChild(copyButton);
-
 			const pre = document.createElement("pre");
 			const code = document.createElement("code");
 			pre.appendChild(code);
+
+			const copyControl = createCodeCopyButton({
+				getText: () => {
+					const pos = typeof getPos === "function" ? getPos() : undefined;
+					const liveNode =
+						typeof pos === "number" && !editor.isDestroyed
+							? editor.state.doc.nodeAt(pos)
+							: null;
+					return liveNode?.textContent ?? code.textContent ?? "";
+				},
+				preventMouseDown: true,
+				stopClickEvent: true,
+			});
+			header.appendChild(copyControl.button);
 
 			wrapper.append(header, pre);
 
@@ -385,9 +373,7 @@ export const CustomCodeBlock = CodeBlock.extend({
 				if (languageLabel) {
 					languageLabel.textContent = formatCodeLanguageLabel(lang);
 				}
-				const copyLabelText = lang === "prompt" ? "Copy prompt" : "Copy code";
-				copyButton.setAttribute("aria-label", copyLabelText);
-				copyButton.title = copyLabelText;
+				copyControl.syncLanguage(lang);
 			};
 			syncLanguage(node.attrs.language);
 
@@ -406,38 +392,6 @@ export const CustomCodeBlock = CodeBlock.extend({
 				);
 			};
 			languageSelect?.addEventListener("change", handleLanguageChange);
-
-			let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
-			const resetCopyState = () => {
-				copyResetTimer = null;
-				copyButton.dataset.copied = "false";
-				setIcon(copyIcon, "copy", "editor-code-copy-icon");
-				copyTextEl.textContent = "Copy";
-			};
-
-			const handleCopyClick = async (event: MouseEvent) => {
-				event.preventDefault();
-				event.stopPropagation();
-				const pos = typeof getPos === "function" ? getPos() : undefined;
-				const liveNode =
-					typeof pos === "number" && !editor.isDestroyed
-						? editor.state.doc.nodeAt(pos)
-						: null;
-				const text = liveNode?.textContent ?? code.textContent ?? "";
-				const copied = await copyCodeText(text);
-				if (copyResetTimer !== null) {
-					clearTimeout(copyResetTimer);
-				}
-				copyButton.dataset.copied = copied ? "true" : "false";
-				setIcon(copyIcon, copied ? "check" : "copy", "editor-code-copy-icon");
-				copyTextEl.textContent = copied ? "Copied" : "Copy failed";
-				copyResetTimer = setTimeout(resetCopyState, COPY_FEEDBACK_MS);
-			};
-			const handleCopyMouseDown = (event: MouseEvent) => {
-				event.preventDefault();
-			};
-			copyButton.addEventListener("mousedown", handleCopyMouseDown);
-			copyButton.addEventListener("click", handleCopyClick);
 
 			return {
 				dom: wrapper,
@@ -463,13 +417,8 @@ export const CustomCodeBlock = CodeBlock.extend({
 					return true;
 				},
 				destroy: () => {
-					if (copyResetTimer !== null) {
-						clearTimeout(copyResetTimer);
-						copyResetTimer = null;
-					}
+					copyControl.destroy();
 					languageSelect?.removeEventListener("change", handleLanguageChange);
-					copyButton.removeEventListener("mousedown", handleCopyMouseDown);
-					copyButton.removeEventListener("click", handleCopyClick);
 				},
 			};
 		};
