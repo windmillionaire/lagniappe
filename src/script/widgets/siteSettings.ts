@@ -1,6 +1,7 @@
 import { withTransition } from "../shared/transitions.ts";
 import type { RequestResult } from "../types/api";
 import type { LoadedWidget } from "../types/widgets";
+import { Widget } from "./base/widget.ts";
 import type { SitePublicPages } from "./siteSettings/publicPages.ts";
 
 const SECTION_STORAGE_KEY = "lagniappe:site-settings-section";
@@ -35,16 +36,14 @@ interface SiteSettingsAttributes {
 /**
  * Coordinates shared section chrome for the persistent site settings widgets.
  */
-export class SiteSettings {
+export class SiteSettings extends Widget<SiteSettingsAttributes["component"]> {
 	declare target: SiteSettingsAttributes["target"];
-	declare component: SiteSettingsAttributes["component"];
 	declare sections: Map<string, HTMLElement>;
 	declare settingWidgets: Map<string, SectionWidget>;
 	declare _sectionRequest: number;
-	declare modified?: boolean;
 
 	constructor(attributes: SiteSettingsAttributes) {
-		Object.assign(this, attributes);
+		super(attributes as unknown as Record<string, unknown>);
 		this.sections = new Map();
 		this.settingWidgets = new Map();
 		this._sectionRequest = 0;
@@ -54,7 +53,7 @@ export class SiteSettings {
 	async init() {
 		this._collectSections();
 		await this._loadSettingWidgets();
-		this.target.addEventListener("click", this._click);
+		this.disposables.listen(this.target, "click", this._click as EventListener);
 
 		const savedSection = localStorage.getItem(SECTION_STORAGE_KEY);
 		const initialSection =
@@ -166,9 +165,5 @@ export class SiteSettings {
 		return (
 			name !== undefined && this.sections.get(name)?.dataset.open === "true"
 		);
-	}
-
-	destroy() {
-		this.target.removeEventListener("click", this._click);
 	}
 }

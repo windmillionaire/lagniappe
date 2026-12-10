@@ -16,6 +16,7 @@ import { QueryLifecycle } from "../shared/queryLifecycle.ts";
 import { request } from "../shared/request.ts";
 import { withTransition } from "../shared/transitions.ts";
 import type { WidgetSettings } from "../types/widgets.d.ts";
+import { Widget } from "./base/widget.ts";
 
 interface AutomationDraft {
 	name: string;
@@ -107,13 +108,12 @@ type AutomationComponent = {
 	widgets?: Record<string, unknown>;
 };
 
-export class CreateAutomation {
+export class CreateAutomation extends Widget<
+	AutomationComponent,
+	{ addFlash?: (node?: Element | null) => void }
+> {
 	declare target: HTMLFormElement;
-	declare component: AutomationComponent;
-	declare view: { addFlash?: (node?: Element | null) => void };
-	declare name: string;
 	declare active: boolean;
-	declare visible: boolean;
 	declare _bound: boolean;
 	declare _drafting: boolean;
 	declare _saving: boolean;
@@ -125,12 +125,12 @@ export class CreateAutomation {
 			target: HTMLElement;
 		},
 	) {
+		super(attributes as unknown as Record<string, unknown>);
 		this.target = attributes.target as HTMLFormElement;
 		this.component = attributes.component;
 		this.view = (attributes.view ?? {}) as typeof this.view;
 		this.name = attributes.name || "CreateAutomation";
 		this.active = false;
-		this.visible = false;
 		this._bound = false;
 		this._drafting = false;
 		this._saving = false;
@@ -147,62 +147,62 @@ export class CreateAutomation {
 		const draftBtn = this.target.querySelector<HTMLButtonElement>(
 			"[data-role='automation-draft-submit']",
 		);
-		draftBtn?.addEventListener("click", () => void this._draft());
+		this.disposables.listen(draftBtn, "click", () => void this._draft());
 
 		const backBtn = this.target.querySelector<HTMLButtonElement>(
 			"[data-role='automation-back-step']",
 		);
-		backBtn?.addEventListener("click", () => this._showStep(1));
+		this.disposables.listen(backBtn, "click", () => this._showStep(1));
 
 		for (const radio of this.target.querySelectorAll<HTMLInputElement>(
 			"input[type='radio'][data-role='automation-field-trigger']",
 		)) {
-			radio.addEventListener("change", () => this._syncDynamicFields());
+			this.disposables.listen(radio, "change", () => this._syncDynamicFields());
 		}
 
 		const lastDayCheck = this.target.querySelector<HTMLInputElement>(
 			"[data-role='automation-field-last-day']",
 		);
-		lastDayCheck?.addEventListener("change", () => this._syncDynamicFields());
+		this.disposables.listen(lastDayCheck, "change", () =>
+			this._syncDynamicFields(),
+		);
 
 		const locationCheck = this.target.querySelector<HTMLInputElement>(
 			"[data-role='automation-field-input-location']",
 		);
-		locationCheck?.addEventListener("change", () => this._syncDynamicFields());
+		this.disposables.listen(locationCheck, "change", () =>
+			this._syncDynamicFields(),
+		);
 
 		const textCheck = this.target.querySelector<HTMLInputElement>(
 			"[data-role='automation-field-input-text']",
 		);
-		textCheck?.addEventListener("change", () => this._syncDynamicFields());
+		this.disposables.listen(textCheck, "change", () =>
+			this._syncDynamicFields(),
+		);
 
-		this.target.addEventListener("submit", (event) => {
+		this.disposables.listen(this.target, "submit", (event) => {
 			event.preventDefault();
 			void this._save();
 		});
 	}
 
-	enable() {
-		this.active = true;
-		this.visible = true;
-		this._syncDynamicFields();
-	}
-
-	disable() {
-		this.active = false;
-		this.visible = false;
-	}
-
-	reconcile() {
-		this.target.dataset.visible = this.visible ? "true" : "false";
+	postreconcile() {
+		this.active = this.visible;
+		if (this.visible) {
+			this._syncDynamicFields();
+		}
 	}
 
 	destroy() {
+		if (this._destroyed) return;
 		this.active = false;
 		this.visible = false;
 		for (const box of this._selects) {
 			box.destroy();
 		}
 		this._selects = [];
+		super.destroy();
 	}
 
 	_showStep(step: 1 | 2) {

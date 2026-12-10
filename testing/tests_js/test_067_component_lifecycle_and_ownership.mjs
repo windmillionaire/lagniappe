@@ -529,3 +529,171 @@ test("test_entity_destroy_cancels_debounced_resize_and_removes_listeners", async
 	);
 	assert.equal(localStorage.getItem("entity-destroy-active"), null);
 });
+
+test("test_all_registered_widgets_extend_widget_base_class", async (t) => {
+	createBrowser(t);
+	const { WIDGETS } = await import("../../src/script/widgets/loader.ts");
+	const { Widget } = await import("../../src/script/widgets/base/widget.ts");
+
+	const entries = Object.entries(WIDGETS);
+	assert.ok(entries.length >= 60, "expected full widget registry");
+
+	const nonWidgets = [];
+	for (const [name, load] of entries) {
+		const mod = await load();
+		const WidgetClass = mod[name];
+		if (
+			typeof WidgetClass !== "function" ||
+			!(WidgetClass.prototype instanceof Widget)
+		) {
+			nonWidgets.push(name);
+		}
+	}
+	assert.deepEqual(
+		nonWidgets,
+		[],
+		`every registered widget must extend Widget; found: ${nonWidgets.join(", ")}`,
+	);
+});
+
+test("test_load_widget_rejects_non_widget_classes", async (t) => {
+	createBrowser(t, {
+		html: `<section id="settings"><div data-widget="__NonWidgetTest"></div></section>`,
+	});
+	const { WIDGETS, loadWidget } = await import(
+		"../../src/script/widgets/loader.ts"
+	);
+	WIDGETS.__NonWidgetTest = async () => ({
+		__NonWidgetTest: class PlainClass {},
+	});
+	try {
+		const component = {
+			elt: document.getElementById("settings"),
+			view: {},
+			readonly: false,
+		};
+		await assert.rejects(() => loadWidget(component, "__NonWidgetTest"), {
+			name: "TypeError",
+			message: /Widget "__NonWidgetTest" must extend Widget/,
+		});
+	} finally {
+		delete WIDGETS.__NonWidgetTest;
+	}
+});
+
+test("test_migrated_widgets_reconcile_and_dispose_listeners_via_widget_base", async (t) => {
+	createBrowser(t, {
+		html: `
+			<section id="auto">
+				<form data-widget="CreateAutomation" data-visible="false">
+					<input type="radio" name="trigger" data-role="automation-field-trigger" value="manual" checked>
+					<input type="radio" name="trigger" data-role="automation-field-trigger" value="weekly">
+					<div data-role="automation-field-schedule-fields"></div>
+					<div data-role="automation-field-weekly-fields"></div>
+					<div data-role="automation-field-monthly-fields"></div>
+					<div data-role="automation-field-monthly-day-wrap"></div>
+					<div data-role="automation-field-input-fields"></div>
+					<div data-role="automation-field-location-note"></div>
+					<div data-role="automation-field-placeholder"></div>
+					<button type="button" data-role="automation-draft-submit"></button>
+					<textarea data-role="automation-description"></textarea>
+					<p data-role="automation-draft-error" hidden></p>
+				</form>
+			</section>
+			<section id="filters">
+				<form data-widget="Filters" data-key="page-1" data-kind="page">
+					<div data-role="conditions"></div>
+					<div data-role="form-conditions"></div>
+					<div data-role="options"></div>
+					<div data-role="filters"></div>
+					<div data-role="feedback"></div>
+					<div data-role="error"></div>
+					<div data-role="buttons">
+						<button type="button" data-role="run">Run</button>
+					</div>
+				</form>
+			</section>
+		`,
+	});
+
+	const { Widget } = await import("../../src/script/widgets/base/widget.ts");
+	const { CreateAutomation } = await import(
+		"../../src/script/widgets/automations.ts"
+	);
+	const { Filters } = await import("../../src/script/widgets/filters.ts");
+	const { loadHeadlessWidget } = await import(
+		"../../src/script/elements/editor/headless.ts"
+	);
+
+	// 1. CreateAutomation syncs dynamic fields on postreconcile() and disposes listeners on destroy().
+	const autoForm = document.querySelector("[data-widget='CreateAutomation']");
+	const createAuto = new CreateAutomation({
+		target: autoForm,
+		component: { elt: document.getElementById("auto"), name: "auto" },
+		view: {},
+		name: "CreateAutomation",
+		visible: false,
+		modified: false,
+	});
+	assert.ok(createAuto instanceof Widget);
+	await createAuto.init();
+	createAuto.enable();
+	createAuto.reconcile();
+	assert.equal(createAuto.active, true);
+	assert.equal(
+		autoForm.querySelector("[data-role='automation-field-schedule-fields']")
+			.hidden,
+		true,
+	);
+	createAuto.destroy();
+	const draftError = autoForm.querySelector(
+		"[data-role='automation-draft-error']",
+	);
+	autoForm
+		.querySelector("[data-role='automation-draft-submit']")
+		.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+	assert.equal(
+		draftError.hidden,
+		true,
+		"destroyed CreateAutomation must not handle draft button clicks",
+	);
+
+	// 2. Filters extends Widget, disposes listeners, and destroys _entitySelect on destroy().
+	const filtersForm = document.querySelector("[data-widget='Filters']");
+	const filters = new Filters({
+		target: filtersForm,
+		component: { elt: document.getElementById("filters"), widgets: {} },
+		view: { successfulResponse: () => true, components: {} },
+		key: "page-1",
+		kind: "page",
+		conditions: [],
+		endpoints: {
+			options: "/options",
+			condition: "/condition",
+			save: "/save",
+			test: "/test",
+		},
+	});
+	assert.ok(filters instanceof Widget);
+	await filters.init();
+	assert.ok(filters._entitySelect);
+	filters.destroy();
+	assert.equal(filters._entitySelect, null);
+	filtersForm
+		.querySelector("button[data-role='run']")
+		.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+	assert.equal(
+		filtersForm.querySelector("[data-role='error']").dataset.visible,
+		"false",
+		"destroyed Filters must not handle run button clicks",
+	);
+
+	// 3. CollaborativeDocument headless replay preserves readonly: true via Widget setter.
+	const headlessDoc = await loadHeadlessWidget({
+		sync_id: "page-1:document",
+		remote: { key: "page-1", fingerprint: "fp-1" },
+	});
+	assert.ok(headlessDoc instanceof Widget);
+	assert.equal(headlessDoc.readonly, true);
+	headlessDoc.destroy();
+});

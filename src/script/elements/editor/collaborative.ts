@@ -11,6 +11,7 @@ import type {
 	PersistedSyncRecord,
 	SyncMention,
 } from "../../types/sync.d.ts";
+import { Widget } from "../../widgets/base/widget.ts";
 import type { EditorDocumentAttributes, EditorView } from "./config.ts";
 import { collaborativeEditor } from "./editor.ts";
 import { MentionSuggestions } from "./extensions/index.ts";
@@ -33,23 +34,21 @@ export function hasDocumentSyncId(
 
 export const IDLE_SAVE_DELAY_MS = 2000;
 
-export class CollaborativeDocument {
+export class CollaborativeDocument extends Widget<
+	EditorDocumentAttributes["component"],
+	EditorView | null | undefined
+> {
 	declare ydoc: Y.Doc;
 	declare versions: DocumentVersions;
 	declare readCache: DocumentReadCache;
 	declare initialized: boolean;
 	declare _applyingRemote: boolean;
-	declare _destroyed: boolean;
 	declare _dirty: boolean;
 	declare target: HTMLElement;
 	declare key: string;
-	declare component: EditorDocumentAttributes["component"];
-	declare view: EditorView | null | undefined;
 	declare kind: EditorDocumentAttributes["kind"];
 	declare endpoints: EditorDocumentAttributes["endpoints"];
 	declare headless?: boolean;
-	declare readonly?: boolean;
-	declare visible?: boolean;
 	declare updateQueue: Uint8Array[];
 	declare pendingMentions: Map<string, SyncMention>;
 	declare syncId: string | null;
@@ -74,7 +73,7 @@ export class CollaborativeDocument {
 	declare mentionSuggestions?: MentionSuggestions;
 
 	constructor(attributes: CollaborativeDocumentAttributes) {
-		Object.assign(this, attributes);
+		super(attributes as unknown as Record<string, unknown>);
 		this.ydoc = new Y.Doc();
 		this.versions = new DocumentVersions(this);
 		this.updateQueue = [];
@@ -87,7 +86,6 @@ export class CollaborativeDocument {
 		this.initialized = false;
 
 		this._applyingRemote = false;
-		this._destroyed = false;
 		this._dirty = false;
 		this._saveState = "idle";
 
@@ -568,7 +566,8 @@ export class CollaborativeDocument {
 	}
 
 	destroy() {
-		this._destroyed = true;
+		if (this._destroyed) return;
+		super.destroy();
 		this._initialStateSettled?.resolve();
 		this.versions?.destroy();
 		clearTimeout(this._loadingTimer);

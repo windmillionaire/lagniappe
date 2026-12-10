@@ -9,6 +9,7 @@ import { withTransition } from "../shared/transitions.ts";
 import type { RequestResult } from "../types/api";
 import type ViewComponent from "../views/base/component.ts";
 import type Core from "../views/base/core.ts";
+import { Widget } from "./base/widget.ts";
 
 interface FilterConditionOption {
 	label: string;
@@ -40,10 +41,8 @@ interface FilterSettings {
 	endpoints: ReturnType<typeof ENDPOINTS.Filters>;
 }
 
-export class Filters {
+export class Filters extends Widget<ViewComponent, FilterView> {
 	declare target: HTMLFormElement;
-	declare component: ViewComponent;
-	declare view: FilterView;
 	declare key: string;
 	declare kind?: string;
 	declare endpoints: FilterSettings["endpoints"];
@@ -55,15 +54,16 @@ export class Filters {
 	declare feedback: HTMLElement;
 	declare error: HTMLElement;
 	declare updateConditions: (event: Event) => Promise<void>;
-	declare addFilter: (event: MouseEvent) => Promise<void>;
+	declare addFilter: (event: Event) => Promise<void>;
 	declare rangeSelector: (event: Event) => void;
 	declare _formSelect: SelectBox | null;
 	declare _entitySelect: SelectBox | null;
 	declare _optionSelect: FacetsBox | SelectBox | null;
+	declare _removeRangeSelector: (() => void) | null;
 	declare _buttons: Partial<Record<string, ReturnType<typeof buttons.active>>>;
 
 	constructor(attributes: FilterSettings) {
-		Object.assign(this, attributes);
+		super(attributes as unknown as Record<string, unknown>);
 		this.conditions = this.conditions ?? [];
 
 		const control = (role: string) => {
@@ -88,6 +88,7 @@ export class Filters {
 		this._formSelect = null;
 		this._entitySelect = null;
 		this._optionSelect = null;
+		this._removeRangeSelector = null;
 		this._buttons = {};
 	}
 
@@ -108,9 +109,17 @@ export class Filters {
 	_initFilters() {
 		this._createConditions();
 
-		this.options.addEventListener("click", this.addFilter);
-		this.entityConditions.addEventListener("updated", this.updateConditions);
-		this.formConditions.addEventListener("updated", this.updateConditions);
+		this.disposables.listen(this.options, "click", this.addFilter);
+		this.disposables.listen(
+			this.entityConditions,
+			"updated",
+			this.updateConditions,
+		);
+		this.disposables.listen(
+			this.formConditions,
+			"updated",
+			this.updateConditions,
+		);
 	}
 
 	_rangeSelector(e: Event) {
@@ -132,7 +141,7 @@ export class Filters {
 		}
 	}
 
-	async _addFilter(e: MouseEvent) {
+	async _addFilter(e: Event) {
 		if (
 			!(e.target instanceof Element) ||
 			!e.target.closest("button[data-role='add-filter']")
@@ -209,7 +218,7 @@ export class Filters {
 			});
 		});
 
-		container.addEventListener("click", async (e) => {
+		this.disposables.listen(container, "click", async (e) => {
 			e.preventDefault();
 			e.stopPropagation();
 
@@ -341,10 +350,14 @@ export class Filters {
 		this.options.dataset.field = response.field as string;
 
 		const fieldType = this.options.querySelector("h3")?.dataset.fieldType;
+		this._removeRangeSelector?.();
+		this._removeRangeSelector = null;
 		if (fieldType === "timestamp" || fieldType === "number") {
-			this.options.addEventListener("input", this.rangeSelector);
-		} else {
-			this.options.removeEventListener("input", this.rangeSelector);
+			this._removeRangeSelector = this.disposables.listen(
+				this.options,
+				"input",
+				this.rangeSelector,
+			);
 		}
 
 		const select = this.options.querySelector<HTMLElement>("[lp-select]");
@@ -418,6 +431,8 @@ export class Filters {
 	}
 
 	_cleanup() {
+		this._removeRangeSelector?.();
+		this._removeRangeSelector = null;
 		this._optionSelect?.destroy();
 		this._optionSelect = null;
 		this.options.dataset.visible = "false";
@@ -453,7 +468,11 @@ export class Filters {
 	}
 
 	destroy() {
+		if (this._destroyed) return;
 		this.reset();
+		this._entitySelect?.destroy();
+		this._entitySelect = null;
+		super.destroy();
 	}
 }
 
