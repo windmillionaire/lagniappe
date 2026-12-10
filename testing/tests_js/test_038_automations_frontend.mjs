@@ -640,6 +640,7 @@ test("test_automation_form_helpers_support_both_warning_shapes_and_optional_extr
 					<div data-role="edit-location-note"></div>
 					<input type="checkbox" data-role="edit-input-voice" />
 					<input type="checkbox" data-role="edit-input-text" />
+					<input type="checkbox" data-role="edit-input-image" />
 					<input data-role="edit-placeholder" />
 				</div>
 				<input type="checkbox" data-role="edit-delivery-notify" />
@@ -667,6 +668,7 @@ test("test_automation_form_helpers_support_both_warning_shapes_and_optional_extr
 					<div data-role="automation-field-location-note"></div>
 					<input type="checkbox" data-role="automation-field-input-voice" />
 					<input type="checkbox" data-role="automation-field-input-text" />
+					<input type="checkbox" data-role="automation-field-input-image" />
 					<input data-role="automation-field-placeholder" />
 				</div>
 				<input type="checkbox" data-role="automation-field-delivery-notify" />
@@ -736,7 +738,7 @@ test("test_automation_form_helpers_support_both_warning_shapes_and_optional_extr
 			trigger: "manual",
 			schedule: { last_day_of_month: true },
 			inputs: {
-				types: ["voice", "location"],
+				types: ["voice", "location", "image"],
 				text_placeholder: "",
 				keep_voice_file: true,
 			},
@@ -769,5 +771,271 @@ test("test_automation_form_helpers_support_both_warning_shapes_and_optional_extr
 		{ keep_voice_file: true },
 	);
 	assert.equal(createPayload.inputs.keep_voice_file, true);
-	assert.deepEqual(createPayload.inputs.types, ["location", "voice"]);
+	assert.deepEqual(createPayload.inputs.types, ["location", "voice", "image"]);
+});
+
+test("test_image_capture_helpers_validate_and_format_files", async (t) => {
+	createBrowser(t);
+	const {
+		AUTOMATION_IMAGE_MAX_BYTES,
+		formatImageFileSize,
+		isImageFile,
+		normalizeImageFile,
+		validateAutomationImageFile,
+	} = await import("../../src/script/shared/imageCapture.ts");
+
+	const png = new window.File([new Uint8Array([1, 2, 3])], "shot.png", {
+		type: "image/png",
+	});
+	assert.equal(isImageFile(png), true);
+	assert.equal(validateAutomationImageFile(png), null);
+	assert.equal(formatImageFileSize(512), "512 B");
+	assert.equal(formatImageFileSize(2048), "2 KB");
+	assert.equal(formatImageFileSize(2.5 * 1024 * 1024), "2.5 MB");
+
+	const pdf = new window.File([new Uint8Array([1, 2])], "doc.pdf", {
+		type: "application/pdf",
+	});
+	assert.equal(isImageFile(pdf), false);
+	assert.match(validateAutomationImageFile(pdf) || "", /Only image files/);
+
+	const emptyImg = new window.File([], "empty.png", { type: "image/png" });
+	assert.match(validateAutomationImageFile(emptyImg) || "", /empty/);
+
+	const hugeImg = {
+		name: "huge.png",
+		type: "image/png",
+		size: AUTOMATION_IMAGE_MAX_BYTES + 1,
+	};
+	assert.match(validateAutomationImageFile(hugeImg) || "", /too large/);
+
+	const unnamedBlob = new window.Blob([new Uint8Array([9, 8])], {
+		type: "image/webp",
+	});
+	const normalized = normalizeImageFile(unnamedBlob, "image/webp");
+	assert.match(normalized.name, /^image-\d+\.webp$/);
+	assert.equal(normalized.type, "image/webp");
+});
+
+test("test_inline_image_capture_requires_image_supports_paste_and_uploads", async (t) => {
+	createBrowser(t, { html: '<div id="capture" hidden></div>' });
+	const uploadedFiles = [];
+	const revokedUrls = [];
+	const origCreateUrl = URL.createObjectURL;
+	const origRevokeUrl = URL.revokeObjectURL;
+	URL.createObjectURL = () => "blob:preview-1";
+	URL.revokeObjectURL = (url) => {
+		revokedUrls.push(url);
+	};
+	t.after(() => {
+		URL.createObjectURL = origCreateUrl;
+		URL.revokeObjectURL = origRevokeUrl;
+	});
+
+	const { openInlineCapture } = await esmock.strict(
+		"../../src/script/shared/automationCapture.ts",
+		{
+			"../../src/script/shared/imageCapture.ts": {
+				...(await import("../../src/script/shared/imageCapture.ts")),
+				uploadAutomationImageFile: async (_route, file) => {
+					uploadedFiles.push(file.name);
+					return {
+						token: "tok-img-1",
+						input_name: "automation-image",
+						filename: file.name,
+						content_type: file.type,
+						size: file.size,
+					};
+				},
+			},
+		},
+	);
+
+	const container = document.getElementById("capture");
+	let submitted = null;
+	const handle = openInlineCapture({
+		container,
+		inputs: ["image", "text"],
+		textPlaceholder: "Task details",
+		nearbyRoute: "/automations/nearby-places",
+		directUploadRoute: "/automations/direct-upload",
+		onSubmit: async (payload) => {
+			submitted = payload;
+		},
+		onCancel: () => {},
+	});
+	t.after(() => handle.cancel());
+
+	const runBtn = container.querySelector("[data-role='capture-run']");
+	const chooseBtn = container.querySelector("[data-role='image-choose']");
+	const fileInput = container.querySelector("[data-role='image-file-input']");
+	assert.ok(runBtn && chooseBtn && fileInput);
+	assert.equal(
+		chooseBtn.querySelector(":scope > span:last-child")?.textContent,
+		"Choose Image",
+	);
+	assert.equal(fileInput.getAttribute("accept"), "image/*");
+	assert.equal(fileInput.hasAttribute("capture"), false);
+	assert.equal(runBtn.disabled, true);
+
+	// Paste screenshot via document paste event.
+	const screenshot = new window.File(
+		[new Uint8Array([1, 2, 3, 4])],
+		"bug.png",
+		{
+			type: "image/png",
+		},
+	);
+	const pasteEvent = new window.Event("paste", {
+		bubbles: true,
+		cancelable: true,
+	});
+	Object.defineProperty(pasteEvent, "clipboardData", {
+		value: { files: [screenshot], items: [] },
+	});
+	document.dispatchEvent(pasteEvent);
+
+	assert.equal(pasteEvent.defaultPrevented, true);
+	assert.equal(runBtn.disabled, false);
+	assert.equal(
+		container.querySelector("[data-role='image-filename']")?.textContent,
+		"bug.png",
+	);
+	assert.equal(
+		container.querySelector("[data-role='image-preview']")?.getAttribute("src"),
+		"blob:preview-1",
+	);
+
+	// Removing image disables Run again and revokes preview URL.
+	container.querySelector("[data-role='image-remove']").click();
+	assert.equal(runBtn.disabled, true);
+	assert.deepEqual(revokedUrls, ["blob:preview-1"]);
+
+	// Re-paste image, fill text, and submit.
+	const pasteEvent2 = new window.Event("paste", {
+		bubbles: true,
+		cancelable: true,
+	});
+	Object.defineProperty(pasteEvent2, "clipboardData", {
+		value: { files: [screenshot], items: [] },
+	});
+	document.dispatchEvent(pasteEvent2);
+	const textInput = container.querySelector("input[type='text']");
+	textInput.value = "Attach to header bug";
+
+	runBtn.click();
+	await new Promise((resolve) => setTimeout(resolve, 10));
+
+	assert.deepEqual(uploadedFiles, ["bug.png"]);
+	assert.equal(submitted?.quick_text, "Attach to header bug");
+	assert.equal(submitted?.upload_manifest?.length, 1);
+	assert.equal(submitted?.upload_manifest?.[0]?.input_name, "automation-image");
+	assert.equal(container.hidden, true);
+});
+
+test("test_inline_image_plus_voice_uses_explicit_record_and_uploads_both", async (t) => {
+	createBrowser(t, { html: '<div id="capture" hidden></div>' });
+	let recordingStarts = 0;
+	let stopCalls = 0;
+	const voiceBlobFile = new window.File(
+		[new Uint8Array([5, 6, 7])],
+		"voice-note-1.webm",
+		{ type: "audio/webm" },
+	);
+
+	const { openInlineCapture } = await esmock.strict(
+		"../../src/script/shared/automationCapture.ts",
+		{
+			"../../src/script/shared/voiceCapture.ts": {
+				formatRecordingDuration: (secs) => `0:${String(secs).padStart(2, "0")}`,
+				startVoiceRecording: async ({ onTick }) => {
+					recordingStarts += 1;
+					onTick?.(4);
+					return {
+						stop: async () => {
+							stopCalls += 1;
+							return voiceBlobFile;
+						},
+						cancel: () => {},
+					};
+				},
+				uploadVoiceFile: async (_route, file) => ({
+					token: "tok-voice-1",
+					input_name: "voice-note",
+					filename: file.name,
+					content_type: file.type,
+					size: file.size,
+				}),
+			},
+			"../../src/script/shared/imageCapture.ts": {
+				...(await import("../../src/script/shared/imageCapture.ts")),
+				uploadAutomationImageFile: async (_route, file) => ({
+					token: "tok-img-2",
+					input_name: "automation-image",
+					filename: file.name,
+					content_type: file.type,
+					size: file.size,
+				}),
+			},
+		},
+	);
+
+	const container = document.getElementById("capture");
+	let submitted = null;
+	const handle = openInlineCapture({
+		container,
+		inputs: ["image", "voice"],
+		textPlaceholder: "",
+		nearbyRoute: "/automations/nearby-places",
+		directUploadRoute: "/automations/direct-upload",
+		onSubmit: async (payload) => {
+			submitted = payload;
+		},
+		onCancel: () => {},
+	});
+	t.after(() => handle.cancel());
+
+	// Mic does NOT auto-start when Image is also enabled.
+	assert.equal(recordingStarts, 0);
+	const recordBtn = container.querySelector("[data-role='voice-record']");
+	const runBtn = container.querySelector("[data-role='capture-run']");
+	assert.ok(recordBtn && runBtn);
+	assert.equal(runBtn.disabled, true);
+
+	// Paste an image, then explicitly record and stop voice.
+	const photo = new window.File([new Uint8Array([1, 2])], "museum.jpg", {
+		type: "image/jpeg",
+	});
+	const pasteEvent = new window.Event("paste", {
+		bubbles: true,
+		cancelable: true,
+	});
+	Object.defineProperty(pasteEvent, "clipboardData", {
+		value: { files: [photo], items: [] },
+	});
+	document.dispatchEvent(pasteEvent);
+	assert.equal(runBtn.disabled, false);
+
+	recordBtn.click();
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	assert.equal(recordingStarts, 1);
+
+	const stopBtn = container.querySelector("[data-role='voice-stop']");
+	assert.ok(stopBtn);
+	stopBtn.click();
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	assert.equal(stopCalls, 1);
+	assert.match(
+		container.querySelector("[data-role='voice-recorded-label']")
+			?.textContent || "",
+		/Voice recorded/,
+	);
+
+	runBtn.click();
+	await new Promise((resolve) => setTimeout(resolve, 10));
+
+	assert.deepEqual(
+		submitted?.upload_manifest?.map((item) => item.input_name),
+		["voice-note", "automation-image"],
+	);
 });

@@ -290,16 +290,16 @@ def test_home_automations_create_schedule_and_ai_tier_gating(
             "review"
         )
 
-        # Switch from Scheduled to Manual and enable Quick text runtime input.
+        # Switch from Scheduled to Manual and enable Text runtime input.
         trigger_group = form.locator("[data-role='automation-field-trigger-group']")
         trigger_group.get_by_role("radio", name="Manual", exact=True).check()
         expect(schedule_fields).to_be_hidden()
         expect(input_fields).to_be_visible()
 
-        quick_text_checkbox = form.locator("[data-role='automation-field-input-text']")
+        text_checkbox = form.locator("[data-role='automation-field-input-text']")
         placeholder_input = form.locator("[data-role='automation-field-placeholder']")
         expect(placeholder_input).to_be_hidden()
-        quick_text_checkbox.check()
+        text_checkbox.check()
         expect(placeholder_input).to_be_visible()
         placeholder_input.fill("What should I check?")
 
@@ -324,7 +324,7 @@ def test_home_automations_create_schedule_and_ai_tier_gating(
             automation_name
         )
         expect(card).to_contain_text("Manual")
-        expect(card).to_contain_text("Quick text")
+        expect(card).to_contain_text("Text")
 
         # Reload Home and confirm the created card persists.
         admin.page.reload()
@@ -337,7 +337,7 @@ def test_home_automations_create_schedule_and_ai_tier_gating(
         expect(reloaded_card.locator("[data-role='automation-title']")).to_have_text(
             automation_name
         )
-        expect(reloaded_card).to_contain_text("Quick text")
+        expect(reloaded_card).to_contain_text("Text")
 
         saved = Entities.fetch_one(created_key, request=Fetch.direct())
         assert saved is not None
@@ -381,7 +381,7 @@ def test_home_automation_play_capture_and_deferred_run_report(get_admin):
             f"[data-role='automation-item'][data-automation-key='{automation.urlsafe_key}']"
         )
         expect(row).to_be_visible()
-        expect(row).to_contain_text("Quick text")
+        expect(row).to_contain_text("Text")
 
         # Click Play to open inline capture and submit runtime quick text.
         row.locator("[data-role='automation-play']").click()

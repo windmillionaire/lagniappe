@@ -5,9 +5,15 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+from bs4 import BeautifulSoup
+from flask import render_template, render_template_string, session
+from flask_wtf.csrf import generate_csrf
 import pytest
 
-from lagniappe.web import app
+from lagniappe.core.definitions import AI
+from lagniappe.core.entities import Entities
+from lagniappe.web import app, auth as web_auth
+from lagniappe.web.routes.automations import main as automation_routes
 from lagniappe.web.routes.process import main as process_routes
 
 
@@ -146,3 +152,199 @@ def test_format_number_omits_decimals_for_whole_floats():
     assert formatters.format_number(-42.0) == "-42"
     assert formatters.format_number(4.5) == "4.50"
     assert formatters.format_number(3.14159) == "3.14"
+
+
+def test_automation_templates_render_short_labels_and_image_input(monkeypatch):
+    from google.cloud.datastore import Entity as DatastoreEntity, Key
+
+    owner = SimpleNamespace(
+        is_authenticated=True,
+        is_active=True,
+        is_public=False,
+        is_demo_guest=False,
+        is_admin=True,
+        key=Key("users", 1, project="test-automations-http"),
+        hash="userhash1",
+        authorization_fingerprint="fp-1",
+        access=lambda tier: tier in {AI.ASK, AI.CREATE},
+        allowed=lambda _action, user=None: True,
+        properties=SimpleNamespace(restrictions=SimpleNamespace(task=None)),
+    )
+    row = DatastoreEntity(Key("automations", 99, project="test-automations-http"))
+    row["type"] = "automation"
+    row["hash"] = "autohash99"
+    automation = Entities.AUTOMATION(row)
+    automation.kind = "automation"
+    automation.name = "Identify Artwork"
+    automation.prompt = "Identify the artist from the photo."
+    automation.trigger = "manual"
+    automation.inputs = {
+        "types": ["location", "voice", "text", "image"],
+        "text_placeholder": "Museum note",
+        "keep_voice_file": True,
+    }
+    automation.execution_mode = "answer_only"
+    automation.delivery = {"notify": True, "email_self": False, "skip_if_empty": False}
+    automation.enabled = True
+    automation.last_status = "idle"
+    automation.properties.user._value = owner
+    automation.allowed = lambda _action, user=None: True  # type: ignore[method-assign]
+
+    monkeypatch.setattr("flask_login.utils._get_user", lambda: owner)
+    with app.test_request_context("/"):
+        form_html = render_template_string(
+            '{% from "home/automations.html" import automation_config_fields, automation_item with context %}'
+            '{{ automation_config_fields(prefix="auto", inputs_val=a.input_types) }}'
+            '{{ automation_item(a) }}',
+            a=automation,
+        )
+        detail_html = render_template(
+            "automations/detail.html",
+            automation=automation,
+            runs=[],
+            next_cursor=None,
+            can_ask_ai=True,
+            can_create_ai=True,
+            can_auto_manual=True,
+            can_auto_scheduled=True,
+            email_available=False,
+        )
+
+    form_soup = BeautifulSoup(form_html, "html.parser")
+    input_group = form_soup.select_one('[data-role="auto-input-fields"]')
+    assert input_group is not None
+    checkbox_labels = [
+        label.select_one(":scope > span:last-child").get_text(strip=True)
+        for label in input_group.select("label")
+    ]
+    assert checkbox_labels == ["Location", "Voice", "Text", "Image"]
+    image_box = input_group.select_one('input[data-role="auto-input-image"]')
+    assert image_box is not None
+    assert image_box["value"] == "image"
+    assert image_box.has_attr("checked")
+
+    card = form_soup.select_one('[data-role="automation-item"]')
+    assert card is not None
+    card_text = card.get_text(" ", strip=True)
+    for expected in ("Location", "Voice", "Text", "Image"):
+        assert expected in card_text
+    assert "Quick text" not in card_text
+    assert "Voice memo" not in card_text
+
+    detail_soup = BeautifulSoup(detail_html, "html.parser")
+    view_root = detail_soup.select_one("[lp-view]")
+    assert view_root is not None
+    assert view_root["data-keep-voice-file"] == "true"
+    assert "Location, Voice, Text, Image" in detail_html
+    assert "Voice memo" not in detail_html
+    assert "Quick text" not in detail_html
+
+
+def test_automation_run_route_validates_image_and_voice_manifests(monkeypatch):
+    from lagniappe.core.tools.automations import runner as automation_runner
+
+    owner = SimpleNamespace(
+        is_authenticated=True,
+        is_active=True,
+        is_public=False,
+        is_demo_guest=False,
+        key="user-1",
+        access=lambda _tier: True,
+    )
+    automation = SimpleNamespace(
+        urlsafe_key="auto-key-1",
+        input_types=["image"],
+        to_payload=lambda: {"key": "auto-key-1", "last_status": "running"},
+    )
+    captured: list[dict[str, object]] = []
+
+    def fake_start(auto, user, **kwargs):
+        captured.append(kwargs)
+        has_image = any(
+            rec.get("input_name") == automation_runner.IMAGE_UPLOAD_INPUT_NAME
+            for rec in (kwargs.get("upload_manifest") or [])
+        )
+        if not has_image:
+            from lagniappe.core import exceptions
+
+            raise exceptions.ValidationError(
+                "An image is required to run this automation."
+            )
+        return SimpleNamespace(urlsafe_key="rep-img-1"), True
+
+    monkeypatch.setattr("flask_login.utils._get_user", lambda: owner)
+    monkeypatch.setattr(web_auth, "current_user", owner)
+    monkeypatch.setattr(
+        web_auth, "_load_request_context", lambda **_kwargs: (owner, None)
+    )
+    monkeypatch.setattr(web_auth, "CONFIG", SimpleNamespace(AI_ENABLED=True))
+    monkeypatch.setattr(automation_routes, "current_user", owner)
+    monkeypatch.setattr(automation_routes, "CONFIG", SimpleNamespace(AI_ENABLED=True))
+    monkeypatch.setattr(automation_routes, "authenticated_user", lambda: owner)
+    monkeypatch.setattr(automation_routes, "_load_owned_automation", lambda _k: automation)
+    monkeypatch.setattr(automation_routes.automation_runner, "start_automation_run", fake_start)
+
+    with app.test_request_context("/"):
+        csrf_token = generate_csrf()
+        raw_csrf = session["csrf_token"]
+
+    with app.test_client() as client:
+        with client.session_transaction() as sess:
+            sess["csrf_token"] = raw_csrf
+        headers = {"X-CSRFToken": csrf_token}
+
+        missing = client.post(
+            "/automations/auto-key-1/run",
+            json={"quick_text": "no image attached"},
+            headers=headers,
+        )
+        assert missing.status_code == 400
+        assert "image is required" in missing.get_json()["error"].lower()
+
+        bad_type = client.post(
+            "/automations/auto-key-1/run",
+            json={
+                "upload_manifest": [
+                    {
+                        "token": "tok-pdf",
+                        "input_name": automation_runner.IMAGE_UPLOAD_INPUT_NAME,
+                        "filename": "doc.pdf",
+                        "content_type": "application/pdf",
+                        "size": 256,
+                    }
+                ]
+            },
+            headers=headers,
+        )
+        assert bad_type.status_code == 400
+        assert "Only image files" in bad_type.get_json()["error"]
+
+        ok = client.post(
+            "/automations/auto-key-1/run",
+            json={
+                "quick_text": "At SFMOMA",
+                "upload_manifest": [
+                    {
+                        "token": "tok-voice",
+                        "input_name": automation_runner.VOICE_UPLOAD_INPUT_NAME,
+                        "filename": "voice.webm",
+                        "content_type": "audio/webm",
+                        "size": 1024,
+                    },
+                    {
+                        "token": "tok-img",
+                        "input_name": automation_runner.IMAGE_UPLOAD_INPUT_NAME,
+                        "filename": "painting.jpg",
+                        "content_type": "image/jpeg",
+                        "size": 4096,
+                    },
+                ],
+            },
+            headers=headers,
+        )
+        assert ok.status_code == 200
+        assert ok.get_json()["report_key"] == "rep-img-1"
+        assert [r["input_name"] for r in captured[-1]["upload_manifest"]] == [
+            automation_runner.VOICE_UPLOAD_INPUT_NAME,
+            automation_runner.IMAGE_UPLOAD_INPUT_NAME,
+        ]

@@ -11,7 +11,7 @@ from .base_db import DBProperty
 
 
 AUTOMATION_TRIGGERS = frozenset({"manual", "daily", "weekly", "monthly"})
-AUTOMATION_INPUTS = frozenset({"location", "voice", "text"})
+AUTOMATION_INPUTS = frozenset({"location", "voice", "text", "image"})
 AUTOMATION_EXECUTION_MODES = frozenset({"auto_execute", "review", "answer_only"})
 AUTOMATION_STATUSES = frozenset(
     {"idle", "running", "executed", "needs_review", "skipped", "failed"}
@@ -196,7 +196,7 @@ class Schedule(DBProperty[dict[str, object]]):
 
 
 class Inputs(DBProperty[dict[str, object]]):
-    """Runtime inputs captured on Play (location, voice, text)."""
+    """Runtime inputs captured on Play (location, voice, text, image)."""
 
     _id = "inputs"
     json = True

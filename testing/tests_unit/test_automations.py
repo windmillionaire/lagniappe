@@ -797,3 +797,144 @@ def test_tool_reports_channel_resolves_reports_and_automation_fingerprints(monke
 
     keys = database_utility.site_fingerprint_keys(("/reports/index",))
     assert keys == {"/reports/index": ("site", "reports")}
+
+
+def test_normalize_inputs_and_draft_support_image_runtime_input(monkeypatch):
+    monkeypatch.setattr(
+        "lagniappe.core.tools.ai.automations.automation_email_available",
+        lambda: False,
+    )
+    monkeypatch.setattr(
+        "lagniappe.core.tools.ai.automations.can_auto_execute_onsite_plan",
+        lambda _u: True,
+    )
+    user = SimpleNamespace(access=lambda tier: tier in {AI.ASK, AI.CREATE})
+
+    normalized = normalize_inputs({"types": ["image", "text", "voice", "unknown", "image"]})
+    assert normalized["types"] == ["image", "text", "voice"]
+    assert "image" in ai_automations.AUTOMATION_DRAFT_SCHEMA["properties"]["inputs"]["properties"]["types"]["items"]["enum"]
+
+    manual_draft = _normalize_draft(
+        {
+            "title": "Identify Artwork",
+            "prompt": "Identify the artist and artwork from the attached image.",
+            "trigger": "manual",
+            "schedule": {},
+            "inputs": {"types": ["image", "text"], "text_placeholder": "Museum name"},
+            "execution_mode": "answer_only",
+            "delivery": {"notify": True},
+            "unsupported_requests": [],
+        },
+        user,
+        fallback_request="Identify artist from photo",
+    )
+    assert manual_draft["inputs"]["types"] == ["image", "text"]
+    assert manual_draft["inputs"]["text_placeholder"] == "Museum name"
+
+    scheduled_draft = _normalize_draft(
+        {
+            "title": "Scheduled photo",
+            "prompt": "Check photo.",
+            "trigger": "daily",
+            "schedule": {"time": "09:00"},
+            "inputs": {"types": ["image"]},
+            "execution_mode": "answer_only",
+            "delivery": {"notify": True},
+            "unsupported_requests": [],
+        },
+        user,
+        fallback_request="Check photo daily",
+    )
+    assert scheduled_draft["inputs"]["types"] == []
+    assert any("image" in msg.lower() for msg in scheduled_draft["unsupported_requests"])
+
+
+def test_prepare_automation_upload_manifest_and_runtime_instructions(monkeypatch):
+    from lagniappe.core import exceptions
+    from lagniappe.core.tools.automations import runner as automation_runner
+
+    image_record = {
+        "token": "tok-img",
+        "input_name": automation_runner.IMAGE_UPLOAD_INPUT_NAME,
+        "filename": "artwork.jpg",
+        "content_type": "image/jpeg",
+        "size": 2048,
+    }
+    voice_record = {
+        "token": "tok-voice",
+        "input_name": automation_runner.VOICE_UPLOAD_INPUT_NAME,
+        "filename": "note.webm",
+        "content_type": "audio/webm",
+        "size": 1024,
+    }
+
+    prepared_both = automation_runner.prepare_automation_upload_manifest(
+        [voice_record, image_record]
+    )
+    assert prepared_both is not None
+    assert [item["input_name"] for item in prepared_both] == [
+        automation_runner.VOICE_UPLOAD_INPUT_NAME,
+        automation_runner.IMAGE_UPLOAD_INPUT_NAME,
+    ]
+
+    with pytest.raises(exceptions.ValidationError, match="Only image files"):
+        automation_runner.prepare_automation_upload_manifest(
+            [
+                {
+                    "token": "tok-bad",
+                    "input_name": automation_runner.IMAGE_UPLOAD_INPUT_NAME,
+                    "filename": "notes.pdf",
+                    "content_type": "application/pdf",
+                    "size": 512,
+                }
+            ]
+        )
+
+    with pytest.raises(exceptions.ValidationError, match="Only one image"):
+        automation_runner.prepare_automation_upload_manifest([image_record, dict(image_record, token="tok-img-2")])
+
+    automation = _make_automation(
+        trigger="manual",
+        inputs={"types": ["image"]},
+        execution_mode="review",
+    )
+    user = SimpleNamespace(
+        key="user-1",
+        timezone="UTC",
+        db={"timezone": "UTC"},
+        is_authenticated=True,
+        is_active=True,
+        is_public=False,
+        access=lambda _tier: True,
+    )
+
+    image_only_instructions = automation_runner._build_runtime_instructions(
+        automation,
+        user,
+        trigger_source="manual",
+        has_voice=False,
+        has_image=True,
+    )
+    assert "Image input:" in image_only_instructions
+    assert "file_usage='evidence'" in image_only_instructions
+    assert "Voice input:" not in image_only_instructions
+
+    both_instructions = automation_runner._build_runtime_instructions(
+        automation,
+        user,
+        trigger_source="manual",
+        has_voice=True,
+        has_image=True,
+    )
+    assert "Voice input:" in both_instructions
+    assert "Image input:" in both_instructions
+
+    monkeypatch.setattr(automation_runner, "CONFIG", SimpleNamespace(AI_ENABLED=True))
+    monkeypatch.setattr(automation, "allowed", lambda _action, user=None: True)
+    with pytest.raises(exceptions.ValidationError, match="An image is required"):
+        automation_runner.start_automation_run(
+            automation,
+            user,
+            trigger_source="manual",
+            upload_manifest=[voice_record],
+        )

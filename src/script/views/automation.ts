@@ -40,6 +40,7 @@ export default class AutomationView extends Entity {
 	declare _saving: boolean;
 	declare _running: boolean;
 	declare _dirty: boolean;
+	declare _keepVoiceFile: boolean;
 
 	constructor(elt: ViewRoot) {
 		super(elt);
@@ -54,6 +55,7 @@ export default class AutomationView extends Entity {
 		this._saving = false;
 		this._running = false;
 		this._dirty = false;
+		this._keepVoiceFile = false;
 		this.postRender = () => this._syncEditButtons();
 	}
 
@@ -99,6 +101,7 @@ export default class AutomationView extends Entity {
 
 	async init() {
 		await super.init();
+		this._keepVoiceFile = this.elt?.dataset.keepVoiceFile === "true";
 		this._bindControls();
 		this._syncEditFields();
 		this._syncEditButtons();
@@ -528,6 +531,7 @@ export default class AutomationView extends Entity {
 
 	_applyDraft(draft: AutomationDraft) {
 		if (!this.elt) return;
+		this._keepVoiceFile = Boolean(draft.inputs?.keep_voice_file);
 		applyAutomationDraft(this.elt, "edit-", draft, {
 			listRole: "detail-revise-warnings",
 		});
@@ -535,7 +539,9 @@ export default class AutomationView extends Entity {
 	}
 
 	_collectEditPayload(root: HTMLElement) {
-		return collectAutomationPayload(root, "edit-");
+		return collectAutomationPayload(root, "edit-", {
+			keep_voice_file: this._keepVoiceFile,
+		});
 	}
 
 	async _saveEdit() {

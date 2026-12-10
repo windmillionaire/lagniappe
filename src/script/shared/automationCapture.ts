@@ -1,6 +1,13 @@
 import { STYLES } from "../generated/styles.mjs";
 import { createIcon } from "./icons.ts";
 import {
+	extractImageFromDataTransfer,
+	formatImageFileSize,
+	readImageFromClipboard,
+	uploadAutomationImageFile,
+	validateAutomationImageFile,
+} from "./imageCapture.ts";
+import {
 	type CapturedCoordinates,
 	captureHighAccuracyLocation,
 	classifyLocationPrecision,
@@ -118,19 +125,53 @@ export function openInlineCapture(
 	const needsLocation = inputs.includes("location");
 	const needsVoice = inputs.includes("voice");
 	const needsText = inputs.includes("text");
+	const needsImage = inputs.includes("image");
 
 	let activeVoice: VoiceRecorderSession | null = null;
+	let recordedVoiceFile: File | null = null;
+	let recordedVoiceSeconds = 0;
+	let selectedImage: File | null = null;
+	let previewObjectUrl: string | null = null;
 	let selectedPlace: Record<string, unknown> | null = null;
 	let capturedCoords: CapturedCoordinates | null = null;
 	let quickTextInput: HTMLInputElement | null = null;
+	let runBtn: HTMLButtonElement | null = null;
+	let imageErrorEl: HTMLElement | null = null;
+	let pasteListener: ((event: ClipboardEvent) => void) | null = null;
 	let disposed = false;
+	let submitting = false;
+
+	const revokePreviewUrl = () => {
+		if (previewObjectUrl && typeof URL.revokeObjectURL === "function") {
+			URL.revokeObjectURL(previewObjectUrl);
+		}
+		previewObjectUrl = null;
+	};
+
+	const detachPasteListener = () => {
+		if (pasteListener) {
+			document.removeEventListener("paste", pasteListener);
+			pasteListener = null;
+		}
+	};
+
+	const syncRunButtonState = () => {
+		if (!runBtn) return;
+		runBtn.disabled = submitting || (needsImage && !selectedImage);
+	};
 
 	const cleanup = () => {
 		disposed = true;
+		detachPasteListener();
+		revokePreviewUrl();
 		if (activeVoice) {
 			activeVoice.cancel();
 			activeVoice = null;
 		}
+		recordedVoiceFile = null;
+		selectedImage = null;
+		runBtn = null;
+		imageErrorEl = null;
 		container.replaceChildren();
 		container.hidden = true;
 	};
@@ -142,6 +183,8 @@ export function openInlineCapture(
 
 	const renderError = (message: string) => {
 		if (disposed) return;
+		detachPasteListener();
+		revokePreviewUrl();
 		container.replaceChildren();
 		container.hidden = false;
 		const row = document.createElement("div");
@@ -156,22 +199,69 @@ export function openInlineCapture(
 		container.appendChild(row);
 	};
 
-	const submitAll = async (voiceFile: File | null = null) => {
-		if (disposed) return;
+	const submitAll = async (explicitVoiceFile: File | null = null) => {
+		if (disposed || submitting) return;
+		if (needsImage && !selectedImage) {
+			if (imageErrorEl) {
+				imageErrorEl.textContent = "Add an image to run this automation.";
+				imageErrorEl.hidden = false;
+			}
+			return;
+		}
+
+		submitting = true;
+		syncRunButtonState();
+		detachPasteListener();
+
+		let voiceFile = explicitVoiceFile ?? recordedVoiceFile;
+		if (!voiceFile && activeVoice) {
+			const recorder = activeVoice;
+			activeVoice = null;
+			try {
+				voiceFile = await recorder.stop();
+			} catch (error) {
+				submitting = false;
+				renderError(
+					error instanceof Error ? error.message : "Voice recording failed.",
+				);
+				return;
+			}
+		}
+
 		const payload: AutomationRunPayload = {};
 		if (selectedPlace) payload.place = selectedPlace;
 		const textVal = quickTextInput?.value.trim();
 		if (textVal) payload.quick_text = textVal;
 
-		if (voiceFile) {
-			container.innerHTML =
-				'<p class="rounded-lg border border-base-light/50 bg-base-bg px-3 py-2 text-xs text-base-medium">Uploading voice note…</p>';
+		const imageFile = selectedImage;
+		if (voiceFile || imageFile) {
+			const statusEl = document.createElement("p");
+			statusEl.className =
+				"rounded-lg border border-base-light/50 bg-base-bg px-3 py-2 text-xs text-base-medium";
+			statusEl.textContent =
+				voiceFile && imageFile
+					? "Uploading voice & image…"
+					: imageFile
+						? "Uploading image…"
+						: "Uploading voice note…";
+			container.replaceChildren(statusEl);
 			try {
-				const record = await uploadVoiceFile(directUploadRoute, voiceFile);
-				payload.upload_manifest = [record];
+				const uploads: Promise<Record<string, unknown>>[] = [];
+				if (voiceFile) {
+					uploads.push(uploadVoiceFile(directUploadRoute, voiceFile));
+				}
+				if (imageFile) {
+					uploads.push(uploadAutomationImageFile(directUploadRoute, imageFile));
+				}
+				payload.upload_manifest = await Promise.all(uploads);
 			} catch (error) {
+				submitting = false;
 				renderError(
-					error instanceof Error ? error.message : "Voice upload failed.",
+					error instanceof Error
+						? error.message
+						: imageFile
+							? "Image upload failed."
+							: "Voice upload failed.",
 				);
 				return;
 			}
@@ -181,13 +271,445 @@ export function openInlineCapture(
 		await onSubmit(payload);
 	};
 
-	const renderVoiceAndText = (parent: HTMLElement) => {
+	const renderImageSection = (parent: HTMLElement) => {
+		const imageWrap = document.createElement("div");
+		imageWrap.dataset.role = "image-capture";
+		imageWrap.className =
+			"mt-1 flex flex-col gap-2 rounded-lg border border-dashed border-base-light bg-base-bg p-3 text-xs transition-colors";
+
+		const fileInput = document.createElement("input");
+		fileInput.type = "file";
+		fileInput.accept = "image/*";
+		fileInput.dataset.role = "image-file-input";
+		fileInput.hidden = true;
+
+		const contentSlot = document.createElement("div");
+		contentSlot.className = "flex flex-col gap-2";
+
+		const errorEl = document.createElement("p");
+		errorEl.dataset.role = "image-error";
+		errorEl.setAttribute("role", "alert");
+		errorEl.className = "text-xs font-medium text-delete-dark";
+		errorEl.hidden = true;
+		imageErrorEl = errorEl;
+
+		const setImageError = (message: string | null) => {
+			errorEl.textContent = message || "";
+			errorEl.hidden = !message;
+		};
+
+		const makeCompactButton = (
+			label: string,
+			iconName: string,
+			role: string,
+			onClick: () => void,
+		) => {
+			const btn = document.createElement("button");
+			btn.type = "button";
+			btn.dataset.role = role;
+			btn.className =
+				"inline-flex items-center gap-1.5 rounded-md border border-base-light bg-surface px-2.5 py-1.5 font-semibold text-base-dark hover:border-base-dark cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-default";
+			btn.appendChild(createIcon(iconName, "icon-sm"));
+			const text = document.createElement("span");
+			text.textContent = label;
+			btn.appendChild(text);
+			btn.addEventListener("click", onClick);
+			return btn;
+		};
+
+		const applyImage = (file: File) => {
+			const validationError = validateAutomationImageFile(file);
+			if (validationError) {
+				setImageError(validationError);
+				return;
+			}
+			revokePreviewUrl();
+			selectedImage = file;
+			if (typeof URL.createObjectURL === "function") {
+				try {
+					previewObjectUrl = URL.createObjectURL(file);
+				} catch {
+					previewObjectUrl = null;
+				}
+			}
+			setImageError(null);
+			renderImageContent();
+			syncRunButtonState();
+		};
+
+		const clearImage = () => {
+			revokePreviewUrl();
+			selectedImage = null;
+			fileInput.value = "";
+			setImageError(null);
+			renderImageContent();
+			syncRunButtonState();
+		};
+
+		const renderImageContent = () => {
+			contentSlot.replaceChildren();
+			if (!selectedImage) {
+				const actionsRow = document.createElement("div");
+				actionsRow.className = "flex flex-wrap items-center gap-2";
+				actionsRow.appendChild(
+					makeCompactButton("Choose Image", "image", "image-choose", () =>
+						fileInput.click(),
+					),
+				);
+				actionsRow.appendChild(
+					makeCompactButton("Paste", "paste", "image-paste", () => {
+						void readImageFromClipboard()
+							.then((file) => {
+								if (disposed) return;
+								applyImage(file);
+							})
+							.catch((error) => {
+								if (disposed) return;
+								setImageError(
+									error instanceof Error
+										? error.message
+										: "Could not read image from clipboard.",
+								);
+							});
+					}),
+				);
+				const hint = document.createElement("p");
+				hint.className = "text-base-medium";
+				hint.textContent =
+					"Drop an image, paste a screenshot, or choose a photo.";
+				contentSlot.append(actionsRow, hint);
+				return;
+			}
+
+			const previewRow = document.createElement("div");
+			previewRow.className = "flex items-center gap-2.5";
+			if (previewObjectUrl) {
+				const img = document.createElement("img");
+				img.dataset.role = "image-preview";
+				img.src = previewObjectUrl;
+				img.alt = selectedImage.name;
+				img.className =
+					"h-14 w-14 shrink-0 rounded-md border border-base-light/60 bg-surface object-cover";
+				previewRow.appendChild(img);
+			}
+			const meta = document.createElement("div");
+			meta.className = "min-w-0 flex-1 flex flex-col gap-0.5";
+			const nameEl = document.createElement("span");
+			nameEl.dataset.role = "image-filename";
+			nameEl.className = "truncate font-semibold text-base-dark";
+			nameEl.textContent = selectedImage.name;
+			meta.appendChild(nameEl);
+			const sizeLabel = formatImageFileSize(selectedImage.size);
+			if (sizeLabel) {
+				const sizeEl = document.createElement("span");
+				sizeEl.className = "text-base-medium";
+				sizeEl.textContent = sizeLabel;
+				meta.appendChild(sizeEl);
+			}
+			previewRow.appendChild(meta);
+
+			const controlsRow = document.createElement("div");
+			controlsRow.className = "flex shrink-0 items-center gap-2";
+			const changeBtn = makeButton(
+				"Change",
+				"font-semibold text-base-dark hover:underline cursor-pointer",
+				() => fileInput.click(),
+			);
+			changeBtn.dataset.role = "image-choose";
+			const removeBtn = makeButton(
+				"Remove",
+				"font-semibold text-delete-dark hover:underline cursor-pointer",
+				clearImage,
+			);
+			removeBtn.dataset.role = "image-remove";
+			controlsRow.append(changeBtn, removeBtn);
+			previewRow.appendChild(controlsRow);
+			contentSlot.appendChild(previewRow);
+		};
+
+		fileInput.addEventListener("change", () => {
+			const file = fileInput.files?.[0];
+			fileInput.value = "";
+			if (file) applyImage(file);
+		});
+
+		const setDragging = (dragging: boolean) => {
+			imageWrap.classList.toggle("border-page-default", dragging);
+			imageWrap.classList.toggle("bg-page-bg/40", dragging);
+		};
+		imageWrap.addEventListener("dragover", (event) => {
+			event.preventDefault();
+			setDragging(true);
+		});
+		imageWrap.addEventListener("dragleave", (event) => {
+			if (!imageWrap.contains(event.relatedTarget as Node | null)) {
+				setDragging(false);
+			}
+		});
+		imageWrap.addEventListener("drop", (event) => {
+			event.preventDefault();
+			setDragging(false);
+			const imageFile = extractImageFromDataTransfer(event.dataTransfer);
+			if (imageFile) {
+				applyImage(imageFile);
+				return;
+			}
+			const fallbackFile = event.dataTransfer?.files?.[0];
+			if (fallbackFile) {
+				applyImage(fallbackFile);
+				return;
+			}
+			setImageError(
+				"Only image files are supported (for example PNG, JPEG, or WebP).",
+			);
+		});
+
+		detachPasteListener();
+		pasteListener = (event: ClipboardEvent) => {
+			if (disposed || !container.isConnected) return;
+			const pasted = extractImageFromDataTransfer(event.clipboardData);
+			if (!pasted) return;
+			event.preventDefault();
+			applyImage(pasted);
+		};
+		document.addEventListener("paste", pasteListener);
+
+		renderImageContent();
+		imageWrap.append(fileInput, contentSlot, errorEl);
+		parent.appendChild(imageWrap);
+	};
+
+	const renderExplicitVoiceSection = (parent: HTMLElement) => {
+		const voiceWrap = document.createElement("div");
+		voiceWrap.dataset.role = "voice-capture";
+		voiceWrap.className =
+			"flex flex-col gap-2 rounded-lg border border-base-light/60 bg-base-bg p-3 text-xs";
+
+		const rowSlot = document.createElement("div");
+		const errorEl = document.createElement("p");
+		errorEl.dataset.role = "voice-error";
+		errorEl.setAttribute("role", "alert");
+		errorEl.className = "text-xs font-medium text-delete-dark";
+		errorEl.hidden = true;
+
+		const setVoiceError = (message: string | null) => {
+			errorEl.textContent = message || "";
+			errorEl.hidden = !message;
+		};
+
+		let recordingActive = false;
+		let starting = false;
+
+		const renderVoiceState = () => {
+			rowSlot.replaceChildren();
+			const row = document.createElement("div");
+			row.className = "flex items-center justify-between gap-2";
+
+			if (recordingActive) {
+				const left = document.createElement("div");
+				left.className = "flex items-center gap-2";
+				const dot = document.createElement("span");
+				dot.className =
+					"inline-block h-2.5 w-2.5 rounded-full bg-delete-default animate-pulse";
+				const status = document.createElement("span");
+				status.className = "font-semibold text-base-dark";
+				status.textContent = "Listening…";
+				const timerEl = document.createElement("span");
+				timerEl.dataset.role = "voice-timer";
+				timerEl.className = "font-mono tabular-nums text-base-medium";
+				timerEl.textContent = formatRecordingDuration(recordedVoiceSeconds);
+				left.append(dot, status, timerEl);
+
+				const stopBtn = makeButton(
+					"Stop",
+					"rounded-md border border-delete-light bg-delete-bg px-2.5 py-1 font-semibold text-delete-dark hover:border-delete-default cursor-pointer",
+					() => {
+						if (!activeVoice) return;
+						const session = activeVoice;
+						activeVoice = null;
+						stopBtn.disabled = true;
+						void session
+							.stop()
+							.then((file) => {
+								if (disposed) return;
+								recordingActive = false;
+								recordedVoiceFile = file;
+								renderVoiceState();
+							})
+							.catch((error) => {
+								if (disposed) return;
+								recordingActive = false;
+								setVoiceError(
+									error instanceof Error
+										? error.message
+										: "Voice recording failed.",
+								);
+								renderVoiceState();
+							});
+					},
+				);
+				stopBtn.dataset.role = "voice-stop";
+				row.append(left, stopBtn);
+			} else if (recordedVoiceFile) {
+				const left = document.createElement("div");
+				left.className =
+					"flex items-center gap-1.5 text-base-dark font-semibold";
+				left.appendChild(createIcon("voice", "icon-sm"));
+				const label = document.createElement("span");
+				label.dataset.role = "voice-recorded-label";
+				label.textContent =
+					recordedVoiceSeconds > 0
+						? `Voice recorded (${formatRecordingDuration(recordedVoiceSeconds)})`
+						: "Voice recorded";
+				left.appendChild(label);
+
+				const controls = document.createElement("div");
+				controls.className = "flex shrink-0 items-center gap-2";
+				const rerecordBtn = makeButton(
+					"Re-record",
+					"font-semibold text-base-dark hover:underline cursor-pointer",
+					() => void startExplicitRecording(),
+				);
+				rerecordBtn.dataset.role = "voice-record";
+				const removeBtn = makeButton(
+					"Remove",
+					"font-semibold text-delete-dark hover:underline cursor-pointer",
+					() => {
+						recordedVoiceFile = null;
+						recordedVoiceSeconds = 0;
+						setVoiceError(null);
+						renderVoiceState();
+					},
+				);
+				removeBtn.dataset.role = "voice-remove";
+				controls.append(rerecordBtn, removeBtn);
+				row.append(left, controls);
+			} else {
+				const left = document.createElement("div");
+				left.className = "flex items-center gap-1.5 text-base-medium";
+				left.appendChild(createIcon("voice", "icon-sm"));
+				const label = document.createElement("span");
+				label.textContent = starting
+					? "Starting microphone…"
+					: "Voice (optional)";
+				left.appendChild(label);
+
+				const recordBtn = makeButton(
+					"Record",
+					"inline-flex items-center gap-1 rounded-md border border-base-light bg-surface px-2.5 py-1 font-semibold text-base-dark hover:border-base-dark cursor-pointer disabled:opacity-50",
+					() => void startExplicitRecording(),
+				);
+				recordBtn.dataset.role = "voice-record";
+				recordBtn.disabled = starting;
+				row.append(left, recordBtn);
+			}
+
+			rowSlot.appendChild(row);
+		};
+
+		const startExplicitRecording = async () => {
+			if (disposed || recordingActive || starting) return;
+			setVoiceError(null);
+			recordedVoiceFile = null;
+			recordedVoiceSeconds = 0;
+			starting = true;
+			renderVoiceState();
+			try {
+				const session = await startVoiceRecording({
+					onTick: (secs) => {
+						recordedVoiceSeconds = secs;
+						const timerEl = rowSlot.querySelector<HTMLElement>(
+							"[data-role='voice-timer']",
+						);
+						if (timerEl) timerEl.textContent = formatRecordingDuration(secs);
+					},
+					onAutoStop: (file) => {
+						if (disposed) return;
+						activeVoice = null;
+						recordingActive = false;
+						recordedVoiceFile = file;
+						renderVoiceState();
+					},
+				});
+				if (disposed) {
+					session.cancel();
+					return;
+				}
+				starting = false;
+				activeVoice = session;
+				recordingActive = true;
+				renderVoiceState();
+			} catch (error) {
+				if (disposed) return;
+				starting = false;
+				recordingActive = false;
+				setVoiceError(
+					error instanceof Error
+						? error.message
+						: "Could not access microphone.",
+				);
+				renderVoiceState();
+			}
+		};
+
+		renderVoiceState();
+		voiceWrap.append(rowSlot, errorEl);
+		parent.appendChild(voiceWrap);
+	};
+
+	const renderInputs = (parent: HTMLElement) => {
+		if (needsImage) {
+			const stack = document.createElement("div");
+			stack.className = "flex flex-col gap-3";
+			renderImageSection(stack);
+
+			if (needsText) {
+				const input = document.createElement("input");
+				input.type = "text";
+				input.placeholder = textPlaceholder || "Add a note (optional)";
+				input.className = STYLES.input;
+				input.addEventListener("keydown", (event) => {
+					if (event.key === "Enter" && !needsVoice) {
+						if (event.isComposing || event.keyCode === 229) return;
+						event.preventDefault();
+						void submitAll(null);
+					}
+				});
+				quickTextInput = input;
+				stack.appendChild(input);
+			}
+
+			if (needsVoice) {
+				renderExplicitVoiceSection(stack);
+			}
+
+			const actions = document.createElement("div");
+			actions.className = STYLES.button.group;
+			actions.appendChild(
+				makeSecondaryButton("Cancel", cancel, "sm:basis-1/2"),
+			);
+			const submitBtn = makeAiActionButton(
+				"Run",
+				() => void submitAll(null),
+				"sm:basis-1/2",
+			);
+			submitBtn.dataset.role = "capture-run";
+			runBtn = submitBtn;
+			syncRunButtonState();
+			actions.appendChild(submitBtn);
+			stack.appendChild(actions);
+
+			parent.appendChild(stack);
+			if (needsText && quickTextInput) quickTextInput.focus();
+			return;
+		}
+
 		if (needsText) {
 			const textWrap = document.createElement("div");
 			textWrap.className = "mt-1 flex flex-col gap-3";
 			const input = document.createElement("input");
 			input.type = "text";
-			input.placeholder = textPlaceholder || "Add a quick note (optional)";
+			input.placeholder = textPlaceholder || "Add a note (optional)";
 			input.className = STYLES.input;
 			input.addEventListener("keydown", (event) => {
 				if (event.key === "Enter" && !needsVoice) {
@@ -204,9 +726,14 @@ export function openInlineCapture(
 				actions.appendChild(
 					makeSecondaryButton("Cancel", cancel, "sm:basis-1/2"),
 				);
-				actions.appendChild(
-					makeAiActionButton("Run", () => void submitAll(null), "sm:basis-1/2"),
+				const submitBtn = makeAiActionButton(
+					"Run",
+					() => void submitAll(null),
+					"sm:basis-1/2",
 				);
+				submitBtn.dataset.role = "capture-run";
+				runBtn = submitBtn;
+				actions.appendChild(submitBtn);
 				textWrap.appendChild(actions);
 			}
 			parent.appendChild(textWrap);
@@ -353,7 +880,7 @@ export function openInlineCapture(
 
 		const pickPlace = (place: Record<string, unknown>) => {
 			selectedPlace = buildPlacePayload(place, capturedCoords);
-			if (!needsVoice && !needsText) {
+			if (!needsImage && !needsVoice && !needsText) {
 				void submitAll(null);
 				return;
 			}
@@ -364,7 +891,7 @@ export function openInlineCapture(
 			chosen.className = "text-xs text-base-medium";
 			chosen.textContent = `Place: ${String(place.name || "Current location")}`;
 			nextWrap.appendChild(chosen);
-			renderVoiceAndText(nextWrap);
+			renderInputs(nextWrap);
 			container.appendChild(nextWrap);
 		};
 
@@ -534,12 +1061,12 @@ export function openInlineCapture(
 						places[0] as unknown as Record<string, unknown>,
 						coords,
 					);
-					if (!needsVoice && !needsText) {
+					if (!needsImage && !needsVoice && !needsText) {
 						await submitAll(null);
 						return;
 					}
 					container.replaceChildren();
-					renderVoiceAndText(container);
+					renderInputs(container);
 					return;
 				}
 				renderPlacePicker(places);
@@ -552,7 +1079,7 @@ export function openInlineCapture(
 				);
 			});
 	} else {
-		renderVoiceAndText(container);
+		renderInputs(container);
 	}
 
 	return { cancel };

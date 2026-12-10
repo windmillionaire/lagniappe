@@ -217,6 +217,7 @@ export function applyAutomationDraft(
 	setChk(`${prefix}input-location`, types.has("location"));
 	setChk(`${prefix}input-voice`, types.has("voice"));
 	setChk(`${prefix}input-text`, types.has("text"));
+	setChk(`${prefix}input-image`, types.has("image"));
 	setVal(`${prefix}placeholder`, draft.inputs?.text_placeholder || "");
 	setChk(`${prefix}delivery-notify`, draft.delivery?.notify !== false);
 	setChk(`${prefix}delivery-email`, Boolean(draft.delivery?.email_self));
@@ -257,7 +258,7 @@ export function collectAutomationPayload(
 		if (box.checked) weekdays.push(Number(box.value));
 	}
 	const inputTypes: string[] = [];
-	for (const inputName of ["location", "voice", "text"]) {
+	for (const inputName of ["location", "voice", "text", "image"]) {
 		if (
 			root.querySelector<HTMLInputElement>(
 				`[data-role='${prefix}input-${inputName}']`,

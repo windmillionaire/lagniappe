@@ -198,8 +198,9 @@
     <span class="{{ styles.label.default }}">Runtime inputs on Play</span>
     <div class="flex flex-wrap items-center gap-x-5 gap-y-2">
       {{ automation_checkbox(prefix ~ "-input-location", "Location", value="location", checked=("location" in inputs_val)) }}
-      {{ automation_checkbox(prefix ~ "-input-voice", "Voice memo", value="voice", checked=("voice" in inputs_val)) }}
-      {{ automation_checkbox(prefix ~ "-input-text", "Quick text", value="text", checked=("text" in inputs_val)) }}
+      {{ automation_checkbox(prefix ~ "-input-voice", "Voice", value="voice", checked=("voice" in inputs_val)) }}
+      {{ automation_checkbox(prefix ~ "-input-text", "Text", value="text", checked=("text" in inputs_val)) }}
+      {{ automation_checkbox(prefix ~ "-input-image", "Image", value="image", checked=("image" in inputs_val)) }}
     </div>
     <p data-role="{{ prefix }}-location-note"
        class="rounded-md border border-base-light/60 bg-base-bg px-3 py-2 text-xs text-base-medium"
@@ -212,7 +213,7 @@
            maxlength="160"
            autocomplete="off"
            data-1p-ignore
-           placeholder="Quick text placeholder (optional)"
+           placeholder="Text input placeholder (optional)"
            data-role="{{ prefix }}-placeholder"
            class="{{ styles.input }}"
            {% if "text" not in inputs_val %}hidden{% endif %} />
@@ -263,7 +264,7 @@
     </div>
 
     <div data-role="automation-step-1" class="flex flex-col gap-4">
-      <p class="-mt-2 text-sm text-base-medium">Describe what should happen, when it should run, and any live input it needs (location, voice, quick text, or email).</p>
+      <p class="-mt-2 text-sm text-base-medium">Describe what should happen, when it should run, and any live input it needs (location, voice, text, image, or email).</p>
       <textarea name="description"
                 data-role="automation-description"
                 rows="4"
@@ -367,7 +368,10 @@
             <span class="inline-flex items-center gap-0.5">{{ render_icon("voice", "icon-sm") }} Voice</span>
           {% endif %}
           {% if "text" in automation.input_types %}
-            <span class="inline-flex items-center gap-0.5">{{ render_icon("edit", "icon-sm") }} Quick text</span>
+            <span class="inline-flex items-center gap-0.5">{{ render_icon("edit", "icon-sm") }} Text</span>
+          {% endif %}
+          {% if "image" in automation.input_types %}
+            <span class="inline-flex items-center gap-0.5">{{ render_icon("image", "icon-sm") }} Image</span>
           {% endif %}
           {% if automation.delivery.email_self %}
             <span class="inline-flex items-center gap-0.5">{{ render_icon("email", "icon-sm") }} Email</span>
