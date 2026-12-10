@@ -3,6 +3,7 @@
 from collections.abc import Iterable
 from typing import NotRequired, TypedDict, cast
 
+from lagniappe.core.tools.files.artifacts import MAX_ARTIFACT_EDITS
 from lagniappe.core.tools.files.constants import MAX_ARTIFACT_BYTES, MAX_ARTIFACT_NAME_LENGTH
 
 from ...autofill import submission_response_schema
@@ -337,6 +338,34 @@ def _report_action_data_properties():
                 "for interactions. Bundle any libraries. The preview blocks network resources."
             ),
         },
+        "edits": {
+            "type": "array",
+            "description": (
+                f"Ordered targeted search-and-replace edits (1 to {MAX_ARTIFACT_EDITS}) applied sequentially "
+                "to the existing artifact HTML source. Use instead of artifact_html for localized changes."
+            ),
+            "items": {
+                "type": "object",
+                "properties": {
+                    "old_text": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Exact existing text to find in the artifact HTML.",
+                    },
+                    "new_text": {
+                        "type": "string",
+                        "description": "Replacement text (may be empty to delete old_text).",
+                    },
+                    "replace_all": {
+                        "type": "boolean",
+                        "description": "When true, replace every occurrence of old_text; otherwise require a unique match.",
+                    },
+                },
+                "required": ["old_text", "new_text"],
+                "propertyOrdering": ["old_text", "new_text", "replace_all"],
+                "additionalProperties": False,
+            },
+        },
         "due_date": {"type": "string"},
         "schedule": task_schedule_response_schema(),
         "completed": {"type": "boolean"},
@@ -654,6 +683,36 @@ def _external_report_action_response_schema(
     if action_type == "create_artifact":
         data_schema["properties"]["name"].update(minLength=1, maxLength=MAX_ARTIFACT_NAME_LENGTH)
         data_schema["properties"]["artifact_html"].update(minLength=1, maxLength=MAX_ARTIFACT_BYTES)
+    if action_type == "update_artifact":
+        data_schema["properties"]["file"] = {
+            **data_schema["properties"]["file"],
+            "description": "Hash token of the editable existing interactive HTML artifact File.",
+        }
+        data_schema["properties"]["name"] = {
+            **data_schema["properties"]["name"],
+            "minLength": 1,
+            "maxLength": MAX_ARTIFACT_NAME_LENGTH,
+            "description": "Optional replacement display name for the artifact (omit to keep the current name).",
+        }
+        data_schema["properties"]["artifact_html"] = {
+            **data_schema["properties"]["artifact_html"],
+            "minLength": 1,
+            "maxLength": MAX_ARTIFACT_BYTES,
+        }
+        data_schema["properties"]["edits"] = {
+            **data_schema["properties"]["edits"],
+            "minItems": 1,
+            "maxItems": MAX_ARTIFACT_EDITS,
+        }
+        data_schema["allOf"] = [
+            {
+                "description": "Provide either artifact_html or edits, not both.",
+                "oneOf": [
+                    {"required": ["artifact_html"]},
+                    {"required": ["edits"]},
+                ],
+            }
+        ]
     if action_type == "set_page_image":
         data_schema["properties"]["page"] = {
             **data_schema["properties"]["page"],

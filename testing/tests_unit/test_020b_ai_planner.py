@@ -305,13 +305,13 @@ def test_shared_actions_respect_permissions_and_allow_personal_page_tasks():
         (
             {"page-one": "EDIT"},
             {"can_update_pages", "can_update_tasks"},
-            {"append_page_document", "replace_page_document", "attach_file", "create_artifact", "move_file", "move_task",
+            {"append_page_document", "replace_page_document", "attach_file", "create_artifact", "update_artifact", "move_file", "move_task",
              "set_page_image", "remove_page_image"},
         ),
         (
             {"cat-one": "EDIT"},
             {"can_create_pages", "can_update_pages", "can_update_tasks"},
-            {"create_page", "append_page_document", "replace_page_document", "attach_file", "create_artifact", "move_file", "move_task",
+            {"create_page", "append_page_document", "replace_page_document", "attach_file", "create_artifact", "update_artifact", "move_file", "move_task",
              "set_page_image", "remove_page_image"},
         ),
         (
@@ -328,14 +328,14 @@ def test_shared_actions_respect_permissions_and_allow_personal_page_tasks():
         (
             {"page-one": "DELETE"},
             {"can_update_pages", "can_update_tasks", "can_delete_pages", "can_delete_tasks", "can_delete_files"},
-            {"append_page_document", "replace_page_document", "attach_file", "create_artifact", "move_file", "move_task",
+            {"append_page_document", "replace_page_document", "attach_file", "create_artifact", "update_artifact", "move_file", "move_task",
              "set_page_image", "remove_page_image",
              "suggest_page_deletion", "delete_page", "delete_task", "delete_file"},
         ),
         (
             {"models": "EDIT"},
             {"can_create_pages", "can_create_model_tasks", "can_update_pages", "can_update_tasks"},
-            {"create_page", "create_model_task", "append_page_document", "replace_page_document", "attach_file", "create_artifact", "move_file", "move_task",
+            {"create_page", "create_model_task", "append_page_document", "replace_page_document", "attach_file", "create_artifact", "update_artifact", "move_file", "move_task",
              "set_page_image", "remove_page_image"},
         ),
         (
@@ -345,7 +345,7 @@ def test_shared_actions_respect_permissions_and_allow_personal_page_tasks():
              "can_delete_pages", "can_delete_categories", "can_delete_projects",
              "can_delete_tasks", "can_delete_files"},
             {"create_category", "create_project", "create_page", "create_model_task",
-             "append_page_document", "replace_page_document", "attach_file", "create_artifact", "move_file", "move_task",
+             "append_page_document", "replace_page_document", "attach_file", "create_artifact", "update_artifact", "move_file", "move_task",
              "set_page_image", "remove_page_image",
              "suggest_page_deletion", "delete_page", "delete_category", "delete_project",
              "delete_model_task", "delete_task", "delete_file"},

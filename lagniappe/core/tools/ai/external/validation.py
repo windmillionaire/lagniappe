@@ -456,7 +456,7 @@ def _walk_strings(value):
     if isinstance(value, dict):
         for key, child in value.items():
             yield from _walk_strings(key)
-            if key != "artifact_html":
+            if key not in {"artifact_html", "edits"}:
                 yield from _walk_strings(child)
     elif isinstance(value, list):
         for child in value:
@@ -580,15 +580,30 @@ def _validate_reference_visibility(proposal, report, user) -> dict[str, Entity]:
         if getattr(entity, "key", None) is not None:
             by_id[entity.urlsafe_key] = entity
     for action in proposal.get("actions") or []:
-        if not isinstance(action, dict) or action.get("type") != "create_artifact":
+        if not isinstance(action, dict):
             continue
+        action_type = action.get("type")
         data = action.get("data")
-        page = data.get("page") if isinstance(data, dict) else None
-        match = HASH_REFERENCE_REGEX.fullmatch(page) if isinstance(page, str) else None
-        if match:
-            entity = by_hash[match[1]]
-            if not isinstance(entity, Entities.PAGE) or not entity.allowed(Action.EDIT, user=user):
-                raise exceptions.AIException("Creating an artifact requires an editable Page.")
+        if action_type == "create_artifact":
+            page = data.get("page") if isinstance(data, dict) else None
+            match = HASH_REFERENCE_REGEX.fullmatch(page) if isinstance(page, str) else None
+            if match:
+                entity = by_hash[match[1]]
+                if not isinstance(entity, Entities.PAGE) or not entity.allowed(Action.EDIT, user=user):
+                    raise exceptions.AIException("Creating an artifact requires an editable Page.")
+        elif action_type == "update_artifact":
+            file_ref = data.get("file") if isinstance(data, dict) else None
+            match = HASH_REFERENCE_REGEX.fullmatch(file_ref) if isinstance(file_ref, str) else None
+            if match:
+                entity = by_hash[match[1]]
+                if (
+                    not isinstance(entity, Entities.FILE)
+                    or not entity.is_artifact
+                    or not entity.allowed(Action.EDIT, user=user)
+                ):
+                    raise exceptions.AIException(
+                        "Updating an artifact requires an editable interactive HTML artifact File."
+                    )
     return by_id
 
 
@@ -971,6 +986,7 @@ def validate_external_proposal(
     prepare_schema_updates(normalized, user)
     from ..reporting.entity_updates import prepare_entity_updates
     prepare_entity_updates(normalized, user, loaded_by_id=loaded_by_id)
+    from ..reporting.artifact_updates import prepare_artifact_update_actions
     from ..reporting.page_images import prepare_page_image_actions
     from ..reporting.document_images import prepare_document_image_actions
 
@@ -985,6 +1001,11 @@ def validate_external_proposal(
             normalized,
             user,
             report=report,
+            loaded_by_id=loaded_by_id,
+        )
+        prepare_artifact_update_actions(
+            normalized,
+            user,
             loaded_by_id=loaded_by_id,
         )
     except exceptions.ValidationError as error:

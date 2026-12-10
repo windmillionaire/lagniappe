@@ -51,7 +51,9 @@ def _replace_internal_references(value, replacements):
     if isinstance(value, dict):
         return {
             _replace_internal_references(key, replacements): (
-                child if key == "artifact_html" else _replace_internal_references(child, replacements)
+                child
+                if key in {"artifact_html", "edits"}
+                else _replace_internal_references(child, replacements)
             )
             for key, child in value.items()
         }
@@ -158,6 +160,7 @@ def public_plan_proposal(report: AIReport, user: User | None = None) -> dict[str
         action.pop("_schema_change", None)
         action.pop("_entity_update", None)
         action.pop("_page_image", None)
+        action.pop("_artifact_update", None)
         data = action.get("data") if isinstance(action, dict) else None
         if isinstance(data, dict) and action.get("type") in {"create_page", "append_page_document", "replace_page_document"}:
             data.pop("document", None)

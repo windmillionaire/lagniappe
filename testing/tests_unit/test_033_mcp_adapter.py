@@ -401,6 +401,120 @@ def test_create_artifact_submits_to_the_existing_draft_plan() -> None:
 
 
 @pytest.mark.parametrize("execute_allowed", [False, True])
+def test_update_artifact_mcp_tool_supports_html_and_edits(execute_allowed: bool) -> None:
+    class UpdateArtifactREST(_WorkflowREST):
+        async def startup(self):
+            discovery, actor, catalog = await super().startup()
+            actor["capabilities"]["execute_plan"] = execute_allowed
+            return discovery, actor, catalog
+
+        async def request_json(self, method, target, *, body=None, **kwargs):
+            if target == "plans/abcdefghijkl/artifacts" and method == "PATCH":
+                self.requests.append((method, target, body))
+                receipt = {
+                    "id": "abcdefghijkl",
+                    "status": "ready",
+                    "preview_url": "https://example.com/tools/api-plan/abcdefghijkl",
+                    "review_url": "https://example.com/tools/reports/abcdefghijkl",
+                    "status_url": "https://example.com/api/v1/plans/abcdefghijkl",
+                    "contract_version": CONTRACT_VERSION_MAX,
+                    "proposal_fingerprint": "f" * 64,
+                }
+                if body and body.get("execute") is True:
+                    receipt["execution"] = {"started": True}
+                    receipt["operation"] = {"id": body["operation_id"], "status": "queued"}
+                return receipt, "req-update-artifact"
+            return await super().request_json(method, target, body=body, **kwargs)
+
+    async def exercise():
+        rest = UpdateArtifactREST()
+        adapter = LagniappeAdapter(
+            ConnectionConfig(normalize_site_url("https://example.com"), "api-secret"),
+            rest=rest,  # type: ignore[arg-type]
+        )
+        await adapter.initialize()
+        tool = adapter.tools["update_artifact"]
+        props = tool.input_schema["properties"]
+        assert ("execute" in props) is execute_allowed
+        assert ("operation_id" in props) is execute_allowed
+
+        for bad in (
+            {"plan_id": "abcdefghijkl", "file": "hash:artifact1234"},
+            {
+                "plan_id": "abcdefghijkl",
+                "file": "hash:artifact1234",
+                "html": "<p>Full</p>",
+                "edits": [{"old_text": "a", "new_text": "b"}],
+            },
+            {"plan_id": "abcdefghijkl", "file": "hash:artifact1234", "edits": []},
+            {"plan_id": "abcdefghijkl", "file": "not-a-hash", "html": "<p>Hi</p>"},
+        ):
+            with pytest.raises(SchemaError):
+                await adapter.execute("update_artifact", bad)
+        assert rest.requests == []
+
+        html_receipt = await adapter.execute(
+            "update_artifact",
+            {
+                "plan_id": "abcdefghijkl",
+                "file": "hash:artifact1234",
+                "name": "Timeline v2",
+                "html": "<h1>Timeline v2</h1><script>void 0</script>",
+                "require_review": True,
+            },
+        )
+        assert html_receipt.value["status"] == "ready"
+
+        edits_args: dict[str, object] = {
+            "plan_id": "abcdefghijkl",
+            "file": "hash:artifact1234",
+            "edits": [
+                {"old_text": "v1", "new_text": "v2"},
+                {"old_text": "old", "new_text": "new", "replace_all": True},
+            ],
+        }
+        if execute_allowed:
+            edits_args["execute"] = True
+            edits_args["operation_id"] = "op-artifact-edit-1"
+        edits_receipt = await adapter.execute("update_artifact", edits_args)
+        assert edits_receipt.value["status"] == "ready"
+        if execute_allowed:
+            assert edits_receipt.value["execution"] == {"started": True}
+
+        assert rest.requests == [
+            (
+                "PATCH",
+                "plans/abcdefghijkl/artifacts",
+                {
+                    "file": "hash:artifact1234",
+                    "name": "Timeline v2",
+                    "html": "<h1>Timeline v2</h1><script>void 0</script>",
+                    "require_review": True,
+                },
+            ),
+            (
+                "PATCH",
+                "plans/abcdefghijkl/artifacts",
+                {
+                    "file": "hash:artifact1234",
+                    "edits": [
+                        {"old_text": "v1", "new_text": "v2"},
+                        {"old_text": "old", "new_text": "new", "replace_all": True},
+                    ],
+                    **(
+                        {"execute": True, "operation_id": "op-artifact-edit-1"}
+                        if execute_allowed
+                        else {}
+                    ),
+                },
+            ),
+        ]
+        await adapter.aclose()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("execute_allowed", [False, True])
 def test_page_image_mcp_tool_supports_url_staging_add_and_remove(execute_allowed: bool) -> None:
     staged_file = {
         "ref": "hash:112233445566",

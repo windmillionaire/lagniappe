@@ -24,6 +24,7 @@ from lagniappe.core.tools.database import assets as database_assets
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.database import public_slugs
 from lagniappe.core.tools.database import site as site_database
+from lagniappe.core.tools.files.artifacts import artifact_etag
 from lagniappe.core.tools.files.constants import MAX_ARTIFACT_BYTES
 from lagniappe.core.tools.site import public_pages as public_page_service
 from lagniappe.web.auth import (
@@ -82,7 +83,10 @@ def artifact_preview(
     if not content or len(content) > MAX_ARTIFACT_BYTES:
         return responses.not_found("Artifact not found")
     g.artifact_preview = True
-    return Response(content, content_type="text/html; charset=utf-8")
+    etag = artifact_etag(file, asset)
+    response = Response(content, content_type="text/html; charset=utf-8")
+    response.headers["ETag"] = f'"{etag}"'
+    return response
 
 
 def _owner_page_categories(file: models.File):
@@ -442,14 +446,22 @@ def public_content(public_id: str) -> ResponseReturnValue:
         if asset.size is None or not 0 < asset.size <= MAX_ARTIFACT_BYTES:
             abort(404)
         g.artifact_preview = True
+        etag = artifact_etag(file, asset)
+        if request.if_none_match.contains(etag):
+            response = Response("", status=304)
+            response.headers["ETag"] = f'"{etag}"'
+            return response
         if request.method == "HEAD":
             response = Response("", content_type="text/html; charset=utf-8")
             response.headers["Content-Length"] = str(asset.size)
+            response.headers["ETag"] = f'"{etag}"'
             return response
         content = asset.get()
         if not content or len(content) > MAX_ARTIFACT_BYTES:
             abort(404)
-        return Response(content, content_type="text/html; charset=utf-8")
+        response = Response(content, content_type="text/html; charset=utf-8")
+        response.headers["ETag"] = f'"{etag}"'
+        return response
     return serve_file_asset(asset, file.mimetype)
 
 

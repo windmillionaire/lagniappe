@@ -1,6 +1,7 @@
 """Function declaration and handler for retrieving file content."""
 
 from collections.abc import Mapping
+import contextlib
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -12,12 +13,15 @@ from google.genai import types
 from lagniappe.core.definitions import Action, Fetch, FetchReason
 from lagniappe.core.definitions.asset import FileAsset
 from lagniappe.core.entities import Entities
+from lagniappe.core.exceptions import ValidationError
 from lagniappe.core.tools.database import assets as storage_assets
+from lagniappe.core.tools.files.artifacts import read_artifact_html
 
 GET_FILE = types.FunctionDeclaration(
     name="get_file",
     description=(
         "Retrieve metadata and extracted text for a file by its hash token. "
+        "For interactive HTML artifacts, returns the HTML source in content directly. "
         "Set include_original=true only when the original bytes are needed for "
         "direct analysis. Transport adapters may return direct media or a "
         "short-lived download URL; extracted text is returned by default."
@@ -69,6 +73,9 @@ def execute_get_file(args: Mapping[str, object], user: User, *, external: bool =
     text_content = entity.properties.text.asset
     if text_content:
         result["content"] = text_content
+    elif getattr(entity, "is_artifact", False):
+        with contextlib.suppress(ValidationError):
+            result["content"] = read_artifact_html(entity)
 
     include_original = _truthy(args.get("include_original"))
     file_part = entity.properties.file.uri_to_ai

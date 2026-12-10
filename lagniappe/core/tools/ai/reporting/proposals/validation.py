@@ -19,7 +19,12 @@ from lagniappe.core import exceptions
 from lagniappe.core.properties.schema import SchemaFields
 from lagniappe.core.tools import dates
 from lagniappe.core.tools.forms.drafts import validate_draft_schema
-from lagniappe.core.tools.files.artifacts import artifact_content
+from lagniappe.core.tools.files.artifacts import (
+    artifact_content,
+    artifact_html_bytes,
+    artifact_name,
+    validate_artifact_edits,
+)
 from lagniappe.core.tools.files.constants import MAX_ARTIFACT_PROPOSAL_BYTES
 
 from ...debug import ai_debug
@@ -389,12 +394,14 @@ def validate_proposal(
             prepare_entity_updates(checked, user)
         except exceptions.ValidationError as error:
             raise exceptions.AIException(f"update_form_schema: {error}") from error
+        from ..artifact_updates import prepare_artifact_update_actions
         from ..page_images import prepare_page_image_actions
         from ..document_images import prepare_document_image_actions
 
         try:
             prepare_page_image_actions(checked, user)
             prepare_document_image_actions(checked, user)
+            prepare_artifact_update_actions(checked, user)
         except exceptions.ValidationError as error:
             raise exceptions.AIException(str(error)) from error
 
@@ -404,7 +411,10 @@ def validate_proposal(
 
 def validate_artifact_proposal_size(proposal: ReportProposal) -> None:
     """Leave room in the Datastore entity for the Plan and its execution ledger."""
-    if not any(action["type"] == "create_artifact" for action in proposal["actions"]):
+    if not any(
+        action["type"] in {"create_artifact", "update_artifact"}
+        for action in proposal["actions"]
+    ):
         return
     # Report processes are serialized with ASCII escapes before being saved.
     if len(json.dumps(proposal).encode("utf-8")) > MAX_ARTIFACT_PROPOSAL_BYTES:
@@ -434,6 +444,7 @@ def _validate_existing_reference_kinds(action, action_label, resolved_details):
         ),
         "attach_file": (("entity", {"page", "task", "task_history"}),),
         "create_artifact": (("page", {"page"}),),
+        "update_artifact": (("file", {"file"}),),
         "set_page_image": (("page", {"page"}), ("file", {"file"})),
         "remove_page_image": (("page", {"page"}),),
         "create_note": (("page", {"page"}),),
@@ -590,6 +601,30 @@ def _validate_action_data_shape(
             )
         try:
             artifact_content(data.get("name"), data.get("artifact_html"))
+        except exceptions.ValidationError as error:
+            raise exceptions.AIException(f"Action {action_label}: {error}") from error
+    if action_type == "update_artifact":
+        if set(data) - {"file", "name", "artifact_html", "edits"}:
+            raise exceptions.AIException(
+                f"Action {action_label} only accepts file, name, artifact_html, and edits."
+            )
+        if not _proposal_string(data.get("file")) or _data_action_reference(data, "file"):
+            raise exceptions.AIException(
+                f"Action {action_label} requires an exact existing data.file reference."
+            )
+        has_html = data.get("artifact_html") is not None
+        has_edits = data.get("edits") is not None
+        if has_html == has_edits:
+            raise exceptions.AIException(
+                f"Action {action_label} requires exactly one of data.artifact_html or data.edits."
+            )
+        try:
+            if data.get("name") is not None:
+                artifact_name(data.get("name"))
+            if has_html:
+                artifact_html_bytes(data.get("artifact_html"))
+            else:
+                validate_artifact_edits(data.get("edits"))
         except exceptions.ValidationError as error:
             raise exceptions.AIException(f"Action {action_label}: {error}") from error
     if action_type == "set_page_image":

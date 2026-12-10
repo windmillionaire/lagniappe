@@ -327,6 +327,8 @@ class LagniappeAdapter:
                     timeout_seconds=PLAN_MUTATION_TIMEOUT_SECONDS,
                 )
                 result = AdapterResult(self._safe_receipt(raw, expected_plan_id=plan_id))
+            elif definition.kind == "update_artifact":
+                result = await self._update_artifact(value)
             elif definition.kind == "page_image":
                 result = await self._page_image(value)
             elif definition.kind == "execute_plan":
@@ -572,6 +574,21 @@ class LagniappeAdapter:
             timeout_seconds=PLAN_MUTATION_TIMEOUT_SECONDS,
         )
         return AdapterResult(self._safe_receipt(value, expected_plan_id=plan_id))
+
+    async def _update_artifact(self, arguments: dict[str, object]) -> AdapterResult:
+        plan_id = cast(str, arguments["plan_id"])
+        encoded = quote_path_segment(plan_id)
+        body: dict[str, object] = {"file": arguments["file"]}
+        for field in ("name", "html", "edits", "require_review", "execute", "operation_id"):
+            if field in arguments:
+                body[field] = deepcopy(arguments[field])
+        raw, _request_id = await self.rest.request_json(
+            "PATCH",
+            f"plans/{encoded}/artifacts",
+            body=body,
+            timeout_seconds=PLAN_MUTATION_TIMEOUT_SECONDS,
+        )
+        return AdapterResult(self._safe_receipt(raw, expected_plan_id=plan_id))
 
     async def _page_image(self, arguments: dict[str, object]) -> AdapterResult:
         plan_id = cast(str, arguments["plan_id"])

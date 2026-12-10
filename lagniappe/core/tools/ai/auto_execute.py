@@ -146,6 +146,19 @@ def review_required_reason(proposal: Mapping[str, object] | None) -> str | None:
         for action in actions:
             if not isinstance(action, Mapping) or action.get("skip") is True:
                 continue
+            if action.get("type") == "update_artifact":
+                review_meta = action.get("_artifact_update")
+                if (
+                    isinstance(review_meta, Mapping)
+                    and review_meta.get("is_public") is True
+                ):
+                    return (
+                        "Paused for browser review because this plan updates a published "
+                        "public HTML artifact."
+                    )
+        for action in actions:
+            if not isinstance(action, Mapping) or action.get("skip") is True:
+                continue
             if action.get("type") == "needs_review":
                 return (
                     "Paused for browser review because this plan includes items that need manual review."

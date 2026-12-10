@@ -498,7 +498,29 @@ def build_openapi_document(*, app_name: str, server_url: str) -> dict[str, objec
                     },
                     "default": error_response,
                 },
-            }
+            },
+            "patch": {
+                "operationId": "updateArtifact",
+                "summary": "Submit an in-place update for an existing interactive HTML artifact",
+                "description": (
+                    "Use a draft Plan to update an editable existing interactive HTML artifact File in place without "
+                    "recreating the File or breaking its hash, ownership, or any published public URL. Supply the "
+                    "artifact File hash plus either full replacement html or ordered search-and-replace edits "
+                    "(and an optional new display name). Standard auto-execution pauses in ready state for browser "
+                    "confirmation when updating a published public artifact. Use submitPlan with an update_artifact "
+                    "action for mixed proposals."
+                ),
+                "tags": ["Plans"],
+                "parameters": [plan_parameter],
+                "requestBody": {"required": True, **json_content(definitions.update_artifact_request_schema())},
+                "responses": {
+                    "200": {
+                        "description": "Compact receipt for the artifact update proposal.",
+                        **json_content({"$ref": "#/components/schemas/SubmissionReceipt"}),
+                    },
+                    "default": error_response,
+                },
+            },
         },
         "/api/v1/plans/{plan_id}/page-image": {
             "post": {
@@ -536,6 +558,7 @@ def build_openapi_document(*, app_name: str, server_url: str) -> dict[str, objec
                     "When capabilities.execute_plan is true, pass execute=true and a stable "
                     "operation_id to save and start safe execution in one step (proposals with "
                     "update_form_schema, delete actions, remove_page_image, replacing set_page_image, "
+                    "update_artifact targeting a published public artifact, "
                     "needs_review, issues, or require_review=true pause in "
                     "ready state for browser review). Pass require_review=true to force browser "
                     "review for a specific request. Repeating the same result is accepted; "
@@ -639,6 +662,7 @@ def build_openapi_document(*, app_name: str, server_url: str) -> dict[str, objec
                 "unless capabilities.execute_plan is enabled for this installation and user, in which case "
                 "safe proposals may be executed through executePlan or submitPlan(execute=true, operation_id=...). "
                 "Proposals with update_form_schema, delete actions, remove_page_image, replacing set_page_image, "
+                "update_artifact targeting a published public artifact, "
                 "needs_review, issues, or require_review=true always "
                 "pause in ready state for browser review. Reuse a Plan "
                 "for revisions until execution begins; follow returned lifecycle URLs."

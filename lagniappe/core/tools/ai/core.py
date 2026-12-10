@@ -129,7 +129,7 @@ def clean_json_references(obj: ModelValue) -> ModelValue:
     """Recursively remove numeric reference citations from JSON strings."""
     if isinstance(obj, dict):
         return {
-            key: value if key == "artifact_html" else clean_json_references(value)
+            key: value if key in {"artifact_html", "edits"} else clean_json_references(value)
             for key, value in obj.items()
         }
     elif isinstance(obj, list):
@@ -197,6 +197,7 @@ _ESCALATING_REPORT_ACTIONS = frozenset(
         "create_model_task",
         "update_form_schema",
         "create_artifact",
+        "update_artifact",
     }
 )
 

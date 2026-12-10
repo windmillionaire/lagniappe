@@ -269,6 +269,52 @@ PAGE_IMAGE_URL_RESULT_SCHEMA: dict[str, object] = {
 }
 
 
+def _update_artifact_input_schema(*, execute_plan: bool = False) -> dict[str, object]:
+    wire_props = _WIRE["updateArtifact"]["properties"]
+    properties: dict[str, object] = {
+        "plan_id": {"type": "string", "minLength": 1, "maxLength": 2048},
+        "file": {
+            **wire_props["file"],
+            "description": "Exact hash of the editable existing interactive HTML artifact File.",
+        },
+        "name": {
+            **wire_props["name"],
+            "description": "Optional replacement display name for the artifact (omit to keep the current name).",
+        },
+        "html": {
+            **wire_props["html"],
+            "description": "Complete replacement self-contained HTML document (up to 512 KiB UTF-8). Supply either html or edits, not both.",
+        },
+        "edits": {
+            **wire_props["edits"],
+            "description": "Ordered targeted search-and-replace edits ([{old_text, new_text, replace_all?}]) applied sequentially to the current artifact HTML. Supply either html or edits, not both.",
+        },
+        "require_review": {
+            "type": "boolean",
+            "description": "When true, lock this Plan to browser review only.",
+        },
+    }
+    if execute_plan:
+        properties["execute"] = {
+            **wire_props["execute"],
+            "description": "When true, immediately start executing the submitted proposal (requires operation_id). Updating a published public artifact still pauses in ready state for browser confirmation on ordinary accounts.",
+        }
+        properties["operation_id"] = {
+            **wire_props["operation_id"],
+            "description": "Stable operation ID (required when execute is true).",
+        }
+    return {
+        "type": "object",
+        "required": ["plan_id", "file"],
+        "properties": properties,
+        "oneOf": [
+            {"required": ["html"]},
+            {"required": ["edits"]},
+        ],
+        "additionalProperties": False,
+    }
+
+
 def _page_image_input_schema(*, execute_plan: bool = False) -> dict[str, object]:
     url_props = _WIRE["uploadFromUrl"]["properties"]
     page_img_props = _WIRE["pageImage"]["properties"]
@@ -683,6 +729,24 @@ def lifecycle_tools() -> tuple[ToolDefinition, ...]:
             START_ANNOTATIONS,
         ),
         ToolDefinition(
+            "update_artifact",
+            "Submit an in-place update for an existing editable interactive HTML artifact File on a draft Plan without "
+            "recreating the File or breaking its hash, ownership, or any published public URL. Read the current HTML "
+            "source first via get_file (returned in content), then supply file plus either full replacement html or "
+            "ordered search-and-replace edits (and an optional new display name). Present preview_url for authenticated "
+            "browser review; updating a published public artifact pauses for browser confirmation on ordinary accounts. "
+            "For mixed or multi-action Plans, use an update_artifact action in submit_plan.",
+            _update_artifact_input_schema(execute_plan=False),
+            SAFE_RECEIPT_SCHEMA,
+            "update_artifact",
+            ToolAnnotations(
+                read_only_hint=False,
+                destructive_hint=True,
+                idempotent_hint=False,
+                open_world_hint=True,
+            ),
+        ),
+        ToolDefinition(
             "page_image",
             "Manage a Page's Page Image (Page Photo card) on an existing draft Plan. "
             "Use operation='get_from_url' to download and verify a public HTTPS JPEG/PNG/GIF/WebP image (up to 10 MiB) into the draft Plan as an unattached File (returning its file.ref and refreshed context.contract) for set_page_image (file_usage='page_image') or inline document_markdown images (file_usage='document_image'). "
@@ -910,6 +974,15 @@ def build_tool_registry(catalog: Mapping[str, object], *, execute_plan: bool = F
                         "Pass execute=true with a stable operation_id to run safe proposals immediately, or call execute_plan with the returned fingerprint; poll get_plan for the outcome. Respect user requests for review by setting require_review=true.",
                     ),
                     input_schema=submit_schema,
+                )
+            elif tool.name == "update_artifact":
+                tool = replace(
+                    tool,
+                    description=tool.description.replace(
+                        "Present preview_url for authenticated browser review;",
+                        "Pass execute=true with a stable operation_id to run private artifact updates immediately, or call execute_plan with the returned fingerprint;",
+                    ),
+                    input_schema=_update_artifact_input_schema(execute_plan=True),
                 )
             elif tool.name == "page_image":
                 tool = replace(

@@ -748,10 +748,19 @@ def file_visibility_settings(file: models.File) -> tuple[str, int]:
 
 def public_file(file: models.File) -> Response:
     from lagniappe.core.tools.email.notifications.links import absolute_url
+    from lagniappe.core.tools.files.artifacts import artifact_etag
     from lagniappe.core.tools.site import public_pages
 
     canonical_url = absolute_url(public_pages.public_file_path(file))
-    content_url = url_for("files.public_content", public_id=file.public_id)
+    if file.is_artifact:
+        artifact_version = artifact_etag(file)[:12]
+        content_url = url_for(
+            "files.public_content",
+            public_id=file.public_id,
+            v=artifact_version,
+        )
+    else:
+        content_url = url_for("files.public_content", public_id=file.public_id)
     public_content_url = absolute_url(content_url)
     download_url = (
         None

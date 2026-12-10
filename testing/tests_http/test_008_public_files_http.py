@@ -261,12 +261,13 @@ def test_public_artifact_serving_sandbox_headers_and_no_owner_leakage(
     http_client,
 ):
     html = b"<style>h1{color:teal}</style><h1>Artifact</h1><script>void 0</script>"
-    page, _task, file, _asset = _wire_page_and_file(
+    page, _task, file, asset = _wire_page_and_file(
         monkeypatch,
         mimetype=ARTIFACT_MIMETYPE,
         filename="sandbox.html",
         content=html,
     )
+    asset.fingerprint = "11112222333344445555666677778888"
     file.db["public"] = True
     file.db["public_id"] = "art123"
     file.db["active"] = True
@@ -282,7 +283,7 @@ def test_public_artifact_serving_sandbox_headers_and_no_owner_leakage(
     view = http_client.get("/files/public/art123")
     assert view.status_code == 200
     body = view.get_data(as_text=True)
-    assert 'src="/files/public/art123/content"' in body
+    assert 'src="/files/public/art123/content?v=111122223333"' in body
     assert "max-w-7xl" in body
     assert 'sandbox="allow-scripts allow-forms allow-downloads"' in body
     assert 'referrerpolicy="no-referrer"' in body
@@ -295,6 +296,8 @@ def test_public_artifact_serving_sandbox_headers_and_no_owner_leakage(
     assert content_resp.status_code == 200
     assert content_resp.data == html
     assert content_resp.content_type == "text/html; charset=utf-8"
+    etag_v1 = content_resp.headers["ETag"]
+    assert etag_v1 == '"11112222333344445555666677778888"'
     policy = content_resp.headers["Content-Security-Policy"].split("; ")
     assert "sandbox allow-scripts allow-forms allow-downloads" in policy
     assert "default-src 'none'" in policy
@@ -302,6 +305,30 @@ def test_public_artifact_serving_sandbox_headers_and_no_owner_leakage(
     assert "frame-ancestors 'self'" in policy
     assert content_resp.headers["Referrer-Policy"] == "no-referrer"
     assert content_resp.headers["Cache-Control"] == "no-store"
+
+    not_modified = http_client.get(
+        "/files/public/art123/content",
+        headers={"If-None-Match": etag_v1},
+    )
+    assert not_modified.status_code == 304
+    assert not_modified.headers["ETag"] == etag_v1
+
+    # Updating the artifact content fingerprint updates both ?v= and ETag.
+    html_v2 = b"<style>h1{color:coral}</style><h1>Artifact v2</h1><script>void 0</script>"
+    asset.fingerprint = "aaaabbbbccccddddeeeeffff00001111"
+    monkeypatch.setattr(asset, "get", lambda: html_v2)
+
+    view_v2 = http_client.get("/files/public/art123")
+    assert view_v2.status_code == 200
+    assert 'src="/files/public/art123/content?v=aaaabbbbcccc"' in view_v2.get_data(as_text=True)
+
+    content_v2 = http_client.get(
+        "/files/public/art123/content",
+        headers={"If-None-Match": etag_v1},
+    )
+    assert content_v2.status_code == 200
+    assert content_v2.data == html_v2
+    assert content_v2.headers["ETag"] == '"aaaabbbbccccddddeeeeffff00001111"'
 
     # Artifacts are view-only on public routes.
     assert http_client.get("/files/public/art123/download").status_code == 404
