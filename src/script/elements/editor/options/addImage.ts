@@ -9,7 +9,7 @@ import type { DocumentAIStartResponse } from "../aiStatus.ts";
 import type { Toolbar } from "../toolbar.ts";
 
 const IMAGE_DROPZONE_TEXT =
-	"Drop image here, click to upload, or tap to choose camera/files<br>All images will be sized down to 1280x720";
+	"Drop image here, click to upload, or tap to choose camera/files<br>Large images are sized down to fit within 2560×4096";
 
 class Image extends BaseUpload {
 	declare menuOptions: string[];

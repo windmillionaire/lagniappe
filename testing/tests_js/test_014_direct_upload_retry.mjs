@@ -334,3 +334,255 @@ test("test_max_files_limit_rejects_oversized_selection_and_append", async (t) =>
 	assert.equal(await instance.prepareSubmit(), false);
 	assert.equal(errors.length, 3);
 });
+
+function installCanvasImageHarness({ width, height, failLoad = false }) {
+	const prevImage = globalThis.Image;
+	const prevCreateObjectUrl = URL.createObjectURL;
+	const prevRevokeObjectUrl = URL.revokeObjectURL;
+	const doc = document;
+	const origCreateElement = doc.createElement.bind(doc);
+	const createdCanvases = [];
+	const revokedUrls = [];
+	let imageLoads = 0;
+
+	class MockImage {
+		constructor() {
+			this.width = 0;
+			this.height = 0;
+			this.naturalWidth = 0;
+			this.naturalHeight = 0;
+			this.onload = null;
+			this.onerror = null;
+		}
+		set src(_value) {
+			imageLoads += 1;
+			queueMicrotask(() => {
+				if (failLoad) {
+					this.onerror?.({ message: "decode error" });
+					return;
+				}
+				this.width = width;
+				this.height = height;
+				this.naturalWidth = width;
+				this.naturalHeight = height;
+				this.onload?.();
+			});
+		}
+	}
+
+	globalThis.Image = MockImage;
+	URL.createObjectURL = () => `blob:resize/${imageLoads + 1}`;
+	URL.revokeObjectURL = (url) => {
+		revokedUrls.push(url);
+	};
+	doc.createElement = (tag, options) => {
+		if (String(tag).toLowerCase() !== "canvas") {
+			return origCreateElement(tag, options);
+		}
+		const record = {
+			width: 0,
+			height: 0,
+			fillRectCalls: 0,
+			fillStyles: [],
+			drawCalls: [],
+			smoothing: [],
+			toBlobArgs: null,
+		};
+		createdCanvases.push(record);
+		const ctx = {
+			imageSmoothingEnabled: false,
+			imageSmoothingQuality: "low",
+			fillStyle: "",
+			fillRect(x, y, w, h) {
+				record.fillRectCalls += 1;
+				record.fillStyles.push(this.fillStyle);
+				record.fillRect = [x, y, w, h];
+			},
+			drawImage(_source, _x, _y, w, h) {
+				record.smoothing.push({
+					enabled: this.imageSmoothingEnabled,
+					quality: this.imageSmoothingQuality,
+				});
+				record.drawCalls.push({ width: w, height: h });
+			},
+		};
+		return {
+			get width() {
+				return record.width;
+			},
+			set width(val) {
+				if (val > 0) {
+					record.maxAssignedWidth = Math.max(record.maxAssignedWidth || 0, val);
+				}
+				record.width = val;
+			},
+			get height() {
+				return record.height;
+			},
+			set height(val) {
+				if (val > 0) {
+					record.maxAssignedHeight = Math.max(
+						record.maxAssignedHeight || 0,
+						val,
+					);
+				}
+				record.height = val;
+			},
+			getContext(kind) {
+				return kind === "2d" ? ctx : null;
+			},
+			toBlob(cb, type, quality) {
+				record.toBlobArgs = { type, quality };
+				cb(new Blob(["resized"], { type: type || "image/png" }));
+			},
+		};
+	};
+
+	return {
+		createdCanvases,
+		revokedUrls,
+		get imageLoads() {
+			return imageLoads;
+		},
+		restore() {
+			globalThis.Image = prevImage;
+			URL.createObjectURL = prevCreateObjectUrl;
+			URL.revokeObjectURL = prevRevokeObjectUrl;
+			doc.createElement = origCreateElement;
+		},
+	};
+}
+
+test("test_image_resize_preserves_retina_diagrams_transparency_and_steps_down_huge_photos", async (t) => {
+	const { BaseUpload } = await setupBaseUpload(t);
+	const {
+		DEFAULT_MAX_IMAGE_HEIGHT,
+		DEFAULT_MAX_IMAGE_WIDTH,
+		computeDownscaledDimensions,
+		resizeImageFile,
+	} = await import("../../src/script/shared/imageResize.ts");
+
+	assert.equal(DEFAULT_MAX_IMAGE_WIDTH, 2560);
+	assert.equal(DEFAULT_MAX_IMAGE_HEIGHT, 4096);
+
+	// Retina diagrams, tall screenshots, and 1024px icons stay untouched.
+	assert.deepEqual(computeDownscaledDimensions(2400, 1696), {
+		width: 2400,
+		height: 1696,
+		scale: 1,
+	});
+	assert.deepEqual(computeDownscaledDimensions(1400, 3600), {
+		width: 1400,
+		height: 3600,
+		scale: 1,
+	});
+	assert.deepEqual(computeDownscaledDimensions(4032, 3024), {
+		width: 2560,
+		height: 1920,
+		scale: 2560 / 4032,
+	});
+
+	// 1. Retina diagram within 2560x4096 returns original File without touching canvas.
+	{
+		const harness = installCanvasImageHarness({ width: 2400, height: 1696 });
+		try {
+			const diagram = new File(["png-bytes"], "diagram.png", {
+				type: "image/png",
+			});
+			const uploader = new BaseUpload({ uploadType: "image" });
+			const result = await uploader._processImage(diagram);
+			assert.equal(result, diagram);
+			assert.equal(harness.createdCanvases.length, 0);
+			assert.equal(harness.revokedUrls.length, 1);
+		} finally {
+			harness.restore();
+		}
+	}
+
+	// 2. GIF and SVG bypass Image/canvas entirely.
+	{
+		const harness = installCanvasImageHarness({ width: 6000, height: 4000 });
+		try {
+			const gif = new File(["gif-bytes"], "anim.gif", { type: "image/gif" });
+			const svg = new File(["<svg/>"], "chart.svg", {
+				type: "image/svg+xml",
+			});
+			assert.equal(await resizeImageFile(gif), gif);
+			assert.equal(await resizeImageFile(svg), svg);
+			assert.equal(harness.imageLoads, 0);
+			assert.equal(harness.createdCanvases.length, 0);
+		} finally {
+			harness.restore();
+		}
+	}
+
+	// 3. Oversized PNG uses stepped high-quality downscaling and preserves transparency (no white fill).
+	{
+		const harness = installCanvasImageHarness({ width: 6000, height: 4000 });
+		try {
+			const hugePng = new File(["huge-png"], "poster.png", {
+				type: "image/png",
+			});
+			const result = await resizeImageFile(hugePng);
+			assert.notEqual(result, hugePng);
+			assert.equal(result.type, "image/png");
+			// Final destination canvas + 1 stepped intermediate canvas (6000 -> 3000 -> 2560)
+			assert.equal(harness.createdCanvases.length, 2);
+			const destCanvas = harness.createdCanvases[0];
+			const stepCanvas = harness.createdCanvases[1];
+			assert.equal(stepCanvas.maxAssignedWidth, 3000);
+			assert.equal(stepCanvas.maxAssignedHeight, 2000);
+			assert.equal(destCanvas.maxAssignedWidth, 2560);
+			assert.equal(destCanvas.maxAssignedHeight, 1707);
+			assert.equal(destCanvas.fillRectCalls, 0);
+			assert.deepEqual(destCanvas.smoothing, [
+				{ enabled: true, quality: "high" },
+			]);
+			assert.equal(destCanvas.toBlobArgs?.type, "image/png");
+		} finally {
+			harness.restore();
+		}
+	}
+
+	// 4. Oversized JPEG fills white background before drawing.
+	{
+		const harness = installCanvasImageHarness({ width: 4032, height: 3024 });
+		try {
+			const photo = new File(["photo"], "camera.jpg", { type: "image/jpeg" });
+			const uploader = new BaseUpload({ uploadType: "image" });
+			const result = await uploader._processImage(photo);
+			assert.notEqual(result, photo);
+			assert.equal(result.type, "image/jpeg");
+			assert.equal(harness.createdCanvases.length, 1);
+			assert.equal(harness.createdCanvases[0].maxAssignedWidth, 2560);
+			assert.equal(harness.createdCanvases[0].maxAssignedHeight, 1920);
+			assert.equal(harness.createdCanvases[0].fillRectCalls, 1);
+			assert.deepEqual(harness.createdCanvases[0].fillStyles, ["#FFFFFF"]);
+		} finally {
+			harness.restore();
+		}
+	}
+
+	// 5. Load failures resolve original file when fallbackOnError is true and reject in BaseUpload.
+	{
+		const harness = installCanvasImageHarness({
+			width: 0,
+			height: 0,
+			failLoad: true,
+		});
+		try {
+			const broken = new File(["bad"], "broken.png", { type: "image/png" });
+			assert.equal(
+				await resizeImageFile(broken, { fallbackOnError: true }),
+				broken,
+			);
+			const uploader = new BaseUpload({ uploadType: "image" });
+			await assert.rejects(
+				uploader._processImage(broken),
+				/Failed to load image: decode error/,
+			);
+		} finally {
+			harness.restore();
+		}
+	}
+});

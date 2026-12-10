@@ -1,5 +1,10 @@
 import { FormController } from "../../forms/controller.ts";
 import { directUpload } from "../../shared/directUpload.ts";
+import {
+	DEFAULT_MAX_IMAGE_HEIGHT,
+	DEFAULT_MAX_IMAGE_WIDTH,
+	resizeImageFile,
+} from "../../shared/imageResize.ts";
 import { Widget } from "../../widgets/base/widget.ts";
 import { uploadElement } from "../upload.ts";
 
@@ -15,9 +20,6 @@ const PROCESS_NEW_FILE_ERROR = (error: unknown) =>
 	`Error processing file: ${errorMessage(error)}`;
 const FILE_TOO_LARGE_ERROR = (fileSizeMB: string, maxSizeMB: number) =>
 	`File is too large (${fileSizeMB}MB). Maximum file size is ${maxSizeMB}MB.`;
-const IMAGE_LOAD_ERROR = (error: unknown) =>
-	`Failed to load image: ${errorMessage(error)}`;
-const IMAGE_PROCESS_ERROR = `Failed to process image`;
 const NOT_IMAGE_ERROR =
 	"This upload only accepts images. Choose an image file (for example PNG, JPEG, or WebP).";
 const DIRECT_UPLOAD_FALLBACK_LIMIT = 30 * 1024 * 1024;
@@ -194,8 +196,8 @@ export class BaseUpload extends Widget {
 
 	constructor(attributes?: UploadAttributes) {
 		super(attributes ?? {});
-		this.maxWidth = 1280;
-		this.maxHeight = 720;
+		this.maxWidth = DEFAULT_MAX_IMAGE_WIDTH;
+		this.maxHeight = DEFAULT_MAX_IMAGE_HEIGHT;
 		this.keyboardPaste = this._keyboardPaste.bind(this);
 		this.windowFocus = this._windowFocus.bind(this);
 		this.directUploads = [];
@@ -262,61 +264,10 @@ export class BaseUpload extends Widget {
 	}
 
 	_processImage(file: File) {
-		return new Promise<File>((resolve, reject) => {
-			const img = new Image();
-			const objectUrl = URL.createObjectURL(file);
-
-			img.onload = () => {
-				URL.revokeObjectURL(objectUrl);
-
-				const canvas = document.createElement("canvas");
-				const ctx = canvas.getContext("2d");
-				if (!ctx) {
-					reject(new Error(IMAGE_PROCESS_ERROR));
-					return;
-				}
-
-				const scale = Math.min(
-					this.maxWidth / img.width,
-					this.maxHeight / img.height,
-					1,
-				);
-
-				const width = Math.round(img.width * scale);
-				const height = Math.round(img.height * scale);
-
-				canvas.width = width;
-				canvas.height = height;
-
-				ctx.fillStyle = "#FFFFFF";
-				ctx.fillRect(0, 0, width, height);
-
-				ctx.drawImage(img, 0, 0, width, height);
-
-				canvas.toBlob(
-					(blob) => {
-						if (!blob) {
-							reject(new Error(IMAGE_PROCESS_ERROR));
-							return;
-						}
-						resolve(
-							new File([blob], file.name, {
-								type: file.type,
-								lastModified: Date.now(),
-							}),
-						);
-					},
-					file.type,
-					0.92,
-				);
-			};
-
-			img.onerror = (event) => {
-				URL.revokeObjectURL(objectUrl);
-				reject(new Error(IMAGE_LOAD_ERROR(errorMessage(event))));
-			};
-
-			img.src = objectUrl;
+		return resizeImageFile(file, {
+			maxWidth: this.maxWidth,
+			maxHeight: this.maxHeight,
+			fallbackOnError: false,
 		});
 	}
 
