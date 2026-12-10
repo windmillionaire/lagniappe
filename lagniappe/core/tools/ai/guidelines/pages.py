@@ -49,8 +49,9 @@ REPORT_DOCUMENT_GUIDELINES = """
   - Inserting new inline images: in `create_page.document_markdown`,
     `append_page_document`, or `replace_page_document`, embed a verified JPEG,
     PNG, GIF, or WebP File (up to 10 MiB) — either a Plan upload staged with
-    `file_usage: "document_image"` (including images staged via `uploads/from-url`
-    or `page_image(operation="get_from_url")`) or an existing viewable workspace
+    `file_usage: "document_image"` (including images staged via
+    `stage_image_from_url`, `uploads/from-url`, or
+    `page_image(operation="get_from_url")`) or an existing viewable workspace
     image `File` — using `![alt text](doc-image:hash:<12-character-hash>)` or
     `![alt text](doc-image:hash:<12-character-hash> "Caption text")`. Uploads
     classified as `document_image` stay unattached (no `attach_file` or

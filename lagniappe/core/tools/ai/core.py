@@ -822,6 +822,7 @@ class GenAI:
                             trace=iteration_trace["calls"],
                             max_file_parts=prompt.max_tool_file_parts_per_turn,
                             execution_control=execution_control,
+                            staged_url_images=getattr(prompt, "staged_url_images", None),
                         )
                 except Exception as e:
                     execution_control = current_execution_control()
@@ -861,11 +862,32 @@ class GenAI:
                     _escalate_thinking()
 
                 if file_parts:
-                    uri_parts = [
-                        types.Part.from_uri(file_uri=f["uri"], mime_type=f["mime_type"])
-                        for f in file_parts
-                    ]
-                    contents.append(types.Content(role="user", parts=uri_parts))
+                    media_parts: list[types.Part] = []
+                    for media in file_parts:
+                        raw_bytes = media.get("bytes")
+                        if isinstance(raw_bytes, bytes):
+                            if ref := media.get("report_file_ref"):
+                                media_parts.append(
+                                    types.Part.from_text(
+                                        text=f"Fetched image preview for {ref}:"
+                                    )
+                                )
+                            media_parts.append(
+                                types.Part.from_bytes(
+                                    data=raw_bytes,
+                                    mime_type=media["mime_type"],
+                                )
+                            )
+                        else:
+                            uri = media.get("uri")
+                            if isinstance(uri, str):
+                                media_parts.append(
+                                    types.Part.from_uri(
+                                        file_uri=uri,
+                                        mime_type=media["mime_type"],
+                                    )
+                                )
+                    contents.append(types.Content(role="user", parts=media_parts))
 
             if (
                 not retrieval_finished

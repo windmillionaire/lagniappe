@@ -317,6 +317,15 @@ class AIReportAdapter(DeferredJobAdapter):
             )
             if service_tier:
                 prompt.set_service_tier(service_tier)
+            job_key = getattr(context.job, "key", None)
+            lease_token = getattr(context.job, "lease_token", None)
+            if (
+                prompt.staged_url_images is not None
+                and job_key is not None
+                and isinstance(lease_token, str)
+                and lease_token
+            ):
+                prompt.staged_url_images.active_job = (job_key, lease_token)
             try:
                 prepared = report_planner.generate_report(prompt)
                 break

@@ -20,7 +20,15 @@ and external callers, including one-time due dates and recurrence semantics.
 
 `POST /tools/ai` and `/tools/ai/direct-upload` are the on-site intake routes.
 `REPORT_AI` runs `AIReportAdapter` and `tools/ai/planner.py`.
-The report conversation has 17 common workspace read tools and Google Search.
+The report conversation has 17 common workspace read tools and Google Search,
+plus an on-site-only `stage_image_from_url` tool for signed-in non-public
+`AI.CREATE` users with image-capable actions (excluding `answer_only`
+automations). `stage_image_from_url` downloads and verifies direct public HTTPS
+raster images under SSRF-hardened `PAGE_IMAGE_POLICY` (up to 5 attempts and 3
+staged images per run, rate-limited per user and per host), returns a bounded
+inline visual preview for the model to inspect, and persists only the staged
+images actually referenced by the validated proposal (`page_image` or
+`document_image`) into `report.input_files` via atomic active-job commit.
 Its initial structured output contract is compact: summary, optional
 answer_markdown, confidence, issues, actions, and file_usage. The model obtains
 exact action schemas and their guidance with
@@ -43,7 +51,10 @@ mutations; deterministic browser execution also checks resource permissions.
 External clients use their own model and do not require provider entitlement.
 
 Each upload has exactly one `{file, usage}` entry in the report's `file_usage`,
-where usage is `evidence` or `organize`. Organize files require an executable
+where usage is `evidence`, `organize`, `page_image`, or `document_image`
+(staged URL images from `stage_image_from_url` are optional when discarded and
+may only be classified as `page_image` or `document_image` when referenced).
+Organize files require an executable
 attachment destination. When the native planner receives originals, it follows
 the same filing contract as MCP. It proposes one `summarize_file` action with a
 grounded summary and two distinct retrieval terms for each organized upload.

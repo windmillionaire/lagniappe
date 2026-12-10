@@ -69,7 +69,7 @@ OUTCOME_PRIORITY = {
     "validation_failed": 6,
 }
 KNOWN_PROVIDER_STAGES = {"initial", "tool", "structured_final", "validation_repair"}
-KNOWN_TOOL_NAMES = set(OUTPUT_SCHEMAS)
+KNOWN_TOOL_NAMES = set(OUTPUT_SCHEMAS) | {"stage_image_from_url"}
 
 # Only timestamps and bounded, low-cardinality dashboard dimensions remain indexed.
 EXCLUDE_FROM_INDEXES = (

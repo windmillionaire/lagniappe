@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from lagniappe.core.entities.user import User
     from lagniappe.core.entities.file import File
     from lagniappe.core.properties.file_assets import FilePart
+    from lagniappe.core.tools.ai.reporting.url_images import StagedUrlImages
 
 import json
 import re
@@ -80,6 +81,7 @@ class Prompt:
     report: AIReport | None
     report_file_refs: tuple[str, ...]
     require_organization: bool
+    staged_url_images: StagedUrlImages | None
 
     def __init__(self, intro: str = "", user: User | None = None, type: str | None = None) -> None:
         self.prompt_type = type
@@ -102,6 +104,7 @@ class Prompt:
         self._service_tier = None
         self._response_schema = None
         self._instructions_before_context = False
+        self.staged_url_images = None
         contract = PROMPT_OBSERVABILITY_CONTRACTS.get(type) if type is not None else None
         self._observability_contract = (
             {

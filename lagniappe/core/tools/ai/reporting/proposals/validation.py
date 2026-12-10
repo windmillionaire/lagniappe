@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping
     from lagniappe.core.entities import types as models
     from lagniappe.core.tools.ai.reporting.contracts.actions import ReportProposal
     from lagniappe.core.tools.cache.details import CachedDetail
@@ -88,6 +88,7 @@ def validate_proposal(
     resolved_reference_details: dict[str, CachedDetail] | None = None,
     prepare_schema_changes: bool = False,
     require_response: bool = False,
+    staged_image_media_types: Mapping[str, str] | None = None,
 ) -> ReportProposal:
     """Validate the JSON proposal returned by native or external report planning."""
     allowed = ALLOWED_ACTIONS if allowed_actions is None else frozenset(allowed_actions)
@@ -360,8 +361,18 @@ def validate_proposal(
 
         try:
             prepare_entity_updates(checked, user)
-            prepare_page_image_actions(checked, user, report=report)
-            prepare_document_image_actions(checked, user, report=report)
+            prepare_page_image_actions(
+                checked,
+                user,
+                report=report,
+                staged_image_media_types=staged_image_media_types,
+            )
+            prepare_document_image_actions(
+                checked,
+                user,
+                report=report,
+                staged_image_media_types=staged_image_media_types,
+            )
             prepare_artifact_update_actions(checked, user)
         except exceptions.ValidationError as error:
             raise exceptions.AIException(str(error)) from error

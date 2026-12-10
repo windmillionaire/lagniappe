@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Literal, Protocol, TypedDict, cast, overload
 if TYPE_CHECKING:
     from ...entities.user import User
     from .report_payloads import ReportToolPayloads
+    from .reporting.url_images import StagedPreviewPart, StagedUrlImages
     from ...properties.file_assets import FilePart
     from ..deferred_jobs.control import DeferredExecutionControl
 
@@ -51,6 +52,7 @@ from .function_definitions import (
     preview_form_schema_update,
     list_resources,
     my_tasks,
+    stage_image_from_url,
     workspace_filter,
 )
 from .debug import ai_debug, compact_value, debug_log
@@ -58,6 +60,7 @@ from .references import normalize_hash_references
 from .function_definitions.output_schemas import OUTPUT_SCHEMAS, RESULT_PATHS
 
 # Default for direct tool-enabled prompts without a workflow-specific limit.
+type ToolMediaPart = FilePart | StagedPreviewPart
 type ToolResult = Mapping[str, object] | list[dict[str, object]]
 type ToolResponse = tuple[ToolResult, list[FilePart]]
 
@@ -115,6 +118,12 @@ DECLARATIONS = {
     "query_workspace_filter": workspace_filter.QUERY_WORKSPACE_FILTER,
 }
 
+# On-site planner tools that require an active report session and are not part of
+# the stateless external REST read-only tool catalog.
+PLANNER_ONLY_DECLARATIONS = {
+    "stage_image_from_url": stage_image_from_url.STAGE_IMAGE_FROM_URL,
+}
+
 # Keep the original REST/call contract for existing clients and recorded prompts.
 FUNCTION_TOOL = types.Tool(function_declarations=[
     declaration for name, declaration in DECLARATIONS.items() if name != "get_entity"
@@ -123,7 +132,11 @@ FUNCTION_TOOL = types.Tool(function_declarations=[
 
 def build_function_tool(*names: str) -> types.Tool | None:
     """Build a types.Tool with only the requested function declarations."""
-    declarations = [DECLARATIONS[n] for n in names if n in DECLARATIONS]
+    declarations = [
+        declaration
+        for n in names
+        if (declaration := DECLARATIONS.get(n) or PLANNER_ONLY_DECLARATIONS.get(n)) is not None
+    ]
     if not declarations:
         return None
     return types.Tool(function_declarations=declarations)
@@ -288,9 +301,18 @@ def summarize_function_calls(function_calls: Iterable[types.FunctionCall]) -> li
     ]
 
 
-def _mark_file_parts_omitted(result):
+def _mark_file_parts_omitted(result, *, tool_name: str | None = None):
     if not isinstance(result, dict):
         return result
+
+    if tool_name == "stage_image_from_url":
+        marked = dict(result)
+        marked["preview_attached"] = False
+        marked["preview_omitted_reason"] = (
+            "Visual preview was omitted because this tool turn reached the "
+            "per-turn image attachment limit."
+        )
+        return marked
 
     original_file = result.get("original_file")
     if not isinstance(original_file, dict):
@@ -314,17 +336,18 @@ def execute_function_calls(
     max_file_parts: int | None = None,
     execution_control: DeferredExecutionControl | None = None,
     report_payloads: ReportToolPayloads | None = None,
-) -> tuple[list[types.Part], list[FilePart]]:
+    staged_url_images: StagedUrlImages | None = None,
+) -> tuple[list[types.Part], list[ToolMediaPart]]:
     """Execute a list of function calls and return response parts.
 
     Handlers may return a tuple of (result, file_parts) when they need
     to attach files for the model to analyze directly. file_parts are
-    dicts with "uri" and "mime_type" keys.
+    dicts with either "uri" or "bytes" alongside "mime_type".
     """
     if cache is None:
         cache = {}
     responses = []
-    file_parts = []
+    file_parts: list[ToolMediaPart] = []
     calls = cast("list[_CompletedCall]", list(function_calls))
     raw_args = [dict(fc.args) for fc in calls]
     normalized_args = normalize_hash_references(raw_args)
@@ -350,17 +373,30 @@ def execute_function_calls(
     for fc, raw_args_item, args in zip(calls, raw_args, normalized_args, strict=True):
         if execution_control is not None:
             execution_control.before_tool(fc.name)
+        is_planner_staging = fc.name == "stage_image_from_url"
         cache_key = (fc.name, json.dumps(args, sort_keys=True))
+        cached_hit = not is_planner_staging and cache_key in cache
         trace_record: dict[str, object] = {
             "name": fc.name,
             "args": _trace_value(args),
-            "cached": cache_key in cache,
+            "cached": cached_hit,
         }
 
-        if cache_key in cache:
-            result, parts = cache[cache_key]
+        parts: list[ToolMediaPart]
+        if cached_hit:
+            result, cached_parts = cache[cache_key]
+            parts = list(cached_parts)
             if debug:
                 debug_log(f"[ai:tool] {fc.name} -> cached")
+        elif is_planner_staging:
+            if debug:
+                debug_log(f"[ai:tool] {fc.name}({args})")
+            if staged_url_images is None:
+                result = {"error": "URL image staging is not enabled for this request."}
+                parts = []
+            else:
+                result, preview_parts = staged_url_images.stage(args)
+                parts = list(preview_parts)
         else:
             if debug:
                 if raw_args_item != args:
@@ -370,9 +406,9 @@ def execute_function_calls(
                     )
                 else:
                     debug_log(f"[ai:tool] {fc.name}({args})")
-            result, parts = execute_registered_tool(fc.name, args, user)
-
-            cache[cache_key] = (result, parts)
+            result, uri_parts = execute_registered_tool(fc.name, args, user)
+            parts = list(uri_parts)
+            cache[cache_key] = (result, uri_parts)
 
         if execution_control is not None:
             execution_control.after_tool(fc.name)
@@ -384,7 +420,7 @@ def execute_function_calls(
             allowed_parts = parts[:remaining]
             omitted_parts = len(parts) - len(allowed_parts)
             if omitted_parts:
-                result = _mark_file_parts_omitted(result)
+                result = _mark_file_parts_omitted(result, tool_name=fc.name)
 
         trace_record["result"] = _result_summary(result)
         if report_payloads is not None:

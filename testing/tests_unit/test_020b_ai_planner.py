@@ -39,7 +39,8 @@ def test_report_prompt_uses_shared_tools_and_selected_schemas(monkeypatch):
     user = _test_user("planner-owner")
     monkeypatch.setattr(type(user), "access", lambda self, access: True)
     prompt = planner.report_prompt(_report(user), user)
-    assert prompt.tools == list(planner.REPORT_READ_TOOLS)
+    assert prompt.tools == [*planner.REPORT_READ_TOOLS, "stage_image_from_url"]
+    assert prompt.staged_url_images is not None
     assert {"get_help", "get_guidelines", "get_task_history", "query_workspace_filter"} <= set(prompt.tools)
     assert len(prompt.tools) == len(set(prompt.tools))
     assert prompt.search
@@ -64,6 +65,8 @@ def test_report_prompt_uses_shared_tools_and_selected_schemas(monkeypatch):
     )
     monkeypatch.setattr(type(user), "access", lambda self, access: access == AI.ASK)
     answer_prompt = planner.report_prompt(_report(user), user)
+    assert answer_prompt.tools == list(planner.REPORT_READ_TOOLS)
+    assert answer_prompt.staged_url_images is None
     assert answer_prompt.allowed_actions == ()
     assert '"allowed_actions": []' in answer_prompt.build()
 

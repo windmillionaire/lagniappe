@@ -145,6 +145,7 @@ def prepare_document_image_actions(
     *,
     report: models.AIReport | None = None,
     loaded_by_id: Mapping[str, Entity] | None = None,
+    staged_image_media_types: Mapping[str, str] | None = None,
 ) -> ReportProposal:
     """Validate inline document image references, permissions, and raster bytes."""
     actions = proposal.get("actions") or []
@@ -217,6 +218,11 @@ def prepare_document_image_actions(
                 )
             if existing_page_ref is not None:
                 _require_editable_page(existing_page_ref)
+            if (
+                staged_image_media_types
+                and entry["target"] in staged_image_media_types
+            ):
+                continue
             source = _resolve_entity(
                 entry["target"], loaded_by_id=loaded_by_id, report=report
             )

@@ -180,6 +180,7 @@ def prepare_page_image_actions(
     *,
     report: models.AIReport | None = None,
     loaded_by_id: Mapping[str, Entity] | None = None,
+    staged_image_media_types: Mapping[str, str] | None = None,
 ) -> ReportProposal:
     """Validate live permissions/raster bytes and stamp server-owned _page_image metadata."""
     actions = proposal.get("actions") or []
@@ -234,8 +235,18 @@ def prepare_page_image_actions(
                 raise exceptions.ValidationError(
                     "Setting a Page Image requires an uploaded or viewable File."
                 )
+            cleaned_file_ref = file_ref.strip()
+            if (
+                staged_image_media_types
+                and cleaned_file_ref in staged_image_media_types
+            ):
+                action["_page_image"] = {
+                    "replaces_existing": replaces_existing,
+                    "content_type": staged_image_media_types[cleaned_file_ref],
+                }
+                continue
             source = _resolve_entity(
-                file_ref.strip(), loaded_by_id=loaded_by_id, report=report
+                cleaned_file_ref, loaded_by_id=loaded_by_id, report=report
             )
             if not isinstance(source, Entities.FILE) or (
                 not is_report_input_file(source, report)
