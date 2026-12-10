@@ -5,6 +5,7 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 import esmock from "esmock";
 
 import { BuilderDraft } from "../../src/script/views/builder/draft.ts";
+import { createBrowser } from "../utility/js/environment.mjs";
 
 function replaceGlobal(t, name, value) {
 	const descriptor = Object.getOwnPropertyDescriptor(globalThis, name);
@@ -947,4 +948,103 @@ test("test_readonly_builder_skips_beforeunload_and_title_rename", async (t) => {
 	assert.equal(nameInput.dataset.visible, "false");
 	assert.equal(nameInput.focused, false);
 	header.destroy();
+});
+
+test("test_builder_link_location_toggle_rebuilds_canvas_preview_in_both_directions", async (t) => {
+	createBrowser(t, {
+		html:
+			'<div id="default-panel"></div>' +
+			'<div id="model-panel"></div>' +
+			'<div id="settings-panel"></div>',
+	});
+	const [{ ModelElement, ModelPanel }, { ElementSettings }] = await Promise.all(
+		[
+			import("../../src/script/views/builder/panels/model.ts"),
+			import("../../src/script/views/builder/panels/elementSettings.ts"),
+		],
+	);
+
+	const schema = {
+		id: "link-1",
+		type: "link",
+		title: "Related Page",
+		location: "out",
+		visibility: [{ id: "flag", checked: true }],
+	};
+	const initialItem = ModelElement.link(schema);
+	document.getElementById("model-panel").appendChild(initialItem);
+
+	const element = { id: schema.id, schema, item: initialItem, settings: [] };
+	let schemaUpdates = 0;
+	const builder = {
+		elements: new Map([[schema.id, element]]),
+		selectedElement: element,
+		formSettings: { visible: false },
+		savedField: () => null,
+		updateSchema() {
+			schemaUpdates += 1;
+		},
+	};
+	builder.model = new ModelPanel(builder);
+	const settings = new ElementSettings(builder);
+	settings.init();
+	t.after(() => settings.destroy());
+
+	builder.model.selectItem();
+	settings.selectItem();
+
+	assert.ok(element.item.querySelector("h3"), "external link starts with h3");
+	assert.equal(
+		element.item.querySelector("[data-role='field-preview-hint']")?.textContent,
+		"External link",
+	);
+	assert.equal(element.item.querySelector("input[type='text']"), null);
+	assert.ok(element.item.querySelector("[data-role='conditional-badge']"));
+
+	const selectLocation = async (value) => {
+		const radio = document.querySelector(
+			`#settings-panel [data-setting='location'] input[value='${value}']`,
+		);
+		assert.ok(radio, `expected location radio for ${value}`);
+		radio.checked = true;
+		radio.dispatchEvent(new window.Event("change", { bubbles: true }));
+		await nextTurn();
+	};
+
+	// Switching out -> in must replace the h3 + hint preview with the internal search input.
+	await selectLocation("in");
+	assert.equal(element.schema.location, "in");
+	assert.equal(element.item.dataset.selected, "true");
+	assert.equal(element.item.querySelector("h3"), null);
+	assert.equal(
+		element.item.querySelector("[data-role='field-preview-hint']"),
+		null,
+	);
+	assert.ok(
+		element.item.querySelector("input[type='text']"),
+		"internal link preview renders disabled search input",
+	);
+	assert.ok(
+		element.item.querySelector("[data-role='conditional-badge']"),
+		"conditional badge survives out -> in rebuild",
+	);
+
+	// Switching in -> out must rebuild back to the h3 + External link hint preview.
+	await selectLocation("out");
+	assert.equal(element.schema.location, "out");
+	assert.equal(element.item.dataset.selected, "true");
+	assert.ok(
+		element.item.querySelector("h3"),
+		"external link preview restores h3 heading",
+	);
+	assert.equal(
+		element.item.querySelector("[data-role='field-preview-hint']")?.textContent,
+		"External link",
+	);
+	assert.equal(element.item.querySelector("input[type='text']"), null);
+	assert.ok(
+		element.item.querySelector("[data-role='conditional-badge']"),
+		"conditional badge survives in -> out rebuild",
+	);
+	assert.equal(schemaUpdates, 2);
 });

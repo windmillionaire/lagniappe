@@ -2197,3 +2197,120 @@ test("test_index_table_back_to_top_button_scroll_focus_and_cleanup", async (t) =
 	);
 	assert.equal(document.querySelector("button[data-role='back-to-top']"), null);
 });
+
+test("test_embedded_table_visibility_cleans_up_on_replace_reset_and_external_bar_destroy", async (t) => {
+	createBrowser(t, {
+		html:
+			'<main><div id="filter-results" data-kind="task"></div>' +
+			'<div id="history-root"><div data-role="table"></div></div>' +
+			'<div data-role="history-group">' +
+			'<button type="button" data-role="embedded-table-visibility">Columns</button>' +
+			'<div data-role="visibility-anchor"><div data-widget="TableVisibility"></div></div>' +
+			'<table id="external-table" data-kind="task" data-preload=\'{"columns":[{"field":"name","title":"Name","selected":true},{"field":"notes","title":"Notes","selected":true}]}\'>' +
+			'<thead><tr data-role="column-header"><th data-column="name">Name</th><th data-column="notes">Notes</th></tr></thead>' +
+			'<tbody><tr><td data-column="name">A</td><td data-column="notes">B</td></tr></tbody>' +
+			"</table></div></main>",
+	});
+
+	const [{ FilterResults }, { TaskHistory }, { EmbeddedTableVisibility }] =
+		await Promise.all([
+			import("../../src/script/widgets/filterResults.ts"),
+			import("../../src/script/widgets/taskHistory.ts"),
+			import("../../src/script/elements/embeddedTable.ts"),
+		]);
+
+	const makeTableHtml = (id) =>
+		`<table id="${id}" data-kind="task" data-preload='{"columns":[{"field":"name","title":"Name","selected":true},{"field":"notes","title":"Notes","selected":true}]}'>` +
+		'<thead><tr data-role="column-header"><th data-column="name">Name</th><th data-column="notes">Notes</th></tr>' +
+		'<tr data-widget="TableVisibility"></tr></thead>' +
+		'<tbody><tr><td data-column="name">Row</td><td data-column="notes">Note</td></tr></tbody></table>';
+
+	// 1. FilterResults destroys prior visibility on re-reconcile and on reset().
+	const results = new FilterResults({
+		view: { elt: document.querySelector("main") },
+		component: {
+			widgets: { Filters: { filters: document.createElement("div") } },
+		},
+		target: document.getElementById("filter-results"),
+	});
+	results.init();
+	t.after(() => results.destroy());
+
+	await results.updated(response(makeTableHtml("embedded-table")));
+	results.postreconcile();
+	const firstVisibility = results._visibility;
+	assert.ok(firstVisibility, "first filter table initializes visibility");
+	const firstDestroy = t.mock.method(firstVisibility, "destroy");
+
+	await results.updated(response(makeTableHtml("embedded-table")));
+	results.postreconcile();
+	assert.equal(
+		firstDestroy.mock.callCount(),
+		1,
+		"re-initializing FilterResults visibility destroys the previous instance",
+	);
+	const secondVisibility = results._visibility;
+	assert.ok(secondVisibility && secondVisibility !== firstVisibility);
+	const secondDestroy = t.mock.method(secondVisibility, "destroy");
+
+	results.reset();
+	assert.equal(
+		secondDestroy.mock.callCount(),
+		1,
+		"FilterResults.reset() destroys active visibility controller",
+	);
+	assert.equal(results._visibility, null);
+
+	// 2. EmbeddedTableVisibility removes its popover change listener on destroy().
+	const externalTable = document.getElementById("external-table");
+	const externalVisibility = new EmbeddedTableVisibility(externalTable);
+	externalVisibility.init();
+	const popoverHost = document.querySelector(
+		"[data-role='visibility-anchor'] > [data-widget='TableVisibility']",
+	);
+	const notesCheckbox = popoverHost.querySelector("input[name='notes']");
+	assert.ok(notesCheckbox, "external visibility bar renders column checkboxes");
+
+	notesCheckbox.checked = false;
+	notesCheckbox.dispatchEvent(new window.Event("change", { bubbles: true }));
+	assert.equal(
+		externalTable.querySelector("td[data-column='notes']").hidden,
+		true,
+	);
+
+	externalVisibility.destroy();
+	notesCheckbox.checked = true;
+	notesCheckbox.dispatchEvent(new window.Event("change", { bubbles: true }));
+	assert.equal(
+		externalTable.querySelector("td[data-column='notes']").hidden,
+		true,
+		"destroyed visibility controller must not react to subsequent popover changes",
+	);
+
+	// 3. TaskHistory with multiple tables keeps every table's visibility active until cleared.
+	const history = new TaskHistory({
+		view: { elt: document.querySelector("main") },
+		component: { name: "task-1" },
+		target: document.getElementById("history-root"),
+	});
+	history.init();
+	t.after(() => history.destroy());
+
+	await history.updated(
+		response(
+			`<div data-role="completion-history">${makeTableHtml("hist-1")}${makeTableHtml("hist-2")}</div>`,
+		),
+	);
+	history.postreconcile();
+	assert.equal(history._visibilities.length, 2);
+	const [v1, v2] = history._visibilities;
+	assert.ok(
+		v1.popover && v2.popover,
+		"both history tables keep active visibility controllers",
+	);
+	const v1Destroy = t.mock.method(v1, "destroy");
+	const v2Destroy = t.mock.method(v2, "destroy");
+	history.destroy();
+	assert.equal(v1Destroy.mock.callCount(), 1);
+	assert.equal(v2Destroy.mock.callCount(), 1);
+});

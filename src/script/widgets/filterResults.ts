@@ -81,6 +81,7 @@ export class FilterResults extends EmbeddedTable<
 	}
 
 	reset() {
+		this.clearVisibility();
 		if (this.badges) {
 			this.badges.remove();
 			this.badges = null;

@@ -48,6 +48,7 @@ export class EmbeddedTableVisibility {
 	declare _onHeaderPointerDown: (e: Event) => void;
 	declare _onToggleClick: (e: MouseEvent) => void;
 	declare _onPopoverToggle: (e: Event) => void;
+	declare _onPopoverChange: (e: Event) => void;
 
 	constructor(tableElt: HTMLTableElement, storageKey: string | null = null) {
 		const preload: unknown = JSON.parse(tableElt.dataset.preload ?? "{}");
@@ -96,6 +97,7 @@ export class EmbeddedTableVisibility {
 		this._headerClick = this._headerClick.bind(this);
 		this._onToggleClick = this._toggleClick.bind(this);
 		this._onPopoverToggle = this._handlePopoverToggle.bind(this);
+		this._onPopoverChange = this._handlePopoverChange.bind(this);
 	}
 
 	init() {
@@ -123,7 +125,9 @@ export class EmbeddedTableVisibility {
 		this._cleanupPopover?.();
 		this._cleanupPopover = null;
 		this.popover?.removeEventListener("toggle", this._onPopoverToggle);
+		this.popover?.removeEventListener("change", this._onPopoverChange);
 		hidePopover(this.popover);
+		this.popover = null;
 		if (this._usesExternalBar) {
 			this.toggle?.removeEventListener(
 				"pointerdown",
@@ -298,22 +302,21 @@ export class EmbeddedTableVisibility {
 			checkbox.dataset.role = "selector";
 		}
 
-		popoverHost.addEventListener("change", (e) => {
-			if (
-				!(e.target instanceof HTMLInputElement) ||
-				e.target.type !== "checkbox"
-			)
-				return;
+		popoverHost.addEventListener("change", this._onPopoverChange);
+	}
 
-			const [column, visible] = [e.target.name, e.target.checked];
+	_handlePopoverChange(e: Event) {
+		if (!(e.target instanceof HTMLInputElement) || e.target.type !== "checkbox")
+			return;
 
-			this.selected = visible
-				? [...new Set([...this.selected, column])]
-				: this.selected.filter((field) => field !== column);
-			this._saveSelected();
+		const [column, visible] = [e.target.name, e.target.checked];
 
-			this._setColumnVisibility(column, visible);
-		});
+		this.selected = visible
+			? [...new Set([...this.selected, column])]
+			: this.selected.filter((field) => field !== column);
+		this._saveSelected();
+
+		this._setColumnVisibility(column, visible);
 	}
 
 	_setColumnVisibility(column: string, visible: boolean) {

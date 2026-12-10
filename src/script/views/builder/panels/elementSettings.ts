@@ -572,12 +572,10 @@ export class ElementSettings {
 
 	_setLocation(element: BuilderElement, value: "in" | "out") {
 		element.schema.location = value;
-		const label = primitives.label({
-			icon: value,
-			label: _presentation(element.schema).title,
-			tag: "h3",
+		withTransition(() => {
+			if (this.builder.selectedElement !== element) return;
+			this.builder.model.updateItem(element);
 		});
-		element.item.querySelector("h3")?.replaceWith(label);
 	}
 
 	create(schema: FormFieldSchema): HTMLElement[] {

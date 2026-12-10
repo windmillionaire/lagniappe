@@ -68,7 +68,7 @@ export class TaskHistory extends EmbeddedTable<
 		this._updated.dataset.visible = "true";
 		for (const table of this._updated.querySelectorAll("table")) {
 			table.dataset.visible = "true";
-			const visibility = this.initVisibility(
+			const visibility = this.createVisibility(
 				table,
 				`columns-${this.component.name}-history`,
 			);
