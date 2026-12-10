@@ -64,37 +64,47 @@ async function handleIdentityUser(user: IdentityUser, form: IdentityLoginForm) {
 		email: user.email,
 		remember: form.remember(),
 	});
-	let csrfToken: string | null | undefined =
-		(await request.token()) || form.getToken();
-	const send = () =>
-		fetch("/users/login-identity", {
-			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-				"X-CSRFToken": String(csrfToken),
-			},
-			body,
-		});
-	let response = await send();
-	if (request.csrfFailed(response)) {
-		csrfToken = await request.token();
-		if (csrfToken) response = await send();
+	let csrfToken: string | null | undefined;
+	let csrfExpired = false;
+	let results: IdentityLoginResponse | null = null;
+	try {
+		csrfToken = (await request.token()) || form.getToken();
+		const send = () =>
+			fetch("/users/login-identity", {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					"X-CSRFToken": String(csrfToken),
+				},
+				body,
+			});
+		let response = await send();
+		if (request.csrfFailed(response)) {
+			csrfToken = await request.token();
+			if (csrfToken) response = await send();
+		}
+		if (request.csrfFailed(response)) {
+			csrfExpired = true;
+		} else {
+			results = await response.json();
+		}
+	} catch (_error) {
+		form.showError("System error. Please try again.");
+		return;
 	}
-	if (request.csrfFailed(response)) {
+	if (csrfExpired) {
 		form.showError("Your sign-in session expired. Please try again.");
 		return;
 	}
 
-	const results: IdentityLoginResponse = await response.json();
-
-	if (results.success && results.redirect) {
+	if (results?.success && results.redirect) {
 		analytics.tag("login", {
 			page_title: "Login",
 			path: window.location.pathname,
 			user_email: user.email,
 		});
 		window.location.href = results.redirect;
-	} else if (results.requires_verification) {
+	} else if (results?.requires_verification) {
 		try {
 			await form.auth.sendEmailVerification(user, csrfToken);
 		} catch (_error) {
@@ -114,7 +124,9 @@ async function handleIdentityUser(user: IdentityUser, form: IdentityLoginForm) {
 				`An email verification link has been sent to ${user.email}.`,
 		);
 	} else {
-		form.showError(results.error || "Authentication failed. Please try again.");
+		form.showError(
+			results?.error || "Authentication failed. Please try again.",
+		);
 	}
 }
 

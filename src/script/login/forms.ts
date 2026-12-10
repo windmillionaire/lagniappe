@@ -1,4 +1,4 @@
-import { createIcon } from "../shared/icons.ts";
+import { setActionButtonSlots } from "../shared/icons.ts";
 import { captureLoginError } from "./error.ts";
 import type { IdentityPlatformClient } from "./identity.ts";
 import {
@@ -35,36 +35,7 @@ function requiredControl<T extends HTMLElement = HTMLElement>(
 	return control;
 }
 
-const setLoginActionButton = (
-	button: HTMLElement | null,
-	text: string | null | undefined,
-	icon: string | null = null,
-) => {
-	if (!button) return;
-
-	let textElement = button.querySelector<HTMLElement>("[data-role='text']");
-	if (!textElement) {
-		textElement = document.createElement("span");
-		textElement.dataset.role = "text";
-		button.replaceChildren(textElement);
-	}
-	textElement.textContent = text ?? null;
-
-	let iconWrapper = button.querySelector<HTMLElement>("[data-role='icon']");
-	if (!iconWrapper) {
-		iconWrapper = document.createElement("span");
-		iconWrapper.dataset.role = "icon";
-		iconWrapper.setAttribute("aria-hidden", "true");
-		button.prepend(iconWrapper);
-	}
-	if (icon) {
-		iconWrapper.replaceChildren(createIcon(icon));
-		iconWrapper.dataset.visible = "true";
-	} else {
-		iconWrapper.replaceChildren();
-		iconWrapper.dataset.visible = "false";
-	}
-};
+const setLoginActionButton = setActionButtonSlots;
 
 const recoverExistingAccount = (error: unknown, email: string) => {
 	if (authErrorCode(error) !== "auth/email-already-in-use") return false;
@@ -87,7 +58,9 @@ abstract class LoginForms {
 	declare success: Element | null;
 	declare hideOnConfirmation: NodeListOf<Element>;
 	declare email?: HTMLInputElement | string;
+	declare selectedEmail?: HTMLElement;
 	declare password?: HTMLInputElement;
+	declare backButton?: HTMLElement;
 	declare verificationSuccessMessage?: string;
 
 	constructor(auth: IdentityPlatformClient, form: HTMLElement) {
@@ -199,6 +172,72 @@ abstract class LoginForms {
 		this.hideOnConfirmation.forEach((element) => {
 			element.classList.remove("hidden");
 		});
+	}
+
+	initEmailPasswordStep(
+		onSubmit: () => void,
+		{ requireSignInButton = true } = {},
+	) {
+		this.email = requiredControl<HTMLInputElement>(
+			this.form,
+			"input[name='email']",
+		);
+		this.selectedEmail = requiredControl(
+			this.form,
+			"[data-role='selected-email']",
+		);
+		this.password = requiredControl<HTMLInputElement>(
+			this.form,
+			"input[type='password']",
+		);
+		this.backButton = requiredControl(this.form, "[data-role='back-to-email']");
+
+		const signinButton = requireSignInButton
+			? requiredControl(this.form, "[data-role='signin']")
+			: this.form.querySelector<HTMLElement>("[data-role='signin']");
+		this.setActionButton(signinButton);
+		this.actionButton?.addEventListener("click", onSubmit);
+		this.backButton.addEventListener("click", () => {
+			document.dispatchEvent(new CustomEvent("login:show-email-check"));
+		});
+		return signinButton;
+	}
+
+	syncEmailPasswordStep() {
+		if (this.email && typeof this.email !== "string") {
+			this.email.value = this.data.email || "";
+		}
+		if (this.selectedEmail) {
+			this.selectedEmail.textContent = this.data.email || "";
+		}
+		if (this.password) {
+			this.password.value = "";
+		}
+	}
+
+	signInWithPassword() {
+		this.setActionState("Signing In");
+		const credentials = this.getEmailAndPassword();
+		if (!credentials) return;
+		const { email, password } = credentials;
+
+		return this.auth
+			.signInWithPassword(email, password)
+			.then((user) => handleIdentityUser(user, this))
+			.catch((error) => {
+				this.showError(getAuthErrorMessage(error));
+			});
+	}
+
+	signUpWithPassword(email: string, password: string, label: string) {
+		this.setActionState(label);
+		return this.auth
+			.signUp(email, password)
+			.then((user) => handleIdentityUser(user, this))
+			.catch((error) => {
+				if (recoverExistingAccount(error, email)) return;
+				this.showError(getAuthErrorMessage(error));
+			});
 	}
 }
 
@@ -324,16 +363,7 @@ class OwnerSetupForm extends LoginForms {
 			return;
 		}
 
-		this.setActionState("Creating Password");
-		this.auth
-			.signUp(email, password)
-			.then((user) => {
-				handleIdentityUser(user, this);
-			})
-			.catch((error) => {
-				if (recoverExistingAccount(error, email)) return;
-				this.showError(getAuthErrorMessage(error));
-			});
+		return this.signUpWithPassword(email, password, "Creating Password");
 	}
 
 	sync() {
@@ -348,31 +378,11 @@ class FirstTimeSetupForm extends LoginForms {
 	declare backButton: HTMLElement;
 
 	init() {
-		this.email = requiredControl<HTMLInputElement>(
-			this.form,
-			"input[name='email']",
-		);
-		this.selectedEmail = requiredControl(
-			this.form,
-			"[data-role='selected-email']",
-		);
-		this.password = requiredControl<HTMLInputElement>(
-			this.form,
-			"input[type='password']",
-		);
-		this.backButton = requiredControl(this.form, "[data-role='back-to-email']");
-
-		this.setActionButton(requiredControl(this.form, "[data-role='signin']"));
-		this.actionButton?.addEventListener("click", this.handleSignIn.bind(this));
-		this.backButton.addEventListener("click", () => {
-			document.dispatchEvent(new CustomEvent("login:show-email-check"));
-		});
+		this.initEmailPasswordStep(this.handleSignIn.bind(this));
 	}
 
 	sync() {
-		this.email.value = this.data.email || "";
-		this.selectedEmail.textContent = this.data.email || "";
-		this.password.value = "";
+		this.syncEmailPasswordStep();
 	}
 
 	focusInitial() {
@@ -385,16 +395,11 @@ class FirstTimeSetupForm extends LoginForms {
 			this.showError("Please choose a password");
 			return;
 		}
-		this.setActionState("Setting Password");
-		this.auth
-			.signUp(this.email.value, password)
-			.then((user) => {
-				handleIdentityUser(user, this);
-			})
-			.catch((error) => {
-				if (recoverExistingAccount(error, this.email.value)) return;
-				this.showError(getAuthErrorMessage(error));
-			});
+		return this.signUpWithPassword(
+			this.email.value,
+			password,
+			"Setting Password",
+		);
 	}
 }
 
@@ -408,28 +413,13 @@ class SignInForm extends LoginForms {
 	declare forgotPasswordButton: HTMLElement;
 
 	init() {
-		this.email = requiredControl<HTMLInputElement>(
-			this.form,
-			"input[name='email']",
-		);
-		this.selectedEmail = requiredControl(
-			this.form,
-			"[data-role='selected-email']",
-		);
-		this.password = requiredControl<HTMLInputElement>(
-			this.form,
-			"input[type='password']",
+		this.signinButton = this.initEmailPasswordStep(
+			this.handleSignIn.bind(this),
+			{ requireSignInButton: false },
 		);
 		this.rememberMe = this.form.querySelector<HTMLInputElement>(
 			"input[type='checkbox']",
 		);
-		this.signinButton = this.form.querySelector<HTMLElement>(
-			"[data-role='signin']",
-		);
-		this.backButton = requiredControl(this.form, "[data-role='back-to-email']");
-		this.setActionButton(this.signinButton);
-		this.signinButton?.addEventListener("click", this.handleSignIn.bind(this));
-
 		this.forgotPasswordButton = requiredControl(
 			this.form,
 			"[data-role='show-forgot-form']",
@@ -440,15 +430,10 @@ class SignInForm extends LoginForms {
 				new CustomEvent("login:show-forgot-form", { detail: { email } }),
 			);
 		});
-		this.backButton.addEventListener("click", () => {
-			document.dispatchEvent(new CustomEvent("login:show-email-check"));
-		});
 	}
 
 	sync() {
-		this.email.value = this.data.email || "";
-		this.selectedEmail.textContent = this.data.email || "";
-		this.password.value = "";
+		this.syncEmailPasswordStep();
 		if (this.data.action === "reset-password") {
 			this.showSuccess(
 				"Password updated successfully. Please sign in with your new password.",
@@ -467,19 +452,7 @@ class SignInForm extends LoginForms {
 	}
 
 	handleSignIn() {
-		this.setActionState("Signing In");
-		const credentials = this.getEmailAndPassword();
-		if (!credentials) return;
-		const { email, password } = credentials;
-
-		this.auth
-			.signInWithPassword(email, password)
-			.then((user) => {
-				handleIdentityUser(user, this);
-			})
-			.catch((error) => {
-				this.showError(getAuthErrorMessage(error));
-			});
+		return this.signInWithPassword();
 	}
 }
 
@@ -680,19 +653,7 @@ class VerifyEmailForm extends LoginForms {
 	}
 
 	handleSignIn() {
-		this.setActionState("Signing In");
-		const credentials = this.getEmailAndPassword();
-		if (!credentials) return;
-		const { email, password } = credentials;
-
-		this.auth
-			.signInWithPassword(email, password)
-			.then((user) => {
-				handleIdentityUser(user, this);
-			})
-			.catch((error) => {
-				this.showError(getAuthErrorMessage(error));
-			});
+		return this.signInWithPassword();
 	}
 }
 

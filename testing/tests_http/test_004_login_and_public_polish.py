@@ -914,3 +914,86 @@ def test_index_table_header_renders_full_width_toggle_only_for_index_tables():
 
     embedded_soup = _render(embedded=True)
     assert embedded_soup.select_one('button[data-role="table-expand"]') is None
+
+
+def test_login_identity_records_analytics_login_event(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+):
+    from lagniappe.web.routes.analytics import main as analytics_routes
+
+    email = "password-member@example.test"
+    member = _FakeDemoUser(email=email)
+    member.name = "Password Member"
+    recorded_events: list[dict[str, object]] = []
+
+    _stub_login_page_state(monkeypatch, owner_setup=False)
+    monkeypatch.setattr(
+        CONFIG,
+        "IDENTITY_PLATFORM_CONFIG",
+        {"projectId": "lagniappe-test-project"},
+    )
+    monkeypatch.setattr(analytics_routes, "enabled", lambda: True)
+    monkeypatch.setattr(
+        analytics_routes,
+        "_save_event",
+        lambda data: recorded_events.append(data),
+    )
+
+    login_html = http_client.get("/users/login").get_data(as_text=True)
+    token = _extract_csrf_token(login_html)
+    remote = {"REMOTE_ADDR": "2001:db8::4401"}
+
+    # Unverified email must return 403 and must not record a login event.
+    monkeypatch.setattr(
+        login_routes.identity_platform,
+        "verify_identity_token",
+        lambda _token, _project_id: {
+            "email": email,
+            "email_verified": False,
+        },
+    )
+    unverified = http_client.post(
+        "/users/login-identity",
+        json={"authResult": "id-token-unverified", "remember": False},
+        headers={"X-CSRFToken": token},
+        environ_base=remote,
+    )
+    assert unverified.status_code == 403
+    assert unverified.json == {"success": False, "requires_verification": True}
+    assert recorded_events == []
+
+    # Verified email/password login establishes the session and records identity-password telemetry.
+    monkeypatch.setattr(
+        login_routes.identity_platform,
+        "verify_identity_token",
+        lambda _token, _project_id: {
+            "email": email,
+            "email_verified": True,
+            "name": "Password Member",
+        },
+    )
+    monkeypatch.setattr(
+        login_routes,
+        "verify_user",
+        lambda candidate_email, *_args, **_kwargs: (
+            member if candidate_email == email else None
+        ),
+    )
+    signed_in = http_client.post(
+        "/users/login-identity",
+        json={"authResult": "id-token-valid", "remember": False},
+        headers={"X-CSRFToken": token},
+        environ_base=remote,
+    )
+    assert signed_in.status_code == 200
+    assert signed_in.json == {"success": True, "redirect": "/"}
+    with http_client.session_transaction() as client_session:
+        assert client_session.get("_user_id") == email
+
+    assert len(recorded_events) == 1
+    assert recorded_events[0]["action"] == "login"
+    assert recorded_events[0]["route_prefix"] == "users"
+    assert recorded_events[0]["path"] == "/users/login-identity"
+    assert recorded_events[0]["user_email"] == email
+    assert recorded_events[0]["navigation_type"] == "identity-password"
