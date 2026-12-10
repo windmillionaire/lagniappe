@@ -407,9 +407,13 @@ button[lp-select]:disabled {
 	background: transparent;
 	color: var(--color-base-default);
 	cursor: pointer;
-	&:hover {
+	&:hover:not([aria-disabled="true"]) {
 		background-color: var(--color-base-bg);
 		color: var(--kind-default);
+	}
+	&[aria-disabled="true"] {
+		opacity: 0.35;
+		cursor: not-allowed;
 	}
 	&:focus-visible {
 		outline: 2px solid var(--kind-default);
@@ -478,9 +482,14 @@ button[lp-select]:disabled {
 	transition:
 		background-color 100ms ease,
 		color 100ms ease;
-	&:hover {
+	&:hover:not([aria-disabled="true"]) {
 		background-color: var(--kind-bg);
 		color: var(--kind-dark);
+	}
+	&[aria-disabled="true"] {
+		color: var(--color-base-light);
+		opacity: 0.45;
+		cursor: not-allowed;
 	}
 	&:focus-visible {
 		outline: 2px solid var(--kind-default);
@@ -526,7 +535,7 @@ button[lp-select]:disabled {
 	transition:
 		background-color 100ms ease,
 		color 100ms ease;
-	&:hover {
+	&:hover:not([aria-disabled="true"]) {
 		background-color: var(--kind-bg);
 		color: var(--kind-dark);
 	}
@@ -536,6 +545,11 @@ button[lp-select]:disabled {
 	}
 	&[data-outside="true"] {
 		color: var(--color-base-light);
+	}
+	&[aria-disabled="true"] {
+		color: var(--color-base-light);
+		opacity: 0.45;
+		cursor: not-allowed;
 	}
 	&[data-today="true"]:not([aria-pressed="true"]) {
 		box-shadow: inset 0 0 0 1.5px var(--kind-light);
@@ -570,12 +584,16 @@ button[lp-select]:disabled {
 	font-size: 0.75rem;
 	font-weight: 600;
 	cursor: pointer;
-	&:hover {
+	&:hover:not([aria-disabled="true"]) {
 		background-color: color-mix(
 			in oklab,
 			var(--kind-bg) 70%,
 			var(--kind-light)
 		);
+	}
+	&[aria-disabled="true"] {
+		opacity: 0.45;
+		cursor: not-allowed;
 	}
 	&:focus-visible {
 		outline: 2px solid var(--kind-default);

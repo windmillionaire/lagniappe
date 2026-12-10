@@ -156,6 +156,8 @@ export class DatePicker {
 	declare input: HTMLInputElement;
 	declare trigger: HTMLButtonElement;
 	declare popover: HTMLDivElement | null;
+	declare _liveRegion: HTMLDivElement | null;
+	declare _lastAnnouncement: string;
 	declare cleanupPosition: (() => void) | null;
 	declare viewYear: number;
 	declare viewMonth: number;
@@ -175,6 +177,8 @@ export class DatePicker {
 		this.input = input;
 		this.trigger = trigger;
 		this.popover = null;
+		this._liveRegion = null;
+		this._lastAnnouncement = "";
 		this.cleanupPosition = null;
 		const now = new Date();
 		this.viewYear = now.getFullYear();
@@ -230,6 +234,121 @@ export class DatePicker {
 		this.close(true);
 	}
 
+	_bounds(): { minIso: string | null; maxIso: string | null } {
+		const parsedMin = parseIsoDate(this.input.min);
+		const parsedMax = parseIsoDate(this.input.max);
+		const minIso = parsedMin
+			? formatIsoDate(parsedMin.year, parsedMin.month, parsedMin.day)
+			: null;
+		const maxIso = parsedMax
+			? formatIsoDate(parsedMax.year, parsedMax.month, parsedMax.day)
+			: null;
+		if (minIso && maxIso && minIso > maxIso) {
+			return { minIso: null, maxIso: null };
+		}
+		return { minIso, maxIso };
+	}
+
+	_isDateDisabled(iso: string, bounds = this._bounds()): boolean {
+		if (bounds.minIso && iso < bounds.minIso) return true;
+		if (bounds.maxIso && iso > bounds.maxIso) return true;
+		return false;
+	}
+
+	_clampIso(iso: string, bounds = this._bounds()): string {
+		if (bounds.minIso && iso < bounds.minIso) return bounds.minIso;
+		if (bounds.maxIso && iso > bounds.maxIso) return bounds.maxIso;
+		return iso;
+	}
+
+	_isMonthDisabled(
+		year: number,
+		month: number,
+		bounds = this._bounds(),
+	): boolean {
+		const monthStart = formatIsoDate(year, month, 1);
+		const monthEnd = formatIsoDate(
+			year,
+			month,
+			new Date(year, month + 1, 0).getDate(),
+		);
+		if (bounds.minIso && monthEnd < bounds.minIso) return true;
+		if (bounds.maxIso && monthStart > bounds.maxIso) return true;
+		return false;
+	}
+
+	_isYearDisabled(year: number, bounds = this._bounds()): boolean {
+		const yearStart = formatIsoDate(year, 0, 1);
+		const yearEnd = formatIsoDate(year, 11, 31);
+		if (bounds.minIso && yearEnd < bounds.minIso) return true;
+		if (bounds.maxIso && yearStart > bounds.maxIso) return true;
+		return false;
+	}
+
+	_canStepHeader(delta: number, bounds = this._bounds()): boolean {
+		if (this.mode === "days") {
+			const next = new Date(this.viewYear, this.viewMonth + delta, 1);
+			const nextYear = next.getFullYear();
+			const nextMonth = next.getMonth();
+			if (delta < 0) {
+				const monthEnd = formatIsoDate(
+					nextYear,
+					nextMonth,
+					new Date(nextYear, nextMonth + 1, 0).getDate(),
+				);
+				return !bounds.minIso || monthEnd >= bounds.minIso;
+			}
+			const monthStart = formatIsoDate(nextYear, nextMonth, 1);
+			return !bounds.maxIso || monthStart <= bounds.maxIso;
+		}
+		if (this.mode === "months") {
+			const nextYear = this.viewYear + delta;
+			if (delta < 0) {
+				return (
+					!bounds.minIso || formatIsoDate(nextYear, 11, 31) >= bounds.minIso
+				);
+			}
+			return !bounds.maxIso || formatIsoDate(nextYear, 0, 1) <= bounds.maxIso;
+		}
+		const startYear = Math.floor(this.viewYear / 12) * 12 + delta * 12;
+		if (delta < 0) {
+			return (
+				!bounds.minIso || formatIsoDate(startYear + 11, 11, 31) >= bounds.minIso
+			);
+		}
+		return !bounds.maxIso || formatIsoDate(startYear, 0, 1) <= bounds.maxIso;
+	}
+
+	_clampMonthForYear(year: number, month: number, bounds = this._bounds()) {
+		if (!this._isMonthDisabled(year, month, bounds)) return month;
+		for (let offset = 1; offset < 12; offset += 1) {
+			if (
+				month + offset < 12 &&
+				!this._isMonthDisabled(year, month + offset, bounds)
+			) {
+				return month + offset;
+			}
+			if (
+				month - offset >= 0 &&
+				!this._isMonthDisabled(year, month - offset, bounds)
+			) {
+				return month - offset;
+			}
+		}
+		return month;
+	}
+
+	_viewAnnouncement(): string {
+		if (this.mode === "months") {
+			return `${this.viewYear} — choose month`;
+		}
+		if (this.mode === "years") {
+			const startYear = Math.floor(this.viewYear / 12) * 12;
+			return `${startYear} to ${startYear + 11} — choose year`;
+		}
+		return `${MONTHS[this.viewMonth]} ${this.viewYear}`;
+	}
+
 	open() {
 		if (activePicker && activePicker !== this) {
 			activePicker.close();
@@ -237,9 +356,11 @@ export class DatePicker {
 		activePicker = this;
 
 		const parsed = parseIsoDate(this.input.value);
+		const initial =
+			parsed ?? parseIsoDate(this._clampIso(todayIsoDate())) ?? null;
 		const now = new Date();
-		this.viewYear = parsed ? parsed.year : now.getFullYear();
-		this.viewMonth = parsed ? parsed.month : now.getMonth();
+		this.viewYear = initial ? initial.year : now.getFullYear();
+		this.viewMonth = initial ? initial.month : now.getMonth();
 		this.mode = "days";
 
 		const popover = document.createElement("div");
@@ -253,7 +374,17 @@ export class DatePicker {
 		popover.dataset.kind = kind;
 		this.popover = popover;
 
-		this._renderPopover();
+		const liveRegion = document.createElement("div");
+		liveRegion.className = "sr-only";
+		liveRegion.dataset.role = "dp-live-region";
+		liveRegion.setAttribute("role", "status");
+		liveRegion.setAttribute("aria-live", "polite");
+		liveRegion.setAttribute("aria-atomic", "true");
+		popover.appendChild(liveRegion);
+		this._liveRegion = liveRegion;
+		this._lastAnnouncement = this._viewAnnouncement();
+
+		this._renderPopover(undefined, { announce: false });
 		overlayHostFor(this.trigger).appendChild(popover);
 		popover.addEventListener("toggle", this._onPopoverToggle);
 		popover.addEventListener("keydown", this._onPopoverKeydown);
@@ -281,17 +412,7 @@ export class DatePicker {
 			});
 		});
 
-		const focusTarget =
-			popover.querySelector<HTMLButtonElement>(
-				"button[data-date][aria-pressed='true']",
-			) ||
-			popover.querySelector<HTMLButtonElement>(
-				"button[data-date][data-today='true']",
-			) ||
-			popover.querySelector<HTMLButtonElement>(
-				"button[data-date]:not([data-outside='true'])",
-			);
-		focusTarget?.focus({ preventScroll: true });
+		this._defaultFocusTarget(popover)?.focus({ preventScroll: true });
 	}
 
 	close(returnFocus = false) {
@@ -301,6 +422,8 @@ export class DatePicker {
 		this.cleanupPosition = null;
 		const popover = this.popover;
 		this.popover = null;
+		this._liveRegion = null;
+		this._lastAnnouncement = "";
 		if (popover) {
 			popover.removeEventListener("toggle", this._onPopoverToggle);
 			popover.removeEventListener("keydown", this._onPopoverKeydown);
@@ -315,6 +438,7 @@ export class DatePicker {
 	}
 
 	_selectIso(iso: string) {
+		if (iso && this._isDateDisabled(iso)) return;
 		this.input.value = iso;
 		this.input.dispatchEvent(new Event("input", { bubbles: true }));
 		this.input.dispatchEvent(new Event("change", { bubbles: true }));
@@ -322,6 +446,7 @@ export class DatePicker {
 	}
 
 	_shiftMonth(delta: number) {
+		if (!this._canStepHeader(delta)) return;
 		const next = new Date(this.viewYear, this.viewMonth + delta, 1);
 		this.viewYear = next.getFullYear();
 		this.viewMonth = next.getMonth();
@@ -342,6 +467,7 @@ export class DatePicker {
 	}
 
 	_stepHeader(delta: number) {
+		if (!this._canStepHeader(delta)) return;
 		if (this.mode === "days") {
 			this._shiftMonth(delta);
 		} else if (this.mode === "months") {
@@ -357,23 +483,34 @@ export class DatePicker {
 		if (this.mode === "months") {
 			return (
 				popover.querySelector<HTMLButtonElement>(
-					"button[data-month][aria-pressed='true']",
-				) || popover.querySelector<HTMLButtonElement>("button[data-month]")
+					"button[data-month][aria-pressed='true']:not([aria-disabled='true'])",
+				) ||
+				popover.querySelector<HTMLButtonElement>(
+					"button[data-month]:not([aria-disabled='true'])",
+				) ||
+				popover.querySelector<HTMLButtonElement>("button[data-month]")
 			);
 		}
 		if (this.mode === "years") {
 			return (
 				popover.querySelector<HTMLButtonElement>(
-					"button[data-year][aria-pressed='true']",
-				) || popover.querySelector<HTMLButtonElement>("button[data-year]")
+					"button[data-year][aria-pressed='true']:not([aria-disabled='true'])",
+				) ||
+				popover.querySelector<HTMLButtonElement>(
+					"button[data-year]:not([aria-disabled='true'])",
+				) ||
+				popover.querySelector<HTMLButtonElement>("button[data-year]")
 			);
 		}
 		return (
 			popover.querySelector<HTMLButtonElement>(
-				"button[data-date][aria-pressed='true']",
+				"button[data-date][aria-pressed='true']:not([aria-disabled='true'])",
 			) ||
 			popover.querySelector<HTMLButtonElement>(
-				"button[data-date][data-today='true']",
+				"button[data-date][data-today='true']:not([aria-disabled='true'])",
+			) ||
+			popover.querySelector<HTMLButtonElement>(
+				"button[data-date]:not([data-outside='true']):not([aria-disabled='true'])",
 			) ||
 			popover.querySelector<HTMLButtonElement>(
 				"button[data-date]:not([data-outside='true'])",
@@ -381,7 +518,7 @@ export class DatePicker {
 		);
 	}
 
-	_renderPopover(focusRole?: string) {
+	_renderPopover(focusRole?: string, { announce = true } = {}) {
 		const popover = this.popover;
 		if (!popover) return;
 
@@ -396,6 +533,7 @@ export class DatePicker {
 
 		const selectedIso = this.input.value || "";
 		const today = todayIsoDate();
+		const bounds = this._bounds();
 
 		const header = document.createElement("div");
 		header.className = "lp-dp-header";
@@ -406,16 +544,19 @@ export class DatePicker {
 				: this.mode === "months"
 					? "Previous year"
 					: "Previous 12 years";
+		const prevDisabled = !this._canStepHeader(-1, bounds);
 		const prevBtn = document.createElement("button");
 		prevBtn.type = "button";
 		prevBtn.className = "lp-dp-nav";
 		prevBtn.dataset.role = "dp-prev";
 		prevBtn.setAttribute("aria-label", prevLabel);
 		prevBtn.title = prevLabel;
+		if (prevDisabled) prevBtn.setAttribute("aria-disabled", "true");
 		setIcon(prevBtn.appendChild(document.createElement("span")), "left");
 		prevBtn.addEventListener("click", (e) => {
 			e.preventDefault();
 			e.stopPropagation();
+			if (prevDisabled) return;
 			this._stepHeader(-1);
 		});
 
@@ -466,16 +607,19 @@ export class DatePicker {
 				: this.mode === "months"
 					? "Next year"
 					: "Next 12 years";
+		const nextDisabled = !this._canStepHeader(1, bounds);
 		const nextBtn = document.createElement("button");
 		nextBtn.type = "button";
 		nextBtn.className = "lp-dp-nav";
 		nextBtn.dataset.role = "dp-next";
 		nextBtn.setAttribute("aria-label", nextLabel);
 		nextBtn.title = nextLabel;
+		if (nextDisabled) nextBtn.setAttribute("aria-disabled", "true");
 		setIcon(nextBtn.appendChild(document.createElement("span")), "right");
 		nextBtn.addEventListener("click", (e) => {
 			e.preventDefault();
 			e.stopPropagation();
+			if (nextDisabled) return;
 			this._stepHeader(1);
 		});
 
@@ -488,6 +632,7 @@ export class DatePicker {
 			monthGrid.className = "lp-dp-picker-grid";
 			monthGrid.dataset.role = "dp-month-grid";
 			SHORT_MONTHS.forEach((shortName, index) => {
+				const disabled = this._isMonthDisabled(this.viewYear, index, bounds);
 				const btn = document.createElement("button");
 				btn.type = "button";
 				btn.className = "lp-dp-picker-btn";
@@ -495,9 +640,11 @@ export class DatePicker {
 				btn.textContent = shortName;
 				btn.setAttribute("aria-label", MONTHS[index]);
 				btn.setAttribute("aria-pressed", String(index === this.viewMonth));
+				if (disabled) btn.setAttribute("aria-disabled", "true");
 				btn.addEventListener("click", (e) => {
 					e.preventDefault();
 					e.stopPropagation();
+					if (disabled) return;
 					this.viewMonth = index;
 					this.mode = "days";
 					this._renderPopover("dp-active");
@@ -511,16 +658,20 @@ export class DatePicker {
 			yearGrid.dataset.role = "dp-year-grid";
 			const startYear = Math.floor(this.viewYear / 12) * 12;
 			for (let y = startYear; y < startYear + 12; y += 1) {
+				const disabled = this._isYearDisabled(y, bounds);
 				const btn = document.createElement("button");
 				btn.type = "button";
 				btn.className = "lp-dp-picker-btn";
 				btn.dataset.year = String(y);
 				btn.textContent = String(y);
 				btn.setAttribute("aria-pressed", String(y === this.viewYear));
+				if (disabled) btn.setAttribute("aria-disabled", "true");
 				btn.addEventListener("click", (e) => {
 					e.preventDefault();
 					e.stopPropagation();
+					if (disabled) return;
 					this.viewYear = y;
+					this.viewMonth = this._clampMonthForYear(y, this.viewMonth, bounds);
 					this.mode = "days";
 					this._renderPopover("dp-active");
 				});
@@ -542,6 +693,7 @@ export class DatePicker {
 			grid.setAttribute("role", "grid");
 
 			for (const cell of buildCalendarMonth(this.viewYear, this.viewMonth)) {
+				const disabled = this._isDateDisabled(cell.iso, bounds);
 				const btn = document.createElement("button");
 				btn.type = "button";
 				btn.className = "lp-dp-day";
@@ -552,10 +704,12 @@ export class DatePicker {
 					"aria-pressed",
 					cell.iso === selectedIso ? "true" : "false",
 				);
+				if (disabled) btn.setAttribute("aria-disabled", "true");
 				btn.textContent = String(cell.day);
 				btn.addEventListener("click", (e) => {
 					e.preventDefault();
 					e.stopPropagation();
+					if (disabled) return;
 					this._selectIso(cell.iso);
 				});
 				btn.addEventListener("keydown", (e) => {
@@ -570,17 +724,31 @@ export class DatePicker {
 						next = new Date(parsed.year, parsed.month, parsed.day - 7);
 					} else if (e.key === "ArrowDown") {
 						next = new Date(parsed.year, parsed.month, parsed.day + 7);
-					} else if (e.key === "PageUp") {
-						next = new Date(parsed.year, parsed.month - 1, parsed.day);
-					} else if (e.key === "PageDown") {
-						next = new Date(parsed.year, parsed.month + 1, parsed.day);
+					} else if (e.key === "PageUp" || e.key === "PageDown") {
+						const delta = e.key === "PageUp" ? -1 : 1;
+						const targetMonthStart = new Date(
+							parsed.year,
+							parsed.month + delta,
+							1,
+						);
+						const maxDay = new Date(
+							targetMonthStart.getFullYear(),
+							targetMonthStart.getMonth() + 1,
+							0,
+						).getDate();
+						next = new Date(
+							targetMonthStart.getFullYear(),
+							targetMonthStart.getMonth(),
+							Math.min(parsed.day, maxDay),
+						);
 					}
 					if (!next) return;
 					e.preventDefault();
 					e.stopPropagation();
-					this._focusDate(
+					const targetIso = this._clampIso(
 						formatIsoDate(next.getFullYear(), next.getMonth(), next.getDate()),
 					);
+					this._focusDate(targetIso);
 				});
 				grid.appendChild(btn);
 			}
@@ -591,14 +759,17 @@ export class DatePicker {
 		const footer = document.createElement("div");
 		footer.className = "lp-dp-footer";
 
+		const todayDisabled = this._isDateDisabled(today, bounds);
 		const todayBtn = document.createElement("button");
 		todayBtn.type = "button";
 		todayBtn.className = "lp-dp-foot-btn";
 		todayBtn.dataset.role = "dp-today";
 		todayBtn.textContent = "Today";
+		if (todayDisabled) todayBtn.setAttribute("aria-disabled", "true");
 		todayBtn.addEventListener("click", (e) => {
 			e.preventDefault();
 			e.stopPropagation();
+			if (todayDisabled) return;
 			this._selectIso(todayIsoDate());
 		});
 		footer.appendChild(todayBtn);
@@ -617,7 +788,24 @@ export class DatePicker {
 			footer.appendChild(clearBtn);
 		}
 
-		popover.replaceChildren(header, ...bodyNodes, footer);
+		const fragment = document.createDocumentFragment();
+		fragment.append(header, ...bodyNodes, footer);
+		for (const child of Array.from(popover.childNodes)) {
+			if (child !== this._liveRegion) child.remove();
+		}
+		popover.insertBefore(fragment, this._liveRegion);
+
+		const announcement = this._viewAnnouncement();
+		if (
+			announce &&
+			this._liveRegion &&
+			announcement !== this._lastAnnouncement
+		) {
+			this._liveRegion.textContent = announcement;
+			this._lastAnnouncement = announcement;
+		} else {
+			this._lastAnnouncement = announcement;
+		}
 
 		if (hadFocus || focusRole) {
 			const target =

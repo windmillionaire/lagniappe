@@ -515,6 +515,209 @@ test("test_date_picker_popover_calendar_and_selection", async (t) => {
 	);
 });
 
+test("test_date_picker_enforces_min_max_bounds_and_clamps_keyboard_navigation", async (t) => {
+	createBrowser(t);
+	const { enhanceDateInput } = await esmock.strict(
+		"../../src/script/elements/datePicker.ts",
+		{
+			"@floating-ui/dom": {
+				autoUpdate: (_ref, _floating, cb) => {
+					cb();
+					return () => {};
+				},
+				computePosition: async () => ({ x: 100, y: 200 }),
+				flip: () => ({}),
+				offset: () => ({}),
+				shift: () => ({}),
+			},
+		},
+	);
+
+	const input = document.createElement("input");
+	input.type = "date";
+	input.min = "2028-04-10";
+	input.max = "2028-06-20";
+	const wrap = enhanceDateInput(input);
+	document.body.appendChild(wrap);
+	const trigger = wrap.querySelector("[data-role='date-picker-trigger']");
+
+	// Empty input when today is outside [min, max] opens clamped to min's month.
+	trigger.click();
+	const popover = document.querySelector("[data-role='date-picker-popover']");
+	assert.ok(popover);
+	assert.match(
+		popover.querySelector("[data-role='dp-month-btn']").textContent,
+		/^April/,
+	);
+	assert.match(
+		popover.querySelector("[data-role='dp-year-btn']").textContent,
+		/^2028/,
+	);
+	assert.equal(document.activeElement?.dataset.date, "2028-04-10");
+
+	// Previous month button and out-of-range days + Today are aria-disabled and ignore clicks.
+	const prevBtn = popover.querySelector("[data-role='dp-prev']");
+	assert.equal(prevBtn.getAttribute("aria-disabled"), "true");
+	prevBtn.click();
+	assert.match(
+		popover.querySelector("[data-role='dp-month-btn']").textContent,
+		/^April/,
+	);
+
+	const outOfRangeDay = popover.querySelector("button[data-date='2028-04-09']");
+	assert.equal(outOfRangeDay.getAttribute("aria-disabled"), "true");
+	outOfRangeDay.click();
+	assert.equal(input.value, "");
+	assert.ok(document.querySelector("[data-role='date-picker-popover']"));
+
+	const todayBtn = popover.querySelector("[data-role='dp-today']");
+	assert.equal(todayBtn.getAttribute("aria-disabled"), "true");
+	todayBtn.click();
+	assert.equal(input.value, "");
+
+	// ArrowLeft at min boundary clamps to min instead of stepping out of range.
+	const minDay = popover.querySelector("button[data-date='2028-04-10']");
+	minDay.focus();
+	minDay.dispatchEvent(
+		new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }),
+	);
+	assert.equal(document.activeElement?.dataset.date, "2028-04-10");
+
+	// PageDown from 2028-04-25 twice clamps at max (2028-06-20) and disables Next.
+	const april25 = popover.querySelector("button[data-date='2028-04-25']");
+	april25.focus();
+	april25.dispatchEvent(
+		new KeyboardEvent("keydown", { key: "PageDown", bubbles: true }),
+	);
+	assert.equal(document.activeElement?.dataset.date, "2028-05-25");
+	document.activeElement.dispatchEvent(
+		new KeyboardEvent("keydown", { key: "PageDown", bubbles: true }),
+	);
+	assert.equal(document.activeElement?.dataset.date, "2028-06-20");
+	assert.equal(
+		popover
+			.querySelector("[data-role='dp-next']")
+			.getAttribute("aria-disabled"),
+		"true",
+	);
+	assert.equal(
+		popover
+			.querySelector("button[data-date='2028-06-21']")
+			.getAttribute("aria-disabled"),
+		"true",
+	);
+
+	// Month and year grids disable out-of-range periods and ignore clicks on them.
+	popover.querySelector("[data-role='dp-month-btn']").click();
+	const marchBtn = popover.querySelector(
+		"[data-role='dp-month-grid'] button[data-month='2']",
+	);
+	const mayBtn = popover.querySelector(
+		"[data-role='dp-month-grid'] button[data-month='4']",
+	);
+	assert.equal(marchBtn.getAttribute("aria-disabled"), "true");
+	assert.equal(mayBtn.getAttribute("aria-disabled"), null);
+	marchBtn.click();
+	assert.ok(
+		popover.querySelector("[data-role='dp-month-grid']"),
+		"clicking disabled month does not leave month grid",
+	);
+
+	popover.querySelector("[data-role='dp-year-btn']").click();
+	const y2029 = popover.querySelector(
+		"[data-role='dp-year-grid'] button[data-year='2029']",
+	);
+	const y2028 = popover.querySelector(
+		"[data-role='dp-year-grid'] button[data-year='2028']",
+	);
+	assert.equal(y2029.getAttribute("aria-disabled"), "true");
+	assert.equal(y2028.getAttribute("aria-disabled"), null);
+	y2029.click();
+	assert.ok(popover.querySelector("[data-role='dp-year-grid']"));
+	y2028.click();
+
+	// Selecting an in-range date succeeds, and Clear remains usable.
+	popover.querySelector("button[data-date='2028-06-15']").click();
+	assert.equal(input.value, "2028-06-15");
+	trigger.click();
+	document.querySelector("[data-role='dp-clear']").click();
+	assert.equal(input.value, "");
+});
+
+test("test_date_picker_announces_view_and_mode_changes_via_persistent_live_region", async (t) => {
+	createBrowser(t);
+	const { enhanceDateInput } = await esmock.strict(
+		"../../src/script/elements/datePicker.ts",
+		{
+			"@floating-ui/dom": {
+				autoUpdate: (_ref, _floating, cb) => {
+					cb();
+					return () => {};
+				},
+				computePosition: async () => ({ x: 100, y: 200 }),
+				flip: () => ({}),
+				offset: () => ({}),
+				shift: () => ({}),
+			},
+		},
+	);
+
+	const input = document.createElement("input");
+	input.type = "date";
+	input.value = "2026-04-15";
+	const wrap = enhanceDateInput(input);
+	document.body.appendChild(wrap);
+	const trigger = wrap.querySelector("[data-role='date-picker-trigger']");
+
+	trigger.click();
+	const popover = document.querySelector("[data-role='date-picker-popover']");
+	const liveRegion = popover.querySelector("[data-role='dp-live-region']");
+	assert.ok(liveRegion);
+	assert.equal(liveRegion.getAttribute("aria-live"), "polite");
+	assert.equal(liveRegion.getAttribute("aria-atomic"), "true");
+	assert.equal(
+		liveRegion.textContent,
+		"",
+		"initial open must not double-announce the initial month",
+	);
+
+	// Stepping months updates the same live-region node in place.
+	popover.querySelector("[data-role='dp-next']").click();
+	assert.equal(
+		popover.querySelector("[data-role='dp-live-region']"),
+		liveRegion,
+		"live region node must persist across popover re-renders",
+	);
+	assert.equal(liveRegion.textContent, "May 2026");
+
+	// PageUp across month boundary announces the new month.
+	const may15 = popover.querySelector("button[data-date='2026-05-15']");
+	may15.focus();
+	may15.dispatchEvent(
+		new KeyboardEvent("keydown", { key: "PageUp", bubbles: true }),
+	);
+	assert.equal(liveRegion.textContent, "April 2026");
+
+	// Switching modes announces mode context.
+	popover.querySelector("[data-role='dp-month-btn']").click();
+	assert.equal(liveRegion.textContent, "2026 — choose month");
+
+	popover.querySelector("[data-role='dp-year-btn']").click();
+	assert.equal(liveRegion.textContent, "2016 to 2027 — choose year");
+
+	popover.querySelector("[data-role='dp-next']").click();
+	assert.equal(liveRegion.textContent, "2028 to 2039 — choose year");
+
+	popover
+		.querySelector("[data-role='dp-year-grid'] button[data-year='2028']")
+		.click();
+	assert.equal(
+		popover.querySelector("[data-role='dp-live-region']"),
+		liveRegion,
+	);
+	assert.equal(liveRegion.textContent, "April 2028");
+});
+
 test("test_results_preserves_selection_on_error_guards_races_and_handles_popstate", async (t) => {
 	createBrowser(t, {
 		url: "https://lagniappe.test/search?q=hive",
