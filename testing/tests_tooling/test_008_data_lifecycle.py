@@ -1603,6 +1603,63 @@ def test_staging_accepts_reserved_hashes_and_nested_child_references(tmp_path):
     assert validate_archive(bundle)["status"] == "degraded"
 
 
+def test_staging_scrubs_deleted_and_excluded_key_tokens_inside_text_and_json(tmp_path):
+    partition = {"project": PROJECT_ID, "database": "scratch-db"}
+    deleted_page_key = Key("instances", 801, project=PROJECT_ID)
+    excluded_automation_key = Key("automations", 802, project=PROJECT_ID)
+    report_key = Key("activity", 803, **partition)
+    deleted_token = encode_urlsafe_key(deleted_page_key)
+    excluded_token = encode_urlsafe_key(excluded_automation_key)
+
+    rows = {
+        ("", "__namespace__"): [
+            _entity(Key("__namespace__", 1, project=PROJECT_ID), value=1)
+        ],
+        ("", "__kind__"): [
+            _entity(Key("__kind__", kind, project=PROJECT_ID), value=kind)
+            for kind in ("activity",)
+        ],
+        ("", "activity"): [
+            _entity(
+                report_key,
+                type="report",
+                hash="reportscrub1",
+                summary=f"Link /pages/{deleted_token} and ref:see {excluded_token}",
+                direct_key_text=deleted_token,
+                proposal=json.dumps(
+                    {
+                        "target": deleted_token,
+                        "automation_url": f"/automations/{excluded_token}",
+                    }
+                ),
+            )
+        ],
+    }
+
+    with ArchiveState(tmp_path / "scrub.sqlite3") as state:
+        stage_database(
+            _ScanClient(rows),
+            state,
+            source_project=PROJECT_ID,
+            source_database="(default)",
+        )
+        records = portable_records(state)
+        warnings = archive_module._warnings(state)
+
+    report = records[0]
+    assert "$missing_ref" in report["properties"]["direct_key_text"]
+    proposal_json = report["properties"]["proposal"]
+    assert deleted_token not in proposal_json
+    assert excluded_token not in proposal_json
+    assert "missing:unknown:" in proposal_json
+    assert deleted_token not in report["properties"]["summary"]
+    assert excluded_token not in report["properties"]["summary"]
+
+    bundle = tmp_path / "scrub-bundle"
+    _archive_bundle(bundle, records=records, warnings=warnings)
+    assert validate_archive(bundle)["status"] == "degraded"
+
+
 class _AssetBucket:
     def __init__(self, payloads):
         self.payloads = payloads

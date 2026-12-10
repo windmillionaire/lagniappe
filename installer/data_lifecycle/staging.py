@@ -10,7 +10,7 @@ import re
 from typing import Any
 
 from google.cloud.datastore import Client, Key
-from config.datastore import encode_urlsafe_key
+from config.datastore import decode_urlsafe_key, encode_urlsafe_key
 
 from .portable import (
     MissingReference,
@@ -42,6 +42,7 @@ KEY_IDENTIFIED_TYPES = {*NESTED_TYPES, "message_conversation"}
 QUIET_OMITTED_PHYSICAL_ROLES = {"analytics", "site"}
 QUIET_OMITTED_TYPES = {"notification"}
 HASH_PATTERN = re.compile(r"\A[a-z0-9]{6,128}\Z")
+KEY_TOKEN_PATTERN = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])")
 
 
 def _query_pages(query, *, page_size=SCAN_PAGE_SIZE, read_time=None):
@@ -307,10 +308,25 @@ class _Resolver:
     def __init__(self, state: ArchiveState) -> None:
         self.state = state
         self.known = {}
+        self._key_token_cache: dict[str, bool] = {}
         for row in state.database.execute(
             "SELECT encoding, namespace, semantic_type, portable_id, availability FROM key_map"
         ):
             self.known[row["encoding"]] = row
+
+    def _is_key_token(self, token: str) -> bool:
+        if token in self.known:
+            return True
+        cached = self._key_token_cache.get(token)
+        if cached is not None:
+            return cached
+        try:
+            decode_urlsafe_key(token)
+        except Exception:
+            self._key_token_cache[token] = False
+            return False
+        self._key_token_cache[token] = True
+        return True
 
     def key(self, key: Key) -> PortableReference | MissingReference:
         return self.encoding(_urlsafe(key))
@@ -368,7 +384,9 @@ class _Resolver:
     def string(
         self, value: str, _path: tuple[str | int, ...]
     ) -> str | PortableReference | MissingReference:
-        if value in self.known:
+        if value in self.known or (
+            KEY_TOKEN_PATTERN.fullmatch(value) and self._is_key_token(value)
+        ):
             return self.encoding(value)
         if value[:1] in {"{", "["}:
             try:
@@ -380,20 +398,30 @@ class _Resolver:
         return self._replace_text(value)
 
     def _replace_text(self, value, *, escape_literal=False):
-        transformed = str(value)
-        replaced = False
-        for encoding in sorted(self.known, key=len, reverse=True):
-            if encoding not in transformed:
-                continue
-            resolved = self.encoding(encoding)
-            replacement = (
+        original = str(value)
+        if original in self.known or (
+            KEY_TOKEN_PATTERN.fullmatch(original) and self._is_key_token(original)
+        ):
+            resolved = self.encoding(original)
+            return (
                 reference_string(resolved)
                 if isinstance(resolved, PortableReference)
                 else f"missing:{resolved.type}:{resolved.digest}"
             )
-            transformed = transformed.replace(encoding, replacement)
-            replaced = True
-        if escape_literal and not replaced:
+
+        def replace_token(match: re.Match[str]) -> str:
+            token = match.group(0)
+            if not self._is_key_token(token):
+                return token
+            resolved = self.encoding(token)
+            return (
+                reference_string(resolved)
+                if isinstance(resolved, PortableReference)
+                else f"missing:{resolved.type}:{resolved.digest}"
+            )
+
+        transformed = KEY_TOKEN_PATTERN.sub(replace_token, original)
+        if escape_literal:
             return escape_reference_string(transformed)
         return transformed
 
