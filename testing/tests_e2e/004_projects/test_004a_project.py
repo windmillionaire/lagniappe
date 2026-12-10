@@ -34,7 +34,9 @@ def _create_model_task(user, project, definition):
     new_task = task_list.new_item(definition.name, flash=False)
 
     if model_task_form:
-        new_task.locator('[data-role="header"]').click()
+        new_task.locator('[data-role="header"] [data-role="title"]').click(
+            position={"x": 4, "y": 4}
+        )
         task_form = new_task.locator(project.MODEL_TASK_INFO_FORM)
         expect(task_form).to_have_attribute("rendered", "")
         assert FormSelect(task_form).contains(model_task_form)

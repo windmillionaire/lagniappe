@@ -68,6 +68,15 @@ def test_project_viewer_reads_project_without_editing_controls(get_admin, get_us
     expect(menu.locator("[data-project-action='description']")).not_to_be_attached()
     viewer.page.keyboard.press("Escape")
 
+    model_menu = model_task.open_actions_menu()
+    expect(
+        model_menu.get_by_role("menuitem", name="Export tasks CSV", exact=True)
+    ).to_be_visible()
+    expect(
+        model_menu.get_by_role("menuitem", name="Delete", exact=True)
+    ).to_have_count(0)
+    viewer.page.keyboard.press("Escape")
+
     model_info = model_task.open_info()
     expect(model_info.locator("#name")).to_contain_text("Name")
     expect(model_info.locator("#name")).to_contain_text(model_task.definition.name)

@@ -96,8 +96,9 @@ class ModelTask(SiteResource):
         """
         Open the ModelInfo widget by clicking the header.
 
-        Clicks the header toggle to show the edit form. Verifies
-        the form becomes visible after clicking.
+        Clicks the model task title inside the header toggle to show the edit
+        form without hitting the adjacent title-menu trigger. Verifies the form
+        becomes visible after clicking.
 
         Returns:
             Locator: The visible ModelInfo form element
@@ -105,10 +106,19 @@ class ModelTask(SiteResource):
         header = self.element.locator(self.HEADER)
         expect(header).to_be_visible()
         if not self.info_form.is_visible():
-            header.click()
+            title = self.element.locator(self.TITLE)
+            expect(title).to_be_visible()
+            title.click(position={"x": 4, "y": 4})
 
         expect(self.info_form).to_be_visible()
         return self.info_form
+
+    def open_actions_menu(self):
+        """Open and return the Model task actions menu."""
+        self.element.get_by_role("button", name="Model task actions").click()
+        menu = self.user.page.get_by_role("menu", name="Model task actions")
+        expect(menu).to_be_visible()
+        return menu
 
     def close_info(self):
         """

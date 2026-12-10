@@ -21,8 +21,8 @@ Related Files:
 Model Task Structure:
     Each model task in the list has:
     - Header (lp-show): Clickable to open ModelTaskInfo widget
-    - Title (data-role='title'): Display name
-    - Delete button (lp-delete): Opens delete confirmation modal
+    - Title (data-role='title'): Display name with adjacent Model task actions menu
+    - Title menu (Model task actions): Export tasks CSV link and Delete confirmation trigger
     - ModelTaskInfo form (data-widget='ModelTaskInfo'): Edit form with name and form selector
     - Status section: Completed/In Progress buttons (filter links)
 
@@ -49,7 +49,7 @@ from testing.definitions.project_definitions import ProjectDefinition
 from testing.resources.form import Form
 
 from testing.definitions import Forms, ModelTasks, SubmissionFields, Tasks
-from testing.elements import Buttons, FormSelect, Modal, SpinnerButtons
+from testing.elements import FormSelect, Modal, SpinnerButtons
 from testing.resources import Project, Task
 from testing.utility.network import expect_successful_response
 from testing.utility.polling import expect_poll_result
@@ -282,14 +282,14 @@ def test_status_filter_loads_task_page_form_permissions(get_admin):
         Entities.delete(page, form.entity)
 
 
+# @template projects/model_tasks.html::model_task
 def test_delete_model_task(get_admin, get_user):
     user = get_admin()
     model_task = ModelTasks.test_delete_model_task.get(user)
     user.go(model_task.project)
 
-    delete_button = model_task.element.locator(Buttons.LP_DELETE)
-    expect(delete_button).to_be_visible()
-    delete_button.click()
+    menu = model_task.open_actions_menu()
+    menu.get_by_role("menuitem", name="Delete", exact=True).click()
 
     modal = Modal(user.page)
     modal.delete()
@@ -297,6 +297,7 @@ def test_delete_model_task(get_admin, get_user):
     expect(model_task.element).not_to_be_visible()
 
 
+# @template projects/model_tasks.html::model_task
 def test_delete_model_task_modal_cancel_escape_backdrop_and_focus_return(get_admin):
     user = get_admin()
     suffix = uuid4().hex[:8]
@@ -314,29 +315,45 @@ def test_delete_model_task_modal_cancel_escape_backdrop_and_focus_return(get_adm
             f"#model-tasks li[data-key='{model_entity.urlsafe_key}']"
         )
         expect(model_item).to_be_visible()
-        delete_button = model_item.locator(Buttons.LP_DELETE)
-        expect(delete_button).to_be_visible()
+        menu_trigger = model_item.get_by_role("button", name="Model task actions")
+        expect(menu_trigger).to_be_visible()
 
-        # Cancel closes modal, returns focus to trigger, and preserves the model task.
-        modal = Modal(user.page).open(delete_button)
+        def _open_delete_modal():
+            menu_trigger.click()
+            menu = user.page.get_by_role("menu", name="Model task actions")
+            expect(menu).to_be_visible()
+            export_item = menu.get_by_role(
+                "menuitem", name="Export tasks CSV", exact=True
+            )
+            expect(export_item).to_be_visible()
+            expect(export_item).to_have_attribute(
+                "href",
+                f"/projects/{project.key}/export.csv?model={model_entity.urlsafe_key}",
+            )
+            return Modal(user.page).open(
+                menu.get_by_role("menuitem", name="Delete", exact=True)
+            )
+
+        # Cancel closes modal, returns focus to menu trigger, and preserves the model task.
+        modal = _open_delete_modal()
         expect(modal.element).to_contain_text(model_name)
         expect(modal.element.locator("[lp-control='close']")).to_be_focused()
         modal.close()
-        expect(delete_button).to_be_focused()
+        expect(menu_trigger).to_be_focused()
         expect(model_item).to_be_visible()
 
-        # Escape closes modal, returns focus to trigger, and preserves the model task.
-        modal = Modal(user.page).open(delete_button)
+        # Escape closes modal, returns focus to menu trigger, and preserves the model task.
+        modal = _open_delete_modal()
         expect(modal.element.locator("[lp-control='close']")).to_be_focused()
         modal.dismiss_escape()
-        expect(delete_button).to_be_focused()
+        expect(menu_trigger).to_be_focused()
         expect(model_item).to_be_visible()
 
-        # Backdrop click closes modal, returns focus to trigger, and preserves the model task.
-        modal = Modal(user.page).open(delete_button)
+        # Backdrop click closes modal, returns focus to menu trigger, and preserves the model task.
+        modal = _open_delete_modal()
         expect(modal.element.locator("[lp-control='close']")).to_be_focused()
         modal.dismiss_backdrop()
-        expect(delete_button).to_be_focused()
+        expect(menu_trigger).to_be_focused()
         expect(model_item).to_be_visible()
 
         assert Entities.fetch_one(model_entity.key, request=Fetch.direct()) is not None

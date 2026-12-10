@@ -37,13 +37,15 @@ def test_model_task_arrows_preserve_open_edits_and_saved_order(get_admin):
     owner.go(project)
     expect(owner.locate("[data-widget='ModelTaskList']")).to_have_attribute("loaded", "")
     rows = owner.locate("[data-widget='ModelTaskList'] > li[lp-entity]")
-    titles = rows.locator("[data-role='header'] > [data-role='title']")
+    titles = rows.locator("[data-role='header'] [data-role='title']")
     expect(titles).to_have_text(["Alpha", "Beta", "Gamma"])
     expect(rows.get_by_role("button", name="Move Alpha up", exact=True)).to_be_disabled()
     expect(rows.get_by_role("button", name="Move Gamma down", exact=True)).to_be_disabled()
 
     beta = owner.locate(f"li[data-key='{models[1].urlsafe_key}']")
-    beta.locator("[data-role='header'] > [data-role='title']").click()
+    beta.locator("[data-role='header'] [data-role='title']").click(
+        position={"x": 4, "y": 4}
+    )
     expect(beta.locator("[data-widget='ModelTaskInfo']")).to_be_visible()
     name = SubmissionFields.INPUT.get("name", submission_value="Beta")
     assert name.verify_submission_value(beta.locator("[data-widget='ModelTaskInfo']"))

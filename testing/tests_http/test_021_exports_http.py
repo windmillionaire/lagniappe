@@ -8,6 +8,7 @@ import io
 import json
 from types import SimpleNamespace
 
+from bs4 import BeautifulSoup
 from flask import g, render_template, render_template_string, url_for
 from google.cloud import datastore
 import pytest
@@ -503,10 +504,60 @@ def test_export_actions_render_in_menus_and_saved_filter_payload(
             "{{ model_task(t) }}",
             t=model_task,
         )
-        assert (
-            url_for("projects.export_csv", key=project.urlsafe_key, model=model_task.urlsafe_key)
-            in model_html
+        export_href = url_for(
+            "projects.export_csv", key=project.urlsafe_key, model=model_task.urlsafe_key
         )
+        viewer_soup = BeautifulSoup(model_html, "html.parser")
+        viewer_menu = viewer_soup.select_one(
+            '[data-menu-anchor] > [lp-menu="title"]'
+        )
+        assert viewer_menu is not None
+        viewer_trigger = viewer_menu.select_one('[data-role="menu-trigger"]')
+        assert viewer_trigger is not None
+        assert viewer_trigger["aria-label"] == "Model task actions"
+        viewer_download = viewer_menu.select_one(
+            '[data-role="menu-items"] > a[data-menu-item][download]'
+        )
+        assert viewer_download is not None
+        assert viewer_download["href"] == export_href
+        viewer_download_label = viewer_download.select_one(":scope > span:last-child")
+        assert viewer_download_label is not None
+        assert viewer_download_label.get_text(strip=True) == "Export tasks CSV"
+        assert viewer_menu.select_one('[data-role="menu-items"] > [lp-delete]') is None
+        viewer_nav = viewer_soup.select_one('nav[data-nav="modelhash706"]')
+        assert viewer_nav is not None
+        assert viewer_nav.get_text(strip=True) == ""
+        assert viewer_nav.find_all(["a", "button"]) == []
+
+        model_task.allowed = lambda action, user=None: action in (  # type: ignore[method-assign]
+            Action.VIEW,
+            Action.EDIT,
+            Action.DELETE,
+        )
+        editable_html = render_template_string(
+            '{% from "projects/model_tasks.html" import model_task with context %}'
+            "{{ model_task(t) }}",
+            t=model_task,
+        )
+        editable_soup = BeautifulSoup(editable_html, "html.parser")
+        editable_menu = editable_soup.select_one(
+            '[data-menu-anchor] > [lp-menu="title"]'
+        )
+        assert editable_menu is not None
+        assert editable_menu.select_one(
+            f'[data-role="menu-items"] > a[data-menu-item][href="{export_href}"]'
+        ) is not None
+        editable_delete = editable_menu.select_one(
+            '[data-role="menu-items"] > button[data-menu-item][lp-control="delete"][lp-delete]'
+        )
+        assert editable_delete is not None
+        editable_delete_label = editable_delete.select_one(":scope > span:last-child")
+        assert editable_delete_label is not None
+        assert editable_delete_label.get_text(strip=True) == "Delete"
+        editable_nav = editable_soup.select_one('nav[data-nav="modelhash706"]')
+        assert editable_nav is not None
+        assert len(editable_nav.select('button[data-role="move-model"]')) == 2
+        assert editable_nav.select("a[download], [lp-delete]") == []
 
         serialized = web_responses._serialize_bar_filter(saved_filter)
         assert serialized["export_url"] == url_for(
