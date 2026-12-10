@@ -2314,3 +2314,35 @@ test("test_embedded_table_visibility_cleans_up_on_replace_reset_and_external_bar
 	assert.equal(v1Destroy.mock.callCount(), 1);
 	assert.equal(v2Destroy.mock.callCount(), 1);
 });
+
+test("test_embedded_table_scopes_click_listener_to_target_not_document", async (t) => {
+	createBrowser(t, {
+		html:
+			'<main><button type="button" id="outside" data-role="expand"></button>' +
+			'<div id="table-host"><button type="button" id="inside" data-role="expand"></button></div></main>',
+	});
+	const { EmbeddedTable } = await import(
+		"../../src/script/elements/base/baseTable.ts"
+	);
+	const host = document.getElementById("table-host");
+	const widget = new EmbeddedTable({
+		view: { elt: document.querySelector("main") },
+		component: {},
+		target: host,
+	});
+	const clickSpy = t.mock.method(widget, "_clickExpandedTableCell");
+	const expandSpy = t.mock.method(widget, "_expandTableCell", async () => {});
+	widget.init();
+	t.after(() => widget.destroy());
+
+	document.getElementById("outside").click();
+	assert.equal(
+		clickSpy.mock.callCount(),
+		0,
+		"outside clicks do not invoke EmbeddedTable click handler",
+	);
+
+	document.getElementById("inside").click();
+	assert.equal(clickSpy.mock.callCount(), 1);
+	assert.equal(expandSpy.mock.callCount(), 1);
+});

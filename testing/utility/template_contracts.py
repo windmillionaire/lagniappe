@@ -80,6 +80,9 @@ SUBMIT_BUTTON_CONTRACTS = {
     "CREATE": "lp-create",
     "UPDATE": "lp-update",
 }
+DEFAULT_WIDGET_NAMES = frozenset({
+    "TextContent",
+})
 STRUCTURAL_LP_ATTRIBUTES = {
     "lp-component",
     "lp-entity",
@@ -1669,6 +1672,10 @@ def check_contract(
         if widget in js_index.classes:
             checks.append(
                 Check("ok", "widget", widget, ", ".join(js_index.classes[widget]))
+            )
+        elif widget in DEFAULT_WIDGET_NAMES:
+            checks.append(
+                Check("ok", "widget", widget, "DefaultWidget (markup-only)")
             )
         else:
             checks.append(Check("warn", "widget", widget, "no matching JS class found"))

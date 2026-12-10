@@ -2374,3 +2374,19 @@ test("test_quota_eviction_spills_over_into_asset_cache", async () => {
 	assert.equal(responseCache.entries.size, 0);
 	assert.equal(assetCache.entries.size, 0);
 });
+
+test("test_render_service_worker_minifies_when_enabled", async () => {
+	const { renderServiceWorker } = await import("../../build/serviceWorker.mjs");
+	const buildId = "b9988776";
+	const precache = ["/chunks/foundation.js?v=b9988776"];
+	const readable = renderServiceWorker(buildId, precache);
+	const minified = renderServiceWorker(buildId, precache, { minify: true });
+
+	assert.ok(minified.includes(buildId), "minified SW retains build ID");
+	assert.ok(
+		minified.length < readable.length * 0.7,
+		`expected minified SW (${minified.length}) to be substantially smaller than unminified (${readable.length})`,
+	);
+	// Verify the minified worker parses cleanly in strict JS.
+	new Function(minified);
+});

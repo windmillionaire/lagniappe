@@ -68,7 +68,7 @@ export class EmbeddedTable<
 	}
 
 	init() {
-		this.disposables.listen(document, "click", this.click as EventListener);
+		this.disposables.listen(this.target, "click", this.click as EventListener);
 		this.modified = true;
 		this.visible = true;
 	}

@@ -369,7 +369,11 @@ const normalizeIconRegistry = (value, path = "icons") => {
 
 const iconsYaml = normalizeIconRegistry(rawIconsYaml);
 
-const normalizeStyleRegistry = (value, path = "styles") => {
+const normalizeStyleRegistry = (
+	value,
+	path = "styles",
+	{ surface = null } = {},
+) => {
 	const records = new Map();
 	const collect = (node, nodePath) => {
 		if (!node || typeof node !== "object" || Array.isArray(node)) {
@@ -522,18 +526,31 @@ const normalizeStyleRegistry = (value, path = "styles") => {
 		}
 	}
 	const build = (node, nodePath) => {
-		if (records.has(nodePath)) return resolve(nodePath);
-		return Object.fromEntries(
-			Object.entries(node).map(([key, child]) => [
-				key,
-				build(child, `${nodePath}.${key}`),
-			]),
-		);
+		if (records.has(nodePath)) {
+			const record = records.get(nodePath);
+			if (
+				surface &&
+				Array.isArray(record.surfaces) &&
+				record.surfaces.length > 0 &&
+				!record.surfaces.includes(surface)
+			) {
+				return undefined;
+			}
+			return resolve(nodePath);
+		}
+		const entries = Object.entries(node)
+			.map(([key, child]) => [key, build(child, `${nodePath}.${key}`)])
+			.filter(([, child]) => child !== undefined);
+		if (entries.length === 0) return undefined;
+		return Object.fromEntries(entries);
 	};
-	return build(value, path);
+	return build(value, path) ?? {};
 };
 
 const stylesYaml = normalizeStyleRegistry(rawStylesYaml);
+const frontendStylesYaml = normalizeStyleRegistry(rawStylesYaml, "styles", {
+	surface: "frontend",
+});
 
 const javascriptStyleModuleSource = (styles) => {
 	return `// This file is auto-generated. Do not edit manually.\nconst STYLES = ${stringify(styles)};\nexport { STYLES };`;
@@ -581,7 +598,7 @@ const generateStyleModules = () => {
 	for (const [output, content] of [
 		[
 			STYLE_PIPELINE.registry.javascript_styles,
-			javascriptStyleModuleSource(stylesYaml),
+			javascriptStyleModuleSource(frontendStylesYaml),
 		],
 		[
 			STYLE_PIPELINE.registry.javascript_icons,
@@ -763,13 +780,15 @@ const precacheUrls = (bundle, buildId) => {
 
 const generateBuildId = () => `b${randomBytes(4).toString("hex").slice(1)}`;
 
-const updateServiceWorker = (buildId) => {
+const updateServiceWorker = (buildId, { minify = false } = {}) => {
 	return {
 		name: "update-service-worker",
 		writeBundle(_options, bundle) {
 			atomicWriteFileSync(
 				"./lagniappe/web/static/sw.js",
-				renderServiceWorker(buildId, precacheUrls(bundle, buildId)),
+				renderServiceWorker(buildId, precacheUrls(bundle, buildId), {
+					minify,
+				}),
 			);
 		},
 	};

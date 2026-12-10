@@ -83,16 +83,16 @@ Before that callback, finish:
 - any other awaited preparation.
 
 The callback may only commit prepared connected-DOM changes. Calls made in the
-same microtask join one browser transition and every callback runs once. If the
-browser cannot run the transition, the same commits run directly.
+same microtask join one serialized synchronous commit batch and every callback
+runs once. In-page commits do not invoke `document.startViewTransition()`;
+returning a Promise from a commit callback is treated as a programming error
+and reported rather than awaited inside the commit.
 
-Use transitions for noticeable geometry changes. Update progress text, editor
-content/caret state, pointer-driven tables, and stable counters immediately.
-Collection rows do not receive independent snapshots, and transitions do not
-crossfade. Keep the main header in the root snapshot with body-mounted modals
-and dropdowns. Giving the header its own `view-transition-name` makes its
-snapshot paint above those overlays during a transition, overriding their
-normal stacking order and causing a visible flicker.
+Use `withTransition()` for coordinated structural DOM updates. Update progress
+text, editor content/caret state, pointer-driven tables, and stable counters
+directly. Keep the main header in the root layout layer rather than giving it
+an independent `view-transition-name` that would paint above body-mounted
+modals and dropdowns during cross-document navigation.
 
 ## Component navigation
 

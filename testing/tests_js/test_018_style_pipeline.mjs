@@ -238,11 +238,11 @@ test("test_style_pipeline_contract_names_authored_inputs_and_outputs", async () 
 		runtimeStyles.STYLES.dropdown.option.action,
 		/\bdropdown-option-action\b/,
 	);
-	assert.match(
-		runtimeStyles.STYLES.home.toggleLabel,
-		/\bflex\b[\s\S]*\bitems-center\b[\s\S]*\bgap-2\b/,
+	assert.equal(
+		runtimeStyles.STYLES.home?.toggleLabel,
+		undefined,
+		"server-only styles are excluded from generated styles.mjs",
 	);
-	assert.doesNotMatch(runtimeStyles.STYLES.home.toggleLabel, /\bflow-root\b/);
 	assert.match(
 		runtimeStyles.STYLES.dropdown.option.flow,
 		/\bdropdown-option-flow\b/,

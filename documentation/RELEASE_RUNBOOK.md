@@ -47,7 +47,7 @@ Pull `main` first because GitHub creates a new squash commit for the release.
 
 - Commit directly to `next/X.Y.Z`.
 - Run focused tests for changed behavior.
-- Use `npm run dev` or `npm run watch` while changing frontend source.
+- Use `npm run dev` while changing frontend source.
 - Keep `documentation/releases/X.Y.Z.md` current.
 
 Ordinary pushes to `next/*` do not trigger hosted E2E. Release validation runs

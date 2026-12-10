@@ -2,6 +2,7 @@ import type {
 	Dropdown,
 	DropdownItem,
 } from "../../elements/combobox/dropdown.ts";
+import { Disposables } from "../../shared/disposables.ts";
 import {
 	QueryLifecycle,
 	type QueryToken,
@@ -34,29 +35,23 @@ export default class EntityIndex extends Core {
 	declare nav: null;
 	declare toolsObserver: MutationObserver | null;
 	declare TableVisibilityState?: TableVisibilityState | null;
-	declare _indexMobileResize?: () => Promise<void>;
+	declare _indexDisposables: Disposables;
 	declare _dropdownPromise?: Promise<Dropdown | null> | null;
 	declare _tableLoadingTimer?: ReturnType<typeof setTimeout> | null;
 	declare _tableLoadingTarget?: HTMLTableSectionElement | null;
 	declare _tableLoadingLifecycle: QueryLifecycle;
-	declare _tableScrollObserver?: ResizeObserver | null;
 	declare _tableScrollSyncFrame?: number | null;
-	declare _tableScrollWrapper?: HTMLElement | null;
-	declare _onTableScroll?: (() => void) | null;
-	declare _onTableVisibilityToggle?: () => void;
 
 	constructor(node: ViewRoot) {
 		super(node);
 		this.dropdown = null;
 		this.nav = null;
 		this.toolsObserver = null;
+		this._indexDisposables = new Disposables();
 		this._tableLoadingTimer = null;
 		this._tableLoadingTarget = null;
 		this._tableLoadingLifecycle = new QueryLifecycle();
-		this._tableScrollObserver = null;
 		this._tableScrollSyncFrame = null;
-		this._tableScrollWrapper = null;
-		this._onTableScroll = null;
 	}
 
 	async init() {
@@ -117,7 +112,7 @@ export default class EntityIndex extends Core {
 			void table.load(indexTable, route);
 		}
 
-		this._indexMobileResize = async () => {
+		const onMobileResize = async () => {
 			const toolsNav = document.querySelector<HTMLElement>(
 				"nav[data-nav='tools']",
 			);
@@ -152,36 +147,40 @@ export default class EntityIndex extends Core {
 			);
 			if (!this._destroyed) this._syncTableScrollOverflow(table.elt);
 		};
-		this.elt.addEventListener("mobile-resize", this._indexMobileResize);
-		this._onTableVisibilityToggle = () => {
+		this._indexDisposables.listen(this.elt, "mobile-resize", onMobileResize);
+		const onTableVisibilityToggle = () => {
 			this._scheduleTableScrollOverflow(table.elt);
 		};
-		this.elt.addEventListener(
+		this._indexDisposables.listen(
+			this.elt,
 			"toggle-column-visibility",
-			this._onTableVisibilityToggle,
+			onTableVisibilityToggle,
 		);
-		this.elt.addEventListener(
+		this._indexDisposables.listen(
+			this.elt,
 			"table-columns-changed",
-			this._onTableVisibilityToggle,
+			onTableVisibilityToggle,
 		);
 		const wrapper = table.elt.closest<HTMLElement>(
 			"[data-role='table-scroll']",
 		);
 		if (wrapper) {
-			this._tableScrollWrapper = wrapper;
-			this._onTableScroll = () => {
-				this._syncTableScrolledX(wrapper);
-			};
-			wrapper.addEventListener("scroll", this._onTableScroll, {
-				passive: true,
-			});
+			this._indexDisposables.listen(
+				wrapper,
+				"scroll",
+				() => {
+					this._syncTableScrolledX(wrapper);
+				},
+				{ passive: true },
+			);
 		}
 		if (typeof ResizeObserver !== "undefined") {
-			this._tableScrollObserver = new ResizeObserver(() => {
+			const observer = new ResizeObserver(() => {
 				if (!this._destroyed) this._scheduleTableScrollOverflow(table.elt);
 			});
-			if (wrapper) this._tableScrollObserver.observe(wrapper);
-			this._tableScrollObserver.observe(table.elt);
+			if (wrapper) observer.observe(wrapper);
+			observer.observe(table.elt);
+			this._indexDisposables.add(() => observer.disconnect());
 		}
 
 		if (tools) {
@@ -195,6 +194,10 @@ export default class EntityIndex extends Core {
 				}
 			});
 			this.toolsObserver.observe(tools, { attributes: true });
+			this._indexDisposables.add(() => {
+				this.toolsObserver?.disconnect();
+				this.toolsObserver = null;
+			});
 			await this._renderDefaultTool(tools);
 		}
 
@@ -663,39 +666,15 @@ export default class EntityIndex extends Core {
 	destroy() {
 		this.clearTableLoading();
 		this._tableLoadingLifecycle.destroy();
-		if (this._indexMobileResize)
-			this.elt.removeEventListener("mobile-resize", this._indexMobileResize);
-		if (this._onTableVisibilityToggle) {
-			this.elt.removeEventListener(
-				"toggle-column-visibility",
-				this._onTableVisibilityToggle,
-			);
-			this.elt.removeEventListener(
-				"table-columns-changed",
-				this._onTableVisibilityToggle,
-			);
-			this._onTableVisibilityToggle = undefined;
-		}
-		this._tableScrollObserver?.disconnect();
-		this._tableScrollObserver = null;
-		if (this._tableScrollWrapper && this._onTableScroll) {
-			this._tableScrollWrapper.removeEventListener(
-				"scroll",
-				this._onTableScroll,
-			);
-		}
-		this._tableScrollWrapper = null;
-		this._onTableScroll = null;
 		if (this._tableScrollSyncFrame != null) {
 			cancelAnimationFrame(this._tableScrollSyncFrame);
 			this._tableScrollSyncFrame = null;
 		}
+		this._indexDisposables.dispose();
 		super.destroy();
 		this._setMobileControlsDropdownOpen(false);
 		this.dropdown?.destroy();
 		this.dropdown = null;
-		this.toolsObserver?.disconnect();
-		this.toolsObserver = null;
 		this.TableVisibilityState?.destroy();
 		this.TableVisibilityState = null;
 	}

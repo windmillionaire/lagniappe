@@ -114,11 +114,9 @@ export default class Page extends Entity {
 		);
 		if (!buttons.length) return;
 
+		const preloadDisposables = new Disposables();
 		const cleanup = () => {
-			for (const button of buttons) {
-				button.removeEventListener("pointerenter", warm);
-				button.removeEventListener("focusin", warm);
-			}
+			preloadDisposables.dispose();
 			if (this._documentPreloadCleanup === cleanup) {
 				this._documentPreloadCleanup = null;
 			}
@@ -132,9 +130,10 @@ export default class Page extends Entity {
 		};
 
 		this._documentPreloadCleanup = cleanup;
+		this._pageDisposables?.add(cleanup);
 		for (const button of buttons) {
-			button.addEventListener("pointerenter", warm, { once: true });
-			button.addEventListener("focusin", warm, { once: true });
+			preloadDisposables.listen(button, "pointerenter", warm, { once: true });
+			preloadDisposables.listen(button, "focusin", warm, { once: true });
 		}
 	}
 
@@ -149,26 +148,9 @@ export default class Page extends Entity {
 		}
 		if (this._photoDeferredCleanup) return;
 
-		let idleId: number | null = null;
-		let timerId: ReturnType<typeof setTimeout> | null = null;
-
+		const photoDisposables = new Disposables();
 		const cleanup = () => {
-			if (typeof photo.removeEventListener === "function") {
-				photo.removeEventListener("pointerenter", activateOnInteraction);
-				photo.removeEventListener("focusin", activateOnInteraction);
-				photo.removeEventListener("dragenter", activateOnDrag);
-				photo.removeEventListener("dragover", preventDragDefault);
-				photo.removeEventListener("drop", activateOnDrop);
-				photo.removeEventListener("click", activateOnClick);
-			}
-			if (idleId !== null && typeof window.cancelIdleCallback === "function") {
-				window.cancelIdleCallback(idleId);
-				idleId = null;
-			}
-			if (timerId !== null) {
-				clearTimeout(timerId);
-				timerId = null;
-			}
+			photoDisposables.dispose();
 			if (this._photoDeferredCleanup === cleanup) {
 				this._photoDeferredCleanup = null;
 			}
@@ -230,38 +212,70 @@ export default class Page extends Entity {
 		};
 
 		this._photoDeferredCleanup = cleanup;
+		this._pageDisposables?.add(cleanup);
 		if (typeof photo.addEventListener === "function") {
-			photo.addEventListener("pointerenter", activateOnInteraction, {
+			photoDisposables.listen(photo, "pointerenter", activateOnInteraction, {
 				once: true,
 			});
-			photo.addEventListener("focusin", activateOnInteraction, { once: true });
-			photo.addEventListener("dragenter", activateOnDrag, { once: true });
-			photo.addEventListener("dragover", preventDragDefault);
-			photo.addEventListener("drop", activateOnDrop, { once: true });
-			photo.addEventListener("click", activateOnClick, { once: true });
+			photoDisposables.listen(photo, "focusin", activateOnInteraction, {
+				once: true,
+			});
+			photoDisposables.listen(
+				photo,
+				"dragenter",
+				activateOnDrag as EventListener,
+				{ once: true },
+			);
+			photoDisposables.listen(
+				photo,
+				"dragover",
+				preventDragDefault as EventListener,
+			);
+			photoDisposables.listen(photo, "drop", activateOnDrop as EventListener, {
+				once: true,
+			});
+			photoDisposables.listen(
+				photo,
+				"click",
+				activateOnClick as EventListener,
+				{ once: true },
+			);
 		}
 
 		if (typeof window.requestIdleCallback === "function") {
-			idleId = window.requestIdleCallback(
+			let idleId: number | null = window.requestIdleCallback(
 				() => {
 					idleId = null;
 					void activate();
 				},
 				{ timeout: 1500 },
 			);
+			photoDisposables.add(() => {
+				if (
+					idleId !== null &&
+					typeof window.cancelIdleCallback === "function"
+				) {
+					window.cancelIdleCallback(idleId);
+					idleId = null;
+				}
+			});
 		} else {
-			timerId = setTimeout(() => {
+			let timerId: ReturnType<typeof setTimeout> | null = setTimeout(() => {
 				timerId = null;
 				void activate();
 			}, 1500);
+			photoDisposables.add(() => {
+				if (timerId !== null) {
+					clearTimeout(timerId);
+					timerId = null;
+				}
+			});
 		}
 	}
 
 	destroy() {
 		this._pageDisposables?.dispose();
-		this._documentPreloadCleanup?.();
 		this._documentPreloadCleanup = null;
-		this._photoDeferredCleanup?.();
 		this._photoDeferredCleanup = null;
 		this._taskChannelUnsubscribe?.();
 		this._taskChannelUnsubscribe = null;

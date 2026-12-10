@@ -881,17 +881,27 @@ def _pipeline_inventory(
                 )
 
     authored = None
+    authored_frontend = None
     parity: bool | None = None
     generated_path = repo_root / python_output
     source_registry = repo_root / registry_path
     if generated_path.is_file() and source_registry.is_file():
         try:
             generated = _load_generated_registry(generated_path, "STYLES")
+            raw_styles_data = (
+                yaml.safe_load(source_registry.read_text(encoding="utf-8")) or {}
+            )
+            loaded_schema = style_registry.load_registry_schema(
+                repo_root, Path(registry_schema)
+            )
             authored = style_candidates.normalize_style_registry(
-                yaml.safe_load(source_registry.read_text(encoding="utf-8")) or {},
-                schema=style_registry.load_registry_schema(
-                    repo_root, Path(registry_schema)
-                ),
+                raw_styles_data,
+                schema=loaded_schema,
+            )
+            authored_frontend = style_candidates.normalize_style_registry(
+                raw_styles_data,
+                schema=loaded_schema,
+                surface="frontend",
             )
             parity = generated == authored
         except (OSError, SyntaxError, TypeError, ValueError) as exc:
@@ -1021,7 +1031,11 @@ def _pipeline_inventory(
         )
 
     for key, constant, normalized in (
-        ("javascript_styles", "STYLES", authored if parity is not None else None),
+        (
+            "javascript_styles",
+            "STYLES",
+            authored_frontend if parity is not None else None,
+        ),
         ("javascript_icons", "ICONS", normalized_icons),
     ):
         output = str(registry.get(key, ""))

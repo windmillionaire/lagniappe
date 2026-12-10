@@ -350,10 +350,13 @@ def normalize_style_registry(
     prefix: str = "",
     *,
     schema: dict[str, object] | None = None,
+    surface: str | None = None,
 ) -> object:
     definitions = flatten_style_definitions(data, prefix, schema=schema)
     normalized: dict[str, object] = {}
     for name, definition in definitions.items():
+        if surface and definition.surfaces and surface not in definition.surfaces:
+            continue
         parts = name.split(".")
         target = normalized
         for part in parts[:-1]:
