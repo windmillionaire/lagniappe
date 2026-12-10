@@ -39,8 +39,21 @@ INCLUDED_TYPES = {
 }
 NESTED_TYPES = {"task_history", "document_history", "message"}
 KEY_IDENTIFIED_TYPES = {*NESTED_TYPES, "message_conversation"}
-QUIET_OMITTED_PHYSICAL_ROLES = {"analytics", "site"}
-QUIET_OMITTED_TYPES = {"notification"}
+QUIET_OMITTED_PHYSICAL_ROLES = {
+    "analytics",
+    "site",
+    "ai_observability",
+    "jobs",
+    "job_locks",
+    "mention_markers",
+    "email_deliveries",
+    "agent_api_credentials",
+    "mcp_oauth",
+    "agent_api_plan_operation_claims",
+    "automations",
+    "public_slugs",
+}
+QUIET_OMITTED_TYPES = {"notification", "form_history", "ingress"}
 HASH_PATTERN = re.compile(r"\A[a-z0-9]{6,128}\Z")
 KEY_TOKEN_PATTERN = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])")
 

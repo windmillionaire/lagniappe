@@ -1516,7 +1516,7 @@ def test_staging_handles_excluded_ancestors_and_orphaned_children(tmp_path):
     assert assets_rows == []
 
     categories = {w.get("category"): w.get("count") for w in warnings if w.get("category")}
-    assert categories["unknown-kind:automations"] == 1
+    assert "unknown-kind:automations" not in categories
     assert categories["omitted-ancestor:report"] == 2
     assert categories["orphaned-child:document_history"] == 1
     assert categories["orphaned-child:task_history"] == 1
@@ -1990,52 +1990,52 @@ def test_html_archive_renders_owner_sections_and_local_navigation(tmp_path):
             }
         ],
     ).build(records)
-    assert result["pages"] == 12
-    index = (tmp_path / "site" / "index.html").read_text()
-    search = (tmp_path / "site" / "search-index.js").read_text()
+    assert result["pages"] == 5
+    index = (tmp_path / "site" / "index.html").read_text(encoding="utf-8")
+    search = (tmp_path / "site" / "search-index.js").read_text(encoding="utf-8")
     category_page = (
         tmp_path / "site" / "category" / "category0001" / "index.html"
-    ).read_text()
+    ).read_text(encoding="utf-8")
     archived_page = (
         tmp_path / "site" / "page" / "pagehash0001" / "index.html"
-    ).read_text()
-    project_page = (
-        tmp_path / "site" / "project" / "project00001" / "index.html"
-    ).read_text()
-    task_page = (
-        tmp_path / "site" / "task" / "taskhash0001" / "index.html"
-    ).read_text()
+    ).read_text(encoding="utf-8")
+    messages_index = (tmp_path / "site" / "messages" / "index.html").read_text(encoding="utf-8")
     conversation = (
         tmp_path
         / "site"
         / "message_conversation"
         / ("conversation-" + "a" * 64)
         / "index.html"
-    ).read_text()
-    assert "Projects (1)" in index and "Categories (1)" in index
-    assert "Conversations (private) (1)" in index
-    assert "<h2>Pages (" not in index and "<h2>Model tasks (" not in index
-    assert "<h2>Tasks (" not in index and "<h2>Files (" not in index
+    ).read_text(encoding="utf-8")
+    assert "Categories" in index and "Recovery Pages" in index
+    assert "Private messages" in index
+    assert "Projects (1)" not in index
+    assert "Tracked model task" not in index
     assert "1 conversion notice category was recorded" in index
     assert "No archived file failed to download" in index
     assert "Users" not in index and "Owner profile" not in index
-    assert (tmp_path / "site" / "users" / "reservedusers" / "index.html").is_file()
-    assert (tmp_path / "site" / "form" / "reservedform1" / "index.html").is_file()
-    assert (tmp_path / "site" / "page" / "profile000001" / "index.html").is_file()
+    assert not (tmp_path / "site" / "project").exists()
+    assert not (tmp_path / "site" / "model").exists()
+    assert not (tmp_path / "site" / "task").exists()
+    assert not (tmp_path / "site" / "file").exists()
+    assert not (tmp_path / "site" / "users").exists()
+    assert not (tmp_path / "site" / "form").exists()
+    assert not (tmp_path / "site" / "page" / "profile000001").exists()
     assert "Task test" in category_page
+    assert "1 completed task" in category_page and "1 file" in category_page
     assert "Completed page task" in archived_page
+    assert "Owner profile" in archived_page and "Unavailable reference" not in archived_page
     assert "Baseline attachment" in archived_page
-    assert "Monthly review" in project_page and "Tracked model task" in project_page
-    assert "Owner profile" in task_page and "Unavailable reference" not in task_page
-    assert "Baseline attachment" in task_page
-    for human_page in (category_page, archived_page, project_page):
+    assert "data-root='../../'" in archived_page
+    for human_page in (index, category_page, archived_page):
         assert "requires" not in human_page
         assert "$datetime" not in human_page
         assert ">hash<" not in human_page
     assert index.count("<script") == 1 and "addEventListener" in search
+    assert "Private conversation" in messages_index
     assert "sensitive private content" in conversation
     assert "Messages (1)" in conversation and "Private message" in conversation
-    assert "Archive home" in conversation
+    assert "Lagniappe archive" in conversation
 
 
 def _archive_bundle(root, *, records=None, assets=None, warnings=None):
@@ -2110,18 +2110,31 @@ def test_archive_readme_explains_conversion_notices(tmp_path):
             "category": "excluded-type:document_history",
             "count": 5,
         },
+        {
+            "id": "missing-ref-1",
+            "code": "missing-reference",
+            "category": "missing-reference:report:1",
+            "count": 1,
+        },
+        {
+            "id": "missing-ref-2",
+            "code": "missing-reference",
+            "category": "missing-reference:page:2",
+            "count": 3,
+        },
     ]
     manifest = _archive_bundle(bundle, warnings=warnings)
-    readme = (bundle / "README.md").read_text()
+    readme = (bundle / "README.md").read_text(encoding="utf-8")
 
     assert manifest["archive_status"] == "degraded"
-    assert "Status: `complete with 5 conversion notice categories`" in readme
+    assert "Status: `complete with 6 conversion notice categories`" in readme
     assert "not a count of missing files" in readme
     assert "1 operational analytics record was omitted" in readme
     assert "12 internal site/configuration records were omitted" in readme
     assert "1 transient notification record was intentionally omitted" in readme
     assert "same 5 omitted document-history records" in readme
     assert "5 historical document revisions were intentionally omitted" in readme
+    assert "4 references to previously deleted or omitted records were converted to unavailable markers." in readme
     assert validate_archive(bundle)["status"] == "degraded"
 
 
@@ -2130,7 +2143,10 @@ def test_archive_validation_counts_children_without_separate_identity_pages(tmp_
     task = _record(
         "task",
         "taskhash0001",
-        {"name": "Task"},
+        {
+            "name": "Task",
+            "page": {"$ref": {"type": "page", "id": "pagehash0001"}},
+        },
         children={
             "task_history": [
                 {
@@ -2159,37 +2175,50 @@ def test_archive_validation_counts_children_without_separate_identity_pages(tmp_
     assert manifest["counts"]["entities"] == 4
     assert manifest["counts"]["pages"] == 3
     assert validate_archive(bundle)["entities"] == 4
-    task_page = (bundle / "site" / "task" / "taskhash0001" / "index.html").read_text()
-    page_page = (bundle / "site" / "page" / "pagehash0001" / "index.html").read_text()
-    assert "Task history (1)" in task_page and "Completed task" in task_page
+    page_page = (bundle / "site" / "page" / "pagehash0001" / "index.html").read_text(encoding="utf-8")
+    assert "Task history (1)" in page_page and "Completed task" in page_page
     assert "Pinned document versions (1)" in page_page
     assert "Approved version" in page_page
+    assert (bundle / "site" / "uncategorized" / "index.html").is_file()
+    assert not (bundle / "site" / "task").exists()
     assert not (bundle / "site" / "task_history").exists()
 
 
-def test_html_archive_renders_submissions_project_document_notes_and_form_schema(tmp_path):
+def test_html_archive_renders_content_first_pages_tasks_notes_files_and_search(tmp_path):
     bundle = tmp_path / "rich-bundle"
-    project_doc_html = (
-        "<h2>Project Charter</h2>"
+    page_doc_html = (
+        "<h2>Equipment Charter</h2>"
         "<aside data-type='callout' data-callout='warning'><p>Review quarterly.</p></aside>"
         "<details open><summary>Milestones</summary><p>See <a href='ref:page:targetpage01'>Target Page</a>.</p></details>"
         "<pre><code class='language-prompt'>Draft the weekly status summary.</code></pre>"
+        "<ul data-type='taskList'><li data-type='taskItem' data-checked='true'><p>Flush coils</p></li></ul>"
     )
-    project_doc_bytes = project_doc_html.encode("utf-8")
-    project_doc_sha = hashlib.sha256(project_doc_bytes).hexdigest()
-    project_doc_path = f"assets/sha256/{project_doc_sha[:2]}/{project_doc_sha}/document.html"
-    project_canonical = f"data/documents/project/{project_doc_sha}/document.html"
+    page_doc_bytes = page_doc_html.encode("utf-8")
+    page_doc_sha = hashlib.sha256(page_doc_bytes).hexdigest()
+    page_doc_path = f"assets/sha256/{page_doc_sha[:2]}/{page_doc_sha}/document.html"
+    page_canonical = f"data/documents/page/{page_doc_sha}/document.html"
 
     sig_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
     sig_sha = hashlib.sha256(sig_bytes).hexdigest()
     sig_path = f"assets/sha256/{sig_sha[:2]}/{sig_sha}/sig-field.png"
 
-    (bundle / project_doc_path).parent.mkdir(parents=True, exist_ok=True)
-    (bundle / project_doc_path).write_bytes(project_doc_bytes)
-    (bundle / project_canonical).parent.mkdir(parents=True, exist_ok=True)
-    (bundle / project_canonical).write_bytes(project_doc_bytes)
-    (bundle / sig_path).parent.mkdir(parents=True, exist_ok=True)
-    (bundle / sig_path).write_bytes(sig_bytes)
+    spec_bytes = b"%PDF-1.4\n%spec\n"
+    spec_sha = hashlib.sha256(spec_bytes).hexdigest()
+    spec_path = f"assets/sha256/{spec_sha[:2]}/{spec_sha}/chiller-spec.pdf"
+
+    task_photo_bytes = b"\x89PNG\r\n\x1a\n" + b"\x01" * 16
+    task_photo_sha = hashlib.sha256(task_photo_bytes).hexdigest()
+    task_photo_path = f"assets/sha256/{task_photo_sha[:2]}/{task_photo_sha}/gauge-reading.png"
+
+    for rel, data in (
+        (page_doc_path, page_doc_bytes),
+        (page_canonical, page_doc_bytes),
+        (sig_path, sig_bytes),
+        (spec_path, spec_bytes),
+        (task_photo_path, task_photo_bytes),
+    ):
+        (bundle / rel).parent.mkdir(parents=True, exist_ok=True)
+        (bundle / rel).write_bytes(data)
 
     page_schema = [
         {"id": "input-code", "type": "input", "input": "text", "title": "Asset Code", "required": True},
@@ -2311,6 +2340,35 @@ def test_html_archive_renders_submissions_project_document_notes_and_form_schema
             "categories": [{"$ref": {"type": "category", "id": "catsecond001"}}],
             "form": {"$ref": {"type": "form", "id": "formpage0001"}},
             "submission": json.dumps(page_submission),
+            "assets": {
+                "document": {
+                    "$asset": {"logical_id": "asset-page-doc", "name": "document", "type": "html"}
+                }
+            },
+        },
+    )
+    page_file = _record(
+        "file",
+        "filepage0001",
+        {
+            "name": "Chiller Spec Sheet",
+            "filename": "chiller-spec.pdf",
+            "page": {"$ref": {"type": "page", "id": "equippage001"}},
+            "assets": {
+                "file": {"$asset": {"logical_id": "asset-page-spec", "name": "file", "type": "file"}}
+            },
+        },
+    )
+    task_file = _record(
+        "file",
+        "filetask0001",
+        {
+            "name": "Gauge Reading",
+            "filename": "gauge-reading.png",
+            "task": {"$ref": {"type": "task", "id": "taskrich0001"}},
+            "assets": {
+                "file": {"$asset": {"logical_id": "asset-task-photo", "name": "file", "type": "file"}}
+            },
         },
     )
     page_note = _record(
@@ -2335,17 +2393,22 @@ def test_html_archive_renders_submissions_project_document_notes_and_form_schema
         },
         ancestors=[{"$ref": {"type": "page", "id": "equippage001"}}],
     )
+    home_note = _record(
+        "note",
+        "notehome0001",
+        {
+            "body": "Remember to winterize east wing piping.",
+            "scope": "home",
+            "visibility": "everyone",
+            "created": {"$datetime": "2026-08-24T08:00:00Z"},
+        },
+    )
     project = _record(
         "project",
         "projrich0001",
         {
             "name": "Facility Overhaul",
             "description": "Annual modernization.",
-            "assets": {
-                "document": {
-                    "$asset": {"logical_id": "asset-proj-doc", "name": "document", "type": "html"}
-                }
-            },
         },
     )
     task = _record(
@@ -2355,6 +2418,7 @@ def test_html_archive_renders_submissions_project_document_notes_and_form_schema
             "name": "Quarterly Signoff",
             "completed": True,
             "page": {"$ref": {"type": "page", "id": "equippage001"}},
+            "project": {"$ref": {"type": "project", "id": "projrich0001"}},
             "form": {"$ref": {"type": "form", "id": "formtask0001"}},
             "submission": json.dumps(
                 {
@@ -2398,17 +2462,17 @@ def test_html_archive_renders_submissions_project_document_notes_and_form_schema
     )
     assets = [
         {
-            "logical_id": "asset-proj-doc",
-            "entity": {"namespace": "", "type": "project", "id": "projrich0001"},
+            "logical_id": "asset-page-doc",
+            "entity": {"namespace": "", "type": "page", "id": "equippage001"},
             "name": "document",
             "type": "html",
             "status": "available",
             "generation": "1",
             "media_type": "text/html",
-            "size": len(project_doc_bytes),
-            "sha256": project_doc_sha,
-            "path": project_doc_path,
-            "canonical_document": project_canonical,
+            "size": len(page_doc_bytes),
+            "sha256": page_doc_sha,
+            "path": page_doc_path,
+            "canonical_document": page_canonical,
         },
         {
             "logical_id": "asset-task-sig",
@@ -2422,6 +2486,30 @@ def test_html_archive_renders_submissions_project_document_notes_and_form_schema
             "sha256": sig_sha,
             "path": sig_path,
         },
+        {
+            "logical_id": "asset-page-spec",
+            "entity": {"namespace": "", "type": "file", "id": "filepage0001"},
+            "name": "file",
+            "type": "file",
+            "status": "available",
+            "generation": "1",
+            "media_type": "application/pdf",
+            "size": len(spec_bytes),
+            "sha256": spec_sha,
+            "path": spec_path,
+        },
+        {
+            "logical_id": "asset-task-photo",
+            "entity": {"namespace": "", "type": "file", "id": "filetask0001"},
+            "name": "file",
+            "type": "file",
+            "status": "available",
+            "generation": "1",
+            "media_type": "image/png",
+            "size": len(task_photo_bytes),
+            "sha256": task_photo_sha,
+            "path": task_photo_path,
+        },
     ]
 
     manifest = _archive_bundle(
@@ -2433,8 +2521,11 @@ def test_html_archive_renders_submissions_project_document_notes_and_form_schema
             category_secondary,
             target_page,
             page,
+            page_file,
+            task_file,
             page_note,
             ancestor_note,
+            home_note,
             project,
             task,
         ],
@@ -2448,6 +2539,7 @@ def test_html_archive_renders_submissions_project_document_notes_and_form_schema
     assert validate_archive(zip_path)["status"] == "clean"
 
     page_html = (bundle / "site" / "page" / "equippage001" / "index.html").read_text(encoding="utf-8")
+    # Form answers
     assert "Form answers" in page_html
     assert "Equipment Inspection Form" in page_html
     assert "ref:HVAC-01" in page_html and "literal:ref:" not in page_html
@@ -2464,38 +2556,54 @@ def test_html_archive_renders_submissions_project_document_notes_and_form_schema
     assert "1 of 2 complete" in page_html and "Check filter" in page_html and "Log pressure" in page_html
     assert "Parts List" in page_html and "Belt A" in page_html and "In Stock" in page_html
     assert "Ready for Signoff" in page_html
+    # 2.10.0 Page Document
+    assert "Equipment Charter" in page_html
+    assert 'data-callout="warning"' in page_html
+    assert "<details open" in page_html
+    assert 'data-language="prompt"' in page_html
+    assert 'data-type="taskList"' in page_html and "Flush coils" in page_html
+    # Inline Tasks (with Project tag pill, task answers, signature, task file preview, collapsible history)
+    assert "Tasks (1)" in page_html
+    assert "Quarterly Signoff" in page_html
+    assert "<span class='pill'>Facility Overhaul</span>" in page_html
+    assert "Passed Inspection" in page_html
+    assert "Seal verified" in page_html
+    assert sig_path in page_html
+    assert "Gauge Reading" in page_html and task_photo_path in page_html
+    assert "Task history (2)" in page_html
+    assert "Q2 seal check" in page_html
+    assert "legacy meter" in page_html and "412 kWh" in page_html
+    # Inline Page Notes & Page Files (FIL-001 singular page link)
     assert "Notes (2)" in page_html
     assert page_html.count("Replaced intake gasket during summer check.") == 1
     assert "Ancestor-linked follow-up note." in page_html
+    assert "Files (1)" in page_html
+    assert "Chiller Spec Sheet" in page_html and "Download chiller-spec.pdf" in page_html
+    assert spec_path in page_html
     assert "Safety" in page_html
 
     secondary_cat_html = (bundle / "site" / "category" / "catsecond001" / "index.html").read_text(encoding="utf-8")
     assert "Chiller Unit 1" in secondary_cat_html
+    assert "class='active' aria-current='page'" in secondary_cat_html
 
-    project_html = (bundle / "site" / "project" / "projrich0001" / "index.html").read_text(encoding="utf-8")
-    assert "Project Charter" in project_html
-    assert 'data-callout="warning"' in project_html
-    assert "<details open" in project_html
-    assert 'data-language="prompt"' in project_html
-    assert "../../page/targetpage01/index.html" in project_html
+    home_notes_html = (bundle / "site" / "notes" / "index.html").read_text(encoding="utf-8")
+    assert "Home notes" in home_notes_html
+    assert "Remember to winterize east wing piping." in home_notes_html
 
-    task_html = (bundle / "site" / "task" / "taskrich0001" / "index.html").read_text(encoding="utf-8")
-    assert "Passed Inspection" in task_html
-    assert "Seal verified" in task_html
-    assert sig_path in task_html
-    assert "Task history (2)" in task_html
-    assert "Q2 seal check" in task_html
-    assert "legacy meter" in task_html and "412 kWh" in task_html
-
-    form_html = (bundle / "site" / "form" / "formpage0001" / "index.html").read_text(encoding="utf-8")
-    assert "Form fields (15)" in form_html
-    assert "Asset Code" in form_html and "required" in form_html
-    assert "Select (multiple)" in form_html and "HVAC System" in form_html
-    assert "Internal link" in form_html and "Columns:" in form_html and "Part, Qty, Linked, In Stock" in form_html
+    # Non-content internal entity types should not emit separate pages.
+    assert not (bundle / "site" / "project").exists()
+    assert not (bundle / "site" / "form").exists()
+    assert not (bundle / "site" / "task").exists()
+    assert not (bundle / "site" / "file").exists()
 
     search_js = (bundle / "site" / "search-index.js").read_text(encoding="utf-8")
     assert "HVAC System" in search_js
     assert "Check filter" in search_js
+    assert "Review quarterly" in search_js
+    assert "Facility Overhaul" in search_js
+    assert "Chiller Spec Sheet" in search_js
+    assert "Gauge Reading" in search_js
+    assert "winterize east wing" in search_js
     assert "ref:page:targetpage01" not in search_js
 
 

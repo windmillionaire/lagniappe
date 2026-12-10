@@ -443,7 +443,34 @@ def validate_archive(path: str | Path) -> dict:
                         )
         if type_counts != catalog.get("type_counts"):
             raise DataLifecycleError("Portable catalog type counts are invalid.")
-        for identity in identities:
+        records_by_identity = {
+            PortableIdentity(
+                str(record["identity"]["namespace"]),
+                str(record["identity"]["type"]),
+                str(record["identity"]["id"]),
+            ): record
+            for record in records
+        }
+        for identity, record in records_by_identity.items():
+            if identity.type not in {"category", "page", "message_conversation"}:
+                continue
+            if record["identity"].get("reserved_role") or record["properties"].get("reserved") is True:
+                continue
+            if identity.type == "page":
+                model_ref = record["properties"].get("model")
+                if isinstance(model_ref, dict) and "$ref" in model_ref:
+                    ref = model_ref["$ref"]
+                    parent_identity = PortableIdentity(
+                        str(ref.get("namespace") or ""),
+                        str(ref.get("type") or ""),
+                        str(ref.get("id") or ""),
+                    )
+                    parent_record = records_by_identity.get(parent_identity)
+                    if parent_record is not None and (
+                        parent_record["identity"].get("reserved_role")
+                        or parent_record["properties"].get("reserved") is True
+                    ):
+                        continue
             page_path = (
                 f"site/{portable_name(identity.type)}/"
                 f"{portable_name(identity.id)}/index.html"

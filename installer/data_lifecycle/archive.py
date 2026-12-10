@@ -297,7 +297,11 @@ def _write_bundle(
         warnings=warnings,
     ).build(records, assets)
     notice_lines = []
+    missing_ref_count = 0
     for warning in warnings:
+        if warning.get("code") == "missing-reference":
+            missing_ref_count += int(warning.get("count") or 1)
+            continue
         category = str(warning.get("category") or warning.get("code") or "notice")
         count = int(warning.get("count") or 1)
         record_word = "record" if count == 1 else "records"
@@ -361,6 +365,12 @@ def _write_bundle(
         else:
             description = str(warning.get("message") or "See data/archive.json for details.")
         notice_lines.append(f"- `{category}` — {description}")
+    if missing_ref_count:
+        ref_word = "reference" if missing_ref_count == 1 else "references"
+        notice_lines.append(
+            f"- `missing-reference` — {missing_ref_count} {ref_word} to previously deleted or "
+            "omitted records were converted to unavailable markers."
+        )
     notice_section = ""
     if notice_lines:
         notice_section = (
@@ -370,10 +380,11 @@ def _write_bundle(
             + "\n".join(notice_lines)
             + "\n"
         )
+    notice_category_count = len(notice_lines)
     readable_status = (
-        f"complete with {len(warnings)} conversion notice "
-        f"categor{'y' if len(warnings) == 1 else 'ies'}"
-        if warnings
+        f"complete with {notice_category_count} conversion notice "
+        f"categor{'y' if notice_category_count == 1 else 'ies'}"
+        if notice_category_count
         else "complete"
     )
     readme = f"""# Lagniappe private portable archive
