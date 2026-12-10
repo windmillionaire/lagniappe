@@ -42,6 +42,7 @@ LIFECYCLE_TOOLS = (
     "get_plan_contract",
     "upload_local_files",
     "create_artifact",
+    "update_artifact",
     "page_image",
     "submit_plan",
 )
@@ -74,6 +75,10 @@ LIFECYCLE_SCHEMA_SHA256 = {
     ),
     "create_artifact": (
         "3b25fd58d0fe6d758a82a6c725f8ed4ba24287367ce98a65b8cbf53b4311268c",
+        "e5eb96202c1ac458e651ef2e94ba399588dd1f36968a1d60127f136ebfcb0e4c",
+    ),
+    "update_artifact": (
+        "dc9097bdd0745ab001b9ef9d796e6301b7099c73327921893bf79b49a371a6f4",
         "e5eb96202c1ac458e651ef2e94ba399588dd1f36968a1d60127f136ebfcb0e4c",
     ),
     "page_image": (
