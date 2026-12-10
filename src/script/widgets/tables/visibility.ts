@@ -1,4 +1,5 @@
 import { primitives } from "../../elements/primitives.ts";
+import { STYLES } from "../../generated/styles.mjs";
 import {
 	createTriggerToggleGuard,
 	hidePopover,
@@ -42,27 +43,11 @@ export class TableVisibility extends Widget<
 	constructor(attributes: VisibilityAttributes) {
 		super(attributes as unknown as Record<string, unknown>);
 		this.widgetLayer = "overlay";
-		const selected = this.component.preload("selected");
-		const columns = this.component.preload("columns");
-		this.selected = Array.isArray(selected)
-			? selected.filter((field): field is string => typeof field === "string")
-			: [];
-		this.columns = Array.isArray(columns)
-			? columns.filter(
-					(column): column is TableColumn =>
-						column !== null &&
-						typeof column === "object" &&
-						typeof column.field === "string",
-				)
-			: [];
 		this.state =
 			this.view.TableVisibilityState ||
-			new TableVisibilityState({
-				component: this.component,
-				view: this.view,
-				selected: this.selected,
-				columns: this.columns,
-			});
+			TableVisibilityState.fromComponent(this.component, this.view);
+		this.selected = this.state.selected ?? [];
+		this.columns = this.state.columns ?? [];
 		this._ownsState = !this.view.TableVisibilityState;
 		this._popover = null;
 		this._list = null;
@@ -188,7 +173,7 @@ export class TableVisibility extends Widget<
 		cell.className = "p-0 border-0";
 
 		const popover = cell.appendChild(document.createElement("div"));
-		popover.className = "table-visibility-popover";
+		popover.className = STYLES.table.visibility.popover;
 		popover.dataset.role = "columns-popover";
 		popover.popover = "auto";
 		this._popover = popover;

@@ -3,7 +3,6 @@ Project permission tests for view, edit affordances, and model task creation.
 
 Verified against:
 - lagniappe/web/templates/projects/project.html
-- lagniappe/web/templates/projects/info.html
 - lagniappe/web/templates/projects/model_tasks.html
 - lagniappe/web/routes/projects/main.py
 """

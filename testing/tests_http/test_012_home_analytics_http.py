@@ -702,11 +702,15 @@ def test_home_directory_links_follow_general_permissions(
     with app.test_request_context("/"):
         login_user(user)
         html = render_template_string(
-            "{% import 'home/directory.html' as directory %}{{ directory.list() }}"
+            "{% import 'nav.html' as nav %}{{ nav.nav_menu() }}"
         )
 
     soup = BeautifulSoup(html, "html.parser")
-    link_texts = {anchor.get_text(strip=True) for anchor in soup.select("a")}
+    link_texts = {
+        spans[-1].get_text(strip=True)
+        for anchor in soup.select("a")
+        if (spans := anchor.find_all("span", recursive=False))
+    }
     for label in expected_links:
         assert label in link_texts
     for label in absent_links:

@@ -2198,11 +2198,180 @@ test("test_index_table_back_to_top_button_scroll_focus_and_cleanup", async (t) =
 	assert.equal(document.querySelector("button[data-role='back-to-top']"), null);
 });
 
+test("test_index_table_back_to_top_survives_lazy_continuation_completion_and_no_thrash", async (t) => {
+	createBrowser(t, {
+		html:
+			'<div lp-view data-kind="category">' +
+			'  <div data-role="table-scroll" data-overflow-x="false">' +
+			'    <table id="table" data-kind="page" data-visible="true">' +
+			'      <thead><tr data-role="column-header"><th>Name</th></tr></thead>' +
+			'      <tbody data-widget="IndexTable" data-route="/categories/c1/rows" loaded>' +
+			'        <tr lp-entity data-key="p1"><td>Alpha</td></tr>' +
+			'        <tr lp-entity data-key="p2"><td>Beta</td></tr>' +
+			'        <tr lp-load data-route="/categories/c1/rows?cursor=c2" data-lazy="true" class="hidden"></tr>' +
+			"      </tbody>" +
+			"    </table>" +
+			"  </div>" +
+			"</div>",
+	});
+
+	let ioCreations = 0;
+	let ioDisconnects = 0;
+	let ioCallback = null;
+	const prevIO = globalThis.IntersectionObserver;
+	globalThis.IntersectionObserver = class {
+		constructor(callback) {
+			ioCreations += 1;
+			ioCallback = callback;
+		}
+		observe() {}
+		unobserve() {}
+		disconnect() {
+			ioDisconnects += 1;
+		}
+	};
+	t.after(() => {
+		globalThis.IntersectionObserver = prevIO;
+	});
+
+	const responses = new Map();
+	t.mock.method(globalThis, "fetch", async (url) => {
+		const route = new URL(String(url), window.location.href);
+		const key = `${route.pathname}${route.search}`;
+		const entry = responses.get(key);
+		if (!entry) return new Response("Not Found", { status: 404 });
+		return new Response(entry.body, {
+			status: entry.status ?? 200,
+			headers: { "content-type": "text/html" },
+		});
+	});
+
+	const { IndexTable } = await import(
+		"../../src/script/widgets/tables/indexTable.ts"
+	);
+	const viewElt = document.querySelector("[lp-view]");
+	const tableElt = document.getElementById("table");
+	const tbody = tableElt.querySelector("tbody");
+	const indexTable = new IndexTable({
+		name: "IndexTable",
+		target: tbody,
+		kind: "page",
+		view: { elt: viewElt, key: "c1", mobile: false, addFlash() {} },
+		component: {
+			name: "table",
+			elt: tableElt,
+			widgets: {},
+			emitBeforeRowsDetach() {},
+			emitRowsCommitted() {},
+			load: async () => null,
+			loadWidget: async () => null,
+		},
+	});
+
+	try {
+		const initialButton = document.querySelector(
+			"button[data-role='back-to-top']",
+		);
+		const initialSentinel = document.querySelector(
+			"[data-role='table-top-sentinel']",
+		);
+		assert.ok(
+			initialButton,
+			"Back-to-Top button mounts while lazy continuation is active",
+		);
+		assert.ok(
+			initialSentinel,
+			"Top sentinel mounts while lazy continuation is active",
+		);
+		assert.equal(ioCreations, 1);
+
+		// 1. Finishing the final chunk via _fetchNextChunk() removes the continuation bar
+		//    but MUST preserve the Back-to-Top button and sentinel (FV-BUG-1).
+		responses.set("/categories/c1/rows?cursor=c2", {
+			status: 200,
+			body: '<tr lp-entity data-key="p3"><td>Gamma</td></tr>',
+		});
+		assert.equal(await indexTable._fetchNextChunk(), true);
+		assert.equal(indexTable.hasMore, false);
+		assert.equal(
+			document.querySelector("[data-role='table-continuation']"),
+			null,
+		);
+		assert.equal(
+			document.querySelector("button[data-role='back-to-top']"),
+			initialButton,
+			"Back-to-Top button must survive _fetchNextChunk() completion",
+		);
+		assert.equal(
+			document.querySelector("[data-role='table-top-sentinel']"),
+			initialSentinel,
+		);
+		assert.equal(ioCreations, 1, "must not recreate IntersectionObserver");
+		assert.equal(ioDisconnects, 0, "must not disconnect IntersectionObserver");
+
+		// 2. Repeated setEmptyRowVisibility() on a non-continued table must not thrash Back-to-Top.
+		indexTable.setEmptyRowVisibility();
+		indexTable.setEmptyRowVisibility();
+		assert.equal(
+			document.querySelector("button[data-role='back-to-top']"),
+			initialButton,
+		);
+		assert.equal(
+			ioCreations,
+			1,
+			"non-continued table must not thrash observer",
+		);
+		assert.equal(ioDisconnects, 0);
+
+		// 3. Draining multiple chunks via loadAllRows() also keeps Back-to-Top mounted and working.
+		indexTable._setContinuationRoute("/categories/c1/rows?cursor=c3");
+		responses.set("/categories/c1/rows?cursor=c3", {
+			status: 200,
+			body:
+				'<tr lp-entity data-key="p4"><td>Delta</td></tr>' +
+				'<tr lp-load data-route="/categories/c1/rows?cursor=c4" data-lazy="true" class="hidden"></tr>',
+		});
+		responses.set("/categories/c1/rows?cursor=c4", {
+			status: 200,
+			body: '<tr lp-entity data-key="p5"><td>Epsilon</td></tr>',
+		});
+		assert.equal(await indexTable.loadAllRows(), true);
+		assert.equal(indexTable.hasMore, false);
+		assert.equal(
+			document.querySelector("[data-role='table-continuation']"),
+			null,
+		);
+		const buttonAfterLoadAll = document.querySelector(
+			"button[data-role='back-to-top']",
+		);
+		assert.equal(
+			buttonAfterLoadAll,
+			initialButton,
+			"Back-to-Top button must survive loadAllRows() completion",
+		);
+		ioCallback([
+			{
+				isIntersecting: false,
+				boundingClientRect: { top: -150 },
+			},
+		]);
+		assert.equal(buttonAfterLoadAll.dataset.visible, "true");
+	} finally {
+		indexTable.destroy();
+	}
+
+	assert.equal(ioDisconnects, 1);
+	assert.equal(document.querySelector("button[data-role='back-to-top']"), null);
+	assert.equal(
+		document.querySelector("[data-role='table-top-sentinel']"),
+		null,
+	);
+});
+
 test("test_embedded_table_visibility_cleans_up_on_replace_reset_and_external_bar_destroy", async (t) => {
 	createBrowser(t, {
 		html:
-			'<main><div id="filter-results" data-kind="task"></div>' +
-			'<div id="history-root"><div data-role="table"></div></div>' +
+			'<main><div id="history-root"><div data-role="table"></div></div>' +
 			'<div data-role="history-group">' +
 			'<button type="button" data-role="embedded-table-visibility">Columns</button>' +
 			'<div data-role="visibility-anchor"><div data-widget="TableVisibility"></div></div>' +
@@ -2212,12 +2381,10 @@ test("test_embedded_table_visibility_cleans_up_on_replace_reset_and_external_bar
 			"</table></div></main>",
 	});
 
-	const [{ FilterResults }, { TaskHistory }, { EmbeddedTableVisibility }] =
-		await Promise.all([
-			import("../../src/script/widgets/filterResults.ts"),
-			import("../../src/script/widgets/taskHistory.ts"),
-			import("../../src/script/elements/embeddedTable.ts"),
-		]);
+	const [{ TaskHistory }, { EmbeddedTableVisibility }] = await Promise.all([
+		import("../../src/script/widgets/taskHistory.ts"),
+		import("../../src/script/elements/embeddedTable.ts"),
+	]);
 
 	const makeTableHtml = (id) =>
 		`<table id="${id}" data-kind="task" data-preload='{"columns":[{"field":"name","title":"Name","selected":true},{"field":"notes","title":"Notes","selected":true}]}'>` +
@@ -2225,43 +2392,7 @@ test("test_embedded_table_visibility_cleans_up_on_replace_reset_and_external_bar
 		'<tr data-widget="TableVisibility"></tr></thead>' +
 		'<tbody><tr><td data-column="name">Row</td><td data-column="notes">Note</td></tr></tbody></table>';
 
-	// 1. FilterResults destroys prior visibility on re-reconcile and on reset().
-	const results = new FilterResults({
-		view: { elt: document.querySelector("main") },
-		component: {
-			widgets: { Filters: { filters: document.createElement("div") } },
-		},
-		target: document.getElementById("filter-results"),
-	});
-	results.init();
-	t.after(() => results.destroy());
-
-	await results.updated(response(makeTableHtml("embedded-table")));
-	results.postreconcile();
-	const firstVisibility = results._visibility;
-	assert.ok(firstVisibility, "first filter table initializes visibility");
-	const firstDestroy = t.mock.method(firstVisibility, "destroy");
-
-	await results.updated(response(makeTableHtml("embedded-table")));
-	results.postreconcile();
-	assert.equal(
-		firstDestroy.mock.callCount(),
-		1,
-		"re-initializing FilterResults visibility destroys the previous instance",
-	);
-	const secondVisibility = results._visibility;
-	assert.ok(secondVisibility && secondVisibility !== firstVisibility);
-	const secondDestroy = t.mock.method(secondVisibility, "destroy");
-
-	results.reset();
-	assert.equal(
-		secondDestroy.mock.callCount(),
-		1,
-		"FilterResults.reset() destroys active visibility controller",
-	);
-	assert.equal(results._visibility, null);
-
-	// 2. EmbeddedTableVisibility removes its popover change listener on destroy().
+	// 1. EmbeddedTableVisibility removes its popover change listener on destroy().
 	const externalTable = document.getElementById("external-table");
 	const externalVisibility = new EmbeddedTableVisibility(externalTable);
 	externalVisibility.init();

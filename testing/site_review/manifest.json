@@ -137,7 +137,6 @@
         "home/pages.html",
         "home/tasks.html",
         "home/notes.html",
-        "home/directory.html",
         "home/tools.html",
         "home/automations.html",
         "home/starter.html"
@@ -155,7 +154,7 @@
         "project_review",
         "tasks_states"
       ],
-      "notes": "Includes navbar, notifications popover, starred/directory/projects/categories/pages/tasks/notes/activity sections, quick-create tools, and personal task creation."
+      "notes": "Includes navbar, notifications popover, starred/projects/categories/pages/tasks/notes/activity sections, quick-create tools, and personal task creation."
     },
     {
       "slug": "project",
@@ -171,7 +170,6 @@
       ],
       "templates": [
         "projects/project.html",
-        "projects/info.html",
         "projects/document.html",
         "projects/model_tasks.html",
         "projects/filters.html",
@@ -183,16 +181,14 @@
         "src/script/widgets/projectHeader.ts",
         "src/script/widgets/projectInfo.ts",
         "src/script/widgets/modelTasks.ts",
-        "src/script/widgets/filters.ts",
-        "src/script/widgets/filterBar.ts",
-        "src/script/widgets/filterResults.ts"
+        "src/script/widgets/filterBar.ts"
       ],
       "fixtures": [
         "project_review",
         "model_task_with_form",
         "tasks_states"
       ],
-      "notes": "Covers model tasks card, info/document/filters tabs, mobile tab nav + flipper, task filter states, and delete project/model-task modals."
+      "notes": "Covers model tasks card, document/tasks tabs, mobile tab nav + flipper, FilterBar task filter states, inline project header editing, and delete project/model-task modals."
     },
     {
       "slug": "category-index",
@@ -215,16 +211,14 @@
       "scripts": [
         "src/script/widgets/category.ts",
         "src/script/widgets/categoryHeader.ts",
-        "src/script/widgets/filters.ts",
-        "src/script/widgets/filterBar.ts",
-        "src/script/widgets/filterResults.ts"
+        "src/script/widgets/filterBar.ts"
       ],
       "fixtures": [
         "category_all_fields",
         "page_all_fields_populated",
         "page_all_fields_empty"
       ],
-      "notes": "Covers category header dropdown, data table inline editing, desktop TableSorting/TableVisibility, mobile #mobile-controls, filters + saved filters, CreatePage, CategoryInfo, and delete category/filter modals."
+      "notes": "Covers category header dropdown and inline editing, data table inline editing, desktop TableSorting/TableVisibility, mobile #mobile-controls, FilterBar + saved filters, CreatePage, and delete category/filter modals."
     },
     {
       "slug": "page",

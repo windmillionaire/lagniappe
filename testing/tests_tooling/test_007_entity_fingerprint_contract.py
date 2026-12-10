@@ -87,7 +87,6 @@ def test_edited_form_markers_cover_update_forms_with_focused_routes():
         "projects/model_tasks.html": [
             "url_for('projects.model_info', key=project_key, task_key=task_key)"
         ],
-        "projects/info.html": ["url_for('projects.info', key=project.urlsafe_key)"],
         "pages/tasks.html": [
             "url_for('tasks.get', key=t.urlsafe_key)",
         ],
@@ -100,9 +99,6 @@ def test_edited_form_markers_cover_update_forms_with_focused_routes():
             "url_for('pages.info', key=page.urlsafe_key)",
         ],
         "files/info.html": ["url_for('files.info', key=file.urlsafe_key)"],
-        "categories/tools.html": [
-            "url_for('categories.info', key=category.urlsafe_key)"
-        ],
     }
     actual = {
         path.relative_to(templates).as_posix(): _edited_marker_routes(

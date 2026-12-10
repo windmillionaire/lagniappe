@@ -238,9 +238,7 @@ def save(key: str, **kwargs: Unpack[EntityContext[models.Category | models.Proje
     new_filter = Entities.FILTER.create(entity, compiled)
     Entities.save(new_filter, entity)
 
-    if request.values.get("format") == "bar":
-        return responses.saved_filter_bar_item(new_filter)
-    return responses.new_filter(new_filter)
+    return responses.saved_filter_bar_item(new_filter)
 
 
 @filters.route("<key>/get", methods=["GET"])
@@ -265,9 +263,7 @@ def get(
                 entity_filter.unavailable = True
                 filters.append(entity_filter)
 
-    if request.values.get("format") == "bar":
-        return responses.saved_filters_bar(filters)
-    return responses.saved_filters(entity, filters)
+    return responses.saved_filters_bar(filters)
 
 
 @filters.route("/<key>", methods=["GET"])

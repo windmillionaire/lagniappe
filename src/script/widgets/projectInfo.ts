@@ -7,7 +7,18 @@ import {
 	type MountedFormState,
 } from "./base/formWidget.ts";
 
-class ProjectForm extends FormWidget {
+export class CreateProject extends FormWidget {
+	constructor(attributes: FormWidgetSettings) {
+		super(attributes);
+		this.messages = {
+			submit: "Create Project",
+			submitting: "Creating Project",
+			submitted: "Project Created",
+		};
+		this.target.dataset.mode = "manual";
+		this.target.dataset.role = "generate";
+	}
+
 	_buildNameElement(mount: MountedFormState) {
 		return new InputElement(
 			{
@@ -38,53 +49,6 @@ class ProjectForm extends FormWidget {
 			},
 			mount.target.dataset.description || "",
 		).elt;
-	}
-}
-
-export class ProjectInfo extends ProjectForm {
-	constructor(attributes: FormWidgetSettings) {
-		super(attributes);
-		this.messages = {
-			submit: "Update Project",
-			submitting: "Updating Project",
-			submitted: "Project Updated",
-		};
-	}
-
-	buildHtml(mount: MountedFormState = this._ensureMount()) {
-		return [
-			this._buildNameElement(mount),
-			this._buildDescriptionElement(mount),
-		];
-	}
-
-	extractRemoteFields(target: HTMLElement): Record<string, string[]> {
-		return {
-			name: [target.dataset.name || ""],
-			description: [target.dataset.description || ""],
-		};
-	}
-
-	onAfterMountCommit() {
-		this.setEntityMetadata();
-	}
-
-	postreconcile() {
-		super.postreconcile();
-		this.setEntityMetadata();
-	}
-}
-
-export class CreateProject extends ProjectForm {
-	constructor(attributes: FormWidgetSettings) {
-		super(attributes);
-		this.messages = {
-			submit: "Create Project",
-			submitting: "Creating Project",
-			submitted: "Project Created",
-		};
-		this.target.dataset.mode = "manual";
-		this.target.dataset.role = "generate";
 	}
 
 	buildHtml(mount: MountedFormState = this._ensureMount()) {

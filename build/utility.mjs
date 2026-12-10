@@ -172,7 +172,6 @@ const FEATURE_CHUNK_MODULES = {
 		"widgets/tables/sorting.mjs",
 		"widgets/tables/visibility.mjs",
 	],
-	filters: ["widgets/filters.mjs", "widgets/filterResults.mjs"],
 	"page-tools": [
 		"widgets/documentSettings.mjs",
 		"widgets/pagePhoto.mjs",
@@ -735,7 +734,6 @@ const PRECACHE_CORE_CHUNKS = new Set([
 	"chunks/baseList.js",
 	"chunks/baseTable.js",
 	"chunks/filterBar.js",
-	"chunks/filters.js",
 	"chunks/home-tools.js",
 	"chunks/page-tools.js",
 	"chunks/project-tools.js",

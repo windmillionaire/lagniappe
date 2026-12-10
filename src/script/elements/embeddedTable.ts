@@ -270,7 +270,7 @@ export class EmbeddedTableVisibility {
 			);
 			cell.className = "p-0 border-0";
 			popoverHost = cell.appendChild(document.createElement("div"));
-			popoverHost.className = "table-visibility-popover";
+			popoverHost.className = STYLES.table.visibility.popover;
 			popoverHost.dataset.role = "columns-popover";
 			popoverHost.dataset.visible = "false";
 		} else {

@@ -600,35 +600,6 @@ def page_image(page: models.Page) -> tuple[str, int]:
     return entity_response((template(page), 200), page)
 
 
-# --- Category Responses ---
-
-
-def category_info(category: models.Category) -> tuple[str, int]:
-    template = get_template_attribute("categories/tools.html", "category_info")
-    return entity_response((template(category), 200), category)
-
-
-def category_info_conflict(
-    category: models.Category,
-    *,
-    conflict_kind: str = "offline_fingerprint",
-) -> tuple[Response, int]:
-    template = get_template_attribute("categories/tools.html", "category_info")
-    return entity_response(
-        (
-            jsonify(
-                {
-                    "conflict": True,
-                    "conflict_kind": conflict_kind,
-                    "html": template(category),
-                }
-            ),
-            409,
-        ),
-        category,
-    )
-
-
 # --- Project Responses ---
 
 
@@ -674,11 +645,6 @@ def project_view(project: models.Project) -> tuple[str, int]:
         ),
         200,
     )
-
-
-def project_info(project: models.Project) -> tuple[str, int]:
-    template = get_template_attribute("projects/info.html", "info_form")
-    return entity_response((template(project), 200), project)
 
 
 def new_model_task(model_task: models.ModelTask) -> tuple[str, int]:
@@ -958,7 +924,6 @@ def tool_report(report: models.AIReport) -> tuple[str, int]:
 
 
 # @template home/categories.html::category
-# @template home/directory.html::list
 # @template home/home.html::create
 def home_page(
     home: models.Home,
@@ -1094,11 +1059,6 @@ def home_task_removed(task: models.Task | None = None) -> tuple[Response, int]:
 # --- Filter Responses ---
 
 
-def new_filter(filter: models.Filter) -> tuple[str, int]:
-    template = get_template_attribute("filters.html", "filter_item")
-    return template(filter), 200
-
-
 def _serialize_bar_conditions(
     filter_entity: models.Filter,
 ) -> list[dict[str, object]]:
@@ -1161,17 +1121,6 @@ def saved_filters_bar(
 
 def filter_bar_conditions(filter_entity: models.Filter) -> tuple[Response, int]:
     return jsonify({"conditions": _serialize_bar_conditions(filter_entity)}), 200
-
-
-def saved_filters(
-    entity: models.Project | models.Category, filters: Iterable[models.Filter]
-) -> tuple[str, int]:
-    if isinstance(entity, Entities.PROJECT):
-        template = get_template_attribute("projects/filters.html", "saved_filters")
-        return template(entity, filters), 200
-    else:
-        template = get_template_attribute("categories/tools.html", "saved_filters")
-        return template(entity, filters), 200
 
 
 def filter_condition(

@@ -536,7 +536,7 @@ test("test_all_registered_widgets_extend_widget_base_class", async (t) => {
 	const { Widget } = await import("../../src/script/widgets/base/widget.ts");
 
 	const entries = Object.entries(WIDGETS);
-	assert.ok(entries.length >= 60, "expected full widget registry");
+	assert.ok(entries.length >= 50, "expected full widget registry");
 
 	const nonWidgets = [];
 	for (const [name, load] of entries) {
@@ -600,19 +600,6 @@ test("test_migrated_widgets_reconcile_and_dispose_listeners_via_widget_base", as
 					<p data-role="automation-draft-error" hidden></p>
 				</form>
 			</section>
-			<section id="filters">
-				<form data-widget="Filters" data-key="page-1" data-kind="page">
-					<div data-role="conditions"></div>
-					<div data-role="form-conditions"></div>
-					<div data-role="options"></div>
-					<div data-role="filters"></div>
-					<div data-role="feedback"></div>
-					<div data-role="error"></div>
-					<div data-role="buttons">
-						<button type="button" data-role="run">Run</button>
-					</div>
-				</form>
-			</section>
 		`,
 	});
 
@@ -620,7 +607,6 @@ test("test_migrated_widgets_reconcile_and_dispose_listeners_via_widget_base", as
 	const { CreateAutomation } = await import(
 		"../../src/script/widgets/automations.ts"
 	);
-	const { Filters } = await import("../../src/script/widgets/filters.ts");
 	const { loadHeadlessWidget } = await import(
 		"../../src/script/elements/editor/headless.ts"
 	);
@@ -658,37 +644,7 @@ test("test_migrated_widgets_reconcile_and_dispose_listeners_via_widget_base", as
 		"destroyed CreateAutomation must not handle draft button clicks",
 	);
 
-	// 2. Filters extends Widget, disposes listeners, and destroys _entitySelect on destroy().
-	const filtersForm = document.querySelector("[data-widget='Filters']");
-	const filters = new Filters({
-		target: filtersForm,
-		component: { elt: document.getElementById("filters"), widgets: {} },
-		view: { successfulResponse: () => true, components: {} },
-		key: "page-1",
-		kind: "page",
-		conditions: [],
-		endpoints: {
-			options: "/options",
-			condition: "/condition",
-			save: "/save",
-			test: "/test",
-		},
-	});
-	assert.ok(filters instanceof Widget);
-	await filters.init();
-	assert.ok(filters._entitySelect);
-	filters.destroy();
-	assert.equal(filters._entitySelect, null);
-	filtersForm
-		.querySelector("button[data-role='run']")
-		.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
-	assert.equal(
-		filtersForm.querySelector("[data-role='error']").dataset.visible,
-		"false",
-		"destroyed Filters must not handle run button clicks",
-	);
-
-	// 3. CollaborativeDocument headless replay preserves readonly: true via Widget setter.
+	// 2. CollaborativeDocument headless replay preserves readonly: true via Widget setter.
 	const headlessDoc = await loadHeadlessWidget({
 		sync_id: "page-1:document",
 		remote: { key: "page-1", fingerprint: "fp-1" },

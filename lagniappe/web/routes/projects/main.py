@@ -103,34 +103,11 @@ def export_document(
     return responses.document_export(content, filename, media_type=media_type)
 
 
-@projects.route("/<key>/info/replace", methods=["GET"])
-@permission(Resource.PROJECT, Action.VIEW)
-def info(
-    key: str, **kwargs: Unpack[EntityContext[models.Project]]
-) -> ResponseReturnValue:
-    return responses.project_info(kwargs["entity"])
-
-
 def create_update_data(form: MultiDict[str, str]) -> ProjectData:
     return {
         "name": form.get("name"),
         "description": form.get("description"),
     }
-
-
-@projects.route("<key>/update", methods=["PUT"])
-@permission(Resource.PROJECT, Action.EDIT)
-def update(
-    key: str, **kwargs: Unpack[EntityContext[models.Project]]
-) -> ResponseReturnValue:
-    project = kwargs["entity"]
-
-    update_data = create_update_data(request.form)
-    project.update(update_data)
-
-    Entities.save(project, *project.model_tasks)
-
-    return responses.project_info(project)
 
 
 @projects.route("/<key>/patch", methods=["PATCH"])

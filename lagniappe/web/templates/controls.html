@@ -115,17 +115,6 @@
   </button>
 {% endmacro %}
 
-{% macro run(filter) %}
-  <a class="{{ styles.toggle.container }} no-underline"
-     href="{{ url_for('filters.run', key=filter.urlsafe_key) }}"
-     data-active="false"
-     aria-label="Run saved filter"
-     title="Run saved filter">
-    {{ render_icon("run.active", styles.toggle.icon.active) }}
-    {{ render_icon("run.inactive", styles.toggle.icon.inactive) }}
-  </a>
-{% endmacro %}
-
 {% macro close(target=None, visible=True) %}
   <button class="{{ styles.toggle.container }}"
           lp-control="close"
@@ -150,18 +139,6 @@
           aria-label="Help"
           title="Help">
     {{ render_icon("help") }}
-  </button>
-{% endmacro %}
-
-{% macro filter_list(target="tools:SavedFilters") %}
-  <button class="{{ styles.toggle.container }}"
-          lp-control="filters"
-          lp-show="{{ target }}"
-          data-controls="show"
-          type="button"
-          aria-label="Saved filters"
-          title="Saved filters">
-    {{ render_icon("filter.list") }}
   </button>
 {% endmacro %}
 

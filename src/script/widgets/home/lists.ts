@@ -190,10 +190,6 @@ export class HomePageList extends LoadedHomeList {
 	}
 }
 
-export class DirectoryList extends LoadedHomeList {
-	static unlockToggleWhenPopulated = true;
-}
-
 export class IngressList extends LoadedHomeList {
 	static unlockToggleWhenPopulated = true;
 }

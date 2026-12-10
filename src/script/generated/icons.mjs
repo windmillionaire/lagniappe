@@ -561,10 +561,6 @@ const ICONS = {
     "active": {
       "glyph": "play_arrow",
       "fill": 1
-    },
-    "inactive": {
-      "glyph": "play_arrow",
-      "fill": 0
     }
   },
   "search": {

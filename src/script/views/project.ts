@@ -5,7 +5,7 @@ import type { LoadedWidget } from "../types/widgets";
 import type { FilterBar, SavedConditionData } from "../widgets/filterBar.ts";
 import type { IndexTable } from "../widgets/tables/indexTable.ts";
 import type {
-	TableColumn,
+	TableScrollOverflowController,
 	TableVisibilityState,
 } from "../widgets/tables/visibilityState.ts";
 import type { SubcomponentEvent } from "./base/component.ts";
@@ -14,17 +14,6 @@ import type { ViewRoot } from "./base/shell.ts";
 
 interface StatusBarResponse {
 	conditions?: SavedConditionData[];
-}
-
-function isTableColumn(value: unknown): value is TableColumn {
-	return Boolean(
-		value &&
-			typeof value === "object" &&
-			"field" in value &&
-			typeof value.field === "string" &&
-			(!("title" in value) || typeof value.title === "string") &&
-			(!("selected" in value) || typeof value.selected === "boolean"),
-	);
 }
 
 type LoadedIndexTable = IndexTable & LoadedWidget;
@@ -43,11 +32,7 @@ class Project extends Entity {
 	declare _compactLayoutQuery: MediaQueryList | null;
 	declare _onCompactLayoutChange: (event: MediaQueryListEvent) => void;
 	declare _onProjectClick: (event: MouseEvent) => void;
-	declare _tableScrollObserver: ResizeObserver | null;
-	declare _tableScrollSyncFrame: number | null;
-	declare _tableScrollWrapper: HTMLElement | null;
-	declare _onTableScroll: (() => void) | null;
-	declare _onTableVisibilityToggle: (() => void) | null;
+	declare _tableScrollOverflow: TableScrollOverflowController | null;
 
 	constructor(node: ViewRoot) {
 		super(node);
@@ -56,11 +41,7 @@ class Project extends Entity {
 		this._tasksExpanded = false;
 		this._tasksReadyPromise = null;
 		this.TableVisibilityState = null;
-		this._tableScrollObserver = null;
-		this._tableScrollSyncFrame = null;
-		this._tableScrollWrapper = null;
-		this._onTableScroll = null;
-		this._onTableVisibilityToggle = null;
+		this._tableScrollOverflow = null;
 		this._compactLayoutQuery =
 			typeof window.matchMedia === "function"
 				? window.matchMedia(COMPACT_PROJECT_QUERY)
@@ -290,7 +271,7 @@ class Project extends Entity {
 			const tableComp = this.getComponent(tableEl);
 
 			const [visibilityModule, filterBar, indexTable] = await Promise.all([
-				tableComp && !this.TableVisibilityState
+				tableComp && (!this.TableVisibilityState || !this._tableScrollOverflow)
 					? import("../widgets/tables/visibilityState.ts")
 					: Promise.resolve(null),
 				filterBarComp
@@ -304,87 +285,24 @@ class Project extends Entity {
 			]);
 			if (this._destroyed) return { filterBar: null, indexTable: null };
 
-			if (tableComp && visibilityModule && !this.TableVisibilityState) {
-				const selected = tableComp.preload("selected");
-				const columns = tableComp.preload("columns");
-				this.TableVisibilityState = new visibilityModule.TableVisibilityState({
-					component: tableComp,
-					view: this,
-					selected: Array.isArray(selected)
-						? selected.filter(
-								(field): field is string => typeof field === "string",
-							)
-						: [],
-					columns: Array.isArray(columns) ? columns.filter(isTableColumn) : [],
-				}).init();
-			}
-
-			if (tableComp) {
-				this._initTasksTableScroll(tableComp.elt);
+			if (tableComp && visibilityModule) {
+				if (!this.TableVisibilityState) {
+					this.TableVisibilityState =
+						visibilityModule.TableVisibilityState.fromComponent(
+							tableComp,
+							this,
+						).init();
+				}
+				if (!this._tableScrollOverflow) {
+					this._tableScrollOverflow =
+						visibilityModule.attachTableScrollOverflow(this, tableComp.elt);
+					this._tableScrollOverflow.sync();
+				}
 			}
 
 			return { filterBar, indexTable };
 		})();
 		return this._tasksReadyPromise;
-	}
-
-	_initTasksTableScroll(tableElt: HTMLElement) {
-		const wrapper = tableElt.closest<HTMLElement>("[data-role='table-scroll']");
-		if (!wrapper || this._tableScrollWrapper === wrapper) return;
-		this._tableScrollWrapper = wrapper;
-		this._onTableScroll = () => this._syncTasksTableScrolledX(wrapper);
-		wrapper.addEventListener("scroll", this._onTableScroll, { passive: true });
-		this._onTableVisibilityToggle = () => {
-			this._scheduleTasksTableScrollOverflow(tableElt);
-		};
-		this.elt.addEventListener(
-			"toggle-column-visibility",
-			this._onTableVisibilityToggle,
-		);
-		this.elt.addEventListener(
-			"table-columns-changed",
-			this._onTableVisibilityToggle,
-		);
-		if (typeof ResizeObserver !== "undefined") {
-			this._tableScrollObserver = new ResizeObserver(() => {
-				if (!this._destroyed) this._scheduleTasksTableScrollOverflow(tableElt);
-			});
-			this._tableScrollObserver.observe(wrapper);
-			this._tableScrollObserver.observe(tableElt);
-		}
-		this._syncTasksTableScrollOverflow(tableElt);
-	}
-
-	_scheduleTasksTableScrollOverflow(tableElt: HTMLElement) {
-		if (this._tableScrollSyncFrame != null) return;
-		this._tableScrollSyncFrame = requestAnimationFrame(() => {
-			this._tableScrollSyncFrame = null;
-			if (!this._destroyed) this._syncTasksTableScrollOverflow(tableElt);
-		});
-	}
-
-	_syncTasksTableScrolledX(wrapper: HTMLElement) {
-		const scrolled =
-			wrapper.dataset.overflowX === "true" && wrapper.scrollLeft > 0
-				? "true"
-				: "false";
-		if (wrapper.dataset.scrolledX !== scrolled) {
-			wrapper.dataset.scrolledX = scrolled;
-		}
-	}
-
-	_syncTasksTableScrollOverflow(tableElt: HTMLElement) {
-		const wrapper = tableElt.closest<HTMLElement>("[data-role='table-scroll']");
-		if (!wrapper) return;
-		const next = this.mobile
-			? "false"
-			: tableElt.scrollWidth > wrapper.clientWidth + 1
-				? "true"
-				: "false";
-		if (wrapper.dataset.overflowX !== next) {
-			wrapper.dataset.overflowX = next;
-		}
-		this._syncTasksTableScrolledX(wrapper);
 	}
 
 	async _applyModelTaskFilter(route: string) {
@@ -430,31 +348,8 @@ class Project extends Entity {
 			this._onCompactLayoutChange,
 		);
 		this.elt.removeEventListener("click", this._onProjectClick);
-		if (this._onTableVisibilityToggle) {
-			this.elt.removeEventListener(
-				"toggle-column-visibility",
-				this._onTableVisibilityToggle,
-			);
-			this.elt.removeEventListener(
-				"table-columns-changed",
-				this._onTableVisibilityToggle,
-			);
-			this._onTableVisibilityToggle = null;
-		}
-		if (this._tableScrollWrapper && this._onTableScroll) {
-			this._tableScrollWrapper.removeEventListener(
-				"scroll",
-				this._onTableScroll,
-			);
-		}
-		this._tableScrollWrapper = null;
-		this._onTableScroll = null;
-		this._tableScrollObserver?.disconnect();
-		this._tableScrollObserver = null;
-		if (this._tableScrollSyncFrame != null) {
-			cancelAnimationFrame(this._tableScrollSyncFrame);
-			this._tableScrollSyncFrame = null;
-		}
+		this._tableScrollOverflow?.destroy();
+		this._tableScrollOverflow = null;
 		this.TableVisibilityState?.destroy?.();
 		this.TableVisibilityState = null;
 		super.destroy();

@@ -38,9 +38,9 @@ function buildHomeDom(
 				</button>
 				<ul lp-load data-widget="StarredList" data-visible="false"></ul>
 			</div>
-			<div id="directory" loaded lp-component data-open="false" data-persistent="true">
-				<button type="button" lp-show="directory:DirectoryList" data-toggle="true" aria-expanded="false">Directory</button>
-				<ul data-widget="DirectoryList" data-visible="false"><li>Active Tasks</li></ul>
+			<div id="categories" loaded lp-component data-open="false" data-persistent="true">
+				<button type="button" lp-show="categories:HomeCategoryList" data-toggle="true" aria-expanded="false">Categories</button>
+				<ul data-widget="HomeCategoryList" data-visible="false"><li>Notes</li></ul>
 			</div>
 			<div id="tools" lp-component data-open="false" data-persistent="true">
 				<button type="button" lp-show="tools:ToolReportList" data-toggle="true" aria-expanded="false">Plans &amp; Reports</button>
@@ -319,8 +319,8 @@ test("test_home_persists_user_toggles_including_empty_selection_and_restores_sav
 	const tasksToggle = root.querySelector(
 		"button[lp-show='tasks:HomeTaskList']",
 	);
-	const directoryToggle = root.querySelector(
-		"button[lp-show='directory:DirectoryList']",
+	const categoriesToggle = root.querySelector(
+		"button[lp-show='categories:HomeCategoryList']",
 	);
 	const createPageToggle = root.querySelector(
 		"button[lp-show='pages:CreatePage']",
@@ -334,16 +334,16 @@ test("test_home_persists_user_toggles_including_empty_selection_and_restores_sav
 	assert.equal(pagesToggle.getAttribute("aria-expanded"), "false");
 	assert.equal(storage.has(key), false);
 
-	// Opening Directory persists both Tasks and Directory.
-	await home.renderComponent(directoryToggle);
-	assert.equal(directoryToggle.getAttribute("aria-expanded"), "true");
-	assert.deepEqual(storage.get(key), ["tasks", "directory"]);
+	// Opening Categories persists both Tasks and Categories.
+	await home.renderComponent(categoriesToggle);
+	assert.equal(categoriesToggle.getAttribute("aria-expanded"), "true");
+	assert.deepEqual(storage.get(key), ["tasks", "categories"]);
 
 	// Closing both persists an explicit empty array so defaults will not re-open Tasks.
 	await home.renderComponent(tasksToggle);
-	await home.renderComponent(directoryToggle);
+	await home.renderComponent(categoriesToggle);
 	assert.equal(tasksToggle.getAttribute("aria-expanded"), "false");
-	assert.equal(directoryToggle.getAttribute("aria-expanded"), "false");
+	assert.equal(categoriesToggle.getAttribute("aria-expanded"), "false");
 	assert.deepEqual(storage.get(key), []);
 
 	// Reloading with [] keeps Tasks closed even when tasks exist.
@@ -358,10 +358,10 @@ test("test_home_persists_user_toggles_including_empty_selection_and_restores_sav
 	assert.equal(second.root.querySelector("#tasks").dataset.open, "false");
 	assert.equal(second.root.querySelector("#starred").dataset.open, "false");
 
-	// Reloading with saved ["directory", "tools", "pages"] restores directory and tools,
+	// Reloading with saved ["categories", "tools", "pages"] restores categories and tools,
 	// and skips empty pages without opening CreatePage.
 	const third = await createHomeHarness(t, {
-		initialStorage: { [key]: ["directory", "tools", "pages"] },
+		initialStorage: { [key]: ["categories", "tools", "pages"] },
 		widgetLoaders: {
 			HomeTaskList: async () => ({ itemCount: 2 }),
 			HomePageList: async () => ({ itemCount: 0 }),
@@ -370,13 +370,13 @@ test("test_home_persists_user_toggles_including_empty_selection_and_restores_sav
 	});
 	await third.home.prefetch();
 	assert.equal(
-		third.root.querySelector("#directory [data-widget='DirectoryList']").dataset
-			.visible,
+		third.root.querySelector("#categories [data-widget='HomeCategoryList']")
+			.dataset.visible,
 		"true",
 	);
 	assert.equal(
 		third.root
-			.querySelector("button[lp-show='directory:DirectoryList']")
+			.querySelector("button[lp-show='categories:HomeCategoryList']")
 			.getAttribute("aria-expanded"),
 		"true",
 	);
@@ -402,7 +402,7 @@ test("test_home_persists_user_toggles_including_empty_selection_and_restores_sav
 
 test("test_home_reveals_remembered_panels_in_transitions_as_loads_finish", async (t) => {
 	const projects = deferred();
-	const directoryOpened = deferred();
+	const categoriesOpened = deferred();
 	const opened = (root) =>
 		Array.from(
 			root.querySelectorAll("[lp-show][aria-expanded='true']"),
@@ -411,7 +411,7 @@ test("test_home_reveals_remembered_panels_in_transitions_as_loads_finish", async
 	const reveals = [];
 	const { home, root } = await createHomeHarness(t, {
 		initialStorage: {
-			"home-open-sections:user-hash-1": ["directory", "projects"],
+			"home-open-sections:user-hash-1": ["categories", "projects"],
 		},
 		widgetLoaders: { HomeProjectList: () => projects.promise },
 		withTransition: async (commit) => {
@@ -419,15 +419,15 @@ test("test_home_reveals_remembered_panels_in_transitions_as_loads_finish", async
 			commit();
 			const added = opened(root).filter((section) => !before.includes(section));
 			reveals.push(...added);
-			if (added.includes("directory")) directoryOpened.resolve();
+			if (added.includes("categories")) categoriesOpened.resolve();
 		},
 	});
 	const restoring = home.prefetch();
-	await directoryOpened.promise;
-	assert.deepEqual(opened(root), ["directory"]);
+	await categoriesOpened.promise;
+	assert.deepEqual(opened(root), ["categories"]);
 	projects.resolve({ itemCount: 1 });
 	await restoring;
-	assert.deepEqual(reveals, ["directory", "projects"]);
+	assert.deepEqual(reveals, ["categories", "projects"]);
 });
 
 test("test_home_restore_preserves_inflight_sections_and_yields_to_user_click", async (t) => {
@@ -442,23 +442,23 @@ test("test_home_restore_preserves_inflight_sections_and_yields_to_user_click", a
 	});
 
 	const prefetchPromise = home.prefetch();
-	const directoryToggle = root.querySelector(
-		"button[lp-show='directory:DirectoryList']",
+	const categoriesToggle = root.querySelector(
+		"button[lp-show='categories:HomeCategoryList']",
 	);
 	const projectsToggle = root.querySelector(
 		"button[lp-show='projects:HomeProjectList']",
 	);
 
-	// Toggling Directory while Projects is still restoring keeps Projects in storage.
-	await home.renderComponent(directoryToggle);
-	assert.deepEqual(storage.get(key), ["directory", "projects"]);
+	// Toggling Categories while Projects is still restoring keeps Projects in storage.
+	await home.renderComponent(categoriesToggle);
+	assert.deepEqual(storage.get(key), ["categories", "projects"]);
 
-	// Finishing Projects restores it without clobbering Directory.
+	// Finishing Projects restores it without clobbering Categories.
 	projectsLoad.resolve({ itemCount: 2 });
 	await prefetchPromise;
 	assert.equal(projectsToggle.getAttribute("aria-expanded"), "true");
 	assert.equal(projectsToggle.dataset.loading, undefined);
-	assert.equal(directoryToggle.getAttribute("aria-expanded"), "true");
+	assert.equal(categoriesToggle.getAttribute("aria-expanded"), "true");
 });
 
 test("test_home_click_during_restore_prepare_opens_section_instead_of_closing", async (t) => {

@@ -164,10 +164,9 @@ mounting ghost preview widgets:
   and extract non-schema fields (`extractCurrentNonSchemaFields()` /
   `extractRemoteFields()`, preferring top-level `response.meta` and `generation`)
   plus `projectLocalFields()`.
-- **`data-*`-hydrated forms** (`ProjectInfo`, `CategoryInfo`, `ModelTaskInfo`,
-  `FileInfo`, `DocumentSettings`, `UserSettings`): read `dataset` attributes and
-  `[data-preload]` IDs (`extractPreloadIds()`) directly from the detached
-  replacement element.
+- **`data-*`-hydrated forms** (`ModelTaskInfo`, `FileInfo`, `DocumentSettings`,
+  `UserSettings`): read `dataset` attributes and `[data-preload]` IDs
+  (`extractPreloadIds()`) directly from the detached replacement element.
 - **Native Jinja forms** (`PagePermissions`, `PublicPermissions`,
   `GroupPermissions`): inherit `extractNativeControls()`, reading native inputs,
   selects, and checkboxes from the detached element.

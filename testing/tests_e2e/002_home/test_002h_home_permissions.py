@@ -85,7 +85,7 @@ def test_admin_permissions(get_user):
 
 
 # @template home/home.html::create
-# @template home/directory.html::list
+# @template nav.html::nav_menu
 def test_empty_home_model_lists_settle_to_disabled_zero_state(get_user):
     """An own-page-only user sees Active Tasks and clear empty model-list states."""
     user = get_user(Users.user_no_access)

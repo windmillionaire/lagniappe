@@ -237,12 +237,14 @@ const STYLES = {
     "reset": "absolute top-2 left-2 px-2 py-1 text-base sm:text-sm border rounded shadow-sm bg-white text-slate-800 border-slate-300 hover:bg-delete-solid hover:text-white"
   },
   "table": {
-    "container": "min-w-0 overflow-hidden max-w-full rounded-md border border-kind-default bg-surface",
     "thead": {
       "actionCell": "sticky right-0 z-20 w-px min-w-px max-w-px p-0 align-top overflow-visible",
       "actions": "absolute top-1/2 right-0 z-20 m-0 grid -translate-y-1/2 place-items-center",
       "actionButton": "grid size-7 place-items-center rounded-md bg-surface text-kind-default outline-offset-0 transition-colors duration-100 hover:text-kind-dark hover:outline-2 hover:outline-kind-default focus-visible:text-kind-dark focus-visible:outline-2 focus-visible:outline-kind-default",
       "actionIcon": "embedded-table-action-icon"
+    },
+    "visibility": {
+      "popover": "table-visibility-popover"
     },
     "filters": {
       "bar": "p-3 border-t border-base-light/50 bg-kind-bg",

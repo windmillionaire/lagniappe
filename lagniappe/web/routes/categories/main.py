@@ -20,7 +20,6 @@ from lagniappe.core.tools import filters
 from lagniappe.core.tools.exports import export_category_csv, safe_export_filename
 from lagniappe.core.tools.ai import category as ai_category
 from lagniappe.core.tools.auth.references import SubmittedReferenceResolver
-from lagniappe.core.tools.polling.forms import offline_replay_conflicts
 from lagniappe.core.definitions import (
     AI,
     Action,
@@ -75,53 +74,20 @@ def export_csv(
     return responses.csv_export(exported, filename)
 
 
-@categories.route("/<key>/info/replace", methods=["GET"])
-@permission(Resource.CATEGORY, Action.VIEW)
-def info(
-    key: str, **kwargs: Unpack[EntityContext[models.Category]]
-) -> ResponseReturnValue:
-    return responses.category_info(kwargs["entity"])
-
-
-def _category_data(form: MultiDict[str, str], category: models.Category | None = None) -> CategoryData:
+def _category_data(form: MultiDict[str, str]) -> CategoryData:
     form_key = form.get("form")
-    current_form = category.form if category else None
     selected_form = SubmittedReferenceResolver(authenticated_user(), form_key).one(
         form_key,
         expected=Entities.FORM,
         action=Action.VIEW,
-        existing=current_form,
         predicate=lambda candidate: candidate.form_type == "page",
     )
-    if not form_key and current_form and not current_form.allowed(
-        Action.VIEW, user=current_user
-    ):
-        selected_form = current_form
 
     return {
         "name": form.get("name"),
         "description": form.get("description"),
         "form": selected_form,
     }
-
-
-@categories.route("<key>/update", methods=["PUT"])
-@permission(Resource.CATEGORY, Action.EDIT)
-def update(
-    key: str, **kwargs: Unpack[EntityContext[models.Category]]
-) -> ResponseReturnValue:
-    category = kwargs["entity"]
-
-    if offline_replay_conflicts(category, request.form):
-        return responses.category_info_conflict(category)
-
-    try:
-        category.update(_category_data(request.form, category=category))
-    except exceptions.ValidationError as error:
-        return responses.error(str(error))
-    Entities.save(category)
-
-    return responses.category_info(category)
 
 
 @categories.route("/<key>/patch", methods=["PATCH"])

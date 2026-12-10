@@ -3,10 +3,7 @@ import {
 	positionFixedPopover,
 } from "../../shared/popover.ts";
 
-export interface PopoverOptions extends FixedPopoverOptions {
-	onDismiss?: () => void;
-	restoreFocus?: boolean;
-}
+export type PopoverOptions = FixedPopoverOptions;
 
 /**
  * Keep a top-layer `position: fixed` popover anchored to its trigger within the

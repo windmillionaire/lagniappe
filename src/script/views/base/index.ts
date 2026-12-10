@@ -11,24 +11,16 @@ import { withTransition } from "../../shared/transitions.ts";
 import { parseTargetSpec } from "../../shared/utilities.ts";
 import type { LoadedWidget } from "../../types/widgets";
 import {
-	type TableColumn,
+	attachTableScrollOverflow,
+	syncTableScrolledX,
+	syncTableScrollOverflow,
+	type TableScrollOverflowController,
 	TableVisibilityState,
 } from "../../widgets/tables/visibilityState.ts";
 import Core from "./core.ts";
 import type { ViewRoot } from "./shell.ts";
 
 export const INDEX_LOADING_DELAY_MS = 200;
-
-function isTableColumn(value: unknown): value is TableColumn {
-	return Boolean(
-		value &&
-			typeof value === "object" &&
-			"field" in value &&
-			typeof value.field === "string" &&
-			(!("title" in value) || typeof value.title === "string") &&
-			(!("selected" in value) || typeof value.selected === "boolean"),
-	);
-}
 
 export default class EntityIndex extends Core {
 	declare dropdown: Dropdown | null;
@@ -40,7 +32,7 @@ export default class EntityIndex extends Core {
 	declare _tableLoadingTimer?: ReturnType<typeof setTimeout> | null;
 	declare _tableLoadingTarget?: HTMLTableSectionElement | null;
 	declare _tableLoadingLifecycle: QueryLifecycle;
-	declare _tableScrollSyncFrame?: number | null;
+	declare _tableScrollOverflow: TableScrollOverflowController | null;
 
 	constructor(node: ViewRoot) {
 		super(node);
@@ -51,7 +43,7 @@ export default class EntityIndex extends Core {
 		this._tableLoadingTimer = null;
 		this._tableLoadingTarget = null;
 		this._tableLoadingLifecycle = new QueryLifecycle();
-		this._tableScrollSyncFrame = null;
+		this._tableScrollOverflow = null;
 	}
 
 	async init() {
@@ -65,16 +57,10 @@ export default class EntityIndex extends Core {
 			this.elt.querySelector<HTMLElement>("#mobile-controls");
 		let indexTable: LoadedWidget | null = null;
 
-		const selected = table.preload("selected");
-		const columns = table.preload("columns");
-		this.TableVisibilityState = new TableVisibilityState({
-			component: table,
-			view: this,
-			selected: Array.isArray(selected)
-				? selected.filter((field): field is string => typeof field === "string")
-				: [],
-			columns: Array.isArray(columns) ? columns.filter(isTableColumn) : [],
-		}).init();
+		this.TableVisibilityState = TableVisibilityState.fromComponent(
+			table,
+			this,
+		).init();
 
 		if (this.mobile && tools) {
 			await this._createDropdown();
@@ -148,40 +134,7 @@ export default class EntityIndex extends Core {
 			if (!this._destroyed) this._syncTableScrollOverflow(table.elt);
 		};
 		this._indexDisposables.listen(this.elt, "mobile-resize", onMobileResize);
-		const onTableVisibilityToggle = () => {
-			this._scheduleTableScrollOverflow(table.elt);
-		};
-		this._indexDisposables.listen(
-			this.elt,
-			"toggle-column-visibility",
-			onTableVisibilityToggle,
-		);
-		this._indexDisposables.listen(
-			this.elt,
-			"table-columns-changed",
-			onTableVisibilityToggle,
-		);
-		const wrapper = table.elt.closest<HTMLElement>(
-			"[data-role='table-scroll']",
-		);
-		if (wrapper) {
-			this._indexDisposables.listen(
-				wrapper,
-				"scroll",
-				() => {
-					this._syncTableScrolledX(wrapper);
-				},
-				{ passive: true },
-			);
-		}
-		if (typeof ResizeObserver !== "undefined") {
-			const observer = new ResizeObserver(() => {
-				if (!this._destroyed) this._scheduleTableScrollOverflow(table.elt);
-			});
-			if (wrapper) observer.observe(wrapper);
-			observer.observe(table.elt);
-			this._indexDisposables.add(() => observer.disconnect());
-		}
+		this._ensureTableScrollOverflow(table.elt);
 
 		if (tools) {
 			const thead = table.elt.querySelector("thead");
@@ -539,36 +492,25 @@ export default class EntityIndex extends Core {
 		}
 	}
 
+	_ensureTableScrollOverflow(
+		tableElt: HTMLElement,
+	): TableScrollOverflowController {
+		if (!this._tableScrollOverflow) {
+			this._tableScrollOverflow = attachTableScrollOverflow(this, tableElt);
+		}
+		return this._tableScrollOverflow;
+	}
+
 	_scheduleTableScrollOverflow(tableElt: HTMLElement) {
-		if (this._tableScrollSyncFrame != null) return;
-		this._tableScrollSyncFrame = requestAnimationFrame(() => {
-			this._tableScrollSyncFrame = null;
-			if (!this._destroyed) this._syncTableScrollOverflow(tableElt);
-		});
+		this._ensureTableScrollOverflow(tableElt).schedule();
 	}
 
 	_syncTableScrolledX(wrapper: HTMLElement) {
-		const scrolled =
-			wrapper.dataset.overflowX === "true" && wrapper.scrollLeft > 0
-				? "true"
-				: "false";
-		if (wrapper.dataset.scrolledX !== scrolled) {
-			wrapper.dataset.scrolledX = scrolled;
-		}
+		syncTableScrolledX(wrapper);
 	}
 
 	_syncTableScrollOverflow(tableElt: HTMLElement) {
-		const wrapper = tableElt.closest<HTMLElement>("[data-role='table-scroll']");
-		if (!wrapper) return;
-		const next = this.mobile
-			? "false"
-			: tableElt.scrollWidth > wrapper.clientWidth + 1
-				? "true"
-				: "false";
-		if (wrapper.dataset.overflowX !== next) {
-			wrapper.dataset.overflowX = next;
-		}
-		this._syncTableScrolledX(wrapper);
+		syncTableScrollOverflow(this, tableElt);
 	}
 
 	_scheduleTableLoading(tableElt: HTMLElement) {
@@ -666,10 +608,8 @@ export default class EntityIndex extends Core {
 	destroy() {
 		this.clearTableLoading();
 		this._tableLoadingLifecycle.destroy();
-		if (this._tableScrollSyncFrame != null) {
-			cancelAnimationFrame(this._tableScrollSyncFrame);
-			this._tableScrollSyncFrame = null;
-		}
+		this._tableScrollOverflow?.destroy();
+		this._tableScrollOverflow = null;
 		this._indexDisposables.dispose();
 		super.destroy();
 		this._setMobileControlsDropdownOpen(false);
