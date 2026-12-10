@@ -56,6 +56,11 @@ from lagniappe.core.tools.database import assets as database_assets
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.database import utility as database_utility
 from lagniappe.core.tools import cache
+from lagniappe.core.tools.exports import (
+    export_document_html,
+    export_document_markdown,
+    safe_export_filename,
+)
 from lagniappe.core.tools.polling.projections import (
     channel_paths,
     channel_revision,
@@ -343,10 +348,6 @@ def page_task(
     )
 
 
-def task_settings(task: models.Task) -> tuple[Response, int]:
-    return page_task(task)
-
-
 def task_combine_form(
     task: models.Task, compatible: Sequence[models.Task]
 ) -> tuple[str, int]:
@@ -432,11 +433,6 @@ def expanded_table_cell(field: Table) -> tuple[Response, int]:
     return jsonify(
         {"schema": field, "submission": field.form_value, "kind": field.kind}
     ), 200
-
-
-def new_form_restriction(group: models.UserGroup) -> tuple[str, int]:
-    template = get_template_attribute("forms/restrictions.html", "group_access")
-    return template(group), 200
 
 
 # --- Page Responses ---
@@ -1029,18 +1025,6 @@ def home_section(section: HomeProperty) -> tuple[str, int] | None:
         return get_template_attribute("home/projects.html", "list")(section), 200
 
 
-def home_task_list() -> tuple[str, int]:
-
-    home = Entities.HOME(user=auth.authenticated_user())
-    template = get_template_attribute("home/tasks.html", "list")
-    task_list_html = template(home.section("tasks"))
-
-    task_count = database_get.user_task_count(current_user.page)
-    count_html = get_template_attribute("common.html", "task_count")(task_count)
-
-    return count_html + task_list_html, 200
-
-
 def home_task(task: models.Task) -> tuple[Response, int]:
     template = get_template_attribute("home/tasks.html", "task")
     count = database_get.user_task_count(current_user.page)
@@ -1397,3 +1381,23 @@ def document_export(content: str, filename: str, *, media_type: str) -> Response
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response
+
+
+def exported_document_response(
+    entity: models.Page | models.Project, fmt: str | None
+) -> ResponseReturnValue:
+    normalized = (fmt or "md").strip().lower()
+    if normalized in {"md", "markdown"}:
+        content = export_document_markdown(entity)
+        ext, media_type = "md", "text/markdown"
+    elif normalized == "html":
+        content = export_document_html(entity)
+        ext, media_type = "html", "text/html"
+    else:
+        return bad_request("format must be 'md' or 'html'")
+
+    if content is None:
+        return not_found("Document not found")
+
+    filename = safe_export_filename(entity.name, ext, default="document")
+    return document_export(content, filename, media_type=media_type)

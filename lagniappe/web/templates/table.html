@@ -172,3 +172,21 @@
     {% endfor %}
   </div>
 {% endmacro %}
+
+{% macro table_controls_buttons() %}
+  <button type="button"
+          class="{{ styles.nav.mobileButton }}"
+          data-kind="default"
+          lp-show="table:MobileTableControls"
+          data-toggle="true"
+          aria-label="Table controls"
+          title="Table controls">{{ render_icon("column") }}</button>
+  <button type="button"
+          class="{{ styles.nav.desktopButton }}"
+          data-kind="default"
+          lp-show="table:TableVisibility"
+          data-toggle="true"
+          aria-expanded="false"
+          aria-label="Choose visible columns"
+          title="Choose visible columns">{{ render_icon("column") }}</button>
+{% endmacro %}

@@ -4,7 +4,6 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from flask.typing import ResponseReturnValue
-    from lagniappe.core.entities.note import NoteCreation
 
 import json
 
@@ -25,11 +24,11 @@ from lagniappe.core.tools.polling.projections import (
     render_operation_statuses,
 )
 from lagniappe.core.tools.site import starter_templates
-from lagniappe.core.properties.activity import NOTE_VISIBILITIES
 from lagniappe.web.ai_display import home_ai_context_keys
 from lagniappe.web.auth import authenticated_user, home_permission, logged_in
 from lagniappe.web import responses
 
+from ..pages.notes import create_scoped_note
 from . import home, internal
 
 
@@ -187,37 +186,11 @@ def clear_notifications() -> ResponseReturnValue:
 @internal.route("/activity/notes", methods=["POST"])
 @logged_in
 def create_note() -> ResponseReturnValue:
-    body = (request.form.get("body") or "").strip()
-    photo = request.files.get("note-file")
-    has_photo = bool(photo and getattr(photo, "filename", None))
-    if not body and not has_photo:
-        return responses.error("Add a note before saving.")
-
-    visibility = request.form.get("visibility") or "private"
-    if visibility not in NOTE_VISIBILITIES:
-        return responses.error("Choose who can see this note.")
-    if visibility == "everyone" and not Resource.SITE.allowed(Action.EDIT):
-        abort(403)
-
-    actor = authenticated_user()
-    note_data: NoteCreation = {
-        "parent": actor,
-        "user": actor,
-        "body": body,
-        "photo": photo if has_photo else None,
-        "visibility": visibility,
-        "scope": "home",
-    }
-
-    try:
-        new_note = Entities.NOTE.save_idempotent(
-            note_data,
-            offline_id=request.form.get("offline-id"),
-        )
-    except exceptions.ValidationError as error:
-        return responses.error(str(error))
-
-    return responses.new_note(new_note, surface="home")
+    return create_scoped_note(
+        authenticated_user(),
+        scope="home",
+        require_site_edit_for_everyone=True,
+    )
 
 
 @internal.route("/activity/<key>", methods=["DELETE"])

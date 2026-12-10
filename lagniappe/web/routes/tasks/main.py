@@ -3,7 +3,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
     from flask import Request
     from flask.typing import ResponseReturnValue
     from lagniappe.core.entities import types as models
@@ -20,7 +19,6 @@ from lagniappe.core.definitions import (
     Action,
     Fetch,
     FetchReason,
-    FileConsumerLimitError,
     Resource,
 )
 from lagniappe.core.properties.task_scheduling import ScheduleType
@@ -30,7 +28,6 @@ from lagniappe.core.tools import dates
 from lagniappe.core.properties.schema import SchemaFields
 from lagniappe.core.tools.forms.definitions import history_groups, history_values_for
 from lagniappe.core.tools.database import get as database_get
-from lagniappe.core.tools.database import assets as storage_assets
 from lagniappe.core.tools import collaboration
 from lagniappe.core.tools.auth.references import (
     SubmittedReferenceResolver,
@@ -94,18 +91,6 @@ def get(key: str, **kwargs: Unpack[EntityContext[models.Task]]) -> ResponseRetur
     return responses.page_task(task)
 
 
-@tasks.route("/<key>/settings/replace", methods=["GET"])
-@permission(Resource.TASK, Action.VIEW)
-def settings(
-    key: str, **kwargs: Unpack[EntityContext[models.Task]]
-) -> ResponseReturnValue:
-    task = load_route_entity(
-        kwargs["entity"],
-        request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
-    )
-    return responses.task_settings(task)
-
-
 def _task_view_page(task: models.Task, user: models.User) -> models.Page | None:
     if not task.page:
         return None
@@ -153,10 +138,6 @@ def delete(
         kwargs["entity"],
         request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
     )
-    notify_hashes = {task.page.hash} if task and task.page else set()
-
-    if task and task.linked_pages:
-        notify_hashes.update(p.hash for p in task.linked_pages if p)
 
     Entities.delete(task)
 
@@ -211,9 +192,6 @@ def combine(
     except exceptions.ValidationError as error:
         return responses.error(str(error))
 
-    for removed in result.removed:
-        notify_hashes = {removed.page.hash} if removed.page else set()
-        notify_hashes.update(page.hash for page in removed.linked_pages if page)
     return responses.task_combine_delta(result.main, result.removed, page)
 
 
@@ -221,17 +199,6 @@ def _task_base_data(request: Request) -> TaskData:
     return {
         "name": request.form.get("name"),
         "description": request.form.get("description"),
-    }
-
-
-def _task_form_data(loaded, request):
-    return {"form": loaded.get(request.form.get("form"))}
-
-
-def _task_project_data(loaded, request):
-    return {
-        "model": loaded.get(request.form.get("model")),
-        "project": loaded.get(request.form.get("project")),
     }
 
 
@@ -246,16 +213,8 @@ def _public_task_tracking(task, project_key, model_key):
     )
 
 
-def _task_assignee_data(loaded, request):
-    return {"assigned_to": loaded.get(request.form.get("assigned_to"))}
-
-
-def _task_scheduling_due_date_data(request):
-    return request.form.get("due-date")
-
-
 def _task_create_due_date_data(request):
-    return _task_scheduling_due_date_data(request)
+    return request.form.get("due-date")
 
 
 def _resolve_form_reference(
@@ -492,23 +451,7 @@ def _should_submit_task_form(active, role, task):
     return not (role == "complete-toggle" and task.completed)
 
 
-def _offline_update_notification(task: models.Task) -> models.Notification:
-    notification = Entities.NOTIFICATION.create(
-        {
-            "parent": authenticated_user(),
-            "target": task,
-            "body": "Offline task update synced.",
-        }
-    )
-    Entities.save(notification)
-    return notification
-
-
-def _is_offline_replay(form: Mapping[str, object]) -> bool:
-    return str(form.get("offline", "")).lower() == "true"
-
-
-@tasks.route("<key>/update", methods=["PUT", "GET"])
+@tasks.route("<key>/update", methods=["PUT"])
 @permission(Resource.TASK, Action.EDIT)
 def update(
     key: str, **kwargs: Unpack[EntityContext[models.Task]]
@@ -639,33 +582,15 @@ def update(
             task.page,
         )
 
-    staged_file = None
-    try:
-        staged_file, staged_cleanup = deferred_autofill.staged_upload_for_update(
-            task, authenticated_user(), request.form,
-        )
-        form_review.acknowledge_reviews(task, authenticated_user(), request.form.getlist("reviewed-operation"))
-        if staged_file:
-            Entities.save(staged_file, task)
-        else:
-            task.save()
-    except exceptions.MutationConflict:
-        if staged_file:
-            storage_assets.cleanup_rejected_attempt(staged_file)
-        return deferred_autofill.conflict_response(task)
-    except (exceptions.ValidationError, storage_assets.DirectUploadError, FileConsumerLimitError) as error:
-        if staged_file:
-            storage_assets.cleanup_rejected_attempt(staged_file)
-        return responses.error(str(error))
-
-    deferred_autofill.cleanup_staged_uploads(staged_cleanup)
-    if _is_offline_replay(request.form):
-        _offline_update_notification(task)
-        return responses.entity_response(
-            responses.json_response({"ok": True}),
-            task,
-            task.page,
-        )
+    commit_response = deferred_autofill.commit_form_update(
+        task,
+        authenticated_user(),
+        request.form,
+        offline_message="Offline task update synced.",
+        response_entities=(task, task.page),
+    )
+    if commit_response is not None:
+        return commit_response
 
     return responses.page_task(task)
 
@@ -715,15 +640,6 @@ def create(
     return responses.page_task(task)
 
 
-@tasks.route("<key>/create/direct-upload", methods=["POST"])
-@permission(Resource.PAGE, Action.EDIT)
-def create_direct(key: str, **kwargs: object) -> ResponseReturnValue:
-    upload_data = request.get_json(silent=True) or request.form
-    if upload_data.get("input_name") == "autofill-file":
-        require_ai_access(AI.CREATE)
-    return direct_uploads.direct_upload_response()
-
-
 @tasks.route("<key>/personal", methods=["POST"])
 @permission(Resource.PAGE, Action.EDIT)
 def personal(
@@ -753,12 +669,6 @@ def archived_submission(
     if not task.completed or task.form is not None or task.properties.form.key is None:
         abort(404)
     return responses.form_submission(task, archived=True)
-
-
-@tasks.route("<key>/personal/direct-upload", methods=["POST"])
-@permission(Resource.PAGE, Action.EDIT)
-def personal_direct(key: str, **kwargs: object) -> ResponseReturnValue:
-    return direct_uploads.direct_upload_response()
 
 
 HISTORY_PAGE_SIZE = 10

@@ -28,70 +28,39 @@
   </button>
 {% endmacro %}
 
-{% macro action(label, icon, action_name, kind="default") %}
+{% macro _scoped_action(scope, label, icon, action_name, kind="default", label_role=None) %}
   <button type="button"
           data-menu-item
           data-kind="{{ kind }}"
-          data-task-action="{{ action_name }}"
+          data-{{ scope }}-action="{{ action_name }}"
           class="{{ styles.dropdown.option.action }}">
     {{ render_icon((icon), (styles.dropdown.icon ~ " text-kind-default")) }}
-    <span>{{ label }}</span>
+    <span{% if label_role %} data-role="{{ label_role }}"{% endif %}>{{ label }}</span>
   </button>
+{% endmacro %}
+
+{% macro action(label, icon, action_name, kind="default") %}
+  {{ _scoped_action("task", label, icon, action_name, kind) }}
 {% endmacro %}
 
 {% macro page_action(label, icon, action_name, kind="default", label_role=None) %}
-  <button type="button"
-          data-menu-item
-          data-kind="{{ kind }}"
-          data-page-action="{{ action_name }}"
-          class="{{ styles.dropdown.option.action }}">
-    {{ render_icon((icon), (styles.dropdown.icon ~ " text-kind-default")) }}
-    <span{% if label_role %} data-role="{{ label_role }}"{% endif %}>{{ label }}</span>
-  </button>
+  {{ _scoped_action("page", label, icon, action_name, kind, label_role) }}
 {% endmacro %}
 
 {% macro category_action(label, icon, action_name, kind="default", label_role=None) %}
-  <button type="button"
-          data-menu-item
-          data-kind="{{ kind }}"
-          data-category-action="{{ action_name }}"
-          class="{{ styles.dropdown.option.action }}">
-    {{ render_icon((icon), (styles.dropdown.icon ~ " text-kind-default")) }}
-    <span{% if label_role %} data-role="{{ label_role }}"{% endif %}>{{ label }}</span>
-  </button>
+  {{ _scoped_action("category", label, icon, action_name, kind, label_role) }}
 {% endmacro %}
 
 {% macro project_action(label, icon, action_name, kind="default", label_role=None) %}
-  <button type="button"
-          data-menu-item
-          data-kind="{{ kind }}"
-          data-project-action="{{ action_name }}"
-          class="{{ styles.dropdown.option.action }}">
-    {{ render_icon((icon), (styles.dropdown.icon ~ " text-kind-default")) }}
-    <span{% if label_role %} data-role="{{ label_role }}"{% endif %}>{{ label }}</span>
-  </button>
+  {{ _scoped_action("project", label, icon, action_name, kind, label_role) }}
 {% endmacro %}
 
 {% macro automation_action(label, icon, action_name, kind="default", label_role=None) %}
-  <button type="button"
-          data-menu-item
-          data-kind="{{ kind }}"
-          data-automation-action="{{ action_name }}"
-          class="{{ styles.dropdown.option.action }}">
-    {{ render_icon((icon), (styles.dropdown.icon ~ " text-kind-default")) }}
-    <span{% if label_role %} data-role="{{ label_role }}"{% endif %}>{{ label }}</span>
-  </button>
+  {{ _scoped_action("automation", label, icon, action_name, kind, label_role) }}
 {% endmacro %}
 
 {% macro report_action(label, icon, action_name, kind="default", label_role=None) %}
-  <button type="button"
-          data-menu-item
-          data-kind="{{ kind }}"
-          data-report-action="{{ action_name }}"
-          class="{{ styles.dropdown.option.action }}">
-    {{ render_icon((icon), (styles.dropdown.icon ~ " text-kind-default")) }}
-    <span{% if label_role %} data-role="{{ label_role }}"{% endif %}>{{ label }}</span>
-  </button>
+  {{ _scoped_action("report", label, icon, action_name, kind, label_role) }}
 {% endmacro %}
 
 {% macro star(starred) %}

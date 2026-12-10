@@ -9,6 +9,7 @@ if TYPE_CHECKING:
     from lagniappe.core.tools.deferred_jobs.autofill import AutofillJobOptions
     from collections.abc import Iterable
     from flask import Response
+    from flask.typing import ResponseReturnValue
     from google.cloud.datastore import Key
     from lagniappe.core.entities import types as models
     from lagniappe.core.entities.entity import Entity
@@ -375,6 +376,66 @@ def cleanup_staged_uploads(records: Iterable[Mapping[str, object]]) -> None:
                 exceptions.ValidationError("Staged autofill upload cleanup was incomplete."),
                 context={"operation": "autofill_upload_cleanup"}, level="warning",
             )
+
+
+def is_offline_replay(form: Mapping[str, object]) -> bool:
+    return str(form.get("offline", "")).lower() == "true"
+
+
+def _offline_update_notification(
+    entity: models.Page | models.Task,
+    actor: models.User,
+    body: str,
+) -> models.Notification:
+    notification = Entities.NOTIFICATION.create(
+        {
+            "parent": actor,
+            "target": entity,
+            "body": body,
+        }
+    )
+    Entities.save(notification)
+    return notification
+
+
+def commit_form_update(
+    entity: models.Page | models.Task,
+    actor: models.User,
+    form: MultiDict[str, str],
+    *,
+    offline_message: str,
+    response_entities: Iterable[Entity | None],
+) -> ResponseReturnValue | None:
+    """Commit a Page or Task form update, handling staged uploads and offline replay."""
+    staged_file = None
+    try:
+        staged_file, staged_cleanup = staged_upload_for_update(entity, actor, form)
+        review.acknowledge_reviews(entity, actor, form.getlist("reviewed-operation"))
+        if staged_file:
+            Entities.save(staged_file, entity)
+        else:
+            entity.save()
+    except exceptions.MutationConflict:
+        if staged_file:
+            storage_assets.cleanup_rejected_attempt(staged_file)
+        return conflict_response(entity)
+    except (
+        exceptions.ValidationError,
+        storage_assets.DirectUploadError,
+        FileConsumerLimitError,
+    ) as error:
+        if staged_file:
+            storage_assets.cleanup_rejected_attempt(staged_file)
+        return responses.error(str(error))
+
+    cleanup_staged_uploads(staged_cleanup)
+    if is_offline_replay(form):
+        _offline_update_notification(entity, actor, offline_message)
+        return responses.entity_response(
+            responses.json_response({"ok": True}),
+            *response_entities,
+        )
+    return None
 
 
 def start_deferred_autofill(

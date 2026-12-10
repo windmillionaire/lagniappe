@@ -316,10 +316,6 @@ dropdown:
     classes: mt-1 border-t border-base-light/50 px-3 pt-2.5 pb-1.5 text-sm italic text-base-medium
     intent: non-interactive empty-state status row below an action option inside a dropdown popover
     surfaces: [frontend]
-  history:
-    classes: text-left px-3 py-1.5 rounded-sm hover:bg-base-bg w-full
-    intent: history presentation within dropdown
-    surfaces: [server]
   search:
     result:
       alias: dropdown.option.flow
@@ -1177,11 +1173,7 @@ loading:
   wrapper:
     classes: mt-4 space-y-3
     intent: wrapper presentation within loading
-    surfaces: [server, frontend]
-  pulse:
-    classes: h-4 bg-base-light rounded-full animate-pulse
-    intent: pulse presentation within loading
-    surfaces: [server]
+    surfaces: [frontend]
 
 login:
   heading:

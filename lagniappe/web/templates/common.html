@@ -85,16 +85,6 @@
   </div>
 {% endmacro %}
 
-{% macro loading(hidden=True) %}
-  <div id="loading"
-       class="{{ styles.loading.wrapper }}
-              {% if hidden %}hidden{% endif %}">
-    <div class="{{ styles.loading.pulse }}"></div>
-    <div class="{{ styles.loading.pulse }} [animation-delay:200ms]"></div>
-    <div class="{{ styles.loading.pulse }} [animation-delay:400ms]"></div>
-  </div>
-{% endmacro %}
-
 {% macro generate(kind) %}
   <div data-role="generate" class="flex flex-col gap-6">
     <div class="{{ styles.form.submit.buttons }}">
@@ -122,13 +112,6 @@
                 placeholder="Describe the purpose of this {{ kind }}..."></textarea>
     </label>
     <input data-kind="{{ kind }}" type="checkbox" name="generate" class="hidden">
-  </div>
-{% endmacro %}
-
-{% macro form_history(history) %}
-  <div class="{{ styles.dropdown.history }}">
-    <p class="font-semibold" data-role="date">{{ history.completed|format_date }}</p>
-    <p class="text-sm italic text-user-default">{{ history.completed_by.name }}</p>
   </div>
 {% endmacro %}
 

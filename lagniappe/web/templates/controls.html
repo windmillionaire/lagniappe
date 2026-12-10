@@ -1,29 +1,3 @@
-{% macro form(task) %}
-  <button class="{{ styles.toggle.container }}"
-          lp-control="form"
-          data-controls="show"
-          lp-show="{{ task.hash }}:TaskForm"
-          type="button"
-          data-kind="form"
-          aria-label="Open task form"
-          title="Open task form">
-    {{ render_icon("form") }}
-  </button>
-{% endmacro %}
-
-{% macro task(task=None) %}
-  <button class="{{ styles.toggle.container }}"
-          lp-control="task"
-          data-controls="show"
-          {% if task is not none %}lp-show="{{ task.hash }}:TaskSettings"{% endif %}
-          type="button"
-          data-kind="task"
-          aria-label="Task settings"
-          title="Task settings">
-    {{ render_icon("settings.page") }}
-  </button>
-{% endmacro %}
-
 {% macro task_save(updated) %}
   <button class="{{ styles.builder.save }}"
           data-saved="{{ updated|yesno }}"

@@ -301,27 +301,42 @@ export default class Report extends Entity {
 		if (!existing) container.prepend(banner);
 	}
 
-	async _runReport(event: SubmitEvent) {
+	async _submitReportAction(
+		event: SubmitEvent,
+		{
+			busyKey,
+			formWidget,
+			fallbackError,
+			statusValue,
+			statusMessage,
+			reloadOnError = false,
+		}: {
+			busyKey: "_runningReport" | "_revisingReport";
+			formWidget?: FormController;
+			fallbackError: string;
+			statusValue: "running" | "revising";
+			statusMessage: string;
+			reloadOnError?: boolean;
+		},
+	) {
 		event.preventDefault();
 		event.stopPropagation();
-		if (this._runningReport) return;
+		if (this[busyKey]) return;
 
 		const form = event.currentTarget as HTMLFormElement | null;
 		if (!form) return;
-		this._runningReport = true;
+		this[busyKey] = true;
 		const data = new FormData(form);
 		data.append("operation-id", this.operationId());
-		this.RunReportForm?.submitting();
+		formWidget?.submitting();
 
 		const response = await request.post<ReportExecution>(form.action, data);
-		this._runningReport = false;
+		this[busyKey] = false;
 		if (!response?.ok) {
-			this.RunReportForm?.showError(
-				response?.error || "This report could not be run.",
-			);
-			if (response?.reload) {
-				if (this.RunReportForm?.submitButton) {
-					this.RunReportForm.submitButton.disabled = true;
+			formWidget?.showError(response?.error || fallbackError);
+			if (reloadOnError && response?.reload) {
+				if (formWidget?.submitButton) {
+					formWidget.submitButton.disabled = true;
 				}
 				window.setTimeout(() => window.location.reload(), 1000);
 			}
@@ -332,13 +347,10 @@ export default class Report extends Entity {
 			const notifications = await this.ensureNotifications();
 			notifications?.upsertNotification?.(response.notification);
 		}
-		this.RunReportForm?.success();
+		formWidget?.success();
 		if (response.deferred) {
 			const operationsPromise = this.ensureDeferredOperations();
-			await this._showDeferredReportStatus(
-				"running",
-				"Saving report changes...",
-			);
+			await this._showDeferredReportStatus(statusValue, statusMessage);
 			const operations = await operationsPromise;
 			if (response.operation)
 				operations?.track(response.operation, { node: this.elt });
@@ -347,41 +359,25 @@ export default class Report extends Entity {
 		window.setTimeout(() => window.location.reload(), 250);
 	}
 
-	async _reviseReport(event: SubmitEvent) {
-		event.preventDefault();
-		event.stopPropagation();
-		if (this._revisingReport) return;
+	_runReport(event: SubmitEvent) {
+		return this._submitReportAction(event, {
+			busyKey: "_runningReport",
+			formWidget: this.RunReportForm,
+			fallbackError: "This report could not be run.",
+			statusValue: "running",
+			statusMessage: "Saving report changes...",
+			reloadOnError: true,
+		});
+	}
 
-		const form = event.currentTarget as HTMLFormElement | null;
-		if (!form) return;
-		this._revisingReport = true;
-		const data = new FormData(form);
-		data.append("operation-id", this.operationId());
-		this.ReviseReportForm?.submitting();
-
-		const response = await request.post<ReportExecution>(form.action, data);
-		this._revisingReport = false;
-		if (!response?.ok) {
-			this.ReviseReportForm?.showError(
-				response?.error || "This report could not be revised.",
-			);
-			return;
-		}
-
-		if (response.notification) {
-			const notifications = await this.ensureNotifications();
-			notifications?.upsertNotification?.(response.notification);
-		}
-		this.ReviseReportForm?.success();
-		if (response.deferred) {
-			const operationsPromise = this.ensureDeferredOperations();
-			await this._showDeferredReportStatus("revising", "Revising report...");
-			const operations = await operationsPromise;
-			if (response.operation)
-				operations?.track(response.operation, { node: this.elt });
-			return;
-		}
-		window.setTimeout(() => window.location.reload(), 250);
+	_reviseReport(event: SubmitEvent) {
+		return this._submitReportAction(event, {
+			busyKey: "_revisingReport",
+			formWidget: this.ReviseReportForm,
+			fallbackError: "This report could not be revised.",
+			statusValue: "revising",
+			statusMessage: "Revising report...",
+		});
 	}
 
 	async _showDeferredReportStatus(

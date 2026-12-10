@@ -15,7 +15,7 @@
 
 > [!IMPORTANT]
 > **Deployed-Site-Only Checks:**
-> - [ ] Deferred AI page `Autofill` creation (`CreatePage` `role="autofill-submit"` at `pages/main.py:L526-555`, `categories/tools.html:L110`) and direct GCS upload (`pages/<key>/create/direct-upload`) require Task Queue / live AI provider / GCS bucket in production.
+> - [ ] Deferred AI page `Autofill` creation (`CreatePage` `role="autofill-submit"` at `pages/main.py:L526-555`, `categories/tools.html:L110`) requires Task Queue / live AI provider in production.
 
 > [!NOTE]
 > **Subtle Edge Cases & Easy-to-Miss Surfaces:**

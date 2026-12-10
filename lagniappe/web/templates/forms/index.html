@@ -1,6 +1,6 @@
 {% extends "layouts/base.html" %}
 {% set view_entry = "index" %}
-{% from 'table.html' import table, mobile_toggles %}
+{% from 'table.html' import table, mobile_toggles, table_controls_buttons %}
 {% from 'forms/tools.html' import create_form %}
 {% import 'controls.html' as controls %}
 
@@ -8,25 +8,7 @@
   <nav class="{{ styles.layout.view.title }} {{ styles.index.header.iconContext }}" data-nav="view">
     <span data-role="title">Form Index</span>
     <div data-role="actions">
-      <button type="button"
-              class="{{ styles.nav.mobileButton }}"
-              data-kind="default"
-              lp-show="table:MobileTableControls"
-              data-toggle="true"
-              aria-label="Table controls"
-              title="Table controls">
-        {{ render_icon("column") }}
-      </button>
-      <button type="button"
-              class="{{ styles.nav.desktopButton }}"
-              data-kind="default"
-              lp-show="table:TableVisibility"
-              data-toggle="true"
-              aria-expanded="false"
-              aria-label="Choose visible columns"
-              title="Choose visible columns">
-        {{ render_icon("column") }}
-      </button>
+      {{ table_controls_buttons() }}
       {% if Resource.FORMS.allowed(Action.CREATE) %}
         <button type="button"
                 class="{{ styles.nav.button }}"

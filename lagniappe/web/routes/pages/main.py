@@ -21,18 +21,9 @@ from lagniappe.core.exceptions import ValidationError
 from lagniappe.core.properties.base_property import Property
 from lagniappe.core.entities import Entities
 from lagniappe.core.definitions.asset import ImageAsset
-from lagniappe.core.definitions import (
-    AI,
-    FileConsumerLimitError,
-)
+from lagniappe.core.definitions import AI
 from lagniappe.core.tools.database import get as database_get
-from lagniappe.core.tools.database import assets as storage_assets
 from lagniappe.core.tools.database import site as site_database
-from lagniappe.core.tools.exports import (
-    export_document_html,
-    export_document_markdown,
-    safe_export_filename,
-)
 from lagniappe.core.tools.deferred_jobs.locks import (
     AUTOFILL_FORM_LOCK_SCOPE,
     DOCUMENT_AI_LOCK_SCOPE,
@@ -154,22 +145,9 @@ def view(key: str, **kwargs: Unpack[EntityContext[models.Page]]) -> ResponseRetu
 def export_document(
     key: str, **kwargs: Unpack[EntityContext[models.Page]]
 ) -> ResponseReturnValue:
-    page = kwargs["entity"]
-    fmt = (request.args.get("format") or "md").strip().lower()
-    if fmt in {"md", "markdown"}:
-        content = export_document_markdown(page)
-        ext, media_type = "md", "text/markdown"
-    elif fmt == "html":
-        content = export_document_html(page)
-        ext, media_type = "html", "text/html"
-    else:
-        return responses.bad_request("format must be 'md' or 'html'")
-
-    if content is None:
-        return responses.not_found("Document not found")
-
-    filename = safe_export_filename(page.name, ext, default="document")
-    return responses.document_export(content, filename, media_type=media_type)
+    return responses.exported_document_response(
+        kwargs["entity"], request.args.get("format")
+    )
 
 
 @pages.route("<key>/info/replace", methods=["GET"])
@@ -362,22 +340,6 @@ def _apply_user_settings_update(page, page_data, user=None):
     page.update_user(page_data, user=user)
 
 
-def _offline_update_notification(page):
-    notification = Entities.NOTIFICATION.create(
-        {
-            "parent": authenticated_user(),
-            "target": page,
-            "body": "Offline page update synced.",
-        }
-    )
-    Entities.save(notification)
-    return notification
-
-
-def _is_offline_replay(form):
-    return str(form.get("offline", "")).lower() == "true"
-
-
 @pages.route("<key>/update", methods=["PUT", "GET"])
 @permission(Resource.PAGE, Action.VIEW, fingerprint=deferred_autofill.form_fingerprint)
 def update(
@@ -497,31 +459,15 @@ def update(
         except exceptions.ValidationError as error:
             return responses.error(str(error))
 
-    staged_file = None
-    try:
-        staged_file, staged_cleanup = deferred_autofill.staged_upload_for_update(
-            page, authenticated_user(), request.form,
-        )
-        form_review.acknowledge_reviews(page, authenticated_user(), request.form.getlist("reviewed-operation"))
-        if staged_file:
-            Entities.save(staged_file, page)
-        else:
-            page.save()
-    except exceptions.MutationConflict:
-        if staged_file:
-            storage_assets.cleanup_rejected_attempt(staged_file)
-        return deferred_autofill.conflict_response(page)
-    except (exceptions.ValidationError, storage_assets.DirectUploadError, FileConsumerLimitError) as error:
-        if staged_file:
-            storage_assets.cleanup_rejected_attempt(staged_file)
-        return responses.error(str(error))
-    deferred_autofill.cleanup_staged_uploads(staged_cleanup)
-    if _is_offline_replay(request.form):
-        _offline_update_notification(page)
-        return responses.entity_response(
-            responses.json_response({"ok": True}),
-            page,
-        )
+    commit_response = deferred_autofill.commit_form_update(
+        page,
+        authenticated_user(),
+        request.form,
+        offline_message="Offline page update synced.",
+        response_entities=(page,),
+    )
+    if commit_response is not None:
+        return commit_response
 
     image = page.get_asset("image")
     new_image = image.path if image else None
@@ -643,15 +589,6 @@ def create(
     )
 
 
-@pages.route("<key>/create/direct-upload", methods=["POST"])
-@permission(Resource.CATEGORY, Action.EDIT)
-def create_direct(key: str, **kwargs: object) -> ResponseReturnValue:
-    upload_data = request.get_json(silent=True) or request.form
-    if upload_data.get("input_name") == "autofill-file":
-        require_ai_access(AI.CREATE)
-    return direct_uploads.direct_upload_response()
-
-
 @pages.route("create", methods=["POST"])
 @logged_in
 def create_from_home() -> ResponseReturnValue:
@@ -708,11 +645,9 @@ def delete(
     categories = list(page.categories)
     editable_categories = [c for c in categories if c.allowed(Action.EDIT)]
     retained_categories = [c for c in categories if c not in editable_categories]
-    notify_hashes = set()
 
     for category in editable_categories:
         page.properties.categories.remove(category)
-        notify_hashes.add(category.hash)
 
     if not retained_categories:
         Entities.delete(page)

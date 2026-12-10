@@ -8,7 +8,7 @@ if TYPE_CHECKING:
     from lagniappe.web.auth import EntityContext
     from typing import Unpack
 
-from flask import abort, make_response, request, session, url_for
+from flask import abort, request, session, url_for
 from flask_login import current_user
 
 from lagniappe import CONFIG
@@ -108,12 +108,7 @@ def ingress_template(**kwargs: object) -> ResponseReturnValue:
     else:
         return responses.error("Specify a form or category to download a template.")
 
-    response = make_response(csv_body)
-    response.headers["Content-Type"] = "text/csv; charset=utf-8"
-    response.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
-    response.headers["Cache-Control"] = "no-store"
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    return response
+    return responses.document_export(csv_body, filename, media_type="text/csv")
 
 
 @files.route("/ingress/<key>/stage", methods=["PUT", "GET"])

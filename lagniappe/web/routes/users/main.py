@@ -128,21 +128,3 @@ def delete(
         Entities.delete(page)
 
     return responses.ok()
-
-
-@users.route("<key>/add-groups", methods=["PUT"])
-@permission(Resource.USER, Action.PERMISSIONS)
-def add_groups(
-    key: str, **kwargs: Unpack[EntityContext[models.Page]]
-) -> ResponseReturnValue:
-    page = kwargs["entity"]
-
-    groups = [Entities.USER_GROUP(g) for g in request.form.getlist("group") if g]
-    user = page.user
-    if user is None:
-        return responses.not_found("User not found")
-    user.groups = groups
-    user.properties.permissions.create()
-    user.save()
-
-    return responses.ok()

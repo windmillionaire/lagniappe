@@ -6,7 +6,7 @@ if TYPE_CHECKING:
     from flask import Request
     from flask.typing import ResponseReturnValue
 
-from flask import jsonify, make_response, request, session
+from flask import g, jsonify, make_response, request, session
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token
 
@@ -62,12 +62,19 @@ def authenticate_task(request: Request) -> dict[str, object] | None:
         return None
 
 
-@process.route("/jobs", methods=["POST"])
-def deferred_job_process() -> ResponseReturnValue:
-    """Run one durable job; Cloud Tasks carries only its Datastore key."""
+@process.before_request
+def _authenticate_process_request() -> ResponseReturnValue | None:
     payload = authenticate_task(request)
     if payload is None:
         return make_response("Unauthorized", 401)
+    g.process_payload = payload
+    return None
+
+
+@process.route("/jobs", methods=["POST"])
+def deferred_job_process() -> ResponseReturnValue:
+    """Run one durable job; Cloud Tasks carries only its Datastore key."""
+    payload: dict[str, object] = g.process_payload
     job_key = payload.get("job_key")
     if set(payload) != {"job_key"} or not isinstance(job_key, str) or not job_key:
         return jsonify({"success": False, "error": "Invalid job payload."}), 400
@@ -89,9 +96,7 @@ def deferred_job_process() -> ResponseReturnValue:
 @process.route("/jobs/feedback", methods=["POST"])
 def deferred_job_feedback() -> ResponseReturnValue:
     """Publish a user-facing update if a deferred job is still active."""
-    payload = authenticate_task(request)
-    if payload is None:
-        return make_response("Unauthorized", 401)
+    payload: dict[str, object] = g.process_payload
     job_key = payload.get("job_key")
     if set(payload) != {"job_key"} or not isinstance(job_key, str) or not job_key:
         return jsonify({"success": False, "error": "Invalid job payload."}), 400
@@ -106,9 +111,7 @@ def deferred_job_feedback() -> ResponseReturnValue:
 @process.route("/jobs/reconcile", methods=["POST"])
 def deferred_job_reconcile() -> ResponseReturnValue:
     """Recover stranded deferred work from durable dispatch metadata."""
-    payload = authenticate_task(request)
-    if payload is None:
-        return make_response("Unauthorized", 401)
+    payload: dict[str, object] = g.process_payload
     if payload != {"reconcile": True}:
         return jsonify({"success": False, "error": "Invalid reconcile payload."}), 400
     return jsonify({"success": True, **DeferredJobs.reconcile()}), 200
@@ -117,9 +120,7 @@ def deferred_job_reconcile() -> ResponseReturnValue:
 @process.route("/notification-email", methods=["POST"])
 def notification_email_delivery() -> ResponseReturnValue:
     """Deliver one opaque event-driven notification email task."""
-    payload = authenticate_task(request)
-    if payload is None:
-        return make_response("Unauthorized", 401)
+    payload: dict[str, object] = g.process_payload
     delivery_key = payload.get("delivery_key")
     if set(payload) != {"delivery_key"} or not isinstance(delivery_key, str) or not delivery_key:
         return jsonify({"success": False, "error": "Invalid email payload."}), 400
@@ -141,9 +142,7 @@ def notification_email_delivery() -> ResponseReturnValue:
 
 @process.route("/uncomplete-task", methods=["POST"])
 def uncomplete_task() -> ResponseReturnValue:
-    payload = authenticate_task(request)
-    if payload is None:
-        return make_response("Unauthorized", 401)
+    payload: dict[str, object] = g.process_payload
     allowed = {"key", "token"} if payload.get("token") else {"key", "next_due_date"}
     task_key = payload.get("key")
     if not isinstance(task_key, str) or not task_key or not set(payload).issubset(allowed):
@@ -203,9 +202,7 @@ def uncomplete_task() -> ResponseReturnValue:
 
 @process.route("/update-cache", methods=["POST"])
 def update_cache() -> ResponseReturnValue:
-    payload = authenticate_task(request)
-    if payload is None:
-        return make_response("Unauthorized", 401)
+    payload: dict[str, object] = g.process_payload
     if set(payload) != {"cache_key", "entity_key", "user_key"} or not all(
         payload.get(key) for key in ("cache_key", "entity_key", "user_key")
     ):
@@ -246,9 +243,7 @@ def update_cache() -> ResponseReturnValue:
 
 @process.route("/ingress", methods=["POST"])
 def ingress() -> ResponseReturnValue:
-    payload = authenticate_task(request)
-    if payload is None:
-        return make_response("Unauthorized", 401)
+    payload: dict[str, object] = g.process_payload
     if not set(payload).issubset({"key", "timezone", "user_key"}) or not all(
         payload.get(key) for key in ("key", "user_key")
     ):
@@ -317,9 +312,7 @@ def ingress() -> ResponseReturnValue:
 @process.route("/reconcile-restrictions", methods=["POST"])
 def reconcile_restrictions() -> ResponseReturnValue:
     from lagniappe.core.tools.cache.restrictions import reconcile_batch, enqueue
-    payload = authenticate_task(request)
-    if payload is None:
-        return make_response("Unauthorized", 401)
+    payload: dict[str, object] = g.process_payload
     source_key = payload.get("source_key")
     cursor = payload.get("cursor")
     offset = payload.get("offset", 0)
@@ -352,9 +345,7 @@ def automation_run() -> ResponseReturnValue:
     """Handle one self-chaining Cloud Task scheduled wakeup for an Automation."""
     from lagniappe.core.tools.automations.runner import handle_scheduled_wakeup
 
-    payload = authenticate_task(request)
-    if payload is None:
-        return make_response("Unauthorized", 401)
+    payload: dict[str, object] = g.process_payload
     automation_key = payload.get("automation_key")
     generation = payload.get("generation")
     is_hop = bool(payload.get("is_hop", False))

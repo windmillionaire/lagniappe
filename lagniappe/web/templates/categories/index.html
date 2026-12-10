@@ -3,7 +3,7 @@
 {% import 'controls.html' as controls %}
 {% import 'menus.html' as menus %}
 {% from 'filters.html' import filter_bar %}
-{% from 'table.html' import table, mobile_toggles %}
+{% from 'table.html' import table, mobile_toggles, table_controls_buttons %}
 {% import 'categories/tools.html' as tools %}
 
 {% macro view_header(category, can_edit, can_view_forms) %}
@@ -42,21 +42,7 @@
       </span>
     </div>
     <div data-role="actions">
-      <button type="button"
-              class="{{ styles.nav.mobileButton }}"
-              data-kind="default"
-              lp-show="table:MobileTableControls"
-              data-toggle="true"
-              aria-label="Table controls"
-              title="Table controls">{{ render_icon("column") }}</button>
-      <button type="button"
-              class="{{ styles.nav.desktopButton }}"
-              data-kind="default"
-              lp-show="table:TableVisibility"
-              data-toggle="true"
-              aria-expanded="false"
-              aria-label="Choose visible columns"
-              title="Choose visible columns">{{ render_icon("column") }}</button>
+      {{ table_controls_buttons() }}
       {% if can_edit %}
         <button type="button"
                 class="{{ styles.nav.button }}"

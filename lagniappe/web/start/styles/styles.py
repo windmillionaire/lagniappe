@@ -91,7 +91,6 @@ STYLES = {
 		"panel": "lp-popover-panel p-1 scrollbar-thin scrollbar-thumb-base-light scrollbar-track-transparent max-h-96 min-w-64 overflow-y-auto rounded-md bg-surface shadow-lg outline outline-base-light/50",
 		"empty": "px-3 py-2 text-sm italic text-base-medium",
 		"emptyWithAction": "mt-1 border-t border-base-light/50 px-3 pt-2.5 pb-1.5 text-sm italic text-base-medium",
-		"history": "text-left px-3 py-1.5 rounded-sm hover:bg-base-bg w-full",
 		"search": {
 			"result": "dropdown-option dropdown-option-flow cursor-default",
 			"link": "dropdown-option dropdown-option-flow cursor-pointer",
@@ -354,8 +353,7 @@ STYLES = {
 		}
 	},
 	"loading": {
-		"wrapper": "mt-4 space-y-3",
-		"pulse": "h-4 bg-base-light rounded-full animate-pulse"
+		"wrapper": "mt-4 space-y-3"
 	},
 	"login": {
 		"heading": "text-center mb-6 text-2xl font-semibold text-base-dark",
