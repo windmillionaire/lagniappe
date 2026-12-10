@@ -528,3 +528,86 @@ test("test_nav_menu_popovertarget_toggles_and_syncs_aria_expanded", async (t) =>
 	assert.equal(panel.style.left, "");
 	assert.equal(panel.style.top, "");
 });
+
+test("test_modal_shell_builder_and_offline_modal_close_button_delegation", async (t) => {
+	createBrowser(t, {
+		html: '<main><button id="offline-trigger" type="button">Offline</button></main>',
+	});
+
+	const { createModalDialog } = await import(
+		"../../src/script/shared/modalShell.ts"
+	);
+	const { OfflineModal } = await esmock.strict(
+		"../../src/script/shared/modal.ts",
+		{
+			"../../src/script/shared/transitions.ts": {
+				withTransition: async (callback) => {
+					callback();
+					return true;
+				},
+			},
+		},
+	);
+
+	// 1. ariaLabel suppresses default titleId/aria-labelledby and preserves section/header tags.
+	const labelled = createModalDialog({
+		title: "Form changes",
+		ariaLabel: "Form changes",
+		widthClass: "w-[min(48rem,calc(100vw-2rem))]",
+		kind: "page",
+		contentTag: "section",
+		headerTag: "header",
+		bodyClass: "space-y-4 p-4 sm:p-6",
+	});
+	assert.equal(labelled.modal.getAttribute("aria-label"), "Form changes");
+	assert.equal(labelled.modal.getAttribute("aria-labelledby"), null);
+	assert.equal(labelled.modal.dataset.kind, "page");
+	assert.equal(labelled.titleEl.id, "");
+	assert.equal(labelled.content.tagName, "SECTION");
+	assert.equal(labelled.header.tagName, "HEADER");
+	assert.equal(
+		labelled.content.classList.contains("w-[min(48rem,calc(100vw-2rem))]"),
+		true,
+	);
+	assert.equal(labelled.body.className, "space-y-4 p-4 sm:p-6");
+
+	// 2. omitBody + contentHtml keeps <form> directly under #modal-content with custom titleId/titleClass/role.
+	const bodyless = createModalDialog({
+		title: "New message",
+		titleId: "message-composer-title",
+		titleClass: "text-xl font-bold text-base-dark",
+		widthClass: "w-[min(32rem,calc(100vw-2rem))]",
+		kind: "user",
+		role: "message-composer",
+		omitBody: true,
+		contentHtml: '<form data-role="message-compose-form"></form>',
+	});
+	assert.equal(bodyless.body, null);
+	assert.equal(bodyless.modal.dataset.role, "message-composer");
+	assert.equal(
+		bodyless.modal.getAttribute("aria-labelledby"),
+		"message-composer-title",
+	);
+	assert.equal(bodyless.titleEl?.id, "message-composer-title");
+	assert.equal(bodyless.titleEl?.classList.contains("text-xl"), true);
+	assert.equal(
+		bodyless.content?.querySelector(":scope > form")?.dataset.role,
+		"message-compose-form",
+	);
+
+	// 3. OfflineModal relies on Modal._click delegation for [lp-control='close'] (no inline onclick).
+	const trigger = document.querySelector("#offline-trigger");
+	trigger.focus();
+	const offline = new OfflineModal({}, trigger);
+	await offline.attach();
+	const dialog = document.querySelector("dialog#modal");
+	assert.ok(dialog);
+	const closeBtn = dialog.querySelector("button[lp-control='close']");
+	assert.ok(closeBtn);
+	assert.equal(closeBtn.onclick, null);
+	closeBtn.click();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.equal(dialog.open, false);
+	assert.equal(dialog.isConnected, false);
+	assert.equal(document.activeElement, trigger);
+});

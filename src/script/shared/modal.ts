@@ -1,6 +1,6 @@
-import { STYLES } from "../generated/styles.mjs";
 import { ENDPOINTS } from "./endpoints.ts";
 import { captureError } from "./errors.ts";
+import { createModalDialog } from "./modalShell.ts";
 import { request } from "./request.ts";
 import { withTransition } from "./transitions.ts";
 
@@ -617,33 +617,11 @@ export class OfflineModal extends Modal {
 		if (this._destroyed || this.view?._destroyed || this.modal) {
 			return this.modal;
 		}
-		const modal = document.createElement("dialog");
-		modal.id = "modal";
-		modal.setAttribute("closedby", "any");
-		modal.setAttribute("aria-labelledby", "modal-title");
-		modal.className = STYLES.modal.wrapper;
-
-		const content = modal.appendChild(document.createElement("div"));
-		content.className = `${STYLES.modal.content} w-[min(36rem,calc(100vw-2rem))]`;
-		content.id = "modal-content";
-
-		const header = content.appendChild(document.createElement("div"));
-		header.className = STYLES.modal.header;
-		const headerText = header.appendChild(document.createElement("h2"));
-		headerText.id = "modal-title";
-		headerText.textContent = "Offline";
-		headerText.className = "text-lg font-bold text-base-dark";
-		const close = header.appendChild(document.createElement("button"));
-		close.type = "button";
-		close.setAttribute("lp-control", "close");
-		close.textContent = "Close";
-		close.className = `${STYLES.button.close}`;
-		close.onclick = () => {
-			void this.remove();
-		};
-
-		const body = content.appendChild(document.createElement("div"));
-		body.className = "p-6 text-base-medium";
+		const { modal, body } = createModalDialog({
+			title: "Offline",
+			widthClass: "w-[min(36rem,calc(100vw-2rem))]",
+			bodyClass: "p-6 text-base-medium",
+		});
 		const bodyText = body.appendChild(document.createElement("p"));
 		bodyText.textContent =
 			"You are offline (or the server is starting up). Cached pages remain available, and edits to " +

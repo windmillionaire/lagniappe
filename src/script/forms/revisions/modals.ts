@@ -1,6 +1,7 @@
 import { buttons } from "../../elements/buttons.ts";
 import { STYLES } from "../../generated/styles.mjs";
 import { Modal } from "../../shared/modal.ts";
+import { createModalDialog } from "../../shared/modalShell.ts";
 import { request } from "../../shared/request.ts";
 import { areEqual } from "../../shared/utilities.ts";
 import type { RequestResult } from "../../types/api.d.ts";
@@ -597,39 +598,22 @@ export class FormRevisionModal extends Modal {
 			if (defaultSource) this.selections.set(field.id, defaultSource);
 		}
 
-		const modal = document.createElement("dialog");
-		modal.id = "modal";
-		modal.setAttribute("closedby", "any");
-		modal.setAttribute("aria-labelledby", "modal-title");
-		modal.className = STYLES.modal.wrapper;
-		modal.dataset.kind =
-			this.widget.kind ||
-			this.widget.component?.kind ||
-			this.reconciler.view.kind ||
-			"default";
-		const content = modal.appendChild(document.createElement("div"));
-		content.id = "modal-content";
-		content.className = `${STYLES.modal.content} w-[min(48rem,calc(100vw-2rem))]`;
-
-		const header = content.appendChild(document.createElement("header"));
-		header.className = STYLES.modal.header;
-		const title = header.appendChild(document.createElement("h2"));
-		title.id = "modal-title";
-		title.className = "text-lg font-bold text-base-dark";
-		title.textContent =
-			this.blockedAction === "autofill"
-				? "Review changes before autofill"
-				: noNewAutofillValues
-					? "Autofill is complete"
-					: "Choose form values";
-		const close = header.appendChild(document.createElement("button"));
-		close.type = "button";
-		close.setAttribute("lp-control", "close");
-		close.className = STYLES.button.close;
-		close.textContent = "Close";
-
-		const body = content.appendChild(document.createElement("div"));
-		body.className = "space-y-4 p-4 sm:p-6";
+		const { modal, body } = createModalDialog({
+			title:
+				this.blockedAction === "autofill"
+					? "Review changes before autofill"
+					: noNewAutofillValues
+						? "Autofill is complete"
+						: "Choose form values",
+			widthClass: "w-[min(48rem,calc(100vw-2rem))]",
+			kind:
+				this.widget.kind ||
+				this.widget.component?.kind ||
+				this.reconciler.view.kind ||
+				"default",
+			headerTag: "header",
+			bodyClass: "space-y-4 p-4 sm:p-6",
+		});
 		const intro = body.appendChild(document.createElement("p"));
 		intro.className = "text-sm text-base-medium";
 		intro.textContent =
@@ -842,34 +826,17 @@ export class WholeFormRevisionModal extends Modal {
 	}
 
 	async init() {
-		const modal = document.createElement("dialog");
-		modal.id = "modal";
-		modal.setAttribute("closedby", "any");
-		modal.setAttribute("aria-labelledby", "modal-title");
-		modal.className = STYLES.modal.wrapper;
-		modal.dataset.kind =
-			this.widget.kind ||
-			this.widget.component?.kind ||
-			this.reconciler.view.kind ||
-			"default";
-		const content = modal.appendChild(document.createElement("div"));
-		content.id = "modal-content";
-		content.className = `${STYLES.modal.content} w-[min(32rem,calc(100vw-2rem))]`;
-
-		const header = content.appendChild(document.createElement("header"));
-		header.className = STYLES.modal.header;
-		const title = header.appendChild(document.createElement("h2"));
-		title.id = "modal-title";
-		title.className = "text-lg font-bold text-base-dark";
-		title.textContent = "Choose form version";
-		const close = header.appendChild(document.createElement("button"));
-		close.type = "button";
-		close.setAttribute("lp-control", "close");
-		close.className = STYLES.button.close;
-		close.textContent = "Close";
-
-		const body = content.appendChild(document.createElement("div"));
-		body.className = "space-y-4 p-4 sm:p-6";
+		const { modal, body } = createModalDialog({
+			title: "Choose form version",
+			widthClass: "w-[min(32rem,calc(100vw-2rem))]",
+			kind:
+				this.widget.kind ||
+				this.widget.component?.kind ||
+				this.reconciler.view.kind ||
+				"default",
+			headerTag: "header",
+			bodyClass: "space-y-4 p-4 sm:p-6",
+		});
 		const copy = body.appendChild(document.createElement("p"));
 		copy.className = "text-sm text-base-medium";
 		copy.textContent =
