@@ -867,16 +867,69 @@ test("test_inline_image_capture_requires_image_supports_paste_and_uploads", asyn
 	t.after(() => handle.cancel());
 
 	const runBtn = container.querySelector("[data-role='capture-run']");
+	const cameraBtn = container.querySelector("[data-role='image-camera']");
 	const chooseBtn = container.querySelector("[data-role='image-choose']");
+	const pasteBtn = container.querySelector("[data-role='image-paste']");
 	const fileInput = container.querySelector("[data-role='image-file-input']");
-	assert.ok(runBtn && chooseBtn && fileInput);
+	const cameraInput = container.querySelector(
+		"[data-role='image-camera-input']",
+	);
+	assert.ok(
+		runBtn && cameraBtn && chooseBtn && pasteBtn && fileInput && cameraInput,
+	);
+	assert.equal(
+		cameraBtn.querySelector(":scope > span:last-child")?.textContent,
+		"Camera",
+	);
+	assert.equal(
+		cameraBtn.querySelector(".icon-glyph")?.textContent,
+		"photo_camera",
+	);
+	assert.equal(cameraBtn.classList.contains("hidden"), true);
+	assert.equal(
+		cameraBtn.classList.contains("pointer-coarse:inline-flex"),
+		true,
+	);
 	assert.equal(
 		chooseBtn.querySelector(":scope > span:last-child")?.textContent,
-		"Choose Image",
+		"Choose",
+	);
+	assert.equal(
+		pasteBtn.querySelector(":scope > span:last-child")?.textContent,
+		"Paste",
 	);
 	assert.equal(fileInput.getAttribute("accept"), "image/*");
 	assert.equal(fileInput.hasAttribute("capture"), false);
+	assert.equal(cameraInput.getAttribute("accept"), "image/*");
+	assert.equal(cameraInput.getAttribute("capture"), "environment");
 	assert.equal(runBtn.disabled, true);
+
+	// Camera button triggers the capture="environment" file input and applies the photo.
+	let cameraInputClicks = 0;
+	cameraInput.click = () => {
+		cameraInputClicks += 1;
+	};
+	cameraBtn.click();
+	assert.equal(cameraInputClicks, 1);
+
+	const cameraPhoto = new window.File(
+		[new Uint8Array([9, 8, 7])],
+		"painting.jpg",
+		{ type: "image/jpeg" },
+	);
+	Object.defineProperty(cameraInput, "files", {
+		value: [cameraPhoto],
+		configurable: true,
+	});
+	cameraInput.dispatchEvent(new window.Event("change"));
+	assert.equal(runBtn.disabled, false);
+	assert.equal(
+		container.querySelector("[data-role='image-filename']")?.textContent,
+		"painting.jpg",
+	);
+	container.querySelector("[data-role='image-remove']").click();
+	assert.equal(runBtn.disabled, true);
+	assert.deepEqual(revokedUrls, ["blob:preview-1"]);
 
 	// Paste screenshot via document paste event.
 	const screenshot = new window.File(
@@ -909,7 +962,7 @@ test("test_inline_image_capture_requires_image_supports_paste_and_uploads", asyn
 	// Removing image disables Run again and revokes preview URL.
 	container.querySelector("[data-role='image-remove']").click();
 	assert.equal(runBtn.disabled, true);
-	assert.deepEqual(revokedUrls, ["blob:preview-1"]);
+	assert.deepEqual(revokedUrls, ["blob:preview-1", "blob:preview-1"]);
 
 	// Re-paste image, fill text, and submit.
 	const pasteEvent2 = new window.Event("paste", {

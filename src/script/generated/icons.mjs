@@ -96,6 +96,10 @@ const ICONS = {
     "glyph": "warning",
     "fill": 1
   },
+  "camera": {
+    "glyph": "photo_camera",
+    "fill": 1
+  },
   "category": {
     "glyph": "stacks",
     "fill": 1

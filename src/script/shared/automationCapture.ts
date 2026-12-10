@@ -283,6 +283,13 @@ export function openInlineCapture(
 		fileInput.dataset.role = "image-file-input";
 		fileInput.hidden = true;
 
+		const cameraInput = document.createElement("input");
+		cameraInput.type = "file";
+		cameraInput.accept = "image/*";
+		cameraInput.setAttribute("capture", "environment");
+		cameraInput.dataset.role = "image-camera-input";
+		cameraInput.hidden = true;
+
 		const contentSlot = document.createElement("div");
 		contentSlot.className = "flex flex-col gap-2";
 
@@ -303,12 +310,12 @@ export function openInlineCapture(
 			iconName: string,
 			role: string,
 			onClick: () => void,
+			displayClass = "inline-flex",
 		) => {
 			const btn = document.createElement("button");
 			btn.type = "button";
 			btn.dataset.role = role;
-			btn.className =
-				"inline-flex items-center gap-1.5 rounded-md border border-base-light bg-surface px-2.5 py-1.5 font-semibold text-base-dark hover:border-base-dark cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-default";
+			btn.className = `${displayClass} items-center gap-1.5 rounded-md border border-base-light bg-surface px-2.5 py-1.5 font-semibold text-base-dark hover:border-base-dark cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-default`;
 			btn.appendChild(createIcon(iconName, "icon-sm"));
 			const text = document.createElement("span");
 			text.textContent = label;
@@ -341,6 +348,7 @@ export function openInlineCapture(
 			revokePreviewUrl();
 			selectedImage = null;
 			fileInput.value = "";
+			cameraInput.value = "";
 			setImageError(null);
 			renderImageContent();
 			syncRunButtonState();
@@ -352,7 +360,16 @@ export function openInlineCapture(
 				const actionsRow = document.createElement("div");
 				actionsRow.className = "flex flex-wrap items-center gap-2";
 				actionsRow.appendChild(
-					makeCompactButton("Choose Image", "image", "image-choose", () =>
+					makeCompactButton(
+						"Camera",
+						"camera",
+						"image-camera",
+						() => cameraInput.click(),
+						"hidden pointer-coarse:inline-flex",
+					),
+				);
+				actionsRow.appendChild(
+					makeCompactButton("Choose", "image", "image-choose", () =>
 						fileInput.click(),
 					),
 				);
@@ -376,7 +393,7 @@ export function openInlineCapture(
 				const hint = document.createElement("p");
 				hint.className = "text-base-medium";
 				hint.textContent =
-					"Drop an image, paste a screenshot, or choose a photo.";
+					"Take or choose a photo, paste a screenshot, or drop an image.";
 				contentSlot.append(actionsRow, hint);
 				return;
 			}
@@ -427,11 +444,17 @@ export function openInlineCapture(
 			contentSlot.appendChild(previewRow);
 		};
 
-		fileInput.addEventListener("change", () => {
-			const file = fileInput.files?.[0];
-			fileInput.value = "";
+		const handleFileInputChange = (input: HTMLInputElement) => {
+			const file = input.files?.[0];
+			input.value = "";
 			if (file) applyImage(file);
-		});
+		};
+		fileInput.addEventListener("change", () =>
+			handleFileInputChange(fileInput),
+		);
+		cameraInput.addEventListener("change", () =>
+			handleFileInputChange(cameraInput),
+		);
 
 		const setDragging = (dragging: boolean) => {
 			imageWrap.classList.toggle("border-page-default", dragging);
@@ -475,7 +498,7 @@ export function openInlineCapture(
 		document.addEventListener("paste", pasteListener);
 
 		renderImageContent();
-		imageWrap.append(fileInput, contentSlot, errorEl);
+		imageWrap.append(fileInput, cameraInput, contentSlot, errorEl);
 		parent.appendChild(imageWrap);
 	};
 
