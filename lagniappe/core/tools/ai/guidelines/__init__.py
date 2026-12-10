@@ -75,6 +75,10 @@ from .workspace_design import (
     WORKSPACE_DESIGN_GUIDELINES,
 )
 
+from .import_migration import (
+    IMPORT_MIGRATION_GUIDELINES,
+)
+
 __all__ = [
     # Forms
     "PAGE_FORM_SCHEMA_FORMAT",
@@ -127,4 +131,6 @@ __all__ = [
     "REPORT_PROPOSAL_GUIDELINES",
     # Workspace design
     "WORKSPACE_DESIGN_GUIDELINES",
+    # Import migration
+    "IMPORT_MIGRATION_GUIDELINES",
 ]

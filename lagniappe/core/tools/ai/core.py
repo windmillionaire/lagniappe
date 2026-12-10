@@ -181,6 +181,7 @@ _THINKING_LEVEL_MODEL_RE = re.compile(
 _ESCALATING_GUIDELINE_TASKS = frozenset(
     {
         "workspace_design",
+        "import_migration",
         "schema_evolution",
         "category",
         "project",

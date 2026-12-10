@@ -11,7 +11,8 @@
     <div>
       <span data-menu-anchor class="{{ styles.entity.name.anchor }}">
         {% set can_star = not current_user.is_demo_guest %}
-        {% set has_category_menu = can_edit or can_star or category.allowed(Action.DELETE) %}
+        {% set can_download_template = Resource.SITE.allowed(Action.VIEW) %}
+        {% set has_category_menu = can_edit or can_star or can_download_template or category.allowed(Action.DELETE) %}
         <span data-role="title" class="text-kind-default" data-kind="category">{{ category.name }}</span>{%- if has_category_menu -%}{%- call menus.title("Category actions") -%}
           {% if can_edit %}
             {{ menus.category_action("Rename", "edit", "rename", "category") }}
@@ -30,6 +31,16 @@
               {{ render_icon("tableEdit", (styles.dropdown.icon ~ " text-kind-default")) }}
               <span data-role="table-edit-label">Edit table inline</span>
             </button>
+          {% endif %}
+          {% if can_download_template %}
+            <a data-menu-item
+               data-kind="file"
+               href="{{ url_for('files.ingress_template', category=category.urlsafe_key) }}"
+               download
+               class="{{ styles.dropdown.option.action }}">
+              {{ render_icon("download", (styles.dropdown.icon ~ " text-kind-default"), "file") }}
+              <span>Download CSV template</span>
+            </a>
           {% endif %}
           {% if can_star %}{{ menus.star(is_starred(category)) }}{% endif %}
           {% if category.allowed(Action.DELETE) %}{{ menus.delete("/") }}{% endif %}

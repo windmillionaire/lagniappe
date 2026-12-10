@@ -507,3 +507,18 @@ def test_ingress_status_update_is_cursor_checked(monkeypatch):
     assert json.loads(datastore.transaction_instance.entity["execution"]) == {
         "status": "failed", "cursor": 1, "error": "failed"
     }
+
+
+def test_finalize_process_csv_accepts_tsv_and_rejects_plain_text():
+    for mimetype in ("text/csv", "text/tab-separated-values"):
+        entity = _ingress(stage="PROCESS_CSV", rows=[{"name": "Row 1"}])
+        entity.mimetype = mimetype
+        service = ingress_tools.IngressService(entity)
+        assert service.finalize() is True
+        assert entity.properties.process_csv.error is None
+
+    plain = _ingress(stage="PROCESS_CSV", rows=[{"name": "Row 1"}])
+    plain.mimetype = "text/plain"
+    service = ingress_tools.IngressService(plain)
+    assert service.finalize() is False
+    assert plain.properties.process_csv.error == "File must be a CSV or TSV file."

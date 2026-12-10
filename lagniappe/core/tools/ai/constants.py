@@ -85,6 +85,7 @@ GEMINI_MIMETYPE_ALIASES = {
     "application/json": "text/plain",
     "text/markdown": "text/plain",
     "text/md": "text/plain",
+    "text/tab-separated-values": "text/plain",
     "text/vcard": "text/plain",
 }
 

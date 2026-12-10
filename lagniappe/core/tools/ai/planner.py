@@ -216,7 +216,8 @@ get_guidelines(tasks=["filing", "report_actions"], actions=[...])) and batch
 that with your initial independent workspace discovery calls instead of
 spreading guidelines across separate rounds; request more action schemas only
 if later discovery needs them.
-Read workspace_design when designing a new tracking setup, and read
+Read workspace_design when designing a new tracking setup, import_migration
+when migrating content from another tool or export folder, and read
 category/project, page_form/task_form, schema_evolution, page_document and
 form_autofill guidance when relevant. Preview schema changes before authoring
 their final conversions. Include dependencies and complete final form values.

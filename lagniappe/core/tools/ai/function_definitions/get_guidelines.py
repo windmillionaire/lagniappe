@@ -12,6 +12,7 @@ from lagniappe.core.tools.ai.debug import ai_debug
 from lagniappe.core.tools.ai.guidelines import (
     CATEGORY_GENERATION_GUIDELINES,
     FORM_ENTITY_BOUNDARIES,
+    IMPORT_MIGRATION_GUIDELINES,
     REPORT_DOCUMENT_GUIDELINES,
     FORM_AUTOFILL_RULES,
     LAGNIAPPE_WORKSPACE_CONCEPTS,
@@ -175,6 +176,14 @@ GUIDELINE_BUNDLES = {
             WORKSPACE_DESIGN_GUIDELINES,
         ),
     },
+    "import_migration": {
+        "description": "Rules for migrating notes, pages, databases, tasks, and files from another tool or export folder into Lagniappe.",
+        "sections": (
+            LAGNIAPPE_WORKSPACE_CONCEPTS,
+            FORM_ENTITY_BOUNDARIES,
+            IMPORT_MIGRATION_GUIDELINES,
+        ),
+    },
 }
 
 
@@ -232,6 +241,7 @@ GET_GUIDELINES = types.FunctionDeclaration(
         "Include filing when organizing uploaded or existing workspace files; "
         "evidence-only questions do not need filing guidance. "
         "Include workspace_design when designing a new tracking setup from scratch. "
+        "Include import_migration when migrating data from another tool or export folder. "
         "Use the other bundles for detailed rules about generated structure, form "
         "schemas, form submissions, page documents, file summaries, or action data."
     ),

@@ -603,3 +603,51 @@ def test_external_contract_reuses_known_guidance_and_exposes_canonical_schedulin
             actor, external=external,
         )
         assert "Report Task Scheduling" not in unrelated["guidelines"]
+
+
+@pytest.mark.unit
+def test_import_migration_guideline_bundle_available_onsite_and_externally():
+    from lagniappe.core.tools.ai import core as ai_core
+
+    actor = SimpleNamespace()
+    assert "import_migration" in get_guidelines.GUIDELINE_BUNDLES
+    params = get_guidelines.GET_GUIDELINES.parameters.model_dump()
+    assert "import_migration" in params["properties"]["task"]["enum"]
+    assert "import_migration" in params["properties"]["tasks"]["items"]["enum"]
+
+    onsite, _ = functions.execute_registered_tool(
+        "get_guidelines", {"task": "import_migration"}, actor, external=False
+    )
+    external, _ = functions.execute_registered_tool(
+        "get_guidelines", {"task": "import_migration"}, actor, external=True
+    )
+    assert onsite == external
+    assert onsite["task"] == "import_migration"
+    text = onsite["guidelines"]
+    assert "list_workspace_resources" in text
+    assert "get_category_pages(names_only=true)" in text
+    assert "100 actions" in text
+    assert "10 uploaded files" in text
+    assert "750 KiB" in text
+    assert "Admin → Import Data" in text
+    assert "document_markdown" in text
+    assert "require_review=true" in text
+
+    combined, _ = functions.execute_registered_tool(
+        "get_guidelines",
+        {"tasks": ["import_migration", "report_actions"], "actions": ["create_page"]},
+        actor,
+        external=True,
+    )
+    assert combined["tasks"] == ["import_migration", "report_actions"]
+    assert "Importing and Migrating Data" in combined["guidelines"]
+    assert "action_schema" in combined
+
+    unknown, _ = functions.execute_registered_tool(
+        "get_guidelines", {"task": "not_a_real_bundle"}, actor, external=True
+    )
+    assert "import_migration" in unknown["available"]
+
+    assert ai_core._function_calls_require_thinking_escalation(
+        [SimpleNamespace(name="get_guidelines", args={"task": "import_migration"})]
+    )

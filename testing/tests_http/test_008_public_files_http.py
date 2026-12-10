@@ -613,6 +613,97 @@ def test_ingress_stages_omit_importing_row_after_completion():
     assert len(completed_soup.select('.icon[data-icon="success"]')) == len(CONFIGURATION_STAGES) + 1
 
 
+def test_ingress_template_download_and_ai_import_card(
+    monkeypatch: pytest.MonkeyPatch,
+    authenticated_http_client,
+):
+    from bs4 import BeautifulSoup
+    from flask import render_template_string
+    from google.cloud.datastore import Entity, Key
+
+    from lagniappe.core.entities import Entities
+    from lagniappe.web import auth
+
+    TestEntities.initialize(Entities)
+    form = TestEntities.get(
+        "FORM",
+        {
+            "hash": "http_tpl_form",
+            "name": "Equipment Log",
+        },
+    )
+    form.form_type = "page"
+    form.schema = [
+        {"id": "input-code0001", "type": "input", "input": "text", "title": "Serial"},
+        {"id": "sig-sign00001", "type": "signature", "title": "Sign"},
+    ]
+    form_key = "form-key-1"
+    cat_key = "cat-key-1"
+    category = TestEntities.get("CATEGORY", {"hash": "http_tpl_cat", "name": "Tools"})
+    category.form = None
+    monkeypatch.setattr(form, "allowed", lambda *_a, **_kw: True)
+    monkeypatch.setattr(category, "allowed", lambda *_a, **_kw: True)
+
+    def _fetch_one(key, **_kw):
+        if key == form_key:
+            return form
+        if key == cat_key:
+            return category
+        return None
+
+    monkeypatch.setattr(Entities, "fetch_one", staticmethod(_fetch_one))
+
+    editor_record = Entity(key=Key("users", "editor", project="offline"))
+    editor_record.update(type="user", email="editor@example.invalid", name="Editor")
+    editor = Entities.USER(editor_record)
+    editor.permissions = {"forms": "VIEW"}
+
+    admin_record = Entity(key=Key("users", "admin", project="offline"))
+    admin_record.update(type="user", email="admin@example.invalid", name="Admin", admin=True)
+    admin = Entities.USER(admin_record)
+
+    active = {"user": editor}
+    monkeypatch.setattr(auth, "_load_request_context", lambda _key=None, **_kw: (active["user"], None))
+
+    editor_client = authenticated_http_client(editor)
+    assert (
+        editor_client.get(
+            f"/files/ingress/template?form={form_key}",
+            headers={"Accept": "application/json"},
+        ).status_code
+        == 403
+    )
+
+    active["user"] = admin
+    admin_client = authenticated_http_client(admin)
+
+    missing_param = admin_client.get(
+        "/files/ingress/template",
+        headers={"Accept": "application/json"},
+    )
+    assert missing_param.status_code in {400, 422}
+
+    form_resp = admin_client.get(f"/files/ingress/template?form={form_key}")
+    assert form_resp.status_code == 200
+    assert form_resp.headers["Content-Type"].startswith("text/csv")
+    assert 'filename="equipment-log-import-template.csv"' in form_resp.headers["Content-Disposition"]
+    assert form_resp.get_data(as_text=True) == "Name,Description,Document,Serial\r\n"
+
+    cat_resp = admin_client.get(f"/files/ingress/template?category={cat_key}")
+    assert cat_resp.status_code == 200
+    assert 'filename="tools-import-template.csv"' in cat_resp.headers["Content-Disposition"]
+    assert cat_resp.get_data(as_text=True) == "Name,Description,Document\r\n"
+
+    with flask_app.test_request_context("/admin"):
+        card_html = render_template_string(
+            "{% import 'home/ingress.html' as ingress %}{{ ingress.ai_import_card() }}"
+        )
+    soup = BeautifulSoup(card_html, "html.parser")
+    assert "Import from another tool with AI" in soup.get_text()
+    assert 'get_guidelines(task="import_migration")' in soup.get_text()
+    assert soup.select_one('[data-role="manual-command-copy"]') is not None
+
+
 def test_public_directory_defaults_badges_and_public_page_footer(
     monkeypatch: pytest.MonkeyPatch,
     http_client,

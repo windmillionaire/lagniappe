@@ -20,9 +20,15 @@ TEXT_MIMETYPES = {
     "yaml": "text/yaml",
     "yml": "text/yaml",
     "csv": "text/csv",
+    "tsv": "text/tab-separated-values",
     "rtf": "application/rtf",
     "vcf": "text/vcard",
 }
+
+INGRESS_MIMETYPES = frozenset({
+    "text/csv",
+    "text/tab-separated-values",
+})
 
 CODE_MIMETYPES = {
     "text/x-python",

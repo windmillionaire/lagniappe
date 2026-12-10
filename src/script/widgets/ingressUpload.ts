@@ -2,7 +2,7 @@ import { BaseUpload } from "../elements/base/baseUpload.ts";
 import { UploadMenu, uploadElement } from "../elements/upload.ts";
 
 const INGRESS_DROPZONE_TEXT =
-	"Drop a file here or click to upload. Only CSV files are supported.";
+	"Drop a file here or click to upload. CSV and TSV files are supported.";
 
 export class IngressFileUpload extends BaseUpload {
 	declare messages: Record<string, string>;

@@ -8,12 +8,13 @@ if TYPE_CHECKING:
     from lagniappe.web.auth import EntityContext
     from typing import Unpack
 
-from flask import request, session, url_for
+from flask import abort, make_response, request, session, url_for
 from flask_login import current_user
 
 from lagniappe import CONFIG
 from lagniappe.core import exceptions
 from lagniappe.core.definitions import (
+    Action,
     Fetch,
     IngressError,
     IngressRunStatus,
@@ -21,7 +22,11 @@ from lagniappe.core.definitions import (
 )
 from lagniappe.core.entities import Entities
 from lagniappe.core.tools.services import task_queue
-from lagniappe.core.tools.ingress import IngressService
+from lagniappe.core.tools.ingress import (
+    IngressService,
+    render_template_csv,
+    template_filename,
+)
 from lagniappe.web.auth import permission
 from lagniappe.web import responses
 from lagniappe.web import direct_uploads
@@ -71,6 +76,44 @@ def ingress(**kwargs: object) -> ResponseReturnValue:
 @permission(Resource.SITE)
 def ingress_direct(**kwargs: object) -> ResponseReturnValue:
     return direct_uploads.direct_upload_response()
+
+
+@files.route("/ingress/template", methods=["GET"])
+@permission(Resource.SITE, no_store=True)
+def ingress_template(**kwargs: object) -> ResponseReturnValue:
+    form_key = (request.args.get("form") or "").strip()
+    category_key = (request.args.get("category") or "").strip()
+
+    if form_key:
+        form = Entities.fetch_one(form_key, request=Fetch.direct())
+        if not isinstance(form, Entities.FORM):
+            return responses.not_found("Form not found")
+        if not form.allowed(Action.VIEW):
+            abort(403)
+        csv_body = render_template_csv(form)
+        filename = template_filename(form.name)
+    elif category_key:
+        category = Entities.fetch_one(category_key, request=Fetch.direct())
+        if not isinstance(category, Entities.CATEGORY):
+            return responses.not_found("Category not found")
+        if not category.allowed(Action.VIEW):
+            abort(403)
+        default_form = (
+            category.form
+            if category.form is not None and category.form.allowed(Action.VIEW)
+            else None
+        )
+        csv_body = render_template_csv(default_form, entity_type="page")
+        filename = template_filename(category.name)
+    else:
+        return responses.error("Specify a form or category to download a template.")
+
+    response = make_response(csv_body)
+    response.headers["Content-Type"] = "text/csv; charset=utf-8"
+    response.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 @files.route("/ingress/<key>/stage", methods=["PUT", "GET"])
