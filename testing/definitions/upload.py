@@ -41,39 +41,11 @@ class Uploads(Enum):
         columns=7,
     )
 
-    csv_paste = UploadDefinition(
-        file=TestFile("sample_data.csv"),
-        method=UploadMethod.PASTE,
-        upload_type=UploadType.FILE,
-    )
-
-    ingress_pages_csv = UploadDefinition(
-        file=TestFile("ingress_pages.csv"),
-        method=UploadMethod.FILE_INPUT,
-        upload_type=UploadType.FILE,
-        filename="ingress_pages",
-        rows=2,
-        columns=3,
-    )
-
-    ingress_tasks_csv = UploadDefinition(
-        file=TestFile("ingress_tasks.csv"),
-        method=UploadMethod.FILE_INPUT,
-        upload_type=UploadType.FILE,
-        filename="ingress_tasks",
-        rows=2,
-        columns=3,
-    )
-
-    ingress_pages_status_csv = _ingress_csv("ingress_pages_status")
-    ingress_pages_stages_csv = _ingress_csv("ingress_pages_stages")
     ingress_pages_import_csv = _ingress_csv("ingress_pages_import")
     ingress_pages_stage_nav_csv = _ingress_csv("ingress_pages_stage_nav")
-    ingress_pages_error_csv = _ingress_csv("ingress_pages_error")
     ingress_pages_existing_csv = _ingress_csv("ingress_pages_existing")
     ingress_pages_ignored_csv = _ingress_csv("ingress_pages_ignored")
     ingress_tasks_stages_csv = _ingress_csv("ingress_tasks_stages")
-    ingress_tasks_page_form_csv = _ingress_csv("ingress_tasks_page_form")
 
     plain_text_file = UploadDefinition(
         file=TestFile("sample_notes.txt"),
@@ -111,7 +83,6 @@ class Uploads(Enum):
         This method:
             1. Sets the file using the configured upload method
             2. Sets the display name if specified
-            3. Configures processing options (extract, summarize, etc.)
         """
         if self.value.method == UploadMethod.FILE_INPUT:
             # Find the file input within the form
@@ -121,15 +92,10 @@ class Uploads(Enum):
             # Drop on the dropzone element
             dropzone = form.locator("[data-role='dropzone']")
             self.value.file.drop(dropzone)
-        elif self.value.method == UploadMethod.PASTE:
-            self.value.file.paste(form.page)
 
         if self.value.display_name:
             display_name_input = form.locator('[name="display-name"]')
             display_name_input.fill(self.value.display_name)
-
-        if self.value.processing:
-            self.value.processing.set(form)
 
     @property
     def definition(self):

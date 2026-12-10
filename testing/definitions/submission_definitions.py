@@ -83,20 +83,6 @@ category_table_submission = SubmissionDefinition(
     },
 )
 
-sync_form_initial_submission = SubmissionDefinition(
-    schema=Schemas.sync_text,
-    values={
-        "sync-text": "Initial form sync",
-    },
-)
-
-sync_form_submit_initial_submission = SubmissionDefinition(
-    schema=Schemas.sync_text,
-    values={
-        "sync-text": "Before deliberate submit",
-    },
-)
-
 offline_sync_form_initial_submission = SubmissionDefinition(
     schema=Schemas.sync_text,
     values={

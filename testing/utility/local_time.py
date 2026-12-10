@@ -48,4 +48,4 @@ def local_postponed_next_week_iso(weekday_offset: int = 0) -> str:
 
 def local_date_from_utc_datetime(utc_datetime: datetime) -> date:
     """Local date from a UTC datetime."""
-    return utc_datetime.astimezone()
+    return utc_datetime.astimezone().date()

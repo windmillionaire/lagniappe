@@ -14,8 +14,6 @@ import argparse
 import ast
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
-import hashlib
-import json
 from pathlib import Path
 import re
 import sys
@@ -27,7 +25,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from testing.utility.artifacts import (
-    limited as limited_items,
+    limited,
     markdown_code,
     markdown_escape,
     markdown_list,
@@ -36,11 +34,15 @@ from testing.utility.artifacts import (
 )
 from testing.utility import contract_common, native_js
 from testing.utility.contract_common import (
-    CONTRACT_REPORT_SCHEMA_VERSION,
+    actionable_findings,
+    baseline_finding_ids,
     git_changed_paths,
-    load_json,
     provenance,
-    write_json,
+    relpath,
+    repo_root_from_file,
+    stable_finding_id,
+    structured_report_payload,
+    write_baseline,
 )
 
 
@@ -268,14 +270,6 @@ class Report:
     changed_paths: list[str] = field(default_factory=list)
 
 
-def repo_root_from_file() -> Path:
-    return Path(__file__).resolve().parents[2]
-
-
-def relpath(path: Path, root: Path) -> str:
-    return path.resolve().relative_to(root.resolve()).as_posix()
-
-
 def display_path(path: Path, repo_root: Path) -> str:
     try:
         return relpath(path, repo_root)
@@ -291,10 +285,6 @@ def unique(values: Iterable[str]) -> list[str]:
             seen.add(value)
             result.append(value)
     return result
-
-
-def limited(values: list[object], limit: int = TEXT_SECTION_LIMIT) -> tuple[list[object], int]:
-    return limited_items(values, limit)
 
 
 def normalize_target(target: str | None) -> str | None:
@@ -1253,10 +1243,11 @@ def resource_class_from_value(
     return None
 
 
-def helper_property_selectors(
+def _helper_member_selectors(
     helper_selector_index: HelperSelectorIndex,
+    selector_map: dict[tuple[str, str], list[tuple[str, str]]],
     receiver_name: str,
-    property_name: str,
+    member_name: str,
     resource_vars: dict[str, str],
 ) -> list[tuple[str, str]]:
     if receiver_name in resource_vars:
@@ -1267,36 +1258,9 @@ def helper_property_selectors(
         require_unambiguous_alias = True
 
     matches = [
-        (class_name, helper_selector_index.property_selectors[(class_name, property_name)])
+        (class_name, selector_map[(class_name, member_name)])
         for class_name in class_names
-        if (class_name, property_name) in helper_selector_index.property_selectors
-    ]
-    if require_unambiguous_alias and len(matches) != 1:
-        return []
-
-    selectors: list[tuple[str, str]] = []
-    for _class_name, class_selectors in matches:
-        selectors.extend(class_selectors)
-    return selectors
-
-
-def helper_method_selectors(
-    helper_selector_index: HelperSelectorIndex,
-    receiver_name: str,
-    method_name: str,
-    resource_vars: dict[str, str],
-) -> list[tuple[str, str]]:
-    if receiver_name in resource_vars:
-        class_names = [resource_vars[receiver_name]]
-        require_unambiguous_alias = False
-    else:
-        class_names = helper_selector_index.classes_by_alias.get(receiver_name, [])
-        require_unambiguous_alias = True
-
-    matches = [
-        (class_name, helper_selector_index.method_selectors[(class_name, method_name)])
-        for class_name in class_names
-        if (class_name, method_name) in helper_selector_index.method_selectors
+        if (class_name, member_name) in selector_map
     ]
     if require_unambiguous_alias and len(matches) != 1:
         return []
@@ -1430,8 +1394,9 @@ def collect_test_selector_evidence(
                     selectors.append((symbol, selector_index.by_symbol[symbol]))
                     continue
                 selectors.extend(
-                    helper_property_selectors(
+                    _helper_member_selectors(
                         helper_selector_index,
+                        helper_selector_index.property_selectors,
                         child.value.id,
                         child.attr,
                         resource_vars,
@@ -1462,8 +1427,9 @@ def collect_test_selector_evidence(
             name = receiver_name(child.func.value)
             if name:
                 selectors.extend(
-                    helper_method_selectors(
+                    _helper_member_selectors(
                         helper_selector_index,
+                        helper_selector_index.method_selectors,
                         name,
                         child.func.attr,
                         resource_vars,
@@ -2045,11 +2011,6 @@ def grouped_attr_values(attrs: list[ContractAttribute], names: set[str]) -> dict
     return values
 
 
-def stable_finding_id(kind: str, location: str, message: str) -> str:
-    digest = hashlib.sha256(f"{kind}\0{location}\0{message}".encode()).hexdigest()[:16]
-    return f"{kind}:{digest}"
-
-
 def report_findings(report: Report) -> list[dict[str, str]]:
     findings: list[dict[str, str]] = []
 
@@ -2091,36 +2052,8 @@ def finding_counts(report: Report) -> Counter:
     return Counter(finding["severity"] for finding in report_findings(report))
 
 
-def baseline_finding_ids(path: Path | None, repo_root: Path) -> set[str]:
-    if path is None:
-        return set()
-    resolved = path if path.is_absolute() else repo_root / path
-    payload = load_json(resolved)
-    if not payload:
-        raise ValueError(f"baseline report not found or invalid: {path}")
-    ids = payload.get("finding_ids")
-    if isinstance(ids, list):
-        return {str(value) for value in ids}
-    raise ValueError(f"baseline contains no finding IDs: {path}")
-
-
-def actionable_findings(
-    report: Report,
-    *,
-    fail_on: str = "error",
-    baseline_ids: set[str] | None = None,
-) -> list[dict[str, str]]:
-    severities = {"error"} if fail_on == "error" else {"error", "warning"}
-    ignored = baseline_ids or set()
-    return [
-        finding
-        for finding in report_findings(report)
-        if finding["severity"] in severities and finding["id"] not in ignored
-    ]
-
-
 def format_values(values: list[str]) -> str:
-    shown, remaining = limited(values)
+    shown, remaining = limited(values, TEXT_SECTION_LIMIT)
     text = ", ".join(shown) if shown else "none"
     if remaining:
         text += f", ... {remaining} more"
@@ -2182,7 +2115,7 @@ def format_selector_evidence(
 ) -> list[str]:
     lines = [f"{indent}test evidence:"]
     if evidence_items:
-        shown, remaining = limited(evidence_items)
+        shown, remaining = limited(evidence_items, TEXT_SECTION_LIMIT)
         for evidence in shown:
             lines.append(
                 f"{indent}  - {evidence.symbol}: {evidence.selector} -> "
@@ -2219,7 +2152,7 @@ def format_group(group: ContractGroup) -> list[str]:
 
     lines.append("  touched by tests:")
     if group.touched_by_attribute:
-        shown, remaining = limited(sorted(group.touched_by_attribute))
+        shown, remaining = limited(sorted(group.touched_by_attribute), TEXT_SECTION_LIMIT)
         for attr in shown:
             lines.append(f"    - {attr}:")
             for test in group.touched_by_attribute[attr]:
@@ -2247,7 +2180,7 @@ def format_group(group: ContractGroup) -> list[str]:
         )
     if group.review:
         lines.append("  review manually:")
-        shown, remaining = limited(group.review)
+        shown, remaining = limited(group.review, TEXT_SECTION_LIMIT)
         for note in shown:
             lines.append(f"    - {note}")
         if remaining:
@@ -2292,7 +2225,7 @@ def format_report(report: Report, *, verbose: bool = False) -> str:
     ]
     if actionable:
         lines.append("\nFindings:")
-        shown, remaining = limited(actionable)
+        shown, remaining = limited(actionable, TEXT_SECTION_LIMIT)
         for finding in shown:
             lines.append(
                 f"  [{finding['severity'].upper()}] {finding['location']}: "
@@ -2511,19 +2444,16 @@ def save_markdown_report(
 def report_payload(report: Report) -> dict[str, object]:
     body = asdict(report)
     body.pop("provenance", None)
-    findings = report_findings(report)
-    return {
-        "schema_version": CONTRACT_REPORT_SCHEMA_VERSION,
-        "kind": "template-contract-report",
-        "provenance": report.provenance,
-        "findings": findings,
-        "finding_ids": [finding["id"] for finding in findings],
-        "report": body,
-    }
+    return structured_report_payload(
+        kind="template-contract-report",
+        report=body,
+        report_provenance=report.provenance,
+        findings=report_findings(report),
+    )
 
 
 def report_to_json(report: Report) -> str:
-    return json.dumps(report_payload(report), indent=2, sort_keys=True)
+    return contract_common.report_to_json(report_payload(report))
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -2612,14 +2542,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     if args.write_baseline:
-        baseline_path = (
-            args.write_baseline
-            if args.write_baseline.is_absolute()
-            else repo_root / args.write_baseline
+        write_baseline(
+            args.write_baseline,
+            repo_root,
+            report_payload(report),
+            kind="template-contract-baseline",
         )
-        payload = report_payload(report)
-        payload["kind"] = "template-contract-baseline"
-        write_json(baseline_path, payload)
 
     if args.json:
         print(report_to_json(report))
@@ -2635,7 +2563,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"\nMarkdown report saved: {display_path(saved_path, repo_root)}")
     if args.check:
         findings = actionable_findings(
-            report, fail_on=args.fail_on, baseline_ids=baseline_ids
+            report_findings(report), fail_on=args.fail_on, baseline_ids=baseline_ids
         )
         if findings:
             print(

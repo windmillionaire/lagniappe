@@ -30,12 +30,6 @@ create_page = PageDefinition(
     category=Categories.test_create_page,
 )
 
-page_with_form = PageDefinition(
-    name="Page with Form",
-    form=Forms.test_create_page_form,
-    category=Categories.test_create_page,
-)
-
 page_for_tasks = PageDefinition(
     name="Page for Tasks",
     description="A page used for testing task creation.",
@@ -257,20 +251,6 @@ category_sort_alpha_page = PageDefinition(
 category_sort_mango_page = PageDefinition(
     name="Mango Page",
     category=Categories.test_create_page,
-)
-
-sync_form_page = PageDefinition(
-    name="Sync Form Page",
-    description="Page used for collaborative form sync tests.",
-    category=Categories.test_sync_form_pages,
-    submission=Submissions.sync_form_initial,
-)
-
-sync_form_submit_page = PageDefinition(
-    name="Sync Form Submit Page",
-    description="Page used to prove form sync is not a durable submit.",
-    category=Categories.test_sync_form_pages,
-    submission=Submissions.sync_form_submit_initial,
 )
 
 offline_sync_form_page = PageDefinition(

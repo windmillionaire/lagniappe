@@ -8,11 +8,15 @@ from google.cloud.datastore import Key
 class MemoryDatastore:
     """Transaction-compatible Datastore fake for one entity-group flow."""
 
-    def __init__(self):
+    project = "messaging-test"
+
+    def __init__(self, *, project: str | None = None):
+        if project is not None:
+            self.project = project
         self.rows = {}
 
     def key(self, kind, identifier=None, parent=None):
-        return Key(kind, identifier, parent=parent, project="messaging-test")
+        return Key(kind, identifier, parent=parent, project=self.project)
 
     def transaction(self):
         return self
@@ -31,6 +35,10 @@ class MemoryDatastore:
 
     def put(self, row):
         self.rows[row.key] = row
+
+    def put_multi(self, rows):
+        for row in rows:
+            self.put(row)
 
     def delete(self, key):
         self.rows.pop(key, None)

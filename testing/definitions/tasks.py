@@ -35,9 +35,6 @@ class Tasks(ResourceEnumMixin, Enum):
     test_task_autofill = Task(definition=td.page_task_autofill)
     test_complete_page_task = Task(definition=td.page_task_to_complete)
     test_create_personal_task_due_today = Task(definition=td.today_task)
-    test_complete_recurring_task_from_home_page = Task(
-        definition=td.recurring_home_task
-    )
     test_create_personal_task_due_in_four_days = Task(definition=td.four_days_task)
     test_complete_task_from_home_page = Task(definition=replace(td.today_task, name='Complete task from home page'))
     test_postpone_task_due_date_to_tomorrow = Task(
@@ -60,16 +57,13 @@ class Tasks(ResourceEnumMixin, Enum):
     test_create_page_task_with_file = Task(definition=td.page_task_with_file)
     test_create_page_task_with_due_date = Task(definition=td.page_task_with_due)
     test_page_task_add_due_date = Task(definition=td.page_task_add_due_date)
-    test_page_task_remove_due_date = Task(definition=td.page_task_remove_due_date)
     test_page_task_due_today = Task(definition=td.page_task_due_today)
     test_page_task_move_pages = Task(definition=td.page_task_move_pages)
     test_page_task_repeats_when_completed = Task(
         definition=td.page_task_recurring_completion
     )
     test_page_task_add_schedule = Task(definition=td.page_task_scheduled)
-    test_page_task_remove_schedule = Task(definition=td.page_task_remove_schedule)
     test_page_task_add_recurring = Task(definition=td.page_task_add_recurring)
-    test_update_page_task_settings = Task(definition=td.page_task_update_settings)
     test_delete_page_task_from_page = Task(definition=td.page_task_delete_from_page)
     test_task_index_delete_from_index = Task(
         definition=td.task_index_delete_from_index
@@ -91,9 +85,6 @@ class Tasks(ResourceEnumMixin, Enum):
         definition=td.page_task_create_while_open_existing
     )
     test_create_while_open_new = Task(definition=td.page_task_create_while_open_new)
-    test_page_task_refresh_create_dedupe = Task(
-        definition=td.page_task_refresh_create_dedupe
-    )
     test_signature_submission = Task(definition=td.page_task_signature_submission)
     test_task_index_personal_today = Task(definition=td.task_index_personal_today)
     test_task_index_page_active = Task(definition=td.task_index_page_active)
@@ -112,12 +103,6 @@ class Tasks(ResourceEnumMixin, Enum):
 
     # Project filter tests
     test_filter_by_task_name = Task(definition=td.project_filter_task)
-    test_filter_permission_visible = Task(
-        definition=td.project_filter_permission_visible
-    )
-    test_filter_permission_hidden = Task(
-        definition=td.project_filter_permission_hidden
-    )
     test_filter_by_due_date = Task(definition=td.filter_task_with_due_date)
     test_filter_by_completed = Task(definition=td.filter_task_completed)
     test_filter_by_model_task = Task(definition=td.filter_task_with_model)
@@ -133,7 +118,6 @@ class Tasks(ResourceEnumMixin, Enum):
     test_filter_by_has_status_active = Task(definition=td.filter_task_status_active)
     test_filter_by_has_status_inactive = Task(definition=td.filter_task_status_inactive)
     test_view_only_page_task = Task(definition=td.view_only_page_task)
-    test_completed_only_page_task = Task(definition=td.completed_only_page_task)
     test_view_only_page_task_with_empty_form = Task(
         definition=td.view_only_page_task_with_empty_form
     )

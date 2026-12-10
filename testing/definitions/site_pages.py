@@ -52,8 +52,6 @@ class SitePages(Enum):
         TASK_INDEX: Global task list at /tasks/index
         USER_INDEX: User management at /users/index
         LOGIN_PAGE: Authentication page at /users/login
-        PRIVACY_POLICY: Public privacy policy at /privacy-policy
-        REPORTING_PRIVACY: Maintainer error-reporting notice at /reporting_privacy
         NONEXISTENT_PAGE: Invalid route for 404 testing
     """
 
@@ -65,10 +63,6 @@ class SitePages(Enum):
     TASK_INDEX = TaskIndex(url="/tasks/index")
     USER_INDEX = UserIndex(url="/users/index")
     LOGIN_PAGE = LoginPage(url="/users/login")
-    PRIVACY_POLICY = SitePage(url="/privacy-policy", title="Privacy Policy")
-    REPORTING_PRIVACY = SitePage(
-        url="/reporting_privacy", title="Error-Reporting Privacy Notice"
-    )
     NONEXISTENT_PAGE = SitePage(url="/nonexistent", expected_status=404)
 
     def get(self, user):

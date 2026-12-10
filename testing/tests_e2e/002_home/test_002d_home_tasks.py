@@ -382,7 +382,7 @@ def test_postpone_task_due_date_to_next_week(get_admin, get_user):
     PostponeDropdown.NEXT_FRIDAY.select(task_item)
     postponed = Entities.fetch_one(task.key, request=Fetch.direct())
     assert postponed.due_date is not None
-    assert local_date_from_utc_datetime(postponed.due_date).date().isoformat() == expected
+    assert local_date_from_utc_datetime(postponed.due_date).isoformat() == expected
 
 
 @pytest.mark.e2e

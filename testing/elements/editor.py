@@ -235,30 +235,6 @@ class EditorFontFamilyOptions(Enum):
         editor.wait_for_render()
 
 
-class EditorImageSettings(Enum):
-    ALIGN_LEFT = EditorOption(title="Align Left")
-    ALIGN_CENTER = EditorOption(title="Align Center")
-    ALIGN_RIGHT = EditorOption(title="Align Right")
-    ALIGN_JUSTIFY = EditorOption(title="Align Justify")
-    FLOAT_LEFT = EditorOption(title="Float Left")
-    FLOAT_RIGHT = EditorOption(title="Float Right")
-    FLOAT_NONE = EditorOption(title="Float None")
-    SIZE_SMALL = EditorOption(title="Size Small")
-    SIZE_MEDIUM = EditorOption(title="Size Medium")
-    SIZE_LARGE = EditorOption(title="Size Large")
-
-    @staticmethod
-    def form(editor):
-        """Return the setImage form element."""
-        return editor.toolbar.locator("[data-option='setImage']")
-
-    def click(self, editor):
-        """Click this image setting option."""
-        form = self.form(editor)
-        form.locator(f"button[title='{self.value.title}']").click()
-        editor.wait_for_render()
-
-
 class Editor:
     """
     Helper for the rich text editor component.

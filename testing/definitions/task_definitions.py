@@ -14,7 +14,6 @@ from dataclasses import dataclass
 from typing import Literal
 
 from .due_date import DueDates
-from .files import Files
 from .forms import Forms
 from .model_tasks import ModelTasks
 from .pages import Pages
@@ -35,7 +34,6 @@ class TaskDefinition:
     project: Projects | None = None
     model_task: ModelTasks | None = None
     assigned_to: Users | None = None
-    file: Files | None = None
     submission: list[SubmissionFields] | None = None
 
 
@@ -70,12 +68,6 @@ page_task_to_complete = TaskDefinition(
 
 today_task = TaskDefinition(
     name="Today Task",
-    origin=SitePages.HOME,
-    due_date=DueDates.personal_task_due_today,
-)
-
-recurring_home_task = TaskDefinition(
-    name="Recurring Home Task",
     origin=SitePages.HOME,
     due_date=DueDates.personal_task_due_today,
 )
@@ -146,12 +138,6 @@ page_task_add_due_date = TaskDefinition(
     origin=Pages.test_create_page_task,
 )
 
-page_task_remove_due_date = TaskDefinition(
-    name="Remove Due Date Page Task",
-    origin=Pages.test_create_page_task,
-    due_date=DueDates.personal_task_due_in_four_days,
-)
-
 page_task_due_today = TaskDefinition(
     name="Due Today Page Task",
     origin=Pages.test_create_page_task,
@@ -168,19 +154,8 @@ page_task_scheduled = TaskDefinition(
     origin=Pages.test_create_page_task,
 )
 
-page_task_remove_schedule = TaskDefinition(
-    name="Remove Schedule Page Task",
-    origin=Pages.test_create_page_task,
-)
-
 page_task_add_recurring = TaskDefinition(
     name="Add Recurring Page Task",
-    origin=Pages.test_create_page_task,
-)
-
-page_task_update_settings = TaskDefinition(
-    name="Task Settings Before",
-    description="Original task settings description.",
     origin=Pages.test_create_page_task,
 )
 
@@ -284,14 +259,6 @@ page_task_create_while_open_existing = TaskDefinition(
 page_task_create_while_open_new = TaskDefinition(
     name="Created While Another Task Is Open",
     description="New task created while another row is expanded.",
-    origin=Pages.test_create_page_task,
-)
-
-page_task_refresh_create_dedupe = TaskDefinition(
-    name="Refresh Create Dedupe Task",
-    description=(
-        "Task row remains unique when refresh and create reconciliation overlap."
-    ),
     origin=Pages.test_create_page_task,
 )
 
@@ -441,18 +408,6 @@ project_filter_task = TaskDefinition(
     project=Projects.test_filter_project,
 )
 
-project_filter_permission_visible = TaskDefinition(
-    name="Permission Filter Visible Task",
-    origin=Pages.test_create_page_task,
-    project=Projects.test_filter_project,
-)
-
-project_filter_permission_hidden = TaskDefinition(
-    name="Permission Filter Hidden Task",
-    origin=Pages.test_create_page_task,
-    project=Projects.test_filter_project,
-)
-
 filter_task_with_due_date = TaskDefinition(
     name="Filter Due Date Task",
     origin=Pages.test_create_page_task,
@@ -547,11 +502,6 @@ filter_task_status_inactive = TaskDefinition(
 
 view_only_page_task = TaskDefinition(
     name="View Only Page Task",
-    origin=Pages.acl_lab_visible,
-)
-
-completed_only_page_task = TaskDefinition(
-    name="Completed Only Page Task",
     origin=Pages.acl_lab_visible,
 )
 

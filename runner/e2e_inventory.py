@@ -41,7 +41,7 @@ class InventoriedTest(CollectedTest):
     estimated_seconds: float
 
 
-ENUMS = frozenset({"Pages", "Tasks", "Projects", "Categories", "Forms", "Files",
+ENUMS = frozenset({"Pages", "Tasks", "Projects", "Categories", "Forms",
                    "ModelTasks", "Users", "Groups"})
 
 

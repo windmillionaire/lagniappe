@@ -38,8 +38,6 @@ class Submissions(Enum):
     category_filter_match = sd.category_filter_match_submission
     category_filter_nonmatch = sd.category_filter_nonmatch_submission
     category_table = sd.category_table_submission
-    sync_form_initial = sd.sync_form_initial_submission
-    sync_form_submit_initial = sd.sync_form_submit_initial_submission
     offline_sync_form_initial = sd.offline_sync_form_initial_submission
 
     def get(self):

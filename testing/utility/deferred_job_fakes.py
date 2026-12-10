@@ -257,34 +257,6 @@ def runner(monkeypatch, job, adapter):
     return service
 
 
-def terminal_delivery_runner(monkeypatch, job, adapter, persist=None):
-    service = DeferredJobService()
-    service.adapter_registry._defaults_loaded = True
-    service.register(adapter)
-    claim_count = {"value": 0}
-
-    def claim(*_args):
-        claim_count["value"] += 1
-        return {
-            "claimed": claim_count["value"] == 1,
-            "reason": "claimed" if claim_count["value"] == 1 else "terminal",
-            "entity": job,
-        }
-
-    def persist_values(current, _token, **values):
-        for name, value in values.items():
-            setattr(current, name, value)
-
-    monkeypatch.setattr(database_deferred_jobs, "claim_deferred_job", claim)
-    monkeypatch.setattr(Entities, "DEFERRED_JOB", lambda raw: raw)
-    monkeypatch.setattr(Entities, "fetch_one", lambda value, request: value)
-    monkeypatch.setattr(Entities, "save", lambda *_entities: None)
-    monkeypatch.setattr(service, "_persist_claimed", persist or persist_values)
-    monkeypatch.setattr(service, "_heartbeat", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(service, "_claim_active", lambda *_args: True)
-    return service
-
-
 class FakeTasksClient:
     def __init__(self):
         self.request = None

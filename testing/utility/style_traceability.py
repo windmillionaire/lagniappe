@@ -21,11 +21,15 @@ from yaml.nodes import MappingNode, ScalarNode
 from testing.utility import contract_common, icon_traceability, style_candidates, style_registry
 from testing.utility.artifacts import write_markdown_report
 from testing.utility.contract_common import (
+    actionable_findings,
+    baseline_finding_ids,
     git_changed_paths,
-    load_json,
     provenance,
+    relpath as _relative,
+    repo_root_from_file,
     stable_finding_id,
     structured_report_payload,
+    write_baseline,
     write_json,
 )
 
@@ -198,10 +202,6 @@ class Report:
 
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def _relative(path: Path, repo_root: Path) -> str:
-    return path.resolve().relative_to(repo_root.resolve()).as_posix()
 
 
 def _surface_name(surface: str) -> str:
@@ -1824,7 +1824,7 @@ def report_payload(report: Report) -> dict[str, object]:
 
 
 def report_to_json(report: Report) -> str:
-    return json.dumps(report_payload(report), indent=2, sort_keys=True)
+    return contract_common.report_to_json(report_payload(report))
 
 
 def report_to_markdown(report: Report) -> str:
@@ -1883,22 +1883,9 @@ def save_report(
     return output
 
 
-def baseline_finding_ids(path: Path | None, repo_root: Path) -> set[str]:
-    if path is None:
-        return set()
-    resolved = path if path.is_absolute() else repo_root / path
-    payload = load_json(resolved)
-    if not payload:
-        raise ValueError(f"baseline report not found or invalid: {path}")
-    values = payload.get("finding_ids")
-    if not isinstance(values, list):
-        raise ValueError(f"baseline contains no finding IDs: {path}")
-    return {str(value) for value in values}
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Inspect style, icon and CSS contracts.")
-    parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--repo-root", type=Path, default=repo_root_from_file())
     query = parser.add_mutually_exclusive_group()
     query.add_argument("--style", metavar="ID")
     query.add_argument("--style-source", metavar="PATH")
@@ -1944,14 +1931,12 @@ def run_contracts(args: argparse.Namespace, command: list[str]) -> int:
     if not args.no_manifest:
         save_manifest(manifest, repo_root, args.manifest_path)
     if args.write_baseline:
-        baseline_path = (
-            args.write_baseline
-            if args.write_baseline.is_absolute()
-            else repo_root / args.write_baseline
+        write_baseline(
+            args.write_baseline,
+            repo_root,
+            report_payload(report),
+            kind="style-traceability-baseline",
         )
-        payload = report_payload(report)
-        payload["kind"] = "style-traceability-baseline"
-        write_json(baseline_path, payload)
 
     if args.json:
         print(report_to_json(report))
@@ -2010,12 +1995,9 @@ def run_contracts(args: argparse.Namespace, command: list[str]) -> int:
                     )
 
     if args.check:
-        severities = {"error"} if args.fail_on == "error" else {"error", "warning"}
-        actionable = [
-            finding
-            for finding in report_findings(report)
-            if finding["severity"] in severities and finding["id"] not in baseline_ids
-        ]
+        actionable = actionable_findings(
+            report_findings(report), fail_on=args.fail_on, baseline_ids=baseline_ids
+        )
         if actionable:
             print(
                 f"\nStyle traceability check failed: {len(actionable)} new "
