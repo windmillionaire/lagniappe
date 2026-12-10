@@ -315,6 +315,17 @@ class _Resolver:
     def key(self, key: Key) -> PortableReference | MissingReference:
         return self.encoding(_urlsafe(key))
 
+    def lookup_reference(self, key: Key | None) -> PortableReference | None:
+        """Resolve an included top-level entity without emitting per-key warnings."""
+        if key is None:
+            return None
+        row = self.known.get(_urlsafe(key))
+        if row is None or row["availability"] != "available":
+            return None
+        return PortableReference(
+            row["semantic_type"], row["portable_id"], row["namespace"]
+        )
+
     def encoding(self, value: str) -> PortableReference | MissingReference:
         row = self.known.get(value)
         if row is None:
@@ -406,7 +417,7 @@ class _Resolver:
         return value
 
 
-def _ancestor_references(key, resolver):
+def _ancestor_references(key, resolver, *, semantic_type: str, notices: Counter):
     ancestors = []
     parent = key.parent
     lineage = []
@@ -414,9 +425,10 @@ def _ancestor_references(key, resolver):
         lineage.append(parent)
         parent = parent.parent
     for ancestor in reversed(lineage):
-        resolved = resolver.key(ancestor)
-        if not isinstance(resolved, PortableReference):
-            raise DataLifecycleError("Structural ancestor is excluded or unavailable.")
+        resolved = resolver.lookup_reference(ancestor)
+        if resolved is None:
+            notices[f"omitted-ancestor:{semantic_type}"] += 1
+            continue
         ancestors.append(resolved.as_tag())
     return ancestors
 
@@ -475,6 +487,7 @@ def portable_records(state: ArchiveState) -> list[dict[str, Any]]:
     codec = ValueCodec(reference_resolver=resolver.key, string_normalizer=resolver.string)
     records = []
     by_identity = {}
+    notices: Counter[str] = Counter()
     rows = list(state.database.execute(
         "SELECT * FROM entities WHERE status='included' "
         "ORDER BY semantic_type, namespace, portable_id"
@@ -498,7 +511,9 @@ def portable_records(state: ArchiveState) -> list[dict[str, Any]]:
             "id": identity.id,
             "namespace": identity.namespace,
             "kind_role": row["kind_role"],
-            "ancestors": _ancestor_references(entity.key, resolver),
+            "ancestors": _ancestor_references(
+                entity.key, resolver, semantic_type=identity.type, notices=notices
+            ),
         }
         if entity.get("reserved"):
             reserved_role = str(entity.get("type") or entity.get("kind") or "").strip()
@@ -517,9 +532,10 @@ def portable_records(state: ArchiveState) -> list[dict[str, Any]]:
 
     for row in (value for value in rows if value["semantic_type"] in NESTED_TYPES):
         entity = pickle.loads(row["raw"])
-        parent = resolver.key(entity.key.parent)
-        if not isinstance(parent, PortableReference):
-            raise DataLifecycleError("Portable child has no included structural parent.")
+        parent = resolver.lookup_reference(entity.key.parent)
+        if parent is None:
+            notices[f"orphaned-child:{row['semantic_type']}"] += 1
+            continue
         expected_parents = {
             "task_history": {"task"},
             "document_history": {"page", "project"},
@@ -531,7 +547,8 @@ def portable_records(state: ArchiveState) -> list[dict[str, Any]]:
             )
         parent_record = by_identity.get(parent.identity())
         if parent_record is None:
-            raise DataLifecycleError("Portable child parent record is unavailable.")
+            notices[f"orphaned-child:{row['semantic_type']}"] += 1
+            continue
         key = _child_key(entity.key)
         properties = dict(entity)
         child_hash = properties.pop("hash", None)
@@ -567,6 +584,16 @@ def portable_records(state: ArchiveState) -> list[dict[str, Any]]:
             for children in children_map.values():
                 assert isinstance(children, list)
                 children.sort(key=lambda child: canonical_json(child["key"]))
+    for key, count in sorted(notices.items()):
+        warning_id = hashlib.sha256(key.encode()).hexdigest()[:12]
+        state.database.execute(
+            "INSERT OR REPLACE INTO warnings(id, code, details) VALUES(?, ?, ?)",
+            (
+                warning_id,
+                key.split(":", 1)[0],
+                json.dumps({"category": key, "count": count}, sort_keys=True),
+            ),
+        )
     state.database.commit()
     return sorted(
         records,

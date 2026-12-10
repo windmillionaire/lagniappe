@@ -346,6 +346,18 @@ def _write_bundle(
             description = (
                 f"{count} {record_type} record(s) could not receive a portable identity."
             )
+        elif category.startswith("omitted-ancestor:"):
+            record_type = category.partition(":")[2]
+            description = (
+                f"{count} {record_type} record(s) were archived without an unavailable or "
+                "excluded parent link."
+            )
+        elif category.startswith("orphaned-child:"):
+            record_type = category.partition(":")[2]
+            description = (
+                f"{count} orphaned {record_type} record(s) were omitted because their "
+                "parent record was deleted or excluded."
+            )
         else:
             description = str(warning.get("message") or "See data/archive.json for details.")
         notice_lines.append(f"- `{category}` — {description}")

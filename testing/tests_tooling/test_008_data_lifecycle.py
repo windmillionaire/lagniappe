@@ -1438,6 +1438,98 @@ def test_history_and_messages_are_nested_and_replanned_under_their_owners(tmp_pa
     assert "scratch-db" not in payload and "source-db" not in payload
 
 
+def test_staging_handles_excluded_ancestors_and_orphaned_children(tmp_path):
+    partition = {"project": PROJECT_ID, "database": "scratch-db"}
+    automation_key = Key("automations", 501, **partition)
+    deleted_user_key = Key("users", 502, **partition)
+    deleted_task_key = Key("instances", 504, **partition)
+
+    automation_report_key = Key("automations", 501, "activity", 601, **partition)
+    deleted_user_report_key = Key("users", 502, "activity", 602, **partition)
+    orphan_doc_history_key = Key("instances", 503, "history", 701, **partition)
+    orphan_task_history_key = Key("instances", 504, "history", 702, **partition)
+
+    rows = {
+        ("", "__namespace__"): [
+            _entity(Key("__namespace__", 1, project=PROJECT_ID), value=1)
+        ],
+        ("", "__kind__"): [
+            _entity(Key("__kind__", kind, project=PROJECT_ID), value=kind)
+            for kind in ("automations", "activity", "history")
+        ],
+        ("", "automations"): [
+            _entity(automation_key, type="automation", name="Weekly digest")
+        ],
+        ("", "activity"): [
+            _entity(
+                automation_report_key,
+                type="report",
+                hash="reportauto01",
+                summary="Automation report",
+                parent=automation_key,
+            ),
+            _entity(
+                deleted_user_report_key,
+                type="report",
+                hash="reportuser01",
+                summary="Old user report",
+                parent=deleted_user_key,
+            ),
+        ],
+        ("", "history"): [
+            _entity(
+                orphan_doc_history_key,
+                type="document_history",
+                hash=encode_urlsafe_key(orphan_doc_history_key),
+                name="Pinned on deleted page",
+                assets={
+                    "document": {
+                        "path": "deleted/doc.html",
+                        "generation": "9",
+                        "visibility": "history",
+                        "type": "html",
+                    }
+                },
+            ),
+            _entity(
+                orphan_task_history_key,
+                type="task_history",
+                task=deleted_task_key,
+                name="Completed on deleted task",
+            ),
+        ],
+    }
+
+    with ArchiveState(tmp_path / "orphans.sqlite3") as state:
+        stage_database(
+            _ScanClient(rows),
+            state,
+            source_project=PROJECT_ID,
+            source_database="source-db",
+        )
+        records = portable_records(state)
+        assets_rows = list(state.connection.execute("SELECT * FROM assets"))
+        warnings = archive_module._warnings(state)
+
+    assert [r["identity"]["id"] for r in records] == ["reportauto01", "reportuser01"]
+    assert all(r["identity"]["ancestors"] == [] for r in records)
+    assert assets_rows == []
+
+    categories = {w.get("category"): w.get("count") for w in warnings if w.get("category")}
+    assert categories["unknown-kind:automations"] == 1
+    assert categories["omitted-ancestor:report"] == 2
+    assert categories["orphaned-child:document_history"] == 1
+    assert categories["orphaned-child:task_history"] == 1
+
+    bundle = tmp_path / "orphans-bundle"
+    _archive_bundle(bundle, records=records, warnings=warnings)
+    assert validate_archive(bundle)["status"] == "degraded"
+    readme = (bundle / "README.md").read_text(encoding="utf-8")
+    assert "2 report record(s) were archived without an unavailable or excluded parent link." in readme
+    assert "1 orphaned document_history record(s) were omitted" in readme
+    assert "1 orphaned task_history record(s) were omitted" in readme
+
+
 class _AssetBucket:
     def __init__(self, payloads):
         self.payloads = payloads
