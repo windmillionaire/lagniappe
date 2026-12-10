@@ -1,19 +1,16 @@
 import { COLOR_MENU } from "../config.ts";
-
 import type { Toolbar } from "../toolbar.ts";
+import { TogglePicker } from "./togglePicker.ts";
 
-class ColorPicker {
-	declare toggles: Map<string, { active: boolean; button: HTMLButtonElement }>;
-	declare toolbar: Toolbar;
+class ColorPicker extends TogglePicker {
 	declare name: "setColor";
-	declare usedWithEditor: boolean;
-	declare active: boolean;
+
 	constructor(toolbar: Toolbar) {
-		this.toolbar = toolbar;
-		this.name = "setColor";
-		this.usedWithEditor = true;
-		this.active = false;
-		this.toggles = new Map();
+		super(toolbar, {
+			name: "setColor",
+			openClass: 'group-data-[open-form="setColor"]/toolbar:flex',
+			datasetKey: "color",
+		});
 	}
 
 	_colorSwatch(color: string, title: string) {
@@ -28,58 +25,22 @@ class ColorPicker {
 	}
 
 	setActiveColor(activeColor: string | null | undefined) {
-		this.toggles.forEach((toggle, color) => {
-			const isActive = color === activeColor;
-			if (isActive !== toggle.active) {
-				toggle.button.dataset.active = isActive ? "true" : "false";
-				toggle.active = isActive;
-			}
-		});
+		this.setActive(activeColor);
 	}
 
-	init() {
-		const colorOptions = this.toolbar.element.appendChild(
-			document.createElement("div"),
-		);
-		colorOptions.dataset.option = this.name;
-		colorOptions.className = `mt-4 hidden flex-row flex-wrap items-center gap-2 group-data-[open-form="setColor"]/toolbar:flex group`;
+	protected _buildButtons(): Array<[string, HTMLButtonElement]> {
+		return COLOR_MENU.map(({ color, title }) => [
+			color,
+			this._colorSwatch(color, title),
+		]);
+	}
 
-		COLOR_MENU.forEach(({ color, title }) => {
-			const colorButton = this._colorSwatch(color, title);
-			this.toggles.set(color, { active: false, button: colorButton });
-		});
+	protected _apply(color: string) {
+		this.toolbar.editor.chain().focus().setColor(color).run();
+	}
 
-		colorOptions.append(
-			...Array.from(this.toggles.values()).map((toggle) => toggle.button),
-		);
-		this.active = true;
-
-		colorOptions.addEventListener("click", (e) => {
-			const colorButton = (e.target as Element | null)?.closest("button");
-			if (!colorButton) return;
-
-			const color = colorButton.dataset.color;
-			if (!color) return;
-			const toggle = this.toggles.get(color);
-			if (!toggle) return;
-
-			const currentActive = Array.from(this.toggles.values()).find(
-				(t) => t.active && t !== toggle,
-			);
-			if (currentActive) {
-				currentActive.active = false;
-				currentActive.button.dataset.active = "false";
-			}
-
-			toggle.active = !toggle.active;
-			colorButton.dataset.active = toggle.active ? "true" : "false";
-
-			if (toggle.active) {
-				this.toolbar.editor.chain().focus().setColor(color).run();
-			} else {
-				this.toolbar.editor.chain().focus().unsetColor().run();
-			}
-		});
+	protected _unset() {
+		this.toolbar.editor.chain().focus().unsetColor().run();
 	}
 }
 

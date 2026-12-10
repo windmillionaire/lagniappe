@@ -333,6 +333,9 @@ test("test_interaction_preloads_have_stable_manual_chunks", () => {
 		"elements/editor/options/documentHistory.ts",
 		"elements/editor/extensions/ui.ts",
 		"elements/editor/extensions/controllers.ts",
+		"elements/editor/extensions/floatingPopover.ts",
+		"elements/editor/extensions/caretSuggestionPopup.ts",
+		"elements/editor/extensions/containerBlock.ts",
 		"elements/editor/editor.ts",
 	]) {
 		assert.equal(interactionFoundationChunk(`${root}${module}`), "document");
@@ -364,6 +367,7 @@ test("test_interaction_preloads_have_stable_manual_chunks", () => {
 		"elements/editor/options/addLink.ts",
 		"elements/editor/options/findReplace.ts",
 		"elements/editor/options/documentOutline.ts",
+		"elements/editor/options/togglePicker.ts",
 	]) {
 		assert.equal(
 			interactionFoundationChunk(`${root}${module}`),

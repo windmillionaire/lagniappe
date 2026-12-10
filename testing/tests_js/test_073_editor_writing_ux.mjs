@@ -105,6 +105,103 @@ test("test_markdown_paste_keep_as_text_unwraps_to_paragraphs_and_skips_code_bloc
 	}
 });
 
+test("test_markdown_paste_convert_succeeds_on_subsequent_pastes_after_close", async (t) => {
+	createBrowser(t, { url: "https://lagniappe.test/pages/page-1" });
+	installDomStubs(t);
+
+	const posts = [];
+	const { independentEditor } = await import(
+		"../../src/script/elements/editor/editor.ts"
+	);
+	const { insertMarkdownSource } = await import(
+		"../../src/script/elements/editor/extensions/paste.ts"
+	);
+	const { MarkdownPastePrompt } = await esmock.strict(
+		"../../src/script/elements/editor/options/markdownPaste.ts",
+		{
+			"../../src/script/shared/request.ts": {
+				request: {
+					post: async (endpoint, payload) => {
+						posts.push({ endpoint, markdown: payload.markdown });
+						if (payload.markdown.startsWith("## ")) {
+							return {
+								ok: true,
+								markup: `<h2>${payload.markdown.slice(3)}</h2>`,
+							};
+						}
+						return {
+							ok: true,
+							markup: `<p><strong>${payload.markdown.replaceAll("**", "")}</strong></p>`,
+						};
+					},
+				},
+			},
+		},
+	);
+
+	const host = document.body.appendChild(document.createElement("div"));
+	const editor = independentEditor(host, "<p>Start</p>");
+	const toolbarEl = document.body.appendChild(document.createElement("div"));
+	const prompt = new MarkdownPastePrompt({ editor, element: toolbarEl });
+	prompt.init();
+
+	try {
+		// 1. First paste closed via "Keep as text" must not permanently destroy requestLifecycle.
+		editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+		assert.equal(
+			insertMarkdownSource(editor.view, "# First paste", "paste:1"),
+			true,
+		);
+		prompt.open({ rangeKey: "paste:1" });
+		prompt._keepAsPlainText();
+		assert.equal(prompt.target.dataset.active, "false");
+		assert.equal(prompt.requestLifecycle.destroyed, false);
+
+		// 2. Second paste in the same session still converts cleanly.
+		editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+		assert.equal(
+			insertMarkdownSource(editor.view, "## Second paste", "paste:2"),
+			true,
+		);
+		prompt.open({ rangeKey: "paste:2" });
+		assert.equal(prompt.target.dataset.active, "true");
+		await prompt._convert();
+
+		assert.equal(posts.length, 1);
+		assert.equal(posts[0].markdown, "## Second paste");
+		assert.equal(prompt.target.dataset.active, "false");
+		assert.equal(
+			editor.view.dom.querySelector('pre[data-type="markdownSource"]'),
+			null,
+		);
+		assert.equal(
+			editor.view.dom.querySelector("h2")?.textContent,
+			"Second paste",
+		);
+
+		// 3. Third paste after a Convert-driven close also converts cleanly.
+		editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+		assert.equal(
+			insertMarkdownSource(editor.view, "**Third paste**", "paste:3"),
+			true,
+		);
+		prompt.open({ rangeKey: "paste:3" });
+		await prompt._convert();
+
+		assert.equal(posts.length, 2);
+		assert.equal(posts[1].markdown, "**Third paste**");
+		assert.equal(prompt.target.dataset.active, "false");
+		assert.equal(
+			editor.view.dom.querySelector("strong")?.textContent,
+			"Third paste",
+		);
+	} finally {
+		prompt.destroy();
+		assert.equal(prompt.requestLifecycle.destroyed, true);
+		editor.destroy();
+	}
+});
+
 test("test_tab_character_indents_and_outdents_only_in_code_blocks", async (t) => {
 	createBrowser(t);
 	const { TabCharacter } = await import(
@@ -155,13 +252,6 @@ test("test_mentions_ignore_emails_support_bare_at_tab_accept_and_no_flicker", as
 	const { MentionSuggestions } = await esmock.strict(
 		"../../src/script/elements/editor/extensions/mention.ts",
 		{
-			"@floating-ui/dom": {
-				autoUpdate: () => () => {},
-				computePosition: async () => ({ x: 10, y: 20 }),
-				flip: () => ({}),
-				offset: () => ({}),
-				shift: () => ({}),
-			},
 			"../../src/script/shared/request.ts": {
 				request: {
 					get: async (url, params) => {
@@ -178,6 +268,12 @@ test("test_mentions_ignore_emails_support_bare_at_tab_accept_and_no_flicker", as
 
 	const host = document.body.appendChild(document.createElement("div"));
 	const editor = independentEditor(host, "<p>alice@example.com</p>");
+	editor.view.coordsAtPos = () => ({
+		left: 40,
+		right: 80,
+		top: 60,
+		bottom: 80,
+	});
 	const inserted = [];
 	const mentions = new MentionSuggestions(editor, {
 		documentKey: "page-1",
@@ -215,6 +311,7 @@ test("test_mentions_ignore_emails_support_bare_at_tab_accept_and_no_flicker", as
 		assert.equal(inserted.length, 1);
 		assert.equal(inserted[0].display_name, "Alice");
 		assert.equal(mentions.popup.dataset.visible, "false");
+		await new Promise((resolve) => setTimeout(resolve, 0));
 	} finally {
 		mentions.destroy();
 		editor.destroy();

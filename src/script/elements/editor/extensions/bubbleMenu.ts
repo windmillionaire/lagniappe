@@ -1,25 +1,20 @@
-import {
-	autoUpdate,
-	computePosition,
-	flip,
-	offset,
-	shift,
-} from "@floating-ui/dom";
 import type { Editor } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 import { STYLES } from "../../../generated/styles.mjs";
 import { setIcon } from "../../../shared/icons.ts";
-import {
-	floatingViewportPadding,
-	hidePopover,
-	overlayHostFor,
-	showPopover,
-} from "../../../shared/popover.ts";
 import { formatShortcut } from "../config.ts";
 import {
+	createPopoverSeparator,
+	FloatingPopoverHost,
+	scheduleHideIfFocusOutside,
+} from "./floatingPopover.ts";
+import {
 	attachEditorUIEvents,
+	createFrameCoalesced,
 	type EditorUIContext,
+	type FrameCoalesced,
 	getEditorUIController,
+	isCoarsePointer,
 } from "./ui.ts";
 
 interface BubbleAction {
@@ -127,16 +122,6 @@ const BUBBLE_AI_ACTION: BubbleAction = {
 	},
 };
 
-const isCoarsePointer = () => {
-	try {
-		return Boolean(
-			globalThis.window?.matchMedia?.("(pointer: coarse)")?.matches,
-		);
-	} catch {
-		return false;
-	}
-};
-
 const makeRect = (
 	left: number,
 	top: number,
@@ -201,8 +186,8 @@ export class SelectionBubbleMenu {
 	declare _destroyed: boolean;
 	declare _pointerDown: boolean;
 	declare _dismissedSelection: string | null;
-	declare _positionCleanup: (() => void) | null;
-	declare _frameId: number | null;
+	declare _popoverHost: FloatingPopoverHost;
+	declare _scheduleFrame: FrameCoalesced;
 	declare _scheduleUpdate: () => void;
 	declare _detachEditorEvents: (() => void) | null;
 	declare _onPointerUp: () => void;
@@ -219,9 +204,17 @@ export class SelectionBubbleMenu {
 		this._destroyed = false;
 		this._pointerDown = false;
 		this._dismissedSelection = null;
-		this._positionCleanup = null;
-		this._frameId = null;
 		this._detachEditorEvents = null;
+		this._popoverHost = new FloatingPopoverHost({
+			getPanel: () => this.panel,
+			getStickyTopElement: () => this.toolbar.element,
+			placement: "top",
+			isActive: () => !this._destroyed && this.visible,
+			onHide: () => this.hide(),
+		});
+		this._scheduleFrame = createFrameCoalesced(() => {
+			if (!this._destroyed) this.update();
+		});
 
 		this._scheduleUpdate = this._schedule.bind(this);
 		this._onPointerUp = this._handlePointerUp.bind(this);
@@ -283,11 +276,7 @@ export class SelectionBubbleMenu {
 
 		groups.forEach((group, groupIndex) => {
 			if (groupIndex > 0) {
-				const sep = document.createElement("span");
-				sep.setAttribute("role", "separator");
-				sep.setAttribute("aria-orientation", "vertical");
-				sep.className = "mx-0.5 h-5 w-px bg-base-light/60";
-				panel.appendChild(sep);
+				panel.appendChild(createPopoverSeparator());
 			}
 			for (const action of group) {
 				const button = this._createButton(action);
@@ -371,15 +360,7 @@ export class SelectionBubbleMenu {
 
 	_schedule() {
 		if (this._destroyed) return;
-		if (this._frameId !== null) return;
-		if (typeof requestAnimationFrame !== "function") {
-			this.update();
-			return;
-		}
-		this._frameId = requestAnimationFrame(() => {
-			this._frameId = null;
-			this.update();
-		});
+		this._scheduleFrame();
 	}
 
 	update() {
@@ -405,20 +386,18 @@ export class SelectionBubbleMenu {
 	}
 
 	_show() {
-		const panel = this.panel;
-		if (!panel) return;
-		const host = overlayHostFor(this.editor.view.dom);
-		if (panel.parentElement !== host) {
-			host.appendChild(panel);
-		}
-		showPopover(panel);
-		this.visible = true;
-		this._tablePopover()?.hide();
-		if (!this._positionCleanup) {
-			this._startPositioning();
-		} else {
-			this._updatePosition();
-		}
+		if (!this.panel) return;
+		this._popoverHost.show(
+			{
+				hostAnchor: this.editor.view.dom,
+				reference: this._reference(),
+				getRect: () => selectionRect(this.editor),
+			},
+			() => {
+				this.visible = true;
+				this._tablePopover()?.hide();
+			},
+		);
 	}
 
 	_reference() {
@@ -427,50 +406,6 @@ export class SelectionBubbleMenu {
 			getBoundingClientRect: () =>
 				selectionRect(this.editor) ?? makeRect(0, 0, 0, 0),
 		};
-	}
-
-	_updatePosition() {
-		const panel = this.panel;
-		if (this._destroyed || !panel || !this.visible) return;
-		const rect = selectionRect(this.editor);
-		if (!rect) {
-			this.hide();
-			return;
-		}
-		const viewportHeight =
-			globalThis.window?.innerHeight || document.documentElement.clientHeight;
-		if (viewportHeight > 0 && (rect.bottom < 0 || rect.top > viewportHeight)) {
-			this.hide();
-			return;
-		}
-		const padding = floatingViewportPadding(this.toolbar.element);
-		void computePosition(this._reference(), panel, {
-			placement: "top",
-			strategy: "fixed",
-			middleware: [offset(8), flip({ padding }), shift({ padding })],
-		})
-			.then(({ x, y }) => {
-				if (this._destroyed || !this.panel || !this.visible) return;
-				Object.assign(this.panel.style, {
-					left: `${Math.round(x)}px`,
-					top: `${Math.round(y)}px`,
-				});
-			})
-			.catch(() => {});
-	}
-
-	_startPositioning() {
-		const panel = this.panel;
-		if (!panel) return;
-		this._cleanupPositioning();
-		this._positionCleanup = autoUpdate(this._reference(), panel, () => {
-			this._updatePosition();
-		});
-	}
-
-	_cleanupPositioning() {
-		this._positionCleanup?.();
-		this._positionCleanup = null;
 	}
 
 	_handlePointerDown(event: PointerEvent) {
@@ -496,19 +431,17 @@ export class SelectionBubbleMenu {
 	}
 
 	_handleBlur() {
-		if (this._destroyed) return;
-		requestAnimationFrame(() => {
-			if (this._destroyed) return;
-			if (this.panel?.contains(document.activeElement)) return;
-			this.hide();
-		});
+		scheduleHideIfFocusOutside(
+			() => this._destroyed,
+			() => this.panel,
+			() => this.hide(),
+		);
 	}
 
 	hide() {
-		if (!this.visible && !this._positionCleanup) return;
+		if (!this.visible && !this._popoverHost.isPositioning) return;
 		this.visible = false;
-		this._cleanupPositioning();
-		hidePopover(this.panel);
+		this._popoverHost.hide();
 		if (
 			!this._destroyed &&
 			!this.editor.isDestroyed &&
@@ -521,10 +454,7 @@ export class SelectionBubbleMenu {
 	destroy() {
 		if (this._destroyed) return;
 		this._destroyed = true;
-		if (this._frameId !== null && typeof cancelAnimationFrame === "function") {
-			cancelAnimationFrame(this._frameId);
-			this._frameId = null;
-		}
+		this._scheduleFrame.cancel();
 		this.hide();
 		this.editor.off("selectionUpdate", this._scheduleUpdate);
 		this.editor.off("transaction", this._scheduleUpdate);

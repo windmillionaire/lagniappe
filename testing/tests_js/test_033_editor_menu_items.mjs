@@ -685,3 +685,106 @@ test("test_document_history_refresh_skips_closed_dropdown", async (t) => {
 	assert.ok(Array.isArray(updatedWith) && updatedWith.length >= 2);
 	button.destroy();
 });
+
+test("test_editor_toggle_pickers_preserve_open_classes_and_toggle_commands", async (t) => {
+	createBrowser(t);
+	const { setColor: ColorPicker } = await import(
+		"../../src/script/elements/editor/options/setColor.ts"
+	);
+	const { setFontFamily: FontFamilyPicker } = await import(
+		"../../src/script/elements/editor/options/setFontFamily.ts"
+	);
+
+	const calls = [];
+	const chain = {
+		focus() {
+			calls.push("focus");
+			return this;
+		},
+		setColor(value) {
+			calls.push(["setColor", value]);
+			return this;
+		},
+		unsetColor() {
+			calls.push(["unsetColor"]);
+			return this;
+		},
+		setFontFamily(value) {
+			calls.push(["setFontFamily", value]);
+			return this;
+		},
+		unsetFontFamily() {
+			calls.push(["unsetFontFamily"]);
+			return this;
+		},
+		run() {
+			calls.push("run");
+			return true;
+		},
+	};
+	const toolbar = {
+		element: document.body.appendChild(document.createElement("div")),
+		editor: { chain: () => chain },
+	};
+
+	const colorPicker = new ColorPicker(toolbar);
+	colorPicker.init();
+	assert.equal(colorPicker.active, true);
+	const colorWrap = toolbar.element.querySelector("[data-option='setColor']");
+	assert.ok(colorWrap);
+	assert.ok(
+		colorWrap.className.includes(
+			'group-data-[open-form="setColor"]/toolbar:flex',
+		),
+	);
+	const [firstColor, secondColor] = Array.from(colorPicker.toggles.keys());
+	colorPicker.setActiveColor(firstColor);
+	assert.equal(
+		colorPicker.toggles.get(firstColor).button.dataset.active,
+		"true",
+	);
+	colorPicker.toggles.get(secondColor).button.click();
+	assert.equal(
+		colorPicker.toggles.get(firstColor).button.dataset.active,
+		"false",
+	);
+	assert.equal(
+		colorPicker.toggles.get(secondColor).button.dataset.active,
+		"true",
+	);
+	assert.deepEqual(calls, ["focus", ["setColor", secondColor], "run"]);
+	calls.length = 0;
+	colorPicker.toggles.get(secondColor).button.click();
+	assert.equal(
+		colorPicker.toggles.get(secondColor).button.dataset.active,
+		"false",
+	);
+	assert.deepEqual(calls, ["focus", ["unsetColor"], "run"]);
+
+	calls.length = 0;
+	const fontPicker = new FontFamilyPicker(toolbar);
+	fontPicker.init();
+	assert.equal(fontPicker.active, true);
+	const fontWrap = toolbar.element.querySelector(
+		"[data-option='setFontFamily']",
+	);
+	assert.ok(fontWrap);
+	assert.ok(
+		fontWrap.className.includes(
+			'group-data-[open-form="setFontFamily"]/toolbar:flex',
+		),
+	);
+	const [firstFont] = Array.from(fontPicker.toggles.keys());
+	fontPicker.setActiveFontStyle(firstFont);
+	assert.equal(fontPicker.toggles.get(firstFont).button.dataset.active, "true");
+	fontPicker.toggles.get(firstFont).button.click();
+	assert.equal(
+		fontPicker.toggles.get(firstFont).button.dataset.active,
+		"false",
+	);
+	assert.deepEqual(calls, ["focus", ["unsetFontFamily"], "run"]);
+	calls.length = 0;
+	fontPicker.toggles.get(firstFont).button.click();
+	assert.equal(fontPicker.toggles.get(firstFont).button.dataset.active, "true");
+	assert.deepEqual(calls, ["focus", ["setFontFamily", firstFont], "run"]);
+});

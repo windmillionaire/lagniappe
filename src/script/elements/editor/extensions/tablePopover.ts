@@ -1,34 +1,20 @@
-import {
-	autoUpdate,
-	computePosition,
-	flip,
-	offset,
-	shift,
-} from "@floating-ui/dom";
 import type { Editor } from "@tiptap/core";
 import { STYLES } from "../../../generated/styles.mjs";
 import { setIcon } from "../../../shared/icons.ts";
 import {
-	floatingViewportPadding,
-	hidePopover,
-	overlayHostFor,
-	showPopover,
-} from "../../../shared/popover.ts";
+	createPopoverDeleteButton,
+	createPopoverSeparator,
+	FloatingPopoverHost,
+	scheduleHideIfFocusOutside,
+} from "./floatingPopover.ts";
 import {
 	attachEditorUIEvents,
+	createFrameCoalesced,
 	type EditorUIContext,
+	type FrameCoalesced,
 	getEditorUIController,
+	isCoarsePointer,
 } from "./ui.ts";
-
-const isCoarsePointer = () => {
-	try {
-		return Boolean(
-			globalThis.window?.matchMedia?.("(pointer: coarse)")?.matches,
-		);
-	} catch {
-		return false;
-	}
-};
 
 const activeTableElement = (editor: Editor): HTMLElement | null => {
 	const { $from } = editor.state.selection;
@@ -213,8 +199,8 @@ export class TablePopover {
 	declare _destroyed: boolean;
 	declare _tableEl: HTMLElement | null;
 	declare _dismissedTable: HTMLElement | null;
-	declare _frameId: number | null;
-	declare _positionCleanup: (() => void) | null;
+	declare _popoverHost: FloatingPopoverHost;
+	declare _scheduleFrame: FrameCoalesced;
 	declare _scheduleUpdate: () => void;
 	declare _onKeydown: (event: KeyboardEvent) => void;
 	declare _onBlur: () => void;
@@ -231,9 +217,18 @@ export class TablePopover {
 		this._destroyed = false;
 		this._tableEl = null;
 		this._dismissedTable = null;
-		this._frameId = null;
-		this._positionCleanup = null;
 		this._detachEditorEvents = null;
+		this._popoverHost = new FloatingPopoverHost({
+			getPanel: () => this.panel,
+			getStickyTopElement: () => this.toolbar.element,
+			placement: "top-start",
+			crossAxis: true,
+			isActive: () => !this._destroyed && this.visible,
+			onHide: () => this.hide(),
+		});
+		this._scheduleFrame = createFrameCoalesced(() => {
+			if (!this._destroyed) this.update();
+		});
 
 		this._scheduleUpdate = this._schedule.bind(this);
 		this._onKeydown = this._handleKeydown.bind(this);
@@ -277,11 +272,7 @@ export class TablePopover {
 
 		TABLE_BAR_GROUPS.forEach((group, groupIndex) => {
 			if (groupIndex > 0) {
-				const sep = document.createElement("span");
-				sep.setAttribute("role", "separator");
-				sep.setAttribute("aria-orientation", "vertical");
-				sep.className = "mx-0.5 h-5 w-px bg-base-light/60";
-				panel.appendChild(sep);
+				panel.appendChild(createPopoverSeparator());
 			}
 			for (const action of group) {
 				const button = this._createButton(action);
@@ -294,29 +285,20 @@ export class TablePopover {
 	}
 
 	_createButton(action: TableBarAction) {
+		if (action.danger) {
+			return createPopoverDeleteButton(action.id, action.label, () => {
+				action.run(this.editor);
+				this._schedule();
+			});
+		}
+
 		const button = document.createElement("button");
 		button.type = "button";
 		button.dataset.action = action.id;
 		button.setAttribute("aria-label", action.label);
 		button.title = action.label;
 
-		if (action.danger) {
-			button.dataset.active = "false";
-			button.className =
-				"group/toggle grid h-7 w-7 cursor-pointer place-items-center rounded-sm text-base-default/75 transition-colors hover:bg-base-bg hover:text-delete-default focus-visible:text-delete-default focus-visible:outline-2 focus-visible:outline-delete-default";
-			const activeIcon = button.appendChild(document.createElement("span"));
-			setIcon(
-				activeIcon,
-				"trash.active",
-				`${STYLES.toggle.icon.active} col-start-1 row-start-1`,
-			);
-			const inactiveIcon = button.appendChild(document.createElement("span"));
-			setIcon(
-				inactiveIcon,
-				"trash.inactive",
-				`${STYLES.toggle.icon.inactive} col-start-1 row-start-1`,
-			);
-		} else if (action.icon) {
+		if (action.icon) {
 			button.className =
 				"grid h-7 w-7 cursor-pointer place-items-center rounded-sm text-base-dark hover:bg-base-bg focus-visible:outline-2 focus-visible:outline-kind-default data-[active=true]:bg-page-bg data-[active=true]:text-page-dark";
 			const icon = button.appendChild(document.createElement("span"));
@@ -383,15 +365,7 @@ export class TablePopover {
 
 	_schedule() {
 		if (this._destroyed) return;
-		if (this._frameId !== null) return;
-		if (typeof requestAnimationFrame !== "function") {
-			this.update();
-			return;
-		}
-		this._frameId = requestAnimationFrame(() => {
-			this._frameId = null;
-			this.update();
-		});
+		this._scheduleFrame();
 	}
 
 	update() {
@@ -426,68 +400,17 @@ export class TablePopover {
 	}
 
 	_show(tableEl: HTMLElement, targetChanged: boolean) {
-		const panel = this.panel;
-		if (!panel) return;
-		const host = overlayHostFor(tableEl);
-		if (panel.parentElement !== host) {
-			host.appendChild(panel);
-		}
-		showPopover(panel);
-		this.visible = true;
-		if (!this._positionCleanup || targetChanged) {
-			this._startPositioning(tableEl);
-		} else {
-			this._updatePosition(tableEl);
-		}
-	}
-
-	_startPositioning(tableEl: HTMLElement) {
-		this._cleanupPositioning();
-		const panel = this.panel;
-		if (!panel) return;
-		this._positionCleanup = autoUpdate(tableEl, panel, () => {
-			this._updatePosition(tableEl);
-		});
-	}
-
-	_updatePosition(tableEl: HTMLElement) {
-		const panel = this.panel;
-		if (this._destroyed || !panel || !this.visible) return;
-		const rect = tableEl.getBoundingClientRect();
-		const hasRect = rect.width > 0 || rect.height > 0;
-		const viewportHeight =
-			globalThis.window?.innerHeight || document.documentElement.clientHeight;
-		if (
-			hasRect &&
-			viewportHeight > 0 &&
-			(rect.bottom < 0 || rect.top > viewportHeight)
-		) {
-			this.hide();
-			return;
-		}
-		const padding = floatingViewportPadding(this.toolbar.element);
-		void computePosition(tableEl, panel, {
-			placement: "top-start",
-			strategy: "fixed",
-			middleware: [
-				offset(8),
-				flip({ padding }),
-				shift({ padding, crossAxis: true }),
-			],
-		})
-			.then(({ x, y }) => {
-				if (this._destroyed || !this.panel || !this.visible) return;
-				Object.assign(this.panel.style, {
-					left: `${Math.round(x)}px`,
-					top: `${Math.round(y)}px`,
-				});
-			})
-			.catch(() => {});
-	}
-
-	_cleanupPositioning() {
-		this._positionCleanup?.();
-		this._positionCleanup = null;
+		if (!this.panel) return;
+		this._popoverHost.show(
+			{
+				hostAnchor: tableEl,
+				reference: tableEl,
+				restart: targetChanged,
+			},
+			() => {
+				this.visible = true;
+			},
+		);
 	}
 
 	_handleKeydown(event: KeyboardEvent) {
@@ -500,29 +423,24 @@ export class TablePopover {
 	}
 
 	_handleBlur() {
-		if (this._destroyed) return;
-		requestAnimationFrame(() => {
-			if (this._destroyed) return;
-			if (this.panel?.contains(document.activeElement)) return;
-			this.hide();
-		});
+		scheduleHideIfFocusOutside(
+			() => this._destroyed,
+			() => this.panel,
+			() => this.hide(),
+		);
 	}
 
 	hide() {
-		if (!this.visible && !this._positionCleanup) return;
+		if (!this.visible && !this._popoverHost.isPositioning) return;
 		this.visible = false;
-		this._cleanupPositioning();
-		hidePopover(this.panel);
+		this._popoverHost.hide();
 		this._tableEl = null;
 	}
 
 	destroy() {
 		if (this._destroyed) return;
 		this._destroyed = true;
-		if (this._frameId !== null && typeof cancelAnimationFrame === "function") {
-			cancelAnimationFrame(this._frameId);
-			this._frameId = null;
-		}
+		this._scheduleFrame.cancel();
 		this.hide();
 		this.editor.off("selectionUpdate", this._scheduleUpdate);
 		this.editor.off("transaction", this._scheduleUpdate);

@@ -1,11 +1,12 @@
 import { type Editor, mergeAttributes, Node as TiptapNode } from "@tiptap/core";
-import {
-	Fragment,
-	type Node as ProseMirrorNode,
-	type ResolvedPos,
-} from "@tiptap/pm/model";
+import { Fragment, type Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { setIcon } from "../../../shared/icons.ts";
+import {
+	exitTrailingEmptyParagraph,
+	findEnclosingNode,
+	insertParagraphAfterNode,
+} from "./containerBlock.ts";
 
 const DETAILS_TOGGLE_META = "lagniappeDetailsToggle";
 const detailsAutoOpenKey = new PluginKey("lagniappeDetailsAutoOpen");
@@ -20,16 +21,6 @@ declare module "@tiptap/core" {
 		};
 	}
 }
-
-const findEnclosingDetails = ($from: ResolvedPos, nodeName = "details") => {
-	for (let depth = $from.depth; depth > 0; depth--) {
-		const node = $from.node(depth);
-		if (node.type.name === nodeName) {
-			return { depth, node, pos: $from.before(depth) };
-		}
-	}
-	return null;
-};
 
 /**
  * Expand any collapsed `details` ancestors enclosing `pos` so scrolled targets
@@ -211,7 +202,7 @@ export const Details = TiptapNode.create<{
 					const paragraphType = schema.nodes.paragraph;
 					if (!paragraphType) return false;
 
-					const enclosing = findEnclosingDetails(selection.$from, this.name);
+					const enclosing = findEnclosingNode(selection.$from, this.name);
 					if (!enclosing) return false;
 
 					const { node, pos, depth } = enclosing;
@@ -269,7 +260,7 @@ export const Details = TiptapNode.create<{
 					if (typeof pos === "number") {
 						node = state.doc.nodeAt(pos);
 					} else {
-						const enclosing = findEnclosingDetails(
+						const enclosing = findEnclosingNode(
 							state.selection.$from,
 							this.name,
 						);
@@ -368,47 +359,7 @@ export const Details = TiptapNode.create<{
 				}
 
 				// Double-Enter on an empty trailing paragraph exits the toggle cleanly.
-				if (!selection.empty) return false;
-				const details = findEnclosingDetails($from, this.name);
-				if (!details || $from.depth !== details.depth + 1) return false;
-				if (details.node.childCount <= 2) return false;
-				if ($from.index(details.depth) !== details.node.childCount - 1) {
-					return false;
-				}
-				if (
-					$from.parent.type.name !== "paragraph" ||
-					$from.parent.content.size !== 0
-				) {
-					return false;
-				}
-				const paragraphType = state.schema.nodes.paragraph;
-				if (!paragraphType) return false;
-				const outerParent = $from.node(details.depth - 1);
-				const afterIndex = $from.indexAfter(details.depth - 1);
-				if (
-					!outerParent.canReplaceWith(afterIndex, afterIndex, paragraphType)
-				) {
-					return false;
-				}
-
-				const emptyStart = $from.before($from.depth);
-				const emptyEnd = $from.after($from.depth);
-				const afterDetails = $from.after(details.depth);
-				const tr = state.tr.delete(emptyStart, emptyEnd);
-				const insertPos = tr.mapping.map(afterDetails);
-				const nextNode = tr.doc.resolve(insertPos).nodeAfter;
-				if (
-					nextNode &&
-					nextNode.type === paragraphType &&
-					nextNode.content.size === 0
-				) {
-					tr.setSelection(TextSelection.near(tr.doc.resolve(insertPos + 1)));
-				} else {
-					tr.insert(insertPos, paragraphType.create());
-					tr.setSelection(TextSelection.near(tr.doc.resolve(insertPos + 1)));
-				}
-				view.dispatch(tr.scrollIntoView());
-				return true;
+				return exitTrailingEmptyParagraph(this.editor, this.name, 2);
 			},
 
 			Backspace: () => {
@@ -425,24 +376,11 @@ export const Details = TiptapNode.create<{
 			},
 
 			"Mod-Enter": () => {
-				const { state, view } = this.editor;
-				const { $from } = state.selection;
-				const details = findEnclosingDetails($from, this.name);
-				if (!details) return false;
-				const paragraphType = state.schema.nodes.paragraph;
-				if (!paragraphType) return false;
-				const outerParent = $from.node(details.depth - 1);
-				const afterIndex = $from.indexAfter(details.depth - 1);
-				if (
-					!outerParent.canReplaceWith(afterIndex, afterIndex, paragraphType)
-				) {
-					return false;
-				}
-				const insertPos = $from.after(details.depth);
-				const tr = state.tr.insert(insertPos, paragraphType.create());
-				tr.setSelection(TextSelection.near(tr.doc.resolve(insertPos + 1)));
-				view.dispatch(tr.scrollIntoView());
-				return true;
+				const details = findEnclosingNode(
+					this.editor.state.selection.$from,
+					this.name,
+				);
+				return details ? insertParagraphAfterNode(this.editor, details) : false;
 			},
 
 			ArrowDown: () => {
@@ -451,7 +389,7 @@ export const Details = TiptapNode.create<{
 				if (!selection.empty) return false;
 				const { $from } = selection;
 				if ($from.parent.type.name !== "detailsSummary") return false;
-				const details = findEnclosingDetails($from, this.name);
+				const details = findEnclosingNode($from, this.name);
 				if (!details || details.node.attrs.open) return false;
 
 				const afterDetails = $from.after(details.depth);
@@ -462,19 +400,7 @@ export const Details = TiptapNode.create<{
 					view.dispatch(tr.scrollIntoView());
 					return true;
 				}
-				const paragraphType = state.schema.nodes.paragraph;
-				if (!paragraphType) return false;
-				const outerParent = $from.node(details.depth - 1);
-				const afterIndex = $from.indexAfter(details.depth - 1);
-				if (
-					!outerParent.canReplaceWith(afterIndex, afterIndex, paragraphType)
-				) {
-					return false;
-				}
-				const tr = state.tr.insert(afterDetails, paragraphType.create());
-				tr.setSelection(TextSelection.near(tr.doc.resolve(afterDetails + 1)));
-				view.dispatch(tr.scrollIntoView());
-				return true;
+				return insertParagraphAfterNode(this.editor, details);
 			},
 		};
 	},

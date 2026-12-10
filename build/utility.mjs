@@ -206,6 +206,7 @@ const FEATURE_CHUNK_MODULES = {
 		"elements/editor/options/pinVersion.mjs",
 		"elements/editor/options/setColor.mjs",
 		"elements/editor/options/setFontFamily.mjs",
+		"elements/editor/options/togglePicker.mjs",
 		"elements/editor/options/setImage.mjs",
 		"elements/editor/options/addLink.mjs",
 		"elements/editor/options/addImage.mjs",

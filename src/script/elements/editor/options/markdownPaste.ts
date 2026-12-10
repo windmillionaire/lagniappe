@@ -271,7 +271,6 @@ export class MarkdownPastePrompt {
 		const rangeKey = this.current?.rangeKey;
 		this.current = null;
 		this._abortRequest();
-		this.requestLifecycle.destroy();
 		this._setStatus("");
 		this.target.dataset.active = "false";
 		if (clearRange && rangeKey && !this.editor.isDestroyed) {

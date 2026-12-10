@@ -18,7 +18,12 @@ import {
 } from "./config.ts";
 import { toolbarDropdown } from "./dropdowns.ts";
 import { EditorUIControllers } from "./extensions/controllers.ts";
-import type { EditorUIDocument } from "./extensions/ui.ts";
+import {
+	createFrameCoalesced,
+	type EditorUIDocument,
+	type FrameCoalesced,
+	isCoarsePointer,
+} from "./extensions/ui.ts";
 import { DocumentHistoryButton } from "./options/documentHistory.ts";
 import { createMenuItem } from "./options/menuItems.ts";
 import { FORM_REGISTRY } from "./options/registry.ts";
@@ -61,28 +66,6 @@ const isFormCommand = (
 ): command is ToolbarFormCommand =>
 	typeof command === "string" && Object.hasOwn(FORM_REGISTRY, command);
 
-const createFrameCoalesced = (fn: () => void) => {
-	let frameId: number | null = null;
-	const scheduled = () => {
-		if (frameId !== null) return;
-		if (typeof requestAnimationFrame !== "function") {
-			fn();
-			return;
-		}
-		frameId = requestAnimationFrame(() => {
-			frameId = null;
-			fn();
-		});
-	};
-	scheduled.cancel = () => {
-		if (frameId !== null && typeof cancelAnimationFrame === "function") {
-			cancelAnimationFrame(frameId);
-			frameId = null;
-		}
-	};
-	return scheduled;
-};
-
 const setMenuButtonState = (
 	button: HTMLButtonElement | undefined,
 	active: boolean,
@@ -98,16 +81,6 @@ const setMenuButtonState = (
 		if (iconEl && iconEl.dataset.icon !== iconName) {
 			setIcon(iconEl, iconName, STYLES.editor.toolbar.menuIcon);
 		}
-	}
-};
-
-const isCoarsePointer = () => {
-	try {
-		return Boolean(
-			globalThis.window?.matchMedia?.("(pointer: coarse)")?.matches,
-		);
-	} catch {
-		return false;
 	}
 };
 
@@ -148,7 +121,7 @@ export class Toolbar {
 	declare error: HTMLElement | null;
 	declare active: ToolbarOption | null;
 	declare _destroyed: boolean;
-	declare editorState: ReturnType<typeof createFrameCoalesced>;
+	declare editorState: FrameCoalesced;
 	declare toggleForm: Toolbar["_toggleForm"] & {
 		cancel?: () => void;
 	};

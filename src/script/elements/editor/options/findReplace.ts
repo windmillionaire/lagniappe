@@ -3,6 +3,11 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { setIcon } from "../../../shared/icons.ts";
+import {
+	createFrameCoalesced,
+	type FrameCoalesced,
+	prefersReducedMotion,
+} from "../extensions/ui.ts";
 import type { Toolbar } from "../toolbar.ts";
 
 export interface FindMatchRange {
@@ -21,17 +26,6 @@ interface FindMetaPayload {
 
 const FIND_PLUGIN_KEY = new PluginKey<FindPluginState>("editorFindReplace");
 const MAX_PREFILL_SELECTION_LENGTH = 120;
-
-const prefersReducedMotion = () => {
-	try {
-		return Boolean(
-			globalThis.window?.matchMedia?.("(prefers-reduced-motion: reduce)")
-				?.matches,
-		);
-	} catch {
-		return false;
-	}
-};
 
 export const findMatchesInDoc = (
 	doc: ProseMirrorNode,
@@ -158,7 +152,7 @@ class FindReplace {
 	declare _matches: FindMatchRange[];
 	declare _activeIndex: number;
 	declare _statusNotice: string | null;
-	declare _updateFrame: number | null;
+	declare _refreshFrame: FrameCoalesced;
 	declare target: HTMLDivElement;
 	declare findInput: HTMLInputElement;
 	declare replaceInput: HTMLInputElement;
@@ -186,7 +180,11 @@ class FindReplace {
 		this._matches = [];
 		this._activeIndex = -1;
 		this._statusNotice = null;
-		this._updateFrame = null;
+		this._refreshFrame = createFrameCoalesced(() => {
+			if (!this._destroyed && this._active) {
+				this._refreshMatches({ scroll: false, preserveNearSelection: false });
+			}
+		});
 		this._onEditorUpdate = this._scheduleRefresh.bind(this);
 		this._onDocumentKeydown = this._handleDocumentKeydown.bind(this);
 	}
@@ -530,27 +528,12 @@ class FindReplace {
 	}
 
 	_scheduleRefresh() {
-		if (this._destroyed || !this._active || this._updateFrame !== null) return;
-		if (typeof requestAnimationFrame !== "function") {
-			this._refreshMatches({ scroll: false, preserveNearSelection: false });
-			return;
-		}
-		this._updateFrame = requestAnimationFrame(() => {
-			this._updateFrame = null;
-			if (!this._destroyed && this._active) {
-				this._refreshMatches({ scroll: false, preserveNearSelection: false });
-			}
-		});
+		if (this._destroyed || !this._active) return;
+		this._refreshFrame();
 	}
 
 	_cancelRefresh() {
-		if (
-			this._updateFrame !== null &&
-			typeof cancelAnimationFrame === "function"
-		) {
-			cancelAnimationFrame(this._updateFrame);
-			this._updateFrame = null;
-		}
+		this._refreshFrame.cancel();
 	}
 
 	_refreshMatches(options: {

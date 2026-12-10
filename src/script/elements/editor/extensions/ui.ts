@@ -265,3 +265,49 @@ export const attachEditorUIEvents = (
 		if (onPointerDown) dom.removeEventListener("pointerdown", onPointerDown);
 	};
 };
+
+export const isCoarsePointer = (): boolean => {
+	try {
+		return Boolean(
+			globalThis.window?.matchMedia?.("(pointer: coarse)")?.matches,
+		);
+	} catch {
+		return false;
+	}
+};
+
+export const prefersReducedMotion = (): boolean => {
+	try {
+		return Boolean(
+			globalThis.window?.matchMedia?.("(prefers-reduced-motion: reduce)")
+				?.matches,
+		);
+	} catch {
+		return false;
+	}
+};
+
+export type FrameCoalesced = (() => void) & { cancel: () => void };
+
+export const createFrameCoalesced = (fn: () => void): FrameCoalesced => {
+	let frameId: number | null = null;
+	const scheduled = () => {
+		if (frameId !== null) return;
+		if (typeof requestAnimationFrame !== "function") {
+			fn();
+			return;
+		}
+		frameId = requestAnimationFrame(() => {
+			frameId = null;
+			fn();
+		});
+	};
+	scheduled.cancel = () => {
+		if (frameId === null) return;
+		if (typeof cancelAnimationFrame === "function") {
+			cancelAnimationFrame(frameId);
+		}
+		frameId = null;
+	};
+	return scheduled;
+};

@@ -283,10 +283,13 @@
         "src/script/elements/editor/versions.ts",
         "src/script/elements/editor/extensions/bubbleMenu.ts",
         "src/script/elements/editor/extensions/callout.ts",
+        "src/script/elements/editor/extensions/caretSuggestionPopup.ts",
         "src/script/elements/editor/extensions/codeBlock.ts",
         "src/script/elements/editor/extensions/codeLanguages.ts",
+        "src/script/elements/editor/extensions/containerBlock.ts",
         "src/script/elements/editor/extensions/controllers.ts",
         "src/script/elements/editor/extensions/details.ts",
+        "src/script/elements/editor/extensions/floatingPopover.ts",
         "src/script/elements/editor/extensions/highlight.ts",
         "src/script/elements/editor/extensions/image.ts",
         "src/script/elements/editor/extensions/imagePopover.ts",
@@ -318,6 +321,7 @@
         "src/script/elements/editor/options/setColor.ts",
         "src/script/elements/editor/options/setFontFamily.ts",
         "src/script/elements/editor/options/setImage.ts",
+        "src/script/elements/editor/options/togglePicker.ts",
         "src/script/elements/editor/options/toolbarButtons.ts"
       ],
       "fixtures": [

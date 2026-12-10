@@ -15,6 +15,7 @@ import { Widget } from "../../widgets/base/widget.ts";
 import type { EditorDocumentAttributes, EditorView } from "./config.ts";
 import { collaborativeEditor } from "./editor.ts";
 import { MentionSuggestions } from "./extensions/index.ts";
+import { createFrameCoalesced, type FrameCoalesced } from "./extensions/ui.ts";
 import { DocumentReadCache } from "./readCache.ts";
 import { Toolbar } from "./toolbar.ts";
 import { UserManager } from "./users.ts";
@@ -66,7 +67,7 @@ export class CollaborativeDocument extends Widget<
 	declare userManager?: UserManager;
 	declare loadingStatus?: HTMLDivElement;
 	declare wordCount?: HTMLDivElement;
-	declare _wordCountFrame?: number | null;
+	declare _wordCountScheduler?: FrameCoalesced;
 	declare _loadingTimer?: ReturnType<typeof setTimeout>;
 	declare _idleSaveTimer?: ReturnType<typeof setTimeout>;
 	declare _saveState: DocumentSaveState;
@@ -94,6 +95,9 @@ export class CollaborativeDocument extends Widget<
 		this.remote = null;
 		this.snapshot = null;
 		this.initialStateReady = Promise.resolve(null);
+		this._wordCountScheduler = createFrameCoalesced(() => {
+			this._updateWordCount();
+		});
 	}
 
 	init() {
@@ -204,17 +208,8 @@ export class CollaborativeDocument extends Widget<
 	}
 
 	_scheduleWordCount() {
-		if (this._destroyed || !this.wordCount || this._wordCountFrame != null) {
-			return;
-		}
-		if (typeof requestAnimationFrame !== "function") {
-			this._updateWordCount();
-			return;
-		}
-		this._wordCountFrame = requestAnimationFrame(() => {
-			this._wordCountFrame = null;
-			this._updateWordCount();
-		});
+		if (this._destroyed || !this.wordCount) return;
+		this._wordCountScheduler?.();
 	}
 
 	_updateWordCount() {
@@ -572,13 +567,7 @@ export class CollaborativeDocument extends Widget<
 		this.versions?.destroy();
 		clearTimeout(this._loadingTimer);
 		clearTimeout(this._idleSaveTimer);
-		if (
-			this._wordCountFrame != null &&
-			typeof cancelAnimationFrame === "function"
-		) {
-			cancelAnimationFrame(this._wordCountFrame);
-			this._wordCountFrame = null;
-		}
+		this._wordCountScheduler?.cancel();
 		this.loadingStatus?.remove();
 		this.wordCount?.remove();
 		this.mentionSuggestions?.destroy();

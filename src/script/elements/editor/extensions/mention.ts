@@ -1,11 +1,4 @@
 import {
-	autoUpdate,
-	computePosition,
-	flip,
-	offset,
-	shift,
-} from "@floating-ui/dom";
-import {
 	type Editor,
 	type JSONContent,
 	mergeAttributes,
@@ -14,15 +7,11 @@ import {
 } from "@tiptap/core";
 import { STYLES } from "../../../generated/styles.mjs";
 import { captureError } from "../../../shared/errors.ts";
-import {
-	hidePopover,
-	overlayHostFor,
-	showPopover,
-} from "../../../shared/popover.ts";
 import { QueryLifecycle } from "../../../shared/queryLifecycle.ts";
 import { request } from "../../../shared/request.ts";
 import { debounce, generateElementId } from "../../../shared/utilities.ts";
 import type { SyncMention } from "../../../types/sync.d.ts";
+import { CaretSuggestionPopup } from "./caretSuggestionPopup.ts";
 
 export const LagniappeMention = Node.create({
 	name: "lagniappeMention",
@@ -131,8 +120,7 @@ export class MentionSuggestions {
 	declare rows: HTMLElement[];
 	declare active: MentionQuery | null;
 	declare dismissedFrom: number | null;
-	declare popup: HTMLDivElement | null;
-	declare positionCleanup?: (() => void) | null;
+	declare _popup: CaretSuggestionPopup;
 	declare _inFlightQueries: number;
 
 	constructor(
@@ -153,33 +141,54 @@ export class MentionSuggestions {
 		this._refresh = this._refresh.bind(this);
 		this._keydown = this._keydown.bind(this);
 		this._click = this._click.bind(this);
-		this._popupPointerDown = this._popupPointerDown.bind(this);
-		this._documentPointerDown = this._documentPointerDown.bind(this);
 		this._debouncedSearch = debounce(() => {
 			this.search().catch((error) => captureError(error, this.popup));
 		}, 120);
+		this._popup = new CaretSuggestionPopup({
+			editor: this.editor,
+			padding: 5,
+			manageAriaExpanded: true,
+			keydownMode: "capture",
+			onPositionError: (error, popup) => captureError(error, popup),
+			getItemCount: () => this.options.length,
+			onMove: (direction) => {
+				this.focused =
+					(this.focused + direction + this.options.length) %
+					this.options.length;
+				this.render();
+			},
+			onSelect: () => {
+				this.insert(this.options[this.focused]);
+			},
+			onDismiss: () => {
+				this.dismissedFrom = this.active?.from ?? null;
+				this.hide();
+			},
+			onOptionClick: (index) => {
+				this.insert(this.options[index]);
+			},
+		});
+	}
+
+	get popup() {
+		return this._popup.element;
+	}
+
+	set popup(value: HTMLDivElement | null) {
+		this._popup.element = value;
 	}
 
 	init() {
 		if (this._destroyed) return this;
-		this.popup = document.createElement("div");
-		this.popup.id = generateElementId("mention-suggestions");
-		this.popup.popover = "manual";
-		this.popup.dataset.role = "mention-suggestions";
-		this.popup.dataset.kind = "user";
-		this.popup.dataset.visible = "false";
-		this.popup.setAttribute("role", "listbox");
-		this.popup.setAttribute("aria-label", "Mention a user");
-		this.popup.className = `${STYLES.dropdown.panel} w-72`;
-		overlayHostFor(this.editor.view.dom).appendChild(this.popup);
-		this.editor.view.dom.setAttribute("aria-controls", this.popup.id);
-		this.editor.view.dom.setAttribute("aria-expanded", "false");
-		this.editor.view.dom.setAttribute("aria-haspopup", "listbox");
+		this._popup.mount({
+			id: generateElementId("mention-suggestions"),
+			role: "mention-suggestions",
+			kind: "user",
+			ariaLabel: "Mention a user",
+			className: `${STYLES.dropdown.panel} w-72`,
+		});
 		this.editor.on("update", this._refresh);
 		this.editor.on("selectionUpdate", this._refresh);
-		this.editor.view.dom.addEventListener("keydown", this._keydown, true);
-		this.popup.addEventListener("pointerdown", this._popupPointerDown);
-		this.popup.addEventListener("click", this._click);
 		return this;
 	}
 
@@ -188,7 +197,7 @@ export class MentionSuggestions {
 			this.active ||
 				this.options.length ||
 				this.rows.length ||
-				this.positionCleanup ||
+				this._popup.isPositioning ||
 				this.popup?.dataset.visible === "true",
 		);
 	}
@@ -258,153 +267,33 @@ export class MentionSuggestions {
 
 	render() {
 		const popup = this.popup;
-		if (this._destroyed || !popup?.isConnected) return;
-		popup.replaceChildren(
-			...this.rows.map((option, rowIndex) => {
-				const rendered = option.cloneNode(true) as HTMLElement;
-				const index = this.options.indexOf(option);
-				rendered.id = `${popup.id}-option-${rowIndex}`;
-				if (index >= 0) {
-					rendered.dataset.index = String(index);
-					rendered.classList.add("w-full", "text-left", "hover:bg-user-bg");
-					rendered.classList.toggle("bg-user-bg", index === this.focused);
-					rendered.setAttribute(
-						"aria-selected",
-						index === this.focused ? "true" : "false",
-					);
-				}
-				return rendered;
-			}),
-		);
-		const host = overlayHostFor(this.editor.view.dom);
-		if (popup.parentElement !== host) {
-			host.appendChild(popup);
-		}
-		popup.classList.remove("hidden");
-		popup.dataset.visible = "true";
-		showPopover(popup);
-		this.editor.view.dom.setAttribute("aria-expanded", "true");
-		const focused = popup.querySelector<HTMLElement>(
-			`[data-index='${this.focused}']`,
-		);
-		if (focused) {
-			this.editor.view.dom.setAttribute("aria-activedescendant", focused.id);
-			focused.scrollIntoView?.({ block: "nearest" });
-		} else {
-			this.editor.view.dom.removeAttribute("aria-activedescendant");
-		}
-		globalThis.document?.addEventListener(
-			"pointerdown",
-			this._documentPointerDown,
-			{
-				capture: true,
-			},
-		);
-		this._startPositioning();
-	}
-
-	_startPositioning() {
-		const { active, popup } = this;
-		if (this._destroyed || !active || !popup?.isConnected) return;
-		this._cleanupPositioning();
-		const contextElement = this.editor.view.dom;
-		const reference = {
-			contextElement,
-			getBoundingClientRect: () => {
-				const coordinates = this.editor.view.coordsAtPos(active.to);
-				return {
-					x: coordinates.left,
-					y: coordinates.top,
-					top: coordinates.top,
-					left: coordinates.left,
-					right: coordinates.left,
-					bottom: coordinates.bottom,
-					width: 0,
-					height: coordinates.bottom - coordinates.top,
-				};
-			},
-		};
-		this.positionCleanup = autoUpdate(reference, popup, () => {
-			computePosition(reference, popup, {
-				placement: "bottom-start",
-				strategy: "fixed",
-				middleware: [offset(4), shift({ padding: 5 }), flip({ padding: 5 })],
-			})
-				.then(({ x, y }) => {
-					if (
-						this._destroyed ||
-						!this.popup?.isConnected ||
-						this.popup.dataset.visible !== "true"
-					) {
-						return;
-					}
-					Object.assign(this.popup.style, {
-						left: `${x}px`,
-						top: `${y}px`,
-					});
-				})
-				.catch((error) => captureError(error, this.popup));
+		if (this._destroyed || !popup?.isConnected || !this.active) return;
+		const renderedRows = this.rows.map((option, rowIndex) => {
+			const rendered = option.cloneNode(true) as HTMLElement;
+			const index = this.options.indexOf(option);
+			rendered.id = `${popup.id}-option-${rowIndex}`;
+			if (index >= 0) {
+				rendered.dataset.index = String(index);
+				rendered.classList.add("w-full", "text-left", "hover:bg-user-bg");
+				rendered.classList.toggle("bg-user-bg", index === this.focused);
+				rendered.setAttribute(
+					"aria-selected",
+					index === this.focused ? "true" : "false",
+				);
+			}
+			return rendered;
+		});
+		this._popup.show(renderedRows, this.focused, this.active.to, {
+			requireConnected: true,
 		});
 	}
 
-	_cleanupPositioning() {
-		this.positionCleanup?.();
-		this.positionCleanup = null;
-	}
-
 	_keydown(event: KeyboardEvent) {
-		if (
-			!this.popup ||
-			this.popup.classList.contains("hidden") ||
-			this.popup.dataset?.visible === "false"
-		) {
-			return;
-		}
-		if (event.key === "Escape") {
-			event.preventDefault();
-			event.stopPropagation?.();
-			this.dismissedFrom = this.active?.from ?? null;
-			this.hide();
-		} else if (
-			this.options.length &&
-			(event.key === "ArrowDown" || event.key === "ArrowUp")
-		) {
-			event.preventDefault();
-			event.stopPropagation?.();
-			const direction = event.key === "ArrowDown" ? 1 : -1;
-			this.focused =
-				(this.focused + direction + this.options.length) % this.options.length;
-			this.render();
-		} else if (
-			this.options.length &&
-			(event.key === "Enter" || event.key === "Tab")
-		) {
-			event.preventDefault();
-			event.stopPropagation?.();
-			this.insert(this.options[this.focused]);
-		}
-	}
-
-	_popupPointerDown(event: PointerEvent) {
-		event.preventDefault();
-	}
-
-	_documentPointerDown(event: PointerEvent) {
-		const target = event.target as globalThis.Node | null;
-		if (!target) return;
-		if (this.popup?.contains(target) || this.editor.view.dom.contains(target)) {
-			return;
-		}
-		this.dismissedFrom = this.active?.from ?? null;
-		this.hide();
+		this._popup.handleKeydown(event);
 	}
 
 	_click(event: MouseEvent) {
-		const button = (event.target as Element | null)?.closest<HTMLElement>(
-			"[role='option'][data-index]",
-		);
-		if (!button) return;
-		this.insert(this.options[Number(button.dataset.index)]);
+		this._popup.handleClick(event);
 	}
 
 	insert(option: HTMLElement | undefined) {
@@ -444,19 +333,7 @@ export class MentionSuggestions {
 
 	hide() {
 		this.queries.invalidate();
-		this._cleanupPositioning();
-		globalThis.document?.removeEventListener(
-			"pointerdown",
-			this._documentPointerDown,
-			{
-				capture: true,
-			},
-		);
-		hidePopover(this.popup);
-		this.popup?.classList.add("hidden");
-		if (this.popup) this.popup.dataset.visible = "false";
-		this.editor.view.dom.setAttribute("aria-expanded", "false");
-		this.editor.view.dom.removeAttribute("aria-activedescendant");
+		this._popup.hide();
 		this.options = [];
 		this.rows = [];
 		this.active = null;
@@ -467,26 +344,9 @@ export class MentionSuggestions {
 		this._destroyed = true;
 		this._debouncedSearch.cancel();
 		this.queries.destroy();
-		this._cleanupPositioning();
-		globalThis.document?.removeEventListener(
-			"pointerdown",
-			this._documentPointerDown,
-			{
-				capture: true,
-			},
-		);
 		this.editor.off("update", this._refresh);
 		this.editor.off("selectionUpdate", this._refresh);
-		this.editor.view.dom.removeEventListener("keydown", this._keydown, true);
-		this.popup?.removeEventListener("pointerdown", this._popupPointerDown);
-		this.popup?.removeEventListener("click", this._click);
-		hidePopover(this.popup);
-		this.popup?.remove();
-		this.popup = null;
-		this.editor.view.dom.removeAttribute("aria-controls");
-		this.editor.view.dom.removeAttribute("aria-expanded");
-		this.editor.view.dom.removeAttribute("aria-haspopup");
-		this.editor.view.dom.removeAttribute("aria-activedescendant");
+		this._popup.destroy();
 	}
 }
 

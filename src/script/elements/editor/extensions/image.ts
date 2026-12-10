@@ -1,4 +1,4 @@
-import { mergeAttributes } from "@tiptap/core";
+import { type Command, mergeAttributes } from "@tiptap/core";
 import Image from "@tiptap/extension-image";
 
 type ImageAlignment = "left" | "center" | "right";
@@ -243,117 +243,50 @@ export const CustomImage = Image.extend({
 	},
 
 	addCommands() {
+		const updateSelectedImage =
+			(
+				buildNextAttrs: (
+					attrs: Record<string, unknown>,
+				) => Record<string, unknown>,
+			): Command =>
+			({ tr, dispatch }) => {
+				const { selection } = tr;
+				const node = tr.doc.nodeAt(selection.from);
+				if (node?.type.name !== "image") return false;
+				if (dispatch) {
+					tr.setNodeMarkup(selection.from, null, {
+						...node.attrs,
+						...buildNextAttrs(node.attrs),
+					});
+					dispatch(tr);
+				}
+				return true;
+			};
+
 		return {
 			...this.parent?.(),
-			setImageWidth:
-				(delta) =>
-				({ tr, dispatch }) => {
-					const { selection } = tr;
-					const node = tr.doc.nodeAt(selection.from);
-					if (node && node.type.name === "image") {
-						const currentWidth = parseInt(node.attrs.width, 10) || 100;
-						const newWidth = Math.max(10, Math.min(100, currentWidth + delta));
-						if (dispatch) {
-							tr.setNodeMarkup(selection.from, null, {
-								...node.attrs,
-								width: `${newWidth}%`,
-							});
-							dispatch(tr);
-						}
-						return true;
-					}
-					return false;
-				},
-			setImageWidthPercent:
-				(width) =>
-				({ tr, dispatch }) => {
-					const { selection } = tr;
-					const node = tr.doc.nodeAt(selection.from);
-					if (node && node.type.name === "image") {
-						const clamped = Math.max(10, Math.min(100, Math.round(width)));
-						if (dispatch) {
-							tr.setNodeMarkup(selection.from, null, {
-								...node.attrs,
-								width: `${clamped}%`,
-							});
-							dispatch(tr);
-						}
-						return true;
-					}
-					return false;
-				},
-			setImageAlt:
-				(alt) =>
-				({ tr, dispatch }) => {
-					const { selection } = tr;
-					const node = tr.doc.nodeAt(selection.from);
-					if (node && node.type.name === "image") {
-						const cleaned = sanitizeImageText(alt);
-						if (dispatch) {
-							tr.setNodeMarkup(selection.from, null, {
-								...node.attrs,
-								alt: cleaned,
-							});
-							dispatch(tr);
-						}
-						return true;
-					}
-					return false;
-				},
-			setImageCaption:
-				(caption) =>
-				({ tr, dispatch }) => {
-					const { selection } = tr;
-					const node = tr.doc.nodeAt(selection.from);
-					if (node && node.type.name === "image") {
-						const cleaned = sanitizeImageText(caption);
-						if (dispatch) {
-							tr.setNodeMarkup(selection.from, null, {
-								...node.attrs,
-								caption: cleaned,
-							});
-							dispatch(tr);
-						}
-						return true;
-					}
-					return false;
-				},
-			setImageFloat:
-				(float) =>
-				({ tr, dispatch }) => {
-					const { selection } = tr;
-					const node = tr.doc.nodeAt(selection.from);
-					if (node && node.type.name === "image") {
-						if (dispatch) {
-							tr.setNodeMarkup(selection.from, null, {
-								...node.attrs,
-								float,
-								alignment: float === "none" ? node.attrs.alignment : "center",
-							});
-							dispatch(tr);
-						}
-						return true;
-					}
-					return false;
-				},
-			setImageAlignment:
-				(alignment) =>
-				({ tr, dispatch }) => {
-					const { selection } = tr;
-					const node = tr.doc.nodeAt(selection.from);
-					if (node && node.type.name === "image") {
-						if (dispatch) {
-							tr.setNodeMarkup(selection.from, null, {
-								...node.attrs,
-								alignment,
-								float: "none",
-							});
-							dispatch(tr);
-						}
-						return true;
-					}
-					return false;
-				},
+			setImageWidth: (delta) =>
+				updateSelectedImage((attrs) => {
+					const currentWidth = parseInt(String(attrs.width), 10) || 100;
+					const newWidth = Math.max(10, Math.min(100, currentWidth + delta));
+					return { width: `${newWidth}%` };
+				}),
+			setImageWidthPercent: (width) =>
+				updateSelectedImage(() => {
+					const clamped = Math.max(10, Math.min(100, Math.round(width)));
+					return { width: `${clamped}%` };
+				}),
+			setImageAlt: (alt) =>
+				updateSelectedImage(() => ({ alt: sanitizeImageText(alt) })),
+			setImageCaption: (caption) =>
+				updateSelectedImage(() => ({ caption: sanitizeImageText(caption) })),
+			setImageFloat: (float) =>
+				updateSelectedImage((attrs) => ({
+					float,
+					alignment: float === "none" ? attrs.alignment : "center",
+				})),
+			setImageAlignment: (alignment) =>
+				updateSelectedImage(() => ({ alignment, float: "none" })),
 		};
 	},
 });

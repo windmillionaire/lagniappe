@@ -30,6 +30,7 @@ import {
 	TabCharacter,
 	TrackedRanges,
 } from "./extensions/index.ts";
+import { isCoarsePointer } from "./extensions/ui.ts";
 
 const focusEditorOnSurfacePointerDown = (
 	editor: Editor,
@@ -48,16 +49,6 @@ const focusEditorOnSurfacePointerDown = (
 	editor.on("destroy", () => {
 		target.removeEventListener("pointerdown", focusEditor);
 	});
-};
-
-const isCoarsePointer = () => {
-	try {
-		return Boolean(
-			globalThis.window?.matchMedia?.("(pointer: coarse)")?.matches,
-		);
-	} catch {
-		return false;
-	}
 };
 
 const createFormattingExtensions = () => [
