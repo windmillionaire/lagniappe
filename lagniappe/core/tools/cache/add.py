@@ -255,17 +255,3 @@ def update(*entities: Entity, update: bool = True) -> None:
         if cacheable:
             _queue_hash_cache_updates(pipe, cacheable)
         pipe.execute()
-
-
-def update_json_index(entities: Collection[Entity]) -> None:
-    """Propagate entity changes to parent JSON filter indexes."""
-    if not entities:
-        return
-
-    entity_hash_map, members, existing, indexes = _prepare_json_index_plan(entities)
-    if not indexes:
-        return
-
-    with cache.pipeline() as pipe:
-        _queue_json_index_updates(pipe, entity_hash_map, members, existing, indexes)
-        pipe.execute()

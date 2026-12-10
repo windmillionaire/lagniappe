@@ -78,6 +78,7 @@ def test_offline_indicator_toggles(get_admin, browser_failures):
 
     indicator = user.locate(OFFLINE_INDICATOR)
     expect(indicator).to_be_hidden()
+    user.page.evaluate("() => window.__CONNECTIVITY_READY__")
 
     # Dashboard poll or initial analytics requests already in flight can receive
     # the service worker's synthetic offline response while Chromium switches network state.
@@ -173,6 +174,7 @@ def test_offline_poll_recovers_without_online_event(get_admin, browser_failures)
     user.go(SitePages.HOME)
 
     indicator = user.locate(OFFLINE_INDICATOR)
+    user.page.evaluate("() => window.__CONNECTIVITY_READY__")
     with _allow_home_offline_background_requests(browser_failures, user):
         with browser_failures.expect_offline(user, max_ping_count=3):
             user.offline = True

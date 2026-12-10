@@ -42,7 +42,7 @@ from .limits import (
     PLAN_MUTATION_TIMEOUT_SECONDS,
 )
 from .rest import RESTClient
-from .schema import compact_json, json_size, validate_schema_document, validate_value
+from .schema import json_size, validate_schema_document, validate_value
 from .url_security import (
     quote_path_segment, validate_api_url, validate_human_url, validate_storage_url,
 )
@@ -327,6 +327,8 @@ class LagniappeAdapter:
                     timeout_seconds=PLAN_MUTATION_TIMEOUT_SECONDS,
                 )
                 result = AdapterResult(self._safe_receipt(raw, expected_plan_id=plan_id))
+            elif definition.kind == "update_artifact":
+                result = await self._update_artifact(value)
             elif definition.kind == "page_image":
                 result = await self._page_image(value)
             elif definition.kind == "execute_plan":
@@ -572,6 +574,21 @@ class LagniappeAdapter:
             timeout_seconds=PLAN_MUTATION_TIMEOUT_SECONDS,
         )
         return AdapterResult(self._safe_receipt(value, expected_plan_id=plan_id))
+
+    async def _update_artifact(self, arguments: dict[str, object]) -> AdapterResult:
+        plan_id = cast(str, arguments["plan_id"])
+        encoded = quote_path_segment(plan_id)
+        body: dict[str, object] = {"file": arguments["file"]}
+        for field in ("name", "html", "edits", "require_review", "execute", "operation_id"):
+            if field in arguments:
+                body[field] = deepcopy(arguments[field])
+        raw, _request_id = await self.rest.request_json(
+            "PATCH",
+            f"plans/{encoded}/artifacts",
+            body=body,
+            timeout_seconds=PLAN_MUTATION_TIMEOUT_SECONDS,
+        )
+        return AdapterResult(self._safe_receipt(raw, expected_plan_id=plan_id))
 
     async def _page_image(self, arguments: dict[str, object]) -> AdapterResult:
         plan_id = cast(str, arguments["plan_id"])
@@ -849,13 +866,12 @@ class LagniappeAdapter:
 
     @staticmethod
     def _enforce_result_limits(result: AdapterResult) -> None:
-        structured_size = json_size(result.value)
-        if structured_size > MAX_STRUCTURED_RESULT_BYTES:
+        encoded_size = json_size(result.value)
+        if encoded_size > MAX_STRUCTURED_RESULT_BYTES:
             raise TransportError(
                 "result_too_large", "Structured tool result exceeds the MCP limit."
             )
-        text_size = len(compact_json(result.value).encode("utf-8"))
-        if text_size > MAX_TEXT_FALLBACK_BYTES:
+        if encoded_size > MAX_TEXT_FALLBACK_BYTES:
             raise TransportError(
                 "result_too_large", "Tool result text fallback exceeds the MCP limit."
             )

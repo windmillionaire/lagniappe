@@ -56,7 +56,7 @@ test("test_document_settings_adapts_copy_for_public_files", async (t) => {
 	const widget = new DocumentSettings({ target: form, kind: "file" });
 
 	assert.equal(widget.messages.submit, "Update Public File");
-	const [status, visibility, discovery] = widget.html;
+	const [status, visibility, discovery] = widget.buildHtml();
 	form.prepend(status, visibility, discovery);
 	assert.match(status.textContent, /This file is public/);
 	assert.match(status.textContent, /\/files\/public\/abc123/);
@@ -241,7 +241,7 @@ test("test_document_settings_shows_targeted_hints_when_site_homepage_or_indexing
 	);
 	const form = document.querySelector("form[data-widget='DocumentSettings']");
 	const widget = new DocumentSettings({ target: form, kind: "page" });
-	const [_status, _visibility, discovery] = widget.html;
+	const [_status, _visibility, discovery] = widget.buildHtml();
 
 	assert.match(
 		discovery.textContent,
@@ -370,7 +370,7 @@ test("test_document_settings_renders_slug_input_and_file_preview_upload", async 
 	);
 	const form = document.querySelector("form[data-widget='DocumentSettings']");
 	const widget = new DocumentSettings({ target: form, kind: "file" });
-	const [status, visibility, discovery] = widget.html;
+	const [status, visibility, discovery] = widget.buildHtml();
 	form.prepend(status, visibility, discovery);
 
 	// Slug input renders with /public/ prefix, current value, and normalizes on blur.

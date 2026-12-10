@@ -22,12 +22,21 @@ from lagniappe.core.properties.schema import SchemaFields
 from lagniappe.core.report_contracts import MAX_PROPOSAL_ACTIONS as MAX_PROPOSAL_ACTIONS
 from lagniappe.core.tools import cache
 from lagniappe.core.tools.database import get as database_get
-from lagniappe.core.tools.files.html import render_markdown, strip_tags
+from lagniappe.core.tools.files.html import (
+    extract_markdown_images,
+    render_markdown,
+    strip_tags,
+)
 from lagniappe.core.tools.forms import schema_updates as form_schema_updates
 
+from ..page_document import DOC_IMAGE_PREFIX, DOC_IMAGE_TOKEN_PATTERN
 from ..planner import file_usage_schema, validate_file_usage
 from ..references import HASH_PREFIXED_ID_REGEX, HASH_REFERENCE_REGEX
 from ..reporting.contracts.schema import external_report_proposal_response_schema
+from ..reporting.document_images import (
+    DOCUMENT_ACTION_TYPES,
+    EXTERNAL_IMAGE_URL_ERROR,
+)
 from ..reporting.proposals.validation import validate_artifact_proposal_size, validate_proposal
 from .contracts import _external_allowed_report_actions, report_file_references
 from .definitions import (
@@ -447,7 +456,7 @@ def _walk_strings(value):
     if isinstance(value, dict):
         for key, child in value.items():
             yield from _walk_strings(key)
-            if key != "artifact_html":
+            if key not in {"artifact_html", "edits"}:
                 yield from _walk_strings(child)
     elif isinstance(value, list):
         for child in value:
@@ -494,6 +503,37 @@ def _validate_reference_notation(proposal):
         raise exceptions.AIException(
             "Proposal contains an invalid existing-entity reference."
         )
+    for action in proposal.get("actions") or []:
+        if (
+            not isinstance(action, dict)
+            or action.get("skip") is True
+            or action.get("type") not in DOCUMENT_ACTION_TYPES
+        ):
+            continue
+        data = action.get("data")
+        if not isinstance(data, dict):
+            continue
+        source = data.get("document_markdown")
+        if not isinstance(source, str) or not source.strip():
+            continue
+        for image in extract_markdown_images(source):
+            src = image["src"]
+            if not src.startswith(DOC_IMAGE_PREFIX):
+                raise exceptions.AIException(EXTERNAL_IMAGE_URL_ERROR)
+            if DOC_IMAGE_TOKEN_PATTERN.fullmatch(src):
+                continue
+            target = src[len(DOC_IMAGE_PREFIX) :].strip()
+            if HASH_REFERENCE_REGEX.fullmatch(target):
+                continue
+            if HASH_PREFIXED_ID_REGEX.fullmatch(target) or database_get.is_urlsafe_key(
+                target
+            ):
+                raise exceptions.AIException(
+                    "Proposal references must use hash:<12-character-hash>, not internal ids."
+                )
+            raise exceptions.AIException(
+                "Proposal contains an invalid doc-image: reference in document_markdown."
+            )
 
 
 def _validate_reference_visibility(proposal, report, user) -> dict[str, Entity]:
@@ -540,15 +580,30 @@ def _validate_reference_visibility(proposal, report, user) -> dict[str, Entity]:
         if getattr(entity, "key", None) is not None:
             by_id[entity.urlsafe_key] = entity
     for action in proposal.get("actions") or []:
-        if not isinstance(action, dict) or action.get("type") != "create_artifact":
+        if not isinstance(action, dict):
             continue
+        action_type = action.get("type")
         data = action.get("data")
-        page = data.get("page") if isinstance(data, dict) else None
-        match = HASH_REFERENCE_REGEX.fullmatch(page) if isinstance(page, str) else None
-        if match:
-            entity = by_hash[match[1]]
-            if not isinstance(entity, Entities.PAGE) or not entity.allowed(Action.EDIT, user=user):
-                raise exceptions.AIException("Creating an artifact requires an editable Page.")
+        if action_type == "create_artifact":
+            page = data.get("page") if isinstance(data, dict) else None
+            match = HASH_REFERENCE_REGEX.fullmatch(page) if isinstance(page, str) else None
+            if match:
+                entity = by_hash[match[1]]
+                if not isinstance(entity, Entities.PAGE) or not entity.allowed(Action.EDIT, user=user):
+                    raise exceptions.AIException("Creating an artifact requires an editable Page.")
+        elif action_type == "update_artifact":
+            file_ref = data.get("file") if isinstance(data, dict) else None
+            match = HASH_REFERENCE_REGEX.fullmatch(file_ref) if isinstance(file_ref, str) else None
+            if match:
+                entity = by_hash[match[1]]
+                if (
+                    not isinstance(entity, Entities.FILE)
+                    or not entity.is_artifact
+                    or not entity.allowed(Action.EDIT, user=user)
+                ):
+                    raise exceptions.AIException(
+                        "Updating an artifact requires an editable interactive HTML artifact File."
+                    )
     return by_id
 
 
@@ -917,6 +972,9 @@ def validate_external_proposal(
         page_image_file_refs=[
             item["file"] for item in usage if item["usage"] == "page_image"
         ],
+        document_image_file_refs=[
+            item["file"] for item in usage if item["usage"] == "document_image"
+        ],
         require_file_summaries=True,
         validate_reference_kinds=True,
         user=user,
@@ -928,13 +986,26 @@ def validate_external_proposal(
     prepare_schema_updates(normalized, user)
     from ..reporting.entity_updates import prepare_entity_updates
     prepare_entity_updates(normalized, user, loaded_by_id=loaded_by_id)
+    from ..reporting.artifact_updates import prepare_artifact_update_actions
     from ..reporting.page_images import prepare_page_image_actions
+    from ..reporting.document_images import prepare_document_image_actions
 
     try:
         prepare_page_image_actions(
             normalized,
             user,
             report=report,
+            loaded_by_id=loaded_by_id,
+        )
+        prepare_document_image_actions(
+            normalized,
+            user,
+            report=report,
+            loaded_by_id=loaded_by_id,
+        )
+        prepare_artifact_update_actions(
+            normalized,
+            user,
             loaded_by_id=loaded_by_id,
         )
     except exceptions.ValidationError as error:

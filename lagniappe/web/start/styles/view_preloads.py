@@ -21,6 +21,7 @@ VIEW_PRELOADS = {
 		"/chunks/core-foundation.js",
 		"/chunks/entity-foundation.js",
 		"/chunks/foundation.js",
+		"/chunks/inlineRename.js",
 		"/chunks/ui-resources.js",
 		"/chunks/upstreamUnavailable.js"
 	],
@@ -89,6 +90,7 @@ VIEW_PRELOADS = {
 		"/chunks/core-foundation.js",
 		"/chunks/entity-foundation.js",
 		"/chunks/foundation.js",
+		"/chunks/inlineRename.js",
 		"/chunks/ui-resources.js",
 		"/chunks/upstreamUnavailable.js"
 	],
@@ -107,6 +109,7 @@ VIEW_PRELOADS = {
 		"/chunks/core-foundation.js",
 		"/chunks/entity-foundation.js",
 		"/chunks/foundation.js",
+		"/chunks/inlineRename.js",
 		"/chunks/ui-resources.js",
 		"/chunks/upstreamUnavailable.js"
 	],

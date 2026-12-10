@@ -2197,3 +2197,332 @@ test("test_index_table_back_to_top_button_scroll_focus_and_cleanup", async (t) =
 	);
 	assert.equal(document.querySelector("button[data-role='back-to-top']"), null);
 });
+
+test("test_index_table_back_to_top_survives_lazy_continuation_completion_and_no_thrash", async (t) => {
+	createBrowser(t, {
+		html:
+			'<div lp-view data-kind="category">' +
+			'  <div data-role="table-scroll" data-overflow-x="false">' +
+			'    <table id="table" data-kind="page" data-visible="true">' +
+			'      <thead><tr data-role="column-header"><th>Name</th></tr></thead>' +
+			'      <tbody data-widget="IndexTable" data-route="/categories/c1/rows" loaded>' +
+			'        <tr lp-entity data-key="p1"><td>Alpha</td></tr>' +
+			'        <tr lp-entity data-key="p2"><td>Beta</td></tr>' +
+			'        <tr lp-load data-route="/categories/c1/rows?cursor=c2" data-lazy="true" class="hidden"></tr>' +
+			"      </tbody>" +
+			"    </table>" +
+			"  </div>" +
+			"</div>",
+	});
+
+	let ioCreations = 0;
+	let ioDisconnects = 0;
+	let ioCallback = null;
+	const prevIO = globalThis.IntersectionObserver;
+	globalThis.IntersectionObserver = class {
+		constructor(callback) {
+			ioCreations += 1;
+			ioCallback = callback;
+		}
+		observe() {}
+		unobserve() {}
+		disconnect() {
+			ioDisconnects += 1;
+		}
+	};
+	t.after(() => {
+		globalThis.IntersectionObserver = prevIO;
+	});
+
+	const responses = new Map();
+	t.mock.method(globalThis, "fetch", async (url) => {
+		const route = new URL(String(url), window.location.href);
+		const key = `${route.pathname}${route.search}`;
+		const entry = responses.get(key);
+		if (!entry) return new Response("Not Found", { status: 404 });
+		return new Response(entry.body, {
+			status: entry.status ?? 200,
+			headers: { "content-type": "text/html" },
+		});
+	});
+
+	const { IndexTable } = await import(
+		"../../src/script/widgets/tables/indexTable.ts"
+	);
+	const viewElt = document.querySelector("[lp-view]");
+	const tableElt = document.getElementById("table");
+	const tbody = tableElt.querySelector("tbody");
+	const indexTable = new IndexTable({
+		name: "IndexTable",
+		target: tbody,
+		kind: "page",
+		view: { elt: viewElt, key: "c1", mobile: false, addFlash() {} },
+		component: {
+			name: "table",
+			elt: tableElt,
+			widgets: {},
+			emitBeforeRowsDetach() {},
+			emitRowsCommitted() {},
+			load: async () => null,
+			loadWidget: async () => null,
+		},
+	});
+
+	try {
+		const initialButton = document.querySelector(
+			"button[data-role='back-to-top']",
+		);
+		const initialSentinel = document.querySelector(
+			"[data-role='table-top-sentinel']",
+		);
+		assert.ok(
+			initialButton,
+			"Back-to-Top button mounts while lazy continuation is active",
+		);
+		assert.ok(
+			initialSentinel,
+			"Top sentinel mounts while lazy continuation is active",
+		);
+		assert.equal(ioCreations, 1);
+
+		// 1. Finishing the final chunk via _fetchNextChunk() removes the continuation bar
+		//    but MUST preserve the Back-to-Top button and sentinel (FV-BUG-1).
+		responses.set("/categories/c1/rows?cursor=c2", {
+			status: 200,
+			body: '<tr lp-entity data-key="p3"><td>Gamma</td></tr>',
+		});
+		assert.equal(await indexTable._fetchNextChunk(), true);
+		assert.equal(indexTable.hasMore, false);
+		assert.equal(
+			document.querySelector("[data-role='table-continuation']"),
+			null,
+		);
+		assert.equal(
+			document.querySelector("button[data-role='back-to-top']"),
+			initialButton,
+			"Back-to-Top button must survive _fetchNextChunk() completion",
+		);
+		assert.equal(
+			document.querySelector("[data-role='table-top-sentinel']"),
+			initialSentinel,
+		);
+		assert.equal(ioCreations, 1, "must not recreate IntersectionObserver");
+		assert.equal(ioDisconnects, 0, "must not disconnect IntersectionObserver");
+
+		// 2. Repeated setEmptyRowVisibility() on a non-continued table must not thrash Back-to-Top.
+		indexTable.setEmptyRowVisibility();
+		indexTable.setEmptyRowVisibility();
+		assert.equal(
+			document.querySelector("button[data-role='back-to-top']"),
+			initialButton,
+		);
+		assert.equal(
+			ioCreations,
+			1,
+			"non-continued table must not thrash observer",
+		);
+		assert.equal(ioDisconnects, 0);
+
+		// 3. Draining multiple chunks via loadAllRows() also keeps Back-to-Top mounted and working.
+		indexTable._setContinuationRoute("/categories/c1/rows?cursor=c3");
+		responses.set("/categories/c1/rows?cursor=c3", {
+			status: 200,
+			body:
+				'<tr lp-entity data-key="p4"><td>Delta</td></tr>' +
+				'<tr lp-load data-route="/categories/c1/rows?cursor=c4" data-lazy="true" class="hidden"></tr>',
+		});
+		responses.set("/categories/c1/rows?cursor=c4", {
+			status: 200,
+			body: '<tr lp-entity data-key="p5"><td>Epsilon</td></tr>',
+		});
+		assert.equal(await indexTable.loadAllRows(), true);
+		assert.equal(indexTable.hasMore, false);
+		assert.equal(
+			document.querySelector("[data-role='table-continuation']"),
+			null,
+		);
+		const buttonAfterLoadAll = document.querySelector(
+			"button[data-role='back-to-top']",
+		);
+		assert.equal(
+			buttonAfterLoadAll,
+			initialButton,
+			"Back-to-Top button must survive loadAllRows() completion",
+		);
+		ioCallback([
+			{
+				isIntersecting: false,
+				boundingClientRect: { top: -150 },
+			},
+		]);
+		assert.equal(buttonAfterLoadAll.dataset.visible, "true");
+	} finally {
+		indexTable.destroy();
+	}
+
+	assert.equal(ioDisconnects, 1);
+	assert.equal(document.querySelector("button[data-role='back-to-top']"), null);
+	assert.equal(
+		document.querySelector("[data-role='table-top-sentinel']"),
+		null,
+	);
+});
+
+test("test_embedded_table_visibility_cleans_up_on_replace_reset_and_external_bar_destroy", async (t) => {
+	createBrowser(t, {
+		html:
+			'<main><div id="history-root"><div data-role="table"></div></div>' +
+			'<div data-role="history-group">' +
+			'<button type="button" data-role="embedded-table-visibility">Columns</button>' +
+			'<div data-role="visibility-anchor"><div data-widget="TableVisibility"></div></div>' +
+			'<table id="external-table" data-kind="task" data-preload=\'{"columns":[{"field":"name","title":"Name","selected":true},{"field":"notes","title":"Notes","selected":true}]}\'>' +
+			'<thead><tr data-role="column-header"><th data-column="name">Name</th><th data-column="notes">Notes</th></tr></thead>' +
+			'<tbody><tr><td data-column="name">A</td><td data-column="notes">B</td></tr></tbody>' +
+			"</table></div></main>",
+	});
+
+	const [{ TaskHistory }, { EmbeddedTableVisibility }] = await Promise.all([
+		import("../../src/script/widgets/taskHistory.ts"),
+		import("../../src/script/elements/embeddedTable.ts"),
+	]);
+
+	const makeTableHtml = (id) =>
+		`<table id="${id}" data-kind="task" data-preload='{"columns":[{"field":"name","title":"Name","selected":true},{"field":"notes","title":"Notes","selected":true}]}'>` +
+		'<thead><tr data-role="column-header"><th data-column="name">Name</th><th data-column="notes">Notes</th></tr>' +
+		'<tr data-widget="TableVisibility"></tr></thead>' +
+		'<tbody><tr><td data-column="name">Row</td><td data-column="notes">Note</td></tr></tbody></table>';
+
+	// 1. EmbeddedTableVisibility removes its popover change listener on destroy().
+	const externalTable = document.getElementById("external-table");
+	const externalVisibility = new EmbeddedTableVisibility(externalTable);
+	externalVisibility.init();
+	const popoverHost = document.querySelector(
+		"[data-role='visibility-anchor'] > [data-widget='TableVisibility']",
+	);
+	const notesCheckbox = popoverHost.querySelector("input[name='notes']");
+	assert.ok(notesCheckbox, "external visibility bar renders column checkboxes");
+
+	notesCheckbox.checked = false;
+	notesCheckbox.dispatchEvent(new window.Event("change", { bubbles: true }));
+	assert.equal(
+		externalTable.querySelector("td[data-column='notes']").hidden,
+		true,
+	);
+
+	externalVisibility.destroy();
+	notesCheckbox.checked = true;
+	notesCheckbox.dispatchEvent(new window.Event("change", { bubbles: true }));
+	assert.equal(
+		externalTable.querySelector("td[data-column='notes']").hidden,
+		true,
+		"destroyed visibility controller must not react to subsequent popover changes",
+	);
+
+	// 3. TaskHistory with multiple tables keeps every table's visibility active until cleared.
+	const history = new TaskHistory({
+		view: { elt: document.querySelector("main") },
+		component: { name: "task-1" },
+		target: document.getElementById("history-root"),
+	});
+	history.init();
+	t.after(() => history.destroy());
+
+	await history.updated(
+		response(
+			`<div data-role="completion-history">${makeTableHtml("hist-1")}${makeTableHtml("hist-2")}</div>`,
+		),
+	);
+	history.postreconcile();
+	assert.equal(history._visibilities.length, 2);
+	const [v1, v2] = history._visibilities;
+	assert.ok(
+		v1.popover && v2.popover,
+		"both history tables keep active visibility controllers",
+	);
+	const v1Destroy = t.mock.method(v1, "destroy");
+	const v2Destroy = t.mock.method(v2, "destroy");
+	history.destroy();
+	assert.equal(v1Destroy.mock.callCount(), 1);
+	assert.equal(v2Destroy.mock.callCount(), 1);
+});
+
+test("test_embedded_table_scopes_click_listener_to_target_not_document", async (t) => {
+	createBrowser(t, {
+		html:
+			'<main><button type="button" id="outside" data-role="expand"></button>' +
+			'<div id="table-host"><button type="button" id="inside" data-role="expand"></button></div></main>',
+	});
+	const { EmbeddedTable } = await import(
+		"../../src/script/elements/base/baseTable.ts"
+	);
+	const host = document.getElementById("table-host");
+	const widget = new EmbeddedTable({
+		view: { elt: document.querySelector("main") },
+		component: {},
+		target: host,
+	});
+	const clickSpy = t.mock.method(widget, "_clickExpandedTableCell");
+	const expandSpy = t.mock.method(widget, "_expandTableCell", async () => {});
+	widget.init();
+	t.after(() => widget.destroy());
+
+	document.getElementById("outside").click();
+	assert.equal(
+		clickSpy.mock.callCount(),
+		0,
+		"outside clicks do not invoke EmbeddedTable click handler",
+	);
+
+	document.getElementById("inside").click();
+	assert.equal(clickSpy.mock.callCount(), 1);
+	assert.equal(expandSpy.mock.callCount(), 1);
+});
+
+test("test_base_table_handles_thead_sort_clicks_and_outside_dismissal", async (t) => {
+	createBrowser(t, {
+		html:
+			'<main><div id="outside">Outside</div>' +
+			'<table id="table"><thead>' +
+			'<tr><th data-column="name" data-ordering="alpha">' +
+			'<button type="button" id="sort-btn" data-toggle="filter">Sort</button>' +
+			"</th></tr>" +
+			"</thead><tbody id='tbody'></tbody></table></main>",
+	});
+	const { BaseTable } = await import(
+		"../../src/script/elements/base/baseTable.ts"
+	);
+	const table = document.getElementById("table");
+	const tbody = document.getElementById("tbody");
+	const deactivated = [];
+	const sortingPanel = { visible: true, disable() {}, reconcile() {} };
+	const component = {
+		elt: table,
+		active: sortingPanel,
+		deactivateOverlay(widget) {
+			deactivated.push(widget);
+			widget.visible = false;
+			return true;
+		},
+		widgets: { TableSorting: sortingPanel },
+	};
+	const widget = new BaseTable({
+		view: { elt: document.querySelector("main") },
+		component,
+		target: tbody,
+	});
+	const dispatched = [];
+	tbody.addEventListener("toggle-column-filter", (event) => {
+		dispatched.push(event.detail);
+	});
+	widget.init();
+	t.after(() => widget.destroy());
+
+	document.getElementById("sort-btn").click();
+	assert.equal(dispatched.length, 1);
+	assert.equal(dispatched[0].column, "name");
+	assert.equal(dispatched[0].button, document.getElementById("sort-btn"));
+
+	document.getElementById("outside").click();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.deepEqual(deactivated, [sortingPanel]);
+});

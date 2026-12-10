@@ -261,3 +261,23 @@ def test_empty_row_name_does_not_inherit_the_parent_entity_name():
         entity=TestEntities.get("PAGE", {"name": "Parent page", "hash": "row-name"}),
     )
     assert RowSubmission(table).form_value == {}
+
+
+@pytest.mark.unit
+def test_table_sort_value_reflects_whether_rows_exist():
+    table = Table(
+        {"id": "items", "columns": [{"id": "title", "input": "text"}]},
+        entity=TestEntities.get("PAGE", {"name": "Table sort page", "hash": "tbl-sort"}),
+    )
+
+    assert table.value == {"rows": []}
+    assert table.column_value is None
+    assert table.sort_value is False
+
+    table.value = {"rows": [{"title": "One"}]}
+    assert table.column_value == {"num_rows": 1}
+    assert table.sort_value is True
+
+    table.value = {"rows": []}
+    assert table.column_value is None
+    assert table.sort_value is False

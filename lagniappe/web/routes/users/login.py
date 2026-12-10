@@ -735,6 +735,7 @@ def login_identity() -> ResponseReturnValue:
             )
 
         _login_and_seed(user, remember=remember)
+        record_login(user, "identity-password")
         return jsonify(
             {
                 "success": True,

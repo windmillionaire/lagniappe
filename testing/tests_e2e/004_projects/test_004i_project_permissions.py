@@ -3,7 +3,6 @@ Project permission tests for view, edit affordances, and model task creation.
 
 Verified against:
 - lagniappe/web/templates/projects/project.html
-- lagniappe/web/templates/projects/info.html
 - lagniappe/web/templates/projects/model_tasks.html
 - lagniappe/web/routes/projects/main.py
 """
@@ -67,6 +66,15 @@ def test_project_viewer_reads_project_without_editing_controls(get_admin, get_us
     menu = project.open_actions_menu()
     expect(menu.locator("[data-project-action='rename']")).not_to_be_attached()
     expect(menu.locator("[data-project-action='description']")).not_to_be_attached()
+    viewer.page.keyboard.press("Escape")
+
+    model_menu = model_task.open_actions_menu()
+    expect(
+        model_menu.get_by_role("menuitem", name="Export tasks CSV", exact=True)
+    ).to_be_visible()
+    expect(
+        model_menu.get_by_role("menuitem", name="Delete", exact=True)
+    ).to_have_count(0)
     viewer.page.keyboard.press("Escape")
 
     model_info = model_task.open_info()

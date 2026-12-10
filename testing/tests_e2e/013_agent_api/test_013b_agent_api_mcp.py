@@ -42,6 +42,7 @@ LIFECYCLE_TOOLS = (
     "get_plan_contract",
     "upload_local_files",
     "create_artifact",
+    "update_artifact",
     "page_image",
     "submit_plan",
 )
@@ -58,31 +59,35 @@ LIFECYCLE_SCHEMA_SHA256 = {
     ),
     "start_plan": (
         "febc18d7d91a25de641e364d358574079883b24e81ad2b961c816667ac2115bb",
-        "6c8b09e44553c9fb3e22b1d2176f700f6cc90a27b7ba012d8bacc37e60ac4c96",
+        "5312421a48f3b7431265d55d5e1ab7f73287500ccb06010458890b7f8fe4b1c1",
     ),
     "get_plan": (
         "6ddc49debd71ded568dc1b5928713313380901355a601ce131801d7a034fdc37",
-        "ce9995ebd309ba0bf9ce3f1d56dce008c1b7c0632584803b6d14a69d6af857d1",
+        "751950d175f24a7cdff346375b65eee48bc03cea87de60202d9314e2eacb460a",
     ),
     "get_plan_contract": (
         "337cb97fa06d416268081a87b7a7f90574031467337bbc6806554a989ca0dde3",
-        "333d559e9302527e0bb970fe1255e23adb24d1b7dd4a230ebe70bc6009e5db3d",
+        "4930cf47f00e025297f0541e961c7233602cc8ebe94e69fb1f494b2c110ef32f",
     ),
     "upload_local_files": (
         "bd1236fbca284ec2a125afdbc0da60bbba3a30cac276cef82fdf7e1b1e432486",
-        "2f95ae6e5b0873eaca012695855fddd1d2982d2b2cac0a839ccf4b4064d00f35",
+        "bf8e1588e9ae2338eb7a3cc5dfdcbf7b4ec041bab8b000738fe9c0f9d012941c",
     ),
     "create_artifact": (
         "3b25fd58d0fe6d758a82a6c725f8ed4ba24287367ce98a65b8cbf53b4311268c",
-        "1a0a51d33b6d7eeb906ffba2ff7bd07d6063f2996e569ff31399ebe8627e1ca8",
+        "e5eb96202c1ac458e651ef2e94ba399588dd1f36968a1d60127f136ebfcb0e4c",
+    ),
+    "update_artifact": (
+        "dc9097bdd0745ab001b9ef9d796e6301b7099c73327921893bf79b49a371a6f4",
+        "e5eb96202c1ac458e651ef2e94ba399588dd1f36968a1d60127f136ebfcb0e4c",
     ),
     "page_image": (
         "c055d8fc72ec266cbdf35ba0a81933eb23c4071a4b7a59abe42c1f0757ccc909",
-        "157a286486d8cccc2cc7f101cea9217b6ed560e9ce0c0c37d76de4d29c787d17",
+        "5e9c411baca5d8c1325bed294e42af8de286b8cf45646846e14ddaf06a78cba1",
     ),
     "submit_plan": (
         "dd9ee98735d6b733ab37289d24e6bb18e7cbd584610223b99d6bfe983ee42ec9",
-        "1a0a51d33b6d7eeb906ffba2ff7bd07d6063f2996e569ff31399ebe8627e1ca8",
+        "e5eb96202c1ac458e651ef2e94ba399588dd1f36968a1d60127f136ebfcb0e4c",
     ),
 }
 PLAN_KEYS = {
@@ -519,7 +524,7 @@ def _assert_mcp_contract(contract: dict, *, tool: str, compact: bool = False) ->
         "file_usage",
         "instructions",
     }
-    assert submission["contract_version"] == contract["contract_version"] == 11
+    assert submission["contract_version"] == contract["contract_version"] == 12
     assert submission["proposal"] == {}
     assert submission["proposal_schema"] == "$.proposal_schema"
     assert submission["instructions"].startswith("Call submit_plan")
@@ -712,28 +717,28 @@ def test_managed_mcp_adapter_exercises_the_real_api_boundary(
         )
         assert openapi["openapi"] == "3.1.0"
         expected_methods = {
-            "/api/v1/answer-context": "get",
-            "/api/v1/tools/{tool_name}": "post",
-            "/api/v1": "get",
-            "/api/v1/client-skill.md": "get",
-            "/api/v1/me": "get",
-            "/api/v1/plans": "post",
-            "/api/v1/plans/{plan_id}": "get",
-            "/api/v1/plans/{plan_id}/artifacts": "post",
-            "/api/v1/plans/{plan_id}/contract": "get",
-            "/api/v1/plans/{plan_id}/page-image": "post",
-            "/api/v1/plans/{plan_id}/submit": "post",
-            "/api/v1/plans/{plan_id}/execute": "post",
-            "/api/v1/plans/{plan_id}/tools/{tool_name}": "post",
-            "/api/v1/plans/{plan_id}/uploads": "post",
-            "/api/v1/plans/{plan_id}/uploads/finalize": "post",
-            "/api/v1/plans/{plan_id}/uploads/from-url": "post",
-            "/api/v1/tools": "get",
+            "/api/v1/answer-context": {"get"},
+            "/api/v1/tools/{tool_name}": {"post"},
+            "/api/v1": {"get"},
+            "/api/v1/client-skill.md": {"get"},
+            "/api/v1/me": {"get"},
+            "/api/v1/plans": {"post"},
+            "/api/v1/plans/{plan_id}": {"get"},
+            "/api/v1/plans/{plan_id}/artifacts": {"post", "patch"},
+            "/api/v1/plans/{plan_id}/contract": {"get"},
+            "/api/v1/plans/{plan_id}/page-image": {"post"},
+            "/api/v1/plans/{plan_id}/submit": {"post"},
+            "/api/v1/plans/{plan_id}/execute": {"post"},
+            "/api/v1/plans/{plan_id}/tools/{tool_name}": {"post"},
+            "/api/v1/plans/{plan_id}/uploads": {"post"},
+            "/api/v1/plans/{plan_id}/uploads/finalize": {"post"},
+            "/api/v1/plans/{plan_id}/uploads/from-url": {"post"},
+            "/api/v1/tools": {"get"},
         }
         assert set(openapi["paths"]) == set(expected_methods)
         assert all(
-            set(openapi["paths"][path]) == {method}
-            for path, method in expected_methods.items()
+            set(openapi["paths"][path]) == methods
+            for path, methods in expected_methods.items()
         )
         upload_schema = openapi["components"]["schemas"]["UploadFile"]
         assert upload_schema["additionalProperties"] is False
@@ -821,9 +826,9 @@ def test_managed_mcp_adapter_exercises_the_real_api_boundary(
         assert submission["url"] == (
             f"{expected_api_origin}/api/v1/plans/{invalid_plan['id']}/submit"
         )
-        assert submission["contract_version"] == forwarded["contract_version"] == 11
+        assert submission["contract_version"] == forwarded["contract_version"] == 12
         assert submission["body"] == {
-            "contract_version": 11,
+            "contract_version": 12,
             "proposal": {},
             "file_usage": [],
         }
@@ -930,7 +935,7 @@ def test_managed_mcp_adapter_exercises_the_real_api_boundary(
         assert selected_contract["schema_scope"] == "selected"
         assert "workflow_rules" not in selected_contract
         assert "submission_format" not in selected_contract
-        assert selected_contract["mcp_submission"]["contract_version"] == 11
+        assert selected_contract["mcp_submission"]["contract_version"] == 12
         assert set(selected_contract["proposal_schema"]["$defs"]) == {
             "create_page",
             "create_task",
@@ -1311,5 +1316,278 @@ def test_page_image_api_and_browser_review_flow(
             200,
         )
         assert read_after_remove["result"]["results"][0]["entity"]["has_image"] is False
+    finally:
+        _revoke_if_active(owner)
+
+
+def test_document_image_api_and_browser_review_flow(
+    get_admin,
+    monkeypatch: pytest.MonkeyPatch,
+    setup_test_server,
+) -> None:
+    """Verify staged document_image -> 422 rejections -> preview thumbnail -> isolated execute -> edit round-trip."""
+    monkeypatch.delenv("LAGNIAPPE_HOSTED_E2E_TEST_COOKIE", raising=False)
+    for cookie in setup_test_server.browser_cookies:
+        if cookie["name"] == "__Host-lagniappe-e2e":
+            monkeypatch.setenv("LAGNIAPPE_HOSTED_E2E_TEST_COOKIE", cookie["value"])
+    owner = get_admin()
+    owner.go(SitePages.HOME)
+    target_page = Pages.test_create_page.get(owner)
+    page_ref = f"hash:{target_page.entity.hash}"
+    token = _issue_key(owner)
+    try:
+        # 1. Start a draft Plan, upload a real PNG, and verify Contract v12 exposes document_image.
+        plan = _json_response(
+            _request(
+                "POST",
+                "/api/v1/plans",
+                token=token,
+                body={"instructions": "Add an inline image to the page document."},
+            ),
+            201,
+        )
+        sessions = _json_response(
+            _request(
+                "POST",
+                f"/api/v1/plans/{plan['id']}/uploads",
+                token=token,
+                body={
+                    "files": [
+                        {
+                            "filename": "inline-panel.png",
+                            "content_type": "image/png",
+                            "size": len(MCP_BOUNDARY_PNG),
+                        }
+                    ]
+                },
+            ),
+            201,
+        )
+        put_resp = requests.put(
+            sessions["uploads"][0]["session_url"],
+            data=MCP_BOUNDARY_PNG,
+            headers={"Content-Type": "image/png"},
+            timeout=30,
+            allow_redirects=False,
+        )
+        assert put_resp.status_code in (200, 201), put_resp.text[:240]
+        finalized = _json_response(
+            _request(
+                "POST",
+                f"/api/v1/plans/{plan['id']}/uploads/finalize",
+                token=token,
+                body={"upload_batch_id": sessions["upload_batch_id"]},
+            ),
+            200,
+        )
+        png_ref = finalized["files"][0]["ref"]
+
+        contract = _json_response(
+            _request(
+                "GET",
+                f"/api/v1/plans/{plan['id']}/contract?view=full",
+                token=token,
+            ),
+            200,
+        )
+        assert contract["contract_version"] == 12
+        assert "document_image" in (
+            contract["file_usage_schema"]["items"]["properties"]["usage"]["enum"]
+        )
+
+        # 2. Arbitrary external image URL in document_markdown is rejected with HTTP 422.
+        ext_rejected = _json_response(
+            _request(
+                "POST",
+                f"/api/v1/plans/{plan['id']}/submit",
+                token=token,
+                body={
+                    "contract_version": 12,
+                    "file_usage": [{"file": png_ref, "usage": "evidence"}],
+                    "proposal": {
+                        "summary": "Attempt external hotlink.",
+                        "confidence": 0.9,
+                        "issues": [],
+                        "actions": [
+                            {
+                                "id": "bad-ext",
+                                "type": "append_page_document",
+                                "data": {
+                                    "page": page_ref,
+                                    "document_markdown": "![Hotlink](https://evil.example/img.png)",
+                                },
+                            }
+                        ],
+                    },
+                },
+            ),
+            422,
+        )
+        assert "External or direct image URLs" in ext_rejected["error"]["message"]
+
+        # 3. SVG staged upload classified as document_image is rejected with HTTP 422.
+        svg_bytes = b'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>'
+        svg_plan = _json_response(
+            _request(
+                "POST",
+                "/api/v1/plans",
+                token=token,
+                body={"instructions": "Embed an SVG image."},
+            ),
+            201,
+        )
+        svg_sessions = _json_response(
+            _request(
+                "POST",
+                f"/api/v1/plans/{svg_plan['id']}/uploads",
+                token=token,
+                body={
+                    "files": [
+                        {
+                            "filename": "vector.svg",
+                            "content_type": "image/svg+xml",
+                            "size": len(svg_bytes),
+                        }
+                    ]
+                },
+            ),
+            201,
+        )
+        svg_put = requests.put(
+            svg_sessions["uploads"][0]["session_url"],
+            data=svg_bytes,
+            headers={"Content-Type": "image/svg+xml"},
+            timeout=30,
+            allow_redirects=False,
+        )
+        assert svg_put.status_code in (200, 201), svg_put.text[:240]
+        svg_finalized = _json_response(
+            _request(
+                "POST",
+                f"/api/v1/plans/{svg_plan['id']}/uploads/finalize",
+                token=token,
+                body={"upload_batch_id": svg_sessions["upload_batch_id"]},
+            ),
+            200,
+        )
+        svg_ref = svg_finalized["files"][0]["ref"]
+        svg_rejected = _json_response(
+            _request(
+                "POST",
+                f"/api/v1/plans/{svg_plan['id']}/submit",
+                token=token,
+                body={
+                    "contract_version": 12,
+                    "file_usage": [{"file": svg_ref, "usage": "document_image"}],
+                    "proposal": {
+                        "summary": "Embed SVG.",
+                        "confidence": 0.9,
+                        "issues": [],
+                        "actions": [
+                            {
+                                "id": "bad-svg",
+                                "type": "append_page_document",
+                                "data": {
+                                    "page": page_ref,
+                                    "document_markdown": f"![Vector](doc-image:{svg_ref})",
+                                },
+                            }
+                        ],
+                    },
+                },
+            ),
+            422,
+        )
+        assert "JPEG, PNG, GIF, or WebP" in svg_rejected["error"]["message"]
+
+        # 4. Valid document_image submission succeeds and round-trips hash: token in GET /plans.
+        receipt = _json_response(
+            _request(
+                "POST",
+                f"/api/v1/plans/{plan['id']}/submit",
+                token=token,
+                body={
+                    "contract_version": 12,
+                    "file_usage": [{"file": png_ref, "usage": "document_image"}],
+                    "proposal": {
+                        "summary": "Append a note and verified inline image.",
+                        "confidence": 0.95,
+                        "issues": [],
+                        "actions": [
+                            {
+                                "id": "append-img",
+                                "type": "append_page_document",
+                                "data": {
+                                    "page": page_ref,
+                                    "document_markdown": (
+                                        "> [!NOTE]\n> Inline image check.\n\n"
+                                        f'![Staged panel](doc-image:{png_ref} "Verified caption")'
+                                    ),
+                                },
+                            }
+                        ],
+                    },
+                },
+            ),
+            200,
+        )
+        assert receipt["status"] == "ready"
+        assert receipt["contract_version"] == 12
+
+        plan_state = _json_response(
+            _request(
+                "GET",
+                f"/api/v1/plans/{plan['id']}?include_proposal=true",
+                token=token,
+            ),
+            200,
+        )
+        assert (
+            f"doc-image:{png_ref}"
+            in plan_state["proposal"]["actions"][0]["data"]["document_markdown"]
+        )
+
+        # 5. Browser review renders safe same-origin /assets/... thumbnail, then executes cleanly.
+        review_resp = owner.page.goto(receipt["review_url"], wait_until="load")
+        assert review_resp is not None and review_resp.status == 200
+        preview_img = owner.page.locator("[data-role='proposal-image-preview']")
+        expect(preview_img).to_have_count(1)
+        expect(preview_img).to_be_visible()
+        src = preview_img.get_attribute("src") or ""
+        assert src.startswith("/assets/")
+        owner.page.get_by_role("button", name="Execute").click()
+        expect(owner.page.locator("[data-role='report-result']")).to_contain_text(
+            "Work done.", timeout=30_000
+        )
+
+        # 6. Target page edit projection returns page_document_markdown_complete=True
+        # with the newly created isolated page-owned doc-image:image_* token and caption,
+        # while the staged File stayed unattached to page.files.
+        read_after = _json_response(
+            _request(
+                "POST",
+                "/api/v1/tools/get_entities",
+                token=token,
+                body={"arguments": {"ids": [page_ref], "view": "edit"}},
+            ),
+            200,
+        )
+        entity = read_after["result"]["results"][0]["entity"]
+        assert entity["page_document_markdown_complete"] is True
+        md = entity["page_document_markdown"]
+        assert "> [!NOTE]" in md
+        assert re.search(r'!\[Staged panel\]\(doc-image:image_[A-Za-z0-9_-]+ "Verified caption"\)', md)
+
+        details_after = _json_response(
+            _request(
+                "POST",
+                "/api/v1/tools/get_page_details",
+                token=token,
+                body={"arguments": {"id": page_ref, "exclude_tasks": True}},
+            ),
+            200,
+        )
+        attached_files = details_after["result"].get("files") or []
+        assert all(item.get("hash") != png_ref for item in attached_files)
     finally:
         _revoke_if_active(owner)

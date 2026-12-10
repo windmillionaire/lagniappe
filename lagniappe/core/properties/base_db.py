@@ -61,12 +61,8 @@ class DBProperty[Value = object, Owner: Entity = "Entity", Write = Value | None]
             self._value = value
             self.entity.db[self.db_key] = value
 
-        if hasattr(self.entity, "_details"):
-            self.entity._details = None
-        if hasattr(self.entity, "_reference_details"):
-            self.entity._reference_details = None
-        if hasattr(self.entity, "_to_cache"):
-            self.entity._to_cache = None
+        if hasattr(self.entity, "invalidate_projections"):
+            self.entity.invalidate_projections()
 
     @property
     def db_key(self) -> str:

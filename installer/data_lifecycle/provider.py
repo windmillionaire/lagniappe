@@ -47,10 +47,6 @@ RESTORE_ROOT_PREFIX = "lagniappe-data/v3/restores"
 BACKUP_ID_PATTERN = re.compile(r"\A\d{8}T\d{6}Z-[0-9a-f]{8}\Z")
 PROJECT_ID_PATTERN = re.compile(r"\A[a-z][a-z0-9-]{4,28}[a-z0-9]\Z")
 BUCKET_PATTERN = re.compile(r"\A[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]\Z")
-DATABASE_PATTERN = re.compile(r"\A[a-z][a-z0-9-]{2,61}[a-z0-9]\Z")
-UUID_PATTERN = re.compile(
-    r"\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z"
-)
 OPERATION_PATTERN = re.compile(
     r"\Aprojects/[a-z][a-z0-9-]{4,28}[a-z0-9]/"
     r"(?:(?:databases/[^/]+/)?operations)/[A-Za-z0-9._~%-]+\Z"
@@ -88,19 +84,15 @@ def validate_project_id(value: object) -> str:
 
 def validate_database_id(value: str, *, allow_default: bool = True) -> str:
     """Validate the current Firestore multiple-database identifier contract."""
-    value = str(value or "").strip()
-    if allow_default and value == "(default)":
-        return value
-    if (
-        not DATABASE_PATTERN.fullmatch(value)
-        or not 4 <= len(value) <= 63
-        or UUID_PATTERN.fullmatch(value)
-    ):
+    from config.datastore import validate_database_id as validate_config_database_id
+
+    try:
+        return validate_config_database_id(value, allow_default=allow_default)
+    except ValueError as error:
         raise DataLifecycleError(
             "Datastore database ID must be 4-63 lowercase letters, digits, or hyphens, "
             "start with a letter, end with a letter or digit, and not resemble a UUID."
-        )
-    return value
+        ) from error
 
 
 def validate_bucket_name(value: str) -> str:
@@ -693,43 +685,48 @@ class ProviderContext:
             self.sleep(POLL_DELAYS[min(attempt, len(POLL_DELAYS) - 1)])
             attempt += 1
 
+    def _transition_state(
+        self,
+        observer: Callable[[], str],
+        target_state: str,
+        command: list[str],
+        label: str,
+    ) -> None:
+        if observer() != target_state:
+            self._run(command)
+        self._wait_for_state(observer, target_state, label)
+
     def pause_queue(self, queue_name: str, location: str) -> None:
-        if self.queue_state(queue_name, location) != "PAUSED":
-            self._run(
-                [
-                    "tasks",
-                    "queues",
-                    "pause",
-                    str(queue_name),
-                    f"--location={str(location)}",
-                    "--project",
-                    self.project_id,
-                    "--quiet",
-                ]
-            )
-        self._wait_for_state(
+        self._transition_state(
             lambda: self.queue_state(queue_name, location),
             "PAUSED",
+            [
+                "tasks",
+                "queues",
+                "pause",
+                str(queue_name),
+                f"--location={str(location)}",
+                "--project",
+                self.project_id,
+                "--quiet",
+            ],
             "Cloud Tasks queue",
         )
 
     def resume_queue(self, queue_name: str, location: str) -> None:
-        if self.queue_state(queue_name, location) != "RUNNING":
-            self._run(
-                [
-                    "tasks",
-                    "queues",
-                    "resume",
-                    str(queue_name),
-                    f"--location={str(location)}",
-                    "--project",
-                    self.project_id,
-                    "--quiet",
-                ]
-            )
-        self._wait_for_state(
+        self._transition_state(
             lambda: self.queue_state(queue_name, location),
             "RUNNING",
+            [
+                "tasks",
+                "queues",
+                "resume",
+                str(queue_name),
+                f"--location={str(location)}",
+                "--project",
+                self.project_id,
+                "--quiet",
+            ],
             "Cloud Tasks queue",
         )
 
@@ -863,42 +860,36 @@ class ProviderContext:
         return str(payload.get("state") or "").upper()
 
     def pause_scheduler(self, job_name: str, location: str) -> None:
-        if self.scheduler_state(job_name, location) != "PAUSED":
-            self._run(
-                [
-                    "scheduler",
-                    "jobs",
-                    "pause",
-                    str(job_name),
-                    f"--location={str(location)}",
-                    "--project",
-                    self.project_id,
-                    "--quiet",
-                ]
-            )
-        self._wait_for_state(
+        self._transition_state(
             lambda: self.scheduler_state(job_name, location),
             "PAUSED",
+            [
+                "scheduler",
+                "jobs",
+                "pause",
+                str(job_name),
+                f"--location={str(location)}",
+                "--project",
+                self.project_id,
+                "--quiet",
+            ],
             "Deferred-job Scheduler",
         )
 
     def resume_scheduler(self, job_name: str, location: str) -> None:
-        if self.scheduler_state(job_name, location) != "ENABLED":
-            self._run(
-                [
-                    "scheduler",
-                    "jobs",
-                    "resume",
-                    str(job_name),
-                    f"--location={str(location)}",
-                    "--project",
-                    self.project_id,
-                    "--quiet",
-                ]
-            )
-        self._wait_for_state(
+        self._transition_state(
             lambda: self.scheduler_state(job_name, location),
             "ENABLED",
+            [
+                "scheduler",
+                "jobs",
+                "resume",
+                str(job_name),
+                f"--location={str(location)}",
+                "--project",
+                self.project_id,
+                "--quiet",
+            ],
             "Deferred-job Scheduler",
         )
 

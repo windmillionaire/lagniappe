@@ -5,8 +5,8 @@ Tests directory list and navigation links.
 
 Related Files:
     Application:
-        - lagniappe/web/templates/home/home.html: Directory component container
-        - lagniappe/web/templates/home/directory.html: Directory list macro (links)
+        - lagniappe/web/templates/home/home.html: Home view
+        - lagniappe/web/templates/nav.html: Workspace directory navigation menu
     Test Framework:
         - testing/resources/home.py: HomePage.directory (List helper)
 """
@@ -117,7 +117,7 @@ def test_directory_links_present(get_admin):
     expect(list_root).not_to_be_visible()
 
 
-# @template home/directory.html::list
+# @template nav.html::nav_menu
 @pytest.mark.e2e
 def test_directory_account_settings_and_sign_out(get_admin, get_user):
     """Account Settings opens User Info directly, and Sign out ends the session."""

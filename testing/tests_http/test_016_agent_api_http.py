@@ -2338,14 +2338,17 @@ def test_upload_image_from_url_and_standalone_page_image_endpoints(monkeypatch):
         ),
     )
 
-    # 1. OpenAPI exposes Contract v11 + new endpoints.
+    # 1. OpenAPI exposes Contract v12 + endpoints + document_image file_usage.
     client = app.test_client()
     headers = {"Authorization": "Bearer valid-key"}
     spec = client.get("/api/v1/openapi.json", headers=headers)
     assert spec.status_code == 200
     assert "/api/v1/plans/{plan_id}/uploads/from-url" in spec.json["paths"]
     assert "/api/v1/plans/{plan_id}/page-image" in spec.json["paths"]
-    assert spec.json["components"]["schemas"]["Plan"]["properties"]["contract_version"]["const"] == 11
+    assert spec.json["components"]["schemas"]["Plan"]["properties"]["contract_version"]["const"] == 12
+    assert "document_image" in (
+        spec.json["components"]["schemas"]["Plan"]["properties"]["file_usage"]["items"]["properties"]["usage"]["enum"]
+    )
 
     # 2. Rejected / invalid URLs and media types fail fast with HTTP 422.
     bad_scheme = client.post(
@@ -2599,3 +2602,361 @@ def test_upload_batch_enforces_ten_file_cap_and_throttles_claim_renewals(monkeyp
     )
     assert finalized.status_code == 200, finalized.get_data(as_text=True)
     assert renew_phases == ["create", "finalize"]
+
+
+@pytest.mark.http
+def test_document_image_submit_422_rejections_and_browser_preview_http(
+    monkeypatch,
+    authenticated_http_client,
+):
+    from io import BytesIO
+    from PIL import Image
+    from bs4 import BeautifulSoup
+    from lagniappe.core.tools.ai.external import (
+        contracts as external_contracts,
+        plans as external_plans,
+        validation as external_validation,
+    )
+    from lagniappe.core.tools.ai.reporting import page_images as page_images_mod
+    from lagniappe.core.tools.ai.reporting.proposals import (
+        validation as proposal_validation,
+    )
+    from lagniappe.web import responses as web_responses
+    from lagniappe.web.routes.api import http as api_http
+    from lagniappe.web.routes.tools import main as tools_routes
+    from testing.utility.ai_report_fakes import _test_user
+    from testing.utility.test_entities import TestEntities
+
+    user = _test_user("doc-img-http-user")
+    user.db["email"] = "doc-img-http@example.test"
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", True)
+    monkeypatch.setattr(CONFIG, "EXTERNAL_AI_ENABLED", True)
+    monkeypatch.setattr(CONFIG, "BASE_URL", "https://example.test")
+    monkeypatch.setattr(
+        agent_auth,
+        "authenticate_credential",
+        lambda token: (user, {"active": True}) if token == "valid-key" else (None, None),
+    )
+    monkeypatch.setattr(
+        api_http,
+        "check_limit",
+        lambda *_a, **_k: {"allowed": True, "count": 1, "limit": 60, "retry_after": 0},
+    )
+    monkeypatch.setattr(
+        agent_api_store,
+        "claim_plan_operation",
+        lambda *_a, **_k: agent_api_store.PLAN_OPERATION_CLAIMED,
+    )
+    monkeypatch.setattr(
+        agent_api_store, "release_plan_operation", lambda *_a, **_k: True
+    )
+    _allow_claimed_saves(monkeypatch)
+    monkeypatch.setattr(
+        external_plans.notification_service,
+        "publish_plan_notification",
+        lambda *_a, **_k: None,
+    )
+    monkeypatch.setattr(
+        "lagniappe.core.tools.cache.add.invalidate_revisions",
+        lambda *_a, **_k: None,
+    )
+
+    buf = BytesIO()
+    Image.new("RGB", (4, 4), color=(15, 90, 200)).save(buf, format="PNG")
+    valid_png = buf.getvalue()
+
+    def _make_file(name, file_hash, *, raw_bytes, size=None, mimetype="image/png"):
+        file = TestEntities.get(
+            "FILE",
+            {
+                "name": name,
+                "filename": f"{name}.png",
+                "hash": file_hash,
+                "mimetype": mimetype,
+                "size": len(raw_bytes) if size is None else size,
+                "assets": {
+                    "file": {
+                        "type": "file",
+                        "path": f"{file_hash}_file.png",
+                        "visibility": "private",
+                        "size": len(raw_bytes) if size is None else size,
+                    }
+                },
+            },
+        )
+        file.allowed = lambda action, user=None: True
+        asset = SimpleNamespace(
+            size=len(raw_bytes) if size is None else size,
+            get=lambda data=raw_bytes: data,
+            url=f"/assets/{file.urlsafe_key}/file.png",
+        )
+        file.get_asset = lambda asset_name, _asset=asset: _asset if asset_name == "file" else None
+        return file
+
+    good_file = _make_file("panel", "httpdocgood1", raw_bytes=valid_png)
+    svg_file = _make_file(
+        "vector",
+        "httpdocsvg01",
+        raw_bytes=b"<svg xmlns='http://www.w3.org/2000/svg'/>",
+        mimetype="image/svg+xml",
+    )
+    huge_file = _make_file(
+        "huge", "httpdochuge1", raw_bytes=valid_png, size=11 * 1024 * 1024
+    )
+
+    report = TestEntities.get(
+        "REPORT",
+        {
+            "name": "Doc image submit",
+            "hash": "httpdocrep01",
+            "parent": user,
+            "user": user,
+            "origin": "api",
+            "status": "draft",
+            "pending": False,
+            "instructions": "Create a guide with an inline image.",
+            "input_files": [good_file],
+            "agent_manifest": {"contract_version": external_api.CONTRACT_VERSION},
+        },
+    )
+    entities = {
+        report.urlsafe_key: report,
+        good_file.urlsafe_key: good_file,
+        svg_file.urlsafe_key: svg_file,
+        huge_file.urlsafe_key: huge_file,
+    }
+
+    monkeypatch.setattr(
+        external_contracts,
+        "allowed_report_actions",
+        lambda _user: ("create_page", "append_page_document", "replace_page_document"),
+    )
+    monkeypatch.setattr(
+        external_plans,
+        "load_plan",
+        lambda _plan_id, _user: report,
+    )
+    monkeypatch.setattr(
+        Entities,
+        "fetch_one",
+        lambda ref, **_k: entities.get(ref),
+    )
+    monkeypatch.setattr(
+        external_validation.Entities,
+        "fetch",
+        lambda *ids, **_k: [entities[i] for i in ids if i in entities],
+    )
+    monkeypatch.setattr(
+        page_images_mod.Entities,
+        "fetch_one",
+        lambda ref, **_k: entities.get(ref),
+    )
+
+    def hash_details(hashes):
+        return {
+            entity.hash: {
+                "id": entity.urlsafe_key,
+                "name": entity.name,
+                "kind": entity.entity_kind,
+            }
+            for entity in (good_file, svg_file, huge_file)
+            if entity.hash in hashes
+        }
+
+    monkeypatch.setattr(external_validation.cache, "get_details_by_hash", hash_details)
+    from lagniappe.core.tools.ai import references as ai_refs
+
+    def _normalize(value, resolved_details=None):
+        hashes = ai_refs._collect_hash_references(value)
+        details = hash_details(hashes) if hashes else {}
+        if resolved_details is not None:
+            resolved_details.update(details)
+        replacements = {
+            f"hash:{h}": item["id"]
+            for h, item in details.items()
+            if isinstance(item, dict) and item.get("id")
+        }
+        return ai_refs._replace_hash_references(value, replacements) if replacements else value
+
+    monkeypatch.setattr(proposal_validation, "normalize_hash_references", _normalize)
+
+    client = app.test_client()
+    headers = {"Authorization": "Bearer valid-key"}
+
+    # 1. Arbitrary external image URL is rejected with HTTP 422.
+    ext_resp = client.post(
+        f"/api/v1/plans/{report.urlsafe_key}/submit",
+        headers=headers,
+        json={
+            "contract_version": external_api.CONTRACT_VERSION,
+            "file_usage": [{"file": f"hash:{good_file.hash}", "usage": "evidence"}],
+            "proposal": {
+                "summary": "External hotlink.",
+                "confidence": 0.9,
+                "issues": [],
+                "actions": [
+                    {
+                        "id": "p1",
+                        "type": "create_page",
+                        "data": {
+                            "name": "Hotlink Page",
+                            "document_markdown": "![Bad](https://evil.example/a.png)",
+                        },
+                    }
+                ],
+            },
+        },
+    )
+    assert ext_resp.status_code == 422
+    assert "External or direct image URLs" in ext_resp.json["error"]["message"]
+
+    # 2. SVG and >10 MiB document_image uploads fail fast with HTTP 422.
+    for bad_file in (svg_file, huge_file):
+        report.input_files = [bad_file]
+        bad_resp = client.post(
+            f"/api/v1/plans/{report.urlsafe_key}/submit",
+            headers=headers,
+            json={
+                "contract_version": external_api.CONTRACT_VERSION,
+                "file_usage": [{"file": f"hash:{bad_file.hash}", "usage": "document_image"}],
+                "proposal": {
+                    "summary": "Bad raster upload.",
+                    "confidence": 0.9,
+                    "issues": [],
+                    "actions": [
+                        {
+                            "id": "p1",
+                            "type": "create_page",
+                            "data": {
+                                "name": "Bad Image",
+                                "document_markdown": f"![Bad](doc-image:hash:{bad_file.hash})",
+                            },
+                        }
+                    ],
+                },
+            },
+        )
+        assert bad_resp.status_code == 422
+
+    # 3. Valid document_image submission succeeds (HTTP 200) and report display renders safe thumbnail.
+    report.input_files = [good_file]
+    ok_resp = client.post(
+        f"/api/v1/plans/{report.urlsafe_key}/submit",
+        headers=headers,
+        json={
+            "contract_version": external_api.CONTRACT_VERSION,
+            "file_usage": [{"file": f"hash:{good_file.hash}", "usage": "document_image"}],
+            "proposal": {
+                "summary": "Create guide with verified photo.",
+                "confidence": 0.95,
+                "issues": [],
+                "actions": [
+                    {
+                        "id": "p1",
+                        "type": "create_page",
+                        "data": {
+                            "name": "Panel Guide",
+                            "document_markdown": f'# Panel\n\n![Panel](doc-image:hash:{good_file.hash} "Main panel")',
+                        },
+                    }
+                ],
+            },
+        },
+    )
+    assert ok_resp.status_code == 200, ok_resp.get_data(as_text=True)
+    assert ok_resp.json["contract_version"] == 12
+    assert ok_resp.json["status"] == "ready"
+
+    # Verify browser report review page renders safe same-origin preview thumbnail via Flask route.
+    monkeypatch.setattr(tools_routes, "_get_report", lambda _key, **_kw: report)
+    monkeypatch.setattr(
+        web_responses, "render_operation_statuses", lambda *_a, **_k: None
+    )
+    browser_client = authenticated_http_client(user)
+    review_resp = browser_client.get(f"/tools/reports/{report.urlsafe_key}")
+    assert review_resp.status_code == 200
+    soup = BeautifulSoup(review_resp.get_data(as_text=True), "html.parser")
+    preview_imgs = soup.select("[data-role='proposal-image-preview']")
+    assert len(preview_imgs) == 1
+    assert preview_imgs[0]["src"] == f"/assets/{good_file.urlsafe_key}/file.png"
+    assert preview_imgs[0]["alt"] == "Panel"
+    doc_preview = soup.select_one("[data-role='proposal-document-preview']")
+    assert doc_preview is not None
+    assert "Panel" in doc_preview.get_text()
+    assert "doc-image:" not in doc_preview.get_text()
+
+
+def test_api_family_endpoint_returns_json_envelopes_for_errors(monkeypatch):
+    from lagniappe.web.routes.api import http as api_http, main as api_routes
+
+    actor = Actor()
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", True)
+    monkeypatch.setattr(CONFIG, "EXTERNAL_AI_ENABLED", True)
+    monkeypatch.setattr(
+        agent_auth,
+        "authenticate_credential",
+        lambda token: (
+            (actor, {"active": True, "expires_at": None, "generation": 1})
+            if token == "valid-key"
+            else (_ for _ in ()).throw(agent_auth.AgentAPICredentialError("invalid"))
+        ),
+    )
+    monkeypatch.setattr(
+        api_http,
+        "check_limit",
+        lambda _scope, _id, limit, _window: {
+            "allowed": True,
+            "count": 1,
+            "limit": limit,
+            "retry_after": 0,
+        },
+    )
+
+    client = app.test_client()
+    headers = {"Authorization": "Bearer valid-key"}
+
+    def _raise_problem():
+        raise api_http.APIProblem(
+            "service_unavailable",
+            "Discovery paused.",
+            503,
+            details={"reason": "maintenance"},
+            retry_after=15,
+        )
+
+    monkeypatch.setattr(api_routes, "_discovery_payload", _raise_problem)
+    problem_resp = client.get("/api", headers=headers)
+    assert problem_resp.status_code == 503
+    assert problem_resp.is_json
+    assert problem_resp.json["error"] == {
+        "code": "service_unavailable",
+        "message": "Discovery paused.",
+        "details": {"reason": "maintenance"},
+    }
+    assert problem_resp.json["request_id"]
+    assert problem_resp.headers["Retry-After"] == "15"
+    assert problem_resp.headers["Cache-Control"] == "no-store"
+
+    captured = []
+    monkeypatch.setattr(
+        exceptions,
+        "capture",
+        lambda error, context=None, **_k: captured.append((error, context)),
+    )
+    monkeypatch.setattr(
+        api_routes,
+        "_discovery_payload",
+        lambda: (_ for _ in ()).throw(RuntimeError("unexpected discovery crash")),
+    )
+    unexpected_resp = client.get("/api", headers=headers)
+    assert unexpected_resp.status_code == 500
+    assert unexpected_resp.is_json
+    assert unexpected_resp.json["error"] == {
+        "code": "internal_error",
+        "message": "The API request could not be completed.",
+    }
+    assert unexpected_resp.json["request_id"]
+    assert unexpected_resp.headers["Cache-Control"] == "no-store"
+    assert len(captured) == 1
+    assert isinstance(captured[0][0], RuntimeError)
+    assert captured[0][1]["agent_api"]["path"] == "/api"

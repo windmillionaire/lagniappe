@@ -49,9 +49,6 @@ def _resolve_due_date(due_date_enum):
 
     definition = due_date_enum.value
 
-    if definition.due_date:
-        return definition.due_date
-
     if definition.days_from_today is not None:
         return local_date_plus_days_iso(definition.days_from_today)
 

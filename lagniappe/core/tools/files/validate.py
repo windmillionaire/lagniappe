@@ -181,19 +181,26 @@ def extract_options(rows: Sequence[Mapping[str, str]], column: CSVColumn) -> tup
         return sorted(set(values.strip() for values in values)), None
 
 
-def process_csv(text: str) -> ParsedCSV:
-    """Parse CSV text into structured rows, columns, and inferred types.
+def process_csv(text: str, *, mimetype: str | None = None) -> ParsedCSV:
+    """Parse CSV or TSV text into structured rows, columns, and inferred types.
 
     Args:
-        text: Raw CSV string content.
+        text: Raw CSV or TSV string content.
+        mimetype: Optional detected MIME type (e.g. ``text/tab-separated-values``).
 
     Returns:
         Dict with 'delimiter', 'rows', 'columns', 'row_count', and 'column_count'.
     """
-    try:
-        dialect = csv.Sniffer().sniff(text, delimiters=",\t;|")
-    except csv.Error:
-        dialect = csv.excel
+    if mimetype == "text/tab-separated-values":
+        try:
+            dialect = csv.Sniffer().sniff(text, delimiters="\t")
+        except csv.Error:
+            dialect = csv.excel_tab
+    else:
+        try:
+            dialect = csv.Sniffer().sniff(text, delimiters=",\t;|")
+        except csv.Error:
+            dialect = csv.excel
 
     reader = csv.reader(io.StringIO(text), dialect=dialect)
 
@@ -241,8 +248,8 @@ def process_csv(text: str) -> ParsedCSV:
 
 
 def create_options(values: Sequence[str], column_schema: dict[str, object]) -> list[dict[str, str]]:
-    """Build option objects for a select column, switching to radio for small sets."""
-    if len(values) < 6:
+    """Build option objects for a select column, switching small single-select sets to radio."""
+    if len(values) < 6 and not column_schema.get("multiple"):
         column_schema["type"] = "radio"
         column_schema["id"] = f"{column_schema['type']}-{short_uuid()}"
 
@@ -295,8 +302,12 @@ def create_schema(columns: Mapping[str, CSVColumn], rows: Sequence[Mapping[str, 
         return column_schema
 
     for column in columns.values():
-        if form_type == "task" and column["label"].strip().lower() == "name":
+        label_lower = column["label"].strip().lower()
+        if form_type == "task" and label_lower == "name":
             # This column selects the task's page through the special mapping.
+            continue
+        if form_type == "page" and label_lower == "document":
+            # This column seeds the page's collaborative document directly.
             continue
         column_schema = build_schema(column, separators)
         schema.append(column_schema)

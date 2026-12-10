@@ -551,7 +551,15 @@ def test_ai_manual_keeps_account_addresses_authenticated(
     assert "@" not in _normalize_text(desc)
     assert content.select("[data-role='ai-email-account-details']") == []
     assert content.select("[data-role='external-ai-account-details']") == []
-    assert content.select_one("[data-role='external-ai-generic-details']") is not None
+    assert content.select_one("a[data-section='mcp']") is not None
+
+    anon_mcp_page = http_client.get("/manual/mcp")
+    assert anon_mcp_page.status_code == 200
+    mcp_soup = BeautifulSoup(anon_mcp_page.get_data(as_text=True), "html.parser")
+    mcp_content = mcp_soup.select_one("[data-role='manual-content']")
+    assert mcp_content is not None
+    assert mcp_content.select("[data-role='external-ai-account-details']") == []
+    assert mcp_content.select_one("[data-role='external-ai-generic-details']") is not None
 
     anon_section = http_client.get("/manual/section/ai")
     assert anon_section.status_code == 200
@@ -694,11 +702,15 @@ def test_home_directory_links_follow_general_permissions(
     with app.test_request_context("/"):
         login_user(user)
         html = render_template_string(
-            "{% import 'home/directory.html' as directory %}{{ directory.list() }}"
+            "{% import 'nav.html' as nav %}{{ nav.nav_menu() }}"
         )
 
     soup = BeautifulSoup(html, "html.parser")
-    link_texts = {anchor.get_text(strip=True) for anchor in soup.select("a")}
+    link_texts = {
+        spans[-1].get_text(strip=True)
+        for anchor in soup.select("a")
+        if (spans := anchor.find_all("span", recursive=False))
+    }
     for label in expected_links:
         assert label in link_texts
     for label in absent_links:

@@ -31,6 +31,17 @@ type _File = models.File
 type _Model = models.ModelTask
 
 
+def _find_submission_field[F](entity: models.Task, field_type: type[F]) -> F | None:
+    return next(
+        (
+            field
+            for field in entity.properties.submission.fields.values()
+            if isinstance(field, field_type)
+        ),
+        None,
+    )
+
+
 class TaskStatus(ColumnMixin, Property[list[str], _Task]):
     """Task-level status column derived from the task's attached form."""
 
@@ -42,14 +53,7 @@ class TaskStatus(ColumnMixin, Property[list[str], _Task]):
 
     @property
     def status_field(self) -> Status | None:
-        return next(
-            (
-                field
-                for field in self.entity.properties.submission.fields.values()
-                if isinstance(field, Status)
-            ),
-            None,
-        )
+        return _find_submission_field(self.entity, Status)
 
     @property
     def value(self) -> list[str] | None:  # ty: ignore[incompatible-property-override] -- This projection is computed and read-only.
@@ -157,27 +161,15 @@ class TaskFiles(RelatedEntityListMixin[_File], ColumnMixin, AIMixin, DBProperty[
         file.task = cast("models.Task", self.entity)
         self._track_file_update(file)
 
-    def _unlink_file(self, file: models.File) -> None:
-        if not file or not getattr(self.entity, "key", None):
-            return
-
-        # Removing a current attachment does not erase ownership: a completion
-        # history may still reference the File. Moves and deletion own unlinking.
-        return
-
     @property
     def value(self) -> list[models.File]:
         return self._read_related_list()
 
     @value.setter
     def value(self, value: list[models.File] | None) -> None:
-        existing = {file.key: file for file in self._read_related_list()}
-        updated = {file.key: file for file in value or []}
-
-        for key, file in existing.items():
-            if key not in updated:
-                self._unlink_file(file)
-        for file in updated.values():
+        # Removing a current attachment does not erase ownership: a completion
+        # history may still reference the File. Moves and deletion own unlinking.
+        for file in {file.key: file for file in value or []}.values():
             self._link_file(file)
 
         self._write_related_list(value)
@@ -187,12 +179,6 @@ class TaskFiles(RelatedEntityListMixin[_File], ColumnMixin, AIMixin, DBProperty[
         if added:
             self._link_file(value)
         return added
-
-    def remove(self, value: models.File) -> bool:
-        removed = self._remove_related(value)
-        if removed:
-            self._unlink_file(value)
-        return removed
 
     @property
     def preload(self) -> dict[str, dict[str, object]]:
@@ -244,7 +230,27 @@ class TaskFiles(RelatedEntityListMixin[_File], ColumnMixin, AIMixin, DBProperty[
     def sort_value(self) -> int | None:
         return len(self.value) if self.value else None
 
-class HasSignature(FilterMixin, Property[bool, _Task]):
+class _HasSubmissionField(FilterMixin, Property[bool, _Task]):
+    """Whether a task's schema includes a specific field type with a truthy value."""
+
+    _kind: str | None = "task"
+    _field_type = FieldType.BOOLEAN
+    _default = "IS_TRUE"
+    _submission_field_type: type[Property]
+
+    @property
+    def value(self) -> bool | None:  # ty: ignore[incompatible-property-override] -- This projection is computed and read-only.
+        field = _find_submission_field(self.entity, self._submission_field_type)
+        if not field:
+            return None
+        return bool(field.value)
+
+    @property
+    def filter_value(self) -> bool | None:
+        return self.value
+
+
+class HasSignature(_HasSubmissionField):
     """Whether a task's schema includes a signature and the task has one saved.
 
     Returns ``None`` for tasks whose schema has no signature field, ``False`` for
@@ -255,38 +261,11 @@ class HasSignature(FilterMixin, Property[bool, _Task]):
     _id = "has_signature"
     _label = "Has Signature"
     _icon = "signature"
-    _kind: str | None = "task"
-
-    # Filter Attributes
-    _field_type = FieldType.BOOLEAN
     _field_options = FilterOptions.SIGNATURE.value
-    _field_text = "is"
-    _default = "IS_TRUE"
-
-    @property
-    def signature_field(self) -> Signature | None:
-        return next(
-            (
-                field
-                for field in self.entity.properties.submission.fields.values()
-                if isinstance(field, Signature)
-            ),
-            None,
-        )
-
-    @property
-    def value(self) -> bool | None:  # ty: ignore[incompatible-property-override] -- This projection is computed and read-only.
-        field = self.signature_field
-        if not field:
-            return None
-        return bool(field.value)
-
-    @property
-    def filter_value(self) -> bool | None:
-        return self.value
+    _submission_field_type = Signature
 
 
-class HasStatus(FilterMixin, Property[bool, _Task]):
+class HasStatus(_HasSubmissionField):
     """Whether a task's schema includes status and any status is active.
 
     Returns ``None`` for tasks whose schema has no status field, ``False`` for
@@ -297,35 +276,8 @@ class HasStatus(FilterMixin, Property[bool, _Task]):
     _id = "has_status"
     _label = "Has Status"
     _icon = "status"
-    _kind: str | None = "task"
-
-    # Filter Attributes
-    _field_type = FieldType.BOOLEAN
     _field_options = FilterOptions.STATUS.value
-    _field_text = "is"
-    _default = "IS_TRUE"
-
-    @property
-    def status_field(self) -> Status | None:
-        return next(
-            (
-                field
-                for field in self.entity.properties.submission.fields.values()
-                if isinstance(field, Status)
-            ),
-            None,
-        )
-
-    @property
-    def value(self) -> bool | None:  # ty: ignore[incompatible-property-override] -- This projection is computed and read-only.
-        field = self.status_field
-        if not field:
-            return None
-        return bool(field.value)
-
-    @property
-    def filter_value(self) -> bool | None:
-        return self.value
+    _submission_field_type = Status
 
 
 class AssignedTo(RelatedEntityMixin[_Page], ColumnMixin, FilterMixin, AIMixin, DBProperty[_Page, _Task]):
@@ -372,16 +324,15 @@ class AssignedTo(RelatedEntityMixin[_Page], ColumnMixin, FilterMixin, AIMixin, D
     _field_options = FilterOptions.LIST.value
     _field_type = FieldType.STRING
     _index = "user"
-    _field_text = "Assigned to"
     _placeholder = "select users..."
     multiple = True
 
 
 class AssignedBy(RelatedEntityMixin[_Page], ColumnMixin, FilterMixin, AIMixin, DBProperty[_Page, _Task]):
-    """User who assigned the task. Only accepts authenticated users.
+    """User who assigned the task. Accepts authenticated users or their page.
 
     Set:
-        value (Entity): User entity who made the assignment.
+        value (Entity): Authenticated User or Page entity who made the assignment.
 
     Get:
         value (Entity): The assigning user's page entity.
@@ -400,6 +351,9 @@ class AssignedBy(RelatedEntityMixin[_Page], ColumnMixin, FilterMixin, AIMixin, D
 
     @value.setter
     def value(self, value: models.User | models.Page | None) -> None:
+        if isinstance(value, Entities.PAGE):
+            self._write_related(value)
+            return
         if not isinstance(value, Entities.USER) or not value.is_authenticated:
             return
 
@@ -412,7 +366,6 @@ class AssignedBy(RelatedEntityMixin[_Page], ColumnMixin, FilterMixin, AIMixin, D
     _field_options = FilterOptions.LIST.value
     _field_type = FieldType.STRING
     _index = "user"
-    _field_text = "Assigned to"
     _placeholder = "select users..."
     multiple = True
 
@@ -451,7 +404,6 @@ class CompletedBy(RelatedEntityMixin[_Page], FilterMixin, AIMixin, ColumnMixin, 
     _field_options = FilterOptions.LIST.value
     _field_type = FieldType.STRING
     _index = "user"
-    _field_text = "Completed by"
     _placeholder = "select users..."
     multiple = True
 

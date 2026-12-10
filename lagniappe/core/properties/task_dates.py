@@ -3,11 +3,9 @@ from typing import TYPE_CHECKING
 
 from ..definitions import FieldType, FilterOptions, Ordering
 from ..mixins import AIMixin, ColumnMixin, DateMixin, DetailsMixin, FilterMixin
-from ..tools import dates
 from .base_db import DBProperty
 
 if TYPE_CHECKING:
-    from ..entities.condition import Condition
     from ..entities.task import Task
     from ..entities.history import TaskHistory
 
@@ -62,16 +60,12 @@ class Completed(ColumnMixin, DetailsMixin, FilterMixin, AIMixin, DBProperty[bool
 
     # Filter Attributes
     _field_options = FilterOptions.COMPLETED.value
-    _field_text = "is"
     _default = "IS_FALSE"
     _field_type = FieldType.BOOLEAN
 
     @property
     def filter_value(self) -> bool:
         return self.value
-
-    def filter_details(self, condition: Condition) -> dict[str, object]:
-        return FilterMixin.filter_details(self, condition)
 
     @property
     def ai_value(self) -> bool:
@@ -120,14 +114,6 @@ class CompletedOn(DateMixin, AIMixin, ColumnMixin, DBProperty[datetime, TaskReco
     def value(self, value: object) -> None:
         if isinstance(value, (datetime, type(None))):
             self._set_date_value(value)
-
-    @property
-    def column_value(self) -> datetime | None:
-        return (
-            dates.utc_datetime_to_user_datetime(self.value, user=self.user)
-            if self.value
-            else None
-        )
 
 
 class DueDate(DateMixin, AIMixin, ColumnMixin, FilterMixin, DBProperty[datetime, TaskRecord]):

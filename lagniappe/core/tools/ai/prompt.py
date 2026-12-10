@@ -7,15 +7,18 @@ if TYPE_CHECKING:
     from typing import BinaryIO
     from ..database.assets import DirectUploadFile
     from werkzeug.datastructures import FileStorage
+    from lagniappe.core.entities.ai_report import AIReport
     from lagniappe.core.entities.user import User
     from lagniappe.core.entities.file import File
     from lagniappe.core.properties.file_assets import FilePart
+    from lagniappe.core.tools.ai.reporting.url_images import StagedUrlImages
 
 import json
 import re
 from typing import Self, TypedDict
 
-from lagniappe.core.definitions import FileConsumer, enforce_file_consumer
+from lagniappe.core import exceptions
+from lagniappe.core.definitions import Action, FileConsumer, enforce_file_consumer
 
 from .constants import gemini_mimetype
 from .guidelines import (
@@ -75,8 +78,10 @@ class Prompt:
     """Composable prompt that assembles context, instructions, and output format into a single request."""
 
     mode: str | None
+    report: AIReport | None
     report_file_refs: tuple[str, ...]
     require_organization: bool
+    staged_url_images: StagedUrlImages | None
 
     def __init__(self, intro: str = "", user: User | None = None, type: str | None = None) -> None:
         self.prompt_type = type
@@ -99,6 +104,7 @@ class Prompt:
         self._service_tier = None
         self._response_schema = None
         self._instructions_before_context = False
+        self.staged_url_images = None
         contract = PROMPT_OBSERVABILITY_CONTRACTS.get(type) if type is not None else None
         self._observability_contract = (
             {
@@ -191,10 +197,6 @@ class Prompt:
             role=role,
             unique=unique,
         )
-
-    def add_decision_policy(self, instructions: str) -> Self:
-        """Append instructions that define decision boundaries."""
-        return self.add_instructions(instructions, role="decision_policy")
 
     def add_preflight_checks(self, instructions: str) -> Self:
         """Append final self-check instructions."""
@@ -388,6 +390,10 @@ class Prompt:
         label: str | None = None,
     ) -> Self:
         """Attach a Cloud Storage file reference to the prompt."""
+        if user is not None and not file.allowed(Action.VIEW, user=user):
+            raise exceptions.ValidationError(
+                "You do not have permission to view this File."
+            )
         file_part = file.properties.file.uri_to_ai
         if report_file_ref is not None:
             if not file_part:

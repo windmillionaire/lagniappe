@@ -1,8 +1,8 @@
 """Safety limits and the supported shared AI contract version."""
 
 API_VERSION = "v1"
-CONTRACT_VERSION_MIN = 11
-CONTRACT_VERSION_MAX = 11
+CONTRACT_VERSION_MIN = 12
+CONTRACT_VERSION_MAX = 12
 
 MAX_CATALOG_BYTES = 1 * 1024 * 1024
 MAX_TOOL_COUNT = 64

@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from lagniappe.core.properties.form_table import Table
     from lagniappe.core.properties.home import HomeProperty, TaskList
     from lagniappe.core.tools.cache.notification_state import NotificationState
+    from lagniappe.core.tools.exports import ExportedCsv
     from lagniappe.core.tools.files.ranges import ByteRange
 
 from types import SimpleNamespace
@@ -55,6 +56,11 @@ from lagniappe.core.tools.database import assets as database_assets
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.database import utility as database_utility
 from lagniappe.core.tools import cache
+from lagniappe.core.tools.exports import (
+    export_document_html,
+    export_document_markdown,
+    safe_export_filename,
+)
 from lagniappe.core.tools.polling.projections import (
     channel_paths,
     channel_revision,
@@ -215,6 +221,41 @@ def rows[T: Entity](entities: T | list[T], parent: object) -> tuple[str, int]:
 # --- Document Responses ---
 
 
+def _public_site_chrome():
+    from lagniappe.core.tools.site import public_pages
+
+    live = public_pages.normalize_public_page_settings(
+        public_pages.runtime_settings()
+    )
+    indexing = bool(live["PUBLIC_PAGE_INDEXING"])
+    site_directory = bool(live["PUBLIC_DIRECTORY_ENABLED"])
+    directory_url = (
+        url_for("home.public_directory")
+        if (site_directory or CONFIG.PUBLIC_MANUAL)
+        else None
+    )
+    feed_url = (
+        url_for("home.public_feed")
+        if (site_directory and live["PUBLIC_FEED_ENABLED"])
+        else None
+    )
+    footer_links = public_pages.public_home_links(live) if site_directory else []
+    return indexing, directory_url, feed_url, footer_links
+
+
+def public_binary_asset(asset: FileAsset, content_type: str | None) -> Response:
+    g.NO_CACHE = True
+    if request.method == "HEAD":
+        response = Response("", mimetype=content_type)
+        if asset.size is not None:
+            response.headers["Content-Length"] = str(asset.size)
+        return response
+    content = asset.get()
+    if content is None:
+        abort(404)
+    return Response(content, mimetype=content_type)
+
+
 def public_document(entity: models.Page) -> Response:
     from lagniappe.core.tools.email.notifications.links import absolute_url
     from lagniappe.core.tools.site import public_pages
@@ -233,22 +274,7 @@ def public_document(entity: models.Page) -> Response:
             )
         )
 
-    live = public_pages.normalize_public_page_settings(
-        public_pages.runtime_settings()
-    )
-    indexing = bool(live["PUBLIC_PAGE_INDEXING"])
-    site_directory = bool(live["PUBLIC_DIRECTORY_ENABLED"])
-    directory_url = (
-        url_for("home.public_directory")
-        if (site_directory or CONFIG.PUBLIC_MANUAL)
-        else None
-    )
-    feed_url = (
-        url_for("home.public_feed")
-        if (site_directory and live["PUBLIC_FEED_ENABLED"])
-        else None
-    )
-    footer_links = public_pages.public_home_links(live) if site_directory else []
+    indexing, directory_url, feed_url, footer_links = _public_site_chrome()
     metadata = public_pages.metadata(
         entity,
         canonical_url=canonical_url,
@@ -320,10 +346,6 @@ def page_task(
         task,
         task.page,
     )
-
-
-def task_settings(task: models.Task) -> tuple[Response, int]:
-    return page_task(task)
 
 
 def task_combine_form(
@@ -411,11 +433,6 @@ def expanded_table_cell(field: Table) -> tuple[Response, int]:
     return jsonify(
         {"schema": field, "submission": field.form_value, "kind": field.kind}
     ), 200
-
-
-def new_form_restriction(group: models.UserGroup) -> tuple[str, int]:
-    template = get_template_attribute("forms/restrictions.html", "group_access")
-    return template(group), 200
 
 
 # --- Page Responses ---
@@ -579,35 +596,6 @@ def page_image(page: models.Page) -> tuple[str, int]:
     return entity_response((template(page), 200), page)
 
 
-# --- Category Responses ---
-
-
-def category_info(category: models.Category) -> tuple[str, int]:
-    template = get_template_attribute("categories/tools.html", "category_info")
-    return entity_response((template(category), 200), category)
-
-
-def category_info_conflict(
-    category: models.Category,
-    *,
-    conflict_kind: str = "offline_fingerprint",
-) -> tuple[Response, int]:
-    template = get_template_attribute("categories/tools.html", "category_info")
-    return entity_response(
-        (
-            jsonify(
-                {
-                    "conflict": True,
-                    "conflict_kind": conflict_kind,
-                    "html": template(category),
-                }
-            ),
-            409,
-        ),
-        category,
-    )
-
-
 # --- Project Responses ---
 
 
@@ -653,11 +641,6 @@ def project_view(project: models.Project) -> tuple[str, int]:
         ),
         200,
     )
-
-
-def project_info(project: models.Project) -> tuple[str, int]:
-    template = get_template_attribute("projects/info.html", "info_form")
-    return entity_response((template(project), 200), project)
 
 
 def new_model_task(model_task: models.ModelTask) -> tuple[str, int]:
@@ -747,32 +730,26 @@ def file_visibility_settings(file: models.File) -> tuple[str, int]:
 
 def public_file(file: models.File) -> Response:
     from lagniappe.core.tools.email.notifications.links import absolute_url
+    from lagniappe.core.tools.files.artifacts import artifact_etag
     from lagniappe.core.tools.site import public_pages
 
     canonical_url = absolute_url(public_pages.public_file_path(file))
-    content_url = url_for("files.public_content", public_id=file.public_id)
+    if file.is_artifact:
+        artifact_version = artifact_etag(file)[:12]
+        content_url = url_for(
+            "files.public_content",
+            public_id=file.public_id,
+            v=artifact_version,
+        )
+    else:
+        content_url = url_for("files.public_content", public_id=file.public_id)
     public_content_url = absolute_url(content_url)
     download_url = (
         None
         if file.is_artifact
         else url_for("files.public_download", public_id=file.public_id)
     )
-    live = public_pages.normalize_public_page_settings(
-        public_pages.runtime_settings()
-    )
-    indexing = bool(live["PUBLIC_PAGE_INDEXING"])
-    site_directory = bool(live["PUBLIC_DIRECTORY_ENABLED"])
-    directory_url = (
-        url_for("home.public_directory")
-        if (site_directory or CONFIG.PUBLIC_MANUAL)
-        else None
-    )
-    feed_url = (
-        url_for("home.public_feed")
-        if (site_directory and live["PUBLIC_FEED_ENABLED"])
-        else None
-    )
-    footer_links = public_pages.public_home_links(live) if site_directory else []
+    indexing, directory_url, feed_url, footer_links = _public_site_chrome()
     resolved_preview = public_pages.resolve_file_preview_image(file)
     public_preview_url: str | None = None
     if resolved_preview is not None:
@@ -943,7 +920,6 @@ def tool_report(report: models.AIReport) -> tuple[str, int]:
 
 
 # @template home/categories.html::category
-# @template home/directory.html::list
 # @template home/home.html::create
 def home_page(
     home: models.Home,
@@ -1049,18 +1025,6 @@ def home_section(section: HomeProperty) -> tuple[str, int] | None:
         return get_template_attribute("home/projects.html", "list")(section), 200
 
 
-def home_task_list() -> tuple[str, int]:
-
-    home = Entities.HOME(user=auth.authenticated_user())
-    template = get_template_attribute("home/tasks.html", "list")
-    task_list_html = template(home.section("tasks"))
-
-    task_count = database_get.user_task_count(current_user.page)
-    count_html = get_template_attribute("common.html", "task_count")(task_count)
-
-    return count_html + task_list_html, 200
-
-
 def home_task(task: models.Task) -> tuple[Response, int]:
     template = get_template_attribute("home/tasks.html", "task")
     count = database_get.user_task_count(current_user.page)
@@ -1077,11 +1041,6 @@ def home_task_removed(task: models.Task | None = None) -> tuple[Response, int]:
 
 
 # --- Filter Responses ---
-
-
-def new_filter(filter: models.Filter) -> tuple[str, int]:
-    template = get_template_attribute("filters.html", "filter_item")
-    return template(filter), 200
 
 
 def _serialize_bar_conditions(
@@ -1106,6 +1065,7 @@ def _serialize_bar_filter(filter_entity: models.Filter) -> dict[str, object]:
         "key": filter_entity.urlsafe_key,
         "fingerprint": filter_entity.fingerprint,
         "url": url_for("filters.run", key=filter_entity.urlsafe_key),
+        "export_url": url_for("filters.export_csv", key=filter_entity.urlsafe_key),
         "unavailable": unavailable,
         "can_edit": filter_entity.allowed(Action.EDIT),
         "conditions": conditions,
@@ -1145,17 +1105,6 @@ def saved_filters_bar(
 
 def filter_bar_conditions(filter_entity: models.Filter) -> tuple[Response, int]:
     return jsonify({"conditions": _serialize_bar_conditions(filter_entity)}), 200
-
-
-def saved_filters(
-    entity: models.Project | models.Category, filters: Iterable[models.Filter]
-) -> tuple[str, int]:
-    if isinstance(entity, Entities.PROJECT):
-        template = get_template_attribute("projects/filters.html", "saved_filters")
-        return template(entity, filters), 200
-    else:
-        template = get_template_attribute("categories/tools.html", "saved_filters")
-        return template(entity, filters), 200
 
 
 def filter_condition(
@@ -1409,3 +1358,46 @@ def site_configuration(variables: Mapping[str, object]) -> tuple[str, int]:
     return render_template(
         "reference/site_configuration.html", environment_variables=yaml_content
     ), 200
+
+
+def csv_export(exported: ExportedCsv, filename: str) -> Response:
+    response = make_response(exported.content)
+    response.headers["Content-Type"] = "text/csv; charset=utf-8"
+    response.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Lagniappe-Export-Row-Count"] = str(exported.row_count)
+    response.headers["X-Lagniappe-Export-Truncated"] = (
+        "true" if exported.truncated else "false"
+    )
+    response.headers["X-Lagniappe-Export-Max-Rows"] = str(exported.max_rows)
+    return response
+
+
+def document_export(content: str, filename: str, *, media_type: str) -> Response:
+    response = make_response(content)
+    response.headers["Content-Type"] = f"{media_type}; charset=utf-8"
+    response.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+def exported_document_response(
+    entity: models.Page | models.Project, fmt: str | None
+) -> ResponseReturnValue:
+    normalized = (fmt or "md").strip().lower()
+    if normalized in {"md", "markdown"}:
+        content = export_document_markdown(entity)
+        ext, media_type = "md", "text/markdown"
+    elif normalized == "html":
+        content = export_document_html(entity)
+        ext, media_type = "html", "text/html"
+    else:
+        return bad_request("format must be 'md' or 'html'")
+
+    if content is None:
+        return not_found("Document not found")
+
+    filename = safe_export_filename(entity.name, ext, default="document")
+    return document_export(content, filename, media_type=media_type)

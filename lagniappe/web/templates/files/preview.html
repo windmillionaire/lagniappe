@@ -61,9 +61,10 @@
       </button>
     </div>
     {% if file.is_artifact %}
+      {% set artifact_v = ((file_asset.fingerprint if file_asset else none) or file.fingerprint)[:12] %}
       <iframe data-widget="FilePreview"
               data-visible="{{ is_default|yesno }}"
-              src="{{ url_for('files.artifact_preview', key=file.urlsafe_key) }}"
+              src="{{ url_for('files.artifact_preview', key=file.urlsafe_key, v=artifact_v) }}"
               sandbox="allow-scripts allow-forms allow-downloads"
               referrerpolicy="no-referrer"
               title="{{ file.name }}"

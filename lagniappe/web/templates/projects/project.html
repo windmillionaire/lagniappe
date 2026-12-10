@@ -13,17 +13,23 @@
 {% from 'projects/document.html' import document_tab %}
 {% from 'projects/model_tasks.html' import create_model_task, model_task_list %}
 {% set can_edit_project = project.allowed(Action.EDIT) %}
-{% set render_document = project.get_asset('document') or can_edit_project %}
+{% set has_document = project.get_asset('document') %}
+{% set render_document = has_document or can_edit_project %}
 {% macro view_header(project) %}
   <nav class="{{ styles.layout.view.title }}" data-nav="view">
     <div>
       <span data-menu-anchor class="{{ styles.entity.name.anchor }}">
         {% set can_star = not current_user.is_demo_guest %}
-        {% set has_project_menu = can_edit_project or can_star or project.allowed(Action.DELETE) %}
+        {% set has_project_menu = True %}
         <span data-role="title">{{- project.name -}}</span>{%- if has_project_menu -%}{%- call menus.title("Project actions") -%}
           {% if can_edit_project %}
             {{ menus.project_action("Rename", "edit", "rename", "project") }}
             {{ menus.project_action("Edit description" if project.description else "Add description", "textarea", "description", "project", "description-action-label") }}
+          {% endif %}
+          {{ menus.download_link("Export tasks CSV", url_for('projects.export_csv', key=project.urlsafe_key)) }}
+          {% if has_document %}
+            {{ menus.download_link("Download document (.md)", url_for('projects.export_document', key=project.urlsafe_key, format='md'), kind="project") }}
+            {{ menus.download_link("Download document (.html)", url_for('projects.export_document', key=project.urlsafe_key, format='html'), kind="project") }}
           {% endif %}
           {% if can_star %}{{ menus.star(is_starred(project)) }}{% endif %}
           {% if project.allowed(Action.DELETE) %}{{ menus.delete("/") }}{% endif %}

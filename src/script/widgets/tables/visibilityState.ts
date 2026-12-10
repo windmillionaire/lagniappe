@@ -38,7 +38,128 @@ export function collapseEmbeddedTables(
 	}
 }
 
+function isTableColumn(value: unknown): value is TableColumn {
+	return Boolean(
+		value &&
+			typeof value === "object" &&
+			"field" in value &&
+			typeof value.field === "string" &&
+			(!("title" in value) ||
+				value.title === undefined ||
+				typeof value.title === "string") &&
+			(!("selected" in value) ||
+				value.selected === undefined ||
+				typeof value.selected === "boolean"),
+	);
+}
+
+export function syncTableScrolledX(wrapper: HTMLElement | null | undefined) {
+	if (!wrapper) return;
+	const scrolled =
+		wrapper.dataset.overflowX === "true" && wrapper.scrollLeft > 0
+			? "true"
+			: "false";
+	if (wrapper.dataset.scrolledX !== scrolled) {
+		wrapper.dataset.scrolledX = scrolled;
+	}
+}
+
+export function syncTableScrollOverflow(
+	view: Pick<TableScrollOverflowView, "mobile">,
+	tableElt: HTMLElement,
+) {
+	const wrapper = tableElt.closest<HTMLElement>("[data-role='table-scroll']");
+	if (!wrapper) return;
+	const next = view.mobile
+		? "false"
+		: tableElt.scrollWidth > wrapper.clientWidth + 1
+			? "true"
+			: "false";
+	if (wrapper.dataset.overflowX !== next) {
+		wrapper.dataset.overflowX = next;
+	}
+	syncTableScrolledX(wrapper);
+}
+
+export function attachTableScrollOverflow(
+	view: TableScrollOverflowView,
+	tableElt: HTMLElement,
+): TableScrollOverflowController {
+	const wrapper = tableElt.closest<HTMLElement>("[data-role='table-scroll']");
+	let syncFrame: number | null = null;
+	let destroyed = false;
+
+	const sync = () => {
+		if (destroyed || view._destroyed) return;
+		syncTableScrollOverflow(view, tableElt);
+	};
+
+	const schedule = () => {
+		if (destroyed || view._destroyed || syncFrame != null) return;
+		syncFrame = requestAnimationFrame(() => {
+			syncFrame = null;
+			if (!destroyed && !view._destroyed) {
+				syncTableScrollOverflow(view, tableElt);
+			}
+		});
+	};
+
+	const onScroll = () => syncTableScrolledX(wrapper);
+	const onColumnsChanged = () => schedule();
+
+	view.elt.addEventListener("toggle-column-visibility", onColumnsChanged);
+	view.elt.addEventListener("table-columns-changed", onColumnsChanged);
+	wrapper?.addEventListener("scroll", onScroll, { passive: true });
+
+	let observer: ResizeObserver | null = null;
+	if (typeof ResizeObserver !== "undefined") {
+		observer = new ResizeObserver(() => {
+			if (!destroyed && !view._destroyed) schedule();
+		});
+		if (wrapper) observer.observe(wrapper);
+		observer.observe(tableElt);
+	}
+
+	return {
+		wrapper,
+		sync,
+		syncScrolledX: (target = wrapper) => syncTableScrolledX(target),
+		schedule,
+		destroy() {
+			if (destroyed) return;
+			destroyed = true;
+			if (syncFrame != null) {
+				cancelAnimationFrame(syncFrame);
+				syncFrame = null;
+			}
+			view.elt.removeEventListener(
+				"toggle-column-visibility",
+				onColumnsChanged,
+			);
+			view.elt.removeEventListener("table-columns-changed", onColumnsChanged);
+			wrapper?.removeEventListener("scroll", onScroll);
+			observer?.disconnect();
+			observer = null;
+		},
+	};
+}
+
 export class TableVisibilityState {
+	static fromComponent(
+		component: PreloadableVisibilityComponent,
+		view: VisibilityView,
+	): TableVisibilityState {
+		const selected = component.preload("selected");
+		const columns = component.preload("columns");
+		return new TableVisibilityState({
+			component,
+			view,
+			selected: Array.isArray(selected)
+				? selected.filter((field): field is string => typeof field === "string")
+				: [],
+			columns: Array.isArray(columns) ? columns.filter(isTableColumn) : [],
+		});
+	}
 	declare component: VisibilityComponent;
 	declare view: VisibilityView;
 	declare selected: string[];
@@ -345,6 +466,24 @@ interface VisibilityView {
 interface VisibilityComponent {
 	elt: HTMLElement;
 	widgets: Record<string, LoadedWidget> & TableWidgets;
+}
+
+interface PreloadableVisibilityComponent extends VisibilityComponent {
+	preload: (name: string) => unknown;
+}
+
+export interface TableScrollOverflowView {
+	elt: HTMLElement;
+	mobile?: boolean;
+	_destroyed?: boolean;
+}
+
+export interface TableScrollOverflowController {
+	readonly wrapper: HTMLElement | null;
+	sync: () => void;
+	syncScrolledX: (wrapper?: HTMLElement | null) => void;
+	schedule: () => void;
+	destroy: () => void;
 }
 
 interface TableVisibilityStateOptions {

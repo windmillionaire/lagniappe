@@ -12,6 +12,7 @@ from lagniappe.core.tools.ai.debug import ai_debug
 from lagniappe.core.tools.ai.guidelines import (
     CATEGORY_GENERATION_GUIDELINES,
     FORM_ENTITY_BOUNDARIES,
+    IMPORT_MIGRATION_GUIDELINES,
     REPORT_DOCUMENT_GUIDELINES,
     FORM_AUTOFILL_RULES,
     LAGNIAPPE_WORKSPACE_CONCEPTS,
@@ -82,16 +83,17 @@ generic filler. Mark a field required only when its answer is necessary.
 ACTION_GUIDELINES = {
     **{name: 'Use data.entity and data.changes with exact references. Omitted fields are unchanged. Patch selected answers with changes.submission keyed by exact field IDs. Reassigning a Form requires a complete target submission, including empty values. Pair answer migration and description cleanup in one action. Use $action_id to refer to an earlier created Form or model task. Only active tasks can be restructured. Model defaults affect future tasks only. Project model_tasks must include every model exactly once. Example data: {"entity":"hash:012345abcdef","changes":{"submission":{"textarea-notes":"Updated notes"}}}.' for name in ("update_task", "update_page", "update_project", "update_category", "update_model_task")},
     **{name: 'Permanently delete one exact existing record via data.entity (hash reference). Never target user personal pages or Uncategorized Pages. Plans containing deletes pause for browser confirmation on ordinary user accounts.' for name in ("delete_page", "delete_task", "delete_category", "delete_project", "delete_model_task", "delete_file")},
-    "replace_page_document": "Replace one editable Page document only when explicitly requested. Read get_entities(view=edit) and verify page_document_markdown_complete before editing the projection. Supply the complete replacement in document_markdown. The server pins the previous version, adds trusted source/time attribution, and applies a normal collaborative edit. Unsaved collaborative edits stop execution for retry. Concurrent/offline edits follow normal CRDT rules.",
-    "append_page_document": "Add only the requested text in document_markdown to one editable Page (page or page_action). Starts a missing document; never replaces existing text. The server adds trusted source/time attribution. Read existing content first. Unsaved collaborative edits or an uninitialized older document stop execution for a safe retry. Inline edits belong in the editor.",
+    "replace_page_document": "Replace one editable Page document only when explicitly requested. Read get_entities(view=edit) and verify page_document_markdown_complete before editing the projection. Supply the complete replacement in document_markdown. Preserve existing page-owned images via their exact ![alt](doc-image:image_...) tokens, and insert new verified raster image Files (staged with file_usage='document_image' or viewable in the workspace) via ![alt](doc-image:hash:<12-character-hash>) (optional \"Caption\" title); external image URLs are rejected. The server pins the previous version, adds trusted source/time attribution, and applies a normal collaborative edit. Unsaved collaborative edits stop execution for retry. Concurrent/offline edits follow normal CRDT rules.",
+    "append_page_document": "Add only the requested text in document_markdown to one editable Page (page or page_action). Starts a missing document; never replaces existing text. New inline images may reference verified raster image Files (staged with file_usage='document_image' or viewable in the workspace) via ![alt](doc-image:hash:<12-character-hash>) (optional \"Caption\" title); external image URLs are rejected. The server adds trusted source/time attribution. Read existing content first. Unsaved collaborative edits or an uninitialized older document stop execution for a safe retry. Inline edits belong in the editor.",
     "complete_task": "Check off one exact existing Task via data.task at the current execution time. No name-based matching, replacement submission, or historical completed_on override. For a source-dated completed occurrence, use create_task with completed=true, completed_on, and the exact task reference when reusing a Task. Preserve existing fields and attachments; normal required-field and recurring-task rules apply at browser execution. Put update_task first and list its action id in depends_on when completing with details. An already-completed Task is a no-op.",
     "create_form": "Create forms before actions that reference them; use the matching page_form or task_form bundle.",
     "create_category": "Create a category only for a durable collection; reference an earlier default page-form action only when the collection is homogeneous.",
     "create_project": "Create a project before its model tasks and use it for a durable area of goal-directed work.",
     "create_model_task": "Create a model task after its Project and optional task Form; model tasks describe reusable work types.",
-    "create_page": "Choose the stable subject, compare plausible existing Pages, use an executable Category/Form reference, and include grounded final submission values when the workflow requires them.",
+    "create_page": "Choose the stable subject, compare plausible existing Pages, use an executable Category/Form reference, and include grounded final submission values when the workflow requires them. Optional document_markdown may embed verified raster image Files (staged with file_usage='document_image' or viewable in the workspace) via ![alt](doc-image:hash:<12-character-hash>) (optional \"Caption\" title); external image URLs are rejected.",
     "create_artifact": "Save a self-contained interactive HTML document as a File on the editable Page. Put all JavaScript, CSS and data inside the document, and use script elements with event listeners. External URLs cannot supply runtime dependencies.",
-    "set_page_image": "Set or replace the Page Image (Page Photo card) on an editable Page (data.page) or earlier create_page action (data.page_action) using data.file (a verified JPEG, PNG, GIF, or WebP File up to 10 MiB from this Plan's uploads with file_usage='page_image' or an existing viewable workspace File). Uploads classified as page_image stay unattached and need no attach_file or summarize_file action. Use at most one Page Image action per Page. Replacing an existing Page Image pauses for browser confirmation on ordinary user accounts.",
+    "update_artifact": "Update an existing editable interactive HTML artifact File in place via data.file without recreating it or breaking its hash, ownership, or published public URL. Read the current HTML first via get_file (returned in content), then supply either full replacement data.artifact_html or ordered search-and-replace data.edits ([{old_text, new_text, replace_all?}]) plus optional data.name. Updating a published public artifact pauses for browser confirmation on ordinary user accounts.",
+    "set_page_image": "Set or replace the Page Image (Page Photo card) on an editable Page (data.page) or earlier create_page action (data.page_action) using data.file (a verified JPEG, PNG, GIF, or WebP File up to 10 MiB from this Plan's uploads or staged URL images with file_usage='page_image', or an existing viewable workspace File). Uploads classified as page_image stay unattached and need no attach_file or summarize_file action. Use at most one Page Image action per Page. Replacing an existing Page Image pauses for browser confirmation on ordinary user accounts.",
     "remove_page_image": "Remove the current Page Image from an exact editable existing Page via data.page. Use at most one Page Image action per Page. Plans containing remove_page_image pause for browser confirmation on ordinary user accounts.",
     "create_note": "Save a short Note with non-empty data.body. Omit data.page and data.page_action to create a personal Home note (visibility defaults to 'private'; 'everyone' on Home requires site edit permission). Supply an editable data.page or earlier data.page_action to attach a Note to that Page (visibility 'private' or 'everyone'). Use Notes for brief reminders, observations, or quick captures—use Page documents for longer structured reference content.",
     "create_task": "Use an editable Page or earlier page action, a stable work name, and task Forms only. For one source-dated completed occurrence, use one create_task with completed=true and completed_on from the source; supply the exact task reference to reuse an existing Task, plus the required name and page/page_action. Future-dated work must remain open. Do not invent a second completion for today. To check off existing work now while preserving its details, use complete_task. Only when evidence contains multiple occurrences, create the latest dated completion first, then another create_task with task_action pointing to that earlier action and the older completed_on date. Both actions supply name and page/page_action; the older occurrence leaves the latest completion intact.",
@@ -175,6 +177,14 @@ GUIDELINE_BUNDLES = {
             WORKSPACE_DESIGN_GUIDELINES,
         ),
     },
+    "import_migration": {
+        "description": "Rules for migrating notes, pages, databases, tasks, and files from another tool or export folder into Lagniappe.",
+        "sections": (
+            LAGNIAPPE_WORKSPACE_CONCEPTS,
+            FORM_ENTITY_BOUNDARIES,
+            IMPORT_MIGRATION_GUIDELINES,
+        ),
+    },
 }
 
 
@@ -232,6 +242,7 @@ GET_GUIDELINES = types.FunctionDeclaration(
         "Include filing when organizing uploaded or existing workspace files; "
         "evidence-only questions do not need filing guidance. "
         "Include workspace_design when designing a new tracking setup from scratch. "
+        "Include import_migration when migrating data from another tool or export folder. "
         "Use the other bundles for detailed rules about generated structure, form "
         "schemas, form submissions, page documents, file summaries, or action data."
     ),

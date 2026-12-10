@@ -3,7 +3,6 @@ from runner.presentation import output as print
 
 import ast
 from collections.abc import Mapping
-from typing import cast
 import fnmatch
 import json
 import os
@@ -297,21 +296,6 @@ def update_package_lock_version(version: str, lock_path: Path | None = None) -> 
     )
 
     return True
-
-
-def increment_version() -> str:
-    """Increment version in package.json, package-lock.json, and settings YAML."""
-    # Read and update package.json
-
-    current_version = float(cast(str, SETTINGS.NODE["version"]))  # npm versions are stored as strings.
-    new_version = str(round(current_version + 0.01, 2))
-    SETTINGS.NODE["version"] = new_version
-    update_package_lock_version(new_version)
-
-    # Read and update settings YAML
-    SETTINGS.APP["VERSION"] = new_version
-
-    return new_version
 
 
 def _normalize_manifest_icons(icons: list[object]) -> list[object]:

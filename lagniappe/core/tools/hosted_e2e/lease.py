@@ -185,94 +185,11 @@ def consume_e2e_bootstrap_token(
     return bool(redis_client.set(key, run_id, nx=True, ex=int(ttl)))
 
 
-class E2ELease:
-    """Acquire, heartbeat, and owner-release the shared test-data lease."""
+class _LeaseHeartbeatBase:
+    """Shared background heartbeat lifecycle for E2E lease holders."""
 
-    def __init__(
-        self,
-        run_id: str | None = None,
-        *,
-        ttl: int = DEFAULT_LEASE_SECONDS,
-        heartbeat_seconds: int = DEFAULT_HEARTBEAT_SECONDS,
-        client: Redis | None = None,
-    ) -> None:
-        self.run_id = _validate_run_id(run_id or secrets.token_urlsafe(32))
-        self.ttl = int(ttl)
-        self.heartbeat_seconds = int(heartbeat_seconds)
-        self.client = client
-        self._stop = threading.Event()
-        self._lost = threading.Event()
-        self._thread = None
-        self._release_on_exit = True
-
-    def __enter__(self) -> Self:
-        if not acquire_e2e_lease(
-            self.run_id,
-            ttl=self.ttl,
-            client=self.client,
-        ):
-            owner = current_e2e_lease(client=self.client) or "unknown"
-            raise RuntimeError(
-                "Another local or hosted E2E session owns the shared test "
-                f"data lease ({owner})."
-            )
-        self._thread = threading.Thread(
-            target=self._heartbeat,
-            name="lagniappe-e2e-lease",
-            daemon=True,
-        )
-        self._thread.start()
-        return self
-
-    def _heartbeat(self):
-        while not self._stop.wait(self.heartbeat_seconds):
-            try:
-                active = heartbeat_e2e_lease(
-                    self.run_id,
-                    ttl=self.ttl,
-                    client=self.client,
-                )
-            except Exception:
-                active = False
-            if not active:
-                self._lost.set()
-                return
-
-    def assert_active(self) -> None:
-        if self._lost.is_set() or not e2e_lease_active(
-            self.run_id,
-            client=self.client,
-        ):
-            raise RuntimeError("The shared E2E data lease was lost during the run.")
-
-    def handoff(self) -> str:
-        """Stop this heartbeat without releasing the owner token."""
-        self.assert_active()
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=2)
-        self._thread = None
-        self._release_on_exit = False
-        return self.run_id
-
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc_value: BaseException | None,
-        traceback: TracebackType | None,
-    ) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=2)
-        try:
-            if self._release_on_exit:
-                release_e2e_lease(self.run_id, client=self.client)
-        finally:
-            self._thread = None
-
-
-class E2ELeaseHeartbeat:
-    """Heartbeat an existing owner token without acquiring or releasing it."""
+    _thread_name: str
+    _lost_message: str
 
     def __init__(
         self,
@@ -288,20 +205,23 @@ class E2ELeaseHeartbeat:
         self.client = client
         self._stop = threading.Event()
         self._lost = threading.Event()
-        self._thread = None
+        self._thread: threading.Thread | None = None
 
-    def __enter__(self) -> Self:
-        if not e2e_lease_active(self.run_id, client=self.client):
-            raise RuntimeError("Cannot adopt an inactive shared E2E data lease.")
+    def _start_heartbeat(self) -> None:
         self._thread = threading.Thread(
             target=self._heartbeat,
-            name="lagniappe-e2e-lease-adopter",
+            name=self._thread_name,
             daemon=True,
         )
         self._thread.start()
-        return self
 
-    def _heartbeat(self):
+    def _stop_heartbeat(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2)
+        self._thread = None
+
+    def _heartbeat(self) -> None:
         while not self._stop.wait(self.heartbeat_seconds):
             try:
                 active = heartbeat_e2e_lease(
@@ -320,7 +240,7 @@ class E2ELeaseHeartbeat:
             self.run_id,
             client=self.client,
         ):
-            raise RuntimeError("The adopted E2E data lease was lost.")
+            raise RuntimeError(self._lost_message)
 
     def __exit__(
         self,
@@ -328,10 +248,74 @@ class E2ELeaseHeartbeat:
         exc_value: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=2)
-        self._thread = None
+        self._stop_heartbeat()
+
+
+class E2ELease(_LeaseHeartbeatBase):
+    """Acquire, heartbeat, and owner-release the shared test-data lease."""
+
+    _thread_name = "lagniappe-e2e-lease"
+    _lost_message = "The shared E2E data lease was lost during the run."
+
+    def __init__(
+        self,
+        run_id: str | None = None,
+        *,
+        ttl: int = DEFAULT_LEASE_SECONDS,
+        heartbeat_seconds: int = DEFAULT_HEARTBEAT_SECONDS,
+        client: Redis | None = None,
+    ) -> None:
+        super().__init__(
+            run_id or secrets.token_urlsafe(32),
+            ttl=ttl,
+            heartbeat_seconds=heartbeat_seconds,
+            client=client,
+        )
+        self._release_on_exit = True
+
+    def __enter__(self) -> Self:
+        if not acquire_e2e_lease(
+            self.run_id,
+            ttl=self.ttl,
+            client=self.client,
+        ):
+            owner = current_e2e_lease(client=self.client) or "unknown"
+            raise RuntimeError(
+                "Another local or hosted E2E session owns the shared test "
+                f"data lease ({owner})."
+            )
+        self._start_heartbeat()
+        return self
+
+    def handoff(self) -> str:
+        """Stop this heartbeat without releasing the owner token."""
+        self.assert_active()
+        self._stop_heartbeat()
+        self._release_on_exit = False
+        return self.run_id
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self._stop_heartbeat()
+        if self._release_on_exit:
+            release_e2e_lease(self.run_id, client=self.client)
+
+
+class E2ELeaseHeartbeat(_LeaseHeartbeatBase):
+    """Heartbeat an existing owner token without acquiring or releasing it."""
+
+    _thread_name = "lagniappe-e2e-lease-adopter"
+    _lost_message = "The adopted E2E data lease was lost."
+
+    def __enter__(self) -> Self:
+        if not e2e_lease_active(self.run_id, client=self.client):
+            raise RuntimeError("Cannot adopt an inactive shared E2E data lease.")
+        self._start_heartbeat()
+        return self
 
 
 __all__ = [

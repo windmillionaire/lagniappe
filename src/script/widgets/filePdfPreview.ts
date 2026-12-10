@@ -2,6 +2,7 @@ import * as pdfjs from "pdfjs-dist";
 import { primitives } from "../elements/primitives.ts";
 import { STYLES } from "../generated/styles.mjs";
 import { setIcon } from "../shared/icons.ts";
+import { Widget } from "./base/widget.ts";
 
 const MAX_DEVICE_SCALE = 2;
 const MAX_PAGE_WIDTH = 896;
@@ -63,6 +64,7 @@ class PDFRangeTransport extends pdfjs.PDFDataRangeTransport {
 interface PDFPreviewAttributes {
 	target: HTMLElement;
 	visible?: boolean;
+	[key: string]: unknown;
 }
 
 interface PDFPreviewPage {
@@ -75,9 +77,8 @@ interface PDFPreviewPage {
 
 type PDFRenderResult = undefined | null;
 
-export class PDFPreview {
+export class PDFPreview extends Widget {
 	declare target: HTMLElement;
-	declare visible?: boolean;
 	declare _started: boolean;
 	declare _pdf: pdfjs.PDFDocumentProxy | null;
 	declare _pages: Map<number, PDFPreviewPage>;
@@ -93,10 +94,9 @@ export class PDFPreview {
 	declare _renderQueue: Promise<PDFRenderResult>;
 	declare _currentPage: number;
 	declare _numPages: number;
-	declare _destroyed: boolean;
 
 	constructor(attributes: PDFPreviewAttributes) {
-		Object.assign(this, attributes);
+		super(attributes);
 		this._started = false;
 		this._pdf = null;
 		this._pages = new Map();
@@ -112,7 +112,6 @@ export class PDFPreview {
 		this._renderQueue = Promise.resolve(undefined);
 		this._currentPage = 1;
 		this._numPages = 0;
-		this._destroyed = false;
 		this._onToolbarClick = this._onToolbarClick.bind(this);
 		this._onToolbarChange = this._onToolbarChange.bind(this);
 		this._onToolbarKeydown = this._onToolbarKeydown.bind(this);
@@ -183,10 +182,19 @@ export class PDFPreview {
 
 	init() {
 		this._createToolbar();
-		this.target.addEventListener("click", this._onToolbarClick);
-		this.target.addEventListener("change", this._onToolbarChange);
-		this.target.addEventListener("keydown", this._onToolbarKeydown);
-		this.previewContainer.addEventListener(
+		this.disposables.listen(
+			this.target,
+			"click",
+			this._onToolbarClick as EventListener,
+		);
+		this.disposables.listen(this.target, "change", this._onToolbarChange);
+		this.disposables.listen(
+			this.target,
+			"keydown",
+			this._onToolbarKeydown as EventListener,
+		);
+		this.disposables.listen(
+			this.previewContainer,
 			"preview-fullscreen-change",
 			this._onFullscreenChange,
 		);
@@ -476,12 +484,14 @@ export class PDFPreview {
 		});
 		this._renderObserver = renderObserver;
 		this._activeObserver = activeObserver;
+		this.disposables.add(() => renderObserver.disconnect());
+		this.disposables.add(() => activeObserver.disconnect());
 	}
 
 	_observeResize() {
 		if (!("ResizeObserver" in window)) return;
 
-		this._resizeObserver = new ResizeObserver(() => {
+		const resizeObserver = new ResizeObserver(() => {
 			if (this._resizeTimer !== null) clearTimeout(this._resizeTimer);
 			this._resizeTimer = setTimeout(() => {
 				this._pages.forEach((entry, number) => {
@@ -504,7 +514,9 @@ export class PDFPreview {
 				});
 			}, RESIZE_DELAY_MS);
 		});
-		this._resizeObserver.observe(this.target);
+		resizeObserver.observe(this.target);
+		this._resizeObserver = resizeObserver;
+		this.disposables.add(() => resizeObserver.disconnect());
 	}
 
 	_updateActivePage(entries: IntersectionObserverEntry[]) {
@@ -734,22 +746,21 @@ export class PDFPreview {
 	}
 
 	destroy() {
-		this._destroyed = true;
-		if (this._resizeTimer !== null) clearTimeout(this._resizeTimer);
-		if (this._loadRetryTimer !== null) clearTimeout(this._loadRetryTimer);
+		if (this._destroyed) return;
+		super.destroy();
+		if (this._resizeTimer !== null) {
+			clearTimeout(this._resizeTimer);
+			this._resizeTimer = null;
+		}
+		if (this._loadRetryTimer !== null) {
+			clearTimeout(this._loadRetryTimer);
+			this._loadRetryTimer = null;
+		}
 		this._loadRetryResolve?.();
-		this._loadRetryTimer = null;
 		this._loadRetryResolve = null;
-		this.target.removeEventListener("click", this._onToolbarClick);
-		this.target.removeEventListener("change", this._onToolbarChange);
-		this.target.removeEventListener("keydown", this._onToolbarKeydown);
-		this.previewContainer.removeEventListener(
-			"preview-fullscreen-change",
-			this._onFullscreenChange,
-		);
-		this._renderObserver?.disconnect();
-		this._activeObserver?.disconnect();
-		this._resizeObserver?.disconnect();
+		this._renderObserver = null;
+		this._activeObserver = null;
+		this._resizeObserver = null;
 		void this._loadingTask?.destroy?.();
 	}
 }

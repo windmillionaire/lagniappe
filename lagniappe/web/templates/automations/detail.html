@@ -66,7 +66,7 @@
 {% endmacro %}
 
 {% block content %}
-  {% set input_label_map = {"location": "Location", "voice": "Voice memo", "text": "Quick text"} %}
+  {% set input_label_map = {"location": "Location", "voice": "Voice", "text": "Text", "image": "Image"} %}
   {% set input_labels = [] %}
   {% for input_key in automation.input_types %}
     {% set _ = input_labels.append(input_label_map.get(input_key, input_key|capitalize)) %}
@@ -92,6 +92,7 @@
        data-status="{{ automation.last_status }}"
        data-inputs='{{ automation.input_types|tojson }}'
        data-text-placeholder="{{ automation.text_placeholder }}"
+       data-keep-voice-file="{{ automation.keep_voice_file|yesno }}"
        class="group/view max-w-5xl mx-auto">
     <div class="{{ styles.layout.view.header }}">
       <nav class="{{ styles.layout.view.title }}" data-nav="view">

@@ -630,7 +630,7 @@ def test_external_ai_manual_shows_connection_details_only_to_eligible_readers(pi
     monkeypatch.setattr(CONFIG, "CUSTOM_DOMAIN", "workspace.example.test")
     monkeypatch.setattr(CONFIG, "PUBLIC_MANUAL", True)
     _login(pilot)
-    response = _open(pilot, "GET", "/manual/section/ai")
+    response = _open(pilot, "GET", "/manual/section/mcp")
     assert response.status_code == 200
     text = response.text
     assert 'data-role="external-ai-account-details"' in text
@@ -644,18 +644,18 @@ def test_external_ai_manual_shows_connection_details_only_to_eligible_readers(pi
     assert 'data-role="external-ai-chatgpt-setup"' in text
     assert "Restart any existing Codex sessions" in text
     assert "MCP-ENDPOINT" not in text
-    assert re.search(r'<details\b[^>]*\bdata-role="external-ai-help"', text)
+    assert 'data-role="external-ai-help"' in text
     assert response.headers["X-Robots-Tag"] == "noindex, nofollow"
     # Another installation must render its own configured URL in the command.
     monkeypatch.setattr(CONFIG, "MCP_RESOURCE", "https://another-installation.run.app/mcp")
     monkeypatch.setattr(CONFIG, "MCP_NAME", "another-mcp")
-    another = _open(pilot, "GET", "/manual/section/ai").text
+    another = _open(pilot, "GET", "/manual/section/mcp").text
     assert "codex mcp add another-mcp --url https://another-installation.run.app/mcp " in another
     assert "codex mcp login another-mcp" in another
     assert "cwright-mcp" not in another
     assert "https://pilot.run.app/mcp" not in another
     monkeypatch.setattr(CONFIG, "MCP_RESOURCE", None)
-    disabled = _open(pilot, "GET", "/manual/section/ai").text
+    disabled = _open(pilot, "GET", "/manual/section/mcp").text
     assert 'data-role="external-ai-codex-setup"' not in disabled
     assert 'data-role="external-ai-chatgpt-setup"' not in disabled
     for anonymous in (False, True):
@@ -663,7 +663,7 @@ def test_external_ai_manual_shows_connection_details_only_to_eligible_readers(pi
         if anonymous:
             with pilot.client.session_transaction(base_url=ISSUER) as session:
                 session.clear()
-        response = _open(pilot, "GET", "/manual/section/ai")
+        response = _open(pilot, "GET", "/manual/section/mcp")
         assert response.status_code == 200
         assert 'data-role="external-ai-account-details"' not in response.text
         assert 'data-role="external-ai-generic-details"' in response.text
@@ -681,7 +681,7 @@ def test_external_ai_manual_shows_connection_details_only_to_eligible_readers(pi
     pilot.actor.is_public = False
     _login(pilot)
     monkeypatch.setattr(CONFIG, "EXTERNAL_AI_ENABLED", False)
-    response = _open(pilot, "GET", "/manual/section/ai")
+    response = _open(pilot, "GET", "/manual/section/mcp")
     assert response.status_code == 200
     assert 'data-role="external-ai-account-details"' not in response.text
 

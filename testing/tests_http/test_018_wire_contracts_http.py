@@ -5,7 +5,6 @@ Covers:
   (``revision``, ``offline_fingerprint``, ``generation``, ``lock``) +
   ``X-Lagniappe-Entity-Revisions`` headers.
 - ``conflict_response()`` hydrating Tasks with ``Fetch.nested(TASK_SAVE_REQUIREMENTS)``.
-- ``PUT /categories/<key>/update`` enforcing ``offline_replay_conflicts()``.
 - ``POST /tasks/<key>/personal`` deduplicating retries via ``offline-id``
   (including concurrent pre-read miss race and overly long ID rejection).
 - Offline accepted replay alignment on ``pages.update`` and ``tasks.update``
@@ -261,54 +260,6 @@ def test_unified_409_conflict_envelopes_for_page_and_task_updates(
     assert lock_payload["already_running"] is True
     assert lock_payload["conflict_kind"] == "lock"
     assert "conflict" not in lock_payload
-
-
-def test_category_update_enforces_offline_replay_conflicts(offline_env):
-    owner, category, _extra, _page_form, _task_form, _page, _task = (
-        _create_page_and_task_fixture(offline_env)
-    )
-    client = offline_env.client_for(owner)
-    headers = offline_env.csrf_headers(client)
-
-    conflict = client.put(
-        f"/categories/{category.urlsafe_key}/update",
-        data={
-            "name": "Stale Offline Category Rename",
-            "description": "Should not overwrite",
-            "offline": "True",
-            "offline-fingerprint": "outdated-category-fingerprint",
-        },
-        headers=headers,
-    )
-    assert conflict.status_code == 409
-    payload = conflict.get_json()
-    assert payload["conflict"] is True
-    assert payload["conflict_kind"] == "offline_fingerprint"
-    assert 'data-widget="CategoryInfo"' in payload["html"]
-    assert any(
-        item["key"] == category.urlsafe_key
-        for item in _parsed_entity_revisions(conflict)
-    )
-
-    unchanged = Entities.fetch_one(category.key, request=Fetch.direct())
-    assert unchanged is not None
-    assert unchanged.name == "Wire Category"
-
-    # Matching fingerprint succeeds normally.
-    accepted = client.put(
-        f"/categories/{category.urlsafe_key}/update",
-        data={
-            "name": "Rebased Offline Category",
-            "description": "Updated safely",
-            "offline": "True",
-            "offline-fingerprint": unchanged.fingerprint,
-        },
-        headers=headers,
-    )
-    assert accepted.status_code == 200
-    saved = Entities.fetch_one(category.key, request=Fetch.direct())
-    assert saved is not None
-    assert saved.name == "Rebased Offline Category"
 
 
 def test_personal_task_offline_id_deduplicates_retries_and_races(

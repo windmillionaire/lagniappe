@@ -502,3 +502,37 @@ def test_model_task_project_parent_details_and_attach():
     unlinked_model.properties.project.attach({project.key: project})
 
     assert unlinked_model.project is None
+
+
+@pytest.mark.unit
+def test_project_filters_entity_fields_does_not_mutate_project_or_model_db():
+    """Reading project.properties.filters.entity_fields must be strictly side-effect-free."""
+    project = Project(testing=True)
+    project._key = datastore.Key("models", "prj005ro", project="test")
+    project.db.update({"name": "Readonly Filters Project", "hash": "prj005ro", "type": "project"})
+
+    form = TestEntities.get("FORM", {"name": "Stage Form", "hash": "frm005ro"})
+    model = ModelTask(testing=True)
+    model._key = datastore.Key("models", "mdl005ro", parent=project.key)
+    model.db.update({"name": "Stage One", "hash": "mdl005ro", "type": "model"})
+    model.properties.form._value = form
+    project.properties.model_tasks._value = [model]
+
+    before_project_db = dict(project.db)
+    before_model_db = dict(model.db)
+    cached_project_details = {"sentinel": "project"}
+    cached_model_details = {"sentinel": "model"}
+    project._details = cached_project_details
+    model._details = cached_model_details
+
+    entity_fields = project.properties.filters.entity_fields
+
+    assert set(entity_fields) == {model.hash, form.hash}
+    assert entity_fields[model.hash].filter_label == "Stage One"
+    assert entity_fields[form.hash].filter_label == "Stage Form"
+    assert dict(project.db) == before_project_db
+    assert "model" not in project.db
+    assert dict(model.db) == before_model_db
+    assert "form" not in model.db
+    assert project._details is cached_project_details
+    assert model._details is cached_model_details

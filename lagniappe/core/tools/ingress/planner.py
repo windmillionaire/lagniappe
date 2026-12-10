@@ -13,6 +13,7 @@ from lagniappe.core.properties.form_select import CategoricalElement
 from lagniappe.core.properties.form_table import Table
 from lagniappe.core.tools import dates
 from lagniappe.core.tools.files import find_page as files
+from lagniappe.core.tools.files.html import render_markdown
 
 from .mapping import IngressMapping, _form_fields
 from .parser import CsvColumns, CsvRow
@@ -184,8 +185,8 @@ class IngressMutationPlanner:
     def _get_to_validate(self, row, result):
         to_validate = {}
 
-        def join_values(values):
-            return " ".join(
+        def join_values(values, separator=" "):
+            return separator.join(
                 str(value).strip()
                 for value in values
                 if value is not None and str(value).strip()
@@ -220,22 +221,28 @@ class IngressMutationPlanner:
                     field, [row.get(column_id) for column_id in column_ids]
                 )
 
-        for field_id in ("name", "description"):
+        special_fields = (
+            ("name", "description", "document")
+            if self.entity_type == "page"
+            else ("name", "description")
+        )
+        verify = self.entity.properties.verify_import
+        column_map = getattr(
+            verify,
+            "column_map",
+            self.entity.properties.assign_columns.column_map,
+        )
+        for field_id in special_fields:
             if to_validate.get(field_id):
                 continue
-            verify = self.entity.properties.verify_import
-            column_map = getattr(
-                verify,
-                "column_map",
-                self.entity.properties.assign_columns.column_map,
-            )
             column_ids = [
                 column_id
                 for column_id, field in column_map.items()
                 if field["id"] == field_id
             ]
+            separator = "\n\n" if field_id == "document" else " "
             to_validate[field_id] = (
-                join_values([row.get(column_id) for column_id in column_ids])
+                join_values([row.get(column_id) for column_id in column_ids], separator=separator)
                 if column_ids
                 else None
             )
@@ -263,6 +270,22 @@ class IngressMutationPlanner:
                     if item is not None and str(item).strip()
                 )
             setattr(page, attribute, value)
+        if not _form_fields(self.form).get("document"):
+            raw_document = to_validate.get("document")
+            if isinstance(raw_document, list):
+                document_text = "\n\n".join(
+                    str(item).strip()
+                    for item in raw_document
+                    if item is not None and str(item).strip()
+                )
+            elif isinstance(raw_document, str):
+                document_text = raw_document.strip()
+            else:
+                document_text = ""
+            if document_text:
+                rendered_html = str(render_markdown(document_text)).strip()
+                if rendered_html:
+                    page.properties.document.save(html=rendered_html)
         return page
 
     def _get_due_date(self, row, task):

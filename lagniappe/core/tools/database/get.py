@@ -179,21 +179,6 @@ def public_group() -> Entity | None:
     )
 
 
-def group_view_access(hashes: list[str] | str) -> list[Entity]:
-    """Fetch all groups that have view access to the given hashes."""
-    if Restriction.is_denied(hashes):
-        return []
-    elif isinstance(hashes, str):
-        hashes = [hashes]
-
-    hashes = [h for h in hashes if h]
-    return (
-        Query(KINDS.models)
-        .filter(Filter().eq("type", "group").contains("views", hashes))
-        .fetch_all()
-    )
-
-
 # --- Home ---
 
 
@@ -268,36 +253,9 @@ def all_models() -> Iterator[Entity]:
     return Query(KINDS.models).filter(Filter().eq("active", True)).fetch_iter()
 
 
-def all_categories() -> Iterator[Entity]:
-    """Iterate over all active category models."""
-    return (
-        Query(KINDS.models)
-        .filter(Filter().eq("active", True).eq("type", "category"))
-        .fetch_iter()
-    )
-
-
-def all_projects() -> Iterator[Entity]:
-    """Iterate over all active project models."""
-    return (
-        Query(KINDS.models)
-        .filter(Filter().eq("active", True).eq("type", "project"))
-        .fetch_iter()
-    )
-
-
 def all_instances() -> Iterator[Entity]:
     """Iterate over all active instances."""
     return Query(KINDS.instances).fetch_iter()
-
-
-def all_pages() -> Iterator[Entity]:
-    """Iterate over all active page instances."""
-    return (
-        Query(KINDS.instances)
-        .filter(Filter().eq("active", True).eq("type", "page"))
-        .fetch_iter()
-    )
 
 
 def all_files() -> Iterator[Entity]:
@@ -475,10 +433,14 @@ def _tasks_filter(
     return f
 
 
-def tasks(
-    start_cursor: str | None = None, limit: int | None = 25, **kwargs: Unpack[TaskFilters]
+def _fetch_tasks(
+    start_cursor: str | None,
+    limit: int | None,
+    kwargs: TaskFilters,
+    *,
+    order: str = "-modified",
+    due_date: Literal["any", "present", "missing"] = "any",
 ) -> Results[Entity]:
-    """Fetch paginated task instances with optional model, project, and completion filters."""
     if (
         Restriction.is_denied(kwargs.get("hashes"))
         and kwargs.get("assigned_to") is None
@@ -492,70 +454,41 @@ def tasks(
         kwargs.get("completed", False),
         kwargs.get("assigned_to"),
     )
+    if due_date == "present":
+        f.ge("due_date", _TASK_DUE_MIN)
+    elif due_date == "missing":
+        f.is_null("due_date")
 
-    q = Query(KINDS.instances).filter(f).order("-modified")
+    q = Query(KINDS.instances).filter(f).order(order)
     if limit:
         q.limit(limit)
     if start_cursor:
         q.cursor(start_cursor)
 
     return q.fetch()
+
+
+def tasks(
+    start_cursor: str | None = None, limit: int | None = 25, **kwargs: Unpack[TaskFilters]
+) -> Results[Entity]:
+    """Fetch paginated task instances with optional model, project, and completion filters."""
+    return _fetch_tasks(start_cursor, limit, kwargs)
 
 
 def tasks_with_due_dates(
     start_cursor: str | None = None, limit: int | None = 25, **kwargs: Unpack[TaskFilters]
 ) -> Results[Entity]:
     """Paginate incomplete active tasks that have a due date, ordered soonest first."""
-    if (
-        Restriction.is_denied(kwargs.get("hashes"))
-        and kwargs.get("assigned_to") is None
-    ):
-        return _empty_results()
-
-    f = _tasks_filter(
-        kwargs.get("project"),
-        kwargs.get("model"),
-        kwargs.get("hashes"),
-        kwargs.get("completed", False),
-        kwargs.get("assigned_to"),
+    return _fetch_tasks(
+        start_cursor, limit, kwargs, order="due_date", due_date="present"
     )
-    f.ge("due_date", _TASK_DUE_MIN)
-
-    q = Query(KINDS.instances).filter(f).order("due_date")
-    if limit:
-        q.limit(limit)
-    if start_cursor:
-        q.cursor(start_cursor)
-
-    return q.fetch()
 
 
 def tasks_without_due_dates(
     start_cursor: str | None = None, limit: int | None = 25, **kwargs: Unpack[TaskFilters]
 ) -> Results[Entity]:
     """Paginate tasks with no due date, most recently modified first."""
-    if (
-        Restriction.is_denied(kwargs.get("hashes"))
-        and kwargs.get("assigned_to") is None
-    ):
-        return _empty_results()
-
-    f = _tasks_filter(
-        kwargs.get("project"),
-        kwargs.get("model"),
-        kwargs.get("hashes"),
-        kwargs.get("completed", False),
-        kwargs.get("assigned_to"),
-    )
-    f.is_null("due_date")
-
-    q = Query(KINDS.instances).filter(f).order("-modified")
-    if limit:
-        q.limit(limit)
-    if start_cursor:
-        q.cursor(start_cursor)
-
-    return q.fetch()
+    return _fetch_tasks(start_cursor, limit, kwargs, due_date="missing")
 
 
 def page_tasks(page: _Keyed) -> list[Entity]:

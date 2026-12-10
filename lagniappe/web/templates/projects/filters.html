@@ -1,21 +1,5 @@
-{% from 'filters.html' import filter_bar, filter_form, filter_item %}
+{% from 'filters.html' import filter_bar %}
 {% from 'table.html' import table %}
-
-{% macro saved_filters(project, filters=None) %}
-  <ul lp-load
-      data-widget="SavedFilters"
-      data-role="saved-filters"
-      data-route='{{ url_for("filters.get", key=project.urlsafe_key) }}'
-      data-visible="true"
-      data-persistent="true"
-      data-kind="task"
-      class="flex flex-col gap-2 mx-2 mb-2">
-    {%- if filters -%}
-      {%- for filter in filters %}{{ filter_item(filter) }}
-      {% endfor -%}
-    {%- endif -%}
-  </ul>
-{% endmacro %}
 
 {% macro project_tasks_tab(project, tasks_index=None) %}
   <div id="tasks"
@@ -68,31 +52,5 @@
         </div>
       </div>
     {% endif %}
-  </div>
-{% endmacro %}
-
-{% macro task_filters(project) %}
-  <div id="filters"
-       lp-component
-       data-visible="false"
-       data-tab="true"
-       data-title="Task Filters"
-       data-default="Filters">
-    <form data-widget="Filters"
-          data-conditions='{{ project.properties.filters.preload|tojson }}'
-          data-readonly="false"
-          data-title="Task Filters"
-          data-visible="true"
-          data-persistent="true"
-          class="{{ styles.form.default }}">
-      {{ filter_form(project) }}
-    </form>
-    <div data-reset="filters:Filters"
-         data-title="Matching Tasks"
-         data-widget="FilterResults"
-         data-visible="false"
-         data-kind="task"
-         class="flex flex-col gap-4 mx-4 mb-2 sm:mx-2"></div>
-    {{ saved_filters(project) }}
   </div>
 {% endmacro %}

@@ -18,6 +18,11 @@ from lagniappe.core.definitions import Action, Comparator, Fetch
 from lagniappe.core.entities import Entities
 from lagniappe.core.mixins.date import DateMixin
 from lagniappe.core.tools.database import get as database_get
+from lagniappe.core.tools.exports import (
+    export_pages_csv,
+    export_tasks_csv,
+    safe_export_filename,
+)
 from lagniappe.core.tools.filters import (
     FilterCache,
     FilterContractError,
@@ -49,14 +54,6 @@ def _contract_error_response(error):
     if getattr(error, "status", 422) == 400:
         return responses.bad_request(str(error))
     return responses.error(str(error))
-
-
-def _definition_field(definition):
-    return definition.field
-
-
-def _definition_is_entity_valued(definition):
-    return definition.is_entity_valued
 
 
 def _filter_results_response(entity, compiled):
@@ -96,44 +93,6 @@ def _filter_results_response(entity, compiled):
     return responses.table(results, new_filter)
 
 
-def _string_filter_results_response(entity, definitions):
-    return _filter_results_response(entity, definitions)
-
-
-def _status_filter_results_response(entity, definitions):
-    return _filter_results_response(entity, definitions)
-
-
-def _date_filter_results_response(entity, definitions):
-    return _filter_results_response(entity, definitions)
-
-
-def _entity_filter_results_response(entity, definitions):
-    return _filter_results_response(entity, definitions)
-
-
-def _compound_filter_results_response(entity, definitions):
-    return _filter_results_response(entity, definitions)
-
-
-def _filter_results_owner(definitions):
-    if len(definitions) > 1:
-        return _compound_filter_results_response
-
-    field = _definition_field(definitions[0])
-    if field == "name":
-        return _string_filter_results_response
-    if field == "completed":
-        return _status_filter_results_response
-    if field == "due_date":
-        return _date_filter_results_response
-    if field in {"categories", "assigned_to"} or _definition_is_entity_valued(
-        definitions[0]
-    ):
-        return _entity_filter_results_response
-    return _filter_results_response
-
-
 @filters.route("<key>/test", methods=["GET"])
 @permission(requested=Action.VIEW, fingerprint=filter_result_revision)
 def test(key: str, **kwargs: Unpack[EntityContext[Entity]]) -> ResponseReturnValue:
@@ -143,8 +102,81 @@ def test(key: str, **kwargs: Unpack[EntityContext[Entity]]) -> ResponseReturnVal
     except FilterContractError as error:
         return _contract_error_response(error)
 
-    response_owner = _filter_results_owner(compiled.definitions)
-    return response_owner(entity, compiled)
+    return _filter_results_response(entity, compiled)
+
+
+def _export_compiled_filter_csv(
+    parent: models.Category | models.Project,
+    compiled,
+    *,
+    suffix: str = "filtered",
+) -> ResponseReturnValue:
+    cache = FilterCache(parent)
+    cache.update(queue=False)
+    results = cache.query(compiled)
+    extra_forms = [item for item in compiled.related if isinstance(item, Entities.FORM)]
+
+    if isinstance(parent, Entities.CATEGORY):
+        pages = [item for item in results if isinstance(item, Entities.PAGE)]
+        exported = export_pages_csv(
+            pages,
+            current_user,
+            category=parent,
+            extra_forms=extra_forms,
+        )
+        filename = safe_export_filename(
+            parent.name, "csv", default="filtered-pages", suffix=suffix
+        )
+        return responses.csv_export(exported, filename)
+
+    if not isinstance(parent, Entities.PROJECT):
+        return responses.not_found("Filter parent not found")
+
+    tasks = sort_tasks([item for item in results if isinstance(item, Entities.TASK)])
+    exported = export_tasks_csv(
+        tasks,
+        current_user,
+        project=parent,
+        extra_forms=extra_forms,
+    )
+    filename = safe_export_filename(
+        parent.name, "csv", default="filtered-tasks", suffix=suffix
+    )
+    return responses.csv_export(exported, filename)
+
+
+@filters.route("/<key>/test/export.csv", methods=["GET"])
+@permission(requested=Action.VIEW, no_store=True)
+def test_export_csv(
+    key: str, **kwargs: Unpack[EntityContext[Entity]]
+) -> ResponseReturnValue:
+    entity = kwargs["entity"]
+    if not isinstance(entity, (Entities.CATEGORY, Entities.PROJECT)):
+        return responses.not_found("Filter parent not found")
+    try:
+        compiled = _compiled_from_request(entity)
+    except FilterContractError as error:
+        return _contract_error_response(error)
+    return _export_compiled_filter_csv(entity, compiled)
+
+
+@filters.route("/<key>/export.csv", methods=["GET"])
+@permission(requested=Action.VIEW, no_store=True)
+def export_csv(
+    key: str, **kwargs: Unpack[EntityContext[models.Filter]]
+) -> ResponseReturnValue:
+    saved_filter = kwargs["entity"]
+    if not isinstance(saved_filter, Entities.FILTER):
+        return responses.not_found("Filter not found")
+    Entities.fetch(saved_filter, saved_filter.parent, request=Fetch.direct())
+    try:
+        compiled = saved_filter.compile(current_user)
+    except exceptions.ValidationError:
+        return responses.error("This saved filter is no longer available")
+    parent = saved_filter.parent
+    if not isinstance(parent, (Entities.CATEGORY, Entities.PROJECT)):
+        return responses.not_found("Filter parent not found")
+    return _export_compiled_filter_csv(parent, compiled)
 
 
 @filters.route("<key>/save", methods=["POST"])
@@ -159,9 +191,7 @@ def save(key: str, **kwargs: Unpack[EntityContext[models.Category | models.Proje
     new_filter = Entities.FILTER.create(entity, compiled)
     Entities.save(new_filter, entity)
 
-    if request.values.get("format") == "bar":
-        return responses.saved_filter_bar_item(new_filter)
-    return responses.new_filter(new_filter)
+    return responses.saved_filter_bar_item(new_filter)
 
 
 @filters.route("<key>/get", methods=["GET"])
@@ -186,9 +216,7 @@ def get(
                 entity_filter.unavailable = True
                 filters.append(entity_filter)
 
-    if request.values.get("format") == "bar":
-        return responses.saved_filters_bar(filters)
-    return responses.saved_filters(entity, filters)
+    return responses.saved_filters_bar(filters)
 
 
 @filters.route("/<key>", methods=["GET"])
@@ -231,45 +259,12 @@ def run(
     )
 
 
-def _condition_options_response(updates, condition):
-    return responses.filter_condition(updates, condition, options=True)
-
-
-def _string_condition_options_response(updates, condition):
-    return _condition_options_response(updates, condition)
-
-
-def _status_condition_options_response(updates, condition):
-    return _condition_options_response(updates, condition)
-
-
-def _date_condition_options_response(updates, condition):
-    return _condition_options_response(updates, condition)
-
-
-def _entity_condition_options_response(updates, condition):
-    return _condition_options_response(updates, condition)
-
-
 def _dynamic_entity_condition_response(updates, condition, related_entity):
     if isinstance(related_entity, Entities.FORM):
         updates["form"] = related_entity.urlsafe_key
         updates["conditions"] = related_entity.properties.filters.conditions
 
     return responses.filter_condition(updates, condition, filter=True)
-
-
-def _condition_options_owner(condition):
-    field = condition.field.filter_key
-    if field == "name":
-        return _string_condition_options_response
-    if field == "completed":
-        return _status_condition_options_response
-    if field == "due_date":
-        return _date_condition_options_response
-    if field in {"categories", "assigned_to"} or condition.field.is_entity_valued:
-        return _entity_condition_options_response
-    return _condition_options_response
 
 
 def _validated_display_condition(parent, condition):
@@ -335,8 +330,7 @@ def condition(
     if condition.field is None:
         return _contract_error_response(FilterContractError("Filter field is unavailable."))
     updates["kind"] = condition.field.filter_kind
-    response_owner = _condition_options_owner(condition)
-    return response_owner(updates, condition)
+    return responses.filter_condition(updates, condition, options=True)
 
 
 def _options_values(condition, field, comparator):
@@ -401,35 +395,6 @@ def _filter_options_response(updates, condition, values, comparator):
     return responses.filter_condition(updates, condition, filter=True)
 
 
-def _string_filter_options_response(updates, condition, values, comparator):
-    return _filter_options_response(updates, condition, values, comparator)
-
-
-def _status_filter_options_response(updates, condition, values, comparator):
-    return _filter_options_response(updates, condition, values, comparator)
-
-
-def _date_filter_options_response(updates, condition, values, comparator):
-    return _filter_options_response(updates, condition, values, comparator)
-
-
-def _entity_filter_options_response(updates, condition, values, comparator):
-    return _filter_options_response(updates, condition, values, comparator)
-
-
-def _filter_options_owner(condition):
-    field = condition.field.filter_key
-    if field == "name":
-        return _string_filter_options_response
-    if field == "completed":
-        return _status_filter_options_response
-    if field == "due_date":
-        return _date_filter_options_response
-    if field in {"categories", "assigned_to"} or condition.field.is_entity_valued:
-        return _entity_filter_options_response
-    return _filter_options_response
-
-
 @filters.route("/<key>/options", methods=["GET"])
 @permission(requested=Action.VIEW)
 def options(
@@ -459,8 +424,7 @@ def options(
     }
 
     values = _options_values(condition, field, comparator)
-    response_owner = _filter_options_owner(condition)
-    return response_owner(updates, condition, values, comparator)
+    return _filter_options_response(updates, condition, values, comparator)
 
 
 @filters.route("/<key>/delete", methods=["DELETE"])

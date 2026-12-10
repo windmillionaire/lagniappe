@@ -12,7 +12,6 @@
  */
 
 import { ENDPOINTS } from "../shared/endpoints.ts";
-import { captureError } from "../shared/errors.ts";
 import type { LoadedWidget, WidgetSettings } from "../types/widgets";
 import { Widget } from "./base/widget.ts";
 
@@ -30,12 +29,13 @@ interface LoaderComponent {
 
 type LoaderSettings = WidgetSettings<LoaderComponent, LoaderView> &
 	Record<string, unknown>;
-type WidgetConstructor = new (settings: LoaderSettings) => LoadedWidget;
+type WidgetConstructor = new (
+	settings: LoaderSettings,
+) => Widget & LoadedWidget;
 
-const WIDGETS = {
+export const WIDGETS = {
 	AutomationList: () => import("./automations.ts"),
 	BaseList: () => import("../elements/base/baseList.ts"),
-	CategoryInfo: () => import("./category.ts"),
 	CollaborativeDocument: () => import("../elements/editor/collaborative.ts"),
 	CreateAutomation: () => import("./automations.ts"),
 	CreateCategory: () => import("./category.ts"),
@@ -49,14 +49,11 @@ const WIDGETS = {
 	CreateTask: () => import("./taskSettings.ts"),
 	CreateUser: () => import("./user.ts"),
 	CreateUserGroup: () => import("./user.ts"),
-	DirectoryList: () => import("./home/lists.ts"),
 	DocumentSettings: () => import("./documentSettings.ts"),
 	FileInfo: () => import("./fileInfo.ts"),
 	PDFPreview: () => import("./filePdfPreview.ts"),
 	FileUpload: () => import("./uploadFile.ts"),
 	FilterBar: () => import("./filterBar.ts"),
-	Filters: () => import("./filters.ts"),
-	FilterResults: () => import("./filterResults.ts"),
 	GroupPermissions: () => import("./userPermissions.ts"),
 	HomeActivityList: () => import("./home/activity.ts"),
 	HomePageList: () => import("./home/lists.ts"),
@@ -74,9 +71,7 @@ const WIDGETS = {
 	PagePermissions: () => import("./pagePermissions.ts"),
 	PagePhoto: () => import("./pagePhoto.ts"),
 	PageTaskList: () => import("./pageTaskList.ts"),
-	ProjectInfo: () => import("./projectInfo.ts"),
 	PublicPermissions: () => import("./userPermissions.ts"),
-	SavedFilters: () => import("./filters.ts"),
 	SiteAiModels: () => import("./siteSettings/aiModels.ts"),
 	SiteAdministrators: () => import("./siteSettings/administrators.ts"),
 	SiteDeployment: () => import("./siteSettings/deployment.ts"),
@@ -150,16 +145,6 @@ const _attributes = (component: LoaderComponent, show: string) => {
 	return settings;
 };
 
-const _defineReadonly = (widget: LoadedWidget, component: LoaderComponent) => {
-	Object.defineProperty(widget, "readonly", {
-		configurable: true,
-		enumerable: true,
-		get(this: LoadedWidget) {
-			return component.readonly || this.target?.dataset.readonly === "true";
-		},
-	});
-};
-
 class DefaultWidget extends Widget {
 	declare DEFAULT: true;
 
@@ -174,7 +159,7 @@ export async function loadWidget(
 	show: string,
 	extraAttributes: Partial<LoaderSettings> = {},
 ): Promise<LoadedWidget> {
-	let widget: LoadedWidget;
+	let widget: Widget & LoadedWidget;
 	const attributes = { ..._attributes(component, show), ...extraAttributes };
 	const name = show.split("/")[0];
 
@@ -186,65 +171,16 @@ export async function loadWidget(
 		)[name];
 		widget = new WidgetClass(attributes);
 	} else {
-		widget = new DefaultWidget(attributes) as unknown as LoadedWidget;
+		widget = new DefaultWidget(attributes) as unknown as Widget & LoadedWidget;
 	}
 
-	const isBaseWidget = widget instanceof Widget;
-	if (!isBaseWidget) {
-		_defineReadonly(widget, component);
+	if (!(widget instanceof Widget)) {
+		throw new TypeError(
+			`Widget "${name}" must extend Widget (from widgets/base/widget.ts).`,
+		);
 	}
 
 	if (widget.init) await widget.init();
-
-	if (!isBaseWidget) {
-		let hasReconciled = false;
-
-		widget.enable = () => {
-			widget.modified =
-				widget.modified || !hasReconciled || widget.visible !== true;
-			widget.visible = true;
-		};
-
-		widget.disable = (force = false) => {
-			widget.modified = force || widget.visible !== false;
-			widget.visible = false;
-		};
-
-		widget.prepareReconcile = async (silent = false) => {
-			if (!widget.modified || silent) return;
-			await widget.prereconcile?.();
-		};
-
-		// Connected-DOM manipulation is committed here inside the component's
-		// transition. Long-running work belongs in prereconcile().
-		widget.reconcile = (silent = false) => {
-			if (widget.target && !widget.persistent) {
-				widget.target.dataset.visible = widget.visible ? "true" : "false";
-			}
-
-			if (!widget.modified) return;
-			widget.modified = false;
-			if (!silent) hasReconciled = true;
-
-			if (widget.postreconcile && !silent) {
-				const result = widget.postreconcile();
-				if (
-					result &&
-					typeof result === "object" &&
-					"then" in result &&
-					result.then
-				) {
-					captureError(
-						new TypeError(
-							`${widget.name}.postreconcile() must commit synchronously. Move awaited work to prereconcile().`,
-						),
-						widget.target,
-					);
-					void (result as Promise<unknown>).catch(captureError);
-				}
-			}
-		};
-	}
 
 	if (widget.target) {
 		const target: HTMLElement & { _lp_widget?: LoadedWidget } = widget.target;

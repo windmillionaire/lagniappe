@@ -72,7 +72,7 @@ def validate_focused_targets(targets) -> tuple[str, ...]:
             or relative_path.parts[1] not in TEST_SUITES
         ):
             raise RuntimeError(
-                "Focused hosted tests must belong to unit, JavaScript, tooling, or E2E."
+                "Focused hosted tests must belong to unit, HTTP, JavaScript, tooling, or E2E."
             )
         if ".." in relative_path.parts or relative_path.as_posix() != path_text:
             raise RuntimeError(
@@ -108,7 +108,7 @@ def _pytest_command(
     environment="standard",
     experiments=False,
     parallel=False,
-    suites=("unit", "js", "tooling", "e2e"),
+    suites=("unit", "http", "js", "tooling", "e2e"),
     report="junit.xml",
 ) -> list[str]:
     if environment not in HOSTED_E2E_ENVIRONMENTS:

@@ -697,26 +697,32 @@ export class ImportData extends Widget<
 			);
 			if (!deleteButton) return false;
 
-			deleteButton.addEventListener(
-				"click",
-				async () => {
-					deleteButton.disabled = true;
-					const spinner = deleteButton.querySelector<HTMLElement>("#spinner");
-					if (spinner) spinner.dataset.visible = "true";
-					const response = await request.delete<IngressStageFields>(
+			deleteButton.addEventListener("click", async () => {
+				if (deleteButton.disabled) return;
+				deleteButton.disabled = true;
+				const spinner = deleteButton.querySelector<HTMLElement>("#spinner");
+				if (spinner) spinner.dataset.visible = "true";
+				let response: RequestResult<IngressStageFields> | undefined;
+				try {
+					response = await request.delete<IngressStageFields>(
 						deleteButton.dataset.route as string,
 					);
+				} catch (error) {
+					captureError(error, deleteButton, {
+						context: "ingress-delete-imported",
+					});
+					return;
+				} finally {
 					if (!response?.ok) {
 						deleteButton.disabled = false;
 						if (spinner) spinner.dataset.visible = "false";
-						return;
 					}
+				}
+				if (!response?.ok) return;
 
-					await modal.remove();
-					this._setStage(response);
-				},
-				{ once: true },
-			);
+				await modal.remove();
+				this._setStage(response);
+			});
 		});
 
 		const activeModal = modal.modal;

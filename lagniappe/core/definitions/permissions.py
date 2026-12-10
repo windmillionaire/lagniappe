@@ -88,12 +88,8 @@ class Resource(Enum):
             return False
         if self in [Resource.SITE, Resource.USER_GROUPS, Resource.INGRESS]:
             return self._admin_resource_allowed(viewer)
-        elif self == Resource.MODELS:
-            return self._models_resource_allowed(action, viewer)
-        elif self == Resource.FORMS:
-            return self._forms_resource_allowed(action, viewer)
-        elif self == Resource.USERS:
-            return self._users_resource_allowed(action, viewer)
+        elif self in (Resource.MODELS, Resource.FORMS, Resource.USERS):
+            return self._global_resource_allowed(action, viewer)
 
         return False
 
@@ -106,15 +102,6 @@ class Resource(Enum):
             if getattr(user, "is_admin", getattr(user, "is_owner", False))
             else Action[user.permissions.get(self.value)].implies(action)
         )
-
-    def _models_resource_allowed(self, action, user):
-        return self._global_resource_allowed(action, user)
-
-    def _forms_resource_allowed(self, action, user):
-        return self._global_resource_allowed(action, user)
-
-    def _users_resource_allowed(self, action, user):
-        return self._global_resource_allowed(action, user)
 
 
 class Levels(Enum):

@@ -1,6 +1,6 @@
 """Redis cache clients for hash-based (search) and JSON-based (filter) entity storage."""
 
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable
 from contextlib import suppress
 from datetime import timedelta
 from threading import Lock
@@ -57,6 +57,31 @@ def _query_context(query):
             "sort_by": getattr(query, "_sortby", None),
         }
     return {"query": str(query)}
+
+
+def _capture_search_error(
+    index: str,
+    method: str,
+    error: ResponseError,
+    query: Query | str | None = None,
+) -> None:
+    context: dict[str, object] = {
+        "method": method,
+        "index": index,
+        "error": str(error),
+    }
+    if query is not None:
+        context.update(_query_context(query))
+    capture(error, context=context)
+
+
+def _execute_search(redis_client: Redis, index: str, query: Query | str) -> Result:
+    try:
+        # A synchronous search on a client returns Result. The SDK also types pipelines and profiles here.
+        return cast(Result, redis_client.ft(index).search(query))
+    except ResponseError as error:
+        _capture_search_error(index, "search", error, query)
+        raise error
 
 
 def _parse_search_result(raw: object, query: Query) -> Result:
@@ -193,15 +218,6 @@ class Cache:
         value = result[0]
         return value.decode("utf-8") if value else None
 
-    def hgetall(self, key: str, expires: int | timedelta | None = None) -> dict[str, str]:
-        """Return all hash fields as a decoded dict, optionally refreshing expiry."""
-        with self.pipeline() as pipe:
-            pipe.hgetall(key)
-            if expires:
-                pipe.expire(key, expires)
-            result = pipe.execute()
-        return {k.decode("utf-8"): v.decode("utf-8") for k, v in result[0].items()}
-
     def keys(self, pattern: str) -> list[bytes]:
         """Return all keys matching the given pattern."""
         return cast(list[bytes], self.redis.keys(pattern))  # Response decoding is disabled.
@@ -212,35 +228,7 @@ class Cache:
 
     def search(self, query: Query | str) -> Result:
         """Execute a RediSearch query against the primary index."""
-        try:
-            # A synchronous search on a client returns Result. The SDK also types pipelines and profiles here.
-            return cast(Result, self.redis.ft(self.INDEX).search(query))
-        except ResponseError as e:
-            capture(
-                e,
-                context={
-                    "method": "search",
-                    "index": self.INDEX,
-                    "error": str(e),
-                    **_query_context(query),
-                },
-            )
-            raise e
-
-    def aggregate(self, query: AggregateRequest) -> AggregateResult:
-        """Execute a RediSearch aggregation query against the primary index."""
-        try:
-            return cast(AggregateResult, self.redis.ft(self.INDEX).aggregate(query))
-        except ResponseError as e:
-            capture(
-                e,
-                context={
-                    "method": "aggregate",
-                    "index": self.INDEX,
-                    "error": str(e),
-                },
-            )
-            raise e
+        return _execute_search(self.redis, self.INDEX, query)
 
     def search_pipeline(
         self,
@@ -278,15 +266,7 @@ class Cache:
             raw_search = raw_results[cursor]
             cursor += 1
             if isinstance(raw_search, ResponseError):
-                capture(
-                    raw_search,
-                    context={
-                        "method": "search",
-                        "index": self.INDEX,
-                        "error": str(raw_search),
-                        **_query_context(search_query),
-                    },
-                )
+                _capture_search_error(self.INDEX, "search", raw_search, search_query)
                 raise raw_search
             if isinstance(raw_search, Exception):
                 raise raw_search
@@ -296,14 +276,7 @@ class Cache:
         if aggregate_request is not None:
             raw_agg = raw_results[cursor]
             if isinstance(raw_agg, ResponseError):
-                capture(
-                    raw_agg,
-                    context={
-                        "method": "aggregate",
-                        "index": self.INDEX,
-                        "error": str(raw_agg),
-                    },
-                )
+                _capture_search_error(self.INDEX, "aggregate", raw_agg)
                 raise raw_agg
             if isinstance(raw_agg, Exception):
                 raise raw_agg
@@ -370,45 +343,9 @@ class CacheJSON:
             with suppress(ResponseError):
                 self.redis.ft(self.INDEX).create_index(list(schema), definition=definition)
 
-    def delete(self, key: str) -> None:
-        """Delete a JSON key."""
-        self.redis.json().delete(key)
-
-    def get(self, key: str) -> JsonType:
-        """Return the JSON value for a key."""
-        return self.redis.json().get(key)
-
-    def exists(self, key: str) -> int:
-        """Check whether a key exists."""
-        return self.redis.exists(key)
-
     def search(self, query: Query | str) -> Result:
         """Execute a RediSearch query against the JSON index."""
-        try:
-            # A synchronous search on a client returns Result. The SDK also types pipelines and profiles here.
-            return cast(Result, self.redis.ft(self.INDEX).search(query))
-        except ResponseError as e:
-            capture(
-                e,
-                context={
-                    "method": "search",
-                    "index": self.INDEX,
-                    "error": str(e),
-                    **_query_context(query),
-                },
-            )
-            raise e
-
-    def create(self, key: str, mapping: dict[str, JsonType]) -> None:
-        """Store a JSON document with an access hash and one-day expiry."""
-        parent_hash = key.rsplit(":", 2)[-2]
-        mapping["access"] = {"hash": parent_hash}
-        try:
-            self.redis.json().set(key, "$", mapping)
-        except ResponseError as e:
-            capture(e, context={"method": "create", "key": key, "mapping": mapping})
-            raise e
-        self.redis.expire(key, self.ttl)
+        return _execute_search(self.redis, self.INDEX, query)
 
     def query(self, key: str, json_path: str) -> JsonType:
         """Return a JSON value at a specific path within a key."""
@@ -417,24 +354,6 @@ class CacheJSON:
         except ResponseError as e:
             capture(e, context={"method": "query", "key": key, "json_path": json_path})
             raise e
-
-    def set(self, key: str, mapping: Mapping[str, JsonType]) -> None:
-        """Update multiple JSON fields on a key and refresh expiry."""
-        triplets: list[tuple[str, str, JsonType]] = [(key, f"$.{k}", v) for k, v in mapping.items()]
-        if triplets:
-            try:
-                self.redis.json().mset(triplets)
-            except ResponseError as e:
-                capture(e, context={"method": "set", "key": key, "mapping": mapping})
-                raise e
-            self.redis.expire(key, self.ttl)
-
-    def refresh_needed(self, cache_key: str) -> list[str]:
-        """Get member IDs within a specific JSON object that have refresh stubs"""
-        # Use JSON path to get all members where refresh=1, then extract their ids
-        refresh_members = self.redis.json().get(cache_key, "$[?(@.refresh == 1)].id")
-        # This JSONPath selects only identifiers from persisted refresh markers.
-        return cast(list[str], refresh_members) if refresh_members else []
 
     def _parent_ids(self, query: Query, result: Result) -> list[str]:
         # RediSearch returns ten documents by default. A category-backed Page
@@ -500,30 +419,6 @@ class CacheJSON:
             new_parents = self._parent_ids(new_query, result)
 
         return existing, new_parents
-
-    def get_existing_parents(self, hashes: Collection[str]) -> dict[str, list[str]]:
-        """Return a mapping of hashes to their parent JSON key IDs."""
-        queries = {h: Query(f"@cache_key:{{{h}}}").no_content() for h in hashes}
-        with self.redis.pipeline() as pipe:
-            for query in queries.values():
-                pipe.ft(self.INDEX).search(query)
-            results = pipe.execute()
-
-        parents = {}
-        for (entity_hash, query), raw in zip(queries.items(), results, strict=True):
-            result = Result.from_resp3(raw) if isinstance(raw, dict) else Result(raw, hascontent=False)
-            if result.docs:
-                parents[entity_hash] = self._parent_ids(query, result)
-        return parents
-
-    def get_new_parents(self, parent_hashes: Iterable[str]) -> list[str]:
-        """Return JSON key IDs for parents matching the given hashes."""
-        parent_hashes = list(parent_hashes)
-        if not parent_hashes:
-            return []
-
-        query = Query(f"@hash:{{ {' | '.join(parent_hashes)} }}").no_content()
-        return self._parent_ids(query, self.search(query))
 
 
 filter_cache = CacheJSON()

@@ -1,3 +1,5 @@
+import { setIcon } from "../../../shared/icons.ts";
+
 export interface CodeLanguageOption {
 	value: string;
 	label: string;
@@ -145,6 +147,117 @@ export const findPromptInlineCodeRanges = (
 		}
 	}
 	return ranges;
+};
+
+export const extractCodeLanguage = (
+	codeEl: Element | null | undefined,
+	prefix = "language-",
+): string | null => {
+	const classAttr = codeEl?.getAttribute("class") || "";
+	const lowerPrefix = prefix.toLowerCase();
+	for (const token of classAttr.split(/\s+/)) {
+		if (token.toLowerCase().startsWith(lowerPrefix)) {
+			return normalizeCodeLanguage(token.slice(prefix.length));
+		}
+	}
+	return null;
+};
+
+const COPY_FEEDBACK_MS = 1800;
+
+export interface CodeCopyButtonOptions {
+	getText: () => string;
+	language?: string | null;
+	preventMouseDown?: boolean;
+	stopClickEvent?: boolean;
+	ownerWindow?: Pick<typeof globalThis, "setTimeout" | "clearTimeout">;
+}
+
+export interface CodeCopyButtonHandle {
+	button: HTMLButtonElement;
+	syncLanguage: (language: string | null | undefined) => void;
+	destroy: () => void;
+}
+
+export const createCodeCopyButton = (
+	options: CodeCopyButtonOptions,
+): CodeCopyButtonHandle => {
+	const {
+		getText,
+		language = null,
+		preventMouseDown = false,
+		stopClickEvent = false,
+	} = options;
+
+	const button = document.createElement("button");
+	button.type = "button";
+	button.className = "editor-code-copy";
+
+	const copyIcon = document.createElement("span");
+	setIcon(copyIcon, "copy", "editor-code-copy-icon");
+
+	const copyLabel = document.createElement("span");
+	copyLabel.className = "editor-code-copy-label";
+	copyLabel.textContent = "Copy";
+
+	button.append(copyIcon, copyLabel);
+
+	const syncLanguage = (rawLanguage: string | null | undefined) => {
+		const normalized = normalizeCodeLanguage(rawLanguage);
+		const copyLabelText = normalized === "prompt" ? "Copy prompt" : "Copy code";
+		button.setAttribute("aria-label", copyLabelText);
+		button.title = copyLabelText;
+	};
+	syncLanguage(language);
+
+	const ownerWin =
+		options.ownerWindow ?? button.ownerDocument?.defaultView ?? globalThis;
+	let resetTimer: ReturnType<typeof setTimeout> | null = null;
+
+	const handleClick = async (event: MouseEvent) => {
+		if (stopClickEvent) {
+			event.preventDefault();
+			event.stopPropagation();
+		}
+		const copied = await copyCodeText(getText());
+		if (resetTimer !== null) {
+			ownerWin.clearTimeout(resetTimer);
+		}
+		button.dataset.copied = copied ? "true" : "false";
+		setIcon(copyIcon, copied ? "check" : "copy", "editor-code-copy-icon");
+		copyLabel.textContent = copied ? "Copied" : "Copy failed";
+		resetTimer = ownerWin.setTimeout(() => {
+			resetTimer = null;
+			if (!button.isConnected || typeof document === "undefined") return;
+			button.dataset.copied = "false";
+			setIcon(copyIcon, "copy", "editor-code-copy-icon");
+			copyLabel.textContent = "Copy";
+		}, COPY_FEEDBACK_MS);
+	};
+
+	const handleMouseDown = preventMouseDown
+		? (event: MouseEvent) => {
+				event.preventDefault();
+			}
+		: null;
+
+	if (handleMouseDown) {
+		button.addEventListener("mousedown", handleMouseDown);
+	}
+	button.addEventListener("click", handleClick);
+
+	const destroy = () => {
+		if (resetTimer !== null) {
+			ownerWin.clearTimeout(resetTimer);
+			resetTimer = null;
+		}
+		if (handleMouseDown) {
+			button.removeEventListener("mousedown", handleMouseDown);
+		}
+		button.removeEventListener("click", handleClick);
+	};
+
+	return { button, syncLanguage, destroy };
 };
 
 export const copyCodeText = async (text: string): Promise<boolean> => {

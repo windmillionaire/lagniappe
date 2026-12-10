@@ -522,7 +522,8 @@ def validate_entity_record(record: dict[str, Any]) -> PortableIdentity:
     if not isinstance(record["properties"], dict):
         raise DataLifecycleError("Portable entity properties must be an object.")
     if (
-        identity["type"] != "user"
+        identity["type"] not in {"user", "message_conversation"}
+        and not identity.get("reserved_role")
         and "hash" in record["properties"]
         and record["properties"]["hash"] != identity["id"]
     ):

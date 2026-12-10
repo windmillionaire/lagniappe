@@ -1628,7 +1628,7 @@ def test_gcp_domain_mapping_and_ai_cache_commands(monkeypatch):
 
     class FakeSession:
         def patch(self, url, headers=None, json=None, timeout=None):
-            ai_patch_calls.append({"url": url, "json": json})
+            ai_patch_calls.append({"url": url, "headers": headers, "json": json})
             return FakeResponse()
 
     monkeypatch.setattr(
@@ -1641,6 +1641,11 @@ def test_gcp_domain_mapping_and_ai_cache_commands(monkeypatch):
     assert ai_patch_calls == [
         {
             "url": "https://us-central1-aiplatform.googleapis.com/v1/projects/project-1/cacheConfig",
+            "headers": {
+                "Authorization": "Bearer token",
+                "x-goog-user-project": "project-1",
+                "Content-Type": "application/json",
+            },
             "json": {
                 "name": "projects/project-1/cacheConfig",
                 "disableCache": True,
@@ -2973,11 +2978,16 @@ def test_upgrade_restore_deployment_settings_applies_saved_app_config(monkeypatc
         deployment_module, "get_deployment_settings", lambda: deployment_settings
     )
 
+    spinners = []
+
     def fake_progress(text, **kwargs):
+        recorder = SpinnerRecorder()
+        spinners.append((text, recorder))
+
         class Context:
             def __enter__(self):
                 events.append(("spinner", text))
-                return SpinnerRecorder()
+                return recorder
 
             def __exit__(self, exc_type, exc, tb):
                 return False
@@ -3013,6 +3023,10 @@ def test_upgrade_restore_deployment_settings_applies_saved_app_config(monkeypatc
         "datastore",
         ("spinner", "Checking for deployment settings"),
         ("spinner", "Applying deployment settings"),
+    ]
+    assert [(text, len(rec.oks)) for text, rec in spinners] == [
+        ("Checking for deployment settings", 1),
+        ("Applying deployment settings", 1),
     ]
     assert settings.DEPLOY["entrypoint"] == "gunicorn -t 3600 --worker-class gthread -w 2 --threads 4 --keep-alive 0 -b :$PORT main:app"
     assert settings.DEPLOY["instance_class"] == "F2"
@@ -3078,11 +3092,16 @@ def test_upgrade_restore_ai_settings_applies_saved_app_config(monkeypatch):
 
     monkeypatch.setattr(ai_settings_module, "get_ai_settings", lambda: ai_settings)
 
+    spinners = []
+
     def fake_progress(text, **kwargs):
+        recorder = SpinnerRecorder()
+        spinners.append((text, recorder))
+
         class Context:
             def __enter__(self):
                 events.append(("spinner", text))
-                return SpinnerRecorder()
+                return recorder
 
             def __exit__(self, exc_type, exc, tb):
                 return False
@@ -3114,6 +3133,10 @@ def test_upgrade_restore_ai_settings_applies_saved_app_config(monkeypatch):
         "datastore",
         ("spinner", "Checking for AI settings"),
         ("spinner", "Applying AI settings"),
+    ]
+    assert [(text, len(rec.oks)) for text, rec in spinners] == [
+        ("Checking for AI settings", 1),
+        ("Applying AI settings", 1),
     ]
     assert settings.APP == {
         "APP_NAME": "Lagniappe",
@@ -3163,10 +3186,11 @@ def test_upgrade_restore_public_page_settings_applies_saved_app_config(monkeypat
         "get_public_page_settings",
         lambda: {"PUBLIC_PAGE_INDEXING": True, "version": 2},
     )
+    spinner = SpinnerRecorder()
     formatter = types.SimpleNamespace(
         success=lambda message: message,
         warning=lambda message, diagnostic=None: message + ("\n" + str(diagnostic) if diagnostic else ""),
-        progress=spinner_factory(),
+        progress=spinner_factory(spinner),
     )
     constants = types.SimpleNamespace(DEFAULT_PUBLIC_PAGE_INDEXING=False)
     _install_config_package(monkeypatch, constants, settings=settings)
@@ -3174,6 +3198,7 @@ def test_upgrade_restore_public_page_settings_applies_saved_app_config(monkeypat
     upgrade._update_public_page_settings(formatter)
 
     assert events == ["datastore"]
+    assert len(spinner.oks) == 2
     assert settings.APP["PUBLIC_PAGE_INDEXING"] is True
     assert settings.APP["APP_NAME"] == "Lagniappe"
 

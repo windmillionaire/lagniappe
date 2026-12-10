@@ -5,7 +5,6 @@ from . import permission_definitions as pd
 
 class Permissions(Enum):
     test_set_general = pd.set_general
-    test_set_entity_specific = pd.set_entity_specific
     test_user_one_category = pd.user_one_category
     test_all_create = pd.all_create
     test_admin_cannot_create_users = pd.admin_cannot_create_users

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import UTC, datetime
+import re
 import uuid
 from typing import TYPE_CHECKING, cast
 
@@ -13,6 +14,7 @@ from lagniappe.core.definitions import AI, Action, DeferredJobSpec, DeferredJobT
 from lagniappe.core.entities import Entities
 from lagniappe.core.tools.ai.auto_execute import can_auto_execute_onsite_plan
 from lagniappe.core.tools.ai.report_history import delete_report_record
+from lagniappe.core.tools.ai.reporting import uploads as report_uploads
 from lagniappe.core.tools.automations import completion as automation_completion
 from lagniappe.core.tools.automations import scheduler as automation_scheduler
 from lagniappe.core.tools.database import agent_api as agent_api_store
@@ -26,6 +28,89 @@ if TYPE_CHECKING:
     from lagniappe.core.entities.user import User
 
 
+VOICE_UPLOAD_INPUT_NAME = "voice-note"
+IMAGE_UPLOAD_INPUT_NAME = "automation-image"
+_IMAGE_FILENAME_RE = re.compile(
+    r"\.(?:png|jpe?g|gif|webp|bmp|svg|heic|heif|avif|ico|tiff?)$", re.IGNORECASE
+)
+
+
+def _is_image_manifest_record(record: Mapping[str, object]) -> bool:
+    content_type = str(record.get("content_type") or "").strip().casefold()
+    if content_type.startswith("image/"):
+        return True
+    if content_type and content_type != "application/octet-stream":
+        return False
+    filename = str(record.get("filename") or "").strip()
+    return bool(_IMAGE_FILENAME_RE.search(filename))
+
+
+def prepare_automation_upload_manifest(
+    raw_manifest: object,
+) -> list[dict[str, object]] | None:
+    """Validate and normalize voice and image uploads attached to an automation run."""
+    if raw_manifest is None:
+        return None
+    if not isinstance(raw_manifest, list):
+        raise exceptions.ValidationError("Upload manifest must be a list.")
+    if not raw_manifest:
+        return None
+
+    voice_records: list[dict[str, object]] = []
+    image_records: list[dict[str, object]] = []
+    for record in raw_manifest:
+        if not isinstance(record, dict):
+            raise exceptions.ValidationError(
+                "One or more uploaded files could not be prepared."
+            )
+        raw_input_name = record.get("input_name")
+        input_name = (
+            raw_input_name.strip()
+            if isinstance(raw_input_name, str) and raw_input_name.strip()
+            else VOICE_UPLOAD_INPUT_NAME
+        )
+        if input_name == VOICE_UPLOAD_INPUT_NAME:
+            voice_records.append(record)
+        elif input_name == IMAGE_UPLOAD_INPUT_NAME:
+            if not _is_image_manifest_record(record):
+                raise exceptions.ValidationError(
+                    "Only image files are supported for the Image input."
+                )
+            image_records.append(record)
+        else:
+            raise exceptions.ValidationError(
+                "One or more uploaded files could not be prepared."
+            )
+
+    if len(voice_records) > 1:
+        raise exceptions.ValidationError(
+            "Only one voice recording can be attached per run."
+        )
+    if len(image_records) > 1:
+        raise exceptions.ValidationError(
+            "Only one image can be attached per run."
+        )
+
+    prepared: list[dict[str, object]] = []
+    if voice_records:
+        prepared.extend(
+            report_uploads.prepare_report_upload_manifest(
+                voice_records,
+                input_name=VOICE_UPLOAD_INPUT_NAME,
+                max_files=1,
+            )
+        )
+    if image_records:
+        prepared.extend(
+            report_uploads.prepare_report_upload_manifest(
+                image_records,
+                input_name=IMAGE_UPLOAD_INPUT_NAME,
+                max_files=1,
+            )
+        )
+    return prepared or None
+
+
 def _build_runtime_instructions(
     automation: Automation,
     user: User,
@@ -34,6 +119,7 @@ def _build_runtime_instructions(
     place: Mapping[str, object] | None = None,
     quick_text: str | None = None,
     has_voice: bool = False,
+    has_image: bool = False,
 ) -> str:
     tz = user_timezone(user)
     local_now = datetime.now(UTC).astimezone(tz)
@@ -89,6 +175,14 @@ def _build_runtime_instructions(
             parts.append(
                 "Voice input: A voice recording is attached as temporary evidence ONLY. Classify it as file_usage='evidence' (do NOT propose attaching or organizing the audio file onto a Page unless explicitly instructed)."
             )
+
+    if has_image:
+        parts.append(
+            "Image input: An image is attached for this run. Follow the saved automation instructions: "
+            "classify the image as file_usage='evidence' when only analyzing, identifying, or answering from it, "
+            "or use file_usage='organize', 'page_image', or 'document_image' when the saved instructions ask to "
+            "attach, save, set as a Page Image, or embed it in a Page document."
+        )
 
     cleaned_text = str(quick_text or "").strip()
     if cleaned_text:
@@ -150,6 +244,23 @@ def start_automation_run(
             "AI Create access is required for workspace-changing automations."
         )
 
+    has_voice = any(
+        (record.get("input_name") or VOICE_UPLOAD_INPUT_NAME) == VOICE_UPLOAD_INPUT_NAME
+        for record in (upload_manifest or [])
+    )
+    has_image = any(
+        record.get("input_name") == IMAGE_UPLOAD_INPUT_NAME
+        for record in (upload_manifest or [])
+    )
+    if (
+        trigger_source == "manual"
+        and "image" in automation.input_types
+        and not has_image
+    ):
+        raise exceptions.ValidationError(
+            "An image is required to run this automation."
+        )
+
     existing = _active_report_still_running(automation)
     if existing is not None:
         return existing, False
@@ -163,7 +274,8 @@ def start_automation_run(
         trigger_source=trigger_source,
         place=place,
         quick_text=quick_text,
-        has_voice=bool(upload_manifest),
+        has_voice=has_voice,
+        has_image=has_image,
     )
 
     manifest: dict[str, object] = {
@@ -194,6 +306,8 @@ def start_automation_run(
             "pending": True,
         }
     )
+    if has_voice or has_image:
+        report.db["originals_first"] = True
     if downgrade_reason:
         report.db["auto_execute_pause_reason"] = downgrade_reason
     Entities.save(report)

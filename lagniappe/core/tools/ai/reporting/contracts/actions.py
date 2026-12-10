@@ -22,6 +22,7 @@ class ReportAction(ActionReferences, total=False):
     _entity_update: dict[str, object]
     _schema_change: dict[str, object]
     _page_image: dict[str, object]
+    _artifact_update: dict[str, object]
 
 
 class ReportProposal(TypedDict, total=False):
@@ -51,6 +52,15 @@ READ_ONLY_CONTEXT_TOOLS = (
     "get_category_details",
 )
 
+UPDATE_TARGETS = {
+    "update_task": "task",
+    "update_model_task": "model",
+    "update_project": "project",
+    "update_category": "category",
+    "update_page": "page",
+    "update_file": "file",
+}
+
 DELETE_TARGETS = {
     "delete_page": "page",
     "delete_task": "task",
@@ -60,9 +70,13 @@ DELETE_TARGETS = {
     "delete_file": "file",
 }
 
+DOCUMENT_ACTION_TYPES = frozenset(
+    {"create_page", "append_page_document", "replace_page_document"}
+)
+
 REPORT_ACTION_DATA_CONTRACTS = {
     **{name: {"fields": ("entity", "changes"), "required": ("entity", "changes")}
-       for name in ("update_task", "update_model_task", "update_project", "update_category", "update_page", "update_file")},
+       for name in UPDATE_TARGETS},
     **{name: {"fields": ("entity", "entity_name"), "required": ("entity",)}
        for name in DELETE_TARGETS},
     "create_form": {
@@ -202,6 +216,11 @@ REPORT_ACTION_DATA_CONTRACTS = {
         "fields": ("name", "page", "page_action", "artifact_html"),
         "required": ("name", "artifact_html"),
         "required_groups": (("page", "page_action"),),
+    },
+    "update_artifact": {
+        "fields": ("file", "name", "artifact_html", "edits"),
+        "required": ("file",),
+        "required_groups": (("artifact_html", "edits"),),
     },
     "set_page_image": {
         "fields": ("page", "page_action", "page_name", "file", "display_name"),

@@ -1013,11 +1013,13 @@ def test_cache_search_delegates_to_redisearch_client():
 
 @pytest.mark.unit
 def test_json_parent_lookup_skips_empty_parent_query():
-    assert CacheJSON().get_new_parents([]) == []
+    assert CacheJSON().discover_parents([], new_parent_hashes=[]) == ({}, [])
 
 
 @pytest.mark.unit
 def test_json_parent_lookup_includes_matches_beyond_default_search_page(monkeypatch):
+    from redis.commands.search.query import Query
+
     client = CacheJSON()
     parents = [f"JSON:project{index}:all-v3" for index in range(14)]
     first_page = SimpleNamespace(total=len(parents), docs=[SimpleNamespace(id=p) for p in parents[:10]])
@@ -1028,11 +1030,12 @@ def test_json_parent_lookup_includes_matches_beyond_default_search_page(monkeypa
         arguments = list(query.get_args())
         limit = arguments[arguments.index("LIMIT") + 2]
         pages.append(limit)
-        return first_page if limit == 10 else all_results
+        return all_results
 
     monkeypatch.setattr(client, "search", search)
-    assert client.get_new_parents([f"project{i}" for i in range(14)]) == parents
-    assert pages == [10, 14]
+    query_obj = Query("@hash:{ project0 }").no_content()
+    assert client._parent_ids(query_obj, first_page) == parents
+    assert pages == [14]
 
 
 @pytest.mark.unit
@@ -1328,19 +1331,22 @@ def test_existing_filter_parents_execute_before_pipeline_closes(monkeypatch, pro
             return [{b"total_results": 1, b"results": [{b"id": b"JSON:parent:all-v2"}]} for _command in commands]
 
     provider = SimpleNamespace(
-        pipeline=lambda: ProviderPipeline(None, {}, True, None),
+        pipeline=lambda transaction=True: ProviderPipeline(None, {}, transaction, None),
     )
     cache = CacheJSON()
     cache._redis = provider
-    assert cache.get_existing_parents(["page-one", "page-two"]) == {
-        "page-one": ["JSON:parent:all-v2"],
-        "page-two": ["JSON:parent:all-v2"],
-    }
-    assert cache.get_existing_parents([]) == {}
+    assert cache.discover_parents(["page-one", "page-two"]) == (
+        {
+            "page-one": ["JSON:parent:all-v2"],
+            "page-two": ["JSON:parent:all-v2"],
+        },
+        [],
+    )
+    assert cache.discover_parents([]) == ({}, [])
 
 
 @pytest.mark.unit
-def test_search_facet_counts_aggregates_kinds_and_folds_models_into_tasks(monkeypatch):
+def test_search_with_facets_aggregates_kinds_and_folds_models_into_tasks(monkeypatch):
     from lagniappe.core.definitions import Restriction
 
     captured = []
@@ -1348,7 +1354,7 @@ def test_search_facet_counts_aggregates_kinds_and_folds_models_into_tasks(monkey
     def fake_pipeline(*, search_query=None, aggregate_request=None, check_key=None):
         captured.append((aggregate_request.build_args(), check_key))
         return (
-            None,
+            SimpleNamespace(docs=[], total=0),
             SimpleNamespace(
                 rows=[
                     [b"kind", b"page", b"count", b"4"],
@@ -1363,7 +1369,7 @@ def test_search_facet_counts_aggregates_kinds_and_folds_models_into_tasks(monkey
     monkeypatch.setattr(query.cache, "search_pipeline", fake_pipeline)
     monkeypatch.setattr(query, "help_ready_key", lambda: ("v1", "HELP:READY:v1"))
 
-    counts = query.search_facet_counts(
+    _results, _total, counts = query.search_with_facets(
         "Hive",
         Restriction.UNRESTRICTED,
         Restriction.BELONGS_TO_ALL,
@@ -1377,13 +1383,13 @@ def test_search_facet_counts_aggregates_kinds_and_folds_models_into_tasks(monkey
     assert "@kind" in captured[0][0]
 
     assert (
-        query.search_facet_counts(
+        query.search_with_facets(
             "Hive",
             [],
             Restriction.BELONGS_TO_NONE,
             include_help=False,
         )
-        == {}
+        == ([], 0, {})
     )
 
 

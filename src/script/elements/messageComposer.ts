@@ -1,6 +1,7 @@
 import { STYLES } from "../generated/styles.mjs";
 import { createIcon } from "../shared/icons.ts";
 import { ENDPOINTS, Modal, QueryLifecycle, request } from "../shared/index.ts";
+import { createModalDialog } from "../shared/modalShell.ts";
 import type { RequestResult } from "../types/api.d.ts";
 import type {
 	MessageLink,
@@ -230,19 +231,15 @@ export class MessageComposer {
 						<p data-role="message-link-error" role="alert" class="hidden text-sm text-delete-default"></p>
 					</div>`
 			: "";
-		const modal = document.createElement("dialog");
-		modal.id = "modal";
-		modal.setAttribute("closedby", "any");
-		modal.dataset.role = "message-composer";
-		modal.dataset.kind = "user";
-		modal.className = STYLES.modal.wrapper;
-		modal.setAttribute("aria-labelledby", "message-composer-title");
-		modal.innerHTML = `
-			<div id="modal-content" class="${STYLES.modal.content} w-[min(32rem,calc(100vw-2rem))]">
-				<div class="${STYLES.modal.header}">
-					<h2 id="message-composer-title" class="text-xl font-bold text-base-dark">New message</h2>
-					<button type="button" lp-control="close" class="${STYLES.button.close}">Close</button>
-				</div>
+		const { modal } = createModalDialog({
+			title: "New message",
+			titleId: "message-composer-title",
+			titleClass: "text-xl font-bold text-base-dark",
+			widthClass: "w-[min(32rem,calc(100vw-2rem))]",
+			kind: "user",
+			role: "message-composer",
+			omitBody: true,
+			contentHtml: `
 				<form data-role="message-compose-form" data-kind="user" class="space-y-4 p-5 sm:p-6 pb-6">
 					<label class="block text-sm font-medium">To
 						<input type="search" name="recipient" data-index="user" data-permission="message"
@@ -261,8 +258,8 @@ export class MessageComposer {
 							<span data-role="text">Send</span>
 						</button>
 					</div>
-				</form>
-			</div>`;
+				</form>`,
+		});
 		return modal;
 	}
 

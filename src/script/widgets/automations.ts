@@ -6,40 +6,18 @@ import {
 	openInlineCapture,
 } from "../shared/automationCapture.ts";
 import {
-	readTriggerValue,
+	type AutomationDraft,
+	applyAutomationDraft,
+	collectAutomationPayload,
 	setActionButtonBusy,
-	setTriggerValue,
-	syncAutomationSelect,
+	syncAutomationDynamicFields,
 } from "../shared/automationForm.ts";
 import { initAutomationSelects } from "../shared/automationSelects.ts";
 import { QueryLifecycle } from "../shared/queryLifecycle.ts";
 import { request } from "../shared/request.ts";
 import { withTransition } from "../shared/transitions.ts";
 import type { WidgetSettings } from "../types/widgets.d.ts";
-
-interface AutomationDraft {
-	name: string;
-	prompt: string;
-	trigger: string;
-	schedule: {
-		time?: string;
-		weekdays?: number[];
-		day_of_month?: number;
-		last_day_of_month?: boolean;
-	};
-	inputs: {
-		types?: string[];
-		text_placeholder?: string;
-		keep_voice_file?: boolean;
-	};
-	execution_mode: string;
-	delivery: {
-		notify?: boolean;
-		email_self?: boolean;
-		skip_if_empty?: boolean;
-	};
-	unsupported_requests?: string[];
-}
+import { Widget } from "./base/widget.ts";
 
 interface DraftResponse {
 	ok?: boolean;
@@ -107,13 +85,12 @@ type AutomationComponent = {
 	widgets?: Record<string, unknown>;
 };
 
-export class CreateAutomation {
+export class CreateAutomation extends Widget<
+	AutomationComponent,
+	{ addFlash?: (node?: Element | null) => void }
+> {
 	declare target: HTMLFormElement;
-	declare component: AutomationComponent;
-	declare view: { addFlash?: (node?: Element | null) => void };
-	declare name: string;
 	declare active: boolean;
-	declare visible: boolean;
 	declare _bound: boolean;
 	declare _drafting: boolean;
 	declare _saving: boolean;
@@ -125,12 +102,12 @@ export class CreateAutomation {
 			target: HTMLElement;
 		},
 	) {
+		super(attributes as unknown as Record<string, unknown>);
 		this.target = attributes.target as HTMLFormElement;
 		this.component = attributes.component;
 		this.view = (attributes.view ?? {}) as typeof this.view;
 		this.name = attributes.name || "CreateAutomation";
 		this.active = false;
-		this.visible = false;
 		this._bound = false;
 		this._drafting = false;
 		this._saving = false;
@@ -147,62 +124,62 @@ export class CreateAutomation {
 		const draftBtn = this.target.querySelector<HTMLButtonElement>(
 			"[data-role='automation-draft-submit']",
 		);
-		draftBtn?.addEventListener("click", () => void this._draft());
+		this.disposables.listen(draftBtn, "click", () => void this._draft());
 
 		const backBtn = this.target.querySelector<HTMLButtonElement>(
 			"[data-role='automation-back-step']",
 		);
-		backBtn?.addEventListener("click", () => this._showStep(1));
+		this.disposables.listen(backBtn, "click", () => this._showStep(1));
 
 		for (const radio of this.target.querySelectorAll<HTMLInputElement>(
 			"input[type='radio'][data-role='automation-field-trigger']",
 		)) {
-			radio.addEventListener("change", () => this._syncDynamicFields());
+			this.disposables.listen(radio, "change", () => this._syncDynamicFields());
 		}
 
 		const lastDayCheck = this.target.querySelector<HTMLInputElement>(
 			"[data-role='automation-field-last-day']",
 		);
-		lastDayCheck?.addEventListener("change", () => this._syncDynamicFields());
+		this.disposables.listen(lastDayCheck, "change", () =>
+			this._syncDynamicFields(),
+		);
 
 		const locationCheck = this.target.querySelector<HTMLInputElement>(
 			"[data-role='automation-field-input-location']",
 		);
-		locationCheck?.addEventListener("change", () => this._syncDynamicFields());
+		this.disposables.listen(locationCheck, "change", () =>
+			this._syncDynamicFields(),
+		);
 
 		const textCheck = this.target.querySelector<HTMLInputElement>(
 			"[data-role='automation-field-input-text']",
 		);
-		textCheck?.addEventListener("change", () => this._syncDynamicFields());
+		this.disposables.listen(textCheck, "change", () =>
+			this._syncDynamicFields(),
+		);
 
-		this.target.addEventListener("submit", (event) => {
+		this.disposables.listen(this.target, "submit", (event) => {
 			event.preventDefault();
 			void this._save();
 		});
 	}
 
-	enable() {
-		this.active = true;
-		this.visible = true;
-		this._syncDynamicFields();
-	}
-
-	disable() {
-		this.active = false;
-		this.visible = false;
-	}
-
-	reconcile() {
-		this.target.dataset.visible = this.visible ? "true" : "false";
+	postreconcile() {
+		this.active = this.visible;
+		if (this.visible) {
+			this._syncDynamicFields();
+		}
 	}
 
 	destroy() {
+		if (this._destroyed) return;
 		this.active = false;
 		this.visible = false;
 		for (const box of this._selects) {
 			box.destroy();
 		}
 		this._selects = [];
+		super.destroy();
 	}
 
 	_showStep(step: 1 | 2) {
@@ -225,45 +202,7 @@ export class CreateAutomation {
 	}
 
 	_syncDynamicFields() {
-		const trigger = readTriggerValue(this.target, "automation-field-trigger");
-		const isScheduled = trigger !== "manual";
-
-		const setHidden = (role: string, hidden: boolean) => {
-			const el = this.target.querySelector<HTMLElement>(
-				`[data-role='${role}']`,
-			);
-			if (el) el.hidden = hidden;
-		};
-
-		setHidden("automation-field-schedule-fields", !isScheduled);
-		setHidden("automation-field-weekly-fields", trigger !== "weekly");
-		setHidden("automation-field-monthly-fields", trigger !== "monthly");
-
-		const lastDayChecked = Boolean(
-			this.target.querySelector<HTMLInputElement>(
-				"[data-role='automation-field-last-day']",
-			)?.checked,
-		);
-		setHidden("automation-field-monthly-day-wrap", lastDayChecked);
-
-		setHidden("automation-field-input-fields", isScheduled);
-
-		const locationChecked = Boolean(
-			this.target.querySelector<HTMLInputElement>(
-				"[data-role='automation-field-input-location']",
-			)?.checked,
-		);
-		setHidden(
-			"automation-field-location-note",
-			!locationChecked || isScheduled,
-		);
-
-		const textChecked = Boolean(
-			this.target.querySelector<HTMLInputElement>(
-				"[data-role='automation-field-input-text']",
-			)?.checked,
-		);
-		setHidden("automation-field-placeholder", !textChecked || isScheduled);
+		syncAutomationDynamicFields(this.target, "automation-field-");
 	}
 
 	async _draft() {
@@ -321,97 +260,11 @@ export class CreateAutomation {
 	}
 
 	_applyDraft(draft: AutomationDraft) {
-		const setVal = (role: string, val: string) => {
-			const el = this.target.querySelector<
-				HTMLInputElement | HTMLTextAreaElement
-			>(`[data-role='${role}']`);
-			if (el) el.value = val;
-		};
-		const setChk = (role: string, checked: boolean) => {
-			const el = this.target.querySelector<HTMLInputElement>(
-				`[data-role='${role}']`,
-			);
-			if (el) el.checked = checked;
-		};
-
-		setVal("automation-field-name", draft.name || "");
-		setTriggerValue(
-			this.target,
-			"automation-field-trigger",
-			draft.trigger || "manual",
-		);
-		syncAutomationSelect(
-			this.target.querySelector<HTMLSelectElement>(
-				"[data-role='automation-field-mode']",
-			),
-			draft.execution_mode || "review",
-		);
-		syncAutomationSelect(
-			this.target.querySelector<HTMLSelectElement>(
-				"[data-role='automation-field-time']",
-			),
-			draft.schedule?.time || "08:00",
-			{ formatAsTime: true },
-		);
-		syncAutomationSelect(
-			this.target.querySelector<HTMLSelectElement>(
-				"[data-role='automation-field-day']",
-			),
-			String(draft.schedule?.day_of_month ?? 1),
-		);
-		setChk(
-			"automation-field-last-day",
-			Boolean(draft.schedule?.last_day_of_month),
-		);
-
-		const weekdays = new Set(draft.schedule?.weekdays || []);
-		for (const box of this.target.querySelectorAll<HTMLInputElement>(
-			"[data-role='automation-field-weekday']",
-		)) {
-			box.checked = weekdays.has(Number(box.value));
-		}
-
-		const types = new Set(draft.inputs?.types || []);
-		setChk("automation-field-input-location", types.has("location"));
-		setChk("automation-field-input-voice", types.has("voice"));
-		setChk("automation-field-input-text", types.has("text"));
-		setVal(
-			"automation-field-placeholder",
-			draft.inputs?.text_placeholder || "",
-		);
 		this._keepVoiceFile = Boolean(draft.inputs?.keep_voice_file);
-
-		setChk(
-			"automation-field-delivery-notify",
-			draft.delivery?.notify !== false,
-		);
-		setChk(
-			"automation-field-delivery-email",
-			Boolean(draft.delivery?.email_self),
-		);
-		setChk(
-			"automation-field-delivery-skip",
-			Boolean(draft.delivery?.skip_if_empty),
-		);
-		setVal("automation-field-prompt", draft.prompt || "");
-
-		const warnWrap = this.target.querySelector<HTMLElement>(
-			"[data-role='automation-unsupported']",
-		);
-		const warnList = this.target.querySelector<HTMLElement>(
-			"[data-role='automation-unsupported-list']",
-		);
-		const warnings = draft.unsupported_requests || [];
-		if (warnWrap && warnList) {
-			warnList.replaceChildren();
-			for (const item of warnings) {
-				const li = document.createElement("li");
-				li.textContent = item;
-				warnList.appendChild(li);
-			}
-			warnWrap.hidden = warnings.length === 0;
-		}
-		this._syncDynamicFields();
+		applyAutomationDraft(this.target, "automation-field-", draft, {
+			wrapRole: "automation-unsupported",
+			listRole: "automation-unsupported-list",
+		});
 	}
 
 	async _save() {
@@ -422,87 +275,9 @@ export class CreateAutomation {
 		);
 		const route = this.target.dataset.createRoute || "/automations";
 
-		const trigger = readTriggerValue(this.target, "automation-field-trigger");
-		const weekdays: number[] = [];
-		for (const box of this.target.querySelectorAll<HTMLInputElement>(
-			"[data-role='automation-field-weekday']",
-		)) {
-			if (box.checked) weekdays.push(Number(box.value));
-		}
-		const inputTypes: string[] = [];
-		for (const inputName of ["location", "voice", "text"]) {
-			if (
-				this.target.querySelector<HTMLInputElement>(
-					`[data-role='automation-field-input-${inputName}']`,
-				)?.checked
-			) {
-				inputTypes.push(inputName);
-			}
-		}
-
-		const payload = {
-			name:
-				this.target
-					.querySelector<HTMLInputElement>(
-						"[data-role='automation-field-name']",
-					)
-					?.value.trim() || "",
-			prompt:
-				this.target
-					.querySelector<HTMLTextAreaElement>(
-						"[data-role='automation-field-prompt']",
-					)
-					?.value.trim() || "",
-			trigger,
-			schedule: {
-				time:
-					this.target.querySelector<HTMLSelectElement>(
-						"[data-role='automation-field-time']",
-					)?.value || "08:00",
-				weekdays,
-				day_of_month: Number(
-					this.target.querySelector<HTMLSelectElement>(
-						"[data-role='automation-field-day']",
-					)?.value || "1",
-				),
-				last_day_of_month: Boolean(
-					this.target.querySelector<HTMLInputElement>(
-						"[data-role='automation-field-last-day']",
-					)?.checked,
-				),
-			},
-			inputs: {
-				types: inputTypes,
-				text_placeholder:
-					this.target
-						.querySelector<HTMLInputElement>(
-							"[data-role='automation-field-placeholder']",
-						)
-						?.value.trim() || "",
-				keep_voice_file: this._keepVoiceFile,
-			},
-			execution_mode:
-				this.target.querySelector<HTMLSelectElement>(
-					"[data-role='automation-field-mode']",
-				)?.value || "review",
-			delivery: {
-				notify: Boolean(
-					this.target.querySelector<HTMLInputElement>(
-						"[data-role='automation-field-delivery-notify']",
-					)?.checked,
-				),
-				email_self: Boolean(
-					this.target.querySelector<HTMLInputElement>(
-						"[data-role='automation-field-delivery-email']",
-					)?.checked,
-				),
-				skip_if_empty: Boolean(
-					this.target.querySelector<HTMLInputElement>(
-						"[data-role='automation-field-delivery-skip']",
-					)?.checked,
-				),
-			},
-		};
+		const payload = collectAutomationPayload(this.target, "automation-field-", {
+			keep_voice_file: this._keepVoiceFile,
+		});
 
 		this._saving = true;
 		setActionButtonBusy(saveBtn, true, {

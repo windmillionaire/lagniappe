@@ -9,6 +9,29 @@ import {
 } from "./remote.ts";
 import { Results } from "./results.ts";
 
+export function querySearchBar(
+	combobox: RemoteQueryCombobox & { endpoints: typeof ENDPOINTS.search },
+	query: string,
+) {
+	const params = new URLSearchParams();
+	params.set("q", query);
+	return combobox.runQuery(
+		query,
+		(token) =>
+			request.get<ComboboxQueryResponse>(combobox.endpoints.bar, params, {
+				signal: token.signal,
+			}),
+		(response) => {
+			if (response?.ok) {
+				combobox.updatePanel(response.results || null);
+			} else {
+				combobox.clearQueryResults();
+			}
+			return combobox.showPanel();
+		},
+	);
+}
+
 export class SearchBox extends RemoteQueryCombobox {
 	declare results: Results;
 	declare endpoints: typeof ENDPOINTS.search;
@@ -79,23 +102,7 @@ export class SearchBox extends RemoteQueryCombobox {
 	}
 
 	_search(query: string) {
-		const params = new URLSearchParams();
-		params.set("q", query);
-		return this.runQuery(
-			query,
-			(token) =>
-				request.get<ComboboxQueryResponse>(this.endpoints.bar, params, {
-					signal: token.signal,
-				}),
-			(response) => {
-				if (response?.ok) {
-					this.updatePanel(response.results || null);
-				} else {
-					this.clearQueryResults();
-				}
-				return this.showPanel();
-			},
-		);
+		return querySearchBar(this, query);
 	}
 
 	/**

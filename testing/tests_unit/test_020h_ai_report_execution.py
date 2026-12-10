@@ -800,6 +800,57 @@ def test_grouped_result_actions_groups_completed_task_history_under_created_task
 
 
 @pytest.mark.unit
+def test_grouped_result_actions_keeps_page_group_when_page_image_or_delete_follows():
+    user = _test_user("page-image-group-owner")
+    page_ref = {"id": "page-boit", "kind": "page", "name": "The Daughters of Edward Darley Boit"}
+    report = TestEntities.get(
+        "REPORT",
+        {
+            "name": "Artwork report",
+            "hash": "artwork-group-report",
+            "parent": user,
+            "user": user,
+            "result": {
+                "status": "complete",
+                "actions": [
+                    {
+                        "id": "create_art",
+                        "type": "create_page",
+                        "status": "complete",
+                        "created": True,
+                        "entity": page_ref,
+                    },
+                    {
+                        "id": "set_img",
+                        "type": "set_page_image",
+                        "status": "complete",
+                        "replaced": False,
+                        "entity": page_ref,
+                        "target": page_ref,
+                    },
+                    {
+                        "id": "follow_up",
+                        "type": "create_task",
+                        "status": "complete",
+                        "entity": {
+                            "id": "task-visit",
+                            "kind": "task",
+                            "name": "See painting at MFA Boston",
+                        },
+                        "page": page_ref,
+                    },
+                ],
+            },
+        },
+    )
+
+    grouped = report.properties.result.grouped_actions
+    assert [action["type"] for action in grouped] == ["create_page", "set_page_image"]
+    assert grouped[0]["tasks"][0]["entity"]["name"] == "See painting at MFA Boston"
+    assert "tasks" not in grouped[1]
+
+
+@pytest.mark.unit
 def test_create_note_executes_home_and_page_notes_and_enforces_permissions(monkeypatch):
     from lagniappe.core import exceptions
     from testing.utility.ai_report_fakes import _permissioned_user
@@ -1020,3 +1071,32 @@ def test_execution_batch_discards_staged_assets_and_preserves_retired_assets_on_
     # never committed the Page to Datastore, and left the retired image untouched!
     assert deleted_generations == [(staged_path, staged_vis, str(staged_gen))]
     assert page.key not in committed_keys
+
+
+@pytest.mark.unit
+def test_record_action_result_preserves_entity_delete_artifact_and_image_metadata():
+    from lagniappe.core.tools.ai.reporting.execution.actions.checkpoints import (
+        _record_action_result,
+    )
+
+    record = {"id": "a1", "type": "update_artifact"}
+    action = {"id": "a1", "type": "update_artifact", "data": {}}
+    metadata = {
+        "deleted": True,
+        "updated_in_place": True,
+        "is_public": False,
+        "replaced": True,
+        "removed": False,
+        "updates": ["retired"],
+        "due_date_state": {"retired": True},
+    }
+
+    _record_action_result(record, action, None, [], metadata, {}, {})
+
+    assert record["deleted"] is True
+    assert record["updated_in_place"] is True
+    assert record["is_public"] is False
+    assert record["replaced"] is True
+    assert record["removed"] is False
+    assert "updates" not in record
+    assert "due_date_state" not in record

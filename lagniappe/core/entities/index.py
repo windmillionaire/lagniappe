@@ -436,56 +436,43 @@ class UserIndex(Index):
         if self._users is not None:
             return self._users
 
-        if self.mode == self._public_mode:
-            return self._load_public_users()
+        return self._load_users()
 
-        return self._load_regular_users()
+    def _load_users(self) -> list[User]:
+        is_public_mode = self.mode == self._public_mode
+        if is_public_mode:
+            if not self.public_users_enabled:
+                self._users = []
+                return self._users
+            db = database_get.users(
+                start_cursor=self.cursor,
+                group=self.public_group.key,
+                limit=self.limit,
+            )
+        else:
+            db = database_get.users(
+                start_cursor=self.cursor,
+                hashes=self._viewer.properties.restrictions.users,
+                limit=self.limit,
+            )
 
-    def _load_regular_users(self) -> list[User]:
-        restrictions = self._viewer.properties.restrictions.users
-
-        db = database_get.users(
-            start_cursor=self.cursor, hashes=restrictions, limit=self.limit
-        )
         self._users = [
             user
             for row in Entities.fetch(
                 *db.results,
                 request=Fetch.nested(because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION),
             )
-            if not (user := cast("User", row)).is_public and user.allowed(Action.VIEW, self.user)
+            if bool((user := cast("User", row)).is_public) is is_public_mode
+            and user.allowed(Action.VIEW, self.user)
         ]
         self.cursor = db.next_cursor
 
-        self.append = url_for("users.rows", cursor=self.cursor) if self.cursor else None
-
-        return self._users
-
-    def _load_public_users(self) -> list[User]:
-        if not self.public_users_enabled:
-            self._users = []
-            return self._users
-
-        db = database_get.users(
-            start_cursor=self.cursor,
-            group=self.public_group.key,
-            limit=self.limit,
-        )
-        self._users = [
-            user
-            for row in Entities.fetch(
-                *db.results,
-                request=Fetch.nested(because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION),
-            )
-            if (user := cast("User", row)).is_public and user.allowed(Action.VIEW, self.user)
-        ]
-        self.cursor = db.next_cursor
-
-        self.append = (
-            url_for("users.rows", cursor=self.cursor, mode=self._public_mode)
-            if self.cursor
-            else None
-        )
+        if not self.cursor:
+            self.append = None
+        elif is_public_mode:
+            self.append = url_for("users.rows", cursor=self.cursor, mode=self._public_mode)
+        else:
+            self.append = url_for("users.rows", cursor=self.cursor)
 
         return self._users
 

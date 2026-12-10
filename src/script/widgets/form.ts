@@ -1,10 +1,25 @@
 import { InputElement } from "../elements/input.ts";
 import { RadioElement } from "../elements/radio.ts";
 import type { FormSubmitOptions } from "../forms/controller.ts";
-import { FormWidget } from "./base/formWidget.ts";
+import { FormWidget, type MountedFormState } from "./base/formWidget.ts";
 
 export class CreateForm extends FormWidget {
-	declare nameElement: InputElement;
+	declare private _fallbackNameElement?: InputElement;
+
+	get nameElement(): InputElement {
+		if (this._mount) {
+			return this._mount.handles.nameElement as InputElement;
+		}
+		return this._fallbackNameElement as InputElement;
+	}
+
+	set nameElement(value: InputElement) {
+		if (this._mount) {
+			this._mount.handles.nameElement = value;
+		} else {
+			this._fallbackNameElement = value;
+		}
+	}
 
 	init() {
 		this.messages = {
@@ -42,8 +57,8 @@ export class CreateForm extends FormWidget {
 		return super.prepareSubmit(options);
 	}
 
-	get html() {
-		this.nameElement = new InputElement(
+	buildHtml(mount: MountedFormState = this._ensureMount()) {
+		const nameElement = new InputElement(
 			this,
 			{
 				id: "name",
@@ -53,6 +68,7 @@ export class CreateForm extends FormWidget {
 			},
 			undefined,
 		);
+		mount.handles.nameElement = nameElement;
 
 		const formType = new RadioElement(
 			this,
@@ -69,7 +85,7 @@ export class CreateForm extends FormWidget {
 			undefined,
 		);
 
-		return [this.nameElement.edit, formType.edit];
+		return [nameElement.edit, formType.edit];
 	}
 
 	postreconcile() {

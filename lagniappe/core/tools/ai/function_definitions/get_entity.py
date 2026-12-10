@@ -17,7 +17,7 @@ from google.genai import types
 from lagniappe.core.definitions import Action, Fetch, FetchReason
 from lagniappe.core.entities import Entities
 from lagniappe.core.tools.database import get as database_get
-from ..page_document import document_edit_projection
+from ..page_document import document_edit_projection, owned_document_images
 from ..references import normalize_hash_references, stored_file_identifiers
 
 
@@ -89,7 +89,7 @@ def execute_get_entities(args: Mapping[str, object], user: User) -> Mapping[str,
     entities = Entities.fetch(*keys, request=Fetch.root())
     groups: dict[Fetch, list[Identifier]] = {}
     for entity in entities:
-        request, roots = _relation_roots(entity)
+        request, roots = relation_roots(entity)
         groups.setdefault(request, []).extend(roots)
     for request, roots in groups.items():
         Entities.fetch(*roots, request=request)
@@ -128,7 +128,7 @@ def execute_get_entity(args: Mapping[str, object], user: User) -> Mapping[str, o
     entity = Entities.fetch_one(identifier, request=Fetch.root())
     if not entity:
         return {"error": "Entity not found"}
-    request, roots = _relation_roots(entity)
+    request, roots = relation_roots(entity)
     if len(roots) == 1:
         Entities.fetch_one(entity, request=request)
     else:
@@ -171,7 +171,7 @@ def _project_entity(
     return projected
 
 
-def _relation_roots(entity: Entity) -> tuple[Fetch, list[Identifier]]:
+def relation_roots(entity: Entity) -> tuple[Fetch, list[Identifier]]:
     if isinstance(entity, (Entities.TASK, Entities.FILE, Entities.TASK_HISTORY)):
         roots: list[Identifier] = [entity]
         if isinstance(entity, Entities.TASK_HISTORY):
@@ -215,7 +215,9 @@ def edit_entity(entity: Entity, user: User, schemas: dict[str, list[dict[str, ob
     if entity.entity_kind == "page" and entity.allowed(Action.EDIT, user=user):
         page = cast("Page", entity)
         result.update(document_edit_projection(
-            page.properties.document.source_html, has_snapshot=bool(page.get_asset("snapshot")),
+            page.properties.document.source_html,
+            has_snapshot=bool(page.get_asset("snapshot")),
+            owned_images=owned_document_images(page),
         ))
         result["has_image"] = bool(page.get_asset("image"))
     form_owner = cast("Task | Page | ModelTask", entity)

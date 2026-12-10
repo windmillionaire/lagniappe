@@ -380,3 +380,130 @@ def test_rename_report_route_updates_name_and_validates_input(monkeypatch):
         with pytest.raises(Exception) as exc_info:
             rename_view(readonly_report.urlsafe_key)
         assert getattr(exc_info.value, "code", None) == 403
+
+
+def test_result_tab_renders_accurate_labels_for_page_image_update_and_delete_actions():
+    page_entity = {
+        "id": "page-1",
+        "kind": "page",
+        "name": "The Daughters of Edward Darley Boit",
+        "url": "/pages/page-1",
+    }
+    report = _fake_report(
+        status="complete",
+        result={
+            "status": "complete",
+            "actions": [
+                {
+                    "type": "create_page",
+                    "status": "complete",
+                    "created": True,
+                    "entity": page_entity,
+                },
+                {
+                    "type": "set_page_image",
+                    "status": "complete",
+                    "replaced": False,
+                    "entity": page_entity,
+                },
+                {
+                    "type": "set_page_image",
+                    "status": "complete",
+                    "replaced": True,
+                    "entity": page_entity,
+                },
+                {
+                    "type": "remove_page_image",
+                    "status": "complete",
+                    "removed": True,
+                    "entity": page_entity,
+                },
+                {
+                    "type": "remove_page_image",
+                    "status": "complete",
+                    "removed": False,
+                    "entity": page_entity,
+                },
+                {
+                    "type": "update_artifact",
+                    "status": "complete",
+                    "updated_in_place": True,
+                    "entity": {
+                        "id": "file-art",
+                        "kind": "file",
+                        "name": "Gallery Map",
+                        "url": "/files/file-art",
+                    },
+                },
+                {
+                    "type": "update_category",
+                    "status": "complete",
+                    "entity": {
+                        "id": "cat-1",
+                        "kind": "category",
+                        "name": "Art",
+                        "url": "/categories/cat-1",
+                    },
+                },
+                {
+                    "type": "update_file",
+                    "status": "complete",
+                    "entity": {
+                        "id": "file-2",
+                        "kind": "file",
+                        "name": "Catalog Note",
+                        "url": "/files/file-2",
+                    },
+                },
+                {
+                    "type": "update_model_task",
+                    "status": "complete",
+                    "entity": {
+                        "id": "model-1",
+                        "kind": "model",
+                        "name": "Frame Inspection",
+                        "url": "/projects/p1",
+                    },
+                },
+                {
+                    "type": "delete_page",
+                    "status": "complete",
+                    "deleted": True,
+                    "entity": {
+                        "id": "page-old",
+                        "kind": "page",
+                        "name": "Draft Duplicate",
+                        "url": "/pages/page-old",
+                    },
+                },
+                {
+                    "type": "delete_model_task",
+                    "status": "complete",
+                    "deleted": True,
+                    "entity": {
+                        "id": "model-old",
+                        "kind": "model",
+                        "name": "Obsolete Step",
+                        "url": "/projects/p1",
+                    },
+                },
+            ],
+        },
+    )
+    html = _render(report)
+
+    assert html.count("Created Page:") == 1
+    assert "Set Page Image:" in html
+    assert "Updated Page Image:" in html
+    assert "Removed Page Image:" in html
+    assert "Page Image Already Absent:" in html
+    assert "Artifact Updated:" in html
+    assert "Category Updated:" in html
+    assert "File Updated:" in html
+    assert "Model Task Updated:" in html
+    assert "Deleted Page: Draft Duplicate" in html
+    assert "Deleted Model Task: Obsolete Step" in html
+    # Deleted entities should not link to a removed URL.
+    assert 'href="/pages/page-old"' not in html
+    assert "Created File:" not in html
+    assert "Created Category:" not in html

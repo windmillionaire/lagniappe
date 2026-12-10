@@ -9,12 +9,12 @@ if TYPE_CHECKING:
 from google.genai import types
 
 from lagniappe.core import exceptions
-from lagniappe.core.definitions import Action, Fetch, FetchReason
+from lagniappe.core.definitions import Action, Fetch
 from lagniappe.core.entities import Entities
-from ..references import stored_file_identifiers
 from ..debug import ai_debug
 from ..references import hash_reference
 from ..submission_values import values_by_id
+from .get_entity import relation_roots
 
 
 GET_SCHEMA = types.FunctionDeclaration(
@@ -57,15 +57,11 @@ def execute_get_schema(args: Mapping[str, object], user: User) -> Mapping[str, o
     if not entity:
         ai_debug("tool.get_schema.result", identifier=identifier, error="not found")
         return {"error": "Entity not found"}
-    if isinstance(entity, (Entities.TASK, Entities.FILE)):
-        Entities.fetch_one(entity, request=Fetch.nested(because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION))
-    elif isinstance(entity, Entities.TASK_HISTORY):
-        Entities.fetch(
-            entity, entity.properties.task.key, *stored_file_identifiers(entity),
-            request=Fetch.nested(because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION),
-        )
+    request, roots = relation_roots(entity)
+    if len(roots) == 1:
+        Entities.fetch_one(roots[0], request=request)
     else:
-        Entities.fetch_one(entity, request=Fetch.direct())
+        Entities.fetch(*roots, request=request)
     if not entity.allowed(Action.VIEW, user=user):
         ai_debug(
             "tool.get_schema.result",

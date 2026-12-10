@@ -401,6 +401,120 @@ def test_create_artifact_submits_to_the_existing_draft_plan() -> None:
 
 
 @pytest.mark.parametrize("execute_allowed", [False, True])
+def test_update_artifact_mcp_tool_supports_html_and_edits(execute_allowed: bool) -> None:
+    class UpdateArtifactREST(_WorkflowREST):
+        async def startup(self):
+            discovery, actor, catalog = await super().startup()
+            actor["capabilities"]["execute_plan"] = execute_allowed
+            return discovery, actor, catalog
+
+        async def request_json(self, method, target, *, body=None, **kwargs):
+            if target == "plans/abcdefghijkl/artifacts" and method == "PATCH":
+                self.requests.append((method, target, body))
+                receipt = {
+                    "id": "abcdefghijkl",
+                    "status": "ready",
+                    "preview_url": "https://example.com/tools/api-plan/abcdefghijkl",
+                    "review_url": "https://example.com/tools/reports/abcdefghijkl",
+                    "status_url": "https://example.com/api/v1/plans/abcdefghijkl",
+                    "contract_version": CONTRACT_VERSION_MAX,
+                    "proposal_fingerprint": "f" * 64,
+                }
+                if body and body.get("execute") is True:
+                    receipt["execution"] = {"started": True}
+                    receipt["operation"] = {"id": body["operation_id"], "status": "queued"}
+                return receipt, "req-update-artifact"
+            return await super().request_json(method, target, body=body, **kwargs)
+
+    async def exercise():
+        rest = UpdateArtifactREST()
+        adapter = LagniappeAdapter(
+            ConnectionConfig(normalize_site_url("https://example.com"), "api-secret"),
+            rest=rest,  # type: ignore[arg-type]
+        )
+        await adapter.initialize()
+        tool = adapter.tools["update_artifact"]
+        props = tool.input_schema["properties"]
+        assert ("execute" in props) is execute_allowed
+        assert ("operation_id" in props) is execute_allowed
+
+        for bad in (
+            {"plan_id": "abcdefghijkl", "file": "hash:artifact1234"},
+            {
+                "plan_id": "abcdefghijkl",
+                "file": "hash:artifact1234",
+                "html": "<p>Full</p>",
+                "edits": [{"old_text": "a", "new_text": "b"}],
+            },
+            {"plan_id": "abcdefghijkl", "file": "hash:artifact1234", "edits": []},
+            {"plan_id": "abcdefghijkl", "file": "not-a-hash", "html": "<p>Hi</p>"},
+        ):
+            with pytest.raises(SchemaError):
+                await adapter.execute("update_artifact", bad)
+        assert rest.requests == []
+
+        html_receipt = await adapter.execute(
+            "update_artifact",
+            {
+                "plan_id": "abcdefghijkl",
+                "file": "hash:artifact1234",
+                "name": "Timeline v2",
+                "html": "<h1>Timeline v2</h1><script>void 0</script>",
+                "require_review": True,
+            },
+        )
+        assert html_receipt.value["status"] == "ready"
+
+        edits_args: dict[str, object] = {
+            "plan_id": "abcdefghijkl",
+            "file": "hash:artifact1234",
+            "edits": [
+                {"old_text": "v1", "new_text": "v2"},
+                {"old_text": "old", "new_text": "new", "replace_all": True},
+            ],
+        }
+        if execute_allowed:
+            edits_args["execute"] = True
+            edits_args["operation_id"] = "op-artifact-edit-1"
+        edits_receipt = await adapter.execute("update_artifact", edits_args)
+        assert edits_receipt.value["status"] == "ready"
+        if execute_allowed:
+            assert edits_receipt.value["execution"] == {"started": True}
+
+        assert rest.requests == [
+            (
+                "PATCH",
+                "plans/abcdefghijkl/artifacts",
+                {
+                    "file": "hash:artifact1234",
+                    "name": "Timeline v2",
+                    "html": "<h1>Timeline v2</h1><script>void 0</script>",
+                    "require_review": True,
+                },
+            ),
+            (
+                "PATCH",
+                "plans/abcdefghijkl/artifacts",
+                {
+                    "file": "hash:artifact1234",
+                    "edits": [
+                        {"old_text": "v1", "new_text": "v2"},
+                        {"old_text": "old", "new_text": "new", "replace_all": True},
+                    ],
+                    **(
+                        {"execute": True, "operation_id": "op-artifact-edit-1"}
+                        if execute_allowed
+                        else {}
+                    ),
+                },
+            ),
+        ]
+        await adapter.aclose()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("execute_allowed", [False, True])
 def test_page_image_mcp_tool_supports_url_staging_add_and_remove(execute_allowed: bool) -> None:
     staged_file = {
         "ref": "hash:112233445566",
@@ -534,6 +648,59 @@ def test_page_image_mcp_tool_supports_url_staging_add_and_remove(execute_allowed
             "plans/abcdefghijkl/page-image",
             {"operation": "remove", "page": "hash:aabbccddeeff", "require_review": True},
         )
+
+        # 4. Contract v12 wire schema includes document_image and submit_plan forwards it unchanged.
+        assert CONTRACT_VERSION_MAX == 12
+        assert "document_image" in (
+            adapter.tools["page_image"].description
+        )
+        submitted = await adapter.execute(
+            "submit_plan",
+            {
+                "plan_id": "abcdefghijkl",
+                "contract_version": CONTRACT_VERSION_MAX,
+                "file_usage": [{"file": "hash:112233445566", "usage": "document_image"}],
+                "proposal": {
+                    "summary": "Embed document image.",
+                    "confidence": 0.95,
+                    "issues": [],
+                    "actions": [
+                        {
+                            "id": "p1",
+                            "type": "create_page",
+                            "data": {
+                                "name": "Guide",
+                                "document_markdown": '![Sunset](doc-image:hash:112233445566 "View")',
+                            },
+                        }
+                    ],
+                },
+            },
+        )
+        assert submitted.value["status"] == "ready"
+        assert rest.requests[-1] == (
+            "POST",
+            "https://example.com/api/v1/plans/abcdefghijkl/submit",
+            {
+                "contract_version": 12,
+                "file_usage": [{"file": "hash:112233445566", "usage": "document_image"}],
+                "proposal": {
+                    "summary": "Embed document image.",
+                    "confidence": 0.95,
+                    "issues": [],
+                    "actions": [
+                        {
+                            "id": "p1",
+                            "type": "create_page",
+                            "data": {
+                                "name": "Guide",
+                                "document_markdown": '![Sunset](doc-image:hash:112233445566 "View")',
+                            },
+                        }
+                    ],
+                },
+            },
+        )
         await adapter.aclose()
 
     asyncio.run(exercise())
@@ -624,9 +791,33 @@ def test_schema_rejects_dangling_refs_and_non_finite_json() -> None:
     with pytest.raises(SchemaError) as error:
         compact_json({"value": float("nan")})
     assert error.value.code == "invalid_json"
-    with pytest.raises(SchemaError) as dynamic:
-        validate_schema_document({"$dynamicRef": "https://attacker.invalid/schema"})
-    assert dynamic.value.code == "unsupported_schema"
+    for dynamic_schema in (
+        {"$dynamicRef": "https://attacker.invalid/schema"},
+        {"$recursiveRef": "#"},
+        {"type": "object", "properties": {"child": {"$dynamicRef": "#meta"}}},
+        {"type": "object", "properties": {"child": {"$recursiveRef": "#"}}},
+    ):
+        with pytest.raises(SchemaError, match="Dynamic or recursive") as dynamic:
+            validate_schema_document(dynamic_schema)
+        assert dynamic.value.code == "unsupported_schema"
+
+    # Literal property and $defs names happen to be ordinary JSON keys, not
+    # schema keywords, and must not be rejected as dynamic/recursive refs.
+    literal_ref_names = {
+        "type": "object",
+        "$defs": {"$dynamicRef": {"type": "string"}},
+        "properties": {
+            "$dynamicRef": {"$ref": "#/$defs/$dynamicRef"},
+            "$recursiveRef": {"type": "string"},
+        },
+        "additionalProperties": False,
+    }
+    validated_literal = validate_schema_document(literal_ref_names, input_root=True)
+    validate_value(
+        validated_literal,
+        {"$dynamicRef": "ok", "$recursiveRef": "ok"},
+        phase="input",
+    )
     with pytest.raises(SchemaError) as recursive:
         validate_schema_document(
             {
@@ -1768,10 +1959,32 @@ def test_rest_operations_have_total_wall_clock_deadlines(
 def test_structured_and_complete_frame_limits_fail_as_tool_errors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from lagniappe_mcp import adapter as adapter_module
+
     oversized = AdapterResult({"value": "x" * MAX_STRUCTURED_RESULT_BYTES})
     with pytest.raises(TransportError) as structured:
         LagniappeAdapter._enforce_result_limits(oversized)
     assert structured.value.code == "result_too_large"
+
+    calls = 0
+    original_compact_json = schema_module.compact_json
+
+    def counting_compact_json(value: object) -> str:
+        nonlocal calls
+        calls += 1
+        return original_compact_json(value)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(schema_module, "compact_json", counting_compact_json)
+        LagniappeAdapter._enforce_result_limits(AdapterResult({"value": "bounded"}))
+        assert calls == 1
+
+        scoped.setattr(adapter_module, "MAX_TEXT_FALLBACK_BYTES", 8)
+        calls = 0
+        with pytest.raises(TransportError, match="text fallback") as fallback:
+            LagniappeAdapter._enforce_result_limits(AdapterResult({"value": "bounded"}))
+        assert fallback.value.code == "result_too_large"
+        assert calls == 1
 
     from lagniappe_mcp import presentation as server_module
 

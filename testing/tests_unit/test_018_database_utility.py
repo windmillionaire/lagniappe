@@ -250,7 +250,6 @@ def test_denied_query_terminals_do_not_create_datastore_query(monkeypatch):
     assert denied_query().fetch_one() is None
     assert list(denied_query().fetch_iter()) == []
     assert denied_query().count() == 0
-    assert denied_query().exists() is False
 
 
 @pytest.fixture
@@ -279,7 +278,7 @@ def test_query_count_uses_aggregation_without_fetching_entities(aggregation_data
     query = (
         Query("instances", ancestor=parent)
         .filter(Filter().eq("type", "task").eq("active", True))
-        .order("-modified").project("name").limit(1).cursor("ignored-for-count")
+        .order("-modified").limit(1).cursor("ignored-for-count")
     )
 
     result = query.count()

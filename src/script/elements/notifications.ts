@@ -135,11 +135,6 @@ export class Notifications {
 		if (this.stale && this.menuOpen) await this.refresh();
 	}
 
-	async _ensureLoaded() {
-		if (this.loaded && !this.stale) return true;
-		return await this.refresh();
-	}
-
 	_ensureLoadedInBackground() {
 		if (this.loaded && !this.stale) return;
 		if (!this.loaded) this.loading = true;

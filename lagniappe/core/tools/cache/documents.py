@@ -326,16 +326,6 @@ def _finalize_presence(
     return users, digest
 
 
-def _register_presence(
-    sync_id: str, client_id: str, user: Mapping[str, object]
-) -> tuple[list[PresentReader], str]:
-    self_payload = _presence_payload(client_id, user)
-    with cache.pipeline() as pipe:
-        _queue_presence_commands(pipe, sync_id, client_id, self_payload)
-        client_ids = pipe.execute()[-1]
-    return _finalize_presence(client_id, self_payload, client_ids)
-
-
 def _poll_state_and_presence(
     sync_id: str,
     seed: DocumentSeed | Callable[[], DocumentSeed],

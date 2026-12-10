@@ -21,6 +21,7 @@ from .mapping import FieldsById, ImportField, IngressMapping
 from .parser import CsvColumns, CsvRow, IngressParser
 from .planner import IngressMutationPlanner
 from .service import ACTIVE_RUN_STATUSES, Execution, IngressService, Workflow
+from .template import render_template_csv, template_columns, template_filename
 
 __all__ = [
     "ACTIVE_RUN_STATUSES",
@@ -48,4 +49,7 @@ __all__ = [
     "Workflow",
     "exceptions",
     "files",
+    "render_template_csv",
+    "template_columns",
+    "template_filename",
 ]

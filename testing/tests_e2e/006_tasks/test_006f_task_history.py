@@ -416,7 +416,6 @@ def _open_combine_form(user, task):
 # @template cell.html::cell
 # @template tasks/history.html::completion_history
 # @template pages/tasks.html::task_history
-# @style table.container
 # @style table.thead.th
 def test_task_history_appears_after_completion_cycle(get_admin, get_user):
     user = get_admin()

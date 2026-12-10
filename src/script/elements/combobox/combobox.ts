@@ -90,7 +90,7 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 			this.parent.querySelector<HTMLInputElement | HTMLSelectElement>(
 				"select, input",
 			) || element;
-		this.mobile = window.matchMedia("(max-width: 768px)").matches;
+		this.mobile = Boolean(window.matchMedia?.("(max-width: 768px)")?.matches);
 		this.options = [];
 		this.values = new Set();
 		this.focusedIndex = -1;
@@ -229,6 +229,7 @@ export abstract class Combobox<InitArguments extends unknown[] = []> {
 	}
 
 	_initElementObserver() {
+		if (typeof IntersectionObserver !== "function") return;
 		this._observer = new IntersectionObserver(this._handleIntersection, {
 			threshold: 0,
 		});

@@ -31,7 +31,6 @@
     "@rollup/plugin-replace": "^6.0.3",
     "@sentry/rollup-plugin": "^11.18.0",
     "@tailwindcss/postcss": "^4.3.5",
-    "chokidar-cli": "^3.0.0",
     "cssnano": "^9.9.0",
     "esbuild": "0.28.2",
     "esmock": "^3.0.0",
@@ -59,9 +58,8 @@
     "check": "biome check src/script src/style build testing/utility/js testing/tests_js/*.mjs",
     "dev": "node build/run-rollup.mjs development",
     "format": "biome format --write src/script src/style build testing/utility/js testing/tests_js/*.mjs",
-    "typecheck": "tsc --noEmit",
-    "watch": "chokidar './src/**/*.{css,js,mjs,ts,mts,yaml}' 'lagniappe/web/templates/*.html' 'lagniappe/web/templates/**/*.html' -c 'node build/run-rollup.mjs development'"
+    "typecheck": "tsc --noEmit"
   },
   "type": "module",
-  "version": "2.10.1"
+  "version": "2.11.0"
 }

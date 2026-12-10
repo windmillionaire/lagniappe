@@ -345,37 +345,68 @@ def require_installer_bucket_permissions(bucket: Bucket) -> list[str]:
     raise RuntimeError("\n".join(lines))
 
 
-def reconcile_runtime_project_policy(project_id: str, runtime_email: str) -> bool:
-    """Apply current runtime project roles without changing unmanaged grants."""
-    install_if_missing(
-        "google.cloud.resourcemanager_v3",
-        "Google Resource Manager API",
-        package_name="google-cloud-resource-manager",
-    )
-    from google.cloud import resourcemanager_v3
+def _reconcile_iam_policy(
+    client,
+    resource: str,
+    member_roles: Iterable[tuple[str, Iterable[str], Iterable[str]]],
+) -> bool:
     from google.iam.v1 import policy_pb2
 
-    client = resourcemanager_v3.ProjectsClient()
-    resource = f"projects/{project_id}"
     policy = client.get_iam_policy(
         request={
             "resource": resource,
             "options": {"requested_policy_version": 3},
         }
     )
-    member = f"serviceAccount:{runtime_email}"
-    changed = reconcile_member_roles(
-        policy,
-        member,
-        desired_roles=constants.RUNTIME_PROJECT_ROLES,
-        managed_roles=constants.RUNTIME_PROJECT_ROLES,
-        binding_factory=lambda role, members: policy_pb2.Binding(
-            role=role, members=members
-        ),
-    )
+    changed = False
+    for member, desired_roles, managed_roles in member_roles:
+        changed = (
+            reconcile_member_roles(
+                policy,
+                member,
+                desired_roles=desired_roles,
+                managed_roles=managed_roles,
+                binding_factory=lambda role, members: policy_pb2.Binding(
+                    role=role, members=members
+                ),
+            )
+            or changed
+        )
     if changed:
         client.set_iam_policy(request={"resource": resource, "policy": policy})
     return changed
+
+
+def _reconcile_project_policy(
+    project_id: str,
+    member_roles: Iterable[tuple[str, Iterable[str], Iterable[str]]],
+) -> bool:
+    install_if_missing(
+        "google.cloud.resourcemanager_v3",
+        "Google Resource Manager API",
+        package_name="google-cloud-resource-manager",
+    )
+    from google.cloud import resourcemanager_v3
+
+    return _reconcile_iam_policy(
+        resourcemanager_v3.ProjectsClient(),
+        f"projects/{project_id}",
+        member_roles,
+    )
+
+
+def reconcile_runtime_project_policy(project_id: str, runtime_email: str) -> bool:
+    """Apply current runtime project roles without changing unmanaged grants."""
+    return _reconcile_project_policy(
+        project_id,
+        [
+            (
+                f"serviceAccount:{runtime_email}",
+                constants.RUNTIME_PROJECT_ROLES,
+                constants.RUNTIME_PROJECT_ROLES,
+            )
+        ],
+    )
 
 
 def reconcile_runtime_service_account_policy(
@@ -390,65 +421,24 @@ def reconcile_runtime_service_account_policy(
         package_name="google-cloud-iam",
     )
     from google.cloud import iam_admin_v1
-    from google.iam.v1 import policy_pb2
 
-    client = iam_admin_v1.IAMClient()
-    resource = f"projects/{project_id}/serviceAccounts/{runtime_email}"
-    policy = client.get_iam_policy(
-        request={
-            "resource": resource,
-            "options": {"requested_policy_version": 3},
-        }
-    )
-    changed = False
-    for member in (
-        principal_member(deployer_email),
-        f"serviceAccount:{runtime_email}",
-    ):
-        changed = (
-            reconcile_member_roles(
-                policy,
+    return _reconcile_iam_policy(
+        iam_admin_v1.IAMClient(),
+        f"projects/{project_id}/serviceAccounts/{runtime_email}",
+        [
+            (
                 member,
-                desired_roles=constants.RUNTIME_SERVICE_ACCOUNT_ROLES,
-                managed_roles=constants.RUNTIME_SERVICE_ACCOUNT_ROLES,
-                binding_factory=lambda role, members: policy_pb2.Binding(
-                    role=role, members=members
-                ),
+                constants.RUNTIME_SERVICE_ACCOUNT_ROLES,
+                constants.RUNTIME_SERVICE_ACCOUNT_ROLES,
             )
-            or changed
-        )
-    if changed:
-        client.set_iam_policy(request={"resource": resource, "policy": policy})
-    return changed
+            for member in (
+                principal_member(deployer_email),
+                f"serviceAccount:{runtime_email}",
+            )
+        ],
+    )
 
 
 def reconcile_project_service_agent(project_id: str, member: str, role: str) -> bool:
     """Ensure one Google-managed service agent project role idempotently."""
-    install_if_missing(
-        "google.cloud.resourcemanager_v3",
-        "Google Resource Manager API",
-        package_name="google-cloud-resource-manager",
-    )
-    from google.cloud import resourcemanager_v3
-    from google.iam.v1 import policy_pb2
-
-    client = resourcemanager_v3.ProjectsClient()
-    resource = f"projects/{project_id}"
-    policy = client.get_iam_policy(
-        request={
-            "resource": resource,
-            "options": {"requested_policy_version": 3},
-        }
-    )
-    changed = reconcile_member_roles(
-        policy,
-        member,
-        desired_roles={role},
-        managed_roles={role},
-        binding_factory=lambda binding_role, members: policy_pb2.Binding(
-            role=binding_role, members=members
-        ),
-    )
-    if changed:
-        client.set_iam_policy(request={"resource": resource, "policy": policy})
-    return changed
+    return _reconcile_project_policy(project_id, [(member, {role}, {role})])

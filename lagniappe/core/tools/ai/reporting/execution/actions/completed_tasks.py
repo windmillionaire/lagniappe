@@ -9,7 +9,6 @@ from lagniappe.core import exceptions
 from lagniappe.core.definitions import Action, Fetch
 from lagniappe.core.entities import Entities
 from lagniappe.core.tools import dates
-from lagniappe.core.tools.database import get as database_get
 
 from lagniappe.core.tools.forms.definitions import (
     require_mutable_submission,
@@ -19,6 +18,7 @@ from lagniappe.core.tools.forms.definitions import (
 from ....debug import ai_debug
 from .common import (
     _first_data_reference,
+    _prepared_output_key,
     _require_allowed,
     _safe_entity_relation,
     _stored_relation_key,
@@ -70,36 +70,31 @@ def _task_checkpoint_state(task):
     }
 
 
-def _capture_completed_task_before(action, data, user, created):
-    page = _resolve_action_page(data, created, user)
+def _resolve_task_structure(data, created):
     form = _resolve_entity(
-        data.get("form")
-        or data.get("form_id")
-        or data.get("form_ref")
-        or data.get("form_action"),
+        _first_data_reference(data, "form"),
         created,
         expected=Entities.FORM,
         optional=True,
     )
     project = _resolve_entity(
-        data.get("project")
-        or data.get("project_id")
-        or data.get("project_ref")
-        or data.get("project_action"),
+        _first_data_reference(data, "project"),
         created,
         expected=Entities.PROJECT,
         optional=True,
     )
     model = _resolve_entity(
-        data.get("model")
-        or data.get("model_id")
-        or data.get("model_ref")
-        or data.get("model_action"),
+        _first_data_reference(data, "model"),
         created,
         expected=Entities.MODEL_TASK,
         optional=True,
     )
-    form = form or _model_task_form(model)
+    return form or _model_task_form(model), project, model
+
+
+def _capture_completed_task_before(action, data, user, created):
+    page = _resolve_action_page(data, created, user)
+    form, project, model = _resolve_task_structure(data, created)
     existing = _find_completed_task_match(
         action,
         data,
@@ -144,7 +139,6 @@ def _record_completed_task_event(
     created,
     context,
 ):
-    action_record = context.get("action_record") or {}
     completed_on = _parse_completed_task_completed_on(data, user=user)
     submission = data.get("submission") if "submission" in data else None
 
@@ -203,11 +197,7 @@ def _record_completed_task_event(
             task_form,
         )
     if _completed_event_belongs_in_history(task, completed_on):
-        history_key = context.setdefault("prepared_keys", {}).get(
-            action_record.get("idempotency_key")
-        )
-        if history_key is None and action_record.get("output_key"):
-            history_key = database_get.datastore_key(action_record["output_key"])
+        history_key = _prepared_output_key(context)
         history = task.create_history_entry(
             completed_on=completed_on,
             files=[],
@@ -235,13 +225,11 @@ def _record_completed_task_event(
 
     archived = []
     if _should_archive_live_completion(task):
-        history_key = context.setdefault("prepared_keys", {}).get(
-            f"{action_record.get('idempotency_key')}:history"
+        history_key = _prepared_output_key(
+            context,
+            suffix=":history",
+            record_key="history_output_key",
         )
-        if history_key is None and action_record.get("history_output_key"):
-            history_key = database_get.datastore_key(
-                action_record["history_output_key"]
-            )
         task.uncomplete(history_key=history_key)
         archived = list(getattr(task, "new_history_created", []) or [])
 
@@ -572,10 +560,6 @@ def _apply_completed_task_event(
     task.completed = True
     task.completed_on = completed_on
     task.completed_by = None
-
-
-def _task_has_submission_data(task):
-    return bool(getattr(task, "submission", None))
 
 
 def _model_task_form(model):

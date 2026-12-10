@@ -331,10 +331,6 @@ ENTITY_MUTATION_CONTRACTS = {
 PERSISTED_ENTITY_KINDS = frozenset(ENTITY_MUTATION_CONTRACTS)
 
 
-def mutation_contract(kind: str) -> EntityMutationContract | None:
-    return ENTITY_MUTATION_CONTRACTS.get(kind)
-
-
 def validate_mutation_contracts() -> list[str]:
     """Return stable validation messages for registry drift."""
     errors = []

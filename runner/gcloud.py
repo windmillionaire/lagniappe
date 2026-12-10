@@ -270,32 +270,6 @@ def verify_active_configuration(
             print(ui.value(label, value, column=17, verbatim=True))
 
 
-def display_configurations() -> None:
-    """Display all configurations in a readable format."""
-    configs = list_configurations()
-    active = get_active_configuration()
-
-    print(ui.heading("\nGoogle Cloud configurations"))
-
-    for config in configs:
-        is_active = " (ACTIVE)" if config["name"] == active else ""
-        print(ui.value("\nName", f"{config['name']}{is_active}", verbatim=True))
-        print(
-            ui.value(
-                "  Account",
-                f"{config.get('properties', {}).get('core', {}).get('account', 'Not set')}",
-                verbatim=True,
-            )
-        )
-        print(
-            ui.value(
-                "  Project",
-                f"{config.get('properties', {}).get('core', {}).get('project', 'Not set')}",
-                verbatim=True,
-            )
-        )
-
-
 def config_gcloud(*, announce: bool = True) -> None:
     from config import SETTINGS
 

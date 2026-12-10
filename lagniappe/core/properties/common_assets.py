@@ -2,7 +2,7 @@ import json
 from typing import TYPE_CHECKING, Self, cast
 
 if TYPE_CHECKING:
-    from ..definitions.asset import AssetUpload, HTMLAsset, YDocAsset
+    from ..definitions.asset import AssetUpload, HTMLAsset, ImageAsset, YDocAsset
     from ..entities.page import Page
     from ..entities.project import Project
 
@@ -64,10 +64,6 @@ class Document(CacheMixin, FilterMixin, AIMixin, Property["Document", DocumentOw
         return asset.fingerprint
 
     @property
-    def state(self) -> str | None:
-        return self.ydoc
-
-    @property
     def html(self) -> str | None:
         if self._html is not UNSET:
             return cast("str | None", self._html)
@@ -99,12 +95,31 @@ class Document(CacheMixin, FilterMixin, AIMixin, Property["Document", DocumentOw
         self._ydoc = ydoc_asset.get() if ydoc_asset else None
         return self._ydoc
 
-    def add_image(self, image: AssetUpload, visibility: str = "private") -> str | None:
+    def add_image_asset(
+        self,
+        image: AssetUpload,
+        visibility: str = "private",
+        *,
+        isolated: bool = False,
+    ) -> ImageAsset:
         name = f"image_{short_uuid()}"
-        asset = self.entity.save_asset(image, name, "image", visibility=visibility)
+        asset = self.entity.save_asset(
+            image, name, "image", visibility=visibility, isolated=isolated
+        )
         if asset is None:
             raise AttributeError("Image upload did not create an asset")
-        return asset.url
+        return asset
+
+    def add_image(
+        self,
+        image: AssetUpload,
+        visibility: str = "private",
+        *,
+        isolated: bool = False,
+    ) -> str | None:
+        return self.add_image_asset(
+            image, visibility=visibility, isolated=isolated
+        ).url
 
     def save(self, *, html: str | None = None, ydoc: str | None = None, **kwargs: object) -> None:
         previous = {
@@ -165,22 +180,14 @@ class Document(CacheMixin, FilterMixin, AIMixin, Property["Document", DocumentOw
         return strip_tags(source).strip() if source is not None else None
 
     # Filter Attributes
+    _inherit_filter_kind = True
     _field_type = FieldType.BOOLEAN
     _field_options = FilterOptions.DOCUMENT.value
-    _field_text = "has"
     _filter_key = "has_document"
 
     @property
     def filter_value(self) -> bool:
         return bool(self.entity.get_asset(self.id))
-
-    @property
-    def filter_kind(self) -> str | None:
-        return self._filter_kind or self._kind
-
-    @filter_kind.setter
-    def filter_kind(self, value: str | None) -> None:
-        self._filter_kind = value
 
     @property
     def filter_label(self) -> str:

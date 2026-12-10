@@ -106,9 +106,9 @@ Its tab components use `data-tab="true"`; their toggles use ordinary `lp-show`.
 the tab stack on mobile.
 
 ```html
-<div lp-view lp-entity data-kind="project" data-key="..." data-hash="...">
+<div lp-view lp-entity data-kind="page" data-key="..." data-hash="...">
   <section id="tabs" lp-component>
-    <section id="info" lp-component data-tab="true" data-default="ProjectInfo">...</section>
+    <section id="info" lp-component data-tab="true" data-default="PageInfo">...</section>
     <section id="document" lp-component data-tab="true" data-default="CollaborativeDocument">...</section>
   </section>
 </div>

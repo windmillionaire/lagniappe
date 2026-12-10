@@ -11,6 +11,7 @@ from google.cloud.datastore import Entity as Row
 from google.cloud.datastore import Key
 
 from .core import DATA
+from .transactions import retry_aborted
 from .utility import _put_mutation, update_site_fingerprints
 
 if TYPE_CHECKING:
@@ -52,6 +53,7 @@ def _ingress_execution(entity):
     return execution if isinstance(execution, dict) else {}
 
 
+@retry_aborted
 def update_ingress_status(
     identifier: Identifier,
     status: str,
@@ -103,6 +105,7 @@ def update_ingress_status(
         }
 
 
+@retry_aborted
 def commit_ingress_row(
     identifier: Identifier,
     expected_cursor: int,

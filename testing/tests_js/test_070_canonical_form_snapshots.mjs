@@ -305,60 +305,6 @@ function taskFormHtml({
 	`;
 }
 
-function projectInfoHtml({
-	readonly = false,
-	name = "Bridge Repair",
-	description = "Deck and joint work",
-} = {}) {
-	return `
-		<form lp-update
-			data-widget="ProjectInfo"
-			data-readonly="${readonly}"
-			data-route="/projects/p1/update"
-			data-name="${escapeAttr(name)}"
-			data-description="${escapeAttr(description)}">
-			${EDITED_MARKER_HTML}
-			<button type="submit"></button>
-		</form>
-	`;
-}
-
-function categoryInfoHtml({
-	readonly = false,
-	name = "Equipment",
-	description = "Field gear",
-	formPreload = { id: "form-cat", name: "Gear Form", kind: "form" },
-} = {}) {
-	const preloadAttr = formPreload
-		? `data-preload='${escapeAttr(JSON.stringify(formPreload))}'`
-		: "";
-	return `
-		<form data-widget="CategoryInfo"
-			lp-update
-			lp-offline
-			data-route="/categories/c1/update"
-			data-name="${escapeAttr(name)}"
-			data-description="${escapeAttr(description)}"
-			data-readonly="${readonly}"
-			data-kind="category">
-			<div data-role="form-select" data-kind="form">
-				<h3 class="select-heading"><span>Default Form</span></h3>
-				<button lp-select
-					type="button"
-					${preloadAttr}
-					data-action="select-form"
-					data-index="form"
-					data-kind="form"
-					data-title="Attach Form"
-					data-form-type="page"
-					${readonly ? "disabled" : ""}></button>
-			</div>
-			${EDITED_MARKER_HTML}
-			<button type="submit"></button>
-		</form>
-	`;
-}
-
 function modelTaskInfoHtml({
 	readonly = false,
 	name = "Inspect bolts",
@@ -872,66 +818,18 @@ test("test_snapshot_round_trip_equivalence_for_renderer_driven_forms", async (t)
 test("test_snapshot_round_trip_equivalence_for_data_hydrated_forms", async (t) => {
 	setupBrowser(t);
 	const [
-		{ ProjectInfo },
-		{ CategoryInfo },
 		{ ModelTaskInfo },
 		{ FileInfo },
 		{ DocumentSettings },
 		{ UserSettings },
 	] = await Promise.all([
-		import("../../src/script/widgets/projectInfo.ts"),
-		import("../../src/script/widgets/category.ts"),
 		import("../../src/script/widgets/modelTasks.ts"),
 		import("../../src/script/widgets/fileInfo.ts"),
 		import("../../src/script/widgets/documentSettings.ts"),
 		import("../../src/script/widgets/userSettings.ts"),
 	]);
 
-	// 3. ProjectInfo
-	await assertRoundTripEquivalence({
-		label: "ProjectInfo",
-		WidgetClass: ProjectInfo,
-		name: "ProjectInfo",
-		kind: "project",
-		key: "proj-1",
-		buildHtml: projectInfoHtml,
-		initialProps: { name: "Bridge Repair", description: "Annual deck check" },
-		updatedProps: { name: "Bridge Repair v2", description: "Updated scope" },
-		mutateLocal(widget) {
-			const input = widget.target.querySelector("input[name='name']");
-			assert.ok(input);
-			input.value = "Local Project Name";
-		},
-	});
-
-	// 4. CategoryInfo
-	await assertRoundTripEquivalence({
-		label: "CategoryInfo",
-		WidgetClass: CategoryInfo,
-		name: "CategoryInfo",
-		kind: "category",
-		key: "cat-1",
-		buildHtml: categoryInfoHtml,
-		initialProps: {
-			name: "Equipment",
-			description: "Field gear",
-			formPreload: { id: "form-cat", name: "Gear Form", kind: "form" },
-		},
-		updatedProps: {
-			name: "Equipment",
-			description: "Field gear",
-			formPreload: { id: "form-cat-2", name: "New Gear Form", kind: "form" },
-		},
-		mutateLocal(widget) {
-			const textarea = widget.target.querySelector(
-				"textarea[name='description']",
-			);
-			assert.ok(textarea);
-			textarea.value = "Local category description";
-		},
-	});
-
-	// 5. ModelTaskInfo
+	// 3. ModelTaskInfo
 	await assertRoundTripEquivalence({
 		label: "ModelTaskInfo",
 		WidgetClass: ModelTaskInfo,
@@ -2239,10 +2137,7 @@ test("test_form_revision_modal_renders_readonly_fields_with_standalone_renderer_
 
 test("test_page_info_extract_remote_fields_prefers_meta_and_falls_back_to_dom", async (t) => {
 	setupBrowser(t);
-	const [{ PageInfo }, { CategoryInfo }] = await Promise.all([
-		import("../../src/script/widgets/pageInfo.ts"),
-		import("../../src/script/widgets/category.ts"),
-	]);
+	const { PageInfo } = await import("../../src/script/widgets/pageInfo.ts");
 
 	const initialHtml = pageInfoHtml({
 		generation: "3",
@@ -2316,57 +2211,5 @@ test("test_page_info_extract_remote_fields_prefers_meta_and_falls_back_to_dom", 
 	} finally {
 		widget.destroy();
 		root.remove();
-	}
-
-	// CategoryInfo stages offline conflicts like PageInfo and TaskForm.
-	const catHtml = categoryInfoHtml();
-	const catMount = mountForm(catHtml);
-	const staged = [];
-	const catWidget = new CategoryInfo({
-		target: catMount.form,
-		name: "CategoryInfo",
-		kind: "category",
-		key: "cat-offline-1",
-		readonly: false,
-		component: {
-			readonly: false,
-			elt: catMount.root,
-			kind: "category",
-			key: "cat-offline-1",
-		},
-		view: {
-			elt: document.body,
-			kind: "category",
-			key: "cat-offline-1",
-			EditWatcher: {
-				async stageConflict(targetWidget, conflict) {
-					staged.push({ targetWidget, conflict });
-					return true;
-				},
-			},
-		},
-	});
-	await catWidget.init();
-	try {
-		const conflictResponse = {
-			ok: false,
-			status: 409,
-			conflict: true,
-			conflict_kind: "offline_fingerprint",
-		};
-		const record = {
-			id: "update:category:cat-offline-1",
-			kind: "category",
-			target_key: "cat-offline-1",
-			conflictResponse,
-		};
-		await catWidget.handleOfflineQueue({ phase: "conflict", record });
-		assert.equal(staged.length, 1);
-		assert.equal(staged[0].targetWidget, catWidget);
-		assert.equal(staged[0].conflict.record, record);
-		assert.equal(staged[0].conflict.response, conflictResponse);
-	} finally {
-		catWidget.destroy();
-		catMount.root.remove();
 	}
 });

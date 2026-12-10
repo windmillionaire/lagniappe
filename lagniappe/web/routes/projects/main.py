@@ -73,12 +73,17 @@ def view(
     return responses.project_view(project)
 
 
-@projects.route("/<key>/info/replace", methods=["GET"])
-@permission(Resource.PROJECT, Action.VIEW)
-def info(
+@projects.route("/<key>/document/export", methods=["GET"])
+@permission(Resource.PROJECT, Action.VIEW, no_store=True)
+def export_document(
     key: str, **kwargs: Unpack[EntityContext[models.Project]]
 ) -> ResponseReturnValue:
-    return responses.project_info(kwargs["entity"])
+    project = kwargs["entity"]
+    if not isinstance(project, Entities.PROJECT):
+        abort(404)
+    return responses.exported_document_response(
+        project, request.args.get("format")
+    )
 
 
 def create_update_data(form: MultiDict[str, str]) -> ProjectData:
@@ -86,21 +91,6 @@ def create_update_data(form: MultiDict[str, str]) -> ProjectData:
         "name": form.get("name"),
         "description": form.get("description"),
     }
-
-
-@projects.route("<key>/update", methods=["PUT"])
-@permission(Resource.PROJECT, Action.EDIT)
-def update(
-    key: str, **kwargs: Unpack[EntityContext[models.Project]]
-) -> ResponseReturnValue:
-    project = kwargs["entity"]
-
-    update_data = create_update_data(request.form)
-    project.update(update_data)
-
-    Entities.save(project, *project.model_tasks)
-
-    return responses.project_info(project)
 
 
 @projects.route("/<key>/patch", methods=["PATCH"])

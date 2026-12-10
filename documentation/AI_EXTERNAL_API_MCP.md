@@ -129,7 +129,9 @@ remote argument selects a server filesystem path.
   - `operation: "get_from_url"`: calls `POST /api/v1/plans/{plan_id}/uploads/from-url`
     to fetch a public HTTPS `JPEG`, `PNG`, `GIF`, or `WEBP` image (at most
     10 MiB, verified via Pillow under SSRF-hardened `PAGE_IMAGE_POLICY`),
-    stages it as an unattached Plan `File`, and returns `{file, plan, upload_inventory, context}`.
+    stages it as an unattached Plan `File` (usable for either `set_page_image`
+    with `file_usage: "page_image"` or inline `document_markdown` with
+    `file_usage: "document_image"`), and returns `{file, plan, upload_inventory, context}`.
   - `operation: "add"`: calls `POST /api/v1/plans/{plan_id}/page-image` to
     submit a standalone `set_page_image` Plan using a staged Plan `File` or an
     existing viewable workspace `File` (supports `execute` + `operation_id` when
@@ -157,10 +159,32 @@ remote argument selects a server filesystem path.
   (`description: null` clears it) without re-uploading bytes, changing location,
   requiring `file_usage`, or triggering AI processing.
 
-### Page document edits (`append_page_document`, `replace_page_document`)
+### Page document edits (`append_page_document`, `replace_page_document`, inline images)
 - Take `page` or `page_action` plus `document_markdown`. Append adds only new
   content; replace takes the full document (use only when `page_document_markdown_complete`
   is true) and preserves a pinned previous version.
+- Supports clean Markdown for Callouts (`> [!NOTE]`, `> [!TIP]`, `> [!WARNING]`),
+  collapsible Toggles (`<details><summary>...</summary>` with inner Markdown),
+  and ```` ```prompt ```` fenced code blocks.
+- **Preserving existing inline images:** Page-owned inline images project in
+  `get_entities(view="edit")` as opaque `![alt](doc-image:image_<id>)` or
+  `![alt](doc-image:image_<id> "Caption")` tokens (`page_document_markdown_complete: true`).
+  Keeping those tokens during `replace_page_document` preserves editor layout
+  (`width`, `float`, alignment) while applying updated alt text and captions (up
+  to 500 chars).
+- **Inserting new inline images (Contract v12):** In `create_page.document_markdown`,
+  `append_page_document`, or `replace_page_document`, embed a staged Plan upload
+  (`file_usage: "document_image"`, staged via `prepare_file_uploads`/`upload_files`
+  or `page_image(operation="get_from_url")`) or an existing viewable workspace
+  image `File` using `![alt](doc-image:hash:<12-character-hash>)` or
+  `![alt](doc-image:hash:<12-character-hash> "Caption")`. Non-public signed-in
+  users only; SVG, corrupt bytes, >10 MiB files, and arbitrary external image
+  URLs fail fast with HTTP `422`. Browser review renders safe same-origin
+  `/assets/...` thumbnail previews. Execution copies verified bytes into isolated
+  page-owned `image_*` storage (deleted by exact GCS generation on `ExecutionBatch`
+  discard); staged `document_image` uploads stay unattached and are cleaned up
+  when the Report is deleted. Because Contract v12 updates the shared contract
+  version and `wire_schemas.json`, deploy App Engine and Cloud Run MCP together.
 - Server-generated UTC timestamp/source headers distinguish Application, Email,
   Remote MCP, and External API intake from manual typing.
 - Execution requires a checkpointed collaborative baseline (unsaved edits pause

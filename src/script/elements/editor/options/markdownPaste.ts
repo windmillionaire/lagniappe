@@ -6,7 +6,10 @@ import { request } from "../../../shared/request.ts";
 import { generateElementId } from "../../../shared/utilities.ts";
 import { buttons } from "../../buttons.ts";
 import type { MarkdownPasteContext } from "../extensions/paste.ts";
-import type { Toolbar } from "../toolbar.ts";
+import {
+	attachEditorUIEvents,
+	type EditorUIContext,
+} from "../extensions/ui.ts";
 
 const plainTextBlocks = (sourceText: string): JSONContent[] => {
 	const normalized = sourceText.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
@@ -24,8 +27,9 @@ const plainTextBlocks = (sourceText: string): JSONContent[] => {
 	});
 };
 export class MarkdownPastePrompt {
-	declare toolbar: Toolbar;
-	declare editor: Toolbar["editor"];
+	declare toolbar: EditorUIContext;
+	declare editor: EditorUIContext["editor"];
+	declare _destroyed: boolean;
 	declare applying: boolean;
 	declare converting: boolean;
 	declare requestLifecycle: QueryLifecycle;
@@ -38,15 +42,17 @@ export class MarkdownPastePrompt {
 	declare status: HTMLParagraphElement;
 	declare convertAction: ReturnType<typeof buttons.active>;
 	declare keepButton: HTMLButtonElement;
-	declare editorElement: HTMLElement;
+	declare _detachEditorEvents: (() => void) | null;
 
-	constructor(toolbar: Toolbar) {
+	constructor(toolbar: EditorUIContext) {
 		this.toolbar = toolbar;
 		this.editor = toolbar.editor;
+		this._destroyed = false;
 		this.current = null;
 		this.requestLifecycle = new QueryLifecycle();
 		this.converting = false;
 		this.applying = false;
+		this._detachEditorEvents = null;
 		this.confirm = this.open.bind(this);
 		this.submit = this._submit.bind(this);
 		this.keydown = this._keydown.bind(this);
@@ -98,10 +104,13 @@ export class MarkdownPastePrompt {
 
 		this.target.addEventListener("submit", this.submit);
 		this.target.addEventListener("keydown", this.keydown);
-		this.editorElement = this.editor.view.dom;
-		this.editorElement.addEventListener("keydown", this.keydown);
+		this._detachEditorEvents = attachEditorUIEvents(this.editor, {
+			keydown: (_view, event) => this._keydown(event),
+		});
 		this.editor.on("transaction", this.transaction);
-		this.editor.storage.editorPaste.confirm = this.confirm;
+		if (this.editor.storage?.editorPaste) {
+			this.editor.storage.editorPaste.confirm = this.confirm;
+		}
 	}
 
 	_source() {
@@ -144,11 +153,12 @@ export class MarkdownPastePrompt {
 		void this._convert();
 	}
 
-	_keydown(event: KeyboardEvent) {
-		if (event.key !== "Escape" || !this.current) return;
+	_keydown(event: KeyboardEvent): boolean {
+		if (event.key !== "Escape" || !this.current) return false;
 		event.preventDefault();
 		event.stopPropagation();
 		this._keepAsPlainText();
+		return true;
 	}
 
 	_keepAsPlainText() {
@@ -261,7 +271,6 @@ export class MarkdownPastePrompt {
 		const rangeKey = this.current?.rangeKey;
 		this.current = null;
 		this._abortRequest();
-		this.requestLifecycle.destroy();
 		this._setStatus("");
 		this.target.dataset.active = "false";
 		if (clearRange && rangeKey && !this.editor.isDestroyed) {
@@ -270,15 +279,18 @@ export class MarkdownPastePrompt {
 	}
 
 	destroy() {
-		const storage = this.editor.storage.editorPaste;
+		if (this._destroyed) return;
+		this._destroyed = true;
+		const storage = this.editor.storage?.editorPaste;
 		if (storage?.confirm === this.confirm) storage.confirm = null;
 		this.current = null;
 		this._abortRequest();
 		this.requestLifecycle.destroy();
-		this.target.removeEventListener("submit", this.submit);
-		this.target.removeEventListener("keydown", this.keydown);
-		this.editorElement?.removeEventListener("keydown", this.keydown);
+		this.target?.removeEventListener("submit", this.submit);
+		this.target?.removeEventListener("keydown", this.keydown);
+		this._detachEditorEvents?.();
+		this._detachEditorEvents = null;
 		this.editor.off("transaction", this.transaction);
-		this.target.remove();
+		this.target?.remove();
 	}
 }

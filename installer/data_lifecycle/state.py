@@ -22,6 +22,17 @@ LIFECYCLE_STATE_SCHEMA = 1
 ARCHIVE_SQLITE_SCHEMA = 1
 
 
+@contextmanager
+def _progress(formatter, message):
+    with formatter.progress(text=message) as spinner:
+        try:
+            yield spinner
+        except BaseException:
+            spinner.fail()
+            raise
+        spinner.ok()
+
+
 def secure_directory(path: str | Path) -> Path:
     """Create an owner-only directory, failing closed when that cannot be proved."""
     path = Path(path)

@@ -99,13 +99,12 @@ export class ModelPanel {
 		this.builder.updateSchemaOrder();
 	}
 
-	updateItem() {
-		const element = this.builder.selectedElement;
+	updateItem(element = this.builder.selectedElement) {
 		if (!element) return;
 		const item = ModelElement[element.schema.type](element.schema);
 		element.item.replaceWith(item);
 		element.item = item;
-		this.selectItem();
+		if (this.builder.selectedElement === element) this.selectItem();
 	}
 
 	selectItem() {

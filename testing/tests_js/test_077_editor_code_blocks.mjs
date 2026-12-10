@@ -127,8 +127,28 @@ test("test_code_block_lazy_syntax_highlighting_language_picker_and_copy", async 
 		assert.ok(copyIcon, "setIcon must preserve .editor-code-copy-icon");
 		assert.equal(select.value, "");
 
-		// 2. Copy button copies raw code text and shows brief "Copied" state.
-		copyBtn.click();
+		// 2. Copy button preserves editor focus on mousedown, stops click bubbling, and copies raw code text.
+		const mouseDownEvent = new window.MouseEvent("mousedown", {
+			bubbles: true,
+			cancelable: true,
+		});
+		copyBtn.dispatchEvent(mouseDownEvent);
+		assert.equal(mouseDownEvent.defaultPrevented, true);
+
+		let clickBubbled = false;
+		const bubbleListener = () => {
+			clickBubbled = true;
+		};
+		host.addEventListener("click", bubbleListener);
+		const clickEvent = new window.MouseEvent("click", {
+			bubbles: true,
+			cancelable: true,
+		});
+		copyBtn.dispatchEvent(clickEvent);
+		host.removeEventListener("click", bubbleListener);
+		assert.equal(clickEvent.defaultPrevented, true);
+		assert.equal(clickBubbled, false);
+
 		await flushMicrotasks(2);
 		assert.deepEqual(copied, ["plain text only"]);
 		assert.equal(copyBtn.dataset.copied, "true");

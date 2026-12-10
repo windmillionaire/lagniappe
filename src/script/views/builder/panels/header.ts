@@ -1,5 +1,5 @@
 import { FormRenderer } from "../../../forms/renderer.ts";
-import { areEqual, captureError, request } from "../../../shared/index.ts";
+import { captureError, request } from "../../../shared/index.ts";
 import { withTransition } from "../../../shared/transitions.ts";
 import type { RequestResult } from "../../../types/api.d.ts";
 import type FormBuilder from "../builder.ts";
@@ -8,7 +8,6 @@ import type {
 	DraftAttempt,
 	DraftChangeResponse,
 	DraftPublication,
-	DraftState,
 } from "../types.ts";
 
 export class Header {
@@ -158,16 +157,6 @@ export class Header {
 
 	get persistenceState() {
 		return this.builder.captureDraft();
-	}
-
-	acknowledge(state: DraftState) {
-		const current = this.persistenceState;
-		if (current.name === state.name && areEqual(current.schema, state.schema)) {
-			this.saved();
-			return true;
-		}
-		this.unsaved();
-		return false;
 	}
 
 	closePreview() {

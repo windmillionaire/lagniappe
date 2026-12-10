@@ -372,7 +372,7 @@ def test_edits_completion_and_project_moves_keep_actual_filter_members(monkeypat
 
     monkeypatch.setattr(add.filter_cache, "discover_parents", fake_discover)
 
-    add.update_json_index(tasks)
+    add.update(*tasks)
 
     assert queue_changes.call_count == 1
     assert queue_changes.call_args.args[1:] == (

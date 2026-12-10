@@ -1,4 +1,5 @@
 {% import 'controls.html' as controls %}
+{% import 'menus.html' as menus %}
 
 {% macro create_model_task(project) %}
   <form lp-create
@@ -82,12 +83,18 @@
          data-toggle="true"
          class="{{ styles.list.itemHeader }}">
       <div data-role="header" class="{{ styles.layout.nav.header }}">
-        <span data-role="title">{{ t.name }}</span>
+        <span data-menu-anchor class="{{ styles.entity.name.anchor }}">
+          {#- Prevent indentation from becoming leading inline title space. -#}
+          <span data-role="title">{{- t.name -}}</span>{%- call menus.title("Model task actions", "ml-1") -%}
+            {{ menus.download_link("Export tasks CSV", url_for('projects.export_csv', key=project_key, model=task_key)) }}
+            {% if t.allowed(Action.DELETE) %}{{ menus.delete() }}{% endif %}
+          {% endcall -%}
+        </span>
         {{ card_controls(t) }}
       </div>
-      <nav data-nav="{{ t.hash }}" class="flex shrink-0 items-center gap-1">
-        {% if t.allowed(Action.EDIT) %}
-          {% for direction in ['down', 'up'] %}
+      <nav data-nav="{{ t.hash }}" class="flex shrink-0 items-center gap-1 empty:hidden">
+        {%- if t.allowed(Action.EDIT) -%}
+          {%- for direction in ['down', 'up'] -%}
             <button type="button" data-role="move-model" data-direction="{{ direction }}"
                     data-kind="project"
                     aria-label="Move {{ t.name }} {{ direction }}"
@@ -95,9 +102,8 @@
                     class="{{ styles.builder.settings.toggle.container }} disabled:opacity-50">
               {{ render_icon(direction, styles.builder.settings.toggle.icon) }}
             </button>
-          {% endfor %}
-        {% endif %}
-        {% if t.allowed(Action.DELETE) %}{{ controls.delete() }}{% endif %}
+          {%- endfor -%}
+        {%- endif -%}
       </nav>
     </div>
     <form lp-update

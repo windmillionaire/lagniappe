@@ -91,14 +91,18 @@ def test_mixed_batch_fences_each_domain_and_all_destination_categories(backend):
     page = SimpleNamespace(kind="page", hash="page")
     task = SimpleNamespace(kind="task", hash="task")
     user = SimpleNamespace(kind="user", hash="page")
-    filters.record_changes([page, task, user], {"page": {"primary", "additional"}, "task": {"project"}})
     pipe = backend.pipeline.return_value.__enter__.return_value
+    queued = filters.queue_changes(
+        pipe,
+        [page, task, user],
+        {"page": {"primary", "additional"}, "task": {"project"}},
+    )
+    assert queued == 4
     events = {call.args[0]: json.loads(call.args[1])[1] for call in pipe.lpush.call_args_list}
     assert events == {
         filters.Keys.PROJECT_FILTER_CHANGES.value: ["project", "task"],
         filters.Keys.CATEGORY_FILTER_CHANGES.value: ["additional", "page", "primary"],
     }
-    pipe.execute.assert_called_once()
 
 
 def test_modified_only_user_and_page_with_the_same_hash_refresh_the_page(backend, monkeypatch):

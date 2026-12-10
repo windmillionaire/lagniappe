@@ -4,7 +4,7 @@ import type {
 	DeferredOperationStatus,
 	RequestResult,
 } from "../../types/api.d.ts";
-import type { Toolbar } from "./toolbar.ts";
+import type { EditorUIContext } from "./extensions/ui.ts";
 
 export const AI_STATUS_AUTO_HIDE_MS = 2500;
 
@@ -55,7 +55,10 @@ function inferKind(
 	return fallback;
 }
 
-function defaultResultUrl(toolbar: Toolbar, jobKey: string): string | null {
+function defaultResultUrl(
+	toolbar: EditorUIContext,
+	jobKey: string,
+): string | null {
 	const endpoint =
 		toolbar.endpoints?.generateText || toolbar.endpoints?.addImage;
 	if (!endpoint) return null;
@@ -65,7 +68,7 @@ function defaultResultUrl(toolbar: Toolbar, jobKey: string): string | null {
 }
 
 export class DocumentAIStatus {
-	declare toolbar: Toolbar;
+	declare toolbar: EditorUIContext;
 	declare element: HTMLDivElement;
 	declare _unsubscribe: (() => void) | null;
 	declare _tickTimer: ReturnType<typeof setInterval> | null;
@@ -79,7 +82,7 @@ export class DocumentAIStatus {
 	declare _cancelling: boolean;
 	declare _destroyed: boolean;
 
-	constructor(toolbar: Toolbar) {
+	constructor(toolbar: EditorUIContext) {
 		this.toolbar = toolbar;
 		this._unsubscribe = null;
 		this._tickTimer = null;
@@ -278,7 +281,7 @@ export class DocumentAIStatus {
 				} else {
 					void polling?.trigger(`document:${syncId}`, { fresh: true });
 				}
-				void this.toolbar.toggles.documentHistory?.refresh?.();
+				void this.toolbar.toggles?.documentHistory?.refresh?.();
 			} else {
 				await this._applyDraftResult(status.key);
 			}
@@ -497,6 +500,7 @@ export class DocumentAIStatus {
 	}
 
 	destroy() {
+		if (this._destroyed) return;
 		this._destroyed = true;
 		this._stopPolling();
 		this._clearHideTimer();

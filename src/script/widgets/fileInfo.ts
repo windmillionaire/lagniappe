@@ -58,22 +58,22 @@ export class FileInfo extends FormWidget {
 		this._refreshExtractOnReconcile = false;
 	}
 
-	get html() {
+	buildHtml(mount: MountedFormState = this._ensureMount()) {
 		const status = document.createElement("div");
 		status.className = "flex flex-col gap-2";
 		status.append(
 			...[
-				this._taskStatus(this._taskSettings.extract),
-				this._taskStatus(this._taskSettings.summarize),
+				this._taskStatus(this._taskSettings.extract, mount),
+				this._taskStatus(this._taskSettings.summarize, mount),
 			].filter((element) => element !== null),
 		);
 		return [
-			this.filenameElement,
-			this.nameElement,
-			this.mimetypeElement,
+			this._buildFilenameElement(mount),
+			this._buildNameElement(mount),
+			this._buildMimetypeElement(mount),
 			status,
-			this.descriptionElement,
-			this.pagesElement,
+			this._buildDescriptionElement(mount),
+			this._buildPagesElement(mount),
 		];
 	}
 
@@ -81,33 +81,33 @@ export class FileInfo extends FormWidget {
 		await super.init();
 	}
 
-	get nameElement() {
+	_buildNameElement(mount: MountedFormState) {
 		return new InputElement(
-			{ kind: "file", readonly: this.readonly },
+			{ kind: "file", readonly: this._isMountReadonly(mount) },
 			{
 				input: "text",
 				id: "name",
 				title: "Display Name",
 				placeholder: "name this file...",
 			},
-			this.target.dataset.name || "",
+			mount.target.dataset.name || "",
 		).elt;
 	}
 
-	get descriptionElement() {
+	_buildDescriptionElement(mount: MountedFormState) {
 		return new TextareaElement(
-			{ kind: "file", readonly: this.readonly },
+			{ kind: "file", readonly: this._isMountReadonly(mount) },
 			{
 				input: "textarea",
 				id: "description",
 				title: "Description",
 				placeholder: "describe this file...",
 			},
-			this.target.dataset.description || "",
+			mount.target.dataset.description || "",
 		).elt;
 	}
 
-	get filenameElement() {
+	_buildFilenameElement(mount: MountedFormState) {
 		const wrapper = document.createElement("div");
 		wrapper.className = "flex flex-col gap-1";
 
@@ -118,13 +118,13 @@ export class FileInfo extends FormWidget {
 		const value = wrapper.appendChild(document.createElement("p"));
 		value.className =
 			"min-h-10 flex items-center rounded-md border border-base-light/35 bg-surface/80 px-3 py-2 sm:text-sm text-base-dark break-all";
-		value.textContent = this.target.dataset.filename ?? "";
+		value.textContent = mount.target.dataset.filename ?? "";
 
 		return wrapper;
 	}
 
-	get mimetypeElement() {
-		const mimetype = this.target.dataset.mimetype;
+	_buildMimetypeElement(mount: MountedFormState) {
+		const mimetype = mount.target.dataset.mimetype;
 		if (!mimetype) return null;
 
 		const wrapper = document.createElement("div");
@@ -137,14 +137,14 @@ export class FileInfo extends FormWidget {
 		const value = wrapper.appendChild(document.createElement("p"));
 		value.className =
 			"min-h-10 flex items-center rounded-md border border-base-light/35 bg-surface/80 px-3 py-2 sm:text-sm text-base-dark break-all";
-		const encoding = this.target.dataset.encoding;
+		const encoding = mount.target.dataset.encoding;
 		value.textContent = encoding ? `${mimetype} (${encoding})` : mimetype;
 
 		return wrapper;
 	}
 
-	get pagesElement() {
-		return this._facetElement('[data-role="owner"]');
+	_buildPagesElement(mount: MountedFormState) {
+		return this._facetElement(mount, '[data-role="owner"]');
 	}
 
 	extractRemoteFields(target: HTMLElement): Record<string, string[]> {
@@ -165,19 +165,21 @@ export class FileInfo extends FormWidget {
 		return fields;
 	}
 
-	_facetElement(selector: string) {
-		const target = this.target.querySelector<HTMLElement>(selector);
+	_facetElement(mount: MountedFormState, selector: string) {
+		const target = mount.target.querySelector<HTMLElement>(selector);
 		if (!target) return null;
 
 		const control = SectionToggle.facet(this, target);
 		control.init();
-		this.destroyables.push(control);
+		mount.destroyables.push(control);
 		return control.elt;
 	}
 
-	_taskStatus(taskSettings: FileTaskSettings) {
+	_taskStatus(taskSettings: FileTaskSettings, mount?: MountedFormState) {
+		const target = mount?.target ?? this.target;
+		const readonly = mount ? this._isMountReadonly(mount) : this.readonly;
 		let currentOptions = this.options;
-		const datasetOptions = this.target?.dataset?.options;
+		const datasetOptions = target?.dataset?.options;
 		if (datasetOptions) {
 			try {
 				currentOptions = JSON.parse(datasetOptions) as FileTaskOptions;
@@ -198,11 +200,11 @@ export class FileInfo extends FormWidget {
 		status.dataset.role = taskSettings.role;
 
 		if (!taskOptions?.enabled) {
-			if (this.readonly) return null;
+			if (readonly) return null;
 			if (
 				taskSettings.role === "extract" &&
-				(this.target.dataset.extractable === "false" ||
-					this.target.dataset.hasText === "true")
+				(target.dataset.extractable === "false" ||
+					target.dataset.hasText === "true")
 			) {
 				return null;
 			}

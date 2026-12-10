@@ -842,7 +842,6 @@ async function handleCacheable(event: FetchEvent, pathname: string) {
 					cachedResponse,
 				);
 			}
-			let invalidationResult = { invalidated: false };
 			let uncacheableResponse = await handleUncacheableResponse(
 				event,
 				cache,
@@ -850,55 +849,41 @@ async function handleCacheable(event: FetchEvent, pathname: string) {
 				response,
 				{ awaitDiscard: response.status === 304 },
 			);
+			if (uncacheableResponse) {
+				cachedResponse = null;
+			}
 
 			if (response.status === 304) {
-				let shouldFetchFresh = false;
-				if (uncacheableResponse) {
-					shouldFetchFresh = true;
-				} else if (responseInvalidatesCache(response)) {
-					invalidationResult = (await checkForCacheInvalidation(response)) || {
-						invalidated: true,
-					};
-					cachedResponse = null;
-					shouldFetchFresh = true;
-				} else if (cachedResponse) {
+				if (!uncacheableResponse && cachedResponse) {
 					return markResponseNotUpdated(cachedResponse);
 				}
-				if (!shouldFetchFresh) {
+				if (!uncacheableResponse) {
 					console.warn("304 but no cached response, fetching fresh:", url);
-					shouldFetchFresh = true;
 				}
-				if (shouldFetchFresh) {
-					response = await fetch(networkRequest(request, { cache: "reload" }));
-					if (isUpstreamUnavailableResponse(response)) {
-						return handleUpstreamUnavailable(
-							event,
-							request,
-							response,
-							cachedResponse,
-						);
-					}
-					uncacheableResponse = await handleUncacheableResponse(
+				response = await fetch(networkRequest(request, { cache: "reload" }));
+				if (isUpstreamUnavailableResponse(response)) {
+					return handleUpstreamUnavailable(
 						event,
-						cache,
 						request,
 						response,
-						{ awaitDiscard: response.status === 304 },
+						cachedResponse,
 					);
 				}
-			} else if (!uncacheableResponse && responseInvalidatesCache(response)) {
-				invalidationResult = (await checkForCacheInvalidation(response)) || {
-					invalidated: true,
-				};
-				cachedResponse = null;
+				uncacheableResponse = await handleUncacheableResponse(
+					event,
+					cache,
+					request,
+					response,
+					{ awaitDiscard: response.status === 304 },
+				);
+				if (uncacheableResponse) {
+					cachedResponse = null;
+				}
 			}
 
 			if (response.ok) {
 				if (uncacheableResponse) return response;
-				if (
-					invalidationResult.invalidated ||
-					requestCacheGeneration !== _cacheGeneration
-				) {
+				if (requestCacheGeneration !== _cacheGeneration) {
 					return response;
 				}
 
@@ -913,7 +898,6 @@ async function handleCacheable(event: FetchEvent, pathname: string) {
 						clearSiblingCacheEntries(newETag, storedETag, url, pathname),
 					);
 				}
-				event.waitUntil(checkForCacheInvalidation(response));
 			} else if (
 				cachedResponse &&
 				(response.status === 401 ||
@@ -930,13 +914,9 @@ async function handleCacheable(event: FetchEvent, pathname: string) {
 		}
 	})();
 
-	if (cachedResponse) {
-		const result = await networkPromise;
-		return result || cachedResponse;
-	}
-
 	const result = await networkPromise;
 	if (result) return result;
+	if (cachedResponse) return cachedResponse;
 
 	return unavailableResponse(request);
 }

@@ -4,6 +4,7 @@ import { createIcon, setIcon } from "../shared/icons.ts";
 import { request } from "../shared/request.ts";
 import { withTransition } from "../shared/transitions.ts";
 import type { DeferredOperationStatus } from "../types/api.d.ts";
+import { startInlineRename } from "../widgets/inlineRename.ts";
 import type { SubcomponentEvent } from "./base/component.ts";
 import Entity from "./base/entity.ts";
 import type { ViewRoot } from "./base/shell.ts";
@@ -246,55 +247,16 @@ export default class Report extends Entity {
 
 	startRename() {
 		if (this.elt.dataset.canRename !== "true") return;
-		const anchor = this.elt.querySelector<HTMLElement>(
-			"[data-nav='view'] [data-menu-anchor]",
-		);
-		const titleSpan = anchor?.querySelector<HTMLElement>("[data-role='title']");
-		if (!anchor || !titleSpan) return;
-		if (anchor.querySelector("[data-role='rename-form']")) return;
-
-		const originalName = titleSpan.textContent?.trim() || "";
-		const menuWrap = anchor.querySelector<HTMLElement>("[lp-menu='title']");
-		titleSpan.hidden = true;
-		if (menuWrap) menuWrap.hidden = true;
-
-		const form = document.createElement("form");
-		form.dataset.role = "rename-form";
-		form.className = STYLES.page.rename.form;
-
-		const input = document.createElement("input");
-		input.type = "text";
-		input.name = "name";
-		input.autocomplete = "off";
-		input.setAttribute("data-1p-ignore", "");
-		input.maxLength = 120;
-		input.value = originalName;
-		input.setAttribute("aria-label", "Plan name");
-		input.className = STYLES.page.rename.input;
-		form.appendChild(input);
-
-		anchor.appendChild(form);
-		input.focus({ preventScroll: true });
-		input.select();
-
-		let finished = false;
-		const restore = () => {
-			form.remove();
-			titleSpan.hidden = false;
-			if (menuWrap) menuWrap.hidden = false;
-		};
-
-		const commit = async () => {
-			if (finished) return;
-			finished = true;
-			const nextName = input.value.replace(/\s+/g, " ").trim();
-			const route = this.elt.dataset.renameRoute;
-			if (!nextName || nextName === originalName || !route) {
-				restore();
-				return;
-			}
-			input.disabled = true;
-			try {
+		startInlineRename({
+			anchor: this.elt.querySelector<HTMLElement>(
+				"[data-nav='view'] [data-menu-anchor]",
+			),
+			ariaLabel: "Plan name",
+			maxLength: 120,
+			normalize: (value) => value.replace(/\s+/g, " ").trim(),
+			onSave: async (nextName, { titleSpan }) => {
+				const route = this.elt.dataset.renameRoute;
+				if (!route) return;
 				const response = await request.post<{
 					name?: string;
 					fingerprint?: string;
@@ -313,24 +275,7 @@ export default class Report extends Entity {
 						window.location.reload();
 					}
 				}
-			} finally {
-				restore();
-			}
-		};
-
-		form.addEventListener("submit", (event) => {
-			event.preventDefault();
-			void commit();
-		});
-		input.addEventListener("blur", () => {
-			void commit();
-		});
-		input.addEventListener("keydown", (event) => {
-			if (event.key === "Escape") {
-				event.preventDefault();
-				finished = true;
-				restore();
-			}
+			},
 		});
 	}
 
@@ -356,27 +301,42 @@ export default class Report extends Entity {
 		if (!existing) container.prepend(banner);
 	}
 
-	async _runReport(event: SubmitEvent) {
+	async _submitReportAction(
+		event: SubmitEvent,
+		{
+			busyKey,
+			formWidget,
+			fallbackError,
+			statusValue,
+			statusMessage,
+			reloadOnError = false,
+		}: {
+			busyKey: "_runningReport" | "_revisingReport";
+			formWidget?: FormController;
+			fallbackError: string;
+			statusValue: "running" | "revising";
+			statusMessage: string;
+			reloadOnError?: boolean;
+		},
+	) {
 		event.preventDefault();
 		event.stopPropagation();
-		if (this._runningReport) return;
+		if (this[busyKey]) return;
 
 		const form = event.currentTarget as HTMLFormElement | null;
 		if (!form) return;
-		this._runningReport = true;
+		this[busyKey] = true;
 		const data = new FormData(form);
 		data.append("operation-id", this.operationId());
-		this.RunReportForm?.submitting();
+		formWidget?.submitting();
 
 		const response = await request.post<ReportExecution>(form.action, data);
-		this._runningReport = false;
+		this[busyKey] = false;
 		if (!response?.ok) {
-			this.RunReportForm?.showError(
-				response?.error || "This report could not be run.",
-			);
-			if (response?.reload) {
-				if (this.RunReportForm?.submitButton) {
-					this.RunReportForm.submitButton.disabled = true;
+			formWidget?.showError(response?.error || fallbackError);
+			if (reloadOnError && response?.reload) {
+				if (formWidget?.submitButton) {
+					formWidget.submitButton.disabled = true;
 				}
 				window.setTimeout(() => window.location.reload(), 1000);
 			}
@@ -387,13 +347,10 @@ export default class Report extends Entity {
 			const notifications = await this.ensureNotifications();
 			notifications?.upsertNotification?.(response.notification);
 		}
-		this.RunReportForm?.success();
+		formWidget?.success();
 		if (response.deferred) {
 			const operationsPromise = this.ensureDeferredOperations();
-			await this._showDeferredReportStatus(
-				"running",
-				"Saving report changes...",
-			);
+			await this._showDeferredReportStatus(statusValue, statusMessage);
 			const operations = await operationsPromise;
 			if (response.operation)
 				operations?.track(response.operation, { node: this.elt });
@@ -402,41 +359,25 @@ export default class Report extends Entity {
 		window.setTimeout(() => window.location.reload(), 250);
 	}
 
-	async _reviseReport(event: SubmitEvent) {
-		event.preventDefault();
-		event.stopPropagation();
-		if (this._revisingReport) return;
+	_runReport(event: SubmitEvent) {
+		return this._submitReportAction(event, {
+			busyKey: "_runningReport",
+			formWidget: this.RunReportForm,
+			fallbackError: "This report could not be run.",
+			statusValue: "running",
+			statusMessage: "Saving report changes...",
+			reloadOnError: true,
+		});
+	}
 
-		const form = event.currentTarget as HTMLFormElement | null;
-		if (!form) return;
-		this._revisingReport = true;
-		const data = new FormData(form);
-		data.append("operation-id", this.operationId());
-		this.ReviseReportForm?.submitting();
-
-		const response = await request.post<ReportExecution>(form.action, data);
-		this._revisingReport = false;
-		if (!response?.ok) {
-			this.ReviseReportForm?.showError(
-				response?.error || "This report could not be revised.",
-			);
-			return;
-		}
-
-		if (response.notification) {
-			const notifications = await this.ensureNotifications();
-			notifications?.upsertNotification?.(response.notification);
-		}
-		this.ReviseReportForm?.success();
-		if (response.deferred) {
-			const operationsPromise = this.ensureDeferredOperations();
-			await this._showDeferredReportStatus("revising", "Revising report...");
-			const operations = await operationsPromise;
-			if (response.operation)
-				operations?.track(response.operation, { node: this.elt });
-			return;
-		}
-		window.setTimeout(() => window.location.reload(), 250);
+	_reviseReport(event: SubmitEvent) {
+		return this._submitReportAction(event, {
+			busyKey: "_revisingReport",
+			formWidget: this.ReviseReportForm,
+			fallbackError: "This report could not be revised.",
+			statusValue: "revising",
+			statusMessage: "Revising report...",
+		});
 	}
 
 	async _showDeferredReportStatus(

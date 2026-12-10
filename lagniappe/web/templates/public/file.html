@@ -1,176 +1,93 @@
-{% from 'public/nav.html' import public_nav with context %}
-{% set file_asset = file.properties.file.value %}
-<!DOCTYPE html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="color-scheme" content="light dark">
-    <meta name="theme-color" content="#000000">
-    <meta name="description" content="{{ metadata.description }}">
-    <meta name="robots" content="{{ metadata.robots }}">
-    <link rel="canonical" href="{{ metadata.canonical_url }}">
-    {% if feed_url %}
-      <link rel="alternate"
-            type="application/atom+xml"
-            title="{{ CONFIG.APP_NAME }}"
-            href="{{ feed_url }}">
-    {% endif %}
-    <meta property="og:title" content="{{ metadata.title }}">
-    <meta property="og:type" content="article">
-    <meta property="og:url" content="{{ metadata.canonical_url }}">
-    <meta property="og:site_name" content="{{ metadata.site_name }}">
-    <meta property="og:description" content="{{ metadata.description }}">
-    <meta property="og:image" content="{{ metadata.image }}">
-    <meta property="og:image:alt" content="{{ metadata.image_alt }}">
-    <meta property="og:image:type" content="{{ metadata.image_type }}">
-    {% if metadata.image_width %}<meta property="og:image:width" content="{{ metadata.image_width }}">{% endif %}
-    {% if metadata.image_height %}<meta property="og:image:height" content="{{ metadata.image_height }}">{% endif %}
-    <meta name="twitter:card" content="{{ metadata.twitter_card }}">
-    <meta name="twitter:title" content="{{ metadata.title }}">
-    <meta name="twitter:description" content="{{ metadata.description }}">
-    <meta name="twitter:image" content="{{ metadata.image }}">
-    <meta name="twitter:image:alt" content="{{ metadata.image_alt }}">
-    <meta name="mode" content="public">
-    <meta name="analytics" content="{{ CONFIG.ANALYTICS|yesno }}">
-    <meta name="analytics-action" content="public_view">
-    <meta name="analytics-public-id" content="{{ file.public_id }}">
-    <meta name="analytics-title" content="{{ metadata.title }}">
-    {% if file.mimetype == 'application/pdf' %}
-      <meta name="pdf-worker-src"
-            content="/pdf.worker.min.mjs?v={{ CONFIG.BUILD_ID }}">
-      <meta name="pdf-wasm-url" content="/pdfjs/wasm/">
-      <link rel="modulepreload"
-            href="/pdf.worker.min.mjs?v={{ CONFIG.BUILD_ID }}">
-    {% endif %}
-    <link rel="apple-touch-icon"
-          sizes="180x180"
-          href="/images/apple-touch-icon.png?v={{ CONFIG.BUILD_ID }}">
-    <link rel="icon"
-          type="image/png"
-          sizes="32x32"
-          href="/images/favicon-32x32.png?v={{ CONFIG.BUILD_ID }}">
-    <link rel="icon"
-          type="image/png"
-          sizes="16x16"
-          href="/images/favicon-16x16.png?v={{ CONFIG.BUILD_ID }}">
-    <link rel="preload"
-          href="{{ fonts['source-sans-latin'] }}"
-          as="font"
-          type="font/woff2"
-          crossorigin>
-    <link rel="preload"
-          href="{{ fonts['material-symbols-rounded'] }}"
-          as="font"
-          type="font/woff2"
-          crossorigin>
-    <link rel="stylesheet" href="/style.css?v={{ CONFIG.BUILD_ID }}">
-    <script type="module" src="/script.js?v={{ CONFIG.BUILD_ID }}"></script>
-    <script type="module" src="/chunks/views/public.js?v={{ CONFIG.BUILD_ID }}"></script>
-    <title>{{ metadata.title }}</title>
-  </head>
-  <body class="{{ styles.layout.body }}{% if not file.is_artifact %} flex min-h-dvh flex-col{% endif %}">
-    <input id="token" type="hidden" value="{{ csrf_token() }}" />
-    {{ public_nav({"title": metadata.title, "description": metadata.description, "url": metadata.canonical_url, "kind": "file"}, download_url=download_url, max_width="max-w-7xl" if file.is_artifact else "max-w-5xl") }}
-    {% if file.is_artifact %}
-      <main id="main" class="min-h-full pt-16 text-base-dark">
-        <iframe src="{{ content_url }}"
-                sandbox="allow-scripts allow-forms allow-downloads"
-                referrerpolicy="no-referrer"
-                title="{{ metadata.title }}"
-                class="block h-[calc(100dvh-4rem)] w-full border-0 bg-white [color-scheme:light]"></iframe>
-      </main>
-    {% else %}
-      <main id="main"
-            class="flex-1 pt-16 pb-12 text-base-dark px-0 sm:px-6 lg:px-8">
-        <div class="mx-auto max-w-5xl sm:py-6">
-          <header class="px-4 py-4 sm:px-0 sm:pt-0 sm:pb-4">
-            <h1 class="text-xl font-semibold text-base-dark">{{ metadata.title }}</h1>
-            {% if file.public_settings.description or file.summary %}
-              <p class="mt-1 text-sm text-base-medium whitespace-pre-wrap">{{ file.public_settings.description or file.summary }}</p>
-            {% endif %}
-          </header>
-          {% if file.mimetype == 'application/pdf' %}
-            <div id="preview"
-                 data-kind="file"
-                 class="overflow-hidden border-y border-base-light/50 bg-surface sm:rounded-lg sm:border sm:shadow-sm">
-              <div data-widget="PDFPreview"
-                   data-visible="true"
-                   data-url="{{ content_url }}"
-                   data-size="{{ file_asset.size if file_asset and file_asset.size is not none else '' }}"
-                   data-filename="{{ file.filename }}"
-                   class="relative flex h-[78vh] max-h-[calc(100dvh-10rem)] min-h-96 flex-col overflow-hidden bg-base-light/20">
-                <div data-role="pdf-status"
-                     data-visible="false"
-                     class="absolute inset-0 z-10 flex items-center justify-center bg-base-light/20 p-6"></div>
-                <div data-role="pdf-pages"
-                     data-visible="false"
-                     class="relative min-h-0 flex-1 overflow-y-auto bg-base-light/20 px-4 py-6 sm:px-6"></div>
-                <div data-role="pdf-fallback" data-visible="false" class="p-4">
-                  <a href="{{ content_url }}"
-                     data-kind="file"
-                     class="inline-flex items-center gap-2 rounded-md border border-kind-light bg-surface px-3 py-2 text-sm font-semibold text-kind-default shadow-sm hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default">
-                    {{ render_icon("file") }}
-                    Open PDF
-                  </a>
-                </div>
+{% extends 'public/base.html' %}
+{% from 'public/nav.html' import public_footer, public_nav with context %}
+
+{% block head_extra %}
+  <meta name="analytics" content="{{ CONFIG.ANALYTICS|yesno }}">
+  <meta name="analytics-action" content="public_view">
+  <meta name="analytics-public-id" content="{{ file.public_id }}">
+  <meta name="analytics-title" content="{{ metadata.title }}">
+  {% if file.mimetype == 'application/pdf' %}
+    <meta name="pdf-worker-src"
+          content="/pdf.worker.min.mjs?v={{ CONFIG.BUILD_ID }}">
+    <meta name="pdf-wasm-url" content="/pdfjs/wasm/">
+    <link rel="modulepreload"
+          href="/pdf.worker.min.mjs?v={{ CONFIG.BUILD_ID }}">
+  {% endif %}
+{% endblock head_extra %}
+
+{% block body_class %}{% if not file.is_artifact %} flex min-h-dvh flex-col{% endif %}{% endblock body_class %}
+
+{% block body %}
+  {% set file_asset = file.properties.file.value %}
+  <input id="token" type="hidden" value="{{ csrf_token() }}" />
+  {{ public_nav({"title": metadata.title, "description": metadata.description, "url": metadata.canonical_url, "kind": "file"}, download_url=download_url, max_width="max-w-7xl" if file.is_artifact else "max-w-5xl") }}
+  {% if file.is_artifact %}
+    <main id="main" class="min-h-full pt-16 text-base-dark">
+      <iframe src="{{ content_url }}"
+              sandbox="allow-scripts allow-forms allow-downloads"
+              referrerpolicy="no-referrer"
+              title="{{ metadata.title }}"
+              class="block h-[calc(100dvh-4rem)] w-full border-0 bg-white [color-scheme:light]"></iframe>
+    </main>
+  {% else %}
+    <main id="main"
+          class="flex-1 pt-16 pb-12 text-base-dark px-0 sm:px-6 lg:px-8">
+      <div class="mx-auto max-w-5xl sm:py-6">
+        <header class="px-4 py-4 sm:px-0 sm:pt-0 sm:pb-4">
+          <h1 class="text-xl font-semibold text-base-dark">{{ metadata.title }}</h1>
+          {% if file.public_settings.description or file.summary %}
+            <p class="mt-1 text-sm text-base-medium whitespace-pre-wrap">{{ file.public_settings.description or file.summary }}</p>
+          {% endif %}
+        </header>
+        {% if file.mimetype == 'application/pdf' %}
+          <div id="preview"
+               data-kind="file"
+               class="overflow-hidden border-y border-base-light/50 bg-surface sm:rounded-lg sm:border sm:shadow-sm">
+            <div data-widget="PDFPreview"
+                 data-visible="true"
+                 data-url="{{ content_url }}"
+                 data-size="{{ file_asset.size if file_asset and file_asset.size is not none else '' }}"
+                 data-filename="{{ file.filename }}"
+                 class="relative flex h-[78vh] max-h-[calc(100dvh-10rem)] min-h-96 flex-col overflow-hidden bg-base-light/20">
+              <div data-role="pdf-status"
+                   data-visible="false"
+                   class="absolute inset-0 z-10 flex items-center justify-center bg-base-light/20 p-6"></div>
+              <div data-role="pdf-pages"
+                   data-visible="false"
+                   class="relative min-h-0 flex-1 overflow-y-auto bg-base-light/20 px-4 py-6 sm:px-6"></div>
+              <div data-role="pdf-fallback" data-visible="false" class="p-4">
+                <a href="{{ content_url }}"
+                   data-kind="file"
+                   class="inline-flex items-center gap-2 rounded-md border border-kind-light bg-surface px-3 py-2 text-sm font-semibold text-kind-default shadow-sm hover:text-kind-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kind-default">
+                  {{ render_icon("file") }}
+                  Open PDF
+                </a>
               </div>
             </div>
-          {% else %}
-            <div class="border-y border-base-light/50 bg-surface p-4 sm:rounded-lg sm:border sm:p-6 sm:shadow-sm">
-              {% if file.mimetype.startswith('video/') %}
-                <video src="{{ content_url }}"
-                       type="{{ file.mimetype }}"
-                       controls
-                       preload="metadata"
-                       class="mx-auto max-h-[78vh] w-full rounded-md"></video>
-              {% elif file.mimetype.startswith('audio/') %}
-                <audio src="{{ content_url }}"
-                       type="{{ file.mimetype }}"
-                       controls
-                       preload="metadata"
-                       class="w-full rounded-md"></audio>
-              {% else %}
-                <img src="{{ content_url }}"
-                     alt="{{ metadata.title }}"
-                     class="mx-auto max-h-[78vh] max-w-full rounded-md">
-              {% endif %}
-            </div>
-          {% endif %}
-        </div>
-      </main>
-      {% set has_footer = directory_url or footer_links or feed_url %}
-      {% if has_footer %}
-        <footer data-role="public-footer"
-                class="px-4 pb-10 text-sm text-base-medium sm:px-6 lg:px-8">
-          <div class="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-base-light/50 pt-6">
-            {% if directory_url %}
-              <a href="{{ directory_url }}"
-                 data-kind="file"
-                 class="inline-flex min-h-9 items-center gap-1.5 font-medium text-base-medium hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-file-default">
-                <span aria-hidden="true">&larr;</span>
-                <span>More from {{ CONFIG.APP_NAME }}</span>
-              </a>
-            {% endif %}
-            {% if footer_links or feed_url %}
-              <nav aria-label="Site links"
-                   data-role="public-footer-links"
-                   class="flex flex-wrap items-center gap-x-4 gap-y-1">
-                {% for link in footer_links %}
-                  <a href="{{ link.url }}"
-                     {% if link.external %}target="_blank" rel="noopener noreferrer"{% endif %}
-                     class="inline-flex min-h-9 items-center font-medium text-base-medium hover:text-base-dark hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-file-default">{{ link.label }}</a>
-                {% endfor %}
-                {% if feed_url %}
-                  <a href="{{ feed_url }}"
-                     data-role="public-feed-link"
-                     class="inline-flex min-h-9 items-center font-medium text-base-medium hover:text-base-dark hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-file-default">RSS</a>
-                {% endif %}
-              </nav>
+          </div>
+        {% else %}
+          <div class="border-y border-base-light/50 bg-surface p-4 sm:rounded-lg sm:border sm:p-6 sm:shadow-sm">
+            {% if file.mimetype.startswith('video/') %}
+              <video src="{{ content_url }}"
+                     type="{{ file.mimetype }}"
+                     controls
+                     preload="metadata"
+                     class="mx-auto max-h-[78vh] w-full rounded-md"></video>
+            {% elif file.mimetype.startswith('audio/') %}
+              <audio src="{{ content_url }}"
+                     type="{{ file.mimetype }}"
+                     controls
+                     preload="metadata"
+                     class="w-full rounded-md"></audio>
+            {% else %}
+              <img src="{{ content_url }}"
+                   alt="{{ metadata.title }}"
+                   class="mx-auto max-h-[78vh] max-w-full rounded-md">
             {% endif %}
           </div>
-        </footer>
-      {% endif %}
-    {% endif %}
-  </body>
-</html>
+        {% endif %}
+      </div>
+    </main>
+    {{ public_footer(kind="file") }}
+  {% endif %}
+{% endblock body %}

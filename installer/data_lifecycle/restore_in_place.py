@@ -8,7 +8,6 @@ from collections.abc import Callable
 from runner import presentation as ui
 from runner.presentation import output as print
 
-from contextlib import contextmanager
 from datetime import datetime, timedelta, UTC
 import hashlib
 import json
@@ -42,21 +41,10 @@ from .restore_support import (
     normalize_restored_database,
     validate_restored_database,
 )
-from .state import LifecycleCheckpoint
+from .state import LifecycleCheckpoint, _progress
 
 
 DEFAULT_DATABASE = "(default)"
-
-
-@contextmanager
-def _progress(formatter, message):
-    with formatter.progress(text=message) as spinner:
-        try:
-            yield spinner
-        except BaseException:
-            spinner.fail()
-            raise
-        spinner.ok()
 
 
 def _load_catalog(context, uri):

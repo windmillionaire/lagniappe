@@ -399,39 +399,43 @@ def validate_catalog(
     return tuple(catalog)
 
 
-def _audit_error_view(definition, message):
+def _migration_view(
+    definition,
+    *,
+    state,
+    source=None,
+    completed_at=None,
+    completed_version=None,
+    completed_build_id=None,
+    attempts=None,
+    latest_attempt=None,
+    audit_error=None,
+    **extra,
+):
     return {
         "id": definition.id,
         "sequence": definition.sequence,
         "introduced_in": definition.introduced_in,
         "label": definition.label,
-        "state": "audit-error",
-        "source": None,
-        "completed_at": None,
-        "completed_version": None,
-        "completed_build_id": None,
-        "attempts": [],
-        "latest_attempt": None,
-        "audit_error": message,
+        "state": state,
+        "source": source,
+        "completed_at": completed_at,
+        "completed_version": completed_version,
+        "completed_build_id": completed_build_id,
+        "attempts": [] if attempts is None else attempts,
+        "latest_attempt": latest_attempt,
+        "audit_error": audit_error,
+        **extra,
     }
+
+
+def _audit_error_view(definition, message):
+    return _migration_view(definition, state="audit-error", audit_error=message)
 
 
 def _record_view(definition, record):
     if not record:
-        return {
-            "id": definition.id,
-            "sequence": definition.sequence,
-            "introduced_in": definition.introduced_in,
-            "label": definition.label,
-            "state": "pending",
-            "source": None,
-            "completed_at": None,
-            "completed_version": None,
-            "completed_build_id": None,
-            "attempts": [],
-            "latest_attempt": None,
-            "audit_error": None,
-        }
+        return _migration_view(definition, state="pending")
     expected = {
         "ledger_schema": LEDGER_SCHEMA_VERSION,
         "migration_id": definition.id,
@@ -450,22 +454,18 @@ def _record_view(definition, record):
         attempts = _attempts(record)
     except (TypeError, ValueError, json.JSONDecodeError) as error:
         return _audit_error_view(definition, str(error))
-    return {
-        "id": definition.id,
-        "sequence": definition.sequence,
-        "introduced_in": definition.introduced_in,
-        "label": definition.label,
-        "state": state,
-        "source": record.get("completion_source"),
-        "completed_at": record.get("completed_at"),
-        "completed_version": record.get("completed_version"),
-        "completed_build_id": record.get("completed_build_id"),
-        "attempts": attempts,
-        "latest_attempt": attempts[-1] if attempts else None,
-        "audit_error": None,
-        "active_run_id": record.get("active_run_id"),
-        "active_started_at": record.get("active_started_at"),
-    }
+    return _migration_view(
+        definition,
+        state=state,
+        source=record.get("completion_source"),
+        completed_at=record.get("completed_at"),
+        completed_version=record.get("completed_version"),
+        completed_build_id=record.get("completed_build_id"),
+        attempts=attempts,
+        latest_attempt=attempts[-1] if attempts else None,
+        active_run_id=record.get("active_run_id"),
+        active_started_at=record.get("active_started_at"),
+    )
 
 
 def _legacy_view(definition, record):
@@ -510,21 +510,16 @@ def _legacy_view(definition, record):
     if not attempts:
         return None
     state = "complete" if completed else "failed"
-    latest = attempts[-1]
-    return {
-        "id": definition.id,
-        "sequence": definition.sequence,
-        "introduced_in": definition.introduced_in,
-        "label": definition.label,
-        "state": state,
-        "source": "legacy-audit",
-        "completed_at": completed.get("finished_at") if completed else None,
-        "completed_version": completed.get("version") if completed else None,
-        "completed_build_id": completed.get("build_id") if completed else None,
-        "attempts": attempts,
-        "latest_attempt": latest,
-        "audit_error": None,
-    }
+    return _migration_view(
+        definition,
+        state=state,
+        source="legacy-audit",
+        completed_at=completed.get("finished_at") if completed else None,
+        completed_version=completed.get("version") if completed else None,
+        completed_build_id=completed.get("build_id") if completed else None,
+        attempts=attempts,
+        latest_attempt=attempts[-1],
+    )
 
 
 def _load_views(datastore, catalog):

@@ -331,6 +331,8 @@ def test_public_manual_sections_render_cleanly_including_all_mcp_clients(
             )
         assert 'href="/help/' not in html
         if section["key"] == "ai":
+            assert 'data-section="mcp"' in html
+        elif section["key"] == "mcp":
             for role in (
                 "external-ai-chatgpt-setup",
                 "external-ai-codex-setup",
@@ -551,10 +553,17 @@ def test_signed_out_manual_ai_hides_account_details(
     response = http_client.get("/manual/ai")
     assert response.status_code == 200
     html = response.get_data(as_text=True)
-    assert 'data-role="external-ai-generic-details"' in html
+    assert 'data-section="mcp"' in html
     assert 'data-role="ai-email-account-details"' not in html
     assert 'data-role="external-ai-account-details"' not in html
     assert "secret-inbox@example.com" not in html
+
+    mcp_response = http_client.get("/manual/mcp")
+    assert mcp_response.status_code == 200
+    mcp_html = mcp_response.get_data(as_text=True)
+    assert 'data-role="external-ai-generic-details"' in mcp_html
+    assert 'data-role="external-ai-account-details"' not in mcp_html
+    assert "secret-inbox@example.com" not in mcp_html
 
 
 def test_help_index_and_article_navigation(
@@ -804,9 +813,7 @@ def test_document_templates_declare_automatic_color_scheme_under_strict_csp(
             assert '<meta name="color-scheme" content="light dark">' in rendered
 
     for template_path in (
-        "lagniappe/web/templates/public/index.html",
-        "lagniappe/web/templates/public/public.html",
-        "lagniappe/web/templates/public/file.html",
+        "lagniappe/web/templates/public/base.html",
         "lagniappe/web/templates/oauth/connection.html",
         "lagniappe/web/templates/users/logged_in.html",
         "lagniappe/web/static/404.html",
@@ -814,6 +821,16 @@ def test_document_templates_declare_automatic_color_scheme_under_strict_csp(
         source = Path(template_path).read_text(encoding="utf-8")
         assert '<meta name="color-scheme" content="light dark">' in source, (
             f"Missing color-scheme meta tag in {template_path}"
+        )
+
+    for public_template in (
+        "lagniappe/web/templates/public/index.html",
+        "lagniappe/web/templates/public/public.html",
+        "lagniappe/web/templates/public/file.html",
+    ):
+        source = Path(public_template).read_text(encoding="utf-8")
+        assert "{% extends 'public/base.html' %}" in source, (
+            f"Expected {public_template} to extend public/base.html"
         )
 
 
@@ -905,3 +922,86 @@ def test_index_table_header_renders_full_width_toggle_only_for_index_tables():
 
     embedded_soup = _render(embedded=True)
     assert embedded_soup.select_one('button[data-role="table-expand"]') is None
+
+
+def test_login_identity_records_analytics_login_event(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+):
+    from lagniappe.web.routes.analytics import main as analytics_routes
+
+    email = "password-member@example.test"
+    member = _FakeDemoUser(email=email)
+    member.name = "Password Member"
+    recorded_events: list[dict[str, object]] = []
+
+    _stub_login_page_state(monkeypatch, owner_setup=False)
+    monkeypatch.setattr(
+        CONFIG,
+        "IDENTITY_PLATFORM_CONFIG",
+        {"projectId": "lagniappe-test-project"},
+    )
+    monkeypatch.setattr(analytics_routes, "enabled", lambda: True)
+    monkeypatch.setattr(
+        analytics_routes,
+        "_save_event",
+        lambda data: recorded_events.append(data),
+    )
+
+    login_html = http_client.get("/users/login").get_data(as_text=True)
+    token = _extract_csrf_token(login_html)
+    remote = {"REMOTE_ADDR": "2001:db8::4401"}
+
+    # Unverified email must return 403 and must not record a login event.
+    monkeypatch.setattr(
+        login_routes.identity_platform,
+        "verify_identity_token",
+        lambda _token, _project_id: {
+            "email": email,
+            "email_verified": False,
+        },
+    )
+    unverified = http_client.post(
+        "/users/login-identity",
+        json={"authResult": "id-token-unverified", "remember": False},
+        headers={"X-CSRFToken": token},
+        environ_base=remote,
+    )
+    assert unverified.status_code == 403
+    assert unverified.json == {"success": False, "requires_verification": True}
+    assert recorded_events == []
+
+    # Verified email/password login establishes the session and records identity-password telemetry.
+    monkeypatch.setattr(
+        login_routes.identity_platform,
+        "verify_identity_token",
+        lambda _token, _project_id: {
+            "email": email,
+            "email_verified": True,
+            "name": "Password Member",
+        },
+    )
+    monkeypatch.setattr(
+        login_routes,
+        "verify_user",
+        lambda candidate_email, *_args, **_kwargs: (
+            member if candidate_email == email else None
+        ),
+    )
+    signed_in = http_client.post(
+        "/users/login-identity",
+        json={"authResult": "id-token-valid", "remember": False},
+        headers={"X-CSRFToken": token},
+        environ_base=remote,
+    )
+    assert signed_in.status_code == 200
+    assert signed_in.json == {"success": True, "redirect": "/"}
+    with http_client.session_transaction() as client_session:
+        assert client_session.get("_user_id") == email
+
+    assert len(recorded_events) == 1
+    assert recorded_events[0]["action"] == "login"
+    assert recorded_events[0]["route_prefix"] == "users"
+    assert recorded_events[0]["path"] == "/users/login-identity"
+    assert recorded_events[0]["user_email"] == email
+    assert recorded_events[0]["navigation_type"] == "identity-password"

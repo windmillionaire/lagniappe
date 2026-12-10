@@ -349,9 +349,11 @@ export class UserSettings extends FormWidget {
 		return this.target.dataset.canEditName === "true";
 	}
 
-	get nameElement() {
-		const name = this.target.dataset.name || "";
-		const canEdit = !this.readonly && this.canEditName;
+	_buildNameElement(mount: MountedFormState) {
+		const target = mount.target;
+		const name = target.dataset.name || "";
+		const canEdit =
+			!this._isMountReadonly(mount) && target.dataset.canEditName === "true";
 		const field = new InputElement(
 			{ kind: "user", readonly: !canEdit, mode: canEdit ? "edit" : null },
 			{
@@ -370,12 +372,9 @@ export class UserSettings extends FormWidget {
 		return field;
 	}
 
-	get userEmailElement() {
-		return this.target.querySelector("[data-role='user-email']");
-	}
-
-	get userAiAccessElement() {
-		if (!this.canEditAi) return null;
+	_buildUserAiAccessElement(mount: MountedFormState) {
+		const target = mount.target;
+		if (target.dataset.canEditAi !== "true") return null;
 		const field = new RadioElement(
 			this,
 			{
@@ -389,14 +388,15 @@ export class UserSettings extends FormWidget {
 					{ label: "Create", value: "CREATE" },
 				],
 			},
-			this.target.dataset.aiAccess || "NONE",
+			target.dataset.aiAccess || "NONE",
 		).edit;
 		field.dataset.role = "ai-access";
 		return field;
 	}
 
-	get notificationEmailElement() {
-		if (this.target.dataset.canEditNotificationEmail !== "true") return null;
+	_buildNotificationEmailElement(mount: MountedFormState) {
+		const target = mount.target;
+		if (target.dataset.canEditNotificationEmail !== "true") return null;
 		const field = new RadioElement(
 			this,
 			{
@@ -410,7 +410,7 @@ export class UserSettings extends FormWidget {
 					{ label: "Daily digest at 8:00 AM local time", value: "DAILY" },
 				],
 			},
-			this.target.dataset.notificationEmailMode || "DAILY",
+			target.dataset.notificationEmailMode || "DAILY",
 		).edit;
 		field.dataset.role = "notification-email";
 		field.className = "space-y-0 rounded-md border border-user-default p-3";
@@ -418,61 +418,40 @@ export class UserSettings extends FormWidget {
 		return field;
 	}
 
-	get userGroupsElement() {
-		return this.target.querySelector("[data-role='user-groups']");
-	}
-
-	get apiKeyElement() {
-		return this.target.querySelector("[data-role='api-key-settings']");
-	}
-
-	get autoExecuteElement() {
-		return this.target.querySelector("[data-role='auto-execute-settings']");
-	}
-
-	get ownerInboundElement() {
-		return this.target.querySelector("[data-role='owner-inbound']");
-	}
-
 	get userCardElement() {
 		return this.target.querySelector("[data-role='user-card']");
 	}
 
-	get pageSelectElement() {
-		return this.target.querySelector("[data-role='page-select']");
-	}
-
-	get removePageElement() {
-		return this.target.querySelector("[data-role='remove-page']");
-	}
-
-	get html() {
-		const card = this.userCardElement;
+	buildHtml(mount: MountedFormState = this._ensureMount()) {
+		const target = mount.target;
+		const card = target.querySelector("[data-role='user-card']");
 		const fields = card?.querySelector("[data-role='user-fields']");
-		const publicEmailConsent = this.target.querySelector(
+		const publicEmailConsent = target.querySelector(
 			"[data-role='public-email-consent']",
 		);
+		const removePage = target.querySelector("[data-role='remove-page']");
+		const pageSelect = target.querySelector("[data-role='page-select']");
 		const userPage =
-			this.removePageElement?.closest("[data-role='user-page']") ??
-			this.pageSelectElement?.closest("[data-role='user-page']");
+			removePage?.closest("[data-role='user-page']") ??
+			pageSelect?.closest("[data-role='user-page']");
 		fields?.replaceChildren(
 			...[
-				this.nameElement,
-				this.userEmailElement,
-				this.userGroupsElement,
-				this.userAiAccessElement,
-				this.notificationEmailElement,
-				this.autoExecuteElement,
-				this.apiKeyElement,
+				this._buildNameElement(mount),
+				target.querySelector("[data-role='user-email']"),
+				target.querySelector("[data-role='user-groups']"),
+				this._buildUserAiAccessElement(mount),
+				this._buildNotificationEmailElement(mount),
+				target.querySelector("[data-role='auto-execute-settings']"),
+				target.querySelector("[data-role='api-key-settings']"),
 				publicEmailConsent,
-				this.ownerInboundElement,
+				target.querySelector("[data-role='owner-inbound']"),
 				userPage,
 			].filter((element) => element !== null && element !== undefined),
 		);
 
 		return [
-			this.target.querySelector("[data-role='visible-to']"),
-			this.target.querySelector("[data-role='restrict-access']"),
+			target.querySelector("[data-role='visible-to']"),
+			target.querySelector("[data-role='restrict-access']"),
 			card,
 		].filter((element) => element !== null && element !== undefined);
 	}

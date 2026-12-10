@@ -93,9 +93,7 @@ class MobileNav:
     The mobile nav (data-role='mobile-nav') provides section switching on small
     screens. It includes:
     - Section title display
-    - Two sliders:
-      - Tab slider (slide-left): Reveals section toggle icons
-      - Title slider (slide-right): Reveals parent/breadcrumb info
+    - Tab slider (slide-left): Reveals section toggle icons
     - Section toggle buttons (info, document, filters, models, etc.)
     - Help and close buttons when expanded
 
@@ -103,15 +101,13 @@ class MobileNav:
         - lagniappe/web/templates/projects/project.html: mobile_nav macro
         - lagniappe/web/templates/pages/page.html: mobile_nav macro
         - src/script/views/base/entity.ts: _initMobileNav method
-        - src/style/special.css: slide-left, slide-right, data-flipped styles
+        - src/style/special.css: slide-left, data-flipped styles
 
     Attributes:
         MOBILE_NAV: Main mobile nav container
         SECTION_TITLE: Current section title text
         TAB_SLIDER_BUTTON: Button that toggles tab icons (slide-left)
         TAB_SLIDER_CONTENT: Container for section toggle buttons
-        TITLE_SLIDER_BUTTON: Button that toggles title/breadcrumb info (slide-right)
-        TITLE_SLIDER_CONTENT: Container for parent title info
         SECTION_CONTROLS: Help and close buttons container
     """
 
@@ -123,11 +119,6 @@ class MobileNav:
     TAB_SLIDER_WRAPPER = "[lp-nav][data-nav='mobile'] [data-flipped]"
     TAB_SLIDER_BUTTON = "[lp-nav][data-nav='mobile'] [data-role='flipper']"
     TAB_SLIDER_CONTENT = "[lp-nav][data-nav='mobile'] .slide-left"
-
-    # Title slider (slide-right) - reveals parent/breadcrumb info
-    # Note: This is in the breadcrumbs area, not mobile-nav
-    TITLE_SLIDER_BUTTON = "[data-role='breadcrumbs'] button[data-flipped]"
-    TITLE_SLIDER_CONTENT = "[data-role='breadcrumbs'] .slide-right"
 
     def __init__(self, user):
         """
@@ -149,23 +140,6 @@ class MobileNav:
     def get_section_title(self):
         """Get the current section title text."""
         return self.user.locate(self.SECTION_TITLE).text_content()
-
-    def get_selected_section(self):
-        """Get the lp-show target for the currently selected mobile nav button."""
-        selected = self.nav.locator(
-            "nav[data-nav='mobile'] button[data-selected='true']"
-        )
-        if not selected.count():
-            return None
-        return selected.first.get_attribute("lp-show")
-
-    def is_expanded(self):
-        """Check if the nav is in expanded state (showing help/close)."""
-        return self.nav.get_attribute("data-expanded") == "true"
-
-    def get_open_section(self):
-        """Get the currently open section ID."""
-        return self.nav.get_attribute("data-open")
 
     # --- Tab Slider (slide-left) ---
 
@@ -202,44 +176,6 @@ class MobileNav:
         """Check if the tab slider is currently open."""
         wrapper = self.user.locate(self.TAB_SLIDER_WRAPPER)
         return wrapper.get_attribute("data-flipped") == "true"
-
-    # --- Title Slider (slide-right) ---
-
-    def open_title_slider(self):
-        """
-        Open the title slider to reveal parent/breadcrumb info.
-
-        Clicks the slider button to show the parent title.
-        """
-        slider = self.user.locate(self.TITLE_SLIDER_BUTTON)
-        if not slider.is_visible():
-            return None  # No title slider on this page
-
-        slider.click()
-
-        content = self.user.locate(self.TITLE_SLIDER_CONTENT)
-        expect(content).to_be_visible()
-        return content
-
-    def close_title_slider(self):
-        """
-        Close the title slider to hide parent/breadcrumb info.
-        """
-        slider = self.user.locate(self.TITLE_SLIDER_BUTTON)
-        if not slider.is_visible():
-            return
-
-        slider.click()
-
-        content = self.user.locate(self.TITLE_SLIDER_CONTENT)
-        expect(content).to_be_hidden()
-
-    def is_title_slider_open(self):
-        """Check if the title slider is currently open."""
-        content = self.user.locate(self.TITLE_SLIDER_CONTENT)
-        if not content.count():
-            return False
-        return content.get_attribute("data-open") == "true"
 
     # --- Section Selection ---
 

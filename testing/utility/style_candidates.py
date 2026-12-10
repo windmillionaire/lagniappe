@@ -15,12 +15,14 @@ import re
 from collections.abc import Iterable
 
 from testing.utility.artifacts import (
+    limited,
     markdown_code,
     markdown_escape,
     markdown_list,
     markdown_more_line,
     markdown_section_count,
 )
+from testing.utility.contract_common import relpath
 from testing.utility.style_registry import (
     DEFAULT_STYLES_PATH,
     StyleDefinition,
@@ -127,14 +129,6 @@ class Report:
     repeated_class_strings: list[ClassStringFinding]
     raw_class_matches_yaml: list[ClassStringFinding]
     duplicate_style_definitions: list[DuplicateStyleFinding]
-
-
-def repo_root_from_file() -> Path:
-    return Path(__file__).resolve().parents[2]
-
-
-def relpath(path: Path, root: Path) -> str:
-    return path.resolve().relative_to(root.resolve()).as_posix()
 
 
 def line_number(text: str, index: int) -> int:
@@ -756,13 +750,6 @@ def format_breakdown(values: dict[str, int]) -> str:
 def format_location(location: Location) -> str:
     suffix = f": {location.snippet}" if location.snippet else ""
     return f"{location.path}:{location.line} [{location.surface}, {location.context}]{suffix}"
-
-
-def limited(
-    items: list[object], limit: int = MARKDOWN_SECTION_LIMIT
-) -> tuple[list[object], int]:
-    shown = items[:limit]
-    return shown, max(0, len(items) - len(shown))
 
 
 def markdown_locations(locations: list[Location]) -> str:

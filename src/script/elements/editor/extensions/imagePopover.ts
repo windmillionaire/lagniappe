@@ -1,36 +1,24 @@
-import {
-	autoUpdate,
-	computePosition,
-	flip,
-	offset,
-	shift,
-} from "@floating-ui/dom";
 import type { Editor } from "@tiptap/core";
 import { NodeSelection } from "@tiptap/pm/state";
 import { STYLES } from "../../../generated/styles.mjs";
 import { setIcon } from "../../../shared/icons.ts";
 import {
-	floatingViewportPadding,
-	hidePopover,
-	overlayHostFor,
-	showPopover,
-} from "../../../shared/popover.ts";
-import type { Toolbar } from "../toolbar.ts";
+	createPopoverDeleteButton,
+	createPopoverSeparator,
+	FloatingPopoverHost,
+} from "./floatingPopover.ts";
+import {
+	attachEditorUIEvents,
+	createFrameCoalesced,
+	type EditorUIContext,
+	type FrameCoalesced,
+	isCoarsePointer,
+} from "./ui.ts";
 
 const WIDTH_PRESETS = [25, 50, 75, 100] as const;
 const MIN_WIDTH = 10;
 const MAX_WIDTH = 100;
 const RESIZE_STEP = 5;
-
-const isCoarsePointer = () => {
-	try {
-		return Boolean(
-			globalThis.window?.matchMedia?.("(pointer: coarse)")?.matches,
-		);
-	} catch {
-		return false;
-	}
-};
 
 const snapWidth = (rawPercent: number): number => {
 	const snapped = Math.round(rawPercent / RESIZE_STEP) * RESIZE_STEP;
@@ -58,6 +46,57 @@ const editorContentWidth = (editor: Editor, img: HTMLImageElement): number => {
 	const parentWidth = img.parentElement?.clientWidth || 0;
 	if (parentWidth > 0) return parentWidth;
 	return img.getBoundingClientRect().width || 600;
+};
+
+type InlineImageField = "alt" | "caption";
+const INLINE_FIELD_KEYS: readonly InlineImageField[] = ["alt", "caption"];
+
+interface InlineFieldSpec {
+	other: InlineImageField;
+	rowRole: string;
+	inputRole: string;
+	placeholder: string;
+	ariaLabel: string;
+	saveAction: string;
+	cancelAction: string;
+	apply: (editor: Editor, value: string) => void;
+	announce?: (value: string) => string;
+}
+
+interface InlineFieldState {
+	row: HTMLDivElement | null;
+	input: HTMLInputElement | null;
+	button: HTMLButtonElement | null;
+	open: boolean;
+}
+
+const INLINE_FIELDS: Record<InlineImageField, InlineFieldSpec> = {
+	alt: {
+		other: "caption",
+		rowRole: "image-alt-row",
+		inputRole: "image-alt-input",
+		placeholder: "Describe this image for screen readers…",
+		ariaLabel: "Image alt text",
+		saveAction: "save-alt",
+		cancelAction: "cancel-alt",
+		apply: (editor, value) => {
+			editor.commands.setImageAlt(value);
+		},
+	},
+	caption: {
+		other: "alt",
+		rowRole: "image-caption-row",
+		inputRole: "image-caption-input",
+		placeholder: "Write a caption…",
+		ariaLabel: "Image caption",
+		saveAction: "save-caption",
+		cancelAction: "cancel-caption",
+		apply: (editor, value) => {
+			editor.commands.setImageCaption(value);
+		},
+		announce: (value) =>
+			value.trim() ? "Image caption updated" : "Image caption removed",
+	},
 };
 
 interface SelectedImageContext {
@@ -89,7 +128,7 @@ interface ResizeDragState {
 }
 
 export class ImagePopover {
-	declare toolbar: Toolbar;
+	declare toolbar: EditorUIContext;
 	declare editor: Editor;
 	declare panel: HTMLDivElement | null;
 	declare handlesLayer: HTMLDivElement | null;
@@ -97,34 +136,27 @@ export class ImagePopover {
 	declare rightHandle: HTMLButtonElement | null;
 	declare resizeBadge: HTMLSpanElement | null;
 	declare liveRegion: HTMLDivElement | null;
-	declare altRow: HTMLDivElement | null;
-	declare altInput: HTMLInputElement | null;
-	declare altButton: HTMLButtonElement | null;
-	declare captionRow: HTMLDivElement | null;
-	declare captionInput: HTMLInputElement | null;
-	declare captionButton: HTMLButtonElement | null;
+	declare _fields: Record<InlineImageField, InlineFieldState>;
 	declare buttons: Map<string, HTMLButtonElement>;
 	declare visible: boolean;
-	declare altOpen: boolean;
-	declare captionOpen: boolean;
 	declare _destroyed: boolean;
 	declare _selectedPos: number | null;
 	declare _selectedTarget: HTMLElement | null;
 	declare _selectedImg: HTMLImageElement | null;
 	declare _dismissedPos: number | null;
-	declare _frameId: number | null;
-	declare _positionCleanup: (() => void) | null;
-	declare _resizeObserver: ResizeObserver | null;
+	declare _popoverHost: FloatingPopoverHost;
+	declare _scheduleFrame: FrameCoalesced;
 	declare _drag: ResizeDragState | null;
 	declare _announceTimer: ReturnType<typeof setTimeout> | null;
 	declare _scheduleUpdate: () => void;
 	declare _onKeydown: (event: KeyboardEvent) => void;
 	declare _onPointerDownDoc: (event: PointerEvent) => void;
+	declare _detachEditorEvents: (() => void) | null;
 	declare _onEditorClick: (event: MouseEvent) => void;
 	declare _onDragMove: (event: PointerEvent) => void;
 	declare _onDragEnd: (event: PointerEvent) => void;
 
-	constructor(toolbar: Toolbar) {
+	constructor(toolbar: EditorUIContext) {
 		this.toolbar = toolbar;
 		this.editor = toolbar.editor;
 		this.panel = null;
@@ -133,26 +165,47 @@ export class ImagePopover {
 		this.rightHandle = null;
 		this.resizeBadge = null;
 		this.liveRegion = null;
-		this.altRow = null;
-		this.altInput = null;
-		this.altButton = null;
-		this.captionRow = null;
-		this.captionInput = null;
-		this.captionButton = null;
+		this._fields = {
+			alt: { row: null, input: null, button: null, open: false },
+			caption: { row: null, input: null, button: null, open: false },
+		};
 		this.buttons = new Map();
 		this.visible = false;
-		this.altOpen = false;
-		this.captionOpen = false;
 		this._destroyed = false;
 		this._selectedPos = null;
 		this._selectedTarget = null;
 		this._selectedImg = null;
 		this._dismissedPos = null;
-		this._frameId = null;
-		this._positionCleanup = null;
-		this._resizeObserver = null;
 		this._drag = null;
 		this._announceTimer = null;
+		this._detachEditorEvents = null;
+
+		this._popoverHost = new FloatingPopoverHost({
+			getPanel: () => this.panel,
+			getBackingLayer: () => this.handlesLayer,
+			getStickyTopElement: () => this.toolbar.element,
+			placement: "top",
+			crossAxis: true,
+			observeResize: true,
+			isActive: () =>
+				!this._destroyed &&
+				this.visible &&
+				Boolean(this.panel && this.handlesLayer),
+			onHide: () => this.hide(),
+			onPositionRect: (rect, hasRect) => {
+				if (hasRect && this.handlesLayer) {
+					Object.assign(this.handlesLayer.style, {
+						left: `${Math.round(rect.left)}px`,
+						top: `${Math.round(rect.top)}px`,
+						width: `${Math.round(rect.width)}px`,
+						height: `${Math.round(rect.height)}px`,
+					});
+				}
+			},
+		});
+		this._scheduleFrame = createFrameCoalesced(() => {
+			if (!this._destroyed && !this._drag) this.update();
+		});
 
 		this._scheduleUpdate = this._schedule.bind(this);
 		this._onKeydown = this._handleKeydown.bind(this);
@@ -164,7 +217,7 @@ export class ImagePopover {
 				if (target.closest("figcaption") && !isCoarsePointer()) {
 					this.update();
 					if (this.visible && !this.captionOpen) {
-						this._toggleCaptionEditor();
+						this._toggleInlineEditor("caption");
 					}
 					return;
 				}
@@ -173,6 +226,70 @@ export class ImagePopover {
 		};
 		this._onDragMove = this._handleDragMove.bind(this);
 		this._onDragEnd = this._handleDragEnd.bind(this);
+	}
+
+	get altRow() {
+		return this._fields.alt.row;
+	}
+
+	set altRow(value: HTMLDivElement | null) {
+		this._fields.alt.row = value;
+	}
+
+	get altInput() {
+		return this._fields.alt.input;
+	}
+
+	set altInput(value: HTMLInputElement | null) {
+		this._fields.alt.input = value;
+	}
+
+	get altButton() {
+		return this._fields.alt.button;
+	}
+
+	set altButton(value: HTMLButtonElement | null) {
+		this._fields.alt.button = value;
+	}
+
+	get altOpen() {
+		return this._fields.alt.open;
+	}
+
+	set altOpen(value: boolean) {
+		this._fields.alt.open = value;
+	}
+
+	get captionRow() {
+		return this._fields.caption.row;
+	}
+
+	set captionRow(value: HTMLDivElement | null) {
+		this._fields.caption.row = value;
+	}
+
+	get captionInput() {
+		return this._fields.caption.input;
+	}
+
+	set captionInput(value: HTMLInputElement | null) {
+		this._fields.caption.input = value;
+	}
+
+	get captionButton() {
+		return this._fields.caption.button;
+	}
+
+	set captionButton(value: HTMLButtonElement | null) {
+		this._fields.caption.button = value;
+	}
+
+	get captionOpen() {
+		return this._fields.caption.open;
+	}
+
+	set captionOpen(value: boolean) {
+		this._fields.caption.open = value;
 	}
 
 	init() {
@@ -187,20 +304,17 @@ export class ImagePopover {
 
 		this.editor.on("selectionUpdate", this._scheduleUpdate);
 		this.editor.on("transaction", this._scheduleUpdate);
-		this.editor.view.dom.addEventListener("click", this._onEditorClick);
+		this._detachEditorEvents = attachEditorUIEvents(this.editor, {
+			click: (_view, event) => {
+				this._onEditorClick(event);
+				return false;
+			},
+		});
 		document.addEventListener("keydown", this._onKeydown, { capture: true });
 		document.addEventListener("pointerdown", this._onPointerDownDoc, {
 			capture: true,
 		});
 		return this;
-	}
-
-	_createSeparator() {
-		const sep = document.createElement("span");
-		sep.setAttribute("role", "separator");
-		sep.setAttribute("aria-orientation", "vertical");
-		sep.className = "mx-0.5 h-5 w-px bg-base-light/60";
-		return sep;
 	}
 
 	_createIconButton(
@@ -229,36 +343,6 @@ export class ImagePopover {
 		return button;
 	}
 
-	_createDeleteButton(label: string, onClick: () => void) {
-		const button = document.createElement("button");
-		button.type = "button";
-		button.dataset.action = "delete";
-		button.dataset.active = "false";
-		button.setAttribute("aria-label", label);
-		button.title = label;
-		button.className =
-			"group/toggle grid h-7 w-7 cursor-pointer place-items-center rounded-sm text-base-default/75 transition-colors hover:bg-base-bg hover:text-delete-default focus-visible:text-delete-default focus-visible:outline-2 focus-visible:outline-delete-default";
-		const activeIcon = button.appendChild(document.createElement("span"));
-		setIcon(
-			activeIcon,
-			"trash.active",
-			`${STYLES.toggle.icon.active} col-start-1 row-start-1`,
-		);
-		const inactiveIcon = button.appendChild(document.createElement("span"));
-		setIcon(
-			inactiveIcon,
-			"trash.inactive",
-			`${STYLES.toggle.icon.inactive} col-start-1 row-start-1`,
-		);
-		button.addEventListener("click", (event) => {
-			event.preventDefault();
-			event.stopPropagation();
-			onClick();
-		});
-		this.buttons.set("delete", button);
-		return button;
-	}
-
 	_createTextButton(
 		id: string,
 		text: string,
@@ -283,6 +367,63 @@ export class ImagePopover {
 		});
 		this.buttons.set(id, button);
 		return button;
+	}
+
+	_createInlineEditor(kind: InlineImageField): HTMLDivElement {
+		const spec = INLINE_FIELDS[kind];
+		const row = document.createElement("div");
+		row.dataset.role = spec.rowRole;
+		row.className =
+			"hidden items-center gap-1.5 border-t border-base-light/50 px-1 pt-1.5 pb-0.5";
+
+		const input = document.createElement("input");
+		input.type = "text";
+		input.dataset.role = spec.inputRole;
+		input.maxLength = 500;
+		input.placeholder = spec.placeholder;
+		input.setAttribute("aria-label", spec.ariaLabel);
+		input.className =
+			"min-w-48 flex-1 rounded-sm border border-base-light bg-canvas px-2 py-1 text-xs text-base-dark focus:border-page-default focus:outline-none";
+		input.addEventListener("keydown", (event) => {
+			if (event.key === "Enter") {
+				event.preventDefault();
+				event.stopPropagation();
+				this._saveInlineEditor(kind);
+			} else if (event.key === "Escape") {
+				event.preventDefault();
+				event.stopPropagation();
+				this._closeInlineEditor(kind, true);
+			}
+		});
+
+		const saveButton = document.createElement("button");
+		saveButton.type = "button";
+		saveButton.dataset.action = spec.saveAction;
+		saveButton.textContent = "Save";
+		saveButton.className =
+			"cursor-pointer rounded-sm bg-page-solid px-2 py-1 text-xs font-semibold text-white hover:bg-page-solid-hover";
+		saveButton.addEventListener("click", (event) => {
+			event.preventDefault();
+			event.stopPropagation();
+			this._saveInlineEditor(kind);
+		});
+
+		const cancelButton = document.createElement("button");
+		cancelButton.type = "button";
+		cancelButton.dataset.action = spec.cancelAction;
+		cancelButton.textContent = "Cancel";
+		cancelButton.className =
+			"cursor-pointer rounded-sm px-2 py-1 text-xs font-semibold text-base-medium hover:bg-base-bg";
+		cancelButton.addEventListener("click", (event) => {
+			event.preventDefault();
+			event.stopPropagation();
+			this._closeInlineEditor(kind, true);
+		});
+
+		row.append(input, saveButton, cancelButton);
+		this._fields[kind].row = row;
+		this._fields[kind].input = input;
+		return row;
 	}
 
 	_createPanel() {
@@ -329,7 +470,7 @@ export class ImagePopover {
 						this.editor.chain().focus().setImageAlignment("right").run(),
 					),
 			),
-			this._createSeparator(),
+			createPopoverSeparator(),
 			this._createIconButton("float-left", "floatLeft", "Float left", () =>
 				this._runOnSelected(() =>
 					this.editor.chain().focus().setImageFloat("left").run(),
@@ -340,7 +481,7 @@ export class ImagePopover {
 					this.editor.chain().focus().setImageFloat("right").run(),
 				),
 			),
-			this._createSeparator(),
+			createPopoverSeparator(),
 		);
 
 		for (const width of WIDTH_PRESETS) {
@@ -359,7 +500,7 @@ export class ImagePopover {
 		}
 
 		const altBtn = this._createTextButton("alt", "Alt", "Edit alt text", () =>
-			this._toggleAltEditor(),
+			this._toggleInlineEditor("alt"),
 		);
 		altBtn.setAttribute("aria-expanded", "false");
 		this.altButton = altBtn;
@@ -368,122 +509,20 @@ export class ImagePopover {
 			"caption",
 			"Caption",
 			"Edit caption",
-			() => this._toggleCaptionEditor(),
+			() => this._toggleInlineEditor("caption"),
 		);
 		captionBtn.setAttribute("aria-expanded", "false");
 		this.captionButton = captionBtn;
 
-		const deleteBtn = this._createDeleteButton("Delete image", () =>
+		const deleteBtn = createPopoverDeleteButton("delete", "Delete image", () =>
 			this._deleteSelectedImage(),
 		);
+		this.buttons.set("delete", deleteBtn);
 
-		row.append(this._createSeparator(), altBtn, captionBtn, deleteBtn);
+		row.append(createPopoverSeparator(), altBtn, captionBtn, deleteBtn);
 
-		const altRow = document.createElement("div");
-		altRow.dataset.role = "image-alt-row";
-		altRow.className =
-			"hidden items-center gap-1.5 border-t border-base-light/50 px-1 pt-1.5 pb-0.5";
-
-		const altInput = document.createElement("input");
-		altInput.type = "text";
-		altInput.dataset.role = "image-alt-input";
-		altInput.maxLength = 500;
-		altInput.placeholder = "Describe this image for screen readers…";
-		altInput.setAttribute("aria-label", "Image alt text");
-		altInput.className =
-			"min-w-48 flex-1 rounded-sm border border-base-light bg-canvas px-2 py-1 text-xs text-base-dark focus:border-page-default focus:outline-none";
-		altInput.addEventListener("keydown", (event) => {
-			if (event.key === "Enter") {
-				event.preventDefault();
-				event.stopPropagation();
-				this._saveAltText();
-			} else if (event.key === "Escape") {
-				event.preventDefault();
-				event.stopPropagation();
-				this._closeAltEditor(true);
-			}
-		});
-
-		const saveAlt = document.createElement("button");
-		saveAlt.type = "button";
-		saveAlt.dataset.action = "save-alt";
-		saveAlt.textContent = "Save";
-		saveAlt.className =
-			"cursor-pointer rounded-sm bg-page-solid px-2 py-1 text-xs font-semibold text-white hover:bg-page-solid-hover";
-		saveAlt.addEventListener("click", (event) => {
-			event.preventDefault();
-			event.stopPropagation();
-			this._saveAltText();
-		});
-
-		const cancelAlt = document.createElement("button");
-		cancelAlt.type = "button";
-		cancelAlt.dataset.action = "cancel-alt";
-		cancelAlt.textContent = "Cancel";
-		cancelAlt.className =
-			"cursor-pointer rounded-sm px-2 py-1 text-xs font-semibold text-base-medium hover:bg-base-bg";
-		cancelAlt.addEventListener("click", (event) => {
-			event.preventDefault();
-			event.stopPropagation();
-			this._closeAltEditor(true);
-		});
-
-		altRow.append(altInput, saveAlt, cancelAlt);
-		this.altRow = altRow;
-		this.altInput = altInput;
-
-		const captionRow = document.createElement("div");
-		captionRow.dataset.role = "image-caption-row";
-		captionRow.className =
-			"hidden items-center gap-1.5 border-t border-base-light/50 px-1 pt-1.5 pb-0.5";
-
-		const captionInput = document.createElement("input");
-		captionInput.type = "text";
-		captionInput.dataset.role = "image-caption-input";
-		captionInput.maxLength = 500;
-		captionInput.placeholder = "Write a caption…";
-		captionInput.setAttribute("aria-label", "Image caption");
-		captionInput.className =
-			"min-w-48 flex-1 rounded-sm border border-base-light bg-canvas px-2 py-1 text-xs text-base-dark focus:border-page-default focus:outline-none";
-		captionInput.addEventListener("keydown", (event) => {
-			if (event.key === "Enter") {
-				event.preventDefault();
-				event.stopPropagation();
-				this._saveCaption();
-			} else if (event.key === "Escape") {
-				event.preventDefault();
-				event.stopPropagation();
-				this._closeCaptionEditor(true);
-			}
-		});
-
-		const saveCaption = document.createElement("button");
-		saveCaption.type = "button";
-		saveCaption.dataset.action = "save-caption";
-		saveCaption.textContent = "Save";
-		saveCaption.className =
-			"cursor-pointer rounded-sm bg-page-solid px-2 py-1 text-xs font-semibold text-white hover:bg-page-solid-hover";
-		saveCaption.addEventListener("click", (event) => {
-			event.preventDefault();
-			event.stopPropagation();
-			this._saveCaption();
-		});
-
-		const cancelCaption = document.createElement("button");
-		cancelCaption.type = "button";
-		cancelCaption.dataset.action = "cancel-caption";
-		cancelCaption.textContent = "Cancel";
-		cancelCaption.className =
-			"cursor-pointer rounded-sm px-2 py-1 text-xs font-semibold text-base-medium hover:bg-base-bg";
-		cancelCaption.addEventListener("click", (event) => {
-			event.preventDefault();
-			event.stopPropagation();
-			this._closeCaptionEditor(true);
-		});
-
-		captionRow.append(captionInput, saveCaption, cancelCaption);
-		this.captionRow = captionRow;
-		this.captionInput = captionInput;
+		const altRow = this._createInlineEditor("alt");
+		const captionRow = this._createInlineEditor("caption");
 
 		panel.append(row, altRow, captionRow);
 		return panel;
@@ -579,15 +618,7 @@ export class ImagePopover {
 	_schedule() {
 		if (this._destroyed) return;
 		if (this._drag) return;
-		if (this._frameId !== null) return;
-		if (typeof requestAnimationFrame !== "function") {
-			this.update();
-			return;
-		}
-		this._frameId = requestAnimationFrame(() => {
-			this._frameId = null;
-			this.update();
-		});
+		this._scheduleFrame();
 	}
 
 	update() {
@@ -602,11 +633,12 @@ export class ImagePopover {
 		this._selectedPos = ctx.pos;
 		this._selectedTarget = ctx.target;
 		this._selectedImg = ctx.img;
-		if (posChanged && this.altOpen) {
-			this._closeAltEditor(false);
-		}
-		if (posChanged && this.captionOpen) {
-			this._closeCaptionEditor(false);
+		if (posChanged) {
+			for (const kind of INLINE_FIELD_KEYS) {
+				if (this._fields[kind].open) {
+					this._closeInlineEditor(kind, false);
+				}
+			}
 		}
 		this._syncStates(ctx.attrs);
 		this._show(ctx.img);
@@ -616,8 +648,6 @@ export class ImagePopover {
 		const floatVal = attrs.float || "none";
 		const alignVal = floatVal === "none" ? attrs.alignment || "center" : null;
 		const widthPercent = parseWidthPercent(attrs.width);
-		const hasAlt = Boolean(String(attrs.alt || "").trim());
-		const hasCaption = Boolean(String(attrs.caption || "").trim());
 
 		const setActive = (id: string, active: boolean) => {
 			const btn = this.buttons.get(id);
@@ -634,95 +664,32 @@ export class ImagePopover {
 		for (const preset of WIDTH_PRESETS) {
 			setActive(`width-${preset}`, widthPercent === preset);
 		}
-		setActive("alt", hasAlt || this.altOpen);
-		setActive("caption", hasCaption || this.captionOpen);
-		if (this.altInput && !this.altOpen) {
-			this.altInput.value = String(attrs.alt || "");
-		}
-		if (this.captionInput && !this.captionOpen) {
-			this.captionInput.value = String(attrs.caption || "");
+		for (const kind of INLINE_FIELD_KEYS) {
+			const state = this._fields[kind];
+			const value = String(attrs[kind] || "");
+			setActive(kind, Boolean(value.trim()) || state.open);
+			if (state.input && !state.open) {
+				state.input.value = value;
+			}
 		}
 	}
 
 	_show(img: HTMLImageElement) {
-		const panel = this.panel;
-		const layer = this.handlesLayer;
-		if (!panel || !layer) return;
-		const host = overlayHostFor(img);
-		if (layer.parentElement !== host) host.appendChild(layer);
-		if (panel.parentElement !== host) host.appendChild(panel);
-		showPopover(layer);
-		showPopover(panel);
-		this.visible = true;
-		this._startPositioning(img);
-	}
-
-	_startPositioning(img: HTMLImageElement) {
-		this._cleanupPositioning();
-		const panel = this.panel;
-		if (!panel) return;
-		this._positionCleanup = autoUpdate(img, panel, () => {
-			this._updatePositions(img);
-		});
-		if (typeof ResizeObserver === "function") {
-			this._resizeObserver = new ResizeObserver(() => {
-				this._updatePositions(img);
-			});
-			this._resizeObserver.observe(img);
-		}
+		if (!this.panel || !this.handlesLayer) return;
+		this._popoverHost.show(
+			{
+				hostAnchor: img,
+				reference: img,
+				restart: true,
+			},
+			() => {
+				this.visible = true;
+			},
+		);
 	}
 
 	_updatePositions(img: HTMLImageElement) {
-		const panel = this.panel;
-		const layer = this.handlesLayer;
-		if (this._destroyed || !panel || !layer || !this.visible) return;
-		const rect = img.getBoundingClientRect();
-		const hasRect = rect.width > 0 || rect.height > 0;
-		const viewportHeight =
-			globalThis.window?.innerHeight || document.documentElement.clientHeight;
-		if (
-			hasRect &&
-			viewportHeight > 0 &&
-			(rect.bottom < 0 || rect.top > viewportHeight)
-		) {
-			this.hide();
-			return;
-		}
-
-		if (hasRect) {
-			Object.assign(layer.style, {
-				left: `${Math.round(rect.left)}px`,
-				top: `${Math.round(rect.top)}px`,
-				width: `${Math.round(rect.width)}px`,
-				height: `${Math.round(rect.height)}px`,
-			});
-		}
-
-		const padding = floatingViewportPadding(this.toolbar.element);
-		void computePosition(img, panel, {
-			placement: "top",
-			strategy: "fixed",
-			middleware: [
-				offset(8),
-				flip({ padding }),
-				shift({ padding, crossAxis: true }),
-			],
-		})
-			.then(({ x, y }) => {
-				if (this._destroyed || !this.panel || !this.visible) return;
-				Object.assign(this.panel.style, {
-					left: `${Math.round(x)}px`,
-					top: `${Math.round(y)}px`,
-				});
-			})
-			.catch(() => {});
-	}
-
-	_cleanupPositioning() {
-		this._positionCleanup?.();
-		this._positionCleanup = null;
-		this._resizeObserver?.disconnect();
-		this._resizeObserver = null;
+		this._popoverHost.updatePosition({ hostAnchor: img, reference: img });
 	}
 
 	_ensureImageSelection() {
@@ -749,32 +716,35 @@ export class ImagePopover {
 		this.update();
 	}
 
-	_toggleAltEditor() {
-		if (this.altOpen) {
-			this._closeAltEditor(true);
+	_toggleInlineEditor(kind: InlineImageField) {
+		const state = this._fields[kind];
+		if (state.open) {
+			this._closeInlineEditor(kind, true);
 			return;
 		}
-		if (this.captionOpen) {
-			this._closeCaptionEditor(false);
+		const other = INLINE_FIELDS[kind].other;
+		if (this._fields[other].open) {
+			this._closeInlineEditor(other, false);
 		}
 		const ctx = this._selectedContext();
-		if (!ctx || !this.altRow || !this.altInput) return;
-		this.altOpen = true;
-		this.altInput.value = String(ctx.attrs.alt || "");
-		this.altRow.classList.remove("hidden");
-		this.altRow.classList.add("flex");
-		this.altButton?.setAttribute("aria-expanded", "true");
+		if (!ctx || !state.row || !state.input) return;
+		state.open = true;
+		state.input.value = String(ctx.attrs[kind] || "");
+		state.row.classList.remove("hidden");
+		state.row.classList.add("flex");
+		state.button?.setAttribute("aria-expanded", "true");
 		this._syncStates(ctx.attrs);
 		if (this._selectedImg) this._updatePositions(this._selectedImg);
-		this.altInput.focus();
-		this.altInput.select();
+		state.input.focus();
+		state.input.select();
 	}
 
-	_closeAltEditor(refocusEditor: boolean) {
-		this.altOpen = false;
-		this.altRow?.classList.add("hidden");
-		this.altRow?.classList.remove("flex");
-		this.altButton?.setAttribute("aria-expanded", "false");
+	_closeInlineEditor(kind: InlineImageField, refocusEditor: boolean) {
+		const state = this._fields[kind];
+		state.open = false;
+		state.row?.classList.add("hidden");
+		state.row?.classList.remove("flex");
+		state.button?.setAttribute("aria-expanded", "false");
 		const ctx = this._selectedContext();
 		if (ctx) {
 			this._syncStates(ctx.attrs);
@@ -788,65 +758,18 @@ export class ImagePopover {
 		}
 	}
 
-	_saveAltText() {
-		if (!this.altInput) return;
-		const value = this.altInput.value;
+	_saveInlineEditor(kind: InlineImageField) {
+		const input = this._fields[kind].input;
+		if (!input) return;
+		const value = input.value;
+		const spec = INLINE_FIELDS[kind];
 		this._runOnSelected(() => {
-			this.editor.commands.setImageAlt(value);
+			spec.apply(this.editor, value);
 		});
-		this._closeAltEditor(true);
-	}
-
-	_toggleCaptionEditor() {
-		if (this.captionOpen) {
-			this._closeCaptionEditor(true);
-			return;
+		if (spec.announce) {
+			this._announce(spec.announce(value));
 		}
-		if (this.altOpen) {
-			this._closeAltEditor(false);
-		}
-		const ctx = this._selectedContext();
-		if (!ctx || !this.captionRow || !this.captionInput) return;
-		this.captionOpen = true;
-		this.captionInput.value = String(ctx.attrs.caption || "");
-		this.captionRow.classList.remove("hidden");
-		this.captionRow.classList.add("flex");
-		this.captionButton?.setAttribute("aria-expanded", "true");
-		this._syncStates(ctx.attrs);
-		if (this._selectedImg) this._updatePositions(this._selectedImg);
-		this.captionInput.focus();
-		this.captionInput.select();
-	}
-
-	_closeCaptionEditor(refocusEditor: boolean) {
-		this.captionOpen = false;
-		this.captionRow?.classList.add("hidden");
-		this.captionRow?.classList.remove("flex");
-		this.captionButton?.setAttribute("aria-expanded", "false");
-		const ctx = this._selectedContext();
-		if (ctx) {
-			this._syncStates(ctx.attrs);
-		}
-		if (this._selectedImg && this.visible) {
-			this._updatePositions(this._selectedImg);
-		}
-		if (refocusEditor && !this.editor.isDestroyed) {
-			this._ensureImageSelection();
-			this.editor.commands.focus();
-		}
-	}
-
-	_saveCaption() {
-		if (!this.captionInput) return;
-		const value = this.captionInput.value;
-		const hasCaption = Boolean(value.trim());
-		this._runOnSelected(() => {
-			this.editor.commands.setImageCaption(value);
-		});
-		this._announce(
-			hasCaption ? "Image caption updated" : "Image caption removed",
-		);
-		this._closeCaptionEditor(true);
+		this._closeInlineEditor(kind, true);
 	}
 
 	_deleteSelectedImage() {
@@ -988,17 +911,13 @@ export class ImagePopover {
 
 	_handleKeydown(event: KeyboardEvent) {
 		if (!this.visible || event.key !== "Escape") return;
-		if (this.altOpen) {
-			event.preventDefault();
-			event.stopPropagation();
-			this._closeAltEditor(true);
-			return;
-		}
-		if (this.captionOpen) {
-			event.preventDefault();
-			event.stopPropagation();
-			this._closeCaptionEditor(true);
-			return;
+		for (const kind of INLINE_FIELD_KEYS) {
+			if (this._fields[kind].open) {
+				event.preventDefault();
+				event.stopPropagation();
+				this._closeInlineEditor(kind, true);
+				return;
+			}
 		}
 		event.preventDefault();
 		event.stopPropagation();
@@ -1019,11 +938,10 @@ export class ImagePopover {
 		) {
 			return;
 		}
-		if (this.altOpen) {
-			this._closeAltEditor(false);
-		}
-		if (this.captionOpen) {
-			this._closeCaptionEditor(false);
+		for (const kind of INLINE_FIELD_KEYS) {
+			if (this._fields[kind].open) {
+				this._closeInlineEditor(kind, false);
+			}
 		}
 		if (!this.editor.view.dom.contains(target)) {
 			this.hide();
@@ -1049,20 +967,17 @@ export class ImagePopover {
 			document.body.style.cursor = "";
 			this._drag = null;
 		}
-		if (!this.visible && !this._positionCleanup) return;
+		if (!this.visible && !this._popoverHost.isPositioning) return;
 		this.visible = false;
-		this.altOpen = false;
-		this.altRow?.classList.add("hidden");
-		this.altRow?.classList.remove("flex");
-		this.altButton?.setAttribute("aria-expanded", "false");
-		this.captionOpen = false;
-		this.captionRow?.classList.add("hidden");
-		this.captionRow?.classList.remove("flex");
-		this.captionButton?.setAttribute("aria-expanded", "false");
+		for (const kind of INLINE_FIELD_KEYS) {
+			const state = this._fields[kind];
+			state.open = false;
+			state.row?.classList.add("hidden");
+			state.row?.classList.remove("flex");
+			state.button?.setAttribute("aria-expanded", "false");
+		}
 		this.resizeBadge?.classList.add("hidden");
-		this._cleanupPositioning();
-		hidePopover(this.panel);
-		hidePopover(this.handlesLayer);
+		this._popoverHost.hide();
 		this._selectedPos = null;
 		this._selectedTarget = null;
 		this._selectedImg = null;
@@ -1071,10 +986,7 @@ export class ImagePopover {
 	destroy() {
 		if (this._destroyed) return;
 		this._destroyed = true;
-		if (this._frameId !== null && typeof cancelAnimationFrame === "function") {
-			cancelAnimationFrame(this._frameId);
-			this._frameId = null;
-		}
+		this._scheduleFrame.cancel();
 		if (this._announceTimer !== null) {
 			clearTimeout(this._announceTimer);
 			this._announceTimer = null;
@@ -1082,7 +994,8 @@ export class ImagePopover {
 		this.hide();
 		this.editor.off("selectionUpdate", this._scheduleUpdate);
 		this.editor.off("transaction", this._scheduleUpdate);
-		this.editor.view?.dom?.removeEventListener("click", this._onEditorClick);
+		this._detachEditorEvents?.();
+		this._detachEditorEvents = null;
 		document.removeEventListener("keydown", this._onKeydown, { capture: true });
 		document.removeEventListener("pointerdown", this._onPointerDownDoc, {
 			capture: true,
@@ -1096,12 +1009,12 @@ export class ImagePopover {
 		this.rightHandle = null;
 		this.resizeBadge = null;
 		this.liveRegion = null;
-		this.altRow = null;
-		this.altInput = null;
-		this.altButton = null;
-		this.captionRow = null;
-		this.captionInput = null;
-		this.captionButton = null;
+		for (const kind of INLINE_FIELD_KEYS) {
+			const state = this._fields[kind];
+			state.row = null;
+			state.input = null;
+			state.button = null;
+		}
 		this.buttons.clear();
 	}
 }

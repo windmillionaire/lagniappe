@@ -1870,3 +1870,41 @@ def test_streamed_sentry_spans_keep_timing_and_route_without_request_or_ai_conte
     }
     span["attributes"] = {"sentry.op": "db.query"}
     assert sanitize_sentry_span(span, {})["name"] == "db.query"
+
+
+@pytest.mark.unit
+def test_extract_entity_from_traceback_formats_entity_and_handles_repr_error(monkeypatch):
+    from lagniappe.core.exceptions import frames as frames_module
+
+    class DummyEntity:
+        def __init__(self, name):
+            self.db = {"name": name}
+
+    def raise_with_entity(entity):
+        raise RuntimeError("boom")
+
+    try:
+        raise_with_entity(DummyEntity("Sample"))
+    except RuntimeError as exc:
+        formatted = frames_module.extract_entity_from_traceback(exc.__traceback__)
+    assert formatted is not None
+    assert "<DummyEntity>" in formatted
+    assert "Sample" in formatted
+
+    # Classes/functions/modules in SKIP_TYPES are ignored.
+    try:
+        raise_with_entity(DummyEntity)
+    except RuntimeError as exc:
+        assert frames_module.extract_entity_from_traceback(exc.__traceback__) is None
+
+    # Broken reprs / Jinja Undefined errors never crash debug extraction.
+    monkeypatch.setattr(
+        frames_module,
+        "safe_repr",
+        lambda _value: (_ for _ in ()).throw(RuntimeError("repr failed")),
+    )
+    try:
+        raise_with_entity(DummyEntity("Broken"))
+    except RuntimeError as exc:
+        fallback = frames_module.extract_entity_from_traceback(exc.__traceback__)
+    assert fallback == "<Unable to repr: DummyEntity>"

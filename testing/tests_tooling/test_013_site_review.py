@@ -98,3 +98,33 @@ def test_site_review_builder_initializes_and_builds_into_output_dir(tmp_path):
         assert report.checklist.total > 0, report.slug
         assert (tmp_path / "pages" / report.slug / "index.html").is_file()
         assert (tmp_path / "polish" / report.slug / "index.html").is_file()
+
+
+def test_site_review_builder_preserves_audit_vs_polish_fallbacks(tmp_path):
+    build_site = _load_build_site()
+    manifest = {
+        "pages": [
+            {
+                "slug": "home",
+                "title": "Home",
+                "group": "Core",
+                "status": "inspected",
+                "last_inspected": "2026-01-15",
+            }
+        ]
+    }
+
+    audit_reports = build_site.build_all(manifest, tmp_path)
+    polish_reports = build_site.build_polish_all(manifest, tmp_path)
+
+    assert len(audit_reports) == 1
+    assert audit_reports[0].status == "inspected"
+    assert audit_reports[0].last_inspected == "2026-01-15"
+    assert audit_reports[0].checklist.total > 0
+    assert (tmp_path / "index.html").is_file()
+
+    assert len(polish_reports) == 1
+    assert polish_reports[0].status == "pending"
+    assert polish_reports[0].last_inspected is None
+    assert polish_reports[0].checklist.total == 0
+    assert (tmp_path / "polish" / "index.html").is_file()

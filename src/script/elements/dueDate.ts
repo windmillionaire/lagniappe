@@ -657,14 +657,26 @@ export class DueDate {
 		return dueDateGroup;
 	}
 
-	get recurring() {
-		if (!this.groups.recurring) {
-			this.groups.recurring = this._createRecurring();
+	_getExclusiveGroup(
+		key: DueGroup,
+		siblings: readonly DueGroup[],
+		factory: () => HTMLDivElement,
+	): HTMLDivElement {
+		let group = this.groups[key];
+		if (!group) {
+			group = factory();
+			this.groups[key] = group;
 		}
-		[this.groups.scheduled, this.groups.periodic].forEach((option) => {
-			this.clearGroup(option);
-		});
-		return this.groups.recurring;
+		for (const sibling of siblings) {
+			this.clearGroup(this.groups[sibling]);
+		}
+		return group;
+	}
+
+	get recurring() {
+		return this._getExclusiveGroup("recurring", ["scheduled", "periodic"], () =>
+			this._createRecurring(),
+		);
 	}
 
 	_createRecurring() {
@@ -755,43 +767,35 @@ export class DueDate {
 	}
 
 	get scheduled() {
-		if (!this.groups.scheduled) {
-			this.groups.scheduled = this._createSchedule();
-		}
-		[this.groups.recurring, this.groups.periodic].forEach((option) => {
-			this.clearGroup(option);
-		});
-		return this.groups.scheduled;
+		return this._getExclusiveGroup("scheduled", ["recurring", "periodic"], () =>
+			this._createSchedule(),
+		);
 	}
 
 	get weekly() {
-		if (!this.groups.weekly) {
-			this.groups.weekly = this._createWeeklySchedule();
-		}
-		[this.groups.monthly, this.groups.yearly].forEach((option) => {
-			this.clearGroup(option);
-		});
-		return this.groups.weekly;
+		return this._getExclusiveGroup("weekly", ["monthly", "yearly"], () =>
+			this._createWeeklySchedule(),
+		);
 	}
 
 	get monthly() {
-		if (!this.groups.monthly) {
-			this.groups.monthly = this._createMonthlySchedule();
-		}
-		[this.groups.yearly, this.groups.weekly].forEach((option) => {
-			this.clearGroup(option);
-		});
-		return this.groups.monthly;
+		return this._getExclusiveGroup("monthly", ["yearly", "weekly"], () =>
+			this._createDescriptionSchedule(
+				"monthly",
+				"e.g., first Monday, last day, 15th",
+				"When each month?",
+			),
+		);
 	}
 
 	get yearly() {
-		if (!this.groups.yearly) {
-			this.groups.yearly = this._createYearlySchedule();
-		}
-		[this.groups.monthly, this.groups.weekly].forEach((option) => {
-			this.clearGroup(option);
-		});
-		return this.groups.yearly;
+		return this._getExclusiveGroup("yearly", ["monthly", "weekly"], () =>
+			this._createDescriptionSchedule(
+				"yearly",
+				"e.g., December 25th, third Thursday in November",
+				"When each year?",
+			),
+		);
 	}
 
 	_createSchedule() {
@@ -882,74 +886,44 @@ export class DueDate {
 		return weeklyOptions;
 	}
 
-	_createMonthlySchedule() {
-		const monthlyOptions = primitives.div({
+	_createDescriptionSchedule(
+		mode: "monthly" | "yearly",
+		placeholder: string,
+		label: string,
+	) {
+		const options = primitives.div({
 			style: "flex flex-col gap-1.5",
-			role: "monthly",
+			role: mode,
 			data: {
-				visible: this.schedule.scheduled?.mode === "monthly" ? "true" : "false",
+				visible: this.schedule.scheduled?.mode === mode ? "true" : "false",
 			},
 		});
-		this.groups.scheduled?.appendChild(monthlyOptions);
+		this.groups.scheduled?.appendChild(options);
 
-		monthlyOptions.appendChild(
+		options.appendChild(
 			primitives.input({
-				name: "monthly-description",
+				name: `${mode}-description`,
 				type: "text",
-				placeholder: "e.g., first Monday, last day, 15th",
+				placeholder,
 				value:
-					this.schedule.scheduled?.mode === "monthly"
+					this.schedule.scheduled?.mode === mode
 						? this.schedule.scheduled?.description || ""
 						: "",
-				label: "When each month?",
+				label,
 			}),
 		);
 		const hint = document.createElement("p");
 		hint.className = "text-xs text-base-medium";
 		hint.textContent = "Parsed by AI when you save.";
-		monthlyOptions.appendChild(hint);
+		options.appendChild(hint);
 
-		return monthlyOptions;
-	}
-
-	_createYearlySchedule() {
-		const yearlyOptions = primitives.div({
-			style: "flex flex-col gap-1.5",
-			role: "yearly",
-			data: {
-				visible: this.schedule.scheduled?.mode === "yearly" ? "true" : "false",
-			},
-		});
-		this.groups.scheduled?.appendChild(yearlyOptions);
-
-		yearlyOptions.appendChild(
-			primitives.input({
-				name: "yearly-description",
-				type: "text",
-				placeholder: "e.g., December 25th, third Thursday in November",
-				value:
-					this.schedule.scheduled?.mode === "yearly"
-						? this.schedule.scheduled?.description || ""
-						: "",
-				label: "When each year?",
-			}),
-		);
-		const hint = document.createElement("p");
-		hint.className = "text-xs text-base-medium";
-		hint.textContent = "Parsed by AI when you save.";
-		yearlyOptions.appendChild(hint);
-
-		return yearlyOptions;
+		return options;
 	}
 
 	get periodic() {
-		if (!this.groups.periodic) {
-			this.groups.periodic = this._createPeriodic();
-		}
-		[this.groups.recurring, this.groups.scheduled].forEach((option) => {
-			this.clearGroup(option);
-		});
-		return this.groups.periodic;
+		return this._getExclusiveGroup("periodic", ["recurring", "scheduled"], () =>
+			this._createPeriodic(),
+		);
 	}
 
 	_createPeriodic() {

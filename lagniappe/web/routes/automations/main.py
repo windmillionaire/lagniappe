@@ -26,7 +26,6 @@ from lagniappe.core.properties.automation import (
 )
 from lagniappe.core.tools.ai.auto_execute import can_auto_execute_onsite_plan
 from lagniappe.core.tools.ai.automations import draft_automation
-from lagniappe.core.tools.ai.reporting import uploads as report_uploads
 from lagniappe.core.tools.automations import runner as automation_runner
 from lagniappe.core.tools.automations import scheduler as automation_scheduler
 from lagniappe.core.tools.database import automations as database_automations
@@ -281,12 +280,8 @@ def run(key: str) -> ResponseReturnValue:
     quick_text = str(payload.get("quick_text") or "").strip() or None
     raw_manifest = payload.get("upload_manifest")
     try:
-        upload_manifest = (
-            report_uploads.prepare_report_upload_manifest(
-                raw_manifest, input_name="voice-note"
-            )
-            if isinstance(raw_manifest, list) and raw_manifest
-            else None
+        upload_manifest = automation_runner.prepare_automation_upload_manifest(
+            raw_manifest
         )
     except exceptions.ValidationError as error:
         return jsonify({"ok": False, "error": str(error)}), 400

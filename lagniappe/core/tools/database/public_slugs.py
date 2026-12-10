@@ -12,6 +12,7 @@ from lagniappe.core.exceptions import ValidationError
 from lagniappe.core.properties.page_public import normalize_public_settings
 
 from .core import DATA, KINDS
+from .transactions import retry_aborted
 
 if TYPE_CHECKING:
     from google.cloud.datastore import Key
@@ -50,6 +51,7 @@ def _owner_still_holds_slug(owner_row: DatastoreEntity | None, slug: str) -> boo
         return False
 
 
+@retry_aborted
 def claim_slug(
     slug: str,
     *,
@@ -84,6 +86,7 @@ def claim_slug(
         DATA.datastore.put(record)
 
 
+@retry_aborted
 def release_slug(slug: str | None, *, entity_key: Key | None) -> None:
     """Delete the claim for `slug` only when it is still owned by `entity_key`."""
     if not slug or entity_key is None:

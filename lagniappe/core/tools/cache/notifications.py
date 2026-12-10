@@ -176,20 +176,6 @@ def seed_notification_state(
     raise RuntimeError("Notification state changed too frequently.")
 
 
-def repair_notification_state(
-    user: object,
-    notification_keys: Iterable[object],
-    aggregate: Mapping[str, object] | None = None,
-) -> NotificationState:
-    """Repair projection membership from keys already fetched for the list."""
-    return seed_notification_state(
-        user,
-        notification_keys,
-        aggregate_loader=(lambda _user: aggregate) if aggregate is not None else None,
-        repair=True,
-    )
-
-
 def update_notification_projection(
     *, upserts: Iterable[object] = (), deletes: Iterable[object] = (),
     aggregates: Mapping[str, Mapping[str, object]] | None = None,

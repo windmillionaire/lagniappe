@@ -255,9 +255,21 @@ export class FormWidget extends Widget<
 	declare _replacementInert: boolean | null;
 	declare _migrationNotice: { destroy(): void } | null;
 	declare _reviewBar: { destroy(): void } | null;
+	declare private _configuredHtml?: FormFragment[] | null;
+	declare private _configuredPrepend?: FormFragment[] | null;
+	declare private _configuredAppend?: FormFragment[] | null;
 
 	constructor(attributes: FormWidgetSettings) {
-		super(attributes);
+		const {
+			html: configuredHtml,
+			prepend: configuredPrepend,
+			append: configuredAppend,
+			...widgetAttributes
+		} = attributes;
+		super(widgetAttributes);
+		this._configuredHtml = configuredHtml;
+		this._configuredPrepend = configuredPrepend;
+		this._configuredAppend = configuredAppend;
 		this.messages = {};
 		this.schema = attributes.schema || null;
 		this.submission = attributes.submission || null;
@@ -1070,6 +1082,35 @@ export class FormWidget extends Widget<
 
 	onAfterMountCommit(_mount: MountedFormState): void {}
 
+	_isMountReadonly(mount: MountedFormState = this._ensureMount()): boolean {
+		if (this._readonlyOverride !== undefined) return this._readonlyOverride;
+		const component = this.component as
+			| { readonly?: boolean }
+			| null
+			| undefined;
+		return Boolean(
+			component?.readonly || mount.target?.dataset?.readonly === "true",
+		);
+	}
+
+	buildHtml(
+		_mount: MountedFormState = this._ensureMount(),
+	): FormFragment[] | null | undefined {
+		return this._configuredHtml;
+	}
+
+	buildPrepend(
+		_mount: MountedFormState = this._ensureMount(),
+	): FormFragment[] | null | undefined {
+		return this._configuredPrepend;
+	}
+
+	buildAppend(
+		_mount: MountedFormState = this._ensureMount(),
+	): FormFragment[] | null | undefined {
+		return this._configuredAppend;
+	}
+
 	async _initForm({
 		replace = true,
 		mount = this._ensureMount(),
@@ -1101,33 +1142,32 @@ export class FormWidget extends Widget<
 			(mount.target as WidgetTarget)._lp_widget = this;
 		}
 
-		const mountForm = this._withMountSync(mount, () => {
-			const fragmentHost = this as FormWidget & {
-				html?: FormFragment[] | null;
-				prepend?: FormFragment[] | null;
-				append?: FormFragment[] | null;
-			};
-			const header = this.header ?? null;
-			const submitGroup = this.submitGroup ?? null;
-			const submitButton = this.submitButton ?? null;
-			const error = this.error ?? null;
-			const prepend = fragmentHost.prepend;
-			const append = fragmentHost.append;
-			const html = fragmentHost.html;
-			const options: FormControllerMountOptions = {
-				target: mount.target,
-				schema: mount.schema,
-				submission: mount.submission,
-				header,
-				submitGroup,
-				submitButton,
-				error,
-				...(html !== undefined ? { html } : {}),
-				...(prepend !== undefined ? { prepend } : {}),
-				...(append !== undefined ? { append } : {}),
-			};
-			return new FormController(this, options);
-		});
+		const header =
+			mount.target.querySelector?.<HTMLElement>("[data-role='header']") ?? null;
+		const submitGroup =
+			mount.target.querySelector?.<HTMLElement>("[data-role='submit-group']") ??
+			null;
+		const submitButton =
+			mount.target.querySelector?.<HTMLButtonElement>(
+				'button[type="submit"]:not([data-role])',
+			) ?? null;
+		const error = this.error ?? null;
+		const prepend = this.buildPrepend(mount);
+		const append = this.buildAppend(mount);
+		const html = this.buildHtml(mount);
+		const options: FormControllerMountOptions = {
+			target: mount.target,
+			schema: mount.schema,
+			submission: mount.submission,
+			header,
+			submitGroup,
+			submitButton,
+			error,
+			...(html !== undefined ? { html } : {}),
+			...(prepend !== undefined ? { prepend } : {}),
+			...(append !== undefined ? { append } : {}),
+		};
+		const mountForm = new FormController(this, options);
 		mount.form = mountForm;
 		if (isLive) this.form = mountForm;
 

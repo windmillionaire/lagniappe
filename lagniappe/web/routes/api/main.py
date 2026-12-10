@@ -700,6 +700,94 @@ def create_artifact(plan_id: str) -> ResponseReturnValue:
     return _submission_receipt(submitted)
 
 
+@api.patch("/plans/<plan_id>/artifacts")
+@api_route
+def update_artifact(plan_id: str) -> ResponseReturnValue:
+    """Submit an in-place update for an existing interactive HTML artifact."""
+    report = _load_plan(plan_id)
+    external_api.require_draft(report)
+    data = json_body()
+    envelope = definitions.update_artifact_request_schema()
+    properties = envelope["properties"]
+    assert isinstance(properties, dict)
+    unsupported = sorted(set(data) - set(properties))
+    if unsupported:
+        raise APIProblem(
+            "invalid_artifact",
+            f"Unsupported fields: {', '.join(unsupported)}.",
+            422,
+        )
+    file_ref = data.get("file")
+    if not isinstance(file_ref, str) or not HASH_REFERENCE_REGEX.fullmatch(file_ref):
+        raise APIProblem(
+            "invalid_artifact",
+            "Supply an exact interactive HTML artifact File hash in file.",
+            422,
+        )
+    has_html = "html" in data
+    has_edits = "edits" in data
+    if has_html == has_edits:
+        raise APIProblem(
+            "invalid_artifact",
+            "Supply either html or edits, not both.",
+            422,
+        )
+    action_data: dict[str, object] = {"file": file_ref}
+    if "name" in data:
+        action_data["name"] = data["name"]
+    if has_html:
+        if not isinstance(data["html"], str) or not data["html"].strip():
+            raise APIProblem(
+                "invalid_artifact",
+                "html must be a non-empty HTML document.",
+                422,
+            )
+        action_data["artifact_html"] = data["html"]
+    else:
+        if not isinstance(data["edits"], list) or not data["edits"]:
+            raise APIProblem(
+                "invalid_artifact",
+                "edits must be a non-empty array of {old_text, new_text} objects.",
+                422,
+            )
+        action_data["edits"] = data["edits"]
+
+    file_usage = [
+        {"file": ref, "usage": "evidence"}
+        for ref in external_api.report_file_references(report)
+    ]
+    submission: dict[str, object] = {
+        "contract_version": external_api.CONTRACT_VERSION,
+        "file_usage": file_usage,
+        "proposal": {
+            "summary": "Update an existing interactive HTML artifact in place.",
+            "confidence": 1,
+            "actions": [
+                {
+                    "id": "artifact",
+                    "type": "update_artifact",
+                    "data": action_data,
+                }
+            ],
+        },
+    }
+    if not str(report.instructions or "").strip():
+        submission["instructions"] = "Update interactive HTML artifact"
+    for field in ("require_review", "execute", "operation_id"):
+        if field in data:
+            submission[field] = data[field]
+
+    submitted = external_api.submit_plan_request(
+        report,
+        g.agent_api_user,
+        submission,
+        request_id=g.agent_api_request_id,
+        draft_only=True,
+    )
+    receipt = _submission_receipt(submitted)
+    return _maybe_execute_submitted_plan(plan_id, submitted, data, receipt)
+
+
 @api.post("/tools/<tool_name>", defaults={"plan_id": None})
 @api.post("/plans/<plan_id>/tools/<tool_name>")
 @api_route

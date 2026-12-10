@@ -13,6 +13,7 @@
 {% set can_edit_form = Resource.FORMS.allowed(Action.EDIT) %}
 {% set can_generate_form = can_edit_form and current_user.access(AI.CREATE) %}
 {% set can_restrict_form = Resource.SITE.allowed(Action.PERMISSIONS) %}
+{% set can_download_template = Resource.SITE.allowed(Action.VIEW) %}
 
 {% macro save() %}
   <button class="{{ styles.builder.save }}"
@@ -86,7 +87,7 @@
                data-1p-ignore
                data-visible="false"
                class="{{ styles.builder.name }}" />
-        {% if can_copy_form or can_delete_form %}
+        {% if can_copy_form or can_delete_form or can_download_template %}
           {% call menus.title("Form actions") %}
             {% if can_copy_form %}
               <button type="button"
@@ -98,6 +99,16 @@
                 {{ render_icon("form", (styles.dropdown.icon ~ " text-kind-default"), "form") }}
                 <span>Copy Form</span>
               </button>
+            {% endif %}
+            {% if can_download_template %}
+              <a data-menu-item
+                 data-kind="file"
+                 href="{{ url_for('files.ingress_template', form=form.urlsafe_key) }}"
+                 download
+                 class="{{ styles.dropdown.option.action }}">
+                {{ render_icon("download", (styles.dropdown.icon ~ " text-kind-default"), "file") }}
+                <span>Download CSV template</span>
+              </a>
             {% endif %}
             {% if can_delete_form %}
               {{ menus.delete(url_for('forms.form_index'), "Delete Form") }}

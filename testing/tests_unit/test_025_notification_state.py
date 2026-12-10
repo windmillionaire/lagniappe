@@ -277,7 +277,7 @@ def test_notification_list_keys_repair_warm_projection(redis):
     second = item("notification-b", owner)
     seeded = notifications.seed_notification_state(owner, notification_keys=[first])
 
-    repaired = notifications.repair_notification_state(owner, [first, second])
+    repaired = notifications.seed_notification_state(owner, [first, second], repair=True)
 
     assert repaired["generation"] == seeded["generation"]
     assert repaired["revision"] == seeded["revision"] + 1
@@ -293,7 +293,12 @@ def test_delayed_aggregate_cannot_restore_a_dismissed_notification(redis):
     latest = notifications.publish_notification_aggregate(owner, older, load_current=lambda: newer)
     assert latest["count"] == 0
     for publish in (
-        lambda: notifications.repair_notification_state(owner, ["page-member"], older),
+        lambda: notifications.seed_notification_state(
+            owner,
+            ["page-member"],
+            aggregate_loader=lambda _user: older,
+            repair=True,
+        ),
         lambda: notifications.update_notification_projection(
             upserts=[item("another-member", owner)], aggregates={owner.urlsafe_key: older},
         )[owner.urlsafe_key],

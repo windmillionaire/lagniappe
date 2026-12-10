@@ -1,18 +1,5 @@
 {% extends "layouts/base.html" %}
 {% set view_entry = "manual" %}
-{% from "common.html" import home %}
-
-{% macro breadcrumbs() %}
-  <nav class="flex" data-role="breadcrumbs">
-    <ol role="list" class="flex items-center space-x-2">
-      <li class="flex items-center">
-        <span data-role="title"
-              class="text-lg font-semibold text-page-default"
-              aria-current="page">Manual</span>
-      </li>
-    </ol>
-  </nav>
-{% endmacro %}
 
 {% macro nav_column(sections) %}
   <nav aria-label="Manual sections" class="hidden sm:block">

@@ -15,7 +15,7 @@ from lagniappe import CONFIG
 if TYPE_CHECKING:
     from sentry_sdk._types import LogLevelStr
 
-from .frames import extract_entity_from_frames, extract_local_variables
+from .frames import extract_entity_from_traceback
 from .request import (
     extract_request_info,
     sanitize_error_context,
@@ -98,8 +98,7 @@ def get_debug_context(error: BaseException) -> dict[str, object]:
 
     # Entity data (from frame locals; we don't expose the full frames)
     if exc_tb:
-        frames_info = extract_local_variables(exc_tb)
-        context["entity"] = extract_entity_from_frames(frames_info)
+        context["entity"] = extract_entity_from_traceback(exc_tb)
 
     # Request info
     try:

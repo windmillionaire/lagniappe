@@ -33,7 +33,6 @@ def source_identity(root: Path) -> str:
         "requirements.txt",
         "package.json",
         "package-lock.json",
-        "rollup.config.mjs",
         "mcp/pyproject.toml",
         "mcp/uv.lock",
     ):

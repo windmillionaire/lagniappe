@@ -31,15 +31,8 @@ from lagniappe.core.entities import Entities
 from lagniappe.core.exceptions import ValidationError
 from lagniappe.core.tools.entity_patches import prepare_patch, _copy_entity
 
+from .contracts.actions import UPDATE_TARGETS as UPDATE_TARGETS
 
-UPDATE_TARGETS = {
-    "update_task": "task",
-    "update_model_task": "model",
-    "update_project": "project",
-    "update_category": "category",
-    "update_page": "page",
-    "update_file": "file",
-}
 RELATION_FIELDS = {
     "page": "page", "project": "project", "model": "model",
     "form": "form", "assigned_to": "page",

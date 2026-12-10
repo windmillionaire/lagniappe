@@ -5,6 +5,7 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 import esmock from "esmock";
 
 import { BuilderDraft } from "../../src/script/views/builder/draft.ts";
+import { createBrowser } from "../utility/js/environment.mjs";
 
 function replaceGlobal(t, name, value) {
 	const descriptor = Object.getOwnPropertyDescriptor(globalThis, name);
@@ -111,7 +112,6 @@ test("test_builder_save_releases_for_retry_and_only_acknowledges_submitted_state
 		{
 			"../../src/script/forms/renderer.ts": { FormRenderer: class {} },
 			"../../src/script/shared/index.ts": {
-				areEqual: (a, b) => JSON.stringify(a) === JSON.stringify(b),
 				captureError() {},
 				request,
 			},
@@ -932,7 +932,6 @@ test("test_readonly_builder_skips_beforeunload_and_title_rename", async (t) => {
 		{
 			"../../src/script/forms/renderer.ts": { FormRenderer: emptyClass() },
 			"../../src/script/shared/index.ts": {
-				areEqual: () => true,
 				captureError() {},
 				request: {},
 			},
@@ -947,4 +946,209 @@ test("test_readonly_builder_skips_beforeunload_and_title_rename", async (t) => {
 	assert.equal(nameInput.dataset.visible, "false");
 	assert.equal(nameInput.focused, false);
 	header.destroy();
+});
+
+test("test_builder_link_location_toggle_rebuilds_canvas_preview_in_both_directions", async (t) => {
+	createBrowser(t, {
+		html:
+			'<div id="default-panel"></div>' +
+			'<div id="model-panel"></div>' +
+			'<div id="settings-panel"></div>',
+	});
+	const [{ ModelElement, ModelPanel }, { ElementSettings }] = await Promise.all(
+		[
+			import("../../src/script/views/builder/panels/model.ts"),
+			import("../../src/script/views/builder/panels/elementSettings.ts"),
+		],
+	);
+
+	const schema = {
+		id: "link-1",
+		type: "link",
+		title: "Related Page",
+		location: "out",
+		visibility: [{ id: "flag", checked: true }],
+	};
+	const initialItem = ModelElement.link(schema);
+	document.getElementById("model-panel").appendChild(initialItem);
+
+	const element = { id: schema.id, schema, item: initialItem, settings: [] };
+	let schemaUpdates = 0;
+	const builder = {
+		elements: new Map([[schema.id, element]]),
+		selectedElement: element,
+		formSettings: { visible: false },
+		savedField: () => null,
+		updateSchema() {
+			schemaUpdates += 1;
+		},
+	};
+	builder.model = new ModelPanel(builder);
+	const settings = new ElementSettings(builder);
+	settings.init();
+	t.after(() => settings.destroy());
+
+	builder.model.selectItem();
+	settings.selectItem();
+
+	assert.ok(element.item.querySelector("h3"), "external link starts with h3");
+	assert.equal(
+		element.item.querySelector("[data-role='field-preview-hint']")?.textContent,
+		"External link",
+	);
+	assert.equal(element.item.querySelector("input[type='text']"), null);
+	assert.ok(element.item.querySelector("[data-role='conditional-badge']"));
+
+	const selectLocation = async (value) => {
+		const radio = document.querySelector(
+			`#settings-panel [data-setting='location'] input[value='${value}']`,
+		);
+		assert.ok(radio, `expected location radio for ${value}`);
+		radio.checked = true;
+		radio.dispatchEvent(new window.Event("change", { bubbles: true }));
+		await nextTurn();
+	};
+
+	// Switching out -> in must replace the h3 + hint preview with the internal search input.
+	await selectLocation("in");
+	assert.equal(element.schema.location, "in");
+	assert.equal(element.item.dataset.selected, "true");
+	assert.equal(element.item.querySelector("h3"), null);
+	assert.equal(
+		element.item.querySelector("[data-role='field-preview-hint']"),
+		null,
+	);
+	assert.ok(
+		element.item.querySelector("input[type='text']"),
+		"internal link preview renders disabled search input",
+	);
+	assert.ok(
+		element.item.querySelector("[data-role='conditional-badge']"),
+		"conditional badge survives out -> in rebuild",
+	);
+
+	// Switching in -> out must rebuild back to the h3 + External link hint preview.
+	await selectLocation("out");
+	assert.equal(element.schema.location, "out");
+	assert.equal(element.item.dataset.selected, "true");
+	assert.ok(
+		element.item.querySelector("h3"),
+		"external link preview restores h3 heading",
+	);
+	assert.equal(
+		element.item.querySelector("[data-role='field-preview-hint']")?.textContent,
+		"External link",
+	);
+	assert.equal(element.item.querySelector("input[type='text']"), null);
+	assert.ok(
+		element.item.querySelector("[data-role='conditional-badge']"),
+		"conditional badge survives in -> out rebuild",
+	);
+	assert.equal(schemaUpdates, 2);
+});
+
+test("test_builder_element_settings_preserves_radio_kinds_empty_columns_and_list_mutations", async (t) => {
+	createBrowser(t, { html: '<div id="settings-panel"></div>' });
+	const { ElementSettings } = await import(
+		"../../src/script/views/builder/panels/elementSettings.ts"
+	);
+
+	let schemaUpdates = 0;
+	let modelUpdates = 0;
+	const optionSchema = {
+		id: "select-1",
+		type: "select",
+		title: "Priority",
+		options: [
+			{ value: "o1", label: "First" },
+			{ value: "o2", label: "Second" },
+		],
+	};
+	const selectedElement = {
+		id: optionSchema.id,
+		schema: optionSchema,
+		item: document.createElement("div"),
+		settings: [],
+	};
+	const builder = {
+		elements: new Map([[optionSchema.id, selectedElement]]),
+		selectedElement,
+		formSettings: { visible: false },
+		savedField: () => null,
+		model: {
+			updateItem() {
+				modelUpdates += 1;
+			},
+		},
+		updateSchema() {
+			schemaUpdates += 1;
+		},
+	};
+	const settings = new ElementSettings(builder);
+	settings.init();
+	t.after(() => settings.destroy());
+
+	const inputSections = settings.create({
+		id: "input-1",
+		type: "input",
+		input: "email",
+	});
+	const inputFieldset = inputSections
+		.find((section) => section.dataset.setting === "input")
+		?.querySelector("fieldset");
+	assert.equal(inputFieldset?.dataset.kind, "base");
+
+	const linkSections = settings.create({
+		id: "link-1",
+		type: "link",
+		location: "in",
+	});
+	const linkFieldset = linkSections
+		.find((section) => section.dataset.setting === "location")
+		?.querySelector("fieldset");
+	assert.equal(linkFieldset?.dataset.kind, "form");
+
+	const emptyColumnsSection = settings
+		.create({ id: "table-1", type: "table", columns: [] })
+		.find((section) => section.dataset.setting === "columns");
+	assert.equal(
+		emptyColumnsSection?.querySelector("ul"),
+		null,
+		"empty table columns omit the list element",
+	);
+
+	const emptyOptionsSection = settings
+		.create({ id: "select-empty", type: "select", options: [] })
+		.find((section) => section.dataset.setting === "options");
+	assert.ok(
+		emptyOptionsSection?.querySelector("ul"),
+		"empty options array still renders its list container",
+	);
+
+	settings.selectItem();
+	const moveDown = document.querySelector(
+		"#settings-panel [data-setting='options'] [data-index='0'] [data-role='moveDown']",
+	);
+	moveDown.click();
+	await nextTurn();
+	assert.deepEqual(
+		optionSchema.options.map((opt) => opt.label),
+		["Second", "First"],
+		"moveDown reorders schema list items",
+	);
+	assert.equal(schemaUpdates, 1);
+	assert.equal(modelUpdates, 1);
+
+	const removeFirst = document.querySelector(
+		"#settings-panel [data-setting='options'] [data-index='0'] [data-role='remove']",
+	);
+	removeFirst.click();
+	await nextTurn();
+	assert.deepEqual(
+		optionSchema.options.map((opt) => opt.label),
+		["First"],
+		"remove deletes schema list item and rebuilds settings",
+	);
+	assert.equal(schemaUpdates, 2);
+	assert.equal(modelUpdates, 2);
 });

@@ -39,10 +39,6 @@ _PROVIDER_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,254}$")
 _CONTENT_TYPE_PATTERN = re.compile(
     r"^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$"
 )
-_AUTH_PARAMETER_PATTERN = re.compile(
-    r"(?i)\b(header\.from|header\.d|smtp\.mailfrom)\s*=\s*"
-    r'(?:"([^"\r\n]+)"|([^\s;()]+))'
-)
 _INLINE_IMAGE_MARKER_PATTERN = re.compile(
     r"\[\s*image\s*:\s*([^\]\r\n]+?)\s*\]", re.IGNORECASE
 )
@@ -153,21 +149,6 @@ def _header(headers, name):
     return ""
 
 
-def _header_values(headers, name):
-    if not isinstance(headers, dict):
-        return []
-    wanted = name.casefold()
-    values = []
-    for key, value in headers.items():
-        if str(key).casefold() != wanted:
-            continue
-        if isinstance(value, list):
-            values.extend(str(item) for item in value if item is not None)
-        elif value is not None:
-            values.append(str(value))
-    return values
-
-
 def verify_svix_signature(raw_body: bytes, headers: Mapping[str, str] | Headers, webhook_secret: str) -> str:
     """Verify a Resend/Svix signature against the untouched request bytes."""
     if not isinstance(raw_body, bytes):
@@ -201,74 +182,6 @@ def parse_resend_event(raw_body: bytes) -> ReceivedEvent:
     if not isinstance(event_type, str) or not isinstance(data, dict):
         raise AIEmailWebhookError("Webhook event shape is invalid.")
     return {"type": event_type, "data": data}
-
-
-def _strip_rfc_comments(value):
-    output = []
-    depth = 0
-    escaped = False
-    quoted = False
-    for character in str(value or ""):
-        if escaped:
-            if depth == 0:
-                output.append(character)
-            escaped = False
-            continue
-        if character == "\\":
-            escaped = True
-            if depth == 0:
-                output.append(character)
-            continue
-        if character == '"' and depth == 0:
-            quoted = not quoted
-            output.append(character)
-            continue
-        if not quoted and character == "(":
-            depth += 1
-            continue
-        if not quoted and character == ")" and depth:
-            depth -= 1
-            continue
-        if depth == 0:
-            output.append(character)
-    return "".join(output)
-
-
-def _parameter_domain(value):
-    raw = str(value or "").strip().strip("<>")
-    if "@" in raw:
-        raw = raw.rsplit("@", 1)[-1]
-    try:
-        return raw.rstrip(".").encode("idna").decode("ascii").casefold()
-    except UnicodeError:
-        return ""
-
-
-def authentication_results_candidates(headers: Mapping[str, object], visible_from_domain: str) -> tuple[str, ...]:
-    """Return authserv IDs reporting aligned DMARC pass as optional telemetry."""
-    expected_domain = _parameter_domain(visible_from_domain)
-    if not expected_domain:
-        return ()
-    candidates = []
-    for value in _header_values(headers, "authentication-results"):
-        unfolded = re.sub(r"\r?\n[ \t]+", " ", value)
-        parts = [part.strip() for part in _strip_rfc_comments(unfolded).split(";")]
-        authserv_id = (parts[0].split() or [""])[0].casefold()
-        if not _PROVIDER_ID_PATTERN.fullmatch(authserv_id):
-            continue
-        for part in parts[1:]:
-            result = re.match(r"(?i)^\s*dmarc\s*=\s*pass\b", part)
-            if not result:
-                continue
-            parameters = {
-                match.group(1).casefold(): match.group(2) or match.group(3) or ""
-                for match in _AUTH_PARAMETER_PATTERN.finditer(part)
-            }
-            if _parameter_domain(parameters.get("header.from")) == expected_domain:
-                if authserv_id not in candidates:
-                    candidates.append(authserv_id)
-                break
-    return tuple(candidates)
 
 
 def _provider_id(value, label):
@@ -1031,7 +944,6 @@ __all__ = [
     "InboundMessage",
     "REPLY_MARKER",
     "ResendAIEmailClient",
-    "authentication_results_candidates",
     "normalize_message_body",
     "normalize_resend_message",
     "parse_mailbox",

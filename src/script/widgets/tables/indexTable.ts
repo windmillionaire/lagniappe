@@ -491,7 +491,6 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 			!this.target.isConnected
 		) {
 			this._removeContinuationBar();
-			this._removeBackToTop();
 			return;
 		}
 		const els = this._ensureContinuationBar();

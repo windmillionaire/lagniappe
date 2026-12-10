@@ -15,7 +15,13 @@ import {
 	showPopover,
 } from "../../../shared/popover.ts";
 import { expandEnclosingDetails } from "../extensions/details.ts";
-import type { Toolbar } from "../toolbar.ts";
+import {
+	createFrameCoalesced,
+	type EditorUIContext,
+	type FrameCoalesced,
+	isCoarsePointer,
+	prefersReducedMotion,
+} from "../extensions/ui.ts";
 
 export interface OutlineHeading {
 	pos: number;
@@ -28,27 +34,6 @@ const FOCUS_COLUMN_PX = 1024;
 const SCROLL_GAP_BELOW_TOOLBAR_PX = 16;
 const SCROLL_ACTIVE_MARGIN_PX = 32;
 const CLICK_LOCK_MS = 650;
-
-const isCoarsePointer = () => {
-	try {
-		return Boolean(
-			globalThis.window?.matchMedia?.("(pointer: coarse)")?.matches,
-		);
-	} catch {
-		return false;
-	}
-};
-
-const prefersReducedMotion = () => {
-	try {
-		return Boolean(
-			globalThis.window?.matchMedia?.("(prefers-reduced-motion: reduce)")
-				?.matches,
-		);
-	} catch {
-		return false;
-	}
-};
 
 export const extractHeadings = (doc: ProseMirrorNode): OutlineHeading[] => {
 	const headings: OutlineHeading[] = [];
@@ -86,7 +71,7 @@ const headingElementAt = (editor: Editor, pos: number): HTMLElement | null => {
 };
 
 export class DocumentOutline {
-	declare toolbar: Toolbar;
+	declare toolbar: EditorUIContext;
 	declare editor: Editor;
 	declare trigger: HTMLButtonElement;
 	declare panel: HTMLElement | null;
@@ -100,8 +85,8 @@ export class DocumentOutline {
 	declare _activePos: number | null;
 	declare _lockedPos: number | null;
 	declare _lockTimer: ReturnType<typeof setTimeout> | null;
-	declare _updateFrame: number | null;
-	declare _scrollFrame: number | null;
+	declare _refreshFrame: FrameCoalesced;
+	declare _scrollSyncFrame: FrameCoalesced;
 	declare _positionCleanup: (() => void) | null;
 	declare _scrollContainer: HTMLElement | Window | null;
 	declare _onEditorChange: () => void;
@@ -113,7 +98,7 @@ export class DocumentOutline {
 	declare _onPointerDownDoc: (event: PointerEvent) => void;
 	declare _onFullscreenChange: () => void;
 
-	constructor(toolbar: Toolbar, trigger: HTMLButtonElement) {
+	constructor(toolbar: EditorUIContext, trigger: HTMLButtonElement) {
 		this.toolbar = toolbar;
 		this.editor = toolbar.editor;
 		this.trigger = trigger;
@@ -128,8 +113,16 @@ export class DocumentOutline {
 		this._activePos = null;
 		this._lockedPos = null;
 		this._lockTimer = null;
-		this._updateFrame = null;
-		this._scrollFrame = null;
+		this._refreshFrame = createFrameCoalesced(() => {
+			if (!this._destroyed && this.visible) {
+				this._refreshHeadings(false);
+			}
+		});
+		this._scrollSyncFrame = createFrameCoalesced(() => {
+			if (!this._destroyed && this.visible) {
+				this._syncActiveFromScroll();
+			}
+		});
 		this._positionCleanup = null;
 		this._scrollContainer = null;
 
@@ -271,7 +264,7 @@ export class DocumentOutline {
 		this.trigger.dataset.active = "false";
 		this.trigger.setAttribute("aria-expanded", "false");
 		this.trigger.setAttribute("aria-pressed", "false");
-		this.toolbar._syncOutlineVisibility();
+		this.toolbar._syncOutlineVisibility?.();
 	}
 
 	_fullscreenContainer() {
@@ -401,44 +394,18 @@ export class DocumentOutline {
 	}
 
 	_scheduleRefresh() {
-		if (this._destroyed || !this.visible || this._updateFrame !== null) return;
-		if (typeof requestAnimationFrame !== "function") {
-			this._refreshHeadings(false);
-			return;
-		}
-		this._updateFrame = requestAnimationFrame(() => {
-			this._updateFrame = null;
-			if (!this._destroyed && this.visible) {
-				this._refreshHeadings(false);
-			}
-		});
+		if (this._destroyed || !this.visible) return;
+		this._refreshFrame();
 	}
 
 	_scheduleScrollSync() {
-		if (this._destroyed || !this.visible || this._scrollFrame !== null) return;
-		if (typeof requestAnimationFrame !== "function") {
-			this._syncActiveFromScroll();
-			return;
-		}
-		this._scrollFrame = requestAnimationFrame(() => {
-			this._scrollFrame = null;
-			if (!this._destroyed && this.visible) {
-				this._syncActiveFromScroll();
-			}
-		});
+		if (this._destroyed || !this.visible) return;
+		this._scrollSyncFrame();
 	}
 
 	_cancelFrames() {
-		if (typeof cancelAnimationFrame === "function") {
-			if (this._updateFrame !== null) {
-				cancelAnimationFrame(this._updateFrame);
-				this._updateFrame = null;
-			}
-			if (this._scrollFrame !== null) {
-				cancelAnimationFrame(this._scrollFrame);
-				this._scrollFrame = null;
-			}
-		}
+		this._refreshFrame.cancel();
+		this._scrollSyncFrame.cancel();
 	}
 
 	_refreshHeadings(force: boolean) {

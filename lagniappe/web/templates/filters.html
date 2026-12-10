@@ -1,6 +1,4 @@
 {% from 'badge.html' import badge %}
-{% from 'table.html' import table %}
-{% import 'controls.html' as controls %}
 
 {% macro filter_condition(field) %}
   <h3 class="text-base font-semibold italic text-kind-default"
@@ -146,72 +144,6 @@
   </div>
 {% endmacro %}
 
-{% macro filter_item(f) %}
-  <li lp-entity
-      class="flex flex-row items-baseline justify-between gap-4 p-4 rounded-md bg-base-bg"
-      data-key="{{ f.urlsafe_key }}"
-      data-fingerprint="{{ f.fingerprint }}">
-    <div class="flex flex-wrap gap-4">
-      {% if f.unavailable %}
-        <span data-role="unavailable-filter">Unavailable saved filter</span>
-      {% else %}
-        {%- for c in f.conditions -%}
-          {{- filter_badge(c.details) -}}
-        {%- endfor -%}
-      {% endif %}
-    </div>
-    <div class="flex flex-row items-center gap-2">
-      {% if not f.unavailable %}{{ controls.run(f) }}{% endif %}
-      {% if f.allowed(Action.EDIT) %}{{ controls.delete() }}{% endif %}
-    </div>
-  </li>
-{% endmacro %}
-
-{% macro filter_form(entity) %}
-  <div data-role="conditions" class="flex flex-col gap-4"></div>
-  <div data-role="form-conditions"
-       data-visible="false"
-       class="flex flex-col gap-4"></div>
-  <div data-role="options"
-       data-visible="false"
-       class="flex flex-col p-3 rounded-md outline-2 bg-base-bg outline-kind-default gap-4"></div>
-  <div data-role="feedback"
-       data-visible="false"
-       data-kind="note"
-       class="{{ styles.message }}"></div>
-  <div data-role="error"
-       data-visible="false"
-       data-kind="error"
-       class="{{ styles.message }}"></div>
-  <div data-role="filters"
-       data-visible="false"
-       class="flex flex-row items-center flex-wrap gap-4"></div>
-  {{ filter_buttons(entity) }}
-{% endmacro %}
-
-{% macro filter_buttons(entity) %}
-  <div class="{{ styles.filters }}" data-role="buttons">
-    {% if entity.allowed(Action.EDIT) %}
-      <button type="button"
-              data-role="save"
-              data-kind="save"
-              data-route="{{ url_for('filters.save', key=entity.urlsafe_key) }}"
-              data-destination='saved'
-              class="{{ styles.button.submit }} flex-1">Save</button>
-    {% endif %}
-    <button type="button"
-            data-role="run"
-            data-replace="results"
-            data-kind="{{ 'task' if entity.kind == 'project' else 'page' }}"
-            data-route="{{ url_for('filters.test', key=entity.urlsafe_key) }}"
-            class="{{ styles.button.submit }} flex-1">Run</button>
-    <button type="button"
-            data-kind="default"
-            data-role="reset"
-            class="{{ styles.button.submit }} flex-1">Reset</button>
-  </div>
-{% endmacro %}
-
 {% macro filter_bar(entity, kind=None, in_card=False, card_kind=None, table_target=None) %}
   {% set resolved_kind = kind or ('task' if entity.entity_kind == 'project' else 'page') %}
   <div id="filter-bar"
@@ -271,6 +203,14 @@
            data-visible="false"
            class="{{ styles.filterBar.actions }}">
         <span data-role="match-status" class="{{ styles.filterBar.status }}"></span>
+        <a data-role="export-filtered-csv"
+           data-kind="file"
+           href="#"
+           download
+           class="{{ styles.filterBar.saveButton }}">
+          {{ render_icon("download", "icon-xs") }}
+          <span>Export CSV</span>
+        </a>
         {% if entity.allowed(Action.EDIT) %}
           <button type="button"
                   data-role="save-filter"

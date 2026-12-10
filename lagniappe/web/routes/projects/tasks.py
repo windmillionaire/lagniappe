@@ -19,6 +19,7 @@ from lagniappe.core import exceptions
 from lagniappe.core.entities import Entities
 from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.auth.references import SubmittedReferenceResolver
+from lagniappe.core.tools.exports import export_project_csv, safe_export_filename
 from lagniappe.core.tools.filters import compile_filter_contract
 from lagniappe.core.tools.entity_patches import prepare_patch
 from lagniappe.core.tools.tasks.ordering import sort_tasks
@@ -252,6 +253,45 @@ def tasks(
         append=None,
     )
     return responses.rows(project_tasks, table_parent)
+
+
+@projects.route("/<key>/export.csv", methods=["GET"])
+@permission(Resource.PROJECT, Action.VIEW, no_store=True)
+def export_csv(
+    key: str, **kwargs: Unpack[EntityContext[models.Project]]
+) -> ResponseReturnValue:
+    project = kwargs["entity"]
+    model_key = (request.args.get("model") or "").strip()
+    model = None
+    if model_key:
+        model = _project_model(project, model_key, from_stage_list=True)
+        if not model:
+            return responses.not_found("Model task not found")
+
+    raw_completed = request.args.get("completed")
+    if raw_completed in (None, ""):
+        completed = None
+    elif raw_completed == "true":
+        completed = True
+    elif raw_completed == "false":
+        completed = False
+    else:
+        return responses.bad_request("completed must be 'true' or 'false'")
+
+    exported = export_project_csv(
+        project,
+        current_user,
+        model_task=model,
+        completed=completed,
+    )
+    suffix = model.name if model is not None else None
+    filename = safe_export_filename(
+        project.name,
+        "csv",
+        default="project-tasks",
+        suffix=suffix,
+    )
+    return responses.csv_export(exported, filename)
 
 
 @projects.route("<key>/status/<task_key>", methods=["GET"])

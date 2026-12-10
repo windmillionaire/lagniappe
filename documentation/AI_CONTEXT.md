@@ -86,9 +86,14 @@ Gemini can request several independent functions in one turn. The dispatcher
 executes that list serially to keep Flask/entity context and failure order
 deterministic.
 
-Function tools are retrieval only. Application mutation is performed by
-validated Autofill handlers or the reviewed report executor after the model
-conversation has ended.
+Function tools in the shared external/internal registry (`DECLARATIONS`) are
+retrieval only. On-site report planning additionally exposes the session-scoped
+`stage_image_from_url` tool (`PLANNER_ONLY_DECLARATIONS`, omitted from the
+stateless REST `/api/v1/tools` catalog), which buffers SSRF-verified raster
+images in memory with bounded inline previews and commits only referenced
+images to the report after proposal validation succeeds. Application workspace
+mutation is performed by validated Autofill handlers or the reviewed report
+executor after the model conversation has ended.
 
 The external-agent REST API publishes ordinary JSON Schema definitions for
 this same registry and invokes the same handlers as the bearer key's user. It

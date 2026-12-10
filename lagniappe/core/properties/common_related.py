@@ -16,7 +16,6 @@ if TYPE_CHECKING:
     from .common_entity import RestrictedTo
 
 from ..definitions import Action, MutationIntent
-from ..entities import Entities
 from ..exceptions import ValidationError
 from ..mixins import (
     AIMixin,
@@ -31,6 +30,7 @@ from .base_db import DBProperty
 from .base_property import Property
 
 
+type _ModelTask = ModelTask
 type _Page = Page
 type _GroupOwner = Form | Page | Task
 
@@ -174,8 +174,31 @@ class RelatedForm(RelatedEntityMixin["Form"], FilterMixin, Property["Form"]):
         return details
 
 
+class RelatedModelTask(RelatedEntityMixin[_ModelTask], FilterMixin, Property[_ModelTask]):
+    """A model task related to an entity (used in filter conditions).
+
+    Unlike AttachedModelTask, this is not persisted in entity.db -- it
+    exists only as a filter-time reference to a model task entity.
+    """
+
+    # Property Attributes
+    _id = "model"
+    _label = "Model Task"
+    _icon = "model"
+    _kind: str | None = "task"
+
+    @property
+    def filter_label(self) -> str | None:
+        return self.value.name if self.value else None
+
+    def filter_details(self, condition: Condition) -> dict[str, object]:
+        details = super().filter_details(condition)
+        details["label"] = "Model Task"
+        return details
+
+
 class AttachedModelTask(
-    RelatedEntityMixin["ModelTask"], ColumnMixin, FilterMixin, AIMixin, DBProperty["ModelTask"]
+    RelatedEntityMixin[_ModelTask], ColumnMixin, FilterMixin, AIMixin, DBProperty[_ModelTask]
 ):
     """The model task attached to an entity."""
 
@@ -198,24 +221,13 @@ class AttachedModelTask(
 class AttachedProject(
     RelatedEntityMixin["Project"], ColumnMixin, FilterMixin, AIMixin, DBProperty["Project"]
 ):
-    """The project attached to an entity.
-
-    Overrides:
-        details_key: Returns "parent" for ModelTask entities.
-    """
+    """The project attached to an entity."""
 
     # Property Attributes
     _id = "project"
     _label = "Project"
     _icon = "project"
     _kind: str | None = "project"
-
-    # Details Attributes
-    @property
-    def details_key(self) -> str:
-        if isinstance(self.entity, Entities.MODEL_TASK):
-            return "parent"
-        return "project"
 
 
 class AttachedCategory(
@@ -301,16 +313,6 @@ class Projects(
     @property
     def sort_value(self) -> dict[str, str | None] | None:
         return {entity.hash: entity.name for entity in self.value} or None
-
-
-class ModelTasks(RelatedEntityListMixin["ModelTask"], ColumnMixin, Property[list["ModelTask"]]):
-    """Model tasks associated with an entity (for column display)."""
-
-    # Property Attributes
-    _id = "model_tasks"
-    _label = "Model Tasks"
-    _icon = "model"
-    _kind: str | None = "model"
 
 
 class RelatedForms(RelatedEntityListMixin["Form"], DBProperty[list["Form"], "Category"]):

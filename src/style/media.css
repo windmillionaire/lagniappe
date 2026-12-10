@@ -20,12 +20,6 @@ body {
 	padding-right: env(safe-area-inset-right);
 }
 
-.full-height,
-[data-full-height] {
-	height: 100dvh;
-	min-height: 100svh;
-}
-
 /* ==========================================================================
    SCROLL BEHAVIOR
    ========================================================================== */

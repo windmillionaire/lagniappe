@@ -67,8 +67,16 @@ export class EmbeddedTable<
 		this._visibility = null;
 	}
 
+	protected _clickEventTarget(): EventTarget {
+		return this.target;
+	}
+
 	init() {
-		this.disposables.listen(document, "click", this.click as EventListener);
+		this.disposables.listen(
+			this._clickEventTarget(),
+			"click",
+			this.click as EventListener,
+		);
 		this.modified = true;
 		this.visible = true;
 	}
@@ -90,14 +98,28 @@ export class EmbeddedTable<
 		return true;
 	}
 
-	initVisibility(
+	createVisibility(
 		table: HTMLTableElement | null,
 		storageKey: string | null = null,
 	) {
 		if (!table) return null;
 
-		this._visibility = new EmbeddedTableVisibility(table, storageKey);
-		this._visibility.init();
+		const visibility = new EmbeddedTableVisibility(table, storageKey);
+		visibility.init();
+		return visibility;
+	}
+
+	clearVisibility() {
+		this._visibility?.destroy();
+		this._visibility = null;
+	}
+
+	initVisibility(
+		table: HTMLTableElement | null,
+		storageKey: string | null = null,
+	) {
+		this.clearVisibility();
+		this._visibility = this.createVisibility(table, storageKey);
 		return this._visibility;
 	}
 
@@ -109,8 +131,7 @@ export class EmbeddedTable<
 	}
 
 	destroy() {
-		this._visibility?.destroy();
-		this._visibility = null;
+		this.clearVisibility();
 		super.destroy();
 	}
 }
@@ -124,6 +145,10 @@ export class BaseTable<
 	constructor(attributes: BaseTableAttributes<View, Component>) {
 		super(attributes);
 		this.keydown = this._keydown.bind(this);
+	}
+
+	protected _clickEventTarget(): EventTarget {
+		return document;
 	}
 
 	init() {

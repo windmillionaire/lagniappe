@@ -91,7 +91,6 @@ STYLES = {
 		"panel": "lp-popover-panel p-1 scrollbar-thin scrollbar-thumb-base-light scrollbar-track-transparent max-h-96 min-w-64 overflow-y-auto rounded-md bg-surface shadow-lg outline outline-base-light/50",
 		"empty": "px-3 py-2 text-sm italic text-base-medium",
 		"emptyWithAction": "mt-1 border-t border-base-light/50 px-3 pt-2.5 pb-1.5 text-sm italic text-base-medium",
-		"history": "text-left px-3 py-1.5 rounded-sm hover:bg-base-bg w-full",
 		"search": {
 			"result": "dropdown-option dropdown-option-flow cursor-default",
 			"link": "dropdown-option dropdown-option-flow cursor-pointer",
@@ -138,7 +137,6 @@ STYLES = {
 			"anchor": "min-w-0"
 		}
 	},
-	"filters": "flex flex-row gap-3",
 	"form": {
 		"default": "group/form flex flex-col gap-6 border-t border-base-light/50 bg-kind-bg px-4 py-4 sm:rounded-b-lg sm:px-6 sm:py-5",
 		"tools": "group/form flex flex-col gap-6",
@@ -200,8 +198,6 @@ STYLES = {
 	"home": {
 		"card": {
 			"item": "flex flex-row items-start justify-between gap-2 px-3 py-2 text-base font-semibold hover:bg-kind-bg group/item",
-			"directory": "flex flex-row items-center gap-2 px-3 py-2 text-base font-semibold hover:bg-kind-bg group/item",
-			"directoryAction": "flex w-full cursor-pointer flex-row items-center gap-2 text-left font-semibold text-kind-default focus-visible:outline-none",
 			"list": "bg-surface rounded-md outline-2 outline-kind-default",
 			"title": "min-w-0 flex-1 break-words [overflow-wrap:anywhere]",
 			"actions": "flex shrink-0 flex-row items-center gap-1 max-sm:-my-0.5"
@@ -357,8 +353,7 @@ STYLES = {
 		}
 	},
 	"loading": {
-		"wrapper": "mt-4 space-y-3",
-		"pulse": "h-4 bg-base-light rounded-full animate-pulse"
+		"wrapper": "mt-4 space-y-3"
 	},
 	"login": {
 		"heading": "text-center mb-6 text-2xl font-semibold text-base-dark",
@@ -467,7 +462,6 @@ STYLES = {
 		"reset": "absolute top-2 left-2 px-2 py-1 text-base sm:text-sm border rounded shadow-sm bg-white text-slate-800 border-slate-300 hover:bg-delete-solid hover:text-white"
 	},
 	"table": {
-		"container": "min-w-0 overflow-hidden max-w-full rounded-md border border-kind-default bg-surface",
 		"scrollWrapper": "table-scroll-wrapper w-full",
 		"default": "w-full table-auto border-collapse divide-y divide-base-light/60 sm:text-sm mt-4",
 		"card": "w-full table-auto border-collapse divide-y divide-base-light/60 sm:text-sm",

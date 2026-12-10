@@ -12,6 +12,7 @@ export interface AutofillParent {
 
 export class AutofillUpload extends BaseUpload {
 	declare parent: AutofillParent;
+	declare _listenerTarget: HTMLElement;
 	declare name: "autofill";
 	declare icon: string;
 	declare deferred: boolean;
@@ -21,9 +22,14 @@ export class AutofillUpload extends BaseUpload {
 	declare _initialized: boolean;
 	declare _keyboardInsetActive: boolean;
 
-	constructor(attributes: { target: HTMLElement; parent: AutofillParent }) {
+	constructor(attributes: {
+		target: HTMLElement;
+		parent: AutofillParent;
+		listenerTarget?: HTMLElement;
+	}) {
 		super(attributes);
 		this.parent = attributes.parent;
+		this._listenerTarget = attributes.listenerTarget ?? this.parent.target;
 		this.target = attributes.target;
 		this.name = "autofill";
 		this.icon = "generate";
@@ -54,7 +60,7 @@ export class AutofillUpload extends BaseUpload {
 	}
 
 	async init() {
-		this.parent.target.addEventListener("click", this._click);
+		this.disposables.listen(this._listenerTarget, "click", this._click);
 	}
 
 	get submitGroup() {
@@ -123,7 +129,7 @@ export class AutofillUpload extends BaseUpload {
 		return false;
 	}
 
-	async _click(e: MouseEvent) {
+	async _click(e: Event) {
 		const role =
 			e.target instanceof Element
 				? e.target.closest("button")?.dataset.role
@@ -169,7 +175,6 @@ export class AutofillUpload extends BaseUpload {
 
 	destroy() {
 		this._unbindKeyboardInset();
-		this.parent.target.removeEventListener("click", this._click);
 		super.destroy();
 	}
 

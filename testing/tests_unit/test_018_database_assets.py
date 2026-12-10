@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from config import storage as storage_contract
 from config.storage import (
     configure_recovery_bucket,
     recovery_bucket_name,
@@ -376,7 +377,7 @@ def test_storage_cors_origins_include_configured_urls():
         local=True,
     )
 
-    assert core.expected_storage_cors_origins(config) == [
+    assert storage_contract.expected_storage_cors_origins(config) == [
         "http://127.0.0.1:5050",
         "https://app.example.com",
         "https://custom.example.com",
@@ -439,7 +440,7 @@ def test_expected_storage_cors_shape():
         local=False,
     )
 
-    assert core.expected_storage_cors(config) == [
+    assert storage_contract.expected_storage_cors(config) == [
         {
             "origin": ["https://app.example.com"],
             "method": ["GET", "HEAD", "POST", "PUT"],
@@ -474,7 +475,7 @@ def test_storage_cors_comparison_is_order_insensitive():
         }
     ]
 
-    assert core._normalized_cors(left) == core._normalized_cors(right)
+    assert storage_contract._normalized_cors(left) == storage_contract._normalized_cors(right)
 
 
 @pytest.mark.unit
@@ -484,7 +485,7 @@ def test_configure_bucket_is_idempotent():
         CUSTOM_DOMAIN=None,
         local=False,
     )
-    expected = core.expected_storage_cors(config)
+    expected = storage_contract.expected_storage_cors(config)
 
     class Bucket:
         storage_class = "STANDARD"
@@ -509,7 +510,7 @@ def test_configure_bucket_is_idempotent():
         def patch(self):
             raise AssertionError("patch should not be called")
 
-    assert core.configure_storage_bucket(Bucket(), config=config) is False
+    assert storage_contract.configure_storage_bucket(Bucket(), config=config) is False
 
 
 @pytest.mark.unit
@@ -545,8 +546,8 @@ def test_configure_bucket_repairs_cors_drift():
 
     bucket = Bucket()
 
-    assert core.configure_storage_bucket(bucket, config=config) is True
-    assert bucket.cors == core.expected_storage_cors(config)
+    assert storage_contract.configure_storage_bucket(bucket, config=config) is True
+    assert bucket.cors == storage_contract.expected_storage_cors(config)
     assert bucket.iam_configuration.uniform_bucket_level_access_enabled is True
     assert patches == [{"cors": bucket.cors, "uniform": True}]
 
@@ -577,7 +578,7 @@ def test_configure_bucket_enables_versioning_and_reconciles_noncurrent_lifecycle
     class Bucket:
         storage_class = "NEARLINE"
         versioning_enabled = False
-        cors = core.expected_storage_cors(config)
+        cors = storage_contract.expected_storage_cors(config)
         lifecycle_rules = lifecycle
         retention_period = 86400
         soft_delete_policy = SimpleNamespace(retention_duration_seconds=604800)
@@ -588,8 +589,8 @@ def test_configure_bucket_enables_versioning_and_reconciles_noncurrent_lifecycle
 
     bucket = Bucket()
 
-    assert core.configure_storage_bucket(bucket, config=config) is True
-    assert bucket.storage_class == core.BUCKET_DEFAULT_STORAGE_CLASS
+    assert storage_contract.configure_storage_bucket(bucket, config=config) is True
+    assert bucket.storage_class == storage_contract.BUCKET_DEFAULT_STORAGE_CLASS
     assert bucket.versioning_enabled is True
     assert bucket.lifecycle_rules == [
         {"action": {"type": "Delete"}, "condition": {"age": 365}},
@@ -622,12 +623,12 @@ def test_configure_bucket_retries_transient_patch_failure(monkeypatch):
     warnings = []
     patch_attempts = []
     monkeypatch.setattr(
-        core.storage_contract.time,
+        storage_contract.time,
         "sleep",
         lambda delay: sleeps.append(delay),
     )
     monkeypatch.setattr(
-        core.storage_contract.LOGGER,
+        storage_contract.LOGGER,
         "warning",
         lambda *args, **kwargs: warnings.append((args, kwargs)),
     )
@@ -653,10 +654,10 @@ def test_configure_bucket_retries_transient_patch_failure(monkeypatch):
 
     bucket = Bucket()
 
-    assert core.configure_storage_bucket(bucket, config=config) is True
-    assert bucket.cors == core.expected_storage_cors(config)
+    assert storage_contract.configure_storage_bucket(bucket, config=config) is True
+    assert bucket.cors == storage_contract.expected_storage_cors(config)
     assert len(patch_attempts) == 2
-    assert sleeps == [core.BUCKET_CONFIG_RETRY_DELAYS[0]]
+    assert sleeps == [storage_contract.BUCKET_CONFIG_RETRY_DELAYS[0]]
     assert warnings[0][1]["exc_info"] is True
 
 

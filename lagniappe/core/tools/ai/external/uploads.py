@@ -1,6 +1,7 @@
 """External API uploads."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Generator, Iterable, Mapping
+from contextlib import contextmanager
 
 from typing import TYPE_CHECKING
 
@@ -63,6 +64,84 @@ def _saved_report_key(report: AIReport) -> Key:
     if key is None:
         raise exceptions.ValidationError("The upload manifest identity is invalid.")
     return key
+
+
+def _reject_unsupported_fields(
+    mapping: Mapping[str, object],
+    allowed_fields: Iterable[str],
+    *,
+    message: str,
+    path: str = "$",
+    sort_allowed: bool = False,
+    extra_details: Mapping[str, object] | None = None,
+) -> None:
+    allowed = list(allowed_fields)
+    unsupported = sorted(set(mapping) - set(allowed))
+    if not unsupported:
+        return
+    details: dict[str, object] = {
+        "path": path,
+        "fields": unsupported,
+        "allowed_fields": sorted(allowed) if sort_allowed else allowed,
+        **(extra_details or {}),
+    }
+    raise ExternalPlanError("unsupported_field", message, details=details)
+
+
+def _delete_uncommitted_blob(
+    path: object, visibility: object, generation: object, *, report: AIReport, phase: str
+) -> None:
+    if (
+        not isinstance(path, str)
+        or not path
+        or not isinstance(generation, (str, int))
+        or isinstance(generation, bool)
+    ):
+        return
+    try:
+        storage_assets.delete_file_generation(path, str(visibility or "private"), generation)
+    except Exception as cleanup_error:
+        exceptions.capture(
+            cleanup_error,
+            context={"agent_api": {"phase": phase, "report_key": getattr(report, "urlsafe_key", None)}},
+        )
+
+
+@contextmanager
+def _claimed_upload_operation(
+    report: AIReport,
+    user: User,
+    *,
+    phase: str,
+    operation_id: str,
+    request_id: str | None,
+    allow_complete: bool = False,
+) -> Generator[tuple[AIReport, PlanWriter | None, str]]:
+    plan_id = report.urlsafe_key
+    claim_token = uuid.uuid4().hex
+    claim_outcome = agent_api_store.claim_plan_operation(
+        _saved_report_key(report), phase=phase, operation_id=operation_id, claim_token=claim_token,
+    )
+    if allow_complete and claim_outcome == agent_api_store.PLAN_OPERATION_COMPLETE:
+        yield load_plan(plan_id, user), None, claim_token
+        return
+    if claim_outcome != agent_api_store.PLAN_OPERATION_CLAIMED:
+        raise_plan_operation_error(claim_outcome)
+
+    current_report = report
+    try:
+        # Resume from the authoritative state protected by this claim.
+        current_report = load_plan(plan_id, user)
+        save = claimed_plan_save(
+            current_report,
+            user=user, request_id=request_id, phase=phase,
+            operation_id=operation_id, claim_token=claim_token,
+        )
+        yield current_report, save, claim_token
+    finally:
+        release_plan_operation_claim(
+            current_report, phase=phase, operation_id=operation_id, claim_token=claim_token,
+        )
 
 
 def prepare_upload_manifest(records: Iterable[object] | None, *, upload_batch_id: str) -> list[dict[str, object]]:
@@ -177,26 +256,13 @@ def finalize_uploads(
         destination = getattr(upload, "lagniappe_saved_destination", None) or {}
         if not destination and file is not None:
             destination = (getattr(file, "assets", None) or {}).get("file") or {}
-        path = destination.get("path")
-        generation = destination.get("generation")
-        if not path or generation is None:
-            return
-        try:
-            storage_assets.delete_file_generation(
-                path,
-                destination.get("visibility", "private"),
-                generation,
-            )
-        except Exception as cleanup_error:
-            exceptions.capture(
-                cleanup_error,
-                context={
-                    "agent_api": {
-                        "phase": "discard_uncommitted_upload",
-                        "report_key": getattr(report, "urlsafe_key", None),
-                    }
-                },
-            )
+        _delete_uncommitted_blob(
+            destination.get("path"),
+            destination.get("visibility", "private"),
+            destination.get("generation"),
+            report=report,
+            phase="discard_uncommitted_upload",
+        )
 
     return finalize_report_upload_manifest(
         report,
@@ -258,21 +324,14 @@ def _upload_sizes(report, requested):
 
 def create_upload_sessions(report: AIReport, user: User, data: dict[str, object], *, request_id: str | None) -> dict[str, object]:
     require_plan_access(report, user)
-    plan_id = report.urlsafe_key
     require_uploads_available(report)
     envelope = definitions.upload_request_schema()
     file_schema = definitions.upload_file_schema()
-    unsupported_fields = sorted(set(data) - set(envelope["properties"]))
-    if unsupported_fields:
-        raise ExternalPlanError(
-            "unsupported_field",
-            "Upload-session request contains unsupported fields.",
-            details={
-                "path": "$",
-                "fields": unsupported_fields,
-                "allowed_fields": list(envelope["properties"]),
-            },
-        )
+    _reject_unsupported_fields(
+        data,
+        envelope["properties"],
+        message="Upload-session request contains unsupported fields.",
+    )
     requested = data.get("files")
     if not isinstance(requested, list) or not requested:
         raise ExternalPlanError("invalid_files", "files must be a non-empty list.")
@@ -281,20 +340,19 @@ def create_upload_sessions(report: AIReport, user: User, data: dict[str, object]
     for index, item in enumerate(requested):
         if not isinstance(item, dict):
             raise ExternalPlanError("invalid_files", "Each file must be an object.")
-        unsupported_fields = sorted(set(item) - set(file_schema["properties"]))
-        if unsupported_fields:
-            details = {
-                "path": f"$.files[{index}]",
-                "fields": unsupported_fields,
-                "allowed_fields": sorted(file_schema["properties"]),
-            }
-            if "size_bytes" in unsupported_fields:
-                details["use_field"] = "size"
-            raise ExternalPlanError(
-                "unsupported_field",
-                "Upload file entry contains unsupported fields.",
-                details=details,
-            )
+        _reject_unsupported_fields(
+            item,
+            file_schema["properties"],
+            message="Upload file entry contains unsupported fields.",
+            path=f"$.files[{index}]",
+            sort_allowed=True,
+            extra_details=(
+                {"use_field": "size"}
+                if "size_bytes" in item
+                and "size_bytes" not in file_schema["properties"]
+                else None
+            ),
+        )
         filename = item.get("filename")
         if not isinstance(filename, str) or not filename.strip():
             raise ExternalPlanError(
@@ -349,29 +407,12 @@ def create_upload_sessions(report: AIReport, user: User, data: dict[str, object]
     _upload_sizes(report, normalized)
 
     upload_batch_id = uuid.uuid4().hex
-    claim_token = uuid.uuid4().hex
-    claim_outcome = agent_api_store.claim_plan_operation(
-        _saved_report_key(report),
-        phase="create",
-        operation_id=upload_batch_id,
-        claim_token=claim_token,
-    )
-    if claim_outcome != agent_api_store.PLAN_OPERATION_CLAIMED:
-        raise_plan_operation_error(claim_outcome)
-
-    try:
-        # The pre-claim entity may predate a completed upload operation. Always
-        # resume from the authoritative state protected by this claim.
-        report = load_plan(plan_id, user)
+    with _claimed_upload_operation(
+        report, user, phase="create", operation_id=upload_batch_id, request_id=request_id,
+    ) as (report, save, claim_token):
+        assert save is not None
         require_uploads_available(report)
         _upload_sizes(report, normalized)
-        save = claimed_plan_save(
-            report,
-            user=user, request_id=request_id,
-            phase="create",
-            operation_id=upload_batch_id,
-            claim_token=claim_token,
-        )
         if not agent_api_store.renew_plan_operation(
             _saved_report_key(report),
             phase="create",
@@ -444,13 +485,6 @@ def create_upload_sessions(report: AIReport, user: User, data: dict[str, object]
             "upload_batch_id": upload_batch_id,
             "uploads": sessions,
         }
-    finally:
-        release_plan_operation_claim(
-            report,
-            phase="create",
-            operation_id=upload_batch_id,
-            claim_token=claim_token,
-        )
 
 
 def finalize_upload_batch(report: AIReport, user: User, data: dict[str, object], *, request_id: str | None) -> AIReport:
@@ -458,17 +492,11 @@ def finalize_upload_batch(report: AIReport, user: User, data: dict[str, object],
     plan_id = report.urlsafe_key
     require_draft(report)
     envelope = definitions.finalize_request_schema()
-    unsupported_fields = sorted(set(data) - set(envelope["properties"]))
-    if unsupported_fields:
-        raise ExternalPlanError(
-            "unsupported_field",
-            "Upload finalization request contains unsupported fields.",
-            details={
-                "path": "$",
-                "fields": unsupported_fields,
-                "allowed_fields": list(envelope["properties"]),
-            },
-        )
+    _reject_unsupported_fields(
+        data,
+        envelope["properties"],
+        message="Upload finalization request contains unsupported fields.",
+    )
     upload_batch_id = data.get("upload_batch_id")
     if not isinstance(upload_batch_id, str) or not _UPLOAD_BATCH_PATTERN.fullmatch(
         upload_batch_id
@@ -490,24 +518,12 @@ def finalize_upload_batch(report: AIReport, user: User, data: dict[str, object],
     if not report.upload_manifest:
         return report
 
-    claim_token = uuid.uuid4().hex
-    claim_outcome = agent_api_store.claim_plan_operation(
-        _saved_report_key(report),
-        phase="finalize",
-        operation_id=upload_batch_id,
-        claim_token=claim_token,
-    )
-    if claim_outcome == agent_api_store.PLAN_OPERATION_COMPLETE:
-        current = load_plan(plan_id, user)
-        return current
-    if claim_outcome != agent_api_store.PLAN_OPERATION_CLAIMED:
-        raise_plan_operation_error(claim_outcome)
-
-    try:
-        # A prior worker may have checkpointed one or more records between this
-        # request's first fetch and claim acquisition. Never finalize its stale
-        # in-memory manifest.
-        report = load_plan(plan_id, user)
+    with _claimed_upload_operation(
+        report, user, phase="finalize", operation_id=upload_batch_id,
+        request_id=request_id, allow_complete=True,
+    ) as (report, save, claim_token):
+        if save is None:
+            return report
         require_draft(report)
         if current_upload_batch_id(report) != upload_batch_id:
             raise ExternalPlanError(
@@ -539,13 +555,6 @@ def finalize_upload_batch(report: AIReport, user: User, data: dict[str, object],
                 )
             last_renewed = now
 
-        save = claimed_plan_save(
-            report,
-            user=user, request_id=request_id,
-            phase="finalize",
-            operation_id=upload_batch_id,
-            claim_token=claim_token,
-        )
         finalize_uploads(
             report,
             user,
@@ -553,15 +562,7 @@ def finalize_upload_batch(report: AIReport, user: User, data: dict[str, object],
             ensure_active=ensure_active,
             save=save,
         )
-        report = load_plan(plan_id, user)
-    finally:
-        release_plan_operation_claim(
-            report,
-            phase="finalize",
-            operation_id=upload_batch_id,
-            claim_token=claim_token,
-        )
-    return report
+        return load_plan(plan_id, user)
 
 
 def require_uploads_available(report: AIReport) -> None:
@@ -602,23 +603,16 @@ def _cleanup_uncommitted_file_asset(file: File | None, report: AIReport) -> None
     if file is None:
         return
     asset = file.get_asset("file") if hasattr(file, "get_asset") else None
-    path = getattr(asset, "path", None) if asset is not None else None
-    generation = getattr(asset, "generation", None) if asset is not None else None
-    if asset is None or not isinstance(path, str) or not path or generation is None:
+    if asset is None:
         return
     visibility = getattr(asset.visibility, "value", asset.visibility) or "private"
-    try:
-        storage_assets.delete_file_generation(path, str(visibility), generation)
-    except Exception as cleanup_error:
-        exceptions.capture(
-            cleanup_error,
-            context={
-                "agent_api": {
-                    "phase": "discard_uncommitted_url_upload",
-                    "report_key": getattr(report, "urlsafe_key", None),
-                }
-            },
-        )
+    _delete_uncommitted_blob(
+        getattr(asset, "path", None),
+        str(visibility),
+        getattr(asset, "generation", None),
+        report=report,
+        phase="discard_uncommitted_url_upload",
+    )
 
 
 def stage_image_from_url(
@@ -633,17 +627,11 @@ def stage_image_from_url(
     plan_id = report.urlsafe_key
     require_uploads_available(report)
     envelope = definitions.upload_from_url_request_schema()
-    unsupported_fields = sorted(set(data) - set(envelope["properties"]))
-    if unsupported_fields:
-        raise ExternalPlanError(
-            "unsupported_field",
-            "URL upload request contains unsupported fields.",
-            details={
-                "path": "$",
-                "fields": unsupported_fields,
-                "allowed_fields": list(envelope["properties"]),
-            },
-        )
+    _reject_unsupported_fields(
+        data,
+        envelope["properties"],
+        message="URL upload request contains unsupported fields.",
+    )
     raw_url = data.get("url")
     if (
         not isinstance(raw_url, str)
@@ -718,29 +706,12 @@ def stage_image_from_url(
     )
 
     operation_id = uuid.uuid4().hex
-    claim_token = uuid.uuid4().hex
-    claim_outcome = agent_api_store.claim_plan_operation(
-        _saved_report_key(report),
-        phase="create",
-        operation_id=operation_id,
-        claim_token=claim_token,
-    )
-    if claim_outcome != agent_api_store.PLAN_OPERATION_CLAIMED:
-        raise_plan_operation_error(claim_outcome)
-
-    created_file: File | None = None
-    try:
-        report = load_plan(plan_id, user)
+    with _claimed_upload_operation(
+        report, user, phase="create", operation_id=operation_id, request_id=request_id,
+    ) as (report, save, _claim_token):
+        assert save is not None
         require_uploads_available(report)
         _upload_sizes(report, [{"size": len(image_bytes)}])
-        save = claimed_plan_save(
-            report,
-            user=user,
-            request_id=request_id,
-            phase="create",
-            operation_id=operation_id,
-            claim_token=claim_token,
-        )
         file_key = agent_api_store.upload_file_key(
             _saved_report_key(report),
             operation_id,
@@ -771,11 +742,4 @@ def stage_image_from_url(
                 _cleanup_uncommitted_file_asset(created_file, report)
             raise
         refreshed = load_plan(plan_id, user)
-    finally:
-        release_plan_operation_claim(
-            report,
-            phase="create",
-            operation_id=operation_id,
-            claim_token=claim_token,
-        )
     return refreshed, created_file

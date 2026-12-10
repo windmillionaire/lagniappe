@@ -114,6 +114,66 @@ test("test_page_photo_keeps_generate_cancel_inside_generate_form_and_adds_genera
 	assert.equal(existingForm.querySelectorAll("[data-upload-action]").length, 0);
 });
 
+test("test_page_photo_show_error_uses_semantic_delete_default_class", async (t) => {
+	createBrowser(t, { url: "https://lagniappe.test/pages/page-1" });
+
+	const { PagePhoto } = await import("../../src/script/widgets/pagePhoto.ts");
+
+	const makeWidget = (hasImage) => {
+		const form = buildDropzoneForm({ hasImage, aiCreate: false });
+		return {
+			form,
+			widget: new PagePhoto({
+				target: form,
+				view: {
+					photoBusy: false,
+					photoOpen: true,
+					photoGenerationReturnOpen: null,
+					setPhotoBusy() {},
+					cancelPhotoGeneration: async () => {},
+					updatePhotoImage: async () => {},
+					successfulResponse: () => true,
+				},
+				component: { elt: form, showError() {} },
+				endpoints: {
+					upload: "/assets/page-1/add-page-image",
+					remove: "/assets/page-1/remove-page-image",
+					generate: "/assets/page-1/generate-page-image",
+				},
+			}),
+		};
+	};
+
+	// Empty dropzone: error replaces feedback with semantic text-delete-default class.
+	const empty = makeWidget(false);
+	await empty.widget.init();
+	empty.widget.showError("Upload failed");
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	const feedbackError = empty.form.querySelector("[data-role='feedback'] span");
+	assert.ok(feedbackError);
+	assert.equal(feedbackError.textContent, "Upload failed");
+	assert.equal(feedbackError.classList.contains("text-delete-default"), true);
+	assert.equal(feedbackError.classList.contains("text-delete"), false);
+	assert.equal(feedbackError.classList.contains("text-base"), true);
+	assert.equal(feedbackError.classList.contains("italic"), true);
+
+	// Existing image dropzone: error renders as [data-role='image-error'] with text-delete-default.
+	const existing = makeWidget(true);
+	await existing.widget.init();
+	existing.widget.showError("Could not remove image");
+	existing.widget.showError("Removal failed");
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	const imageErrors = existing.form.querySelectorAll(
+		"[data-role='image-error']",
+	);
+	assert.equal(imageErrors.length, 1);
+	assert.equal(imageErrors[0].textContent, "Removal failed");
+	assert.equal(imageErrors[0].classList.contains("text-delete-default"), true);
+	assert.equal(imageErrors[0].classList.contains("text-delete"), false);
+	existing.widget.hideError();
+	assert.equal(existing.form.querySelector("[data-role='image-error']"), null);
+});
+
 test("test_page_photo_controls_hide_prompt_on_mobile_and_toggle_mobile_header_menu", async (t) => {
 	createBrowser(t, { url: "https://lagniappe.test/pages/page-1" });
 

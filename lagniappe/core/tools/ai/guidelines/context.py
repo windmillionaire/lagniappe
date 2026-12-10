@@ -75,8 +75,7 @@ CONTEXT_USAGE_GUIDELINES = """
 2. **User Request**: The specific instruction or modification requested
 3. **Page Info**: Structured data about this page (categories, form data, etc.)
 4. **Existing Document**: Existing page content for reference and context
-5. **Related Tasks**: Tasks associated with this page that may provide relevant information
-6. **Attached Files**: PDFs, images, documents, or other files that may contain relevant information
+5. **Attached Files**: PDFs, images, documents, or other files that may contain relevant information
 
 ### Using Context
 
@@ -89,7 +88,7 @@ CONTEXT_USAGE_GUIDELINES = """
 ### Integrating Context
 
 - Draw from document content to maintain consistent tone and style
-- Use related tasks and page info to understand the broader purpose
+- Use page info to understand the broader purpose
 - Leverage attached files for additional relevant details or examples
 """
 
@@ -109,8 +108,4 @@ SELECTED_TEXT_HANDLING = """
 
 FILE_CONTEXT = """
 A file has been attached that may contain relevant information. Analyze the file content and extract any relevant data that can be used to complete the form fields.
-"""
-
-ATTACHED_FILES_CONTEXT = """
-Files have been attached that may contain relevant information. Analyze the file content and extract any relevant data that might be used to enhance your response.
 """

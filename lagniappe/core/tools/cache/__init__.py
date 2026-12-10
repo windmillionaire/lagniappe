@@ -16,7 +16,6 @@ from .notifications import (
     peek_notification_state,
     publish_notification_aggregate,
     public_notification_state,
-    repair_notification_state,
     seed_notification_state,
     take_recorded_notification_state,
     update_notification_projection,
@@ -43,7 +42,6 @@ from .query import (
     help_search,
     kind_search,
     search,
-    search_facet_counts,
     search_with_facets,
 )
 from .utility import (
@@ -71,7 +69,6 @@ __all__ = [
     "help_search",
     "kind_search",
     "search",
-    "search_facet_counts",
     "search_with_facets",
     "check_hash",
     "Keys",
@@ -88,7 +85,6 @@ __all__ = [
     "peek_notification_state",
     "publish_notification_aggregate",
     "public_notification_state",
-    "repair_notification_state",
     "seed_notification_state",
     "take_recorded_notification_state",
     "update_notification_projection",

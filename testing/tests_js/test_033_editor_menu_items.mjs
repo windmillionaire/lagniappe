@@ -4,7 +4,6 @@ import { Editor } from "@tiptap/core";
 import { StarterKit } from "@tiptap/starter-kit";
 import esmock from "esmock";
 import {
-	toggleCode,
 	toggleCodeBlock,
 	toggleUnderline,
 } from "../../src/script/elements/editor/options/menuItems.ts";
@@ -33,9 +32,25 @@ test("test_editor_menu_item_serializes_current_active_state", (t) => {
 	assert.match(item.html, /data-active="true"/);
 });
 
-test("test_editor_inline_code_menu_item_toggles_from_local_active_state", (t) => {
+test("test_editor_inline_code_and_block_toggles_use_declarative_editor_state", async (t) => {
 	createBrowser(t);
+	const { TOOLBAR_MENUS } = await import(
+		"../../src/script/elements/editor/config.ts"
+	);
+	const { createMenuItem } = await import(
+		"../../src/script/elements/editor/options/menuItems.ts"
+	);
+	const { independentEditor } = await import(
+		"../../src/script/elements/editor/editor.ts"
+	);
+	const { Toolbar } = await import(
+		"../../src/script/elements/editor/toolbar.ts"
+	);
+
+	// 1. Declarative inline code descriptor derives live active state from editor.isActive
+	// rather than stale local item.active and uses its declarative deactivate runner.
 	const calls = [];
+	let codeActive = false;
 	const chain = {
 		focus() {
 			calls.push("focus");
@@ -43,10 +58,12 @@ test("test_editor_inline_code_menu_item_toggles_from_local_active_state", (t) =>
 		},
 		toggleCode() {
 			calls.push("toggleCode");
+			codeActive = true;
 			return this;
 		},
 		unsetCode() {
 			calls.push("unsetCode");
+			codeActive = false;
 			return this;
 		},
 		run() {
@@ -54,25 +71,198 @@ test("test_editor_inline_code_menu_item_toggles_from_local_active_state", (t) =>
 			return true;
 		},
 	};
-	const toolbar = {
+	const stubToolbar = {
 		editor: {
+			isDestroyed: false,
+			isEmpty: false,
+			isActive: (name) => name === "code" && codeActive,
 			chain: () => chain,
 		},
 	};
-	const item = new toggleCode(toolbar);
-	item.command = "toggleCode";
-	item.name = "code";
+	const codeConfig = TOOLBAR_MENUS.style.items.find(
+		(entry) => entry.command === "toggleCode",
+	);
+	assert.ok(codeConfig);
+	const codeItem = createMenuItem(stubToolbar, codeConfig);
+	codeItem.init(codeConfig);
 
-	item._onClick(item.button);
+	// Even if local active was stale (true), live editor.isActive("code") is false so toggleCode runs.
+	codeItem.enable();
+	codeItem._onClick(codeItem.button);
 	assert.deepEqual(calls, ["focus", "toggleCode", "run"]);
-	assert.equal(item.active, true);
-	assert.equal(item.button.dataset.active, "true");
+	assert.equal(codeItem.active, true);
+	assert.equal(codeItem.button.dataset.active, "true");
 
 	calls.length = 0;
-	item._onClick(item.button);
+	codeItem._onClick(codeItem.button);
 	assert.deepEqual(calls, ["focus", "unsetCode", "run"]);
-	assert.equal(item.active, false);
-	assert.equal(item.button.dataset.active, "false");
+	assert.equal(codeItem.active, false);
+	assert.equal(codeItem.button.dataset.active, "false");
+
+	// 2. Block toggles (callout, details, blockquote, codeBlock, headings) sync active state
+	// declaratively via Toolbar._editorState() and toggle on/off cleanly in a real Editor.
+	const root = document.body.appendChild(document.createElement("div"));
+	const editorHost = root.appendChild(document.createElement("div"));
+	const editor = independentEditor(editorHost, "<p>Block sample</p>");
+	const toolbar = new Toolbar({
+		target: root,
+		container: editorHost,
+		editor,
+		kind: "page",
+		draftOnly: true,
+	});
+	toolbar.init();
+	try {
+		editor.commands.setTextSelection(3);
+
+		const calloutOption = toolbar.options.callout;
+		assert.ok(calloutOption);
+		assert.equal(calloutOption.active, false);
+		calloutOption.onClick(calloutOption.button);
+		assert.equal(editor.isActive("callout"), true);
+		toolbar._editorState();
+		assert.equal(calloutOption.active, true);
+		calloutOption.onClick(calloutOption.button);
+		assert.equal(editor.isActive("callout"), false);
+		toolbar._editorState();
+		assert.equal(calloutOption.active, false);
+
+		const detailsOption = toolbar.options.details;
+		assert.ok(detailsOption);
+		detailsOption.onClick(detailsOption.button);
+		assert.equal(editor.isActive("details"), true);
+		toolbar._editorState();
+		assert.equal(detailsOption.active, true);
+		detailsOption.onClick(detailsOption.button);
+		assert.equal(editor.isActive("details"), false);
+
+		const h2Option = toolbar.options["level:2"];
+		assert.ok(h2Option);
+		h2Option.onClick(h2Option.button);
+		assert.equal(editor.isActive("heading", { level: 2 }), true);
+		toolbar._editorState();
+		assert.equal(h2Option.active, true);
+		assert.equal(toolbar._menuButtons.headings.dataset.active, "true");
+		h2Option.onClick(h2Option.button);
+		assert.equal(editor.isActive("heading", { level: 2 }), false);
+	} finally {
+		toolbar.destroy();
+		editor.destroy();
+	}
+});
+
+test("test_editor_ui_extension_tears_down_controllers_on_editor_destroy_and_decouples_users", async (t) => {
+	createBrowser(t, { url: "https://lagniappe.test/pages/page-1" });
+	const prevRO = globalThis.ResizeObserver;
+	globalThis.ResizeObserver = class {
+		observe() {}
+		unobserve() {}
+		disconnect() {}
+	};
+	window.scrollBy = () => {};
+	t.after(() => {
+		globalThis.ResizeObserver = prevRO;
+	});
+
+	const { independentEditor } = await import(
+		"../../src/script/elements/editor/editor.ts"
+	);
+	const { Toolbar } = await import(
+		"../../src/script/elements/editor/toolbar.ts"
+	);
+	const { getEditorUIController } = await import(
+		"../../src/script/elements/editor/extensions/ui.ts"
+	);
+	const { UserManager } = await import(
+		"../../src/script/elements/editor/users.ts"
+	);
+
+	const root = document.body.appendChild(document.createElement("div"));
+	const editorHost = root.appendChild(document.createElement("div"));
+	const editor = independentEditor(editorHost, "<h1>Heading</h1><p>Body</p>");
+	editor.view.coordsAtPos = () => ({
+		left: 40,
+		right: 90,
+		top: 60,
+		bottom: 80,
+	});
+	const toolbar = new Toolbar({
+		target: root,
+		container: editorHost,
+		editor,
+		kind: "page",
+		draftOnly: true,
+	});
+	toolbar.init();
+	root.prepend(toolbar.element);
+
+	// 1. Contextual controllers register inside EditorUI storage and Toolbar does not own UserManager.
+	assert.equal("userManager" in toolbar, false);
+	const bubble = toolbar.bubbleMenu;
+	const slash = toolbar.slashCommands;
+	const imagePopover = toolbar.imagePopover;
+	const tablePopover = toolbar.tablePopover;
+	const imageUpload = toolbar.imageUpload;
+	const pastePrompt = toolbar.markdownPastePrompt;
+	const aiStatus = toolbar.aiStatus;
+	assert.equal(getEditorUIController(editor, "bubbleMenu"), bubble);
+	assert.equal(getEditorUIController(editor, "slashCommands"), slash);
+	assert.equal(getEditorUIController(editor, "imagePopover"), imagePopover);
+	assert.equal(getEditorUIController(editor, "tablePopover"), tablePopover);
+	assert.equal(getEditorUIController(editor, "imageUpload"), imageUpload);
+	assert.equal(
+		getEditorUIController(editor, "markdownPastePrompt"),
+		pastePrompt,
+	);
+	assert.equal(getEditorUIController(editor, "aiStatus"), aiStatus);
+
+	await toolbar.toggleOutline();
+	const outline = toolbar.outline;
+	assert.ok(outline);
+	assert.equal(getEditorUIController(editor, "outline"), outline);
+
+	// 2. Slash command Enter interception runs inside EditorUI's ProseMirror plugin pipeline
+	// (no duplicate capture listeners needed) before StarterKit splits the paragraph.
+	const uiStorage = editor.storage.editorUI;
+	assert.ok(uiStorage.keydownHandlers.size >= 2);
+	editor.commands.setContent("<p>/callout</p>");
+	editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+	const enterEvent = new window.KeyboardEvent("keydown", {
+		key: "Enter",
+		bubbles: true,
+		cancelable: true,
+	});
+	editor.view.dom.dispatchEvent(enterEvent);
+	assert.equal(enterEvent.defaultPrevented, true);
+	assert.equal(editor.isActive("callout"), true);
+
+	// 3. Destroying the editor directly tears down every registered controller cleanly,
+	// and subsequent toolbar.destroy() is idempotent without touching destroyed editor.view.
+	editor.destroy();
+	assert.equal(bubble._destroyed, true);
+	assert.equal(slash._destroyed, true);
+	assert.equal(imagePopover._destroyed, true);
+	assert.equal(tablePopover._destroyed, true);
+	assert.equal(imageUpload._destroyed, true);
+	assert.equal(pastePrompt._destroyed, true);
+	assert.equal(aiStatus._destroyed, true);
+	assert.equal(outline._destroyed, true);
+	assert.equal(uiStorage.controllers.size, 0);
+	assert.equal(uiStorage.keydownHandlers.size, 0);
+	assert.doesNotThrow(() => toolbar.destroy());
+
+	// 4. UserManager works directly with an Editor (no Toolbar needed).
+	const remoteStorage = { color: "", author: "" };
+	const userManager = new UserManager({
+		storage: { flashRemoteChanges: remoteStorage },
+	});
+	userManager.setUsers([{ hash: "u-1", name: "Alice" }]);
+	userManager.remoteUpdate("u-1", { hash: "u-1", name: "Alice" });
+	assert.equal(remoteStorage.author, "Alice");
+	assert.ok(remoteStorage.color.startsWith("rgba("));
+	userManager.clearRemoteUpdate();
+	assert.equal(remoteStorage.author, "");
+	userManager.destroy();
 });
 
 test("test_editor_code_block_menu_item_restores_a_paragraph", (t) => {
@@ -494,4 +684,107 @@ test("test_document_history_refresh_skips_closed_dropdown", async (t) => {
 	assert.equal(fetches, 1);
 	assert.ok(Array.isArray(updatedWith) && updatedWith.length >= 2);
 	button.destroy();
+});
+
+test("test_editor_toggle_pickers_preserve_open_classes_and_toggle_commands", async (t) => {
+	createBrowser(t);
+	const { setColor: ColorPicker } = await import(
+		"../../src/script/elements/editor/options/setColor.ts"
+	);
+	const { setFontFamily: FontFamilyPicker } = await import(
+		"../../src/script/elements/editor/options/setFontFamily.ts"
+	);
+
+	const calls = [];
+	const chain = {
+		focus() {
+			calls.push("focus");
+			return this;
+		},
+		setColor(value) {
+			calls.push(["setColor", value]);
+			return this;
+		},
+		unsetColor() {
+			calls.push(["unsetColor"]);
+			return this;
+		},
+		setFontFamily(value) {
+			calls.push(["setFontFamily", value]);
+			return this;
+		},
+		unsetFontFamily() {
+			calls.push(["unsetFontFamily"]);
+			return this;
+		},
+		run() {
+			calls.push("run");
+			return true;
+		},
+	};
+	const toolbar = {
+		element: document.body.appendChild(document.createElement("div")),
+		editor: { chain: () => chain },
+	};
+
+	const colorPicker = new ColorPicker(toolbar);
+	colorPicker.init();
+	assert.equal(colorPicker.active, true);
+	const colorWrap = toolbar.element.querySelector("[data-option='setColor']");
+	assert.ok(colorWrap);
+	assert.ok(
+		colorWrap.className.includes(
+			'group-data-[open-form="setColor"]/toolbar:flex',
+		),
+	);
+	const [firstColor, secondColor] = Array.from(colorPicker.toggles.keys());
+	colorPicker.setActiveColor(firstColor);
+	assert.equal(
+		colorPicker.toggles.get(firstColor).button.dataset.active,
+		"true",
+	);
+	colorPicker.toggles.get(secondColor).button.click();
+	assert.equal(
+		colorPicker.toggles.get(firstColor).button.dataset.active,
+		"false",
+	);
+	assert.equal(
+		colorPicker.toggles.get(secondColor).button.dataset.active,
+		"true",
+	);
+	assert.deepEqual(calls, ["focus", ["setColor", secondColor], "run"]);
+	calls.length = 0;
+	colorPicker.toggles.get(secondColor).button.click();
+	assert.equal(
+		colorPicker.toggles.get(secondColor).button.dataset.active,
+		"false",
+	);
+	assert.deepEqual(calls, ["focus", ["unsetColor"], "run"]);
+
+	calls.length = 0;
+	const fontPicker = new FontFamilyPicker(toolbar);
+	fontPicker.init();
+	assert.equal(fontPicker.active, true);
+	const fontWrap = toolbar.element.querySelector(
+		"[data-option='setFontFamily']",
+	);
+	assert.ok(fontWrap);
+	assert.ok(
+		fontWrap.className.includes(
+			'group-data-[open-form="setFontFamily"]/toolbar:flex',
+		),
+	);
+	const [firstFont] = Array.from(fontPicker.toggles.keys());
+	fontPicker.setActiveFontStyle(firstFont);
+	assert.equal(fontPicker.toggles.get(firstFont).button.dataset.active, "true");
+	fontPicker.toggles.get(firstFont).button.click();
+	assert.equal(
+		fontPicker.toggles.get(firstFont).button.dataset.active,
+		"false",
+	);
+	assert.deepEqual(calls, ["focus", ["unsetFontFamily"], "run"]);
+	calls.length = 0;
+	fontPicker.toggles.get(firstFont).button.click();
+	assert.equal(fontPicker.toggles.get(firstFont).button.dataset.active, "true");
+	assert.deepEqual(calls, ["focus", ["setFontFamily", firstFont], "run"]);
 });

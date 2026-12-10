@@ -1,25 +1,58 @@
 """App-wide opt-in automatic plan execution policy and safety-review guards."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 import re
 
 from lagniappe import CONFIG
 from lagniappe.core.definitions import AI
 
+from .reporting.contracts.actions import DELETE_TARGETS
 from .settings import runtime_ai_settings
 
 
 OPERATION_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
-PROPOSAL_FINGERPRINT_PATTERN = re.compile(r"^[a-f0-9]{64}$")
-DELETE_ACTION_TYPES = frozenset(
-    {
-        "delete_page",
-        "delete_task",
-        "delete_category",
-        "delete_project",
-        "delete_model_task",
-        "delete_file",
-    }
+DELETE_ACTION_TYPES = frozenset(DELETE_TARGETS)
+
+
+def _has_flagged_meta(
+    action: Mapping[str, object], action_type: str, meta_key: str, flag: str
+) -> bool:
+    if action.get("type") != action_type:
+        return False
+    review_meta = action.get(meta_key)
+    return isinstance(review_meta, Mapping) and review_meta.get(flag) is True
+
+
+_REVIEW_ACTION_RULES: tuple[tuple[Callable[[Mapping[str, object]], bool], str], ...] = (
+    (
+        lambda a: a.get("type") == "update_form_schema",
+        "Paused for browser review because this plan changes a form schema.",
+    ),
+    (
+        lambda a: a.get("type") in DELETE_ACTION_TYPES,
+        "Paused for browser review because this plan deletes workspace records.",
+    ),
+    (
+        lambda a: a.get("type") == "remove_page_image",
+        "Paused for browser review because this plan removes a page image.",
+    ),
+    (
+        lambda a: _has_flagged_meta(
+            a, "set_page_image", "_page_image", "replaces_existing"
+        ),
+        "Paused for browser review because this plan replaces an existing page image.",
+    ),
+    (
+        lambda a: _has_flagged_meta(
+            a, "update_artifact", "_artifact_update", "is_public"
+        ),
+        "Paused for browser review because this plan updates a published "
+        "public HTML artifact.",
+    ),
+    (
+        lambda a: a.get("type") == "needs_review",
+        "Paused for browser review because this plan includes items that need manual review.",
+    ),
 )
 
 
@@ -109,47 +142,14 @@ def review_required_reason(proposal: Mapping[str, object] | None) -> str | None:
         return None
     actions = proposal.get("actions")
     if isinstance(actions, list):
-        for action in actions:
-            if not isinstance(action, Mapping) or action.get("skip") is True:
-                continue
-            action_type = action.get("type")
-            if action_type == "update_form_schema":
-                return (
-                    "Paused for browser review because this plan changes a form schema."
-                )
-        for action in actions:
-            if not isinstance(action, Mapping) or action.get("skip") is True:
-                continue
-            if action.get("type") in DELETE_ACTION_TYPES:
-                return (
-                    "Paused for browser review because this plan deletes workspace records."
-                )
-        for action in actions:
-            if not isinstance(action, Mapping) or action.get("skip") is True:
-                continue
-            if action.get("type") == "remove_page_image":
-                return (
-                    "Paused for browser review because this plan removes a page image."
-                )
-        for action in actions:
-            if not isinstance(action, Mapping) or action.get("skip") is True:
-                continue
-            if action.get("type") == "set_page_image":
-                review_meta = action.get("_page_image")
-                if (
-                    isinstance(review_meta, Mapping)
-                    and review_meta.get("replaces_existing") is True
-                ):
-                    return (
-                        "Paused for browser review because this plan replaces an existing page image."
-                    )
-        for action in actions:
-            if not isinstance(action, Mapping) or action.get("skip") is True:
-                continue
-            if action.get("type") == "needs_review":
-                return (
-                    "Paused for browser review because this plan includes items that need manual review."
-                )
+        active_actions = [
+            action
+            for action in actions
+            if isinstance(action, Mapping) and action.get("skip") is not True
+        ]
+        for predicate, reason in _REVIEW_ACTION_RULES:
+            if any(predicate(action) for action in active_actions):
+                return reason
     issues = proposal.get("issues")
     if isinstance(issues, list) and any(str(item or "").strip() for item in issues):
         return (

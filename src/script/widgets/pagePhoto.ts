@@ -261,7 +261,7 @@ export class PagePhoto extends BaseUpload {
 					existingImage.dataset.visible = String(this.dropzone.containsImage);
 				}
 				const error = document.createElement("span");
-				error.className = "text-delete text-base italic";
+				error.className = "text-delete-default text-base italic";
 				error.textContent = message;
 				if (this.dropzone.containsImage) {
 					if (newImage) newImage.dataset.visible = "false";

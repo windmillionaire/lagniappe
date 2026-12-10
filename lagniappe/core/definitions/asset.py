@@ -42,9 +42,6 @@ def public_url() -> str:
     return f"https://storage.googleapis.com/{storage_bucket_name(PUBLIC_BUCKET)}"
 
 
-PUBLIC_URL = public_url()
-
-
 class AssetVisibility(Enum, metaclass=DefaultEnum):
     """Asset access levels: private (downloads from GCS) or public (direct URL to GCS)."""
 

@@ -53,7 +53,6 @@ class Image(ColumnMixin, FilterMixin, AssetProperty["Page", ImageAsset, "AssetUp
     # Filter Attributes
     _field_type = FieldType.BOOLEAN
     _field_options = FilterOptions.IMAGE.value
-    _field_text = "has"
     _filter_key = "has_image"
 
     @property

@@ -7,7 +7,6 @@ from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.database import utility as database_utility
 
 from .results import (
-    _action_attachment_results,
     _attachment_target_result,
     _entity_result,
     _remember_created,
@@ -15,6 +14,8 @@ from .results import (
 from .common import (
     _data,
     _first_data_reference,
+    _prepared_output_key as _prepared_output_key,
+    _store_prepared_key,
 )
 from .references import (
     _load_result_entity,
@@ -70,6 +71,21 @@ def _allocate_action_output_key(action, created, context):
     return prepared[identity]
 
 
+def _resolve_parent_key(reference, created, context):
+    parent_entity = created.get(reference)
+    if parent_entity is not None:
+        return parent_entity.key
+    parent_record = context.get("action_records", {}).get(reference) or {}
+    parent = context.setdefault("prepared_keys", {}).get(
+        parent_record.get("idempotency_key")
+    )
+    if parent is None and parent_record.get("output_key"):
+        parent = database_get.datastore_key(parent_record["output_key"])
+    if parent is None:
+        parent = database_get.datastore_key(reference)
+    return parent
+
+
 def _creation_key_spec(action, created, context):
     action_type = action.get("type")
     if not action_type.startswith("create_"):
@@ -89,36 +105,11 @@ def _creation_key_spec(action, created, context):
 
     parent = None
     if action_type == "create_model_task":
-        data = _data(action)
-        reference = _reference_key(
-            data.get("project")
-            or data.get("project_id")
-            or data.get("project_ref")
-            or data.get("project_action")
-        )
-        parent_entity = created.get(reference)
-        if parent_entity is not None:
-            parent = parent_entity.key
-        else:
-            parent_record = context.get("action_records", {}).get(reference) or {}
-            parent = context.setdefault("prepared_keys", {}).get(
-                parent_record.get("idempotency_key")
-            )
-            if parent is None and parent_record.get("output_key"):
-                parent = database_get.datastore_key(parent_record["output_key"])
-            if parent is None:
-                parent = database_get.datastore_key(reference)
-
+        reference = _reference_key(_first_data_reference(_data(action), "project"))
+        parent = _resolve_parent_key(reference, created, context)
         if parent is None:
             return None
     return kind, parent
-
-
-def _prepared_output_key(context):
-    context = context or {}
-    record = context.get("action_record") or {}
-    return (context.get("prepared_keys", {}).get(record.get("idempotency_key"))
-            or database_get.datastore_key(record.get("output_key")))
 
 
 def _capture_action_before(action, report, user, created, context=None):
@@ -141,7 +132,9 @@ def _prepare_action_checkpoint(action, report, user, created, context, record):
     if action.get("type") in {"append_page_document", "replace_page_document"}:
         prepare_document_append(action, report, user, created, record)
         return
-    if action.get("type") == "create_page" and _data(action).get("document"):
+    if action.get("type") == "create_page" and (
+        _data(action).get("document_markdown") or _data(action).get("document")
+    ):
         record["document_at"] = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
     # Only completion preparation needs a prior completion to decide whether
     # to create history. Ordinary writes commit their receipt with the batch;
@@ -156,10 +149,13 @@ def _prepare_action_checkpoint(action, report, user, created, context, record):
     if action.get("type") == "complete_task":
         task = _resolve_entity(_data(action).get("task"), created, expected=Entities.TASK)
         history_key = database_utility.create_key("task_history", task)
-        record["history_output_key"] = database_get.urlsafe_key(history_key)
-        context.setdefault("prepared_keys", {})[
-            f"{record['idempotency_key']}:history"
-        ] = history_key
+        _store_prepared_key(
+            context,
+            record,
+            history_key,
+            suffix=":history",
+            record_key="history_output_key",
+        )
     if action.get("type") == "create_task" and _is_completed_task_event(_data(action)):
         before = record["before"]
         target_reference = _first_data_reference(_data(action), "task")
@@ -176,10 +172,13 @@ def _prepare_action_checkpoint(action, report, user, created, context, record):
                 output_key = database_utility.create_key("task_history", existing)
             elif _should_archive_live_completion(existing):
                 history_key = database_utility.create_key("task_history", existing)
-                record["history_output_key"] = database_get.urlsafe_key(history_key)
-                context.setdefault("prepared_keys", {})[
-                    f"{record['idempotency_key']}:history"
-                ] = history_key
+                _store_prepared_key(
+                    context,
+                    record,
+                    history_key,
+                    suffix=":history",
+                    record_key="history_output_key",
+                )
     elif action.get("type") == "create_artifact":
         # A retry after storage upload must reuse the same File and blob path.
         output_key = database_utility.create_named_key("file", f"artifact-{record['idempotency_key']}")
@@ -188,35 +187,24 @@ def _prepare_action_checkpoint(action, report, user, created, context, record):
         page_ref = _reference_key(
             note_data.get("page") or note_data.get("page_action")
         )
-        if page_ref:
-            parent_entity = created.get(page_ref)
-            parent_key = parent_entity.key if parent_entity is not None else None
-            if parent_key is None:
-                parent_record = context.get("action_records", {}).get(page_ref) or {}
-                parent_key = context.setdefault("prepared_keys", {}).get(
-                    parent_record.get("idempotency_key")
-                )
-                if parent_key is None and parent_record.get("output_key"):
-                    parent_key = database_get.datastore_key(parent_record["output_key"])
-            if parent_key is None:
-                parent_key = database_get.datastore_key(page_ref)
-        else:
-            parent_key = getattr(user, "key", None)
+        parent_key = (
+            _resolve_parent_key(page_ref, created, context)
+            if page_ref
+            else getattr(user, "key", None)
+        )
         if parent_key is not None:
             output_key = database_utility.create_key("note", parent_key)
     else:
         output_key = _allocate_action_output_key(action, created, context)
     if output_key is not None:
-        record["output_key"] = database_get.urlsafe_key(output_key)
-        context.setdefault("prepared_keys", {})[record["idempotency_key"]] = output_key
+        _store_prepared_key(context, record, output_key)
     return record
 
 
 def _assign_preallocated_key(entity, record, context):
     if entity is None or not record.get("output_key"):
         return entity
-    key = context.setdefault("prepared_keys", {}).get(record["idempotency_key"])
-    key = key or database_get.datastore_key(record["output_key"])
+    key = _prepared_output_key(context, record=record)
     if key is None:
         return entity
     entity._key = key
@@ -255,13 +243,6 @@ def _record_action_result(record, action, entity, to_save, metadata, created, co
     )
     if target:
         record["target"] = target
-    attachments = (
-        metadata["attachments"]
-        if "attachments" in metadata
-        else _action_attachment_results(action, to_save)
-    )
-    if attachments:
-        record["attachments"] = attachments
     for key in (
         "created_histories",
         "file_summary",
@@ -272,14 +253,17 @@ def _record_action_result(record, action, entity, to_save, metadata, created, co
         "form",
         "page",
         "moved",
-        "updates",
+        "deleted",
+        "updated_in_place",
+        "is_public",
+        "replaced",
+        "removed",
         "schema_updates",
         "previous",
         "previous_schema",
         "manual",
         "task_state_fingerprint",
         "completion_state",
-        "due_date_state",
         "document_after",
         "entity_update_after",
         "scope",

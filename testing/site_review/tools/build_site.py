@@ -1277,46 +1277,87 @@ def _perm_chips_html(report: PageReport, keys: list[str]) -> str:
     return "".join(chips)
 
 
-def build_root_index_html(reports: list[PageReport], generated_at: str) -> str:
+def _build_root_index_html(
+    reports: list[PageReport], generated_at: str, *, track: str
+) -> str:
+    is_polish = track == "polish"
     total_pages = len(reports)
-    checklists_ready = sum(1 for r in reports if r.status in ("checklist_ready", "inspected", "fixed") or r.checklist.total > 0)
-    inspected_pages = sum(1 for r in reports if r.status in ("inspected", "fixed"))
-    all_issues = [i for r in reports for i in r.issues]
-    open_issues = [i for i in all_issues if i.status != "fixed"]
-    perm_leaks = [i for i in open_issues if i.category == "permission-leak"]
-    high_sev = [i for i in open_issues if i.severity == "high"]
+    all_items = [i for r in reports for i in r.issues]
+    open_items = [i for i in all_items if i.status != "fixed"]
+    high_items = [i for i in open_items if i.severity == "high"]
 
     rows: list[str] = []
     for r in reports:
-        keys = (["public"] if r.include_public else []) + ["viewer", "editor", "creator", "admin", "owner"]
+        slug = html.escape(r.slug)
+        base_keys = ["viewer", "editor", "owner"] if is_polish else ["viewer", "editor", "creator", "admin", "owner"]
+        keys = (["public"] if r.include_public else []) + base_keys
         status_label = r.status.replace("_", " ").title()
-        chk = (
-            f'<span class="progress-bar"><span class="progress-fill" style="width:{r.checklist.pct}%"></span></span>'
-            f'<span>{r.checklist.checked}/{r.checklist.total}</span>'
-            if r.checklist.total
-            else '<span class="muted">Stub</span>'
-        )
+        search = html.escape(f"{r.title} {r.slug} {r.group} {r.notes}".lower())
+        href_prefix = slug if is_polish else f"pages/{slug}"
+        code_path = f"polish/{slug}/" if is_polish else f"pages/{slug}/"
+        if is_polish:
+            checklist_cell = ""
+            extra_links = f'<a class="btn" href="{slug}/{slug}_polish.md">Polish (.md)</a>'
+        else:
+            chk = (
+                f'<span class="progress-bar"><span class="progress-fill" style="width:{r.checklist.pct}%"></span></span>'
+                f'<span>{r.checklist.checked}/{r.checklist.total}</span>'
+                if r.checklist.total
+                else '<span class="muted">Stub</span>'
+            )
+            checklist_cell = f"\n              <td>{chk}</td>"
+            extra_links = (
+                f'<a class="btn" href="pages/{slug}/{slug}_inspect.md">Inspect</a>\n'
+                f'                <a class="btn" href="pages/{slug}/{slug}_issues.md">Issues</a>'
+            )
         rows.append(
             f"""
-            <tr data-search="{html.escape((r.title + ' ' + r.slug + ' ' + r.group + ' ' + r.notes).lower())}" data-status="{html.escape(r.status)}">
+            <tr data-search="{search}" data-status="{html.escape(r.status)}">
               <td>
-                <strong><a href="pages/{html.escape(r.slug)}/index.html">{html.escape(r.title)}</a></strong><br>
-                <span class="muted" style="font-size:0.78rem;">{html.escape(r.group)} &middot; <code>pages/{html.escape(r.slug)}/</code></span>
+                <strong><a href="{href_prefix}/index.html">{html.escape(r.title)}</a></strong><br>
+                <span class="muted" style="font-size:0.78rem;">{html.escape(r.group)} &middot; <code>{code_path}</code></span>
               </td>
-              <td><span class="badge badge-status-{html.escape(r.status)}">{html.escape(status_label)}</span></td>
-              <td>{chk}</td>
+              <td><span class="badge badge-status-{html.escape(r.status)}">{html.escape(status_label)}</span></td>{checklist_cell}
               <td><strong>{len(r.issues)}</strong></td>
               <td><div class="perm-grid">{_perm_chips_html(r, keys)}</div></td>
               <td class="muted" style="font-size:0.82rem;">{len(r.templates)} tpl / {len(r.scripts)} ts</td>
               <td>
-                <a class="btn" href="pages/{html.escape(r.slug)}/index.html">Viewer</a>
-                <a class="btn" href="pages/{html.escape(r.slug)}/{html.escape(r.slug)}_inspect.md">Inspect</a>
-                <a class="btn" href="pages/{html.escape(r.slug)}/{html.escape(r.slug)}_issues.md">Issues</a>
+                <a class="btn" href="{href_prefix}/index.html">Viewer</a>
+                {extra_links}
               </td>
             </tr>
             """
         )
 
+    if is_polish:
+        polished_pages = sum(1 for r in reports if r.status in ("inspected", "polished", "fixed"))
+        focus_items = [i for i in open_items if i.category == "focus-interaction"]
+        fixed_items = [i for i in all_items if i.status == "fixed"]
+        return _render_dashboard_html(
+            title="Lagniappe Visual Polish Review — Dashboard",
+            heading="Lagniappe Visual Polish Review",
+            total_pages=total_pages,
+            topbar_links_html="""
+      <a class="btn" href="../index.html">&larr; UI Audit</a>
+      <a class="btn" href="../POLISH_GUIDE.md">Polish Guide</a>
+      <a class="btn" href="../fixtures.json">Fixtures</a>
+      <a class="btn" href="../README.md">README</a>""",
+            kpis=[
+                ("Page Types", str(total_pages), ""),
+                ("Pages Polished", f"{polished_pages} / {total_pages}", ""),
+                ("Open Polish Items", str(len(open_items)), ""),
+                ("Focus & Interaction", str(len(focus_items)), 'style="color:var(--accent)"'),
+                ("High Impact", str(len(high_items)), 'style="color:var(--high-fg)"'),
+                ("Fixed", str(len(fixed_items)), 'style="color:#1d6b41"'),
+            ],
+            headers=["Page Type", "Status", "Items", "By View (V / E / O)", "Surface", "Links"],
+            rows_html="".join(rows),
+            generated_note=f"Generated {html.escape(generated_at)} by <code>tools/build_site.py --track polish</code>",
+        )
+
+    checklists_ready = sum(1 for r in reports if r.status in ("checklist_ready", "inspected", "fixed") or r.checklist.total > 0)
+    inspected_pages = sum(1 for r in reports if r.status in ("inspected", "fixed"))
+    perm_leaks = [i for i in open_items if i.category == "permission-leak"]
     return _render_dashboard_html(
         title="Lagniappe Site UI Review — Dashboard",
         heading="Lagniappe Site UI Review",
@@ -1331,9 +1372,9 @@ def build_root_index_html(reports: list[PageReport], generated_at: str) -> str:
             ("Page Types", str(total_pages), ""),
             ("Checklists Ready", f"{checklists_ready} / {total_pages}", ""),
             ("Pages Inspected", f"{inspected_pages} / {total_pages}", ""),
-            ("Open Issues", str(len(open_issues)), ""),
+            ("Open Issues", str(len(open_items)), ""),
             ("Permission Leaks", str(len(perm_leaks)), 'style="color:var(--leak-fg)"'),
-            ("High Severity", str(len(high_sev)), 'style="color:var(--high-fg)"'),
+            ("High Severity", str(len(high_items)), 'style="color:var(--high-fg)"'),
         ],
         headers=["Page Type", "Status", "Checklist", "Issues", "By Permission (V / E / C / A / O)", "Surface", "Links"],
         rows_html="".join(rows),
@@ -1341,153 +1382,89 @@ def build_root_index_html(reports: list[PageReport], generated_at: str) -> str:
     )
 
 
+def build_root_index_html(reports: list[PageReport], generated_at: str) -> str:
+    return _build_root_index_html(reports, generated_at, track="audit")
+
+
 def build_polish_root_index_html(reports: list[PageReport], generated_at: str) -> str:
-    total_pages = len(reports)
-    polished_pages = sum(1 for r in reports if r.status in ("inspected", "polished", "fixed"))
-    all_items = [i for r in reports for i in r.issues]
-    open_items = [i for i in all_items if i.status != "fixed"]
-    focus_items = [i for i in open_items if i.category == "focus-interaction"]
-    high_impact = [i for i in open_items if i.severity == "high"]
-    fixed_items = [i for i in all_items if i.status == "fixed"]
+    return _build_root_index_html(reports, generated_at, track="polish")
 
-    rows: list[str] = []
-    for r in reports:
-        keys = (["public"] if r.include_public else []) + ["viewer", "editor", "owner"]
-        status_label = r.status.replace("_", " ").title()
-        rows.append(
-            f"""
-            <tr data-search="{html.escape((r.title + ' ' + r.slug + ' ' + r.group + ' ' + r.notes).lower())}" data-status="{html.escape(r.status)}">
-              <td>
-                <strong><a href="{html.escape(r.slug)}/index.html">{html.escape(r.title)}</a></strong><br>
-                <span class="muted" style="font-size:0.78rem;">{html.escape(r.group)} &middot; <code>polish/{html.escape(r.slug)}/</code></span>
-              </td>
-              <td><span class="badge badge-status-{html.escape(r.status)}">{html.escape(status_label)}</span></td>
-              <td><strong>{len(r.issues)}</strong></td>
-              <td><div class="perm-grid">{_perm_chips_html(r, keys)}</div></td>
-              <td class="muted" style="font-size:0.82rem;">{len(r.templates)} tpl / {len(r.scripts)} ts</td>
-              <td>
-                <a class="btn" href="{html.escape(r.slug)}/index.html">Viewer</a>
-                <a class="btn" href="{html.escape(r.slug)}/{html.escape(r.slug)}_polish.md">Polish (.md)</a>
-              </td>
-            </tr>
-            """
-        )
 
-    return _render_dashboard_html(
-        title="Lagniappe Visual Polish Review — Dashboard",
-        heading="Lagniappe Visual Polish Review",
-        total_pages=total_pages,
-        topbar_links_html="""
-      <a class="btn" href="../index.html">&larr; UI Audit</a>
-      <a class="btn" href="../POLISH_GUIDE.md">Polish Guide</a>
-      <a class="btn" href="../fixtures.json">Fixtures</a>
-      <a class="btn" href="../README.md">README</a>""",
-        kpis=[
-            ("Page Types", str(total_pages), ""),
-            ("Pages Polished", f"{polished_pages} / {total_pages}", ""),
-            ("Open Polish Items", str(len(open_items)), ""),
-            ("Focus & Interaction", str(len(focus_items)), 'style="color:var(--accent)"'),
-            ("High Impact", str(len(high_impact)), 'style="color:var(--high-fg)"'),
-            ("Fixed", str(len(fixed_items)), 'style="color:#1d6b41"'),
-        ],
-        headers=["Page Type", "Status", "Items", "By View (V / E / O)", "Surface", "Links"],
-        rows_html="".join(rows),
-        generated_note=f"Generated {html.escape(generated_at)} by <code>tools/build_site.py --track polish</code>",
-    )
+def _init_track_folders(
+    manifest: dict[str, Any], output_dir: Path, *, track: str
+) -> int:
+    is_polish = track == "polish"
+    track_dir = output_dir / ("polish" if is_polish else "pages")
+    inspect_tpl = None if is_polish else (TEMPLATES_DIR / "inspect_template.md").read_text(encoding="utf-8")
+    log_suffix = "_polish.md" if is_polish else "_issues.md"
+    log_tpl = (TEMPLATES_DIR / ("polish_template.md" if is_polish else "issues_template.md")).read_text(encoding="utf-8")
+    created = 0
+
+    for entry in manifest["pages"]:
+        slug = entry["slug"]
+        title = entry["title"]
+        page_dir = track_dir / slug
+        (page_dir / "screenshots").mkdir(parents=True, exist_ok=True)
+        gitkeep = page_dir / "screenshots" / ".gitkeep"
+        if not gitkeep.exists():
+            gitkeep.write_text("", encoding="utf-8")
+
+        if inspect_tpl is not None:
+            inspect_file = page_dir / f"{slug}_inspect.md"
+            if not inspect_file.exists():
+                tracked_checklist = CHECKLISTS_DIR / f"{slug}_inspect.md"
+                if tracked_checklist.is_file():
+                    content = tracked_checklist.read_text(encoding="utf-8")
+                else:
+                    content = (
+                        inspect_tpl.replace("<Page Type>", title)
+                        .replace("<slug>", slug)
+                        .replace("<route patterns>", ", ".join(entry.get("routes", [])))
+                        .replace("<template paths>", ", ".join(entry.get("templates", [])))
+                        .replace("<ts paths>", ", ".join(entry.get("scripts", [])))
+                        .replace("<YYYY-MM-DD>", "TBD — run prompts/01_build_inspect_checklist.md")
+                    )
+                    if entry.get("include_public"):
+                        public_block = (
+                            "## 0. Public / Signed Out (`public` — unauthenticated)\n\n"
+                            "### 0A. Permission & Visibility Gate\n"
+                            "- [ ] *(Must appear for anonymous visitors)*\n"
+                            "- [ ] *(Must NOT appear for anonymous visitors)*\n\n"
+                            "### 0B. Interactive Affordances & States (Desktop & Mobile)\n"
+                            "- [ ] *(Desktop)* ...\n"
+                            "- [ ] *(Mobile)* ...\n\n"
+                            "---\n\n"
+                        )
+                        content = content.replace("## 1. View Only", public_block + "## 1. View Only")
+                inspect_file.write_text(content, encoding="utf-8")
+                created += 1
+
+        log_file = page_dir / f"{slug}{log_suffix}"
+        if not log_file.exists():
+            content = (
+                log_tpl.replace("<Page Type>", title)
+                .replace("<slug>", slug)
+                .replace("<YYYY-MM-DD or —>", "—")
+            )
+            if entry.get("include_public"):
+                public_sec = "\n## 0. Public / Signed Out (`public`)\n\n_Not yet inspected._\n\n---\n\n"
+                content = content.replace("\n## 1. View Only", public_sec + "## 1. View Only", 1)
+            log_file.write_text(content, encoding="utf-8")
+            created += 1
+
+    return created
 
 
 def init_page_folders(
     manifest: dict[str, Any], output_dir: Path = DEFAULT_OUTPUT_DIR
 ) -> int:
-    pages_dir = output_dir / "pages"
-    inspect_tpl = (TEMPLATES_DIR / "inspect_template.md").read_text(encoding="utf-8")
-    issues_tpl = (TEMPLATES_DIR / "issues_template.md").read_text(encoding="utf-8")
-    created = 0
-
-    for entry in manifest["pages"]:
-        slug = entry["slug"]
-        title = entry["title"]
-        page_dir = pages_dir / slug
-        (page_dir / "screenshots").mkdir(parents=True, exist_ok=True)
-        gitkeep = page_dir / "screenshots" / ".gitkeep"
-        if not gitkeep.exists():
-            gitkeep.write_text("", encoding="utf-8")
-
-        inspect_file = page_dir / f"{slug}_inspect.md"
-        if not inspect_file.exists():
-            tracked_checklist = CHECKLISTS_DIR / f"{slug}_inspect.md"
-            if tracked_checklist.is_file():
-                content = tracked_checklist.read_text(encoding="utf-8")
-            else:
-                content = (
-                    inspect_tpl.replace("<Page Type>", title)
-                    .replace("<slug>", slug)
-                    .replace("<route patterns>", ", ".join(entry.get("routes", [])))
-                    .replace("<template paths>", ", ".join(entry.get("templates", [])))
-                    .replace("<ts paths>", ", ".join(entry.get("scripts", [])))
-                    .replace("<YYYY-MM-DD>", "TBD — run prompts/01_build_inspect_checklist.md")
-                )
-                if entry.get("include_public"):
-                    public_block = (
-                        "## 0. Public / Signed Out (`public` — unauthenticated)\n\n"
-                        "### 0A. Permission & Visibility Gate\n"
-                        "- [ ] *(Must appear for anonymous visitors)*\n"
-                        "- [ ] *(Must NOT appear for anonymous visitors)*\n\n"
-                        "### 0B. Interactive Affordances & States (Desktop & Mobile)\n"
-                        "- [ ] *(Desktop)* ...\n"
-                        "- [ ] *(Mobile)* ...\n\n"
-                        "---\n\n"
-                    )
-                    content = content.replace("## 1. View Only", public_block + "## 1. View Only")
-            inspect_file.write_text(content, encoding="utf-8")
-            created += 1
-
-        issues_file = page_dir / f"{slug}_issues.md"
-        if not issues_file.exists():
-            content = (
-                issues_tpl.replace("<Page Type>", title)
-                .replace("<slug>", slug)
-                .replace("<YYYY-MM-DD or —>", "—")
-            )
-            if entry.get("include_public"):
-                public_sec = "\n## 0. Public / Signed Out (`public`)\n\n_Not yet inspected._\n\n---\n\n"
-                content = content.replace("\n## 1. View Only", public_sec + "## 1. View Only", 1)
-            issues_file.write_text(content, encoding="utf-8")
-            created += 1
-
-    return created
+    return _init_track_folders(manifest, output_dir, track="audit")
 
 
 def init_polish_folders(
     manifest: dict[str, Any], output_dir: Path = DEFAULT_OUTPUT_DIR
 ) -> int:
-    polish_dir = output_dir / "polish"
-    polish_tpl = (TEMPLATES_DIR / "polish_template.md").read_text(encoding="utf-8")
-    created = 0
-
-    for entry in manifest["pages"]:
-        slug = entry["slug"]
-        title = entry["title"]
-        page_dir = polish_dir / slug
-        (page_dir / "screenshots").mkdir(parents=True, exist_ok=True)
-        gitkeep = page_dir / "screenshots" / ".gitkeep"
-        if not gitkeep.exists():
-            gitkeep.write_text("", encoding="utf-8")
-
-        polish_file = page_dir / f"{slug}_polish.md"
-        if not polish_file.exists():
-            content = (
-                polish_tpl.replace("<Page Type>", title)
-                .replace("<slug>", slug)
-                .replace("<YYYY-MM-DD or —>", "—")
-            )
-            if entry.get("include_public"):
-                public_sec = "\n## 0. Public / Signed Out (`public`)\n\n_Not yet inspected._\n\n---\n\n"
-                content = content.replace("\n## 1. View Only", public_sec + "## 1. View Only", 1)
-            polish_file.write_text(content, encoding="utf-8")
-            created += 1
-
-    return created
+    return _init_track_folders(manifest, output_dir, track="polish")
 
 
 def check_coverage(manifest: dict[str, Any]) -> list[str]:
@@ -1543,27 +1520,35 @@ def check_coverage(manifest: dict[str, Any]) -> list[str]:
     return errors
 
 
-def build_all(
-    manifest: dict[str, Any], output_dir: Path = DEFAULT_OUTPUT_DIR
+def _build_track_all(
+    manifest: dict[str, Any], output_dir: Path, *, track: str
 ) -> list[PageReport]:
-    pages_dir = output_dir / "pages"
+    is_polish = track == "polish"
+    track_dir = output_dir / ("polish" if is_polish else "pages")
+    log_suffix = "_polish.md" if is_polish else "_issues.md"
     reports: list[PageReport] = []
     for entry in manifest["pages"]:
         slug = entry["slug"]
-        page_dir = pages_dir / slug
+        page_dir = track_dir / slug
         page_dir.mkdir(parents=True, exist_ok=True)
-        inspect_path = page_dir / f"{slug}_inspect.md"
-        if not inspect_path.exists():
-            inspect_path = CHECKLISTS_DIR / f"{slug}_inspect.md"
-        issues_path = page_dir / f"{slug}_issues.md"
-        meta = parse_md_header_meta(issues_path)
-        raw_status = meta.get("status", entry.get("status", "pending")).lower() or "pending"
+        log_path = page_dir / f"{slug}{log_suffix}"
+        meta = parse_md_header_meta(log_path)
+        fallback_status = "pending" if is_polish else entry.get("status", "pending")
+        raw_status = meta.get("status", fallback_status).lower() or "pending"
         raw_date = meta.get("last inspected", "")
+        fallback_date = None if is_polish else entry.get("last_inspected")
         last_inspected = (
-            entry.get("last_inspected")
+            fallback_date
             if raw_date in ("", "—", "<YYYY-MM-DD or —>")
             else raw_date
         )
+
+        checklist = ChecklistStats()
+        if not is_polish:
+            inspect_path = page_dir / f"{slug}_inspect.md"
+            if not inspect_path.exists():
+                inspect_path = CHECKLISTS_DIR / f"{slug}_inspect.md"
+            checklist = parse_checklist_stats(inspect_path)
 
         report = PageReport(
             slug=slug,
@@ -1576,59 +1561,35 @@ def build_all(
             routes=entry.get("routes", []),
             templates=entry.get("templates", []),
             scripts=entry.get("scripts", []),
-            checklist=parse_checklist_stats(inspect_path),
-            issues=parse_issues_md(issues_path),
+            checklist=checklist,
+            issues=parse_issues_md(log_path),
         )
-        (page_dir / "index.html").write_text(build_page_html(report, page_dir, track="audit"), encoding="utf-8")
+        (page_dir / "index.html").write_text(
+            build_page_html(report, page_dir, track=track),
+            encoding="utf-8",
+        )
         reports.append(report)
 
     generated_at = datetime.now().strftime("%Y-%m-%d %H:%M")
-    output_dir.mkdir(parents=True, exist_ok=True)
-    (output_dir / "index.html").write_text(
-        build_root_index_html(reports, generated_at),
+    index_path = (track_dir / "index.html") if is_polish else (output_dir / "index.html")
+    index_path.parent.mkdir(parents=True, exist_ok=True)
+    index_path.write_text(
+        _build_root_index_html(reports, generated_at, track=track),
         encoding="utf-8",
     )
     return reports
+
+
+def build_all(
+    manifest: dict[str, Any], output_dir: Path = DEFAULT_OUTPUT_DIR
+) -> list[PageReport]:
+    return _build_track_all(manifest, output_dir, track="audit")
 
 
 def build_polish_all(
     manifest: dict[str, Any], output_dir: Path = DEFAULT_OUTPUT_DIR
 ) -> list[PageReport]:
-    polish_dir = output_dir / "polish"
-    polish_dir.mkdir(parents=True, exist_ok=True)
-    reports: list[PageReport] = []
-    for entry in manifest["pages"]:
-        slug = entry["slug"]
-        page_dir = polish_dir / slug
-        page_dir.mkdir(parents=True, exist_ok=True)
-        polish_path = page_dir / f"{slug}_polish.md"
-        meta = parse_md_header_meta(polish_path)
-        raw_status = meta.get("status", "pending").lower() or "pending"
-        raw_date = meta.get("last inspected", "")
-        last_inspected = None if raw_date in ("", "—", "<YYYY-MM-DD or —>") else raw_date
-
-        report = PageReport(
-            slug=slug,
-            title=entry["title"],
-            group=entry.get("group", "General"),
-            status=raw_status,
-            last_inspected=last_inspected,
-            include_public=bool(entry.get("include_public", False)),
-            notes=entry.get("notes", ""),
-            routes=entry.get("routes", []),
-            templates=entry.get("templates", []),
-            scripts=entry.get("scripts", []),
-            issues=parse_issues_md(polish_path),
-        )
-        (page_dir / "index.html").write_text(build_page_html(report, page_dir, track="polish"), encoding="utf-8")
-        reports.append(report)
-
-    generated_at = datetime.now().strftime("%Y-%m-%d %H:%M")
-    (polish_dir / "index.html").write_text(
-        build_polish_root_index_html(reports, generated_at),
-        encoding="utf-8",
-    )
-    return reports
+    return _build_track_all(manifest, output_dir, track="polish")
 
 
 def main() -> int:

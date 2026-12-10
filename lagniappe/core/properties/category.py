@@ -26,7 +26,6 @@ class CategoryTable(Columns["Category"]):
 
     def __init__(self, *args: object, entity: Category | None = None, **kwargs: object) -> None:
         self.column_fields = [Image, Name, AttachedForm, Description, Modified]
-        self.default_selected = (Name, Modified)
         super().__init__(*args, entity=entity, **kwargs)
 
     @property

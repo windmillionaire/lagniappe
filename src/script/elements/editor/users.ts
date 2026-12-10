@@ -1,5 +1,5 @@
+import type { Editor } from "@tiptap/core";
 import { USER_COLORS } from "./config.ts";
-import type { Toolbar } from "./toolbar.ts";
 
 interface KnownUser {
 	name: string;
@@ -15,12 +15,12 @@ interface PresenceUser {
 const DEFAULT_USER_COLOR = "rgba(22, 163, 74, 0.6)";
 
 export class UserManager {
-	declare toolbar: Toolbar;
+	declare editor: Editor;
 	declare users: KnownUser[];
 	declare knownUsers: Map<string, KnownUser>;
 
-	constructor(toolbar: Toolbar) {
-		this.toolbar = toolbar;
+	constructor(editor: Editor) {
+		this.editor = editor;
 		this.users = [];
 		this.knownUsers = new Map();
 	}
@@ -50,14 +50,15 @@ export class UserManager {
 		userHash: string | null | undefined,
 		user: PresenceUser | null = null,
 	) {
-		const storage = this.toolbar.editor.storage.flashRemoteChanges;
+		const storage = this.editor.storage?.flashRemoteChanges;
+		if (!storage) return;
 		storage.color = this.getUserColor(userHash, user);
 		storage.author =
 			(userHash ? this.knownUsers.get(userHash)?.name : undefined) ?? "";
 	}
 
 	clearRemoteUpdate() {
-		const storage = this.toolbar.editor.storage.flashRemoteChanges;
+		const storage = this.editor.storage?.flashRemoteChanges;
 		if (!storage) return;
 		storage.color = DEFAULT_USER_COLOR;
 		storage.author = "";

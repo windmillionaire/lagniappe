@@ -79,12 +79,6 @@ class InputFiles(RelatedEntityListMixin[_InputFile], DBProperty[list[_InputFile]
     _icon = "file"
 
 
-class Tool(DBProperty[str]):
-    """Tool identifier used to generate an AI report."""
-
-    _id = "tool"
-
-
 class Instructions(DBProperty[str]):
     """Optional user guidance supplied when creating an AI report."""
 

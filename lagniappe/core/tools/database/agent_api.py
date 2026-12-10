@@ -207,6 +207,58 @@ def _valid_claim(row):
     }
 
 
+_UNSET = object()
+
+
+def _validate_claim_args(
+    phase: str,
+    operation_id: str,
+    claim_token: str,
+    now: datetime | None,
+    *,
+    label: str,
+    expected_report: object = _UNSET,
+) -> datetime:
+    if (
+        phase not in PLAN_OPERATION_PHASES
+        or not isinstance(operation_id, str)
+        or not _UPLOAD_BATCH_PATTERN.fullmatch(operation_id)
+        or not isinstance(claim_token, str)
+        or not _PLAN_OPERATION_TOKEN_PATTERN.fullmatch(claim_token)
+        or (expected_report is not _UNSET and not isinstance(expected_report, dict))
+    ):
+        raise ValueError(f"Invalid external Plan-operation {label}")
+    now = now or datetime.now(UTC)
+    if not isinstance(now, datetime) or now.tzinfo is None:
+        raise ValueError(f"Plan-operation {label} time must be timezone-aware")
+    return now
+
+
+def _claim_matches(claim, phase: str, operation_id: str, claim_token: str) -> bool:
+    return bool(
+        claim
+        and claim["phase"] == phase
+        and claim["operation_id"] == operation_id
+        and claim["claim_token"] == claim_token
+    )
+
+
+def _plan_fingerprints(prepared_writes, prepared_deletes=()):
+    fingerprint_entities = [
+        row
+        for entity, row, mask in prepared_writes
+        if database_utility._advances_site_fingerprint(entity, mask)
+    ]
+    fingerprint_entities.extend(
+        row for row in prepared_deletes if row.get("type") != "notification"
+    )
+    return (
+        database_utility.update_site_fingerprints(*fingerprint_entities)
+        if fingerprint_entities
+        else []
+    )
+
+
 @retry_aborted
 def claim_plan_operation(
     report_key: Key,
@@ -217,17 +269,9 @@ def claim_plan_operation(
     now: datetime | None = None,
 ) -> str:
     """Claim one report's create, finalize, or submit transition."""
-    if (
-        phase not in PLAN_OPERATION_PHASES
-        or not isinstance(operation_id, str)
-        or not _UPLOAD_BATCH_PATTERN.fullmatch(operation_id)
-        or not isinstance(claim_token, str)
-        or not _PLAN_OPERATION_TOKEN_PATTERN.fullmatch(claim_token)
-    ):
-        raise ValueError("Invalid external Plan-operation claim")
-    now = now or datetime.now(UTC)
-    if not isinstance(now, datetime) or now.tzinfo is None:
-        raise ValueError("Plan-operation claim time must be timezone-aware")
+    now = _validate_claim_args(
+        phase, operation_id, claim_token, now, label="claim"
+    )
 
     key = plan_operation_claim_key(report_key)
     with DATA.datastore.transaction() as transaction:
@@ -257,11 +301,7 @@ def claim_plan_operation(
                 return PLAN_OPERATION_COMPLETE
 
         if existing:
-            if (
-                existing["phase"] == phase
-                and existing["operation_id"] == operation_id
-                and existing["claim_token"] == claim_token
-            ):
+            if _claim_matches(existing, phase, operation_id, claim_token):
                 return PLAN_OPERATION_CLAIMED
             if not _completed_claim_transition(existing, state) and (
                 existing["expires_at"] > now
@@ -296,11 +336,7 @@ def renew_plan_operation(
     with DATA.datastore.transaction() as transaction:
         row = DATA.datastore.get(key, transaction=transaction)
         claim = _valid_claim(row)
-        if row is None or not claim or (
-            claim["phase"] != phase
-            or claim["operation_id"] != operation_id
-            or claim["claim_token"] != claim_token
-        ):
+        if row is None or not _claim_matches(claim, phase, operation_id, claim_token):
             return False
         row["expires_at"] = now + timedelta(seconds=PLAN_OPERATION_LEASE_SECONDS)
         transaction.put(row)
@@ -326,18 +362,14 @@ def commit_plan_operation(
     the same claim entity, forcing this transaction to retry and observe that
     its token was replaced before any stale entity mutation can commit.
     """
-    if (
-        phase not in PLAN_OPERATION_PHASES
-        or not isinstance(operation_id, str)
-        or not _UPLOAD_BATCH_PATTERN.fullmatch(operation_id)
-        or not isinstance(claim_token, str)
-        or not _PLAN_OPERATION_TOKEN_PATTERN.fullmatch(claim_token)
-        or not isinstance(expected_report, dict)
-    ):
-        raise ValueError("Invalid external Plan-operation commit")
-    now = now or datetime.now(UTC)
-    if not isinstance(now, datetime) or now.tzinfo is None:
-        raise ValueError("Plan-operation commit time must be timezone-aware")
+    now = _validate_claim_args(
+        phase,
+        operation_id,
+        claim_token,
+        now,
+        label="commit",
+        expected_report=expected_report,
+    )
 
     prepared = []
     report_write = None
@@ -369,16 +401,7 @@ def commit_plan_operation(
                 for entity, row, mask in prepared
             ]
 
-    fingerprint_entities = [
-        row
-        for entity, row, mask in prepared
-        if database_utility._advances_site_fingerprint(entity, mask)
-    ]
-    fingerprint_rows = (
-        database_utility.update_site_fingerprints(*fingerprint_entities)
-        if fingerprint_entities
-        else []
-    )
+    fingerprint_rows = _plan_fingerprints(prepared)
     key = plan_operation_claim_key(report_key)
     agg_key = (
         database_notifications.aggregate_key(notification_user)
@@ -406,10 +429,8 @@ def commit_plan_operation(
 
             row = loaded.get(key)
             claim = _valid_claim(row)
-            if row is None or not claim or (
-                claim["phase"] != phase
-                or claim["operation_id"] != operation_id
-                or claim["claim_token"] != claim_token
+            if row is None or not _claim_matches(
+                claim, phase, operation_id, claim_token
             ):
                 return PLAN_OPERATION_LOST
 
@@ -517,19 +538,7 @@ def commit_plan_mutation_if_idle(
     if report_key not in write_keys | delete_keys:
         raise ValueError("Idle Plan mutation must include its report")
 
-    fingerprint_entities = [
-        row
-        for entity, row, mask in prepared_writes
-        if database_utility._advances_site_fingerprint(entity, mask)
-    ]
-    fingerprint_entities.extend(
-        row for row in prepared_deletes if row.get("type") != "notification"
-    )
-    fingerprint_rows = (
-        database_utility.update_site_fingerprints(*fingerprint_entities)
-        if fingerprint_entities
-        else []
-    )
+    fingerprint_rows = _plan_fingerprints(prepared_writes, prepared_deletes)
 
     claim_key = plan_operation_claim_key(report_key)
     with DATA.datastore.transaction() as transaction:
@@ -584,11 +593,7 @@ def release_plan_operation(
     with DATA.datastore.transaction() as transaction:
         row = DATA.datastore.get(key, transaction=transaction)
         claim = _valid_claim(row)
-        if row is None or not claim or (
-            claim["phase"] != phase
-            or claim["operation_id"] != operation_id
-            or claim["claim_token"] != claim_token
-        ):
+        if row is None or not _claim_matches(claim, phase, operation_id, claim_token):
             return False
         transaction.delete(key)
     return True

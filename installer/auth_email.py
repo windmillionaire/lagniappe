@@ -568,6 +568,48 @@ def _configure_dmarc_for_sender(sender_email):
     return True
 
 
+def _test_and_save_smtp_config(
+    f,
+    raw_config: Mapping[str, object],
+    test_recipient: str,
+    *,
+    service_label: str,
+    sender_email: str,
+    invalid_message: str,
+    retry_warning: str,
+    retry_prompt: str,
+    wrap_success: bool = False,
+) -> str:
+    """Normalize, test, confirm, and save an SMTP auth-email candidate."""
+    from config import SETTINGS
+
+    candidate = normalize_auth_email_config(raw_config)
+    if not candidate:
+        print(f.error(wrap_text(invalid_message)))
+        return "invalid"
+
+    print(ui.activity(f"Testing {service_label} SMTP delivery"))
+    try:
+        test_smtp_delivery(candidate, test_recipient)
+    except ProviderError as error:
+        print(f.error(str(error)))
+        print(f.warning(wrap_text(retry_warning)))
+        retry = input(format_prompt(retry_prompt)).strip().casefold()
+        if retry == "n":
+            raise
+        return "retry"
+
+    _configure_dmarc_for_sender(sender_email)
+    SETTINGS.APP["AUTH_EMAIL_CONFIG"] = candidate
+    SETTINGS.save()
+    success_message = (
+        f"Authentication email configured through {service_label} as "
+        f"{sender_email}."
+    )
+    print(f.success(wrap_text(success_message) if wrap_success else success_message))
+    return "saved"
+
+
 def _setup_resend_auth_email(current, custom_domain):
     """Guide Resend/Cloudflare setup and save Resend's fixed SMTP settings."""
     from config import SETTINGS
@@ -712,7 +754,8 @@ def _setup_resend_auth_email(current, custom_domain):
             "Send the test message to",
             SETTINGS.APP.get("ADMIN_EMAIL") or sender_email,
         )
-        candidate = normalize_auth_email_config(
+        outcome = _test_and_save_smtp_config(
+            f,
             {
                 "provider": "smtp",
                 "service": "Resend",
@@ -723,57 +766,27 @@ def _setup_resend_auth_email(current, custom_domain):
                 "password": api_key,
                 "senderEmail": sender_email,
                 "senderName": sender_name,
-            }
+            },
+            test_recipient,
+            service_label="Resend",
+            sender_email=sender_email,
+            invalid_message=(
+                "Enter a Resend API key and a valid sender address on the "
+                "verified domain."
+            ),
+            retry_warning=(
+                "The previous authentication-email settings remain active. "
+                "Confirm that Resend verified the domain and that the API "
+                f"key has {ui.literal('Sending access')} before retrying."
+            ),
+            retry_prompt="Try Resend setup again? [Y/n]: ",
+            wrap_success=True,
         )
-        if not candidate:
-            print(
-                f.error(
-                    wrap_text(
-                        "Enter a Resend API key and a valid sender address on the "
-                        "verified domain."
-                    )
-                )
-            )
-            continue
-
-        print(ui.activity("Testing Resend SMTP delivery"))
-        try:
-            test_smtp_delivery(candidate, test_recipient)
-        except ProviderError as error:
-            print(f.error(str(error)))
-            print(
-                f.warning(
-                    wrap_text(
-
-                            "The previous authentication-email settings remain active. "
-                            "Confirm that Resend verified the domain and that the API "
-                            f"key has {ui.literal('Sending access')} before retrying."
-
-                    )
-                )
-            )
-            retry = (
-                input(format_prompt("Try Resend setup again? [Y/n]: "))
-                .strip()
-                .casefold()
-            )
-            if retry == "n":
-                raise
-            if using_saved_key:
-                current_sending_key = ""
-            continue
-
-        _configure_dmarc_for_sender(sender_email)
-        SETTINGS.APP["AUTH_EMAIL_CONFIG"] = candidate
-        SETTINGS.save()
-        print(
-            f.success(
-                wrap_text(
-                    f"Authentication email configured through Resend as {sender_email}."
-                )
-            )
-        )
-        return True
+        if outcome == "saved":
+            return True
+        if outcome == "retry" and using_saved_key:
+            current_sending_key = ""
+        continue
 
 
 def _setup_provider_auth_email():
@@ -837,63 +850,38 @@ def _setup_provider_auth_email():
             "Send the test message to",
             SETTINGS.APP.get("ADMIN_EMAIL") or sender_email,
         )
-        candidate = normalize_auth_email_config(
-            {
-                "provider": "smtp",
-                "service": service,
-                "host": host,
-                "port": port,
-                "security": security,
-                "username": username,
-                "password": password,
-                "senderEmail": sender_email,
-                "senderName": sender_name,
-            }
-        )
-        if not candidate:
-            print(
-                f.error(
-                    wrap_text(
-                        "The SMTP settings are incomplete. Check the host, "
-                        "credentials, sender address, and encryption mode."
-                    )
-                )
+        if (
+            _test_and_save_smtp_config(
+                f,
+                {
+                    "provider": "smtp",
+                    "service": service,
+                    "host": host,
+                    "port": port,
+                    "security": security,
+                    "username": username,
+                    "password": password,
+                    "senderEmail": sender_email,
+                    "senderName": sender_name,
+                },
+                test_recipient,
+                service_label=service,
+                sender_email=sender_email,
+                invalid_message=(
+                    "The SMTP settings are incomplete. Check the host, "
+                    "credentials, sender address, and encryption mode."
+                ),
+                retry_warning=(
+                    "The previous authentication-email settings remain active. "
+                    "Confirm the provider credentials and verified sender "
+                    "domain before retrying."
+                ),
+                retry_prompt="Try email setup again? [Y/n]: ",
+                wrap_success=False,
             )
-            continue
-
-        print(ui.activity(f"Testing {service} SMTP delivery"))
-        try:
-            test_smtp_delivery(candidate, test_recipient)
-        except ProviderError as error:
-            print(f.error(str(error)))
-            print(
-                f.warning(
-                    wrap_text(
-                        "The previous authentication-email settings remain active. "
-                        "Confirm the provider credentials and verified sender "
-                        "domain before retrying."
-                    )
-                )
-            )
-            retry = (
-                input(format_prompt("Try email setup again? [Y/n]: "))
-                .strip()
-                .casefold()
-            )
-            if retry == "n":
-                raise
-            continue
-
-        _configure_dmarc_for_sender(sender_email)
-        SETTINGS.APP["AUTH_EMAIL_CONFIG"] = candidate
-        SETTINGS.save()
-        print(
-            f.success(
-                f"Authentication email configured through {service} as "
-                f"{sender_email}."
-            )
-        )
-        return True
+            == "saved"
+        ):
+            return True
 
 
 def configure_auth_email() -> int:

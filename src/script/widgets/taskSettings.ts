@@ -124,8 +124,12 @@ export class BaseTaskSettings extends FormWidget {
 		}
 	}
 
-	get html() {
-		return [this.nameElement, this.descriptionElement, this.actions];
+	buildHtml(mount: MountedFormState = this._ensureMount()) {
+		return [
+			this._buildNameElement(mount),
+			this._buildDescriptionElement(mount),
+			mount.target.querySelector<HTMLElement>("[data-role='action-buttons']"),
+		];
 	}
 
 	get actions() {
@@ -191,15 +195,15 @@ export class BaseTaskSettings extends FormWidget {
 		}
 	}
 
-	get pageElement() {
-		return this._facetElement('[data-role="page-select"]');
+	_buildPageElement(mount: MountedFormState) {
+		return this._facetElement(mount, '[data-role="page-select"]');
 	}
 
-	get nameElement() {
+	_buildNameElement(mount: MountedFormState) {
 		const nameElement = new InputElement(
 			{
 				kind: "task",
-				readonly: this.readonly,
+				readonly: this._isMountReadonly(mount),
 			},
 			{
 				id: "name",
@@ -207,17 +211,17 @@ export class BaseTaskSettings extends FormWidget {
 				input: "text",
 				placeholder: "name this task...",
 			},
-			this.target.dataset.name,
+			mount.target.dataset.name,
 		).elt;
 
 		return nameElement;
 	}
 
-	get descriptionElement() {
+	_buildDescriptionElement(mount: MountedFormState) {
 		return new TextareaElement(
 			{
 				kind: "task",
-				readonly: this.readonly,
+				readonly: this._isMountReadonly(mount),
 			},
 			{
 				id: "description",
@@ -225,7 +229,7 @@ export class BaseTaskSettings extends FormWidget {
 				input: "textarea",
 				placeholder: "describe this task...",
 			},
-			this.target.dataset.description,
+			mount.target.dataset.description,
 		).elt;
 	}
 
@@ -237,13 +241,13 @@ export class BaseTaskSettings extends FormWidget {
 		return data;
 	}
 
-	_facetElement(selector: string) {
-		const target = this.target.querySelector<HTMLElement>(selector);
+	_facetElement(mount: MountedFormState, selector: string) {
+		const target = mount.target.querySelector<HTMLElement>(selector);
 		if (!target) return null;
 
 		const control = SectionToggle.facet(this, target);
 		control.init();
-		this.destroyables.push(control);
+		mount.destroyables.push(control);
 		return control.elt;
 	}
 
@@ -278,8 +282,8 @@ export class TaskMove extends BaseTaskSettings {
 		};
 	}
 
-	get html() {
-		return [this.pageElement];
+	buildHtml(mount: MountedFormState = this._ensureMount()) {
+		return [this._buildPageElement(mount)];
 	}
 }
 

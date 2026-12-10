@@ -1,10 +1,19 @@
 """Base strategy contract shared by deferred-job domain adapters."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING
 
 from lagniappe.core import exceptions
-from lagniappe.core.definitions import DeferredJobSpec, DeferredJobType
+from lagniappe.core.definitions import (
+    Action,
+    DeferredJobInspection,
+    DeferredJobSpec,
+    DeferredJobType,
+    Fetch,
+    FetchReason,
+)
+from lagniappe.core.entities import Entities
+from lagniappe.core.tools.database import deferred_jobs as database_deferred_jobs
 from ..context import DeferredJobContext
 
 if TYPE_CHECKING:
@@ -14,7 +23,6 @@ if TYPE_CHECKING:
     from lagniappe.core.entities.entity import Entity
     from lagniappe.core.entities.user import User
     from lagniappe.core.tools.database.utility import ExactEntityState
-from lagniappe.core.definitions import DeferredJobInspection
 
 from lagniappe.core.properties.deferred_job_request import Inputs
 
@@ -158,3 +166,85 @@ class DeferredJobAdapter:
 
     def external_delivery(self, context: DeferredJobContext, *, succeeded: bool, error: BaseException | str | None = None) -> dict[str, object] | None:
         return None
+
+    @staticmethod
+    def _build_target_lock(
+        target: Entity | None,
+        scope: str,
+        job: DeferredJob,
+        *,
+        lock_key_fn: Callable[[Entity], Key | None],
+        error_message: str | None = None,
+    ) -> DeferredJobLock | None:
+        if target is None:
+            return None
+        key = lock_key_fn(target)
+        if key is None:
+            raise exceptions.ValidationError(
+                error_message or "Deferred job target is invalid."
+            )
+        return Entities.DEFERRED_JOB_LOCK.create(
+            {
+                "key": key,
+                "scope": scope,
+                "target": target.urlsafe_key,
+                "operation": job.urlsafe_key,
+                "idempotency_key": job.idempotency_key,
+            }
+        )
+
+    @staticmethod
+    def _input_target_key(context: DeferredJobContext, input_name: str) -> str | None:
+        target: object = context.input(input_name)
+        reference = (getattr(context.job, "inputs", None) or {}).get(input_name, {})
+        if not isinstance(reference, Mapping):
+            reference = {}
+        key = (
+            getattr(target, "urlsafe_key", None)
+            or (target.get("id") if isinstance(target, Mapping) else None)
+            or reference.get("id")
+        )
+        return key if isinstance(key, str) and key else None
+
+    @classmethod
+    def _release_target_lock(
+        cls,
+        context: DeferredJobContext,
+        input_name: str,
+        *,
+        lock_key_fn: Callable[[str], Key | None],
+        release_fn: Callable[[Key | None, str], bool] | None = None,
+    ) -> None:
+        target_key = cls._input_target_key(context, input_name)
+        operation = getattr(context.job, "urlsafe_key", None)
+        if target_key and isinstance(operation, str) and operation:
+            release = release_fn or database_deferred_jobs.release_deferred_job_lock
+            release(lock_key_fn(target_key), operation)
+
+    @staticmethod
+    def _can_edit_target_input(
+        job: DeferredJob,
+        actor: User,
+        input_name: str,
+        allowed_types: tuple[type, ...],
+        *,
+        request: Fetch | None = None,
+    ) -> bool:
+        try:
+            target = (job.inputs or {}).get(input_name)
+            if not isinstance(target, dict):
+                return False
+            entity = Entities.fetch_one(
+                target.get("id"),
+                request=request
+                or Fetch.nested(
+                    because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION
+                ),
+            )
+        except (AttributeError, exceptions.ValidationError):
+            return False
+        return bool(
+            entity is not None
+            and isinstance(entity, allowed_types)
+            and entity.allowed(Action.EDIT, user=actor)
+        )

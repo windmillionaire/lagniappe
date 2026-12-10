@@ -616,6 +616,117 @@ button:
     assert payload["report"]["summary"]["used_style_definitions"] == 1
 
 
+def test_style_pipeline_excludes_server_only_styles_from_javascript_parity(tmp_path):
+    write_file(
+        tmp_path / "src/style/styles.yaml",
+        """
+button:
+  submit:
+    classes: flex items-center
+    intent: shared submit button
+    surfaces: [server, frontend]
+page:
+  serverOnly:
+    classes: block p-4
+    intent: template only wrapper
+    surfaces: [server]
+""",
+    )
+    write_file(
+        tmp_path / "src/script/generated/styles.mjs",
+        'const STYLES = {"button":{"submit":"flex items-center"}};\nexport { STYLES };\n',
+    )
+    write_file(
+        tmp_path / "src/script/generated/icons.mjs",
+        'const ICONS = {"dueDate":{"glyph":"event","fill":1}};\nexport { ICONS };\n',
+    )
+    write_file(
+        tmp_path / "lagniappe/web/start/styles/styles.py",
+        'STYLES = {"button": {"submit": "flex items-center"}, "page": {"serverOnly": "block p-4"}}\n',
+    )
+    write_file(
+        tmp_path / "lagniappe/web/start/styles/icons.py",
+        'ICONS = {"dueDate": {"glyph": "event", "fill": 1}}\n',
+    )
+    write_file(
+        tmp_path / "src/style/icons.yaml",
+        """
+dueDate:
+  glyph: event
+  fill: 1
+""",
+    )
+    write_file(
+        tmp_path / "src/style/pipeline.json",
+        json.dumps(
+            {
+                "schema_version": 4,
+                "frontend_entry": "src/script/main.ts",
+                "registry": {
+                    "styles": "src/style/styles.yaml",
+                    "schema": "src/style/registry.schema.json",
+                    "icons": "src/style/icons.yaml",
+                    "icons_schema": "src/style/icons.schema.json",
+                    "javascript_styles": "src/script/generated/styles.mjs",
+                    "javascript_icons": "src/script/generated/icons.mjs",
+                    "python_styles": "lagniappe/web/start/styles/styles.py",
+                    "python_icons": "lagniappe/web/start/styles/icons.py",
+                },
+                "css": {
+                    "entry": "src/style/main.css",
+                    "output": "style.css",
+                    "tailwind_sources": ["src/style/styles.yaml"],
+                    "authored_stylesheets": [
+                        {"path": "src/style/main.css", "ownership": "pipeline"},
+                    ],
+                },
+                "builds": {
+                    "development": {
+                        "config": "build/rollup.dev.config.mjs",
+                        "transforms": ["tailwindcss"],
+                    },
+                    "production": {
+                        "config": "build/rollup.config.mjs",
+                        "transforms": ["tailwindcss", "cssnano"],
+                    },
+                },
+            }
+        ),
+    )
+    write_file(tmp_path / "src/style/main.css", '@source "./styles.yaml";\n')
+    write_file(tmp_path / "src/style/registry.schema.json", json.dumps(style_registry_schema()))
+    write_file(
+        tmp_path / "src/style/icons.schema.json",
+        json.dumps(
+            {
+                "schema_version": 2,
+                "id_segment_pattern": "^[a-z][A-Za-z0-9]*$",
+                "glyph_pattern": "^[a-z][a-z0-9_]*$",
+                "record_fields": ["glyph", "fill", "weight", "spin"],
+                "weights": [300, 400, 500, 600],
+            }
+        ),
+    )
+    write_file(tmp_path / "src/script/main.ts", 'import "../style/main.css";\n')
+    write_file(tmp_path / "build/rollup.dev.config.mjs", "tailwindcss();\n")
+    write_file(tmp_path / "build/rollup.config.mjs", "tailwindcss(); cssnano();\n")
+
+    write_file(
+        tmp_path / "package.json",
+        json.dumps(
+            {"devDependencies": {"@tailwindcss/postcss": "1", "cssnano": "1"}}
+        ),
+    )
+    (tmp_path / "lagniappe/web/templates").mkdir(parents=True)
+
+    manifest = style_traceability.build_manifest(tmp_path)
+    assert manifest.pipeline.python_registry_parity is True
+    assert not any(
+        issue["kind"] == "generated-javascript-registry-drift"
+        for issue in manifest.pipeline.issues
+    )
+
+
 def write_file(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text.lstrip())

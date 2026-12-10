@@ -1,8 +1,13 @@
 import type { ChainedCommands } from "@tiptap/core";
 import { STYLES } from "../../../generated/styles.mjs";
 import { setIcon } from "../../../shared/icons.ts";
-
-import type { ToolArgument, ToolSettings } from "../config.ts";
+import {
+	isToolActive,
+	type ToolActiveCheck,
+	type ToolArgument,
+	type ToolCommandRunner,
+	type ToolSettings,
+} from "../config.ts";
 import type { Toolbar } from "../toolbar.ts";
 
 // ToolSettings pairs each argument with the command that accepts it.
@@ -31,22 +36,15 @@ class ToolbarButton {
 	declare title: string;
 	declare icon: string;
 	declare name?: string;
+	declare collapseEmpty?: boolean;
+	declare isActive?: ToolActiveCheck;
+	declare run?: ToolCommandRunner;
+	declare deactivate?: ToolCommandRunner;
 
 	constructor(toolbar: Toolbar) {
 		this.toolbar = toolbar;
 		this.active = false;
 		this.button = document.createElement("button");
-	}
-
-	_isInlineMarkToggle() {
-		return [
-			"bold",
-			"italic",
-			"underline",
-			"strike",
-			"superscript",
-			"subscript",
-		].includes(this.name || "");
 	}
 
 	_addButtonIcon(icon: string) {
@@ -75,11 +73,25 @@ class ToolbarButton {
 		if (this.button.getAttribute("aria-disabled") === "true") return;
 		const editor = this.toolbar.editor;
 		const chain = editor.chain().focus();
-		const shouldCollapseEmptySelection =
-			editor.isEmpty && this._isInlineMarkToggle();
-		if (shouldCollapseEmptySelection) chain.setTextSelection(1);
-		runToolCommand(chain, this.command, this.args, true);
-		this.active ? this.disable() : this.enable();
+		if (editor.isEmpty && this.collapseEmpty) chain.setTextSelection(1);
+		if (this.run) {
+			this.run(chain).run();
+		} else {
+			runToolCommand(chain, this.command, this.args, true);
+		}
+		if (typeof editor.isActive === "function") {
+			this.syncActive();
+		} else {
+			this.active ? this.disable() : this.enable();
+		}
+	}
+
+	syncActive() {
+		if (!this.name && !this.isActive) return;
+		const active = isToolActive(this.toolbar?.editor, this);
+		if (this.active !== active) {
+			active ? this.enable() : this.disable();
+		}
 	}
 
 	setDisabled(disabled: boolean) {
@@ -170,11 +182,4 @@ class ToggleFocusButton extends ToolbarButton {
 	}
 }
 
-export {
-	ToggleFocusButton as toggleFocus,
-	ToolbarButton,
-	ToolbarButton as toggleBold,
-	ToolbarButton as toggleItalic,
-	ToolbarButton as undo,
-	ToolbarButton as redo,
-};
+export { ToggleFocusButton, ToggleFocusButton as toggleFocus, ToolbarButton };

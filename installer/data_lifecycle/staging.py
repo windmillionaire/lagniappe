@@ -10,7 +10,7 @@ import re
 from typing import Any
 
 from google.cloud.datastore import Client, Key
-from config.datastore import encode_urlsafe_key
+from config.datastore import decode_urlsafe_key, encode_urlsafe_key
 
 from .portable import (
     MissingReference,
@@ -39,9 +39,23 @@ INCLUDED_TYPES = {
 }
 NESTED_TYPES = {"task_history", "document_history", "message"}
 KEY_IDENTIFIED_TYPES = {*NESTED_TYPES, "message_conversation"}
-QUIET_OMITTED_PHYSICAL_ROLES = {"analytics", "site"}
-QUIET_OMITTED_TYPES = {"notification"}
+QUIET_OMITTED_PHYSICAL_ROLES = {
+    "analytics",
+    "site",
+    "ai_observability",
+    "jobs",
+    "job_locks",
+    "mention_markers",
+    "email_deliveries",
+    "agent_api_credentials",
+    "mcp_oauth",
+    "agent_api_plan_operation_claims",
+    "automations",
+    "public_slugs",
+}
+QUIET_OMITTED_TYPES = {"notification", "form_history", "ingress"}
 HASH_PATTERN = re.compile(r"\A[a-z0-9]{6,128}\Z")
+KEY_TOKEN_PATTERN = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])")
 
 
 def _query_pages(query, *, page_size=SCAN_PAGE_SIZE, read_time=None):
@@ -307,13 +321,39 @@ class _Resolver:
     def __init__(self, state: ArchiveState) -> None:
         self.state = state
         self.known = {}
+        self._key_token_cache: dict[str, bool] = {}
         for row in state.database.execute(
             "SELECT encoding, namespace, semantic_type, portable_id, availability FROM key_map"
         ):
             self.known[row["encoding"]] = row
 
+    def _is_key_token(self, token: str) -> bool:
+        if token in self.known:
+            return True
+        cached = self._key_token_cache.get(token)
+        if cached is not None:
+            return cached
+        try:
+            decode_urlsafe_key(token)
+        except Exception:
+            self._key_token_cache[token] = False
+            return False
+        self._key_token_cache[token] = True
+        return True
+
     def key(self, key: Key) -> PortableReference | MissingReference:
         return self.encoding(_urlsafe(key))
+
+    def lookup_reference(self, key: Key | None) -> PortableReference | None:
+        """Resolve an included top-level entity without emitting per-key warnings."""
+        if key is None:
+            return None
+        row = self.known.get(_urlsafe(key))
+        if row is None or row["availability"] != "available":
+            return None
+        return PortableReference(
+            row["semantic_type"], row["portable_id"], row["namespace"]
+        )
 
     def encoding(self, value: str) -> PortableReference | MissingReference:
         row = self.known.get(value)
@@ -325,10 +365,6 @@ class _Resolver:
         if row["availability"] == "available":
             return PortableReference(
                 row["semantic_type"], row["portable_id"], row["namespace"]
-            )
-        if row["availability"] == "nested":
-            raise DataLifecycleError(
-                f"Nested {row['semantic_type']} cannot be referenced as a top-level entity."
             )
         if row["availability"] == "required-missing":
             raise DataLifecycleError(
@@ -361,7 +397,9 @@ class _Resolver:
     def string(
         self, value: str, _path: tuple[str | int, ...]
     ) -> str | PortableReference | MissingReference:
-        if value in self.known:
+        if value in self.known or (
+            KEY_TOKEN_PATTERN.fullmatch(value) and self._is_key_token(value)
+        ):
             return self.encoding(value)
         if value[:1] in {"{", "["}:
             try:
@@ -373,20 +411,30 @@ class _Resolver:
         return self._replace_text(value)
 
     def _replace_text(self, value, *, escape_literal=False):
-        transformed = str(value)
-        replaced = False
-        for encoding in sorted(self.known, key=len, reverse=True):
-            if encoding not in transformed:
-                continue
-            resolved = self.encoding(encoding)
-            replacement = (
+        original = str(value)
+        if original in self.known or (
+            KEY_TOKEN_PATTERN.fullmatch(original) and self._is_key_token(original)
+        ):
+            resolved = self.encoding(original)
+            return (
                 reference_string(resolved)
                 if isinstance(resolved, PortableReference)
                 else f"missing:{resolved.type}:{resolved.digest}"
             )
-            transformed = transformed.replace(encoding, replacement)
-            replaced = True
-        if escape_literal and not replaced:
+
+        def replace_token(match: re.Match[str]) -> str:
+            token = match.group(0)
+            if not self._is_key_token(token):
+                return token
+            resolved = self.encoding(token)
+            return (
+                reference_string(resolved)
+                if isinstance(resolved, PortableReference)
+                else f"missing:{resolved.type}:{resolved.digest}"
+            )
+
+        transformed = KEY_TOKEN_PATTERN.sub(replace_token, original)
+        if escape_literal:
             return escape_reference_string(transformed)
         return transformed
 
@@ -406,7 +454,7 @@ class _Resolver:
         return value
 
 
-def _ancestor_references(key, resolver):
+def _ancestor_references(key, resolver, *, semantic_type: str, notices: Counter):
     ancestors = []
     parent = key.parent
     lineage = []
@@ -414,9 +462,10 @@ def _ancestor_references(key, resolver):
         lineage.append(parent)
         parent = parent.parent
     for ancestor in reversed(lineage):
-        resolved = resolver.key(ancestor)
-        if not isinstance(resolved, PortableReference):
-            raise DataLifecycleError("Structural ancestor is excluded or unavailable.")
+        resolved = resolver.lookup_reference(ancestor)
+        if resolved is None:
+            notices[f"omitted-ancestor:{semantic_type}"] += 1
+            continue
         ancestors.append(resolved.as_tag())
     return ancestors
 
@@ -475,6 +524,7 @@ def portable_records(state: ArchiveState) -> list[dict[str, Any]]:
     codec = ValueCodec(reference_resolver=resolver.key, string_normalizer=resolver.string)
     records = []
     by_identity = {}
+    notices: Counter[str] = Counter()
     rows = list(state.database.execute(
         "SELECT * FROM entities WHERE status='included' "
         "ORDER BY semantic_type, namespace, portable_id"
@@ -485,6 +535,8 @@ def portable_records(state: ArchiveState) -> list[dict[str, Any]]:
         properties = dict(entity)
         if (
             identity.type != "user"
+            and not bool(entity.get("reserved"))
+            and identity.type not in KEY_IDENTIFIED_TYPES
             and "hash" in properties
             and properties["hash"] != identity.id
         ):
@@ -498,7 +550,9 @@ def portable_records(state: ArchiveState) -> list[dict[str, Any]]:
             "id": identity.id,
             "namespace": identity.namespace,
             "kind_role": row["kind_role"],
-            "ancestors": _ancestor_references(entity.key, resolver),
+            "ancestors": _ancestor_references(
+                entity.key, resolver, semantic_type=identity.type, notices=notices
+            ),
         }
         if entity.get("reserved"):
             reserved_role = str(entity.get("type") or entity.get("kind") or "").strip()
@@ -517,9 +571,10 @@ def portable_records(state: ArchiveState) -> list[dict[str, Any]]:
 
     for row in (value for value in rows if value["semantic_type"] in NESTED_TYPES):
         entity = pickle.loads(row["raw"])
-        parent = resolver.key(entity.key.parent)
-        if not isinstance(parent, PortableReference):
-            raise DataLifecycleError("Portable child has no included structural parent.")
+        parent = resolver.lookup_reference(entity.key.parent)
+        if parent is None:
+            notices[f"orphaned-child:{row['semantic_type']}"] += 1
+            continue
         expected_parents = {
             "task_history": {"task"},
             "document_history": {"page", "project"},
@@ -531,12 +586,11 @@ def portable_records(state: ArchiveState) -> list[dict[str, Any]]:
             )
         parent_record = by_identity.get(parent.identity())
         if parent_record is None:
-            raise DataLifecycleError("Portable child parent record is unavailable.")
+            notices[f"orphaned-child:{row['semantic_type']}"] += 1
+            continue
         key = _child_key(entity.key)
         properties = dict(entity)
-        child_hash = properties.pop("hash", None)
-        if child_hash and row["semantic_type"] != "document_history":
-            raise DataLifecycleError("Portable child rows must not carry archive-only hashes.")
+        properties.pop("hash", None)
         owner = {
             "type": row["semantic_type"],
             "parent": parent.identity().as_dict(),
@@ -567,6 +621,16 @@ def portable_records(state: ArchiveState) -> list[dict[str, Any]]:
             for children in children_map.values():
                 assert isinstance(children, list)
                 children.sort(key=lambda child: canonical_json(child["key"]))
+    for key, count in sorted(notices.items()):
+        warning_id = hashlib.sha256(key.encode()).hexdigest()[:12]
+        state.database.execute(
+            "INSERT OR REPLACE INTO warnings(id, code, details) VALUES(?, ?, ?)",
+            (
+                warning_id,
+                key.split(":", 1)[0],
+                json.dumps({"category": key, "count": count}, sort_keys=True),
+            ),
+        )
     state.database.commit()
     return sorted(
         records,

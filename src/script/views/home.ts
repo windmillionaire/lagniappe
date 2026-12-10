@@ -25,7 +25,6 @@ const HOME_SECTIONS = Object.freeze({
 	projects: "HomeProjectList",
 	categories: "HomeCategoryList",
 	starred: "StarredList",
-	directory: "DirectoryList",
 	tools: "ToolReportList",
 	automations: "AutomationList",
 } as const);

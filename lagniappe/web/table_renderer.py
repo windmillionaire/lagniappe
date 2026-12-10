@@ -703,7 +703,7 @@ class _TableRenderContext:
         if isinstance(value, Mapping) and value.get("url"):
             href = str(escape(str(value.get("url"))))
             title = str(escape(str(value.get("title") or "")))
-            kind_esc = str(escape(str(getattr(field, "kind", ""))))
+            kind_esc = str(escape(str(getattr(field_obj, "kind", ""))))
             return (
                 f'<a class="{st.link_default_class}" data-kind="{kind_esc}"'
                 f' href="{href}" target="_blank">{title}</a>'
@@ -729,7 +729,7 @@ class _TableRenderContext:
             return str(escape(formatters.format_number(value)))
 
         if isinstance(value, Iterable):
-            kind_esc = str(escape(str(getattr(field, "kind", ""))))
+            kind_esc = str(escape(str(getattr(field_obj, "kind", ""))))
             return "".join(
                 f'<p class="text-kind-default" data-kind="{kind_esc}">'
                 f"{escape(str(label))}</p>"
@@ -737,7 +737,7 @@ class _TableRenderContext:
             )
 
         if value is not None:
-            kind_esc = str(escape(str(getattr(field, "kind", ""))))
+            kind_esc = str(escape(str(getattr(field_obj, "kind", ""))))
             return (
                 f'<p class="text-kind-default" data-kind="{kind_esc}">'
                 f"{escape(str(value))}</p>"

@@ -45,7 +45,14 @@
           they appear in the file.
         </span>
       </li>
-      {% if file.entity_type == "task" %}
+      {% if file.entity_type == "page" %}
+        <li class="flex flex-row items-start gap-2">
+          {{ render_icon("document", "text-kind-default", "page") }}
+          <span class="text-sm text-base-dark">
+            Columns assigned to the 'Document' field seed each imported page's collaborative document (plain text and Markdown are supported).
+          </span>
+        </li>
+      {% elif file.entity_type == "task" %}
         <li class="flex flex-row items-start gap-2">
           {{ render_icon("info", "text-kind-default", "task") }}
           <span class="text-sm text-base-dark">

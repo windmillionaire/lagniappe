@@ -97,6 +97,14 @@ class IngressMapping:
                 "icon": "textarea",
                 "type": "textarea",
             }
+        if not _form_fields(self.form).get("document") and self.entity_type == "page":
+            fields["document"] = {
+                "label": "Document",
+                "id": "document",
+                "kind": "page",
+                "icon": "document",
+                "type": "textarea",
+            }
         if self.entity_type == "task":
             fields.update(
                 {
@@ -145,14 +153,15 @@ class IngressMapping:
 
     def guess_field(self, column_id: str) -> ImportField | None:
         column = self.columns.get(column_id) or {}
-        if self.entity_type == "task" and column.get("label", "").strip().lower() == "name":
+        column_label = column.get("label", "").strip().lower()
+        if column_label == "name":
             return self.fields.get("name")
         return next(
             (
                 field
                 for field in self.fields.values()
                 if (label := field["label"]) is not None
-                and label.lower() == column.get("label", "").lower()
+                and label.strip().lower() == column_label
             ),
             None,
         )

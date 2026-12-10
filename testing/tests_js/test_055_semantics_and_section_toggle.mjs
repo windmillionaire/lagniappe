@@ -515,6 +515,209 @@ test("test_date_picker_popover_calendar_and_selection", async (t) => {
 	);
 });
 
+test("test_date_picker_enforces_min_max_bounds_and_clamps_keyboard_navigation", async (t) => {
+	createBrowser(t);
+	const { enhanceDateInput } = await esmock.strict(
+		"../../src/script/elements/datePicker.ts",
+		{
+			"@floating-ui/dom": {
+				autoUpdate: (_ref, _floating, cb) => {
+					cb();
+					return () => {};
+				},
+				computePosition: async () => ({ x: 100, y: 200 }),
+				flip: () => ({}),
+				offset: () => ({}),
+				shift: () => ({}),
+			},
+		},
+	);
+
+	const input = document.createElement("input");
+	input.type = "date";
+	input.min = "2028-04-10";
+	input.max = "2028-06-20";
+	const wrap = enhanceDateInput(input);
+	document.body.appendChild(wrap);
+	const trigger = wrap.querySelector("[data-role='date-picker-trigger']");
+
+	// Empty input when today is outside [min, max] opens clamped to min's month.
+	trigger.click();
+	const popover = document.querySelector("[data-role='date-picker-popover']");
+	assert.ok(popover);
+	assert.match(
+		popover.querySelector("[data-role='dp-month-btn']").textContent,
+		/^April/,
+	);
+	assert.match(
+		popover.querySelector("[data-role='dp-year-btn']").textContent,
+		/^2028/,
+	);
+	assert.equal(document.activeElement?.dataset.date, "2028-04-10");
+
+	// Previous month button and out-of-range days + Today are aria-disabled and ignore clicks.
+	const prevBtn = popover.querySelector("[data-role='dp-prev']");
+	assert.equal(prevBtn.getAttribute("aria-disabled"), "true");
+	prevBtn.click();
+	assert.match(
+		popover.querySelector("[data-role='dp-month-btn']").textContent,
+		/^April/,
+	);
+
+	const outOfRangeDay = popover.querySelector("button[data-date='2028-04-09']");
+	assert.equal(outOfRangeDay.getAttribute("aria-disabled"), "true");
+	outOfRangeDay.click();
+	assert.equal(input.value, "");
+	assert.ok(document.querySelector("[data-role='date-picker-popover']"));
+
+	const todayBtn = popover.querySelector("[data-role='dp-today']");
+	assert.equal(todayBtn.getAttribute("aria-disabled"), "true");
+	todayBtn.click();
+	assert.equal(input.value, "");
+
+	// ArrowLeft at min boundary clamps to min instead of stepping out of range.
+	const minDay = popover.querySelector("button[data-date='2028-04-10']");
+	minDay.focus();
+	minDay.dispatchEvent(
+		new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }),
+	);
+	assert.equal(document.activeElement?.dataset.date, "2028-04-10");
+
+	// PageDown from 2028-04-25 twice clamps at max (2028-06-20) and disables Next.
+	const april25 = popover.querySelector("button[data-date='2028-04-25']");
+	april25.focus();
+	april25.dispatchEvent(
+		new KeyboardEvent("keydown", { key: "PageDown", bubbles: true }),
+	);
+	assert.equal(document.activeElement?.dataset.date, "2028-05-25");
+	document.activeElement.dispatchEvent(
+		new KeyboardEvent("keydown", { key: "PageDown", bubbles: true }),
+	);
+	assert.equal(document.activeElement?.dataset.date, "2028-06-20");
+	assert.equal(
+		popover
+			.querySelector("[data-role='dp-next']")
+			.getAttribute("aria-disabled"),
+		"true",
+	);
+	assert.equal(
+		popover
+			.querySelector("button[data-date='2028-06-21']")
+			.getAttribute("aria-disabled"),
+		"true",
+	);
+
+	// Month and year grids disable out-of-range periods and ignore clicks on them.
+	popover.querySelector("[data-role='dp-month-btn']").click();
+	const marchBtn = popover.querySelector(
+		"[data-role='dp-month-grid'] button[data-month='2']",
+	);
+	const mayBtn = popover.querySelector(
+		"[data-role='dp-month-grid'] button[data-month='4']",
+	);
+	assert.equal(marchBtn.getAttribute("aria-disabled"), "true");
+	assert.equal(mayBtn.getAttribute("aria-disabled"), null);
+	marchBtn.click();
+	assert.ok(
+		popover.querySelector("[data-role='dp-month-grid']"),
+		"clicking disabled month does not leave month grid",
+	);
+
+	popover.querySelector("[data-role='dp-year-btn']").click();
+	const y2029 = popover.querySelector(
+		"[data-role='dp-year-grid'] button[data-year='2029']",
+	);
+	const y2028 = popover.querySelector(
+		"[data-role='dp-year-grid'] button[data-year='2028']",
+	);
+	assert.equal(y2029.getAttribute("aria-disabled"), "true");
+	assert.equal(y2028.getAttribute("aria-disabled"), null);
+	y2029.click();
+	assert.ok(popover.querySelector("[data-role='dp-year-grid']"));
+	y2028.click();
+
+	// Selecting an in-range date succeeds, and Clear remains usable.
+	popover.querySelector("button[data-date='2028-06-15']").click();
+	assert.equal(input.value, "2028-06-15");
+	trigger.click();
+	document.querySelector("[data-role='dp-clear']").click();
+	assert.equal(input.value, "");
+});
+
+test("test_date_picker_announces_view_and_mode_changes_via_persistent_live_region", async (t) => {
+	createBrowser(t);
+	const { enhanceDateInput } = await esmock.strict(
+		"../../src/script/elements/datePicker.ts",
+		{
+			"@floating-ui/dom": {
+				autoUpdate: (_ref, _floating, cb) => {
+					cb();
+					return () => {};
+				},
+				computePosition: async () => ({ x: 100, y: 200 }),
+				flip: () => ({}),
+				offset: () => ({}),
+				shift: () => ({}),
+			},
+		},
+	);
+
+	const input = document.createElement("input");
+	input.type = "date";
+	input.value = "2026-04-15";
+	const wrap = enhanceDateInput(input);
+	document.body.appendChild(wrap);
+	const trigger = wrap.querySelector("[data-role='date-picker-trigger']");
+
+	trigger.click();
+	const popover = document.querySelector("[data-role='date-picker-popover']");
+	const liveRegion = popover.querySelector("[data-role='dp-live-region']");
+	assert.ok(liveRegion);
+	assert.equal(liveRegion.getAttribute("aria-live"), "polite");
+	assert.equal(liveRegion.getAttribute("aria-atomic"), "true");
+	assert.equal(
+		liveRegion.textContent,
+		"",
+		"initial open must not double-announce the initial month",
+	);
+
+	// Stepping months updates the same live-region node in place.
+	popover.querySelector("[data-role='dp-next']").click();
+	assert.equal(
+		popover.querySelector("[data-role='dp-live-region']"),
+		liveRegion,
+		"live region node must persist across popover re-renders",
+	);
+	assert.equal(liveRegion.textContent, "May 2026");
+
+	// PageUp across month boundary announces the new month.
+	const may15 = popover.querySelector("button[data-date='2026-05-15']");
+	may15.focus();
+	may15.dispatchEvent(
+		new KeyboardEvent("keydown", { key: "PageUp", bubbles: true }),
+	);
+	assert.equal(liveRegion.textContent, "April 2026");
+
+	// Switching modes announces mode context.
+	popover.querySelector("[data-role='dp-month-btn']").click();
+	assert.equal(liveRegion.textContent, "2026 — choose month");
+
+	popover.querySelector("[data-role='dp-year-btn']").click();
+	assert.equal(liveRegion.textContent, "2016 to 2027 — choose year");
+
+	popover.querySelector("[data-role='dp-next']").click();
+	assert.equal(liveRegion.textContent, "2028 to 2039 — choose year");
+
+	popover
+		.querySelector("[data-role='dp-year-grid'] button[data-year='2028']")
+		.click();
+	assert.equal(
+		popover.querySelector("[data-role='dp-live-region']"),
+		liveRegion,
+	);
+	assert.equal(liveRegion.textContent, "April 2028");
+});
+
 test("test_results_preserves_selection_on_error_guards_races_and_handles_popstate", async (t) => {
 	createBrowser(t, {
 		url: "https://lagniappe.test/search?q=hive",
@@ -688,4 +891,179 @@ test("test_task_chips_escape_respects_body_portaled_nested_overlays", async (t) 
 	);
 	assert.equal(drawer.dataset.visible, "false");
 	controller.closeAll();
+});
+
+test("test_inline_rename_keep_open_replaced_and_stop_propagation", async (t) => {
+	createBrowser(t, {
+		html: `
+			<div id="outer">
+				<div data-menu-anchor>
+					<span data-role="title">Initial Task</span>
+					<span lp-menu="title">Menu</span>
+				</div>
+			</div>
+		`,
+	});
+	const { startInlineRename } = await import(
+		"../../src/script/widgets/inlineRename.ts"
+	);
+	const outer = document.getElementById("outer");
+	const anchor = outer.querySelector("[data-menu-anchor]");
+	const titleSpan = anchor.querySelector("[data-role='title']");
+	let outerSubmits = 0;
+	let outerEscapes = 0;
+	outer.addEventListener("submit", () => {
+		outerSubmits += 1;
+	});
+	outer.addEventListener("keydown", (event) => {
+		if (event.key === "Escape") outerEscapes += 1;
+	});
+
+	let calls = 0;
+	startInlineRename({
+		anchor,
+		ariaLabel: "Task name",
+		stopPropagation: true,
+		onSave: async (nextName, ctx) => {
+			calls += 1;
+			assert.equal(ctx.titleSpan, titleSpan);
+			if (calls === 1) return "keep-open";
+			titleSpan.textContent = nextName;
+			return "replaced";
+		},
+	});
+
+	const form = anchor.querySelector("[data-role='rename-form']");
+	const input = form.querySelector("input[name='name']");
+	assert.equal(titleSpan.hidden, true);
+
+	// 1. keep-open re-enables and focuses input without restoring titleSpan.
+	input.value = "Retry Name";
+	form.dispatchEvent(
+		new window.Event("submit", { bubbles: true, cancelable: true }),
+	);
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.equal(calls, 1);
+	assert.equal(outerSubmits, 0);
+	assert.equal(input.disabled, false);
+	assert.equal(document.activeElement, input);
+	assert.equal(form.isConnected, true);
+	assert.equal(titleSpan.hidden, true);
+
+	// 2. Second submit returns "replaced": skips restore so caller owns DOM swap.
+	input.value = "Final Name";
+	form.dispatchEvent(
+		new window.Event("submit", { bubbles: true, cancelable: true }),
+	);
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.equal(calls, 2);
+	assert.equal(titleSpan.textContent, "Final Name");
+	assert.equal(form.isConnected, true);
+	form.remove();
+	titleSpan.hidden = false;
+
+	// 3. Escape respects stopPropagation and restores titleSpan.
+	startInlineRename({
+		anchor,
+		ariaLabel: "Task name",
+		stopPropagation: true,
+		onSave: () => {},
+	});
+	const escInput = anchor.querySelector("input[name='name']");
+	escInput.dispatchEvent(
+		new window.KeyboardEvent("keydown", {
+			key: "Escape",
+			bubbles: true,
+			cancelable: true,
+		}),
+	);
+	assert.equal(outerEscapes, 0);
+	assert.equal(anchor.querySelector("[data-role='rename-form']"), null);
+	assert.equal(titleSpan.hidden, false);
+});
+
+test("test_entity_header_description_edit_and_metadata_sync", async (t) => {
+	createBrowser(t, {
+		html: `
+			<div id="view" data-can-edit="true" data-fingerprint="fp-1">
+				<div data-nav="view">
+					<div data-menu-anchor><span data-role="title">Old Project</span></div>
+				</div>
+				<p data-role="description" data-description="Old details">Old details</p>
+				<span data-role="description-action-label">Edit description</span>
+			</div>
+		`,
+	});
+	const patchCalls = [];
+	const { startProjectDescriptionEdit, startProjectRename } =
+		await esmock.strict(
+			"../../src/script/widgets/projectHeader.ts",
+			{},
+			{
+				"../../src/script/shared/index.ts": {
+					request: {
+						async patch(route, payload) {
+							patchCalls.push({ route, payload });
+							if (payload.schema_id === "name") {
+								return { ok: true, name: payload.value, fingerprint: "fp-2" };
+							}
+							return {
+								ok: true,
+								description: payload.value,
+								fingerprint: "fp-3",
+							};
+						},
+					},
+				},
+			},
+		);
+
+	const elt = document.getElementById("view");
+	const view = {
+		elt,
+		key: "proj-1",
+		successfulResponse: (response) => Boolean(response?.ok),
+	};
+
+	startProjectRename(view);
+	const renameForm = elt.querySelector("[data-role='rename-form']");
+	renameForm.querySelector("input[name='name']").value = "Renamed Project";
+	renameForm.dispatchEvent(
+		new window.Event("submit", { bubbles: true, cancelable: true }),
+	);
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	assert.equal(
+		elt.querySelector("[data-role='title']").textContent,
+		"Renamed Project",
+	);
+	assert.equal(elt.dataset.fingerprint, "fp-2");
+
+	startProjectDescriptionEdit(view);
+	const editor = elt.querySelector("[data-role='description-editor']");
+	assert.ok(editor);
+	const removeBtn = editor.querySelector("[data-role='description-remove']");
+	assert.ok(removeBtn);
+	removeBtn.click();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+
+	assert.equal(elt.querySelector("[data-role='description-editor']"), null);
+	assert.equal(
+		elt.querySelector("[data-role='description']").dataset.description,
+		"",
+	);
+	assert.equal(
+		elt.querySelector("[data-role='description-action-label']").textContent,
+		"Add description",
+	);
+	assert.equal(elt.dataset.fingerprint, "fp-3");
+	assert.deepEqual(patchCalls, [
+		{
+			route: "/projects/proj-1/patch",
+			payload: { schema_id: "name", value: "Renamed Project" },
+		},
+		{
+			route: "/projects/proj-1/patch",
+			payload: { schema_id: "description", value: "" },
+		},
+	]);
 });

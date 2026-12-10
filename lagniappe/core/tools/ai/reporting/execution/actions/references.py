@@ -22,12 +22,7 @@ from .common import (
 
 
 def _resolve_file_entity(data, created, source=None):
-    reference = (
-        data.get("file")
-        or data.get("file_id")
-        or data.get("file_ref")
-        or data.get("file_action")
-    )
+    reference = _first_data_reference(data, "file")
     if reference:
         try:
             return _resolve_entity(reference, created, expected=Entities.FILE)
@@ -129,22 +124,6 @@ def _file_attached_to_endpoint(file, endpoint):
     return False
 
 
-def _remove_file_from_endpoint(file, endpoint):
-    if isinstance(endpoint, Entities.PAGE):
-        if file.properties.task.key or file.properties.page.key != endpoint.key:
-            return False
-        file.page = None
-        return True
-    if isinstance(endpoint, (Entities.TASK, Entities.TASK_HISTORY)):
-        if file.properties.task.key != endpoint.key:
-            return False
-        endpoint.properties.files.remove(file)
-        file.task = None
-        file.page = None
-        return True
-    return False
-
-
 def _add_file_to_endpoint(file, endpoint):
     if isinstance(endpoint, Entities.PAGE):
         return file.move_to(endpoint)
@@ -164,12 +143,7 @@ def _add_file_to_endpoint(file, endpoint):
 
 
 def _resolve_action_page(data, created, user):
-    reference = (
-        data.get("page")
-        or data.get("page_id")
-        or data.get("page_ref")
-        or data.get("page_action")
-    )
+    reference = _first_data_reference(data, "page")
     page_name = data.get("page_name") or data.get("page-name")
 
     if reference:

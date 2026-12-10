@@ -505,6 +505,35 @@ def test_task_assignment_records_assigned_by_user_page():
 
 
 @pytest.mark.unit
+def test_assigned_by_accepts_page_directly_and_persists():
+    """Assigning a Page directly to task.assigned_by persists without current_user."""
+    from lagniappe.core.entities import Entities
+
+    task = TestEntities.get(
+        "TASK",
+        {
+            "name": "Direct assigner task",
+            "hash": "tsk013bp",
+            "page": {"name": "Parent", "hash": "pg013bp"},
+        },
+    )
+    actor_page = TestEntities.get(
+        "PAGE", {"name": "Actor Page", "hash": "pgact13b"}
+    )
+    unauthenticated = Entities.USER(testing=True)
+    assert not unauthenticated.is_authenticated
+
+    task.assigned_by = actor_page
+    assert task.assigned_by is actor_page
+    assert task.db["assigned_by"] == actor_page.key
+
+    # Unauthenticated users remain ignored and do not clear or overwrite assigned_by.
+    task.assigned_by = unauthenticated
+    assert task.assigned_by is actor_page
+    assert task.db["assigned_by"] == actor_page.key
+
+
+@pytest.mark.unit
 def test_task_related_lists_replace_linked_pages_and_report_unloaded_files(
     monkeypatch,
 ):
@@ -759,6 +788,22 @@ def test_task_allowed_requires_loaded_page_even_with_stored_permission():
             task.allowed(Action.VIEW)
 
     assert task.properties.page.is_set is False
+
+
+@pytest.mark.unit
+def test_task_allowed_returns_false_when_resolved_page_was_deleted():
+    """A task whose page was explicitly resolved as missing is treated as inaccessible."""
+    task = TestEntities.get(
+        "TASK",
+        {"name": "Concurrently Deleted Parent Task", "hash": "tsk013gone"},
+    )
+    task.db["page"] = "deleted-parent-page"
+    task.properties.page.attach({})
+
+    assert task.properties.page.is_set is True
+    assert task.properties.page.value is None
+    assert task.allowed(Action.VIEW, user=UtilityTestUser(owner=True)) is False
+    assert task.allowed(Action.VIEW, user=UtilityTestUser(owner=False)) is False
 
 
 @pytest.mark.unit

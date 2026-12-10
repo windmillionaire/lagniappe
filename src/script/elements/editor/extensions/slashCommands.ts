@@ -1,28 +1,17 @@
-import {
-	autoUpdate,
-	computePosition,
-	flip,
-	offset,
-	shift,
-} from "@floating-ui/dom";
 import type { Editor, Range } from "@tiptap/core";
 import { STYLES } from "../../../generated/styles.mjs";
 import { setIcon } from "../../../shared/icons.ts";
-import {
-	hidePopover,
-	overlayHostFor,
-	showPopover,
-} from "../../../shared/popover.ts";
 import { generateElementId } from "../../../shared/utilities.ts";
-import type { Toolbar } from "../toolbar.ts";
+import { CaretSuggestionPopup } from "./caretSuggestionPopup.ts";
+import type { EditorUIContext } from "./ui.ts";
 
 export interface SlashCommandItem {
 	id: string;
 	title: string;
 	icon: string;
 	keywords: string[];
-	isAvailable?: (editor: Editor, toolbar: Toolbar) => boolean;
-	execute: (editor: Editor, range: Range, toolbar: Toolbar) => void;
+	isAvailable?: (editor: Editor, toolbar: EditorUIContext) => boolean;
+	execute: (editor: Editor, range: Range, toolbar: EditorUIContext) => void;
 }
 
 export interface SlashQuery extends Range {
@@ -265,7 +254,7 @@ export const currentSlashQuery = (editor: Editor): SlashQuery | null => {
 export const filterSlashCommands = (
 	query: string,
 	editor: Editor,
-	toolbar: Toolbar,
+	toolbar: EditorUIContext,
 ): SlashCommandItem[] => {
 	const needle = query.trim().toLowerCase();
 	return SLASH_COMMANDS.filter((item) => {
@@ -279,63 +268,75 @@ export const filterSlashCommands = (
 };
 
 export class SlashCommandMenu {
-	declare toolbar: Toolbar;
+	declare toolbar: EditorUIContext;
 	declare editor: Editor;
-	declare popup: HTMLDivElement | null;
 	declare active: SlashQuery | null;
 	declare items: SlashCommandItem[];
 	declare focused: number;
 	declare dismissedFrom: number | null;
 	declare _destroyed: boolean;
-	declare _positionCleanup: (() => void) | null;
+	declare _popup: CaretSuggestionPopup;
 	declare _refresh: () => void;
-	declare _keydown: (event: KeyboardEvent) => void;
-	declare _click: (event: MouseEvent) => void;
-	declare _popupPointerDown: (event: PointerEvent) => void;
-	declare _documentPointerDown: (event: PointerEvent) => void;
 
-	constructor(toolbar: Toolbar) {
+	constructor(toolbar: EditorUIContext) {
 		this.toolbar = toolbar;
 		this.editor = toolbar.editor;
-		this.popup = null;
 		this.active = null;
 		this.items = [];
 		this.focused = 0;
 		this.dismissedFrom = null;
 		this._destroyed = false;
-		this._positionCleanup = null;
 
 		this._refresh = this._handleRefresh.bind(this);
-		this._keydown = this._handleKeydown.bind(this);
-		this._click = this._handleClick.bind(this);
-		this._popupPointerDown = (event: PointerEvent) => {
-			event.preventDefault();
-		};
-		this._documentPointerDown = this._handleDocumentPointerDown.bind(this);
+		this._popup = new CaretSuggestionPopup({
+			editor: this.editor,
+			padding: 8,
+			fallbackCoords: true,
+			roundCoordinates: true,
+			keydownMode: "editorUI",
+			getItemCount: () => this.items.length,
+			onMove: (direction) => {
+				this.focused =
+					(this.focused + direction + this.items.length) % this.items.length;
+				this.render();
+			},
+			onSelect: () => {
+				this._execute(this.items[this.focused]);
+			},
+			onDismiss: () => {
+				this.dismissedFrom = this.active?.from ?? null;
+				this.hide();
+			},
+			onOptionClick: (index) => {
+				this._execute(this.items[index]);
+			},
+		});
+	}
+
+	get popup() {
+		return this._popup.element;
+	}
+
+	set popup(value: HTMLDivElement | null) {
+		this._popup.element = value;
 	}
 
 	init() {
 		if (this._destroyed || !this.editor.view?.dom) return this;
-		this.popup = document.createElement("div");
-		this.popup.id = generateElementId("slash-commands");
-		this.popup.popover = "manual";
-		this.popup.dataset.role = "slash-commands";
-		this.popup.dataset.visible = "false";
-		this.popup.setAttribute("role", "listbox");
-		this.popup.setAttribute("aria-label", "Insert block");
-		this.popup.className = `${STYLES.dropdown.panel} ${STYLES.editor.toolbar.portalIconContext} hidden max-h-72 w-56 overflow-y-auto`;
-		overlayHostFor(this.editor.view.dom).appendChild(this.popup);
+		this._popup.mount({
+			id: generateElementId("slash-commands"),
+			role: "slash-commands",
+			ariaLabel: "Insert block",
+			className: `${STYLES.dropdown.panel} ${STYLES.editor.toolbar.portalIconContext} hidden max-h-72 w-56 overflow-y-auto`,
+		});
 
 		this.editor.on("update", this._refresh);
 		this.editor.on("selectionUpdate", this._refresh);
-		this.editor.view.dom.addEventListener("keydown", this._keydown, true);
-		this.popup.addEventListener("pointerdown", this._popupPointerDown);
-		this.popup.addEventListener("click", this._click);
 		return this;
 	}
 
 	_isOpen() {
-		return Boolean(this.popup && this.popup.dataset.visible === "true");
+		return this._popup.isOpen();
 	}
 
 	_handleRefresh() {
@@ -377,148 +378,28 @@ export class SlashCommandMenu {
 
 	render() {
 		const popup = this.popup;
-		if (this._destroyed || !popup) return;
-		const host = overlayHostFor(this.editor.view.dom);
-		if (popup.parentElement !== host) {
-			host.appendChild(popup);
-		}
-		popup.replaceChildren(
-			...this.items.map((item, index) => {
-				const option = document.createElement("button");
-				option.type = "button";
-				option.role = "option";
-				option.id = `${popup.id}-option-${index}`;
-				option.dataset.index = String(index);
-				option.dataset.command = item.id;
-				option.setAttribute(
-					"aria-selected",
-					index === this.focused ? "true" : "false",
-				);
-				option.className = `${STYLES.dropdown.option.action} w-full text-left hover:bg-page-bg ${index === this.focused ? "bg-page-bg text-page-dark" : ""}`;
+		if (this._destroyed || !popup || !this.active) return;
+		const options = this.items.map((item, index) => {
+			const option = document.createElement("button");
+			option.type = "button";
+			option.role = "option";
+			option.id = `${popup.id}-option-${index}`;
+			option.dataset.index = String(index);
+			option.dataset.command = item.id;
+			option.setAttribute(
+				"aria-selected",
+				index === this.focused ? "true" : "false",
+			);
+			option.className = `${STYLES.dropdown.option.action} w-full text-left hover:bg-page-bg ${index === this.focused ? "bg-page-bg text-page-dark" : ""}`;
 
-				const icon = option.appendChild(document.createElement("span"));
-				setIcon(icon, item.icon, STYLES.dropdown.icon);
+			const icon = option.appendChild(document.createElement("span"));
+			setIcon(icon, item.icon, STYLES.dropdown.icon);
 
-				const label = option.appendChild(document.createElement("span"));
-				label.textContent = item.title;
-				return option;
-			}),
-		);
-		popup.classList.remove("hidden");
-		popup.dataset.visible = "true";
-		showPopover(popup);
-		const focused = popup.querySelector<HTMLElement>(
-			`[data-index='${this.focused}']`,
-		);
-		if (focused) {
-			this.editor.view.dom.setAttribute("aria-activedescendant", focused.id);
-			focused.scrollIntoView?.({ block: "nearest" });
-		}
-		document.addEventListener("pointerdown", this._documentPointerDown, {
-			capture: true,
+			const label = option.appendChild(document.createElement("span"));
+			label.textContent = item.title;
+			return option;
 		});
-		this._startPositioning();
-	}
-
-	_startPositioning() {
-		const { active, popup } = this;
-		if (this._destroyed || !active || !popup?.isConnected) return;
-		this._cleanupPositioning();
-		const reference = {
-			contextElement: this.editor.view.dom,
-			getBoundingClientRect: () => {
-				try {
-					const coords = this.editor.view.coordsAtPos(active.to);
-					const height = Math.max(1, coords.bottom - coords.top);
-					return {
-						x: coords.left,
-						y: coords.top,
-						top: coords.top,
-						left: coords.left,
-						right: coords.left,
-						bottom: coords.top + height,
-						width: 0,
-						height,
-					};
-				} catch {
-					return {
-						x: 0,
-						y: 0,
-						top: 0,
-						left: 0,
-						right: 0,
-						bottom: 0,
-						width: 0,
-						height: 0,
-					};
-				}
-			},
-		};
-		this._positionCleanup = autoUpdate(reference, popup, () => {
-			void computePosition(reference, popup, {
-				placement: "bottom-start",
-				strategy: "fixed",
-				middleware: [offset(4), shift({ padding: 8 }), flip({ padding: 8 })],
-			})
-				.then(({ x, y }) => {
-					if (this._destroyed || !this.popup || !this._isOpen()) return;
-					Object.assign(this.popup.style, {
-						left: `${Math.round(x)}px`,
-						top: `${Math.round(y)}px`,
-					});
-				})
-				.catch(() => {});
-		});
-	}
-
-	_cleanupPositioning() {
-		this._positionCleanup?.();
-		this._positionCleanup = null;
-	}
-
-	_handleKeydown(event: KeyboardEvent) {
-		if (!this._isOpen()) return;
-		if (event.key === "Escape") {
-			event.preventDefault();
-			event.stopPropagation();
-			this.dismissedFrom = this.active?.from ?? null;
-			this.hide();
-		} else if (
-			this.items.length &&
-			(event.key === "ArrowDown" || event.key === "ArrowUp")
-		) {
-			event.preventDefault();
-			event.stopPropagation();
-			const direction = event.key === "ArrowDown" ? 1 : -1;
-			this.focused =
-				(this.focused + direction + this.items.length) % this.items.length;
-			this.render();
-		} else if (
-			this.items.length &&
-			(event.key === "Enter" || event.key === "Tab")
-		) {
-			event.preventDefault();
-			event.stopPropagation();
-			this._execute(this.items[this.focused]);
-		}
-	}
-
-	_handleClick(event: MouseEvent) {
-		const button = (event.target as Element | null)?.closest<HTMLElement>(
-			"[role='option'][data-index]",
-		);
-		if (!button) return;
-		this._execute(this.items[Number(button.dataset.index)]);
-	}
-
-	_handleDocumentPointerDown(event: PointerEvent) {
-		const target = event.target as Node | null;
-		if (!target) return;
-		if (this.popup?.contains(target) || this.editor.view.dom.contains(target)) {
-			return;
-		}
-		this.dismissedFrom = this.active?.from ?? null;
-		this.hide();
+		this._popup.show(options, this.focused, this.active.to);
 	}
 
 	_execute(item: SlashCommandItem | undefined) {
@@ -533,21 +414,7 @@ export class SlashCommandMenu {
 	}
 
 	hide() {
-		this._cleanupPositioning();
-		document.removeEventListener("pointerdown", this._documentPointerDown, {
-			capture: true,
-		});
-		hidePopover(this.popup);
-		this.popup?.classList.add("hidden");
-		if (this.popup) this.popup.dataset.visible = "false";
-		if (
-			this.popup &&
-			this.editor.view?.dom
-				?.getAttribute("aria-activedescendant")
-				?.startsWith(this.popup.id)
-		) {
-			this.editor.view.dom.removeAttribute("aria-activedescendant");
-		}
+		this._popup.hide();
 		this.items = [];
 		this.active = null;
 	}
@@ -558,10 +425,6 @@ export class SlashCommandMenu {
 		this.hide();
 		this.editor.off("update", this._refresh);
 		this.editor.off("selectionUpdate", this._refresh);
-		this.editor.view?.dom?.removeEventListener("keydown", this._keydown, true);
-		this.popup?.removeEventListener("pointerdown", this._popupPointerDown);
-		this.popup?.removeEventListener("click", this._click);
-		this.popup?.remove();
-		this.popup = null;
+		this._popup.destroy();
 	}
 }

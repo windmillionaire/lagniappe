@@ -808,3 +808,78 @@ def test_required_installer_settings_have_runtime_type_declarations():
 
     declared = get_type_hints(Config)
     assert REQUIRED_APPLICATION_SETTINGS.keys() <= declared.keys()
+
+
+def test_config_build_id_refreshes_from_build_json_in_development_only(
+    monkeypatch, tmp_path
+):
+    import json
+    from config import Environment
+
+    app_settings = {
+        "CONFIG_KIND": "lagniappe-settings",
+        "CONFIG_SCHEMA_VERSION": 3,
+        "RUNTIME_SERVICE_ACCOUNT_EMAIL": "runtime@project-1.iam.gserviceaccount.com",
+        "INTERNAL_CALLER_SERVICE_ACCOUNT_EMAIL": (
+            "runtime@project-1.iam.gserviceaccount.com"
+        ),
+        "GOOGLE_CLOUD_PROJECT": "project-1",
+        "GIBBERISH": "bucket-seed",
+        "APP_ENGINE_LOCATION": "us-central",
+        "RESOURCE_REGION": "us-central1",
+        "VERSION": "1.0",
+    }
+    build_json = tmp_path / "build.json"
+    build_json.write_text(json.dumps({"build_id": "b1111111"}), encoding="utf-8")
+
+    def load_config(env_name: str):
+        fake_config = types.SimpleNamespace(
+            Environment=Environment,
+            load_runtime_settings=lambda environment: RuntimeSettings(
+                environment, copy.deepcopy(app_settings)
+            ),
+            constants=types.SimpleNamespace(
+                BUILD_ID="b1111111",
+                DEFAULT_SOURCE_URL="https://example.test/default-source",
+                UNSUPPORTED_SETTING_KEYS=frozenset(),
+            ),
+        )
+        monkeypatch.setitem(sys.modules, "config", fake_config)
+        monkeypatch.setenv("FLASK_ENV", env_name)
+        module_path = Path(__file__).resolve().parents[2] / "lagniappe" / "__init__.py"
+        spec = importlib.util.spec_from_file_location(
+            f"_lagniappe_config_build_id_{env_name}", module_path
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.CONFIG._build_json_path = build_json
+        st = build_json.stat()
+        module.CONFIG._build_json_stat = (st.st_mtime_ns, st.st_ino, st.st_size)
+        return module.CONFIG
+
+    dev_cfg = load_config("development")
+    assert dev_cfg.BUILD_ID == "b1111111"
+
+    # Atomic replace (new inode/content) refreshes BUILD_ID in development.
+    next_file = tmp_path / "build.json.tmp"
+    next_file.write_text(json.dumps({"build_id": "b2222222"}), encoding="utf-8")
+    next_file.replace(build_json)
+    assert dev_cfg.BUILD_ID == "b2222222"
+
+    # Mid-rebuild missing file keeps the last valid ID, then picks up the next build.
+    build_json.unlink()
+    assert dev_cfg.BUILD_ID == "b2222222"
+    build_json.write_text(json.dumps({"build_id": "b3333333"}), encoding="utf-8")
+    assert dev_cfg.BUILD_ID == "b3333333"
+
+    # Explicit assignment overrides live reloads (supports monkeypatch in tests).
+    dev_cfg.BUILD_ID = "bmanual1"
+    build_json.write_text(json.dumps({"build_id": "b4444444"}), encoding="utf-8")
+    assert dev_cfg.BUILD_ID == "bmanual1"
+
+    # Production stays pinned to its startup BUILD_ID without reading build.json.
+    prod_cfg = load_config("production")
+    assert prod_cfg.BUILD_ID == "b1111111"
+    next_file.write_text(json.dumps({"build_id": "b5555555"}), encoding="utf-8")
+    next_file.replace(build_json)
+    assert prod_cfg.BUILD_ID == "b1111111"

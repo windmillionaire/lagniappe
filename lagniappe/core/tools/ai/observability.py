@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from lagniappe.core.tools.deferred_jobs.control import DeferredExecutionControl
 
 from .constants import THINKING_LEVELS
+from .function_definitions.output_schemas import OUTPUT_SCHEMAS
 from lagniappe import CONFIG
 from lagniappe.core.tools.database import analytics as analytics_database
 
@@ -68,28 +69,7 @@ OUTCOME_PRIORITY = {
     "validation_failed": 6,
 }
 KNOWN_PROVIDER_STAGES = {"initial", "tool", "structured_final", "validation_repair"}
-KNOWN_TOOL_NAMES = {
-    "get_help",
-    "search_entities",
-    "get_entity",
-    "get_entities",
-    "get_file",
-    "get_category_pages",
-    "get_category_forms",
-    "get_page_details",
-    "get_page_file_list",
-    "get_page_tasks",
-    "get_task_history",
-    "get_category_details",
-    "get_guidelines",
-    "get_schema",
-    "get_form_instances",
-    "preview_form_schema_update",
-    "list_workspace_resources",
-    "get_my_tasks",
-    "get_filter_schema",
-    "query_workspace_filter",
-}
+KNOWN_TOOL_NAMES = set(OUTPUT_SCHEMAS) | {"stage_image_from_url"}
 
 # Only timestamps and bounded, low-cardinality dashboard dimensions remain indexed.
 EXCLUDE_FROM_INDEXES = (

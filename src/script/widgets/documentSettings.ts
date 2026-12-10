@@ -7,6 +7,7 @@ import type { FormRevisionResponse } from "../types/forms";
 import {
 	FormWidget,
 	type FormWidgetSettings,
+	type MountedFormState,
 	type RevisionDraft,
 } from "./base/formWidget.ts";
 
@@ -53,51 +54,68 @@ export class DocumentSettings extends FormWidget {
 		};
 	}
 
-	get entityLabel(): "page" | "file" {
-		return this.target?.dataset.entityLabel === "file" ? "file" : "page";
+	_entityLabel(target: HTMLElement | undefined = this.target): "page" | "file" {
+		return target?.dataset.entityLabel === "file" ? "file" : "page";
 	}
 
-	get defaultDirectoryLabel(): string {
+	get entityLabel(): "page" | "file" {
+		return this._entityLabel(this.target);
+	}
+
+	_defaultDirectoryLabel(
+		target: HTMLElement | undefined = this.target,
+	): string {
 		return (
-			this.target?.dataset.directoryDefaultLabel ||
-			(this.entityLabel === "file" ? "Public Files" : "Public Pages")
+			target?.dataset.directoryDefaultLabel ||
+			(this._entityLabel(target) === "file" ? "Public Files" : "Public Pages")
 		);
 	}
 
-	get publicSettings(): PublicDocumentSettings {
+	_publicSettings(
+		target: HTMLElement | undefined = this.target,
+	): PublicDocumentSettings {
 		try {
-			return JSON.parse(this.target?.dataset.publicSettings || "{}");
+			return JSON.parse(target?.dataset.publicSettings || "{}");
 		} catch {
 			return {};
 		}
 	}
 
-	get previewImages(): DocumentPreviewImage[] {
+	_previewImages(
+		target: HTMLElement | undefined = this.target,
+	): DocumentPreviewImage[] {
 		try {
-			return JSON.parse(this.target?.dataset.previewImages || "[]");
+			const parsed = JSON.parse(target?.dataset.previewImages || "[]");
+			return Array.isArray(parsed) ? (parsed as DocumentPreviewImage[]) : [];
 		} catch {
 			return [];
 		}
 	}
 
-	get directoryCategories(): DirectoryCategory[] {
+	_directoryCategories(
+		target: HTMLElement | undefined = this.target,
+	): DirectoryCategory[] {
 		try {
-			return JSON.parse(this.target?.dataset.directoryCategories || "[]");
+			return JSON.parse(target?.dataset.directoryCategories || "[]");
 		} catch {
 			return [];
 		}
 	}
 
-	get allowPreviewUpload(): boolean {
-		return this.target?.dataset.allowPreviewUpload === "true";
+	_allowPreviewUpload(target: HTMLElement | undefined = this.target): boolean {
+		return target?.dataset.allowPreviewUpload === "true";
 	}
 
-	get hasUploadedPreview(): boolean {
-		return this.target?.dataset.hasUploadedPreview === "true";
+	_hasUploadedPreview(target: HTMLElement | undefined = this.target): boolean {
+		return target?.dataset.hasUploadedPreview === "true";
+	}
+
+	_url(target: HTMLElement | undefined = this.target) {
+		return target?.dataset.url || null;
 	}
 
 	get url() {
-		return this.target?.dataset.url || null;
+		return this._url(this.target);
 	}
 
 	get formData() {
@@ -109,21 +127,8 @@ export class DocumentSettings extends FormWidget {
 	}
 
 	extractRemoteFields(target: HTMLElement): Record<string, string[]> {
-		let settings: PublicDocumentSettings = {};
-		try {
-			settings = JSON.parse(
-				target.dataset.publicSettings || "{}",
-			) as PublicDocumentSettings;
-		} catch {
-			settings = {};
-		}
-		let images: DocumentPreviewImage[] = [];
-		try {
-			const parsed = JSON.parse(target.dataset.previewImages || "[]");
-			if (Array.isArray(parsed)) images = parsed as DocumentPreviewImage[];
-		} catch {
-			images = [];
-		}
+		const settings = this._publicSettings(target);
+		const images = this._previewImages(target);
 		const fields: Record<string, string[]> = {
 			visibility: [target.dataset.url ? "public" : "private"],
 			"public-settings-present": ["true"],
@@ -143,8 +148,7 @@ export class DocumentSettings extends FormWidget {
 		if (resolveShowInDirectory(settings)) {
 			fields["show-in-directory"] = ["true"];
 		}
-		const allowUpload = target.dataset.allowPreviewUpload === "true";
-		if (images.length > 0 || allowUpload) {
+		if (images.length > 0 || this._allowPreviewUpload(target)) {
 			const selected = settings.preview_image_asset || "";
 			if (selected === "" || images.some((img) => img.name === selected)) {
 				fields["preview-image-asset"] = [selected];
@@ -183,16 +187,17 @@ export class DocumentSettings extends FormWidget {
 		}
 	}
 
-	get statusElement() {
-		const label = this.entityLabel;
-		if (!this.url) {
+	_buildStatusElement(mount: MountedFormState) {
+		const target = mount.target;
+		const label = this._entityLabel(target);
+		const publicUrl = this._url(target);
+		if (!publicUrl) {
 			const status = document.createElement("p");
 			status.className = "font-base font-semibold text-base-dark";
 			status.textContent = `This ${label} is private.`;
 			return status;
 		}
 
-		const publicUrl = this.url;
 		const card = document.createElement("div");
 		card.dataset.role = "public-status";
 		card.className =
@@ -252,15 +257,12 @@ export class DocumentSettings extends FormWidget {
 				}, 2000);
 			});
 		};
-		copyButton.addEventListener("click", onCopy);
-		this.destroyables.push({
-			destroy() {
-				copyButton.removeEventListener("click", onCopy);
-				if (resetTimer !== null) {
-					clearTimeout(resetTimer);
-					resetTimer = null;
-				}
-			},
+		mount.disposables.listen(copyButton, "click", onCopy);
+		mount.disposables.add(() => {
+			if (resetTimer !== null) {
+				clearTimeout(resetTimer);
+				resetTimer = null;
+			}
 		});
 
 		actions.append(copyButton, copyStatus);
@@ -268,7 +270,8 @@ export class DocumentSettings extends FormWidget {
 		return card;
 	}
 
-	get visibilityGroupElement() {
+	_buildVisibilityGroupElement(mount: MountedFormState) {
+		const publicUrl = this._url(mount.target);
 		const visibilityGroup = document.createElement("fieldset");
 		visibilityGroup.className = "flex flex-col gap-2";
 
@@ -281,8 +284,8 @@ export class DocumentSettings extends FormWidget {
 		row.className = "flex flex-row gap-4";
 
 		const options = [
-			{ label: "Public", value: "public", checked: !!this.url },
-			{ label: "Private", value: "private", checked: !this.url },
+			{ label: "Public", value: "public", checked: !!publicUrl },
+			{ label: "Private", value: "private", checked: !publicUrl },
 		];
 
 		options.forEach((option) => {
@@ -301,8 +304,9 @@ export class DocumentSettings extends FormWidget {
 		return visibilityGroup;
 	}
 
-	get discoveryElement() {
-		const settings = this.publicSettings;
+	_buildDiscoveryElement(mount: MountedFormState) {
+		const target = mount.target;
+		const settings = this._publicSettings(target);
 		const showInDirectory = resolveShowInDirectory(settings);
 		const instanceId = `doc-settings-${++nextSettingsInstanceId}`;
 		const wrapper = document.createElement("div");
@@ -310,12 +314,12 @@ export class DocumentSettings extends FormWidget {
 		wrapper.className =
 			"flex flex-col gap-4 border-t border-base-light/60 pt-4";
 
-		const label = this.entityLabel;
+		const label = this._entityLabel(target);
 		const isFile = label === "file";
-		const siteIndexingOn = this.target?.dataset.siteIndexing === "true";
+		const siteIndexingOn = target?.dataset.siteIndexing === "true";
 		const siteDirectoryOn =
-			this.target?.dataset.siteDirectory !== undefined
-				? this.target.dataset.siteDirectory === "true"
+			target?.dataset.siteDirectory !== undefined
+				? target.dataset.siteDirectory === "true"
 				: siteIndexingOn;
 
 		const marker = document.createElement("input");
@@ -382,11 +386,11 @@ export class DocumentSettings extends FormWidget {
 			},
 			options: [
 				{
-					label: this.defaultDirectoryLabel,
+					label: this._defaultDirectoryLabel(target),
 					value: PUBLIC_DIRECTORY_ROOT,
 					selected: !settings.directory_category,
 				},
-				...this.directoryCategories.map((category) => ({
+				...this._directoryCategories(target).map((category) => ({
 					label: category.name,
 					value: category.id,
 					selected: category.id === settings.directory_category,
@@ -396,7 +400,7 @@ export class DocumentSettings extends FormWidget {
 		directoryCategory.dataset.role = "directory-category";
 		const directoryCategorySelect = new SelectBox(directoryCategory);
 		directoryCategorySelect.init();
-		this.destroyables.push(directoryCategorySelect);
+		mount.destroyables.push(directoryCategorySelect);
 
 		const directoryOrder = primitives.input({
 			label: "Order (optional)",
@@ -430,12 +434,7 @@ export class DocumentSettings extends FormWidget {
 			const syncPlacement = () => {
 				placement.hidden = !showOnHomeInput.checked;
 			};
-			showOnHomeInput.addEventListener("change", syncPlacement);
-			this.destroyables.push({
-				destroy() {
-					showOnHomeInput.removeEventListener("change", syncPlacement);
-				},
-			});
+			mount.disposables.listen(showOnHomeInput, "change", syncPlacement);
 		}
 
 		homepageOption.append(showOnHome, showOnHomeHint, placement);
@@ -516,12 +515,7 @@ export class DocumentSettings extends FormWidget {
 		const onSlugBlur = () => {
 			slugInput.value = slugInput.value.trim().toLowerCase();
 		};
-		slugInput.addEventListener("blur", onSlugBlur);
-		this.destroyables.push({
-			destroy() {
-				slugInput.removeEventListener("blur", onSlugBlur);
-			},
-		});
+		mount.disposables.listen(slugInput, "blur", onSlugBlur);
 		slugGroup.append(slugPrefix, slugInput);
 		const slugHint = document.createElement("p");
 		slugHint.id = slugHintId;
@@ -554,7 +548,7 @@ export class DocumentSettings extends FormWidget {
 		if (descriptionInput) descriptionInput.maxLength = 300;
 
 		previewBody.append(slugField, title, description);
-		const previews = this.previewPickerElement;
+		const previews = this._buildPreviewPickerElement(mount);
 		if (previews) previewBody.append(previews);
 		previewCard.append(previewFieldset);
 
@@ -562,11 +556,12 @@ export class DocumentSettings extends FormWidget {
 		return wrapper;
 	}
 
-	get previewPickerElement() {
-		const images = this.previewImages;
-		const allowUpload = this.allowPreviewUpload;
+	_buildPreviewPickerElement(mount: MountedFormState) {
+		const target = mount.target;
+		const images = this._previewImages(target);
+		const allowUpload = this._allowPreviewUpload(target);
 		if (!images.length && !allowUpload) return null;
-		const selected = this.publicSettings.preview_image_asset || "";
+		const selected = this._publicSettings(target).preview_image_asset || "";
 		const fieldset = document.createElement("fieldset");
 		fieldset.className = "flex flex-col gap-3";
 		const legend = document.createElement("legend");
@@ -577,7 +572,7 @@ export class DocumentSettings extends FormWidget {
 		const options = [
 			{
 				name: "",
-				url: this.target.dataset.siteImage,
+				url: target.dataset.siteImage,
 				alt: "Site image",
 			},
 			...images,
@@ -659,7 +654,7 @@ export class DocumentSettings extends FormWidget {
 			staging.append(stagingThumb, stagingName, clearUpload);
 
 			let removeWrapper: HTMLElement | null = null;
-			if (this.hasUploadedPreview) {
+			if (this._hasUploadedPreview(target)) {
 				removeWrapper = primitives.checkbox({
 					label: "Remove uploaded preview image on save",
 					name: "remove-preview-image",
@@ -703,15 +698,9 @@ export class DocumentSettings extends FormWidget {
 				syncUploadPreview();
 				uploadInput.dispatchEvent(new Event("change", { bubbles: true }));
 			};
-			uploadInput.addEventListener("change", syncUploadPreview);
-			clearUpload.addEventListener("click", onClearUpload);
-			this.destroyables.push({
-				destroy() {
-					uploadInput.removeEventListener("change", syncUploadPreview);
-					clearUpload.removeEventListener("click", onClearUpload);
-					revokeUrl();
-				},
-			});
+			mount.disposables.listen(uploadInput, "change", syncUploadPreview);
+			mount.disposables.listen(clearUpload, "click", onClearUpload);
+			mount.disposables.add(revokeUrl);
 
 			uploadSection.append(uploadLabel, uploadInput, staging, uploadHint);
 			if (removeWrapper) uploadSection.append(removeWrapper);
@@ -721,10 +710,10 @@ export class DocumentSettings extends FormWidget {
 		return fieldset;
 	}
 
-	get html() {
-		const status = this.statusElement;
-		const visibility = this.visibilityGroupElement;
-		const discovery = this.discoveryElement;
+	buildHtml(mount: MountedFormState = this._ensureMount()) {
+		const status = this._buildStatusElement(mount);
+		const visibility = this._buildVisibilityGroupElement(mount);
+		const discovery = this._buildDiscoveryElement(mount);
 		const syncVisibility = () => {
 			const checked = visibility.querySelector<HTMLInputElement>(
 				"input[name='visibility']:checked",
@@ -732,12 +721,7 @@ export class DocumentSettings extends FormWidget {
 			discovery.hidden = checked?.value !== "public";
 		};
 		syncVisibility();
-		visibility.addEventListener("change", syncVisibility);
-		this.destroyables.push({
-			destroy() {
-				visibility.removeEventListener("change", syncVisibility);
-			},
-		});
+		mount.disposables.listen(visibility, "change", syncVisibility);
 		return [status, visibility, discovery];
 	}
 

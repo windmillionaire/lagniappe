@@ -95,9 +95,9 @@ It owns the tools component, inline table editing, and mobile controls.
 
 `widgets/tables/` owns `IndexTable` and its sorting, editing, visibility, and
 mobile controls. Each has a focused module loaded through the existing widget
-registry names. `widgets/taskHistory.ts` and `widgets/filterResults.ts` own
-their feature-specific embedded tables; both reuse `EmbeddedTable` from
-`elements/base/baseTable.ts`, which also owns the shared `BaseTable`.
+registry names. `widgets/taskHistory.ts` owns task-history embedded tables,
+reusing `EmbeddedTable` from `elements/base/baseTable.ts`, which also owns the
+shared `BaseTable`.
 
 Large tables have two readiness stages. `TableVisibilityState` applies saved
 column visibility before first paint. Category page indexes render the initial

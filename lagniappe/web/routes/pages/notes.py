@@ -5,10 +5,11 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from flask.typing import ResponseReturnValue
     from lagniappe.core.entities import types as models
+    from lagniappe.core.entities.note import NoteCreation
     from lagniappe.web.auth import EntityContext
     from typing import Unpack
 
-from flask import request
+from flask import abort, request
 from flask_login import current_user
 
 from lagniappe.core import exceptions
@@ -49,13 +50,12 @@ def get_notes(
     return responses.page_notes(notes, page)
 
 
-@pages.route("<key>/notes", methods=["POST"])
-@permission(Resource.PAGE, Action.EDIT)
-def create_note(
-    key: str, **kwargs: Unpack[EntityContext[models.Page]]
+def create_scoped_note(
+    parent: models.User | models.Page,
+    *,
+    scope: str,
+    require_site_edit_for_everyone: bool = False,
 ) -> ResponseReturnValue:
-    page = kwargs["entity"]
-
     body = (request.form.get("body") or "").strip()
     photo = request.files.get("note-file")
     has_photo = bool(photo and getattr(photo, "filename", None))
@@ -65,19 +65,36 @@ def create_note(
     visibility = request.form.get("visibility") or "private"
     if visibility not in NOTE_VISIBILITIES:
         return responses.error("Choose who can see this note.")
+    if (
+        require_site_edit_for_everyone
+        and visibility == "everyone"
+        and not Resource.SITE.allowed(Action.EDIT)
+    ):
+        abort(403)
+
+    note_data: NoteCreation = {
+        "parent": parent,
+        "user": authenticated_user(),
+        "body": body,
+        "photo": photo if has_photo else None,
+        "visibility": visibility,
+        "scope": scope,
+    }
 
     try:
         note = Entities.NOTE.save_idempotent(
-            {
-                "parent": page,
-                "user": authenticated_user(),
-                "body": body,
-                "photo": photo if has_photo else None,
-                "visibility": visibility,
-                "scope": "page",
-            },
+            note_data,
             offline_id=request.form.get("offline-id"),
         )
     except exceptions.ValidationError as error:
         return responses.error(str(error))
-    return responses.new_note(note, surface="page")
+
+    return responses.new_note(note, surface=scope)
+
+
+@pages.route("<key>/notes", methods=["POST"])
+@permission(Resource.PAGE, Action.EDIT)
+def create_note(
+    key: str, **kwargs: Unpack[EntityContext[models.Page]]
+) -> ResponseReturnValue:
+    return create_scoped_note(kwargs["entity"], scope="page")

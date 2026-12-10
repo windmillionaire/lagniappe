@@ -61,7 +61,10 @@ AUTOMATION_DRAFT_SCHEMA: dict[str, object] = {
             "properties": {
                 "types": {
                     "type": "array",
-                    "items": {"type": "string", "enum": ["location", "voice", "text"]},
+                    "items": {
+                        "type": "string",
+                        "enum": ["location", "voice", "text", "image"],
+                    },
                 },
                 "text_placeholder": {"type": "string"},
                 "keep_voice_file": {"type": "boolean"},
@@ -96,7 +99,8 @@ def _capability_summary(user: User) -> str:
         "Supported runtime inputs (for manual Play runs only; scheduled runs must have inputs.types=[]):",
         "- location: high-accuracy browser GPS + Places Nearby lookup (great for 'where I am now').",
         "- voice: browser microphone recording uploaded as temporary evidence by default (set keep_voice_file=true only if user asks to attach the audio file).",
-        "- text: optional 1-line quick text input shown on Play (set text_placeholder to a helpful hint).",
+        "- text: optional 1-line text input shown on Play (set text_placeholder to a helpful hint).",
+        "- image: required single image upload on Play (supports choosing or taking a photo on mobile, or choosing, dropping, or pasting a screenshot on desktop). Use when the automation should inspect, identify, extract info from, attach, set as a Page Image, or embed a photo or screenshot.",
         "Supported workspace capabilities at runtime: reading Pages/Tasks/Projects/Categories/Forms/Files, checking the user's open/due-today/due-soon/overdue tasks across the workspace, and Google Search.",
         "Prompt style: write the saved `prompt` in plain, readable natural language describing the user's goal and relevant workspace Categories/Forms—never reference internal tool or function names.",
         (
@@ -177,7 +181,7 @@ def _normalize_draft(
     if trigger != "manual" and inputs["types"]:
         # Scheduled runs execute unattended without browser sensors.
         unsupported.append(
-            "Scheduled automations run unattended and cannot capture live browser inputs (location, voice, or quick text); cleared runtime inputs."
+            "Scheduled automations run unattended and cannot capture live browser inputs (location, voice, text, or image); cleared runtime inputs."
         )
         inputs = normalize_inputs(None)
 

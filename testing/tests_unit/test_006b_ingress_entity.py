@@ -1819,3 +1819,263 @@ def test_importer_allows_unmapped_or_blank_external_url_field(monkeypatch):
     assert invalid_url_plan.result["errors"] == [
         "Invalid URL value 'not-a-url' in column '(Trailer)'"
     ]
+
+
+@pytest.mark.unit
+def test_tsv_mimetype_detection_and_parsing_with_commas_in_cells():
+    from io import BytesIO
+    from lagniappe.core.tools.ai.constants import gemini_mimetype
+    from lagniappe.core.tools.files.utility import determine_mimetype
+
+    tsv_bytes = b"Name\tDescription\tNotes\nWidget A\tRed, blue, green\tLine 1, item 2\n"
+    detected = determine_mimetype(BytesIO(tsv_bytes), "export.tsv", "text/plain", "utf-8")
+    assert detected == "text/tab-separated-values"
+    assert gemini_mimetype(detected) == "text/plain"
+
+    tsv_entity = SimpleNamespace(
+        mimetype="text/tab-separated-values",
+        properties=SimpleNamespace(
+            text=SimpleNamespace(asset=tsv_bytes.decode("utf-8")),
+        ),
+    )
+    metadata, rows = ingress_service.IngressParser.parse_entity(tsv_entity)
+    assert metadata["delimiter"] == "\t"
+    assert metadata["row_count"] == 1
+    assert metadata["column_count"] == 3
+    labels = {col["label"]: col["id"] for col in metadata["columns"].values()}
+    assert rows[0][labels["Name"]] == "Widget A"
+    assert rows[0][labels["Description"]] == "Red, blue, green"
+
+    bad_entity = SimpleNamespace(
+        mimetype="text/plain",
+        properties=SimpleNamespace(text=SimpleNamespace(asset="hello")),
+    )
+    with pytest.raises(ValidationError, match="File must be a CSV or TSV file."):
+        ingress_service.IngressParser.parse_entity(bad_entity)
+
+
+@pytest.mark.unit
+def test_ingress_template_csv_headers_round_trip_through_mapping_guess_field():
+    import csv
+    import io
+    from lagniappe.core.tools.ingress import (
+        IngressMapping,
+        render_template_csv,
+        template_columns,
+        template_filename,
+    )
+
+    page_form = TestEntities.get(
+        "FORM",
+        {
+            "hash": "tpl_page_form",
+            "name": "Equipment Inspection",
+        },
+    )
+    page_form.form_type = "page"
+    page_form.schema = [
+        {"id": "input-code0001", "type": "input", "input": "text", "title": "Asset Code"},
+        {
+            "id": "select-tier001",
+            "type": "select",
+            "title": "Service Tier",
+            "options": [{"value": "gold", "label": "Gold"}],
+        },
+        {
+            "id": "table-parts001",
+            "type": "table",
+            "title": "Parts",
+            "columns": [
+                {"id": "row-part0001", "type": "input", "input": "text", "title": "Part"},
+                {"id": "row-qty00001", "type": "input", "input": "number", "title": "Qty"},
+            ],
+        },
+        {"id": "sig-sign00001", "type": "signature", "title": "Signature"},
+        {"id": "html-note0001", "type": "html", "title": "Static Note"},
+        {"id": "status-ok0001", "type": "status", "title": "Ready"},
+    ]
+    assert template_columns(page_form) == [
+        "Name",
+        "Description",
+        "Document",
+        "Asset Code",
+        "Service Tier",
+        "[Parts] Part",
+        "[Parts] Qty",
+    ]
+    assert template_columns(None, entity_type="page") == ["Name", "Description", "Document"]
+    assert template_filename("Equipment / Inspection!") == "equipment-inspection-import-template.csv"
+    assert template_filename("   ") == "import-template.csv"
+
+    # Verify generated headers parse cleanly and auto-match every field via guess_field.
+    header_csv = render_template_csv(page_form)
+    parsed_headers = next(csv.reader(io.StringIO(header_csv)))
+    assert parsed_headers == template_columns(page_form)
+    sample_csv = header_csv + "Chiller 1,Main unit,# Notes,CH-1,Gold,Belt,2\r\n"
+    parsed = process_csv(sample_csv)
+    ingress = SimpleNamespace(
+        form=page_form,
+        properties=SimpleNamespace(
+            process_csv=SimpleNamespace(columns=parsed["columns"]),
+            choose_type=SimpleNamespace(entity_type="page"),
+            assign_columns=SimpleNamespace(section={}),
+            verify_import=SimpleNamespace(section={}),
+        ),
+    )
+    mapping = IngressMapping(ingress)
+    guessed_ids = [
+        mapping.guess_field(col_id)["id"]
+        for col_id in parsed["columns"]
+    ]
+    assert guessed_ids == [
+        "name",
+        "description",
+        "document",
+        "input-code0001",
+        "select-tier001",
+        "row-part0001",
+        "row-qty00001",
+    ]
+
+    # Verify create_schema skips Document column on page imports so it binds to the Page Document.
+    inferred_schema, _sep = create_schema(parsed["columns"], parsed["rows"], form_type="page")
+    assert all(item["title"].lower() != "document" for item in inferred_schema)
+
+    task_form = TestEntities.get(
+        "FORM",
+        {
+            "hash": "tpl_task_form",
+            "name": "Quarterly Check",
+        },
+    )
+    task_form.form_type = "task"
+    task_form.schema = [
+        {"id": "input-meter001", "type": "input", "input": "number", "title": "Meter"},
+        {"id": "sig-sign00002", "type": "signature", "title": "Inspector Sig"},
+        {"id": "html-info0002", "type": "html", "title": "Info"},
+        {"id": "status-st0002", "type": "status", "title": "Status"},
+    ]
+    assert template_columns(task_form) == [
+        "Name",
+        "Task Name",
+        "Due Date",
+        "Completed On",
+        "Meter",
+    ]
+    task_csv = render_template_csv(task_form) + "Chiller 1,Q1 Check,2026-04-01,2026-04-02,412\r\n"
+    task_parsed = process_csv(task_csv)
+    task_ingress = SimpleNamespace(
+        form=task_form,
+        properties=SimpleNamespace(
+            process_csv=SimpleNamespace(columns=task_parsed["columns"]),
+            choose_type=SimpleNamespace(entity_type="task"),
+            assign_columns=SimpleNamespace(section={}),
+            verify_import=SimpleNamespace(section={}),
+        ),
+    )
+    task_mapping = IngressMapping(task_ingress)
+    assert [
+        task_mapping.guess_field(col_id)["id"] for col_id in task_parsed["columns"]
+    ] == ["name", "task_name", "due_date", "completed_on", "input-meter001"]
+
+
+@pytest.mark.unit
+def test_page_import_seeds_sanitized_collaborative_document_from_mapped_column(monkeypatch):
+    form = TestEntities.get(
+        "FORM",
+        {
+            "hash": "doc_import_form",
+            "name": "Notes Form",
+        },
+    )
+    form.form_type = "page"
+    form.schema = [
+        {"id": "input-tag0001", "type": "input", "input": "text", "title": "Tag"},
+    ]
+    category = TestEntities.get("CATEGORY", {"hash": "doc_cat", "name": "Knowledge"})
+    saved_docs: list[tuple[str, str]] = []
+    created_pages = []
+
+    def create_page(data):
+        page = TestEntities.get(
+            "PAGE", {"hash": f"doc_page_{len(created_pages)}", "name": "Original"}
+        )
+        page.form = data["form"]
+        page.model = data["model"]
+        monkeypatch.setattr(
+            page.properties.document,
+            "save",
+            lambda *, html=None, ydoc=None, _p=page, **_kw: saved_docs.append((_p.hash, str(html or ""))),
+        )
+        created_pages.append(page)
+        return page
+
+    monkeypatch.setattr(
+        ingress_service.IngressMutationPlanner,
+        "Entities",
+        SimpleNamespace(PAGE=SimpleNamespace(create=create_page)),
+    )
+
+    column_map = {
+        "col_name": {"id": "name", "label": "Page Name", "kind": "page", "icon": "text"},
+        "col_doc_1": {"id": "document", "label": "Body", "kind": "page", "icon": "document"},
+        "col_doc_2": {"id": "document", "label": "Extra", "kind": "page", "icon": "document"},
+        "col_tag": {"id": "input-tag0001", "label": "Tag", "kind": "form", "icon": "text"},
+    }
+    field_map = {
+        "name": ["col_name"],
+        "document": ["col_doc_1", "col_doc_2"],
+        "input-tag0001": ["col_tag"],
+    }
+    ingress = SimpleNamespace(
+        form=form,
+        parent=category,
+        properties=SimpleNamespace(
+            process_csv=SimpleNamespace(
+                columns={
+                    "col_name": {"label": "Name"},
+                    "col_doc_1": {"label": "Body"},
+                    "col_doc_2": {"label": "Extra"},
+                    "col_tag": {"label": "Tag"},
+                }
+            ),
+            choose_type=SimpleNamespace(entity_type="page"),
+            choose_form=SimpleNamespace(separator=","),
+            assign_columns=SimpleNamespace(field_map=field_map, column_map=column_map),
+            verify_import=SimpleNamespace(
+                field_map=field_map,
+                column_map=column_map,
+                fuzzy_page=False,
+                fuzzy_match=lambda _field_id: False,
+            ),
+        ),
+    )
+
+    plan = ingress_service.IngressMutationPlanner(ingress, row_index=0).plan(
+        {
+            "col_name": "Runbook A",
+            "col_doc_1": "## Overview\n\n> [!TIP]\n> Check valves.\n\n<script>alert(1)</script>",
+            "col_doc_2": "- Step 1\n- Step 2",
+            "col_tag": "ops",
+        }
+    )
+    assert not plan.result.get("errors")
+    assert len(saved_docs) == 1
+    page_hash, saved_html = saved_docs[0]
+    assert page_hash == "doc_page_0"
+    assert "<h2>Overview</h2>" in saved_html
+    assert 'data-callout="tip"' in saved_html
+    assert "<li>Step 1</li>" in saved_html
+    assert "<script>" not in saved_html and "alert(1)" not in saved_html
+
+    # Script-only or blank document cells must not persist an empty document asset.
+    blank_plan = ingress_service.IngressMutationPlanner(ingress, row_index=1).plan(
+        {
+            "col_name": "Runbook B",
+            "col_doc_1": "<script>alert(2)</script>",
+            "col_doc_2": "   ",
+            "col_tag": "ops",
+        }
+    )
+    assert not blank_plan.result.get("errors")
+    assert len(saved_docs) == 1

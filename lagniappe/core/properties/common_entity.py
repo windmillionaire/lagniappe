@@ -93,21 +93,15 @@ class Name(CacheMixin, ColumnMixin, DetailsMixin, AIMixin, FilterMixin, DBProper
         return f"{self.entity.entity_kind}_name"
 
     # Filter Attributes
+    _inherit_filter_kind = True
     _field_type = FieldType.STRING
     _field_options = FilterOptions.STRING.value
     _filter_key = "name"
 
     @property
     def filter_label(self) -> str:
-        return f"{self.filter_kind.capitalize()} Name"
-
-    @property
-    def filter_kind(self) -> str:
-        return self._filter_kind or self.kind
-
-    @filter_kind.setter
-    def filter_kind(self, value: str) -> None:
-        self._filter_kind = value
+        kind = self.filter_kind or self.kind
+        return f"{kind.capitalize()} Name"
 
     # Column Attributes
     @property
@@ -193,6 +187,7 @@ class Description(CacheMixin, ColumnMixin, AIMixin, FilterMixin, DBProperty[str]
     _editable = False
 
     # Filter Attributes
+    _inherit_filter_kind = True
     _field_type = FieldType.STRING
     _field_options = FilterOptions.STRING.value
     _filter_key = "description"
@@ -200,14 +195,6 @@ class Description(CacheMixin, ColumnMixin, AIMixin, FilterMixin, DBProperty[str]
     @property
     def sort_value(self) -> bool:
         return bool(self.value)
-
-    @property
-    def filter_kind(self) -> str:
-        return self._filter_kind or self.kind
-
-    @filter_kind.setter
-    def filter_kind(self, value: str) -> None:
-        self._filter_kind = value
 
     @property
     def filter_value(self) -> str | None:
@@ -284,21 +271,12 @@ class Modified(DateMixin, ColumnMixin, FilterMixin, DBProperty[datetime]):
     _selected = False
     _editable = False
 
+    # Filter Attributes
+    _inherit_filter_kind = True
+
     @property
     def filter_label(self) -> str:
         return "Last Modified"
-
-    @property
-    def filter_kind(self) -> str:
-        return self._filter_kind or self.kind
-
-    @filter_kind.setter
-    def filter_kind(self, value: str) -> None:
-        self._filter_kind = value
-
-    @property
-    def details_value(self) -> str:
-        return cast(datetime, self.value).isoformat()
 
 
 class Kind(DetailsMixin, CacheMixin, DBProperty[str]):
@@ -554,6 +532,7 @@ class IsPublic(FilterMixin, DBProperty[bool, "Entity", bool]):
                 _ = public_id.value
 
     # Filter Attributes
+    _inherit_filter_kind = True
     _field_type = FieldType.BOOLEAN
     _field_options = FilterOptions.PUBLIC.value
 
@@ -568,14 +547,6 @@ class IsPublic(FilterMixin, DBProperty[bool, "Entity", bool]):
     @property
     def filter_label(self) -> str:
         return "Is Public"
-
-    @property
-    def filter_kind(self) -> str:
-        return self._filter_kind or self.kind
-
-    @filter_kind.setter
-    def filter_kind(self, value: str) -> None:
-        self._filter_kind = value
 
 
 class AiGenerated(DBProperty[bool]):
@@ -738,9 +709,7 @@ class RestrictedTo(DBProperty[dict[str, list[str]], RestrictionOwner]):
         else:
             self.entity.db.pop(self.id, None)
         self.unset()
-        self.entity._details = None
-        self.entity._reference_details = None
-        self.entity._to_cache = None
+        self.entity.invalidate_projections()
 
     @property
     def stored(self) -> list[str]:

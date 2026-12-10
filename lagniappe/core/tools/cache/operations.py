@@ -26,12 +26,6 @@ OPERATION_SCHEMA_VERSION = "1"
 MAX_TRANSACTION_ATTEMPTS = 8
 
 
-def _decode(value):
-    if isinstance(value, bytes):
-        return value.decode("utf-8")
-    return str(value) if value is not None else None
-
-
 def _operation_id(operation: object) -> str | None:
     if isinstance(operation, str):
         return operation

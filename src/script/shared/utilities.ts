@@ -1,17 +1,18 @@
 import { withTransition } from "./transitions.ts";
 
-export const simpleHash = (str: string) => {
-	let hash = 0;
-	for (let i = 0; i < str.length; i++) {
-		const char = str.charCodeAt(i);
-		hash = (hash << 5) - hash + char;
-	}
-	return (hash >>> 0).toString(36).padStart(7, "0");
-};
-
 export const generateElementId = (type: string) => {
 	return `${type}-${crypto.randomUUID().split("-")[0]}`;
 };
+
+export function newOperationId(): string {
+	if (
+		typeof crypto !== "undefined" &&
+		typeof crypto.randomUUID === "function"
+	) {
+		return crypto.randomUUID().replace(/-/g, "");
+	}
+	return `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
+}
 
 export interface ParsedTargetSpec {
 	componentId: string;

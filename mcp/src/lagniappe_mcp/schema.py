@@ -74,6 +74,12 @@ _REGEX_OR_UNBOUNDED_SCHEMA_KEYWORDS = frozenset(
         "unevaluatedProperties",
     }
 )
+_DYNAMIC_OR_RECURSIVE_REF_KEYWORDS = frozenset(
+    {
+        "$dynamicRef",
+        "$recursiveRef",
+    }
+)
 _SCHEMA_APPLICATORS = ("allOf", "anyOf", "oneOf")
 _SINGLE_SCHEMA_APPLICATORS = ("not", "if", "then", "else")
 
@@ -185,6 +191,11 @@ def _reject_unsafe_schema_subset(schema: dict[str, object]) -> None:
                 "invalid_schema", "Upstream schema keywords must be strings."
             )
         keywords = set(node)
+        if keywords.intersection(_DYNAMIC_OR_RECURSIVE_REF_KEYWORDS):
+            raise SchemaError(
+                "unsupported_schema",
+                "Dynamic or recursive schema references are not supported.",
+            )
         if keywords.intersection(_REGEX_OR_UNBOUNDED_SCHEMA_KEYWORDS):
             raise SchemaError(
                 "unsupported_schema",
@@ -519,11 +530,6 @@ def validate_schema_document(
     for node in _walk(schema):
         if not isinstance(node, dict):
             continue
-        if "$dynamicRef" in node or "$recursiveRef" in node:
-            raise SchemaError(
-                "unsupported_schema",
-                "Dynamic or recursive schema references are not supported.",
-            )
         if "$ref" in node:
             reference = node["$ref"]
             if not isinstance(reference, str) or not reference.startswith("#"):

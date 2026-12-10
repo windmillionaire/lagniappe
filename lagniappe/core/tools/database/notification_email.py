@@ -17,6 +17,7 @@ from ..email.notifications.errors import NotificationEmailError
 from .core import DATA, KINDS
 from .filter import Filter, Query
 from .get import datastore_key, urlsafe_key
+from .transactions import retry_aborted
 from .utility import create_named_key
 
 if TYPE_CHECKING:
@@ -77,6 +78,7 @@ def new_delivery(
     return row
 
 
+@retry_aborted
 def put_if_absent(row: DatastoreEntity) -> tuple[DatastoreEntity, bool]:
     with DATA.datastore.transaction() as transaction:
         existing = DATA.datastore.get(row.key, transaction=transaction)
@@ -104,6 +106,7 @@ def digest_batch(
     return put_if_absent(row)[0]
 
 
+@retry_aborted
 def upsert_message_candidate(
     key: Key,
     recipient: User,
@@ -146,6 +149,7 @@ def upsert_message_candidate(
     return row, schedule
 
 
+@retry_aborted
 def mark_message_scheduled(
     row: DatastoreEntity, sequence: int, task_name: str | None, now: datetime
 ) -> bool:
@@ -168,6 +172,7 @@ def get_delivery(identifier: Identifier) -> DatastoreEntity | None:
     return DATA.datastore.get(key) if key else None
 
 
+@retry_aborted
 def claim_delivery(
     row: DatastoreEntity, now: datetime, *, lease_seconds: int
 ) -> tuple[DatastoreEntity, str] | None:
@@ -195,6 +200,7 @@ def claim_delivery(
     return current, token
 
 
+@retry_aborted
 def finish_delivery(
     row: DatastoreEntity,
     token: str,
@@ -217,6 +223,7 @@ def finish_delivery(
     return True
 
 
+@retry_aborted
 def release_delivery(row: DatastoreEntity, token: str, now: datetime) -> bool:
     with DATA.datastore.transaction() as transaction:
         current = DATA.datastore.get(row.key, transaction=transaction)

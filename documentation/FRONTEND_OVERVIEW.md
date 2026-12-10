@@ -104,7 +104,7 @@ Modules:
 | `user.ts` | `updateUserData()` performs the retryable startup timezone update without browser geolocation. `updateUserLocation()` is started by `LocationBox`, requests geolocation on demand, and serializes its session write after the timezone update so client-side session-cookie responses cannot overwrite one another. |
 | `transitions.ts` | `withTransition()` and its shared queue: batches same-turn DOM commits, joins nested calls, and resolves after the update without waiting for the animation. |
 | `storage.ts` | Best-effort `localStore` and `sessionStore` adapters; `clearRecentSearchResults()` synchronously removes `recent-` keys from local storage and propagates storage errors. |
-| `utilities.ts` | `debounce()`, `showBriefly()` (transient feedback using the shared transition scheduler), `waitForAttribute()` (MutationObserver-based attribute wait), `simpleHash()`, `generateElementId()`, `areEqual()` (deep JSON comparison), `base64ToUint8Array()`, `uint8ArrayToBase64()`. |
+| `utilities.ts` | `debounce()`, `showBriefly()` (transient feedback using the shared transition scheduler), `waitForAttribute()` (MutationObserver-based attribute wait), `generateElementId()`, `areEqual()` (deep JSON comparison), `base64ToUint8Array()`, `uint8ArrayToBase64()`. |
 
 ## Forms (`forms/`)
 

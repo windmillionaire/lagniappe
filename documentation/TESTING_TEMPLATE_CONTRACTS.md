@@ -29,8 +29,8 @@ certain coverage.
 Tag the test with the template macro that owns its stable DOM contract:
 
 ```python
-# @template projects/info.html::info_form
-def test_project_info_update(...):
+# @template pages/info.html::info_form
+def test_page_info_update(...):
     ...
 ```
 

@@ -1,74 +1,13 @@
 import { InputElement } from "../elements/input.ts";
 import { sections } from "../elements/sections.ts";
 import { TextareaElement } from "../elements/textarea.ts";
-import { FormWidget, type FormWidgetSettings } from "./base/formWidget.ts";
+import {
+	FormWidget,
+	type FormWidgetSettings,
+	type MountedFormState,
+} from "./base/formWidget.ts";
 
-class ProjectForm extends FormWidget {
-	get nameElement() {
-		return new InputElement(
-			{
-				kind: "project",
-				readonly: this.readonly,
-			},
-			{
-				id: "name",
-				label: "Project Name",
-				input: "text",
-				placeholder: "name this project...",
-			},
-			this.target.dataset.name || "",
-		).elt;
-	}
-
-	get descriptionElement() {
-		return new TextareaElement(
-			{
-				kind: "project",
-				readonly: this.readonly,
-			},
-			{
-				id: "description",
-				label: "Project Description",
-				input: "textarea",
-				placeholder: "describe this project...",
-			},
-			this.target.dataset.description || "",
-		).elt;
-	}
-}
-
-export class ProjectInfo extends ProjectForm {
-	constructor(attributes: FormWidgetSettings) {
-		super(attributes);
-		this.messages = {
-			submit: "Update Project",
-			submitting: "Updating Project",
-			submitted: "Project Updated",
-		};
-	}
-
-	get html() {
-		return [this.nameElement, this.descriptionElement];
-	}
-
-	extractRemoteFields(target: HTMLElement): Record<string, string[]> {
-		return {
-			name: [target.dataset.name || ""],
-			description: [target.dataset.description || ""],
-		};
-	}
-
-	onAfterMountCommit() {
-		this.setEntityMetadata();
-	}
-
-	postreconcile() {
-		super.postreconcile();
-		this.setEntityMetadata();
-	}
-}
-
-export class CreateProject extends ProjectForm {
+export class CreateProject extends FormWidget {
 	constructor(attributes: FormWidgetSettings) {
 		super(attributes);
 		this.messages = {
@@ -80,13 +19,45 @@ export class CreateProject extends ProjectForm {
 		this.target.dataset.role = "generate";
 	}
 
-	get html() {
-		const name = this.nameElement;
-		const description = this.descriptionElement;
+	_buildNameElement(mount: MountedFormState) {
+		return new InputElement(
+			{
+				kind: "project",
+				readonly: this._isMountReadonly(mount),
+			},
+			{
+				id: "name",
+				label: "Project Name",
+				input: "text",
+				placeholder: "name this project...",
+			},
+			mount.target.dataset.name || "",
+		).elt;
+	}
+
+	_buildDescriptionElement(mount: MountedFormState) {
+		return new TextareaElement(
+			{
+				kind: "project",
+				readonly: this._isMountReadonly(mount),
+			},
+			{
+				id: "description",
+				label: "Project Description",
+				input: "textarea",
+				placeholder: "describe this project...",
+			},
+			mount.target.dataset.description || "",
+		).elt;
+	}
+
+	buildHtml(mount: MountedFormState = this._ensureMount()) {
+		const name = this._buildNameElement(mount);
+		const description = this._buildDescriptionElement(mount);
 		if (name) name.dataset.role = "manual";
 		if (description) description.dataset.role = "manual";
 
-		return [sections.generateEntityForm(this), name, description];
+		return [sections.generateEntityForm(this, mount), name, description];
 	}
 
 	postreconcile() {

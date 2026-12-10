@@ -59,7 +59,6 @@ from .form import Form
 from .group import Group
 from .home import HomePage
 from .model_task import ModelTask
-from .note import Note
 from .page import Page
 from .project import Project
 from .report import Report
@@ -82,7 +81,6 @@ __all__ = [
     "Category",
     "Form",
     "Task",
-    "Note",
     "ModelTask",
     "Page",
     "File",

@@ -2,11 +2,10 @@ import { type Editor, Extension } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { directUpload } from "../../../shared/directUpload.ts";
+import { resizeImageFile } from "../../../shared/imageResize.ts";
 import { request } from "../../../shared/request.ts";
-import type { Toolbar } from "../toolbar.ts";
+import type { EditorUIContext } from "./ui.ts";
 
-const MAX_IMAGE_WIDTH = 1280;
-const MAX_IMAGE_HEIGHT = 720;
 const MAX_IMAGE_UPLOAD_BYTES = 100 * 1024 * 1024;
 const MAX_DATA_URL_CHARS = 25 * 1024 * 1024;
 const DIRECT_UPLOAD_FALLBACK_LIMIT = 30 * 1024 * 1024;
@@ -275,85 +274,8 @@ export const extractPastedImageFiles = (
 		(candidate) => candidate.file,
 	);
 
-export const extractDroppedImageFiles = (
-	dataTransfer: DataTransfer | null | undefined,
-): File[] =>
-	extractImageTransfer(dataTransfer, { allowRawFiles: true }).candidates.map(
-		(candidate) => candidate.file,
-	);
-
-const resizeImageIfNeeded = async (file: File): Promise<File> => {
-	const normalized = ensureImageFilename(file);
-	// Preserve animated GIFs and vector SVGs without rasterizing them.
-	if (normalized.type === "image/gif" || normalized.type === "image/svg+xml") {
-		return normalized;
-	}
-	if (
-		typeof Image === "undefined" ||
-		typeof URL === "undefined" ||
-		typeof URL.createObjectURL !== "function"
-	) {
-		return normalized;
-	}
-
-	return new Promise<File>((resolve) => {
-		const img = new Image();
-		const objectUrl = URL.createObjectURL(normalized);
-		const finish = (result: File) => {
-			URL.revokeObjectURL?.(objectUrl);
-			resolve(result);
-		};
-
-		img.onload = () => {
-			const scale = Math.min(
-				MAX_IMAGE_WIDTH / (img.width || MAX_IMAGE_WIDTH),
-				MAX_IMAGE_HEIGHT / (img.height || MAX_IMAGE_HEIGHT),
-				1,
-			);
-			if (scale >= 1) {
-				finish(normalized);
-				return;
-			}
-			const canvas = document.createElement("canvas");
-			const ctx = canvas.getContext?.("2d");
-			if (!ctx) {
-				finish(normalized);
-				return;
-			}
-			const width = Math.max(1, Math.round(img.width * scale));
-			const height = Math.max(1, Math.round(img.height * scale));
-			canvas.width = width;
-			canvas.height = height;
-			if (normalized.type === "image/jpeg" || normalized.type === "image/jpg") {
-				ctx.fillStyle = "#FFFFFF";
-				ctx.fillRect(0, 0, width, height);
-			}
-			ctx.drawImage(img, 0, 0, width, height);
-			canvas.toBlob(
-				(blob) => {
-					if (!blob) {
-						finish(normalized);
-						return;
-					}
-					finish(
-						new File([blob], normalized.name, {
-							type: normalized.type || "image/png",
-							lastModified: Date.now(),
-						}),
-					);
-				},
-				normalized.type || "image/png",
-				0.92,
-			);
-		};
-
-		img.onerror = () => {
-			finish(normalized);
-		};
-
-		img.src = objectUrl;
-	});
-};
+const resizeImageIfNeeded = async (file: File): Promise<File> =>
+	resizeImageFile(ensureImageFilename(file), { fallbackOnError: true });
 
 const createPlaceholderWidget = (
 	id: string,
@@ -498,19 +420,20 @@ const findPlaceholderPos = (editor: Editor, id: string): number | null => {
 let uploadSequence = 0;
 
 export class ImageUploadController {
-	declare toolbar: Toolbar;
+	declare toolbar: EditorUIContext;
 	declare editor: Editor;
 	declare _destroyed: boolean;
 	declare _dragDepth: number;
 	declare _previewUrls: Set<string>;
 	declare _notice: HTMLDivElement | null;
 	declare _noticeTimer: ReturnType<typeof setTimeout> | null;
+	declare _surface: HTMLElement | null;
 	declare _onDragEnter: (event: DragEvent) => void;
 	declare _onDragOver: (event: DragEvent) => void;
 	declare _onDragLeave: (event: DragEvent) => void;
 	declare _onSurfaceDrop: (event: DragEvent) => void;
 
-	constructor(toolbar: Toolbar) {
+	constructor(toolbar: EditorUIContext) {
 		this.toolbar = toolbar;
 		this.editor = toolbar.editor;
 		this._destroyed = false;
@@ -518,6 +441,7 @@ export class ImageUploadController {
 		this._previewUrls = new Set();
 		this._notice = null;
 		this._noticeTimer = null;
+		this._surface = null;
 
 		this._onDragEnter = this._handleDragEnter.bind(this);
 		this._onDragOver = this._handleDragOver.bind(this);
@@ -544,6 +468,7 @@ export class ImageUploadController {
 				this._handleDrop(event, moved);
 		}
 		const surface = this._dropSurface();
+		this._surface = surface;
 		surface?.addEventListener("dragenter", this._onDragEnter);
 		surface?.addEventListener("dragover", this._onDragOver);
 		surface?.addEventListener("dragleave", this._onDragLeave);
@@ -568,7 +493,10 @@ export class ImageUploadController {
 	}
 
 	_setDropActive(active: boolean) {
-		const container = this.toolbar.document.container || this.editor.view?.dom;
+		const container =
+			this._surface ||
+			this.toolbar.document.container ||
+			(this.editor.isDestroyed ? null : this.editor.view?.dom);
 		if (!container) return;
 		if (active) {
 			container.dataset.imageDrop = "true";
@@ -891,7 +819,8 @@ export class ImageUploadController {
 			storage.handlePaste = null;
 			storage.handleDrop = null;
 		}
-		const surface = this._dropSurface();
+		const surface = this._surface;
+		this._surface = null;
 		surface?.removeEventListener("dragenter", this._onDragEnter);
 		surface?.removeEventListener("dragover", this._onDragOver);
 		surface?.removeEventListener("dragleave", this._onDragLeave);

@@ -11,11 +11,14 @@ import type {
 	PersistedSyncRecord,
 	SyncMention,
 } from "../../types/sync.d.ts";
+import { Widget } from "../../widgets/base/widget.ts";
 import type { EditorDocumentAttributes, EditorView } from "./config.ts";
 import { collaborativeEditor } from "./editor.ts";
 import { MentionSuggestions } from "./extensions/index.ts";
+import { createFrameCoalesced, type FrameCoalesced } from "./extensions/ui.ts";
 import { DocumentReadCache } from "./readCache.ts";
 import { Toolbar } from "./toolbar.ts";
+import { UserManager } from "./users.ts";
 import { DocumentVersions } from "./versions.ts";
 
 export interface CollaborativeDocumentAttributes
@@ -32,23 +35,21 @@ export function hasDocumentSyncId(
 
 export const IDLE_SAVE_DELAY_MS = 2000;
 
-export class CollaborativeDocument {
+export class CollaborativeDocument extends Widget<
+	EditorDocumentAttributes["component"],
+	EditorView | null | undefined
+> {
 	declare ydoc: Y.Doc;
 	declare versions: DocumentVersions;
 	declare readCache: DocumentReadCache;
 	declare initialized: boolean;
 	declare _applyingRemote: boolean;
-	declare _destroyed: boolean;
 	declare _dirty: boolean;
 	declare target: HTMLElement;
 	declare key: string;
-	declare component: EditorDocumentAttributes["component"];
-	declare view: EditorView | null | undefined;
 	declare kind: EditorDocumentAttributes["kind"];
 	declare endpoints: EditorDocumentAttributes["endpoints"];
 	declare headless?: boolean;
-	declare readonly?: boolean;
-	declare visible?: boolean;
 	declare updateQueue: Uint8Array[];
 	declare pendingMentions: Map<string, SyncMention>;
 	declare syncId: string | null;
@@ -63,16 +64,17 @@ export class CollaborativeDocument {
 	declare container: HTMLDivElement;
 	declare editor: Editor;
 	declare toolbar?: Toolbar;
+	declare userManager?: UserManager;
 	declare loadingStatus?: HTMLDivElement;
 	declare wordCount?: HTMLDivElement;
-	declare _wordCountFrame?: number | null;
+	declare _wordCountScheduler?: FrameCoalesced;
 	declare _loadingTimer?: ReturnType<typeof setTimeout>;
 	declare _idleSaveTimer?: ReturnType<typeof setTimeout>;
 	declare _saveState: DocumentSaveState;
 	declare mentionSuggestions?: MentionSuggestions;
 
 	constructor(attributes: CollaborativeDocumentAttributes) {
-		Object.assign(this, attributes);
+		super(attributes as unknown as Record<string, unknown>);
 		this.ydoc = new Y.Doc();
 		this.versions = new DocumentVersions(this);
 		this.updateQueue = [];
@@ -85,7 +87,6 @@ export class CollaborativeDocument {
 		this.initialized = false;
 
 		this._applyingRemote = false;
-		this._destroyed = false;
 		this._dirty = false;
 		this._saveState = "idle";
 
@@ -94,6 +95,9 @@ export class CollaborativeDocument {
 		this.remote = null;
 		this.snapshot = null;
 		this.initialStateReady = Promise.resolve(null);
+		this._wordCountScheduler = createFrameCoalesced(() => {
+			this._updateWordCount();
+		});
 	}
 
 	init() {
@@ -204,17 +208,8 @@ export class CollaborativeDocument {
 	}
 
 	_scheduleWordCount() {
-		if (this._destroyed || !this.wordCount || this._wordCountFrame != null) {
-			return;
-		}
-		if (typeof requestAnimationFrame !== "function") {
-			this._updateWordCount();
-			return;
-		}
-		this._wordCountFrame = requestAnimationFrame(() => {
-			this._wordCountFrame = null;
-			this._updateWordCount();
-		});
+		if (this._destroyed || !this.wordCount) return;
+		this._wordCountScheduler?.();
 	}
 
 	_updateWordCount() {
@@ -246,6 +241,7 @@ export class CollaborativeDocument {
 			this.ydoc,
 			!this.readonly,
 		);
+		this.userManager = new UserManager(this.editor);
 		const mentionDocument = this.component?.key || this.key;
 		if (
 			!this.readonly &&
@@ -469,14 +465,14 @@ export class CollaborativeDocument {
 			}
 		}
 		if (
-			this.toolbar &&
+			this.userManager &&
 			this.remote &&
 			"users" in this.remote &&
 			this.remote.users
 		) {
 			const userHash = this.remote.user?.hash;
 			const others = this.remote.users.filter((u) => u.hash !== userHash);
-			this.toolbar.userManager?.setUsers(others);
+			this.userManager.setUsers(others);
 		}
 
 		if (!this.remote) {
@@ -492,7 +488,7 @@ export class CollaborativeDocument {
 		}
 
 		if (this.remote.mode === "snapshot" && this.remote.ydoc) {
-			this.toolbar?.userManager?.remoteUpdate(
+			this.userManager?.remoteUpdate(
 				"user_hash" in this.remote ? this.remote.user_hash : undefined,
 				"user_hash" in this.remote && this.remote.user_hash
 					? this.remote.authors?.[this.remote.user_hash]
@@ -505,7 +501,7 @@ export class CollaborativeDocument {
 					"remote",
 				);
 			} finally {
-				this.toolbar?.userManager?.clearRemoteUpdate();
+				this.userManager?.clearRemoteUpdate();
 			}
 			this.snapshot = this.remote.ydoc;
 			this.fingerprint = this.remote.fingerprint;
@@ -539,7 +535,7 @@ export class CollaborativeDocument {
 				"user_hash" in update && typeof update.user_hash === "string"
 					? update.user_hash
 					: undefined;
-			this.toolbar?.userManager?.remoteUpdate(
+			this.userManager?.remoteUpdate(
 				userHash,
 				"authors" in this.remote && userHash
 					? this.remote.authors?.[userHash]
@@ -548,7 +544,7 @@ export class CollaborativeDocument {
 			try {
 				Y.applyUpdate(this.ydoc, base64ToUint8Array(update.update), "remote");
 			} finally {
-				this.toolbar?.userManager?.clearRemoteUpdate();
+				this.userManager?.clearRemoteUpdate();
 			}
 		}
 		if (this.remote.fingerprint) this.fingerprint = this.remote.fingerprint;
@@ -565,21 +561,17 @@ export class CollaborativeDocument {
 	}
 
 	destroy() {
-		this._destroyed = true;
+		if (this._destroyed) return;
+		super.destroy();
 		this._initialStateSettled?.resolve();
 		this.versions?.destroy();
 		clearTimeout(this._loadingTimer);
 		clearTimeout(this._idleSaveTimer);
-		if (
-			this._wordCountFrame != null &&
-			typeof cancelAnimationFrame === "function"
-		) {
-			cancelAnimationFrame(this._wordCountFrame);
-			this._wordCountFrame = null;
-		}
+		this._wordCountScheduler?.cancel();
 		this.loadingStatus?.remove();
 		this.wordCount?.remove();
 		this.mentionSuggestions?.destroy();
+		this.userManager?.destroy();
 		this.editor?.destroy();
 		this.toolbar?.destroy();
 		this.ydoc?.destroy();

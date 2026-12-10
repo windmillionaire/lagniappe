@@ -261,12 +261,13 @@ def test_public_artifact_serving_sandbox_headers_and_no_owner_leakage(
     http_client,
 ):
     html = b"<style>h1{color:teal}</style><h1>Artifact</h1><script>void 0</script>"
-    page, _task, file, _asset = _wire_page_and_file(
+    page, _task, file, asset = _wire_page_and_file(
         monkeypatch,
         mimetype=ARTIFACT_MIMETYPE,
         filename="sandbox.html",
         content=html,
     )
+    asset.fingerprint = "11112222333344445555666677778888"
     file.db["public"] = True
     file.db["public_id"] = "art123"
     file.db["active"] = True
@@ -282,7 +283,7 @@ def test_public_artifact_serving_sandbox_headers_and_no_owner_leakage(
     view = http_client.get("/files/public/art123")
     assert view.status_code == 200
     body = view.get_data(as_text=True)
-    assert 'src="/files/public/art123/content"' in body
+    assert 'src="/files/public/art123/content?v=111122223333"' in body
     assert "max-w-7xl" in body
     assert 'sandbox="allow-scripts allow-forms allow-downloads"' in body
     assert 'referrerpolicy="no-referrer"' in body
@@ -295,6 +296,8 @@ def test_public_artifact_serving_sandbox_headers_and_no_owner_leakage(
     assert content_resp.status_code == 200
     assert content_resp.data == html
     assert content_resp.content_type == "text/html; charset=utf-8"
+    etag_v1 = content_resp.headers["ETag"]
+    assert etag_v1 == '"11112222333344445555666677778888"'
     policy = content_resp.headers["Content-Security-Policy"].split("; ")
     assert "sandbox allow-scripts allow-forms allow-downloads" in policy
     assert "default-src 'none'" in policy
@@ -302,6 +305,30 @@ def test_public_artifact_serving_sandbox_headers_and_no_owner_leakage(
     assert "frame-ancestors 'self'" in policy
     assert content_resp.headers["Referrer-Policy"] == "no-referrer"
     assert content_resp.headers["Cache-Control"] == "no-store"
+
+    not_modified = http_client.get(
+        "/files/public/art123/content",
+        headers={"If-None-Match": etag_v1},
+    )
+    assert not_modified.status_code == 304
+    assert not_modified.headers["ETag"] == etag_v1
+
+    # Updating the artifact content fingerprint updates both ?v= and ETag.
+    html_v2 = b"<style>h1{color:coral}</style><h1>Artifact v2</h1><script>void 0</script>"
+    asset.fingerprint = "aaaabbbbccccddddeeeeffff00001111"
+    monkeypatch.setattr(asset, "get", lambda: html_v2)
+
+    view_v2 = http_client.get("/files/public/art123")
+    assert view_v2.status_code == 200
+    assert 'src="/files/public/art123/content?v=aaaabbbbcccc"' in view_v2.get_data(as_text=True)
+
+    content_v2 = http_client.get(
+        "/files/public/art123/content",
+        headers={"If-None-Match": etag_v1},
+    )
+    assert content_v2.status_code == 200
+    assert content_v2.data == html_v2
+    assert content_v2.headers["ETag"] == '"aaaabbbbccccddddeeeeffff00001111"'
 
     # Artifacts are view-only on public routes.
     assert http_client.get("/files/public/art123/download").status_code == 404
@@ -611,6 +638,97 @@ def test_ingress_stages_omit_importing_row_after_completion():
     assert "Import Complete" in completed_soup.get_text()
     assert completed_soup.select_one('[data-process="IMPORTING"]') is None
     assert len(completed_soup.select('.icon[data-icon="success"]')) == len(CONFIGURATION_STAGES) + 1
+
+
+def test_ingress_template_download_and_ai_import_card(
+    monkeypatch: pytest.MonkeyPatch,
+    authenticated_http_client,
+):
+    from bs4 import BeautifulSoup
+    from flask import render_template_string
+    from google.cloud.datastore import Entity, Key
+
+    from lagniappe.core.entities import Entities
+    from lagniappe.web import auth
+
+    TestEntities.initialize(Entities)
+    form = TestEntities.get(
+        "FORM",
+        {
+            "hash": "http_tpl_form",
+            "name": "Equipment Log",
+        },
+    )
+    form.form_type = "page"
+    form.schema = [
+        {"id": "input-code0001", "type": "input", "input": "text", "title": "Serial"},
+        {"id": "sig-sign00001", "type": "signature", "title": "Sign"},
+    ]
+    form_key = "form-key-1"
+    cat_key = "cat-key-1"
+    category = TestEntities.get("CATEGORY", {"hash": "http_tpl_cat", "name": "Tools"})
+    category.form = None
+    monkeypatch.setattr(form, "allowed", lambda *_a, **_kw: True)
+    monkeypatch.setattr(category, "allowed", lambda *_a, **_kw: True)
+
+    def _fetch_one(key, **_kw):
+        if key == form_key:
+            return form
+        if key == cat_key:
+            return category
+        return None
+
+    monkeypatch.setattr(Entities, "fetch_one", staticmethod(_fetch_one))
+
+    editor_record = Entity(key=Key("users", "editor", project="offline"))
+    editor_record.update(type="user", email="editor@example.invalid", name="Editor")
+    editor = Entities.USER(editor_record)
+    editor.permissions = {"forms": "VIEW"}
+
+    admin_record = Entity(key=Key("users", "admin", project="offline"))
+    admin_record.update(type="user", email="admin@example.invalid", name="Admin", admin=True)
+    admin = Entities.USER(admin_record)
+
+    active = {"user": editor}
+    monkeypatch.setattr(auth, "_load_request_context", lambda _key=None, **_kw: (active["user"], None))
+
+    editor_client = authenticated_http_client(editor)
+    assert (
+        editor_client.get(
+            f"/files/ingress/template?form={form_key}",
+            headers={"Accept": "application/json"},
+        ).status_code
+        == 403
+    )
+
+    active["user"] = admin
+    admin_client = authenticated_http_client(admin)
+
+    missing_param = admin_client.get(
+        "/files/ingress/template",
+        headers={"Accept": "application/json"},
+    )
+    assert missing_param.status_code in {400, 422}
+
+    form_resp = admin_client.get(f"/files/ingress/template?form={form_key}")
+    assert form_resp.status_code == 200
+    assert form_resp.headers["Content-Type"].startswith("text/csv")
+    assert 'filename="equipment-log-import-template.csv"' in form_resp.headers["Content-Disposition"]
+    assert form_resp.get_data(as_text=True) == "Name,Description,Document,Serial\r\n"
+
+    cat_resp = admin_client.get(f"/files/ingress/template?category={cat_key}")
+    assert cat_resp.status_code == 200
+    assert 'filename="tools-import-template.csv"' in cat_resp.headers["Content-Disposition"]
+    assert cat_resp.get_data(as_text=True) == "Name,Description,Document\r\n"
+
+    with flask_app.test_request_context("/admin"):
+        card_html = render_template_string(
+            "{% import 'home/ingress.html' as ingress %}{{ ingress.ai_import_card() }}"
+        )
+    soup = BeautifulSoup(card_html, "html.parser")
+    assert "Import from another tool with AI" in soup.get_text()
+    assert 'get_guidelines(task="import_migration")' in soup.get_text()
+    assert soup.select_one('[data-role="manual-command-copy"]') is not None
 
 
 def test_public_directory_defaults_badges_and_public_page_footer(
@@ -1446,7 +1564,9 @@ def test_public_file_preview_image_picker_upload_serving_and_fail_closed(
     monkeypatch.setattr(file_routes, "authenticated_user", lambda: actor)
     monkeypatch.setattr(file_routes, "abort_public_user_action", lambda: None)
     monkeypatch.setattr(web_auth, "_load_request_context", lambda *_a, **_k: (actor, file))
-    monkeypatch.setattr(file_routes.site_database, "key", lambda name: _make_key("site", 1))
+    from lagniappe.core.tools.database import site as site_database
+
+    monkeypatch.setattr(site_database, "key", lambda name: _make_key("site", 1))
     monkeypatch.setattr(Entities, "save", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         public_page_service,

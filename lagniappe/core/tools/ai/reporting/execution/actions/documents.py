@@ -5,9 +5,13 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from lagniappe.core.entities import types as models
     from lagniappe.core.tools.ai.reporting.contracts.actions import ReportAction
-    from lagniappe.core.tools.ai.reporting.execution.batch import WorkingEntities
+    from lagniappe.core.tools.ai.reporting.execution.batch import (
+        ExecutionBatch,
+        WorkingEntities,
+    )
     from lagniappe.core.tools.ai.reporting.execution.ledger import ActionRecord
     from typing import Literal
 
@@ -15,10 +19,15 @@ if TYPE_CHECKING:
 from datetime import datetime, UTC
 from html import escape
 
-
 from lagniappe.core import exceptions
 from lagniappe.core.definitions import MutationIntent
 from lagniappe.core.entities import Entities
+from lagniappe.core.tools.ai.page_document import (
+    DOC_IMAGE_PREFIX,
+    owned_document_image_sources,
+    owned_document_images,
+)
+from lagniappe.core.tools.ai.references import render_ai_markdown
 from lagniappe.core.tools.cache.documents import document_write_lock
 from lagniappe.core.tools.document_crdt import (
     append_fragment,
@@ -31,6 +40,8 @@ from lagniappe.core.tools.document_updates import (
     fresh_document,
 )
 
+from ...document_images import extract_document_markdown_image_refs
+from ...page_images import verified_image_upload
 from .common import _data, _first_data_reference
 from .references import _resolve_entity, _load_result_entity
 from .results import _entity_result
@@ -66,6 +77,79 @@ def prepare_document_append(
     record["document_at"] = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
+def render_action_document_html(
+    page: models.Page,
+    action_data: Mapping[str, object],
+    *,
+    report: models.AIReport,
+    user: models.User,
+    created: WorkingEntities,
+    batch: ExecutionBatch | None,
+    replacing: bool = False,
+) -> str:
+    """Render document_markdown, copying File-backed inline images into isolated page assets."""
+    document_markdown = action_data.get("document_markdown")
+    if not isinstance(document_markdown, str):
+        return str(action_data.get("document") or "")
+
+    image_sources = owned_document_image_sources(owned_document_images(page))
+    file_entries = [
+        entry
+        for entry in extract_document_markdown_image_refs(document_markdown)
+        if entry["kind"] == "file"
+    ]
+    if file_entries:
+        if not user or getattr(user, "is_public", False):
+            raise exceptions.ValidationError(
+                "Inserting inline document images requires a signed-in non-public user."
+            )
+        from .files import _resolve_page_image_source_file
+
+        staged_by_file_id: dict[str, str] = {}
+        for entry in file_entries:
+            source_file = _resolve_page_image_source_file(
+                entry["target"], report, user, created
+            )
+            file_id = getattr(source_file, "urlsafe_key", None) or str(id(source_file))
+            asset_url = staged_by_file_id.get(file_id)
+            if asset_url is None:
+                upload = verified_image_upload(
+                    source_file, label_kind="Document image"
+                )
+                new_asset = page.properties.document.add_image_asset(
+                    upload, visibility="private", isolated=True
+                )
+                asset_url = getattr(new_asset, "url", None)
+                if not isinstance(asset_url, str) or not asset_url:
+                    raise exceptions.ValidationError(
+                        "The document image could not be saved to storage."
+                    )
+                if batch is not None:
+                    batch.add_staged_asset(new_asset)
+                staged_by_file_id[file_id] = asset_url
+            image_sources.append((entry["src"], asset_url))
+            source_urlsafe = getattr(source_file, "urlsafe_key", None)
+            if isinstance(source_urlsafe, str) and source_urlsafe:
+                normalized_token = f"{DOC_IMAGE_PREFIX}{source_urlsafe}"
+                if normalized_token != entry["src"]:
+                    image_sources.append((normalized_token, asset_url))
+
+    document = page.properties.document
+    original_html = (
+        (getattr(document, "source_html", None) or document.html or "")
+        if replacing
+        else None
+    )
+    return str(
+        render_ai_markdown(
+            document_markdown,
+            image_sources=image_sources,
+            original_html=original_html,
+            caption_from_title=True,
+        )
+    )
+
+
 def _append_page_document(action, report, user, created, context):
     record = context["action_record"]
     page = _resolve_entity(
@@ -89,11 +173,18 @@ def _append_page_document(action, report, user, created, context):
         if first_append:
             checkpointed_document(page)
             batch.add_document(page)
-        addition = (
-            document_source_quote(report, record["document_at"])
-            + _data(action)["document"]
-        )
         replacing = action["type"] == "replace_page_document"
+        action_data = _data(action)
+        body_html = render_action_document_html(
+            page,
+            action_data,
+            report=report,
+            user=user,
+            created=created,
+            batch=batch,
+            replacing=replacing,
+        )
+        addition = document_source_quote(report, record["document_at"]) + body_html
         history = None
         if replacing or (first_append and page.get_asset("document")):
             history = (

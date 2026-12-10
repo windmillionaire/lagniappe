@@ -74,61 +74,31 @@ def apply_deltas(row: DatastoreEntity, *, ordinary_delta: int = 0, message_delta
     return row
 
 
-class OrdinaryCount(DBProperty[int]):
+class _IntCounter(DBProperty[int]):
+    @property
+    def value(self) -> int:
+        return int(super().value or 0)
+
+    @value.setter
+    def value(self, value: int | None) -> None:
+        self._write_db_value(value)
+
+
+class OrdinaryCount(_IntCounter):
     _id = "ordinary_count"
 
-    @property
-    def value(self) -> int:
-        return int(super().value or 0)
 
-    @value.setter
-    def value(self, value: int | None) -> None:
-        self._write_db_value(value)
-
-
-class UnreadMessageCount(DBProperty[int]):
+class UnreadMessageCount(_IntCounter):
     _id = "unread_message_count"
 
-    @property
-    def value(self) -> int:
-        return int(super().value or 0)
 
-    @value.setter
-    def value(self, value: int | None) -> None:
-        self._write_db_value(value)
-
-
-class AggregateRevision(DBProperty[int]):
+class AggregateRevision(_IntCounter):
     _id = "aggregate_revision"
 
-    @property
-    def value(self) -> int:
-        return int(super().value or 0)
 
-    @value.setter
-    def value(self, value: int | None) -> None:
-        self._write_db_value(value)
-
-
-class MessageRevision(DBProperty[int]):
+class MessageRevision(_IntCounter):
     _id = "message_revision"
-
-    @property
-    def value(self) -> int:
-        return int(super().value or 0)
-
-    @value.setter
-    def value(self, value: int | None) -> None:
-        self._write_db_value(value)
 
 
 class AggregateGeneration(DBProperty[str]):
     _id = "aggregate_generation"
-
-    @property
-    def value(self) -> str | None:
-        return super().value
-
-    @value.setter
-    def value(self, value: str | None) -> None:
-        self._write_db_value(value)

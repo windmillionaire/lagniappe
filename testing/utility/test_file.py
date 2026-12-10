@@ -48,20 +48,6 @@ class TestFile:
         with open(self.path, "rb") as f:
             return f.read()
 
-    def paste(self, page):
-        page.evaluate(
-            """async (data) => {
-                    const blob = new Blob([new Uint8Array(data.content)], { type: data.type });
-                    await navigator.clipboard.write([
-                        new ClipboardItem({ [data.type]: blob })
-                    ]);
-                }""",
-            {
-                "content": list(self.content),
-                "type": self.mime_type,
-            },
-        )
-
     def drop(self, target):
         target.evaluate(
             """(element, fileData) => {

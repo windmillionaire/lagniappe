@@ -6,33 +6,11 @@ from google.cloud.datastore import Key
 from lagniappe.core.entities import Entities
 from lagniappe.core.tools.email.notifications import dispatch as email_dispatch
 from lagniappe.core.tools.database.core import KINDS
+from testing.utility.messaging_fakes import MemoryDatastore as _BaseMemoryDatastore
 
 
-class MemoryDatastore:
-    def __init__(self):
-        self.rows = {}
-
-    def key(self, kind, identifier=None, parent=None):
-        return Key(kind, identifier, parent=parent, project="notification-email-test")
-
-    def transaction(self):
-        return self
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_args):
-        return False
-
-    def get(self, key, transaction=None):
-        return self.rows.get(key)
-
-    def put(self, row):
-        self.rows[row.key] = row
-
-    def put_multi(self, rows):
-        for row in rows:
-            self.put(row)
+class MemoryDatastore(_BaseMemoryDatastore):
+    project = "notification-email-test"
 
 
 class MemoryRedis:

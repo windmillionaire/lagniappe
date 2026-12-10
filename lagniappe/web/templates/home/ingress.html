@@ -23,14 +23,14 @@
       data-role="empty">
     <p class="{{ styles.files.empty.title }}">No spreadsheets imported yet</p>
     <p class="{{ styles.files.empty.body }} max-w-md text-balance">
-      Upload a CSV file to turn spreadsheet rows into structured pages or tasks.
+      Upload a CSV or TSV file to turn spreadsheet rows into structured pages or tasks.
     </p>
     <button type="button"
             lp-show="ingress:IngressFileUpload"
             data-kind="page"
             class="{{ styles.files.empty.action }}">
       {{ render_icon("add") }}
-      <span>Import CSV</span>
+      <span>Import CSV / TSV</span>
     </button>
   </li>
 {% endmacro %}
@@ -80,4 +80,46 @@
       </div>
     </div>
   </li>
+{% endmacro %}
+
+{% macro ai_import_card() %}
+  {% set migration_prompt -%}
+Help me migrate my data into Lagniappe using the connected Lagniappe MCP/API tools.
+First call get_guidelines(task="import_migration") and list_workspace_resources to inspect my existing Categories, Forms, Projects, and Model Tasks before proposing changes.
+I want to import [describe your source folder or tool, e.g. my Obsidian vault / Notion export / Trello JSON]:
+- Reuse existing Categories and Forms where they fit; propose reusable structure in Plan 1, then batch Pages, Tasks, and attachments safely within plan limits.
+- If there are hundreds of uniform tabular rows, prepare a clean UTF-8 CSV or TSV for Admin -> Import Data instead.
+- Keep uncertain or destructive mappings review-gated and note any source fields that could not be mapped cleanly.
+  {%- endset %}
+  <section data-role="ai-import-card"
+           class="m-4 sm:m-6 rounded-lg border border-base-light/60 bg-base-bg/40 p-4 sm:p-5 space-y-3">
+    <div class="flex items-start justify-between gap-2">
+      <div class="space-y-1 min-w-0">
+        <h3 class="text-base font-semibold text-base-dark flex items-center gap-2">
+          {{ render_icon("generate", "text-kind-default", "form") }}
+          <span>Import from another tool with AI</span>
+        </h3>
+        <p class="text-sm text-base-medium">
+          Moving from Notion, Obsidian, Apple Notes, Trello, or JSON exports?
+          <a href="{{ url_for('manual.index', section='mcp') }}"
+             data-kind="form"
+             class="{{ styles.link.default }}">Connect an AI assistant over MCP or the External API</a>
+          and paste this prompt to migrate pages, documents, tasks, and attachments cleanly. For large tabular imports, download a 1-row CSV template from any Form or Category menu.
+        </p>
+      </div>
+      {{ controls.help("import_data") }}
+    </div>
+    <div data-role="manual-command-shell" class="{{ styles.manual.codeShell }} !my-0">
+      <div class="{{ styles.manual.codeToolbar }}">
+        <button type="button"
+                data-role="manual-command-copy"
+                aria-label="Copy AI import prompt"
+                aria-live="polite"
+                class="{{ styles.manual.copyButton }}">Copy</button>
+      </div>
+      <pre data-role="manual-command"
+           tabindex="0"
+           class="{{ styles.manual.code }} !whitespace-pre-wrap"><code>{{ migration_prompt }}</code></pre>
+    </div>
+  </section>
 {% endmacro %}

@@ -832,37 +832,6 @@ def test_restricted_page_task_and_completion_details_reject_unauthorized_request
 # ---------------------------------------------------------------------------
 
 
-# @template projects/project.html::main
-def test_project_info_replacement_is_side_effect_free(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    store = _EntityStore(monkeypatch)
-    admin = _make_user(store, name="Admin", email="admin-info@example.test", admin=True)
-    project = _make_project(
-        store, name="Timestamp-only Project", description="Keep original timestamp"
-    )
-    modified_before = project.modified
-
-    monkeypatch.setattr(
-        Entities,
-        "save",
-        lambda *_a, **_kw: pytest.fail("GET /info/replace must never save"),
-    )
-    monkeypatch.setattr(
-        type(project),
-        "save",
-        lambda *_a, **_kw: pytest.fail("GET /info/replace must never save"),
-    )
-    [(client, _)] = _make_clients(monkeypatch, admin)
-
-    response = client.get(f"/projects/{project.urlsafe_key}/info/replace")
-    assert response.status_code == 200
-    body = response.get_data(as_text=True)
-    assert "Timestamp-only Project" in body
-    assert "Keep original timestamp" in body
-    assert project.modified == modified_before
-
-
 def test_filter_preview_rejects_malformed_and_forged_contracts(
     monkeypatch: pytest.MonkeyPatch,
 ):

@@ -1,11 +1,17 @@
-from typing import TYPE_CHECKING, Self, TypedDict, cast
+import hashlib
+from io import BytesIO
+import json
+from typing import TYPE_CHECKING, Any, Self, TypedDict, cast
 
 from flask import url_for
+from werkzeug.datastructures import FileStorage
+from werkzeug.utils import secure_filename
 
 from ..definitions import Action, MutationIntent
 from ..definitions.fingerprints import restricted_fingerprint
 from ..mixins import AssetMixin
 from ..properties import file_assets, file_entity, file_options, file_related, common_entity, page_public
+from ..properties.base_property import UNSET
 from ..tools.auth.context import current_context_user
 from ..tools.files.constants import ARTIFACT_MIMETYPE
 from .entity import Entity, EntityProperties
@@ -150,9 +156,7 @@ class File(AssetMixin, Entity):
             self.task_page = None
         self.properties.requires.unset()
         self.properties.restricted_to.unset()
-        self._details = None
-        self._reference_details = None
-        self._to_cache = None
+        self.invalidate_projections()
 
     @property
     def has_references(self) -> bool:
@@ -197,6 +201,63 @@ class File(AssetMixin, Entity):
             self.add_mutation_intents(MutationIntent.patch(owner, "files", reason="file-task-owner", depends_on=()))
         self.properties.requires.update()
         return True
+
+    def replace_artifact_html(
+        self, content: bytes, *, name: str | None = None
+    ) -> StoredFile:
+        """Replace an interactive HTML artifact's stored blob in place without changing its key or public URL."""
+        if not self.is_artifact:
+            raise ValueError("Only interactive HTML artifacts can be updated in place.")
+
+        previous = dict(self.assets.get("file") or {})
+        if name is not None:
+            self.name = name
+            self.filename = f"{secure_filename(name)[:160] or 'artifact'}.html"
+        filename = self.filename or "artifact.html"
+
+        upload = FileStorage(
+            stream=BytesIO(content),
+            filename=filename,
+            content_type=ARTIFACT_MIMETYPE,
+        )
+        cast(Any, upload).lagniappe_content_type = ARTIFACT_MIMETYPE
+        saved = self.save_asset(upload, "file", "file", isolated=True)
+        if saved is None:
+            raise RuntimeError("The updated artifact could not be saved to storage.")
+
+        saved.fingerprint = hashlib.md5(content).hexdigest()
+        self.assets["file"] = saved.definition
+        self.db["assets"] = json.dumps(self.assets)
+        self.encoding = "utf-8"
+        self.properties.file._asset = UNSET
+        self.properties.file._value = saved
+        self.properties.size.unset()
+        self.properties.large.unset()
+        self.invalidate_projections()
+
+        previous_path = previous.get("path")
+        if (
+            isinstance(previous_path, str)
+            and previous_path
+            and previous_path != saved.path
+        ):
+            self.add_mutation_intents(
+                MutationIntent.delete_blob(
+                    previous_path,
+                    str(previous.get("visibility") or "private"),
+                    reason="superseded-artifact",
+                )
+            )
+        owner = self.owner
+        if owner is not None:
+            self.add_mutation_intents(
+                MutationIntent.touch(
+                    owner,
+                    reason="artifact-updated",
+                    depends_on=(),
+                )
+            )
+        return saved
 
     @property
     def url(self) -> str:

@@ -6,36 +6,13 @@ from threading import RLock
 from google.api_core import exceptions
 from google.cloud import datastore as gcp_datastore, storage as gcp_storage
 
-from config import storage as storage_contract
-from lagniappe import CONFIG, Config
+from lagniappe import CONFIG
 
 datastore = gcp_datastore
 storage = gcp_storage
 
 
 PREFIX = CONFIG.PREFIX
-BUCKET_CORS_METHODS = storage_contract.BUCKET_CORS_METHODS
-BUCKET_CORS_HEADERS = storage_contract.BUCKET_CORS_HEADERS
-BUCKET_CORS_MAX_AGE_SECONDS = storage_contract.BUCKET_CORS_MAX_AGE_SECONDS
-BUCKET_CONFIG_RETRY_DELAYS = storage_contract.BUCKET_CONFIG_RETRY_DELAYS
-BUCKET_CREATE_LOCATION = storage_contract.BUCKET_CREATE_LOCATION
-BUCKET_DEFAULT_STORAGE_CLASS = storage_contract.BUCKET_DEFAULT_STORAGE_CLASS
-
-
-def expected_storage_cors_origins(config: Config = CONFIG) -> list[str]:
-    return storage_contract.expected_storage_cors_origins(config)
-
-
-def expected_storage_cors(config: Config = CONFIG) -> list[storage_contract._CorsRule]:
-    return storage_contract.expected_storage_cors(config)
-
-
-def _normalized_cors(cors):
-    return storage_contract._normalized_cors(cors)
-
-
-def configure_storage_bucket(bucket: storage.Bucket, config: Config = CONFIG) -> bool:
-    return storage_contract.configure_storage_bucket(bucket, config)
 
 
 class KINDS(Enum):
@@ -151,17 +128,6 @@ class DataServices:
                 f"Required Cloud Storage bucket '{bucket_name}' is missing. "
                 "Rerun setup with the installer identity before starting the app."
             ) from error
-
-    def configure_buckets(self) -> dict[str, gcp_storage.Bucket]:
-        """Verify and return all storage buckets provisioned by setup."""
-        return {
-            name: self._create_bucket(config_name)
-            for name, config_name in (
-                ("history", CONFIG.HISTORY_BUCKET),
-                ("private", CONFIG.PRIVATE_BUCKET),
-                ("public", CONFIG.PUBLIC_BUCKET),
-            )
-        }
 
     def bucket(self, name: str) -> gcp_storage.Bucket:
         """Return the named storage bucket (history, private, or public)."""

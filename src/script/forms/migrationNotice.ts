@@ -1,5 +1,6 @@
 import { STYLES } from "../generated/styles.mjs";
 import { Modal } from "../shared/modal.ts";
+import { createModalDialog } from "../shared/modalShell.ts";
 import type { FormMigrationNotice } from "../types/forms.d.ts";
 import type { FormSyncState } from "./syncState.ts";
 
@@ -59,28 +60,20 @@ export function installMigrationNotice(
 	}
 	const modal = new Modal(widget.view, trigger);
 	const click = async () => {
-		const root = document.createElement("dialog");
-		root.id = "modal";
-		root.setAttribute("closedby", "any");
-		root.setAttribute("aria-label", "Form changes");
-		root.className = STYLES.modal.wrapper;
-		root.dataset.kind =
-			widget.kind || widget.component?.kind || widget.view?.kind || "default";
-		const content = root.appendChild(document.createElement("section"));
-		content.id = "modal-content";
-		content.className = `${STYLES.modal.content} w-[min(48rem,calc(100vw-2rem))]`;
-		const header = content.appendChild(document.createElement("header"));
-		header.className = STYLES.modal.header;
-		const heading = header.appendChild(document.createElement("h2"));
-		heading.className = "text-lg font-bold text-base-dark";
-		heading.textContent = "Form changes";
-		const close = header.appendChild(document.createElement("button"));
-		close.type = "button";
-		close.setAttribute("lp-control", "close");
-		close.className = STYLES.button.close;
-		close.textContent = "Close";
-		const body = content.appendChild(document.createElement("div"));
-		body.className = "space-y-4 p-4 sm:p-6";
+		const {
+			modal: root,
+			body,
+			closeButton: close,
+		} = createModalDialog({
+			title: "Form changes",
+			ariaLabel: "Form changes",
+			widthClass: "w-[min(48rem,calc(100vw-2rem))]",
+			kind:
+				widget.kind || widget.component?.kind || widget.view?.kind || "default",
+			contentTag: "section",
+			headerTag: "header",
+			bodyClass: "space-y-4 p-4 sm:p-6",
+		});
 		const intro = body.appendChild(document.createElement("p"));
 		intro.className = "text-sm text-base-medium";
 		intro.textContent =

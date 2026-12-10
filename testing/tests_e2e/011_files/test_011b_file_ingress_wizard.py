@@ -254,7 +254,7 @@ def test_import_wizard_rejects_non_csv_upload(get_admin, get_user, browser_failu
         assert response_info.value.status == 422
         expect(form).to_be_visible()
         expect(form.locator("[data-role='error']")).to_contain_text(
-            "File must be a CSV file."
+            "File must be a CSV or TSV file."
         )
 
 

@@ -33,7 +33,6 @@ export {
 	debounce,
 	generateElementId,
 	showBriefly,
-	simpleHash,
 	uint8ArrayToBase64,
 	waitForAttribute,
 } from "./utilities.ts";

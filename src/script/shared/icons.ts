@@ -58,3 +58,34 @@ export const setIcon = <T extends HTMLElement>(
 export const createIcon = (name: string, classes = "") => {
 	return setIcon(document.createElement("span"), name, classes);
 };
+
+export const setActionButtonSlots = (
+	button: HTMLElement | null,
+	text: string | null | undefined,
+	icon: string | null | undefined = null,
+) => {
+	if (!button) return;
+
+	let textElement = button.querySelector<HTMLElement>("[data-role='text']");
+	if (!textElement) {
+		textElement = document.createElement("span");
+		textElement.dataset.role = "text";
+		button.replaceChildren(textElement);
+	}
+	textElement.textContent = text ?? null;
+
+	let iconWrapper = button.querySelector<HTMLElement>("[data-role='icon']");
+	if (!iconWrapper) {
+		iconWrapper = document.createElement("span");
+		iconWrapper.dataset.role = "icon";
+		iconWrapper.setAttribute("aria-hidden", "true");
+		button.prepend(iconWrapper);
+	}
+	if (icon) {
+		iconWrapper.replaceChildren(createIcon(icon));
+		iconWrapper.dataset.visible = "true";
+	} else {
+		iconWrapper.replaceChildren();
+		iconWrapper.dataset.visible = "false";
+	}
+};

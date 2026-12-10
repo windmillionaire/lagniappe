@@ -53,11 +53,13 @@ class ProposalDetailCollector:
         entity_label: Callable[[object], str | None],
         *,
         file_preview_url: Callable[[object], str | None] | None = None,
+        page_document_image_url: Callable[[object, str], str | None] | None = None,
     ) -> None:
         self.action_labels = action_labels
         self.file_labels = file_labels
         self.entity_label = entity_label
         self.file_preview_url = file_preview_url
+        self.page_document_image_url = page_document_image_url
         self.values = []
 
     def add(
@@ -99,6 +101,50 @@ class ProposalDetailCollector:
         if isinstance(url, str) and url.startswith("/assets/"):
             resolved = self.resolve(self.first_value(data, *roots), "File")
             alt = str(resolved) if resolved else "Proposed page image"
+            self.add(label, url, preview="image", alt=alt)
+
+    def document_image_previews(self, data: ActionData) -> None:
+        source = data.get("document_markdown")
+        if not isinstance(source, str) or not source.strip():
+            return
+        from ..document_images import extract_document_markdown_image_refs
+
+        page_ref = None
+        for key in ("page", "page_id", "page_ref"):
+            value = data.get(key)
+            if value:
+                page_ref = value
+                break
+
+        previews: list[tuple[str, str]] = []
+        seen: set[tuple[str, str]] = set()
+        for entry in extract_document_markdown_image_refs(source):
+            url: str | None = None
+            default_alt = "Proposed document image"
+            if entry["kind"] == "file" and self.file_preview_url is not None:
+                url = self.file_preview_url(entry["target"])
+                resolved = self.resolve(entry["target"], "File")
+                if isinstance(resolved, str) and resolved:
+                    default_alt = resolved
+            elif (
+                entry["kind"] == "owned"
+                and page_ref is not None
+                and self.page_document_image_url is not None
+            ):
+                url = self.page_document_image_url(page_ref, entry["target"])
+            if not isinstance(url, str) or not url.startswith("/assets/"):
+                continue
+            alt = entry["alt"] or entry["title"] or default_alt
+            identity = (url, alt)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            previews.append((url, alt))
+            if len(previews) >= 10:
+                break
+
+        for index, (url, alt) in enumerate(previews, 1):
+            label = "Image" if len(previews) == 1 else f"Image {index}"
             self.add(label, url, preview="image", alt=alt)
 
     def reference(self, label: str, data: ActionData, *roots: str) -> None:

@@ -12,6 +12,7 @@ export const ENDPOINTS = {
 		options: `/filters/${key}/options`,
 		save: `/filters/${key}/save`,
 		test: `/filters/${key}/test`,
+		testExportCsv: `/filters/${key}/test/export.csv`,
 		get: `/filters/${key}/get`,
 	}),
 	FileInfo: ({ key }: KeyedSettings) => ({

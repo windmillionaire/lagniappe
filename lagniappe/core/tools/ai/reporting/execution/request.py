@@ -125,11 +125,17 @@ def request_execution(
             report, enforce_safety_pause=not is_experiments
         )
         if not pause_reason and not is_experiments:
+            from lagniappe.core.tools.ai.reporting.artifact_updates import (
+                live_public_artifact_update_reason,
+            )
             from lagniappe.core.tools.ai.reporting.page_images import (
                 live_page_image_replacement_reason,
             )
 
-            pause_reason = live_page_image_replacement_reason(report.proposal)
+            pause_reason = (
+                live_page_image_replacement_reason(report.proposal)
+                or live_public_artifact_update_reason(report.proposal)
+            )
         if pause_reason:
             raise exceptions.ValidationError(pause_reason)
 

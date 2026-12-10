@@ -1124,7 +1124,7 @@ def test_external_plan_contract_is_permission_and_file_scoped(monkeypatch):
     assert contract["timezone"] == "UTC"
     assert contract["personal_page"]["hash"] == "hash:personalpage"
     assert contract["submission_format"]["body"] == {"contract_version": external_api.CONTRACT_VERSION, "proposal": {}, "file_usage": []}
-    assert contract["file_usage_schema"]["items"]["properties"]["usage"]["enum"] == ["evidence", "organize", "page_image"]
+    assert contract["file_usage_schema"]["items"]["properties"]["usage"]["enum"] == ["evidence", "organize", "page_image", "document_image"]
     rules = "\n".join(contract["workflow_rules"])
     assert "exactly one {file, usage} entry per uploaded file" in rules
     assert "Every organize file needs an attachment" in rules
@@ -2710,7 +2710,7 @@ def test_external_page_image_validation_stamps_and_strips_review_metadata(monkey
     )
     monkeypatch.setattr(external_plans.Entities, "save", lambda *items: None)
 
-    assert external_api.CONTRACT_VERSION == 11
+    assert external_api.CONTRACT_VERSION == 12
     report = external_api.create_plan(actor, instructions="Set page cover image.")
     report.input_files = [good_upload]
     proposal = {
@@ -2812,3 +2812,430 @@ def test_external_page_image_validation_stamps_and_strips_review_metadata(monkey
             actor,
             file_usage=[{"file": f"hash:{huge_upload.hash}", "usage": "page_image"}],
         )
+
+
+@pytest.mark.unit
+def test_external_document_image_validation_and_public_projection(monkeypatch):
+    from io import BytesIO
+    from PIL import Image
+    from lagniappe.core.tools.ai.external import plans as external_plans
+    from lagniappe.core.tools.ai.reporting import page_images as page_images_mod
+    from lagniappe.core.tools.ai.reporting.proposals import validation as proposal_validation
+    from testing.utility.test_entities import TestEntities
+
+    _patch_fake_keys(monkeypatch)
+    actor = _test_user("doc-img-actor")
+    public_actor = _test_user("doc-img-public")
+    public_actor.is_public = True
+
+    buf = BytesIO()
+    Image.new("RGB", (6, 6), color=(10, 120, 220)).save(buf, format="PNG")
+    valid_png = buf.getvalue()
+
+    editable_page = TestEntities.get(
+        "PAGE",
+        {"name": "Editable Guide", "hash": "docpageedit1"},
+    )
+    editable_page.test_spec["assets"] = {
+        "image_existing1": {
+            "type": "image",
+            "path": "docpageedit1_image_existing1.png",
+            "visibility": "private",
+        }
+    }
+    editable_page.allowed = lambda action, user=None: True
+
+    readonly_page = TestEntities.get(
+        "PAGE",
+        {"name": "Readonly Guide", "hash": "docpagero001"},
+    )
+    readonly_page.allowed = lambda action, user=None: action == Action.VIEW
+
+    def _make_file(name, file_hash, *, raw_bytes, size=None, mimetype="image/png", viewable=True):
+        file = TestEntities.get(
+            "FILE",
+            {
+                "name": name,
+                "filename": f"{name}.png",
+                "hash": file_hash,
+                "mimetype": mimetype,
+                "size": len(raw_bytes) if size is None else size,
+                "assets": {
+                    "file": {
+                        "type": "file",
+                        "path": f"{file_hash}_file.png",
+                        "visibility": "private",
+                        "size": len(raw_bytes) if size is None else size,
+                    }
+                },
+            },
+        )
+        file.allowed = lambda action, user=None: viewable and action == Action.VIEW
+        asset = SimpleNamespace(
+            size=len(raw_bytes) if size is None else size,
+            get=lambda data=raw_bytes: data,
+            url=f"/assets/{file.urlsafe_key}/file.png",
+        )
+        file.get_asset = lambda asset_name, _asset=asset: _asset if asset_name == "file" else None
+        return file
+
+    staged_upload = _make_file("panel", "docimgstaged", raw_bytes=valid_png)
+    workspace_img = _make_file("wiring", "docimgworksp", raw_bytes=valid_png)
+    private_img = _make_file("secret", "docimgsecret", raw_bytes=valid_png, viewable=False)
+    svg_upload = _make_file(
+        "vector",
+        "docimgsvg001",
+        raw_bytes=b"<svg xmlns='http://www.w3.org/2000/svg'></svg>",
+        mimetype="image/svg+xml",
+    )
+    corrupt_upload = _make_file(
+        "broken",
+        "docimgcorrup",
+        raw_bytes=b"\x89PNG\r\n\x1a\ncorrupt-bytes",
+    )
+    huge_upload = _make_file(
+        "huge",
+        "docimghuge01",
+        raw_bytes=valid_png,
+        size=11 * 1024 * 1024,
+    )
+
+    entities = {
+        entity.urlsafe_key: entity
+        for entity in (
+            editable_page,
+            readonly_page,
+            staged_upload,
+            workspace_img,
+            private_img,
+            svg_upload,
+            corrupt_upload,
+            huge_upload,
+        )
+    }
+
+    monkeypatch.setattr(
+        external_contracts,
+        "allowed_report_actions",
+        lambda _user: (
+            "create_page",
+            "append_page_document",
+            "replace_page_document",
+            "needs_review",
+        ),
+    )
+    monkeypatch.setattr(
+        external_validation.Entities,
+        "fetch",
+        lambda *ids, **_k: [entities.get(i) for i in ids if i in entities],
+    )
+    monkeypatch.setattr(
+        page_images_mod.Entities,
+        "fetch_one",
+        lambda ref, **_k: entities.get(ref),
+    )
+    def hash_details(hashes):
+        return {
+            entity.hash: {
+                "id": entity.urlsafe_key,
+                "name": entity.name,
+                "kind": entity.entity_kind,
+            }
+            for entity in entities.values()
+            if entity.hash in hashes
+        }
+    monkeypatch.setattr(external_validation.cache, "get_details_by_hash", hash_details)
+    monkeypatch.setattr(
+        proposal_validation,
+        "normalize_hash_references",
+        lambda value, resolved_details=None: _real_normalize_with_details(
+            value, hash_details, resolved_details
+        ),
+    )
+    monkeypatch.setattr(external_plans.Entities, "save", lambda *items: None)
+
+    report = external_api.create_plan(actor, instructions="Insert inline document images.")
+    report.input_files = [staged_upload]
+
+    contract = external_api.plan_contract(
+        report, actor, submit_url="https://example.test/submit", view="full"
+    )
+    assert contract["contract_version"] == 12
+    assert "document_image" in contract["file_usage_schema"]["items"]["properties"]["usage"]["enum"]
+    assert contract["file_checklist"][0]["if_document_image"]
+
+    # 1. Valid submission: create_page + replace_page_document with staged document_image,
+    # existing viewable workspace File, existing page-owned doc-image:image_*, and an
+    # example external URL inside a fenced code block (must NOT falsely fail!).
+    valid_proposal = {
+        "summary": "Create guide and update existing guide with inline images.",
+        "confidence": 0.96,
+        "actions": [
+            {
+                "id": "new-guide",
+                "type": "create_page",
+                "data": {
+                    "name": "New Guide",
+                    "document_markdown": (
+                        "# New Guide\n\n"
+                        f'![Panel](doc-image:hash:{staged_upload.hash} "Main panel")\n\n'
+                        f"![Wiring](doc-image:hash:{workspace_img.hash})\n\n"
+                        "```markdown\n![CodeExample](https://example.com/in-code.png)\n```"
+                    ),
+                },
+            },
+            {
+                "id": "update-guide",
+                "type": "replace_page_document",
+                "data": {
+                    "page": f"hash:{editable_page.hash}",
+                    "document_markdown": (
+                        "![Existing](doc-image:image_existing1)\n\n"
+                        f'![New photo](doc-image:hash:{staged_upload.hash} "Added photo")'
+                    ),
+                },
+            },
+        ],
+    }
+    usage = [{"file": f"hash:{staged_upload.hash}", "usage": "document_image"}]
+    submitted = external_api.submit_plan(
+        report,
+        actor,
+        valid_proposal,
+        contract_version=external_api.CONTRACT_VERSION,
+        file_usage=usage,
+    )
+    # Normalized stored proposal has internal keys; public projection restores hash: tokens.
+    assert staged_upload.urlsafe_key in submitted.proposal["actions"][0]["data"]["document_markdown"]
+    assert workspace_img.urlsafe_key in submitted.proposal["actions"][0]["data"]["document_markdown"]
+    public_prop = external_api.public_plan_proposal(submitted, actor)
+    assert f"doc-image:hash:{staged_upload.hash}" in public_prop["actions"][0]["data"]["document_markdown"]
+    assert f"doc-image:hash:{workspace_img.hash}" in public_prop["actions"][0]["data"]["document_markdown"]
+    assert f"doc-image:{staged_upload.urlsafe_key}" not in public_prop["actions"][0]["data"]["document_markdown"]
+
+    # 2. Arbitrary external / direct image URLs are rejected.
+    for bad_md in (
+        "![Hotlink](https://evil.example/photo.png)",
+        "![Hotlink](http://evil.example/photo.png)",
+        '<img src="https://evil.example/raw.png" alt="Raw">',
+        "![Data](data:image/png;base64,iVBORw0KGgo=)",
+        "![Direct](/assets/somekey/image_123.png)",
+    ):
+        with pytest.raises(exceptions.AIException, match="External or direct image URLs"):
+            external_validation.validate_external_proposal(
+                {
+                    "summary": "Try external image.",
+                    "confidence": 0.8,
+                    "actions": [
+                        {
+                            "id": "bad-ext",
+                            "type": "create_page",
+                            "data": {"name": "Bad", "document_markdown": bad_md},
+                        }
+                    ],
+                },
+                report,
+                actor,
+                file_usage=[{"file": f"hash:{staged_upload.hash}", "usage": "evidence"}],
+            )
+
+    # 3. Raw internal Datastore keys inside doc-image: are rejected.
+    raw_internal_key = (
+        "ahVsYWduaWFwcGUtZXhwZXJpbWVudHNyFgsSCWluc3RhbmNlcxiAgIDs8MSCCgw"
+    )
+    with pytest.raises(exceptions.AIException, match="not internal ids"):
+        external_validation.validate_external_proposal(
+            {
+                "summary": "Raw key.",
+                "confidence": 0.8,
+                "actions": [
+                    {
+                        "id": "bad-key",
+                        "type": "create_page",
+                        "data": {
+                            "name": "Bad",
+                            "document_markdown": f"![Key](doc-image:hash:{raw_internal_key})",
+                        },
+                    }
+                ],
+            },
+            report,
+            actor,
+            file_usage=[{"file": f"hash:{staged_upload.hash}", "usage": "evidence"}],
+        )
+
+    # 4. Non-File entity hash in doc-image: is rejected.
+    with pytest.raises(exceptions.AIException, match="expected file"):
+        external_validation.validate_external_proposal(
+            {
+                "summary": "Page as image.",
+                "confidence": 0.8,
+                "actions": [
+                    {
+                        "id": "bad-kind",
+                        "type": "create_page",
+                        "data": {
+                            "name": "Bad",
+                            "document_markdown": f"![Page](doc-image:hash:{editable_page.hash})",
+                        },
+                    }
+                ],
+            },
+            report,
+            actor,
+            file_usage=[{"file": f"hash:{staged_upload.hash}", "usage": "evidence"}],
+        )
+
+    # 5. Unviewable workspace File is rejected.
+    with pytest.raises(exceptions.AIException, match="inaccessible or unknown"):
+        external_validation.validate_external_proposal(
+            {
+                "summary": "Private file.",
+                "confidence": 0.8,
+                "actions": [
+                    {
+                        "id": "bad-perm",
+                        "type": "create_page",
+                        "data": {
+                            "name": "Bad",
+                            "document_markdown": f"![Private](doc-image:hash:{private_img.hash})",
+                        },
+                    }
+                ],
+            },
+            report,
+            actor,
+            file_usage=[{"file": f"hash:{staged_upload.hash}", "usage": "evidence"}],
+        )
+
+    # 6. Unknown page-owned doc-image:image_* token and owned tokens on create_page are rejected.
+    with pytest.raises(exceptions.AIException, match="New pages cannot reference"):
+        external_validation.validate_external_proposal(
+            {
+                "summary": "Owned token on new page.",
+                "confidence": 0.8,
+                "actions": [
+                    {
+                        "id": "bad-owned-new",
+                        "type": "create_page",
+                        "data": {
+                            "name": "Bad",
+                            "document_markdown": "![Old](doc-image:image_existing1)",
+                        },
+                    }
+                ],
+            },
+            report,
+            actor,
+            file_usage=[{"file": f"hash:{staged_upload.hash}", "usage": "evidence"}],
+        )
+
+    with pytest.raises(exceptions.AIException, match="Unknown page-owned image token"):
+        external_validation.validate_external_proposal(
+            {
+                "summary": "Missing owned token.",
+                "confidence": 0.8,
+                "actions": [
+                    {
+                        "id": "bad-owned-missing",
+                        "type": "replace_page_document",
+                        "data": {
+                            "page": f"hash:{editable_page.hash}",
+                            "document_markdown": "![Missing](doc-image:image_doesnotexist)",
+                        },
+                    }
+                ],
+            },
+            report,
+            actor,
+            file_usage=[{"file": f"hash:{staged_upload.hash}", "usage": "evidence"}],
+        )
+
+    # 7. SVG, corrupt bytes, and >10 MiB files are rejected at submit time.
+    for bad_file, pattern in (
+        (svg_upload, "JPEG, PNG, GIF, or WebP"),
+        (corrupt_upload, "JPEG, PNG, GIF, or WebP"),
+        (huge_upload, "too large for page image"),
+    ):
+        report.input_files = [bad_file]
+        with pytest.raises(exceptions.AIException, match=pattern):
+            external_validation.validate_external_proposal(
+                {
+                    "summary": "Bad image bytes.",
+                    "confidence": 0.8,
+                    "actions": [
+                        {
+                            "id": "bad-bytes",
+                            "type": "create_page",
+                            "data": {
+                                "name": "Bad",
+                                "document_markdown": f"![Bad](doc-image:hash:{bad_file.hash})",
+                            },
+                        }
+                    ],
+                },
+                report,
+                actor,
+                file_usage=[{"file": f"hash:{bad_file.hash}", "usage": "document_image"}],
+            )
+
+    # 8. Non-editable Page and public users are rejected.
+    report.input_files = [staged_upload]
+    with pytest.raises(exceptions.AIException, match="editable Page"):
+        external_validation.validate_external_proposal(
+            {
+                "summary": "Append image to readonly page.",
+                "confidence": 0.8,
+                "actions": [
+                    {
+                        "id": "ro-append",
+                        "type": "append_page_document",
+                        "data": {
+                            "page": f"hash:{readonly_page.hash}",
+                            "document_markdown": f"![Panel](doc-image:hash:{staged_upload.hash})",
+                        },
+                    }
+                ],
+            },
+            report,
+            actor,
+            file_usage=usage,
+        )
+
+    with pytest.raises(exceptions.AIException, match="signed-in non-public user"):
+        external_validation.validate_external_proposal(
+            {
+                "summary": "Public user image.",
+                "confidence": 0.8,
+                "actions": [
+                    {
+                        "id": "pub-create",
+                        "type": "create_page",
+                        "data": {
+                            "name": "Pub",
+                            "document_markdown": f"![Panel](doc-image:hash:{staged_upload.hash})",
+                        },
+                    }
+                ],
+            },
+            report,
+            public_actor,
+            file_usage=usage,
+        )
+
+
+def _real_normalize_with_details(value, hash_details_fn, resolved_details):
+    from lagniappe.core.tools.ai import references as ai_refs
+
+    hashes = ai_refs._collect_hash_references(value)
+    details = hash_details_fn(hashes) if hashes else {}
+    if resolved_details is not None:
+        resolved_details.update(details)
+    replacements = {
+        f"hash:{h}": item["id"]
+        for h, item in details.items()
+        if isinstance(item, dict) and item.get("id")
+    }
+    if not replacements:
+        return value
+    return ai_refs._replace_hash_references(value, replacements)

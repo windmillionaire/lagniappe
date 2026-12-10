@@ -83,48 +83,66 @@ def _display_install_identity_summary(preflight, adc_identity):
     print(ui.value("Required APIs pending", len(preflight["missing_apis"])))
 
 
+def _default_secret_values(app):
+    secret_defaults = {}
+    for key, size in (("GIBBERISH", 16), ("SECRET_KEY", 32)):
+        if key not in app:
+            secret_defaults[key] = secrets.token_hex(size)
+    if not app.get("AGENT_ACCESS_CODE"):
+        secret_defaults["AGENT_ACCESS_CODE"] = secrets.token_urlsafe(32)
+    return secret_defaults
+
+
 def _build_app_settings():
     from config import SETTINGS
     from installer import config_builders
 
-    secret_defaults = {}
-    for key, size in (("GIBBERISH", 16), ("SECRET_KEY", 32)):
-        if key not in SETTINGS.APP:
-            secret_defaults[key] = secrets.token_hex(size)
-    if not SETTINGS.APP.get("AGENT_ACCESS_CODE"):
-        secret_defaults["AGENT_ACCESS_CODE"] = secrets.token_urlsafe(32)
     app = config_builders.build_app_settings(
         SETTINGS.APP,
         SETTINGS.GCLOUD_CONFIG,
         version=SETTINGS.NODE.get("version"),
-        secret_defaults=secret_defaults,
+        secret_defaults=_default_secret_values(SETTINGS.APP),
     )
     SETTINGS.APP.clear()
     SETTINGS.APP.update(app)
 
 
-def _set_default_config():
-    from config import SETTINGS
+def apply_generated_documents(draft, *, version, secret_defaults) -> None:
+    """Build all generated configuration documents on a settings object in place."""
     from installer import config_builders
 
-    _build_app_settings()
-
-    app, deploy = config_builders.build_deploy_yaml(SETTINGS.APP, SETTINGS.DEPLOY)
-    dev, test = config_builders.build_dev_yaml(
-        SETTINGS.DEV_CONFIG, SETTINGS.TEST_CONFIG
+    app = config_builders.build_app_settings(
+        draft.APP,
+        draft.GCLOUD_CONFIG,
+        version=version,
+        secret_defaults=secret_defaults,
     )
-    indexes = config_builders.build_index_yaml(SETTINGS.INDEX)
-    manifest = config_builders.build_manifest(app, SETTINGS.MANIFEST)
+    app, deploy = config_builders.build_deploy_yaml(app, draft.DEPLOY)
+    dev, test = config_builders.build_dev_yaml(
+        draft.DEV_CONFIG, draft.TEST_CONFIG
+    )
+    indexes = config_builders.build_index_yaml(draft.INDEX)
+    manifest = config_builders.build_manifest(app, draft.MANIFEST)
     for target, generated in (
-        (SETTINGS.APP, app),
-        (SETTINGS.DEPLOY, deploy),
-        (SETTINGS.DEV_CONFIG, dev),
-        (SETTINGS.TEST_CONFIG, test),
-        (SETTINGS.INDEX, indexes),
-        (SETTINGS.MANIFEST, manifest),
+        (draft.APP, app),
+        (draft.DEPLOY, deploy),
+        (draft.DEV_CONFIG, dev),
+        (draft.TEST_CONFIG, test),
+        (draft.INDEX, indexes),
+        (draft.MANIFEST, manifest),
     ):
         target.clear()
         target.update(generated)
+
+
+def _set_default_config():
+    from config import SETTINGS
+
+    apply_generated_documents(
+        SETTINGS,
+        version=SETTINGS.NODE.get("version"),
+        secret_defaults=_default_secret_values(SETTINGS.APP),
+    )
     SETTINGS.DEV.pop("setup_draft", None)
 
     SETTINGS.save()

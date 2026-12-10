@@ -3,6 +3,9 @@
 from lagniappe.core import exceptions
 from lagniappe.core.definitions import Fetch
 from lagniappe.core.entities import Entities
+from lagniappe.core.tools.database import get as database_get
+
+from ...proposals.references import _first_data_reference as _first_data_reference
 
 TASK_FORM_TYPE_ERROR = "Create task actions require a task form."
 PAGE_FORM_TYPE_ERROR = "Add form to page actions require a page form."
@@ -20,13 +23,35 @@ def _data(action):
     return data
 
 
-def _first_data_reference(data, *roots):
-    for root in roots:
-        for key in (root, f"{root}_id", f"{root}_ref", f"{root}_action"):
-            value = data.get(key)
-            if value:
-                return value
-    return None
+def _prepared_output_key(
+    context,
+    *,
+    record=None,
+    suffix="",
+    record_key="output_key",
+):
+    context = context or {}
+    record = record if record is not None else (context.get("action_record") or {})
+    identity = record.get("idempotency_key")
+    cache_key = f"{identity}{suffix}" if suffix else identity
+    key = context.get("prepared_keys", {}).get(cache_key)
+    if key is None and record.get(record_key):
+        key = database_get.datastore_key(record[record_key])
+    return key
+
+
+def _store_prepared_key(
+    context,
+    record,
+    key,
+    *,
+    suffix="",
+    record_key="output_key",
+):
+    record[record_key] = database_get.urlsafe_key(key)
+    identity = record["idempotency_key"]
+    cache_key = f"{identity}{suffix}" if suffix else identity
+    context.setdefault("prepared_keys", {})[cache_key] = key
 
 
 def _normalized_lookup_name(value):

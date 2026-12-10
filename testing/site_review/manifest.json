@@ -90,6 +90,8 @@
       "src/script/views/base/task.ts",
       "src/script/widgets/base/formWidget.ts",
       "src/script/widgets/base/widget.ts",
+      "src/script/widgets/entityHeader.ts",
+      "src/script/widgets/inlineRename.ts",
       "src/script/widgets/loader.ts",
       "src/script/widgets/tools.ts",
       "src/script/widgets/tables/columnPopover.ts",
@@ -102,9 +104,7 @@
     ]
   },
   "excluded_non_ui": {
-    "templates": [
-      "testing/main.html"
-    ],
+    "templates": [],
     "script_prefixes": [
       "src/script/generated/",
       "src/script/shared/",
@@ -135,7 +135,6 @@
         "home/pages.html",
         "home/tasks.html",
         "home/notes.html",
-        "home/directory.html",
         "home/tools.html",
         "home/automations.html",
         "home/starter.html"
@@ -153,7 +152,7 @@
         "project_review",
         "tasks_states"
       ],
-      "notes": "Includes navbar, notifications popover, starred/directory/projects/categories/pages/tasks/notes/activity sections, quick-create tools, and personal task creation."
+      "notes": "Includes navbar, notifications popover, starred/projects/categories/pages/tasks/notes/activity sections, quick-create tools, and personal task creation."
     },
     {
       "slug": "project",
@@ -169,7 +168,6 @@
       ],
       "templates": [
         "projects/project.html",
-        "projects/info.html",
         "projects/document.html",
         "projects/model_tasks.html",
         "projects/filters.html",
@@ -181,16 +179,14 @@
         "src/script/widgets/projectHeader.ts",
         "src/script/widgets/projectInfo.ts",
         "src/script/widgets/modelTasks.ts",
-        "src/script/widgets/filters.ts",
-        "src/script/widgets/filterBar.ts",
-        "src/script/widgets/filterResults.ts"
+        "src/script/widgets/filterBar.ts"
       ],
       "fixtures": [
         "project_review",
         "model_task_with_form",
         "tasks_states"
       ],
-      "notes": "Covers model tasks card, info/document/filters tabs, mobile tab nav + flipper, task filter states, and delete project/model-task modals."
+      "notes": "Covers model tasks card, document/tasks tabs, mobile tab nav + flipper, FilterBar task filter states, inline project header editing, and delete project/model-task modals."
     },
     {
       "slug": "category-index",
@@ -213,16 +209,14 @@
       "scripts": [
         "src/script/widgets/category.ts",
         "src/script/widgets/categoryHeader.ts",
-        "src/script/widgets/filters.ts",
-        "src/script/widgets/filterBar.ts",
-        "src/script/widgets/filterResults.ts"
+        "src/script/widgets/filterBar.ts"
       ],
       "fixtures": [
         "category_all_fields",
         "page_all_fields_populated",
         "page_all_fields_empty"
       ],
-      "notes": "Covers category header dropdown, data table inline editing, desktop TableSorting/TableVisibility, mobile #mobile-controls, filters + saved filters, CreatePage, CategoryInfo, and delete category/filter modals."
+      "notes": "Covers category header dropdown and inline editing, data table inline editing, desktop TableSorting/TableVisibility, mobile #mobile-controls, FilterBar + saved filters, CreatePage, and delete category/filter modals."
     },
     {
       "slug": "page",
@@ -283,9 +277,13 @@
         "src/script/elements/editor/versions.ts",
         "src/script/elements/editor/extensions/bubbleMenu.ts",
         "src/script/elements/editor/extensions/callout.ts",
+        "src/script/elements/editor/extensions/caretSuggestionPopup.ts",
         "src/script/elements/editor/extensions/codeBlock.ts",
         "src/script/elements/editor/extensions/codeLanguages.ts",
+        "src/script/elements/editor/extensions/containerBlock.ts",
+        "src/script/elements/editor/extensions/controllers.ts",
         "src/script/elements/editor/extensions/details.ts",
+        "src/script/elements/editor/extensions/floatingPopover.ts",
         "src/script/elements/editor/extensions/highlight.ts",
         "src/script/elements/editor/extensions/image.ts",
         "src/script/elements/editor/extensions/imagePopover.ts",
@@ -302,6 +300,7 @@
         "src/script/elements/editor/extensions/tab.ts",
         "src/script/elements/editor/extensions/tablePopover.ts",
         "src/script/elements/editor/extensions/trackedRanges.ts",
+        "src/script/elements/editor/extensions/ui.ts",
         "src/script/elements/editor/options/addImage.ts",
         "src/script/elements/editor/options/addLink.ts",
         "src/script/elements/editor/options/addYouTube.ts",
@@ -316,6 +315,7 @@
         "src/script/elements/editor/options/setColor.ts",
         "src/script/elements/editor/options/setFontFamily.ts",
         "src/script/elements/editor/options/setImage.ts",
+        "src/script/elements/editor/options/togglePicker.ts",
         "src/script/elements/editor/options/toolbarButtons.ts"
       ],
       "fixtures": [
@@ -680,6 +680,7 @@
         "lagniappe/web/routes/oauth/main.py"
       ],
       "templates": [
+        "public/base.html",
         "public/file.html",
         "public/index.html",
         "public/nav.html",
@@ -735,6 +736,7 @@
         "manual/content/collaboration.html",
         "manual/content/forms.html",
         "manual/content/installation.html",
+        "manual/content/mcp.html",
         "manual/content/overview.html",
         "manual/content/permissions.html",
         "manual/content/personalization.html",

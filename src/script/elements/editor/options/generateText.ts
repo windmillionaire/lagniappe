@@ -2,20 +2,11 @@ import { FormController } from "../../../forms/controller.ts";
 import { STYLES } from "../../../generated/styles.mjs";
 import { createIcon } from "../../../shared/icons.ts";
 import { request } from "../../../shared/request.ts";
+import { newOperationId } from "../../../shared/utilities.ts";
 import { buttons } from "../../buttons.ts";
 import { primitives } from "../../primitives.ts";
 import type { DocumentAIStartResponse } from "../aiStatus.ts";
 import type { Toolbar } from "../toolbar.ts";
-
-function newOperationId(): string {
-	if (
-		typeof crypto !== "undefined" &&
-		typeof crypto.randomUUID === "function"
-	) {
-		return crypto.randomUUID().replace(/-/g, "");
-	}
-	return `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
-}
 
 class GenerateText {
 	declare submitGroup: HTMLDivElement;

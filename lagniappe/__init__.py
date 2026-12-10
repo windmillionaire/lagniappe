@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import ipaddress
+import json
 import math
 import os
+from pathlib import Path
 import re
 import sys
 from typing import TYPE_CHECKING
@@ -23,6 +25,9 @@ if TYPE_CHECKING:
 
 GOOGLE_CLOUD_PLATFORM_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
 IAM_CREDENTIALS_SIGNING_URL = "https://iamcredentials.googleapis.com/"
+_BUILD_JSON_PATH = (
+    Path(__file__).resolve().parents[1] / "lagniappe/web/static/build.json"
+)
 
 
 def _env_flag(name: str, default: bool = False) -> bool:
@@ -211,7 +216,16 @@ class Config:
             raise RuntimeError(
                 "Hosted E2E build ID does not match the built source tree."
             )
-        self.BUILD_ID = frontend_build_id
+        self._build_id: str = frontend_build_id
+        self._build_id_overridden = False
+        self._build_json_path = _BUILD_JSON_PATH
+        self._build_json_stat: tuple[int, int, int] | None = None
+        if self.development:
+            try:
+                st = self._build_json_path.stat()
+                self._build_json_stat = (st.st_mtime_ns, st.st_ino, st.st_size)
+            except OSError:
+                self._build_json_stat = None
 
         self.AI_DEBUG = _env_flag("AI_DEBUG", False)
         self.AI_DEBUG_LOG = (os.environ.get("AI_DEBUG_LOG") or "").strip() or None
@@ -335,6 +349,31 @@ class Config:
         ).items():
             attr_name = f"{bucket.upper()}_BUCKET"
             setattr(self, attr_name, bucket_name.removeprefix(self.PREFIX))
+
+    @property
+    def BUILD_ID(self) -> str:
+        if self.development and not self._build_id_overridden:
+            try:
+                st = self._build_json_path.stat()
+            except OSError:
+                return self._build_id
+            stat_key = (st.st_mtime_ns, st.st_ino, st.st_size)
+            if stat_key != self._build_json_stat:
+                try:
+                    raw = json.loads(self._build_json_path.read_bytes()).get(
+                        "build_id"
+                    )
+                except (OSError, TypeError, ValueError):
+                    return self._build_id
+                self._build_json_stat = stat_key
+                if isinstance(raw, str) and raw:
+                    self._build_id = raw
+        return self._build_id
+
+    @BUILD_ID.setter
+    def BUILD_ID(self, value: str) -> None:
+        self._build_id = value
+        self._build_id_overridden = True
 
     @property
     def capture_errors(self) -> bool:

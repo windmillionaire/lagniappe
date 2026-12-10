@@ -507,3 +507,80 @@ def test_undefined_entities_preserves_lp_prefetch_parity(
         # Explicit empty list or None must not emit lp-prefetch.
         assert "lp-prefetch" not in str(render_table_rows([], parent, card=card))
         assert "lp-prefetch" not in str(render_table_rows(None, parent, card=card))
+
+
+def test_format_field_value_emits_field_kind_parity_for_links_iterables_and_fallbacks():
+    """WB-BUG-1: _format_field_value must read field_obj.kind, not dataclasses.field."""
+    from lagniappe.web.table_renderer import _ColumnSpec, _TableRenderContext
+
+    user, category, pages = _build_category_fixture(admin=True)
+    page = pages[0]
+
+    class _FallbackValue:
+        def __str__(self) -> str:
+            return "Fallback Label"
+
+    cases = [
+        (
+            "link",
+            SimpleNamespace(
+                id="ext-link",
+                kind="page",
+                icon="link",
+                is_entity_valued=False,
+                column_value={"url": "https://example.com/docs", "title": "Docs"},
+            ),
+            'data-kind="page"',
+        ),
+        (
+            "iterable",
+            SimpleNamespace(
+                id="tags",
+                kind="form",
+                icon="",
+                is_entity_valued=False,
+                column_value=["Alpha", "Beta"],
+            ),
+            'data-kind="form"',
+        ),
+        (
+            "fallback",
+            SimpleNamespace(
+                id="custom-obj",
+                kind="task",
+                icon="",
+                is_entity_valued=False,
+                column_value=_FallbackValue(),
+            ),
+            'data-kind="task"',
+        ),
+    ]
+
+    with app.test_request_context(f"/categories/{category.urlsafe_key}/rows"):
+        login_user(user)
+        idx = category.index(user=user)
+        parent = SimpleNamespace(
+            table=idx.table, is_filter=False, route=idx.route, append=None
+        )
+        ctx = _TableRenderContext(parent)
+        cell_tpl = app.jinja_env.get_template("cell.html")
+
+        for label, field_obj, expected_kind_attr in cases:
+            col = _ColumnSpec(
+                field_id=field_obj.id,
+                label_escaped=label.title(),
+                icon=field_obj.icon,
+                is_compact=False,
+                is_textarea=False,
+                is_exists_ordering=False,
+                link=False,
+                parent=False,
+                col_obj=SimpleNamespace(link=False, parent=False),
+            )
+            python_html = ctx._format_field_value(field_obj, page, col, False)
+            jinja_html = str(
+                cell_tpl.module.format_table_cell(field_obj, page, col, parent)
+            )
+            assert expected_kind_attr in python_html, f"{label}: missing {expected_kind_attr}"
+            assert _canonical_dom(python_html) == _canonical_dom(jinja_html), label
+

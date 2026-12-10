@@ -10,7 +10,6 @@ from .base import ResourceEnumMixin
 
 class Projects(ResourceEnumMixin, Enum):
     test_create_project_manual_mode = Project(definition=pd.create_project)
-    test_navigate_to_project = Project(definition=replace(pd.create_project, name='Navigate to project'))
     test_toolbar_loads = Project(definition=replace(pd.create_project, name='Toolbar loads'))
     test_star_project = Project(definition=replace(pd.create_project, name='Star project'))
     test_create_model_task = Project(definition=replace(pd.create_project, name='Create model task'))
@@ -50,7 +49,6 @@ class Projects(ResourceEnumMixin, Enum):
     test_sync_document_contract = Project(definition=pd.sync_document_contract)
     test_offline_document_replay = Project(definition=pd.offline_document_replay)
     test_offline_document_retry = Project(definition=pd.offline_document_retry)
-    test_offline_document_reload = Project(definition=pd.offline_document_reload)
     test_offline_document_concurrent_replay = Project(
         definition=pd.offline_document_concurrent_replay
     )
@@ -58,5 +56,4 @@ class Projects(ResourceEnumMixin, Enum):
     # Editor tests (005c, 005e, 005f) - reuse existing project with document
     test_formatting_persists = Project(definition=replace(pd.create_project, name='Formatting persists'))
     test_inline_code_style = Project(definition=replace(pd.create_project, name='Inline code style'))
-    test_toolbar_buttons_visible = Project(definition=replace(pd.create_project, name='Toolbar buttons visible'))
     test_editor_forms = Project(definition=replace(pd.create_project, name='Editor forms'))

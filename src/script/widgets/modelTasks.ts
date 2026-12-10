@@ -4,28 +4,47 @@ import { SectionToggle } from "../elements/sectionToggle.ts";
 import { extractPreloadIds } from "../forms/stateSnapshot.ts";
 import { request } from "../shared/index.ts";
 import { withTransition } from "../shared/transitions.ts";
-import { FormWidget, type FormWidgetSettings } from "./base/formWidget.ts";
+import {
+	FormWidget,
+	type FormWidgetSettings,
+	type MountedFormState,
+} from "./base/formWidget.ts";
 
 class ModelTask extends FormWidget {
-	declare nameElement: InputElement;
+	declare private _fallbackNameElement?: InputElement;
 
-	get formSelectElement() {
-		const target = this.target.querySelector<HTMLElement>(
+	get nameElement(): InputElement {
+		if (this._mount) {
+			return this._mount.handles.nameElement as InputElement;
+		}
+		return this._fallbackNameElement as InputElement;
+	}
+
+	set nameElement(value: InputElement) {
+		if (this._mount) {
+			this._mount.handles.nameElement = value;
+		} else {
+			this._fallbackNameElement = value;
+		}
+	}
+
+	_buildFormSelectElement(mount: MountedFormState) {
+		const target = mount.target.querySelector<HTMLElement>(
 			'[data-action="select-form"]',
 		);
 		if (!target) return null;
 
 		const control = SectionToggle.facet(this, target);
 		control.init();
-		this.destroyables.push(control);
+		mount.destroyables.push(control);
 		return control.elt;
 	}
 
-	get html() {
-		this.nameElement = new InputElement(
+	buildHtml(mount: MountedFormState = this._ensureMount()) {
+		const nameElement = new InputElement(
 			{
 				kind: "task",
-				readonly: this.readonly,
+				readonly: this._isMountReadonly(mount),
 			},
 			{
 				id: "name",
@@ -35,9 +54,10 @@ class ModelTask extends FormWidget {
 				required: true,
 				label: "Name",
 			},
-			this.target.dataset.name || "",
+			mount.target.dataset.name || "",
 		);
-		return [this.nameElement.elt, this.formSelectElement];
+		mount.handles.nameElement = nameElement;
+		return [nameElement.elt, this._buildFormSelectElement(mount)];
 	}
 }
 

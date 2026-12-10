@@ -5,13 +5,13 @@ The filter system lets users create saved filter conditions on categories and pr
 ## Architecture
 
 ```
-Frontend (filters.ts widget)
+Frontend (filterBar.ts widget)
   │
   ├── GET  /filters/{key}/condition  → Build condition UI
   ├── GET  /filters/{key}/options    → Get comparator + value inputs
-  ├── GET  /filters/{key}/test       → Preview filter results
-  ├── POST /filters/{key}/save       → Save filter
-  └── GET  /filters/{key}            → Run saved filter
+  ├── GET  /filters/{key}/test       → Preview/query filter results (mode=rows)
+  ├── POST /filters/{key}/save       → Save filter (bar JSON response)
+  └── GET  /filters/{key}            → Load saved filter conditions or redirect to filtered view
          │
          ▼
 Routes (web/routes/filters/main.py)
@@ -253,16 +253,18 @@ All routes are on the `filters` blueprint (`/filters` prefix).
 |---|---|---|
 | `/filters/{key}/condition` | GET | Build a condition: returns field options or a completed filter badge |
 | `/filters/{key}/options` | GET | Get comparator/value inputs for a selected field |
-| `/filters/{key}/test` | GET | Preview: create temporary filter, build cache synchronously, query, return results table |
-| `/filters/{key}/save` | POST | Save: create persistent filter, return filter list item HTML |
-| `/filters/{key}` | GET | Run: load saved filter, query cache, render results page |
-| `/filters/{key}/get` | GET | Get all saved filters for an entity |
+| `/filters/{key}/test` | GET | Query: create temporary filter, build cache synchronously, query, return table rows (`mode=rows`) or preview table |
+| `/filters/{key}/save` | POST | Save: create persistent filter, return saved filter bar JSON |
+| `/filters/{key}` | GET | Run: load saved filter conditions (`format=bar`) or redirect to the filtered index view |
+| `/filters/{key}/get` | GET | Get all saved filters for an entity as bar JSON |
 | `/filters/{key}/delete` | DELETE | Delete a saved filter |
 
 ## Frontend Integration
 
-The `Filters` widget (`src/script/widgets/filters.ts`) manages the filter builder
-UI. Server-rendered badges contain explicit condition DTOs; preview/save wraps
-them in one v1 `contract` form value. The test endpoint returns a rendered table
-for preview, while save returns a filter list item. Saved filters can be loaded
-and run as full-page views.
+The `FilterBar` widget (`src/script/widgets/filterBar.ts`) manages the inline
+filter bar UI on category indexes and project tasks tabs. Server-rendered
+condition popovers produce explicit condition DTOs; running or saving wraps them
+in one v1 `contract` parameter. The test endpoint returns filtered table rows
+(`mode=rows`) directly into `IndexTable`, while `save` and `get` return JSON for
+the saved-filters popover. Saved filter links (`/filters/{key}`) redirect to the
+parent view with `?filter={key}` and hydrate the filter bar automatically.

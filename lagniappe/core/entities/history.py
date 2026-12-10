@@ -273,14 +273,6 @@ class FormHistory(Entity, AssetMixin):
         return self.db.get("form_content_version") == 1
 
     @property
-    def source_form_key(self) -> Key | None:
-        if form_key := self.db.get("form"):
-            return cast("Key", form_key)
-        if self.key is None:
-            raise AttributeError("The form history has no key")
-        return self.key.parent
-
-    @property
     def fields(self) -> Mapping[str, SchemaProperty]:
         # Schema.fields always creates the field map on the first access.
         return cast("Mapping[str, SchemaProperty]", self.properties.schema.fields)

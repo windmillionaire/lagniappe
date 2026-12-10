@@ -15,6 +15,7 @@ from lagniappe.core.entities.task import Task
 from lagniappe.core.exceptions import UnloadedRelationError
 from lagniappe.core.tools.site import admin as site_admin
 from lagniappe.core.tools.site import cache_rebuild
+from lagniappe.core.tools.site import images as site_images
 from lagniappe.core.tools.site import recovery
 from lagniappe.core.tools.site import public_pages
 
@@ -634,6 +635,66 @@ def test_public_directory_snapshot_handles_independent_site_switches(monkeypatch
     assert idx_only["groups"] == []
     assert idx_only["feed_items"] == []
     assert idx_only["sitemap_paths"] == ["/pages/public/both", "/pages/public/idx"]
+
+
+def test_public_directory_snapshot_skips_missing_db_public_id_and_defers_owner_page(
+    monkeypatch,
+):
+    class NoFallbackPage:
+        entity_kind = "page"
+        active = True
+        is_public = True
+        restricted_to = None
+        name = "No DB ID"
+        db: dict[str, object] = {}
+        public_settings = {"allow_indexing": True, "show_in_directory": True}
+        categories: list[object] = []
+
+        @property
+        def public_id(self):
+            raise AssertionError("snapshot must not fall back to entity.public_id")
+
+    class SitemapOnlyFile:
+        entity_kind = "file"
+        active = True
+        is_public = True
+        is_publishable = True
+        restricted_to = None
+        name = "Guide.pdf"
+        db = {"public_id": "file-idx"}
+        public_settings = {"allow_indexing": True, "show_in_directory": False}
+
+        @property
+        def owner_page(self):
+            raise AssertionError("sitemap-only files must not touch owner_page")
+
+    monkeypatch.setattr(
+        public_pages.database_get, "discoverable_page_rows", lambda: ["page-row"]
+    )
+    monkeypatch.setattr(
+        public_pages.database_get, "discoverable_file_rows", lambda: ["file-row"]
+    )
+    monkeypatch.setattr(
+        public_pages.Entities,
+        "fetch",
+        lambda *rows, request: [NoFallbackPage()]
+        if rows == ("page-row",)
+        else [SitemapOnlyFile()],
+    )
+    monkeypatch.setattr(
+        public_pages,
+        "runtime_settings",
+        lambda: {
+            "PUBLIC_DIRECTORY_ENABLED": True,
+            "PUBLIC_PAGE_INDEXING": True,
+            "PUBLIC_FEED_ENABLED": True,
+        },
+    )
+
+    snapshot = public_pages.public_directory_snapshot()
+    assert snapshot["groups"] == []
+    assert snapshot["feed_items"] == []
+    assert snapshot["sitemap_paths"] == ["/files/public/file-idx"]
 
 
 def test_extract_public_toc_and_atom_feed_xml(monkeypatch):
@@ -1334,3 +1395,55 @@ def test_recovery_snapshot_failures_use_safe_public_messages(monkeypatch):
 
     assert "No settings were downloaded" in error.value.public_message
     assert "application-secret" not in error.value.public_message
+
+
+def test_create_ico_file_embeds_all_expected_favicon_sizes():
+    from io import BytesIO
+    from PIL import IcoImagePlugin, Image
+
+    source = Image.new("RGBA", (256, 256), color=(32, 96, 180, 192))
+    ico_bytes = site_images.create_ico_file(source)
+
+    with Image.open(BytesIO(ico_bytes)) as ico:
+        assert isinstance(ico, IcoImagePlugin.IcoImageFile)
+        assert ico.ico.sizes() == {(16, 16), (32, 32), (48, 48)}
+
+
+def test_generate_site_images_produces_expected_icons_ico_and_splash_screens():
+    from io import BytesIO
+    from PIL import IcoImagePlugin, Image
+
+    source = Image.new("RGBA", (256, 256), color=(32, 96, 180, 192))
+    generated = site_images.generate_site_images(source)
+
+    expected_png_sizes = {
+        "favicon-16x16.png": (16, 16),
+        "favicon-32x32.png": (32, 32),
+        "apple-touch-icon.png": (180, 180),
+        "logo-192x192.png": (192, 192),
+        "logo-512x512.png": (512, 512),
+        "logo-144x144.png": (144, 144),
+        "logo-72x72.png": (72, 72),
+        "logo-96x96.png": (96, 96),
+        "splash-1242x2688.png": (1242, 2688),
+        "splash-1170x2532.png": (1170, 2532),
+        "splash-1242x2208.png": (1242, 2208),
+        "splash-1125x2436.png": (1125, 2436),
+        "splash-828x1792.png": (828, 1792),
+        "splash-2048x2732.png": (2048, 2732),
+        "splash-1668x2388.png": (1668, 2388),
+        "splash-1536x2048.png": (1536, 2048),
+    }
+
+    assert set(generated) == set(expected_png_sizes) | {"favicon.ico"}
+
+    with Image.open(BytesIO(generated["favicon.ico"])) as ico:
+        assert isinstance(ico, IcoImagePlugin.IcoImageFile)
+        assert ico.ico.sizes() == {(16, 16), (32, 32), (48, 48)}
+
+    for filename, expected_size in expected_png_sizes.items():
+        with Image.open(BytesIO(generated[filename])) as image:
+            assert image.format == "PNG"
+            assert image.size == expected_size
+            if not filename.startswith("splash-"):
+                assert image.mode == "RGBA"

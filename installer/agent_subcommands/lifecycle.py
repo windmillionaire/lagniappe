@@ -22,7 +22,12 @@ from installer.agent_mode import (
     load_agent_answers,
 )
 
-EMPTY_ALLOWED_KEYS: frozenset[str] = frozenset()
+from ._common import (
+    EMPTY_ALLOWED_KEYS,
+    _call_prepare,
+    _resolve_draft,
+    _run_prepare,
+)
 
 BACKUP_DELETE_ALLOWED_KEYS = frozenset(
     {
@@ -44,14 +49,6 @@ HANDOFF_ALLOWED_KEYS = frozenset(
         "confirm_owner_email",
     }
 )
-
-
-def _resolve_draft(draft: SettingsDraft | None) -> SettingsDraft:
-    if draft is not None:
-        return draft
-    from config import SETTINGS
-
-    return SETTINGS
 
 
 def _manifest_summary(manifest: Any) -> dict[str, object]:
@@ -107,12 +104,7 @@ def run_agent_backup(
     if action == "create":
         load_agent_answers(answers_path, allowed_keys=EMPTY_ALLOWED_KEYS)
         with agent_stream_guard(json_output):
-            if prepare_fn is not None:
-                prepare_fn()
-            else:
-                from installer.verify import prepare_existing_installation
-
-                prepare_existing_installation()
+            _call_prepare(prepare_fn)
             if create_backup_fn is not None:
                 manifest = create_backup_fn()
             else:
@@ -131,12 +123,7 @@ def run_agent_backup(
         load_agent_answers(answers_path, allowed_keys=EMPTY_ALLOWED_KEYS)
         target_id = str(backup_id or "").strip()
         with agent_stream_guard(json_output):
-            if prepare_fn is not None:
-                prepare_fn()
-            else:
-                from installer.verify import prepare_existing_installation
-
-                prepare_existing_installation()
+            _call_prepare(prepare_fn)
             if prepare_backup_fn is not None:
                 manifest = prepare_backup_fn(target_id)
             else:
@@ -156,13 +143,7 @@ def run_agent_backup(
             answers_path, allowed_keys=BACKUP_DELETE_ALLOWED_KEYS
         )
         target_id = str(backup_id or "").strip()
-        with agent_stream_guard(json_output):
-            if prepare_fn is not None:
-                prepare_fn()
-            else:
-                from installer.verify import prepare_existing_installation
-
-                prepare_existing_installation()
+        _run_prepare(prepare_fn, json_output)
 
         confirm_word = str(answers.get("confirm_delete") or "").strip()
         confirm_id = str(answers.get("confirm_backup_id") or "").strip()
@@ -245,12 +226,7 @@ def run_agent_archive(
         }
 
     with agent_stream_guard(json_output):
-        if prepare_fn is not None:
-            prepare_fn()
-        else:
-            from installer.verify import prepare_existing_installation
-
-            prepare_existing_installation()
+        _call_prepare(prepare_fn)
         if build_archive_fn is not None:
             published = build_archive_fn(
                 archive_target, output=output, zip_output=zip_output
@@ -330,12 +306,7 @@ def run_agent_restore(
         }
 
     with agent_stream_guard(json_output):
-        if prepare_fn is not None:
-            prepare_fn()
-        else:
-            from installer.verify import prepare_existing_installation
-
-            prepare_existing_installation()
+        _call_prepare(prepare_fn)
         if restore_plan_fn is not None:
             plan = restore_plan_fn(target_id)
         else:

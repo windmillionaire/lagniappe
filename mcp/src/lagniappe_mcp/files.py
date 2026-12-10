@@ -478,54 +478,10 @@ def _valid_chunk_size(value: object, *, file_size: int) -> TypeGuard[int]:
     return (file_size + value - 1) // value <= MAX_UPLOAD_CHUNKS_PER_FILE
 
 
-def _preflight_requested_count(contract: Mapping[str, object], file_items: object) -> None:
-    """Reject an oversized batch before consuming one descriptor per item."""
-    if (
-        contract.get("uploads_supported") is not True
-    ):
-        raise _file_error(
-            "uploads_not_supported", "This Plan does not support local file uploads."
-        )
-    if not isinstance(file_items, list):
-        return
-    inventory = contract.get("upload_inventory")
-    if not isinstance(inventory, Mapping):
-        raise TransportError(
-            "invalid_contract", "The Plan contract omitted upload limits or inventory."
-        )
-    if (
-        inventory.get("status") != "finalized"
-        or inventory.get("authoritative") is not True
-    ):
-        raise TransportError(
-            "uploads_pending", "The Plan already has an unfinished upload batch."
-        )
-    max_files, _max_file_bytes, _max_total_bytes = _bounded_contract_limits(contract)
-    current_files = inventory.get("files")
-    current_count = _strict_int(inventory.get("count"))
-    if (
-        not isinstance(current_files, list)
-        or current_count is None
-        or current_count != len(current_files)
-        or current_count > max_files
-    ):
-        raise TransportError(
-            "invalid_contract",
-            "The Plan contract contains invalid upload limits or inventory.",
-        )
-    if current_count + len(file_items) > max_files:
-        raise _file_error(
-            "too_many_files",
-            "The upload batch exceeds the current Plan file-count limit.",
-        )
-
-
-def _preflight_contract(
-    contract: Mapping[str, object], files: Sequence[UploadFileDeclaration]
-) -> tuple[int, int]:
-    if (
-        contract.get("uploads_supported") is not True
-    ):
+def _validate_upload_contract_header(
+    contract: Mapping[str, object],
+) -> tuple[int, int, int, list[object], int]:
+    if contract.get("uploads_supported") is not True:
         raise _file_error(
             "uploads_not_supported", "This Plan does not support local file uploads."
         )
@@ -541,7 +497,6 @@ def _preflight_contract(
         raise TransportError(
             "uploads_pending", "The Plan already has an unfinished upload batch."
         )
-
     max_files, max_file_bytes, max_total_bytes = _bounded_contract_limits(contract)
     current_files = inventory.get("files")
     current_count = _strict_int(inventory.get("count"))
@@ -555,6 +510,35 @@ def _preflight_contract(
             "invalid_contract",
             "The Plan contract contains invalid upload limits or inventory.",
         )
+    return max_files, max_file_bytes, max_total_bytes, current_files, current_count
+
+
+def _preflight_requested_count(
+    contract: Mapping[str, object], file_items: object
+) -> None:
+    """Reject an oversized batch before consuming one descriptor per item."""
+    if contract.get("uploads_supported") is not True:
+        raise _file_error(
+            "uploads_not_supported", "This Plan does not support local file uploads."
+        )
+    if not isinstance(file_items, list):
+        return
+    max_files, _max_file_bytes, _max_total_bytes, _current_files, current_count = (
+        _validate_upload_contract_header(contract)
+    )
+    if current_count + len(file_items) > max_files:
+        raise _file_error(
+            "too_many_files",
+            "The upload batch exceeds the current Plan file-count limit.",
+        )
+
+
+def _preflight_contract(
+    contract: Mapping[str, object], files: Sequence[UploadFileDeclaration]
+) -> tuple[int, int]:
+    max_files, max_file_bytes, max_total_bytes, current_files, current_count = (
+        _validate_upload_contract_header(contract)
+    )
     current_total = 0
     for current in current_files:
         if not isinstance(current, Mapping):

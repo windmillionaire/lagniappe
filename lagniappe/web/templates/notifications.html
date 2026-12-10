@@ -91,12 +91,3 @@
     </div>
   {% endif %}
 {% endmacro %}
-
-{% macro processing_offline() %}
-  <div role="option"
-       class="{{ styles.dropdown.option.action }} text-base-default font-medium"
-       id="offline-processing">
-    {{ render_icon("spinner") }}
-    Processing offline...
-  </div>
-{% endmacro %}

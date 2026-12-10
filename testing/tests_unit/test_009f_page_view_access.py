@@ -21,15 +21,9 @@ def test_page_restrictions_keep_local_storage_separate_from_form_without_reads()
     })
     form = page.form
     form.properties.groups.unset()
-    with (
-        patch(
-            "lagniappe.core.entities.page.database_get.group_view_access",
-            side_effect=AssertionError("Restriction properties must not query groups"),
-        ),
-        patch(
-            "lagniappe.core.entities.page.Entities.fetch",
-            side_effect=AssertionError("Restriction properties must not fetch entities"),
-        ),
+    with patch(
+        "lagniappe.core.entities.page.Entities.fetch",
+        side_effect=AssertionError("Restriction properties must not fetch entities"),
     ):
         assert page.restricted_to == {"page_form": ["formteam"]}
         assert page.properties.restricted_to.stored == []

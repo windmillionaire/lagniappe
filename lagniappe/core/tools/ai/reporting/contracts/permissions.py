@@ -9,13 +9,13 @@ if TYPE_CHECKING:
     from lagniappe.core.entities import types as models
 
 
-from .actions import ACTION_ORDER
+from .actions import ACTION_ORDER, DELETE_TARGETS, UPDATE_TARGETS
 
 
 def allowed_report_actions(user: models.User) -> tuple[str, ...]:
     """Return report action types this user may ask the runner to execute."""
     capabilities = user.properties.restrictions.ai_action_capabilities
-    allowed = {"create_task", "complete_task", "create_note", "skip", "needs_review", "update_task", "update_page", "update_project", "update_category", "update_model_task", "update_file"}
+    allowed = {"create_task", "complete_task", "create_note", "skip", "needs_review", *UPDATE_TARGETS}
 
     if capabilities["can_create_forms"]:
         allowed.add("create_form")
@@ -34,6 +34,7 @@ def allowed_report_actions(user: models.User) -> tuple[str, ...]:
     if capabilities["can_update_pages"] or capabilities["can_update_tasks"]:
         allowed.add("attach_file")
         allowed.add("move_file")
+        allowed.add("update_artifact")
     if capabilities["can_update_tasks"] and capabilities["can_update_pages"]:
         allowed.add("move_task")
     if capabilities["can_update_forms"]:
@@ -59,7 +60,7 @@ def report_action_permission_context(
     allowed = tuple(allowed_report_actions(user) if allowed_actions is None else allowed_actions)
     allowed_set = set(allowed)
     rules = ["Only return action types listed in allowed_actions."]
-    if {"update_page", "update_task", "update_project", "update_category", "update_model_task"} & allowed_set:
+    if (set(UPDATE_TARGETS) - {"update_file"}) & allowed_set:
         rules.append("Cohesive updates require exact editable targets. Use data.entity and data.changes. Omitted fields remain unchanged; form reassignment requires complete target submission. Existing-form submission patches preserve unmentioned answer IDs. Completed tasks cannot be restructured. Model-task form changes affect future tasks only. Project model_tasks ordering includes every model exactly once. Use $action_id for earlier creations. Documents support append or explicit whole-document replacement with a recovery pin; inline edits require the editor.")
     if "create_page" in allowed_set:
         rules.append("Creating pages requires an editable category.")
@@ -77,6 +78,8 @@ def report_action_permission_context(
         rules.append("Attaching files requires an editable target. Each File has one owning Page or Task; attach_file never moves an already-owned File. Repeating the same attachment is a no-op. Use move_file for explicit ownership changes, or the existing File URL for references elsewhere. TaskHistory evidence remains owned by its live Task.")
     if "create_artifact" in allowed_set:
         rules.append("Creating an interactive HTML artifact requires an editable Page. The artifact is added to its Files section. Bundle JavaScript, CSS and data in the HTML; the preview blocks external dependencies.")
+    if "update_artifact" in allowed_set:
+        rules.append("Updating an interactive HTML artifact requires an exact editable existing artifact File and updates its stored HTML in place without changing its File key or public URL. Provide either full replacement artifact_html or targeted search/replace edits (not both), plus optional name. Updating a published public HTML artifact pauses for browser confirmation on ordinary user accounts.")
     if "set_page_image" in allowed_set:
         rules.append("Setting a Page Image requires an editable Page (or earlier create_page action) and a verified JPEG, PNG, GIF, or WebP File (at most 10 MiB) from this Plan's uploads (file_usage='page_image') or an existing viewable workspace File. Replacing an existing Page Image pauses for browser confirmation on ordinary user accounts.")
     if "remove_page_image" in allowed_set:
@@ -93,7 +96,7 @@ def report_action_permission_context(
         rules.append("Schema edits require editable forms and user review. Preview migrations across every affected Page/Task, explain destructive changes, and require visibility of the complete population.")
     if "suggest_page_deletion" in allowed_set:
         rules.append("Page deletion is manual cleanup rendered after report execution.")
-    if {"delete_page", "delete_task", "delete_category", "delete_project", "delete_model_task", "delete_file"} & allowed_set:
+    if set(DELETE_TARGETS) & allowed_set:
         rules.append("Delete actions permanently remove existing records (never user personal pages or Uncategorized Pages) and pause for browser confirmation on ordinary user accounts.")
     rules.append(
         "If the useful action is not allowed, use needs_review or answer without actions."

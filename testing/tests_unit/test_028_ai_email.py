@@ -17,7 +17,6 @@ from lagniappe.core.tools.email.ai import (
     InboundAttachment,
     REPLY_MARKER,
     ResendAIEmailClient,
-    authentication_results_candidates,
     normalize_resend_message,
     parse_mailbox,
     parse_resend_event,
@@ -264,45 +263,6 @@ def test_resend_attachment_download_is_bounded_and_does_not_return_signed_url():
             )
 
     assert closed == [True, True, True, True]
-
-
-def test_authentication_results_candidates_require_aligned_dmarc_pass():
-    assert authentication_results_candidates(
-        {
-            "Authentication-Results": (
-                "mx.resend.test; dmarc=pass header.from=example.com; "
-                "spf=pass smtp.mailfrom=sender@example.com"
-            )
-        },
-        "example.com",
-    ) == ("mx.resend.test",)
-    assert (
-        authentication_results_candidates(
-            {
-                "authentication-results": (
-                    "mx.resend.test; dmarc=fail header.from=example.com; "
-                    "spf=pass smtp.mailfrom=sender@example.com"
-                )
-            },
-            "example.com",
-        )
-        == ()
-    )
-
-
-def test_authentication_results_candidates_handle_folding_comments_and_multiple_values():
-    headers = {
-        "Authentication-Results": [
-            "forged.example; dmarc=fail header.from=example.com",
-            (
-                "mx.resend.test (provider result);\r\n\t"
-                "dmarc=pass (good) header.from=example.com"
-            ),
-        ]
-    }
-    assert authentication_results_candidates(headers, "example.com") == (
-        "mx.resend.test",
-    )
 
 
 def test_inbound_message_normalization_routes_alias_and_strips_reply_marker():

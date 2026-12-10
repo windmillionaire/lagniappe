@@ -14,6 +14,7 @@ import {
 	type FormResetOptions,
 	FormWidget,
 	type FormWidgetSettings,
+	type MountedFormState,
 	type RevisionDraft,
 } from "./base/formWidget.ts";
 
@@ -98,9 +99,9 @@ export class TaskForm extends FormWidget {
 			this._selectCompletionSubmission.bind(this);
 	}
 
-	get autofillElement() {
-		if (this.readonly) return null;
-		return sections.autofill(this);
+	_buildAutofillElement(mount: MountedFormState) {
+		if (this._isMountReadonly(mount)) return null;
+		return sections.autofill(this, mount);
 	}
 
 	get historyFillRoute() {
@@ -160,50 +161,56 @@ export class TaskForm extends FormWidget {
 		);
 	}
 
-	get prepend() {
-		const archived = this.target.querySelector(
+	buildPrepend(mount: MountedFormState = this._ensureMount()) {
+		const archived = mount.target.querySelector(
 			"[data-role='archived-submission-controls']",
 		);
-		archived
-			?.querySelector("[data-role='load-archived-submission']")
-			?.addEventListener("click", this._showArchivedSubmission);
-		const original = this.target.querySelector<HTMLElement>(
+		mount.disposables.listen(
+			archived?.querySelector("[data-role='load-archived-submission']"),
+			"click",
+			this._showArchivedSubmission,
+		);
+		const original = mount.target.querySelector<HTMLElement>(
 			"[data-role='original-completion-controls']",
 		);
-		original
-			?.querySelector("[data-role='view-original-completion']")
-			?.addEventListener("click", this._showOriginalCompletion);
-		original
-			?.querySelector<HTMLElement>(
+		mount.disposables.listen(
+			original?.querySelector("[data-role='view-original-completion']"),
+			"click",
+			this._showOriginalCompletion,
+		);
+		mount.disposables.listen(
+			original?.querySelector<HTMLElement>(
 				"[data-role='completion-submission-options']",
-			)
-			?.addEventListener("change", this._selectCompletionSubmission);
+			),
+			"change",
+			this._selectCompletionSubmission,
+		);
 		return [
 			archived,
 			original,
-			this.target.querySelector("[data-role='empty-completed-submission']"),
+			mount.target.querySelector("[data-role='empty-completed-submission']"),
 		];
 	}
 
-	get append() {
-		const error = this.target?.dataset.schemaError;
+	buildAppend(mount: MountedFormState = this._ensureMount()) {
+		const error = mount.target?.dataset.schemaError;
 		const notice = error ? document.createElement("p") : null;
 		if (notice) {
 			notice.textContent = error ?? null;
 			notice.setAttribute("role", "status");
 		}
 		let raw = null;
-		if (error && this.target?.dataset.rawSubmission) {
+		if (error && mount.target?.dataset.rawSubmission) {
 			raw = document.createElement("pre");
 			raw.dataset.role = "original-raw-answers";
 			raw.className = "whitespace-pre-wrap break-words";
 			raw.textContent = JSON.stringify(
-				JSON.parse(this.target.dataset.rawSubmission),
+				JSON.parse(mount.target.dataset.rawSubmission),
 				null,
 				2,
 			);
 		}
-		return [this.autofillElement, notice, raw];
+		return [this._buildAutofillElement(mount), notice, raw];
 	}
 
 	_setCompletionView(showOriginal: boolean) {
@@ -241,24 +248,38 @@ export class TaskForm extends FormWidget {
 			this._setCompletionView(event.target.value === "original");
 	}
 
-	async _showOriginalCompletion(event: Event) {
+	async _loadReadonlySubmission(
+		event: Event,
+		{
+			containerRole,
+			detailRole,
+			cacheKey,
+			errorMessage,
+			onLoaded,
+		}: {
+			containerRole: string;
+			detailRole: string;
+			cacheKey: "_originalCompletionForm" | "_archivedSubmissionForm";
+			errorMessage: string;
+			onLoaded: (controls: HTMLElement, target: HTMLElement) => void;
+		},
+	) {
 		event.preventDefault();
 		event.stopPropagation();
 		const button = event.currentTarget as HTMLButtonElement | null;
-		if (!button) return;
-		const controls = button.closest(
-			"[data-role='original-completion-controls']",
+		if (!button || button.disabled || !button.dataset.route) return;
+		const controls = button.closest<HTMLElement>(
+			`[data-role='${containerRole}']`,
 		);
 		const target = controls?.querySelector<HTMLElement>(
-			"[data-role='original-completion-detail']",
+			`[data-role='${detailRole}']`,
 		);
 		if (!controls || !target) return;
-		if (button.disabled || !button.dataset.route) return;
 		const token = this._originalCompletionLifecycle.begin(button.dataset.route);
 		if (!token) return;
 		button.disabled = true;
 		try {
-			if (!this._originalCompletionForm) {
+			if (!this[cacheKey]) {
 				const response = await request.get<OriginalSubmissionFields>(
 					button.dataset.route,
 					null,
@@ -269,7 +290,6 @@ export class TaskForm extends FormWidget {
 					response,
 					this.key,
 				);
-				host.className = "flex flex-col gap-6";
 				if (
 					!this._originalCompletionLifecycle.isCurrent(token) ||
 					!this.target.contains(button)
@@ -277,24 +297,14 @@ export class TaskForm extends FormWidget {
 					form.destroy();
 					return;
 				}
+				host.className = "flex flex-col gap-6";
 				target.replaceChildren(host);
-				this._originalCompletionForm = form;
+				this[cacheKey] = form;
 			}
-			this._setCompletionView(true);
-			const options = controls.querySelector<HTMLElement>(
-				"[data-role='completion-submission-options']",
-			);
-			if (!options) return;
-			for (const radio of options.querySelectorAll("input")) {
-				radio.disabled = false;
-				radio.checked = radio.value === "original";
-			}
-			options.hidden = false;
-			options.querySelector<HTMLInputElement>("input:checked")?.focus();
+			onLoaded(controls, target);
 		} catch (error) {
 			if (!this._originalCompletionLifecycle.isCurrent(token)) return;
-			target.textContent =
-				"Could not load the original submission. Please try again.";
+			target.textContent = errorMessage;
 			target.hidden = false;
 			captureError(error, this.target, { route: button.dataset.route });
 		} finally {
@@ -302,56 +312,42 @@ export class TaskForm extends FormWidget {
 		}
 	}
 
-	async _showArchivedSubmission(event: Event) {
-		event.preventDefault();
-		event.stopPropagation();
-		const button = event.currentTarget as HTMLButtonElement | null;
-		if (!button) return;
-		if (button.disabled || !button.dataset.route) return;
-		const target = button
-			.closest("[data-role='archived-submission-controls']")
-			?.querySelector<HTMLElement>("[data-role='archived-submission-detail']");
-		if (!target) return;
-		const token = this._originalCompletionLifecycle.begin(button.dataset.route);
-		if (!token) return;
-		button.disabled = true;
-		try {
-			if (!this._archivedSubmissionForm) {
-				const response = await request.get<OriginalSubmissionFields>(
-					button.dataset.route,
-					null,
-					{ signal: token.signal },
+	_showOriginalCompletion(event: Event) {
+		return this._loadReadonlySubmission(event, {
+			containerRole: "original-completion-controls",
+			detailRole: "original-completion-detail",
+			cacheKey: "_originalCompletionForm",
+			errorMessage: "Could not load the original submission. Please try again.",
+			onLoaded: (controls) => {
+				this._setCompletionView(true);
+				const options = controls.querySelector<HTMLElement>(
+					"[data-role='completion-submission-options']",
 				);
-				if (!response) throw new Error("Submission response is unavailable.");
-				const { form, host } = await renderOriginalSubmission(
-					response,
-					this.key,
-				);
-				if (
-					!this._originalCompletionLifecycle.isCurrent(token) ||
-					!this.target.contains(button)
-				) {
-					form.destroy();
-					return;
+				if (!options) return;
+				for (const radio of options.querySelectorAll("input")) {
+					radio.disabled = false;
+					radio.checked = radio.value === "original";
 				}
-				host.className = "flex flex-col gap-6";
-				target.replaceChildren(host);
-				this._archivedSubmissionForm = form;
-			}
-			target.hidden = false;
-			const original = this.target.querySelector<HTMLElement>(
-				"[data-role='original-completion-controls']",
-			);
-			if (original) original.hidden = false;
-		} catch (error) {
-			if (!this._originalCompletionLifecycle.isCurrent(token)) return;
-			target.textContent =
-				"Could not load the archived version. Please try again.";
-			target.hidden = false;
-			captureError(error, this.target, { route: button.dataset.route });
-		} finally {
-			button.disabled = false;
-		}
+				options.hidden = false;
+				options.querySelector<HTMLInputElement>("input:checked")?.focus();
+			},
+		});
+	}
+
+	_showArchivedSubmission(event: Event) {
+		return this._loadReadonlySubmission(event, {
+			containerRole: "archived-submission-controls",
+			detailRole: "archived-submission-detail",
+			cacheKey: "_archivedSubmissionForm",
+			errorMessage: "Could not load the archived version. Please try again.",
+			onLoaded: (_controls, target) => {
+				target.hidden = false;
+				const original = this.target.querySelector<HTMLElement>(
+					"[data-role='original-completion-controls']",
+				);
+				if (original) original.hidden = false;
+			},
+		});
 	}
 
 	_clearOriginalCompletion() {

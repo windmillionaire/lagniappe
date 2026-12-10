@@ -573,7 +573,7 @@ def claim_deferred_job(
             return {"claimed": False, "reason": "missing", "entity": None}
 
         status = entity.get("status")
-        if status in {"succeeded", "failed", "cancelled", "superseded"}:
+        if status in TERMINAL_DEFERRED_JOB_STATUSES:
             return {"claimed": False, "reason": "terminal", "entity": entity}
 
         current_lease = entity.get("lease_expires")
@@ -617,6 +617,23 @@ def owns_deferred_job_claim(identifier: Identifier, lease_token: str) -> bool:
     return entity is not None and entity.get("lease_token") == lease_token
 
 
+def _apply_updates(
+    entity: Entity,
+    updates: Mapping[str, object],
+    now: datetime,
+    *,
+    bump_revision: bool = False,
+) -> None:
+    for name, value in updates.items():
+        if value is None:
+            entity.pop(name, None)
+        else:
+            entity[name] = value
+    if bump_revision:
+        entity["status_revision"] = int(entity.get("status_revision") or 0) + 1
+    entity["modified"] = now
+
+
 @retry_aborted
 def update_claimed_deferred_job(
     identifier: Identifier,
@@ -636,12 +653,7 @@ def update_claimed_deferred_job(
         if entity is None or entity.get("lease_token") != lease_token:
             return False
         before = dict(entity)
-        for name, value in updates.items():
-            if value is None:
-                entity.pop(name, None)
-            else:
-                entity[name] = value
-        entity["modified"] = now
+        _apply_updates(entity, updates, now)
         transaction.put(entity)
         scheduler_control = _update_deferred_job_scheduler_tracking(
             transaction,
@@ -716,7 +728,7 @@ def claim_deferred_job_recovery(
         entity = DATA.datastore.get(key, transaction=transaction)
         if entity is None:
             return {"claimed": False, "reason": "missing", "entity": None}
-        if entity.get("status") not in {"queued", "running", "retry_wait"}:
+        if entity.get("status") not in ACTIVE_DEFERRED_JOB_STATUSES:
             return {"claimed": False, "reason": "terminal", "entity": entity}
         if int(entity.get("status_revision") or 0) != int(expected_revision or 0):
             return {"claimed": False, "reason": "revision", "entity": entity}
@@ -727,13 +739,7 @@ def claim_deferred_job_recovery(
             created and (now - created).total_seconds() >= max_age_seconds
             and not entity.get("autofill_receipt")
         ):
-            for name, value in stale_updates.items():
-                if value is None:
-                    entity.pop(name, None)
-                else:
-                    entity[name] = value
-            entity["status_revision"] = int(entity.get("status_revision") or 0) + 1
-            entity["modified"] = now
+            _apply_updates(entity, stale_updates, now, bump_revision=True)
             transaction.put(entity)
             _update_deferred_job_scheduler_tracking(
                 transaction,
@@ -793,12 +799,7 @@ def update_deferred_job_recovery_dispatch(
             or entity.get("dispatch_state") != "dispatching"
         ):
             return False
-        for name, value in updates.items():
-            if value is None:
-                entity.pop(name, None)
-            else:
-                entity[name] = value
-        entity["modified"] = now
+        _apply_updates(entity, updates, now)
         transaction.put(entity)
         return True
 
@@ -815,20 +816,14 @@ def transition_active_deferred_job(
         entity = DATA.datastore.get(key, transaction=transaction)
         if entity is None:
             return {"transitioned": False, "reason": "missing", "entity": None}
-        if entity.get("status") in {"succeeded", "failed", "cancelled", "superseded"}:
+        if entity.get("status") in TERMINAL_DEFERRED_JOB_STATUSES:
             return {"transitioned": False, "reason": "terminal", "entity": entity}
         # Applying answers and writing this receipt are one transaction. Once it
         # wins, cancellation must not claim to have prevented that application.
         if entity.get("autofill_receipt"):
             return {"transitioned": False, "reason": "applied", "entity": entity}
         before = dict(entity)
-        for name, value in updates.items():
-            if value is None:
-                entity.pop(name, None)
-            else:
-                entity[name] = value
-        entity["status_revision"] = int(entity.get("status_revision") or 0) + 1
-        entity["modified"] = now
+        _apply_updates(entity, updates, now, bump_revision=True)
         transaction.put(entity)
         scheduler_control = _update_deferred_job_scheduler_tracking(
             transaction,

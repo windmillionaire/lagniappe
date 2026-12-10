@@ -1,12 +1,17 @@
-from runner import presentation as ui
-from runner.presentation import output as print, read_input as input
+from __future__ import annotations
+
 from collections.abc import Callable
 from functools import wraps
-from typing import Concatenate
+from typing import TYPE_CHECKING, Concatenate
 
+from runner import presentation as ui
 from runner.console import format_prompt, wrap_text
+from runner.presentation import output as print, read_input as input
 from .errors import SetupCancelled
 from .package_install import install_if_missing
+
+if TYPE_CHECKING:
+    from google.cloud.datastore import Entity
 
 
 def ensure_datastore_dependency() -> None:
@@ -23,6 +28,30 @@ def ensure_storage_dependency() -> None:
         "Google Cloud Storage client",
         package_name="google-cloud-storage",
     )
+
+
+def _get_site_settings(
+    entity_id: str,
+    *,
+    label: str,
+    fallback_label: str,
+) -> Entity | None:
+    from installer import FORMATTER
+    from installer.image import DATASTORE_TIMEOUT, get_datastore_client
+
+    formatter = FORMATTER.initialize()
+    try:
+        ensure_datastore_dependency()
+        ds = get_datastore_client()
+        return ds.get(ds.key("site", entity_id), timeout=DATASTORE_TIMEOUT)
+    except Exception as error:
+        print(
+            formatter.warning(
+                f"Could not check Datastore for {label} settings: {error}"
+            )
+        )
+        print(ui.info(f"Continuing update with existing {fallback_label} settings."))
+        return None
 
 
 def validate_input[**P, T](

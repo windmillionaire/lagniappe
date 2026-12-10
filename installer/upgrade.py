@@ -361,54 +361,62 @@ def _update_custom_images(f):
             spinner.skip("Custom images unchanged")
 
 
-def _update_deployment_settings(f):
-    """Apply deployment settings saved from the app, if available."""
-    from config.deployment import apply_deployment_settings
-    from installer import deployment as deployment_module
-
+def _update_site_settings(f, *, label: str, title_label: str, getter, applier) -> None:
     try:
         ensure_datastore_dependency()
     except Exception as error:
         print(
-            f.warning(
-                wrap_text('Could not update deployment settings:'), str(error)
-            ),
+            f.warning(wrap_text(f"Could not update {label} settings:"), str(error)),
             raw=True,
         )
         return
 
     with f.progress(
-        text="Checking for deployment settings",
-        success_text='Deployment settings checked',
+        text=f"Checking for {label} settings",
+        success_text=f"{title_label} settings checked",
     ) as spinner:
         try:
-            deployment_entity = deployment_module.get_deployment_settings()
+            entity = getter()
+            spinner.ok()
         except Exception as error:
             spinner.write(
-                f.warning(wrap_text("Could not update deployment settings:"))
+                f.warning(wrap_text(f"Could not update {label} settings:"))
                 + f"\n{error}"
             )
             spinner.fail()
             return
 
-    if not deployment_entity:
-        print(ui.status("Deployment settings unchanged"))
+    if not entity:
+        print(ui.status(f"{title_label} settings unchanged"))
         return
 
     with f.progress(
-        text="Applying deployment settings",
-        success_text='Deployment settings applied',
+        text=f"Applying {label} settings",
+        success_text=f"{title_label} settings applied",
     ) as spinner:
         try:
-            apply_deployment_settings(deployment_entity)
+            applier(entity)
+            spinner.ok()
         except Exception as error:
             spinner.write(
-                f.warning(
-                    wrap_text('Could not apply deployment settings:'), str(error)
-                ),
+                f.warning(wrap_text(f"Could not apply {label} settings:"), str(error)),
                 raw=True,
             )
             spinner.fail()
+
+
+def _update_deployment_settings(f):
+    """Apply deployment settings saved from the app, if available."""
+    from config.deployment import apply_deployment_settings
+    from installer import deployment as deployment_module
+
+    _update_site_settings(
+        f,
+        label="deployment",
+        title_label="Deployment",
+        getter=lambda: deployment_module.get_deployment_settings(),
+        applier=apply_deployment_settings,
+    )
 
 
 def _update_ai_settings(f):
@@ -416,42 +424,13 @@ def _update_ai_settings(f):
     from config.ai_settings import apply_ai_settings
     from installer import ai_settings as ai_settings_module
 
-    try:
-        ensure_datastore_dependency()
-    except Exception as error:
-        print(f.warning(wrap_text('Could not update AI settings:'), str(error)), raw=True)
-        return
-
-    with f.progress(
-        text="Checking for AI settings",
-        success_text='AI settings checked',
-    ) as spinner:
-        try:
-            ai_entity = ai_settings_module.get_ai_settings()
-        except Exception as error:
-            spinner.write(
-                f.warning(wrap_text("Could not update AI settings:")) + f"\n{error}"
-            )
-            spinner.fail()
-            return
-
-    if not ai_entity:
-        print(ui.status("AI settings unchanged"))
-        return
-
-    with f.progress(
-        text="Applying AI settings",
-        success_text='AI settings applied',
-    ) as spinner:
-        try:
-            apply_ai_settings(ai_entity)
-            spinner.ok()
-        except Exception as error:
-            spinner.write(
-                f.warning(wrap_text('Could not apply AI settings:'), str(error)),
-                raw=True,
-            )
-            spinner.fail()
+    _update_site_settings(
+        f,
+        label="AI",
+        title_label="AI",
+        getter=lambda: ai_settings_module.get_ai_settings(),
+        applier=apply_ai_settings,
+    )
 
 
 def _update_public_page_settings(f):
@@ -459,50 +438,13 @@ def _update_public_page_settings(f):
     from config.public_pages import apply_public_page_settings
     from installer import public_pages as public_pages_module
 
-    try:
-        ensure_datastore_dependency()
-    except Exception as error:
-        print(
-            f.warning(
-                wrap_text('Could not update public-page settings:'), str(error)
-            ),
-            raw=True,
-        )
-        return
-
-    with f.progress(
-        text="Checking for public-page settings",
-        success_text='Public-page settings checked',
-    ) as spinner:
-        try:
-            entity = public_pages_module.get_public_page_settings()
-        except Exception as error:
-            spinner.write(
-                f.warning(wrap_text("Could not update public-page settings:"))
-                + f"\n{error}"
-            )
-            spinner.fail()
-            return
-
-    if not entity:
-        print(ui.status("Public-page settings unchanged"))
-        return
-
-    with f.progress(
-        text="Applying public-page settings",
-        success_text='Public-page settings applied',
-    ) as spinner:
-        try:
-            apply_public_page_settings(entity)
-            spinner.ok()
-        except Exception as error:
-            spinner.write(
-                f.warning(
-                    wrap_text('Could not apply public-page settings:'), str(error)
-                ),
-                raw=True,
-            )
-            spinner.fail()
+    _update_site_settings(
+        f,
+        label="public-page",
+        title_label="Public-page",
+        getter=lambda: public_pages_module.get_public_page_settings(),
+        applier=apply_public_page_settings,
+    )
 
 
 def _refresh_setup_dependencies():

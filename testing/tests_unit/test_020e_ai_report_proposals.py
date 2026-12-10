@@ -576,38 +576,6 @@ def test_validate_proposal_requires_external_file_summaries(monkeypatch):
 
 
 @pytest.mark.unit
-def test_skip_proposal_actions_marks_dependencies():
-    proposal = {
-        "summary": "Create then attach.",
-        "confidence": 0.9,
-        "actions": [
-            {"id": "category", "type": "create_category", "data": {}},
-            {
-                "id": "page",
-                "type": "create_page",
-                "data": {"name": "Scanned Page", "category_action": "category"},
-            },
-            {
-                "id": "attachment",
-                "type": "attach_file",
-                "data": {"entity_action": "page", "file": "scan.pdf"},
-            },
-            {"id": "other", "type": "needs_review", "data": {}},
-        ],
-    }
-
-    skipped = selection.skip_proposal_actions(proposal, 0)
-
-    assert skipped == [1, 2, 3]
-    assert [action.get("skip") for action in proposal["actions"]] == [
-        True,
-        True,
-        True,
-        None,
-    ]
-
-
-@pytest.mark.unit
 def test_toggle_proposal_action_skip_restores_dependencies():
     proposal = {
         "summary": "Create then attach.",
@@ -761,6 +729,7 @@ def test_page_image_file_usage_and_action_validation():
         "evidence",
         "organize",
         "page_image",
+        "document_image",
     ]
 
     usage = validate_file_usage(
@@ -922,3 +891,381 @@ def test_page_image_file_usage_and_action_validation():
     }
     with pytest.raises(exceptions.AIException, match="exact existing data.page"):
         proposal_validation.validate_proposal(bad_remove)
+
+
+@pytest.mark.unit
+def test_document_image_file_usage_and_proposal_validation():
+    from lagniappe.core.tools.ai.planner import validate_file_usage
+
+    usage = validate_file_usage(
+        [{"file": "hash:bbbbbbbbbbbb", "usage": "document_image"}],
+        ["hash:bbbbbbbbbbbb"],
+    )
+    assert usage == [{"file": "hash:bbbbbbbbbbbb", "usage": "document_image"}]
+
+    with pytest.raises(exceptions.AIException, match="without instructions"):
+        validate_file_usage(
+            [{"file": "hash:bbbbbbbbbbbb", "usage": "document_image"}],
+            ["hash:bbbbbbbbbbbb"],
+            require_organization=True,
+        )
+    with pytest.raises(exceptions.AIException, match="evidence files only"):
+        validate_file_usage(
+            [{"file": "hash:bbbbbbbbbbbb", "usage": "document_image"}],
+            ["hash:bbbbbbbbbbbb"],
+            read_only=True,
+        )
+
+    # Valid create_page / append_page_document / replace_page_document embedding document_image uploads.
+    for action in (
+        {
+            "id": "p1",
+            "type": "create_page",
+            "data": {
+                "name": "Panel Guide",
+                "document_markdown": '![Panel](doc-image:file-doc-1 "Main panel")',
+            },
+        },
+        {
+            "id": "a1",
+            "type": "append_page_document",
+            "data": {
+                "page": "page-1",
+                "document_markdown": "![Panel](doc-image:file-doc-1)",
+            },
+        },
+        {
+            "id": "r1",
+            "type": "replace_page_document",
+            "data": {
+                "page": "page-1",
+                "document_markdown": "![Panel](doc-image:file-doc-1)",
+            },
+        },
+    ):
+        validated = proposal_validation.validate_proposal(
+            {
+                "summary": "Embed inline document image.",
+                "confidence": 0.95,
+                "actions": [action],
+            },
+            document_image_file_refs=["file-doc-1"],
+            require_file_summaries=True,
+            preserve_document_markdown=True,
+        )
+        assert len(validated["actions"]) == 1
+
+    # Missing document_markdown reference for a document_image upload is rejected.
+    with pytest.raises(exceptions.AIException, match="classified as document_image"):
+        proposal_validation.validate_proposal(
+            {
+                "summary": "Create page without embedding.",
+                "confidence": 0.9,
+                "actions": [
+                    {
+                        "id": "p1",
+                        "type": "create_page",
+                        "data": {"name": "Empty", "document_markdown": "No images here."},
+                    }
+                ],
+            },
+            document_image_file_refs=["file-doc-1"],
+            preserve_document_markdown=True,
+        )
+
+    # Targeting a document_image upload with attach_file is rejected.
+    with pytest.raises(exceptions.AIException, match="cannot be targeted by attach_file"):
+        proposal_validation.validate_proposal(
+            {
+                "summary": "Attach document_image.",
+                "confidence": 0.9,
+                "actions": [
+                    {
+                        "id": "p1",
+                        "type": "create_page",
+                        "data": {
+                            "name": "Panel",
+                            "document_markdown": "![Panel](doc-image:file-doc-1)",
+                        },
+                    },
+                    {
+                        "id": "att",
+                        "type": "attach_file",
+                        "depends_on": ["p1"],
+                        "data": {"entity_action": "p1", "file": "file-doc-1"},
+                    },
+                ],
+            },
+            document_image_file_refs=["file-doc-1"],
+            preserve_document_markdown=True,
+        )
+
+    # Targeting a document_image upload with summarize_file is rejected.
+    with pytest.raises(
+        exceptions.AIException,
+        match="summarize_file actions must target uploads classified as organize",
+    ):
+        proposal_validation.validate_proposal(
+            {
+                "summary": "Summarize document_image.",
+                "confidence": 0.9,
+                "actions": [
+                    {
+                        "id": "p1",
+                        "type": "create_page",
+                        "data": {
+                            "name": "Panel",
+                            "document_markdown": "![Panel](doc-image:file-doc-1)",
+                        },
+                    },
+                    {
+                        "id": "sum",
+                        "type": "summarize_file",
+                        "data": {
+                            "file": "file-doc-1",
+                            "summary": "A panel photo.",
+                            "retrieval_terms": ["panel", "photo"],
+                        },
+                    },
+                ],
+            },
+            document_image_file_refs=["file-doc-1"],
+            require_file_summaries=True,
+            preserve_document_markdown=True,
+        )
+
+
+@pytest.mark.unit
+def test_validate_proposal_does_not_prefix_entity_update_errors_with_update_form_schema(
+    monkeypatch,
+):
+    from lagniappe.core.tools.ai.reporting import entity_updates, schema_updates
+
+    monkeypatch.setattr(schema_updates, "prepare_schema_updates", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        entity_updates,
+        "prepare_entity_updates",
+        lambda *_a, **_k: (_ for _ in ()).throw(
+            exceptions.ValidationError("Name cannot be blank.")
+        ),
+    )
+
+    update_proposal = {
+        "summary": "Rename page.",
+        "confidence": 0.9,
+        "actions": [
+            {
+                "id": "u1",
+                "type": "update_page",
+                "data": {"entity": "page-1", "changes": {"name": ""}},
+            }
+        ],
+    }
+    with pytest.raises(exceptions.AIException) as entity_err:
+        proposal_validation.validate_proposal(
+            update_proposal,
+            user=object(),
+            prepare_schema_changes=True,
+        )
+    assert str(entity_err.value) == "Name cannot be blank."
+    assert not str(entity_err.value).startswith("update_form_schema:")
+
+    # Schema-update validation errors still keep their update_form_schema prefix.
+    monkeypatch.setattr(
+        schema_updates,
+        "prepare_schema_updates",
+        lambda *_a, **_k: (_ for _ in ()).throw(
+            exceptions.ValidationError("Unknown schema field.")
+        ),
+    )
+    with pytest.raises(
+        exceptions.AIException,
+        match=r"^update_form_schema: Unknown schema field\.$",
+    ):
+        proposal_validation.validate_proposal(
+            update_proposal,
+            user=object(),
+            prepare_schema_changes=True,
+        )
+
+
+@pytest.mark.unit
+def test_validate_existing_reference_kinds_enforces_move_task_move_file_and_update_targets(
+    monkeypatch,
+):
+    cached = {
+        "page00000001": {"id": "page-1", "kind": "page", "name": "Alpha Page"},
+        "user00000001": {"id": "user-page-1", "kind": "user", "name": "Personal"},
+        "task00000001": {"id": "task-1", "kind": "task", "name": "Alpha Task"},
+        "cat000000001": {"id": "cat-1", "kind": "category", "name": "Alpha Category"},
+        "proj00000001": {"id": "proj-1", "kind": "project", "name": "Alpha Project"},
+        "modl00000001": {"id": "model-1", "kind": "model", "name": "Alpha Model"},
+        "file00000001": {"id": "file-1", "kind": "file", "name": "Alpha File"},
+    }
+    monkeypatch.setattr(
+        ai_references.cache,
+        "get_details_by_hash",
+        lambda hashes: {h: cached[h] for h in hashes if h in cached},
+    )
+
+    def _validate(action):
+        return proposal_validation.validate_proposal(
+            {"summary": "Check reference kinds.", "confidence": 0.9, "actions": [action]},
+            validate_reference_kinds=True,
+        )
+
+    # move_task validates to_page as page (and accepts user personal pages).
+    with pytest.raises(
+        exceptions.AIException,
+        match="as its to_page reference; expected page",
+    ):
+        _validate(
+            {
+                "id": "mt-bad",
+                "type": "move_task",
+                "data": {"task": "hash:task00000001", "to_page": "hash:task00000001"},
+            }
+        )
+    assert _validate(
+        {
+            "id": "mt-page",
+            "type": "move_task",
+            "data": {"task": "hash:task00000001", "to_page": "hash:page00000001"},
+        }
+    )
+    assert _validate(
+        {
+            "id": "mt-user",
+            "type": "move_task",
+            "data": {"task": "hash:task00000001", "to_page": "hash:user00000001"},
+        }
+    )
+
+    # move_file validates file, from_page, from_task, to_page, and to_task.
+    move_file_cases = [
+        ({"file": "hash:page00000001", "from_page": "hash:page00000001", "to_page": "hash:page00000001"}, "file", "file"),
+        ({"file": "hash:file00000001", "from_page": "hash:task00000001", "to_page": "hash:page00000001"}, "from_page", "page"),
+        ({"file": "hash:file00000001", "from_task": "hash:page00000001", "to_page": "hash:page00000001"}, "from_task", "task"),
+        ({"file": "hash:file00000001", "from_page": "hash:page00000001", "to_page": "hash:file00000001"}, "to_page", "page"),
+        ({"file": "hash:file00000001", "from_page": "hash:page00000001", "to_task": "hash:cat000000001"}, "to_task", "task"),
+    ]
+    for data, field, expected_kind in move_file_cases:
+        with pytest.raises(
+            exceptions.AIException,
+            match=f"as its {field} reference; expected {expected_kind}",
+        ):
+            _validate({"id": f"mf-{field}", "type": "move_file", "data": data})
+    assert _validate(
+        {
+            "id": "mf-ok",
+            "type": "move_file",
+            "data": {
+                "file": "hash:file00000001",
+                "from_page": "hash:page00000001",
+                "to_task": "hash:task00000001",
+            },
+        }
+    )
+
+    # update_* actions validate their target entity kind.
+    update_cases = [
+        ("update_task", "hash:task00000001", "hash:page00000001", "task"),
+        ("update_page", "hash:page00000001", "hash:task00000001", "page"),
+        ("update_project", "hash:proj00000001", "hash:page00000001", "project"),
+        ("update_model_task", "hash:modl00000001", "hash:task00000001", "model"),
+        ("update_file", "hash:file00000001", "hash:page00000001", "file"),
+        ("update_category", "hash:cat000000001", "hash:page00000001", "category"),
+    ]
+    for action_type, good_ref, bad_ref, expected_kind in update_cases:
+        with pytest.raises(
+            exceptions.AIException,
+            match=f"as its entity reference; expected {expected_kind}",
+        ):
+            _validate(
+                {
+                    "id": f"bad-{action_type}",
+                    "type": action_type,
+                    "data": {"entity": bad_ref, "changes": {"name": "Renamed"}},
+                }
+            )
+        assert _validate(
+            {
+                "id": f"ok-{action_type}",
+                "type": action_type,
+                "data": {"entity": good_ref, "changes": {"name": "Renamed"}},
+            }
+        )
+    # update_page also accepts user-owned personal page hashes.
+    assert _validate(
+        {
+            "id": "ok-update-user-page",
+            "type": "update_page",
+            "data": {"entity": "hash:user00000001", "changes": {"name": "Renamed"}},
+        }
+    )
+
+
+@pytest.mark.unit
+def test_display_reference_resolver_skips_opaque_content_fields_and_string_depends_on():
+    from lagniappe.core.tools.ai.reporting.display import proposal_display_actions
+    from lagniappe.core.tools.ai.reporting.display.references import (
+        ProposalReferenceResolver,
+    )
+    from testing.utility.ai_report_fakes import _test_user
+    from testing.utility.test_entities import TestEntities
+
+    user = _test_user("display-opaque")
+    proposal_payload = {
+        "summary": "Keep unrelated action visible.",
+        "confidence": 0.95,
+        "actions": [
+            {
+                "id": "a1",
+                "type": "create_project",
+                "data": {"name": "Independent Project"},
+            },
+            {
+                "id": "u1",
+                "type": "update_artifact",
+                "data": {
+                    "file": "artifact-key",
+                    "name": "$a1",
+                    "artifact_html": "<p>$a1</p>",
+                    "edits": [
+                        {"old_text": "$a1", "new_text": "$a1_new"},
+                    ],
+                },
+            },
+            {
+                "id": "t1",
+                "type": "create_task",
+                "data": {
+                    "name": "$a1",
+                    "description": "$a1",
+                    "page": "page-key",
+                    "submission": {"field_action": "$a1", "note": "action:a1"},
+                },
+            },
+        ],
+    }
+    report = TestEntities.get(
+        "REPORT",
+        {
+            "name": "Opaque reference display test",
+            "hash": "opaqueref001",
+            "parent": user,
+            "user": user,
+            "proposal": proposal_payload,
+        },
+    )
+    resolver = ProposalReferenceResolver(report.properties.proposal)
+
+    assert resolver.referenced_action_ids(proposal_payload["actions"][1]) == set()
+    assert resolver.referenced_action_ids(proposal_payload["actions"][2]) == set()
+    assert resolver.referenced_action_ids(
+        {"id": "d1", "type": "needs_review", "depends_on": "a2", "data": {}}
+    ) == {"a2"}
+
+    cards = proposal_display_actions(report.properties.proposal)
+    card_ids = {card.get("id") for card in cards}
+    assert "a1" in card_ids

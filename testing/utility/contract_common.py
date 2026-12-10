@@ -19,6 +19,14 @@ from testing.utility import native_js
 CONTRACT_REPORT_SCHEMA_VERSION = 3
 
 
+def repo_root_from_file() -> Path:
+    return Path(__file__).resolve().parents[2]
+
+
+def relpath(path: Path, root: Path) -> str:
+    return path.resolve().relative_to(root.resolve()).as_posix()
+
+
 def utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -243,3 +251,51 @@ def structured_report_payload(
         "finding_ids": [finding["id"] for finding in findings],
         "report": report,
     }
+
+
+def report_to_json(payload: dict[str, object]) -> str:
+    """Serialize a structured contract report payload to canonical JSON."""
+    return json.dumps(payload, indent=2, sort_keys=True)
+
+
+def baseline_finding_ids(path: Path | None, repo_root: Path) -> set[str]:
+    """Load ignored finding IDs from a previously saved baseline report."""
+    if path is None:
+        return set()
+    resolved = path if path.is_absolute() else repo_root / path
+    payload = load_json(resolved)
+    if not payload:
+        raise ValueError(f"baseline report not found or invalid: {path}")
+    ids = payload.get("finding_ids")
+    if not isinstance(ids, list):
+        raise ValueError(f"baseline contains no finding IDs: {path}")
+    return {str(value) for value in ids}
+
+
+def write_baseline(
+    path: Path,
+    repo_root: Path,
+    payload: dict[str, object],
+    *,
+    kind: str,
+) -> Path:
+    """Write a structured contract report payload as a baseline JSON file."""
+    baseline_path = path if path.is_absolute() else repo_root / path
+    write_json(baseline_path, {**payload, "kind": kind})
+    return baseline_path
+
+
+def actionable_findings(
+    findings: Iterable[dict[str, str]],
+    *,
+    fail_on: str = "error",
+    baseline_ids: set[str] | None = None,
+) -> list[dict[str, str]]:
+    """Filter findings by severity threshold and optional baseline exclusions."""
+    severities = {"error"} if fail_on == "error" else {"error", "warning"}
+    ignored = baseline_ids or set()
+    return [
+        finding
+        for finding in findings
+        if finding["severity"] in severities and finding["id"] not in ignored
+    ]

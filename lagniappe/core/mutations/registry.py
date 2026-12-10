@@ -15,7 +15,6 @@ from .save import (
     ReportMutation,
     TaskHistoryMutation,
     TaskMutation,
-    UserMutation,
 )
 
 if TYPE_CHECKING:
@@ -25,7 +24,9 @@ if TYPE_CHECKING:
 STANDARD = StandardMutation()
 
 SAVE_PLANNERS = {
-    "user": UserMutation(),
+    # A newly assigned canonical page is an explicit STANDARD intent from
+    # UserPage; ordinary permission/profile saves do not mutate that page.
+    "user": STANDARD,
     "project": STANDARD,
     "model": ModelMutation(),
     "file": FileMutation(),
@@ -59,7 +60,3 @@ def planner_for(entity: Entity) -> StandardMutation[Entity]:
         return cast("StandardMutation[Entity]", SAVE_PLANNERS[cast(str, kind)])
     except KeyError as error:
         raise ValueError(f"No mutation planner registered for kind: {kind}") from error
-
-
-def registered_kinds() -> frozenset[str]:
-    return frozenset(SAVE_PLANNERS)

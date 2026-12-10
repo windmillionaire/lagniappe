@@ -200,3 +200,91 @@ test("test_table_form_lifecycle_destroys_columns_guards_duplicate_open_and_commi
 	assert.equal(editRoot.querySelectorAll("form").length, 0);
 	table.destroy();
 });
+
+test("test_table_edit_form_hides_actions_scrolls_and_discards_stale_requests", async (t) => {
+	createBrowser(t);
+	window.matchMedia = () => ({ matches: true });
+	const transitionLabels = [];
+	const pendingResolvers = [];
+	let destroyedCount = 0;
+	const { TableElement } = await esmock.strict(
+		"../../src/script/elements/table.ts",
+		{
+			"../../src/script/elements/loader.ts": {
+				getFormElement: async (_renderer, column, value) => {
+					await new Promise((resolve) => {
+						pendingResolvers.push(resolve);
+					});
+					const edit = document.createElement("div");
+					const input = edit.appendChild(document.createElement("input"));
+					input.name = column.id;
+					input.value = String(value ?? "");
+					return {
+						edit,
+						destroy() {
+							destroyedCount += 1;
+						},
+					};
+				},
+			},
+			"../../src/script/shared/transitions.ts": {
+				withTransition: async (callback, options = {}) => {
+					if (options.label) transitionLabels.push(options.label);
+					callback();
+					return true;
+				},
+			},
+		},
+	);
+
+	const table = new TableElement(
+		{ id: "tbl", readonly: false, form: { key: "form-1" } },
+		{
+			id: "items",
+			title: "Items",
+			type: "table",
+			columns: [{ id: "title", title: "Title", type: "input" }],
+		},
+		{ rows: [{ title: "First" }, { title: "Second" }] },
+	);
+	let scrollCalls = 0;
+	t.mock.method(table, "_scrollFormIntoView", () => {
+		scrollCalls += 1;
+	});
+
+	const editRoot = document.body.appendChild(table.edit);
+	const rows = editRoot.querySelectorAll("tbody tr");
+	table._showActions(rows[0], { pinned: true });
+	assert.equal(table._actionsOpen, true);
+
+	// Start editing row 0, then supersede with row 1 before row 0 resolves.
+	rows[0].querySelector("button[data-role='edit']").click();
+	assert.equal(table._actionsOpen, false, "edit hides active row actions");
+	rows[1].querySelector("button[data-role='edit']").click();
+
+	pendingResolvers.shift()();
+	pendingResolvers.shift()();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+
+	assert.equal(destroyedCount, 1, "stale row-0 column element is destroyed");
+	assert.equal(editRoot.querySelectorAll("form").length, 1);
+	assert.equal(editRoot.querySelector("form").dataset.index, "1");
+	assert.equal(editRoot.querySelector("form input").value, "Second");
+	assert.deepEqual(transitionLabels, ["embedded-form:edit"]);
+	assert.equal(scrollCalls, 1, "edit scrolls mounted form into view");
+	assert.equal(table._formRequestId, 0);
+
+	// Cancel and open create form: uses create label and does not scroll into view.
+	editRoot.querySelector("button[data-role='cancel']").click();
+	editRoot.querySelector("button[data-role='create']").click();
+	pendingResolvers.shift()();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+
+	assert.deepEqual(transitionLabels, [
+		"embedded-form:edit",
+		"embedded-form:create",
+	]);
+	assert.equal(scrollCalls, 1, "create does not call _scrollFormIntoView");
+	assert.equal(table._formRequestId, 0);
+	table.destroy();
+});

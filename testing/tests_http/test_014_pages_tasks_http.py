@@ -689,6 +689,45 @@ def test_invalid_typed_submission_returns_error_without_saving(
         assert dict(after.db) == saved
 
 
+def test_task_update_rejects_get_requests(offline_env):
+    """/tasks/<key>/update only accepts PUT so CSRF-exempt GET requests never mutate tasks."""
+    owner, _page, task, _form = _task_list_fixture(
+        offline_env, email="task-update-get@example.test"
+    )
+    rules = list(flask_app.url_map.iter_rules("tasks.update"))
+    assert rules
+    for rule in rules:
+        methods = rule.methods or set()
+        assert "PUT" in methods
+        assert "GET" not in methods
+        assert "HEAD" not in methods
+
+    before = Entities.fetch_one(task.key, request=Fetch.direct())
+    assert before is not None
+    saved = dict(before.db)
+
+    client = offline_env.client_for(owner)
+    # Flask's static_url_path="" catches unmatched GET paths with 404 instead of
+    # dispatching tasks.update; non-GET methods (e.g. POST) receive 405 directly.
+    matched_endpoint, _matched_values = flask_app.url_map.bind("localhost").match(
+        f"/tasks/{task.urlsafe_key}/update", method="GET"
+    )
+    assert matched_endpoint != "tasks.update"
+
+    get_response = client.get(f"/tasks/{task.urlsafe_key}/update?role=complete-toggle")
+    assert get_response.status_code in {404, 405}
+
+    post_response = client.post(
+        f"/tasks/{task.urlsafe_key}/update",
+        headers=offline_env.csrf_headers(client),
+    )
+    assert post_response.status_code == 405
+
+    after = Entities.fetch_one(task.key, request=Fetch.direct())
+    assert after is not None
+    assert dict(after.db) == saved
+
+
 def test_page_submission_rejects_hidden_internal_link_target(offline_env):
     """A forged internal-link ID must not bypass the picker's visibility filter."""
     category = Entities.CATEGORY.create({"name": "ACL Editable Category"})

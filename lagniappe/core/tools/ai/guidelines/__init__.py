@@ -15,7 +15,6 @@ from .output import (
     JSON_OUTPUT_RULES,
     MARKDOWN_GENERATION_RULES,
     TEXT_OUTPUT_RULES,
-    SAFETY_RULES,
 )
 
 from .images import (
@@ -29,7 +28,6 @@ from .context import (
     PERSONAL_PAGE_GUIDELINES,
     SELECTED_TEXT_HANDLING,
     FILE_CONTEXT,
-    ATTACHED_FILES_CONTEXT,
 )
 
 from .category import (
@@ -75,6 +73,10 @@ from .workspace_design import (
     WORKSPACE_DESIGN_GUIDELINES,
 )
 
+from .import_migration import (
+    IMPORT_MIGRATION_GUIDELINES,
+)
+
 __all__ = [
     # Forms
     "PAGE_FORM_SCHEMA_FORMAT",
@@ -89,7 +91,6 @@ __all__ = [
     "JSON_OUTPUT_RULES",
     "MARKDOWN_GENERATION_RULES",
     "TEXT_OUTPUT_RULES",
-    "SAFETY_RULES",
     # Images
     "IMAGE_PROMPT_RULES",
     # Context
@@ -99,7 +100,6 @@ __all__ = [
     "PERSONAL_PAGE_GUIDELINES",
     "SELECTED_TEXT_HANDLING",
     "FILE_CONTEXT",
-    "ATTACHED_FILES_CONTEXT",
     # Category
     "CATEGORY_GENERATION_GUIDELINES",
     "CATEGORY_OUTPUT_REQUIREMENTS",
@@ -127,4 +127,6 @@ __all__ = [
     "REPORT_PROPOSAL_GUIDELINES",
     # Workspace design
     "WORKSPACE_DESIGN_GUIDELINES",
+    # Import migration
+    "IMPORT_MIGRATION_GUIDELINES",
 ]

@@ -26,7 +26,6 @@ Definition Types:
         - Projects: Project containers
         - Tasks: Task items on pages or home
         - Forms: Form definitions in form builder
-        - Files: File attachments
 
     Authentication:
         - Users: OWNER (admin), ANONYMOUS (no auth)
@@ -49,7 +48,6 @@ See Also:
 
 from .categories import Categories
 from .due_date import DueDates
-from .files import Files
 from .forms import Forms
 from .model_tasks import ModelTasks
 from .pages import Pages
@@ -70,7 +68,6 @@ from .submissions import Submissions
 __all__ = [
     "Categories",
     "DueDates",
-    "Files",
     "Forms",
     "ModelTasks",
     "Pages",

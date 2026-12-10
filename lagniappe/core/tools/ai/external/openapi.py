@@ -402,7 +402,8 @@ def build_openapi_document(*, app_name: str, server_url: str) -> dict[str, objec
                     "Downloads a public HTTPS JPEG, PNG, GIF, or WebP image (at most 10 MiB) "
                     "through the server's SSRF-hardened image fetch boundary, verifies its "
                     "raster image bytes, and stages it as an unattached Plan File for use in "
-                    "set_page_image or page-image submission."
+                    "set_page_image (file_usage='page_image'), page-image submission, or "
+                    "inline document_markdown images (file_usage='document_image')."
                 ),
                 "tags": ["Uploads"],
                 "parameters": [plan_parameter],
@@ -497,7 +498,29 @@ def build_openapi_document(*, app_name: str, server_url: str) -> dict[str, objec
                     },
                     "default": error_response,
                 },
-            }
+            },
+            "patch": {
+                "operationId": "updateArtifact",
+                "summary": "Submit an in-place update for an existing interactive HTML artifact",
+                "description": (
+                    "Use a draft Plan to update an editable existing interactive HTML artifact File in place without "
+                    "recreating the File or breaking its hash, ownership, or any published public URL. Supply the "
+                    "artifact File hash plus either full replacement html or ordered search-and-replace edits "
+                    "(and an optional new display name). Standard auto-execution pauses in ready state for browser "
+                    "confirmation when updating a published public artifact. Use submitPlan with an update_artifact "
+                    "action for mixed proposals."
+                ),
+                "tags": ["Plans"],
+                "parameters": [plan_parameter],
+                "requestBody": {"required": True, **json_content(definitions.update_artifact_request_schema())},
+                "responses": {
+                    "200": {
+                        "description": "Compact receipt for the artifact update proposal.",
+                        **json_content({"$ref": "#/components/schemas/SubmissionReceipt"}),
+                    },
+                    "default": error_response,
+                },
+            },
         },
         "/api/v1/plans/{plan_id}/page-image": {
             "post": {
@@ -535,6 +558,7 @@ def build_openapi_document(*, app_name: str, server_url: str) -> dict[str, objec
                     "When capabilities.execute_plan is true, pass execute=true and a stable "
                     "operation_id to save and start safe execution in one step (proposals with "
                     "update_form_schema, delete actions, remove_page_image, replacing set_page_image, "
+                    "update_artifact targeting a published public artifact, "
                     "needs_review, issues, or require_review=true pause in "
                     "ready state for browser review). Pass require_review=true to force browser "
                     "review for a specific request. Repeating the same result is accepted; "
@@ -630,13 +654,15 @@ def build_openapi_document(*, app_name: str, server_url: str) -> dict[str, objec
                 "Answer ordinary questions with answer-context and plan-free read tools. Only save "
                 "answers when requested. Requested mutations require a proposal. Start with compact "
                 "context; load selected action schemas and get_guidelines task=filing for artifacts. "
-                "Classify every upload in file_usage as evidence, organize, or page_image. Only organize files "
+                "Classify every upload in file_usage as evidence, organize, page_image, or document_image. Only organize files "
                 "require an attachment, one summary and two retrieval terms; page_image files must be used in "
-                "set_page_image. The server does not call a model "
+                "set_page_image; document_image files must be embedded inline in create_page, append_page_document, "
+                "or replace_page_document document_markdown via ![alt](doc-image:hash:<12-character-hash>). The server does not call a model "
                 "to complete or repair external proposals. Proposals require authenticated browser approval "
                 "unless capabilities.execute_plan is enabled for this installation and user, in which case "
                 "safe proposals may be executed through executePlan or submitPlan(execute=true, operation_id=...). "
                 "Proposals with update_form_schema, delete actions, remove_page_image, replacing set_page_image, "
+                "update_artifact targeting a published public artifact, "
                 "needs_review, issues, or require_review=true always "
                 "pause in ready state for browser review. Reuse a Plan "
                 "for revisions until execution begins; follow returned lifecycle URLs."

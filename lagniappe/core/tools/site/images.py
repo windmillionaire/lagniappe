@@ -285,8 +285,11 @@ def create_ico_file(image: Image.Image) -> bytes:
 
     # Save to bytes buffer
     ico_buffer = io.BytesIO()
-    ico_images[0].save(
-        ico_buffer, format="ICO", sizes=[(img.width, img.height) for img in ico_images]
+    ico_images[-1].save(
+        ico_buffer,
+        format="ICO",
+        append_images=ico_images[:-1],
+        sizes=[(img.width, img.height) for img in ico_images],
     )
     return ico_buffer.getvalue()
 
@@ -386,6 +389,12 @@ def create_splash_screen(
     return splash
 
 
+def _encode_png(image: Image.Image) -> bytes:
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG", optimize=True)
+    return buffer.getvalue()
+
+
 def generate_site_images(source_image: Image.Image) -> dict[str, bytes]:
     """
     Generate all necessary favicon, icon, and splash screen files from a source image.
@@ -405,65 +414,34 @@ def generate_site_images(source_image: Image.Image) -> dict[str, bytes]:
     if not is_valid:
         raise ValueError(f"Invalid source image: {message}")
 
-    generated_images = {}
+    generated_images: dict[str, bytes] = {}
 
     # Ensure we're working with RGBA to preserve any transparency
     if source_image.mode != "RGBA":
         source_image = source_image.convert("RGBA")
 
-    # Standard favicon sizes (PNG format preserves transparency)
-    favicon_sizes = {
+    # Standard favicons, Apple Touch Icon, PWA manifest, and additional icon sizes
+    # (all PNG icons preserve transparency)
+    icon_sizes = {
         "favicon-16x16.png": (16, 16),
         "favicon-32x32.png": (32, 32),
+        "apple-touch-icon.png": (180, 180),
+        "logo-192x192.png": (192, 192),
+        "logo-144x144.png": (144, 144),
+        "logo-72x72.png": (72, 72),
+        "logo-96x96.png": (96, 96),
     }
 
-    # Generate standard favicons with transparency preserved
-    for filename, size in favicon_sizes.items():
-        resized = resize_image_smooth(source_image, size)
-        buffer = io.BytesIO()
-        resized.save(buffer, format="PNG", optimize=True)
-        generated_images[filename] = buffer.getvalue()
+    for filename, size in icon_sizes.items():
+        generated_images[filename] = _encode_png(resize_image_smooth(source_image, size))
 
     # Generate ICO file (multi-size) - preserves transparency
     generated_images["favicon.ico"] = create_ico_file(source_image)
 
-    # Apple Touch Icon (180x180) - preserves transparency
-    apple_icon = resize_image_smooth(source_image, (180, 180))
-    buffer = io.BytesIO()
-    apple_icon.save(buffer, format="PNG", optimize=True)
-    generated_images["apple-touch-icon.png"] = buffer.getvalue()
-
-    # PWA manifest icons (all preserve transparency)
-    # 192x192 - standard icon
-    icon_192 = resize_image_smooth(source_image, (192, 192))
-    buffer = io.BytesIO()
-    icon_192.save(buffer, format="PNG", optimize=True)
-    generated_images["logo-192x192.png"] = buffer.getvalue()
-
     # 512x512 - maskable icon for PWA
-    maskable_512 = create_maskable_icon(source_image, 512)
-    buffer = io.BytesIO()
-    maskable_512.save(buffer, format="PNG", optimize=True)
-    generated_images["logo-512x512.png"] = buffer.getvalue()
-
-    # Additional useful sizes (all preserve transparency)
-    # 144x144 - Windows tile
-    icon_144 = resize_image_smooth(source_image, (144, 144))
-    buffer = io.BytesIO()
-    icon_144.save(buffer, format="PNG", optimize=True)
-    generated_images["logo-144x144.png"] = buffer.getvalue()
-
-    # 72x72 - older Android devices
-    icon_72 = resize_image_smooth(source_image, (72, 72))
-    buffer = io.BytesIO()
-    icon_72.save(buffer, format="PNG", optimize=True)
-    generated_images["logo-72x72.png"] = buffer.getvalue()
-
-    # 96x96 - Android home screen
-    icon_96 = resize_image_smooth(source_image, (96, 96))
-    buffer = io.BytesIO()
-    icon_96.save(buffer, format="PNG", optimize=True)
-    generated_images["logo-96x96.png"] = buffer.getvalue()
+    generated_images["logo-512x512.png"] = _encode_png(
+        create_maskable_icon(source_image, 512)
+    )
 
     # Generate splash screens for different iOS devices
     app_name = getattr(CONFIG, "APP_NAME", None) or "Lagniappe"
@@ -489,9 +467,8 @@ def generate_site_images(source_image: Image.Image) -> dict[str, bytes]:
     }
 
     for filename, size in splash_sizes.items():
-        splash = create_splash_screen(source_image, app_name, size, theme_color)
-        buffer = io.BytesIO()
-        splash.save(buffer, format="PNG", optimize=True)
-        generated_images[filename] = buffer.getvalue()
+        generated_images[filename] = _encode_png(
+            create_splash_screen(source_image, app_name, size, theme_color)
+        )
 
     return generated_images

@@ -370,7 +370,7 @@ def test_interactive_preview_requires_file_access_and_has_its_own_sandbox(monkey
     file.mimetype = ARTIFACT_MIMETYPE
     file.filename = "timeline.html"
     reads = []
-    asset = FileAsset({"size": len(html)}, name="file", entity=file)
+    asset = FileAsset({"size": len(html), "fingerprint": "0123456789abcdef0123456789abcdef"}, name="file", entity=file)
     monkeypatch.setattr(asset, "get", lambda: reads.append(True) or html)
     monkeypatch.setattr(type(file), "get_asset", lambda self, name: asset if name == "file" else None)
     actor = SimpleNamespace(is_authenticated=True, can_view=False)
@@ -386,6 +386,7 @@ def test_interactive_preview_requires_file_access_and_has_its_own_sandbox(monkey
     assert preview.status_code == 200
     assert preview.data == html
     assert preview.content_type == "text/html; charset=utf-8"
+    assert preview.headers["ETag"] == '"0123456789abcdef0123456789abcdef"'
     policy = preview.headers["Content-Security-Policy"].split("; ")
     assert "sandbox allow-scripts allow-forms allow-downloads" in policy
     assert "default-src 'none'" in policy
@@ -439,6 +440,112 @@ def test_create_artifact_submits_a_single_action_on_a_draft_plan(monkeypatch, ht
     report.status = "ready"
     assert http_client.post(path, json=body, headers=headers).status_code == 409
     assert len(submissions) == 1
+
+
+def test_update_artifact_patch_submits_html_or_edits_and_validates_envelope(
+    monkeypatch, http_client
+):
+    actor = SimpleNamespace(is_public=False, urlsafe_key="artifact-api-actor")
+    report = SimpleNamespace(status="draft", instructions="", files=[])
+    monkeypatch.setattr(agent_auth, "authenticate_credential", lambda token: (actor, {}))
+    monkeypatch.setattr(agent_routes, "_load_plan", lambda plan_id: report)
+    monkeypatch.setattr(external_api, "report_file_references", lambda plan: [])
+    monkeypatch.setattr(
+        agent_routes,
+        "_submission_receipt",
+        lambda submitted: {"status": submitted.status, "proposal_fingerprint": "f" * 64},
+    )
+    submissions = []
+
+    def submit(plan, user, data, *, request_id, draft_only):
+        assert plan is report and user is actor and draft_only
+        submissions.append(data)
+        return SimpleNamespace(status="ready", output_kind="proposal")
+
+    monkeypatch.setattr(external_api, "submit_plan_request", submit)
+    path = "/api/v1/plans/artifact-draft/artifacts"
+    headers = {"Authorization": "Bearer valid-key"}
+
+    assert http_client.patch(path, json={"file": "hash:artifact1234", "html": "<p>v2</p>"}).status_code == 401
+    assert http_client.patch(path, json={"file": "hash:artifact1234"}, headers=headers).status_code == 422
+    assert (
+        http_client.patch(
+            path,
+            json={
+                "file": "hash:artifact1234",
+                "html": "<p>v2</p>",
+                "edits": [{"old_text": "a", "new_text": "b"}],
+            },
+            headers=headers,
+        ).status_code
+        == 422
+    )
+    assert (
+        http_client.patch(
+            path,
+            json={"file": "hash:artifact1234", "html": "<p>v2</p>", "extra": True},
+            headers=headers,
+        ).status_code
+        == 422
+    )
+
+    resp_html = http_client.patch(
+        path,
+        json={
+            "file": "hash:artifact1234",
+            "name": "Timeline v2",
+            "html": "<h1>Timeline v2</h1>",
+            "require_review": True,
+        },
+        headers=headers,
+    )
+    assert resp_html.status_code == 200
+    assert submissions[-1]["instructions"] == "Update interactive HTML artifact"
+    assert submissions[-1]["require_review"] is True
+    assert submissions[-1]["proposal"]["actions"] == [
+        {
+            "id": "artifact",
+            "type": "update_artifact",
+            "data": {
+                "file": "hash:artifact1234",
+                "name": "Timeline v2",
+                "artifact_html": "<h1>Timeline v2</h1>",
+            },
+        }
+    ]
+
+    report.instructions = "Tweak heading"
+    resp_edits = http_client.patch(
+        path,
+        json={
+            "file": "hash:artifact1234",
+            "edits": [{"old_text": "v1", "new_text": "v2"}],
+        },
+        headers=headers,
+    )
+    assert resp_edits.status_code == 200
+    assert "instructions" not in submissions[-1]
+    assert submissions[-1]["proposal"]["actions"] == [
+        {
+            "id": "artifact",
+            "type": "update_artifact",
+            "data": {
+                "file": "hash:artifact1234",
+                "edits": [{"old_text": "v1", "new_text": "v2"}],
+            },
+        }
+    ]
+
+    report.status = "ready"
+    assert (
+        http_client.patch(
+            path,
+            json={"file": "hash:artifact1234", "html": "<p>v3</p>"},
+            headers=headers,
+        ).status_code
+        == 409
+    )
+    assert len(submissions) == 2
 
 
 @pytest.mark.parametrize("path", ("/api", "/api/v1"))

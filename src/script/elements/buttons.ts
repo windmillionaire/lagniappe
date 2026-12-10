@@ -1,5 +1,5 @@
 import { STYLES } from "../generated/styles.mjs";
-import { createIcon, setIcon } from "../shared/icons.ts";
+import { setActionButtonSlots, setIcon } from "../shared/icons.ts";
 import { formatting } from "./formatting.ts";
 
 interface ButtonAttributes {
@@ -92,32 +92,7 @@ const active = (attributes: ActiveButtonAttributes) => {
 			buttonElt.textContent,
 		completedIcon = attributes.completedIcon || attributes.icon,
 	} = attributes;
-	const setState = (icon: string | null | undefined, text: string | null) => {
-		let textElt = buttonElt.querySelector<HTMLElement>("[data-role='text']");
-		if (!textElt) {
-			textElt = document.createElement("span");
-			textElt.dataset.role = "text";
-			buttonElt.replaceChildren(textElt);
-		}
-		textElt.textContent = text;
-
-		let iconElt = buttonElt.querySelector<HTMLElement>("[data-role='icon']");
-		if (!iconElt) {
-			iconElt = document.createElement("span");
-			iconElt.dataset.role = "icon";
-			iconElt.setAttribute("aria-hidden", "true");
-			buttonElt.prepend(iconElt);
-		}
-		if (icon) {
-			iconElt.replaceChildren(createIcon(icon));
-			iconElt.dataset.visible = "true";
-		} else {
-			iconElt.replaceChildren();
-			iconElt.dataset.visible = "false";
-		}
-	};
-
-	setState(attributes.icon, defaultText);
+	setActionButtonSlots(buttonElt, defaultText, attributes.icon);
 
 	return {
 		element: buttonElt,
@@ -129,7 +104,7 @@ const active = (attributes: ActiveButtonAttributes) => {
 			const text = activeText || processingText || defaultText;
 
 			if (kind) buttonElt.dataset.kind = kind;
-			setState(processingIcon, text);
+			setActionButtonSlots(buttonElt, text, processingIcon);
 		},
 		deactivate: (
 			inactiveText: string | null = null,
@@ -139,7 +114,7 @@ const active = (attributes: ActiveButtonAttributes) => {
 			const text = inactiveText || completedText || defaultText;
 
 			if (kind) buttonElt.dataset.kind = kind;
-			setState(completedIcon, text);
+			setActionButtonSlots(buttonElt, text, completedIcon);
 		},
 	};
 };

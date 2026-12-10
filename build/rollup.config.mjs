@@ -85,7 +85,7 @@ export default createRollupConfig({
 		emitPdfWorker(),
 		emitThirdPartyLicenses(),
 		startupBudget(),
-		updateServiceWorker(buildId),
+		updateServiceWorker(buildId, { minify: true }),
 		...sentryPlugins("lagniappe-frontend", {
 			filesToDeleteAfterUpload: uploadedSourceMaps,
 		}),

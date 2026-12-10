@@ -32,15 +32,6 @@ set_general = PermissionDefinition(
     ]
 )
 
-set_entity_specific = PermissionDefinition(
-    definition=[
-        (Categories.test_create_category_manual_mode, Levels.EDIT),
-        (Projects.test_create_project_manual_mode, Levels.PUBLISH),
-        (Pages.test_create_page, Levels.EDIT),
-        (Groups.test_set_general_permissions, Levels.ASSIGN),
-    ]
-)
-
 user_one_category = PermissionDefinition(
     definition=[
         (Categories.test_create_category_manual_mode, Levels.EDIT),

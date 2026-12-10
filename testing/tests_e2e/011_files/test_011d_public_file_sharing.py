@@ -529,7 +529,10 @@ def test_html_artifact_preview_runs_in_isolated_sandbox_iframe(
         )
         expect(iframe).to_have_attribute("referrerpolicy", "no-referrer")
         expect(iframe).to_have_attribute(
-            "src", f"/files/{artifact_file.key}/artifact-preview"
+            "src",
+            re.compile(
+                rf"^/files/{re.escape(artifact_file.key)}/artifact-preview\?v=[0-9a-f]{{12}}$"
+            ),
         )
 
         frame = owner.page.frame_locator("#preview iframe[data-widget='FilePreview']")

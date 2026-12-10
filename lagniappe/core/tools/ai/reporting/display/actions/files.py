@@ -64,6 +64,40 @@ def artifact_details(
     details.reference("Page", data, "page")
 
 
+def update_artifact_details(
+    details: ProposalDetailCollector,
+    data: ActionData,
+    action: ReportAction | None = None,
+) -> None:
+    details.reference("File", data, "file")
+    if data.get("name"):
+        details.add("New Name", data.get("name"))
+    review = (action or {}).get("_artifact_update")
+    if isinstance(review, dict):
+        if review.get("mode") == "edits":
+            count = review.get("edit_count") or 0
+            details.add(
+                "Update",
+                f"Targeted HTML edits ({count} {'edit' if count == 1 else 'edits'})",
+            )
+        else:
+            details.add("Update", "Replace HTML in place")
+        if review.get("is_public"):
+            details.add(
+                "Visibility",
+                "Published public artifact (preserves existing public URL)",
+            )
+    elif data.get("edits"):
+        edits = data.get("edits")
+        count = len(edits) if isinstance(edits, list) else 0
+        details.add(
+            "Update",
+            f"Targeted HTML edits ({count} {'edit' if count == 1 else 'edits'})",
+        )
+    else:
+        details.add("Update", "Replace HTML in place")
+
+
 def set_page_image_details(
     details: ProposalDetailCollector,
     data: ActionData,
@@ -101,6 +135,11 @@ def file_action_displays() -> tuple[ProposalActionDisplay, ...]:
             grouping=ProposalActionGrouping.ATTACHMENT,
         ),
         ProposalActionDisplay("create_artifact", "Create Interactive Artifact", artifact_details),
+        ProposalActionDisplay(
+            "update_artifact",
+            "Update Interactive Artifact",
+            update_artifact_details,
+        ),
         ProposalActionDisplay("set_page_image", "Set Page Image", set_page_image_details),
         ProposalActionDisplay("remove_page_image", "Remove Page Image", remove_page_image_details),
         ProposalActionDisplay(

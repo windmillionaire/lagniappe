@@ -23,7 +23,6 @@ class DocumentGenerationContext(TypedDict, total=False):
     form_info: dict[str, object]
     selected_text: str
     existing_document: object
-    related_tasks: object
 
 
 GENERIC_MESSAGE = "Generation failed. Please try again. "
@@ -109,8 +108,12 @@ def document_generation_context(
                 raise exceptions.ValidationError("field is not available") from e
     elif kind == "page":
         context_data["page_info"] = entity.to_ai(user=user)
+        if existing_content:
+            context_data["existing_document"] = existing_content
     elif kind == "project":
         context_data["project_info"] = entity.to_ai(user=user)
+        if existing_content:
+            context_data["existing_document"] = existing_content
     else:
         raise exceptions.ValidationError(
             "text generation is not available for this document"
@@ -130,7 +133,7 @@ def text_generation_prompt(
     Args:
         user_prompt: User instruction describing what to generate or edit.
         context_data: Dict with page_info, project_info, form_info,
-            existing_document, related_tasks, selected_text, and user.
+            existing_document, selected_text, and user.
         mode: Either ``"append"`` (new section only) or ``"replace"``
             (complete updated document).
     """

@@ -34,6 +34,7 @@ from lagniappe.core.mutations import (
 )
 from lagniappe.core.tools.database import ingress as ingress_database
 from lagniappe.core.tools.database import utility as database_utility
+from lagniappe.core.tools.files import constants as file_constants
 from lagniappe.core.tools.files import validate as file_validation
 
 from .mapping import IngressMapping
@@ -320,8 +321,8 @@ class IngressService:
         extra = []
         try:
             if stage == IngressStage.PROCESS_CSV:
-                if self.entity.mimetype != "text/csv":
-                    raise ValidationError("File must be a CSV file.")
+                if self.entity.mimetype not in file_constants.INGRESS_MIMETYPES:
+                    raise ValidationError("File must be a CSV or TSV file.")
                 if not status.columns:
                     raise ValidationError("No CSV columns were found.")
             elif stage == IngressStage.CHOOSE_TYPE:

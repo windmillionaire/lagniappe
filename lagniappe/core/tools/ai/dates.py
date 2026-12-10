@@ -113,6 +113,28 @@ def generate_schedule(prompt: Prompt) -> dict[str, object]:
         raise AIException(f"Unable to generate schedule: {str(e)}") from e
 
 
+_SCHEDULING_MODES = {
+    "monthly": (
+        "Parse the user's request describing when a task should repeat monthly and return structured JSON.",
+        MONTHLY_SCHEDULING_PROMPT_RULES,
+        MONTHLY_SCHEDULING_EXAMPLES,
+        MONTHLY_SCHEDULING_OUTPUT_REQUIREMENTS,
+    ),
+    "yearly": (
+        "Parse the user's request describing when a task should repeat yearly and return structured JSON.",
+        YEARLY_SCHEDULING_PROMPT_RULES,
+        YEARLY_SCHEDULING_EXAMPLES,
+        YEARLY_SCHEDULING_OUTPUT_REQUIREMENTS,
+    ),
+    "periodic": (
+        "Parse the user's request describing a periodic/repeating schedule and return structured JSON.",
+        PERIODIC_SCHEDULING_PROMPT_RULES,
+        PERIODIC_SCHEDULING_EXAMPLES,
+        PERIODIC_SCHEDULING_OUTPUT_REQUIREMENTS,
+    ),
+}
+
+
 def scheduling_prompt(**kwargs: Unpack[SchedulePromptOptions]) -> Prompt:
     """Build the AI prompt for parsing natural language scheduling descriptions"""
 
@@ -120,42 +142,15 @@ def scheduling_prompt(**kwargs: Unpack[SchedulePromptOptions]) -> Prompt:
     prompt.mode = kwargs.get("mode")
     user_prompt = kwargs.get("user_prompt")
 
-    if prompt.mode == "monthly":
-        prompt.intro = """Parse the user's request describing when a task should repeat monthly and return structured JSON."""
-
+    mode_config = _SCHEDULING_MODES.get(prompt.mode or "")
+    if mode_config is not None:
+        intro, rules, examples, output_requirements = mode_config
+        prompt.intro = intro
         prompt.add_context("user_request", user_prompt)
-
-        prompt.add_instructions(MONTHLY_SCHEDULING_PROMPT_RULES)
-        for example in MONTHLY_SCHEDULING_EXAMPLES:
+        prompt.add_instructions(rules)
+        for example in examples:
             prompt.add_example(example.get("example"), title=str(example["request"]))
-
-        prompt.set_output_format(
-            "JSON", description=MONTHLY_SCHEDULING_OUTPUT_REQUIREMENTS
-        )
-    elif prompt.mode == "yearly":
-        prompt.intro = """Parse the user's request describing when a task should repeat yearly and return structured JSON."""
-
-        prompt.add_context("user_request", user_prompt)
-
-        prompt.add_instructions(YEARLY_SCHEDULING_PROMPT_RULES)
-        for example in YEARLY_SCHEDULING_EXAMPLES:
-            prompt.add_example(example.get("example"), title=str(example["request"]))
-
-        prompt.set_output_format(
-            "JSON", description=YEARLY_SCHEDULING_OUTPUT_REQUIREMENTS
-        )
-    elif prompt.mode == "periodic":
-        prompt.intro = """Parse the user's request describing a periodic/repeating schedule and return structured JSON."""
-
-        prompt.add_context("user_request", user_prompt)
-
-        prompt.add_instructions(PERIODIC_SCHEDULING_PROMPT_RULES)
-        for example in PERIODIC_SCHEDULING_EXAMPLES:
-            prompt.add_example(example.get("example"), title=str(example["request"]))
-
-        prompt.set_output_format(
-            "JSON", description=PERIODIC_SCHEDULING_OUTPUT_REQUIREMENTS
-        )
+        prompt.set_output_format("JSON", description=output_requirements)
 
     prompt.set_thinking_budget(0)
     prompt.set_model_tier("utility")

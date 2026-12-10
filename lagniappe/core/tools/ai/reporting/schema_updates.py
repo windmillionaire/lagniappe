@@ -194,12 +194,6 @@ def _bind_dependencies(proposal, schema_actions):
             data.get(root)
             for root in ("form", "page", "task", "entity", "model", "category")
         ]
-        references.extend(
-            row.get(root)
-            for row in data.get("updates", [])
-            if isinstance(row, dict)
-            for root in ("page", "task")
-        )
         unique_refs = {value for value in references if isinstance(value, str)}
         if unique_refs:
             action_references.append((index, action, unique_refs))

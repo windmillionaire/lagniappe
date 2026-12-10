@@ -1,7 +1,10 @@
 import { mergeAttributes, Node as TiptapNode } from "@tiptap/core";
-import type { ResolvedPos } from "@tiptap/pm/model";
-import { TextSelection } from "@tiptap/pm/state";
 import { setIcon } from "../../../shared/icons.ts";
+import {
+	exitTrailingEmptyParagraph,
+	findEnclosingNode,
+	insertParagraphAfterNode,
+} from "./containerBlock.ts";
 
 export const CALLOUT_KINDS = ["note", "tip", "warning"] as const;
 export type CalloutKind = (typeof CALLOUT_KINDS)[number];
@@ -36,16 +39,6 @@ declare module "@tiptap/core" {
 		};
 	}
 }
-
-const findEnclosingCallout = ($from: ResolvedPos, nodeName: string) => {
-	for (let depth = $from.depth; depth > 0; depth--) {
-		const node = $from.node(depth);
-		if (node.type.name === nodeName) {
-			return { depth, node, pos: $from.before(depth) };
-		}
-	}
-	return null;
-};
 
 export const Callout = TiptapNode.create<{
 	HTMLAttributes: Record<string, string>;
@@ -92,10 +85,7 @@ export const Callout = TiptapNode.create<{
 				(attributes) =>
 				({ state, dispatch, commands }) => {
 					const kind = normalizeCalloutKind(attributes?.kind);
-					const existing = findEnclosingCallout(
-						state.selection.$from,
-						this.name,
-					);
+					const existing = findEnclosingNode(state.selection.$from, this.name);
 					if (existing) {
 						if (dispatch) {
 							dispatch(
@@ -113,10 +103,7 @@ export const Callout = TiptapNode.create<{
 			toggleCallout:
 				(attributes) =>
 				({ state, dispatch, commands }) => {
-					const existing = findEnclosingCallout(
-						state.selection.$from,
-						this.name,
-					);
+					const existing = findEnclosingNode(state.selection.$from, this.name);
 					if (existing) {
 						if (attributes?.kind) {
 							const requested = normalizeCalloutKind(attributes.kind);
@@ -144,10 +131,7 @@ export const Callout = TiptapNode.create<{
 			setCalloutKind:
 				(kind) =>
 				({ state, dispatch }) => {
-					const existing = findEnclosingCallout(
-						state.selection.$from,
-						this.name,
-					);
+					const existing = findEnclosingNode(state.selection.$from, this.name);
 					if (!existing) return false;
 					const normalized = normalizeCalloutKind(kind);
 					if (dispatch) {
@@ -170,79 +154,21 @@ export const Callout = TiptapNode.create<{
 				if (!selection.empty) return false;
 				const { $from } = selection;
 				if ($from.parentOffset !== 0) return false;
-				const callout = findEnclosingCallout($from, this.name);
+				const callout = findEnclosingNode($from, this.name);
 				if (!callout || $from.depth !== callout.depth + 1) return false;
 				if ($from.index(callout.depth) !== 0) return false;
 				if ($from.parent.type.name !== "paragraph") return false;
 				return this.editor.commands.lift(this.name);
 			},
 
-			Enter: () => {
-				const { state, view } = this.editor;
-				const { selection } = state;
-				if (!selection.empty) return false;
-				const { $from } = selection;
-				const callout = findEnclosingCallout($from, this.name);
-				if (!callout || $from.depth !== callout.depth + 1) return false;
-				if (callout.node.childCount <= 1) return false;
-				if ($from.index(callout.depth) !== callout.node.childCount - 1) {
-					return false;
-				}
-				if (
-					$from.parent.type.name !== "paragraph" ||
-					$from.parent.content.size !== 0
-				) {
-					return false;
-				}
-				const paragraphType = state.schema.nodes.paragraph;
-				if (!paragraphType) return false;
-				const outerParent = $from.node(callout.depth - 1);
-				const afterIndex = $from.indexAfter(callout.depth - 1);
-				if (
-					!outerParent.canReplaceWith(afterIndex, afterIndex, paragraphType)
-				) {
-					return false;
-				}
-
-				const emptyStart = $from.before($from.depth);
-				const emptyEnd = $from.after($from.depth);
-				const afterCallout = $from.after(callout.depth);
-				const tr = state.tr.delete(emptyStart, emptyEnd);
-				const insertPos = tr.mapping.map(afterCallout);
-				const nextNode = tr.doc.resolve(insertPos).nodeAfter;
-				if (
-					nextNode &&
-					nextNode.type === paragraphType &&
-					nextNode.content.size === 0
-				) {
-					tr.setSelection(TextSelection.near(tr.doc.resolve(insertPos + 1)));
-				} else {
-					tr.insert(insertPos, paragraphType.create());
-					tr.setSelection(TextSelection.near(tr.doc.resolve(insertPos + 1)));
-				}
-				view.dispatch(tr.scrollIntoView());
-				return true;
-			},
+			Enter: () => exitTrailingEmptyParagraph(this.editor, this.name, 1),
 
 			"Mod-Enter": () => {
-				const { state, view } = this.editor;
-				const { $from } = state.selection;
-				const callout = findEnclosingCallout($from, this.name);
-				if (!callout) return false;
-				const paragraphType = state.schema.nodes.paragraph;
-				if (!paragraphType) return false;
-				const outerParent = $from.node(callout.depth - 1);
-				const afterIndex = $from.indexAfter(callout.depth - 1);
-				if (
-					!outerParent.canReplaceWith(afterIndex, afterIndex, paragraphType)
-				) {
-					return false;
-				}
-				const insertPos = $from.after(callout.depth);
-				const tr = state.tr.insert(insertPos, paragraphType.create());
-				tr.setSelection(TextSelection.near(tr.doc.resolve(insertPos + 1)));
-				view.dispatch(tr.scrollIntoView());
-				return true;
+				const callout = findEnclosingNode(
+					this.editor.state.selection.$from,
+					this.name,
+				);
+				return callout ? insertParagraphAfterNode(this.editor, callout) : false;
 			},
 		};
 	},

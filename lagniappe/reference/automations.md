@@ -8,8 +8,11 @@ keywords:
   - manual automation
   - location capture
   - nearby places
-  - voice memo
-  - quick text
+  - voice
+  - text
+  - image
+  - photo
+  - screenshot
   - run mode
   - auto execute
   - email digest
@@ -34,11 +37,12 @@ Every automation is strictly personal to the user who created it and keeps its o
 
 ## Manual triggers and live inputs
 
-Manual automations run whenever you press their Play button on Home or **Run now** on the automation's detail page. You can enable any combination of three inline runtime inputs for manual runs:
+Manual automations run whenever you press their Play button on Home or **Run now** on the automation's detail page. You can enable any combination of four inline runtime inputs for manual runs:
 
 - **Location**: captures your browser's current coordinates and suggests nearby places so you can pick the exact spot in one tap. The picker shows whether your browser returned a **Precise** fix (typically phone GPS, within ~100 m) or an **Approximate** fix (common on desktop browsers or when OS Approximate Location is enabled).
-- **Voice memo**: records audio in your browser and uploads it as temporary evidence for the run (audio files are only attached to workspace records when your prompt explicitly asks to keep them).
-- **Quick text**: prompts for a short one-line note or topic right before the run starts.
+- **Voice**: records audio in your browser and uploads it as temporary evidence for the run (audio files are only attached to workspace records when your prompt explicitly asks to keep them).
+- **Text**: prompts for a short one-line note or topic right before the run starts.
+- **Image**: requires a single image before the run starts—choose or take a photo on mobile, or choose, drag-and-drop, or paste a screenshot on desktop. The image is analyzed as temporary evidence or attached, set as a Page Image, or embedded according to your saved prompt.
 
 ## Schedules and delivery
 

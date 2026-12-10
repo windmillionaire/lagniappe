@@ -615,9 +615,7 @@ def test_offline_home_reload_uses_server_state_until_replay(get_admin, get_user,
     task_name = _unique("Offline cached task")
     task = _save_personal_task(user, task_name)
     task_mutation_id = f"complete:{task.key}"
-    expected_due_date = (
-        local_date_from_utc_datetime(task.entity.due_date).date().isoformat()
-    )
+    expected_due_date = local_date_from_utc_datetime(task.entity.due_date).isoformat()
 
     home = user.go(SitePages.HOME)
     home = home.reload()

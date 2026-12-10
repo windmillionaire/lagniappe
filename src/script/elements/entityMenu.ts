@@ -34,7 +34,12 @@ export class EntityMenu {
 
 				return {
 					html: option.outerHTML,
-					onClick: () => source.isConnected && source.click(),
+					onClick: (_option: unknown, event: MouseEvent | null) => {
+						if (source.tagName === "A") {
+							event?.preventDefault();
+						}
+						if (source.isConnected) source.click();
+					},
 				};
 			});
 	}

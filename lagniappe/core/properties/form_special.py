@@ -135,13 +135,6 @@ class HTML(AssetProperty["Entity", HTMLAsset, str | None], SchemaProperty[HTMLAs
     def form_value(self) -> None:
         return None
 
-    # Column Attributes
-    _ordering = None
-
-    @property
-    def sort_value(self) -> bool:
-        return bool(cast("AssetMixin", self.entity).assets.get(self.id))
-
     # Asset Attributes
     def add_image(self, image: AssetUpload, visibility: str = "private") -> str | None:
         name = f"image_{self.id}_{short_uuid()}"

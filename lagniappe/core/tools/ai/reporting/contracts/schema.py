@@ -3,11 +3,12 @@
 from collections.abc import Iterable
 from typing import NotRequired, TypedDict, cast
 
+from lagniappe.core.tools.files.artifacts import MAX_ARTIFACT_EDITS
 from lagniappe.core.tools.files.constants import MAX_ARTIFACT_BYTES, MAX_ARTIFACT_NAME_LENGTH
 
 from ...autofill import submission_response_schema
 from ..schedules import task_schedule_response_schema
-from .actions import ACTION_ORDER, REPORT_ACTION_DATA_CONTRACTS
+from .actions import ACTION_ORDER, DELETE_TARGETS, REPORT_ACTION_DATA_CONTRACTS, UPDATE_TARGETS
 
 
 # Both transports return an object with property schemas. The external transport
@@ -25,9 +26,8 @@ ProposalSchema = TypedDict(
 )
 
 
-def _report_schema_field_response_schema():
-    """Return an explicit provider schema for executable form fields."""
-    option_schema = {
+def _report_schema_option_response_schema():
+    return {
         "type": "object",
         "properties": {
             "value": {"type": "string"},
@@ -37,66 +37,48 @@ def _report_schema_field_response_schema():
         "propertyOrdering": ["value", "label"],
         "additionalProperties": False,
     }
+
+
+def _report_schema_field_response_schema():
+    """Return an explicit provider schema for executable form fields."""
+    column_properties = {
+        "id": {"type": "string"},
+        "type": {"type": "string"},
+        "title": {"type": "string"},
+        "input": {"type": "string"},
+        "placeholder": {"type": "string"},
+        "required": {"type": "boolean"},
+        "location": {"type": "string"},
+    }
     column_schema = {
         "type": "object",
-        "properties": {
-            "id": {"type": "string"},
-            "type": {"type": "string"},
-            "title": {"type": "string"},
-            "input": {"type": "string"},
-            "placeholder": {"type": "string"},
-            "required": {"type": "boolean"},
-            "location": {"type": "string"},
-        },
+        "properties": column_properties,
         "required": ["id", "type", "title"],
-        "propertyOrdering": [
-            "id",
-            "type",
-            "title",
-            "input",
-            "placeholder",
-            "required",
-            "location",
-        ],
+        "propertyOrdering": list(column_properties),
         "additionalProperties": False,
+    }
+    field_properties = {
+        "id": {"type": "string"},
+        "type": {"type": "string"},
+        "title": {"type": "string"},
+        "label": {"type": "string"},
+        "input": {"type": "string"},
+        "placeholder": {"type": "string"},
+        "required": {"type": "boolean"},
+        "multiple": {"type": "boolean"},
+        "location": {"type": "string"},
+        "options": {"type": "array", "items": _report_schema_option_response_schema()},
+        "columns": {"type": "array", "items": column_schema},
+        "content_markdown": {"type": "string"},
+        "address": {"type": "string"},
+        "icon": {"type": "string"},
+        "kind": {"type": "string"},
     }
     return {
         "type": "object",
-        "properties": {
-            "id": {"type": "string"},
-            "type": {"type": "string"},
-            "title": {"type": "string"},
-            "label": {"type": "string"},
-            "input": {"type": "string"},
-            "placeholder": {"type": "string"},
-            "required": {"type": "boolean"},
-            "multiple": {"type": "boolean"},
-            "location": {"type": "string"},
-            "options": {"type": "array", "items": option_schema},
-            "columns": {"type": "array", "items": column_schema},
-            "content_markdown": {"type": "string"},
-            "address": {"type": "string"},
-            "icon": {"type": "string"},
-            "kind": {"type": "string"},
-        },
+        "properties": field_properties,
         "required": ["id", "type", "title"],
-        "propertyOrdering": [
-            "id",
-            "type",
-            "title",
-            "label",
-            "input",
-            "placeholder",
-            "required",
-            "multiple",
-            "location",
-            "options",
-            "columns",
-            "content_markdown",
-            "address",
-            "icon",
-            "kind",
-        ],
+        "propertyOrdering": list(field_properties),
         "additionalProperties": False,
     }
 
@@ -129,16 +111,7 @@ def _report_schema_operation_response_schema():
         "properties": {
             "op": {"type": "string", "enum": ["add_select_option"]},
             "schema_id": {"type": "string"},
-            "option": {
-                "type": "object",
-                "properties": {
-                    "value": {"type": "string"},
-                    "label": {"type": "string"},
-                },
-                "required": ["value", "label"],
-                "propertyOrdering": ["value", "label"],
-                "additionalProperties": False,
-            },
+            "option": _report_schema_option_response_schema(),
         },
         "required": ["op", "schema_id", "option"],
         "propertyOrdering": ["op", "schema_id", "option"],
@@ -327,7 +300,7 @@ def _report_action_data_properties():
         },
         "document_markdown": {
             "type": "string",
-            "description": "Markdown for the new document, requested addition, or complete explicit replacement. append_page_document preserves existing text; replace_page_document pins it before replacement. The server prefixes trusted source/time attribution.",
+            "description": "Markdown for the new document, requested addition, or complete explicit replacement. append_page_document preserves existing text; replace_page_document pins it before replacement. The server prefixes trusted source/time attribution. Embed staged document_image uploads or viewable image Files via ![alt](doc-image:hash:<12-character-hash>) (optional \"Caption\" title); preserve existing page-owned images via ![alt](doc-image:image_...). External image URLs are rejected.",
         },
         "artifact_html": {
             "type": "string",
@@ -336,6 +309,34 @@ def _report_action_data_properties():
                 "Include CSS and JavaScript in style and script elements, using event listeners "
                 "for interactions. Bundle any libraries. The preview blocks network resources."
             ),
+        },
+        "edits": {
+            "type": "array",
+            "description": (
+                f"Ordered targeted search-and-replace edits (1 to {MAX_ARTIFACT_EDITS}) applied sequentially "
+                "to the existing artifact HTML source. Use instead of artifact_html for localized changes."
+            ),
+            "items": {
+                "type": "object",
+                "properties": {
+                    "old_text": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Exact existing text to find in the artifact HTML.",
+                    },
+                    "new_text": {
+                        "type": "string",
+                        "description": "Replacement text (may be empty to delete old_text).",
+                    },
+                    "replace_all": {
+                        "type": "boolean",
+                        "description": "When true, replace every occurrence of old_text; otherwise require a unique match.",
+                    },
+                },
+                "required": ["old_text", "new_text"],
+                "propertyOrdering": ["old_text", "new_text", "replace_all"],
+                "additionalProperties": False,
+            },
         },
         "due_date": {"type": "string"},
         "schedule": task_schedule_response_schema(),
@@ -363,14 +364,14 @@ def _report_action_data_properties():
     }
 
 
-def _report_action_data_response_schema(action_type, include_submission_fields):
+def _report_action_data_response_schema(action_type, include_submission_fields, *, vocabulary=None):
     """Return only the fields and requirements valid for one action type."""
     contract = REPORT_ACTION_DATA_CONTRACTS[action_type]
-    vocabulary = _report_action_data_properties()
+    vocabulary = _report_action_data_properties() if vocabulary is None else vocabulary
     omitted = (
         set()
         if include_submission_fields
-        else {"submission", "submission_empty_reason", "updates"}
+        else {"submission", "submission_empty_reason"}
     )
     fields = [field for field in contract["fields"] if field not in omitted]
     required = [field for field in contract.get("required", ()) if field in fields]
@@ -382,9 +383,9 @@ def _report_action_data_response_schema(action_type, include_submission_fields):
     }
     if required:
         schema["required"] = required
-    if action_type in {"update_task", "update_model_task", "update_project", "update_category", "update_page", "update_file"}:
+    if action_type in UPDATE_TARGETS:
         from lagniappe.core.tools.entity_patches import PATCH_FIELDS
-        kind = {"update_task": "task", "update_model_task": "model", "update_project": "project", "update_category": "category", "update_page": "page", "update_file": "file"}[action_type]
+        kind = UPDATE_TARGETS[action_type]
         fields: dict[str, dict[str, object]] = {}
         for field in sorted(PATCH_FIELDS[kind]):
             if field in {"categories", "model_tasks"}:
@@ -395,9 +396,9 @@ def _report_action_data_response_schema(action_type, include_submission_fields):
                     field_schema["nullable"] = True
                 fields[field] = field_schema
         schema["properties"]["changes"] = {"type": "object", "properties": fields, "minProperties": 1, "additionalProperties": False}
-        schema["properties"]["entity"]["description"] = "Exact existing entity reference or $id of an earlier action. Omitted changes preserve values; null explicitly clears a supported field."
-    elif action_type in {"delete_page", "delete_task", "delete_category", "delete_project", "delete_model_task", "delete_file"}:
-        schema["properties"]["entity"]["description"] = "Exact hash reference of the existing record to delete."
+        schema["properties"]["entity"] = {**schema["properties"]["entity"], "description": "Exact existing entity reference or $id of an earlier action. Omitted changes preserve values; null explicitly clears a supported field."}
+    elif action_type in DELETE_TARGETS:
+        schema["properties"]["entity"] = {**schema["properties"]["entity"], "description": "Exact hash reference of the existing record to delete."}
 
 
     # Cross-field reference alternatives remain an application validation
@@ -407,7 +408,7 @@ def _report_action_data_response_schema(action_type, include_submission_fields):
     return schema
 
 
-def _report_action_response_schema(action_type, include_submission_fields, *, require_file_summary_terms=False):
+def _report_action_response_schema(action_type, include_submission_fields, *, require_file_summary_terms=False, vocabulary=None):
     """Return one discriminated action variant with its exact data contract."""
     properties = {
         "id": {"type": "string"},
@@ -416,8 +417,7 @@ def _report_action_response_schema(action_type, include_submission_fields, *, re
         "reason": {"type": "string"},
         "depends_on": {"type": "array", "items": {"type": "string"}},
         "data": _report_action_data_response_schema(
-            action_type,
-            include_submission_fields,
+            action_type, include_submission_fields, vocabulary=vocabulary,
         ),
     }
     if action_type == "summarize_file" and require_file_summary_terms:
@@ -431,6 +431,45 @@ def _report_action_response_schema(action_type, include_submission_fields, *, re
     }
 
 
+def _proposal_action_types(allowed_actions: Iterable[str] | None) -> tuple[str, ...]:
+    action_types = tuple(ACTION_ORDER if allowed_actions is None else allowed_actions)
+    unknown_actions = [a for a in action_types if a not in REPORT_ACTION_DATA_CONTRACTS]
+    if unknown_actions:
+        raise ValueError(
+            f"Missing report response schema for action types: {', '.join(unknown_actions)}"
+        )
+    return action_types
+
+
+def _proposal_envelope_schema(
+    actions_schema: dict[str, object],
+    *,
+    allow_answer_html: bool = False,
+    require_issues: bool = False,
+    include_property_ordering: bool = True,
+) -> ProposalSchema:
+    properties: dict[str, dict[str, object]] = {
+        "summary": {"type": "string"},
+        "answer_markdown": {"type": "string"},
+        "confidence": {"type": "number"},
+        "issues": {"type": "array", "items": {"type": "string"}},
+        "actions": actions_schema,
+    }
+    if allow_answer_html:
+        properties["answer_html"] = {"type": "string"}
+    required = ["summary", "confidence", *(["issues"] if require_issues else ()), "actions"]
+    schema: dict[str, object] = {"type": "object", "properties": properties, "required": required}
+    if include_property_ordering:
+        schema["propertyOrdering"] = [
+            "summary",
+            "answer_markdown",
+            *(["answer_html"] if allow_answer_html else ()),
+            "confidence", "issues", "actions",
+        ]
+    schema["additionalProperties"] = False
+    return cast(ProposalSchema, schema)
+
+
 def report_proposal_response_schema(
     allowed_actions: Iterable[str] | None = None,
     *,
@@ -439,57 +478,24 @@ def report_proposal_response_schema(
     include_submission_fields: bool = True,
 ) -> ProposalSchema:
     """Return typed provider JSON variants for report proposal responses."""
-    action_types = tuple(ACTION_ORDER if allowed_actions is None else allowed_actions)
-    unknown_actions = [
-        action for action in action_types if action not in REPORT_ACTION_DATA_CONTRACTS
-    ]
-    if unknown_actions:
-        raise ValueError(
-            "Missing report response schema for action types: "
-            f"{', '.join(unknown_actions)}"
-        )
-
-    properties: dict[str, dict[str, object]] = {
-        "summary": {"type": "string"},
-        "answer_markdown": {"type": "string"},
-        "confidence": {"type": "number"},
-        "issues": {
-            "type": "array",
-            "items": {"type": "string"},
-        },
-        "actions": {
+    action_types = _proposal_action_types(allowed_actions)
+    vocabulary = _report_action_data_properties()
+    return _proposal_envelope_schema(
+        {
             "type": "array",
             "items": {
                 "anyOf": [
                     _report_action_response_schema(
-                        action_type,
-                        include_submission_fields,
-                        require_file_summary_terms=True,
+                        action_type, include_submission_fields,
+                        require_file_summary_terms=True, vocabulary=vocabulary,
                     )
                     for action_type in action_types
                 ]
             },
         },
-    }
-    if allow_answer_html:
-        properties["answer_html"] = {"type": "string"}
-
-    required = ["summary", "confidence"]
-    if require_issues:
-        required.append("issues")
-    required.append("actions")
-    property_ordering = ["summary"]
-    if allow_answer_html:
-        property_ordering.append("answer_html")
-    property_ordering.extend(["confidence", "issues", "actions"])
-
-    return {
-        "type": "object",
-        "properties": properties,
-        "required": required,
-        "propertyOrdering": property_ordering,
-        "additionalProperties": False,
-    }
+        allow_answer_html=allow_answer_html,
+        require_issues=require_issues,
+    )
 
 
 def _external_required_group_schema(fields):
@@ -606,12 +612,15 @@ def _external_report_action_response_schema(
     action_type,
     include_submission_fields,
     require_file_summary_terms,
+    *,
+    vocabulary=None,
 ):
     """Return a standard JSON Schema action variant for external clients."""
     schema = _report_action_response_schema(
         action_type,
         include_submission_fields,
         require_file_summary_terms=require_file_summary_terms,
+        vocabulary=vocabulary,
     )
     schema["properties"]["type"] = {
         "type": "string",
@@ -652,8 +661,38 @@ def _external_report_action_response_schema(
         changes["schedule"] = {"anyOf": [external_task_schedule_response_schema(), {"type": "null"}]}
 
     if action_type == "create_artifact":
-        data_schema["properties"]["name"].update(minLength=1, maxLength=MAX_ARTIFACT_NAME_LENGTH)
-        data_schema["properties"]["artifact_html"].update(minLength=1, maxLength=MAX_ARTIFACT_BYTES)
+        data_schema["properties"]["name"] = {**data_schema["properties"]["name"], "minLength": 1, "maxLength": MAX_ARTIFACT_NAME_LENGTH}
+        data_schema["properties"]["artifact_html"] = {**data_schema["properties"]["artifact_html"], "minLength": 1, "maxLength": MAX_ARTIFACT_BYTES}
+    if action_type == "update_artifact":
+        data_schema["properties"]["file"] = {
+            **data_schema["properties"]["file"],
+            "description": "Hash token of the editable existing interactive HTML artifact File.",
+        }
+        data_schema["properties"]["name"] = {
+            **data_schema["properties"]["name"],
+            "minLength": 1,
+            "maxLength": MAX_ARTIFACT_NAME_LENGTH,
+            "description": "Optional replacement display name for the artifact (omit to keep the current name).",
+        }
+        data_schema["properties"]["artifact_html"] = {
+            **data_schema["properties"]["artifact_html"],
+            "minLength": 1,
+            "maxLength": MAX_ARTIFACT_BYTES,
+        }
+        data_schema["properties"]["edits"] = {
+            **data_schema["properties"]["edits"],
+            "minItems": 1,
+            "maxItems": MAX_ARTIFACT_EDITS,
+        }
+        data_schema["allOf"] = [
+            {
+                "description": "Provide either artifact_html or edits, not both.",
+                "oneOf": [
+                    {"required": ["artifact_html"]},
+                    {"required": ["edits"]},
+                ],
+            }
+        ]
     if action_type == "set_page_image":
         data_schema["properties"]["page"] = {
             **data_schema["properties"]["page"],
@@ -673,7 +712,7 @@ def _external_report_action_response_schema(
             "description": "Hash token of the editable existing Page whose Page Image should be removed.",
         }
     if action_type == "create_note":
-        data_schema["properties"]["body"].update(minLength=1)
+        data_schema["properties"]["body"] = {**data_schema["properties"]["body"], "minLength": 1}
         data_schema["properties"]["page"] = {
             **data_schema["properties"]["page"],
             "description": "Optional hash token of an editable Page to attach the note to. Omit both page and page_action to create a Home note.",
@@ -684,8 +723,11 @@ def _external_report_action_response_schema(
         }
     if action_type == "summarize_file":
         terms_schema = data_schema["properties"]["retrieval_terms"]
-        terms_schema["uniqueItems"] = True
-        terms_schema["items"]["maxLength"] = 80
+        data_schema["properties"]["retrieval_terms"] = {
+            **terms_schema,
+            "uniqueItems": True,
+            "items": {**terms_schema["items"], "maxLength": 80},
+        }
     return schema
 
 
@@ -723,34 +765,39 @@ def external_report_proposal_response_schema(
     JSON Schema composition to expose named action variants and executable
     reference-group requirements without changing internal model prompts.
     """
-    action_types = tuple(ACTION_ORDER if allowed_actions is None else allowed_actions)
-    provider_schema = report_proposal_response_schema(
-        allowed_actions=action_types,
-        require_issues=require_issues,
-        include_submission_fields=include_submission_fields,
-    )
-    # The non-nullable proposal root keeps its object and property shapes.
-    schema = cast(ProposalSchema, _standard_json_schema(provider_schema))
+    action_types = _proposal_action_types(allowed_actions)
     if not action_types:
-        schema["properties"]["actions"] = {"type": "array", "maxItems": 0}
-        return schema
+        return _proposal_envelope_schema(
+            {"type": "array", "maxItems": 0},
+            require_issues=require_issues,
+            include_property_ordering=False,
+        )
+    vocabulary = _report_action_data_properties()
     definitions = {
         action_type: _standard_json_schema(
             _external_report_action_response_schema(
                 action_type,
                 include_submission_fields,
                 require_file_summary_terms,
+                vocabulary=vocabulary,
             )
         )
         for action_type in action_types
     }
     mapping = {action_type: f"#/$defs/{action_type}" for action_type in action_types}
-    schema["$defs"] = definitions
-    schema["properties"]["actions"]["items"] = {
-        "oneOf": [{"$ref": reference} for reference in mapping.values()],
-        "discriminator": {
-            "propertyName": "type",
-            "mapping": mapping,
+    schema = _proposal_envelope_schema(
+        {
+            "type": "array",
+            "items": {
+                "oneOf": [{"$ref": reference} for reference in mapping.values()],
+                "discriminator": {
+                    "propertyName": "type",
+                    "mapping": mapping,
+                },
+            },
         },
-    }
+        require_issues=require_issues,
+        include_property_ordering=False,
+    )
+    schema["$defs"] = definitions
     return schema

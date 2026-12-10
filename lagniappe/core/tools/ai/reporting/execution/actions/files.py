@@ -1,5 +1,6 @@
 """File creation, movement, attachment, and summary report actions."""
 
+import hashlib
 from io import BytesIO
 import json
 
@@ -10,10 +11,16 @@ from lagniappe.core import exceptions
 from lagniappe.core.definitions import Action
 from lagniappe.core.entities import Entities
 from lagniappe.core.properties.base_property import UNSET
-from lagniappe.core.tools.files.artifacts import artifact_content
+from lagniappe.core.tools.files.artifacts import (
+    apply_artifact_edits,
+    artifact_content,
+    artifact_html_bytes,
+    artifact_name,
+    read_artifact_html,
+)
 from lagniappe.core.tools.files.constants import ARTIFACT_MIMETYPE
 
-from ...page_images import read_and_verify_page_image_file
+from ...page_images import verified_image_upload
 from .checkpoints import _prepared_output_key
 
 from .references import (
@@ -51,7 +58,49 @@ def _create_artifact(action, _report, user, created, context=None):
     )
     if file.file is None:
         raise exceptions.ValidationError("The artifact could not be saved to storage.")
+    file.file.fingerprint = hashlib.md5(content).hexdigest()
+    file.assets["file"] = file.file.definition
+    file.db["assets"] = json.dumps(file.assets)
     return file, [file], {"target": _entity_result(page)}
+
+
+def _update_artifact(action, _report, user, created):
+    data = _data(action)
+    file = _resolve_entity(data.get("file"), created, expected=Entities.FILE)
+    if not file.is_artifact:
+        raise exceptions.ValidationError(
+            "Target File is not an interactive HTML artifact."
+        )
+    _require_allowed(
+        file.allowed(Action.EDIT, user=user),
+        "You do not have permission to update this HTML artifact.",
+    )
+    new_name = artifact_name(data.get("name")) if data.get("name") is not None else None
+    has_html = data.get("artifact_html") is not None
+    has_edits = data.get("edits") is not None
+    if has_html == has_edits:
+        raise exceptions.ValidationError(
+            "update_artifact requires exactly one of data.artifact_html or data.edits."
+        )
+    if has_html:
+        content = artifact_html_bytes(data.get("artifact_html"))
+    else:
+        current_html = read_artifact_html(file)
+        _, content = apply_artifact_edits(current_html, data.get("edits"))
+
+    try:
+        file.replace_artifact_html(content, name=new_name)
+    except RuntimeError as error:
+        raise exceptions.ValidationError(str(error)) from error
+
+    metadata = {
+        "updated_in_place": True,
+        "is_public": bool(file.is_public),
+        "file_summary": _file_summary_result(file),
+    }
+    if file.owner is not None:
+        metadata["target"] = _entity_result(file.owner)
+    return file, [file], metadata
 
 
 def _move_file(action, _report, user, created):
@@ -152,23 +201,9 @@ def _summarize_file(action, report, user, created):
     return file, [file], {"file_summary": _file_summary_result(file)}
 
 
-_PAGE_IMAGE_EXTENSIONS = {
-    "image/jpeg": "jpg",
-    "image/png": "png",
-    "image/gif": "gif",
-    "image/webp": "webp",
-}
-
-
 def _resolve_page_image_source_file(reference, report, user, created):
     try:
         file = _resolve_report_file(reference, report, created)
-        if file.has_references:
-            _require_allowed(
-                file.allowed(Action.VIEW, user=user),
-                "You do not have permission to view this File.",
-            )
-        return file
     except exceptions.ValidationError:
         file = _resolve_entity(reference, created, expected=Entities.FILE)
         _require_allowed(
@@ -176,6 +211,13 @@ def _resolve_page_image_source_file(reference, report, user, created):
             "You do not have permission to view this File.",
         )
         return file
+
+    if file.has_references:
+        _require_allowed(
+            file.allowed(Action.VIEW, user=user),
+            "You do not have permission to view this File.",
+        )
+    return file
 
 
 def _set_page_image(action, report, user, created, context=None):
@@ -196,15 +238,8 @@ def _set_page_image(action, report, user, created, context=None):
     source_file = _resolve_page_image_source_file(
         data.get("file"), report, user, created
     )
-    raw_bytes, media_type = read_and_verify_page_image_file(source_file)
-
+    upload = verified_image_upload(source_file)
     previous_image = page.get_asset("image")
-    extension = _PAGE_IMAGE_EXTENSIONS.get(media_type, "jpg")
-    upload = FileStorage(
-        stream=BytesIO(raw_bytes),
-        filename=f"image.{extension}",
-        content_type=media_type,
-    )
     new_image = page.save_asset(upload, "image", "image", isolated=True)
     if new_image is None:
         raise exceptions.ValidationError(

@@ -1214,3 +1214,92 @@ def test_legacy_schema_canonicalization_caches_and_invalidates(monkeypatch):
     assert calls == 3
     assert [field["id"] for field in form.schema] == ["input-2"]
     assert calls == 3
+
+
+@pytest.mark.unit
+def test_safe_base_property_getters_stay_unwrapped_while_overrides_wrap():
+    safe_names = (
+        "entity",
+        "user",
+        "id",
+        "label",
+        "is_set",
+        "editable",
+        "is_entity_valued",
+        "schema",
+    )
+
+    class PlainProperty(Property):
+        _id = "plain"
+
+    class OverridingProperty(Property):
+        _id = "overriding"
+
+        @property
+        def schema(self):
+            raise AttributeError("broken override")
+
+    for name in safe_names:
+        base_prop = Property.__dict__[name]
+        assert isinstance(base_prop, property)
+        assert base_prop.fget is not None
+        assert base_prop.fget.__code__.co_name == name
+        assert name not in PlainProperty.__dict__
+
+    # Non-trivial base getters and subclass overrides are still wrapped.
+    kind_prop = Property.__dict__["kind"]
+    assert kind_prop.fget is not None
+    assert kind_prop.fget.__code__.co_name == "checked_getter"
+
+    override_prop = OverridingProperty.__dict__["schema"]
+    assert override_prop.fget is not None
+    assert override_prop.fget.__code__.co_name == "checked_getter"
+
+    entity = _FakeEntity("owner")
+    with pytest.raises(PropertyError, match="broken override"):
+        _ = OverridingProperty(entity=entity, user=object()).schema
+
+
+@pytest.mark.unit
+def test_filter_kind_opt_in_inheritance_preserves_domain_kinds():
+    from lagniappe.core.properties.common_assets import Document
+    from lagniappe.core.properties.common_entity import (
+        Description,
+        IsPublic,
+        Modified,
+        Name,
+    )
+    from lagniappe.core.properties.common_related import Categories
+    from lagniappe.core.properties.task_dates import DueDate
+    from lagniappe.core.properties.task_related import AssignedTo, TaskCategories
+
+    category = TestEntities.get("CATEGORY", {"name": "Cat", "hash": "fkcat01"})
+    page = TestEntities.get("PAGE", {"name": "Page", "hash": "fkpage01"})
+    project = TestEntities.get("PROJECT", {"name": "Proj", "hash": "fkproj01"})
+    task = TestEntities.get("TASK", {"name": "Task", "hash": "fktask01"})
+
+    # Opt-in generic fields inherit the container filter_kind.
+    for prop_cls, owner, assigned in (
+        (Name, category, "page"),
+        (Description, category, "page"),
+        (Modified, category, "page"),
+        (IsPublic, category, "page"),
+        (Document, page, "task"),
+    ):
+        field = prop_cls(entity=owner)
+        assert field._inherit_filter_kind is True
+        assert field.filter_kind == field.kind
+        field.filter_kind = assigned
+        assert field.filter_kind == assigned
+
+    # Domain-specific fields retain their own _kind even when assigned a container kind.
+    for prop_cls, owner, assigned, expected_kind in (
+        (DueDate, task, "page", "task"),
+        (Categories, category, "page", "category"),
+        (TaskCategories, project, "task", "category"),
+        (AssignedTo, project, "task", "user"),
+    ):
+        field = prop_cls(entity=owner)
+        assert field._inherit_filter_kind is False
+        field.filter_kind = assigned
+        assert field.filter_kind == expected_kind

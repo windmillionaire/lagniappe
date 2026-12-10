@@ -316,10 +316,6 @@ dropdown:
     classes: mt-1 border-t border-base-light/50 px-3 pt-2.5 pb-1.5 text-sm italic text-base-medium
     intent: non-interactive empty-state status row below an action option inside a dropdown popover
     surfaces: [frontend]
-  history:
-    classes: text-left px-3 py-1.5 rounded-sm hover:bg-base-bg w-full
-    intent: history presentation within dropdown
-    surfaces: [server]
   search:
     result:
       alias: dropdown.option.flow
@@ -483,11 +479,6 @@ entity:
         - diagnostic: duplicate-style-value
           target: entity.name.wrapper
           reason: the interactive title anchor and its layout wrapper are separate roles
-
-filters:
-  classes: flex flex-row gap-3
-  intent: horizontal action group for filter controls
-  surfaces: [server]
 
 form:
   default:
@@ -685,14 +676,6 @@ home:
     item:
       classes: flex flex-row items-start justify-between gap-2 px-3 py-2 text-base font-semibold hover:bg-kind-bg group/item
       intent: item presentation within home card
-      surfaces: [server]
-    directory:
-      classes: flex flex-row items-center gap-2 px-3 py-2 text-base font-semibold hover:bg-kind-bg group/item
-      intent: directory presentation within home card
-      surfaces: [server]
-    directoryAction:
-      classes: flex w-full cursor-pointer flex-row items-center gap-2 text-left font-semibold text-kind-default focus-visible:outline-none
-      intent: full-row button layout for non-link actions inside the Home directory card
       surfaces: [server]
     list:
       classes: bg-surface rounded-md outline-2 outline-kind-default
@@ -1190,11 +1173,7 @@ loading:
   wrapper:
     classes: mt-4 space-y-3
     intent: wrapper presentation within loading
-    surfaces: [server, frontend]
-  pulse:
-    classes: h-4 bg-base-light rounded-full animate-pulse
-    intent: pulse presentation within loading
-    surfaces: [server]
+    surfaces: [frontend]
 
 login:
   heading:
@@ -1346,7 +1325,7 @@ modal:
     intent: dedicated scrollable body region below a full-width modal header
     surfaces: [server]
   actions:
-    alias: filters
+    classes: flex flex-row gap-3
     intent: horizontal action group in modal content
     surfaces: [server, frontend]
 
@@ -1549,10 +1528,6 @@ signature:
     surfaces: [frontend]
 
 table:
-  container:
-    classes: min-w-0 overflow-hidden max-w-full rounded-md border border-kind-default bg-surface
-    intent: thin bordered container for embedded filter result tables
-    surfaces: [frontend]
   scrollWrapper:
     classes: table-scroll-wrapper w-full
     intent: local horizontal scroll wrapper for wide index tables without viewport overflow
@@ -1639,7 +1614,7 @@ table:
     popover:
       classes: table-visibility-popover
       intent: floating popover dropdown listing column visibility checkboxes without pushing table rows
-      surfaces: [server]
+      surfaces: [server, frontend]
       hooks: [table-visibility-popover]
       css: [src/style/tables.css]
   filters:

@@ -7,7 +7,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { resolveSentryBuild } from "../../build/sentry.mjs";
@@ -331,6 +331,11 @@ test("test_interaction_preloads_have_stable_manual_chunks", () => {
 		"elements/editor/toolbar.ts",
 		"elements/editor/aiStatus.ts",
 		"elements/editor/options/documentHistory.ts",
+		"elements/editor/extensions/ui.ts",
+		"elements/editor/extensions/controllers.ts",
+		"elements/editor/extensions/floatingPopover.ts",
+		"elements/editor/extensions/caretSuggestionPopup.ts",
+		"elements/editor/extensions/containerBlock.ts",
 		"elements/editor/editor.ts",
 	]) {
 		assert.equal(interactionFoundationChunk(`${root}${module}`), "document");
@@ -358,9 +363,22 @@ test("test_interaction_preloads_have_stable_manual_chunks", () => {
 		"forms",
 	);
 	// Optional editor dialogs and specialized form fields keep their lazy boundary.
+	for (const module of [
+		"elements/editor/options/addLink.ts",
+		"elements/editor/options/findReplace.ts",
+		"elements/editor/options/documentOutline.ts",
+		"elements/editor/options/togglePicker.ts",
+	]) {
+		assert.equal(
+			interactionFoundationChunk(`${root}${module}`),
+			"editor-dialogs",
+		);
+	}
 	assert.equal(
-		interactionFoundationChunk(`${root}elements/editor/options/addLink.ts`),
-		"editor-dialogs",
+		interactionFoundationChunk(
+			`${root}elements/editor/extensions/codeLanguages.ts`,
+		),
+		"code-languages",
 	);
 	assert.equal(
 		interactionFoundationChunk(
@@ -453,6 +471,60 @@ test("test_interaction_preloads_have_stable_manual_chunks", () => {
 			undefined,
 		);
 	}
+});
+
+test("test_editor_syntax_chunk_does_not_import_document_chunk", () => {
+	const staticImportsOf = (filePath) => {
+		const source = readFileSync(filePath, "utf8");
+		const specifiers = [];
+		for (const match of source.matchAll(
+			/^\s*import\s+(?!type\b)[\s\S]*?\bfrom\s+["']([^"']+)["']/gm,
+		)) {
+			specifiers.push(match[1]);
+		}
+		return specifiers;
+	};
+
+	const collectChunks = (entryFiles) => {
+		const visited = new Set();
+		const pending = entryFiles.map((file) => resolve(file));
+		const chunks = new Set();
+		while (pending.length) {
+			const current = pending.pop();
+			if (visited.has(current)) continue;
+			visited.add(current);
+			const chunk = interactionFoundationChunk(current);
+			if (chunk) chunks.add(chunk);
+			for (const specifier of staticImportsOf(current)) {
+				if (!specifier.startsWith(".")) continue;
+				pending.push(resolve(dirname(current), specifier));
+			}
+		}
+		return chunks;
+	};
+
+	const editorSyntaxChunks = collectChunks([
+		"src/script/shared/publicCodeBlocks.ts",
+		"src/script/elements/editor/extensions/syntaxHighlight.ts",
+	]);
+	assert.ok(editorSyntaxChunks.has("editor-syntax"));
+	assert.ok(editorSyntaxChunks.has("code-languages"));
+	assert.equal(
+		editorSyntaxChunks.has("document"),
+		false,
+		"editor-syntax must not pull the document chunk into public pages",
+	);
+
+	const codeLanguagesChunks = collectChunks([
+		"src/script/elements/editor/extensions/codeLanguages.ts",
+	]);
+	assert.ok(codeLanguagesChunks.has("code-languages"));
+	assert.equal(codeLanguagesChunks.has("document"), false);
+	assert.equal(
+		codeLanguagesChunks.has("editor-syntax"),
+		false,
+		"code-languages must stay independent of editor-syntax so highlight.js stays lazy",
+	);
 });
 
 test("test_rollup_modes_preserve_bundle_and_publication_contracts", async () => {

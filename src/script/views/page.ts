@@ -1,7 +1,7 @@
-import { STYLES } from "../generated/styles.mjs";
 import { Disposables } from "../shared/disposables.ts";
 import { setIcon } from "../shared/icons.ts";
 import { withTransition } from "../shared/transitions.ts";
+import { startInlineRename } from "../widgets/inlineRename.ts";
 import type { PagePhoto } from "../widgets/pagePhoto.ts";
 import type { SubcomponentEvent } from "./base/component.ts";
 import Entity, {
@@ -114,11 +114,9 @@ export default class Page extends Entity {
 		);
 		if (!buttons.length) return;
 
+		const preloadDisposables = new Disposables();
 		const cleanup = () => {
-			for (const button of buttons) {
-				button.removeEventListener("pointerenter", warm);
-				button.removeEventListener("focusin", warm);
-			}
+			preloadDisposables.dispose();
 			if (this._documentPreloadCleanup === cleanup) {
 				this._documentPreloadCleanup = null;
 			}
@@ -132,9 +130,10 @@ export default class Page extends Entity {
 		};
 
 		this._documentPreloadCleanup = cleanup;
+		this._pageDisposables?.add(cleanup);
 		for (const button of buttons) {
-			button.addEventListener("pointerenter", warm, { once: true });
-			button.addEventListener("focusin", warm, { once: true });
+			preloadDisposables.listen(button, "pointerenter", warm, { once: true });
+			preloadDisposables.listen(button, "focusin", warm, { once: true });
 		}
 	}
 
@@ -149,26 +148,9 @@ export default class Page extends Entity {
 		}
 		if (this._photoDeferredCleanup) return;
 
-		let idleId: number | null = null;
-		let timerId: ReturnType<typeof setTimeout> | null = null;
-
+		const photoDisposables = new Disposables();
 		const cleanup = () => {
-			if (typeof photo.removeEventListener === "function") {
-				photo.removeEventListener("pointerenter", activateOnInteraction);
-				photo.removeEventListener("focusin", activateOnInteraction);
-				photo.removeEventListener("dragenter", activateOnDrag);
-				photo.removeEventListener("dragover", preventDragDefault);
-				photo.removeEventListener("drop", activateOnDrop);
-				photo.removeEventListener("click", activateOnClick);
-			}
-			if (idleId !== null && typeof window.cancelIdleCallback === "function") {
-				window.cancelIdleCallback(idleId);
-				idleId = null;
-			}
-			if (timerId !== null) {
-				clearTimeout(timerId);
-				timerId = null;
-			}
+			photoDisposables.dispose();
 			if (this._photoDeferredCleanup === cleanup) {
 				this._photoDeferredCleanup = null;
 			}
@@ -230,38 +212,70 @@ export default class Page extends Entity {
 		};
 
 		this._photoDeferredCleanup = cleanup;
+		this._pageDisposables?.add(cleanup);
 		if (typeof photo.addEventListener === "function") {
-			photo.addEventListener("pointerenter", activateOnInteraction, {
+			photoDisposables.listen(photo, "pointerenter", activateOnInteraction, {
 				once: true,
 			});
-			photo.addEventListener("focusin", activateOnInteraction, { once: true });
-			photo.addEventListener("dragenter", activateOnDrag, { once: true });
-			photo.addEventListener("dragover", preventDragDefault);
-			photo.addEventListener("drop", activateOnDrop, { once: true });
-			photo.addEventListener("click", activateOnClick, { once: true });
+			photoDisposables.listen(photo, "focusin", activateOnInteraction, {
+				once: true,
+			});
+			photoDisposables.listen(
+				photo,
+				"dragenter",
+				activateOnDrag as EventListener,
+				{ once: true },
+			);
+			photoDisposables.listen(
+				photo,
+				"dragover",
+				preventDragDefault as EventListener,
+			);
+			photoDisposables.listen(photo, "drop", activateOnDrop as EventListener, {
+				once: true,
+			});
+			photoDisposables.listen(
+				photo,
+				"click",
+				activateOnClick as EventListener,
+				{ once: true },
+			);
 		}
 
 		if (typeof window.requestIdleCallback === "function") {
-			idleId = window.requestIdleCallback(
+			let idleId: number | null = window.requestIdleCallback(
 				() => {
 					idleId = null;
 					void activate();
 				},
 				{ timeout: 1500 },
 			);
+			photoDisposables.add(() => {
+				if (
+					idleId !== null &&
+					typeof window.cancelIdleCallback === "function"
+				) {
+					window.cancelIdleCallback(idleId);
+					idleId = null;
+				}
+			});
 		} else {
-			timerId = setTimeout(() => {
+			let timerId: ReturnType<typeof setTimeout> | null = setTimeout(() => {
 				timerId = null;
 				void activate();
 			}, 1500);
+			photoDisposables.add(() => {
+				if (timerId !== null) {
+					clearTimeout(timerId);
+					timerId = null;
+				}
+			});
 		}
 	}
 
 	destroy() {
 		this._pageDisposables?.dispose();
-		this._documentPreloadCleanup?.();
 		this._documentPreloadCleanup = null;
-		this._photoDeferredCleanup?.();
 		this._photoDeferredCleanup = null;
 		this._taskChannelUnsubscribe?.();
 		this._taskChannelUnsubscribe = null;
@@ -472,53 +486,12 @@ export default class Page extends Entity {
 
 	startRename() {
 		if (this.elt.dataset.canRename !== "true") return;
-		const anchor = this.elt.querySelector<HTMLElement>(
-			"[data-nav='view'] [data-menu-anchor]",
-		);
-		const titleSpan = anchor?.querySelector<HTMLElement>("[data-role='title']");
-		if (!anchor || !titleSpan) return;
-		if (anchor.querySelector("[data-role='rename-form']")) return;
-
-		const originalName = titleSpan.textContent?.trim() || "";
-		const menuWrap = anchor.querySelector<HTMLElement>("[lp-menu='title']");
-		titleSpan.hidden = true;
-		if (menuWrap) menuWrap.hidden = true;
-
-		const form = document.createElement("form");
-		form.dataset.role = "rename-form";
-		form.className = STYLES.page.rename.form;
-
-		const input = document.createElement("input");
-		input.type = "text";
-		input.name = "name";
-		input.autocomplete = "off";
-		input.setAttribute("data-1p-ignore", "");
-		input.value = originalName;
-		input.setAttribute("aria-label", "Page name");
-		input.className = STYLES.page.rename.input;
-		form.appendChild(input);
-
-		anchor.appendChild(form);
-		input.focus({ preventScroll: true });
-		input.select();
-
-		let finished = false;
-		const restore = () => {
-			form.remove();
-			titleSpan.hidden = false;
-			if (menuWrap) menuWrap.hidden = false;
-		};
-
-		const commit = async () => {
-			if (finished) return;
-			finished = true;
-			const nextName = input.value.trim();
-			if (!nextName || nextName === originalName) {
-				restore();
-				return;
-			}
-			input.disabled = true;
-			try {
+		startInlineRename({
+			anchor: this.elt.querySelector<HTMLElement>(
+				"[data-nav='view'] [data-menu-anchor]",
+			),
+			ariaLabel: "Page name",
+			onSave: async (nextName) => {
 				const { request } = await import("../shared/index.ts");
 				const response = await request.patch(`/pages/${this.key}/patch`, {
 					schema_id: "name",
@@ -527,24 +500,7 @@ export default class Page extends Entity {
 				if (this.successfulResponse(response)) {
 					this._syncPageMetadata({ name: nextName });
 				}
-			} finally {
-				restore();
-			}
-		};
-
-		form.addEventListener("submit", (e) => {
-			e.preventDefault();
-			void commit();
-		});
-		input.addEventListener("blur", () => {
-			void commit();
-		});
-		input.addEventListener("keydown", (e) => {
-			if (e.key === "Escape") {
-				e.preventDefault();
-				finished = true;
-				restore();
-			}
+			},
 		});
 	}
 

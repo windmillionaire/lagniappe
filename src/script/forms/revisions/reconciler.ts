@@ -621,19 +621,13 @@ export class EditReconciler {
 			queued ||
 			(!schemaChanged && !ownedDeferredCompletion && (active || focused));
 		if (!protectedRevision) {
-			const commitRevision = await this._prepareRevision(widget, response);
-			if (!slot.lifecycle.isCurrent(activeToken)) return;
-			await withTransition(
-				() => {
-					commitRevision();
-					this._hide(
-						widget.target?.querySelector<RevisionMarker>(
-							"[lp-edited-marker]",
-						) ?? marker,
-						widget,
-					);
-				},
-				{ label: "edit-reconcile:apply-remote" },
+			await this._commitRemoteRevision(
+				marker,
+				widget,
+				response,
+				slot,
+				activeToken,
+				"edit-reconcile:apply-remote",
 			);
 			return;
 		}
@@ -672,19 +666,13 @@ export class EditReconciler {
 				await this.view.offlineQueue?.cancel(record.id);
 				if (!slot.lifecycle.isCurrent(activeToken)) return;
 			}
-			const commitRevision = await this._prepareRevision(widget, response);
-			if (!slot.lifecycle.isCurrent(activeToken)) return;
-			await withTransition(
-				() => {
-					commitRevision();
-					this._hide(
-						widget.target?.querySelector<RevisionMarker>(
-							"[lp-edited-marker]",
-						) ?? marker,
-						widget,
-					);
-				},
-				{ label: "edit-reconcile:accept-matching" },
+			await this._commitRemoteRevision(
+				marker,
+				widget,
+				response,
+				slot,
+				activeToken,
+				"edit-reconcile:accept-matching",
 			);
 			return;
 		}
@@ -722,7 +710,10 @@ export class EditReconciler {
 			return;
 		}
 
-		if (rendererCapable && schemaChanged) {
+		if (
+			rendererCapable &&
+			(schemaChanged || remoteSnapshot === widget.revisionBaseline)
+		) {
 			const commitRevision = await this._prepareLocalRevision(
 				widget,
 				response,
@@ -739,39 +730,11 @@ export class EditReconciler {
 						marker;
 					this._hide(marker, widget);
 				},
-				{ label: "edit-reconcile:rebase-schema" },
-			);
-			if (!slot.lifecycle.isCurrent(activeToken)) return;
-			if (record) {
-				const rebased = await this.view.offlineQueue?.rebaseSubmit(
-					record,
-					widget,
-					{ fingerprint, modified },
-				);
-				if (!slot.lifecycle.isCurrent(activeToken)) return;
-				if (rebased) await this.view.offlineQueue?.replay();
-			}
-			return;
-		}
-
-		if (rendererCapable && remoteSnapshot === widget.revisionBaseline) {
-			const commitRevision = await this._prepareLocalRevision(
-				widget,
-				response,
 				{
-					remoteSnapshot,
+					label: schemaChanged
+						? "edit-reconcile:rebase-schema"
+						: "edit-reconcile:rebase-values",
 				},
-			);
-			if (!slot.lifecycle.isCurrent(activeToken)) return;
-			await withTransition(
-				() => {
-					commitRevision();
-					marker =
-						widget.target.querySelector<RevisionMarker>("[lp-edited-marker]") ??
-						marker;
-					this._hide(marker, widget);
-				},
-				{ label: "edit-reconcile:rebase-values" },
 			);
 			if (!slot.lifecycle.isCurrent(activeToken)) return;
 			if (record) {
@@ -803,6 +766,29 @@ export class EditReconciler {
 					: "This form changed elsewhere. Reset it to load the saved version.",
 			},
 			{ flash: true },
+		);
+	}
+
+	async _commitRemoteRevision(
+		marker: RevisionMarker,
+		widget: FormWidget,
+		response: FormRevisionResponse,
+		slot: ProbeSlot,
+		activeToken: QueryToken<unknown>,
+		label: string,
+	) {
+		const commitRevision = await this._prepareRevision(widget, response);
+		if (!slot.lifecycle.isCurrent(activeToken)) return;
+		await withTransition(
+			() => {
+				commitRevision();
+				this._hide(
+					widget.target?.querySelector<RevisionMarker>("[lp-edited-marker]") ??
+						marker,
+					widget,
+				);
+			},
+			{ label },
 		);
 	}
 

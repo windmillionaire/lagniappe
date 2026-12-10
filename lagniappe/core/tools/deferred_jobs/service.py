@@ -137,29 +137,35 @@ class DeferredJobService(DeferredJobDispatch, DeferredJobRecovery, DeferredJobRu
             Entities.DEFERRED_JOB(transition["entity"]),
             operation="failed_start_projection",
         )
-        if notification is None and adapter.notification_policy == "failure":
-            notification = Entities.NOTIFICATION.create(
-                {
-                    "parent": context.actor,
-                    "target": adapter.notification_target(context),
-                    "body": adapter.terminal_message(
-                        context,
-                        succeeded=False,
-                        error=notification_error,
-                    ),
-                    "pending": False,
-                }
-            )
-            Entities.save(notification)
-        elif notification is not None:
-            notification.body = adapter.terminal_message(
-                context,
-                succeeded=False,
-                error=notification_error,
-            )
-            notification.pending = False
-            Entities.save(notification)
+        self._upsert_terminal_notification(
+            context,
+            adapter,
+            notification,
+            succeeded=False,
+            error=notification_error,
+            allow_completion_policy=False,
+        )
         self._sync_reconciler(control=transition.get("scheduler_control"))
+
+    def _return_existing_job(
+        self, existing: DeferredJob, request_fingerprint: str
+    ) -> tuple[DeferredJob, Notification | None]:
+        from lagniappe.core.tools.measurements import link_job
+
+        if (
+            getattr(existing, "request_fingerprint", None)
+            and getattr(existing, "request_fingerprint", None) != request_fingerprint
+        ):
+            raise exceptions.ValidationError(
+                "Deferred operation identifier was reused for a different request."
+            )
+        if (
+            existing.status in ACTIVE_STATUSES
+            or getattr(existing, "dispatch_state", None) == "delivery_pending"
+        ):
+            self._sync_reconciler(required=True)
+        link_job(existing)
+        return existing, existing.notification
 
     def start(self, spec: DeferredJobSpec) -> tuple[DeferredJob, Notification | None]:
         from lagniappe.core.tools.measurements import link_job
@@ -201,21 +207,7 @@ class DeferredJobService(DeferredJobDispatch, DeferredJobRecovery, DeferredJobRu
         job_key = database_utility.create_named_key("job", storage_id, spec.actor)
         existing = cast("DeferredJob | None", Entities.fetch_one(job_key, request=Fetch.direct()))
         if existing is not None:
-            if (
-                getattr(existing, "request_fingerprint", None)
-                and getattr(existing, "request_fingerprint", None)
-                != request_fingerprint
-            ):
-                raise exceptions.ValidationError(
-                    "Deferred operation identifier was reused for a different request."
-                )
-            if (
-                existing.status in ACTIVE_STATUSES
-                or getattr(existing, "dispatch_state", None) == "delivery_pending"
-            ):
-                self._sync_reconciler(required=True)
-            link_job(existing)
-            return existing, existing.notification
+            return self._return_existing_job(existing, request_fingerprint)
 
         notification = None
         if adapter.notification_policy_for(spec) == "pending":
@@ -275,21 +267,7 @@ class DeferredJobService(DeferredJobDispatch, DeferredJobRecovery, DeferredJobRu
                 )
             if creation.get("reason") == "locked":
                 raise DeferredJobLockedError(existing)
-            if (
-                getattr(existing, "request_fingerprint", None)
-                and getattr(existing, "request_fingerprint", None)
-                != request_fingerprint
-            ):
-                raise exceptions.ValidationError(
-                    "Deferred operation identifier was reused for a different request."
-                )
-            if (
-                existing.status in ACTIVE_STATUSES
-                or getattr(existing, "dispatch_state", None) == "delivery_pending"
-            ):
-                self._sync_reconciler(required=True)
-            link_job(existing)
-            return existing, existing.notification
+            return self._return_existing_job(existing, request_fingerprint)
         link_job(job)
         self._sync_reconciler(
             required=True,
