@@ -664,40 +664,6 @@ def help_search(user_query: str, *, limit: int = 3) -> tuple[list[SearchRecord],
     return _run_fulltext_search(f"{or_clause} {scope}", offset=0, limit=bounded_limit)
 
 
-def search_facet_counts(
-    user_query: str,
-    required: QueryHashes,
-    belongs_to: GroupScope,
-    *,
-    include_help: bool = False,
-) -> dict[str, int]:
-    """Return per-facet result counts across all visible kinds for a query."""
-    help_ver, ready_key = help_ready_key() if include_help else (None, None)
-    query_string, uses_help = _build_search_query_string(
-        user_query,
-        required,
-        belongs_to,
-        kinds=None,
-        include_help=include_help,
-        help_version=help_ver,
-    )
-    if not query_string:
-        return {}
-
-    agg_request = _build_facet_aggregate(query_string)
-    if uses_help:
-        _res, result, ready = cache.search_pipeline(
-            aggregate_request=agg_request,
-            check_key=ready_key,
-        )
-        if not ready or result is None:
-            ensure_help()
-            result = cache.aggregate(agg_request)
-    else:
-        result = cache.aggregate(agg_request)
-    return _parse_facet_counts(result)
-
-
 def exact_name_search(
     name: str,
     required: QueryHashes,

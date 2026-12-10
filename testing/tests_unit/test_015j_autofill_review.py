@@ -66,28 +66,6 @@ def test_guidance_includes_nested_types_only():
     assert "####" not in schema_guidance([])
 
 
-def test_merge_preserves_concurrent_answers_and_supports_collections():
-    from lagniappe.core.tools.forms.review import merge_proposal
-
-    baseline = {"title": "Book", "table": {"rows": [{"name": "One"}]}, "todo": {"items": [{"text": "Read", "checked": True}]}, "false": False, "zero": 0}
-    proposed = {"title": "Corrected title", "author": "Author", "table": {"rows": [{"name": "One"}, {"name": "Two"}]}, "todo": {"items": [{"text": "Read", "checked": True}, {"text": "Review", "checked": False}]}}
-    current = {**deepcopy(baseline), "author": "Human answer"}
-    merged, conflicts, applied = merge_proposal(baseline, current, proposed)
-    assert merged["table"] == proposed["table"]
-    assert merged["todo"] == proposed["todo"]
-    assert merged["author"] == "Human answer"
-    assert conflicts == {"author": "Author"}
-    assert set(applied) == {"title", "table", "todo"}
-    assert merged["false"] is False and merged["zero"] == 0
-    current["table"]["rows"].append({"name": "Human row"})
-    merged, conflicts, _ = merge_proposal(baseline, current, proposed)
-    assert merged["table"] == current["table"]
-    assert conflicts["table"] == proposed["table"]
-    merged, conflicts, applied = merge_proposal(baseline, current, proposed, review_only=True)
-    assert merged == current and applied == []
-    assert conflicts["title"] == "Corrected title"
-
-
 def test_answer_revision_guard_is_tied_to_loaded_baseline():
     from lagniappe.core.tools.forms.review import stage_submission_guard
 
@@ -193,7 +171,6 @@ def test_autofill_preparation_uses_snapshot_and_original_file(monkeypatch):
     monkeypatch.setattr(adapter.Entities, "fetch_one", lambda *args, **kwargs: file)
     monkeypatch.setattr(adapter.ai_autofill, "form_autofill_prompt", lambda **kwargs: prompt_inputs.append(kwargs) or kwargs)
     monkeypatch.setattr(adapter.ai_autofill, "generate_autofilled_submission", lambda *args, **kwargs: {})
-    monkeypatch.setattr(adapter.ai_autofill, "autofill_summary_dependencies", lambda *args: pytest.fail("Autofill waited for a summary"))
     context = SimpleNamespace(actor="actor", parameters={"snapshot": snapshot, "file_key": "file"}, input=lambda name: SimpleNamespace(name="Later saved name"), set_phase=lambda phase: phases.append(phase))
     result = adapter.AutofillAdapter().prepare(context)
     assert prompt_inputs[0]["submission"] == {"title": "Launch answer"}

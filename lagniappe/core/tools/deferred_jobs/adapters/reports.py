@@ -40,9 +40,13 @@ from ..errors import (
 )
 
 
-class ReportAdapter(DeferredJobAdapter):
-    """Shared report generation and revision behavior."""
+class AIReportAdapter(DeferredJobAdapter):
+    """AI report generation and revision behavior."""
 
+    job_type = DeferredJobType.REPORT_AI
+    required_ai_access = AI.ASK
+    max_lifetime_seconds = 10 * 60
+    resume_preparation = False
     queued_message = "Creating report..."
     retry_message = "The model is busy right now. We'll try again later."
 
@@ -149,15 +153,8 @@ class ReportAdapter(DeferredJobAdapter):
     def cleanup(self, context: DeferredJobContext, *, terminal: bool) -> None:
         if not terminal:
             return
-        report = context.input("report")
-        if not isinstance(report, Entities.REPORT):
-            return
-        report = Entities.fetch_one(report.urlsafe_key, request=Fetch.direct())
-        if not isinstance(report, Entities.REPORT):
-            return
-        context.inputs["report"] = report
-        active_job = report.deferred_job or {}
-        if active_job.get("key") != context.job.urlsafe_key:
+        report = _reload_owned_report(context)
+        if report is None:
             return
         snapshot = external_operations.report_snapshot(report)
         if context.job.status == "cancelled" and report.status in {"pending", "revising", "failed"}:
@@ -167,8 +164,7 @@ class ReportAdapter(DeferredJobAdapter):
                 report.status = "cancelled"
                 report.pending = False
                 report.error = "Generation cancelled. Retry to start again."
-        if active_job.get("key") == context.job.urlsafe_key:
-            report.deferred_job = None
+        report.deferred_job = None
         report_uploads.cleanup_report_upload_manifest(report)
         if report.upload_manifest:
             report.upload_manifest = None
@@ -232,14 +228,8 @@ class ReportAdapter(DeferredJobAdapter):
             return False
 
     def failure(self, context: DeferredJobContext, error: BaseException | str) -> None:
-        report = context.input("report")
-        if not isinstance(report, Entities.REPORT):
-            return
-        report = Entities.fetch_one(report.urlsafe_key, request=Fetch.direct())
-        if not isinstance(report, Entities.REPORT):
-            return
-        context.inputs["report"] = report
-        if (report.deferred_job or {}).get("key") != context.job.urlsafe_key:
+        report = _reload_owned_report(context)
+        if report is None:
             return
         snapshot = external_operations.report_snapshot(report)
         if context.parameters.get("mode") == "revise" and report.proposal:
@@ -260,20 +250,12 @@ class ReportAdapter(DeferredJobAdapter):
             automation_completion.on_report_failed(report, str(error))
 
     def terminal_message(self, context: DeferredJobContext, *, succeeded: bool, error: BaseException | str | None = None) -> str:
-        label = "AI"
         if context.job.status in {"cancelled", "superseded"}:
             return "AI report generation cancelled."
         revision = context.parameters.get("mode") == "revise"
         if succeeded:
-            return f"{label} report {'revision ' if revision else ''}is ready."
-        return f"{label} report failed. {str(error or '').strip()}".strip()
-
-
-class AIReportAdapter(ReportAdapter):
-    job_type = DeferredJobType.REPORT_AI
-    required_ai_access = AI.ASK
-    max_lifetime_seconds = 10 * 60
-    resume_preparation = False
+            return f"AI report {'revision ' if revision else ''}is ready."
+        return f"AI report failed. {str(error or '').strip()}".strip()
 
     def checkpoint_ready(self, context: DeferredJobContext) -> bool:
         checkpoint = context.checkpoint or {}
@@ -356,6 +338,9 @@ class AIReportAdapter(ReportAdapter):
         return None
 
 
+ReportAdapter = AIReportAdapter
+
+
 class ReportExecutionAdapter(DeferredJobAdapter):
     """Durably execute a reviewed report through its per-action ledger."""
 
@@ -389,11 +374,7 @@ class ReportExecutionAdapter(DeferredJobAdapter):
         report = required_input(context, "report")
         if getattr(report, "db", {}).get("superseded_by"):
             raise exceptions.ValidationError("This execution was superseded by an approved correction.")
-        external_snapshot = (
-            external_operations.report_snapshot(report)
-            if getattr(report, "origin", None) == "api"
-            else None
-        )
+        external_snapshot = _external_snapshot(report)
         from lagniappe.core.tools.database.utility import ExactEntityState
         initial_state = deepcopy(dict(report.db))
         previous = report.deferred_job or {}
@@ -413,44 +394,13 @@ class ReportExecutionAdapter(DeferredJobAdapter):
             "revision": int(getattr(context.job, "status_revision", 0) or 0),
         }
         report.properties.process.begin_execution()
-        if external_snapshot is not None:
-            if hasattr(report, "add_mutation_intents"):
-                report.add_mutation_intents(
-                    MutationIntent.touch(
-                        context.actor,
-                        reason="external-report-execution-owner-invalidation",
-                    )
-                )
-            outcome = external_operations.save_plan_if_idle(
-                report,
-                external_snapshot,
-            )
-            if outcome != agent_api_store.PLAN_OPERATION_COMMITTED:
-                raise exceptions.ValidationError(
-                    "This plan changed while execution was starting. Refresh it "
-                    "before trying again."
-                )
-        else:
+        if external_snapshot is None:
             report._form_additional_guards = [(report.key, ExactEntityState(initial_state))]
-            Entities.save(report, context.actor)
+        _save_report(context, report, external_snapshot, require_commit=True)
 
     def authorize(self, context: DeferredJobContext) -> None:
         report = context.input("report")
-        if context.parameters.get("experiments_execution"):
-            from lagniappe.core.tools.experiments import can_execute
-            if not can_execute(context.actor, remote_mcp=True):
-                raise exceptions.ValidationError("Experiments execution is no longer allowed for this actor.")
-        elif context.parameters.get("external_execution"):
-            from lagniappe.core.tools.ai.auto_execute import can_execute_external_plan
-            if not can_execute_external_plan(
-                context.actor,
-                remote_mcp=bool(context.parameters.get("remote_mcp")),
-            ):
-                raise exceptions.ValidationError("Automatic plan execution is no longer allowed for this actor.")
-        elif context.parameters.get("auto_execute"):
-            from lagniappe.core.tools.ai.auto_execute import can_auto_execute_onsite_plan
-            if not can_auto_execute_onsite_plan(context.actor):
-                raise exceptions.ValidationError("Automatic plan execution is no longer allowed for this actor.")
+        self._authorize_execution_policy(context)
         if getattr(report, "db", {}).get("superseded_by"):
             raise exceptions.ValidationError("This execution was superseded by an approved correction.")
         super().authorize(context)
@@ -519,46 +469,62 @@ class ReportExecutionAdapter(DeferredJobAdapter):
             "action_count": len(result.get("actions") or []),
         }
 
-    def _ensure_execution_active(self, context):
-        context.ensure_active()
+    def _authorize_execution_policy(
+        self, context: DeferredJobContext, *, reload_actor: bool = False
+    ) -> None:
         if context.parameters.get("experiments_execution"):
             from lagniappe.core.tools.experiments import can_execute
-            actor = Entities.fetch_one(context.actor.key, request=Fetch.direct())
+
+            actor = (
+                Entities.fetch_one(context.actor.key, request=Fetch.direct())
+                if reload_actor
+                else context.actor
+            )
             if not can_execute(actor, remote_mcp=True):
-                raise exceptions.ValidationError("Experiments execution is no longer allowed for this actor.")
+                raise exceptions.ValidationError(
+                    "Experiments execution is no longer allowed for this actor."
+                )
         elif context.parameters.get("external_execution"):
             from lagniappe.core.tools.ai.auto_execute import can_execute_external_plan
-            actor = Entities.fetch_one(context.actor.key, request=Fetch.direct())
+
+            actor = (
+                Entities.fetch_one(context.actor.key, request=Fetch.direct())
+                if reload_actor
+                else context.actor
+            )
             if not can_execute_external_plan(
                 actor,
                 remote_mcp=bool(context.parameters.get("remote_mcp")),
             ):
-                raise exceptions.ValidationError("Automatic plan execution is no longer allowed for this actor.")
+                raise exceptions.ValidationError(
+                    "Automatic plan execution is no longer allowed for this actor."
+                )
         elif context.parameters.get("auto_execute"):
-            from lagniappe.core.tools.ai.auto_execute import can_auto_execute_onsite_plan
-            actor = Entities.fetch_one(context.actor.key, request=Fetch.direct())
+            from lagniappe.core.tools.ai.auto_execute import (
+                can_auto_execute_onsite_plan,
+            )
+
+            actor = (
+                Entities.fetch_one(context.actor.key, request=Fetch.direct())
+                if reload_actor
+                else context.actor
+            )
             if not can_auto_execute_onsite_plan(actor):
-                raise exceptions.ValidationError("Automatic plan execution is no longer allowed for this actor.")
+                raise exceptions.ValidationError(
+                    "Automatic plan execution is no longer allowed for this actor."
+                )
+
+    def _ensure_execution_active(self, context):
+        context.ensure_active()
+        self._authorize_execution_policy(context, reload_actor=True)
 
     def failure(self, context: DeferredJobContext, error: BaseException | str) -> None:
-        report = context.input("report")
-        if getattr(report, "db", {}).get("superseded_by"):
-            raise exceptions.ValidationError("This execution was superseded by an approved correction.")
-        if not isinstance(report, Entities.REPORT):
-            return
-        report = Entities.fetch_one(report.urlsafe_key, request=Fetch.direct())
-        if not isinstance(report, Entities.REPORT):
-            return
-        context.inputs["report"] = report
-        active_job = report.deferred_job or {}
-        if active_job.get("key") != context.job.urlsafe_key:
+        report = _reload_owned_report(context, ignore_superseded=True)
+        if report is None:
             return
 
-        external_snapshot = (
-            external_operations.report_snapshot(report)
-            if getattr(report, "origin", None) == "api"
-            else None
-        )
+        active_job = report.deferred_job or {}
+        external_snapshot = _external_snapshot(report)
         result = report.result if isinstance(report.result, dict) else None
         if result and result.get("ledger_version") == report_ledger.REPORT_LEDGER_VERSION:
             result["status"] = "failed"
@@ -577,17 +543,7 @@ class ReportExecutionAdapter(DeferredJobAdapter):
                 str(error),
                 previous_status=previous_status if isinstance(previous_status, str) else None,
             )
-        if external_snapshot is not None:
-            if hasattr(report, "add_mutation_intents"):
-                report.add_mutation_intents(
-                    MutationIntent.touch(
-                        context.actor,
-                        reason="external-report-execution-owner-invalidation",
-                    )
-                )
-            external_operations.save_plan_if_idle(report, external_snapshot)
-        else:
-            Entities.save(report, context.actor)
+        _save_report(context, report, external_snapshot)
         if getattr(report, "origin", "web") == "automation":
             from lagniappe.core.tools.automations import (
                 completion as automation_completion,
@@ -598,33 +554,13 @@ class ReportExecutionAdapter(DeferredJobAdapter):
     def cleanup(self, context: DeferredJobContext, *, terminal: bool) -> None:
         if not terminal:
             return
-        report = context.input("report")
-        if getattr(report, "db", {}).get("superseded_by"):
-            raise exceptions.ValidationError("This execution was superseded by an approved correction.")
-        if not isinstance(report, Entities.REPORT):
+        report = _reload_report(context)
+        if report is None or (getattr(report, "db", None) or {}).get("superseded_by"):
             return
-        report = Entities.fetch_one(report.urlsafe_key, request=Fetch.direct())
-        if not isinstance(report, Entities.REPORT):
-            return
-        context.inputs["report"] = report
         if (report.deferred_job or {}).get("key") == context.job.urlsafe_key:
-            external_snapshot = (
-                external_operations.report_snapshot(report)
-                if getattr(report, "origin", None) == "api"
-                else None
-            )
+            external_snapshot = _external_snapshot(report)
             report.deferred_job = None
-            if external_snapshot is not None:
-                if hasattr(report, "add_mutation_intents"):
-                    report.add_mutation_intents(
-                        MutationIntent.touch(
-                            context.actor,
-                            reason="external-report-execution-owner-invalidation",
-                        )
-                    )
-                external_operations.save_plan_if_idle(report, external_snapshot)
-            else:
-                Entities.save(report, context.actor)
+            _save_report(context, report, external_snapshot)
         if (
             getattr(report, "origin", "web") == "automation"
             and context.job.status == DeferredJobStatus.SUCCEEDED.value
@@ -639,6 +575,61 @@ class ReportExecutionAdapter(DeferredJobAdapter):
         if succeeded:
             return "Report changes are saved."
         return f"Report execution failed. {str(error or '').strip()}".strip()
+
+
+def _reload_report(context: DeferredJobContext):
+    report = context.input("report")
+    if not isinstance(report, Entities.REPORT):
+        return None
+    report = Entities.fetch_one(report.urlsafe_key, request=Fetch.direct())
+    if not isinstance(report, Entities.REPORT):
+        return None
+    context.inputs["report"] = report
+    return report
+
+
+def _reload_owned_report(
+    context: DeferredJobContext, *, ignore_superseded: bool = False
+):
+    report = _reload_report(context)
+    if report is None:
+        return None
+    if ignore_superseded and (getattr(report, "db", None) or {}).get("superseded_by"):
+        return None
+    if (report.deferred_job or {}).get("key") != context.job.urlsafe_key:
+        return None
+    return report
+
+
+def _external_snapshot(report):
+    if getattr(report, "origin", None) != "api":
+        return None
+    return external_operations.report_snapshot(report)
+
+
+def _save_report(
+    context: DeferredJobContext,
+    report,
+    external_snapshot,
+    *,
+    require_commit: bool = False,
+) -> None:
+    if external_snapshot is not None:
+        if hasattr(report, "add_mutation_intents"):
+            report.add_mutation_intents(
+                MutationIntent.touch(
+                    context.actor,
+                    reason="external-report-execution-owner-invalidation",
+                )
+            )
+        outcome = external_operations.save_plan_if_idle(report, external_snapshot)
+        if require_commit and outcome != agent_api_store.PLAN_OPERATION_COMMITTED:
+            raise exceptions.ValidationError(
+                "This plan changed while execution was starting. Refresh it "
+                "before trying again."
+            )
+    else:
+        Entities.save(report, context.actor)
 
 
 def _report_proposal_fingerprint(report):

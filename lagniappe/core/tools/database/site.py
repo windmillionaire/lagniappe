@@ -1,7 +1,7 @@
 """Datastore persistence for singleton site settings."""
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 
 from google.cloud.datastore import Entity as DatastoreEntity
 from google.cloud.datastore import Key
@@ -54,69 +54,55 @@ def starter_templates() -> DatastoreEntity | None:
     return DATA.datastore.get(key("starter-templates"))
 
 
-def save_image(data: Mapping[str, object]) -> None:
-    """Persist site image metadata and increment its version."""
-    image_key = key("image")
-    entity = DATA.datastore.get(image_key)
+def _save_versioned(
+    identifier: str,
+    data: Mapping[str, object],
+    *,
+    allowed_keys: Collection[str] | None = None,
+    exclude_from_indexes: Collection[str] = (),
+) -> None:
+    record_key = key(identifier)
+    entity = DATA.datastore.get(record_key)
     if not entity:
-        entity = DATA.datastore.entity(key=image_key)
+        entity = DATA.datastore.entity(key=record_key)
 
     version = int(entity.get("version", 0)) + 1
-    entity.update({**data, "version": version})
+    if allowed_keys is not None:
+        payload = {name: value for name, value in data.items() if name in allowed_keys}
+        entity.clear()
+    else:
+        payload = dict(data)
+    entity.update({**payload, "version": version})
+    if exclude_from_indexes and hasattr(entity, "exclude_from_indexes"):
+        entity.exclude_from_indexes = set(entity.exclude_from_indexes) | set(
+            exclude_from_indexes
+        )
     DATA.datastore.put(entity)
+
+
+def save_image(data: Mapping[str, object]) -> None:
+    """Persist site image metadata and increment its version."""
+    _save_versioned("image", data)
 
 
 def save_deployment(data: Mapping[str, object]) -> None:
     """Persist canonical deployment settings and increment their version."""
-    deployment_key = key("deployment")
-    entity = DATA.datastore.get(deployment_key)
-    if not entity:
-        entity = DATA.datastore.entity(key=deployment_key)
-
-    version = int(entity.get("version", 0)) + 1
-    canonical = {
-        name: value for name, value in data.items() if name in DEFAULT_DEPLOYMENT_SETTINGS
-    }
-    entity.clear()
-    entity.update({**canonical, "version": version})
-    DATA.datastore.put(entity)
+    _save_versioned("deployment", data, allowed_keys=DEFAULT_DEPLOYMENT_SETTINGS)
 
 
 def save_ai(data: Mapping[str, object]) -> None:
     """Persist canonical AI settings and increment their version."""
-    ai_key = key("ai")
-    entity = DATA.datastore.get(ai_key)
-    if not entity:
-        entity = DATA.datastore.entity(key=ai_key)
-
-    version = int(entity.get("version", 0)) + 1
-    canonical = {
-        name: value for name, value in data.items() if name in AI_PERSISTED_SETTING_KEYS
-    }
-    entity.clear()
-    entity.update({**canonical, "version": version})
-    DATA.datastore.put(entity)
+    _save_versioned("ai", data, allowed_keys=AI_PERSISTED_SETTING_KEYS)
 
 
 def save_public_pages(data: Mapping[str, object]) -> None:
     """Persist canonical public-page settings and increment their version."""
-    settings_key = key("public_pages")
-    entity = DATA.datastore.get(settings_key)
-    if not entity:
-        entity = DATA.datastore.entity(key=settings_key)
-
-    version = int(entity.get("version", 0)) + 1
-    canonical = {
-        name: value for name, value in data.items() if name in PUBLIC_PAGE_SETTING_KEYS
-    }
-    entity.clear()
-    entity.update({**canonical, "version": version})
-    if hasattr(entity, "exclude_from_indexes"):
-        entity.exclude_from_indexes = set(entity.exclude_from_indexes) | {
-            "PUBLIC_HOME_INTRO",
-            "PUBLIC_HOME_LINKS",
-        }
-    DATA.datastore.put(entity)
+    _save_versioned(
+        "public_pages",
+        data,
+        allowed_keys=PUBLIC_PAGE_SETTING_KEYS,
+        exclude_from_indexes=("PUBLIC_HOME_INTRO", "PUBLIC_HOME_LINKS"),
+    )
 
 
 def bump_fingerprint(identifier: str) -> str:

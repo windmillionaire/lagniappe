@@ -58,11 +58,6 @@ def format_date_as_input_string(value: date | str | None) -> str:
     return value if isinstance(value, str) else value.strftime("%Y-%m-%d")
 
 
-def utc_datetime_to_utc_date_string(utc_dt: datetime | None) -> str:
-    """Format a UTC datetime as YYYY-MM-DD HH:MM:SS."""
-    return utc_dt.strftime("%Y-%m-%d %H:%M:%S") if utc_dt else ""
-
-
 def utc_date_string_to_utc_datetime(value: str) -> datetime:
     """Parse a YYYY-MM-DD or YYYY-MM-DD HH:MM:SS UTC value."""
     try:

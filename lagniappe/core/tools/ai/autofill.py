@@ -77,7 +77,6 @@ class AutofillPromptOptions(TypedDict, total=False):
     schema: list[dict[str, object]]
     form: Form | None
     form_name: str | None
-    create: bool
     original_files: Sequence[File]
     original_file_parts: Sequence[FilePart]
     attached_files: Sequence[Mapping[str, str]]
@@ -129,22 +128,6 @@ def autofill_attached_files(entity: Page | Task, user: User) -> list[dict[str, s
     ]
 
 
-def autofill_summary_dependencies(entity: Page | Task, user: User) -> dict[str, list[File]]:
-    """Classify enabled attached-file summaries before autofill generation."""
-    states = {"complete": [], "pending": [], "failed": []}
-    for file in _readable_autofill_files(entity, user):
-        summarize = file.properties.summarize
-        if not summarize.enabled:
-            continue
-        if summarize.complete:
-            states["complete"].append(file)
-        elif summarize.error:
-            states["failed"].append(file)
-        else:
-            states["pending"].append(file)
-    return states
-
-
 def autofill_prompt_data(
     entity: Page | Task,
     user: User,
@@ -152,7 +135,6 @@ def autofill_prompt_data(
     user_context: str | None = None,
     file: FileStorage | DirectUploadFile | None = None,
     mimetype: str | None = None,
-    create: bool = False,
 ) -> AutofillPromptOptions:
     """Build the shared page/task data contract consumed by autofill prompts."""
     page = _autofill_page(entity)
@@ -209,7 +191,6 @@ def autofill_prompt_data(
         "parent_page": parent_page,
         "category": category_context,
         "attached_files": autofill_attached_files(entity, user),
-        "create": create,
     }
 
 

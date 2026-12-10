@@ -224,7 +224,12 @@ def test_ping_notification_state_is_redis_only_and_optional(get_user):
     existing = Entities.NOTIFICATION.keys_for_parent(user.entity)
     assert not existing
     aggregate = notification_database.ensure_notification_aggregate(user.entity)
-    cache.repair_notification_state(user.entity, existing, aggregate=aggregate)
+    cache.seed_notification_state(
+        user.entity,
+        existing,
+        aggregate_loader=lambda _user: aggregate,
+        repair=True,
+    )
     initial = ping_state_after(lambda: user.go(SitePages.HOME))
     assert isinstance(initial["generation"], str)
     assert initial["count"] == 0

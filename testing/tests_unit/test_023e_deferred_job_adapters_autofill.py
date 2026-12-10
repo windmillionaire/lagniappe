@@ -1,17 +1,16 @@
 """Focused deferred-job behavior tests."""
 
-from datetime import datetime, UTC
-import hashlib
 from types import SimpleNamespace
 
 import pytest
 
+from lagniappe.core import exceptions
 from lagniappe.core.definitions import (
-    DeferredJobInspection,
     DeferredJobPhase,
     FetchReason,
 )
 from lagniappe.core.mixins.submitter import SubmitterMixin
+from lagniappe.core.properties.deferred_job_request import RequestFingerprint
 from lagniappe.core.tools.deferred_jobs.adapters import autofill as autofill_adapters
 
 pytestmark = pytest.mark.unit
@@ -149,102 +148,51 @@ def test_autofill_terminal_cleanup_releases_target_lock(monkeypatch):
     assert released[-1] == ("lock:deleted-page-key", "missing-job-key")
 
 
-def test_autofill_page_operation_reference_is_persisted_and_compare_cleared(
-    monkeypatch,
-):
-    class Page:
-        urlsafe_key = "page-key"
-
-        def __init__(self):
-            self.deferred_job = None
-
-    page = Page()
-    job = SimpleNamespace(
-        parameters={"lock_target": True},
-        inputs={"target": {"id": page.urlsafe_key}},
-        urlsafe_key="job-key",
-        idempotency_key="request-key",
-        status_revision=2,
-    )
-    context = SimpleNamespace(
-        job=job,
-        actor=SimpleNamespace(),
-        inputs={"target": page},
-        parameters=job.parameters,
-        input=lambda name: context.inputs.get(name),
-    )
-    saved = []
-    released = []
-    monkeypatch.setattr(autofill_adapters.Entities, "PAGE", Page)
-    monkeypatch.setattr(
-        autofill_adapters.Entities,
-        "fetch_one",
-        lambda *_args, **_kwargs: page,
-    )
-    monkeypatch.setattr(
-        autofill_adapters.Entities,
-        "save_root",
-        lambda entity, **options: saved.append((entity, options)),
-    )
-    monkeypatch.setattr(
-        autofill_adapters,
-        "deferred_job_lock_key",
-        lambda current: f"lock:{getattr(current, 'urlsafe_key', current)}",
-    )
-    monkeypatch.setattr(
-        autofill_adapters.database_deferred_jobs,
-        "release_deferred_job_lock",
-        lambda *values: released.append(values),
-    )
-
+def test_autofill_fails_closed_without_snapshot_and_fingerprints_revision():
     adapter = autofill_adapters.AutofillAdapter()
-    adapter.started(context)
-
-    assert page.deferred_job == {
-        "key": "job-key",
-        "idempotency_key": "request-key",
-        "revision": 2,
-    }
-    assert saved == [(page, {"property_mask": ("deferred_job",)})]
-
-    page.deferred_job = {"key": "newer-job"}
-    adapter.cleanup(context, terminal=True)
-
-    assert page.deferred_job == {"key": "newer-job"}
-    assert len(saved) == 1
-    assert released == [("lock:page-key", "job-key")]
-
-    page.deferred_job = {"key": "job-key"}
-    adapter.cleanup(context, terminal=True)
-
-    assert page.deferred_job is None
-    assert saved[-1] == (page, {"property_mask": ("deferred_job",)})
-
-
-def test_autofill_prepare_does_not_wait_for_attached_file_summaries(monkeypatch):
-    adapter = autofill_adapters.AutofillAdapter()
-    phases = []
-    context = SimpleNamespace(
-        actor=SimpleNamespace(),
+    missing_context = SimpleNamespace(
+        actor=SimpleNamespace(access=lambda _req: True),
+        job=SimpleNamespace(db={}),
         parameters={},
-        input=lambda name: SimpleNamespace() if name == "target" else None,
-        set_phase=lambda phase, **details: phases.append((phase, details)),
+        checkpoint={},
+        input=lambda _name: None,
+        set_phase=lambda _phase: None,
+        ensure_active=lambda: None,
     )
-    monkeypatch.setattr(
-        autofill_adapters.ai_autofill,
-        "autofill_summary_dependencies",
-        lambda *_args: pytest.fail("Autofill must not check summary readiness"),
-    )
-    monkeypatch.setattr(
-        autofill_adapters.ai_autofill,
-        "generate_autofilled_submission",
-        lambda _prompt, **kwargs: {"title": "Read original evidence"},
-    )
+    missing_spec = SimpleNamespace(inputs={"target": SimpleNamespace()}, parameters={})
+    missing_job = SimpleNamespace(urlsafe_key="job", idempotency_key="op", status_revision=1)
 
-    monkeypatch.setattr(autofill_adapters.ai_autofill, "autofill_prompt_data", lambda *args, **kwargs: {})
-    monkeypatch.setattr(autofill_adapters.ai_autofill, "form_autofill_prompt", lambda **kwargs: object())
-    assert adapter.prepare(context) == {"submission": {"title": "Read original evidence"}}
-    assert phases[-1] == (DeferredJobPhase.GENERATING, {})
+    with pytest.raises(exceptions.ValidationError, match="snapshot"):
+        adapter.start_writes(missing_spec, missing_job)
+    with pytest.raises(exceptions.ValidationError, match="snapshot"):
+        adapter.authorize(missing_context)
+    with pytest.raises(exceptions.ValidationError, match="snapshot"):
+        adapter.validate_apply(missing_context)
+    with pytest.raises(exceptions.ValidationError, match="snapshot"):
+        adapter.prepare(missing_context)
+    with pytest.raises(exceptions.ValidationError, match="snapshot"):
+        adapter.inspect(missing_context)
+    with pytest.raises(exceptions.ValidationError, match="snapshot"):
+        adapter.apply(missing_context)
+    assert not adapter.checkpoint_ready(missing_context)
+
+    first = RequestFingerprint.create(
+        job_type="autofill",
+        actor="user-1",
+        authorization={"policy": "autofill", "actor": "user-1", "inputs": {}},
+        inputs={"target": {"kind": "page", "id": "page-1"}},
+        parameters={"snapshot": {"version": 1, "revision": "rev-1"}},
+        client={},
+    )
+    second = RequestFingerprint.create(
+        job_type="autofill",
+        actor="user-1",
+        authorization={"policy": "autofill", "actor": "user-1", "inputs": {}},
+        inputs={"target": {"kind": "page", "id": "page-1"}},
+        parameters={"snapshot": {"version": 1, "revision": "rev-2"}},
+        client={},
+    )
+    assert first != second
 
 
 def test_autofill_snapshot_passes_prompt_and_staged_original_to_model(monkeypatch):
@@ -300,7 +248,7 @@ def test_autofill_snapshot_passes_prompt_and_staged_original_to_model(monkeypatc
         set_phase=lambda phase: phases.append(phase),
     )
 
-    result = adapter.prepare_snapshot(context)
+    result = adapter.prepare(context)
 
     assert captured["user_context"] == "Use the original evidence and keep other fields."
     assert captured["submission"]["field-one"] == "Current retry draft"
@@ -311,236 +259,8 @@ def test_autofill_snapshot_passes_prompt_and_staged_original_to_model(monkeypatc
     assert verified[0][0] == upload_record
     assert verified[0][1]["max_age"] is None
     assert result["submission"] == {"field-one": "Suggested answer"}
-    assert phases == [DeferredJobPhase.GENERATING, DeferredJobPhase.VALIDATING]
-
-
-def test_autofill_upload_checkpoint_records_durable_attachment(monkeypatch):
-    adapter = autofill_adapters.AutofillAdapter()
-    target = SimpleNamespace()
-    actor = SimpleNamespace()
-    upload = SimpleNamespace(
-        filename="assessment evidence.pdf",
-        content_type="application/pdf",
-    )
-    phases = []
-    named_keys = []
-    context = SimpleNamespace(
-        actor=actor,
-        job=SimpleNamespace(urlsafe_key="autofill-job-key"),
-        parameters={"upload_record": {"token": "signed-upload"}},
-        checkpoint={"submission": {"field-one": "Prepared answer"}},
-        input=lambda name: target if name == "target" else None,
-        set_phase=lambda phase, **details: phases.append((phase, details)),
-    )
-    monkeypatch.setattr(
-        autofill_adapters.storage_assets,
-        "direct_upload_file",
-        lambda *_args, **_kwargs: upload,
-    )
-    monkeypatch.setattr(
-        autofill_adapters.database_utility,
-        "create_named_key",
-        lambda kind, identifier: (
-            named_keys.append((kind, identifier)) or "named-file-key"
-        ),
-    )
-    monkeypatch.setattr(
-        autofill_adapters.database_get,
-        "urlsafe_key",
-        lambda key: f"encoded:{key}",
-    )
-    monkeypatch.setattr(
-        autofill_adapters.dates,
-        "user_today",
-        lambda user: datetime(2026, 8, 21, tzinfo=UTC),
-    )
-    monkeypatch.setattr(
-        autofill_adapters.ai_autofill,
-        "generate_autofilled_submission",
-        lambda _prompt: (_ for _ in ()).throw(
-            AssertionError("a resumed checkpoint must not regenerate")
-        ),
-    )
-
-    assert adapter.checkpoint_ready(context) is False
-    checkpoint = adapter.prepare(context)
-    context.checkpoint = checkpoint
-
-    identity = hashlib.sha256(b"autofill-job-key").hexdigest()
-    assert named_keys == [("file", f"autofill-{identity}")]
-    assert checkpoint == {
-        "submission": {"field-one": "Prepared answer"},
-        "attachment": {
-            "key": "encoded:named-file-key",
-            "name": "2026-08-21-autofill",
-            "filename": "assessment evidence.pdf",
-            "mimetype": "application/pdf",
-        },
-    }
-    assert adapter.checkpoint_ready(context) is True
-    assert phases == [(DeferredJobPhase.PREPARING_INPUTS, {})]
-
-
-@pytest.mark.parametrize("target_kind", ["page", "task"])
-def test_autofill_uploaded_file_is_attached_to_target(monkeypatch, target_kind):
-    class Relation:
-        def __init__(self, on_add=None):
-            self.value = []
-            self.on_add = on_add
-
-        @property
-        def keys(self):
-            return [value.key for value in self.value]
-
-        def add(self, value):
-            if value.key in self.keys:
-                return False
-            self.value.append(value)
-            if self.on_add:
-                self.on_add(value)
-            return True
-
-    class Target:
-        def __init__(self):
-            self.db = {}
-            self.key = f"{target_kind}-key"
-            self.urlsafe_key = self.key
-            self.entity_kind = target_kind
-            self.properties = SimpleNamespace(
-                submission=SimpleNamespace(value={}),
-            )
-            self.properties.files = Relation(
-                on_add=lambda file: setattr(file.properties.task, "key", self.key)
-            )
-
-        def ai_submission(self, submission, *, actor, preserve_existing):
-            assert preserve_existing is True
-            self.properties.submission.value = submission
-
-        def save(self):
-            raise AssertionError("an autofill attachment must save with its target")
-
-    class Page(Target):
-        pass
-
-    class Task(Target):
-        pass
-
-    created = []
-
-    class File:
-        def move_to(self, owner):
-            self.properties.page.key = owner.key if owner.entity_kind == "page" else None
-            self.properties.task.key = owner.key if owner.entity_kind == "task" else None
-            if owner.entity_kind == "task":
-                owner.properties.files.add(self)
-
-        @classmethod
-        def create(cls, page=None, upload=None, data=None, key=None):
-            file = cls()
-            file.key = key
-            file.urlsafe_key = key
-            file.upload = upload
-            file.data = dict(data or {})
-            file.properties = SimpleNamespace(
-                page=SimpleNamespace(key=None),
-                task=SimpleNamespace(key=None),
-            )
-            if page:
-                file.properties.page.key = page.key
-            created.append(file)
-            return file
-
-    monkeypatch.setattr(autofill_adapters.Entities, "PAGE", Page)
-    monkeypatch.setattr(autofill_adapters.Entities, "TASK", Task)
-    monkeypatch.setattr(autofill_adapters.Entities, "FILE", File)
-
-    target = Page() if target_kind == "page" else Task()
-    upload = SimpleNamespace(
-        filename="original.pdf",
-        content_type="application/pdf",
-    )
-    stored = {}
-    saved = []
-    upload_loads = []
-    attachment_loads = []
-
-    def fetch_one(key, request):
-        del request
-        if key is target:
-            return target
-        attachment_loads.append(key)
-        return stored.get(key)
-
-    def save(*entities):
-        saved.append(entities)
-        for entity in entities:
-            if isinstance(entity, File):
-                stored["encoded-file-key"] = entity
-
-    monkeypatch.setattr(autofill_adapters.Entities, "fetch_one", fetch_one)
-    monkeypatch.setattr(autofill_adapters.Entities, "save", save)
-    monkeypatch.setattr(
-        autofill_adapters.storage_assets,
-        "direct_upload_file",
-        lambda record, **_kwargs: upload_loads.append(record) or upload,
-    )
-    monkeypatch.setattr(
-        autofill_adapters.database_get,
-        "datastore_key",
-        lambda key: "file-key" if key == "encoded-file-key" else None,
-    )
-
-    context = SimpleNamespace(
-        parameters={"upload_record": {"token": "signed-upload"}},
-        actor=SimpleNamespace(),
-        checkpoint={
-            "submission": {"field-one": "Autofilled answer"},
-            "attachment": {
-                "key": "encoded-file-key",
-                "name": "2026-08-21-autofill",
-                "filename": "original.pdf",
-                "mimetype": "application/pdf",
-            },
-        },
-        inputs={"target": target},
-        ensure_active=lambda: None,
-    )
-    context.input = lambda name: context.inputs.get(name)
-
-    adapter = autofill_adapters.AutofillAdapter()
-    adapter.load(context)
-    result = adapter.apply(context)
-
-    assert len(created) == 1
-    assert upload_loads == [{"token": "signed-upload"}]
-    assert upload.lagniappe_preserve_source is True
-    assert created[0].data == {
-        "name": "2026-08-21-autofill",
-        "filename": "original.pdf",
-        "mimetype": "application/pdf",
-    }
-    assert saved == [(created[0], target)]
-    assert target.properties.submission.value == {"field-one": "Autofilled answer"}
-    if target_kind == "page":
-        assert created[0].properties.page.key == target.key
-    else:
-        assert target.properties.files.keys == [created[0].key]
-        assert created[0].properties.task.key == target.key
-    assert result == {
-        "target_key": target.key,
-        "target_kind": target_kind,
-        "file_key": "file-key",
-    }
-    assert adapter.inspect(context) is DeferredJobInspection.APPLIED
-
-    adapter.apply(context)
-    assert len(created) == 1
-    assert upload_loads == [{"token": "signed-upload"}]
-    assert attachment_loads == ["encoded-file-key"]
-
-    # A retry refreshes attachment state at the load boundary, then reuses it.
-    context.inputs = {"target": target}
-    adapter.load(context)
-    assert adapter.inspect(context) is DeferredJobInspection.APPLIED
-    assert attachment_loads == ["encoded-file-key", "encoded-file-key"]
+    assert phases == [
+        DeferredJobPhase.PREPARING_INPUTS,
+        DeferredJobPhase.GENERATING,
+        DeferredJobPhase.VALIDATING,
+    ]

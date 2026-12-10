@@ -4,16 +4,12 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from ...entities.entity import Entity
-    from ...restrictions import QueryHashes
 
-import hashlib
-import json
 from enum import Enum
 
 from lagniappe import CONFIG
 
 from ...definitions.default import DefaultEnum
-from ...restrictions import Restriction
 
 SEARCH_SCORE_FIELD = "search_score"
 HELP_PREFIX = f"{CONFIG.PREFIX}help:"
@@ -47,11 +43,6 @@ class Keys(Enum):
 
     def key(self, entity: Entity) -> str:
         return self.value.format(entity.hash)
-
-    def access_key(self, entity: Entity, access: QueryHashes) -> str:
-        values = "models" if Restriction.is_unrestricted(access) else access
-        access_hash = hashlib.md5(json.dumps(sorted(values)).encode()).hexdigest()
-        return self.value.format(entity.hash, access_hash)
 
 
 class Sync(Enum):

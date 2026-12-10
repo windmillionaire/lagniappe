@@ -7,7 +7,7 @@ from html import escape
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
     from lagniappe.core.definitions import DeferredJobSpec
     from lagniappe.core.entities import types as models
     from lagniappe.core.entities.deferred_job import DeferredJob
@@ -24,7 +24,6 @@ from lagniappe.core.definitions import (
     DeferredJobPhase,
     DeferredJobType,
     Fetch,
-    FetchReason,
     MutationIntent,
 )
 from lagniappe.core.entities import Entities
@@ -106,41 +105,22 @@ class DocumentAIAdapter(DeferredJobAdapter):
     def start_lock(
         self, spec: DeferredJobSpec, job: DeferredJob
     ) -> DeferredJobLock | None:
-        target = spec.inputs.get("target")
-        if target is None:
-            return None
-        key = deferred_job_lock_key(target, scope=DOCUMENT_AI_LOCK_SCOPE)
-        if key is None:
-            raise exceptions.ValidationError("Document AI target is invalid.")
-        return Entities.DEFERRED_JOB_LOCK.create(
-            {
-                "key": key,
-                "scope": DOCUMENT_AI_LOCK_SCOPE,
-                "target": target.urlsafe_key,
-                "operation": job.urlsafe_key,
-                "idempotency_key": job.idempotency_key,
-            }
+        return self._build_target_lock(
+            spec.inputs.get("target"),
+            DOCUMENT_AI_LOCK_SCOPE,
+            job,
+            lock_key_fn=lambda target: deferred_job_lock_key(
+                target, scope=DOCUMENT_AI_LOCK_SCOPE
+            ),
+            error_message="Document AI target is invalid.",
         )
 
     def can_view_status(self, job: DeferredJob, actor: User) -> bool:
-        try:
-            target = (job.inputs or {}).get("target")
-            if not isinstance(target, dict):
-                return False
-            entity = Entities.fetch_one(
-                target.get("id"),
-                request=Fetch.nested(
-                    because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION
-                ),
-            )
-        except (AttributeError, exceptions.ValidationError):
-            return False
-        return bool(
-            isinstance(
-                entity,
-                (Entities.PAGE, Entities.PROJECT, Entities.FORM, Entities.TASK),
-            )
-            and entity.allowed(Action.EDIT, user=actor)
+        return self._can_edit_target_input(
+            job,
+            actor,
+            "target",
+            (Entities.PAGE, Entities.PROJECT, Entities.FORM, Entities.TASK),
         )
 
     def authorize(self, context: DeferredJobContext) -> None:
@@ -298,6 +278,37 @@ class DocumentAIAdapter(DeferredJobAdapter):
             return self._apply_image(context, target, field_id, operation_id)
         return self._apply_text(context, target, field_id, operation_id)
 
+    def _apply_collaborative_document(
+        self,
+        target: models.Page | models.Project,
+        operation_id: str,
+        *,
+        receipt_result: Mapping[str, object],
+        build_update: Callable[
+            [models.Page | models.Project, object, str | None],
+            tuple[str, str | None, Mapping[str, object]],
+        ],
+    ) -> Mapping[str, object]:
+        with document_write_lock(target.properties.document.sync_id):
+            fresh = Entities.fetch_one(target.key, request=Fetch.direct())
+            if not isinstance(fresh, (Entities.PAGE, Entities.PROJECT)):
+                raise exceptions.ValidationError("Document is unavailable.")
+            document = fresh.properties.document
+            existing_ydoc = _merged_collaborative_ydoc(fresh)
+            receipt = report_receipts(load_document(existing_ydoc)).get(operation_id)
+            if receipt:
+                return receipt_result
+            html, snapshot, result = build_update(fresh, document, existing_ydoc)
+            assert snapshot is not None
+            save_checkpoint(
+                fresh,
+                html=html,
+                ydoc=snapshot,
+                advance_parent=True,
+                publish=True,
+            )
+            return result
+
     def _apply_text(
         self,
         context: DeferredJobContext,
@@ -322,18 +333,10 @@ class DocumentAIAdapter(DeferredJobAdapter):
         if not isinstance(target, (Entities.PAGE, Entities.PROJECT)):
             raise exceptions.ValidationError("Document target cannot accept generated text.")
 
-        with document_write_lock(target.properties.document.sync_id):
-            fresh = Entities.fetch_one(target.key, request=Fetch.direct())
-            if not isinstance(fresh, (Entities.PAGE, Entities.PROJECT)):
-                raise exceptions.ValidationError("Document is unavailable.")
-            document = fresh.properties.document
-            existing_ydoc = _merged_collaborative_ydoc(fresh)
-            receipt = report_receipts(load_document(existing_ydoc)).get(operation_id)
-            if receipt:
-                return {"kind": "text", "mode": mode, "applied": True}
+        result = {"kind": "text", "mode": mode, "applied": True}
 
-            replacing = mode == "replace"
-            if replacing:
+        def build_update(fresh, document, existing_ydoc):
+            if mode == "replace":
                 history = (
                     Entities.DOCUMENT_HISTORY.create(fresh)
                     if fresh.get_asset("document")
@@ -368,15 +371,14 @@ class DocumentAIAdapter(DeferredJobAdapter):
                     operation_id,
                     html_after=html,
                 )
-            assert snapshot is not None
-            save_checkpoint(
-                fresh,
-                html=html,
-                ydoc=snapshot,
-                advance_parent=True,
-                publish=True,
-            )
-            return {"kind": "text", "mode": mode, "applied": True}
+            return html, snapshot, result
+
+        return self._apply_collaborative_document(
+            target,
+            operation_id,
+            receipt_result=result,
+            build_update=build_update,
+        )
 
     def _apply_image(
         self,
@@ -396,29 +398,19 @@ class DocumentAIAdapter(DeferredJobAdapter):
         image_file.content_type = content_type
         visibility = str(context.parameters.get("visibility") or "private")
 
-        if field_id and isinstance(target, Entities.FORM):
+        if field_id and isinstance(target, (Entities.FORM, Entities.PAGE, Entities.TASK)):
             fresh = Entities.fetch_one(target.key, request=Fetch.direct())
-            if not isinstance(fresh, Entities.FORM):
-                raise exceptions.ValidationError("Form is unavailable.")
-            url = fresh.add_html_field_image(field_id, image_file, visibility)
-            if not url:
-                raise exceptions.ValidationError("Unable to store generated image.")
-            Entities.save_root(fresh, property_mask=("assets",))
-            return {
-                "kind": "image",
-                "field": field_id,
-                "src": url,
-                "applied": False,
-            }
-
-        if field_id and isinstance(target, (Entities.PAGE, Entities.TASK)):
-            fresh = Entities.fetch_one(target.key, request=Fetch.direct())
-            if not isinstance(fresh, (Entities.PAGE, Entities.TASK)):
-                raise exceptions.ValidationError("Target is unavailable.")
-            image_field = fresh.properties.submission.fields.get(field_id)
-            if not isinstance(image_field, HTML):
-                raise exceptions.ValidationError("Field is unavailable.")
-            url = image_field.add_image(image_file, visibility)
+            if isinstance(target, Entities.FORM):
+                if not isinstance(fresh, Entities.FORM):
+                    raise exceptions.ValidationError("Form is unavailable.")
+                url = fresh.add_html_field_image(field_id, image_file, visibility)
+            else:
+                if not isinstance(fresh, (Entities.PAGE, Entities.TASK)):
+                    raise exceptions.ValidationError("Target is unavailable.")
+                image_field = fresh.properties.submission.fields.get(field_id)
+                if not isinstance(image_field, HTML):
+                    raise exceptions.ValidationError("Field is unavailable.")
+                url = image_field.add_image(image_file, visibility)
             if not url:
                 raise exceptions.ValidationError("Unable to store generated image.")
             Entities.save_root(fresh, property_mask=("assets",))
@@ -432,16 +424,7 @@ class DocumentAIAdapter(DeferredJobAdapter):
         if not isinstance(target, (Entities.PAGE, Entities.PROJECT)):
             raise exceptions.ValidationError("field is required")
 
-        with document_write_lock(target.properties.document.sync_id):
-            fresh = Entities.fetch_one(target.key, request=Fetch.direct())
-            if not isinstance(fresh, (Entities.PAGE, Entities.PROJECT)):
-                raise exceptions.ValidationError("Document is unavailable.")
-            document = fresh.properties.document
-            existing_ydoc = _merged_collaborative_ydoc(fresh)
-            receipt = report_receipts(load_document(existing_ydoc)).get(operation_id)
-            if receipt:
-                return {"kind": "image", "applied": True}
-
+        def build_update(_fresh, document, existing_ydoc):
             url = document.add_image(image_file, visibility)
             if not url:
                 raise exceptions.ValidationError("Unable to store generated image.")
@@ -453,28 +436,26 @@ class DocumentAIAdapter(DeferredJobAdapter):
                 operation_id,
                 html_after=html,
             )
-            assert snapshot is not None
-            save_checkpoint(
-                fresh,
-                html=html,
-                ydoc=snapshot,
-                advance_parent=True,
-                publish=True,
-            )
-            return {"kind": "image", "src": url, "applied": True}
+            return html, snapshot, {"kind": "image", "src": url, "applied": True}
+
+        return self._apply_collaborative_document(
+            target,
+            operation_id,
+            receipt_result={"kind": "image", "applied": True},
+            build_update=build_update,
+        )
 
     def cleanup(self, context: DeferredJobContext, *, terminal: bool) -> None:
         if not terminal:
             return
-        target = context.input("target")
-        target_reference = (getattr(context.job, "inputs", None) or {}).get("target", {})
-        if not isinstance(target_reference, dict):
-            target_reference = {}
-        target_key = getattr(target, "urlsafe_key", None) or target_reference.get("id")
-        operation = getattr(context.job, "urlsafe_key", None)
-        if target_key and operation:
-            lock_key = deferred_job_lock_key(target_key, scope=DOCUMENT_AI_LOCK_SCOPE)
-            database_deferred_jobs.release_deferred_job_lock(lock_key, operation)
+        self._release_target_lock(
+            context,
+            "target",
+            lock_key_fn=lambda target_key: deferred_job_lock_key(
+                target_key, scope=DOCUMENT_AI_LOCK_SCOPE
+            ),
+            release_fn=database_deferred_jobs.release_deferred_job_lock,
+        )
         image_path = (context.checkpoint or {}).get("image_path")
         if isinstance(image_path, str) and image_path.startswith(f"{TEMP_IMAGE_PREFIX}/"):
             with suppress(Exception):

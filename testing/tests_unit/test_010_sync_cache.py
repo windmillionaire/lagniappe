@@ -175,14 +175,6 @@ def test_document_transactions_are_key_isolated_and_expiring(monkeypatch):
     }
 
 
-def _without_presence(monkeypatch):
-    monkeypatch.setattr(
-        documents,
-        "_register_presence",
-        lambda *_args: ([], "presence-empty"),
-    )
-
-
 @pytest.mark.unit
 def test_existing_document_poll_refreshes_ttl_without_full_write(monkeypatch):
     redis = _DocumentRedis()
@@ -192,7 +184,6 @@ def test_existing_document_poll_refreshes_ttl_without_full_write(monkeypatch):
     document_key = documents.Sync.DOCUMENTS.key("page:document")
     redis.values[document_key] = json.dumps(state)
     monkeypatch.setattr(documents.cache, "_redis", redis)
-    _without_presence(monkeypatch)
     seed = Mock(side_effect=AssertionError("Warm polls must not load Storage."))
 
     payload = documents.poll_document(
@@ -228,7 +219,6 @@ def test_document_poll_does_not_overwrite_a_concurrent_update(monkeypatch):
     redis.values[document_key] = json.dumps(initial_state)
     redis.after_getex_state = updated_state
     monkeypatch.setattr(documents.cache, "_redis", redis)
-    _without_presence(monkeypatch)
 
     first_payload = documents.poll_document(
         "page:document",
@@ -254,7 +244,6 @@ def test_missing_document_poll_initializes_from_durable_seed(monkeypatch):
     redis = _DocumentRedis()
     document_key = documents.Sync.DOCUMENTS.key("page:document")
     monkeypatch.setattr(documents.cache, "_redis", redis)
-    _without_presence(monkeypatch)
 
     payload = documents.poll_document(
         "page:document",
@@ -286,7 +275,6 @@ def test_document_poll_initialization_conflict_keeps_winning_generation(monkeypa
     redis.conflict_state = winning_state
     document_key = documents.Sync.DOCUMENTS.key("page:document")
     monkeypatch.setattr(documents.cache, "_redis", redis)
-    _without_presence(monkeypatch)
     seed = Mock(return_value={"ydoc": "losing-snapshot"})
 
     payload = documents.poll_document(
@@ -324,7 +312,6 @@ def test_document_poll_lazy_seed_recovers_after_eviction(monkeypatch, durable_se
     redis = _DocumentRedis()
     document_key = documents.Sync.DOCUMENTS.key("page:document")
     monkeypatch.setattr(documents.cache, "_redis", redis)
-    _without_presence(monkeypatch)
     seed = Mock(return_value=durable_seed)
     request = dict(seed=seed, client_id="client-1", user={"hash": "user-1"})
 
@@ -367,7 +354,6 @@ def test_document_poll_preserves_generation_created_while_loading_seed(monkeypat
         updates=[{"revision": 1, "update": "concurrent-delta", "user_hash": None}],
     )
     monkeypatch.setattr(documents.cache, "_redis", redis)
-    _without_presence(monkeypatch)
 
     def load_seed():
         assert redis.watched == []
@@ -389,7 +375,6 @@ def test_document_poll_preserves_generation_created_while_loading_seed(monkeypat
 def test_document_poll_seed_failure_leaves_cache_uninitialized(monkeypatch):
     redis = _DocumentRedis()
     monkeypatch.setattr(documents.cache, "_redis", redis)
-    _without_presence(monkeypatch)
     seed = Mock(side_effect=[RuntimeError("Storage unavailable"), {"ydoc": "saved"}])
     request = dict(seed=seed, client_id="client-1", user={})
 
@@ -413,6 +398,9 @@ class _PresenceRegistrationPipeline:
     def __exit__(self, *_args):
         return False
 
+    def getex(self, key, ex=None):
+        self.commands.append(("getex", key, ex))
+
     def sadd(self, key, value):
         self.commands.append(("sadd", key, value))
 
@@ -429,7 +417,8 @@ class _PresenceRegistrationPipeline:
         self.commands.append(("smembers", key))
 
     def execute(self):
-        return [1, True, 1, [1], {b"client-1"}]
+        state = json.dumps(documents._new_state({"ydoc": "snap"})).encode("utf-8")
+        return [state, 1, True, 1, [1], {b"client-1"}]
 
 
 @pytest.mark.unit
@@ -445,8 +434,9 @@ def test_presence_uses_expiring_client_hash_fields(monkeypatch):
         ],
     )
 
-    users, digest = documents._register_presence(
+    _state, users, digest = documents._poll_state_and_presence(
         "page:document",
+        {"ydoc": "snap"},
         "client-1",
         user,
     )
@@ -461,7 +451,12 @@ def test_presence_uses_expiring_client_hash_fields(monkeypatch):
     assert ("sadd", documents.Sync.PRESENCE.key("page:document"), "client-1") in pipeline.commands
     stored_user = next(command[3] for command in pipeline.commands if command[0] == "hset")
     assert json.loads(stored_user) == {**user, "client_id": "client-1"}
-    assert documents._register_presence("page:document", "client-1", user)[1] == digest
+    assert (
+        documents._poll_state_and_presence(
+            "page:document", {"ydoc": "snap"}, "client-1", user
+        )[2]
+        == digest
+    )
 
 
 @pytest.fixture

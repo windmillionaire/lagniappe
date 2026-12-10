@@ -45,15 +45,6 @@ class CalendarRuleArguments(TypedDict, total=False):
     bymonth: int
 
 
-def user_tomorrow_in_seconds() -> float:
-    """Return seconds until midnight in the user's timezone."""
-    now_user = datetime.now(user_timezone())
-    tomorrow_user = beginning_of_day(now_user + timedelta(days=1))
-    delay_seconds = (tomorrow_user - now_user).total_seconds()
-
-    return delay_seconds if delay_seconds > 0 else 0
-
-
 def scheduled_uncomplete_time() -> datetime:
     """Return the next user-local midnight as an absolute UTC timestamp."""
     now_user = datetime.now(user_timezone())
@@ -180,45 +171,6 @@ def calculate_next_scheduled_due_date(due_date: object, scheduled: object) -> da
     if next_date is not None and mode != "yearly":
         next_date = next_date.replace(microsecond=due_date.microsecond)
     return next_date
-
-
-def find_ordinal_weekday_in_month(month_start: object, ordinal: object, weekday: object) -> datetime | None:
-    """Find the nth weekday in one month, or the last when ordinal is -1."""
-    if not isinstance(month_start, datetime):
-        return None
-    if type(ordinal) is not int or ordinal not in {-1, 1, 2, 3, 4, 5}:
-        return None
-    if type(weekday) is not int or not 0 <= weekday <= 6:
-        return None
-
-    occurrence = rrule(
-        MONTHLY,
-        dtstart=month_start,
-        until=month_start + relativedelta(months=1) - timedelta(microseconds=1),
-        byweekday=rrule_weekday(weekday)(ordinal),
-    ).after(month_start, inc=True)
-    if occurrence is None or (occurrence.year, occurrence.month) != (
-        month_start.year,
-        month_start.month,
-    ):
-        return None
-    return occurrence.replace(microsecond=month_start.microsecond)
-
-
-def calculate_next_monthly_occurrence(due_date: object, scheduled: object) -> datetime | None:
-    """Find the next monthly calendar occurrence after ``due_date``."""
-    if not isinstance(scheduled, dict):
-        return None
-    monthly = {**scheduled, "mode": "monthly"}
-    return calculate_next_scheduled_due_date(due_date, monthly)
-
-
-def calculate_next_yearly_occurrence(due_date: object, scheduled: object) -> datetime | None:
-    """Find the next yearly calendar occurrence after ``due_date``."""
-    if not isinstance(scheduled, dict):
-        return None
-    yearly = {**scheduled, "mode": "yearly"}
-    return calculate_next_scheduled_due_date(due_date, yearly)
 
 
 def calculate_postponed_due_date(value: str) -> datetime | None:

@@ -2,11 +2,10 @@
 Filter and Query builder for Google Cloud Datastore.
 
 Provides a fluent API for constructing Datastore queries with support for:
-- All comparison operators (=, !=, <, <=, >, >=, IN, NOT_IN)
+- Comparison operators (=, <=, >=, IN)
 - AND/OR composite filters
 - Pagination with cursors
 - Ordering
-- Projection queries (fetch specific properties only)
 - Keys-only queries
 - Ancestor queries
 
@@ -105,10 +104,6 @@ class Results[Row]:
         """Allow indexing into results."""
         return self.results[index]
 
-    def first(self) -> Row | None:
-        """Return the first result or None."""
-        return self.results[0] if self.results else None
-
 
 class _FilterState(Enum):
     DENY_ALL = auto()
@@ -146,35 +141,11 @@ class Filter:
         self._conditions.append(datastore_query.PropertyFilter(prop, "=", None))
         return self
 
-    def ne(self, prop: str, value: object) -> Filter:
-        """Not equal to (!=)"""
-        if value is not None:
-            self._conditions.append(
-                datastore_query.PropertyFilter(prop, "!=", value)
-            )
-        return self
-
-    def lt(self, prop: str, value: object) -> Filter:
-        """Less than (<)"""
-        if value is not None:
-            self._conditions.append(
-                datastore_query.PropertyFilter(prop, "<", value)
-            )
-        return self
-
     def le(self, prop: str, value: object) -> Filter:
         """Less than or equal to (<=)"""
         if value is not None:
             self._conditions.append(
                 datastore_query.PropertyFilter(prop, "<=", value)
-            )
-        return self
-
-    def gt(self, prop: str, value: object) -> Filter:
-        """Greater than (>)"""
-        if value is not None:
-            self._conditions.append(
-                datastore_query.PropertyFilter(prop, ">", value)
             )
         return self
 
@@ -194,26 +165,7 @@ class Filter:
             )
         return self
 
-    def excludes(self, prop: str, values: list) -> Filter:
-        """NOT_IN filter - property value is not in the given list"""
-        if values:
-            self._conditions.append(
-                datastore_query.PropertyFilter(prop, "NOT_IN", values)
-            )
-        return self
-
     # --- Convenience Methods ---
-
-    def all_of(self, **kwargs: object) -> Filter:
-        """
-        Add multiple equality filters from keyword arguments.
-
-        Example:
-            Filter().all_of(active=True, type="page", status="published")
-        """
-        for prop, value in kwargs.items():
-            self.eq(prop, value)
-        return self
 
     def requires(self, hashes: QueryHashes | None) -> Filter:
         """
@@ -334,9 +286,6 @@ class Query:
 
         # Server-side count
         count = Query(KINDS.instances).filter(f).count()
-
-        # Projection query (fetch only specific properties)
-        results = Query(KINDS.users).project("email", "name").fetch_all()
     """
 
     def __init__(self, kind: KINDS | str, ancestor: Key | None = None) -> None:
@@ -353,9 +302,7 @@ class Query:
         self._order: list[str] = []
         self._limit: int | None = None
         self._cursor: str | None = None
-        self._projection: list[str] = []
         self._keys_only: bool = False
-        self._distinct_on: list[str] = []
 
     def filter(self, f: Filter) -> Query:
         """Set the filter for this query."""
@@ -384,18 +331,6 @@ class Query:
         self._cursor = token
         return self
 
-    def project(self, *properties: str) -> Query:
-        """
-        Fetch only specific properties (projection query).
-
-        This reduces bandwidth and cost by only fetching the specified
-        properties instead of the full entity.
-
-        Note: Projected entities are read-only.
-        """
-        self._projection.extend(properties)
-        return self
-
     def keys_only(self) -> Query:
         """
         Fetch only entity keys (no properties).
@@ -403,15 +338,6 @@ class Query:
         Useful when only entity identities are needed.
         """
         self._keys_only = True
-        return self
-
-    def distinct(self, *properties: str) -> Query:
-        """
-        Return only distinct values for the specified properties.
-
-        Must be used with projection queries.
-        """
-        self._distinct_on.extend(properties)
         return self
 
     def ancestor(self, key: Key | None) -> Query:
@@ -433,14 +359,8 @@ class Query:
         if self._order:
             q.order = self._order
 
-        if self._projection:
-            q.projection = self._projection
-
         if self._keys_only:
             q.keys_only()
-
-        if self._distinct_on:
-            q.distinct_on = self._distinct_on
 
         return q
 
@@ -497,12 +417,3 @@ class Query:
         aggregation = DATA.datastore.aggregation_query(q).count(alias="total")
         result = next(aggregation.fetch())
         return int(result[0].value)
-
-    def exists(self) -> bool:
-        """Check if any matching entities exist."""
-        self._keys_only = True
-        q = self._build_query()
-        if q is None:
-            return False
-        results = list(q.fetch(limit=1))
-        return len(results) > 0

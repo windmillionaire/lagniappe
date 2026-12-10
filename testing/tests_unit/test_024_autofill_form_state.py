@@ -86,31 +86,6 @@ def test_autofill_explicit_lock_opt_out_skips_target_lock():
     assert adapter.start_lock(spec, job) is None
 
 
-def test_lockless_autofill_keeps_revision_drift_guard(monkeypatch):
-    target = SimpleNamespace(autofill_revision="revision-one")
-    context = SimpleNamespace(
-        parameters={"lock_target": False},
-        job=SimpleNamespace(
-            urlsafe_key="operation",
-            authorization={"form_revision": "revision-one"},
-        ),
-        input=lambda name: target if name == "target" else None,
-    )
-    monkeypatch.setattr(
-        deferred_job_adapters,
-        "active_deferred_job_lock",
-        lambda _target: (_ for _ in ()).throw(
-            AssertionError("lockless create autofill queried a target lock")
-        ),
-    )
-
-    deferred_job_adapters.AutofillAdapter().validate_apply(context)
-
-    target.autofill_revision = "revision-two"
-    with pytest.raises(deferred_job_adapters.DeferredJobDriftError):
-        deferred_job_adapters.AutofillAdapter().validate_apply(context)
-
-
 def test_sync_payload_validation_is_document_only_and_bounded():
     invalid = {
         "client_id": "form-contract-test",

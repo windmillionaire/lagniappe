@@ -12,7 +12,7 @@ from ..database.core import KINDS
 from ..database.filter import Filter, Query
 from ..files.html import sanitize_form_content_html
 from .contracts import PENDING, pending_change, persisted_key
-from .conversions import _columns, _options
+from .conversions import _columns
 
 if TYPE_CHECKING:
     from google.cloud.datastore import Entity as DatastoreEntity
@@ -336,46 +336,6 @@ def capture_completed_submission(task: Task) -> None:
     if form is not None:
         task.db["schema_version"] = form.version
     task._completion_transition = {"action": "complete", "envelope": envelope}
-
-
-def _representation(
-    field: FieldDefinition,
-) -> tuple[object, object, bool | None, object]:
-    return (
-        field.get("type"),
-        field.get("input", "text") if field.get("type") == "input" else None,
-        bool(field.get("multiple")) if field.get("type") in {"select", "link"} else None,
-        field.get("location") if field.get("type") == "link" else None,
-    )
-
-
-def compatible_values(
-    source_schema: Iterable[FieldDefinition],
-    target_schema: Iterable[FieldDefinition],
-    values: dict[str, object],
-) -> dict[str, object]:
-    """Copy exact values only when their source and destination mean the same thing."""
-    source = {field["id"]: field for field in source_schema}
-    target = {field["id"]: field for field in target_schema}
-    for field_id, value in values.items():
-        old, new = source.get(field_id), target.get(field_id)
-        if old is None or new is None or _representation(old) != _representation(new):
-            raise ValidationError(
-                "Saved answers use a different form definition and need review before reuse."
-            )
-        old_options = {json.dumps(option.get("value"), sort_keys=True) for option in _options(old)}
-        new_options = {json.dumps(option.get("value"), sort_keys=True) for option in _options(new)}
-        if not old_options.issubset(new_options):
-            raise ValidationError("Saved choices need review before reuse with this form.")
-        if old.get("type") == "table" and value is not None:
-            rows = value.get("rows", []) if isinstance(value, dict) else value
-            if not isinstance(rows, list):
-                raise ValidationError("Saved table answers need review before reuse.")
-            for row in rows:
-                if not isinstance(row, dict):
-                    raise ValidationError("Saved table answers need review before reuse.")
-                compatible_values(_columns(old), _columns(new), row)
-    return deepcopy(values)
 
 
 def history_values_for(

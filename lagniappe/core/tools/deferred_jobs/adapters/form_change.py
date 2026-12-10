@@ -46,15 +46,11 @@ class FormChangeAdapter(DeferredJobAdapter):
     failure_prefix = "The form update needs attention."
 
     def start_lock(self, spec: DeferredJobSpec, job: DeferredJob) -> DeferredJobLock | None:
-        form = spec.inputs["form"]
-        return Entities.DEFERRED_JOB_LOCK.create(
-            {
-                "key": deferred_job_lock_key(form, "form-change"),
-                "scope": "form-change",
-                "target": form.urlsafe_key,
-                "operation": job.urlsafe_key,
-                "idempotency_key": job.idempotency_key,
-            }
+        return self._build_target_lock(
+            spec.inputs["form"],
+            "form-change",
+            job,
+            lock_key_fn=lambda target: deferred_job_lock_key(target, "form-change"),
         )
 
     def start_writes(self, spec: DeferredJobSpec, job: DeferredJob) -> StartWrites:
@@ -454,18 +450,8 @@ class FormChangeAdapter(DeferredJobAdapter):
         # A failed/expired job does not release ownership of partially converted values.
         if not terminal:
             return
-        from lagniappe.core.tools.database import deferred_jobs
-
-        raw_form: object = context.input("form")
-        form_reference = (getattr(context.job, "inputs", None) or {}).get("form", {})
-        if not isinstance(form_reference, Mapping):
-            form_reference = {}
-        form_key = (
-            getattr(raw_form, "urlsafe_key", None)
-            or (raw_form.get("id") if isinstance(raw_form, Mapping) else None)
-            or form_reference.get("id")
-        )
-        if not isinstance(form_key, str) or not form_key:
+        form_key = self._input_target_key(context, "form")
+        if not form_key:
             return
         form = Entities.fetch_one(form_key, request=Fetch.root())
         if form is not None and form.db.get(contracts.PENDING):
@@ -474,9 +460,8 @@ class FormChangeAdapter(DeferredJobAdapter):
             from lagniappe.core.tools import cache
 
             cache.update(form)
-        operation = getattr(context.job, "urlsafe_key", None)
-        if isinstance(operation, str) and operation:
-            deferred_jobs.release_deferred_job_lock(
-                deferred_job_lock_key(form_key, "form-change"),
-                operation,
-            )
+        self._release_target_lock(
+            context,
+            "form",
+            lock_key_fn=lambda key: deferred_job_lock_key(key, "form-change"),
+        )

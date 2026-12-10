@@ -445,6 +445,7 @@ def test_ai_prompt_builders_capture_product_context_and_tool_choices():
 def test_autofill_original_file_uses_uri_without_redundant_get_file_tool():
     stored = SimpleNamespace(
         hash="fresh-evidence",
+        allowed=lambda action, user=None: True,
         properties=SimpleNamespace(file=SimpleNamespace(uri_to_ai={
             "uri": "gs://private-bucket/fresh-evidence.txt",
             "mime_type": "text/plain",
@@ -597,53 +598,6 @@ def test_autofill_prompt_data_keeps_attachment_context_entity_specific():
     assert "Completed Tasks" not in _context_labels(task_prompt)
     assert task_prompt.tools == page_prompt.tools == ["get_file", "get_entities"]
     assert page_file.to_ai(user) not in _context_json(task_prompt, "Attached Files")
-
-
-@pytest.mark.unit
-def test_autofill_summary_dependencies_track_enabled_processing():
-    user = SimpleNamespace(is_authenticated=True)
-
-    class EvidenceFile:
-        def __init__(
-            self,
-            key,
-            *,
-            enabled=True,
-            complete=None,
-            error=None,
-            can_view=True,
-        ):
-            self.key = key
-            self.hash = key
-            self.can_view = can_view
-            self.properties = SimpleNamespace(
-                summarize=SimpleNamespace(
-                    enabled=enabled,
-                    complete=complete,
-                    error=error,
-                )
-            )
-
-        def allowed(self, action, user=None):
-            return self.can_view
-
-    complete = EvidenceFile("complete", complete=True)
-    pending = EvidenceFile("pending")
-    failed = EvidenceFile("failed", error="page limit")
-    disabled = EvidenceFile("disabled", enabled=False)
-    hidden = EvidenceFile("hidden", complete=True, can_view=False)
-    target = SimpleNamespace(
-        entity_kind="page",
-        files=[complete, pending, pending, failed, disabled, hidden],
-    )
-
-    dependencies = autofill.autofill_summary_dependencies(target, user)
-
-    assert dependencies == {
-        "complete": [complete],
-        "pending": [pending],
-        "failed": [failed],
-    }
 
 
 @pytest.mark.unit

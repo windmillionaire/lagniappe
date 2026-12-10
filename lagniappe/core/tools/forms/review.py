@@ -30,30 +30,6 @@ class Proposal(TypedDict):
     values: dict[str, object]
 
 
-def merge_proposal(
-    baseline: Mapping[str, object],
-    current: dict[str, object],
-    proposed: Mapping[str, object],
-    *,
-    review_only: bool = False,
-) -> tuple[dict[str, object], dict[str, object], list[str]]:
-    """Merge whole-field updates; never infer identities for rows or checklist items."""
-    merged, conflicts, applied = deepcopy(current), {}, []
-    for field_id, value in proposed.items():
-        before, latest = baseline.get(field_id), current.get(field_id)
-        if value in (before, latest):
-            continue
-        if review_only or latest != before:
-            conflicts[field_id] = deepcopy(value)
-        else:
-            if value is None:
-                merged.pop(field_id, None)
-            else:
-                merged[field_id] = deepcopy(value)
-            applied.append(field_id)
-    return merged, conflicts, applied
-
-
 def launch_snapshot(
     target: Page | Task,
     actor: User,

@@ -95,7 +95,7 @@
 ## 4. Admin (`review-admin` — `is_admin=True`, `is_owner=False`, `AI=CREATE`)
 
 ### 4A. Permission & Visibility Gate
-- [ ] Newly unlocked for `admin`: `restrictions.search = Restriction.UNRESTRICTED` and `belongs_to = Restriction.BELONGS_TO_ALL` (`user_restrictions.py:L489-L492`) — search results, dropdown suggestions, and `search_facet_counts` now include **all** restricted pages, categories, projects, forms, tasks, files, and users (verify higher counts / restricted entities appear vs `creator`)
+- [ ] Newly unlocked for `admin`: `restrictions.search = Restriction.UNRESTRICTED` and `belongs_to = Restriction.BELONGS_TO_ALL` (`user_restrictions.py:L489-L492`) — search results, dropdown suggestions, and `search_with_facets` counts now include **all** restricted pages, categories, projects, forms, tasks, files, and users (verify higher counts / restricted entities appear vs `creator`)
 - [ ] `administrator` index (`/l/search-index/administrator?permission=administrator`) remains 403 for `admin` (`search.py:L82-L85`, Owner-only) *(Returned 200 `"No Results"` instead of 403; see `[SRCH-ADMIN-01]`.)*
 
 ### 4B. Interactive Affordances & States (Desktop & Mobile)

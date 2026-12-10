@@ -486,11 +486,22 @@ class DeferredJobRunner:
             return
 
 
-    def _schedule_retry(self, job, adapter, context, lease_token, error, now):
+    def _schedule_wait(
+        self,
+        job,
+        context,
+        lease_token,
+        error,
+        *,
+        attempt,
+        delay,
+        scheduled_at,
+        progress,
+        schedule_error_message,
+        notification_body,
+        extra_fields=None,
+    ):
         service = cast("DeferredJobService", self)
-        attempt = int(job.attempt or 0)
-        delay = _retry_delay(error, _provider_retry_attempt(job))
-        scheduled_at = max(_utc(), now)
         next_attempt_at = scheduled_at + timedelta(seconds=delay)
         self._persist_claimed(
             job,
@@ -501,12 +512,9 @@ class DeferredJobRunner:
             lease_expires=scheduled_at,
             deadline_at=None,
             error=_error_record(error, retryable=True, attempt=attempt),
-            progress={
-                "phase": DeferredJobPhase.RETRY_WAIT.value,
-                "delay_seconds": delay,
-                "updated_at": scheduled_at.isoformat(),
-            },
+            progress=progress,
             status_revision=int(getattr(job, "status_revision", 0) or 0) + 1,
+            **(extra_fields or {}),
         )
         try:
             task_identity = service.dispatch(
@@ -530,11 +538,11 @@ class DeferredJobRunner:
                 lease_expires=scheduled_at,
             )
             raise DeferredJobInfrastructureError(
-                "Deferred job retry could not be scheduled."
+                schedule_error_message
             ) from schedule_error
 
         if context.notification is not None:
-            context.notification.body = adapter.retry_message
+            context.notification.body = notification_body
             context.notification.pending = True
             Entities.save(context.notification)
         return DeferredJobResult(
@@ -543,6 +551,26 @@ class DeferredJobRunner:
             error=str(error),
         )
 
+    def _schedule_retry(self, job, adapter, context, lease_token, error, now):
+        attempt = int(job.attempt or 0)
+        delay = _retry_delay(error, _provider_retry_attempt(job))
+        scheduled_at = max(_utc(), now)
+        return self._schedule_wait(
+            job,
+            context,
+            lease_token,
+            error,
+            attempt=attempt,
+            delay=delay,
+            scheduled_at=scheduled_at,
+            progress={
+                "phase": DeferredJobPhase.RETRY_WAIT.value,
+                "delay_seconds": delay,
+                "updated_at": scheduled_at.isoformat(),
+            },
+            schedule_error_message="Deferred job retry could not be scheduled.",
+            notification_body=adapter.retry_message,
+        )
 
     def _schedule_dependency_wait(
         self,
@@ -553,64 +581,28 @@ class DeferredJobRunner:
         error,
         now,
     ):
-        service = cast("DeferredJobService", self)
         attempt = int(job.attempt or 0)
         scheduled_at = max(_utc(), now)
         parameters = dict(job.parameters or {})
         waits = max(0, int(parameters.get("_dependency_waits", 0) or 0))
         delays = adapter.dependency_retry_delays
         delay = delays[min(waits, len(delays) - 1)]
-        next_attempt_at = scheduled_at + timedelta(seconds=delay)
         parameters["_dependency_waits"] = waits + 1
-        self._persist_claimed(
+        return self._schedule_wait(
             job,
+            context,
             lease_token,
-            status=DeferredJobStatus.RETRY_WAIT.value,
-            dispatch_state="pending",
-            next_attempt_at=next_attempt_at,
-            lease_expires=scheduled_at,
-            deadline_at=None,
-            parameters=parameters,
-            error=_error_record(error, retryable=True, attempt=attempt),
+            error,
+            attempt=attempt,
+            delay=delay,
+            scheduled_at=scheduled_at,
             progress={
                 "phase": DeferredJobPhase.WAITING_DEPENDENCY.value,
                 "updated_at": scheduled_at.isoformat(),
             },
-            status_revision=int(getattr(job, "status_revision", 0) or 0) + 1,
-        )
-        try:
-            task_identity = service.dispatch(
-                job,
-                attempt=attempt + 1,
-                delay_seconds=delay,
-            )
-            self._persist_claimed(
-                job,
-                lease_token,
-                dispatch_state="dispatched",
-                task_identity=task_identity,
-                dispatched_at=_utc(),
-                status_revision=int(getattr(job, "status_revision", 0) or 0) + 1,
-            )
-        except Exception as schedule_error:
-            self._persist_claimed(
-                job,
-                lease_token,
-                next_attempt_at=scheduled_at,
-                lease_expires=scheduled_at,
-            )
-            raise DeferredJobInfrastructureError(
-                "Deferred job dependency check could not be scheduled."
-            ) from schedule_error
-
-        if context.notification is not None:
-            context.notification.body = adapter.dependency_message
-            context.notification.pending = True
-            Entities.save(context.notification)
-        return DeferredJobResult(
-            DeferredJobRunState.RETRY_SCHEDULED,
-            job=job,
-            error=str(error),
+            schedule_error_message="Deferred job dependency check could not be scheduled.",
+            notification_body=adapter.dependency_message,
+            extra_fields={"parameters": parameters},
         )
 
 
@@ -739,34 +731,19 @@ class DeferredJobRunner:
                     context.notification.body = MISSING_INPUT_MESSAGE
                     context.notification.pending = False
                     Entities.save(context.notification)
-            elif context.notification is None and (
-                adapter.notification_policy == "completion"
-                or (adapter.notification_policy == "failure" and not succeeded)
-            ):
-                context.notification = Entities.NOTIFICATION.create(
-                    {
-                        "parent": context.actor,
-                        "target": adapter.notification_target(context),
-                        "body": adapter.terminal_message(
-                            context,
-                            succeeded=succeeded,
-                            error=error or (job.error or {}).get("message"),
-                        ),
-                        "pending": False,
-                    }
-                )
-                Entities.save(context.notification)
-                job.notification = context.notification
-                self._save_terminal_fields(job, notification=context.notification)
-            elif inputs_available and context.notification is not None:
-                message_error = error or (job.error or {}).get("message")
-                context.notification.body = adapter.terminal_message(
+            else:
+                notification, created = self._upsert_terminal_notification(
                     context,
+                    adapter,
+                    context.notification,
                     succeeded=succeeded,
-                    error=message_error,
+                    error=error or (job.error or {}).get("message"),
+                    allow_completion_policy=True,
                 )
-                context.notification.pending = False
-                Entities.save(context.notification)
+                if created:
+                    context.notification = notification
+                    job.notification = notification
+                    self._save_terminal_fields(job, notification=notification)
             delivery["notification"] = True
             self._save_terminal_fields(job, delivery=delivery)
 
@@ -783,6 +760,45 @@ class DeferredJobRunner:
             delivery["external_email"] = True
             self._save_terminal_fields(job, delivery=delivery)
 
+
+    @staticmethod
+    def _upsert_terminal_notification(
+        context,
+        adapter,
+        notification,
+        *,
+        succeeded: bool,
+        error,
+        allow_completion_policy: bool = True,
+    ):
+        should_create = notification is None and (
+            (allow_completion_policy and adapter.notification_policy == "completion")
+            or (adapter.notification_policy == "failure" and not succeeded)
+        )
+        if should_create:
+            notification = Entities.NOTIFICATION.create(
+                {
+                    "parent": context.actor,
+                    "target": adapter.notification_target(context),
+                    "body": adapter.terminal_message(
+                        context,
+                        succeeded=succeeded,
+                        error=error,
+                    ),
+                    "pending": False,
+                }
+            )
+            Entities.save(notification)
+            return notification, True
+        if notification is not None:
+            notification.body = adapter.terminal_message(
+                context,
+                succeeded=succeeded,
+                error=error,
+            )
+            notification.pending = False
+            Entities.save(notification)
+        return notification, False
 
     def _save_terminal_fields(self, job, **values):
         token = job.lease_token

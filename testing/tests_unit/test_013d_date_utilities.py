@@ -110,81 +110,58 @@ def test_calculate_next_scheduled_due_date_rejects_invalid_rules():
 
 
 @pytest.mark.unit
-def test_find_ordinal_weekday_in_month():
-    """Test finding nth weekday or last weekday in a month."""
-    # June 2025 starts on a Sunday (weekday 6)
-    # 0=Mon, 1=Tue, 2=Wed, 3=Thu, 4=Fri, 5=Sat, 6=Sun
-    month_start = datetime(2025, 6, 1)
-
-    # 1st Monday (June 2)
-    assert dates.find_ordinal_weekday_in_month(month_start, 1, 0) == datetime(
-        2025, 6, 2
-    )
-    # 3rd Wednesday (June 18)
-    assert dates.find_ordinal_weekday_in_month(month_start, 3, 2) == datetime(
-        2025, 6, 18
-    )
-    # Last Friday (June 27)
-    assert dates.find_ordinal_weekday_in_month(month_start, -1, 4) == datetime(
-        2025, 6, 27
-    )
-    # 5th Tuesday (None - June 2025 has 4 Tuesdays: 3, 10, 17, 24)
-    assert dates.find_ordinal_weekday_in_month(month_start, 5, 1) is None
-
-
-@pytest.mark.unit
 def test_calculate_next_monthly_occurrence():
     """Test monthly occurrence calculation with various modes."""
     # Wednesday June 18, 2025
     due_date = datetime(2025, 6, 18)
 
     # Specific day in future: June 20
-    sched = {"type": "specific_day", "day": 20}
-    assert dates.calculate_next_monthly_occurrence(due_date, sched) == datetime(
+    sched = {"mode": "monthly", "type": "specific_day", "day": 20}
+    assert dates.calculate_next_scheduled_due_date(due_date, sched) == datetime(
         2025, 6, 20
     )
 
     # Specific day in past: July 15 (June 15 is before June 18)
-    sched = {"type": "specific_day", "day": 15}
-    assert dates.calculate_next_monthly_occurrence(due_date, sched) == datetime(
+    sched = {"mode": "monthly", "type": "specific_day", "day": 15}
+    assert dates.calculate_next_scheduled_due_date(due_date, sched) == datetime(
         2025, 7, 15
     )
 
     # First day: July 1
-    sched = {"type": "first_day"}
-    assert dates.calculate_next_monthly_occurrence(due_date, sched) == datetime(
+    sched = {"mode": "monthly", "type": "first_day"}
+    assert dates.calculate_next_scheduled_due_date(due_date, sched) == datetime(
         2025, 7, 1
     )
 
     # Last day in future: June 30
-    sched = {"type": "last_day"}
-    assert dates.calculate_next_monthly_occurrence(due_date, sched) == datetime(
+    sched = {"mode": "monthly", "type": "last_day"}
+    assert dates.calculate_next_scheduled_due_date(due_date, sched) == datetime(
         2025, 6, 30
     )
 
     # Last day (already past): July 31
     past_due_date = datetime(2025, 6, 30)
-    assert dates.calculate_next_monthly_occurrence(past_due_date, sched) == datetime(
+    assert dates.calculate_next_scheduled_due_date(past_due_date, sched) == datetime(
         2025, 7, 31
     )
 
     # Ordinal weekday: 4th Friday (June 27)
-    sched = {"type": "ordinal_weekday", "ordinal": 4, "weekday": 4}
-    assert dates.calculate_next_monthly_occurrence(due_date, sched) == datetime(
+    sched = {"mode": "monthly", "type": "ordinal_weekday", "ordinal": 4, "weekday": 4}
+    assert dates.calculate_next_scheduled_due_date(due_date, sched) == datetime(
         2025, 6, 27
     )
 
     # Ordinal weekday (past): July 3rd Monday (July 21)
     # June 3rd Monday was June 16, which is before June 18
-    sched = {"type": "ordinal_weekday", "ordinal": 3, "weekday": 0}
-    assert dates.calculate_next_monthly_occurrence(due_date, sched) == datetime(
+    sched = {"mode": "monthly", "type": "ordinal_weekday", "ordinal": 3, "weekday": 0}
+    assert dates.calculate_next_scheduled_due_date(due_date, sched) == datetime(
         2025, 7, 21
     )
 
     # Day 31 skips a month that does not contain that calendar position.
     day_31_due = datetime(2025, 1, 31, 8, 15, 30, 654321)
-    sched = {"type": "specific_day", "day": 31}
-    assert dates.calculate_next_monthly_occurrence(day_31_due, sched) == datetime(
+    sched = {"mode": "monthly", "type": "specific_day", "day": 31}
+    assert dates.calculate_next_scheduled_due_date(day_31_due, sched) == datetime(
         2025, 3, 31, 8, 15, 30, 654321
     )
 
@@ -199,40 +176,46 @@ def test_calculate_next_yearly_occurrence():
 
     with patch("lagniappe.core.tools.tasks.scheduling.user_timezone", return_value=tz):
         # August 15, 2025
-        sched = {"type": "specific_day", "month": 8, "day": 15}
-        assert dates.calculate_next_yearly_occurrence(due_date, sched) == datetime(
+        sched = {"mode": "yearly", "type": "specific_day", "month": 8, "day": 15}
+        assert dates.calculate_next_scheduled_due_date(due_date, sched) == datetime(
             2025, 8, 15, tzinfo=tz
         )
 
         # January 10, 2026 (past in current year)
-        sched = {"type": "specific_day", "month": 1, "day": 10}
-        assert dates.calculate_next_yearly_occurrence(due_date, sched) == datetime(
+        sched = {"mode": "yearly", "type": "specific_day", "month": 1, "day": 10}
+        assert dates.calculate_next_scheduled_due_date(due_date, sched) == datetime(
             2026, 1, 10, tzinfo=tz
         )
 
         # First Monday in August 2025
-        sched = {"type": "ordinal_weekday", "month": 8, "ordinal": 1, "weekday": 0}
-        assert dates.calculate_next_yearly_occurrence(due_date, sched) == datetime(
+        sched = {
+            "mode": "yearly",
+            "type": "ordinal_weekday",
+            "month": 8,
+            "ordinal": 1,
+            "weekday": 0,
+        }
+        assert dates.calculate_next_scheduled_due_date(due_date, sched) == datetime(
             2025, 8, 4, tzinfo=tz
         )
 
         # Last day of February 2028 (leap year)
         leap_due = datetime(2028, 2, 1, tzinfo=tz)
-        sched = {"type": "last_day", "month": 2}
-        assert dates.calculate_next_yearly_occurrence(leap_due, sched) == datetime(
+        sched = {"mode": "yearly", "type": "last_day", "month": 2}
+        assert dates.calculate_next_scheduled_due_date(leap_due, sched) == datetime(
             2028, 2, 29, tzinfo=tz
         )
 
         # February 29 skips directly to the next leap year.
         leap_day = datetime(2024, 2, 29, 18, 45, 1, 123456, tzinfo=tz)
-        sched = {"type": "specific_day", "month": 2, "day": 29}
-        assert dates.calculate_next_yearly_occurrence(leap_day, sched) == datetime(
+        sched = {"mode": "yearly", "type": "specific_day", "month": 2, "day": 29}
+        assert dates.calculate_next_scheduled_due_date(leap_day, sched) == datetime(
             2028, 2, 29, tzinfo=tz
         )
 
         # Fixed month/day combinations that can never occur are invalid.
-        sched = {"type": "specific_day", "month": 4, "day": 31}
-        assert dates.calculate_next_yearly_occurrence(due_date, sched) is None
+        sched = {"mode": "yearly", "type": "specific_day", "month": 4, "day": 31}
+        assert dates.calculate_next_scheduled_due_date(due_date, sched) is None
 
 
 @pytest.mark.unit

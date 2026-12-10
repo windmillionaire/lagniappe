@@ -32,7 +32,7 @@ from lagniappe.core.tools.files.html import sanitize_form_content_html
 from .contracts import FormPublication, pending_change, persisted_key
 
 if TYPE_CHECKING:
-    from ...definitions.asset import AssetUpload, ImageAsset
+    from ...definitions.asset import AssetDefinition, AssetUpload, ImageAsset
     from ...entities.form import Form
     from ...entities.history import FormHistory
     from ...entities.user import User
@@ -172,6 +172,39 @@ def builder_draft(form: Form) -> BuilderDraft:
 
 
 
+def _copy_private_asset(
+    source: Form,
+    target: Form | FormHistory,
+    name: str,
+    definition: AssetDefinition,
+    *,
+    destination_stem: str,
+    owner: AttemptOwner,
+    error_message: str,
+):
+    asset = source.get_asset(name)
+    if asset is None:
+        raise exceptions.ValidationError(error_message)
+    destination = f"{destination_stem}.{asset.extension}"
+    blob = storage_assets.copy_file(
+        asset.path,
+        asset.visibility.value,
+        destination,
+        "private",
+        **({"source_generation": asset.generation} if asset.generation else {}),
+    )
+    if not blob:
+        raise exceptions.ValidationError(error_message)
+    copied = deepcopy(definition)
+    copied["path"] = destination
+    copied.pop("visibility", None)
+    if getattr(blob, "generation", None) is not None:
+        copied["generation"] = str(blob.generation)
+    target.assets[name] = copied
+    record_attempt_asset(owner, dict(copied))
+    return asset
+
+
 def archive_form_generation(
     source: Form, *, attempt_owner: AttemptOwner | None = None
 ) -> FormHistory:
@@ -185,23 +218,15 @@ def archive_form_generation(
             is_image = any(name.startswith(f"image_{field_id}_") for field_id in html_ids)
             if name not in html_ids and not is_image:
                 continue
-            asset = source.get_asset(name)
-            if asset is None:
-                raise exceptions.ValidationError("Could not preserve the Form's previous content.")
-            destination = f"{history.hash}_{name}_{uuid4().hex}.{asset.extension}"
-            blob = storage_assets.copy_file(
-                asset.path, asset.visibility.value, destination, "private",
-                **({"source_generation": asset.generation} if asset.generation else {}),
+            asset = _copy_private_asset(
+                source,
+                history,
+                name,
+                definition,
+                destination_stem=f"{history.hash}_{name}_{uuid4().hex}",
+                owner=owner,
+                error_message="Could not preserve the Form's previous content.",
             )
-            if not blob:
-                raise exceptions.ValidationError("Could not preserve the Form's previous content.")
-            copied = definition.copy()
-            copied["path"] = destination
-            copied.pop("visibility", None)
-            if getattr(blob, "generation", None) is not None:
-                copied["generation"] = str(blob.generation)
-            history.assets[name] = copied
-            record_attempt_asset(owner, dict(copied))
             if definition.get("type") == "image":
                 source_urls[name] = cast("ImageAsset", asset).url
     except Exception:
@@ -353,21 +378,15 @@ def _stage_copy_content(
     for asset_name, definition in source.assets.items():
         if definition.get("type") != "image" or not any(asset_name.startswith(f"image_{field_id}_") for field_id in html):
             continue
-        asset = source.get_asset(asset_name)
-        if asset is None:
-            raise exceptions.ValidationError("The Form's images could not be copied.")
-        destination = f"{copied.hash}_{uuid4().hex}_{asset_name}.{asset.extension}"
-        blob = storage_assets.copy_file(asset.path, asset.visibility.value, destination, "private",
-            **({"source_generation": asset.generation} if asset.generation else {}))
-        if not blob:
-            raise exceptions.ValidationError("The Form's images could not be copied.")
-        stored = deepcopy(definition)
-        stored["path"] = destination
-        stored.pop("visibility", None)
-        if getattr(blob, "generation", None) is not None:
-            stored["generation"] = str(blob.generation)
-        copied.assets[asset_name] = stored
-        record_attempt_asset(copied, dict(stored))
+        asset = _copy_private_asset(
+            source,
+            copied,
+            asset_name,
+            definition,
+            destination_stem=f"{copied.hash}_{uuid4().hex}_{asset_name}",
+            owner=copied,
+            error_message="The Form's images could not be copied.",
+        )
         destination_asset = cast("ImageAsset | None", copied.get_asset(asset_name))
         if destination_asset is None:
             raise exceptions.ValidationError("The Form's images could not be copied.")

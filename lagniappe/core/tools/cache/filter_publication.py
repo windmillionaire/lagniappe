@@ -66,13 +66,6 @@ def queue_changes(
     return queued
 
 
-def record_changes(entities: Collection[Entity], destinations: Mapping[str, Collection[str]] | None = None) -> None:
-    """Signal committed edits before discovering existing JSON parents."""
-    with filter_cache.redis.pipeline() as pipe:
-        if queue_changes(pipe, entities, destinations):
-            pipe.execute()
-
-
 def _head(history: str) -> bytes:
     # This synchronous client returns bytes. Seed an empty history so a later
     # eviction is distinguishable from a quiet interval.

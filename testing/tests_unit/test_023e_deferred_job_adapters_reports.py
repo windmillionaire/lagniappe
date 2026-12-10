@@ -856,6 +856,74 @@ def test_report_execution_failure_preserves_a_retryable_ledger(monkeypatch):
     assert report.result["failed_at"] == 2
 
 
+@pytest.mark.parametrize("stale_superseded", [False, True])
+def test_report_execution_failure_and_cleanup_noop_when_superseded(
+    monkeypatch, stale_superseded
+):
+    adapter = report_adapters.ReportExecutionAdapter()
+
+    class FakeReport:
+        urlsafe_key = "report-key"
+        origin = "web"
+
+        def __init__(self, *, superseded_by=None):
+            self.db = {"superseded_by": superseded_by} if superseded_by else {}
+            self.status = "running"
+            self.deferred_job = {"key": "execution-job"}
+            self.result = None
+            self.properties = SimpleNamespace(
+                process=SimpleNamespace(
+                    fail=lambda *_args, **_kwargs: pytest.fail(
+                        "superseded report must not be failed"
+                    ),
+                    restore_after_execution_failure=lambda *_args, **_kwargs: pytest.fail(
+                        "superseded report must not be restored"
+                    ),
+                )
+            )
+
+    stale = FakeReport(superseded_by="correction-key" if stale_superseded else None)
+    fresh = FakeReport(superseded_by="correction-key")
+    fetches = []
+
+    def fetch_one(key, *, request):
+        fetches.append(key)
+        return fresh
+
+    monkeypatch.setattr(report_adapters.Entities, "REPORT", FakeReport)
+    monkeypatch.setattr(report_adapters.Entities, "fetch_one", fetch_one)
+    monkeypatch.setattr(
+        report_adapters.Entities,
+        "save",
+        lambda *_args: pytest.fail("superseded report must not be saved"),
+    )
+    monkeypatch.setattr(
+        report_adapters.external_operations,
+        "save_plan_if_idle",
+        lambda *_args, **_kwargs: pytest.fail("superseded report must not be saved"),
+    )
+
+    context = DeferredJobContext(
+        job=SimpleNamespace(urlsafe_key="execution-job", status="failed"),
+        actor=SimpleNamespace(),
+        notification=None,
+        inputs={"report": stale},
+        parameters={},
+        checkpoint={},
+    )
+
+    adapter.failure(context, ValueError("superseded"))
+    assert context.input("report") is fresh
+    assert fresh.deferred_job == {"key": "execution-job"}
+    assert fresh.status == "running"
+
+    context.inputs["report"] = stale
+    adapter.cleanup(context, terminal=True)
+    assert context.input("report") is fresh
+    assert fresh.deferred_job == {"key": "execution-job"}
+    assert fetches == ["report-key", "report-key"]
+
+
 def test_report_replacement_supersedes_old_job_and_ignores_old_failure(monkeypatch):
     adapter = report_adapters.AIReportAdapter()
     events = []
