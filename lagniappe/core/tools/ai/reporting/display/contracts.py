@@ -21,8 +21,6 @@ class ProposalActionGrouping(Enum):
     PAGE = "page"
     TASK = "task"
     ATTACHMENT = "attachment"
-    PAGE_FORM = "page-form"
-    PAGE_CATEGORY = "page-category"
     FILE_MOVE = "file-move"
     FILE_SUMMARY = "file-summary"
     SCHEMA = "schema"
@@ -46,7 +44,6 @@ class ProposalActionDisplay:
     prefix: str
     details: Callable[[ProposalDetailCollector, ActionData, ReportAction], None] | None = None
     grouping: ProposalActionGrouping = ProposalActionGrouping.REFERENCE
-    label_detail: str | None = None
     inherited_details: tuple[InheritedProposalDetail, ...] = ()
     hidden: bool = False
     prefer_file_label: bool = False

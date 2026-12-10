@@ -4245,3 +4245,157 @@ def test_external_original_uses_the_authorized_file_once(monkeypatch, allowed, o
             assert result["original_file"]["supported"] and "download_url" not in result["original_file"]
         else:
             assert result == {"error": "Access denied"}
+
+
+@pytest.mark.unit
+def test_tool_loop_validation_repair_after_retrieval_finished_preserves_stage_and_user_turns(
+    monkeypatch,
+):
+    from google.genai import types
+    from lagniappe.core.tools.ai import observability
+
+    calls = []
+    stages = []
+
+    class FakeExecutionControl:
+        report_planning = True
+        remaining_seconds = 100
+
+        def before_provider(self, stage):
+            stages.append(stage)
+
+        def after_provider(self, stage, *, check_deadline=True):
+            return None
+
+        def set_phase(self, phase, *, check_deadline=True):
+            return None
+
+        def ensure_active(self):
+            return None
+
+    responses = [
+        SimpleNamespace(
+            function_calls=[SimpleNamespace(name="get_entity", args={"id": "p1"})],
+            candidates=[
+                SimpleNamespace(
+                    finish_reason=None,
+                    content=types.Content(
+                        role="model",
+                        parts=[types.Part.from_text(text="calling tool")],
+                    ),
+                )
+            ],
+        ),
+        SimpleNamespace(
+            function_calls=[],
+            candidates=[
+                SimpleNamespace(
+                    finish_reason=None,
+                    content=types.Content(
+                        role="model",
+                        parts=[types.Part.from_text(text='{"status": "bad"}')],
+                    ),
+                )
+            ],
+        ),
+        SimpleNamespace(
+            function_calls=[],
+            candidates=[
+                SimpleNamespace(
+                    finish_reason=None,
+                    content=types.Content(
+                        role="model",
+                        parts=[types.Part.from_text(text='{"status": "good"}')],
+                    ),
+                )
+            ],
+        ),
+    ]
+
+    def fake_generate_content(*, model, contents, config):
+        calls.append({"contents": list(contents), "config": config})
+        return responses[len(calls) - 1]
+
+    monkeypatch.setattr(
+        ai_core,
+        "execute_function_calls",
+        lambda *_args, **_kwargs: ([types.Part.from_text(text='{"ok": true}')], []),
+    )
+    monkeypatch.setattr(
+        observability,
+        "current_execution_control",
+        lambda: FakeExecutionControl(),
+    )
+    monkeypatch.setattr(
+        ai_core,
+        "current_execution_control",
+        lambda: FakeExecutionControl(),
+    )
+
+    prompt = Prompt("Plan report", user=SimpleNamespace(email="owner@example.com"), type="ai report")
+    prompt.enable_tools("get_entity")
+    prompt.set_output_format("JSON")
+
+    generator = ai_core.GenAI()
+    monkeypatch.setattr(generator, "_request_content", fake_generate_content)
+
+    def validator(result):
+        if result.get("status") != "good":
+            raise ai_core.exceptions.AIException("status must be good")
+        return result
+
+    result = generator.generate_content(prompt, validator=validator, validation_retries=1)
+
+    assert result == {"status": "good"}
+    assert stages == ["initial", "structured_final", "validation_repair"]
+    repair_call = calls[2]
+    assert repair_call["config"].tools is None
+    repair_contents = repair_call["contents"]
+    assert repair_contents[-2].role == "model"
+    assert repair_contents[-1].role == "user"
+    repair_text = repair_contents[-1].parts[0].text
+    assert "Response validation failed: status must be good" in repair_text
+    assert "You may read tools for missing information." not in repair_text
+    retrieval_notices = [
+        part.text
+        for content in repair_contents
+        if getattr(content, "role", None) == "user"
+        for part in (getattr(content, "parts", None) or ())
+        if getattr(part, "text", None) and "Retrieval is finished." in part.text
+    ]
+    assert len(retrieval_notices) == 1
+
+
+@pytest.mark.unit
+def test_prompt_add_file_enforces_view_permission_when_user_provided():
+    from lagniappe.core import exceptions
+    from lagniappe.core.definitions import Action
+
+    actor = SimpleNamespace(email="owner@example.com")
+    part = {"uri": "gs://bucket/evidence.pdf", "mime_type": "application/pdf"}
+    checks = []
+
+    def make_file(*, can_view: bool):
+        def allowed(action, user=None):
+            checks.append((action, user))
+            return can_view
+
+        return SimpleNamespace(
+            allowed=allowed,
+            properties=SimpleNamespace(file=SimpleNamespace(uri_to_ai=part)),
+        )
+
+    prompt_no_user = Prompt("System")
+    prompt_no_user.add_file(make_file(can_view=False))
+    assert prompt_no_user.files == [part]
+    assert checks == []
+
+    prompt_allowed = Prompt("System", user=actor)
+    prompt_allowed.add_file(make_file(can_view=True), user=actor)
+    assert prompt_allowed.files == [part]
+    assert checks == [(Action.VIEW, actor)]
+
+    prompt_denied = Prompt("System", user=actor)
+    with pytest.raises(exceptions.ValidationError, match="permission"):
+        prompt_denied.add_file(make_file(can_view=False), user=actor)
+    assert prompt_denied.files == []

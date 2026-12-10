@@ -72,9 +72,6 @@ GOOGLE_SEARCH_TOOL = [types.Tool(google_search=types.GoogleSearch())]
 TYPE_REGEX = re.compile(r"```(json|html|text)\s*([\s\S]*?)\s*```", re.MULTILINE)
 REFERENCE_REGEX = re.compile(r"\[(?:\d+(?:\s*(?:,|-)\s*\d+)*)\]")
 
-MODEL = CONFIG.AI_MODEL
-UTILITY_MODEL = getattr(CONFIG, "AI_UTILITY_MODEL", MODEL)
-IMAGE_MODEL = CONFIG.AI_IMAGE_MODEL
 IMAGE_RESPONSE_MODALITIES = ["TEXT", "IMAGE"]
 EMPTY_TEXT_RESPONSE_MESSAGE = "Model returned no text content."
 BLOCKED_FINISH_REASONS = {
@@ -91,7 +88,11 @@ EMPTY_TEXT_RETRY_ATTEMPTS = 2
 DEFERRED_AI_RETRY_ATTEMPTS = 2
 
 
-def _raise_provider_error(error: Exception) -> Never:
+def _raise_provider_error(
+    error: Exception,
+    *,
+    extra_context: Mapping[str, object] | None = None,
+) -> Never:
     if is_provider_quota_error(error):
         details = provider_error_details(error)
         context: dict[str, object] = {
@@ -102,11 +103,51 @@ def _raise_provider_error(error: Exception) -> Never:
                 "message": details.get("message"),
             }
         }
+        if extra_context:
+            context.update(extra_context)
         raise exceptions.AIQuotaError(
             "AI quota is temporarily exhausted. The report can retry shortly.",
             context=context,
         ) from error
     raise error
+
+
+def _tool_loop_context(
+    prompt: Prompt,
+    tool_trace: Sequence[Mapping[str, object]],
+    **extra: object,
+) -> dict[str, object]:
+    return {
+        "ai_tool_loop": {
+            "prompt_type": prompt.prompt_type,
+            "search_enabled": prompt.search,
+            "tools_enabled": prompt.tools,
+            **extra,
+            "trace": tool_trace,
+        }
+    }
+
+
+def _run_image_request[T](call: Callable[[], T]) -> T:
+    execution_control = current_execution_control()
+    if execution_control is not None:
+        execution_control.before_provider("initial")
+    try:
+        response = call()
+    except Exception as e:
+        if execution_control is not None:
+            execution_control.ensure_active()
+        raise exceptions.AIException(provider_error_message(e)) from e
+    if execution_control is not None:
+        execution_control.after_provider("initial")
+    return response
+
+
+def _make_generated_image(data: bytes, mime_type: str | None) -> GeneratedImage:
+    output = GeneratedImage(data)
+    output.seek(0)
+    output.content_type = mime_type or "image/png"
+    return output
 
 
 def _is_imagen_model(model: str) -> bool:
@@ -730,12 +771,17 @@ class GenAI:
                     )
                     if response.candidates and response.candidates[0].content:
                         contents.append(response.candidates[0].content)
+                    tool_guidance = (
+                        ""
+                        if retrieval_finished
+                        else "You may read tools for missing information. "
+                    )
                     contents.append(types.Content(role="user", parts=[
                         types.Part.from_text(text=(
                             f"Response validation failed: {error}\n"
                             "Correct the executable data using the evidence, exact "
                             "references and schemas already in this conversation. "
-                            "You may read tools for missing information. Return the "
+                            f"{tool_guidance}Return the "
                             "complete corrected JSON response, preserving all requested "
                             "outcomes and valid values. Follow the original output "
                             "contract and make any summary match the final content. "
@@ -786,16 +832,12 @@ class GenAI:
                             response.function_calls,
                             iteration_trace["calls"],
                         )
-                    context = {
-                        "ai_tool_loop": {
-                            "prompt_type": prompt.prompt_type,
-                            "search_enabled": prompt.search,
-                            "tools_enabled": prompt.tools,
-                            "max_iterations": max_iterations,
-                            "failed_iteration": iteration + 1,
-                            "trace": tool_trace,
-                        }
-                    }
+                    context = _tool_loop_context(
+                        prompt,
+                        tool_trace,
+                        max_iterations=max_iterations,
+                        failed_iteration=iteration + 1,
+                    )
                     exceptions.capture(e, context=context)
                     raise exceptions.AIException(
                         f"Error executing function calls: {e}",
@@ -825,9 +867,14 @@ class GenAI:
                     ]
                     contents.append(types.Content(role="user", parts=uri_parts))
 
-            if execution_control is not None and getattr(execution_control, "report_planning", False) and (
-                len(tool_trace) >= min(16, max_iterations)
-                or execution_control.remaining_seconds <= 180
+            if (
+                not retrieval_finished
+                and execution_control is not None
+                and getattr(execution_control, "report_planning", False)
+                and (
+                    len(tool_trace) >= min(16, max_iterations)
+                    or execution_control.remaining_seconds <= 180
+                )
             ):
                 retrieval_finished = True
                 config = (final_config or config).model_copy(deep=True)
@@ -851,29 +898,19 @@ class GenAI:
             except Exception as e:
                 if execution_control is not None:
                     execution_control.ensure_active()
-                context = {
-                    "ai_tool_loop": {
-                        "prompt_type": prompt.prompt_type,
-                        "search_enabled": prompt.search,
-                        "tools_enabled": prompt.tools,
-                        "max_iterations": max_iterations,
-                        "failed_iteration": iteration + 1,
-                        "trace": tool_trace,
-                    }
-                }
+                context = _tool_loop_context(
+                    prompt,
+                    tool_trace,
+                    max_iterations=max_iterations,
+                    failed_iteration=iteration + 1,
+                )
                 if observer is not None:
                     observer.provider_error(
                         e,
                         provider_stage,
                         quota=is_provider_quota_error(e),
                     )
-                if is_provider_quota_error(e):
-                    try:
-                        _raise_provider_error(e)
-                    except exceptions.AIQuotaError as quota_error:
-                        quota_error.context.update(context)
-                        raise quota_error from e
-                raise
+                _raise_provider_error(e, extra_context=context)
             if observer is not None:
                 observer.response(response)
             if execution_control is not None:
@@ -883,28 +920,18 @@ class GenAI:
                 )
             self._log_response(response, "tool-loop")
 
-        if response.function_calls:
-            context = {
-                "ai_tool_loop": {
-                    "prompt_type": prompt.prompt_type,
-                    "search_enabled": prompt.search,
-                    "tools_enabled": prompt.tools,
-                    "max_iterations": max_iterations,
-                    "completed_iterations": len(tool_trace),
-                    "trace": tool_trace,
-                    "pending_calls": summarize_function_calls(response.function_calls),
-                }
-            }
-            raise exceptions.AIException(
-                f"AI tool limit ({max_iterations} rounds) reached; the model still "
-                "requested tools. Try again with less context or a simpler form.",
-                context=context,
-            )
-
-        text = GenAI._extract_text(response, output_format)
-        if text is not None:
-            return text
-        raise exceptions.AIException(EMPTY_TEXT_RESPONSE_MESSAGE)
+        context = _tool_loop_context(
+            prompt,
+            tool_trace,
+            max_iterations=max_iterations,
+            completed_iterations=len(tool_trace),
+            pending_calls=summarize_function_calls(response.function_calls or []),
+        )
+        raise exceptions.AIException(
+            f"AI tool limit ({max_iterations} rounds) reached; the model still "
+            "requested tools. Try again with less context or a simpler form.",
+            context=context,
+        )
 
     def _generate_structured_final(
         self,
@@ -953,19 +980,14 @@ class GenAI:
                     "structured_final",
                     quota=is_provider_quota_error(e),
                 )
-            if tool_trace and is_provider_quota_error(e):
-                try:
-                    _raise_provider_error(e)
-                except exceptions.AIQuotaError as quota_error:
-                    quota_error.context["ai_tool_loop"] = {
-                        "prompt_type": prompt.prompt_type,
-                        "search_enabled": prompt.search,
-                        "tools_enabled": prompt.tools,
-                        "final_response": True,
-                        "trace": tool_trace,
-                    }
-                    raise quota_error from e
-            _raise_provider_error(e)
+            _raise_provider_error(
+                e,
+                extra_context=(
+                    _tool_loop_context(prompt, tool_trace, final_response=True)
+                    if tool_trace
+                    else None
+                ),
+            )
         if execution_control is not None:
             execution_control.after_provider("structured_final")
         if observer is not None:
@@ -991,19 +1013,11 @@ class GenAI:
             overrides["image_config"] = types.ImageConfig(aspect_ratio=aspect_ratio)
         config = GenAI.create_config(prompt, model=model, **overrides)
 
-        execution_control = current_execution_control()
-        if execution_control is not None:
-            execution_control.before_provider("initial")
-        try:
-            response = self._request_content(
+        response = _run_image_request(
+            lambda: self._request_content(
                 model=model, contents=contents, config=config
             )
-        except Exception as e:
-            if execution_control is not None:
-                execution_control.ensure_active()
-            raise exceptions.AIException(provider_error_message(e)) from e
-        if execution_control is not None:
-            execution_control.after_provider("initial")
+        )
 
         if not response.candidates:
             raise exceptions.AIException("No image generated in response")
@@ -1016,10 +1030,9 @@ class GenAI:
         if candidate.content and candidate.content.parts:
             for part in candidate.content.parts:
                 if part.inline_data and part.inline_data.data:
-                    output = GeneratedImage(part.inline_data.data)
-                    output.seek(0)
-                    output.content_type = part.inline_data.mime_type or "image/png"
-                    return output
+                    return _make_generated_image(
+                        part.inline_data.data, part.inline_data.mime_type
+                    )
 
         raise exceptions.AIException("No image data in response")
 
@@ -1029,29 +1042,18 @@ class GenAI:
         if aspect_ratio:
             config.aspect_ratio = aspect_ratio
 
-        execution_control = current_execution_control()
-        if execution_control is not None:
-            execution_control.before_provider("initial")
-        try:
-            response = self.client.models.generate_images(
+        response = _run_image_request(
+            lambda: self.client.models.generate_images(
                 model=model,
                 prompt=_image_prompt_text(prompt),
                 config=config,
             )
-        except Exception as e:
-            if execution_control is not None:
-                execution_control.ensure_active()
-            raise exceptions.AIException(provider_error_message(e)) from e
-        if execution_control is not None:
-            execution_control.after_provider("initial")
+        )
 
         for generated in response.generated_images or []:
             image = getattr(generated, "image", None)
             if image and image.image_bytes:
-                output = GeneratedImage(image.image_bytes)
-                output.seek(0)
-                output.content_type = image.mime_type or "image/png"
-                return output
+                return _make_generated_image(image.image_bytes, image.mime_type)
 
         filtered = next(
             (

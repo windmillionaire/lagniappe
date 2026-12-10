@@ -38,16 +38,6 @@ MARKDOWN_GENERATION_RULES = """
 """
 
 
-SAFETY_RULES = """
-### Content Safety Rules
-- Generate appropriate, professional content
-- Avoid controversial, harmful, or inappropriate material
-- Respect privacy and do not generate personal information
-- Focus on helpful, accurate, and relevant information
-- When uncertain about appropriateness, err on the side of caution
-"""
-
-
 TEXT_OUTPUT_RULES = """
 ### Text Output Requirements
 

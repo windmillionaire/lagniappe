@@ -4,9 +4,8 @@
 from lagniappe.core import exceptions
 from lagniappe.core.definitions import Action
 from lagniappe.core.entities import Entities
-from lagniappe.core.tools.database import get as database_get
 
-from .common import _data, _require_allowed
+from .common import _data, _prepared_output_key, _require_allowed
 from .completed_tasks import _checkpoint_datetime, _value_fingerprint, _task_state_fingerprint
 from .references import _resolve_entity
 from .results import _entity_result
@@ -48,12 +47,11 @@ def _complete_task(action, report, user, created, context=None):
                 "completion_state": _completion_state(task),
             },
         )
-    record = context.get("action_record") or {}
-    history_key = context.get("prepared_keys", {}).get(
-        f"{record.get('idempotency_key')}:history"
+    history_key = _prepared_output_key(
+        context,
+        suffix=":history",
+        record_key="history_output_key",
     )
-    if history_key is None and record.get("history_output_key"):
-        history_key = database_get.datastore_key(record["history_output_key"])
     previous_histories = {history.urlsafe_key for history in task.new_history_created}
     task.complete(user=user, history_key=history_key)
     histories = [

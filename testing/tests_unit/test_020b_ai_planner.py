@@ -401,6 +401,8 @@ def test_selected_response_schema_keeps_complete_action_values():
     assert "submission" in actions["update_task"]["properties"]["changes"]["properties"]
     assert all(v["additionalProperties"] is False for v in actions.values())
     assert "answer_markdown" in schema["properties"]
+    assert "answer_markdown" in schema["propertyOrdering"]
+    assert set(schema["propertyOrdering"]) == set(schema["properties"])
     assert "issues" in schema["required"]
     genai_types.GenerateContentConfig(
         response_mime_type="application/json", response_schema=schema
@@ -435,3 +437,117 @@ def test_report_prompt_sets_low_thinking_only_for_fresh_text_only_reports(
     assert prompt.thinking_level == expected_level
     if can_create:
         assert "Do not call get_help for filing or proposal authoring rules." in prompt.preview()
+
+
+@pytest.mark.unit
+def test_native_planner_forwards_report_to_image_review_preparation(monkeypatch):
+    from lagniappe.core import exceptions
+    from lagniappe.core.definitions import Action
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.ai import references as ai_references
+    from lagniappe.core.tools.ai.reporting import page_images
+    from lagniappe.core.tools.ai.reporting.proposals.validation import (
+        validate_proposal,
+    )
+
+    user = _test_user("native-report-images")
+    page = TestEntities.get("PAGE", {"name": "Album", "hash": "albumpage001"})
+    monkeypatch.setattr(page, "allowed", lambda action, user=None: True)
+    monkeypatch.setattr(page, "get_asset", lambda *_a, **_k: None)
+
+    uploaded = TestEntities.get(
+        "FILE",
+        {"name": "cover.png", "filename": "cover.png", "hash": "coverimg0001"},
+    )
+    # Fresh report upload is NOT independently viewable via workspace ACLs;
+    # authorization must come from report.input_files.
+    monkeypatch.setattr(
+        uploaded,
+        "allowed",
+        lambda action, user=None: action is not Action.VIEW,
+    )
+    report = _report(
+        user,
+        instructions="Set cover and embed inline image.",
+        input_files=[uploaded],
+    )
+
+    by_id = {page.urlsafe_key: page, uploaded.urlsafe_key: uploaded}
+    cached = {
+        page.hash: {"id": page.urlsafe_key, "name": page.name, "kind": "page"},
+        uploaded.hash: {"id": uploaded.urlsafe_key, "name": uploaded.filename, "kind": "file"},
+    }
+    monkeypatch.setattr(
+        ai_references.cache,
+        "get_details_by_hash",
+        lambda hashes: {h: cached[h] for h in hashes if h in cached},
+    )
+    monkeypatch.setattr(
+        Entities,
+        "fetch_one",
+        lambda ref, request=None: by_id.get(ref),
+    )
+    monkeypatch.setattr(
+        page_images,
+        "read_and_verify_page_image_file",
+        lambda source, **_kwargs: (b"png-bytes", "image/png"),
+    )
+
+    response = {
+        "summary": "Set page image and embed inline.",
+        "confidence": 1.0,
+        "issues": [],
+        "file_usage": [
+            {"file": f"hash:{uploaded.hash}", "usage": "page_image"},
+        ],
+        "actions": [
+            {
+                "id": "set-cover",
+                "type": "set_page_image",
+                "data": {"page": f"hash:{page.hash}", "file": f"hash:{uploaded.hash}"},
+            },
+            {
+                "id": "embed-doc",
+                "type": "append_page_document",
+                "data": {
+                    "page": f"hash:{page.hash}",
+                    "document_markdown": f"![Cover](doc-image:hash:{uploaded.hash})",
+                },
+            },
+        ],
+    }
+
+    prompt = planner.report_prompt(report, user)
+    assert prompt.report is report
+
+    monkeypatch.setattr(
+        planner.ai_model,
+        "generate_content",
+        lambda _prompt, *, validator, validation_retries=0: validator(response),
+    )
+    generated = planner.generate_report(prompt)
+    assert generated["proposal"]["actions"][0]["_page_image"] == {
+        "replaces_existing": False,
+        "content_type": "image/png",
+    }
+
+    # Without report, the same non-viewable upload fails image preparation.
+    with pytest.raises(exceptions.AIException, match="uploaded or viewable"):
+        validate_proposal(
+            {
+                "summary": "Missing report context.",
+                "confidence": 1.0,
+                "actions": [
+                    {
+                        "id": "set-cover",
+                        "type": "set_page_image",
+                        "data": {
+                            "page": f"hash:{page.hash}",
+                            "file": f"hash:{uploaded.hash}",
+                        },
+                    }
+                ],
+            },
+            user=user,
+            prepare_schema_changes=True,
+        )

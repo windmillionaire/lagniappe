@@ -9,6 +9,7 @@ if TYPE_CHECKING:
     from lagniappe.core.tools.ai.reporting.display.details import ProposalDetailCollector
 
 
+from ...contracts.actions import DELETE_TARGETS
 from ..contracts import (
     InheritedProposalDetail,
     ProposalActionDisplay,
@@ -104,11 +105,9 @@ ENTITY_ACTION_DISPLAYS = (
             InheritedProposalDetail(("category", "model"), "Form", ("form",)),
         ),
     ),
-    ProposalActionDisplay("delete_page", "Delete Page", delete_details),
-    ProposalActionDisplay("delete_task", "Delete Task", delete_details),
-    ProposalActionDisplay("delete_category", "Delete Category", delete_details),
-    ProposalActionDisplay("delete_project", "Delete Project", delete_details),
-    ProposalActionDisplay("delete_model_task", "Delete Model Task", delete_details),
-    ProposalActionDisplay("delete_file", "Delete File", delete_details),
+    *(
+        ProposalActionDisplay(name, name.replace("_", " ").title(), delete_details)
+        for name in DELETE_TARGETS
+    ),
     ProposalActionDisplay("suggest_page_deletion", "Suggest Page Deletion", hidden=True),
 )

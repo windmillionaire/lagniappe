@@ -173,28 +173,53 @@ def _add_ooxml_context(prompt, file):
     return True
 
 
-def _is_unreadable_pdf_error(file, error):
-    """Return whether Gemini rejected a PDF because it has no readable pages."""
+def _is_pdf_provider_error(file: File, error: Exception, marker: str) -> bool:
+    """Return whether Gemini rejected a PDF with a specific 400 error marker."""
     if getattr(file, "mimetype", None) != "application/pdf":
         return False
 
     details = provider_error_details(error)
     message = details.get("message") or details.get("raw") or ""
-    return str(details.get("code")) == "400" and (
-        "document has no pages" in message.casefold()
-    )
+    return str(details.get("code")) == "400" and marker in message.casefold()
 
 
-def _is_pdf_page_limit_error(file, error):
-    """Return whether Gemini rejected a PDF for exceeding its page limit."""
-    if getattr(file, "mimetype", None) != "application/pdf":
-        return False
+def _build_summary_prompt(
+    intro: str,
+    *,
+    output_description: str,
+    response_schema: dict[str, object],
+    service_tier: str | None = None,
+    extra_instructions: str | None = None,
+    context: tuple[str, object] | None = None,
+) -> Prompt:
+    prompt = Prompt(intro, type="file summary")
+    prompt.add_instructions(SUMMARY_GENERATION_GUIDELINES)
+    if extra_instructions:
+        prompt.add_instructions(extra_instructions)
+    if context is not None:
+        prompt.add_context(*context)
+    prompt.set_output_format("JSON", description=output_description)
+    prompt.set_response_schema(response_schema)
+    prompt.set_model_tier("utility")
+    prompt.set_thinking_level("LOW")
+    if service_tier:
+        prompt.set_service_tier(service_tier)
+    return prompt
 
-    details = provider_error_details(error)
-    message = details.get("message") or details.get("raw") or ""
-    return str(details.get("code")) == "400" and (
-        "exceeds the supported page limit" in message.casefold()
-    )
+
+def _apply_summary(
+    file: File,
+    summary: str,
+    retrieval_terms: list[str] | None,
+) -> Summarize:
+    summarize = file.properties.summarize
+    summarize.status = "Summary generated successfully."
+    summarize.enabled = True
+    summarize.search = True
+    summarize.retrieval_terms = retrieval_terms or None
+    summarize.complete = True
+    file.summary = summary
+    return summarize
 
 
 def generate_summary(
@@ -207,24 +232,16 @@ def generate_summary(
     summarize = file.properties.summarize
 
     try:
-        intro = (
+        prompt = _build_summary_prompt(
             "You are a summary generation AI. Generate a concise summary of the "
-            "attached file."
-        )
-        prompt = Prompt(intro, type="file summary")
-        prompt.add_instructions(SUMMARY_GENERATION_GUIDELINES)
-        prompt.set_output_format(
-            "JSON",
-            description=(
+            "attached file.",
+            output_description=(
                 "Return the user-facing summary and exactly two broad, "
                 "independently useful workspace search terms."
             ),
+            response_schema=_summary_response_schema(),
+            service_tier=service_tier,
         )
-        prompt.set_response_schema(_summary_response_schema())
-        prompt.set_model_tier("utility")
-        prompt.set_thinking_level("LOW")
-        if service_tier:
-            prompt.set_service_tier(service_tier)
         prompt.add_file(file)
         if not prompt.files:
             _add_ooxml_context(prompt, file)
@@ -233,13 +250,7 @@ def generate_summary(
             prompt,
             validator=_summary_and_retrieval_terms,
         )
-        summarize.status = "Summary generated successfully."
-        summarize.enabled = True
-        summarize.search = True
-        summarize.retrieval_terms = retrieval_terms or None
-        summarize.complete = True
-        file.summary = summary
-        return summarize
+        return _apply_summary(file, summary, retrieval_terms)
     except exceptions.AIQuotaError as e:
         if raise_quota:
             raise
@@ -253,11 +264,11 @@ def generate_summary(
         summarize.error = f"AI unable to generate summary: {str(e)}"
         return summarize
     except Exception as e:
-        if _is_pdf_page_limit_error(file, e):
+        if _is_pdf_provider_error(file, e, "exceeds the supported page limit"):
             summarize.status = "PDF exceeds the AI summary page limit."
             summarize.error = PDF_PAGE_LIMIT_SUMMARY_ERROR
             return summarize
-        if _is_unreadable_pdf_error(file, e):
+        if _is_pdf_provider_error(file, e, "document has no pages"):
             summarize.status = "PDF could not be read."
             summarize.error = UNREADABLE_PDF_SUMMARY_ERROR
             return summarize
@@ -281,37 +292,29 @@ def generate_batch_summaries(
 
     labeled = [(f"file-{index + 1}", file) for index, file in enumerate(target_files)]
     file_ids = [file_id for file_id, _ in labeled]
-    intro = (
+    prompt = _build_summary_prompt(
         "You are a summary generation AI. Generate a concise, grounded summary "
-        "for each attached file in one pass."
-    )
-    prompt = Prompt(intro, type="file summary")
-    prompt.add_instructions(SUMMARY_GENERATION_GUIDELINES)
-    prompt.add_instructions(
-        "Summarize every attached file listed in Batch Files exactly once using its "
-        "exact file_id. Keep each file's summary grounded in that specific file's "
-        "facts, dates, amounts, and parties."
-    )
-    prompt.add_context(
-        "batch_files",
-        [
-            {"file_id": file_id, "filename": getattr(file, "filename", None) or file_id}
-            for file_id, file in labeled
-        ],
-    )
-    prompt.set_output_format(
-        "JSON",
-        description=(
+        "for each attached file in one pass.",
+        extra_instructions=(
+            "Summarize every attached file listed in Batch Files exactly once using its "
+            "exact file_id. Keep each file's summary grounded in that specific file's "
+            "facts, dates, amounts, and parties."
+        ),
+        context=(
+            "batch_files",
+            [
+                {"file_id": file_id, "filename": getattr(file, "filename", None) or file_id}
+                for file_id, file in labeled
+            ],
+        ),
+        output_description=(
             "Return one entry per attached file with its exact file_id, a concise "
             "user-facing summary, and exactly two broad, independently useful "
             "workspace search terms."
         ),
+        response_schema=_batch_summary_response_schema(file_ids),
+        service_tier=service_tier,
     )
-    prompt.set_response_schema(_batch_summary_response_schema(file_ids))
-    prompt.set_model_tier("utility")
-    prompt.set_thinking_level("LOW")
-    if service_tier:
-        prompt.set_service_tier(service_tier)
     for file_id, file in labeled:
         filename = getattr(file, "filename", None)
         label = f"{file_id} ({filename})" if filename else file_id
@@ -330,14 +333,31 @@ def generate_batch_summaries(
 
     for file_id, file in labeled:
         summary, retrieval_terms = parsed[file_id]
-        summarize = file.properties.summarize
-        summarize.status = "Summary generated successfully."
-        summarize.enabled = True
-        summarize.search = True
-        summarize.retrieval_terms = retrieval_terms or None
-        summarize.complete = True
-        file.summary = summary
+        _apply_summary(file, summary, retrieval_terms)
     return target_files
+
+
+def _summary_entry_schema(
+    file_ids: Sequence[str] | None = None,
+) -> dict[str, object]:
+    properties: dict[str, object] = {}
+    if file_ids is not None:
+        properties["file_id"] = {"type": "string", "enum": list(file_ids)}
+    properties["summary"] = {"type": "string"}
+    properties["retrieval_terms"] = {
+        "type": "array",
+        "items": {"type": "string"},
+        "minItems": SUMMARY_RETRIEVAL_TERM_COUNT,
+        "maxItems": SUMMARY_RETRIEVAL_TERM_COUNT,
+    }
+    field_order = list(properties)
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": field_order,
+        "propertyOrdering": field_order,
+        "additionalProperties": False,
+    }
 
 
 def _batch_summary_response_schema(file_ids: Sequence[str]) -> dict[str, object]:
@@ -346,22 +366,7 @@ def _batch_summary_response_schema(file_ids: Sequence[str]) -> dict[str, object]
         "properties": {
             "summaries": {
                 "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "file_id": {"type": "string", "enum": list(file_ids)},
-                        "summary": {"type": "string"},
-                        "retrieval_terms": {
-                            "type": "array",
-                            "items": {"type": "string"},
-                            "minItems": SUMMARY_RETRIEVAL_TERM_COUNT,
-                            "maxItems": SUMMARY_RETRIEVAL_TERM_COUNT,
-                        },
-                    },
-                    "required": ["file_id", "summary", "retrieval_terms"],
-                    "propertyOrdering": ["file_id", "summary", "retrieval_terms"],
-                    "additionalProperties": False,
-                },
+                "items": _summary_entry_schema(file_ids),
             },
         },
         "required": ["summaries"],
@@ -396,21 +401,7 @@ def _batch_summaries_and_terms(
 
 
 def _summary_response_schema():
-    return {
-        "type": "object",
-        "properties": {
-            "summary": {"type": "string"},
-            "retrieval_terms": {
-                "type": "array",
-                "items": {"type": "string"},
-                "minItems": SUMMARY_RETRIEVAL_TERM_COUNT,
-                "maxItems": SUMMARY_RETRIEVAL_TERM_COUNT,
-            },
-        },
-        "required": ["summary", "retrieval_terms"],
-        "propertyOrdering": ["summary", "retrieval_terms"],
-        "additionalProperties": False,
-    }
+    return _summary_entry_schema()
 
 
 def _summary_and_retrieval_terms(response):

@@ -7,8 +7,8 @@ from ....debug import ai_debug
 from ...schedules import apply_task_schedule
 from .completed_tasks import (
     _is_completed_task_event,
-    _model_task_form,
     _record_completed_task_event,
+    _resolve_task_structure,
 )
 from .common import (
     TASK_FORM_TYPE_ERROR,
@@ -23,10 +23,7 @@ from .results import (
     _submission_result,
     _task_structure_result,
 )
-from .references import (
-    _resolve_action_page,
-    _resolve_entity,
-)
+from .references import _resolve_action_page
 from .checkpoints import _prepared_output_key
 
 
@@ -37,34 +34,7 @@ def _create_task(action, _report, user, created, context=None):
         page.allowed(Action.EDIT, user=user),
         "You do not have permission to create tasks on this page.",
     )
-    form = _resolve_entity(
-        data.get("form")
-        or data.get("form_id")
-        or data.get("form_ref")
-        or data.get("form_action"),
-        created,
-        expected=Entities.FORM,
-        optional=True,
-    )
-    project = _resolve_entity(
-        data.get("project")
-        or data.get("project_id")
-        or data.get("project_ref")
-        or data.get("project_action"),
-        created,
-        expected=Entities.PROJECT,
-        optional=True,
-    )
-    model = _resolve_entity(
-        data.get("model")
-        or data.get("model_id")
-        or data.get("model_ref")
-        or data.get("model_action"),
-        created,
-        expected=Entities.MODEL_TASK,
-        optional=True,
-    )
-    form = form or _model_task_form(model)
+    form, project, model = _resolve_task_structure(data, created)
     _require_form_type(form, "task", TASK_FORM_TYPE_ERROR)
     ai_debug(
         "report_runner.create_task.resolved",

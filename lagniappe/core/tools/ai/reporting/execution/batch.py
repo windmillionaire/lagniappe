@@ -234,49 +234,24 @@ class ExecutionBatch:
         if record:
             self.retired_assets.append(record)
 
-    def _cleanup_staged_assets(self) -> None:
-        staged = list(self.staged_assets)
+    def _cleanup_assets(
+        self,
+        records: list[dict[str, object]],
+        *,
+        phase: str,
+        allow_unversioned: bool,
+        skip_paths: frozenset[tuple[str, str]] = frozenset(),
+    ) -> None:
+        targets = list(records)
         self.staged_assets.clear()
         self.retired_assets.clear()
-        for record in staged:
+        for record in targets:
             path = str(record["path"])
             visibility = str(record["visibility"])
             generation = record.get("generation")
-            if generation is None:
+            if (visibility, path) in skip_paths:
                 continue
-            try:
-                storage_assets.delete_file_generation(
-                    path,
-                    visibility,
-                    cast("str | int", generation),
-                )
-            except Exception as error:
-                exceptions.capture(
-                    error,
-                    context={
-                        "ai_report_runner": {
-                            "phase": "discard_staged_asset",
-                            "report_key": getattr(self.report, "urlsafe_key", None),
-                            "path": path,
-                            "visibility": visibility,
-                            "generation": generation,
-                        }
-                    },
-                )
-
-    def _cleanup_retired_assets(self) -> None:
-        staged_paths = {
-            (str(record["visibility"]), str(record["path"]))
-            for record in self.staged_assets
-        }
-        retired = list(self.retired_assets)
-        self.staged_assets.clear()
-        self.retired_assets.clear()
-        for record in retired:
-            path = str(record["path"])
-            visibility = str(record["visibility"])
-            generation = record.get("generation")
-            if (visibility, path) in staged_paths:
+            if generation is None and not allow_unversioned:
                 continue
             try:
                 if generation is not None:
@@ -292,7 +267,7 @@ class ExecutionBatch:
                     error,
                     context={
                         "ai_report_runner": {
-                            "phase": "cleanup_retired_asset",
+                            "phase": phase,
                             "report_key": getattr(self.report, "urlsafe_key", None),
                             "path": path,
                             "visibility": visibility,
@@ -306,7 +281,11 @@ class ExecutionBatch:
         self.report.db["execution_documents"] = self.previous_documents
         for index in self.indices:
             self.result["actions"][index] = deepcopy(self.before["actions"][index])
-        self._cleanup_staged_assets()
+        self._cleanup_assets(
+            self.staged_assets,
+            phase="discard_staged_asset",
+            allow_unversioned=False,
+        )
 
     def commit(self) -> None:
         self.ensure_active()
@@ -366,7 +345,16 @@ class ExecutionBatch:
                 report._mutation_intents = previous_intents
 
             publish_pending_documents(report, self.workspace)
-        self._cleanup_retired_assets()
+        staged_paths = frozenset(
+            (str(record["visibility"]), str(record["path"]))
+            for record in self.staged_assets
+        )
+        self._cleanup_assets(
+            self.retired_assets,
+            phase="cleanup_retired_asset",
+            allow_unversioned=True,
+            skip_paths=staged_paths,
+        )
         # Keep report inputs at the last committed state. A later rejected
         # batch must not retain ownership or summaries from discarded edits.
         if getattr(report, "input_files", None):

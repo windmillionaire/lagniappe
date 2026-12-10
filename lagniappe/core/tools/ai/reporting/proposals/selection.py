@@ -14,29 +14,14 @@ from .references import _referenced_action_ids
 from .validation import validate_proposal
 
 
-def skip_proposal_actions(proposal: object, index: int) -> list[int]:
-    """Mark one proposal action and all dependent actions as skipped."""
-    proposal = validate_proposal(proposal, preserve_document_markdown=True)
-    actions = proposal.get("actions") or []
-    if index < 0 or index >= len(actions):
-        raise exceptions.ValidationError("Action not found.")
-
-    skipped_indexes = _dependent_action_indexes(actions, index)
-    for action_index in skipped_indexes:
-        actions[action_index]["skip"] = True
-
-    return sorted(action_index + 1 for action_index in skipped_indexes)
-
-
 def toggle_proposal_action_skip(proposal: object, index: int) -> dict[str, list[int]]:
     """Toggle skipped state for an action and its dependent actions."""
-    proposal = validate_proposal(proposal, preserve_document_markdown=True)
-    actions = proposal.get("actions") or []
-    if index < 0 or index >= len(actions):
-        raise exceptions.ValidationError("Action not found.")
-
-    changed_indexes = _dependent_action_indexes(actions, index)
-    return _set_proposal_action_skip(actions, index, changed_indexes)
+    return toggle_proposal_action_indexes(
+        proposal,
+        index,
+        [index],
+        include_dependencies=True,
+    )
 
 
 def toggle_proposal_action_indexes(

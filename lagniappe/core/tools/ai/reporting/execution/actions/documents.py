@@ -18,9 +18,6 @@ if TYPE_CHECKING:
 
 from datetime import datetime, UTC
 from html import escape
-from io import BytesIO
-
-from werkzeug.datastructures import FileStorage
 
 from lagniappe.core import exceptions
 from lagniappe.core.definitions import MutationIntent
@@ -44,7 +41,7 @@ from lagniappe.core.tools.document_updates import (
 )
 
 from ...document_images import extract_document_markdown_image_refs
-from ...page_images import read_and_verify_page_image_file
+from ...page_images import verified_image_upload
 from .common import _data, _first_data_reference
 from .references import _resolve_entity, _load_result_entity
 from .results import _entity_result
@@ -106,7 +103,7 @@ def render_action_document_html(
             raise exceptions.ValidationError(
                 "Inserting inline document images requires a signed-in non-public user."
             )
-        from .files import _PAGE_IMAGE_EXTENSIONS, _resolve_page_image_source_file
+        from .files import _resolve_page_image_source_file
 
         staged_by_file_id: dict[str, str] = {}
         for entry in file_entries:
@@ -116,14 +113,8 @@ def render_action_document_html(
             file_id = getattr(source_file, "urlsafe_key", None) or str(id(source_file))
             asset_url = staged_by_file_id.get(file_id)
             if asset_url is None:
-                raw_bytes, media_type = read_and_verify_page_image_file(
+                upload = verified_image_upload(
                     source_file, label_kind="Document image"
-                )
-                extension = _PAGE_IMAGE_EXTENSIONS.get(media_type, "jpg")
-                upload = FileStorage(
-                    stream=BytesIO(raw_bytes),
-                    filename=f"image.{extension}",
-                    content_type=media_type,
                 )
                 new_asset = page.properties.document.add_image_asset(
                     upload, visibility="private", isolated=True

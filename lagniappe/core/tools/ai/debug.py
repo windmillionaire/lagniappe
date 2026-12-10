@@ -33,7 +33,7 @@ def ai_debug(event: str, **fields: object) -> None:
     if not enabled():
         return
 
-    payload = _compact(fields)
+    payload = compact_value(fields)
     if payload:
         debug_log(
             f"AI_DEBUG {event} "
@@ -43,13 +43,22 @@ def ai_debug(event: str, **fields: object) -> None:
         debug_log(f"AI_DEBUG {event}")
 
 
-def _compact(value, depth=0):
-    if depth >= MAX_DEPTH:
+def compact_value(
+    value,
+    *,
+    depth: int = 0,
+    max_depth: int = MAX_DEPTH,
+    max_string: int = MAX_STRING,
+    max_items: int = MAX_ITEMS,
+    mark_truncated_dict: bool = True,
+    include_sets: bool = True,
+):
+    if depth >= max_depth:
         return f"<{type(value).__name__}>"
 
     if isinstance(value, str):
-        if len(value) > MAX_STRING:
-            return f"{value[:MAX_STRING]}...<truncated {len(value)} chars>"
+        if len(value) > max_string:
+            return f"{value[:max_string]}...<truncated {len(value)} chars>"
         return value
 
     if isinstance(value, (int, float, bool)) or value is None:
@@ -58,18 +67,38 @@ def _compact(value, depth=0):
     if isinstance(value, dict):
         items = list(value.items())
         compacted = {
-            str(key): _compact(child, depth + 1)
-            for key, child in items[:MAX_ITEMS]
+            str(key): compact_value(
+                child,
+                depth=depth + 1,
+                max_depth=max_depth,
+                max_string=max_string,
+                max_items=max_items,
+                mark_truncated_dict=mark_truncated_dict,
+                include_sets=include_sets,
+            )
+            for key, child in items[:max_items]
         }
-        if len(items) > MAX_ITEMS:
-            compacted["..."] = f"<{len(items) - MAX_ITEMS} more>"
+        if mark_truncated_dict and len(items) > max_items:
+            compacted["..."] = f"<{len(items) - max_items} more>"
         return compacted
 
-    if isinstance(value, (list, tuple, set)):
+    sequence_types = (list, tuple, set) if include_sets else (list, tuple)
+    if isinstance(value, sequence_types):
         items = list(value)
-        compacted = [_compact(child, depth + 1) for child in items[:MAX_ITEMS]]
-        if len(items) > MAX_ITEMS:
-            compacted.append(f"...<{len(items) - MAX_ITEMS} more>")
+        compacted = [
+            compact_value(
+                child,
+                depth=depth + 1,
+                max_depth=max_depth,
+                max_string=max_string,
+                max_items=max_items,
+                mark_truncated_dict=mark_truncated_dict,
+                include_sets=include_sets,
+            )
+            for child in items[:max_items]
+        ]
+        if len(items) > max_items:
+            compacted.append(f"...<{len(items) - max_items} more>")
         return compacted
 
     return str(value)

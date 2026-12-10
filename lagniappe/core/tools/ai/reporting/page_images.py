@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 from typing import TYPE_CHECKING
+
+from werkzeug.datastructures import FileStorage
 
 if TYPE_CHECKING:
     from lagniappe.core.entities import types as models
@@ -26,11 +29,14 @@ from lagniappe.core.tools.files.utility import verify_raster_image
 
 PAGE_IMAGE_ACTION_TYPES = frozenset({"set_page_image", "remove_page_image"})
 _PAGE_IMAGE_VERIFY_WORKERS = 6
+_PAGE_IMAGE_EXTENSIONS = {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/gif": "gif",
+    "image/webp": "webp",
+}
 PAGE_IMAGE_REPLACE_PAUSE_REASON = (
     "Paused for browser review because this plan replaces an existing page image."
-)
-PAGE_IMAGE_REMOVE_PAUSE_REASON = (
-    "Paused for browser review because this plan removes a page image."
 )
 
 
@@ -69,6 +75,59 @@ def read_and_verify_page_image_file(
             f"{label_kind} must be a valid JPEG, PNG, GIF, or WebP image."
         )
     return data, media_type
+
+
+def verified_image_upload(
+    source_file: models.File,
+    *,
+    label_kind: str | None = None,
+) -> FileStorage:
+    """Verify a raster image File and wrap its bytes in a FileStorage upload."""
+    if label_kind is None:
+        raw_bytes, media_type = read_and_verify_page_image_file(source_file)
+    else:
+        raw_bytes, media_type = read_and_verify_page_image_file(
+            source_file, label_kind=label_kind
+        )
+    extension = _PAGE_IMAGE_EXTENSIONS.get(media_type, "jpg")
+    return FileStorage(
+        stream=BytesIO(raw_bytes),
+        filename=f"image.{extension}",
+        content_type=media_type,
+    )
+
+
+def verify_page_image_files(
+    unique_sources: Mapping[str, models.File],
+    *,
+    label_kind: str | None = None,
+) -> dict[str, str]:
+    """Read and verify unique raster image sources, parallelizing multi-file batches."""
+    if not unique_sources:
+        return {}
+
+    def _verify(source: models.File) -> tuple[bytes, str]:
+        if label_kind is None:
+            return read_and_verify_page_image_file(source)
+        return read_and_verify_page_image_file(source, label_kind=label_kind)
+
+    verified_media_types: dict[str, str] = {}
+    if len(unique_sources) == 1:
+        source_id, source = next(iter(unique_sources.items()))
+        _, media_type = _verify(source)
+        verified_media_types[source_id] = media_type
+        return verified_media_types
+
+    workers = min(_PAGE_IMAGE_VERIFY_WORKERS, len(unique_sources))
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        futures = [
+            (source_id, executor.submit(_verify, source))
+            for source_id, source in unique_sources.items()
+        ]
+        for source_id, future in futures:
+            _, media_type = future.result()
+            verified_media_types[source_id] = media_type
+    return verified_media_types
 
 
 def is_report_input_file(file: Entity, report: models.AIReport | None) -> bool:
@@ -208,21 +267,7 @@ def prepare_page_image_actions(
             }
 
     if pending_verifications:
-        verified_media_types: dict[str, str] = {}
-        if len(unique_sources) == 1:
-            source_id, source = next(iter(unique_sources.items()))
-            _, media_type = read_and_verify_page_image_file(source)
-            verified_media_types[source_id] = media_type
-        else:
-            workers = min(_PAGE_IMAGE_VERIFY_WORKERS, len(unique_sources))
-            with ThreadPoolExecutor(max_workers=workers) as executor:
-                futures = [
-                    (source_id, executor.submit(read_and_verify_page_image_file, source))
-                    for source_id, source in unique_sources.items()
-                ]
-                for source_id, future in futures:
-                    _, media_type = future.result()
-                    verified_media_types[source_id] = media_type
+        verified_media_types = verify_page_image_files(unique_sources)
         for action, replaces_existing, source_id, _source in pending_verifications:
             action["_page_image"] = {
                 "replaces_existing": replaces_existing,
@@ -232,36 +277,56 @@ def prepare_page_image_actions(
     return proposal
 
 
-def live_page_image_replacement_reason(
+def _live_action_pause_reason[T: Entity](
     proposal: Mapping[str, object] | None,
+    *,
+    action_type: str,
+    ref_field: str,
+    entity_cls: type[T],
+    predicate: Callable[[T], object],
+    reason: str,
+    ignore_action_refs: bool = False,
 ) -> str | None:
-    """Recheck live Page.image state at execution request time before auto-running."""
     if not isinstance(proposal, Mapping):
         return None
     actions = proposal.get("actions")
     if not isinstance(actions, list):
         return None
-    page_ids: list[str] = []
+    entity_ids: list[str] = []
     for action in actions:
         if not isinstance(action, Mapping) or action.get("skip") is True:
             continue
-        if action.get("type") != "set_page_image":
+        if action.get("type") != action_type:
             continue
         data = action.get("data")
         if not isinstance(data, Mapping):
             continue
-        page_ref = data.get("page")
-        if (
-            isinstance(page_ref, str)
-            and page_ref.strip()
-            and not page_ref.strip().startswith(("$", "action:"))
-        ):
-            page_ids.append(page_ref.strip())
-    if not page_ids:
+        ref = data.get(ref_field)
+        if isinstance(ref, str):
+            cleaned = ref.strip()
+            if cleaned and not (
+                ignore_action_refs and cleaned.startswith(("$", "action:"))
+            ):
+                entity_ids.append(cleaned)
+    if not entity_ids:
         return None
-    unique_ids = list(dict.fromkeys(page_ids))
-    pages = Entities.fetch(*unique_ids, request=Fetch.direct())
-    for entity in pages:
-        if isinstance(entity, Entities.PAGE) and entity.get_asset("image"):
-            return PAGE_IMAGE_REPLACE_PAUSE_REASON
+    loaded = Entities.fetch(*dict.fromkeys(entity_ids), request=Fetch.direct())
+    for entity in loaded:
+        if isinstance(entity, entity_cls) and predicate(entity):
+            return reason
     return None
+
+
+def live_page_image_replacement_reason(
+    proposal: Mapping[str, object] | None,
+) -> str | None:
+    """Recheck live Page.image state at execution request time before auto-running."""
+    return _live_action_pause_reason(
+        proposal,
+        action_type="set_page_image",
+        ref_field="page",
+        entity_cls=Entities.PAGE,
+        predicate=lambda entity: bool(entity.get_asset("image")),
+        reason=PAGE_IMAGE_REPLACE_PAUSE_REASON,
+        ignore_action_refs=True,
+    )

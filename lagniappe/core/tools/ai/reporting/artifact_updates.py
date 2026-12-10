@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 from lagniappe.core import exceptions
-from lagniappe.core.definitions import Action, Fetch, FetchReason
+from lagniappe.core.definitions import Action
 from lagniappe.core.entities import Entities
 from lagniappe.core.tools.files.artifacts import (
     apply_artifact_edits,
@@ -16,25 +16,12 @@ from lagniappe.core.tools.files.artifacts import (
     read_artifact_html,
 )
 
+from .page_images import _live_action_pause_reason, _resolve_entity
+
 if TYPE_CHECKING:
     from lagniappe.core.entities import types as models
     from lagniappe.core.entities.entity import Entity
     from lagniappe.core.tools.ai.reporting.contracts.actions import ReportProposal
-
-
-def _resolve_file(
-    reference: str,
-    *,
-    loaded_by_id: Mapping[str, Entity] | None = None,
-) -> Entity | None:
-    if loaded_by_id and reference in loaded_by_id:
-        return loaded_by_id[reference]
-    return Entities.fetch_one(
-        reference,
-        request=Fetch.nested(
-            because=FetchReason.PERMISSION_REQUIREMENTS_MATERIALIZATION
-        ),
-    )
 
 
 def prepare_artifact_update_actions(
@@ -50,9 +37,11 @@ def prepare_artifact_update_actions(
 
     targets_seen: set[str] = set()
     for action in actions:
-        if not isinstance(action, dict) or action.get("skip") is True:
+        if not isinstance(action, dict):
             continue
-        if action.get("type") != "update_artifact":
+        # Never trust client-supplied or stale review annotations.
+        action.pop("_artifact_update", None)
+        if action.get("skip") is True or action.get("type") != "update_artifact":
             continue
         data = action.get("data")
         if not isinstance(data, dict):
@@ -64,7 +53,7 @@ def prepare_artifact_update_actions(
                 "Updating an artifact requires an exact existing File reference."
             )
         file_ref = file_ref.strip()
-        target = _resolve_file(file_ref, loaded_by_id=loaded_by_id)
+        target = _resolve_entity(file_ref, loaded_by_id=loaded_by_id, report=None)
         if not isinstance(target, Entities.FILE) or not target.is_artifact:
             raise exceptions.ValidationError(
                 "Updating an artifact requires an existing interactive HTML artifact File."
@@ -117,36 +106,14 @@ def live_public_artifact_update_reason(
     proposal: Mapping[str, object] | None,
 ) -> str | None:
     """Recheck live File.is_public state at execution request time before auto-running."""
-    if not isinstance(proposal, Mapping):
-        return None
-    actions = proposal.get("actions")
-    if not isinstance(actions, list):
-        return None
-
-    file_ids: list[str] = []
-    for action in actions:
-        if not isinstance(action, Mapping) or action.get("skip") is True:
-            continue
-        if action.get("type") != "update_artifact":
-            continue
-        data = action.get("data")
-        if not isinstance(data, Mapping):
-            continue
-        file_ref = data.get("file")
-        if isinstance(file_ref, str) and file_ref.strip():
-            file_ids.append(file_ref.strip())
-
-    if not file_ids:
-        return None
-
-    loaded = Entities.fetch(
-        *dict.fromkeys(file_ids),
-        request=Fetch.direct(),
+    return _live_action_pause_reason(
+        proposal,
+        action_type="update_artifact",
+        ref_field="file",
+        entity_cls=Entities.FILE,
+        predicate=lambda entity: bool(entity.is_public),
+        reason=(
+            "Paused for browser review because this plan updates a published "
+            "public HTML artifact."
+        ),
     )
-    for entity in loaded:
-        if isinstance(entity, Entities.FILE) and bool(entity.is_public):
-            return (
-                "Paused for browser review because this plan updates a published "
-                "public HTML artifact."
-            )
-    return None

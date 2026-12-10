@@ -576,38 +576,6 @@ def test_validate_proposal_requires_external_file_summaries(monkeypatch):
 
 
 @pytest.mark.unit
-def test_skip_proposal_actions_marks_dependencies():
-    proposal = {
-        "summary": "Create then attach.",
-        "confidence": 0.9,
-        "actions": [
-            {"id": "category", "type": "create_category", "data": {}},
-            {
-                "id": "page",
-                "type": "create_page",
-                "data": {"name": "Scanned Page", "category_action": "category"},
-            },
-            {
-                "id": "attachment",
-                "type": "attach_file",
-                "data": {"entity_action": "page", "file": "scan.pdf"},
-            },
-            {"id": "other", "type": "needs_review", "data": {}},
-        ],
-    }
-
-    skipped = selection.skip_proposal_actions(proposal, 0)
-
-    assert skipped == [1, 2, 3]
-    assert [action.get("skip") for action in proposal["actions"]] == [
-        True,
-        True,
-        True,
-        None,
-    ]
-
-
-@pytest.mark.unit
 def test_toggle_proposal_action_skip_restores_dependencies():
     proposal = {
         "summary": "Create then attach.",
@@ -1235,3 +1203,69 @@ def test_validate_existing_reference_kinds_enforces_move_task_move_file_and_upda
             "data": {"entity": "hash:user00000001", "changes": {"name": "Renamed"}},
         }
     )
+
+
+@pytest.mark.unit
+def test_display_reference_resolver_skips_opaque_content_fields_and_string_depends_on():
+    from lagniappe.core.tools.ai.reporting.display import proposal_display_actions
+    from lagniappe.core.tools.ai.reporting.display.references import (
+        ProposalReferenceResolver,
+    )
+    from testing.utility.ai_report_fakes import _test_user
+    from testing.utility.test_entities import TestEntities
+
+    user = _test_user("display-opaque")
+    proposal_payload = {
+        "summary": "Keep unrelated action visible.",
+        "confidence": 0.95,
+        "actions": [
+            {
+                "id": "a1",
+                "type": "create_project",
+                "data": {"name": "Independent Project"},
+            },
+            {
+                "id": "u1",
+                "type": "update_artifact",
+                "data": {
+                    "file": "artifact-key",
+                    "name": "$a1",
+                    "artifact_html": "<p>$a1</p>",
+                    "edits": [
+                        {"old_text": "$a1", "new_text": "$a1_new"},
+                    ],
+                },
+            },
+            {
+                "id": "t1",
+                "type": "create_task",
+                "data": {
+                    "name": "$a1",
+                    "description": "$a1",
+                    "page": "page-key",
+                    "submission": {"field_action": "$a1", "note": "action:a1"},
+                },
+            },
+        ],
+    }
+    report = TestEntities.get(
+        "REPORT",
+        {
+            "name": "Opaque reference display test",
+            "hash": "opaqueref001",
+            "parent": user,
+            "user": user,
+            "proposal": proposal_payload,
+        },
+    )
+    resolver = ProposalReferenceResolver(report.properties.proposal)
+
+    assert resolver.referenced_action_ids(proposal_payload["actions"][1]) == set()
+    assert resolver.referenced_action_ids(proposal_payload["actions"][2]) == set()
+    assert resolver.referenced_action_ids(
+        {"id": "d1", "type": "needs_review", "depends_on": "a2", "data": {}}
+    ) == {"a2"}
+
+    cards = proposal_display_actions(report.properties.proposal)
+    card_ids = {card.get("id") for card in cards}
+    assert "a1" in card_ids

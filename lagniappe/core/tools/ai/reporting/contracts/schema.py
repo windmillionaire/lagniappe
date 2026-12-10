@@ -8,7 +8,7 @@ from lagniappe.core.tools.files.constants import MAX_ARTIFACT_BYTES, MAX_ARTIFAC
 
 from ...autofill import submission_response_schema
 from ..schedules import task_schedule_response_schema
-from .actions import ACTION_ORDER, REPORT_ACTION_DATA_CONTRACTS
+from .actions import ACTION_ORDER, DELETE_TARGETS, REPORT_ACTION_DATA_CONTRACTS, UPDATE_TARGETS
 
 
 # Both transports return an object with property schemas. The external transport
@@ -371,7 +371,7 @@ def _report_action_data_response_schema(action_type, include_submission_fields, 
     omitted = (
         set()
         if include_submission_fields
-        else {"submission", "submission_empty_reason", "updates"}
+        else {"submission", "submission_empty_reason"}
     )
     fields = [field for field in contract["fields"] if field not in omitted]
     required = [field for field in contract.get("required", ()) if field in fields]
@@ -383,9 +383,9 @@ def _report_action_data_response_schema(action_type, include_submission_fields, 
     }
     if required:
         schema["required"] = required
-    if action_type in {"update_task", "update_model_task", "update_project", "update_category", "update_page", "update_file"}:
+    if action_type in UPDATE_TARGETS:
         from lagniappe.core.tools.entity_patches import PATCH_FIELDS
-        kind = {"update_task": "task", "update_model_task": "model", "update_project": "project", "update_category": "category", "update_page": "page", "update_file": "file"}[action_type]
+        kind = UPDATE_TARGETS[action_type]
         fields: dict[str, dict[str, object]] = {}
         for field in sorted(PATCH_FIELDS[kind]):
             if field in {"categories", "model_tasks"}:
@@ -397,7 +397,7 @@ def _report_action_data_response_schema(action_type, include_submission_fields, 
                 fields[field] = field_schema
         schema["properties"]["changes"] = {"type": "object", "properties": fields, "minProperties": 1, "additionalProperties": False}
         schema["properties"]["entity"] = {**schema["properties"]["entity"], "description": "Exact existing entity reference or $id of an earlier action. Omitted changes preserve values; null explicitly clears a supported field."}
-    elif action_type in {"delete_page", "delete_task", "delete_category", "delete_project", "delete_model_task", "delete_file"}:
+    elif action_type in DELETE_TARGETS:
         schema["properties"]["entity"] = {**schema["properties"]["entity"], "description": "Exact hash reference of the existing record to delete."}
 
 
@@ -462,6 +462,7 @@ def _proposal_envelope_schema(
     if include_property_ordering:
         schema["propertyOrdering"] = [
             "summary",
+            "answer_markdown",
             *(["answer_html"] if allow_answer_html else ()),
             "confidence", "issues", "actions",
         ]

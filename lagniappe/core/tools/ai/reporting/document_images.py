@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from concurrent.futures import ThreadPoolExecutor
 import re
 from typing import TYPE_CHECKING
 
@@ -22,17 +21,14 @@ from ..page_document import (
     DOC_IMAGE_TOKEN_PATTERN,
     owned_document_images,
 )
+from .contracts.actions import DOCUMENT_ACTION_TYPES as DOCUMENT_ACTION_TYPES
 from .page_images import (
     _resolve_entity,
     is_report_input_file,
-    read_and_verify_page_image_file,
+    verify_page_image_files,
 )
 from .proposals.references import _data_action_reference, _first_data_reference
 
-DOCUMENT_ACTION_TYPES = frozenset(
-    {"create_page", "append_page_document", "replace_page_document"}
-)
-_DOCUMENT_IMAGE_VERIFY_WORKERS = 6
 _DOCUMENT_IMAGE_FILE_TARGET_PATTERN = re.compile(
     r"^(?:hash:[0-9a-z]{12}|[A-Za-z0-9_-]{1,512})$"
 )
@@ -235,21 +231,6 @@ def prepare_document_image_actions(
             unique_sources.setdefault(source_id, source)
 
     if unique_sources:
-        if len(unique_sources) == 1:
-            source = next(iter(unique_sources.values()))
-            read_and_verify_page_image_file(source, label_kind="Document image")
-        else:
-            workers = min(_DOCUMENT_IMAGE_VERIFY_WORKERS, len(unique_sources))
-            with ThreadPoolExecutor(max_workers=workers) as executor:
-                futures = [
-                    executor.submit(
-                        read_and_verify_page_image_file,
-                        source,
-                        label_kind="Document image",
-                    )
-                    for source in unique_sources.values()
-                ]
-                for future in futures:
-                    future.result()
+        verify_page_image_files(unique_sources, label_kind="Document image")
 
     return proposal

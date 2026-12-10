@@ -139,7 +139,6 @@ def file_action_displays() -> tuple[ProposalActionDisplay, ...]:
             "update_artifact",
             "Update Interactive Artifact",
             update_artifact_details,
-            prefer_file_label=True,
         ),
         ProposalActionDisplay("set_page_image", "Set Page Image", set_page_image_details),
         ProposalActionDisplay("remove_page_image", "Remove Page Image", remove_page_image_details),

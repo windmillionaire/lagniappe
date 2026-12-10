@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable
     from lagniappe.core.entities import types as models
     from lagniappe.core.entities.entity import Entity
     from lagniappe.core.properties.ai_report_proposal import Proposal
@@ -16,9 +16,12 @@ if TYPE_CHECKING:
 import re
 from lagniappe.core.entities import Entities
 from ...page_document import DOC_IMAGE_PREFIX, owned_document_images
-from ..document_images import (
-    DOCUMENT_ACTION_TYPES,
-    extract_document_markdown_image_refs,
+from ..contracts.actions import DOCUMENT_ACTION_TYPES
+from ..document_images import extract_document_markdown_image_refs
+from ..proposals.references import (
+    _data_action_references,
+    _referenced_action_ids,
+    _strip_action_reference,
 )
 
 
@@ -97,34 +100,16 @@ class ProposalReferenceResolver:
         return None
 
     def referenced_action_ids(self, action: ReportAction) -> set[str]:
-        references = set()
-        for action_id in action.get("depends_on") or []:
-            references.add(self.strip_action_reference(action_id))
-        references.update(self.referenced_action_ids_from_value(action.get("data")))
-        return {reference for reference in references if reference}
+        return {reference for reference in _referenced_action_ids(action) if reference}
 
     def referenced_action_ids_from_value(
         self, value: object, key: str | None = None
     ) -> set[str]:
-        references = set()
-        if isinstance(value, dict):
-            if value.get("action"):
-                references.add(self.strip_action_reference(value["action"]))
-            for child_key, child_value in value.items():
-                references.update(
-                    self.referenced_action_ids_from_value(
-                        child_value,
-                        child_key,
-                    )
-                )
-        elif isinstance(value, list):
-            for child in value:
-                references.update(self.referenced_action_ids_from_value(child))
-        elif isinstance(value, str):
-            action_id = self.action_reference(value, key)
-            if action_id:
-                references.add(action_id)
-        return references
+        return {
+            reference
+            for reference in _data_action_references(value, key)
+            if reference
+        }
 
     def action_reference(self, value: object, key: str | None = None) -> str | None:
         if isinstance(value, dict):
@@ -140,11 +125,7 @@ class ProposalReferenceResolver:
     def strip_action_reference(self, value: str) -> str:
         if not isinstance(value, str):
             return value
-        if value.startswith("$"):
-            return value[1:]
-        if value.startswith("action:"):
-            return value.split(":", 1)[1]
-        return value
+        return _strip_action_reference(value)
 
     def action_labels(self, actions: Iterable[ReportAction]) -> dict[str, str]:
         labels = {}
@@ -276,50 +257,6 @@ class ProposalReferenceResolver:
                 return value
         return self.action_id_label(action) or fallback
 
-    def resolve_detail(
-        self,
-        value: object,
-        action_labels: Mapping[str, str],
-        file_labels: Mapping[object, str],
-        label: str | None = None,
-    ) -> object:
-        if isinstance(value, dict):
-            if "_proposal_display_value" in value:
-                return value["_proposal_display_value"]
-            if value.get("name"):
-                return value["name"]
-            value = (
-                value.get("action")
-                or value.get("file")
-                or value.get("id")
-                or value.get("key")
-            )
-        if not value:
-            return None
-        if isinstance(value, str) and value.startswith("$"):
-            value = value[1:]
-        elif isinstance(value, str) and value.startswith("action:") or isinstance(value, str) and value.startswith("file:"):
-            value = value.split(":", 1)[1]
-        resolved = (action_labels.get(value) if isinstance(value, str) else None) or file_labels.get(value)
-        if resolved:
-            return resolved
-        if label in {
-            "Category",
-            "Entity",
-            "File",
-            "Form",
-            "From Page",
-            "From Task",
-            "Model Task",
-            "Page",
-            "Project",
-            "Task",
-            "To Page",
-            "To Task",
-        }:
-            return self.entity_label(value) or value
-        return None
-
     def entity_label(self, value: object) -> str | None:
         details = self.entity_details(value)
         if details:
@@ -339,7 +276,6 @@ class ProposalReferenceResolver:
 
     def _load_proposal_entity_details(self):
         from .....definitions import Fetch
-        from .....entities import Entities
 
         actions = self.value.get("actions") if isinstance(self.value, dict) else []
         references = []

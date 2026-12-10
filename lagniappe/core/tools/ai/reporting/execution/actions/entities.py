@@ -50,10 +50,7 @@ def _create_category(action, _report, user, created, context=None):
     )
     data = _data(action)
     form = _resolve_entity(
-        data.get("form")
-        or data.get("form_id")
-        or data.get("form_ref")
-        or data.get("form_action"),
+        _first_data_reference(data, "form"),
         created,
         expected=Entities.FORM,
         optional=True,
@@ -88,10 +85,7 @@ def _create_project(action, _report, user, _created, context=None):
 def _create_model_task(action, _report, user, created, context=None):
     data = _data(action)
     project = _resolve_entity(
-        data.get("project")
-        or data.get("project_id")
-        or data.get("project_ref")
-        or data.get("project_action"),
+        _first_data_reference(data, "project"),
         created,
         expected=Entities.PROJECT,
     )
@@ -100,10 +94,7 @@ def _create_model_task(action, _report, user, created, context=None):
         "You do not have permission to edit this project.",
     )
     form = _resolve_entity(
-        data.get("form")
-        or data.get("form_id")
-        or data.get("form_ref")
-        or data.get("form_action"),
+        _first_data_reference(data, "form"),
         created,
         expected=Entities.FORM,
         optional=True,
@@ -122,13 +113,7 @@ def _create_model_task(action, _report, user, created, context=None):
 def _create_page(action, _report, user, created, context=None):
     data = _data(action)
     category = _resolve_entity(
-        data.get("category")
-        or data.get("category_id")
-        or data.get("category_ref")
-        or data.get("category_action")
-        or data.get("model")
-        or data.get("model_id")
-        or data.get("model_action"),
+        _first_data_reference(data, "category", "model"),
         created,
         expected=Entities.CATEGORY,
         optional=True,
@@ -140,10 +125,7 @@ def _create_page(action, _report, user, created, context=None):
         "You do not have permission to create pages in this category.",
     )
     form = _resolve_entity(
-        data.get("form")
-        or data.get("form_id")
-        or data.get("form_ref")
-        or data.get("form_action"),
+        _first_data_reference(data, "form"),
         created,
         expected=Entities.FORM,
         optional=True,
@@ -198,10 +180,7 @@ def _create_page(action, _report, user, created, context=None):
 def _move_task(action, _report, user, created):
     data = _data(action)
     task = _resolve_entity(
-        data.get("task")
-        or data.get("task_id")
-        or data.get("task_ref")
-        or data.get("task_action"),
+        _first_data_reference(data, "task"),
         created,
         expected=Entities.TASK,
     )
@@ -249,10 +228,7 @@ def _move_task(action, _report, user, created):
 def _suggest_page_deletion(action, _report, user, created):
     data = _data(action)
     page = _resolve_entity(
-        data.get("page")
-        or data.get("page_id")
-        or data.get("page_ref")
-        or data.get("page_action"),
+        _first_data_reference(data, "page"),
         created,
         expected=Entities.PAGE,
     )

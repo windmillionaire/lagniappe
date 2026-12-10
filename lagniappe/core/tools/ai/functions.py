@@ -53,7 +53,7 @@ from .function_definitions import (
     my_tasks,
     workspace_filter,
 )
-from .debug import ai_debug, debug_log
+from .debug import ai_debug, compact_value, debug_log
 from .references import normalize_hash_references
 from .function_definitions.output_schemas import OUTPUT_SCHEMAS, RESULT_PATHS
 
@@ -244,30 +244,15 @@ def execute_registered_tool(name: str, args: object, user: User, *, external: bo
 
 def _trace_value(value, depth=0):
     """Return a compact, JSON-safe value for AI tool diagnostics."""
-    if depth >= TRACE_DEPTH_LIMIT:
-        return f"<{type(value).__name__}>"
-
-    if isinstance(value, str):
-        if len(value) > TRACE_STRING_LIMIT:
-            return f"{value[:TRACE_STRING_LIMIT]}...<truncated {len(value)} chars>"
-        return value
-
-    if isinstance(value, (int, float, bool)) or value is None:
-        return value
-
-    if isinstance(value, dict):
-        return {
-            str(k): _trace_value(v, depth + 1)
-            for k, v in list(value.items())[:TRACE_LIST_LIMIT]
-        }
-
-    if isinstance(value, (list, tuple)):
-        items = [_trace_value(item, depth + 1) for item in value[:TRACE_LIST_LIMIT]]
-        if len(value) > TRACE_LIST_LIMIT:
-            items.append(f"...<{len(value) - TRACE_LIST_LIMIT} more>")
-        return items
-
-    return str(value)
+    return compact_value(
+        value,
+        depth=depth,
+        max_depth=TRACE_DEPTH_LIMIT,
+        max_string=TRACE_STRING_LIMIT,
+        max_items=TRACE_LIST_LIMIT,
+        mark_truncated_dict=False,
+        include_sets=False,
+    )
 
 
 def _result_summary(result):

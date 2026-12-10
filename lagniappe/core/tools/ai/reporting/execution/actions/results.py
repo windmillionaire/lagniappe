@@ -51,51 +51,38 @@ def _submission_result(entity, empty_reason=None):
 
 
 def _capture_missing_task_submission(action, data, report, page, project, model, form):
-    ai_debug(
-        "report_runner.create_task.missing_submission",
-        report=_diagnostic_entity(report),
-        action={
-            "id": action.get("id"),
-            "type": action.get("type"),
-            "display_label": action.get("display_label"),
-            "data_keys": sorted((data or {}).keys()),
-            "completed_on": (
-                data.get("completed_on")
-                or data.get("completed-on")
-                or data.get("completed")
-            ),
-        },
-        page=_diagnostic_entity(page),
-        project=_diagnostic_entity(project),
-        model=_diagnostic_entity(model),
-        form=_diagnostic_entity(form),
-        form_schema=_diagnostic_schema(form),
-        files=_diagnostic_file_refs(data),
-    )
+    action_info = {
+        "id": action.get("id"),
+        "type": action.get("type"),
+        "display_label": action.get("display_label"),
+        "data_keys": sorted((data or {}).keys()),
+        "completed_on": (
+            data.get("completed_on")
+            or data.get("completed-on")
+            or data.get("completed")
+        ),
+    }
+    diagnostics = {
+        "report": _diagnostic_entity(report),
+        "action": action_info,
+        "page": _diagnostic_entity(page),
+        "project": _diagnostic_entity(project),
+        "model": _diagnostic_entity(model),
+        "form": _diagnostic_entity(form),
+        "form_schema": _diagnostic_schema(form),
+        "files": _diagnostic_file_refs(data),
+    }
+    ai_debug("report_runner.create_task.missing_submission", **diagnostics)
     exceptions.capture(
         "AI report create_task used a task form but omitted submission data.",
         context={
             "ai_report_runner": {
                 "operation": "create_task_missing_submission",
-                "report": _diagnostic_entity(report),
+                **diagnostics,
                 "action": {
-                    "id": action.get("id"),
-                    "type": action.get("type"),
-                    "display_label": action.get("display_label"),
-                    "data_keys": sorted((data or {}).keys()),
-                    "completed_on": (
-                        data.get("completed_on")
-                        or data.get("completed-on")
-                        or data.get("completed")
-                    ),
+                    **action_info,
                     "submission_key_present": "submission" in data,
                 },
-                "page": _diagnostic_entity(page),
-                "project": _diagnostic_entity(project),
-                "model": _diagnostic_entity(model),
-                "form": _diagnostic_entity(form),
-                "form_schema": _diagnostic_schema(form),
-                "files": _diagnostic_file_refs(data),
             }
         },
         level="warning",
@@ -155,10 +142,6 @@ def _attachment_target_result(action, to_save):
     if len(to_save) < 2:
         return None
     return _entity_result(to_save[1])
-
-
-def _action_attachment_results(action, to_save):
-    return []
 
 
 def _entity_result(entity, parent=None):

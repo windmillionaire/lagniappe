@@ -6,7 +6,7 @@ from lagniappe.core.entities import Entities
 from lagniappe.core.definitions import Action
 from lagniappe.core.tools.database import get as database_get
 
-from ...contracts.actions import DELETE_TARGETS
+from ...contracts.actions import DELETE_TARGETS, UPDATE_TARGETS
 from .common import TASK_FORM_TYPE_ERROR
 from .results import (
     _entity_result,
@@ -98,7 +98,7 @@ def _inspect_action_applied(action, report, user, record):
     if entity is not None and not _recovery_entity_allowed(entity, user):
         return ACTION_DRIFTED
 
-    if action_type in {"update_task", "update_page", "update_project", "update_category", "update_model_task", "update_file"}:
+    if action_type in UPDATE_TARGETS:
         from lagniappe.core.tools.entity_patches import _projection
         if entity is not None and _projection(entity) == expected.get("entity_update_after"):
             return ACTION_APPLIED
@@ -185,8 +185,6 @@ def _record_required_file_placement_error(action_record, error):
 def _recoverable_action_error_note(action_record, message):
     if message == "Referenced report file was not found.":
         return "Skipped because a referenced report file was not found."
-    if action_record.get("type") == "attach_file" and message.startswith("Referenced entity not found:"):
-        return "Skipped because a referenced attachment target was not found."
     if action_record.get("type") == "create_task" and message == TASK_FORM_TYPE_ERROR:
         return (
             "Skipped because the action referenced a page form instead of a task form."

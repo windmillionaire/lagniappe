@@ -52,6 +52,15 @@ READ_ONLY_CONTEXT_TOOLS = (
     "get_category_details",
 )
 
+UPDATE_TARGETS = {
+    "update_task": "task",
+    "update_model_task": "model",
+    "update_project": "project",
+    "update_category": "category",
+    "update_page": "page",
+    "update_file": "file",
+}
+
 DELETE_TARGETS = {
     "delete_page": "page",
     "delete_task": "task",
@@ -61,9 +70,13 @@ DELETE_TARGETS = {
     "delete_file": "file",
 }
 
+DOCUMENT_ACTION_TYPES = frozenset(
+    {"create_page", "append_page_document", "replace_page_document"}
+)
+
 REPORT_ACTION_DATA_CONTRACTS = {
     **{name: {"fields": ("entity", "changes"), "required": ("entity", "changes")}
-       for name in ("update_task", "update_model_task", "update_project", "update_category", "update_page", "update_file")},
+       for name in UPDATE_TARGETS},
     **{name: {"fields": ("entity", "entity_name"), "required": ("entity",)}
        for name in DELETE_TARGETS},
     "create_form": {

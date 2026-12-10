@@ -31,7 +31,12 @@ from ...debug import ai_debug
 from ...form_content import static_form_markdown
 from ...page_document import DOC_IMAGE_PREFIX
 from ...references import normalize_hash_references, render_ai_markdown
-from ..contracts.actions import ALLOWED_ACTIONS
+from ..contracts.actions import (
+    ALLOWED_ACTIONS,
+    DELETE_TARGETS,
+    DOCUMENT_ACTION_TYPES,
+    UPDATE_TARGETS,
+)
 from ..schedules import validate_task_schedule
 from .references import (
     _data_action_reference,
@@ -43,10 +48,6 @@ from .references import (
     _strip_action_reference,
 )
 
-ENTITY_PAIR_ACTION_REFERENCES = {
-    "move_task": ("task", ("to_page", "page")),
-}
-
 
 def normalize_report_markdown[T](proposal: T, *, preserve_markdown: bool = False) -> T:
     """Render new model-facing Markdown fields into legacy executable HTML."""
@@ -56,7 +57,7 @@ def normalize_report_markdown[T](proposal: T, *, preserve_markdown: bool = False
     if not isinstance(actions, list):
         return proposal
     for action in actions:
-        if not isinstance(action, dict) or action.get("type") not in {"create_page", "append_page_document", "replace_page_document"}:
+        if not isinstance(action, dict) or action.get("type") not in DOCUMENT_ACTION_TYPES:
             continue
         data = action.get("data")
         if not isinstance(data, dict) or "document_markdown" not in data:
@@ -82,6 +83,7 @@ def validate_proposal(
     require_file_summaries: bool = False,
     validate_reference_kinds: bool = False,
     user: models.User | None = None,
+    report: models.AIReport | None = None,
     preserve_document_markdown: bool = False,
     resolved_reference_details: dict[str, CachedDetail] | None = None,
     prepare_schema_changes: bool = False,
@@ -215,7 +217,7 @@ def validate_proposal(
                 action_label,
                 resolved_reference_details,
             )
-        _clean_action_dependencies(proposal, action, seen_ids, action_label)
+        _clean_action_dependencies(action, seen_ids, action_label)
 
         for dependency in _data_action_references(action.get("data") or {}):
             if dependency not in seen_ids:
@@ -234,110 +236,69 @@ def validate_proposal(
         or normal_document_image_refs
         or require_file_summaries
     ):
-        attached_file_refs = {
-            action.get("data", {}).get("file")
-            for action in actions
-            if isinstance(action, dict)
-            and action.get("type") == "attach_file"
-            and action.get("skip") is not True
-            and isinstance(action.get("data"), dict)
-            and _proposal_string(action["data"].get("file"))
-            and _first_data_reference(action["data"], "entity")
-        }
+        attached_file_refs = _action_file_refs(actions, "attach_file", "entity")
         if normal_refs:
-            missing_file_refs = [
-                submitted_file_ref
-                for file_ref, submitted_file_ref in zip(
-                    normal_refs,
-                    submitted_required_file_refs,
-                    strict=True,
-                )
-                if file_ref not in attached_file_refs
-            ]
-            if missing_file_refs:
-                raise exceptions.AIException(
+            _check_file_refs(
+                normal_refs,
+                submitted_required_file_refs,
+                attached_file_refs,
+                require_present=True,
+                message=(
                     "The proposal must attach every upload classified as organize to a page "
                     "or task. Missing report_file_ref values: "
-                    f"{', '.join(str(file_ref) for file_ref in missing_file_refs)}"
-                )
+                ),
+            )
 
         if normal_page_image_refs:
-            page_image_action_file_refs = {
-                action.get("data", {}).get("file")
-                for action in actions
-                if isinstance(action, dict)
-                and action.get("type") == "set_page_image"
-                and action.get("skip") is not True
-                and isinstance(action.get("data"), dict)
-                and _proposal_string(action["data"].get("file"))
-                and _first_data_reference(action["data"], "page")
-            }
-            missing_page_image_refs = [
-                submitted_file_ref
-                for file_ref, submitted_file_ref in zip(
-                    normal_page_image_refs,
-                    submitted_page_image_file_refs,
-                    strict=True,
-                )
-                if file_ref not in page_image_action_file_refs
-            ]
-            if missing_page_image_refs:
-                raise exceptions.AIException(
+            page_image_action_file_refs = _action_file_refs(
+                actions, "set_page_image", "page"
+            )
+            _check_file_refs(
+                normal_page_image_refs,
+                submitted_page_image_file_refs,
+                page_image_action_file_refs,
+                require_present=True,
+                message=(
                     "The proposal must use every upload classified as page_image in a "
                     "set_page_image action. Missing report_file_ref values: "
-                    f"{', '.join(str(file_ref) for file_ref in missing_page_image_refs)}"
-                )
-            attached_page_image_refs = [
-                submitted_file_ref
-                for file_ref, submitted_file_ref in zip(
-                    normal_page_image_refs,
-                    submitted_page_image_file_refs,
-                    strict=True,
-                )
-                if file_ref in attached_file_refs
-            ]
-            if attached_page_image_refs:
-                raise exceptions.AIException(
+                ),
+            )
+            _check_file_refs(
+                normal_page_image_refs,
+                submitted_page_image_file_refs,
+                attached_file_refs,
+                require_present=False,
+                message=(
                     "Uploads classified as page_image cannot be targeted by attach_file; "
                     "classify them as organize instead. Conflicting report_file_ref values: "
-                    f"{', '.join(str(file_ref) for file_ref in attached_page_image_refs)}"
-                )
+                ),
+            )
 
         if normal_document_image_refs:
             from ..document_images import document_markdown_file_refs
 
             embedded_doc_image_refs = document_markdown_file_refs(proposal)
-            missing_document_image_refs = [
-                submitted_file_ref
-                for file_ref, submitted_file_ref in zip(
-                    normal_document_image_refs,
-                    submitted_document_image_file_refs,
-                    strict=True,
-                )
-                if file_ref not in embedded_doc_image_refs
-            ]
-            if missing_document_image_refs:
-                raise exceptions.AIException(
+            _check_file_refs(
+                normal_document_image_refs,
+                submitted_document_image_file_refs,
+                embedded_doc_image_refs,
+                require_present=True,
+                message=(
                     "The proposal must reference every upload classified as document_image "
                     "in a create_page, append_page_document, or replace_page_document "
                     "document_markdown image token. Missing report_file_ref values: "
-                    f"{', '.join(str(file_ref) for file_ref in missing_document_image_refs)}"
-                )
-            attached_document_image_refs = [
-                submitted_file_ref
-                for file_ref, submitted_file_ref in zip(
-                    normal_document_image_refs,
-                    submitted_document_image_file_refs,
-                    strict=True,
-                )
-                if file_ref in attached_file_refs
-            ]
-            if attached_document_image_refs:
-                raise exceptions.AIException(
+                ),
+            )
+            _check_file_refs(
+                normal_document_image_refs,
+                submitted_document_image_file_refs,
+                attached_file_refs,
+                require_present=False,
+                message=(
                     "Uploads classified as document_image cannot be targeted by attach_file; "
                     "classify them as organize instead. Conflicting report_file_ref values: "
-                    f"{', '.join(str(file_ref) for file_ref in attached_document_image_refs)}"
-                )
+                ),
+            )
 
         if require_file_summaries:
             summary_counts = {}
@@ -399,14 +360,50 @@ def validate_proposal(
 
         try:
             prepare_entity_updates(checked, user)
-            prepare_page_image_actions(checked, user)
-            prepare_document_image_actions(checked, user)
+            prepare_page_image_actions(checked, user, report=report)
+            prepare_document_image_actions(checked, user, report=report)
             prepare_artifact_update_actions(checked, user)
         except exceptions.ValidationError as error:
             raise exceptions.AIException(str(error)) from error
 
     validate_artifact_proposal_size(checked)
     return checked
+
+
+def _action_file_refs(actions, action_type, target_root):
+    return {
+        action["data"]["file"]
+        for action in actions
+        if isinstance(action, dict)
+        and action.get("type") == action_type
+        and action.get("skip") is not True
+        and isinstance(action.get("data"), dict)
+        and _proposal_string(action["data"].get("file"))
+        and _first_data_reference(action["data"], target_root)
+    }
+
+
+def _check_file_refs(
+    normal_refs,
+    submitted_refs,
+    target_set,
+    *,
+    require_present,
+    message,
+):
+    bad_refs = [
+        submitted_file_ref
+        for file_ref, submitted_file_ref in zip(
+            normal_refs,
+            submitted_refs,
+            strict=True,
+        )
+        if (file_ref not in target_set) is require_present
+    ]
+    if bad_refs:
+        raise exceptions.AIException(
+            f"{message}{', '.join(str(file_ref) for file_ref in bad_refs)}"
+        )
 
 
 def validate_artifact_proposal_size(proposal: ReportProposal) -> None:
@@ -457,18 +454,14 @@ def _validate_existing_reference_kinds(action, action_label, resolved_details):
         "replace_page_document": (("page", {"page"}),),
         "summarize_file": (("file", {"file"}),),
         "suggest_page_deletion": (("page", {"page"}),),
-        "update_task": (("entity", {"task"}),),
-        "update_model_task": (("entity", {"model"}),),
-        "update_project": (("entity", {"project"}),),
-        "update_category": (("entity", {"category"}),),
-        "update_page": (("entity", {"page"}),),
-        "update_file": (("entity", {"file"}),),
-        "delete_page": (("entity", {"page"}),),
-        "delete_task": (("entity", {"task"}),),
-        "delete_category": (("entity", {"category"}),),
-        "delete_project": (("entity", {"project"}),),
-        "delete_model_task": (("entity", {"model"}),),
-        "delete_file": (("entity", {"file"}),),
+        **{
+            action_type: (("entity", {kind}),)
+            for action_type, kind in UPDATE_TARGETS.items()
+        },
+        **{
+            action_type: (("entity", {kind}),)
+            for action_type, kind in DELETE_TARGETS.items()
+        },
     }
     data = action.get("data") if isinstance(action, dict) else None
     if not isinstance(data, dict):
@@ -495,11 +488,7 @@ def _validate_existing_reference_kinds(action, action_label, resolved_details):
             f"{field} reference; expected {expected}."
         )
 
-    if action.get("type") in {
-        "create_page",
-        "append_page_document",
-        "replace_page_document",
-    }:
+    if action.get("type") in DOCUMENT_ACTION_TYPES:
         source = data.get("document_markdown")
         if isinstance(source, str) and DOC_IMAGE_PREFIX in source:
             from ..document_images import extract_document_markdown_image_refs
@@ -536,7 +525,7 @@ def _direct_entity_data_reference(data, field):
     return None
 
 
-def _clean_action_dependencies(proposal, action, seen_ids, action_label):
+def _clean_action_dependencies(action, seen_ids, action_label):
     if "depends_on" not in action:
         return
 
@@ -709,15 +698,11 @@ def _validate_action_data_shape(
             raise exceptions.AIException(
                 f"Action {action_label} only accepts task and task_name; use separate submission patches before completion."
             )
-    entity_pair = ENTITY_PAIR_ACTION_REFERENCES.get(action_type)
-    if entity_pair:
-        source_root, target_roots = entity_pair
-        _validate_entity_pair_action_data(
-            data,
-            action_label,
-            source_root,
-            target_roots,
-        )
+    if action_type == "move_task":
+        if not _first_data_reference(data, "task"):
+            raise exceptions.AIException(f"Action {action_label} requires data.task.")
+        if not _first_data_reference(data, "to_page", "page"):
+            raise exceptions.AIException(f"Action {action_label} requires data.to_page.")
     if action_type == "move_file":
         _validate_move_file_action_data(data, action_label)
     if action_type == "summarize_file":
@@ -1008,21 +993,4 @@ def _validate_move_file_action_data(data, action_label):
     if bool(target_page) == bool(target_task):
         raise exceptions.AIException(
             f"Action {action_label} requires exactly one target page or task."
-        )
-
-
-def _validate_entity_pair_action_data(
-    data,
-    action_label,
-    source_root,
-    target_roots,
-):
-    if not _first_data_reference(data, source_root):
-        raise exceptions.AIException(
-            f"Action {action_label} requires data.{source_root}."
-        )
-    if not _first_data_reference(data, *target_roots):
-        target_label = target_roots[0]
-        raise exceptions.AIException(
-            f"Action {action_label} requires data.{target_label}."
         )

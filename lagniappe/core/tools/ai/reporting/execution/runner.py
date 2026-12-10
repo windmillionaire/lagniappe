@@ -19,6 +19,7 @@ from lagniappe.core.definitions import Fetch, FetchReason
 from lagniappe.core.entities import Entities
 
 from ...page_document import DOC_IMAGE_PREFIX
+from ..contracts.actions import DOCUMENT_ACTION_TYPES
 from ..proposals.validation import validate_proposal
 from .actions.base import (
     ACTION_APPLIED,
@@ -99,8 +100,7 @@ def run_report(
         (
             action["type"] in {"attach_file", "summarize_file", "set_page_image"}
             or (
-                action["type"]
-                in {"create_page", "append_page_document", "replace_page_document"}
+                action["type"] in DOCUMENT_ACTION_TYPES
                 and DOC_IMAGE_PREFIX
                 in str((action.get("data") or {}).get("document_markdown") or "")
             )

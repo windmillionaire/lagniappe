@@ -309,11 +309,7 @@ def _structure(
             strike.name = "del"
     for wrapper in list(tree.find_all("div", class_="tableWrapper")):
         # TipTap wraps tables in <div class="tableWrapper"> when renderWrapper is enabled.
-        wrapper_children = [
-            child
-            for child in wrapper.contents
-            if not (isinstance(child, str) and not child.strip())
-        ]
+        wrapper_children = _nonblank_children(wrapper)
         if (
             wrapper.attrs == {"class": ["tableWrapper"]}
             and len(wrapper_children) == 1
@@ -331,11 +327,7 @@ def _structure(
             del table.attrs["style"]
         colgroup = table.find("colgroup", recursive=False)
         if isinstance(colgroup, Tag) and not colgroup.attrs:
-            cols = [
-                child
-                for child in colgroup.contents
-                if not (isinstance(child, str) and not child.strip())
-            ]
+            cols = _nonblank_children(colgroup)
             if all(
                 isinstance(col, Tag)
                 and col.name == "col"
@@ -404,11 +396,7 @@ def _structure(
     for cell in tree.find_all(["td", "th"]):
         # TipTap always wraps cell content in <p>; single-paragraph cells match
         # Markdown pipe table cells identically in the CRDT bridge.
-        children = [
-            child
-            for child in cell.contents
-            if not (isinstance(child, str) and not child.strip())
-        ]
+        children = _nonblank_children(cell)
         if (
             len(children) == 1
             and isinstance(children[0], Tag)
@@ -421,11 +409,7 @@ def _structure(
             continue
         # TipTap always wraps list item text in <p>; unwrap a sole leading <p>
         # (with only optional nested lists) so tight Markdown lists round-trip.
-        children = [
-            child
-            for child in item.contents
-            if not (isinstance(child, str) and not child.strip())
-        ]
+        children = _nonblank_children(item)
         if (
             children
             and isinstance(children[0], Tag)
@@ -503,11 +487,7 @@ def _structure(
         for paragraph in list(tree.find_all("p")):
             if paragraph.attrs:
                 continue
-            children = [
-                child
-                for child in paragraph.contents
-                if not (isinstance(child, NavigableString) and not str(child).strip())
-            ]
+            children = _nonblank_children(paragraph)
             if (
                 len(children) == 1
                 and isinstance(children[0], Tag)
@@ -536,6 +516,14 @@ def _structure(
             if parent.name == "[document]" or has_other_content:
                 paragraph.extract()
     return tree
+
+
+def _nonblank_children(element: Tag) -> list[object]:
+    return [
+        child
+        for child in element.contents
+        if not (isinstance(child, str) and not child.strip())
+    ]
 
 
 def _code_language(element) -> str:

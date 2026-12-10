@@ -20,7 +20,7 @@ from lagniappe.core.tools.files.artifacts import (
 )
 from lagniappe.core.tools.files.constants import ARTIFACT_MIMETYPE
 
-from ...page_images import read_and_verify_page_image_file
+from ...page_images import verified_image_upload
 from .checkpoints import _prepared_output_key
 
 from .references import (
@@ -201,14 +201,6 @@ def _summarize_file(action, report, user, created):
     return file, [file], {"file_summary": _file_summary_result(file)}
 
 
-_PAGE_IMAGE_EXTENSIONS = {
-    "image/jpeg": "jpg",
-    "image/png": "png",
-    "image/gif": "gif",
-    "image/webp": "webp",
-}
-
-
 def _resolve_page_image_source_file(reference, report, user, created):
     try:
         file = _resolve_report_file(reference, report, created)
@@ -246,15 +238,8 @@ def _set_page_image(action, report, user, created, context=None):
     source_file = _resolve_page_image_source_file(
         data.get("file"), report, user, created
     )
-    raw_bytes, media_type = read_and_verify_page_image_file(source_file)
-
+    upload = verified_image_upload(source_file)
     previous_image = page.get_asset("image")
-    extension = _PAGE_IMAGE_EXTENSIONS.get(media_type, "jpg")
-    upload = FileStorage(
-        stream=BytesIO(raw_bytes),
-        filename=f"image.{extension}",
-        content_type=media_type,
-    )
     new_image = page.save_asset(upload, "image", "image", isolated=True)
     if new_image is None:
         raise exceptions.ValidationError(

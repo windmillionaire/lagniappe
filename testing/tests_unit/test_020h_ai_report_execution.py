@@ -1020,3 +1020,32 @@ def test_execution_batch_discards_staged_assets_and_preserves_retired_assets_on_
     # never committed the Page to Datastore, and left the retired image untouched!
     assert deleted_generations == [(staged_path, staged_vis, str(staged_gen))]
     assert page.key not in committed_keys
+
+
+@pytest.mark.unit
+def test_record_action_result_preserves_entity_delete_artifact_and_image_metadata():
+    from lagniappe.core.tools.ai.reporting.execution.actions.checkpoints import (
+        _record_action_result,
+    )
+
+    record = {"id": "a1", "type": "update_artifact"}
+    action = {"id": "a1", "type": "update_artifact", "data": {}}
+    metadata = {
+        "deleted": True,
+        "updated_in_place": True,
+        "is_public": False,
+        "replaced": True,
+        "removed": False,
+        "updates": ["retired"],
+        "due_date_state": {"retired": True},
+    }
+
+    _record_action_result(record, action, None, [], metadata, {}, {})
+
+    assert record["deleted"] is True
+    assert record["updated_in_place"] is True
+    assert record["is_public"] is False
+    assert record["replaced"] is True
+    assert record["removed"] is False
+    assert "updates" not in record
+    assert "due_date_state" not in record

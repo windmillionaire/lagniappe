@@ -304,50 +304,6 @@ class ProposalDisplayProjector:
                 if support:
                     consumed_indexes.add(action["action_index"])
                     self._remember_file_support(file_targets, action, support)
-            elif grouping is ProposalActionGrouping.PAGE_FORM:
-                page_ref = self.references.reference_action_id(action, "page")
-                target = targets.get(page_ref)
-                if not target:
-                    target = self._proposal_page_group(
-                        action,
-                        roots,
-                        page_groups,
-                        action_labels,
-                        file_labels,
-                    )
-                support = (
-                    self._add_page_form_support(
-                        target,
-                        action,
-                        action_labels,
-                    )
-                    if target
-                    else None
-                )
-                if support:
-                    consumed_indexes.add(action["action_index"])
-            elif grouping is ProposalActionGrouping.PAGE_CATEGORY:
-                page_ref = self.references.reference_action_id(action, "page")
-                target = targets.get(page_ref)
-                if not target:
-                    target = self._proposal_page_group(
-                        action,
-                        roots,
-                        page_groups,
-                        action_labels,
-                        file_labels,
-                    )
-                support = (
-                    self._add_category_support(
-                        target,
-                        action,
-                        action_labels,
-                    )
-                    if target
-                    else None
-                )
-                if support:
-                    consumed_indexes.add(action["action_index"])
             elif grouping is ProposalActionGrouping.FILE_MOVE:
                 target = self._proposal_move_file_target(
                     action,
@@ -474,12 +430,11 @@ class ProposalDisplayProjector:
         if detail and detail.get("value"):
             label = detail["value"]
         else:
-            label = self.references.resolve_detail(
-                page_ref,
+            label = ProposalDetailCollector(
                 action_labels,
                 file_labels,
-                "Page",
-            )
+                self.references.entity_label,
+            ).resolve(page_ref, "Page")
         if not label or (
             label == page_ref and self.references.reference_is_opaque(label)
         ):
@@ -586,10 +541,6 @@ class ProposalDisplayProjector:
         )
         if definition.prefer_file_label:
             label = self.references.move_file_display_label(action, label)
-        elif definition.label_detail:
-            detail = self._proposal_detail(action, definition.label_detail)
-            if detail and detail.get("value"):
-                label = detail["value"]
         if action_type.startswith("create_"):
             targeted_task = action_type == "create_task" and any(
                 data.get(key) for key in ("task", "task_id", "task_ref", "task_action")
@@ -686,34 +637,6 @@ class ProposalDisplayProjector:
                 action,
                 file_detail["value"],
             )
-        target.setdefault("support", []).append(support)
-        return support
-
-    def _add_category_support(self, target, action, action_labels):
-        support = self._proposal_action_support(
-            "Add Category",
-            action,
-            "category",
-            action_labels,
-            exclude_labels={"Page", "Category"},
-        )
-        category_detail = self._proposal_detail(action, "Category")
-        if category_detail and category_detail.get("value"):
-            support["value"] = category_detail["value"]
-        target.setdefault("support", []).append(support)
-        return support
-
-    def _add_page_form_support(self, target, action, action_labels):
-        support = self._proposal_action_support(
-            "Add Form",
-            action,
-            "form",
-            action_labels,
-            exclude_labels={"Page", "Form"},
-        )
-        form_detail = self._proposal_detail(action, "Form")
-        if form_detail and form_detail.get("value"):
-            support["value"] = form_detail["value"]
         target.setdefault("support", []).append(support)
         return support
 

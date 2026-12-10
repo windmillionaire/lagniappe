@@ -1,42 +1,6 @@
-"""Constants for form components, input types, and supported MIME types."""
+"""Constants for thinking levels and provider-supported MIME types."""
 
 THINKING_LEVELS = frozenset({"MINIMAL", "LOW", "MEDIUM", "HIGH"})
-
-
-AVAILABLE_COMPONENTS = """
-- `input`
-- `link`
-- `textarea`
-- `bookmark`
-- `checkbox`
-- `radio`
-- `select`
-- `table`
-- `location`
-- `signature`
-- `html`
-"""
-
-
-TABLE_COMPONENTS = """
-- `input`
-- `link`
-- `checkbox`
-"""
-
-LINK_TYPES = """
-- `out`
-- `in`
-"""
-
-INPUT_TYPES = """
-- `text`
-- `tel`
-- `number`
-- `email`
-- `date`
-- `time`,
-"""
 
 GEMINI_MIMETYPES = {
     # Documents

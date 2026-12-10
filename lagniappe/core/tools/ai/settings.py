@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 import logging
-from typing import Literal, TypedDict
+from typing import TypedDict
 
 from config import constants
 from lagniappe import CONFIG
@@ -11,7 +11,6 @@ from ..database import site as site_database
 
 
 LOGGER = logging.getLogger(__name__)
-type ModelSetting = Literal["AI_MODEL", "AI_UTILITY_MODEL", "AI_IMAGE_MODEL", "AI_LOCATION"]
 
 
 class RuntimeAISettings(TypedDict):
@@ -20,14 +19,6 @@ class RuntimeAISettings(TypedDict):
     AI_IMAGE_MODEL: str
     AI_LOCATION: str
     AI_AUTO_EXECUTE: bool
-
-
-RUNTIME_AI_SETTING_KEYS: tuple[ModelSetting, ...] = (
-    "AI_MODEL",
-    "AI_UTILITY_MODEL",
-    "AI_IMAGE_MODEL",
-    "AI_LOCATION",
-)
 
 
 def auto_execute_setting(record: Mapping[str, object] | None, config: object) -> bool:

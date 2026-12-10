@@ -484,6 +484,7 @@ def test_update_artifact_plan_validates_executes_in_place_and_enforces_public_re
     assert auto_execute.plan_requires_review(public_report, enforce_safety_pause=False) is None
 
     pub_cards = proposal_display_actions(public_report.properties.proposal)
+    assert pub_cards[0]["display_label"] == "Update Interactive Artifact: Sandwich Timeline 2026"
     assert any(
         "Published public artifact" in str(entry.get("value") or "")
         for entry in pub_cards[0]["details"]
@@ -491,6 +492,8 @@ def test_update_artifact_plan_validates_executes_in_place_and_enforces_public_re
 
     pub_result = report_runner.run_report(public_report, actor)
     assert pub_result["status"] == "complete"
+    assert pub_result["actions"][0]["updated_in_place"] is True
+    assert pub_result["actions"][0]["is_public"] is True
     assert artifact.key == original_key
     assert artifact.hash == original_hash
     assert artifact.is_public is True
@@ -552,3 +555,77 @@ def test_update_artifact_edits_never_resolve_cached_hash_tokens(monkeypatch):
             "new_text": f"const ref = 'hash:secret123456'; // {prefixed_secret}",
         }
     ]
+
+
+def test_update_artifact_display_label_preserves_data_name_and_strips_stale_review_meta(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from lagniappe.core.tools.ai.reporting.artifact_updates import (
+        prepare_artifact_update_actions,
+    )
+
+    _patch_fake_keys(monkeypatch)
+    actor = _test_user("artifact-display")
+    page = TestEntities.get("PAGE", {"name": "History", "hash": "historypage1"})
+    artifact, _stored = _make_artifact_file(
+        monkeypatch,
+        page=page,
+        html="<h1>Old</h1><script>void 0</script>",
+    )
+
+    proposal = {
+        "summary": "Rename artifact and strip stale metadata.",
+        "confidence": 1.0,
+        "actions": [
+            {
+                "id": "replace-1",
+                "type": "update_artifact",
+                "data": {
+                    "file": artifact.urlsafe_key,
+                    "name": "Sandwich Timeline 2026",
+                    "artifact_html": "<h1>New</h1><script>void 0</script>",
+                },
+            },
+            {
+                "id": "skipped-artifact",
+                "type": "update_artifact",
+                "skip": True,
+                "_artifact_update": {"is_public": True},
+                "data": {"file": artifact.urlsafe_key, "artifact_html": "<p>ignored</p>"},
+            },
+            {
+                "id": "other-action",
+                "type": "needs_review",
+                "_artifact_update": {"is_public": True},
+                "data": {"note": "Check", "questions": ["Confirm?"]},
+            },
+        ],
+    }
+
+    prepare_artifact_update_actions(
+        proposal,
+        actor,
+        loaded_by_id={artifact.urlsafe_key: artifact},
+    )
+    assert "_artifact_update" not in proposal["actions"][1]
+    assert "_artifact_update" not in proposal["actions"][2]
+    assert proposal["actions"][0]["_artifact_update"]["is_public"] is False
+
+    report = TestEntities.get(
+        "REPORT",
+        {
+            "name": "Display test",
+            "hash": "displaytest1",
+            "parent": actor,
+            "user": actor,
+            "proposal": proposal,
+        },
+    )
+    monkeypatch.setattr(
+        Entities,
+        "fetch",
+        lambda *ids, request=None: [artifact] if artifact.urlsafe_key in ids else [],
+    )
+    cards = proposal_display_actions(report.properties.proposal)
+    replace_card = next(card for card in cards if card.get("id") == "replace-1")
+    assert replace_card["display_label"] == "Update Interactive Artifact: Sandwich Timeline 2026"

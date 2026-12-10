@@ -193,6 +193,7 @@ def report_prompt(
             item["summary_warning"] = warning
         files.append(item)
     prompt.add_context("report_input_files", files)
+    prompt.report = report
     prompt.report_file_refs = tuple(item["report_file_ref"] for item in files)
     prompt.require_organization = (
         can_create and not str(report.instructions or "").strip() and feedback is None
@@ -318,6 +319,7 @@ def generate_report(prompt: Prompt) -> GeneratedReport:
             ],
             require_file_summaries="summarize_file" in (prompt.allowed_actions or ()),
             user=prompt.user,
+            report=getattr(prompt, "report", None),
             validate_reference_kinds=True,
             preserve_document_markdown=True,
             prepare_schema_changes=True,
