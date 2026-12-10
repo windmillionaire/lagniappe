@@ -1530,6 +1530,79 @@ def test_staging_handles_excluded_ancestors_and_orphaned_children(tmp_path):
     assert "1 orphaned task_history record(s) were omitted" in readme
 
 
+def test_staging_accepts_reserved_hashes_and_nested_child_references(tmp_path):
+    partition = {"project": PROJECT_ID, "database": "scratch-db"}
+    reserved_users_key = Key("models", 101, **partition)
+    task_key = Key("instances", 102, **partition)
+    history_key = Key("instances", 102, "history", 103, **partition)
+    report_key = Key("activity", 104, **partition)
+
+    rows = {
+        ("", "__namespace__"): [
+            _entity(Key("__namespace__", 1, project=PROJECT_ID), value=1)
+        ],
+        ("", "__kind__"): [
+            _entity(Key("__kind__", kind, project=PROJECT_ID), value=kind)
+            for kind in ("models", "instances", "history", "activity")
+        ],
+        ("", "models"): [
+            _entity(
+                reserved_users_key,
+                type="users",
+                reserved=True,
+                hash="legacyhash01",
+                name="Users",
+            )
+        ],
+        ("", "instances"): [
+            _entity(task_key, type="task", hash="taskhash0102", name="Live task")
+        ],
+        ("", "history"): [
+            _entity(
+                history_key,
+                type="task_history",
+                task=task_key,
+                hash="legacyhist01",
+                name="Completed once",
+            )
+        ],
+        ("", "activity"): [
+            _entity(
+                report_key,
+                type="report",
+                hash="reportref001",
+                summary="Created completed task",
+                result=json.dumps({"history": encode_urlsafe_key(history_key)}),
+            )
+        ],
+    }
+
+    with ArchiveState(tmp_path / "reserved-nested.sqlite3") as state:
+        stage_database(
+            _ScanClient(rows),
+            state,
+            source_project=PROJECT_ID,
+            source_database="source-db",
+        )
+        records = portable_records(state)
+        warnings = archive_module._warnings(state)
+
+    users_record = next(r for r in records if r["identity"]["type"] == "users")
+    assert users_record["identity"]["reserved_role"] == "users"
+    assert users_record["identity"]["id"].startswith("key-")
+
+    task_record = next(r for r in records if r["identity"]["type"] == "task")
+    assert "hash" not in task_record["children"]["task_history"][0]["properties"]
+
+    report_record = next(r for r in records if r["identity"]["type"] == "report")
+    assert "missing:task_history:" in report_record["properties"]["result"]
+    assert encode_urlsafe_key(history_key) not in report_record["properties"]["result"]
+
+    bundle = tmp_path / "reserved-nested-bundle"
+    _archive_bundle(bundle, records=records, warnings=warnings)
+    assert validate_archive(bundle)["status"] == "degraded"
+
+
 class _AssetBucket:
     def __init__(self, payloads):
         self.payloads = payloads

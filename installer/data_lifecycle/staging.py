@@ -337,10 +337,6 @@ class _Resolver:
             return PortableReference(
                 row["semantic_type"], row["portable_id"], row["namespace"]
             )
-        if row["availability"] == "nested":
-            raise DataLifecycleError(
-                f"Nested {row['semantic_type']} cannot be referenced as a top-level entity."
-            )
         if row["availability"] == "required-missing":
             raise DataLifecycleError(
                 f"Included {row['semantic_type']} is missing its required portable identity."
@@ -498,6 +494,8 @@ def portable_records(state: ArchiveState) -> list[dict[str, Any]]:
         properties = dict(entity)
         if (
             identity.type != "user"
+            and not bool(entity.get("reserved"))
+            and identity.type not in KEY_IDENTIFIED_TYPES
             and "hash" in properties
             and properties["hash"] != identity.id
         ):
@@ -551,9 +549,7 @@ def portable_records(state: ArchiveState) -> list[dict[str, Any]]:
             continue
         key = _child_key(entity.key)
         properties = dict(entity)
-        child_hash = properties.pop("hash", None)
-        if child_hash and row["semantic_type"] != "document_history":
-            raise DataLifecycleError("Portable child rows must not carry archive-only hashes.")
+        properties.pop("hash", None)
         owner = {
             "type": row["semantic_type"],
             "parent": parent.identity().as_dict(),
