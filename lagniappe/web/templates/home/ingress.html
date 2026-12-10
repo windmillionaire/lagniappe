@@ -100,7 +100,11 @@ I want to import [describe your source folder or tool, e.g. my Obsidian vault / 
           <span>Import from another tool with AI</span>
         </h3>
         <p class="text-sm text-base-medium">
-          Moving from Notion, Obsidian, Apple Notes, Trello, or JSON exports? Connect an AI assistant over MCP or the External API and paste this prompt to migrate pages, documents, tasks, and attachments cleanly. For large tabular imports, download a 1-row CSV template from any Form or Category menu.
+          Moving from Notion, Obsidian, Apple Notes, Trello, or JSON exports?
+          <a href="{{ url_for('manual.index', section='mcp') }}"
+             data-kind="form"
+             class="{{ styles.link.default }}">Connect an AI assistant over MCP or the External API</a>
+          and paste this prompt to migrate pages, documents, tasks, and attachments cleanly. For large tabular imports, download a 1-row CSV template from any Form or Category menu.
         </p>
       </div>
       {{ controls.help("import_data") }}

@@ -21,7 +21,7 @@ related:
 ---
 Connect compatible external AI assistants via MCP or the REST API to search your workspace, answer questions, and draft reviewable plans within your permissions.
 
-The installation must enable external AI access, and you must sign in with a managed, non-public account. When enabled for your account, your server's **Connection name**, **MCP server**, and **Skill URL** appear automatically below this article.
+The installation must enable external AI access, and you must sign in with a managed, non-public account. When enabled for your account, your server's **Connection name**, **MCP server**, and **Skill URL** appear automatically below this article. For step-by-step setup guides for Claude, ChatGPT, Codex, Antigravity, and Pi—plus a guide to vendor terms like Connectors, Plugins, Apps, and Skills—see [Connect Your AI (MCP)](/manual/mcp).
 
 ## Connecting an assistant
 

@@ -41,7 +41,7 @@ While running, status displays **Importing** and finishes with **Import Complete
 
 ## Migrating from another tool with AI
 
-When moving rich Markdown notes, attachments, boards, or multi-collection exports (such as Obsidian vaults, Notion folders, Apple Notes, Trello boards, or JSON exports), an AI client connected to your Lagniappe workspace via **Remote MCP** or the **External API** can migrate content directly—or reshape large tabular exports into a clean CSV/TSV for **Import Data**:
+When moving rich Markdown notes, attachments, boards, or multi-collection exports (such as Obsidian vaults, Notion folders, Apple Notes, Trello boards, or JSON exports), an AI client connected to your Lagniappe workspace via **Remote MCP** or the **External API** (see [Connect Your AI (MCP)](/manual/mcp)) can migrate content directly—or reshape large tabular exports into a clean CSV/TSV for **Import Data**:
 
 1. Open **Navigation → Admin → Import Data** and copy the prompt from the **Import from another tool with AI** card.
 2. Paste it into your connected AI assistant (Claude, ChatGPT, Codex, Antigravity, etc.) and point it at your local export folder or file.

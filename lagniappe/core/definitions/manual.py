@@ -77,7 +77,14 @@ MANUAL_SECTIONS = (
         "name": "AI Integration",
         "icon": "generate",
         "kind": "form",
-        "description": "Use built-in AI plans, answers, email submissions, image generation, and external MCP or REST agent connections.",
+        "description": "Use built-in AI plans, answers, automations, email intake, autofill, and image generation inside {app_name}.",
+    },
+    {
+        "key": "mcp",
+        "name": "Connect Your AI (MCP)",
+        "icon": "integration",
+        "kind": "form",
+        "description": "Connect Claude, ChatGPT, Codex, Antigravity, Pi, or other AI assistants to your {app_name} workspace over Remote MCP or the External Agent API.",
     },
     {
         "key": "under-the-hood",

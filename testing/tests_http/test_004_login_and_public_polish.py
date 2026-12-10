@@ -331,6 +331,8 @@ def test_public_manual_sections_render_cleanly_including_all_mcp_clients(
             )
         assert 'href="/help/' not in html
         if section["key"] == "ai":
+            assert 'data-section="mcp"' in html
+        elif section["key"] == "mcp":
             for role in (
                 "external-ai-chatgpt-setup",
                 "external-ai-codex-setup",
@@ -551,10 +553,17 @@ def test_signed_out_manual_ai_hides_account_details(
     response = http_client.get("/manual/ai")
     assert response.status_code == 200
     html = response.get_data(as_text=True)
-    assert 'data-role="external-ai-generic-details"' in html
+    assert 'data-section="mcp"' in html
     assert 'data-role="ai-email-account-details"' not in html
     assert 'data-role="external-ai-account-details"' not in html
     assert "secret-inbox@example.com" not in html
+
+    mcp_response = http_client.get("/manual/mcp")
+    assert mcp_response.status_code == 200
+    mcp_html = mcp_response.get_data(as_text=True)
+    assert 'data-role="external-ai-generic-details"' in mcp_html
+    assert 'data-role="external-ai-account-details"' not in mcp_html
+    assert "secret-inbox@example.com" not in mcp_html
 
 
 def test_help_index_and_article_navigation(
