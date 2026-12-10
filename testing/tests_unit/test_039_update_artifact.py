@@ -498,3 +498,57 @@ def test_update_artifact_plan_validates_executes_in_place_and_enforces_public_re
     assert artifact.db["public_settings"]["slug"] == "sandwiches"
     assert artifact.name == "Sandwich Timeline 2026"
     assert stored[artifact.file.path] == b"<h1>2026</h1><script>void 0</script>"
+
+
+def test_update_artifact_edits_never_resolve_cached_hash_tokens(monkeypatch):
+    from lagniappe.core.tools.ai import references as ai_references
+
+    cached = {
+        "artif1234567": {"id": "ahRzfmFydGlmYWN0LWtleQ", "kind": "file", "name": "Board"},
+        "secret123456": {"id": "ahRzfnNlY3JldC1rZXk", "kind": "page", "name": "Private"},
+    }
+    monkeypatch.setattr(
+        ai_references.cache,
+        "get_details_by_hash",
+        lambda hashes: {h: cached[h] for h in hashes if h in cached},
+    )
+
+    prefixed_secret = "hash:ahRzfnNlY3JldC1rZXl1234567890abcdef"
+    proposal = {
+        "summary": "Update board while referencing hash:secret123456 in summary.",
+        "actions": [
+            {
+                "id": "edit-1",
+                "type": "update_artifact",
+                "data": {
+                    "file": "hash:artif1234567",
+                    "edits": [
+                        {
+                            "old_text": "const ref = 'hash:secret123456';",
+                            "new_text": f"const ref = 'hash:secret123456'; // {prefixed_secret}",
+                        }
+                    ],
+                },
+            }
+        ],
+    }
+
+    # Collection must skip edits even when they contain valid hash tokens.
+    edits_only_proposal = {
+        "summary": "Update board.",
+        "actions": proposal["actions"],
+    }
+    assert ai_references._collect_hash_references(edits_only_proposal) == ["artif1234567"]
+
+    # Replacement must resolve data.file and summary without touching data.edits,
+    # even when the same hash token is in the active replacement table.
+    normalized = ai_references.normalize_hash_references(proposal)
+    assert normalized["summary"] == "Update board while referencing ahRzfnNlY3JldC1rZXk in summary."
+    edit_action = normalized["actions"][0]["data"]
+    assert edit_action["file"] == "ahRzfmFydGlmYWN0LWtleQ"
+    assert edit_action["edits"] == [
+        {
+            "old_text": "const ref = 'hash:secret123456';",
+            "new_text": f"const ref = 'hash:secret123456'; // {prefixed_secret}",
+        }
+    ]

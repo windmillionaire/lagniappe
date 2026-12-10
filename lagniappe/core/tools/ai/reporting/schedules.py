@@ -37,46 +37,34 @@ def validate_task_due_date(value: object) -> str | None:
 
 def task_schedule_response_schema() -> dict[str, object]:
     """Return the provider schema for one reviewed task schedule."""
+    properties: dict[str, object] = {
+        "kind": {"type": "string", "enum": sorted(SCHEDULE_KINDS)},
+        "mode": {"type": "string", "enum": sorted(SCHEDULED_MODES)},
+        "interval": {"type": "integer"},
+        "unit": {"type": "string", "enum": sorted(SCHEDULE_UNITS)},
+        "days": {
+            "type": "array",
+            # google.genai's Schema model currently types enum members as
+            # strings, even for integer schemas. Keep the provider shape
+            # broad and enforce the 0-6 range in validate_task_schedule().
+            "items": {"type": "integer"},
+        },
+        "pattern_type": {
+            "type": "string",
+            "enum": sorted(SCHEDULE_PATTERN_TYPES),
+        },
+        "day": {"type": "integer"},
+        "ordinal": {"type": "integer"},
+        "weekday": {"type": "integer"},
+        "month": {"type": "integer"},
+        "user_prompt": {"type": "string"},
+        "description": {"type": "string"},
+    }
     return {
         "type": "object",
-        "properties": {
-            "kind": {"type": "string", "enum": sorted(SCHEDULE_KINDS)},
-            "mode": {"type": "string", "enum": sorted(SCHEDULED_MODES)},
-            "interval": {"type": "integer"},
-            "unit": {"type": "string", "enum": sorted(SCHEDULE_UNITS)},
-            "days": {
-                "type": "array",
-                # google.genai's Schema model currently types enum members as
-                # strings, even for integer schemas. Keep the provider shape
-                # broad and enforce the 0-6 range in validate_task_schedule().
-                "items": {"type": "integer"},
-            },
-            "pattern_type": {
-                "type": "string",
-                "enum": sorted(SCHEDULE_PATTERN_TYPES),
-            },
-            "day": {"type": "integer"},
-            "ordinal": {"type": "integer"},
-            "weekday": {"type": "integer"},
-            "month": {"type": "integer"},
-            "user_prompt": {"type": "string"},
-            "description": {"type": "string"},
-        },
+        "properties": properties,
         "required": ["kind"],
-        "propertyOrdering": [
-            "kind",
-            "mode",
-            "interval",
-            "unit",
-            "days",
-            "pattern_type",
-            "day",
-            "ordinal",
-            "weekday",
-            "month",
-            "user_prompt",
-            "description",
-        ],
+        "propertyOrdering": list(properties),
         "additionalProperties": False,
     }
 

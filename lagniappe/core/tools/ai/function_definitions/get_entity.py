@@ -89,7 +89,7 @@ def execute_get_entities(args: Mapping[str, object], user: User) -> Mapping[str,
     entities = Entities.fetch(*keys, request=Fetch.root())
     groups: dict[Fetch, list[Identifier]] = {}
     for entity in entities:
-        request, roots = _relation_roots(entity)
+        request, roots = relation_roots(entity)
         groups.setdefault(request, []).extend(roots)
     for request, roots in groups.items():
         Entities.fetch(*roots, request=request)
@@ -128,7 +128,7 @@ def execute_get_entity(args: Mapping[str, object], user: User) -> Mapping[str, o
     entity = Entities.fetch_one(identifier, request=Fetch.root())
     if not entity:
         return {"error": "Entity not found"}
-    request, roots = _relation_roots(entity)
+    request, roots = relation_roots(entity)
     if len(roots) == 1:
         Entities.fetch_one(entity, request=request)
     else:
@@ -171,7 +171,7 @@ def _project_entity(
     return projected
 
 
-def _relation_roots(entity: Entity) -> tuple[Fetch, list[Identifier]]:
+def relation_roots(entity: Entity) -> tuple[Fetch, list[Identifier]]:
     if isinstance(entity, (Entities.TASK, Entities.FILE, Entities.TASK_HISTORY)):
         roots: list[Identifier] = [entity]
         if isinstance(entity, Entities.TASK_HISTORY):

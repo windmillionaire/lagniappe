@@ -1065,3 +1065,173 @@ def test_document_image_file_usage_and_proposal_validation():
             require_file_summaries=True,
             preserve_document_markdown=True,
         )
+
+
+@pytest.mark.unit
+def test_validate_proposal_does_not_prefix_entity_update_errors_with_update_form_schema(
+    monkeypatch,
+):
+    from lagniappe.core.tools.ai.reporting import entity_updates, schema_updates
+
+    monkeypatch.setattr(schema_updates, "prepare_schema_updates", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        entity_updates,
+        "prepare_entity_updates",
+        lambda *_a, **_k: (_ for _ in ()).throw(
+            exceptions.ValidationError("Name cannot be blank.")
+        ),
+    )
+
+    update_proposal = {
+        "summary": "Rename page.",
+        "confidence": 0.9,
+        "actions": [
+            {
+                "id": "u1",
+                "type": "update_page",
+                "data": {"entity": "page-1", "changes": {"name": ""}},
+            }
+        ],
+    }
+    with pytest.raises(exceptions.AIException) as entity_err:
+        proposal_validation.validate_proposal(
+            update_proposal,
+            user=object(),
+            prepare_schema_changes=True,
+        )
+    assert str(entity_err.value) == "Name cannot be blank."
+    assert not str(entity_err.value).startswith("update_form_schema:")
+
+    # Schema-update validation errors still keep their update_form_schema prefix.
+    monkeypatch.setattr(
+        schema_updates,
+        "prepare_schema_updates",
+        lambda *_a, **_k: (_ for _ in ()).throw(
+            exceptions.ValidationError("Unknown schema field.")
+        ),
+    )
+    with pytest.raises(
+        exceptions.AIException,
+        match=r"^update_form_schema: Unknown schema field\.$",
+    ):
+        proposal_validation.validate_proposal(
+            update_proposal,
+            user=object(),
+            prepare_schema_changes=True,
+        )
+
+
+@pytest.mark.unit
+def test_validate_existing_reference_kinds_enforces_move_task_move_file_and_update_targets(
+    monkeypatch,
+):
+    cached = {
+        "page00000001": {"id": "page-1", "kind": "page", "name": "Alpha Page"},
+        "user00000001": {"id": "user-page-1", "kind": "user", "name": "Personal"},
+        "task00000001": {"id": "task-1", "kind": "task", "name": "Alpha Task"},
+        "cat000000001": {"id": "cat-1", "kind": "category", "name": "Alpha Category"},
+        "proj00000001": {"id": "proj-1", "kind": "project", "name": "Alpha Project"},
+        "modl00000001": {"id": "model-1", "kind": "model", "name": "Alpha Model"},
+        "file00000001": {"id": "file-1", "kind": "file", "name": "Alpha File"},
+    }
+    monkeypatch.setattr(
+        ai_references.cache,
+        "get_details_by_hash",
+        lambda hashes: {h: cached[h] for h in hashes if h in cached},
+    )
+
+    def _validate(action):
+        return proposal_validation.validate_proposal(
+            {"summary": "Check reference kinds.", "confidence": 0.9, "actions": [action]},
+            validate_reference_kinds=True,
+        )
+
+    # move_task validates to_page as page (and accepts user personal pages).
+    with pytest.raises(
+        exceptions.AIException,
+        match="as its to_page reference; expected page",
+    ):
+        _validate(
+            {
+                "id": "mt-bad",
+                "type": "move_task",
+                "data": {"task": "hash:task00000001", "to_page": "hash:task00000001"},
+            }
+        )
+    assert _validate(
+        {
+            "id": "mt-page",
+            "type": "move_task",
+            "data": {"task": "hash:task00000001", "to_page": "hash:page00000001"},
+        }
+    )
+    assert _validate(
+        {
+            "id": "mt-user",
+            "type": "move_task",
+            "data": {"task": "hash:task00000001", "to_page": "hash:user00000001"},
+        }
+    )
+
+    # move_file validates file, from_page, from_task, to_page, and to_task.
+    move_file_cases = [
+        ({"file": "hash:page00000001", "from_page": "hash:page00000001", "to_page": "hash:page00000001"}, "file", "file"),
+        ({"file": "hash:file00000001", "from_page": "hash:task00000001", "to_page": "hash:page00000001"}, "from_page", "page"),
+        ({"file": "hash:file00000001", "from_task": "hash:page00000001", "to_page": "hash:page00000001"}, "from_task", "task"),
+        ({"file": "hash:file00000001", "from_page": "hash:page00000001", "to_page": "hash:file00000001"}, "to_page", "page"),
+        ({"file": "hash:file00000001", "from_page": "hash:page00000001", "to_task": "hash:cat000000001"}, "to_task", "task"),
+    ]
+    for data, field, expected_kind in move_file_cases:
+        with pytest.raises(
+            exceptions.AIException,
+            match=f"as its {field} reference; expected {expected_kind}",
+        ):
+            _validate({"id": f"mf-{field}", "type": "move_file", "data": data})
+    assert _validate(
+        {
+            "id": "mf-ok",
+            "type": "move_file",
+            "data": {
+                "file": "hash:file00000001",
+                "from_page": "hash:page00000001",
+                "to_task": "hash:task00000001",
+            },
+        }
+    )
+
+    # update_* actions validate their target entity kind.
+    update_cases = [
+        ("update_task", "hash:task00000001", "hash:page00000001", "task"),
+        ("update_page", "hash:page00000001", "hash:task00000001", "page"),
+        ("update_project", "hash:proj00000001", "hash:page00000001", "project"),
+        ("update_model_task", "hash:modl00000001", "hash:task00000001", "model"),
+        ("update_file", "hash:file00000001", "hash:page00000001", "file"),
+        ("update_category", "hash:cat000000001", "hash:page00000001", "category"),
+    ]
+    for action_type, good_ref, bad_ref, expected_kind in update_cases:
+        with pytest.raises(
+            exceptions.AIException,
+            match=f"as its entity reference; expected {expected_kind}",
+        ):
+            _validate(
+                {
+                    "id": f"bad-{action_type}",
+                    "type": action_type,
+                    "data": {"entity": bad_ref, "changes": {"name": "Renamed"}},
+                }
+            )
+        assert _validate(
+            {
+                "id": f"ok-{action_type}",
+                "type": action_type,
+                "data": {"entity": good_ref, "changes": {"name": "Renamed"}},
+            }
+        )
+    # update_page also accepts user-owned personal page hashes.
+    assert _validate(
+        {
+            "id": "ok-update-user-page",
+            "type": "update_page",
+            "data": {"entity": "hash:user00000001", "changes": {"name": "Renamed"}},
+        }
+    )

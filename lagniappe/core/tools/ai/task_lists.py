@@ -2,7 +2,7 @@
 
 import base64
 import binascii
-from datetime import datetime, UTC
+from datetime import UTC, date, datetime, tzinfo
 import hashlib
 import json
 from typing import TYPE_CHECKING
@@ -26,6 +26,56 @@ TASK_LIMIT_SCHEMA = {
     "maximum": MAX_TASK_LIMIT,
     "description": "Maximum compact tasks per response (default 25, maximum 100).",
 }
+
+
+def encode_snapshot_cursor(snapshot: str, offset: int) -> str:
+    """Encode an opaque base64url pagination cursor for a snapshot and offset."""
+    return base64.urlsafe_b64encode(
+        json.dumps(
+            {"snapshot": snapshot, "offset": offset},
+            separators=(",", ":"),
+        ).encode()
+    ).decode()
+
+
+def decode_snapshot_cursor(cursor: str) -> tuple[str, int] | None:
+    """Decode an opaque snapshot cursor into ``(snapshot, offset)``."""
+    try:
+        decoded = json.loads(
+            base64.b64decode(cursor, altchars=b"-_", validate=True)
+        )
+    except (ValueError, TypeError, binascii.Error):
+        return None
+    if (
+        not isinstance(decoded, dict)
+        or set(decoded) != {"snapshot", "offset"}
+        or not isinstance(decoded["snapshot"], str)
+        or not decoded["snapshot"]
+        or type(decoded["offset"]) is not int
+        or decoded["offset"] <= 0
+    ):
+        return None
+    return decoded["snapshot"], decoded["offset"]
+
+
+def to_local_date(value: object, tz: tzinfo) -> date | None:
+    """Convert a ``datetime`` (defaulting naive values to UTC) or ``date`` into a local ``date``."""
+    if isinstance(value, datetime):
+        dt = value if value.tzinfo else value.replace(tzinfo=UTC)
+        return dt.astimezone(tz).date()
+    if isinstance(value, date):
+        return value
+    return None
+
+
+def user_cache_key_id(user: object) -> str:
+    """Return a stable non-empty cache key identity for ``user``."""
+    return str(
+        getattr(user, "hash", None)
+        or getattr(user, "urlsafe_key", None)
+        or getattr(user, "email", None)
+        or "anonymous"
+    )
 
 
 def compact_task_list(
@@ -74,23 +124,16 @@ def compact_task_list(
     ).hexdigest()
     offset = 0
     if cursor:
-        try:
-            decoded = json.loads(
-                base64.b64decode(cursor, altchars=b"-_", validate=True)
-            )
-            if (
-                not isinstance(decoded, dict)
-                or set(decoded) != {"snapshot", "offset"}
-                or type(decoded["offset"]) is not int
-                or not 0 < decoded["offset"] < len(tasks)
-                or decoded["snapshot"] != snapshot
-            ):
-                raise ValueError("stale cursor")
-            offset = decoded["offset"]
-        except (ValueError, TypeError, binascii.Error):
+        decoded = decode_snapshot_cursor(cursor)
+        if (
+            decoded is None
+            or decoded[0] != snapshot
+            or not 0 < decoded[1] < len(tasks)
+        ):
             return {
                 "error": "Invalid or stale task cursor. Restart this task list without a cursor."
             }
+        offset = decoded[1]
 
     selected = tasks[offset : offset + limit]
     active, completed, errors = [], [], []
@@ -129,15 +172,7 @@ def compact_task_list(
             "completed_count": sum(bool(task.completed) for task in tasks),
             "returned_count": len(active) + len(completed),
             "has_more": has_more,
-            "next_cursor": base64.urlsafe_b64encode(
-                json.dumps(
-                    {
-                        "snapshot": snapshot,
-                        "offset": next_offset,
-                    },
-                    separators=(",", ":"),
-                ).encode()
-            ).decode()
+            "next_cursor": encode_snapshot_cursor(snapshot, next_offset)
             if has_more
             else None,
             "incomplete": bool(errors),
@@ -172,11 +207,6 @@ def _compact_task(task, user, tz):
     for field in ("due_date", "completed_on"):
         value = getattr(task, field)
         if value:
-            if isinstance(value, datetime):
-                value = (
-                    (value if value.tzinfo else value.replace(tzinfo=UTC))
-                    .astimezone(tz)
-                    .date()
-                )
-            result[field] = value.isoformat()
+            local_date = to_local_date(value, tz)
+            result[field] = (local_date if local_date is not None else value).isoformat()
     return result

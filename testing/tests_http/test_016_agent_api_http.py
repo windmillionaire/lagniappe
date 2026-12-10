@@ -2884,3 +2884,79 @@ def test_document_image_submit_422_rejections_and_browser_preview_http(
     assert doc_preview is not None
     assert "Panel" in doc_preview.get_text()
     assert "doc-image:" not in doc_preview.get_text()
+
+
+def test_api_family_endpoint_returns_json_envelopes_for_errors(monkeypatch):
+    from lagniappe.web.routes.api import http as api_http, main as api_routes
+
+    actor = Actor()
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", True)
+    monkeypatch.setattr(CONFIG, "EXTERNAL_AI_ENABLED", True)
+    monkeypatch.setattr(
+        agent_auth,
+        "authenticate_credential",
+        lambda token: (
+            (actor, {"active": True, "expires_at": None, "generation": 1})
+            if token == "valid-key"
+            else (_ for _ in ()).throw(agent_auth.AgentAPICredentialError("invalid"))
+        ),
+    )
+    monkeypatch.setattr(
+        api_http,
+        "check_limit",
+        lambda _scope, _id, limit, _window: {
+            "allowed": True,
+            "count": 1,
+            "limit": limit,
+            "retry_after": 0,
+        },
+    )
+
+    client = app.test_client()
+    headers = {"Authorization": "Bearer valid-key"}
+
+    def _raise_problem():
+        raise api_http.APIProblem(
+            "service_unavailable",
+            "Discovery paused.",
+            503,
+            details={"reason": "maintenance"},
+            retry_after=15,
+        )
+
+    monkeypatch.setattr(api_routes, "_discovery_payload", _raise_problem)
+    problem_resp = client.get("/api", headers=headers)
+    assert problem_resp.status_code == 503
+    assert problem_resp.is_json
+    assert problem_resp.json["error"] == {
+        "code": "service_unavailable",
+        "message": "Discovery paused.",
+        "details": {"reason": "maintenance"},
+    }
+    assert problem_resp.json["request_id"]
+    assert problem_resp.headers["Retry-After"] == "15"
+    assert problem_resp.headers["Cache-Control"] == "no-store"
+
+    captured = []
+    monkeypatch.setattr(
+        exceptions,
+        "capture",
+        lambda error, context=None, **_k: captured.append((error, context)),
+    )
+    monkeypatch.setattr(
+        api_routes,
+        "_discovery_payload",
+        lambda: (_ for _ in ()).throw(RuntimeError("unexpected discovery crash")),
+    )
+    unexpected_resp = client.get("/api", headers=headers)
+    assert unexpected_resp.status_code == 500
+    assert unexpected_resp.is_json
+    assert unexpected_resp.json["error"] == {
+        "code": "internal_error",
+        "message": "The API request could not be completed.",
+    }
+    assert unexpected_resp.json["request_id"]
+    assert unexpected_resp.headers["Cache-Control"] == "no-store"
+    assert len(captured) == 1
+    assert isinstance(captured[0][0], RuntimeError)
+    assert captured[0][1]["agent_api"]["path"] == "/api"

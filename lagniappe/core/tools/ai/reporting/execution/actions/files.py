@@ -212,12 +212,6 @@ _PAGE_IMAGE_EXTENSIONS = {
 def _resolve_page_image_source_file(reference, report, user, created):
     try:
         file = _resolve_report_file(reference, report, created)
-        if file.has_references:
-            _require_allowed(
-                file.allowed(Action.VIEW, user=user),
-                "You do not have permission to view this File.",
-            )
-        return file
     except exceptions.ValidationError:
         file = _resolve_entity(reference, created, expected=Entities.FILE)
         _require_allowed(
@@ -225,6 +219,13 @@ def _resolve_page_image_source_file(reference, report, user, created):
             "You do not have permission to view this File.",
         )
         return file
+
+    if file.has_references:
+        _require_allowed(
+            file.allowed(Action.VIEW, user=user),
+            "You do not have permission to view this File.",
+        )
+    return file
 
 
 def _set_page_image(action, report, user, created, context=None):

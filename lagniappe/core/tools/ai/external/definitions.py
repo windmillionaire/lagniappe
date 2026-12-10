@@ -60,13 +60,41 @@ def _text_bytes(value):
     return len(str(value or "").encode("utf-8"))
 
 
+def _hash_ref_schema(description: str | None = None) -> dict[str, object]:
+    schema: dict[str, object] = {
+        "type": "string",
+        "pattern": "^hash:[0-9a-z]{12}$",
+    }
+    if description is not None:
+        schema["description"] = description
+    return schema
+
+
+def _plan_execution_properties() -> dict[str, dict[str, object]]:
+    return {
+        "require_review": {
+            "type": "boolean",
+            "description": "When true, lock this submitted Plan to browser review only.",
+        },
+        "execute": {
+            "type": "boolean",
+            "description": "When true and execution is enabled for this connection, immediately start executing the submitted proposal (requires operation_id).",
+        },
+        "operation_id": {
+            "type": "string",
+            "pattern": r"^[A-Za-z0-9._-]{1,128}$",
+            "description": "Stable client operation ID (1–128 ASCII letters, digits, dots, underscores, or hyphens) when execute is true.",
+        },
+    }
+
+
 def artifact_request_schema() -> ObjectSchema:
     return {
         "type": "object",
         "additionalProperties": False,
         "required": ["page", "name", "html"],
         "properties": {
-            "page": {"type": "string", "pattern": "^hash:[0-9a-z]{12}$"},
+            "page": _hash_ref_schema(),
             "name": {"type": "string", "minLength": 1, "maxLength": MAX_ARTIFACT_NAME_LENGTH},
             "html": {"type": "string", "minLength": 1, "maxLength": MAX_ARTIFACT_BYTES},
         },
@@ -79,11 +107,9 @@ def update_artifact_request_schema() -> dict[str, object]:
         "additionalProperties": False,
         "required": ["file"],
         "properties": {
-            "file": {
-                "type": "string",
-                "pattern": "^hash:[0-9a-z]{12}$",
-                "description": "Hash token of the editable existing interactive HTML artifact File.",
-            },
+            "file": _hash_ref_schema(
+                "Hash token of the editable existing interactive HTML artifact File."
+            ),
             "name": {
                 "type": "string",
                 "minLength": 1,
@@ -128,19 +154,7 @@ def update_artifact_request_schema() -> dict[str, object]:
                     },
                 },
             },
-            "require_review": {
-                "type": "boolean",
-                "description": "When true, lock this submitted Plan to browser review only.",
-            },
-            "execute": {
-                "type": "boolean",
-                "description": "When true and execution is enabled for this connection, immediately start executing the submitted proposal (requires operation_id).",
-            },
-            "operation_id": {
-                "type": "string",
-                "pattern": r"^[A-Za-z0-9._-]{1,128}$",
-                "description": "Stable client operation ID (1–128 ASCII letters, digits, dots, underscores, or hyphens) when execute is true.",
-            },
+            **_plan_execution_properties(),
         },
         "oneOf": [
             {"required": ["html"]},
@@ -275,19 +289,7 @@ def submission_request_schema() -> ObjectSchema:
                 "minLength": 1,
                 "description": f"Updated current brief, at most {MAX_INSTRUCTIONS_BYTES} UTF-8 bytes. Original brief is retained; updates are atomic with proposal submission.",
             },
-            "require_review": {
-                "type": "boolean",
-                "description": "When true, lock this submitted Plan to browser review only.",
-            },
-            "execute": {
-                "type": "boolean",
-                "description": "When true and execution is enabled for this connection, immediately start executing the submitted proposal (requires operation_id).",
-            },
-            "operation_id": {
-                "type": "string",
-                "pattern": r"^[A-Za-z0-9._-]{1,128}$",
-                "description": "Stable client operation ID (1–128 ASCII letters, digits, dots, underscores, or hyphens) when execute is true.",
-            },
+            **_plan_execution_properties(),
         },
     }
 
@@ -372,28 +374,10 @@ def page_image_request_schema() -> ObjectSchema:
                 "enum": ["add", "remove"],
                 "description": "add sets or replaces the Page Image using file; remove clears the Page Image.",
             },
-            "page": {
-                "type": "string",
-                "pattern": "^hash:[0-9a-z]{12}$",
-                "description": "Hash token of the editable existing Page.",
-            },
-            "file": {
-                "type": "string",
-                "pattern": "^hash:[0-9a-z]{12}$",
-                "description": "Required when operation is add: hash token of a staged Plan File or viewable workspace image File.",
-            },
-            "require_review": {
-                "type": "boolean",
-                "description": "When true, lock this submitted Plan to browser review only.",
-            },
-            "execute": {
-                "type": "boolean",
-                "description": "When true and execution is enabled for this connection, immediately start executing the submitted proposal (requires operation_id).",
-            },
-            "operation_id": {
-                "type": "string",
-                "pattern": r"^[A-Za-z0-9._-]{1,128}$",
-                "description": "Stable client operation ID (1–128 ASCII letters, digits, dots, underscores, or hyphens) when execute is true.",
-            },
+            "page": _hash_ref_schema("Hash token of the editable existing Page."),
+            "file": _hash_ref_schema(
+                "Required when operation is add: hash token of a staged Plan File or viewable workspace image File."
+            ),
+            **_plan_execution_properties(),
         },
     }

@@ -299,6 +299,9 @@ def handle_api_problem(problem: APIProblem) -> ResponseReturnValue:
     )
 
 
+api_family.errorhandler(APIProblem)(handle_api_problem)
+
+
 @api.errorhandler(Exception)
 def handle_unexpected_error(error: Exception) -> Response:
     if isinstance(error, HTTPException):
@@ -321,6 +324,9 @@ def handle_unexpected_error(error: Exception) -> Response:
         "The API request could not be completed.",
         500,
     )
+
+
+api_family.errorhandler(Exception)(handle_unexpected_error)
 
 
 def api_route[**P](

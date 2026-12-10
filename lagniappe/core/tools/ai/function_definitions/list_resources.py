@@ -18,6 +18,7 @@ from lagniappe.core.tools.database import get as database_get
 from lagniappe.core.tools.cache.core import cache as redis_cache
 from lagniappe.core.tools.cache.keys import Keys
 from ..references import hash_reference, personal_page_reference
+from ..task_lists import user_cache_key_id
 
 
 RESOURCE_CACHE_TTL = int(timedelta(minutes=5).total_seconds())
@@ -141,13 +142,7 @@ def build_workspace_resource_inventory(user: User) -> WorkspaceResourceInventory
 
 
 def _resource_cache_key(user):
-    user_key = (
-        getattr(user, "hash", None)
-        or getattr(user, "urlsafe_key", None)
-        or getattr(user, "email", None)
-        or "anonymous"
-    )
-    return Keys.AI_RESOURCE_INVENTORY.value.format(user_key)
+    return Keys.AI_RESOURCE_INVENTORY.value.format(user_cache_key_id(user))
 
 
 def _can_list(entity, user):

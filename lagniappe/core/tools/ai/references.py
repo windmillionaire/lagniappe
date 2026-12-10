@@ -19,6 +19,7 @@ from lagniappe.core.tools.files.html import render_markdown
 HASH_REFERENCE_REGEX = re.compile(r"\bhash:([0-9a-z]{12})\b")
 HASH_PREFIXED_ID_REGEX = re.compile(r"\bhash:(ah[A-Za-z0-9_-]{30,})\b")
 HASH_TOKEN_REGEX = re.compile(r"\bhash:([A-Za-z0-9_-]+)\b")
+_OPAQUE_KEYS = frozenset({"artifact_html", "edits"})
 
 
 def stored_file_identifiers(entity: Entity) -> list[Identifier]:
@@ -81,7 +82,7 @@ def normalize_hash_references(value: object, *, resolved_details: dict[str, Cach
     Unknown hashes remain unchanged.
     """
     hashes = _collect_hash_references(value)
-    executable_ids = _collect_hash_prefixed_ids(value)
+    executable_ids = _collect_hash_matches(value, HASH_PREFIXED_ID_REGEX)
     replacements = {
         f"hash:{entity_id}": entity_id for entity_id in executable_ids
     }
@@ -103,41 +104,32 @@ def normalize_hash_references(value: object, *, resolved_details: dict[str, Cach
     return _replace_hash_references(value, replacements)
 
 
-def _collect_hash_references(value):
-    hashes = []
+def _collect_hash_matches(value: object, pattern: re.Pattern[str]) -> list[str]:
+    matches: list[str] = []
     if isinstance(value, dict):
         for key, child in value.items():
-            hashes.extend(_collect_hash_references(key))
-            if key != "artifact_html":
-                hashes.extend(_collect_hash_references(child))
+            matches.extend(_collect_hash_matches(key, pattern))
+            if key not in _OPAQUE_KEYS:
+                matches.extend(_collect_hash_matches(child, pattern))
     elif isinstance(value, list):
         for child in value:
-            hashes.extend(_collect_hash_references(child))
+            matches.extend(_collect_hash_matches(child, pattern))
     elif isinstance(value, str):
-        hashes.extend(HASH_REFERENCE_REGEX.findall(value))
-    return list(dict.fromkeys(hashes))
+        matches.extend(pattern.findall(value))
+    return list(dict.fromkeys(matches))
 
 
-def _collect_hash_prefixed_ids(value):
-    ids = []
-    if isinstance(value, dict):
-        for key, child in value.items():
-            ids.extend(_collect_hash_prefixed_ids(key))
-            if key != "artifact_html":
-                ids.extend(_collect_hash_prefixed_ids(child))
-    elif isinstance(value, list):
-        for child in value:
-            ids.extend(_collect_hash_prefixed_ids(child))
-    elif isinstance(value, str):
-        ids.extend(HASH_PREFIXED_ID_REGEX.findall(value))
-    return list(dict.fromkeys(ids))
+def _collect_hash_references(value: object) -> list[str]:
+    return _collect_hash_matches(value, HASH_REFERENCE_REGEX)
 
 
 def _replace_hash_references(value, replacements):
     if isinstance(value, dict):
         return {
             _replace_hash_references(key, replacements): (
-                child if key == "artifact_html" else _replace_hash_references(child, replacements)
+                child
+                if key in _OPAQUE_KEYS
+                else _replace_hash_references(child, replacements)
             )
             for key, child in value.items()
         }

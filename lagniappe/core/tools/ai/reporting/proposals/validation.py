@@ -390,15 +390,15 @@ def validate_proposal(
 
         try:
             prepare_schema_updates(checked, user)
-            from ..entity_updates import prepare_entity_updates
-            prepare_entity_updates(checked, user)
         except exceptions.ValidationError as error:
             raise exceptions.AIException(f"update_form_schema: {error}") from error
         from ..artifact_updates import prepare_artifact_update_actions
-        from ..page_images import prepare_page_image_actions
         from ..document_images import prepare_document_image_actions
+        from ..entity_updates import prepare_entity_updates
+        from ..page_images import prepare_page_image_actions
 
         try:
+            prepare_entity_updates(checked, user)
             prepare_page_image_actions(checked, user)
             prepare_document_image_actions(checked, user)
             prepare_artifact_update_actions(checked, user)
@@ -438,9 +438,14 @@ def _validate_existing_reference_kinds(action, action_label, resolved_details):
         ),
         "move_task": (
             ("task", {"task", "task_history"}),
-            ("page", {"page"}),
-            ("project", {"project"}),
-            ("model", {"model"}),
+            ("to_page", {"page"}),
+        ),
+        "move_file": (
+            ("file", {"file"}),
+            ("from_page", {"page"}),
+            ("from_task", {"task"}),
+            ("to_page", {"page"}),
+            ("to_task", {"task"}),
         ),
         "attach_file": (("entity", {"page", "task", "task_history"}),),
         "create_artifact": (("page", {"page"}),),
@@ -452,7 +457,12 @@ def _validate_existing_reference_kinds(action, action_label, resolved_details):
         "replace_page_document": (("page", {"page"}),),
         "summarize_file": (("file", {"file"}),),
         "suggest_page_deletion": (("page", {"page"}),),
+        "update_task": (("entity", {"task"}),),
+        "update_model_task": (("entity", {"model"}),),
+        "update_project": (("entity", {"project"}),),
         "update_category": (("entity", {"category"}),),
+        "update_page": (("entity", {"page"}),),
+        "update_file": (("entity", {"file"}),),
         "delete_page": (("entity", {"page"}),),
         "delete_task": (("entity", {"task"}),),
         "delete_category": (("entity", {"category"}),),

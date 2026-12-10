@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-import base64
-import binascii
 from datetime import UTC, date, datetime, timedelta
 import hashlib
 import json
@@ -15,6 +13,12 @@ from google.genai import types
 from lagniappe.core.definitions import Action, Fetch
 from lagniappe.core.entities import Entities
 from lagniappe.core.tools.ai.references import hash_reference
+from lagniappe.core.tools.ai.task_lists import (
+    decode_snapshot_cursor,
+    encode_snapshot_cursor,
+    to_local_date,
+    user_cache_key_id,
+)
 from lagniappe.core.tools.cache.core import cache as redis_cache
 from lagniappe.core.tools.cache.keys import Keys
 from lagniappe.core.tools.database import get as database_get
@@ -104,17 +108,8 @@ def _clamp_int(value: object, default: int, minimum: int, maximum: int) -> int:
     return max(minimum, min(maximum, parsed))
 
 
-def _due_local_date(value: object, tz) -> date | None:
-    if isinstance(value, datetime):
-        dt = value if value.tzinfo else value.replace(tzinfo=UTC)
-        return dt.astimezone(tz).date()
-    if isinstance(value, date):
-        return value
-    return None
-
-
 def _task_entry(task: Task, user: User, today_local: date, tz) -> dict[str, object]:
-    due_local = _due_local_date(task.due_date, tz)
+    due_local = to_local_date(task.due_date, tz)
     overdue = bool(due_local and due_local < today_local)
     days_overdue = (today_local - due_local).days if overdue and due_local else 0
     page = task.page if task.properties.page.is_set else None
@@ -142,42 +137,8 @@ def _task_entry(task: Task, user: User, today_local: date, tz) -> dict[str, obje
     return entry
 
 
-def _encode_cursor(snapshot: str, offset: int) -> str:
-    return base64.urlsafe_b64encode(
-        json.dumps(
-            {"snapshot": snapshot, "offset": offset},
-            separators=(",", ":"),
-        ).encode()
-    ).decode()
-
-
-def _decode_cursor(cursor: str) -> tuple[str, int] | None:
-    try:
-        decoded = json.loads(
-            base64.b64decode(cursor, altchars=b"-_", validate=True)
-        )
-    except (ValueError, TypeError, binascii.Error):
-        return None
-    if (
-        not isinstance(decoded, dict)
-        or set(decoded) != {"snapshot", "offset"}
-        or not isinstance(decoded["snapshot"], str)
-        or not decoded["snapshot"]
-        or type(decoded["offset"]) is not int
-        or decoded["offset"] <= 0
-    ):
-        return None
-    return decoded["snapshot"], decoded["offset"]
-
-
 def _snapshot_cache_key(user: User, snapshot: str) -> str:
-    user_key = (
-        getattr(user, "hash", None)
-        or getattr(user, "urlsafe_key", None)
-        or getattr(user, "email", None)
-        or "anonymous"
-    )
-    return Keys.AI_MY_TASKS_SNAPSHOT.value.format(user_key, snapshot)
+    return Keys.AI_MY_TASKS_SNAPSHOT.value.format(user_cache_key_id(user), snapshot)
 
 
 def _read_channel_revisions() -> tuple[str, ...] | None:
@@ -249,7 +210,7 @@ def _build_response(
         "returned_count": len(entries),
         "overdue_count": overdue_count,
         "has_more": has_more,
-        "next_cursor": _encode_cursor(snapshot, next_offset) if has_more else None,
+        "next_cursor": encode_snapshot_cursor(snapshot, next_offset) if has_more else None,
         "truncated": has_more,
         "tasks": entries,
     }
@@ -266,7 +227,7 @@ def execute_get_my_tasks(
             return {
                 "error": "Invalid task cursor. Restart get_my_tasks without a cursor."
             }
-        decoded_cursor = _decode_cursor(cursor)
+        decoded_cursor = decode_snapshot_cursor(cursor)
         if decoded_cursor is None:
             return {
                 "error": "Invalid or stale task cursor. Restart get_my_tasks without a cursor."
@@ -391,7 +352,7 @@ def execute_get_my_tasks(
     horizon_local = today_local + timedelta(days=days_ahead)
     filtered: list[tuple[date | None, Task]] = []
     for task in visible_tasks:
-        due_local = _due_local_date(task.due_date, tz)
+        due_local = to_local_date(task.due_date, tz)
         if scope == "overdue" and (due_local is None or due_local >= today_local):
             continue
         if scope == "due_today" and due_local != today_local:

@@ -904,3 +904,60 @@ def test_run_report_set_and_remove_page_image_from_upload_and_workspace_file(mon
     noop_result = report_runner.run_report(noop_report, user)
     assert noop_result["status"] == "complete"
     assert deleted_generations == []
+
+
+@pytest.mark.unit
+def test_set_page_image_permission_denial_on_report_input_filename_ref_is_fatal(monkeypatch):
+    _patch_fake_keys(monkeypatch)
+    user = _test_user("page-image-denied-viewer")
+    target_page = TestEntities.get("PAGE", {"hash": "target-img-page", "name": "Target Page"})
+    restricted_page = TestEntities.get("PAGE", {"hash": "restricted-page", "name": "Restricted"})
+    secret_file = _test_file("secret-photo.png")
+    secret_file.move_to(restricted_page)
+    monkeypatch.setattr(secret_file, "allowed", lambda action, user=None: False)
+
+    report = TestEntities.get(
+        "REPORT",
+        {
+            "name": "Denied image source",
+            "hash": "denied-image-report",
+            "parent": user,
+            "user": user,
+            "status": "ready",
+            "pending": False,
+            "input_files": [secret_file],
+            "proposal": {
+                "summary": "Attempt to reuse restricted report input file by filename.",
+                "confidence": 1,
+                "actions": [
+                    {
+                        "id": "set_img",
+                        "type": "set_page_image",
+                        "data": {
+                            "page": target_page.urlsafe_key,
+                            "file": secret_file.filename,
+                        },
+                    }
+                ],
+            },
+        },
+    )
+
+    entities = {target_page.urlsafe_key: target_page}
+    monkeypatch.setattr(report_runner.Entities, "fetch_one", _fetch_one_from(entities))
+    monkeypatch.setattr(report_runner.Entities, "fetch", lambda *items, **_k: list(items))
+    monkeypatch.setattr(report_runner.Entities, "save", lambda *_items: None)
+    monkeypatch.setattr(report_references.Entities, "fetch_one", _fetch_one_from(entities))
+
+    with pytest.raises(
+        exceptions.ValidationError,
+        match=r"^You do not have permission to view this File\.$",
+    ):
+        file_actions._resolve_page_image_source_file(
+            secret_file.filename, report, user, {}
+        )
+
+    result = report_runner.run_report(report, user)
+    assert result["status"] == "failed", result
+    assert result["actions"][0]["status"] == "failed"
+    assert result["actions"][0]["error"] == "You do not have permission to view this File."
