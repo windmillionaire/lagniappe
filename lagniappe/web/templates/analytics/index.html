@@ -2,12 +2,13 @@
 {% set view_entry = "analytics" %}
 {% import 'controls.html' as controls %}
 
-{% macro stat(label, value, kind="page", extra_class="") %}
+{% macro stat(label, value, kind="page", extra_class="", subtext="") %}
   <div class="rounded-md border border-base-light/50 bg-base-bg px-4 py-3 shadow-sm {{ extra_class }}"
        data-role="analytics-stat"
        data-kind="{{ kind }}">
     <div class="text-sm font-semibold text-base-medium">{{ label }}</div>
     <div class="mt-1 text-2xl font-bold tabular-nums text-kind-default">{{ "{:,}".format(value) if value is number else value }}</div>
+    {% if subtext %}<div class="mt-0.5 text-xs text-base-medium">{{ subtext }}</div>{% endif %}
   </div>
 {% endmacro %}
 
@@ -15,14 +16,50 @@
   <nav class="flex flex-nowrap items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-wrap sm:gap-2 sm:overflow-visible"
        aria-label="Analytics period">
     {% for value, label in periods.items() %}
-      <a href="{{ url_for('analytics.index', period=value) }}"
+      <a href="{{ url_for('analytics.index', period=value, tab=active_tab) if show_tabs else url_for('analytics.index', period=value) }}"
          class="{{ styles.attributes.button }} shrink-0 whitespace-nowrap text-xs sm:text-sm"
-         data-role="attribute"
+         data-role="analytics-period-link"
+         data-period="{{ value }}"
          data-kind="{{ 'success' if value == period else 'page' }}"
          data-selected="{{ (value == period)|yesno }}"
          {% if value == period %}aria-current="page"{% endif %}>{{ label }}</a>
     {% endfor %}
   </nav>
+{% endmacro %}
+
+{% macro section_tabs() %}
+  {% if show_tabs %}
+    <div role="tablist"
+         focusgroup="tablist nomemory"
+         aria-label="Analytics sections"
+         data-role="analytics-tabs"
+         class="flex flex-nowrap items-center gap-1 overflow-x-auto border-b border-base-light/50 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <button type="button"
+              role="tab"
+              id="analytics-tab-activity"
+              data-role="analytics-tab"
+              data-tab="activity"
+              aria-selected="{{ 'true' if active_tab == 'activity' else 'false' }}"
+              tabindex="{{ '0' if active_tab == 'activity' else '-1' }}"
+              {% if active_tab == 'activity' %}focusgroupstart{% endif %}
+              class="relative inline-flex shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap px-4 py-2.5 text-sm font-semibold text-base-medium transition-colors hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-page-default aria-selected:text-page-default after:content-[''] after:absolute after:inset-x-0 after:bottom-0 after:border-b-[3px] after:border-transparent aria-selected:after:border-page-default">
+        {{ render_icon("analytics", styles.icon.default) }}
+        <span>Site Activity</span>
+      </button>
+      <button type="button"
+              role="tab"
+              id="analytics-tab-ai"
+              data-role="analytics-tab"
+              data-tab="ai"
+              aria-selected="{{ 'true' if active_tab == 'ai' else 'false' }}"
+              tabindex="{{ '0' if active_tab == 'ai' else '-1' }}"
+              {% if active_tab == 'ai' %}focusgroupstart{% endif %}
+              class="relative inline-flex shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap px-4 py-2.5 text-sm font-semibold text-base-medium transition-colors hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-page-default aria-selected:text-page-default after:content-[''] after:absolute after:inset-x-0 after:bottom-0 after:border-b-[3px] after:border-transparent aria-selected:after:border-page-default">
+        {{ render_icon("generate", styles.icon.default) }}
+        <span>AI Observability</span>
+      </button>
+    </div>
+  {% endif %}
 {% endmacro %}
 
 {% macro retention_controls(dataset, label, endpoint) %}
@@ -72,6 +109,150 @@
     </details>
   {% else %}
     <span class="text-base-medium" data-role="{{ role }}">Unmatched</span>
+  {% endif %}
+{% endmacro %}
+
+{% macro breakdown_card(title, rows, role) %}
+  <div class="flex flex-col gap-2 rounded-md border border-base-light/50 bg-base-bg/40 p-3"
+       data-role="{{ role }}">
+    <h3 class="text-sm font-semibold text-base-dark">{{ title }}</h3>
+    <ul class="flex flex-col gap-1.5 text-sm">
+      {% for row in rows %}
+        <li class="relative overflow-hidden rounded-sm px-2 py-1">
+          <div class="pointer-events-none absolute inset-y-0 left-0 rounded-sm bg-page-default/12"
+               style="width: {{ row.pct }}%"></div>
+          <div class="relative flex items-center justify-between gap-2">
+            <span class="truncate font-medium text-base-dark">{{ row.label }}</span>
+            <span class="shrink-0 text-xs tabular-nums text-base-medium">
+              <strong class="font-semibold text-base-dark">{{ "{:,}".format(row.count) }}</strong>
+              <span class="ml-1">{{ row.pct }}%</span>
+            </span>
+          </div>
+        </li>
+      {% endfor %}
+    </ul>
+  </div>
+{% endmacro %}
+
+{% macro activity_timeline() %}
+  {% if dashboard.timeline and dashboard.timeline_max > 0 %}
+    <section class="flex flex-col gap-2 rounded-md border border-base-light/50 p-4"
+             data-role="analytics-timeline">
+      <div class="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 class="text-base font-semibold text-base-dark">Views Over Time</h2>
+        <span class="text-xs tabular-nums text-base-medium">Peak: {{ "{:,}".format(dashboard.timeline_max) }}</span>
+      </div>
+      <div class="flex h-28 items-end gap-1 pt-2" role="img" aria-label="Views over time">
+        {% for bucket in dashboard.timeline %}
+          <div class="group/bar flex h-full min-w-0 flex-1 flex-col items-center justify-end"
+               title="{{ bucket.title }}: {{ '{:,}'.format(bucket.count) }} events ({{ '{:,}'.format(bucket.public_count) }} public)">
+            {% if bucket.count > 0 %}
+              <div class="w-full max-w-8 rounded-t-sm bg-page-default/80 transition-opacity group-hover/bar:opacity-100"
+                   style="height: {{ bucket.pct }}%"></div>
+            {% else %}
+              <div class="h-px w-full max-w-8 bg-base-light/40"></div>
+            {% endif %}
+          </div>
+        {% endfor %}
+      </div>
+      <div class="flex items-center justify-between gap-1 text-[11px] tabular-nums text-base-medium">
+        {% for bucket in dashboard.timeline %}
+          <span class="min-w-0 flex-1 truncate text-center">{{ bucket.label }}</span>
+        {% endfor %}
+      </div>
+    </section>
+  {% endif %}
+{% endmacro %}
+
+{% macro reading_and_speed() %}
+  {% set eng = dashboard.engagement %}
+  {% set perf = dashboard.performance %}
+  {% if eng.samples > 0 or perf.samples > 0 %}
+    <section class="grid grid-cols-1 gap-4 lg:grid-cols-2" data-role="analytics-insights">
+      {% if eng.samples > 0 %}
+        <div class="flex flex-col gap-3 rounded-md border border-base-light/50 p-4"
+             data-role="analytics-engagement">
+          <div class="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 class="text-base font-semibold text-base-dark">Reading Engagement</h2>
+            <span class="text-xs tabular-nums text-base-medium">{{ "{:,}".format(eng.samples) }} measured {{ "visit" if eng.samples == 1 else "visits" }}</span>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <div class="rounded-md bg-base-bg px-3 py-2">
+              <div class="text-xs font-semibold text-base-medium">Median Read</div>
+              <div class="mt-0.5 text-lg font-bold tabular-nums text-page-default">{{ eng.median_read_label or "—" }}</div>
+            </div>
+            <div class="rounded-md bg-base-bg px-3 py-2">
+              <div class="text-xs font-semibold text-base-medium">Avg Scroll</div>
+              <div class="mt-0.5 text-lg font-bold tabular-nums text-page-default">{{ (eng.avg_scroll_depth ~ "%") if eng.avg_scroll_depth is not none else "—" }}</div>
+            </div>
+            <div class="rounded-md bg-base-bg px-3 py-2">
+              <div class="text-xs font-semibold text-base-medium">75%+ Read</div>
+              <div class="mt-0.5 text-lg font-bold tabular-nums text-success-default">{{ (eng.completion_rate ~ "%") if eng.completion_rate is not none else "—" }}</div>
+            </div>
+          </div>
+          {% if eng.scroll_funnel %}
+            <div class="flex flex-col gap-1.5" data-role="analytics-scroll-funnel">
+              <div class="text-xs font-semibold text-base-medium">Scroll Depth Funnel</div>
+              {% for step in eng.scroll_funnel %}
+                <div class="flex items-center gap-2 text-xs">
+                  <span class="w-10 shrink-0 font-semibold tabular-nums text-base-dark">{{ step.label }}</span>
+                  <div class="h-2.5 flex-1 overflow-hidden rounded-full bg-base-light/30">
+                    <div class="h-full rounded-full bg-page-default/80" style="width: {{ step.pct }}%"></div>
+                  </div>
+                  <span class="w-20 shrink-0 text-right tabular-nums text-base-medium">{{ step.pct }}% ({{ "{:,}".format(step.count) }})</span>
+                </div>
+              {% endfor %}
+            </div>
+          {% endif %}
+          {% if eng.toc_clicks > 0 or eng.outbound_clicks > 0 %}
+            <div class="flex flex-wrap gap-3 border-t border-base-light/40 pt-2 text-xs text-base-medium">
+              <span>ToC clicks: <strong class="tabular-nums text-base-dark">{{ "{:,}".format(eng.toc_clicks) }}</strong></span>
+              <span>Outbound link clicks: <strong class="tabular-nums text-base-dark">{{ "{:,}".format(eng.outbound_clicks) }}</strong></span>
+            </div>
+          {% endif %}
+        </div>
+      {% endif %}
+      {% if perf.samples > 0 %}
+        <div class="flex flex-col gap-3 rounded-md border border-base-light/50 p-4"
+             data-role="analytics-performance">
+          <div class="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 class="text-base font-semibold text-base-dark">Real-User Speed</h2>
+            <span class="text-xs tabular-nums text-base-medium">{{ "{:,}".format(perf.samples) }} timed {{ "visit" if perf.samples == 1 else "visits" }}</span>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div class="rounded-md bg-base-bg px-3 py-2.5">
+              <div class="text-xs font-semibold text-base-medium">TTFB (p50 / p95)</div>
+              <div class="mt-0.5 text-lg font-bold tabular-nums text-base-dark">
+                {{ ("{:,}".format(perf.p50_ttfb_ms) ~ " ms") if perf.p50_ttfb_ms is not none else "—" }}
+                <span class="text-sm font-normal text-base-medium">/ {{ ("{:,}".format(perf.p95_ttfb_ms) ~ " ms") if perf.p95_ttfb_ms is not none else "—" }}</span>
+              </div>
+            </div>
+            <div class="rounded-md bg-base-bg px-3 py-2.5">
+              <div class="text-xs font-semibold text-base-medium">LCP (p50 / p95)</div>
+              <div class="mt-0.5 text-lg font-bold tabular-nums text-base-dark">
+                {{ ("{:,}".format(perf.p50_lcp_ms) ~ " ms") if perf.p50_lcp_ms is not none else "—" }}
+                <span class="text-sm font-normal text-base-medium">/ {{ ("{:,}".format(perf.p95_lcp_ms) ~ " ms") if perf.p95_lcp_ms is not none else "—" }}</span>
+              </div>
+            </div>
+          </div>
+          <p class="text-xs text-base-medium">Collected from browser Navigation Timing and Largest Contentful Paint inside the same view beacon.</p>
+        </div>
+      {% endif %}
+    </section>
+  {% endif %}
+{% endmacro %}
+
+{% macro audience_section() %}
+  {% if dashboard.countries or dashboard.devices or dashboard.browsers or dashboard.color_schemes %}
+    <section class="flex flex-col gap-3" data-role="analytics-audience">
+      <h2 class="text-lg font-semibold text-base-dark">Audience</h2>
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {% if dashboard.countries %}{{ breakdown_card("Countries", dashboard.countries, "analytics-countries") }}{% endif %}
+        {% if dashboard.devices %}{{ breakdown_card("Devices", dashboard.devices, "analytics-devices") }}{% endif %}
+        {% if dashboard.browsers %}{{ breakdown_card("Browsers", dashboard.browsers, "analytics-browsers") }}{% endif %}
+        {% if dashboard.color_schemes %}{{ breakdown_card("Theme", dashboard.color_schemes, "analytics-themes") }}{% endif %}
+      </div>
+    </section>
   {% endif %}
 {% endmacro %}
 
@@ -257,7 +438,7 @@
         <h3 class="font-semibold text-base-dark">Known Tool Usage</h3>
         <div class="{{ styles.attributes.container }}">
           {% for tool in ai_dashboard.tools %}
-            <span class="{{ styles.attributes.button }}" data-kind="page">{{ tool.name }}: {{ tool.count }}</span>
+            <span class="{{ styles.attributes.button }}" data-kind="page">{{ tool.name }}: {{ "{:,}".format(tool.count) if tool.count is number else tool.count }}</span>
           {% endfor %}
         </div>
       </section>
@@ -298,8 +479,8 @@
                   {{ "Stale" if generation.stale else "Active" }}
                 </td>
                 <td class="px-3 py-2 text-base-medium">{{ generation.model }}</td>
-                <td class="px-3 py-2 text-right tabular-nums">{{ generation.requests }}</td>
-                <td class="px-3 py-2 text-right tabular-nums">{{ generation.age_seconds }}s ago</td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ "{:,}".format(generation.requests) if generation.requests is number else generation.requests }}</td>
+                <td class="px-3 py-2 text-right tabular-nums">{{ "{:,}".format(generation.age_seconds) }}s ago</td>
               </tr>
             {% else %}
               <tr><td class="px-3 py-2 text-base-medium" colspan="7">No AI generations are currently in flight.</td></tr>
@@ -309,7 +490,7 @@
       </div>
     </section>
     {% if ai_dashboard.limited %}
-      <div class="text-sm text-base-medium">Showing the latest {{ query_limit }} AI generation summaries for this period.</div>
+      <div class="text-sm text-base-medium">Showing the latest {{ "{:,}".format(query_limit) }} AI generation summaries for this period.</div>
     {% endif %}
   </section>
 {% endmacro %}
@@ -324,6 +505,13 @@
             <div class="min-w-0">
               <div class="truncate font-semibold text-base-dark">{{ page.title }}</div>
               <div class="truncate text-sm text-base-medium">{{ page.path }}</div>
+              {% if page.unique_visitors or page.median_read_label or page.avg_scroll_depth is not none %}
+                <div class="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-base-medium tabular-nums">
+                  {% if page.unique_visitors %}<span>{{ "{:,}".format(page.unique_visitors) }} unique</span>{% endif %}
+                  {% if page.median_read_label %}<span>· {{ page.median_read_label }} median read</span>{% endif %}
+                  {% if page.avg_scroll_depth is not none %}<span>· {{ page.avg_scroll_depth }}% avg scroll</span>{% endif %}
+                </div>
+              {% endif %}
             </div>
             <span class="shrink-0 text-lg font-bold tabular-nums text-page-default">{{ "{:,}".format(page.count) if page.count is number else page.count }}</span>
           </li>
@@ -331,6 +519,31 @@
       </ol>
     {% else %}
       <div class="rounded-md border border-base-light/50 px-3 py-2 text-base-medium">No page views in this period.</div>
+    {% endif %}
+  </section>
+{% endmacro %}
+
+{% macro top_referrers() %}
+  <section class="flex flex-col gap-3" data-role="analytics-referrers">
+    <h2 class="text-lg font-semibold text-base-dark">Top Referrers</h2>
+    {% if dashboard.top_referrers %}
+      <ol class="divide-y divide-base-light/50 rounded-md border border-base-light/50">
+        {% for ref in dashboard.top_referrers %}
+          <li class="relative overflow-hidden px-3 py-2">
+            <div class="pointer-events-none absolute inset-y-0 left-0 bg-page-default/10"
+                 style="width: {{ ref.pct }}%"></div>
+            <div class="relative flex items-center justify-between gap-4">
+              <span class="truncate font-semibold text-base-dark">{{ ref.label }}</span>
+              <span class="shrink-0 text-sm tabular-nums text-base-medium">
+                <strong class="text-base font-bold text-page-default">{{ "{:,}".format(ref.count) }}</strong>
+                <span class="ml-1 text-xs">{{ ref.pct }}%</span>
+              </span>
+            </div>
+          </li>
+        {% endfor %}
+      </ol>
+    {% else %}
+      <div class="rounded-md border border-base-light/50 px-3 py-2 text-base-medium">No referrers in this period.</div>
     {% endif %}
   </section>
 {% endmacro %}
@@ -367,6 +580,38 @@
   </section>
 {% endmacro %}
 
+{% macro site_activity() %}
+  <div class="flex flex-col gap-6" data-role="analytics-activity">
+    <section class="grid grid-cols-2 gap-3 lg:grid-cols-6"
+             data-role="analytics-summary">
+      {{ stat("Total Events", dashboard.total) }}
+      {{ stat("Unique Visitors", dashboard.unique_visitors, "public") }}
+      {{ stat("Public Views", dashboard.public_views, "public") }}
+      {{ stat("Page Views", dashboard.page_views, "page") }}
+      {{ stat("Logins", dashboard.logins, "user") }}
+      {{ stat("Known Users", dashboard.known_users, "user") }}
+    </section>
+    {{ activity_timeline() }}
+    {{ reading_and_speed() }}
+    <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      {{ top_pages() }}
+      {{ top_referrers() }}
+    </div>
+    {{ audience_section() }}
+    {{ route_groups() }}
+    {{ retention_controls('activity', 'Delete Activity Records', 'analytics.clear_records') }}
+    {% if dashboard.limited %}
+      <div class="text-sm text-base-medium" data-role="analytics-sample-notice">
+        {% if dashboard.total > dashboard.sampled_total %}
+          Showing breakdowns from the latest {{ "{:,}".format(dashboard.sampled_total) }} of {{ "{:,}".format(dashboard.total) }} events for this period.
+        {% else %}
+          Showing the latest {{ "{:,}".format(query_limit) }} events for this period.
+        {% endif %}
+      </div>
+    {% endif %}
+  </div>
+{% endmacro %}
+
 {% block title %}
   Analytics
 {% endblock title %}
@@ -374,30 +619,40 @@
 {% block content %}
   <div lp-view
        data-kind="analytics"
+       data-active-tab="{{ active_tab }}"
        class="{{ styles.layout.contentView }} flex flex-col gap-6 py-4 sm:py-6 lg:py-8">
     <nav class="{{ styles.layout.view.title }}" data-role="page-header">
       <span data-role="title">Analytics</span>
       {{ controls.help("analytics") }}
     </nav>
+    {{ section_tabs() }}
     {{ period_nav() }}
-    {% if analytics_enabled %}
-      <section class="grid grid-cols-2 gap-3 lg:grid-cols-5"
-               data-role="analytics-summary">
-        {{ stat("Total Events", dashboard.total) }}
-        {{ stat("Page Views", dashboard.page_views, "page") }}
-        {{ stat("Public Views", dashboard.public_views, "public") }}
-        {{ stat("Logins", dashboard.logins, "user") }}
-        {{ stat("Known Users", dashboard.known_users, "user", "col-span-2 lg:col-span-1") }}
-      </section>
-      {{ top_pages() }}
-      {{ route_groups() }}
-      {{ retention_controls('activity', 'Delete Activity Records', 'analytics.clear_records') }}
-      {% if dashboard.total >= query_limit %}
-        <div class="text-sm text-base-medium">Showing the latest {{ query_limit }} events for this period.</div>
+    {% if show_tabs %}
+      <div class="block">
+        <div role="tabpanel"
+             id="analytics-panel-activity"
+             aria-labelledby="analytics-tab-activity"
+             data-role="analytics-panel"
+             data-tab-panel="activity"
+             {% if active_tab != 'activity' %}hidden="until-found"{% endif %}>
+          {{ site_activity() }}
+        </div>
+        <div role="tabpanel"
+             id="analytics-panel-ai"
+             aria-labelledby="analytics-tab-ai"
+             data-role="analytics-panel"
+             data-tab-panel="ai"
+             {% if active_tab != 'ai' %}hidden="until-found"{% endif %}>
+          {{ ai_observability() }}
+        </div>
+      </div>
+    {% else %}
+      {% if analytics_enabled %}
+        {{ site_activity() }}
       {% endif %}
-    {% endif %}
-    {% if ai_observability_enabled %}
-      {{ ai_observability() }}
+      {% if ai_observability_enabled %}
+        {{ ai_observability() }}
+      {% endif %}
     {% endif %}
   </div>
 {% endblock content %}

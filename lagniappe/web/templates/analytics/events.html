@@ -10,12 +10,12 @@
           {% if activity.path %}<div class="truncate text-sm text-base-medium">{{ activity.path }}</div>{% endif %}
           {% if activity.visitors %}
             <div class="flex flex-row flex-wrap items-center gap-x-2 gap-y-1 text-sm text-base-medium">
-              {% for visitor in activity.visitors %}<span>{{ visitor.name }} (<span class="tabular-nums">{{ visitor.count }}</span>)</span>{% endfor %}
-              {% if activity.remaining_visitors %}<span class="rounded-md bg-base-bg px-2 py-0.5 text-xs font-medium text-base-default">+{{ activity.remaining_visitors }} more</span>{% endif %}
+              {% for visitor in activity.visitors %}<span>{{ visitor.name }} (<span class="tabular-nums">{{ "{:,}".format(visitor.count) }}</span>)</span>{% endfor %}
+              {% if activity.remaining_visitors %}<span class="rounded-md bg-base-bg px-2 py-0.5 text-xs font-medium text-base-default">+{{ "{:,}".format(activity.remaining_visitors) }} more</span>{% endif %}
             </div>
           {% endif %}
         </div>
-        <span class="shrink-0 text-lg font-bold tabular-nums text-base-dark">{{ activity.count }}</span>
+        <span class="shrink-0 text-lg font-bold tabular-nums text-base-dark">{{ "{:,}".format(activity.count) if activity.count is number else activity.count }}</span>
       </li>
     {% endfor %}
   </ul>

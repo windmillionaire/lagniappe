@@ -12,12 +12,34 @@ from .core import DATA, KINDS
 
 
 def create_event(data: Mapping[str, object]) -> Entity:
-    """Persist one application analytics event."""
+    """Persist one application analytics event with only ``created`` indexed."""
     key = DATA.datastore.allocate_ids(DATA.datastore.key(KINDS.analytics.value), 1)[0]
-    event = DATA.datastore.entity(key=key)
-    event.update({"urlsafe_key": encode_urlsafe_key(key), **data})
+    payload: dict[str, object] = {"urlsafe_key": encode_urlsafe_key(key), **data}
+    exclude_from_indexes = tuple(
+        field for field in payload if field != "created"
+    )
+    event = DATA.datastore.entity(
+        key=key,
+        exclude_from_indexes=exclude_from_indexes,
+    )
+    event.update(payload)
     DATA.datastore.put(event)
     return event
+
+
+def count_events(*, start: datetime | None = None) -> int:
+    """Return the exact analytics event count in a window via Datastore aggregation."""
+    query = DATA.datastore.query(kind=KINDS.analytics.value)
+    if start is not None:
+        query.add_filter(
+            filter=datastore_query.PropertyFilter("created", ">=", start)
+        )
+    aggregation = DATA.datastore.aggregation_query(query)
+    aggregation.count(alias="total")
+    for result in aggregation.fetch():
+        for entry in result:
+            return int(entry.value)
+    return 0
 
 
 def events(*, start: datetime | None = None, limit: int = 1000) -> list[Entity]:

@@ -485,6 +485,263 @@ def test_analytics_ai_operation_diagnostics_and_clear_all(
     deleted_activity.assert_not_called()
 
 
+def test_analytics_track_enriches_geo_ua_daily_hash_and_clamps_engagement(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+):
+    """POST /analytics/track enriches coarse geo/UA/daily hash without storing PII and clamps metrics."""
+    monkeypatch.setattr(CONFIG, "ANALYTICS", True)
+    saved_events: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        analytics_database,
+        "create_event",
+        lambda data: saved_events.append(dict(data)),
+    )
+    monkeypatch.setattr(analytics_routes, "load_session_user_root", lambda: None)
+
+    token = _csrf_token(http_client)
+    ua = (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
+    )
+    headers = {
+        "X-CSRFToken": token,
+        "X-Lagniappe-Request": "true",
+        "X-AppEngine-Country": "US",
+        "X-AppEngine-Region": "ca",
+        "X-Forwarded-For": "203.0.113.42, 10.0.0.1",
+        "User-Agent": ua,
+    }
+    resp = http_client.post(
+        "/analytics/track",
+        json={
+            "action": "public_view",
+            "path": "/public/why-not-react",
+            "query": "?utm_source=hn",
+            "page_title": "Why Not React?",
+            "referrer": "https://news.ycombinator.com/item?id=12345",
+            "color_scheme": "dark",
+            "viewport": "desktop",
+            "read_seconds": 145,
+            "scroll_depth": 140,
+            "ttfb_ms": 85,
+            "lcp_ms": 420,
+            "toc_clicks": 2,
+            "outbound_clicks": 1,
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    assert len(saved_events) == 1
+    event = saved_events[0]
+    assert event["country"] == "US"
+    assert event["region"] == "ca"
+    assert event["device_type"] == "Desktop"
+    assert event["browser"] == "Chrome"
+    assert event["os_family"] == "macOS"
+    assert event["color_scheme"] == "dark"
+    assert event["viewport"] == "desktop"
+    assert event["read_seconds"] == 145
+    assert event["scroll_depth"] == 100
+    assert event["ttfb_ms"] == 85
+    assert event["lcp_ms"] == 420
+    assert event["toc_clicks"] == 2
+    assert event["outbound_clicks"] == 1
+    assert isinstance(event["visitor_hash"], str) and len(event["visitor_hash"]) == 16
+    assert "203.0.113.42" not in str(event)
+    assert "AppleWebKit" not in str(event)
+
+    # Same IP + UA on the same day produces the same daily hash; a different IP does not.
+    http_client.post(
+        "/analytics/track",
+        json={"action": "public_view", "path": "/public/why-not-react"},
+        headers=headers,
+    )
+    http_client.post(
+        "/analytics/track",
+        json={"action": "public_view", "path": "/public/why-not-react"},
+        headers={**headers, "X-Forwarded-For": "198.51.100.7"},
+    )
+    assert saved_events[1]["visitor_hash"] == saved_events[0]["visitor_hash"]
+    assert saved_events[2]["visitor_hash"] != saved_events[0]["visitor_hash"]
+
+
+def test_analytics_create_event_indexes_only_created(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Datastore analytics writes exclude all non-created fields from indexes."""
+    created_calls: list[tuple[object, tuple[str, ...]]] = []
+
+    class _FakeEntity(dict):
+        pass
+
+    class _FakeDatastore:
+        def key(self, kind):
+            return datastore.Key(kind, project="test-project")
+
+        def allocate_ids(self, incomplete_key, count):
+            return [datastore.Key(incomplete_key.kind, 42, project="test-project")] * count
+
+        def entity(self, *, key, exclude_from_indexes=()):
+            created_calls.append((key, tuple(exclude_from_indexes)))
+            return _FakeEntity()
+
+        def put(self, entity):
+            return entity
+
+    monkeypatch.setattr(
+        analytics_database,
+        "DATA",
+        SimpleNamespace(datastore=_FakeDatastore()),
+    )
+    analytics_database.create_event(
+        {
+            "created": datetime.now(UTC),
+            "action": "public_view",
+            "path": "/public/why-not-react",
+            "referrer": "https://news.ycombinator.com/",
+            "read_seconds": 120,
+        }
+    )
+
+    assert len(created_calls) == 1
+    excluded = set(created_calls[0][1])
+    assert "created" not in excluded
+    assert {"urlsafe_key", "action", "path", "referrer", "read_seconds"}.issubset(excluded)
+
+
+def test_analytics_dashboard_tabs_engagement_referrers_timeline_and_exact_count(
+    monkeypatch: pytest.MonkeyPatch,
+    authenticated_http_client,
+):
+    """GET /analytics/ renders tabs, engagement/RUM metrics, referrers, audience, and exact totals."""
+    _patch_entity_keys(monkeypatch)
+    owner = _make_user()
+    monkeypatch.setattr(CONFIG, "ANALYTICS", True)
+    monkeypatch.setattr(CONFIG, "AI_OBSERVABILITY", True)
+    monkeypatch.setattr(
+        database_utility,
+        "site_fingerprints",
+        lambda paths, **_kw: {path: "site-fp-1" for path in paths},
+    )
+    monkeypatch.setattr(DeferredJobs, "recent", lambda limit=250: [])
+    monkeypatch.setattr(analytics_database, "ai_observability_records", lambda **_kw: [])
+
+    now = datetime.now(UTC)
+    sample_events = [
+        {
+            "created": now,
+            "action": "public_view",
+            "route_prefix": "public",
+            "path": "/public/why-not-react",
+            "page_title": "Why Not React?",
+            "referrer": "https://news.ycombinator.com/item?id=99",
+            "visitor_hash": "vis-1",
+            "country": "US",
+            "device_type": "Desktop",
+            "browser": "Chrome",
+            "color_scheme": "dark",
+            "read_seconds": 180,
+            "scroll_depth": 95,
+            "ttfb_ms": 60,
+            "lcp_ms": 380,
+            "toc_clicks": 2,
+            "outbound_clicks": 1,
+        },
+        {
+            "created": now,
+            "action": "public_view",
+            "route_prefix": "public",
+            "path": "/public/why-not-react",
+            "page_title": "Why Not React?",
+            "referrer": "",
+            "query": "?utm_source=lobsters",
+            "visitor_hash": "vis-2",
+            "country": "GB",
+            "device_type": "Mobile",
+            "browser": "Safari",
+            "color_scheme": "light",
+            "read_seconds": 60,
+            "scroll_depth": 40,
+            "ttfb_ms": 140,
+            "lcp_ms": 700,
+        },
+    ]
+    monkeypatch.setattr(analytics_database, "events", lambda **_kw: list(sample_events))
+
+    owner_client = authenticated_http_client(owner)
+
+    # Default view renders both tabs with Site Activity active and AI panel hidden="until-found".
+    resp = owner_client.get("/analytics/")
+    assert resp.status_code == 200
+    soup = BeautifulSoup(resp.get_data(as_text=True), "html.parser")
+    tablist = soup.select_one('[role="tablist"][data-role="analytics-tabs"]')
+    assert tablist is not None
+    activity_tab = soup.select_one('[data-role="analytics-tab"][data-tab="activity"]')
+    ai_tab = soup.select_one('[data-role="analytics-tab"][data-tab="ai"]')
+    assert activity_tab is not None and activity_tab.get("aria-selected") == "true"
+    assert ai_tab is not None and ai_tab.get("aria-selected") == "false"
+
+    activity_panel = soup.select_one('[data-role="analytics-panel"][data-tab-panel="activity"]')
+    ai_panel = soup.select_one('[data-role="analytics-panel"][data-tab-panel="ai"]')
+    assert activity_panel is not None and not activity_panel.has_attr("hidden")
+    assert ai_panel is not None and ai_panel.get("hidden") == "until-found"
+
+    body_text = _normalize_text(activity_panel)
+    assert "Unique Visitors" in body_text
+    assert "Views Over Time" in body_text
+    assert "Reading Engagement" in body_text
+    assert "2m" in body_text
+    assert "68%" in body_text
+    assert "Real-User Speed" in body_text
+    assert "news.ycombinator.com" in body_text
+    assert "lobsters" in body_text
+    assert "United States" in body_text
+    assert "United Kingdom" in body_text
+    assert "Desktop" in body_text
+    assert "Chrome" in body_text
+    assert "Dark" in body_text
+
+    # ?tab=ai selects AI Observability tab and preserves tab in period links.
+    ai_resp = owner_client.get("/analytics/?tab=ai&period=30d")
+    assert ai_resp.status_code == 200
+    ai_soup = BeautifulSoup(ai_resp.get_data(as_text=True), "html.parser")
+    assert (
+        ai_soup.select_one('[data-role="analytics-tab"][data-tab="ai"]').get("aria-selected")  # type: ignore[union-attr]
+        == "true"
+    )
+    assert (
+        ai_soup.select_one('[data-role="analytics-panel"][data-tab-panel="activity"]').get("hidden")  # type: ignore[union-attr]
+        == "until-found"
+    )
+    period_links = [
+        str(link.get("href") or "")
+        for link in ai_soup.select('[data-role="analytics-period-link"]')
+    ]
+    assert period_links and all("tab=ai" in href for href in period_links)
+
+    # When only ANALYTICS is enabled, omit the tablist entirely.
+    monkeypatch.setattr(CONFIG, "AI_OBSERVABILITY", False)
+    single_resp = owner_client.get("/analytics/")
+    assert single_resp.status_code == 200
+    single_soup = BeautifulSoup(single_resp.get_data(as_text=True), "html.parser")
+    assert single_soup.select_one('[data-role="analytics-tabs"]') is None
+    assert single_soup.select_one('[data-role="analytics-summary"]') is not None
+
+    # When raw fetch hits QUERY_LIMIT, count_events supplies the true total.
+    monkeypatch.setattr(
+        analytics_database,
+        "events",
+        lambda **_kw: [sample_events[0]] * analytics_routes.QUERY_LIMIT,
+    )
+    monkeypatch.setattr(analytics_database, "count_events", lambda **_kw: 4321)
+    capped_resp = owner_client.get("/analytics/")
+    assert capped_resp.status_code == 200
+    capped_text = _normalize_text(BeautifulSoup(capped_resp.get_data(as_text=True), "html.parser"))
+    assert "4,321" in capped_text
+    assert "Showing breakdowns from the latest 1,000 of 4,321 events for this period." in capped_text
+
+
 def test_manual_security_section_renders_expected_guidance(
     monkeypatch: pytest.MonkeyPatch,
     http_client,

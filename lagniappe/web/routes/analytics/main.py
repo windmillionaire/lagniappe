@@ -3,11 +3,16 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, TypedDict
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
     from flask.typing import ResponseReturnValue
     from lagniappe.core.entities import types as models
 
 from collections import Counter, defaultdict
 from datetime import datetime, time, timedelta, UTC
+import hashlib
+import math
+import re
+from urllib.parse import parse_qs, urlsplit
 
 from flask import abort, g, render_template, request
 from flask_login import current_user
@@ -40,9 +45,57 @@ PERIODS = {
     "30d": "Last 30 Days",
     "all": "All Time",
 }
+VALID_TABS = ("activity", "ai")
 QUERY_LIMIT = 1000
 DETAIL_LIMIT = 50
 DELETE_BATCH_SIZE = 500
+MAX_READ_SECONDS = 86_400
+MAX_TIMING_MS = 60_000
+MAX_CLICK_COUNT = 1_000
+ALLOWED_COLOR_SCHEMES = frozenset({"dark", "light"})
+ALLOWED_VIEWPORTS = frozenset({"mobile", "tablet", "desktop"})
+_UTM_SOURCE_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_BOT_UA_RE = re.compile(
+    r"bot|crawl|spider|slurp|facebookexternalhit|whatsapp|telegrambot|slackbot|discordbot|headlesschrome|curl/|python-requests",
+    re.IGNORECASE,
+)
+_COUNTRY_NAMES = {
+    "AR": "Argentina",
+    "AT": "Austria",
+    "AU": "Australia",
+    "BE": "Belgium",
+    "BR": "Brazil",
+    "CA": "Canada",
+    "CH": "Switzerland",
+    "CN": "China",
+    "CZ": "Czechia",
+    "DE": "Germany",
+    "DK": "Denmark",
+    "ES": "Spain",
+    "FI": "Finland",
+    "FR": "France",
+    "GB": "United Kingdom",
+    "HK": "Hong Kong",
+    "IE": "Ireland",
+    "IL": "Israel",
+    "IN": "India",
+    "IT": "Italy",
+    "JP": "Japan",
+    "KR": "South Korea",
+    "MX": "Mexico",
+    "NL": "Netherlands",
+    "NO": "Norway",
+    "NZ": "New Zealand",
+    "PL": "Poland",
+    "PT": "Portugal",
+    "RO": "Romania",
+    "SE": "Sweden",
+    "SG": "Singapore",
+    "TW": "Taiwan",
+    "UA": "Ukraine",
+    "US": "United States",
+    "ZA": "South Africa",
+}
 ACTION_LABELS = {
     "view": "View",
     "public_view": "Public View",
@@ -170,6 +223,277 @@ def _period(value):
     return value if value in PERIODS else "7d"
 
 
+def _active_tab(
+    value: str | None, *, analytics_enabled: bool, ai_observability_enabled: bool
+) -> str:
+    if analytics_enabled and ai_observability_enabled:
+        return value if value in VALID_TABS else "activity"
+    return "activity" if analytics_enabled else "ai"
+
+
+def _bounded_str(value: object, max_len: int) -> str:
+    if not isinstance(value, str):
+        return ""
+    return value.strip()[:max_len]
+
+
+def _bounded_int(
+    value: object, *, minimum: int = 0, maximum: int
+) -> int | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        if not math.isfinite(value):
+            return None
+        parsed = round(value)
+    elif isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        try:
+            parsed = round(float(text))
+        except ValueError:
+            return None
+    else:
+        return None
+    return max(minimum, min(maximum, parsed))
+
+
+def _parse_user_agent(user_agent: str) -> tuple[str, str, str]:
+    """Return coarse ``(device_type, browser, os_family)`` buckets without storing raw UA."""
+    ua = user_agent.strip()
+    if not ua:
+        return "", "", ""
+
+    if _BOT_UA_RE.search(ua):
+        device_type = "Bot"
+    elif "iPad" in ua or "Tablet" in ua or ("Android" in ua and "Mobile" not in ua):
+        device_type = "Tablet"
+    elif any(token in ua for token in ("Mobile", "iPhone", "iPod", "Android")):
+        device_type = "Mobile"
+    else:
+        device_type = "Desktop"
+
+    if "Edg/" in ua or "EdgiOS/" in ua or "EdgA/" in ua:
+        browser = "Edge"
+    elif "OPR/" in ua or "Opera" in ua:
+        browser = "Opera"
+    elif "SamsungBrowser/" in ua:
+        browser = "Samsung"
+    elif "Firefox/" in ua or "FxiOS/" in ua:
+        browser = "Firefox"
+    elif "Chrome/" in ua or "CriOS/" in ua:
+        browser = "Chrome"
+    elif "Safari/" in ua:
+        browser = "Safari"
+    else:
+        browser = "Other"
+
+    if any(token in ua for token in ("iPhone", "iPad", "iPod")):
+        os_family = "iOS"
+    elif "Android" in ua:
+        os_family = "Android"
+    elif "CrOS" in ua:
+        os_family = "ChromeOS"
+    elif "Macintosh" in ua or "Mac OS X" in ua:
+        os_family = "macOS"
+    elif "Windows" in ua:
+        os_family = "Windows"
+    elif "Linux" in ua:
+        os_family = "Linux"
+    else:
+        os_family = "Other"
+
+    return device_type, browser, os_family
+
+
+def _request_geo() -> tuple[str, str]:
+    country = (request.headers.get("X-AppEngine-Country") or "").strip().upper()
+    if len(country) != 2 or not country.isalpha() or country == "ZZ":
+        return "", ""
+    region = (request.headers.get("X-AppEngine-Region") or "").strip().lower()[:16]
+    if region in {"?", "zz"}:
+        region = ""
+    return country, region
+
+
+def _daily_visitor_hash(created: datetime) -> str:
+    """Compute a cookie-free daily-rotating visitor hash without persisting IP or UA."""
+    forwarded = (request.headers.get("X-Forwarded-For") or "").split(",", 1)[0].strip()
+    client_ip = forwarded or (request.remote_addr or "").strip()
+    user_agent = (request.headers.get("User-Agent") or "").strip()
+    if not client_ip and not user_agent:
+        return ""
+    seed = f"{CONFIG.SECRET_KEY}:{created.date().isoformat()}:{client_ip}:{user_agent}"
+    return hashlib.sha256(seed.encode()).hexdigest()[:16]
+
+
+def _normalize_host(raw: str) -> str:
+    host = raw.strip().lower().split(":", 1)[0]
+    return host.removeprefix("www.")
+
+
+def _referrer_source(referrer: str, query: str, *, site_host: str = "") -> str:
+    if referrer:
+        try:
+            host = _normalize_host(urlsplit(referrer).hostname or "")
+        except ValueError:
+            host = ""
+        if host:
+            if site_host and host == _normalize_host(site_host):
+                return "Internal"
+            return host
+    if query:
+        params = parse_qs(query.lstrip("?"), keep_blank_values=False)
+        for key in ("utm_source", "ref"):
+            values = params.get(key)
+            if values:
+                candidate = values[0].strip()
+                if _UTM_SOURCE_RE.match(candidate):
+                    return candidate.lower()
+    return "Direct"
+
+
+def _format_duration(seconds: float | int | None) -> str | None:
+    if seconds is None:
+        return None
+    total = max(0, int(round(seconds)))
+    if total < 60:
+        return f"{total}s"
+    minutes, rem_seconds = divmod(total, 60)
+    if minutes < 60:
+        return f"{minutes}m {rem_seconds:02d}s" if rem_seconds else f"{minutes}m"
+    hours, rem_minutes = divmod(minutes, 60)
+    return f"{hours}h {rem_minutes:02d}m"
+
+
+def _percentile(values: Sequence[int], pct: float) -> int | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return ordered[0]
+    rank = (len(ordered) - 1) * pct
+    low = math.floor(rank)
+    high = math.ceil(rank)
+    if low == high:
+        return ordered[low]
+    weight = rank - low
+    return round(ordered[low] * (1 - weight) + ordered[high] * weight)
+
+
+def _country_label(code: str) -> str:
+    return _COUNTRY_NAMES.get(code, code)
+
+
+def _event_datetime(event: Mapping[str, object]) -> datetime | None:
+    raw = event.get("created")
+    if isinstance(raw, datetime):
+        return raw.replace(tzinfo=UTC) if raw.tzinfo is None else raw.astimezone(UTC)
+    return None
+
+
+def _build_timeline(events, period: str) -> tuple[list[dict[str, object]], int]:
+    now = datetime.now(UTC)
+    buckets: list[tuple[str, str, str]] = []
+    counts: Counter[str] = Counter()
+    public_counts: Counter[str] = Counter()
+
+    if period == "today":
+        day_prefix = now.strftime("%Y-%m-%d")
+        for hour in range(24):
+            key = f"{day_prefix} {hour:02d}"
+            axis = f"{hour:02d}h" if hour % 6 == 0 or hour == 23 else ""
+            buckets.append((key, axis, f"{hour:02d}:00 UTC"))
+        for event in events:
+            created = _event_datetime(event)
+            if created is None:
+                continue
+            key = created.strftime("%Y-%m-%d %H")
+            counts[key] += 1
+            if event.get("action") == "public_view":
+                public_counts[key] += 1
+    elif period in {"7d", "30d"}:
+        days = 7 if period == "7d" else 30
+        start_day = now.date() - timedelta(days=days - 1)
+        for offset in range(days):
+            day = start_day + timedelta(days=offset)
+            key = day.isoformat()
+            show_axis = days == 7 or offset in {0, 9, 19, days - 1}
+            axis = day.strftime("%b %d") if show_axis else ""
+            buckets.append((key, axis, day.strftime("%b %d, %Y")))
+        for event in events:
+            created = _event_datetime(event)
+            if created is None:
+                continue
+            key = created.date().isoformat()
+            counts[key] += 1
+            if event.get("action") == "public_view":
+                public_counts[key] += 1
+    else:
+        dated = [
+            (created.date(), event)
+            for event in events
+            if (created := _event_datetime(event)) is not None
+        ]
+        if not dated:
+            return [], 0
+        min_day = min(day for day, _ in dated)
+        max_day = max(day for day, _ in dated)
+        span_days = (max_day - min_day).days + 1
+        if span_days <= 30:
+            for offset in range(span_days):
+                day = min_day + timedelta(days=offset)
+                key = day.isoformat()
+                show_axis = span_days <= 10 or offset in {0, span_days // 2, span_days - 1}
+                buckets.append((key, day.strftime("%b %d") if show_axis else "", day.strftime("%b %d, %Y")))
+            for day, event in dated:
+                key = day.isoformat()
+                counts[key] += 1
+                if event.get("action") == "public_view":
+                    public_counts[key] += 1
+        else:
+            step = math.ceil(span_days / 24)
+            bucket_starts = [
+                min_day + timedelta(days=offset)
+                for offset in range(0, span_days, step)
+            ]
+            for index, start_b in enumerate(bucket_starts):
+                end_b = min(max_day, start_b + timedelta(days=step - 1))
+                key = start_b.isoformat()
+                show_axis = index in {0, len(bucket_starts) // 2, len(bucket_starts) - 1}
+                axis = start_b.strftime("%b %d") if show_axis else ""
+                title = (
+                    f"{start_b.strftime('%b %d')}–{end_b.strftime('%b %d, %Y')}"
+                    if start_b != end_b
+                    else start_b.strftime("%b %d, %Y")
+                )
+                buckets.append((key, axis, title))
+            for day, event in dated:
+                bucket_index = min((day - min_day).days // step, len(bucket_starts) - 1)
+                key = bucket_starts[bucket_index].isoformat()
+                counts[key] += 1
+                if event.get("action") == "public_view":
+                    public_counts[key] += 1
+
+    peak = max((counts[key] for key, _, _ in buckets), default=0)
+    rows: list[dict[str, object]] = []
+    for key, axis, title in buckets:
+        count = counts[key]
+        public_count = public_counts[key]
+        pct = max(4, round((count / peak) * 100)) if count > 0 and peak > 0 else 0
+        rows.append(
+            {
+                "label": axis,
+                "title": title,
+                "count": count,
+                "public_count": public_count,
+                "pct": pct,
+            }
+        )
+    return rows, peak
+
+
 def _period_start(period):
     now = datetime.now(UTC)
     if period == "today":
@@ -266,31 +590,66 @@ def _save_event(data):
     if not enabled():
         return None
 
-    path = data.get("path") or request.path
+    path = _bounded_str(data.get("path") or request.path, 256) or "/"
     if _route_prefix(path) in {"analytics", "api", "mcp", "l"}:
         return None
 
-    return analytics_database.create_event(
-        {
-            "created": datetime.now(UTC),
-            "action": data.get("action") or "view",
-            "route_prefix": data.get("route_prefix") or _route_prefix(path),
-            "path": path,
-            "query": data.get("query") or "",
-            "page_title": data.get("page_title") or "",
-            "view_kind": data.get("view_kind") or "",
-            "entity_key": data.get("entity_key") or "",
-            "entity_hash": data.get("entity_hash") or "",
-            "index": data.get("index") or "",
-            "user_key": data.get("user_key") or "",
-            "user_hash": data.get("user_hash") or "",
-            "user_name": data.get("user_name") or "",
-            "user_email": data.get("user_email") or "",
-            "public_id": data.get("public_id") or "",
-            "referrer": data.get("referrer") or "",
-            "navigation_type": data.get("navigation_type") or "",
-        }
+    created = datetime.now(UTC)
+    referrer = _bounded_str(data.get("referrer"), 512)
+    query = _bounded_str(data.get("query"), 512)
+    device_type, browser, os_family = _parse_user_agent(
+        request.headers.get("User-Agent") or ""
     )
+    country, region = _request_geo()
+    color_scheme = _bounded_str(data.get("color_scheme"), 16).lower()
+    if color_scheme not in ALLOWED_COLOR_SCHEMES:
+        color_scheme = ""
+    viewport = _bounded_str(data.get("viewport"), 16).lower()
+    if viewport not in ALLOWED_VIEWPORTS:
+        viewport = ""
+
+    record: dict[str, object] = {
+        "created": created,
+        "action": _bounded_str(data.get("action"), 32) or "view",
+        "route_prefix": _bounded_str(data.get("route_prefix"), 64)
+        or _route_prefix(path),
+        "path": path,
+        "query": query,
+        "page_title": _bounded_str(data.get("page_title"), 256),
+        "view_kind": _bounded_str(data.get("view_kind"), 64),
+        "entity_key": _bounded_str(data.get("entity_key"), 256),
+        "entity_hash": _bounded_str(data.get("entity_hash"), 64),
+        "index": _bounded_str(data.get("index"), 64),
+        "user_key": _bounded_str(data.get("user_key"), 256),
+        "user_hash": _bounded_str(data.get("user_hash"), 64),
+        "user_name": _bounded_str(data.get("user_name"), 128),
+        "user_email": _bounded_str(data.get("user_email"), 256),
+        "public_id": _bounded_str(data.get("public_id"), 128),
+        "referrer": referrer,
+        "navigation_type": _bounded_str(data.get("navigation_type"), 32),
+        "visitor_hash": _daily_visitor_hash(created),
+        "country": country,
+        "region": region,
+        "device_type": device_type,
+        "browser": browser,
+        "os_family": os_family,
+        "color_scheme": color_scheme,
+        "viewport": viewport,
+    }
+
+    optional_ints = (
+        ("read_seconds", _bounded_int(data.get("read_seconds"), maximum=MAX_READ_SECONDS)),
+        ("scroll_depth", _bounded_int(data.get("scroll_depth"), maximum=100)),
+        ("ttfb_ms", _bounded_int(data.get("ttfb_ms"), minimum=1, maximum=MAX_TIMING_MS)),
+        ("lcp_ms", _bounded_int(data.get("lcp_ms"), minimum=1, maximum=MAX_TIMING_MS)),
+        ("toc_clicks", _bounded_int(data.get("toc_clicks"), maximum=MAX_CLICK_COUNT)),
+        ("outbound_clicks", _bounded_int(data.get("outbound_clicks"), maximum=MAX_CLICK_COUNT)),
+    )
+    for field, parsed in optional_ints:
+        if parsed is not None:
+            record[field] = parsed
+
+    return analytics_database.create_event(record)
 
 
 def record_login(user: models.User, provider: str | None = None) -> None:
@@ -394,20 +753,126 @@ def _delete_ai_records(retention, batch_size=DELETE_BATCH_SIZE):
     )
 
 
-def _dashboard(events):
+def _breakdown_rows(
+    counter: Counter[str], *, total: int, limit: int = 8, label_fn=None
+) -> list[dict[str, object]]:
+    if not counter or total <= 0:
+        return []
+    return [
+        {
+            "key": key,
+            "label": label_fn(key) if label_fn else key,
+            "count": count,
+            "pct": round((count / total) * 100),
+        }
+        for key, count in counter.most_common(limit)
+    ]
+
+
+def _dashboard(
+    events,
+    *,
+    period: str = "7d",
+    exact_total: int | None = None,
+    site_host: str = "",
+):
     action_counts = Counter(event.get("action") or "view" for event in events)
     known_users = {
         event.get("user_hash") or event.get("user_email")
         for event in events
         if event.get("user_hash") or event.get("user_email")
     }
+    unique_visitors: set[str] = set()
+    top_pages: Counter[tuple[str, str]] = Counter()
+    page_visitors: dict[tuple[str, str], set[str]] = defaultdict(set)
+    page_reads: dict[tuple[str, str], list[int]] = defaultdict(list)
+    page_scrolls: dict[tuple[str, str], list[int]] = defaultdict(list)
 
-    top_pages = Counter()
+    referrers: Counter[str] = Counter()
+    countries: Counter[str] = Counter()
+    devices: Counter[str] = Counter()
+    browsers: Counter[str] = Counter()
+    color_schemes: Counter[str] = Counter()
+
+    read_seconds_list: list[int] = []
+    scroll_depths: list[int] = []
+    ttfb_values: list[int] = []
+    lcp_values: list[int] = []
+    toc_clicks = 0
+    outbound_clicks = 0
+    view_event_count = 0
+
     for event in events:
-        if event.get("action") == "login":
-            continue
-        label = event.get("page_title") or event.get("path") or "Untitled"
-        top_pages[(event.get("path") or "/", label)] += 1
+        action = event.get("action") or "view"
+        visitor_id = (
+            event.get("visitor_hash")
+            or event.get("user_hash")
+            or event.get("user_email")
+        )
+        if visitor_id:
+            unique_visitors.add(str(visitor_id))
+
+        if action != "login":
+            view_event_count += 1
+            path = event.get("path") or "/"
+            label = event.get("page_title") or path or "Untitled"
+            page_key = (path, label)
+            top_pages[page_key] += 1
+            if visitor_id:
+                page_visitors[page_key].add(str(visitor_id))
+
+            source = _referrer_source(
+                str(event.get("referrer") or ""),
+                str(event.get("query") or ""),
+                site_host=site_host,
+            )
+            referrers[source] += 1
+
+            read_sec = _bounded_int(
+                event.get("read_seconds"), maximum=MAX_READ_SECONDS
+            )
+            if read_sec is not None:
+                read_seconds_list.append(read_sec)
+                page_reads[page_key].append(read_sec)
+
+            scroll = _bounded_int(event.get("scroll_depth"), maximum=100)
+            if scroll is not None:
+                scroll_depths.append(scroll)
+                page_scrolls[page_key].append(scroll)
+
+            ttfb = _bounded_int(
+                event.get("ttfb_ms"), minimum=1, maximum=MAX_TIMING_MS
+            )
+            if ttfb is not None:
+                ttfb_values.append(ttfb)
+
+            lcp = _bounded_int(
+                event.get("lcp_ms"), minimum=1, maximum=MAX_TIMING_MS
+            )
+            if lcp is not None:
+                lcp_values.append(lcp)
+
+            toc_clicks += _bounded_int(
+                event.get("toc_clicks"), maximum=MAX_CLICK_COUNT
+            ) or 0
+            outbound_clicks += _bounded_int(
+                event.get("outbound_clicks"), maximum=MAX_CLICK_COUNT
+            ) or 0
+
+        country = str(event.get("country") or "").strip().upper()
+        if country:
+            countries[country] += 1
+        device = str(event.get("device_type") or "").strip()
+        if device:
+            devices[device] += 1
+        elif viewport := str(event.get("viewport") or "").strip().title():
+            devices[viewport] += 1
+        browser = str(event.get("browser") or "").strip()
+        if browser:
+            browsers[browser] += 1
+        scheme = str(event.get("color_scheme") or "").strip().title()
+        if scheme in {"Dark", "Light"}:
+            color_schemes[scheme] += 1
 
     grouped = defaultdict(list)
     for event in events:
@@ -425,16 +890,100 @@ def _dashboard(events):
     ]
     groups.sort(key=lambda group: (-group["count"], group["prefix"]))
 
+    scroll_count = len(scroll_depths)
+    scroll_funnel = (
+        [
+            {
+                "label": f"{threshold}%+",
+                "count": (reached := sum(1 for depth in scroll_depths if depth >= threshold)),
+                "pct": round((reached / scroll_count) * 100),
+            }
+            for threshold in (25, 50, 75, 90)
+        ]
+        if scroll_count
+        else []
+    )
+    median_read_seconds = _percentile(read_seconds_list, 0.5)
+    avg_scroll_depth = (
+        round(sum(scroll_depths) / scroll_count) if scroll_count else None
+    )
+    completion_rate = (
+        round(
+            (sum(1 for depth in scroll_depths if depth >= 75) / scroll_count)
+            * 100
+        )
+        if scroll_count
+        else None
+    )
+
+    top_page_rows = []
+    for (path, title), count in top_pages.most_common(8):
+        reads = page_reads[(path, title)]
+        scrolls = page_scrolls[(path, title)]
+        top_page_rows.append(
+            {
+                "path": path,
+                "title": title,
+                "count": count,
+                "unique_visitors": len(page_visitors[(path, title)]),
+                "median_read_label": _format_duration(_percentile(reads, 0.5)),
+                "avg_scroll_depth": (
+                    round(sum(scrolls) / len(scrolls)) if scrolls else None
+                ),
+            }
+        )
+
+    timeline, timeline_max = _build_timeline(events, period)
+    resolved_total = exact_total if exact_total is not None else len(events)
+    limited = len(events) >= QUERY_LIMIT or resolved_total > len(events)
+
     return {
-        "total": len(events),
+        "total": resolved_total,
+        "sampled_total": len(events),
+        "limited": limited,
         "page_views": action_counts.get("view", 0),
         "public_views": action_counts.get("public_view", 0),
         "logins": action_counts.get("login", 0),
         "known_users": len(known_users),
-        "top_pages": [
-            {"path": path, "title": title, "count": count}
-            for (path, title), count in top_pages.most_common(8)
-        ],
+        "unique_visitors": len(unique_visitors),
+        "top_pages": top_page_rows,
+        "top_referrers": _breakdown_rows(
+            referrers, total=view_event_count, limit=8
+        ),
+        "countries": _breakdown_rows(
+            countries,
+            total=sum(countries.values()),
+            limit=8,
+            label_fn=_country_label,
+        ),
+        "devices": _breakdown_rows(
+            devices, total=sum(devices.values()), limit=4
+        ),
+        "browsers": _breakdown_rows(
+            browsers, total=sum(browsers.values()), limit=6
+        ),
+        "color_schemes": _breakdown_rows(
+            color_schemes, total=sum(color_schemes.values()), limit=2
+        ),
+        "engagement": {
+            "samples": max(len(read_seconds_list), scroll_count),
+            "median_read_seconds": median_read_seconds,
+            "median_read_label": _format_duration(median_read_seconds),
+            "avg_scroll_depth": avg_scroll_depth,
+            "completion_rate": completion_rate,
+            "scroll_funnel": scroll_funnel,
+            "toc_clicks": toc_clicks,
+            "outbound_clicks": outbound_clicks,
+        },
+        "performance": {
+            "samples": max(len(ttfb_values), len(lcp_values)),
+            "p50_ttfb_ms": _percentile(ttfb_values, 0.5),
+            "p95_ttfb_ms": _percentile(ttfb_values, 0.95),
+            "p50_lcp_ms": _percentile(lcp_values, 0.5),
+            "p95_lcp_ms": _percentile(lcp_values, 0.95),
+        },
+        "timeline": timeline,
+        "timeline_max": timeline_max,
         "groups": groups,
     }
 
@@ -448,7 +997,20 @@ def index() -> ResponseReturnValue:
         abort(404)
 
     period = _period(request.args.get("period"))
+    active_tab = _active_tab(
+        request.args.get("tab"),
+        analytics_enabled=analytics_enabled,
+        ai_observability_enabled=ai_observability_enabled,
+    )
     events = _events(period) if analytics_enabled else []
+    exact_total: int | None = None
+    if analytics_enabled and len(events) >= QUERY_LIMIT:
+        try:
+            exact_total = analytics_database.count_events(
+                start=_period_start(period)
+            )
+        except Exception:
+            exact_total = None
     ai_records = _ai_records(period) if ai_observability_enabled else []
     deferred_operations = (
         DeferredJobs.recent(limit=100) if ai_observability_enabled else []
@@ -487,7 +1049,18 @@ def index() -> ResponseReturnValue:
             "analytics/index.html",
             analytics_enabled=analytics_enabled,
             ai_observability_enabled=ai_observability_enabled,
-            dashboard=_dashboard(events) if analytics_enabled else None,
+            active_tab=active_tab,
+            show_tabs=analytics_enabled and ai_observability_enabled,
+            dashboard=(
+                _dashboard(
+                    events,
+                    period=period,
+                    exact_total=exact_total,
+                    site_host=request.host or "",
+                )
+                if analytics_enabled
+                else None
+            ),
             ai_dashboard=(
                 aggregate_records(completed_ai_records, query_limit=QUERY_LIMIT)
                 if ai_observability_enabled
