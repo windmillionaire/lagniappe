@@ -1,6 +1,6 @@
 # Lagniappe Maintainer Error-Reporting Privacy Notice
 
-**Applies to:** Lagniappe 2.11.0
+**Applies to:** Lagniappe 2.12.0
 
 **Effective date:** July 27, 2026
 
