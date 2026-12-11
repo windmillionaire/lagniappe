@@ -20,6 +20,7 @@
 
 {% block body %}
   {% set show_toc = toc is defined and toc|length >= 3 %}
+  {% set toc_min_level = toc|map(attribute='level')|min if show_toc else 2 %}
   <input id="token" type="hidden" value="{{ csrf_token() }}" />
   {{ public_nav({"title": metadata.title, "description": metadata.description, "url": metadata.canonical_url}, max_width="max-w-5xl min-[88rem]:max-w-[84rem]" if show_toc else "max-w-5xl") }}
   <main id="main" class="flex-1 pt-16 pb-12 text-base-dark">
@@ -35,7 +36,8 @@
             <nav aria-label="Table of contents" class="border-t border-base-light/50 px-4 py-3">
               <ol class="space-y-1 text-sm">
                 {% for item in toc %}
-                  <li{% if item.level == 3 %} class="pl-3.5"{% endif %}>
+                  {% set depth = item.level - toc_min_level %}
+                  <li{% if depth == 1 %} class="pl-3.5"{% elif depth >= 2 %} class="pl-7"{% endif %}>
                     <a href="#{{ item.id }}"
                        class="inline-flex min-h-7 items-center text-base-medium hover:text-base-dark hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-default">{{ item.text }}</a>
                   </li>
@@ -53,10 +55,11 @@
           <p class="mb-3 text-xs font-semibold uppercase tracking-wider text-base-medium">On this page</p>
           <ol class="space-y-1 border-l border-base-light/50 text-sm">
             {% for item in toc %}
+              {% set depth = item.level - toc_min_level %}
               <li>
                 <a href="#{{ item.id }}"
                    data-toc-target="{{ item.id }}"
-                   class="-ml-px block border-l-2 border-transparent py-1 pr-2 {{ 'pl-6 text-xs' if item.level == 3 else 'pl-3' }} text-base-medium transition-colors hover:border-base-medium hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-default aria-[current=location]:border-page-default aria-[current=location]:font-semibold aria-[current=location]:text-page-default">{{ item.text }}</a>
+                   class="-ml-px block border-l-2 border-transparent py-1 pr-2 {{ 'pl-8 text-xs' if depth >= 2 else ('pl-6 text-xs' if depth == 1 else 'pl-3') }} text-base-medium transition-colors hover:border-base-medium hover:text-base-dark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-page-default aria-[current=location]:border-page-default aria-[current=location]:font-semibold aria-[current=location]:text-page-default">{{ item.text }}</a>
               </li>
             {% endfor %}
           </ol>

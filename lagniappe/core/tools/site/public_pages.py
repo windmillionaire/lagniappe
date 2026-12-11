@@ -44,6 +44,7 @@ from lagniappe.core.tools.database import site as site_database
 from lagniappe.core.tools.email.notifications.links import absolute_url
 from lagniappe.core.tools.files.html import (
     SafeHTML,
+    public_toc_headings,
     sanitize_public_document_html,
     strip_tags,
 )
@@ -371,16 +372,14 @@ def public_document_html(page: Page, image_url: Callable[[DocumentImage], str], 
 
 
 def extract_public_toc(document: SafeHTML) -> list[TocHeading]:
-    """Read anchored top-level H2/H3 headings from sanitized public HTML."""
+    """Read anchored top-level public ToC headings from sanitized public HTML."""
     raw = str(document or "")
-    if not raw or ("<h2" not in raw and "<h3" not in raw):
+    if not raw or ("<h1" not in raw and "<h2" not in raw and "<h3" not in raw):
         return []
 
     soup = BeautifulSoup(raw, "html.parser")
     headings: list[TocHeading] = []
-    for tag in soup.find_all(["h2", "h3"]):
-        if tag.find_parent("details") is not None:
-            continue
+    for tag in public_toc_headings(soup):
         heading_id = str(tag.get("id") or "").strip()
         if not heading_id:
             continue
@@ -391,7 +390,7 @@ def extract_public_toc(document: SafeHTML) -> list[TocHeading]:
             {
                 "id": heading_id,
                 "text": text,
-                "level": 2 if tag.name == "h2" else 3,
+                "level": int(tag.name[1]),
             }
         )
     return headings

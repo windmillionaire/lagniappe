@@ -1152,6 +1152,40 @@ def test_public_home_intro_links_atom_feed_and_public_page_toc(
         ("details", "#details", "Details"),
         ("details-2", "#details-2", "Details"),
     ]
+
+    # Multi-H1 documents keep H1s in the ToC with relative indentation and preserve text-align.
+    monkeypatch.setattr(
+        public_page_service,
+        "public_document_html",
+        lambda *_args, **_kwargs: (
+            sanitize_public_document_html(
+                '<h1>Why Not React?</h1>'
+                '<blockquote><p style="text-align: right">— Neon</p></blockquote>'
+                '<h2>My Background</h2>'
+                '<h3>Early Days</h3>'
+                '<h1>The End</h1>',
+                [],
+                heading_anchors=True,
+            ),
+            [],
+        ),
+    )
+    multi_h1_resp = http_client.get("/pages/public/tocdoc1")
+    assert multi_h1_resp.status_code == 200
+    multi_soup = BeautifulSoup(multi_h1_resp.get_data(as_text=True), "html.parser")
+    quote_p = multi_soup.select_one("#content blockquote p")
+    assert quote_p is not None and quote_p.get("style") == "text-align:right"
+    multi_links = multi_soup.select('nav[data-role="public-toc"] a[data-toc-target]')
+    assert [(a.get("data-toc-target"), a.get_text(strip=True)) for a in multi_links] == [
+        ("why-not-react", "Why Not React?"),
+        ("my-background", "My Background"),
+        ("early-days", "Early Days"),
+        ("the-end", "The End"),
+    ]
+    assert "pl-3" in (multi_links[0].get("class") or [])
+    assert "pl-6" in (multi_links[1].get("class") or [])
+    assert "pl-8" in (multi_links[2].get("class") or [])
+    assert "pl-3" in (multi_links[3].get("class") or [])
     content = long_soup.select_one("#content")
     assert content is not None
     assert content.select_one("h2#intro") is not None

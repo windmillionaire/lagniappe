@@ -725,6 +725,45 @@ def test_extract_public_toc_and_atom_feed_xml(monkeypatch):
     assert "Hidden Heading" in str(rendered)
     assert 'id="hidden-heading"' not in str(rendered)
 
+    # Multi-H1 documents keep all H1–H3 headings so non-title H1s are never dropped.
+    multi_h1 = sanitize_public_document_html(
+        "<h1>Why Not React?</h1>"
+        "<h2>My Background</h2>"
+        "<h2>Components vs. Components</h2>"
+        "<h3>Deep Dive</h3>"
+        "<h1>The End</h1>",
+        [],
+        heading_anchors=True,
+    )
+    assert public_pages.extract_public_toc(multi_h1) == [
+        {"id": "why-not-react", "text": "Why Not React?", "level": 1},
+        {"id": "my-background", "text": "My Background", "level": 2},
+        {"id": "components-vs-components", "text": "Components vs. Components", "level": 2},
+        {"id": "deep-dive", "text": "Deep Dive", "level": 3},
+        {"id": "the-end", "text": "The End", "level": 1},
+    ]
+
+    # H1-only documents and mid-document H1s also stay in the ToC.
+    only_h1 = sanitize_public_document_html(
+        "<h1>Part One</h1><h1>Part Two</h1><h1>Part Three</h1>",
+        [],
+        heading_anchors=True,
+    )
+    assert [item["text"] for item in public_pages.extract_public_toc(only_h1)] == [
+        "Part One",
+        "Part Two",
+        "Part Three",
+    ]
+    mid_h1 = sanitize_public_document_html(
+        "<h2>Intro</h2><h1>Appendix</h1><h2>Notes</h2>",
+        [],
+        heading_anchors=True,
+    )
+    assert [
+        (item["text"], item["level"])
+        for item in public_pages.extract_public_toc(mid_h1)
+    ] == [("Intro", 2), ("Appendix", 1), ("Notes", 2)]
+
     monkeypatch.setattr(public_pages, "absolute_url", lambda path: f"https://site.test{path}")
     xml = public_pages.atom_feed_xml(
         [
