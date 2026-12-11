@@ -1619,10 +1619,27 @@ def test_public_file_preview_image_picker_upload_serving_and_fail_closed(
     assert preview_resp.status_code == 200
     assert preview_resp.mimetype == "image/png"
     assert preview_resp.data == doc_png_bytes
+    assert preview_resp.headers["Cache-Control"] == "public, max-age=300"
+    assert "Cookie" not in preview_resp.headers.get("Vary", "")
+    assert "Set-Cookie" not in preview_resp.headers
+    preview_etag = preview_resp.headers["ETag"]
+    assert preview_etag.startswith('"') and preview_etag.endswith('"')
+
+    preview_304 = http_client.get(
+        "/files/public/artprev1/preview",
+        headers={"If-None-Match": preview_etag},
+    )
+    assert preview_304.status_code == 304
+    assert preview_304.data == b""
+    assert preview_304.headers["ETag"] == preview_etag
+    assert preview_304.headers["Cache-Control"] == "public, max-age=300"
+    assert "Cookie" not in preview_304.headers.get("Vary", "")
 
     head_preview = http_client.head("/files/public/artprev1/preview")
     assert head_preview.status_code == 200
     assert head_preview.headers["Content-Length"] == str(len(doc_png_bytes))
+    assert head_preview.headers["ETag"] == preview_etag
+    assert head_preview.headers["Cache-Control"] == "public, max-age=300"
 
     # 3. Invalid custom upload (SVG) is rejected with 422.
     bad_upload = http_client.put(
@@ -1682,3 +1699,229 @@ def test_public_file_preview_image_picker_upload_serving_and_fail_closed(
     assert "public_preview" not in file.assets
     assert len(deleted_blobs) == 1
     assert http_client.get("/files/public/artprev1/preview").status_code == 404
+
+
+def test_public_image_lru_cache_etag_headers_and_revocation(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+):
+    from lagniappe import CONFIG
+    from lagniappe.core.definitions.asset import ImageAsset
+    from lagniappe.core.tools import cache as core_cache
+    from lagniappe.core.tools.email.notifications import presence
+
+    page, _task, _file, _asset = _wire_page_and_file(monkeypatch)
+    page.db["public"] = True
+    page.db["public_id"] = "pubimg1"
+    page.db["active"] = True
+
+    img_v1 = b"\x89PNG\r\n\x1a\nv1-diagram-bytes"
+    img_v2 = b"\x89PNG\r\n\x1a\nv2-updated-diagram-bytes"
+    stored_blobs = {"page_image_1.png": img_v1}
+    download_calls: list[tuple[str, str]] = []
+
+    def fake_download_file(path: str, visibility: str) -> bytes | None:
+        download_calls.append((path, visibility))
+        return stored_blobs.get(path)
+
+    monkeypatch.setattr(database_assets, "download_file", fake_download_file)
+    monkeypatch.setattr(
+        database_get,
+        "public_pages",
+        lambda pid: [page] if pid == "pubimg1" else [],
+    )
+    monkeypatch.setattr(Entities, "fetch", lambda *items, **_kw: list(items))
+    monkeypatch.setattr(
+        public_page_service,
+        "document_image_names",
+        lambda p: frozenset({"image_1"}) if p is page else frozenset(),
+    )
+
+    doc_asset = ImageAsset(
+        {
+            "path": "page_image_1.png",
+            "visibility": "private",
+            "generation": "1001",
+            "fingerprint": "fp-v1",
+            "size": len(img_v1),
+        },
+        name="image_1",
+        entity=page,
+    )
+    page.test_spec["assets"] = {"image_1": doc_asset}
+
+    # First GET downloads from GCS and warms the in-process LRU with public caching headers.
+    first = http_client.get("/pages/public/pubimg1/images/image_1.png")
+    assert first.status_code == 200
+    assert first.mimetype == "image/png"
+    assert first.data == img_v1
+    assert first.headers["Cache-Control"] == "public, max-age=300"
+    assert "Cookie" not in first.headers.get("Vary", "")
+    assert "Set-Cookie" not in first.headers
+    etag_v1 = first.headers["ETag"]
+    assert etag_v1.startswith('"') and etag_v1.endswith('"')
+    assert len(download_calls) == 1
+
+    # Second GET hits the in-process LRU without downloading from GCS again.
+    second = http_client.get("/pages/public/pubimg1/images/image_1.png")
+    assert second.status_code == 200
+    assert second.data == img_v1
+    assert second.headers["ETag"] == etag_v1
+    assert second.headers["Cache-Control"] == "public, max-age=300"
+    assert len(download_calls) == 1
+
+    # Conditional GET (strong and weak ETag) short-circuits to 304 without downloading.
+    for validator in (etag_v1, f"W/{etag_v1}"):
+        not_modified = http_client.get(
+            "/pages/public/pubimg1/images/image_1.png",
+            headers={"If-None-Match": validator},
+        )
+        assert not_modified.status_code == 304
+        assert not_modified.data == b""
+        assert not_modified.headers["ETag"] == etag_v1
+        assert not_modified.headers["Cache-Control"] == "public, max-age=300"
+        assert "Cookie" not in not_modified.headers.get("Vary", "")
+    assert len(download_calls) == 1
+
+    # HEAD returns Content-Length, ETag, and public Cache-Control without downloading.
+    head_resp = http_client.head("/pages/public/pubimg1/images/image_1.png")
+    assert head_resp.status_code == 200
+    assert head_resp.data == b""
+    assert head_resp.headers["Content-Length"] == str(len(img_v1))
+    assert head_resp.headers["ETag"] == etag_v1
+    assert head_resp.headers["Cache-Control"] == "public, max-age=300"
+    assert len(download_calls) == 1
+
+    # Even when a signed-in visitor fetches a public image, session headers and
+    # notification state stay isolated from the publicly cacheable response.
+    notif_reads: list[str] = []
+    activity_calls: list[str] = []
+    monkeypatch.setattr(
+        core_cache,
+        "take_recorded_notification_state",
+        lambda key: (notif_reads.append(key), {"unread": 3})[1],
+    )
+    monkeypatch.setattr(
+        presence,
+        "record_site_activity",
+        lambda key: activity_calls.append(key),
+    )
+    signed_in_client = flask_app.test_client()
+    with signed_in_client.session_transaction() as sess:
+        sess.permanent = True
+        sess["_user_id"] = "admin@example.test"
+        sess[CONFIG.LOGIN_USER_KEY] = "user-key-1"
+    signed_in_resp = signed_in_client.get("/pages/public/pubimg1/images/image_1.png")
+    assert signed_in_resp.status_code == 200
+    assert signed_in_resp.headers["Cache-Control"] == "public, max-age=300"
+    assert "X-Lagniappe-Notification-State" not in signed_in_resp.headers
+    assert "Set-Cookie" not in signed_in_resp.headers
+    assert "Cookie" not in signed_in_resp.headers.get("Vary", "")
+    assert notif_reads == []
+    assert activity_calls == []
+
+    # Updating the blob version invalidates both the LRU key and ETag immediately.
+    stored_blobs["page_image_1.png"] = img_v2
+    doc_asset_v2 = ImageAsset(
+        {
+            "path": "page_image_1.png",
+            "visibility": "private",
+            "generation": "1002",
+            "fingerprint": "fp-v2",
+            "size": len(img_v2),
+        },
+        name="image_1",
+        entity=page,
+    )
+    page.test_spec["assets"] = {"image_1": doc_asset_v2}
+    updated = http_client.get(
+        "/pages/public/pubimg1/images/image_1.png",
+        headers={"If-None-Match": etag_v1},
+    )
+    assert updated.status_code == 200
+    assert updated.data == img_v2
+    assert updated.headers["ETag"] != etag_v1
+    assert len(download_calls) == 2
+
+    # Revoking public access or adding a restriction fails closed immediately, even when warm.
+    page.db["public"] = False
+    revoked_private = http_client.get("/pages/public/pubimg1/images/image_1.png")
+    assert revoked_private.status_code == 404
+    assert revoked_private.headers["Cache-Control"] == "private, no-cache"
+
+    page.db["public"] = True
+    page.db["restricted_to"] = ["admin"]
+    revoked_restricted = http_client.get("/pages/public/pubimg1/images/image_1.png")
+    assert revoked_restricted.status_code == 404
+    assert revoked_restricted.headers["Cache-Control"] == "private, no-cache"
+
+
+def test_public_binary_cache_bounds_eviction_and_unversioned_bypass(
+    monkeypatch: pytest.MonkeyPatch,
+    http_client,
+):
+    from lagniappe.core.definitions.asset import ImageAsset
+    from lagniappe.web import responses
+
+    lru = responses._PublicBinaryCache(max_bytes=10, max_entry_bytes=6)
+    lru.set(("gs://b/a", "1"), b"12345")
+    lru.set(("gs://b/b", "1"), b"abcde")
+    assert lru.total_bytes == 10
+
+    # Reading "a" refreshes its recency so inserting "c" evicts "b", not "a".
+    assert lru.get(("gs://b/a", "1")) == b"12345"
+    lru.set(("gs://b/c", "1"), b"xyz")
+    assert lru.get(("gs://b/b", "1")) is None
+    assert lru.get(("gs://b/a", "1")) == b"12345"
+    assert lru.get(("gs://b/c", "1")) == b"xyz"
+    assert lru.total_bytes == 8
+
+    # Oversize and empty payloads are ignored without evicting warm entries.
+    lru.set(("gs://b/big", "1"), b"0123456")
+    lru.set(("gs://b/empty", "1"), b"")
+    assert lru.get(("gs://b/big", "1")) is None
+    assert lru.get(("gs://b/a", "1")) == b"12345"
+    assert lru.total_bytes == 8
+
+    # Overwriting an existing key updates byte accounting without double-counting.
+    lru.set(("gs://b/c", "1"), b"xy")
+    assert lru.total_bytes == 7
+
+    # Assets lacking both generation and fingerprint bypass the LRU and omit ETag.
+    page, _task, _file, _asset = _wire_page_and_file(monkeypatch)
+    page.db["public"] = True
+    page.db["public_id"] = "pubimg2"
+    page.db["active"] = True
+    downloads = 0
+
+    def fake_download(_path: str, _visibility: str) -> bytes:
+        nonlocal downloads
+        downloads += 1
+        return f"raw-v{downloads}".encode()
+
+    monkeypatch.setattr(database_assets, "download_file", fake_download)
+    monkeypatch.setattr(
+        database_get,
+        "public_pages",
+        lambda pid: [page] if pid == "pubimg2" else [],
+    )
+    monkeypatch.setattr(Entities, "fetch", lambda *items, **_kw: list(items))
+    monkeypatch.setattr(
+        public_page_service,
+        "document_image_names",
+        lambda p: frozenset({"image_1"}) if p is page else frozenset(),
+    )
+    unversioned = ImageAsset(
+        {"path": "unversioned.png", "visibility": "private"},
+        name="image_1",
+        entity=page,
+    )
+    page.test_spec["assets"] = {"image_1": unversioned}
+
+    r1 = http_client.get("/pages/public/pubimg2/images/image_1.png")
+    r2 = http_client.get("/pages/public/pubimg2/images/image_1.png")
+    assert r1.status_code == 200 and r1.data == b"raw-v1"
+    assert r2.status_code == 200 and r2.data == b"raw-v2"
+    assert r1.headers["Cache-Control"] == "public, max-age=300"
+    assert "ETag" not in r1.headers
+    assert downloads == 2

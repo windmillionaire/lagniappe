@@ -13,6 +13,9 @@ if TYPE_CHECKING:
     from lagniappe.core.tools.exports import ExportedCsv
     from lagniappe.core.tools.files.ranges import ByteRange
 
+from collections import OrderedDict
+import hashlib
+import threading
 from types import SimpleNamespace
 from typing import cast
 from flask import (
@@ -243,17 +246,121 @@ def _public_site_chrome():
     return indexing, directory_url, feed_url, footer_links
 
 
+PUBLIC_BINARY_CACHE_CONTROL = "public, max-age=300"
+PUBLIC_BINARY_CACHE_MAX_BYTES = 24 * 1024 * 1024
+PUBLIC_BINARY_CACHE_MAX_ENTRY_BYTES = 4 * 1024 * 1024
+
+
+class _PublicBinaryCache:
+    """Thread-safe byte-bounded LRU cache for immutable public binary assets."""
+
+    def __init__(self, *, max_bytes: int, max_entry_bytes: int) -> None:
+        self._max_bytes = max_bytes
+        self._max_entry_bytes = max_entry_bytes
+        self._entries: OrderedDict[tuple[str, str], bytes] = OrderedDict()
+        self._total_bytes = 0
+        self._lock = threading.Lock()
+
+    def get(self, key: tuple[str, str]) -> bytes | None:
+        with self._lock:
+            data = self._entries.get(key)
+            if data is None:
+                return None
+            self._entries.move_to_end(key)
+            return data
+
+    def set(self, key: tuple[str, str], data: bytes) -> None:
+        size = len(data)
+        if size == 0 or size > self._max_entry_bytes or size > self._max_bytes:
+            return
+        with self._lock:
+            existing = self._entries.pop(key, None)
+            if existing is not None:
+                self._total_bytes -= len(existing)
+            while self._entries and self._total_bytes + size > self._max_bytes:
+                _, evicted = self._entries.popitem(last=False)
+                self._total_bytes -= len(evicted)
+            self._entries[key] = data
+            self._total_bytes += size
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+            self._total_bytes = 0
+
+    @property
+    def total_bytes(self) -> int:
+        with self._lock:
+            return self._total_bytes
+
+
+_PUBLIC_BINARY_CACHE = _PublicBinaryCache(
+    max_bytes=PUBLIC_BINARY_CACHE_MAX_BYTES,
+    max_entry_bytes=PUBLIC_BINARY_CACHE_MAX_ENTRY_BYTES,
+)
+
+
+def clear_public_binary_cache() -> None:
+    """Clear the process-local public binary asset LRU cache."""
+    _PUBLIC_BINARY_CACHE.clear()
+
+
+def _public_binary_identity(asset: FileAsset) -> tuple[tuple[str, str], str] | None:
+    """Return ``((uri, version), etag_token)`` when an asset has an immutable version."""
+    parts = [
+        part
+        for raw in (asset.generation, asset.fingerprint)
+        if (part := (str(raw).strip() if raw is not None else ""))
+    ]
+    if not parts:
+        return None
+    try:
+        uri = asset.uri
+    except AttributeError:
+        return None
+    version = ":".join(parts)
+    etag_token = hashlib.sha256(f"{uri}:{version}".encode()).hexdigest()[:32]
+    return (uri, version), etag_token
+
+
 def public_binary_asset(asset: FileAsset, content_type: str | None) -> Response:
-    g.NO_CACHE = True
+    identity = _public_binary_identity(asset)
+    cache_key: tuple[str, str] | None = None
+    etag_token: str | None = None
+    if identity is not None:
+        cache_key, etag_token = identity
+
+    if etag_token and request.if_none_match.contains_weak(etag_token):
+        response = make_response("", 304)
+        response.headers["ETag"] = f'"{etag_token}"'
+        response.headers["Cache-Control"] = PUBLIC_BINARY_CACHE_CONTROL
+        return response
+
     if request.method == "HEAD":
         response = Response("", mimetype=content_type)
-        if asset.size is not None:
+        cached = _PUBLIC_BINARY_CACHE.get(cache_key) if cache_key is not None else None
+        if cached is not None:
+            response.headers["Content-Length"] = str(len(cached))
+        elif asset.size is not None:
             response.headers["Content-Length"] = str(asset.size)
+        if etag_token:
+            response.headers["ETag"] = f'"{etag_token}"'
+        response.headers["Cache-Control"] = PUBLIC_BINARY_CACHE_CONTROL
         return response
-    content = asset.get()
+
+    content = _PUBLIC_BINARY_CACHE.get(cache_key) if cache_key is not None else None
     if content is None:
-        abort(404)
-    return Response(content, mimetype=content_type)
+        content = asset.get()
+        if content is None:
+            abort(404)
+        if cache_key is not None:
+            _PUBLIC_BINARY_CACHE.set(cache_key, content)
+
+    response = Response(content, mimetype=content_type)
+    if etag_token:
+        response.headers["ETag"] = f'"{etag_token}"'
+    response.headers["Cache-Control"] = PUBLIC_BINARY_CACHE_CONTROL
+    return response
 
 
 def public_document(entity: models.Page) -> Response:

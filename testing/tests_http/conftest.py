@@ -195,6 +195,16 @@ def in_memory_rate_limiter(
     return counts
 
 
+@pytest.fixture(autouse=True)
+def reset_public_binary_cache():
+    """Keep the process-local public asset LRU isolated between HTTP tests."""
+    from lagniappe.web import responses
+
+    responses.clear_public_binary_cache()
+    yield
+    responses.clear_public_binary_cache()
+
+
 @pytest.fixture
 def http_client():
     """Return a clean Flask test_client() backed by the offline web app."""
