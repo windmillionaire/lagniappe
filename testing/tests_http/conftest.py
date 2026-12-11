@@ -197,12 +197,15 @@ def in_memory_rate_limiter(
 
 @pytest.fixture(autouse=True)
 def reset_public_binary_cache():
-    """Keep the process-local public asset LRU isolated between HTTP tests."""
+    """Keep process-local public asset and rendered-document LRUs isolated between HTTP tests."""
+    from lagniappe.core.tools.site import public_pages
     from lagniappe.web import responses
 
     responses.clear_public_binary_cache()
+    public_pages.clear_rendered_document_cache()
     yield
     responses.clear_public_binary_cache()
+    public_pages.clear_rendered_document_cache()
 
 
 @pytest.fixture

@@ -60,6 +60,9 @@ PUBLIC_FILES_DIRECTORY_FALLBACK_NAME = "Public Files"
 MAX_PUBLIC_IMAGE_ALT = 500
 PUBLIC_DOCUMENT_IMAGES_CACHE_LIMIT = 256
 PUBLIC_DOCUMENT_IMAGES_TTL_SECONDS = 15 * 60
+PUBLIC_RENDERED_DOCUMENT_CACHE_LIMIT = 64
+PUBLIC_RENDERED_DOCUMENT_CACHE_MAX_BYTES = 8 * 1024 * 1024
+PUBLIC_RENDERED_DOCUMENT_MAX_ENTRY_BYTES = 2 * 1024 * 1024
 FILE_PREVIEW_ASSET_NAME = "public_preview"
 FILE_PREVIEW_ASSET_REF = "file:public_preview"
 FILE_PREVIEW_DOC_PREFIX = "page_doc:"
@@ -71,6 +74,32 @@ _EPOCH_ISO = "1970-01-01T00:00:00Z"
 
 _DOCUMENT_IMAGE_NAMES_LOCK = threading.Lock()
 _DOCUMENT_IMAGE_NAMES_CACHE: OrderedDict[tuple[str, str], frozenset[str]] = OrderedDict()
+
+type _RenderedDocumentCacheKey = tuple[
+    str,
+    str,
+    str,
+    tuple[str, str],
+    tuple[tuple[str, str, str, str, str], ...],
+]
+
+
+@dataclass(frozen=True)
+class _CompiledPublicDocument:
+    """Cached sanitized public HTML and derived metadata for an immutable document revision."""
+
+    document: SafeHTML
+    candidates: tuple[DocumentImage, ...]
+    toc: tuple[TocHeading, ...]
+    fallback_description: str
+    size_bytes: int
+
+
+_RENDERED_DOCUMENT_LOCK = threading.Lock()
+_RENDERED_DOCUMENT_CACHE: OrderedDict[
+    _RenderedDocumentCacheKey, _CompiledPublicDocument
+] = OrderedDict()
+_RENDERED_DOCUMENT_TOTAL_BYTES = 0
 
 
 class TocHeading(TypedDict):
@@ -198,10 +227,120 @@ def _document_image_cache_key(page: Page) -> tuple[str, str] | None:
     return None
 
 
+def clear_rendered_document_cache() -> None:
+    """Clear the in-process rendered public document LRU cache."""
+    global _RENDERED_DOCUMENT_TOTAL_BYTES
+    with _RENDERED_DOCUMENT_LOCK:
+        _RENDERED_DOCUMENT_CACHE.clear()
+        _RENDERED_DOCUMENT_TOTAL_BYTES = 0
+
+
 def clear_document_image_cache() -> None:
-    """Clear the in-process public document image allowlist cache."""
+    """Clear the in-process public document image allowlist and rendered caches."""
     with _DOCUMENT_IMAGE_NAMES_LOCK:
         _DOCUMENT_IMAGE_NAMES_CACHE.clear()
+    clear_rendered_document_cache()
+
+
+def _document_version_token(page: Page) -> str | None:
+    document = getattr(getattr(page, "properties", None), "document", None)
+    doc_fingerprint = getattr(document, "fingerprint", None)
+    doc_asset = page.get_asset("document") if hasattr(page, "get_asset") else None
+    doc_generation = getattr(doc_asset, "generation", None)
+    parts = [
+        part
+        for raw in (doc_generation, doc_fingerprint)
+        if (part := (str(raw).strip() if raw is not None else ""))
+    ]
+    return ":".join(parts) if parts else None
+
+
+def _rendered_document_cache_key(
+    page: Page, public_origin: str | None
+) -> _RenderedDocumentCacheKey | None:
+    if not public_origin:
+        return None
+    page_key = getattr(page, "urlsafe_key", None)
+    public_id = getattr(page, "public_id", None) or getattr(page, "db", {}).get(
+        "public_id"
+    )
+    doc_version = _document_version_token(page)
+    if (
+        not isinstance(page_key, str)
+        or not page_key
+        or not isinstance(public_id, str)
+        or not public_id
+        or not doc_version
+    ):
+        return None
+    parsed_origin = urlsplit(str(public_origin))
+    if not parsed_origin.scheme or not parsed_origin.netloc:
+        return None
+    raw_assets = getattr(page, "assets", None)
+    image_signature = (
+        tuple(
+            sorted(
+                (
+                    str(name),
+                    str(definition.get("path") or ""),
+                    str(definition.get("visibility") or ""),
+                    str(definition.get("fingerprint") or ""),
+                    str(definition.get("generation") or ""),
+                )
+                for name, definition in raw_assets.items()
+                if isinstance(name, str)
+                and name.startswith("image_")
+                and isinstance(definition, Mapping)
+                and definition.get("type") == "image"
+            )
+        )
+        if isinstance(raw_assets, Mapping)
+        else ()
+    )
+    return (
+        page_key,
+        public_id,
+        doc_version,
+        (parsed_origin.scheme, parsed_origin.netloc),
+        image_signature,
+    )
+
+
+def _read_rendered_document(
+    cache_key: _RenderedDocumentCacheKey,
+) -> _CompiledPublicDocument | None:
+    with _RENDERED_DOCUMENT_LOCK:
+        cached = _RENDERED_DOCUMENT_CACHE.get(cache_key)
+        if cached is not None:
+            _RENDERED_DOCUMENT_CACHE.move_to_end(cache_key)
+        return cached
+
+
+def _store_rendered_document(
+    cache_key: _RenderedDocumentCacheKey,
+    compiled: _CompiledPublicDocument,
+) -> None:
+    global _RENDERED_DOCUMENT_TOTAL_BYTES
+    size = compiled.size_bytes
+    if (
+        size <= 0
+        or size > PUBLIC_RENDERED_DOCUMENT_MAX_ENTRY_BYTES
+        or size > PUBLIC_RENDERED_DOCUMENT_CACHE_MAX_BYTES
+    ):
+        return
+    with _RENDERED_DOCUMENT_LOCK:
+        existing = _RENDERED_DOCUMENT_CACHE.pop(cache_key, None)
+        if existing is not None:
+            _RENDERED_DOCUMENT_TOTAL_BYTES -= existing.size_bytes
+        while _RENDERED_DOCUMENT_CACHE and (
+            len(_RENDERED_DOCUMENT_CACHE) >= PUBLIC_RENDERED_DOCUMENT_CACHE_LIMIT
+            or _RENDERED_DOCUMENT_TOTAL_BYTES + size
+            > PUBLIC_RENDERED_DOCUMENT_CACHE_MAX_BYTES
+        ):
+            _, evicted = _RENDERED_DOCUMENT_CACHE.popitem(last=False)
+            _RENDERED_DOCUMENT_TOTAL_BYTES -= evicted.size_bytes
+        _RENDERED_DOCUMENT_CACHE[cache_key] = compiled
+        _RENDERED_DOCUMENT_TOTAL_BYTES += size
 
 
 def _store_local_image_names(
@@ -263,13 +402,18 @@ def _store_cached_image_names(
         return
 
 
-def document_images(page: Page) -> list[DocumentImage]:
+def document_images(page: Page, *, document_html: str | None = None) -> list[DocumentImage]:
     """Return unique page-owned document images in their document order."""
     assets = _page_image_assets(page)
     if not assets:
         return []
 
-    soup = BeautifulSoup(page.properties.document.html or "", "html.parser")
+    raw_html = (
+        document_html
+        if document_html is not None
+        else (page.properties.document.html or "")
+    )
+    soup = BeautifulSoup(raw_html, "html.parser")
     candidates = []
     seen = set()
     for node in soup.find_all("img"):
@@ -354,8 +498,15 @@ def _validated_public_image_url(page, candidate, image_url, public_origin):
 
 def public_document_html(page: Page, image_url: Callable[[DocumentImage], str], *, public_origin: str | None = None) -> tuple[SafeHTML, list[DocumentImage]]:
     """Render anonymous-safe HTML with mentions and owned images transformed."""
-    content = sanitize_mentions(page.properties.document.html or "")
-    candidates = document_images(page)
+    cache_key = _rendered_document_cache_key(page, public_origin)
+    if cache_key is not None:
+        cached = _read_rendered_document(cache_key)
+        if cached is not None:
+            return cached.document, list(cached.candidates)
+
+    raw_html = page.properties.document.html or ""
+    content = sanitize_mentions(raw_html)
+    candidates = document_images(page, document_html=raw_html)
     image_sources = []
     for candidate in candidates:
         rewritten = _validated_public_image_url(
@@ -366,9 +517,21 @@ def public_document_html(page: Page, image_url: Callable[[DocumentImage], str], 
         )
         if rewritten:
             image_sources.append((candidate.url, rewritten))
-    return sanitize_public_document_html(
+    document = sanitize_public_document_html(
         content, image_sources, heading_anchors=True
-    ), candidates
+    )
+    if cache_key is not None:
+        toc = tuple(extract_public_toc(document))
+        fallback_description = strip_tags(document)[:300].strip()
+        compiled = _CompiledPublicDocument(
+            document=document,
+            candidates=tuple(candidates),
+            toc=toc,
+            fallback_description=fallback_description,
+            size_bytes=len(document.encode()),
+        )
+        _store_rendered_document(cache_key, compiled)
+    return document, candidates
 
 
 def extract_public_toc(document: SafeHTML) -> list[TocHeading]:
@@ -404,9 +567,16 @@ def metadata(page: Page, *, canonical_url: str, site_image_url: str, public_imag
         public_image_url,
         public_origin=canonical_url,
     )
-    toc = extract_public_toc(document)
+    cache_key = _rendered_document_cache_key(page, canonical_url)
+    compiled = _read_rendered_document(cache_key) if cache_key is not None else None
+    if compiled is not None and compiled.document is document:
+        toc = list(compiled.toc)
+        fallback_description = compiled.fallback_description
+    else:
+        toc = extract_public_toc(document)
+        fallback_description = strip_tags(document)[:300].strip()
     title = settings["title"] or page.name
-    description = settings["description"] or strip_tags(document)[:300].strip()
+    description = settings["description"] or fallback_description
     description = description or f"Public page: {title}"
     selected = next(
         (

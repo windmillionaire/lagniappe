@@ -275,6 +275,161 @@ def test_public_metadata_uses_safe_fallbacks_and_selected_document_image(monkeyp
     assert result["robots"] == "index, follow"
 
 
+def test_rendered_public_document_lru_caches_html_toc_and_invalidates_on_changes(
+    monkeypatch,
+):
+    public_pages.clear_document_image_cache()
+    monkeypatch.setattr(public_pages.cache, "_redis", None)
+
+    html_reads = 0
+    sanitize_calls = 0
+    toc_calls = 0
+    strip_calls = 0
+    current_html = (
+        "<h1>Title</h1><h2>One</h2><p>First body copy.</p>"
+        '<h2>Two</h2><img src="/assets/page/image_first.png" alt="Fig 1">'
+        "<h2>Three</h2>"
+    )
+    current_fingerprint: str | None = "doc-fp-1"
+    current_generation: str | None = "gen-1"
+
+    orig_sanitize = public_pages.sanitize_public_document_html
+    orig_toc = public_pages.extract_public_toc
+    orig_strip = public_pages.strip_tags
+
+    def tracked_sanitize(*args, **kwargs):
+        nonlocal sanitize_calls
+        sanitize_calls += 1
+        return orig_sanitize(*args, **kwargs)
+
+    def tracked_toc(*args, **kwargs):
+        nonlocal toc_calls
+        toc_calls += 1
+        return orig_toc(*args, **kwargs)
+
+    def tracked_strip(*args, **kwargs):
+        nonlocal strip_calls
+        strip_calls += 1
+        return orig_strip(*args, **kwargs)
+
+    monkeypatch.setattr(public_pages, "sanitize_public_document_html", tracked_sanitize)
+    monkeypatch.setattr(public_pages, "extract_public_toc", tracked_toc)
+    monkeypatch.setattr(public_pages, "strip_tags", tracked_strip)
+
+    class _TrackedDocument:
+        @property
+        def fingerprint(self):
+            return current_fingerprint
+
+        @property
+        def html(self):
+            nonlocal html_reads
+            html_reads += 1
+            return current_html
+
+    asset = SimpleNamespace(
+        url="/assets/page/image_first.png",
+        content_type="image/png",
+        fingerprint="img-fp-1",
+        extension="png",
+    )
+    assets_map: dict[str, object] = {"image_first": asset}
+    page = SimpleNamespace(
+        urlsafe_key="page-rendered-cache-1",
+        public_id="pub1",
+        name="Article",
+        description="",
+        public_settings={"allow_indexing": True},
+        properties=SimpleNamespace(document=_TrackedDocument()),
+        assets={
+            "image_first": {
+                "type": "image",
+                "path": "page_image_first.png",
+                "visibility": "private",
+                "fingerprint": "img-fp-1",
+            }
+        },
+        get_asset=lambda name: (
+            SimpleNamespace(generation=current_generation)
+            if name == "document"
+            else assets_map.get(name)
+        ),
+    )
+
+    def render_meta(origin="https://site.test/public/article"):
+        return public_pages.metadata(
+            page,
+            canonical_url=origin,
+            site_image_url="https://site.test/images/logo.png",
+            public_image_url=lambda image: (
+                f"{origin.split('/public/')[0]}/pages/public/{page.public_id}/images/{image.name}.png"
+            ),
+            indexing=True,
+        )
+
+    try:
+        # 1. Cold render compiles once and avoids duplicate ToC/strip_tags parses inside metadata().
+        first = render_meta()
+        assert html_reads == 1
+        assert sanitize_calls == 1
+        assert toc_calls == 1
+        assert strip_calls == 1
+        assert len(first["toc"]) == 3
+        assert "First body copy." in first["description"]
+
+        # 2. Warm render hits LRU with zero GCS reads and zero HTML/BS4/nh3 work.
+        second = render_meta()
+        assert second["document"] == first["document"]
+        assert second["toc"] == first["toc"]
+        assert html_reads == 1
+        assert sanitize_calls == 1
+        assert toc_calls == 1
+        assert strip_calls == 1
+
+        # 3. Live SEO settings update immediately without invalidating the document body cache.
+        page.public_settings = {
+            "allow_indexing": False,
+            "title": "Custom SEO Title",
+            "description": "Custom SEO Summary",
+        }
+        updated_meta = render_meta()
+        assert updated_meta["title"] == "Custom SEO Title"
+        assert updated_meta["description"] == "Custom SEO Summary"
+        assert updated_meta["robots"] == "noindex, follow"
+        assert html_reads == 1
+        assert sanitize_calls == 1
+
+        # 4. Editing document version invalidates cleanly.
+        current_html = "<h1>Title</h1><h2>One</h2><p>Revised copy.</p>"
+        current_fingerprint = "doc-fp-2"
+        page.public_settings = {"allow_indexing": True}
+        revised = render_meta()
+        assert "Revised copy." in revised["description"]
+        assert html_reads == 2
+        assert sanitize_calls == 2
+
+        # 5. Changing an image asset descriptor invalidates cleanly.
+        page.assets["image_first"]["fingerprint"] = "img-fp-2"
+        render_meta()
+        assert html_reads == 3
+
+        # 6. Changing canonical origin or public_id invalidates cleanly.
+        render_meta(origin="https://other.test/public/article")
+        assert html_reads == 4
+        page.public_id = "pub2"
+        render_meta()
+        assert html_reads == 5
+
+        # 7. Unversioned documents bypass the cache cleanly.
+        current_fingerprint = None
+        current_generation = None
+        render_meta()
+        render_meta()
+        assert html_reads == 7
+    finally:
+        public_pages.clear_document_image_cache()
+
+
 def test_public_manual_metadata_and_urls_are_canonical(monkeypatch):
     monkeypatch.setattr(
         public_pages,
