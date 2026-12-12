@@ -146,6 +146,9 @@ or removing the image reference makes the URL return 404.
 Public rendering indexes page-owned image URLs by authority and path.
 The first matching asset supplies the image, and the first occurrence sets
 its preview text. The sanitizer rewrites each allowed occurrence separately.
+When a file uses an embedded image for its preview, a cached list of image
+names can rule out a missing image. Otherwise one document scan verifies
+that the current image is embedded and supplies its alt text.
 One compiled document supplies the HTML, table of contents and excerpt for
 a request, even when it exceeds the cache limit. The in-process cache keys
 on the page, public ID, document revision, origin and image descriptors.

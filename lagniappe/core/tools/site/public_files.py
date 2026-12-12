@@ -193,19 +193,15 @@ def resolve_file_preview_image(file: File) -> ResolvedFilePreview | None:
 
     if ref.startswith(FILE_PREVIEW_DOC_PREFIX):
         asset_name = ref[len(FILE_PREVIEW_DOC_PREFIX) :]
-        if not asset_name or asset_name not in public_documents.document_image_names(owner_page):
+        if not asset_name:
             return None
         asset = owner_page.get_asset(asset_name)
         if not isinstance(asset, ImageAsset):
             return None
-        alt = next(
-            (
-                candidate.alt
-                for candidate in public_documents.document_images(owner_page)
-                if candidate.name == asset_name and candidate.alt
-            ),
-            f"Preview for {title}",
-        )
+        candidate = public_documents.document_image(owner_page, asset_name)
+        if candidate is None:
+            return None
+        alt = candidate.alt or f"Preview for {title}"
         return ResolvedFilePreview(
             asset=asset,
             content_type=asset.content_type,

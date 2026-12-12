@@ -251,6 +251,59 @@ def test_public_document_image_names_cache_avoids_repeated_html_reads_and_honors
         public_documents.clear_document_image_cache()
 
 
+def test_public_file_preview_scans_once_and_skips_known_missing_images(monkeypatch):
+    from lagniappe.core.definitions.asset import ImageAsset
+
+    monkeypatch.setattr(public_documents.cache, "_redis", None)
+    asset = ImageAsset(
+        {"path": "diagram.png", "visibility": "public", "fingerprint": "img-v1"},
+        name="image_1",
+    )
+    assets = {"image_1": asset}
+    page = _public_page(
+        f'<img src="{asset.url}" alt="Diagram">',
+        assets=assets,
+        urlsafe_key="preview-owner",
+    )
+    document = page.properties.document
+    document.fingerprint = "doc-v1"
+    file = SimpleNamespace(
+        name="Guide",
+        properties=SimpleNamespace(file=SimpleNamespace(image=False)),
+        owner_page=page,
+        public_settings={"preview_image_asset": "page_doc:image_1"},
+    )
+    scans = Mock(wraps=public_documents.document_images)
+    monkeypatch.setattr(public_documents, "document_images", scans)
+    public_documents.clear_document_image_cache()
+    try:
+        preview = public_files.resolve_file_preview_image(file)
+        assert preview is not None and preview.asset is asset
+        assert preview.alt == "Diagram"
+        assert scans.call_count == 1
+
+        # The asset still exists, but the new revision no longer embeds it.
+        document.html = "<p>Text only</p>"
+        document.fingerprint = "doc-v2"
+        assert public_files.resolve_file_preview_image(file) is None
+        assert public_files.resolve_file_preview_image(file) is None
+        assert scans.call_count == 2
+
+        document.html = f'<img src="{asset.url}">'
+        document.fingerprint = "doc-v3"
+        preview = public_files.resolve_file_preview_image(file)
+        assert preview is not None and preview.alt == "Preview for Guide"
+        assert scans.call_count == 3
+
+        # A cached name alone cannot authorize a different asset at the same key.
+        assets["image_1"] = ImageAsset(
+            {"path": "replacement.png", "visibility": "public"}, name="image_1"
+        )
+        assert public_files.resolve_file_preview_image(file) is None
+    finally:
+        public_documents.clear_document_image_cache()
+
+
 def test_public_document_rewrites_only_embedded_page_images():
     asset = SimpleNamespace(
         url="/assets/page/image_first.png",
@@ -1152,8 +1205,6 @@ def test_public_slug_claims_stale_recovery_release_and_snapshot_paths(monkeypatc
             )
         ] if p is owner_page else [],
     )
-    monkeypatch.setattr(public_documents, "document_image_names", lambda p: frozenset({"image_1"}) if p is owner_page else frozenset())
-
     sibling = TestEntities.get("FILE", {"name": "Cover Photo"})
     sibling._key = fake_ds.key("files", 601)
     sibling.db["active"] = True

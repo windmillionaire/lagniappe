@@ -1642,12 +1642,6 @@ def test_public_file_preview_image_picker_upload_serving_and_fail_closed(
             )
         ] if p is page else [],
     )
-    monkeypatch.setattr(
-        public_documents,
-        "document_image_names",
-        lambda p: frozenset({"image_1"}) if p is page else frozenset(),
-    )
-
     actor = _make_actor(is_admin=True, can_publish=True)
     actor.authorization_fingerprint = "fp-admin"
     monkeypatch.setattr(web_auth, "authenticated_user", lambda: actor)

@@ -318,6 +318,15 @@ def document_image_names(page: Page) -> frozenset[str]:
     return frozenset(image.name for image in document_images(page))
 
 
+def document_image(page: Page, name: str) -> DocumentImage | None:
+    """Resolve one embedded image, skipping the parse for a known missing name."""
+    if cache_key := _document_image_cache_key(page):
+        cached = _read_cached_image_names(cache_key)
+        if cached is not None and name not in cached:
+            return None
+    return next((image for image in document_images(page) if image.name == name), None)
+
+
 def _validated_public_image_url(page, candidate, image_url, public_origin):
     value = image_url(candidate)
     parsed = urlsplit(str(value or ""))
