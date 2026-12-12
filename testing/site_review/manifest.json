@@ -267,6 +267,7 @@
         "src/script/elements/editor/aiStatus.ts",
         "src/script/elements/editor/collaborative.ts",
         "src/script/elements/editor/config.ts",
+        "src/script/elements/editor/drafts.ts",
         "src/script/elements/editor/dropdowns.ts",
         "src/script/elements/editor/editor.ts",
         "src/script/elements/editor/headless.ts",
