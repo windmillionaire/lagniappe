@@ -31,6 +31,13 @@ export interface DocumentUpdateContent {
 	mentions?: SyncMention[] | null;
 }
 
+export type DocumentCheckpoint =
+	| {
+			status: "ready";
+			payload: DocumentUpdateContent & { ydoc: string; html: string };
+	  }
+	| { status: "unchanged" | "unavailable" | "busy" };
+
 interface DocumentUpdate extends DocumentIdentity, DocumentUpdateContent {
 	generation?: string | null;
 	revision?: number | null;
@@ -110,8 +117,9 @@ export interface SyncWidget {
 	remote: DocumentState | null;
 	offlineRecord: PersistedSyncRecord | null;
 	readCache?: DocumentReadCache;
-	readonly saveData: DocumentUpdateContent | null;
-	readonly replayData: DocumentUpdateContent | null;
+	checkpoint(mode: "save" | "replay"): DocumentCheckpoint;
+	readonly _versionBusy?: boolean;
+	resumeReplay?: () => Promise<void>;
 	readonly syncData: DocumentUpdateContent | null;
 	_packageState?(): string | null;
 	init(): void | Promise<void>;

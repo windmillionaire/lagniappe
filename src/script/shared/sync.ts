@@ -3,6 +3,7 @@ import type { RequestResult } from "../types/api.d.ts";
 import type {
 	DocumentCursor,
 	DocumentPollPayload,
+	DocumentUpdateContent,
 	PersistedSyncRecord,
 	SyncAcknowledgement,
 	SyncComponent,
@@ -274,17 +275,36 @@ export class SyncManager {
 			const ydoc = this.widgets[update.sync_id]?._packageState?.();
 			if (ydoc) record = { ...update, ydoc };
 		}
-		await updateSyncRecord(record, expected);
+		// Keep Yjs in the lazy editor chunk. Load it before the transaction starts.
+		const combine = expected
+			? undefined
+			: (await import("../elements/editor/drafts.ts")).combineDrafts;
+		await updateSyncRecord(record, expected, combine);
 	}
 
-	async _acknowledgeSave(syncId: string, replay?: SyncSendOptions["replay"]) {
+	async _acknowledgeSave(
+		update: SyncUpdate,
+		touched: boolean,
+		replay?: SyncSendOptions["replay"],
+	) {
+		const syncId = update.sync_id;
 		this._offlineSnapshot = null;
-		const cleared = await deleteSyncRecord(syncId, replay?.records.get(syncId));
+		if (!replay) {
+			const { checkpointCoversDraft } = await import(
+				"../elements/editor/drafts.ts"
+			);
+			await deleteSyncRecord(syncId, (stored) =>
+				checkpointCoversDraft(stored, update, touched),
+			);
+			return;
+		}
+		const queued = replay.records.get(syncId);
+		if (!queued) return;
+		const cleared = await deleteSyncRecord(syncId, queued);
 		// Only this draft's receipt can release its editor. A newer draft or
 		// another reconnect may have taken over during the request.
 		if (
 			cleared &&
-			replay &&
 			this._offlineReplayAttempts.get(syncId) === replay.generation
 		) {
 			this._offlineReplayAttempts.delete(syncId);
@@ -543,9 +563,32 @@ export class SyncManager {
 		}
 	}
 
+	// A version operation can start during the poll or the subsequent render.
+	// No request was sent. Retry just this draft once the editor is available.
+	_deferReplay(widget: SyncWidget, generation: number) {
+		const id = widget.syncId;
+		widget.resumeReplay = async () => {
+			try {
+				const draft = await getSyncRecord(id);
+				if (
+					!this.view.online ||
+					this._offlineReplayAttempts.get(id) !== generation ||
+					!this._replayBlocked(id)
+				)
+					return;
+				if (draft) await this._reconcile([draft], generation);
+				else this._offlineReplayAttempts.delete(id);
+			} catch (error) {
+				captureError(error, null, { context: "document-replay" });
+			}
+		};
+		return null;
+	}
+
 	async _prepareReplay(
 		offline: PersistedSyncRecord,
 		headless: Map<string, SyncWidget>,
+		generation: number,
 	): Promise<SyncUpdate | null> {
 		if (isParentTouch(offline)) {
 			return {
@@ -575,6 +618,7 @@ export class SyncManager {
 
 		const current = await this._pollOfflineState(offline);
 		if (!current) return null;
+		if (widget._versionBusy) return this._deferReplay(widget, generation);
 		widget.remote = current.payload;
 		widget.offlineRecord = offline;
 		if ((await widget.sync()) === false) return null;
@@ -582,14 +626,16 @@ export class SyncManager {
 			this._rememberCursor(offline.sync_id, current.cursor);
 		await widget.waitForRender();
 
-		const saveData = widget.replayData;
-		if (!saveData?.ydoc || typeof saveData.html !== "string") return null;
+		const checkpoint = widget.checkpoint("replay");
+		if (checkpoint.status === "busy")
+			return this._deferReplay(widget, generation);
+		if (checkpoint.status !== "ready") return null;
 		return {
 			key: widget.component?.key ?? widget.key ?? offline.key,
 			sync_id: offline.sync_id,
 			fingerprint: widget.fingerprint ?? offline.fingerprint,
 			...current.cursor,
-			...saveData,
+			...checkpoint.payload,
 			save: true,
 			touch_parent: true,
 		};
@@ -602,7 +648,11 @@ export class SyncManager {
 		try {
 			for (const offline of offlineRecords) {
 				try {
-					const update = await this._prepareReplay(offline, headless);
+					const update = await this._prepareReplay(
+						offline,
+						headless,
+						generation,
+					);
 					if (!update) continue;
 					records.set(offline.sync_id, offline);
 					replays.push(update);
@@ -627,8 +677,15 @@ export class SyncManager {
 		const included = new Set<string>();
 		for (const widget of Object.values(this.widgets)) {
 			if (this._replayBlocked(widget.syncId)) continue;
-			const payload = save ? widget.saveData : widget.syncData;
-			if (!payload) continue;
+			let payload: DocumentUpdateContent | null;
+			if (save) {
+				const checkpoint = widget.checkpoint("save");
+				if (checkpoint.status !== "ready") continue;
+				payload = checkpoint.payload;
+			} else {
+				payload = widget.syncData;
+				if (!payload) continue;
+			}
 			const update: SyncUpdate = {
 				...this._descriptor(widget),
 				...payload,
@@ -699,10 +756,14 @@ export class SyncManager {
 			} else {
 				this._pendingParentTouches.add(syncId);
 			}
-			await this._acknowledgeSave(syncId, replay);
+			await this._acknowledgeSave(
+				update,
+				acknowledgement.entity_touched,
+				replay,
+			);
 		} else if (acknowledgement.entity_touched && isParentTouch(update)) {
 			this._pendingParentTouches.delete(syncId);
-			if (queued) await this._acknowledgeSave(syncId, replay);
+			if (queued) await this._acknowledgeSave(update, true, replay);
 		} else if (update.save) {
 			this._checkpointRetries.add(syncId);
 			this._checkpointPollFirst.add(syncId);

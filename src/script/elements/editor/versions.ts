@@ -100,6 +100,12 @@ export class DocumentVersions {
 		this.selection = 0;
 	}
 
+	private resumeReplay() {
+		const resume = this.doc.resumeReplay;
+		this.doc.resumeReplay = undefined;
+		if (!this.doc._destroyed) return resume?.();
+	}
+
 	get endpoint() {
 		const key = this.doc.component?.key ?? this.doc.key;
 		return (
@@ -172,6 +178,8 @@ export class DocumentVersions {
 		} finally {
 			doc._versionBusy = false;
 			if (!doc._destroyed) doc.editor.setEditable(editable);
+			// The poll that delivered this replacement must finish before the next poll.
+			void this.resumeReplay();
 		}
 	}
 
@@ -305,6 +313,7 @@ export class DocumentVersions {
 			doc._versionBusy = false;
 			if (this.previewPanel) this.previewPanel.inert = false;
 		}
+		await this.resumeReplay();
 		if (!doc._destroyed) await doc.view.SyncManager?.sendUpdates(true);
 	}
 

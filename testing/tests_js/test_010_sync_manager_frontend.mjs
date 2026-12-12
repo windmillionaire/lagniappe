@@ -144,8 +144,9 @@ test("test_sync_manager_uses_polling_subscriptions", async (t) => {
 		get syncData() {
 			return payloads.shift() ?? null;
 		},
-		get saveData() {
-			return savePayloads.shift() ?? null;
+		checkpoint() {
+			const payload = savePayloads.shift();
+			return payload ? { status: "ready", payload } : { status: "unchanged" };
 		},
 		commitSavedBaseline(snapshot) {
 			this.snapshot = snapshot;
@@ -180,8 +181,8 @@ test("test_sync_manager_uses_polling_subscriptions", async (t) => {
 		get syncData() {
 			return null;
 		},
-		get saveData() {
-			return null;
+		checkpoint() {
+			return { status: "unchanged" };
 		},
 		async sync() {},
 	};
@@ -502,15 +503,18 @@ test("test_sync_manager_uses_polling_subscriptions", async (t) => {
 		async waitForRender() {
 			renderSettled = true;
 		},
-		get replayData() {
+		checkpoint(mode) {
+			assert.equal(mode, "replay");
 			assert.ok(renderSettled, "headless replay waits for rendering");
-			return merged
-				? {
-						update: "merged-update",
-						ydoc: "merged-checkpoint",
-						html: "<p>Remote Offline</p>",
-					}
-				: null;
+			if (!merged) return { status: "unavailable" };
+			return {
+				status: "ready",
+				payload: {
+					update: "merged-update",
+					ydoc: "merged-checkpoint",
+					html: "<p>Remote Offline</p>",
+				},
+			};
 		},
 		destroy() {
 			replayDestroyed = true;
@@ -725,9 +729,13 @@ test("test_online_startup_replays_the_mounted_document_before_initial_hydration"
 		await waitForAttribute(mounted.container, "initialized");
 		assert.match(mounted.editor.getText(), /Remote edit/);
 		assert.match(mounted.editor.getText(), /My offline text/);
-		assert.equal(mounted.saveData, null, "hydration creates no second save");
 		assert.equal(
-			mounted.replayData.ydoc,
+			mounted.checkpoint("save").status,
+			"unchanged",
+			"hydration creates no second save",
+		);
+		assert.equal(
+			mounted.checkpoint("replay").payload.ydoc,
 			mounted.snapshot,
 			"an identical draft still has a checkpoint for replay",
 		);
@@ -758,7 +766,11 @@ test("test_document_replay_keeps_content_until_its_own_checkpoint_is_persisted",
 		syncId: draft.sync_id,
 		sync: t.mock.fn(),
 		waitForRender: async () => {},
-		replayData: null,
+		checkpoint() {
+			return this.payload
+				? { status: "ready", payload: this.payload }
+				: { status: "unavailable" };
+		},
 	};
 	let persisted = false;
 	let newer = null;
@@ -804,7 +816,7 @@ test("test_document_replay_keeps_content_until_its_own_checkpoint_is_persisted",
 	);
 	assert.equal((await read()).ydoc, draft.ydoc);
 
-	widget.replayData = { ydoc: "merged", html: "<p>Merged</p>" };
+	widget.payload = { ydoc: "merged", html: "<p>Merged</p>" };
 	await replay();
 	assert.equal(
 		(await read()).ydoc,
@@ -826,7 +838,7 @@ test("test_document_replay_keeps_content_until_its_own_checkpoint_is_persisted",
 		);
 	}
 	newer = null;
-	widget.replayData = { ydoc: "newest", html: "" };
+	widget.payload = { ydoc: "newest", html: "" };
 	manager._offlineReplayAttempts.set(draft.sync_id, 1);
 	await replay();
 	assert.equal(
@@ -876,8 +888,10 @@ async function checkIndependentReplay(t, failure) {
 		initialized: true,
 		sync: async () => {},
 		waitForRender: async () => {},
-		replayData: { ydoc, html },
-		saveData: null,
+		checkpoint(mode) {
+			const payload = mode === "replay" ? { ydoc, html } : this.edit;
+			return payload ? { status: "ready", payload } : { status: "unchanged" };
+		},
 	}));
 	const sent = [];
 	let recovered = false;
@@ -942,7 +956,7 @@ async function checkIndependentReplay(t, failure) {
 		"the same reconnect cannot retry an unresolved draft",
 	);
 	for (const widget of widgets) {
-		widget.saveData = { ydoc: `${widget.key}-edited`, html: "edited" };
+		widget.edit = { ydoc: `${widget.key}-edited`, html: "edited" };
 	}
 	await manager.sendUpdates(true);
 	assert.deepEqual(

@@ -205,11 +205,21 @@ function matchesReplay(stored: unknown, expected: PersistedSyncRecord) {
 export function updateSyncRecord(
 	record: SyncUpdate,
 	expected?: PersistedSyncRecord,
+	combine?: (
+		stored: PersistedSyncRecord,
+		incoming: SyncUpdate,
+	) => SyncUpdate | null,
 ) {
 	return withTransaction(SYNC_STORE, "readwrite", async (tx) => {
 		const store = tx.objectStore(SYNC_STORE);
 		const stored = await promisify<unknown>(store.get(record.sync_id));
 		if (expected && !matchesReplay(stored, expected)) return;
+		// Resolve concurrent edits while this transaction still owns the record.
+		if (!expected && combine && isStoredSyncRecord(stored)) {
+			const combined = combine(stored, record);
+			if (!combined) return;
+			record = combined;
+		}
 		const existing = isStoredRecord(stored) ? stored : null;
 		// Distinguish overlapping writes even when two tabs save in the same millisecond.
 		const timestamp = Math.max(
@@ -289,15 +299,17 @@ export async function getAllOfflineRecords() {
 
 export function deleteSyncRecord(
 	sync_id: string,
-	expected?: PersistedSyncRecord,
+	expected?: PersistedSyncRecord | ((stored: PersistedSyncRecord) => boolean),
 ) {
 	return withTransaction(SYNC_STORE, "readwrite", async (tx) => {
 		const store = tx.objectStore(SYNC_STORE);
-		// A delayed reply belongs only to the draft read at replay start.
+		// Check the current draft and delete it in one transaction.
 		if (expected) {
 			const current = await promisify<unknown>(store.get(sync_id));
 			if (current === undefined) return true;
-			if (!matchesReplay(current, expected)) return false;
+			if (typeof expected === "function") {
+				if (!isStoredSyncRecord(current) || !expected(current)) return false;
+			} else if (!matchesReplay(current, expected)) return false;
 		}
 		await promisify(store.delete(sync_id));
 		return true;

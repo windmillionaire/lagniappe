@@ -187,6 +187,12 @@ still needs an online visit before it can be opened offline.
 Pending edits already contain a complete Yjs state and take precedence over
 retained reads when offline, avoiding duplicate nodes from legacy HTML seeds.
 
+The editor reports a ready checkpoint, unchanged content, a busy version
+operation, or an unavailable editor. A restore or recovery pin can begin while
+replay polls or renders. In that case no save was attempted. When the operation
+finishes, the editor resumes just that draft from IndexedDB, provided the
+same reconnect is still active. Ordinary saves skip unchanged content.
+
 IndexedDB stores one coalesced record per document in the
 [account-specific offline database](SYNC_OFFLINE.md#account-ownership): compact Yjs state/update,
 latest HTML checkpoint, originating generation/revision, mention occurrences,
@@ -214,6 +220,11 @@ An unavailable checkpoint leaves the draft queued, including when a parent
 touch is pending. An identical merged YDoc still needs a checkpoint receipt.
 Replay compares the queued record in the same IndexedDB transaction as a
 delete or retry write so a late response cannot displace a newer draft.
+An ordinary online save can also finish after another tab queues work.
+Its receipt clears only a draft covered by the saved Yjs state, including
+deletions, pending mentions and parent touches. When a failed write and a
+queued edit diverge, their Yjs states merge in the transaction. Replay renders
+fresh HTML from the merged state.
 
 Each document can resume ordinary saves as soon as its own checkpoint is
 persisted and its queued record clears. A touch-only request needs only a
@@ -251,7 +262,7 @@ See [BACKEND_COMMUNICATIONS.md](BACKEND_COMMUNICATIONS.md#mentions).
 
 - Treat Yjs deltas as commutative but checkpoints as revision-qualified.
 - Keep Redis state isolated per document and recoverable from durable assets.
-- Remove IndexedDB only after checkpoint acceptance.
+- Remove a queued edit only after its checkpoint is durably persisted.
 - Advance parent/list fingerprints at the document lifecycle boundary.
 - Test generation reset, stale checkpoint, simultaneous edits, compaction,
   offline replay, and author attribution.
