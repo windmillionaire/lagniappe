@@ -13,9 +13,7 @@ if TYPE_CHECKING:
     from lagniappe.core.tools.exports import ExportedCsv
     from lagniappe.core.tools.files.ranges import ByteRange
 
-from collections import OrderedDict
 import hashlib
-import threading
 from types import SimpleNamespace
 from typing import cast
 from flask import (
@@ -33,6 +31,7 @@ from flask import (
 from flask_login import current_user
 from lagniappe.web import auth
 from lagniappe.core.definitions.asset import FileAsset
+from lagniappe.core.tools.cache.byte_lru import ByteLRU
 from smartypants import smartypants
 import yaml
 
@@ -251,50 +250,8 @@ PUBLIC_BINARY_CACHE_MAX_BYTES = 24 * 1024 * 1024
 PUBLIC_BINARY_CACHE_MAX_ENTRY_BYTES = 4 * 1024 * 1024
 
 
-class _PublicBinaryCache:
-    """Thread-safe byte-bounded LRU cache for immutable public binary assets."""
-
-    def __init__(self, *, max_bytes: int, max_entry_bytes: int) -> None:
-        self._max_bytes = max_bytes
-        self._max_entry_bytes = max_entry_bytes
-        self._entries: OrderedDict[tuple[str, str], bytes] = OrderedDict()
-        self._total_bytes = 0
-        self._lock = threading.Lock()
-
-    def get(self, key: tuple[str, str]) -> bytes | None:
-        with self._lock:
-            data = self._entries.get(key)
-            if data is None:
-                return None
-            self._entries.move_to_end(key)
-            return data
-
-    def set(self, key: tuple[str, str], data: bytes) -> None:
-        size = len(data)
-        if size == 0 or size > self._max_entry_bytes or size > self._max_bytes:
-            return
-        with self._lock:
-            existing = self._entries.pop(key, None)
-            if existing is not None:
-                self._total_bytes -= len(existing)
-            while self._entries and self._total_bytes + size > self._max_bytes:
-                _, evicted = self._entries.popitem(last=False)
-                self._total_bytes -= len(evicted)
-            self._entries[key] = data
-            self._total_bytes += size
-
-    def clear(self) -> None:
-        with self._lock:
-            self._entries.clear()
-            self._total_bytes = 0
-
-    @property
-    def total_bytes(self) -> int:
-        with self._lock:
-            return self._total_bytes
-
-
-_PUBLIC_BINARY_CACHE = _PublicBinaryCache(
+_PUBLIC_BINARY_CACHE = ByteLRU[tuple[str, str], bytes](
+    size_of=len,
     max_bytes=PUBLIC_BINARY_CACHE_MAX_BYTES,
     max_entry_bytes=PUBLIC_BINARY_CACHE_MAX_ENTRY_BYTES,
 )

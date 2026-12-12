@@ -17,6 +17,7 @@ from bs4 import BeautifulSoup
 
 from lagniappe import CONFIG
 from lagniappe.core.properties.page_public import normalize_public_settings
+from lagniappe.core.tools.cache.byte_lru import ByteLRU
 from lagniappe.core.tools.cache.core import cache
 from lagniappe.core.tools.cache.keys import Keys
 from lagniappe.core.tools.files.html import (
@@ -58,11 +59,12 @@ class _CompiledPublicDocument:
     size_bytes: int
 
 
-_RENDERED_DOCUMENT_LOCK = threading.Lock()
-_RENDERED_DOCUMENT_CACHE: OrderedDict[
-    _RenderedDocumentCacheKey, _CompiledPublicDocument
-] = OrderedDict()
-_RENDERED_DOCUMENT_TOTAL_BYTES = 0
+_RENDERED_DOCUMENT_CACHE = ByteLRU[_RenderedDocumentCacheKey, _CompiledPublicDocument](
+    size_of=lambda compiled: compiled.size_bytes,
+    max_bytes=PUBLIC_RENDERED_DOCUMENT_CACHE_MAX_BYTES,
+    max_entry_bytes=PUBLIC_RENDERED_DOCUMENT_MAX_ENTRY_BYTES,
+    max_entries=PUBLIC_RENDERED_DOCUMENT_CACHE_LIMIT,
+)
 
 
 class TocHeading(TypedDict):
@@ -124,10 +126,7 @@ def _document_image_cache_key(page: Page) -> tuple[str, str] | None:
 
 def clear_rendered_document_cache() -> None:
     """Clear the in-process rendered public document LRU cache."""
-    global _RENDERED_DOCUMENT_TOTAL_BYTES
-    with _RENDERED_DOCUMENT_LOCK:
-        _RENDERED_DOCUMENT_CACHE.clear()
-        _RENDERED_DOCUMENT_TOTAL_BYTES = 0
+    _RENDERED_DOCUMENT_CACHE.clear()
 
 
 def clear_document_image_cache() -> None:
@@ -199,43 +198,6 @@ def _rendered_document_cache_key(
         (parsed_origin.scheme, parsed_origin.netloc),
         image_signature,
     )
-
-
-def _read_rendered_document(
-    cache_key: _RenderedDocumentCacheKey,
-) -> _CompiledPublicDocument | None:
-    with _RENDERED_DOCUMENT_LOCK:
-        cached = _RENDERED_DOCUMENT_CACHE.get(cache_key)
-        if cached is not None:
-            _RENDERED_DOCUMENT_CACHE.move_to_end(cache_key)
-        return cached
-
-
-def _store_rendered_document(
-    cache_key: _RenderedDocumentCacheKey,
-    compiled: _CompiledPublicDocument,
-) -> None:
-    global _RENDERED_DOCUMENT_TOTAL_BYTES
-    size = compiled.size_bytes
-    if (
-        size <= 0
-        or size > PUBLIC_RENDERED_DOCUMENT_MAX_ENTRY_BYTES
-        or size > PUBLIC_RENDERED_DOCUMENT_CACHE_MAX_BYTES
-    ):
-        return
-    with _RENDERED_DOCUMENT_LOCK:
-        existing = _RENDERED_DOCUMENT_CACHE.pop(cache_key, None)
-        if existing is not None:
-            _RENDERED_DOCUMENT_TOTAL_BYTES -= existing.size_bytes
-        while _RENDERED_DOCUMENT_CACHE and (
-            len(_RENDERED_DOCUMENT_CACHE) >= PUBLIC_RENDERED_DOCUMENT_CACHE_LIMIT
-            or _RENDERED_DOCUMENT_TOTAL_BYTES + size
-            > PUBLIC_RENDERED_DOCUMENT_CACHE_MAX_BYTES
-        ):
-            _, evicted = _RENDERED_DOCUMENT_CACHE.popitem(last=False)
-            _RENDERED_DOCUMENT_TOTAL_BYTES -= evicted.size_bytes
-        _RENDERED_DOCUMENT_CACHE[cache_key] = compiled
-        _RENDERED_DOCUMENT_TOTAL_BYTES += size
 
 
 def _store_local_image_names(
@@ -394,7 +356,7 @@ def _compiled_public_document(
     """Return the same compiled result whether or not the LRU retains it."""
     cache_key = _rendered_document_cache_key(page, public_origin)
     if cache_key is not None:
-        cached = _read_rendered_document(cache_key)
+        cached = _RENDERED_DOCUMENT_CACHE.get(cache_key)
         if cached is not None:
             return cached
 
@@ -422,7 +384,7 @@ def _compiled_public_document(
         size_bytes=len(document.encode()),
     )
     if cache_key is not None:
-        _store_rendered_document(cache_key, compiled)
+        _RENDERED_DOCUMENT_CACHE.set(cache_key, compiled)
     return compiled
 
 

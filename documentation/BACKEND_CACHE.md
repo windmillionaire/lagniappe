@@ -338,6 +338,19 @@ routes still enforce current visibility directly. The single sitemap fails
 closed above 50,000 URLs rather than silently truncating; sharding is the
 intended expansion point.
 
+## Public response caches
+
+`byte_lru.py` provides a thread-safe process-local cache for immutable payloads.
+Rendered HTML and binary responses use separate instances, keys and budgets.
+The document cache holds up to 64 entries and 8 MiB of UTF-8 HTML, with a
+2 MiB limit per entry. The binary cache holds up to 24 MiB, with a 4 MiB
+limit per entry. These budgets exclude keys, image descriptors, table of
+contents records and Python object overhead.
+
+The document image name cache counts entries, including empty sets. It holds
+up to 256 revisions locally and uses a 15-minute Redis fallback. Routes check
+current visibility before serving cached content.
+
 ## Design rules
 
 - Every projection must name its durable seed and race contract.

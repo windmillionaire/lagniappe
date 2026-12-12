@@ -1950,36 +1950,11 @@ def test_public_image_lru_cache_etag_headers_and_revocation(
     assert revoked_restricted.headers["Cache-Control"] == "private, no-cache"
 
 
-def test_public_binary_cache_bounds_eviction_and_unversioned_bypass(
+def test_public_binary_cache_bypasses_unversioned_assets(
     monkeypatch: pytest.MonkeyPatch,
     http_client,
 ):
     from lagniappe.core.definitions.asset import ImageAsset
-    from lagniappe.web import responses
-
-    lru = responses._PublicBinaryCache(max_bytes=10, max_entry_bytes=6)
-    lru.set(("gs://b/a", "1"), b"12345")
-    lru.set(("gs://b/b", "1"), b"abcde")
-    assert lru.total_bytes == 10
-
-    # Reading "a" refreshes its recency so inserting "c" evicts "b", not "a".
-    assert lru.get(("gs://b/a", "1")) == b"12345"
-    lru.set(("gs://b/c", "1"), b"xyz")
-    assert lru.get(("gs://b/b", "1")) is None
-    assert lru.get(("gs://b/a", "1")) == b"12345"
-    assert lru.get(("gs://b/c", "1")) == b"xyz"
-    assert lru.total_bytes == 8
-
-    # Oversize and empty payloads are ignored without evicting warm entries.
-    lru.set(("gs://b/big", "1"), b"0123456")
-    lru.set(("gs://b/empty", "1"), b"")
-    assert lru.get(("gs://b/big", "1")) is None
-    assert lru.get(("gs://b/a", "1")) == b"12345"
-    assert lru.total_bytes == 8
-
-    # Overwriting an existing key updates byte accounting without double-counting.
-    lru.set(("gs://b/c", "1"), b"xy")
-    assert lru.total_bytes == 7
 
     # Assets lacking both generation and fingerprint bypass the LRU and omit ETag.
     page, _task, _file, _asset = _wire_page_and_file(monkeypatch)

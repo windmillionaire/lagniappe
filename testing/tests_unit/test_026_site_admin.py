@@ -360,9 +360,9 @@ def test_rendered_public_document_lru_caches_html_toc_and_invalidates_on_changes
     monkeypatch.setattr(public_documents, "extract_public_toc", tracked_toc)
     monkeypatch.setattr(public_documents, "strip_tags", tracked_strip)
     cache_key = Mock(wraps=public_documents._rendered_document_cache_key)
-    lookup = Mock(wraps=public_documents._read_rendered_document)
+    lookup = Mock(wraps=public_documents._RENDERED_DOCUMENT_CACHE.get)
     monkeypatch.setattr(public_documents, "_rendered_document_cache_key", cache_key)
-    monkeypatch.setattr(public_documents, "_read_rendered_document", lookup)
+    monkeypatch.setattr(public_documents._RENDERED_DOCUMENT_CACHE, "get", lookup)
 
     class _TrackedDocument:
         @property
@@ -471,7 +471,7 @@ def test_rendered_public_document_lru_caches_html_toc_and_invalidates_on_changes
         assert html_reads == 5
 
         # 7. Oversized entries skip storage but reuse metadata within each render.
-        monkeypatch.setattr(public_documents, "PUBLIC_RENDERED_DOCUMENT_MAX_ENTRY_BYTES", 1)
+        monkeypatch.setattr(public_documents._RENDERED_DOCUMENT_CACHE, "_max_entry_bytes", 1)
         current_fingerprint = "doc-too-large"
         for expected in (6, 7):
             assert "Revised copy." in render_meta()["description"]
