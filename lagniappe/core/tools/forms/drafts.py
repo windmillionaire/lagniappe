@@ -360,6 +360,10 @@ def _stage_content(
         raw_file = image["file"]
         source = cast("AssetUpload", raw_file() if callable(raw_file) else raw_file)
         enforce_file_consumer(source, FileConsumer.IMAGE_FINGERPRINT)
+        if isinstance(source, storage_assets.DirectUploadFile):
+            # A rejected commit may need the same upload. The builder route
+            # cleans up the source after successful publication.
+            source.lagniappe_preserve_source = True
         asset_name = f"image_{image['field_id']}_{image_id}_{uuid4().hex}"
         asset = form.save_asset(source, asset_name, "image")
         if asset is None or not asset.url:

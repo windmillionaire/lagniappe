@@ -1,5 +1,6 @@
 """Draft-only Form editing and immutable definition publication contracts."""
 
+from base64 import b64encode
 from copy import deepcopy
 from contextlib import nullcontext
 from datetime import datetime, UTC
@@ -28,6 +29,7 @@ pytestmark = pytest.mark.unit
 def memory_forms(monkeypatch):
     """Replace only storage, database, authorization, and rebuildable effects."""
     execute_post_commit = executor.execute_post_commit
+    save_upload = assets.save_file
     rows, blobs, commits = {}, {}, []
     key = datastore.Key("models", "draft-form", project="test-project")
     row = datastore.Entity(key=key)
@@ -85,6 +87,8 @@ def memory_forms(monkeypatch):
         return SimpleNamespace(generation=str(len(blobs)), size=len(content))
 
     def save_file(content, path, *args, **kwargs):
+        if isinstance(content, assets.DirectUploadFile):
+            return save_upload(content, path, *args, **kwargs)
         return save_text(content.read(), path)
 
     def copy_file(source, visibility, destination, target_visibility, **kwargs):
@@ -394,6 +398,74 @@ def test_save_draft_publishes_images_once_and_retains_failed_attempt_originals(m
         "photo": {"field_id": "notes", "file": lambda: pytest.fail("retry consumed upload")},
     })
     assert len(memory_forms.blobs) == count
+
+
+def test_save_retry_reuses_direct_image_and_retires_only_the_rejected_copy(
+    memory_forms, monkeypatch
+):
+    form = memory_forms.form()
+    draft = drafts.builder_draft(form)
+    baseline = draft.pop("baseline")
+    draft["html_fields"]["notes"] = '<img src="draft-image:photo">'
+    path = "tmp/uploads/draft/photo.png"
+    memory_forms.blobs[path] = b"picture"
+    input_name = "draft-image-photo"
+    token = assets._direct_upload_serializer().dumps(
+        {"path": path, "content_type": "image/png", "input_name": input_name}
+    )
+    record = {"token": token, "input_name": input_name, "generation": "7"}
+    copies = []
+
+    class Source:
+        generation = 7
+        content_type = "image/png"
+        size = len(memory_forms.blobs[path])
+
+        def reload(self):
+            if path not in memory_forms.blobs:
+                raise assets.google_exceptions.NotFound("Source was deleted")
+
+        def delete(self, *, if_generation_match):
+            assert if_generation_match == self.generation
+            del memory_forms.blobs[path]
+
+    def copy_blob(source, _bucket, destination, **_kwargs):
+        copies.append(destination)
+        memory_forms.blobs[destination] = memory_forms.blobs[path]
+        return SimpleNamespace(
+            generation=10 + len(copies),
+            content_type=source.content_type,
+            size=source.size,
+            md5_hash=b64encode(hashlib.md5(memory_forms.blobs[path]).digest()).decode(),
+        )
+
+    def race(writes, *, guards=None):
+        if len(copies) == 1:
+            memory_forms.rows[form.key]["restricted_to"] = ["admin"]
+        return memory_forms.commit(writes, guards=guards)
+
+    bucket = SimpleNamespace(blob=lambda _path: Source(), copy_blob=copy_blob)
+    monkeypatch.setattr(assets, "DATA", SimpleNamespace(bucket=lambda _name: bucket))
+    monkeypatch.setattr(executor.database_utility, "save_mutations", race)
+    photo = {
+        "field_id": "notes",
+        "file": lambda: assets.direct_upload_file(dict(record)),
+    }
+    result = drafts.save_form_draft(
+        form, draft, baseline, "save-direct", object(), images={"photo": photo}
+    )
+
+    rejected, accepted = copies
+    assert rejected not in memory_forms.blobs
+    assert memory_forms.blobs[path] == b"picture"
+    assert assets.delete_direct_upload(record)
+    assert path not in memory_forms.blobs
+    assert memory_forms.blobs[accepted] == b"picture"
+    saved = memory_forms.form()
+    image = saved.get_asset(next(name for name in saved.assets if name.startswith("image_")))
+    assert image.path == accepted
+    assert image.url == result["image_urls"]["draft-image:photo"]
+    assert image.url in saved.get_html_field("notes")
 
 
 def test_generation_resolution_batches_current_forms(memory_forms, monkeypatch):
