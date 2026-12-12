@@ -648,9 +648,14 @@ def form_users(*forms: _Keyed) -> list[Entity]:
     return list(parents.values()) + entities(list(project_keys))
 
 
+def iter_form_instance_users(form_key: Key) -> Iterator[Entity]:
+    """Stream instances referencing a form in Datastore query order."""
+    return Query(KINDS.instances).filter(Filter().eq("form", form_key)).fetch_iter()
+
+
 def form_instance_users(form_key: Key) -> list[Entity]:
     """Fetch all instances that reference a given form."""
-    return Query(KINDS.instances).filter(Filter().eq("form", form_key)).fetch_all()
+    return list(iter_form_instance_users(form_key))
 
 
 # --- Activity ---

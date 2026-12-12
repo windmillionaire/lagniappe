@@ -164,6 +164,15 @@ booleans in entity, task-list, and history reads. Human field labels remain the
 outer keys in entity projections; use `get_schema` for exact outer field IDs.
 These are actor-aware projections, not raw storage exports.
 
+`get_form_instances` scans matching rows in batches of 256 to count every
+visible match. Kind and completion filters run before loading parent Pages.
+Within one lookup it caches up to 256 parent Pages, including missing ones.
+Visibility checks use the attached Form, parent Page and its own Form. Pages
+without stored access requirements also load their categories and user.
+Only the first 25 matches by default (100 maximum) load nested relationships
+for serialization. Ties on kind and lowercase name preserve query order.
+The tool rechecks visibility after attaching those relationships.
+
 `get_task_history` loads the newest completions through the same pager as the
 Task history screen. Only the requested rows load related Forms and attachments
 (10 by default, up to 50). `count` covers all completions and `truncated`

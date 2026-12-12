@@ -1238,141 +1238,80 @@ def test_list_workspace_resources_caches_inventory(monkeypatch):
     )
 
 
+@pytest.fixture
+def form_lookup(monkeypatch):
+    """Use the real entity registry, permission checks and submission serializer."""
+    from google.cloud import datastore
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.database.core import DATA
+
+    records = {}
+    rows = []
+    reads = []
+
+    def record(kind, token, name, **fields):
+        table = {"user": "users", "form": "models", "category": "models", "file": "files"}
+        key = datastore.Key(table.get(kind, "instances"), token, project="test-project")
+        row = datastore.Entity(key=key)
+        row.update(type=kind, hash=token, name=name, **fields)
+        records[key] = row
+        return row
+
+    form = record(
+        "form", "form-hash", "Invoice", form_type="task", requires=["forms"],
+        schema=json.dumps([{"id": "select-status", "type": "input", "input": "text", "title": "Status"}]),
+    )
+    me = record("page", "self", "My page")
+    actor = record(
+        "user", "reader", "Reader", page=me.key,
+        permissions=json.dumps({"forms": "VIEW", "shared": "VIEW"}),
+    )
+    user = Entities.USER(actor)
+    user.properties.page.attach({me.key: Entities.PAGE(me)})
+    user.properties.restrictions._load_state({"value": ["shared", "forms"], "belongs_to": ["member"]})
+
+    def instance(kind, token, name, *, status="paid", **fields):
+        row = record(
+            kind, token, name, form=form.key, generation=0,
+            submission=json.dumps({"select-status": status}), **fields,
+        )
+        rows.append(row)
+        return row
+
+    def get_multi(keys):
+        reads.extend(keys)
+        return [records[key] for key in keys if key in records]
+
+    def stream(key):
+        assert key == form.key
+        return iter(rows)
+
+    def lookup(**options):
+        return ai_get_form_instances.execute_get_form_instances(
+            {"id": ai_get_form_instances.database_get.urlsafe_key(form.key), **options}, user,
+        )
+
+    monkeypatch.setattr(DATA, "_datastore_client", SimpleNamespace(get_multi=get_multi))
+    monkeypatch.setattr(ai_get_form_instances.database_get, "iter_form_instance_users", stream)
+    monkeypatch.setattr("lagniappe.core.entities.page.url_for", lambda route, key: f"/pages/{key}")
+    monkeypatch.setattr("lagniappe.core.entities.task.url_for", lambda route, key: f"/tasks/{key}")
+    monkeypatch.setattr(ai_get_form_instances, "_BATCH_SIZE", 2)
+    return SimpleNamespace(
+        record=record, instance=instance, lookup=lookup, form=form, me=me, reads=reads, records=records,
+    )
+
+
 @pytest.mark.unit
-def test_get_form_instances_filters_permissions_status_and_truncates(monkeypatch):
-    class FakeForm:
-        entity_kind = "form"
-        kind = "form"
-        form_type = "task"
-        reserved = False
-        schema = [{"id": "select-status", "type": "select"}]
+def test_get_form_instances_filters_permissions_status_and_truncates(form_lookup):
+    fixture = form_lookup
+    page = fixture.instance("page", "page-1", "July Invoice", status="due", requires=["shared"])
+    hidden = fixture.record("page", "private", "Private", requires=["private"])
+    fixture.instance("task", "task-1", "A Pay July invoice", page=page.key, completed=True)
+    fixture.instance("task", "task-2", "Z Pay August invoice", page=page.key, completed=True)
+    fixture.instance("task", "task-3", "Pay September invoice", status="due", page=page.key)
+    fixture.instance("task", "task-hidden", "Hidden invoice", page=hidden.key, completed=True)
 
-        def __init__(self):
-            self.key = "form-key"
-            self.hash = "form-hash"
-            self.name = "Invoice"
-            self.can_view = True
-
-        def allowed(self, action, user=None):
-            return self.can_view
-
-    class FakeSubmission:
-        def __init__(self, value):
-            self.form_value = value
-
-    class FakePage:
-        entity_kind = "page"
-        kind = "page"
-        completed = False
-        model = None
-
-        def __init__(self, key, name, submission, can_view=True, can_edit=True):
-            self.key = key
-            self.urlsafe_key = key
-            self.hash = key
-            self.name = name
-            self.url = f"/pages/{key}"
-            self._can_view = can_view
-            self._can_edit = can_edit
-            self.properties = SimpleNamespace(
-                submission=FakeSubmission(submission),
-            )
-
-        def allowed(self, action, user=None):
-            return self._can_edit if action.name == "EDIT" else self._can_view
-
-    class FakeTask:
-        entity_kind = "task"
-        kind = "task"
-        completed_on = None
-
-        def __init__(
-            self,
-            key,
-            name,
-            submission,
-            *,
-            completed=False,
-            can_view=True,
-            can_edit=True,
-            page=None,
-        ):
-            self.key = key
-            self.urlsafe_key = key
-            self.hash = key
-            self.name = name
-            self.url = f"/tasks/{key}"
-            self.completed = completed
-            self.page = page
-            self._can_view = can_view
-            self._can_edit = can_edit
-            self.properties = SimpleNamespace(
-                submission=FakeSubmission(submission),
-            )
-
-        def allowed(self, action, user=None):
-            return self._can_edit if action.name == "EDIT" else self._can_view
-
-    form = FakeForm()
-    page = FakePage("page-1", "July Invoice", {"select-status": "due"})
-    completed = FakeTask(
-        "task-1",
-        "A Pay July invoice",
-        {"select-status": "paid"},
-        completed=True,
-        can_edit=False,
-        page=page,
-    )
-    another_completed = FakeTask(
-        "task-2",
-        "Z Pay August invoice",
-        {"select-status": "paid"},
-        completed=True,
-        page=page,
-    )
-    incomplete = FakeTask(
-        "task-3",
-        "Pay September invoice",
-        {"select-status": "due"},
-        completed=False,
-        page=page,
-    )
-    hidden = FakeTask(
-        "task-hidden",
-        "Hidden invoice",
-        {},
-        completed=True,
-        can_view=False,
-        page=page,
-    )
-
-    monkeypatch.setattr(
-        ai_get_form_instances,
-        "Entities",
-        SimpleNamespace(
-            FORM=FakeForm,
-            PAGE=FakePage,
-            TASK=FakeTask,
-            fetch_one=lambda key, request: form,
-            fetch=lambda *raw, request: [
-                page,
-                completed,
-                another_completed,
-                incomplete,
-                hidden,
-            ],
-        ),
-    )
-    monkeypatch.setattr(
-        ai_get_form_instances.database_get,
-        "form_instance_users",
-        lambda form_key: ["raw-instance"],
-    )
-
-    all_result = ai_get_form_instances.execute_get_form_instances(
-        {"id": "form-hash", "limit": 10},
-        SimpleNamespace(),
-    )
+    all_result = fixture.lookup(limit=10)
     assert all_result["form"] == {
         "hash": "hash:form-hash",
         "kind": "form",
@@ -1390,15 +1329,7 @@ def test_get_form_instances_filters_permissions_status_and_truncates(monkeypatch
         "Z Pay August invoice",
     ]
 
-    completed_result = ai_get_form_instances.execute_get_form_instances(
-        {
-            "id": "form-hash",
-            "kinds": ["task"],
-            "task_status": "completed",
-            "limit": 1,
-        },
-        SimpleNamespace(),
-    )
+    completed_result = fixture.lookup(kinds=["task"], task_status="completed", limit=1)
     assert completed_result["total"] == 2
     assert completed_result["returned"] == 1
     assert completed_result["truncated"] is True
@@ -1411,24 +1342,95 @@ def test_get_form_instances_filters_permissions_status_and_truncates(monkeypatch
         "name": "July Invoice",
     }
 
-    assert ai_get_form_instances.execute_get_form_instances(
-        {"id": "form-hash", "kinds": ["document"]},
-        SimpleNamespace(),
-    ) == {
+    assert fixture.lookup(kinds=["document"]) == {
         "error": "Unknown instance kind filter.",
         "invalid_kinds": ["document"],
         "allowed_kinds": ["page", "task"],
     }
-    assert ai_get_form_instances.execute_get_form_instances(
-        {"id": "form-hash", "task_status": "archived"},
-        SimpleNamespace(),
-    )["invalid_task_status"] == "archived"
+    assert fixture.lookup(task_status="archived")["invalid_task_status"] == "archived"
+    fixture.form["requires"] = ["private"]
+    assert fixture.lookup() == {"error": "Access denied"}
 
-    form.can_view = False
-    assert ai_get_form_instances.execute_get_form_instances(
-        {"id": "form-hash"},
-        SimpleNamespace(),
-    ) == {"error": "Access denied"}
+
+@pytest.mark.unit
+def test_form_lookup_counts_all_matches_but_only_loads_files_for_stable_top_results(form_lookup):
+    fixture = form_lookup
+    parent = fixture.record("page", "parent", "Parent", requires=["shared"])
+    excluded = fixture.record("page", "other", "Completed parent", requires=["shared"])
+    fixture.instance("task", "done", "Excluded", completed=True, page=excluded.key)
+    files = []
+    for i, name in enumerate(["Zebra", "Apple", "APPLE", "apple", "Apricot", "Banana"]):
+        file = fixture.record("file", f"file-{i}", "Receipt")
+        files.append(file.key)
+        fixture.instance("task", f"task-{i}", name, page=parent.key, files=[file.key])
+
+    result = fixture.lookup(task_status="open", limit=2)
+    assert (result["total"], result["returned"], result["truncated"]) == (6, 2, True)
+    assert [r["hash"] for r in result["instances"]] == ["hash:task-1", "hash:task-2"]
+    assert fixture.reads.count(parent.key) == 1
+    assert excluded.key not in fixture.reads
+    assert set(files).intersection(fixture.reads) == {files[1], files[2]}
+
+    # A new request must see a parent permission change.
+    parent["requires"] = ["private"]
+    assert fixture.lookup(task_status="open")["total"] == 0
+    assert fixture.reads.count(parent.key) == 2
+
+
+@pytest.mark.unit
+def test_form_lookup_checks_legacy_pages_assignments_restricted_forms_and_missing_parents(form_lookup):
+    fixture = form_lookup
+    category = fixture.record("category", "shared", "Invoices")
+    fixture.instance("page", "legacy", "Legacy", categories=[category.key])
+    restricted = fixture.record("form", "restricted", "Private", restricted_to=["admin"])
+    private = fixture.record("page", "private", "Private", requires=["private"])
+    blocked = fixture.record("page", "blocked", "Blocked", requires=["shared"], form=restricted.key)
+    deleted = fixture.record("page", "deleted", "Deleted", requires=["shared"])
+    del fixture.records[deleted.key]
+    for i, page in enumerate([deleted, private, deleted, blocked]):
+        fixture.instance("task", f"task-{i}", "Assigned", page=page.key, assigned_to=fixture.me.key)
+
+    result = fixture.lookup()
+    assert result["total"] == 2
+    assert [r["hash"] for r in result["instances"]] == ["hash:legacy", "hash:task-1"]
+    assert result["instances"][1]["can_edit"] is True
+    assert fixture.reads.count(deleted.key) == 1
+
+
+@pytest.mark.unit
+def test_form_lookup_evicts_old_parents_without_losing_current_batch(form_lookup):
+    fixture = form_lookup
+    parents = [
+        fixture.record("page", token, token, requires=["shared"])
+        for token in ("one", "two", "three")
+    ]
+    # Capacity is two. Refresh parent one while adding three, then revisit two.
+    for i, which in enumerate([0, 1, 2, 0, 1, 2]):
+        fixture.instance("task", f"task-{i}", str(i), page=parents[which].key)
+
+    result = fixture.lookup(limit=1)
+    assert result["total"] == 6
+    assert result["instances"][0]["page"]["hash"] == "hash:one"
+    assert [fixture.reads.count(p.key) for p in parents] == [1, 2, 1]
+
+
+@pytest.mark.unit
+def test_form_lookup_rechecks_visibility_after_loading_result_details(form_lookup, monkeypatch):
+    from lagniappe.core.definitions import FetchDepth
+
+    fixture = form_lookup
+    parent = fixture.record("page", "parent", "Parent", requires=["shared"])
+    fixture.instance("task", "task", "Invoice", page=parent.key)
+    fetch = ai_get_form_instances.Entities.fetch
+
+    def fetch_with_changed_parent(*identifiers, request):
+        loaded = fetch(*identifiers, request=request)
+        if request.depth == FetchDepth.NESTED:
+            loaded[0].page.db["restricted_to"] = ["admin"]
+        return loaded
+
+    monkeypatch.setattr(ai_get_form_instances.Entities, "fetch", fetch_with_changed_parent)
+    assert fixture.lookup() == {"error": "Access denied"}
 
 
 @pytest.mark.unit
