@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, TypedDict
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+    from datetime import date
     from flask.typing import ResponseReturnValue
     from lagniappe.core.entities import types as models
 
@@ -780,15 +781,21 @@ def _dashboard(
     exact_total: int | None = None,
     site_host: str = "",
 ):
+    now = now or datetime.now(UTC)
+    first_day = now.date()
+    resolved_total = exact_total if exact_total is not None else len(events)
+    limited = resolved_total > len(events) or (
+        exact_total is None and len(events) >= QUERY_LIMIT
+    )
     action_counts = Counter(event.get("action") or "view" for event in events)
     known_users = {
         event.get("user_hash") or event.get("user_email")
         for event in events
         if event.get("user_hash") or event.get("user_email")
     }
-    unique_visitors: set[str] = set()
+    visitor_days: set[tuple[date, str]] = set()
     top_pages: Counter[tuple[str, str]] = Counter()
-    page_visitors: dict[tuple[str, str], set[str]] = defaultdict(set)
+    page_visitor_days: dict[tuple[str, str], set[tuple[date, str]]] = defaultdict(set)
     page_reads: dict[tuple[str, str], list[int]] = defaultdict(list)
     page_scrolls: dict[tuple[str, str], list[int]] = defaultdict(list)
 
@@ -808,13 +815,9 @@ def _dashboard(
 
     for event in events:
         action = event.get("action") or "view"
-        visitor_id = (
-            event.get("visitor_hash")
-            or event.get("user_hash")
-            or event.get("user_email")
-        )
-        if visitor_id:
-            unique_visitors.add(str(visitor_id))
+        created = None if limited else _event_datetime(event)
+        if period == "all" and created is not None:
+            first_day = min(first_day, created.date())
 
         if action != "login":
             view_event_count += 1
@@ -822,8 +825,16 @@ def _dashboard(
             label = event.get("page_title") or path or "Untitled"
             page_key = (path, label)
             top_pages[page_key] += 1
-            if visitor_id:
-                page_visitors[page_key].add(str(visitor_id))
+            visitor_id = (
+                event.get("visitor_hash")
+                or event.get("user_hash")
+                or event.get("user_email")
+            )
+            if visitor_id and created is not None and action in {"view", "public_view"}:
+                # Older records can have a stable user identifier instead of a daily hash.
+                visitor_day = (created.date(), str(visitor_id))
+                visitor_days.add(visitor_day)
+                page_visitor_days[page_key].add(visitor_day)
 
             source = _referrer_source(
                 str(event.get("referrer") or ""),
@@ -920,6 +931,8 @@ def _dashboard(
         else None
     )
 
+    # Include quiet days, starting at the first retained event for All Time.
+    days = _PERIOD_DAYS.get(period, (now.date() - first_day).days + 1)
     top_page_rows = []
     for (path, title), count in top_pages.most_common(8):
         reads = page_reads[(path, title)]
@@ -929,7 +942,9 @@ def _dashboard(
                 "path": path,
                 "title": title,
                 "count": count,
-                "unique_visitors": len(page_visitors[(path, title)]),
+                "avg_daily_visitors": (
+                    None if limited else len(page_visitor_days[(path, title)]) / days
+                ),
                 "median_read_label": _format_duration(_percentile(reads, 0.5)),
                 "avg_scroll_depth": (
                     round(sum(scrolls) / len(scrolls)) if scrolls else None
@@ -937,9 +952,7 @@ def _dashboard(
             }
         )
 
-    timeline, timeline_max = _build_timeline(events, period, now or datetime.now(UTC))
-    resolved_total = exact_total if exact_total is not None else len(events)
-    limited = len(events) >= QUERY_LIMIT or resolved_total > len(events)
+    timeline, timeline_max = _build_timeline(events, period, now)
 
     return {
         "total": resolved_total,
@@ -949,7 +962,7 @@ def _dashboard(
         "public_views": action_counts.get("public_view", 0),
         "logins": action_counts.get("login", 0),
         "known_users": len(known_users),
-        "unique_visitors": len(unique_visitors),
+        "avg_daily_visitors": None if limited else len(visitor_days) / days,
         "top_pages": top_page_rows,
         "top_referrers": _breakdown_rows(
             referrers, total=view_event_count, limit=8

@@ -7,7 +7,7 @@ contracts, and bulk-delete ownership checks run without Chromium or live cloud I
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, UTC
+from datetime import datetime, timedelta, timezone, UTC
 from io import BytesIO
 import json
 from types import SimpleNamespace
@@ -628,6 +628,62 @@ def test_analytics_timeline_uses_query_calendar_days_and_only_views(period, days
     assert sum(row["count"] for row in timeline) == 2
 
 
+@pytest.mark.parametrize("period,days", [("today", 1), ("7d", 7), ("30d", 30)])
+def test_analytics_daily_hashes_count_once_per_day_and_page(period, days):
+    now = datetime(2026, 12, 11, 12, tzinfo=UTC)
+    events = [
+        {
+            "action": "public_view",
+            "created": now - timedelta(days=offset),
+            "visitor_hash": f"daily-{offset}",
+            "path": path,
+        }
+        for offset in range(days)
+        for path in ("/daily", "/daily", "/other")
+    ]
+    dashboard = analytics_routes._dashboard(events, period=period, now=now)
+    assert dashboard["avg_daily_visitors"] == 1
+    assert [page["avg_daily_visitors"] for page in dashboard["top_pages"]] == [1, 1]
+
+
+def test_analytics_visitor_averages_include_quiet_days_and_use_utc():
+    now = datetime(2026, 12, 11, 12, tzinfo=UTC)
+    first = datetime(2026, 12, 8, 1, tzinfo=UTC)
+    view = {"action": "view", "user_hash": "legacy", "path": "/one"}
+    events = [
+        {**view, "created": first},
+        {**view, "created": first.astimezone(timezone(timedelta(hours=-8)))},
+        {**view, "created": first + timedelta(days=1)},
+        {**view, "created": first, "path": "/two"},
+        {"action": "login", "user_hash": "login-only", "created": now},
+        {"action": "view", "created": now, "path": "/one"},
+        {"action": "view", "visitor_hash": "undated", "path": "/one"},
+    ]
+    week = analytics_routes._dashboard(events, period="7d", now=now)
+    assert week["avg_daily_visitors"] == 2 / 7
+    assert [page["avg_daily_visitors"] for page in week["top_pages"]] == [2 / 7, 1 / 7]
+    assert week["known_users"] == 2
+    history = analytics_routes._dashboard(events, period="all", now=now)
+    assert history["avg_daily_visitors"] == 2 / 4
+    assert analytics_routes._dashboard([], period="all", now=now)["avg_daily_visitors"] == 0
+
+
+def test_analytics_visitor_averages_at_query_limit_require_a_complete_period():
+    now = datetime(2026, 12, 11, 12, tzinfo=UTC)
+    limit = analytics_routes.QUERY_LIMIT
+    events = [{"action": "view", "visitor_hash": "same", "created": now}] * limit
+    complete = analytics_routes._dashboard(events, period="today", now=now, exact_total=limit)
+    assert complete["avg_daily_visitors"] == 1
+    assert not complete["limited"]
+    for total in (None, limit + 1):
+        sample = analytics_routes._dashboard(events, period="today", now=now, exact_total=total)
+        assert sample["limited"]
+        assert sample["avg_daily_visitors"] is None
+        assert sample["top_pages"][0]["avg_daily_visitors"] is None
+
+
+# @template analytics/index.html::site_activity
+# @template analytics/index.html::top_pages
 def test_analytics_dashboard_tabs_engagement_referrers_timeline_and_exact_count(
     monkeypatch: pytest.MonkeyPatch,
     authenticated_http_client,
@@ -707,7 +763,8 @@ def test_analytics_dashboard_tabs_engagement_referrers_timeline_and_exact_count(
     assert ai_panel is not None and ai_panel.get("hidden") == "until-found"
 
     body_text = _normalize_text(activity_panel)
-    assert "Unique Visitors" in body_text
+    assert "Average Daily Unique Visitors 0.29" in body_text
+    assert "0.29 avg daily unique visitors" in body_text
     assert "Views Over Time" in body_text
     assert "Reading Engagement" in body_text
     assert "2m" in body_text
@@ -759,6 +816,9 @@ def test_analytics_dashboard_tabs_engagement_referrers_timeline_and_exact_count(
     capped_text = _normalize_text(BeautifulSoup(capped_resp.get_data(as_text=True), "html.parser"))
     assert "4,321" in capped_text
     assert "Showing breakdowns from the latest 1,000 of 4,321 events for this period." in capped_text
+    assert "Daily visitor averages require the full period." in capped_text
+    assert "Average Daily Unique Visitors —" in capped_text
+    assert "avg daily unique visitors" not in capped_text
 
 
 def test_manual_security_section_renders_expected_guidance(

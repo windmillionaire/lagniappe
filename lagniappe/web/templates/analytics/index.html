@@ -12,6 +12,16 @@
   </div>
 {% endmacro %}
 
+{% macro visitor_average(value) -%}
+  {%- if value is none -%}
+    —
+  {%- elif 0 < value < 0.01 -%}
+    &lt;0.01
+  {%- else -%}
+    {{ "{:,.2f}".format(value).rstrip("0").rstrip(".") }}
+  {%- endif -%}
+{%- endmacro %}
+
 {% macro period_nav() %}
   <nav class="flex flex-nowrap items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:flex-wrap sm:gap-2 sm:overflow-visible"
        aria-label="Analytics period">
@@ -505,9 +515,9 @@
             <div class="min-w-0">
               <div class="truncate font-semibold text-base-dark">{{ page.title }}</div>
               <div class="truncate text-sm text-base-medium">{{ page.path }}</div>
-              {% if page.unique_visitors or page.median_read_label or page.avg_scroll_depth is not none %}
+              {% if page.avg_daily_visitors or page.median_read_label or page.avg_scroll_depth is not none %}
                 <div class="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-base-medium tabular-nums">
-                  {% if page.unique_visitors %}<span>{{ "{:,}".format(page.unique_visitors) }} unique</span>{% endif %}
+                  {% if page.avg_daily_visitors %}<span>{{ visitor_average(page.avg_daily_visitors) }} avg daily unique visitors</span>{% endif %}
                   {% if page.median_read_label %}<span>· {{ page.median_read_label }} median read</span>{% endif %}
                   {% if page.avg_scroll_depth is not none %}<span>· {{ page.avg_scroll_depth }}% avg scroll</span>{% endif %}
                 </div>
@@ -582,10 +592,30 @@
 
 {% macro site_activity() %}
   <div class="flex flex-col gap-6" data-role="analytics-activity">
+    {% if dashboard.limited %}
+      <div class="text-sm text-base-medium" data-role="analytics-sample-notice">
+        {% if dashboard.total > dashboard.sampled_total %}
+          Showing breakdowns from the latest {{ "{:,}".format(dashboard.sampled_total) }} of {{ "{:,}".format(dashboard.total) }} events for this period.
+        {% else %}
+          Showing the latest {{ "{:,}".format(query_limit) }} events for this period.
+        {% endif %}
+        Daily visitor averages require the full period.
+      </div>
+    {% endif %}
+    {% set visitor_note = "" %}
+    {% if not dashboard.limited %}
+      {% if period == "all" %}
+        {% set visitor_note = "Since the first retained event (UTC)" %}
+      {% elif period == "today" %}
+        {% set visitor_note = "Since midnight UTC" %}
+      {% else %}
+        {% set visitor_note = "Includes days with no views (UTC)" %}
+      {% endif %}
+    {% endif %}
     <section class="grid grid-cols-2 gap-3 lg:grid-cols-6"
              data-role="analytics-summary">
       {{ stat("Total Events", dashboard.total) }}
-      {{ stat("Unique Visitors", dashboard.unique_visitors, "public") }}
+      {{ stat("Average Daily Unique Visitors", visitor_average(dashboard.avg_daily_visitors), "public", subtext=visitor_note) }}
       {{ stat("Public Views", dashboard.public_views, "public") }}
       {{ stat("Page Views", dashboard.page_views, "page") }}
       {{ stat("Logins", dashboard.logins, "user") }}
@@ -600,15 +630,6 @@
     {{ audience_section() }}
     {{ route_groups() }}
     {{ retention_controls('activity', 'Delete Activity Records', 'analytics.clear_records') }}
-    {% if dashboard.limited %}
-      <div class="text-sm text-base-medium" data-role="analytics-sample-notice">
-        {% if dashboard.total > dashboard.sampled_total %}
-          Showing breakdowns from the latest {{ "{:,}".format(dashboard.sampled_total) }} of {{ "{:,}".format(dashboard.total) }} events for this period.
-        {% else %}
-          Showing the latest {{ "{:,}".format(query_limit) }} events for this period.
-        {% endif %}
-      </div>
-    {% endif %}
   </div>
 {% endmacro %}
 
