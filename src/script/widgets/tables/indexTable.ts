@@ -435,11 +435,25 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		return controls;
 	}
 
+	_hasMultipleEntityRows() {
+		// Only count direct rows. Expanded tables have their own entities.
+		let count = 0;
+		for (
+			let row = this.target.firstElementChild;
+			row;
+			row = row.nextElementSibling
+		) {
+			if (!row.matches("tr[lp-entity]")) continue;
+			count += 1;
+			if (count === 2) return true;
+		}
+		return false;
+	}
+
 	_updateBackToTopVisibility() {
 		const controls = this._backToTop;
 		if (!controls) return;
 		const tableElt = this.component?.elt;
-		const rowCount = this.target.querySelectorAll("tr[lp-entity]").length;
 		const tableHidden =
 			!tableElt ||
 			!this.target.isConnected ||
@@ -448,8 +462,8 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		const visible =
 			!this._destroyed &&
 			!tableHidden &&
-			rowCount >= 2 &&
-			(controls.windowScrolledPast || controls.containerScrolledPast);
+			(controls.windowScrolledPast || controls.containerScrolledPast) &&
+			this._hasMultipleEntityRows();
 		const wasVisible = controls.button.dataset.visible === "true";
 		if (visible === wasVisible) return;
 		controls.button.dataset.visible = visible ? "true" : "false";
@@ -482,7 +496,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		this._backToTop = null;
 	}
 
-	_syncContinuationBar() {
+	_syncContinuationBar(loadedCount?: number) {
 		if (
 			this._destroyed ||
 			this._filtered ||
@@ -496,17 +510,17 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		const els = this._ensureContinuationBar();
 		if (!els) return;
 
-		const count = this.target.querySelectorAll("tr[lp-entity]").length;
 		const plural = this._kindNoun(2);
-		const noun = this._kindNoun(count);
 		const busy = this._loadingMore || this._drainingAll;
 
-		if (this._drainingAll) {
-			els.status.textContent = `Loading remaining ${plural}… (${count} loaded)`;
-		} else if (this._loadingMore) {
+		if (this._loadingMore && !this._drainingAll) {
 			els.status.textContent = `Loading more ${plural}…`;
 		} else {
-			els.status.textContent = `Showing ${count}+ ${noun}`;
+			const count =
+				loadedCount ?? this.target.querySelectorAll("tr[lp-entity]").length;
+			els.status.textContent = this._drainingAll
+				? `Loading remaining ${plural}… (${count} loaded)`
+				: `Showing ${count}+ ${this._kindNoun(count)}`;
 		}
 
 		els.loadMore.disabled = busy;
@@ -531,11 +545,13 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		}
 	}
 
-	_appendDeduplicatedRows(html: Document): HTMLTableRowElement[] {
+	_appendDeduplicatedRows(html: Document) {
+		// Rows can change while the request is in flight. Take one fresh snapshot
+		// for both duplicate detection and this batch's progress count.
+		const loaded =
+			this.target.querySelectorAll<HTMLTableRowElement>("tr[lp-entity]");
 		const existingKeys = new Set<string>();
-		for (const row of this.target.querySelectorAll<HTMLTableRowElement>(
-			"tr[lp-entity]",
-		)) {
+		for (const row of loaded) {
 			if (row.dataset.key) existingKeys.add(row.dataset.key);
 		}
 		const added: HTMLTableRowElement[] = [];
@@ -550,14 +566,14 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		if (added.length) {
 			this.target.append(...added);
 		}
-		return added;
+		return { addedCount: added.length, rowCount: loaded.length + added.length };
 	}
 
 	async _fetchNextChunk({
-		notify = true,
+		onDrainProgress,
 		trigger = null,
 	}: {
-		notify?: boolean;
+		onDrainProgress?: (count: number) => void;
 		trigger?: HTMLButtonElement | null;
 	} = {}): Promise<boolean> {
 		if (this._destroyed || this._filtered || !this.target.isConnected) {
@@ -573,12 +589,11 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		this._chunkPromise = (async () => {
 			this._loadingMore = true;
 			this._continuationError = null;
-			this._syncContinuationBar();
+			if (!onDrainProgress) this._syncContinuationBar();
 
 			try {
 				const { request } = await import("../../shared/request.ts");
 				let route: string | null = this._continuationRoute;
-				let totalAdded = 0;
 
 				while (route) {
 					const response: RequestResult | undefined = await request.get(route);
@@ -597,26 +612,22 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 						return false;
 					}
 
-					const added = this._appendDeduplicatedRows(html);
-					totalAdded += added.length;
+					const { addedCount, rowCount } = this._appendDeduplicatedRows(html);
 
 					const appendRow =
 						html.querySelector<HTMLTableRowElement>("tr[lp-load]");
 					route = appendRow?.dataset.route || null;
 					this._setContinuationRoute(route);
 
-					if (added.length > 0) break;
-				}
-
-				if (totalAdded > 0) {
-					this.invalidateUnfilteredSnapshot();
-				}
-				if (notify) {
-					this.setEmptyRowVisibility();
-					this._notifyRowsCommitted({ rowsChanged: totalAdded > 0 });
-				} else {
-					this._syncRowCount();
-					this._syncContinuationBar();
+					if (!addedCount && route) continue;
+					if (addedCount) this.invalidateUnfilteredSnapshot();
+					if (onDrainProgress) {
+						onDrainProgress(rowCount);
+					} else {
+						this.setEmptyRowVisibility(rowCount);
+						this._notifyRowsCommitted({ rowsChanged: addedCount > 0 });
+					}
+					break;
 				}
 				return true;
 			} catch (error) {
@@ -632,7 +643,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 			} finally {
 				this._loadingMore = false;
 				this._chunkPromise = null;
-				if (!this._destroyed) {
+				if (!this._destroyed && !onDrainProgress) {
 					this._syncContinuationBar();
 					if (
 						hadFocus &&
@@ -656,7 +667,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		trigger?: HTMLButtonElement | null;
 	} = {}): Promise<boolean> {
 		if (this._drainPromise) return this._drainPromise;
-		return this._fetchNextChunk({ notify: true, trigger });
+		return this._fetchNextChunk({ trigger });
 	}
 
 	async loadAllRows({
@@ -673,11 +684,18 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		const hadFocus = Boolean(trigger && document.activeElement === trigger);
 		const epoch = this._continuationEpoch;
 		const startCount = this.target.querySelectorAll("tr[lp-entity]").length;
+		// Load all owns the busy state and commits once. Only progress changes
+		// between batches, and most tables have no separate count label.
+		const countEl = this._rowCountElement();
+		const onDrainProgress = (count: number) => {
+			this._syncRowCount(count, countEl);
+			this._syncContinuationBar(count);
+		};
 
 		this._drainPromise = (async () => {
 			this._drainingAll = true;
 			this._continuationError = null;
-			this._syncContinuationBar();
+			this._syncContinuationBar(startCount);
 
 			let ok = true;
 			try {
@@ -692,7 +710,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 					this.target.isConnected &&
 					epoch === this._continuationEpoch
 				) {
-					ok = await this._fetchNextChunk({ notify: false });
+					ok = await this._fetchNextChunk({ onDrainProgress });
 				}
 
 				if (
@@ -702,7 +720,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 					epoch === this._continuationEpoch
 				) {
 					const endCount = this.target.querySelectorAll("tr[lp-entity]").length;
-					this.setEmptyRowVisibility();
+					this.setEmptyRowVisibility(endCount);
 					if (endCount !== startCount) {
 						this._notifyRowsCommitted({ rowsChanged: true });
 					}
@@ -830,13 +848,15 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		this.view.clearTableLoading?.();
 	}
 
-	_syncRowCount() {
-		const tableElt = this.component?.elt;
-		const id = tableElt?.id;
-		if (!id) return;
-		const countEl = this.view?.elt?.querySelector<HTMLElement>(
+	_rowCountElement() {
+		const id = this.component?.elt?.id;
+		if (!id) return null;
+		return this.view?.elt?.querySelector<HTMLElement>(
 			`[data-role='table-row-count'][data-for='${id}']`,
 		);
+	}
+
+	_syncRowCount(loadedCount?: number, countEl = this._rowCountElement()) {
 		if (!countEl) return;
 		if (
 			this.target.getAttribute("aria-busy") === "true" ||
@@ -845,10 +865,10 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 			countEl.textContent = "";
 			return;
 		}
-		const count = this.target.querySelectorAll("tr[lp-entity]").length;
+		const count =
+			loadedCount ?? this.target.querySelectorAll("tr[lp-entity]").length;
 		const hasMore = this.hasMore;
-		const kind = tableElt.dataset.kind || "item";
-		const noun = count === 1 ? kind : `${kind}s`;
+		const noun = this._kindNoun(count);
 		if (this._filtered) {
 			countEl.textContent = `${count} matching ${noun}`;
 		} else if (hasMore) {
@@ -858,7 +878,7 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 		}
 	}
 
-	setEmptyRowVisibility() {
+	setEmptyRowVisibility(loadedCount?: number) {
 		this._clearLoadingState();
 		const emptyRow = this.target.querySelector<HTMLTableRowElement>(
 			"tr[data-role='empty']",
@@ -875,8 +895,8 @@ export class IndexTable extends BaseTable<IndexTableView, IndexTableComponent> {
 			this.loaded = true;
 			this.target.setAttribute("loaded", "");
 		}
-		this._syncRowCount();
-		this._syncContinuationBar();
+		this._syncRowCount(loadedCount);
+		this._syncContinuationBar(loadedCount);
 		this._syncBackToTop();
 	}
 

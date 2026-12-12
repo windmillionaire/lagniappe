@@ -1997,18 +1997,57 @@ test("test_index_table_lazy_continuation_chunks_retry_snapshot_and_refresh_guard
 		);
 
 		// 5. Load all drains remaining chunks with a single commit notification and removes bar.
-		responses.set("/categories/c1/rows?cursor=c3", {
-			status: 200,
-			body:
-				'<tr lp-entity data-key="p4"><td>Delta 4</td></tr>' +
-				'<tr lp-load data-route="/categories/c1/rows?cursor=c4" data-lazy="true" class="hidden"></tr>',
+		const scans = t.mock.method(tbody, "querySelectorAll");
+		const progress = [];
+		const recordProgress = () => {
+			progress.push({
+				status: viewElt.querySelector("[data-role='continuation-status']")
+					.textContent,
+				label: viewElt.querySelector("[data-role='table-row-count']")
+					.textContent,
+				scans: scans.mock.callCount(),
+			});
+		};
+		responses.set("/categories/c1/rows?cursor=c3", () => {
+			recordProgress();
+			return {
+				status: 200,
+				body:
+					'<tr lp-entity data-key="p4"><td>Delta 4</td></tr>' +
+					'<tr lp-entity data-key="p4"><td>Duplicate</td></tr>' +
+					'<tr lp-load data-route="/categories/c1/rows?cursor=c4" data-lazy="true" class="hidden"></tr>',
+			};
 		});
-		responses.set("/categories/c1/rows?cursor=c4", {
-			status: 200,
-			body: '<tr lp-entity data-key="p5"><td>Epsilon 5</td></tr>',
+		responses.set("/categories/c1/rows?cursor=c4", () => {
+			recordProgress();
+			// A row arrived locally while the next request was in flight.
+			tbody.insertAdjacentHTML(
+				"beforeend",
+				'<tr lp-entity data-key="p5"><td>Local edit</td></tr>',
+			);
+			return {
+				status: 200,
+				body: '<tr lp-entity data-key="p5"><td>Epsilon 5</td></tr>',
+			};
 		});
 		const commitsBefore = commitEvents;
 		assert.equal(await indexTable.loadAllRows(), true);
+		assert.deepEqual(
+			progress.map(({ status, label }) => [status, label]),
+			[
+				["Loading remaining pages… (3 loaded)", "3+ pages"],
+				["Loading remaining pages… (4 loaded)", "4+ pages"],
+			],
+		);
+		assert.ok(
+			progress[1].scans - progress[0].scans <= 1,
+			"Progress should reuse the duplicate check's scan of loaded rows",
+		);
+		assert.equal(tbody.lastElementChild.textContent, "Local edit");
+		assert.equal(
+			viewElt.querySelector("[data-role='table-row-count']").textContent,
+			"5 pages",
+		);
 		assert.equal(commitEvents, commitsBefore + 1);
 		assert.equal(indexTable.hasMore, false);
 		assert.equal(
@@ -2289,8 +2328,10 @@ test("test_index_table_back_to_top_button_scroll_focus_and_cleanup", async (t) =
 
 		// Respects prefers-reduced-motion: reduce and resets inner table-scroll container too.
 		reducedMotion = true;
+		const scans = t.mock.method(tbody, "querySelectorAll");
 		scrollWrapper.scrollTop = 240;
 		scrollWrapper.dispatchEvent(new window.Event("scroll"));
+		assert.equal(scans.mock.callCount(), 0, "Scrolling must not scan all rows");
 		assert.equal(button.dataset.visible, "true");
 		button.click();
 		assert.deepEqual(containerScrollCalls.at(-1), { top: 0, behavior: "auto" });
@@ -2311,8 +2352,13 @@ test("test_index_table_back_to_top_button_scroll_focus_and_cleanup", async (t) =
 		assert.equal(button.tabIndex, -1);
 		assert.equal(document.activeElement, sentinel);
 
-		// Single-row tables keep the button hidden even if scrolled.
+		// Neither placeholder rows nor rows of an expanded table count.
 		tbody.querySelector("tr[data-key='p2']").remove();
+		tbody.insertAdjacentHTML(
+			"afterbegin",
+			'<tr data-role="empty" hidden></tr>' +
+				'<tr data-embedded="true"><td><table><tbody><tr lp-entity></tr></tbody></table></td></tr>',
+		);
 		ioCallback([
 			{
 				isIntersecting: false,
@@ -2320,6 +2366,9 @@ test("test_index_table_back_to_top_button_scroll_focus_and_cleanup", async (t) =
 			},
 		]);
 		assert.equal(button.dataset.visible, "false");
+		tbody.insertAdjacentHTML("beforeend", '<tr lp-entity data-key="p3"></tr>');
+		scrollWrapper.dispatchEvent(new window.Event("scroll"));
+		assert.equal(button.dataset.visible, "true");
 	} finally {
 		indexTable.destroy();
 	}
