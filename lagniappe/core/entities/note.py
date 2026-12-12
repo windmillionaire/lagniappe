@@ -129,7 +129,12 @@ class Note(AssetMixin, Entity):
 
         photo = data.get("photo")
         if photo and getattr(photo, "filename", None):
-            new_note.photo = photo
+            if key is None:
+                new_note.photo = photo
+            else:
+                # Replays share a note key. Each attempt must own the photo it
+                # may delete if another attempt commits the note first.
+                new_note.save_asset(photo, "photo", "image", isolated=True)
 
         return new_note
 

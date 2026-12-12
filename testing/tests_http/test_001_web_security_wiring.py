@@ -1430,6 +1430,8 @@ def test_offline_home_and_page_note_replay_deduplicates_by_offline_id(
     from lagniappe.core import exceptions as core_exceptions
     from lagniappe.core import mutations as core_mutations
     from lagniappe.core.entities import note as note_module
+    from lagniappe.core.tools import cache
+    from lagniappe.core.tools.database import assets as database_assets
     from lagniappe.core.tools.database import utility as database_utility
     from lagniappe.web import auth
     from lagniappe.web.routes.home import main as home_main
@@ -1451,8 +1453,20 @@ def test_offline_home_and_page_note_replay_deduplicates_by_offline_id(
     page = Entities.PAGE(page_row)
     page.allowed = lambda *_a, **_kw: True
 
-    stored: dict[Key, object] = {}
+    stored: dict[Key, note_module.Note] = {}
     writes = []
+    uploads = []
+    blobs = {}
+
+    def save_photo(content, path, content_type, visibility):
+        uploads.append(path)
+        data = content.read()
+        blobs[path] = (str(len(uploads)), data)
+        return SimpleNamespace(size=len(data), generation=len(uploads))
+
+    def read_photo(path, visibility, *, generation):
+        current = blobs.get(path)
+        return current[1] if current and current[0] == generation else None
 
     def fake_named_key(kind, identifier, parent=None):
         parent_key = getattr(parent, "key", parent)
@@ -1477,6 +1491,10 @@ def test_offline_home_and_page_note_replay_deduplicates_by_offline_id(
     monkeypatch.setattr(auth, "authenticated_user", lambda: actor)
     monkeypatch.setattr(home_main, "authenticated_user", lambda: actor)
     monkeypatch.setattr(page_notes_route, "authenticated_user", lambda: actor)
+    monkeypatch.setattr(cache, "check_hash", lambda _hash: False)
+    monkeypatch.setattr(database_assets, "save_file", save_photo)
+    monkeypatch.setattr(database_assets, "download_file", read_photo)
+    monkeypatch.setattr(database_assets, "delete_file", lambda path, visibility: blobs.pop(path))
     monkeypatch.setattr(database_utility, "create_named_key", fake_named_key)
     monkeypatch.setattr(
         database_utility, "create_entity", lambda key: Entity(key=key)
@@ -1507,12 +1525,21 @@ def test_offline_home_and_page_note_replay_deduplicates_by_offline_id(
         "offline": "True",
         "offline-id": "client-note-uuid-1",
     }
-    first = client.post("/l/activity/notes", data=payload, headers=headers)
-    second = client.post("/l/activity/notes", data=payload, headers=headers)
+
+    def post_home_note():
+        return client.post(
+            "/l/activity/notes",
+            data={**payload, "note-file": (io.BytesIO(b"queued photo"), "note.jpg")},
+            headers=headers,
+        )
+
+    first = post_home_note()
+    second = post_home_note()
     assert first.status_code == 200
     assert second.status_code == 200
     assert first.text == second.text
     assert len(writes) == 1
+    assert len(uploads) == 1
 
     # Concurrent race where initial pre-read misses still deduplicates via MutationConflict.
     race_key = note_module.Note.offline_key(actor, actor, "home", "client-note-uuid-1")
@@ -1525,11 +1552,16 @@ def test_offline_home_and_page_note_replay_deduplicates_by_offline_id(
         return stored.get(identifier)
 
     monkeypatch.setattr(Entities, "fetch_one", racy_fetch_one)
-    raced = client.post("/l/activity/notes", data=payload, headers=headers)
+    raced = post_home_note()
     assert raced.status_code == 200
     assert raced.text == first.text
     assert race_key in stored
     assert len(writes) == 1
+    # A new reader must still resolve the committed generation after conflict cleanup.
+    saved_photo = note_module.Note(stored[race_key].db).photo
+    assert saved_photo.get() == b"queued photo"
+    assert len(uploads) == 2 and uploads[0] != uploads[1]
+    assert set(blobs) == {saved_photo.path}
 
     # Page note offline replay is equally idempotent and isolated from Home notes.
     monkeypatch.setattr(Entities, "fetch_one", fake_fetch_one)
