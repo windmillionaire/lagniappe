@@ -946,7 +946,8 @@ def test_recovery_scan_follows_short_and_empty_pages_with_snapshot():
 
     def fetch(*, limit, start_cursor, read_time):
         assert limit == 250 and read_time == snapshot
-        rows, token = [REDACTED_SECRET]        return SimpleNamespace(pages=iter([rows]), next_page_token=token)
+        rows, token = pages[start_cursor]
+        return SimpleNamespace(pages=iter([rows]), next_page_token=token)
 
     query = SimpleNamespace(fetch=fetch)
     assert list(_query_pages(query, read_time=snapshot)) == [[1], [2]]
