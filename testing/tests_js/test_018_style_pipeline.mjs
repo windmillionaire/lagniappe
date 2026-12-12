@@ -464,6 +464,15 @@ test("test_style_candidate_validator_uses_the_authored_tailwind_design_system", 
 	assert.deepEqual(result.invalid, ["not-a-real-utility"]);
 });
 
+test("test_reduced_motion_does_not_start_transitions_on_static_elements", () => {
+	const media = readFileSync("./src/style/media.css", "utf8");
+	const reduced = media.match(
+		/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{\s*\*[^{}]*\{([^}]*)\}/,
+	);
+	assert.ok(reduced, "Expected a global reduced-motion rule");
+	assert.match(reduced[1], /transition-duration:\s*0(?:ms|s)\s*!important;/);
+});
+
 test("test_autofill_panel_does_not_clip_focus_outlines", () => {
 	const formsCss = readFileSync("./src/style/forms.css", "utf8");
 	const block = formsCss.match(
