@@ -779,11 +779,25 @@ def test_report_telemetry_marks_lost_attempts_interrupted():
     now = datetime(2026, 9, 17, tzinfo=UTC)
     base = {"state": "running", "deferred_job_type": "report-ai", "deferred_job_attempt": 1, "telemetry_id": "job", "created": now}
     assert observability.reconcile_generation_records([base], [{"telemetry_id": "job", "status": "running", "attempt": 1}], now=now) == [base]
-    for job in [{"status": "cancelled"}, {"status": "failed"}, {"status": "complete"}, {"status": "running", "attempt": 2}]:
+    for job in [
+        {"status": "succeeded", "attempt": 1},
+        {"status": "cancelled"},
+        {"status": "failed"},
+        {"status": "superseded"},
+        {"status": "complete"},
+        {"status": "running", "attempt": 2},
+    ]:
         row = observability.reconcile_generation_records([base], [{"telemetry_id": "job", **job}], now=now)[0]
         assert row["state"] == "interrupted"
         assert row["success"] is False
     assert observability.reconcile_generation_records([base], [], now=now + timedelta(minutes=10))[0]["state"] == "interrupted"
     complete = {**base, "state": "complete", "success": True}
     assert observability.reconcile_generation_records([complete], [], now=now + timedelta(days=1)) == [complete]
+    succeeded = {"telemetry_id": "job", "status": "succeeded", "attempt": 1}
+    assert observability.reconcile_generation_records([complete], [succeeded], now=now) == [complete]
+    # Exclude the age cutoff so the diagnostic must use the job's actual status.
+    orphan = {**base, "created": None}
+    diagnostic = observability.operation_diagnostic_payload(succeeded, [orphan, complete])
+    assert [row["state"] for row in diagnostic["ai_generations"]] == ["interrupted", "complete"]
+    assert diagnostic["operation"]["status"] == "succeeded"
     assert base["state"] == "running"
