@@ -71,9 +71,10 @@ def adc_transaction(tmp_path):
 def generation_reload_isolation():
     """Restore import state after exercising in-process configuration reloads."""
     from installer import config_builders
-    from runner import deploy
+    from runner import deploy, frontend_build, frontend_bundle
 
-    namespaces = [(module, vars(module).copy()) for module in (config_builders, deploy)]
+    modules = (config_builders, frontend_build, frontend_bundle, deploy)
+    namespaces = [(module, vars(module).copy()) for module in modules]
     config_modules = {
         name: module for name, module in sys.modules.items()
         if name == "config" or name.startswith("config.")

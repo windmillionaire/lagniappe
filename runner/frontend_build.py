@@ -266,11 +266,9 @@ def _source_digest(reader: FrontendReader, contract: dict, issues: list[str]) ->
         return None
 
     digest = hashlib.sha256(f"frontend-source-v{contract['schema']}\0".encode())
-    reads = (
-        reader._batch_reads()
-        if isinstance(reader, GitFrontendBuildReader)
-        else nullcontext(reader.read_bytes)
-    )
+    # Installer reloads replace the class, but existing readers can still batch.
+    batch_reads = getattr(reader, "_batch_reads", None)
+    reads = batch_reads() if batch_reads is not None else nullcontext(reader.read_bytes)
     try:
         with reads as read_bytes:
             for path in sorted(paths | set(source_files)):

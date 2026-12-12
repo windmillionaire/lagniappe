@@ -1,6 +1,7 @@
 """Tooling contracts for coherent frontend build completion metadata."""
 
 import hashlib
+import importlib
 import io
 import json
 import os
@@ -10,13 +11,13 @@ import zipfile
 from dataclasses import replace
 from email.message import Message
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError
 
 import pytest
 from werkzeug.routing import Map, Rule
 
-from runner import frontend_bundle as bundle
+from runner import frontend_build, frontend_bundle as bundle
 from runner.browser_endpoints import render_endpoints
 from runner.frontend_build import (
     FilesystemFrontendBuildReader,
@@ -167,12 +168,15 @@ def test_git_digest_batches_binary_inputs_and_tracks_the_selected_snapshot(
         commands.append(command[1])
         return popen(command, **kwargs)
 
-    monkeypatch.setattr(subprocess, "Popen", record)
-    for reader, expected in ((index, staged), (commit, original)):
-        commands.clear()
-        assert frontend_source_sha256(reader) == expected
-        # Contract, inventory, then one shared process for all source blobs.
-        assert len(commands) <= 3 and commands.count("cat-file") == 1
+    # An in-process upgrade reloads the verifier while callers retain their readers.
+    with patch.dict(vars(frontend_build)):
+        importlib.reload(frontend_build)
+        monkeypatch.setattr(subprocess, "Popen", record)
+        for reader, expected in ((index, staged), (commit, original)):
+            commands.clear()
+            assert frontend_source_sha256(reader) == expected
+            # Contract, inventory, then one shared process for all source blobs.
+            assert len(commands) <= 3 and commands.count("cat-file") == 1
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows forbids line breaks in filenames")
