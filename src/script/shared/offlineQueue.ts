@@ -501,6 +501,16 @@ export class OfflineQueue {
 
 	async _replayRecord(record: OfflineMutationRecord): Promise<ReplayResult> {
 		const response = await this._send(record);
+		if (
+			record.kind === "task" &&
+			record.action === "complete" &&
+			response?.status === 409 &&
+			response.code === "stale_occurrence"
+		) {
+			// Reapplying this command to the new occurrence would complete it.
+			await this.cancel(record.id);
+			return { state: REPLAY_RESULT.COMPLETED };
+		}
 		if (response?.conflict_kind === "lock" || response?.already_running) {
 			return { state: REPLAY_RESULT.BLOCKED };
 		}

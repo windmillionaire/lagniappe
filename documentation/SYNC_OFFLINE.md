@@ -74,6 +74,12 @@ persisted command's values and schema, not the newly rendered saved form.
 If the form mounts after replay found the conflict, it receives the retained
 conflict when it initializes.
 
+Home task completions persist the operation ID and displayed Task fingerprint
+in the queued form data. Every retry sends the same pair. A `409`
+`stale_occurrence` cancels only that command and allows later commands to run.
+The mounted Home list tells the user to review the current task. Never rebase
+a completion onto a different occurrence.
+
 After acceptance (minimal `{"ok": true}` + `X-Lagniappe-Entity-Revisions` + sync
 notification for Page and Task updates), the queue removes the IndexedDB record
 and live lookup before requesting an immediate entity poll. That ordering

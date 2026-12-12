@@ -68,16 +68,22 @@ restart from completion rather than accumulating skipped calendar occurrences.
 
 ## Completion and scheduled uncompletion
 
-Completing a scheduled task:
+Completing a scheduled Task computes its next due date. If the date falls
+within the Home window, completion immediately archives the occurrence and
+reopens the Task. For later dates in production, the completion mutation
+stores a `scheduled_uncomplete_token` and an absolute `scheduled_uncomplete_at`.
+A post-commit effect creates a deterministic Cloud Task. The Task stays
+active with `completed=True` until a matching token clears completion state.
 
-1. computes the next due date;
-2. stores `scheduled_uncomplete_token` and an absolute
-   `scheduled_uncomplete_at` in the completion mutation;
-3. creates a deterministic Cloud Task as a post-commit effect; and
-4. keeps the Task active with `completed=True` until a matching token clears
-   completion state.
+Home completion requests carry a fresh `operation_id` per checkbox and the
+rendered Task fingerprint as `expected_occurrence`. The Task and its history
+commit under a guard on the loaded row, together with one actor-scoped
+`completion_receipt`. An exact retry returns the current Home projection
+without saving. After a later completion replaces the receipt, the old
+fingerprint still prevents a late retry from completing a newer occurrence.
+Older clients can complete one-off Tasks without these fields.
 
-Duplicate or stale deliveries are successful no-ops. Manual uncompletion and
+Duplicate or stale Cloud Tasks deliveries are successful no-ops. Manual uncompletion and
 schedule clearing remove the durable marker. Backup/restore regenerates only
 Cloud Tasks represented by these durable markers.
 

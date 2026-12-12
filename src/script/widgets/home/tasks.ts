@@ -15,6 +15,7 @@ import type {
 	QueueContext,
 } from "../../shared/offlineQueue.ts";
 import { withTransition } from "../../shared/transitions.ts";
+import { newOperationId } from "../../shared/utilities.ts";
 import type { RequestResult } from "../../types/api.d.ts";
 import type Core from "../../views/base/core.ts";
 
@@ -331,6 +332,12 @@ export class HomeTaskList extends BaseList {
 	}
 
 	_offlineCancelled(record: OfflineMutationRecord) {
+		if (record.kind === "task" && record.action === "complete") {
+			this._setTaskFeedback(
+				"A task changed while offline. Check the current task before completing it.",
+			);
+			return;
+		}
 		if (record.kind !== "task" || record.action !== "create") return;
 
 		return withTransition(
@@ -356,6 +363,12 @@ export class HomeTaskList extends BaseList {
 
 		const data = new FormData();
 		data.append("completed", String(toggle.checked));
+		// Keep the same operation on an uncertain retry. The next occurrence
+		// renders a new checkbox, even when the task key stays the same.
+		toggle.dataset.completionId ||= newOperationId();
+		const operationId = toggle.dataset.completionId;
+		data.append("operation_id", operationId);
+		data.append("expected_occurrence", elt.dataset.fingerprint || "");
 
 		const route = this.endpoints.completeTask(key);
 
@@ -375,7 +388,7 @@ export class HomeTaskList extends BaseList {
 				});
 			} else {
 				await queue.queue({
-					id: `complete:${key}`,
+					id: `complete:${key}:${operationId}`,
 					kind: "task",
 					action: "complete",
 					method: "PUT",

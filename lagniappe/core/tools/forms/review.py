@@ -99,6 +99,11 @@ def stage_submission_guard(
     expected = submitted.get("form-revision")
     if expected != target.autofill_revision:
         return False
+    return stage_loaded_state_guard(target)
+
+
+def stage_loaded_state_guard(target: Page | Task) -> bool:
+    """Require the saved row to match the one loaded for this mutation."""
     guards: list[tuple[Key, ExactEntityState]] = list(getattr(target, "_form_additional_guards", ()))
     if target.key is None:
         return False

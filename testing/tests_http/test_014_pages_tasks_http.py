@@ -689,6 +689,65 @@ def test_invalid_typed_submission_returns_error_without_saving(
         assert dict(after.db) == saved
 
 
+@pytest.mark.parametrize("race", [False, True], ids=["lost-response", "concurrent-retry"])
+def test_home_completion_retry_preserves_the_next_occurrence(offline_env, monkeypatch, race):
+    """Losing a successful PUT response must not complete the next daily task."""
+    from lagniappe.web.routes.tasks import main as task_routes
+
+    monkeypatch.setattr(database_get, "user_task_count", lambda page: 1)
+    owner, _, task, _ = _task_list_fixture(offline_env, email="daily-retry@example.test")
+    task.due_date = datetime.now(UTC)
+    task.properties.scheduled.section.update({"mode": "daily"})
+    task.save()
+    original = Entities.fetch_one(task.key, request=Fetch.direct())
+    client = offline_env.client_for(owner)
+    headers = offline_env.csrf_headers(client)
+    path = f"/tasks/{task.urlsafe_key}/complete"
+    data = {
+        "completed": "true",
+        "operation_id": "a" * 32,
+        "expected_occurrence": task.fingerprint,
+    }
+
+    first = client.put(path, data=data, headers=headers)
+    assert first.status_code == 200, first.get_data(as_text=True)
+    reopened = Entities.fetch_one(task.key, request=Fetch.direct())
+    assert isinstance(reopened, Entities.TASK)
+    assert not reopened.completed
+    assert reopened.due_date > task.due_date
+    assert len(database_get.task_history(task)) == 1
+
+    with monkeypatch.context() as patch:
+        if race:
+            # A second request read the original row just before the first commit.
+            patch.setattr(task_routes, "load_route_entity", lambda *a, **kw: original)
+        retry = client.put(path, data=data, headers=headers)
+    assert retry.status_code == 200, retry.get_data(as_text=True)
+    assert len(database_get.task_history(task)) == 1
+    assert retry.get_json() == first.get_json()
+    after = Entities.fetch_one(task.key, request=Fetch.root())
+    assert after is not None and after.db == reopened.db
+
+    # A new click on a stale tab, a reused ID, and an old unguarded offline
+    # command must never complete the current occurrence.
+    for stale in (
+        {**data, "operation_id": "b" * 32},
+        {**data, "expected_occurrence": reopened.fingerprint},
+        {"completed": "true", "offline": "True"},
+    ):
+        rejected = client.put(path, data=stale, headers=headers)
+        assert rejected.status_code == 409
+        assert rejected.get_json()["code"] == "stale_occurrence"
+    assert len(database_get.task_history(task)) == 1
+
+    next_click = {**data, "expected_occurrence": reopened.fingerprint, "operation_id": "b" * 32}
+    assert client.put(path, data=next_click, headers=headers).status_code == 200
+    assert len(database_get.task_history(task)) == 2
+    # Even after the receipt is replaced, the old fingerprint fences a late retry.
+    assert client.put(path, data=data, headers=headers).status_code == 409
+    assert len(database_get.task_history(task)) == 2
+
+
 def test_task_update_rejects_get_requests(offline_env):
     """/tasks/<key>/update only accepts PUT so CSRF-exempt GET requests never mutate tasks."""
     owner, _page, task, _form = _task_list_fixture(

@@ -94,6 +94,55 @@ async function remaining(env, queue, ids) {
 	assert.equal(queue._replaying, false);
 }
 
+test("test_completion_replay_keeps_its_occurrence_across_restarts", async (t) => {
+	const env = await setup(t);
+	const queue = await env.seed([]);
+	const data = new FormData();
+	data.set("completed", "true");
+	data.set("operation_id", "original-id");
+	data.set("expected_occurrence", "original-version");
+	await queue.queue({
+		id: "completion",
+		kind: "task",
+		action: "complete",
+		method: "PUT",
+		route: "/task/complete",
+		target_key: "task",
+		data,
+	});
+	env.respond(() => null);
+	assert.equal(await queue.replay(), 0);
+	await remaining(env, queue, ["completion"]);
+	queue.destroy();
+
+	const restarted = new env.OfflineQueue(env.view);
+	await restarted.init();
+	env.respond(() => ({ ok: true }));
+	assert.equal(await restarted.replay(), 1);
+	assert.equal(env.sent.length, 2);
+	for (const attempt of env.sent) {
+		assert.equal(attempt.data.get("operation_id"), "original-id");
+		assert.equal(attempt.data.get("expected_occurrence"), "original-version");
+	}
+	await remaining(env, restarted, []);
+});
+
+test("test_stale_task_completion_does_not_block_the_next_offline_command", async (t) => {
+	const env = await setup(t);
+	const queue = await env.seed([
+		record("old", 1, { kind: "task", action: "complete", method: "PUT" }),
+		record("next", 2),
+	]);
+	env.respond((route) =>
+		route === "/old"
+			? { ok: false, status: 409, code: "stale_occurrence" }
+			: { ok: true },
+	);
+	assert.equal(await queue.replay(), 2);
+	assert.deepEqual(env.phases, ["cancelled:old", "replayed:next"]);
+	await remaining(env, queue, []);
+});
+
 test("test_unowned_legacy_records_are_preserved_without_replay", async (t) => {
 	const { storage, OfflineQueue, view, sent } = await setup(t);
 	const db = await new Promise((resolve, reject) => {

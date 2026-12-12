@@ -834,6 +834,16 @@ def patch(
     )
 
 
+def _stale_occurrence() -> ResponseReturnValue:
+    return responses.json_response(
+        {
+            "code": "stale_occurrence",
+            "error": "This task changed. Refresh and check the current task before completing it.",
+        },
+        status=409,
+    )
+
+
 @tasks.route("/<key>/complete", methods=["PUT"])
 @permission(Resource.TASK, Action.EDIT)
 def complete(
@@ -844,23 +854,43 @@ def complete(
         request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS),
     )
     completed = request.form.get("completed") == "true"
-
-    if completed and task.form:
-        locked = deferred_autofill.locked_response(task, request.form)
-        if locked:
-            return locked
+    expected = request.form.get("expected_occurrence", "")
+    operation_id = request.form.get("operation_id", "").strip()
 
     try:
         if completed:
+            state = task.stage_completion_request(
+                actor=authenticated_user(), operation_id=operation_id, expected_occurrence=expected
+            )
+            if state == "replay":
+                return _home_task_response(task)
+            if state == "stale":
+                return _stale_occurrence()
+            if task.form:
+                locked = deferred_autofill.locked_response(task, request.form)
+                if locked:
+                    return locked
             task.complete()
         else:
             task.uncomplete(
                 submission_source=request.form.get("completion_submission", "modified"),
             )
+        task.save()
+    except exceptions.MutationConflict as e:
+        if completed and operation_id and expected:
+            # Another request may have committed this operation after our read.
+            current = Entities.fetch_one(
+                task.key, request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS)
+            )
+            if not isinstance(current, Entities.TASK) or not current.allowed(Action.EDIT):
+                abort(404)
+            if current.completion_receipt == task.completion_receipt:
+                return _home_task_response(current)
+            if current.fingerprint != expected:
+                return _stale_occurrence()
+        return responses.error(str(e))
     except (exceptions.TaskCompletionError, exceptions.ValidationError) as e:
         return responses.error(str(e))
-
-    task.save()
 
     return _home_task_response(task)
 

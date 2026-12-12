@@ -1,5 +1,5 @@
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Self, TypedDict, cast
+from typing import TYPE_CHECKING, Literal, Self, TypedDict, cast
 
 from datetime import date, datetime, UTC
 import hashlib
@@ -161,6 +161,7 @@ class Task(AssetMixin, SubmitterMixin, Entity):
                 "submission",
                 "pre_migration",
                 "form_change_receipt",
+                "completion_receipt",
                 "completed_submission",
                 "default_submission",
                 "description",
@@ -417,6 +418,40 @@ class Task(AssetMixin, SubmitterMixin, Entity):
             return []
 
         return [s for s in incomplete if submission.is_visible(s.id)]
+
+    @property
+    def completion_receipt(self) -> str:
+        return str(self.db.get("completion_receipt") or "")
+
+    def stage_completion_request(
+        self, *, actor: User, operation_id: str, expected_occurrence: str
+    ) -> Literal["ready", "replay", "stale"]:
+        """Fence the displayed occurrence and save one receipt with the next completion."""
+        from ..tools.forms.review import stage_loaded_state_guard
+
+        if not operation_id and not expected_occurrence and not self.schedule:
+            # Older clients can still complete a one-off task.
+            return "ready"
+        if not operation_id or not expected_occurrence:
+            return "stale"
+
+        operation = hashlib.sha256(f"{actor.urlsafe_key}\0{operation_id}".encode()).hexdigest()
+        receipt = f"{operation}:{expected_occurrence}"
+        if self.completion_receipt == receipt:
+            return "replay"
+        if (
+            self.completed
+            or expected_occurrence != self.fingerprint
+            or self.completion_receipt.startswith(f"{operation}:")
+        ):
+            return "stale"
+
+        # A near-term recurrence can be open both before and after a concurrent
+        # completion. Compare the loaded revision inside the history transaction.
+        if not stage_loaded_state_guard(self):
+            return "stale"
+        self.db["completion_receipt"] = receipt
+        return "ready"
 
     def complete(self, *, user: FieldUser = None, history_key: Key | None = None) -> None:
         if self.completed:
