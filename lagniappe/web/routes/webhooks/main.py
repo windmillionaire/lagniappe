@@ -42,7 +42,7 @@ def resend_ai_email() -> ResponseReturnValue:
     if event["type"] != "email.received":
         return Response(status=204)
     try:
-        process_resend_email(
+        result = process_resend_email(
             event,
             event_id,
             config,
@@ -59,5 +59,8 @@ def resend_ai_email() -> ResponseReturnValue:
             },
             level="warning",
         )
+        return Response(status=503)
+    if result.state == "duplicate" and result.code == "active":
+        # The current worker may exit before handing off the report.
         return Response(status=503)
     return Response(status=204)

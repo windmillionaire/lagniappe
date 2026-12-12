@@ -1,7 +1,7 @@
 """Direct contracts for web startup, CSRF, authentication, and headers."""
 
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 import io
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
@@ -281,6 +281,53 @@ def test_csrf_exempt_surfaces_reach_replacement_authentication_gates(
     assert google_response.status_code == 400
     assert "No credential provided" in google_response.get_data(as_text=True)
     assert google_response.headers.get("X-Lagniappe-CSRF") is None
+
+
+@pytest.mark.parametrize(("reason", "status"), [("active", 503), ("terminal", 204)])
+def test_resend_webhook_retries_only_unfinished_duplicates(monkeypatch, reason, status):
+    from svix.webhooks import Webhook
+
+    from lagniappe.core.tools.database import ai_email as email_database
+    from lagniappe.core.tools.email import ai as ai_email
+
+    secret = "whsec_dGVzdC1zZWNyZXQ="
+    monkeypatch.setattr(CONFIG, "AI_ENABLED", True)
+    monkeypatch.setattr(
+        CONFIG,
+        "AI_EMAIL_CONFIG",
+        {
+            "enabled": True,
+            "resend": {
+                "webhookSecret": secret,
+                "inboundApiKey": "re_test_inbound",
+                "sendingApiKey": "re_test_send",
+            },
+        },
+    )
+    monkeypatch.setattr(
+        email_database,
+        "claim_ai_email_event",
+        lambda *_args: {"claimed": False, "reason": reason},
+    )
+    monkeypatch.setattr(
+        ai_email,
+        "ResendAIEmailClient",
+        lambda *_args: pytest.fail("A duplicate must not retrieve the email again"),
+    )
+    body = '{"type":"email.received","data":{"email_id":"email-1"}}'
+    now = datetime.now(UTC)
+    response = _open_request(
+        "POST",
+        "/webhooks/resend/ai-email",
+        data=body,
+        headers={
+            "svix-id": "event-1",
+            "svix-timestamp": str(int(now.timestamp())),
+            "svix-signature": Webhook(secret).sign("event-1", now, body),
+        },
+    )
+    assert response.status_code == status
+    assert response.data == b""
 
 
 def test_flask_security_configuration_and_session_cookie_attributes():

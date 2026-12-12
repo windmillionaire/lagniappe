@@ -589,7 +589,8 @@ def test_report_terminal_feedback_uses_generic_notification_delivery():
     assert not adapter.external_delivery_required(context(browser_report, {}))
 
 
-def test_ai_email_event_claim_is_durable_and_replay_safe(monkeypatch):
+@pytest.fixture
+def email_event_store(monkeypatch):
     from lagniappe.core.tools.database import ai_email as email_database
 
     class Record(dict):
@@ -622,6 +623,12 @@ def test_ai_email_event_claim_is_durable_and_replay_safe(monkeypatch):
     store = Store()
     monkeypatch.setattr(email_database, "Entity", Record)
     monkeypatch.setattr(email_database.DATA, "_datastore_client", store)
+    return store
+
+
+def test_ai_email_event_claim_is_durable_and_replay_safe(email_event_store):
+    from lagniappe.core.tools.database import ai_email as email_database
+
     digest = "a" * 64
     now = datetime.now(UTC)
 
@@ -637,7 +644,7 @@ def test_ai_email_event_claim_is_durable_and_replay_safe(monkeypatch):
     assert email_database.finish_ai_email_event(digest, "lease-two", "accepted", now)
     terminal = email_database.claim_ai_email_event(digest, "lease-three", now)
     assert terminal == {"claimed": False, "reason": "terminal", "state": "accepted"}
-    only_row = next(iter(store.rows.values()))
+    only_row = next(iter(email_event_store.rows.values()))
     assert "lease_token" not in only_row
     assert "event-1" not in repr(only_row)
 
@@ -657,7 +664,11 @@ class _InboundClient:
         return []
 
 
-def test_process_resend_email_hands_off_to_existing_report_pipeline(monkeypatch):
+def test_process_resend_email_hands_off_to_existing_report_pipeline(
+    monkeypatch, email_event_store
+):
+    from unittest.mock import Mock
+
     from lagniappe.core.entities import Entities
     from lagniappe.core.tools.database import ai_email as email_database
     from lagniappe.core.tools.database import get as database_get
@@ -669,17 +680,7 @@ def test_process_resend_email_hands_off_to_existing_report_pipeline(monkeypatch)
     user.email = "Owner@example.com"
     user.is_public = False
     report = SimpleNamespace(urlsafe_key="report-one")
-    states = []
     user_lookups = []
-    monkeypatch.setattr(
-        email_database, "claim_ai_email_event", lambda *_args: {"claimed": True}
-    )
-    monkeypatch.setattr(
-        email_database,
-        "finish_ai_email_event",
-        lambda *args: states.append(args[2]),
-    )
-    monkeypatch.setattr(email_database, "release_ai_email_event", lambda *_args: None)
     monkeypatch.setattr(
         database_get,
         "user",
@@ -695,21 +696,34 @@ def test_process_resend_email_hands_off_to_existing_report_pipeline(monkeypatch)
         "_preflight_submission",
         lambda message, actor, config: ("Subject: Question\n\nWhat changed?", ()),
     )
-    monkeypatch.setattr(
-        ai_email,
-        "_create_email_report",
-        lambda *args, **kwargs: report,
-    )
+    handoff = Mock(return_value=report)
+    monkeypatch.setattr(ai_email, "_create_email_report", handoff)
 
-    result = ai_email.process_resend_email(
-        {"type": "email.received", "data": {"email_id": "email-1"}},
-        "event-1",
-        _config(),
-        "secret",
-        client=_InboundClient(),
-    )
+    def redeliver():
+        return ai_email.process_resend_email(
+            {"type": "email.received", "data": {"email_id": "email-1"}},
+            "event-1",
+            _config(),
+            "secret",
+            client=_InboundClient(),
+        )
+
+    # The first worker stopped after claiming the event, before handoff.
+    now = datetime.now(UTC)
+    monkeypatch.setattr(ai_email, "datetime", SimpleNamespace(now=lambda _tz: now))
+    digest = hmac.digest(b"secret", b"resend:event-1", "sha256").hex()
+    assert email_database.claim_ai_email_event(digest, "first-worker", now)["claimed"]
+    active = redeliver()
+    assert (active.state, active.code) == ("duplicate", "active")
+    handoff.assert_not_called()
+
+    now += timedelta(minutes=5)
+    result = redeliver()
     assert result.state == "accepted"
     assert result.report is report
+    duplicate = redeliver()
+    assert (duplicate.state, duplicate.code) == ("duplicate", "terminal")
+    handoff.assert_called_once()
     assert user_lookups == ["Owner@example.com"]
 
     user.email = "different@example.com"
@@ -723,21 +737,10 @@ def test_process_resend_email_hands_off_to_existing_report_pipeline(monkeypatch)
     assert mismatched.state == "ignored"
     assert mismatched.code == "sender_unknown"
 
-    monkeypatch.setattr(
-        email_database,
-        "claim_ai_email_event",
-        lambda *_args: {"claimed": False, "reason": "terminal"},
-    )
-    duplicate = ai_email.process_resend_email(
-        {"type": "email.received", "data": {"email_id": "email-3"}},
-        "event-3",
-        _config(),
-        "secret",
-        client=_InboundClient(),
-    )
-    assert duplicate.state == "duplicate"
-    assert duplicate.code == "terminal"
-    assert states == ["accepted", "ignored"]
+    assert [row["state"] for row in email_event_store.rows.values()] == [
+        "accepted",
+        "ignored",
+    ]
 
 
 def test_create_shared_address_email_report_preserves_routing_input(monkeypatch):
