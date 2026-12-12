@@ -559,7 +559,15 @@ def restore_backup(
             resource="cloud-tasks-queue",
             identifier=plan["queue"],
         )
-    context.wait_for_empty_queue(plan["queue"], plan["queue_location"])
+    if state.get("queue_purge_verified") is not True:
+        # Older journals selected the safety point only after the queue emptied.
+        # A later resume can already have replacement tasks in the paused queue.
+        legacy_verified = "queue_purge_verified" not in state and bool(
+            state.get("safety_snapshot_time")
+        )
+        if not legacy_verified:
+            context.wait_for_empty_queue(plan["queue"], plan["queue_location"])
+        journal.update("queue-purge-verified", queue_purge_verified=True)
 
     if not state.get("safety_snapshot_time"):
         with _progress(

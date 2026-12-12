@@ -85,6 +85,7 @@ RESTORE_JOURNAL_STATE_KEYS = frozenset(
         "queue_snapshot",
         "purge_requested_at",
         "queue_purged",
+        "queue_purge_verified",
         "safety_snapshot_time",
         "safety_clone_operation",
         "safety_clone_created",
