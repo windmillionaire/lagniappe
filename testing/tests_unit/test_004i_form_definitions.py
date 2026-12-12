@@ -161,16 +161,17 @@ def test_history_page_hydrates_only_requested_slice_and_clamps_bounds():
             for row in slice_rows
         ]
 
-    task = SimpleNamespace(load_history=_load_history)
-    with patch("lagniappe.core.entities.task.database_get.task_history", return_value=rows):
-        page_two, total, current_page, total_pages = Task.history_page(task, page=2, page_size=2)
-        clamped_high, _, high_page, _ = Task.history_page(task, page=99, page_size=2)
-        clamped_low, _, low_page, _ = Task.history_page(task, page=0, page_size=2)
+    task = SimpleNamespace(key=object(), load_history=_load_history)
+    with patch("lagniappe.core.tools.database.task_history.DATA") as data:
+        data.datastore.query.return_value.fetch.side_effect = lambda **kwargs: iter(rows)
+        page_two, second = Task.history_page(task, page=2, page_size=2)
+        clamped_high, high = Task.history_page(task, page=99, page_size=2)
+        clamped_low, low = Task.history_page(task, page=0, page_size=2)
 
-    assert (total, current_page, total_pages) == (5, 2, 3)
+    assert (second.total, second.page, second.total_pages) == (5, 2, 3)
     assert [record.id for record in page_two] == [2, 1]
-    assert (high_page, [record.id for record in clamped_high]) == (3, [0])
-    assert (low_page, [record.id for record in clamped_low]) == (1, [4, 3])
+    assert (high.page, [record.id for record in clamped_high]) == (3, [0])
+    assert (low.page, [record.id for record in clamped_low]) == (1, [4, 3])
     assert hydrated_calls == [[2, 1], [0], [4, 3]]
 
 

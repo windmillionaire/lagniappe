@@ -3207,11 +3207,13 @@ def test_get_task_history_returns_dates_submissions_and_files(monkeypatch):
         "fetch_one",
         lambda *_args, **_kwargs: task,
     )
-    monkeypatch.setattr(
-        task.__class__,
-        "history",
-        property(lambda _self: [recent, older]),
-    )
+    sizes = []
+
+    def history_page(_self, *, page_size):
+        sizes.append(page_size)
+        return [recent, older][:page_size], SimpleNamespace(total=2)
+
+    monkeypatch.setattr(task.__class__, "history_page", history_page)
 
     result = ai_get_task_history.execute_get_task_history(
         {"id": "history-oil-task", "limit": 1},
@@ -3229,6 +3231,8 @@ def test_get_task_history_returns_dates_submissions_and_files(monkeypatch):
     assert result["count"] == 2
     assert result["limit"] == 1
     assert result["truncated"] is True
+    assert sizes == [1]
+    assert len(result["history"]) == 1
     assert "id" not in result["history"][0]
     assert result["history"][0]["Task"]["hash"] == "hash:history-oil-task"
     assert result["history"][0]["Task"]["name"] == "Oil Change"
@@ -3260,11 +3264,17 @@ def test_get_task_history_returns_dates_submissions_and_files(monkeypatch):
         }
     ]
 
+    for options in ({}, {"limit": 999}):
+        full = ai_get_task_history.execute_get_task_history({"id": "history-oil-task", **options}, user)
+        assert full["truncated"] is False
+        assert len(full["history"]) == 2
+
     monkeypatch.setattr(task, "allowed", lambda *_args, **_kwargs: False)
     assert ai_get_task_history.execute_get_task_history(
         {"id": "history-oil-task"},
         user,
     ) == {"error": "Access denied"}
+    assert sizes == [1, 10, 50]
     assert ai_get_task_history.execute_get_task_history({}, user) == {
         "error": "id is required"
     }
@@ -3299,7 +3309,7 @@ def test_get_task_history_original_answers_use_saved_schema_and_permissions(monk
         "form_key": form.urlsafe_key, "generation": 0, "submission": deepcopy(original_values),
     })
     monkeypatch.setattr(ai_get_task_history.Entities, "fetch_one", lambda *a, **k: task)
-    monkeypatch.setattr(task.__class__, "history", property(lambda self: []))
+    monkeypatch.setattr(task.__class__, "history_page", lambda self, *, page_size: ([], SimpleNamespace(total=0)))
     monkeypatch.setattr(form_definitions, "resolve_form_generation", lambda *args: SimpleNamespace(schema=old_schema))
     before = deepcopy(task.db)
     result = ai_get_task_history.execute_get_task_history({"id": task.urlsafe_key, "include_original": True}, user)

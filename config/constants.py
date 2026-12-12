@@ -505,6 +505,24 @@ INDEX_YAML = {
                 {"name": "created", "direction": "desc"},
             ],
         },
+        # Completion history. The forward index has an implicit ascending key.
+        {
+            "kind": "history",
+            "ancestor": True,
+            "properties": [
+                {"name": "completed_on", "direction": "desc"},
+                {"name": "created", "direction": "desc"},
+            ],
+        },
+        {
+            "kind": "history",
+            "ancestor": True,
+            "properties": [
+                {"name": "completed_on", "direction": "asc"},
+                {"name": "created", "direction": "asc"},
+                {"name": "__key__", "direction": "desc"},
+            ],
+        },
         # Deferred jobs
         {
             "kind": "jobs",

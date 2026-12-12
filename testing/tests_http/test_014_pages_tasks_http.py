@@ -16,7 +16,7 @@ Covers HTTP-layer contracts downshifted from ``005_pages`` and ``006_tasks``:
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import datetime, UTC
+from datetime import datetime, timedelta, UTC
 import io
 import json
 from types import SimpleNamespace
@@ -39,11 +39,13 @@ from lagniappe.core.tools.cache import details as cache_details
 from lagniappe.core.tools.database import assets as database_assets
 from lagniappe.core.tools.database import core as database_core
 from lagniappe.core.tools.database import get as database_get
+from lagniappe.core.tools.database import task_history
 from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
 from lagniappe.core.tools.polling import task_lists
 from lagniappe.web import app as flask_app
 from lagniappe.web import responses
 from lagniappe.web.auth import LOGIN_USER_KEY, LOGIN_USER_PAGE_KEY
+from lagniappe.web.pagination import HistoryLinks
 
 
 pytestmark = pytest.mark.http
@@ -208,7 +210,7 @@ class _InMemoryQuery:
     def keys_only(self) -> None:
         self._keys_only = True
 
-    def fetch(self, *, start_cursor=None, limit: int | None = None):
+    def fetch(self, *, start_cursor=None, limit: int | None = None, read_time=None):
         rows: list[datastore.Entity] = []
         for row in self._store._rows.values():
             row_key = row.key
@@ -799,6 +801,58 @@ def test_moved_task_history_follows_task_through_page_deletion(offline_env, dele
     assert (offline_env.ds.get(destination.key) is None) == (delete_target == "destination")
     for key in (task.key, before_move.key, after_move.key):
         assert offline_env.ds.get(key) is None
+
+
+def test_history_links_bind_the_original_snapshot_to_the_destination():
+    links = HistoryLinks("viewer", "task", 10)
+    now = datetime.now(UTC)
+    cursor = task_history.HistoryCursor(now, 101, False, b"boundary")
+    token = links.encode(2, cursor)
+    assert token and links.decode(2, token) == cursor
+    assert links.decode(1, token) is None
+    assert links.decode(2, "x" + token) is None
+    assert HistoryLinks("other", "task", 10).decode(2, token) is None
+    assert HistoryLinks("viewer", "other", 10).decode(2, token) is None
+    assert HistoryLinks("viewer", "task", 20).decode(2, token) is None
+    expired = task_history.HistoryCursor(now - timedelta(minutes=16), 101, True, b"old")
+    assert links.decode(2, links.encode(2, expired)) is None
+
+
+def test_task_history_navigation_round_trips_signed_cursors(offline_env, monkeypatch):
+    owner, _, task, _ = _task_list_fixture(offline_env, email="pages-history@example.test")
+    now = datetime.now(UTC)
+    entry = task.create_history_entry(completed_on=now)
+    task.save()
+    row = offline_env.ds.get(entry.key)
+    forward = task_history.HistoryCursor(now, 101, False, b"next")
+    back = task_history.HistoryCursor(now, 101, True, b"next")
+    calls = []
+
+    def fetch_page(key, *, page, page_size, cursor):
+        assert key == task.key and page_size == 10
+        calls.append((page, cursor))
+        return [row], task_history.HistoryPagination(
+            101, page, 11, previous=back if page > 1 else None, following=forward,
+        )
+
+    monkeypatch.setattr(task_history, "fetch_page", fetch_page)
+    client = offline_env.client_for(owner)
+    path = f"/tasks/{task.urlsafe_key}/history"
+
+    def navigate(url, direction):
+        response = client.get(url)
+        assert response.status_code == 200
+        button = BeautifulSoup(response.data, "html.parser").select_one(
+            f'[aria-label="{direction} history page"]'
+        )
+        assert button and "cursor=" in button["data-route"]
+        return button["data-route"]
+
+    second = navigate(path, "Next")
+    first = navigate(second, "Previous")
+    navigate(first, "Next")
+    navigate(f"{path}?page=2&cursor=invalid", "Previous")
+    assert calls == [(1, None), (2, forward), (1, back), (2, None)]
 
 
 def test_task_update_rejects_get_requests(offline_env):

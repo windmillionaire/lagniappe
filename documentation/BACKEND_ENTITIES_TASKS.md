@@ -121,6 +121,23 @@ History rows sort by completion date, then by archive creation time, newest firs
 Generation tables follow their newest row, so multiple completions on the same
 date retain their creation order rather than Datastore query order.
 
+The history screen and AI `get_task_history` use `Task.history_page`. They
+load related Forms and attachments only for the selected rows. A first read
+asks for up to 101 snapshots. Through 100 completions the app sorts locally.
+Above 100, it compares the full count with the ordered count at the same
+read time. Datastore omits records missing an ordered field, so a mismatch
+keeps the complete local sort with missing timestamps last. Otherwise, two
+ancestor indexes on `history` support traversal in either direction. The
+forward order is `completed_on DESC, created DESC, __key__ ASC`, with the
+key breaking exact ties. Deploy both indexes before serving the new code.
+
+For indexed histories, Previous and Next carry a signed cursor scoped to
+the viewer, Task, page size and destination page. They reuse the initial
+read time and count for up to 15 minutes. A fresh visit, a numbered link
+without a cursor or an invalid or expired cursor reads the current history
+and clamps the requested page to its bounds. Every request still checks
+current Task permissions.
+
 Ordinary answer/default edits and Form reassignment still require reopening a
 completed Task. A later transfer workflow may update flat current values on
 completed Tasks; it must preserve their envelopes and TaskHistory originals.

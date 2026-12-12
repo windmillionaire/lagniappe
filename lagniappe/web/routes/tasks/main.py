@@ -44,7 +44,7 @@ from lagniappe.web.auth import (
     permission,
     require_ai_access,
 )
-from lagniappe.web.pagination import pagination_options
+from lagniappe.web.pagination import HistoryLinks, pagination_options
 from lagniappe.web import responses
 from lagniappe.web import direct_uploads
 from lagniappe.web import deferred_autofill
@@ -681,9 +681,12 @@ def history(
 ) -> ResponseReturnValue:
     task = kwargs["entity"]
     requested_page = request.args.get("page", 1, type=int) or 1
-    records, total, page, total_pages = task.history_page(
-        page=requested_page, page_size=HISTORY_PAGE_SIZE
+    links = HistoryLinks(current_user.urlsafe_key, task.urlsafe_key, HISTORY_PAGE_SIZE)
+    records, info = task.history_page(
+        page=requested_page, page_size=HISTORY_PAGE_SIZE,
+        cursor=links.decode(requested_page, request.args.get("cursor")),
     )
+    total, page, total_pages = info.total, info.page, info.total_pages
     groups = [
         {**group, "index": index.TaskHistoryIndex(entity=group["records"][0])}
         for group in history_groups(records)
@@ -698,12 +701,18 @@ def history(
         "start": start,
         "end": end,
         "prev_url": (
-            url_for("tasks.history", key=task.urlsafe_key, page=page - 1)
+            url_for(
+                "tasks.history", key=task.urlsafe_key, page=page - 1,
+                cursor=links.encode(page - 1, info.previous),
+            )
             if page > 1
             else None
         ),
         "next_url": (
-            url_for("tasks.history", key=task.urlsafe_key, page=page + 1)
+            url_for(
+                "tasks.history", key=task.urlsafe_key, page=page + 1,
+                cursor=links.encode(page + 1, info.following),
+            )
             if page < total_pages
             else None
         ),

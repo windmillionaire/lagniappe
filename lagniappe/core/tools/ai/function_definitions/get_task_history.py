@@ -78,13 +78,12 @@ def execute_get_task_history(args: Mapping[str, object], user: User) -> Mapping[
         return {"error": "Original completed answers require edit access to this Task."}
 
     limit = _history_limit(args.get("limit"))
-    history_rows = list(task.history)
-    selected = history_rows[:limit]
+    selected, pagination = task.history_page(page_size=limit)
     result = {
         "task": task.to_ai(user),
-        "count": len(history_rows),
+        "count": pagination.total,
         "limit": limit,
-        "truncated": len(history_rows) > len(selected),
+        "truncated": pagination.total > len(selected),
         "history": [history.to_ai(user) for history in selected],
     }
     if include_original:

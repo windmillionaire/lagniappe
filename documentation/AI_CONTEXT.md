@@ -164,6 +164,11 @@ booleans in entity, task-list, and history reads. Human field labels remain the
 outer keys in entity projections; use `get_schema` for exact outer field IDs.
 These are actor-aware projections, not raw storage exports.
 
+`get_task_history` loads the newest completions through the same pager as the
+Task history screen. Only the requested rows load related Forms and attachments
+(10 by default, up to 50). `count` covers all completions and `truncated`
+indicates whether more rows exist.
+
 `get_task_history(include_original=true)` adds the completed Task's original
 answers keyed by field ID, its recorded schema and generation. It requires edit
 access, matching the website's Original answers view. Ordinary history reads
