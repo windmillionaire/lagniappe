@@ -810,13 +810,6 @@ test("test_login_handoff_refreshes_csrf_before_submit_and_retries_once", async (
 	const { handleIdentityUser } = await esmock.strict(
 		"../../src/script/login/tools.ts",
 		{
-			"../../src/script/shared/analytics.ts": {
-				analytics: {
-					tag(name, data) {
-						calls.push({ type: "analytics", name, data });
-					},
-				},
-			},
 			"../../src/script/shared/request.ts": { request },
 		},
 	);
@@ -837,11 +830,8 @@ test("test_login_handoff_refreshes_csrf_before_submit_and_retries_once", async (
 		},
 	};
 	await handleIdentityUser(user, form);
-	const securityCalls = calls.filter(
-		(call) => call.type === "token" || call.type === "handoff",
-	);
 	assert.deepEqual(
-		securityCalls.map((call) => `${call.type}:${call.token}`),
+		calls.map((call) => `${call.type}:${call.token}`),
 		[
 			"token:fresh-token",
 			"handoff:fresh-token",
@@ -883,9 +873,6 @@ test("test_login_verification_email_reuses_refreshed_csrf", async (t) => {
 	const { handleIdentityUser } = await esmock.strict(
 		"../../src/script/login/tools.ts",
 		{
-			"../../src/script/shared/analytics.ts": {
-				analytics: { tag() {} },
-			},
 			"../../src/script/shared/request.ts": { request },
 		},
 	);

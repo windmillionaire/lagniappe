@@ -87,7 +87,7 @@ Modules:
 
 | Module | Purpose |
 |---|---|
-| `analytics.ts` | `analytics.tag()` and `analytics.view()` -- fire-and-forget page-load, login, and public-view tracking using metadata from the current page. |
+| `analytics.ts` | `analytics.tag()` and `analytics.view()` track page loads and public views using page metadata. The server records successful logins. |
 | `connectivity.ts` | `ConnectivityState` and the shared `connectivity` instance -- explicit browser-link, server-reachability, visibility, and service-worker-controller state. |
 | `endpoints.ts` | Public import for browser URLs generated from Flask. Widgets use helpers such as `ENDPOINTS.Filters(settings)`. The [frontend build guide](INFRA_BUILD.md#browser-endpoints) covers adding and refreshing bindings. |
 | `polling.ts` | `PollingCoordinator` -- one adaptive, visibility-aware scheduler with periodic/foreground and immediate/scheduled subscription modes for entity, channel, document, operation, form-lock, and ingress state. Subscription-owned visible-blur eligibility lets rendered deferred operations retain their normal cadence for at most ten minutes without waking other work. Notification state piggybacks on any poll and uses one personal-state-only request after a cold `/l/ping` miss. |
