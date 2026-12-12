@@ -104,8 +104,8 @@ def test_file_size_reloads_blob_metadata(monkeypatch):
             self.size = 4096
 
     class Bucket:
-        def blob(self, path):
-            calls.append({"path": path})
+        def blob(self, path, **options):
+            calls.append({"path": path, **options})
             return Blob()
 
     monkeypatch.setattr(
@@ -116,6 +116,9 @@ def test_file_size_reloads_blob_metadata(monkeypatch):
 
     assert assets.file_size("files/source.pdf", "private") == 4096
     assert calls == [{"path": "files/source.pdf"}, "reload"]
+    calls.clear()
+    assert assets.file_size("files/source.pdf", "private", generation="17") == 4096
+    assert calls == [{"path": "files/source.pdf", "generation": 17}, "reload"]
 
 
 @pytest.mark.unit
@@ -803,6 +806,9 @@ def test_signed_url_uses_remote_iam_signing(monkeypatch):
             "response_type": "text/plain",
         }
     ]
+    assets.get_signed_url("private/file.txt", generation=17)
+    assert calls[1]["generation"] == "17"
+    assert calls[1]["expiration"] == datetime.timedelta(hours=1)
 
 
 @pytest.mark.unit

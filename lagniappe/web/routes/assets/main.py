@@ -25,10 +25,10 @@ from lagniappe.web import responses
 from . import assets
 
 
-def _asset_size(asset):
+def _asset_size(asset: FileAsset) -> int | None:
     if asset.size is not None:
         return asset.size
-    return database_assets.file_size(asset.path, asset.visibility.value)
+    return database_assets.file_size(asset.path, asset.visibility.value, generation=asset.generation)
 
 
 def _large_asset(asset):
@@ -62,9 +62,12 @@ def _asset_redirect(asset, mimetype):
             asset.path,
             response_disposition=disposition,
             response_type=response_type,
+            generation=asset.generation,
         )
     else:
         url = asset.url
+        if asset.generation:
+            url = f"{url}?generation={int(asset.generation)}"
 
     return redirect(url), 302
 
@@ -82,11 +85,16 @@ def _file_response(asset, mimetype):
             return responses.file_range_not_satisfiable(size or 0, mimetype)
 
     if byte_range:
+        # A media player can request the entire object with "bytes=0-".
+        # Use the clipped length so small reads from a large file stay local.
+        if byte_range.length > LARGE_ASSET_BYTES:
+            return _asset_redirect(asset, mimetype)
         content = database_assets.download_file(
             asset.path,
             asset.visibility.value,
             start=byte_range.start,
             end=byte_range.end,
+            generation=asset.generation,
         )
         if content is None:
             return responses.not_found("Content not found")

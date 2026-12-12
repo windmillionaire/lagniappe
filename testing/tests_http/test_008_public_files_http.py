@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from flask_wtf.csrf import generate_csrf
@@ -17,6 +18,7 @@ from lagniappe.core.tools.files.constants import ARTIFACT_MIMETYPE
 from lagniappe.core.tools.site import public_pages as public_page_service
 from lagniappe.web import app as flask_app
 from lagniappe.web import auth as web_auth
+from lagniappe.web.routes.assets import main as asset_routes
 from lagniappe.web.routes.files import main as file_routes
 from lagniappe.web.routes.pages import main as page_routes
 from testing.utility.test_entities import TestEntities
@@ -339,6 +341,90 @@ def test_public_artifact_serving_sandbox_headers_and_no_owner_leakage(
     assert http_client.get("/files/public/art123/content").status_code == 404
 
 
+def test_published_file_redirects_only_ranges_above_the_clipped_limit(
+    monkeypatch: pytest.MonkeyPatch, http_client,
+):
+    content = b"abcdefghijklmnopqrstuvwx"
+    page, _, file, asset = _wire_page_and_file(
+        monkeypatch, mimetype="video/mp4", filename="sample.mp4", content=content,
+    )
+    file.db.update(public=True, public_id="sample", active=True)
+    asset.generation = "17"
+    monkeypatch.setattr(database_get, "public_files", lambda pid: [file])
+    monkeypatch.setattr(Entities, "fetch", lambda *items, **kwargs: list(items))
+    monkeypatch.setattr(asset_routes, "LARGE_ASSET_BYTES", 8)
+    sign = Mock(return_value="https://storage.example.test/signed")
+    read = Mock(side_effect=lambda path, visibility, *, start, end, generation: content[start : end + 1])
+    monkeypatch.setattr(database_assets, "get_signed_url", sign)
+    monkeypatch.setattr(database_assets, "download_file", read)
+    path = "/files/public/sample/content"
+
+    for header in ("bytes=0-", "bytes=1-9", "bytes=-9"):
+        response = http_client.get(path, headers={"Range": header})
+        assert response.status_code == 302
+        assert response.location == sign.return_value
+        assert response.headers["Cache-Control"] == "no-store"
+        sign.assert_called_once_with(
+            asset.path, generation="17", response_type="video/mp4",
+            response_disposition='inline; filename="file.mp4"',
+        )
+        sign.reset_mock()
+
+    assert http_client.get(path, headers={"Range": "bytes=24-"}).status_code == 416
+    head = http_client.head(path, headers={"Range": "bytes=0-"})
+    assert head.status_code == 200 and head.content_length == len(content)
+    read.assert_not_called()
+
+    for header, start, end in (("bytes=0-7", 0, 7), ("bytes=16-99", 16, 23), ("bytes=-3", 21, 23)):
+        response = http_client.get(path, headers={"Range": header})
+        assert response.status_code == 206
+        assert response.data == content[start : end + 1]
+        assert response.headers["Content-Range"] == f"bytes {start}-{end}/{len(content)}"
+        read.assert_called_once_with(asset.path, "private", start=start, end=end, generation="17")
+        read.reset_mock()
+
+    page.db["restricted_to"] = ["admin"]
+    assert http_client.get(path, headers={"Range": "bytes=0-"}).status_code == 404
+    sign.assert_not_called()
+    read.assert_not_called()
+
+
+def test_large_range_checks_access_before_metadata_and_redirect(
+    monkeypatch: pytest.MonkeyPatch, http_client,
+):
+    page, _, file, asset = _wire_page_and_file(
+        monkeypatch, mimetype="video/mp4", filename="sample.mp4",
+    )
+    asset.size = None
+    asset.generation = "17"
+    reader = _make_actor()
+    reader.can_read = False
+    monkeypatch.setattr(type(page), "allowed", lambda self, action, user=None: user.can_read)
+    monkeypatch.setattr(web_auth, "_load_request_context", lambda *a, **kw: (reader, file))
+    monkeypatch.setattr(Entities, "fetch", lambda *items, **kwargs: list(items))
+    size = Mock(return_value=40 * 1024 * 1024)
+    sign = Mock(return_value="https://storage.example.test/signed")
+    read = Mock()
+    monkeypatch.setattr(database_assets, "file_size", size)
+    monkeypatch.setattr(database_assets, "get_signed_url", sign)
+    monkeypatch.setattr(database_assets, "download_file", read)
+    path = f"/assets/{file.urlsafe_key}/file"
+    headers = {"Range": "bytes=0-"}
+
+    assert http_client.get(path, headers=headers).status_code == 403
+    size.assert_not_called()
+    sign.assert_not_called()
+    reader.can_read = True
+    response = http_client.get(path, headers=headers)
+    assert response.status_code == 302 and response.location == sign.return_value
+    size.assert_called_once_with(asset.path, "private", generation="17")
+    asset.visibility = "public"
+    response = http_client.get(path, headers=headers)
+    assert response.status_code == 302 and response.location == f"{asset.url}?generation=17"
+    sign.assert_called_once()
+    read.assert_not_called()
+
+
 def test_public_pdf_range_streaming_download_robots_and_directory_discovery(
     monkeypatch: pytest.MonkeyPatch,
     http_client,
@@ -364,7 +450,7 @@ def test_public_pdf_range_streaming_download_robots_and_directory_discovery(
     monkeypatch.setattr(
         database_assets,
         "download_file",
-        lambda path, visibility, start=None, end=None: (
+        lambda path, visibility, start=None, end=None, *, generation=None: (
             pdf_bytes[start : end + 1]
             if start is not None and end is not None
             else pdf_bytes
