@@ -136,12 +136,11 @@ export class SubmissionManager {
 		const view = this.view;
 		if (!view) return;
 		const detail = "detail" in event ? event.detail : undefined;
-		const settle = () => detail?.onSettled?.();
 		const submitForm = isSubmitTarget(event.target) ? event.target : null;
 		const component = view.getComponent(submitForm);
 		if (!component) {
 			captureError(new Error("No component found"), event.target);
-			settle();
+			detail?.onSettled?.();
 			return;
 		}
 
@@ -150,12 +149,21 @@ export class SubmissionManager {
 
 		const expectedActive = component.active;
 		const submitWidget = getSubmissionWidget(component);
+		const settle = () => {
+			submitWidget?.onSubmitSettled?.();
+			detail?.onSettled?.();
+		};
 		const route = detail?.route || component.route;
 		const submitter = "submitter" in event ? event.submitter : null;
 		const restoreTask =
 			detail?.role === "save-toggle" || detail?.role === "complete-toggle";
 
-		this._setActiveSubmitter(isSubmitter(submitter) ? submitter : null);
+		const createButton = submitWidget?.target?.hasAttribute("lp-create")
+			? submitWidget.form?.submitButton
+			: null;
+		this._setActiveSubmitter(
+			isSubmitter(submitter) ? submitter : (createButton ?? null),
+		);
 		if (submitWidget?.form?.syncOfflineState?.()) {
 			this._clearActiveSubmitter();
 			if (restoreTask) component.enable?.();
@@ -224,8 +232,20 @@ export class SubmissionManager {
 		if (role) data.append("role", role);
 
 		if (submitWidget.target?.hasAttribute("lp-create")) {
-			void this.create(component, data, route);
-			settle();
+			try {
+				// Keep the shell's per-form guard until the create request settles.
+				await this.create(component, data, route);
+			} catch (error) {
+				if (component.active === submitWidget && submitForm.isConnected) {
+					component.showError?.(
+						"Could not finish the request. Please try again.",
+					);
+				}
+				this._clearActiveSubmitter();
+				captureError(error, submitWidget.target);
+			} finally {
+				settle();
+			}
 		} else if (
 			detail?.update ||
 			submitWidget.target?.hasAttribute("lp-update")

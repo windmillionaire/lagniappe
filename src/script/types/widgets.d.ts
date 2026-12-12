@@ -72,6 +72,7 @@ interface WidgetLifecycle {
 	disable(force?: boolean): void;
 	prepareReconcile(silent?: boolean): Promise<void>;
 	prepareSubmit?: FormWidget["prepareSubmit"];
+	onSubmitSettled?(): void;
 	reconcile(silent?: boolean): void;
 	prereconcile?(): unknown;
 	postreconcile?(): unknown;

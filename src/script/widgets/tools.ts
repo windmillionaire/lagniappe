@@ -16,6 +16,7 @@ export class CreateToolReport extends BaseUpload {
 	declare dropzone: NonNullable<BaseUpload["dropzone"]> & { show(): void };
 	declare menuOptions: string[];
 	declare createdReport?: boolean;
+	declare _submittedDraft?: { data: FormData; files: File[] };
 
 	constructor(
 		attributes: ConstructorParameters<typeof BaseUpload>[0] & {
@@ -63,9 +64,13 @@ export class CreateToolReport extends BaseUpload {
 	async init() {
 		await super.init();
 		this.context.description?.addEventListener("input", () => {
-			this.form?.showSubmitButton();
+			this._showStartButton();
 		});
 		this.dropzone?.show();
+	}
+
+	_showStartButton() {
+		if (!this._submittedDraft) this.form?.showSubmitButton();
 	}
 
 	get html() {
@@ -76,7 +81,7 @@ export class CreateToolReport extends BaseUpload {
 		const input = this.context?.description;
 		if (!input) return;
 		input.value = text;
-		this.form?.showSubmitButton();
+		this._showStartButton();
 		input.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
 		input.focus();
 		const end = input.value.length;
@@ -88,7 +93,11 @@ export class CreateToolReport extends BaseUpload {
 		_context: Parameters<BaseUpload["applyDefaultAttachUI"]>[1],
 	) {
 		if (this.dropzone) this.dropzone.setText(this.fileLabel);
-		this.form?.showSubmitButton();
+		this._showStartButton();
+	}
+
+	get formData() {
+		return this._submittedDraft?.data ?? super.formData;
 	}
 
 	async prepareSubmit(options: FormSubmitOptions = {}) {
@@ -96,7 +105,32 @@ export class CreateToolReport extends BaseUpload {
 			this.showError("Add files or instructions before creating a report.");
 			return false;
 		}
-		return super.prepareSubmit(options);
+		// Upload preparation may yield before the request collects its FormData.
+		const data = new FormData(this.target as HTMLFormElement);
+		this._submittedDraft = {
+			data,
+			files: Array.from(this.fileInput.element.files ?? []),
+		};
+		if (!(await super.prepareSubmit(options))) return false;
+		this.applyDirectUploads(data);
+		return true;
+	}
+
+	onSubmitSettled() {
+		this._submittedDraft = undefined;
+	}
+
+	_draftUnchanged() {
+		const draft = this._submittedDraft;
+		if (!draft) return false;
+		const files = this.fileInput.element.files;
+		return (
+			this.context.description?.value === draft.data.get("instructions") &&
+			Boolean(this.target.querySelector("[name='auto_execute']:checked")) ===
+				draft.data.has("auto_execute") &&
+			draft.files.length === (files?.length ?? 0) &&
+			draft.files.every((file, i) => file === files?.[i])
+		);
 	}
 
 	async created() {
@@ -123,7 +157,13 @@ export class CreateToolReport extends BaseUpload {
 
 	postreconcile() {
 		if (this.createdReport) {
-			this.reset();
+			if (this._draftUnchanged()) {
+				this.reset();
+			} else {
+				// Keep the local files. The queued job consumes its temporary uploads.
+				this.clearDirectUploads();
+				this.form.showSubmitButton();
+			}
 			this.visible = false;
 			this.target.dataset.visible = "false";
 			this.createdReport = false;
