@@ -14,6 +14,7 @@ from lagniappe.core.entities.automation import (
     MAX_CONSECUTIVE_FAILURES,
     RUN_HISTORY_RETENTION_LIMIT,
 )
+from lagniappe.core.mutations import execute_mutation, plan_root
 from lagniappe.core.tools.ai.report_history import delete_report_record
 from lagniappe.core.tools.automations import scheduler as automation_scheduler
 from lagniappe.core.tools.database import agent_api as agent_api_store
@@ -159,6 +160,44 @@ def _detect_and_clean_empty(report: AIReport, *, skip_if_empty: bool) -> bool:
     return mark_skipped
 
 
+def _finish_run(
+    automation: Automation, report: AIReport, status: str, summary: str, *fields: str
+) -> bool:
+    """Release only this run, even if another worker starts during delivery."""
+    owner = automation.active_report_key
+    if (owner or automation.last_report_key) not in (None, report.urlsafe_key):
+        return False
+    expected = {"active_report_key": owner, "last_run_at": automation.last_run_at}
+    automation.last_status = status
+    automation.last_summary = summary[:240]
+    automation.last_report_key = report.urlsafe_key
+    automation.last_run_at = datetime.now(UTC)
+    automation.active_report_key = None
+    plan = plan_root(
+        automation,
+        property_mask=(
+            "last_status", "last_summary", "last_report_key", "last_run_at",
+            "active_report_key", "modified", *fields,
+        ),
+        property_updates=("modified",),
+    )
+    assert automation.key is not None
+    try:
+        execute_mutation(plan, guards=[(automation.key, expected)])
+    except exceptions.MutationConflict:
+        return False
+    return True
+
+
+def on_report_cancelled(report: AIReport) -> None:
+    """Release the cancelled run without counting a failure or sending a notification."""
+    automation, user = _resolve_owner_and_automation(report)
+    if not automation or not user or automation.active_report_key != report.urlsafe_key:
+        return
+    if _finish_run(automation, report, "idle", "Automation run cancelled."):
+        Entities.touch(user)
+
+
 def on_report_settled(report: AIReport) -> None:
     """Finalize automation state, delivery, and retention after report generation or execution."""
     automation, user = _resolve_owner_and_automation(report)
@@ -234,26 +273,9 @@ def on_report_settled(report: AIReport) -> None:
                 },
             )
 
-    automation.last_status = status
-    automation.last_summary = summary[:240]
-    automation.last_report_key = report.urlsafe_key
-    automation.last_run_at = datetime.now(UTC)
-    if automation.active_report_key == report.urlsafe_key:
-        automation.active_report_key = None
     automation.consecutive_failures = 0
-    Entities.save_root(
-        automation,
-        property_mask=(
-            "last_status",
-            "last_summary",
-            "last_report_key",
-            "last_run_at",
-            "active_report_key",
-            "consecutive_failures",
-            "modified",
-        ),
-    )
-    Entities.touch(user)
+    if _finish_run(automation, report, status, summary, "consecutive_failures"):
+        Entities.touch(user)
     prune_automation_history(automation)
 
 
@@ -272,10 +294,12 @@ def on_report_failed(report: AIReport, error_message: str) -> None:
 
     failures = automation.consecutive_failures + 1
     auto_paused = False
+    previous_task = automation.scheduled_task_name
+    fields = ["consecutive_failures"]
     if automation.is_scheduled and automation.enabled and failures >= MAX_CONSECUTIVE_FAILURES:
         automation.enabled = False
         automation.schedule_generation = automation.schedule_generation + 1
-        automation_scheduler.cancel_scheduled_task(automation.scheduled_task_name)
+        fields.extend(("enabled", "schedule_generation", "scheduled_task_name", "next_run_at"))
         automation.scheduled_task_name = None
         automation.next_run_at = None
         auto_paused = True
@@ -287,29 +311,11 @@ def on_report_failed(report: AIReport, error_message: str) -> None:
         else clean_error
     )
 
-    automation.last_status = "failed"
-    automation.last_summary = summary[:240]
-    automation.last_report_key = report.urlsafe_key
-    automation.last_run_at = datetime.now(UTC)
-    if automation.active_report_key == report.urlsafe_key:
-        automation.active_report_key = None
     automation.consecutive_failures = failures
-    Entities.save_root(
-        automation,
-        property_mask=(
-            "enabled",
-            "schedule_generation",
-            "scheduled_task_name",
-            "next_run_at",
-            "last_status",
-            "last_summary",
-            "last_report_key",
-            "last_run_at",
-            "active_report_key",
-            "consecutive_failures",
-            "modified",
-        ),
-    )
+    if not _finish_run(automation, report, "failed", summary, *fields):
+        return
+    if auto_paused:
+        automation_scheduler.cancel_scheduled_task(previous_task)
     Entities.touch(user)
 
     try:

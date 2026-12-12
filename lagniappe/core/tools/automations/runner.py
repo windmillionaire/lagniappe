@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from copy import deepcopy
 from datetime import UTC, datetime
+import hashlib
 import re
-import uuid
 from typing import TYPE_CHECKING, cast
 
 from lagniappe import CONFIG
@@ -23,6 +24,7 @@ from lagniappe.core.tools.dates import user_timezone
 from lagniappe.core.tools.deferred_jobs.service import DeferredJobs
 
 if TYPE_CHECKING:
+    from google.cloud.datastore import Entity as DatastoreRow
     from lagniappe.core.entities.ai_report import AIReport
     from lagniappe.core.entities.automation import Automation
     from lagniappe.core.entities.user import User
@@ -229,6 +231,7 @@ def start_automation_run(
     place: Mapping[str, object] | None = None,
     quick_text: str | None = None,
     upload_manifest: list[dict[str, object]] | None = None,
+    target_run_at: datetime | None = None,
 ) -> tuple[AIReport, bool]:
     """Start one REPORT_AI run for an Automation. Returns (report, started_new)."""
     if not getattr(CONFIG, "AI_ENABLED", False):
@@ -263,6 +266,21 @@ def start_automation_run(
 
     existing = _active_report_still_running(automation)
     if existing is not None:
+        # A pre-transaction start may have stopped after saving just the
+        # report and pointer. Resume its saved inputs, never a new submission.
+        if (
+            existing.origin == "automation"
+            and existing.status == "pending"
+            and existing.pending
+            and not existing.deferred_job
+            and existing.properties.parent.key == automation.key
+            and existing.properties.user.key == user.key
+        ):
+            existing, _ = _claim_run(
+                automation, user, existing, auto_execute=False, target_run_at=target_run_at
+            )
+        elif existing.deferred_job:
+            DeferredJobs.ensure_recovery()
         return existing, False
 
     auto_execute, downgrade_reason = _resolve_auto_execute(
@@ -310,38 +328,65 @@ def start_automation_run(
         report.db["originals_first"] = True
     if downgrade_reason:
         report.db["auto_execute_pause_reason"] = downgrade_reason
-    Entities.save(report)
-
-    automation.active_report_key = report.urlsafe_key
-    automation.last_status = "running"
-    automation.last_run_at = datetime.now(UTC)
-    Entities.save_root(
-        automation,
-        property_mask=("active_report_key", "last_status", "last_run_at", "modified"),
+    return _claim_run(
+        automation, user, report, auto_execute=auto_execute, target_run_at=target_run_at
     )
-    Entities.touch(user)
 
+
+def _claim_run(
+    automation: Automation,
+    user: User,
+    report: AIReport,
+    *,
+    auto_execute: bool,
+    target_run_at: datetime | None,
+) -> tuple[AIReport, bool]:
+    # Do not expose a speculative active pointer to a caller retrying a failed start.
+    claim = Entities.AUTOMATION(deepcopy(cast("DatastoreRow", automation.db)))
     params: dict[str, object] = {
         "auto_execute": auto_execute,
         "automation_key": automation.urlsafe_key,
-        "trigger_source": trigger_source,
+        "trigger_source": (report.automation_manifest or {}).get("trigger_source"),
     }
-    DeferredJobs.start(
-        DeferredJobSpec(
-            job_type=DeferredJobType.REPORT_AI,
-            actor=user,
-            inputs={"report": report},
-            parameters=params,
-            notification_body=None,
-            notification_target=report,
-            client={
-                "source_widget": "AutomationList",
-                "destination": "automations:AutomationList",
-            },
-            idempotency_key=f"automation/{automation.urlsafe_key}/{uuid.uuid4().hex}",
-        )
+    if target_run_at is not None:
+        params["target_run_at"] = target_run_at.isoformat()
+    spec = DeferredJobSpec(
+        job_type=DeferredJobType.REPORT_AI,
+        actor=user,
+        inputs={"report": report, "automation": claim},
+        parameters=params,
+        notification_body=None,
+        notification_target=report,
+        client={
+            "source_widget": "AutomationList",
+            "destination": "automations:AutomationList",
+        },
+        idempotency_key="automation/" + hashlib.sha256(report.urlsafe_key.encode()).hexdigest(),
     )
-    return report, True
+    started = True
+    try:
+        DeferredJobs.start(spec)
+    except exceptions.MutationConflict:
+        # The winner may already have finished between the guard and this read.
+        current = Entities.fetch_one(automation.key, request=Fetch.direct())
+        if not isinstance(current, Entities.AUTOMATION) or current.properties.user.key != user.key:
+            raise
+        winner = current.active_report_key or current.last_report_key
+        if not winner or (not current.active_report_key and current.last_run_at == automation.last_run_at):
+            raise
+        saved = Entities.fetch_one(winner, request=Fetch.direct())
+        if not isinstance(saved, Entities.REPORT):
+            raise
+        if saved.deferred_job:
+            DeferredJobs.ensure_recovery()
+        report, claim, started = saved, current, False
+    automation.active_report_key = claim.active_report_key
+    automation.last_status = claim.last_status
+    automation.last_run_at = claim.last_run_at
+    automation.last_scheduled_run_at = claim.last_scheduled_run_at
+    automation.last_report_key = claim.last_report_key
+    automation.last_summary = claim.last_summary
+    return report, started
 
 
 def handle_scheduled_wakeup(
@@ -349,6 +394,7 @@ def handle_scheduled_wakeup(
     generation: int,
     *,
     is_hop: bool = False,
+    target_run_at: datetime | None = None,
     now: datetime | None = None,
 ) -> dict[str, object]:
     """Process one self-chaining Cloud Task wakeup for a scheduled Automation."""
@@ -361,6 +407,12 @@ def handle_scheduled_wakeup(
 
     if automation.schedule_generation != int(generation):
         return {"status": "ignored", "reason": "stale-generation"}
+
+    last_target = automation.last_scheduled_run_at
+    if target_run_at and last_target and target_run_at <= last_target:
+        if automation.active_report_key:
+            DeferredJobs.ensure_recovery()
+        return {"status": "ignored", "reason": "already-started"}
 
     owner_key = automation.properties.user.key
     user = (
@@ -400,12 +452,16 @@ def handle_scheduled_wakeup(
 
     try:
         report, started = start_automation_run(
-            automation, user, trigger_source="scheduled"
+            automation, user, trigger_source="scheduled", target_run_at=target_run_at
         )
         return {
             "status": "started" if started else "overlap-skipped",
             "report_key": report.urlsafe_key,
         }
+    except exceptions.MutationConflict:
+        # A concurrent schedule edit should be rechecked on redelivery,
+        # never counted as a provider or permission failure.
+        raise
     except (PermissionError, exceptions.ValidationError) as error:
         # Permission or entitlement loss pauses or records failure gracefully.
         failures = automation.consecutive_failures + 1

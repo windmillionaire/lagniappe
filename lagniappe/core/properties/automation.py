@@ -281,6 +281,12 @@ class LastRunAt(DBProperty[datetime]):
     _id = "last_run_at"
 
 
+class LastScheduledRunAt(DBProperty[datetime]):
+    """Target time of the latest claimed wakeup, independent of manual runs."""
+
+    _id = "last_scheduled_run_at"
+
+
 class LastStatus(DBProperty[str]):
     """Latest visible outcome: idle, running, executed, needs_review, skipped, failed."""
 

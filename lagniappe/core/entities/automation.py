@@ -58,6 +58,7 @@ class Automation(Entity):
         scheduled_task_name: str | None
         active_report_key: str | None
         last_run_at: datetime | None
+        last_scheduled_run_at: datetime | None
         last_status: str
         last_report_key: str | None
         last_summary: str | None
@@ -78,6 +79,7 @@ class Automation(Entity):
                 "delivery",
                 "scheduled_task_name",
                 "active_report_key",
+                "last_scheduled_run_at",
                 "last_report_key",
                 "last_summary",
             }
@@ -100,6 +102,7 @@ class Automation(Entity):
                 "scheduled_task_name": automation_properties.ScheduledTaskName,
                 "active_report_key": automation_properties.ActiveReportKey,
                 "last_run_at": automation_properties.LastRunAt,
+                "last_scheduled_run_at": automation_properties.LastScheduledRunAt,
                 "last_status": automation_properties.LastStatus,
                 "last_report_key": automation_properties.LastReportKey,
                 "last_summary": automation_properties.LastSummary,

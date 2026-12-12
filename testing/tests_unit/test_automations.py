@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import UTC, datetime
+from itertools import count
 from types import SimpleNamespace
 from unittest.mock import Mock
 from zoneinfo import ZoneInfo
@@ -298,6 +300,7 @@ def test_skip_if_empty_sentinel_strips_marker_and_skips_delivery(monkeypatch):
         lambda _r: (automation, user),
     )
     monkeypatch.setattr(automation_completion.Entities, "save_root", Mock())
+    monkeypatch.setattr(automation_completion, "execute_mutation", Mock())
     monkeypatch.setattr(automation_completion, "prune_automation_history", Mock())
     email_mock = Mock(return_value=True)
     notify_mock = Mock()
@@ -347,6 +350,7 @@ def test_skip_if_empty_strips_sentinel_from_rendered_answer_html_and_persists_pr
     )
     save_root_mock = Mock()
     monkeypatch.setattr(automation_completion.Entities, "save_root", save_root_mock)
+    monkeypatch.setattr(automation_completion, "execute_mutation", Mock())
     monkeypatch.setattr(automation_completion.Entities, "touch", Mock())
     monkeypatch.setattr(automation_completion, "prune_automation_history", Mock())
     notify_mock = Mock()
@@ -435,6 +439,7 @@ def test_consecutive_failures_auto_pauses_scheduled_automation(monkeypatch):
         lambda _r: (automation, user),
     )
     monkeypatch.setattr(automation_completion.Entities, "save_root", Mock())
+    monkeypatch.setattr(automation_completion, "execute_mutation", Mock())
     monkeypatch.setattr(automation_completion, "prune_automation_history", Mock())
     cancel_mock = Mock()
     notify_mock = Mock()
@@ -736,6 +741,7 @@ def test_skip_if_empty_serializes_stripped_answer_html_into_db_process(monkeypat
         lambda _r: (automation, user),
     )
     monkeypatch.setattr(automation_completion.Entities, "save_root", Mock())
+    monkeypatch.setattr(automation_completion, "execute_mutation", Mock())
     monkeypatch.setattr(automation_completion.Entities, "touch", Mock())
     monkeypatch.setattr(automation_completion, "prune_automation_history", Mock())
     notify_mock = Mock()
@@ -998,6 +1004,218 @@ def test_prepare_automation_upload_manifest_and_runtime_instructions(monkeypatch
         )
 
 
+@pytest.fixture
+def automation_store(monkeypatch):
+    """Run real report creation and start guards against independent worker snapshots."""
+    from lagniappe.core.entities import Entities
+    from lagniappe.core.tools.automations import runner
+    from lagniappe.core.tools.database import deferred_jobs, utility
+    from lagniappe.core.tools.deferred_jobs import service
+
+    owner_row = DatastoreEntity(Key("users", 99, project="test-project"))
+    owner_row.update({"type": "user", "hash": "automation-owner", "active": True})
+    user = Entities.USER(owner_row)
+    item = _make_automation()
+    item.user = user
+    rows = {item.key: deepcopy(item.db), user.key: deepcopy(user.db)}
+    jobs = []
+    ids = count(1)
+    monkeypatch.setattr(runner, "CONFIG", SimpleNamespace(AI_ENABLED=True))
+    monkeypatch.setattr(runner, "user_timezone", lambda _: ZoneInfo("UTC"))
+    monkeypatch.setattr(type(user), "access", lambda self, level: True)
+    monkeypatch.setattr(Automation, "allowed", lambda self, action, user=None: True)
+    monkeypatch.setattr("lagniappe.core.properties.common_entity.cache.check_hash", lambda *a, **kw: False)
+    monkeypatch.setattr(utility, "create_key", lambda kind, parent: Key("activity", next(ids), parent=item.key))
+    monkeypatch.setattr(utility, "create_named_key", lambda kind, name, actor: Key("jobs", name, parent=actor.key))
+    monkeypatch.setattr("lagniappe.core.tools.database.get.entity", lambda key: deepcopy(rows.get(key)))
+
+    def fetch(key, **kwargs):
+        if key == user.key:
+            return user
+        for k, row in rows.items():
+            if key in (k, k.to_legacy_urlsafe().decode()):
+                return (Automation if k == item.key else Entities.REPORT)(deepcopy(row))
+        return None
+
+    def get_multi(keys, *, missing, transaction):
+        missing.extend(DatastoreEntity(k) for k in keys if k not in rows)
+        return [rows[k] for k in keys if k in rows]
+
+    def save(entity, *, property_mask=None):
+        if isinstance(entity, Entities.DEFERRED_JOB):
+            return
+        if property_mask is None:
+            rows[entity.key] = deepcopy(entity.db)
+        else:
+            for field in property_mask:
+                rows[entity.key][field] = deepcopy(entity.db.get(field))
+
+    def save_mutations(writes, *, guards):
+        utility.check_mutation_guards(None, guards)
+        for entity, mask in writes:
+            save(entity, property_mask=mask)
+
+    def create_job(job, notification, lock, *, writes, guards):
+        assert notification is lock is None
+        save_mutations(writes, guards=guards)
+        jobs.append(job)
+        return {"created": True}
+
+    monkeypatch.setattr(utility, "DATA", SimpleNamespace(datastore=SimpleNamespace(get_multi=get_multi)))
+    monkeypatch.setattr(Entities, "fetch", lambda *keys, **kw: [fetch(k) for k in keys])
+    monkeypatch.setattr(utility, "save_mutations", save_mutations)
+    monkeypatch.setattr(Entities, "fetch_one", fetch)
+    monkeypatch.setattr(Entities, "save_root", save)
+    monkeypatch.setattr(Entities, "save", save)
+    monkeypatch.setattr(Entities, "touch", Mock())
+    monkeypatch.setattr(deferred_jobs, "create_deferred_job_if_absent", create_job)
+    monkeypatch.setattr(deferred_jobs, "update_deferred_job_recovery_dispatch", Mock(return_value=True))
+    monkeypatch.setattr(service, "_publish_operation_projection", Mock())
+    monkeypatch.setattr(runner.DeferredJobs, "dispatch", Mock(return_value="task"))
+    monkeypatch.setattr(runner.DeferredJobs, "dispatch_feedback", Mock())
+    return SimpleNamespace(
+        runner=runner, user=user, item=item, rows=rows, jobs=jobs, fetch=fetch,
+    )
+
+
+def test_interrupted_automation_start_can_retry(monkeypatch, automation_store):
+    store = automation_store
+    runner = store.runner
+    with monkeypatch.context() as patch:
+        patch.setattr(runner.DeferredJobs, "start", Mock(side_effect=TimeoutError))
+        with pytest.raises(TimeoutError):
+            runner.start_automation_run(store.item, store.user)
+    assert store.fetch(store.item.key).active_report_key is None
+    assert len(store.rows) == 2
+    report, started = runner.start_automation_run(store.item, store.user)
+    assert started
+    assert store.fetch(report.key).deferred_job["key"] == store.jobs[0].urlsafe_key
+
+
+def test_concurrent_automation_starts_share_one_claim(automation_store):
+    store = automation_store
+    stale = store.fetch(store.item.key)
+    first, started = store.runner.start_automation_run(store.item, store.user)
+    second, started_again = store.runner.start_automation_run(stale, store.user)
+    assert started and not started_again
+    assert first.key == second.key
+    assert len(store.jobs) == 1
+    assert len(store.rows) == 3
+    assert store.fetch(store.item.key).active_report_key == first.urlsafe_key
+    assert store.fetch(first.key).deferred_job["key"] == store.jobs[0].urlsafe_key
+
+
+def test_automation_crash_after_claim_keeps_recoverable_job(monkeypatch, automation_store):
+    store = automation_store
+    reconcile = Mock()
+    monkeypatch.setattr(store.runner.DeferredJobs, "_sync_reconciler", reconcile)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store.runner.DeferredJobs, "_sync_reconciler", Mock(side_effect=TimeoutError))
+        with pytest.raises(TimeoutError):
+            store.runner.start_automation_run(store.item, store.user)
+    store.runner.DeferredJobs.dispatch.assert_not_called()
+    assert store.jobs[0].start_completed is False
+    assert store.jobs[0].dispatch_state == "pending"
+    current = store.fetch(store.item.key)
+    report, started = store.runner.start_automation_run(current, store.user)
+    assert not started
+    assert report.urlsafe_key == current.active_report_key
+    assert report.deferred_job["key"] == store.jobs[0].urlsafe_key
+    assert len(store.jobs) == 1
+    reconcile.assert_called_once_with(required=True)
+
+
+def test_automation_resumes_unlinked_pending_report_in_place(automation_store):
+    import json
+
+    store = automation_store
+    pending, _ = store.runner.start_automation_run(store.item, store.user, quick_text="Original input")
+    # Recreate the old two-write state from before deferred-job creation.
+    row = store.rows[pending.key]
+    process = json.loads(row["process"])
+    process["report"].pop("deferred-job")
+    row["process"] = json.dumps(process)
+    store.jobs.clear()
+    current = store.fetch(store.item.key)
+    resumed, started = store.runner.start_automation_run(current, store.user, quick_text="Other input")
+    assert not started
+    assert resumed.key == pending.key
+    assert store.fetch(pending.key).deferred_job["key"] == store.jobs[0].urlsafe_key
+    assert store.jobs[0].parameters["auto_execute"] is False
+    assert store.fetch(pending.key).automation_manifest["quick_text"] == "Original input"
+    store.runner.start_automation_run(current, store.user)
+    assert len(store.jobs) == 1
+    assert len(store.rows) == 3
+
+
+def test_scheduled_redelivery_after_completion_does_not_start_again(monkeypatch, automation_store):
+    store = automation_store
+    target = datetime(2026, 1, 1, 8, tzinfo=UTC)
+    schedule = Mock(return_value=(datetime(2026, 1, 2, 8, tzinfo=UTC), "next"))
+    monkeypatch.setattr(automation_scheduler, "schedule_next_task", schedule)
+    monkeypatch.setattr(automation_completion, "prune_automation_history", Mock())
+    for expected in ("started", "ignored"):
+        outcome = store.runner.handle_scheduled_wakeup(
+            store.item.urlsafe_key, 1, now=target, target_run_at=target
+        )
+        assert outcome["status"] == expected
+        if expected == "started":
+            report = store.fetch(outcome["report_key"])
+            report.status = "complete"
+            report.pending = False
+            automation_completion.on_report_settled(report)
+            assert store.fetch(store.item.key).active_report_key is None
+    assert len(store.jobs) == schedule.call_count == 1
+    # A worker that read before the first commit must also lose the claim
+    # after settlement has returned the active pointer to its original value.
+    winner, started = store.runner.start_automation_run(
+        store.item, store.user, trigger_source="scheduled", target_run_at=target
+    )
+    assert not started and winner.urlsafe_key == store.item.last_report_key
+    assert len(store.jobs) == 1
+
+
+@pytest.mark.parametrize("race", [False, True])
+@pytest.mark.parametrize("execution", [False, True])
+def test_automation_cancellation_releases_only_its_own_claim(
+    monkeypatch, automation_store, race, execution
+):
+    import json
+
+    from lagniappe.core.tools.deferred_jobs.adapters import reports
+
+    store = automation_store
+    report, _ = store.runner.start_automation_run(store.item, store.user)
+    job = store.jobs[0]
+    job.status = "cancelled"
+    context = SimpleNamespace(job=job, actor=store.user, parameters={}, inputs={"report": report})
+    context.input = context.inputs.get
+    if execution:
+        report.properties.process.begin_execution()
+        store.rows[report.key]["process"] = json.dumps(report.processes["process"])
+        monkeypatch.setattr(reports.Entities, "save", Mock())
+    monkeypatch.setattr(
+        reports.external_operations, "save_plan_if_idle",
+        Mock(return_value=reports.agent_api_store.PLAN_OPERATION_COMMITTED),
+    )
+    execute = automation_completion.execute_mutation
+
+    def commit(plan, *, guards):
+        if race:
+            store.rows[store.item.key]["active_report_key"] = "newer-report"
+        return execute(plan, guards=guards)
+
+    monkeypatch.setattr(automation_completion, "execute_mutation", commit)
+    adapter = reports.ReportExecutionAdapter() if execution else reports.AIReportAdapter()
+    adapter.cleanup(context, terminal=True)
+    current = store.fetch(store.item.key)
+    assert context.inputs["report"].status == "cancelled"
+    assert current.active_report_key == ("newer-report" if race else None)
+    assert current.last_status == ("running" if race else "idle")
+    assert current.consecutive_failures == 0
+
+
 @pytest.mark.parametrize(
     ("input_kind", "expected_originals_first"),
     [
@@ -1031,6 +1249,7 @@ def test_start_automation_run_enables_originals_first_only_for_voice_or_image_up
 
     created_report = SimpleNamespace(
         urlsafe_key="report-auto-1",
+        automation_manifest={"trigger_source": "manual"},
         name=automation.name,
         db={},
     )

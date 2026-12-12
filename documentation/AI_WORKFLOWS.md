@@ -444,13 +444,19 @@ Monthly).
   while reusing `REPORT_AI`, `REPORT_EXECUTION`, and `/tools/reports/<key>` review
   pages. Each automation retains its last 20 completed runs (never auto-pruning
   `ready` / Needs review runs) and exposes a dedicated `/automations/<key>` detail
-  page.
+  page. The pending report, job reference, active pointer and deferred job
+  commit together. Concurrent starts reuse the winning report. A retry can
+  reattach a job to an owner's unlinked pending report using its saved inputs,
+  with automatic execution disabled. Settlement and cancellation release only
+  the run that still owns the pointer.
 - **Scheduling & delivery:** Recurring schedules self-chain via OIDC-authenticated
   Cloud Tasks to `/process/automation-run` (hopping at 25 days when the next run
   exceeds Cloud Tasks' 30-day window) with a monotonic `schedule_generation`
   token and zero idle server polling. Each wakeup queues its successor before
   running. An enqueue exception returns a retryable HTTP 503. Retries use the
-  same task ID for the same generation, occurrence and hop type. Schedule edits
+  same task ID for the same generation, occurrence and hop type. The start
+  transaction records the scheduled target time so redelivery after completion
+  cannot run that occurrence again. Schedule edits
   cancel the prior task only after the replacement is saved.
   Active schedules are capped at 10 per user,
   overlapping runs are skipped, and scheduled automations auto-pause after 3

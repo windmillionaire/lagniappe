@@ -186,6 +186,28 @@ def test_guarded_write_rechecks_batched_guards_after_aborted_commit(guard_store,
             for call in guard_store.api.lookup.call_args_list] == guard_store.transaction_ids
 
 
+def test_automation_start_publishes_report_and_owner_changes_in_same_commit(guard_store):
+    def record(kind):
+        row = Entity(guard_store.client.key("records", kind))
+        row.update({"type": kind, "status": "queued"})
+        return SimpleNamespace(key=row.key, db=row, properties=None, exclude_from_index=())
+
+    job, report, automation, user = map(record, ("job", "report", "automation", "user"))
+    deferred_jobs.create_deferred_job_if_absent(
+        job, writes=[(report, None), (automation, ("active_report_key",)), (user, ("modified",))],
+        guards=[(report.key, None)],
+    )
+    guard_store.api.commit.assert_called_once()
+    mutations = guard_store.api.commit.call_args.kwargs["request"]["mutations"]
+    refreshes = [
+        mutation.upsert.key.path[-1].name for mutation in mutations
+        if "fingerprint" in mutation.upsert.properties
+    ]
+    assert sorted(refreshes) == ["reports", "users"]
+    assert any(m.upsert.key == report.key.to_protobuf() for m in mutations)
+    assert any(m.update.key == automation.key.to_protobuf() for m in mutations)
+
+
 @pytest.mark.parametrize("conflict", [False, True])
 def test_atomic_job_start_enforces_duplicate_guards_before_writing(guard_store, conflict):
     source = guard_store.row("report", revision=2, status="ready")

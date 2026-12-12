@@ -1,9 +1,11 @@
 """Deferred-job adapters for the reports domain."""
 
 from typing import TYPE_CHECKING
+from datetime import UTC, datetime
 
 if TYPE_CHECKING:
     from lagniappe.core.definitions import DeferredJobSpec
+    from lagniappe.core.entities.deferred_job import DeferredJob
     from lagniappe.core.tools.deferred_jobs.context import DeferredJobContext
     from collections.abc import Mapping
 
@@ -22,8 +24,11 @@ from lagniappe.core.definitions import (
     Fetch,
     FetchReason,
     MutationIntent,
+    MutationOperation,
 )
 from lagniappe.core.entities import Entities
+from lagniappe.core.mutations import prepare_durable_writes
+from lagniappe.core.mutations.base import MutationPlanBuilder
 from lagniappe.core.properties.ai_report_proposal import proposal_fingerprint
 from lagniappe.core.tools.ai import external_operations
 from lagniappe.core.tools.ai import planner as report_planner
@@ -33,11 +38,20 @@ from lagniappe.core.tools.ai.reporting.completion import files as report_files
 from lagniappe.core.tools.ai.reporting.execution import ledger as report_ledger
 from lagniappe.core.tools.ai.reporting.execution import runner as report_runner
 from lagniappe.core.tools.database import agent_api as agent_api_store
+from lagniappe.core.tools.database.utility import ExactEntityState
 
-from .base import DeferredJobAdapter
+from .base import DeferredJobAdapter, StartWrites
 from ..errors import (
     DeferredJobDriftError,
 )
+
+
+def _job_reference(job: DeferredJob) -> dict[str, object]:
+    return {
+        "key": job.urlsafe_key,
+        "idempotency_key": job.idempotency_key,
+        "revision": int(getattr(job, "status_revision", 0) or 0),
+    }
 
 
 class AIReportAdapter(DeferredJobAdapter):
@@ -56,7 +70,53 @@ class AIReportAdapter(DeferredJobAdapter):
             return "none"
         return self.notification_policy
 
+    def start_writes(self, spec: DeferredJobSpec, job: DeferredJob) -> StartWrites:
+        """Commit a new automation run and its recoverable job as one claim."""
+        automation = spec.inputs.get("automation")
+        if automation is None:
+            return super().start_writes(spec, job)
+        report = spec.inputs["report"]
+        # Guard the timestamp too. A faster worker can already have settled
+        # and released the pointer by the time this transaction runs.
+        expected = {
+            field: automation.db.get(field)
+            for field in (
+                "active_report_key", "last_run_at", "last_scheduled_run_at",
+                "user", "schedule_generation", "enabled",
+            )
+        }
+        prior = (
+            ExactEntityState(deepcopy(dict(report.db)))
+            if automation.active_report_key == report.urlsafe_key else None
+        )
+        report.deferred_job = _job_reference(job)
+        automation.active_report_key = report.urlsafe_key
+        automation.last_status = "running"
+        automation.last_run_at = datetime.now(UTC)
+        fields = ["active_report_key", "last_status", "last_run_at"]
+        if target := spec.parameters.get("target_run_at"):
+            automation.last_scheduled_run_at = datetime.fromisoformat(target)
+            fields.append("last_scheduled_run_at")
+
+        builder = MutationPlanBuilder(MutationOperation.SAVE, (report, automation))
+        if prior is None:
+            builder.standard_root(report, reason="automation-report")
+        else:
+            builder.add_write(
+                report, property_mask=("process", "modified"), property_updates=("modified",),
+                serialize_processes=True, reason="resume-automation-report",
+            )
+        builder.patch(automation, *fields, reason="automation-run-claim")
+        builder.touch(spec.actor, reason="report-list-owner")
+        writes = prepare_durable_writes(builder.build())
+        return [(w.entity, w.property_mask) for w in writes], (
+            (automation.key, expected), (report.key, prior),
+        )
+
     def started(self, context: DeferredJobContext) -> None:
+        if "automation" in context.inputs:
+            # Already linked in start_writes, including on worker recovery.
+            return
         report = required_input(context, "report")
         current = Entities.fetch_one(report.urlsafe_key, request=Fetch.direct())
         if isinstance(current, Entities.REPORT):
@@ -67,11 +127,7 @@ class AIReportAdapter(DeferredJobAdapter):
             from ..service import DeferredJobs
 
             DeferredJobs.supersede(previous)
-        report.deferred_job = {
-            "key": context.job.urlsafe_key,
-            "idempotency_key": context.job.idempotency_key,
-            "revision": int(getattr(context.job, "status_revision", 0) or 0),
-        }
+        report.deferred_job = _job_reference(context.job)
         Entities.save(report)
 
     def authorize(self, context: DeferredJobContext) -> None:
@@ -153,8 +209,13 @@ class AIReportAdapter(DeferredJobAdapter):
     def cleanup(self, context: DeferredJobContext, *, terminal: bool) -> None:
         if not terminal:
             return
-        report = _reload_owned_report(context)
+        report = _reload_report(context)
         if report is None:
+            return
+        if (report.deferred_job or {}).get("key") != context.job.urlsafe_key:
+            # Retry a cancellation interrupted after the report was saved.
+            if not report.deferred_job and report.status == "cancelled":
+                _release_cancelled_automation(context, report)
             return
         snapshot = external_operations.report_snapshot(report)
         if context.job.status == "cancelled" and report.status in {"pending", "revising", "failed"}:
@@ -171,6 +232,7 @@ class AIReportAdapter(DeferredJobAdapter):
         outcome = external_operations.save_plan_if_idle(report, snapshot)
         if outcome != agent_api_store.PLAN_OPERATION_COMMITTED:
             raise DeferredJobDriftError("Report changed during generation cleanup.")
+        _release_cancelled_automation(context, report)
         origin = getattr(report, "origin", "web")
         chained_execution = False
         if (
@@ -384,7 +446,6 @@ class ReportExecutionAdapter(DeferredJobAdapter):
         if getattr(report, "db", {}).get("superseded_by"):
             raise exceptions.ValidationError("This execution was superseded by an approved correction.")
         external_snapshot = _external_snapshot(report)
-        from lagniappe.core.tools.database.utility import ExactEntityState
         initial_state = deepcopy(dict(report.db))
         previous = report.deferred_job or {}
         previous_status = (
@@ -568,8 +629,18 @@ class ReportExecutionAdapter(DeferredJobAdapter):
             return
         if (report.deferred_job or {}).get("key") == context.job.urlsafe_key:
             external_snapshot = _external_snapshot(report)
+            if (
+                getattr(report, "origin", "web") == "automation"
+                and context.job.status == DeferredJobStatus.CANCELLED.value
+                and report.status == "running"
+            ):
+                report.status = "cancelled"
+                report.pending = False
+                report.error = "Execution cancelled."
             report.deferred_job = None
             _save_report(context, report, external_snapshot)
+        if not report.deferred_job:
+            _release_cancelled_automation(context, report)
         if (
             getattr(report, "origin", "web") == "automation"
             and context.job.status == DeferredJobStatus.SUCCEEDED.value
@@ -584,6 +655,16 @@ class ReportExecutionAdapter(DeferredJobAdapter):
         if succeeded:
             return "Report changes are saved."
         return f"Report execution failed. {str(error or '').strip()}".strip()
+
+
+def _release_cancelled_automation(context: DeferredJobContext, report) -> None:
+    if (
+        getattr(report, "origin", "web") == "automation"
+        and context.job.status == DeferredJobStatus.CANCELLED.value
+    ):
+        from lagniappe.core.tools.automations import completion
+
+        completion.on_report_cancelled(report)
 
 
 def _reload_report(context: DeferredJobContext):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -27,6 +28,8 @@ pytestmark = pytest.mark.http
         ("wrong-issuer", 401),
         ("wrong-caller", 401),
         ("invalid-payload", 400),
+        ("invalid-target", 400),
+        ("legacy", 200),
         ("queue-outage", 503),
         ("valid", 200),
     ],
@@ -70,6 +73,10 @@ def test_process_automation_run_oidc_and_payload_contract(
         if case == "invalid-payload"
         else {"automation_key": "auto-key-1", "generation": 2, "is_hop": False}
     )
+    if case == "valid":
+        payload["target_run_at"] = "2026-01-02T08:00:00+00:00"
+    elif case == "invalid-target":
+        payload["target_run_at"] = "2026-01-02T08:00:00"
 
     with app.test_client() as client:
         response = client.post(
@@ -79,11 +86,14 @@ def test_process_automation_run_oidc_and_payload_contract(
         )
 
     assert response.status_code == expected_status
-    if case == "valid":
+    if case in {"valid", "legacy"}:
         body = response.get_json()
         assert body["success"] is True
         assert body["status"] == "started"
-        wakeup_mock.assert_called_once_with("auto-key-1", 2, is_hop=False)
+        wakeup_mock.assert_called_once_with(
+            "auto-key-1", 2, is_hop=False,
+            target_run_at=datetime(2026, 1, 2, 8, tzinfo=UTC) if case == "valid" else None,
+        )
     elif case == "queue-outage":
         assert response.get_json() == {"success": False, "retry": True}
     else:

@@ -99,6 +99,7 @@ class AutomationProperties(StandardProperties):
     scheduled_task_name: automation.ScheduledTaskName
     active_report_key: automation.ActiveReportKey
     last_run_at: automation.LastRunAt
+    last_scheduled_run_at: automation.LastScheduledRunAt
     last_status: automation.LastStatus
     last_report_key: automation.LastReportKey
     last_summary: automation.LastSummary

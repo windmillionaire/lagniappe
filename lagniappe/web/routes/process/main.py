@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -349,11 +350,19 @@ def automation_run() -> ResponseReturnValue:
     automation_key = payload.get("automation_key")
     generation = payload.get("generation")
     is_hop = bool(payload.get("is_hop", False))
+    target = payload.get("target_run_at")
+    target_run_at = None
+    if target is not None:
+        try:
+            target_run_at = datetime.fromisoformat(target) if isinstance(target, str) else None
+        except ValueError:
+            target_run_at = None
     if (
         not isinstance(automation_key, str)
         or not automation_key
         or isinstance(generation, bool)
         or not isinstance(generation, int)
+        or (target is not None and (target_run_at is None or target_run_at.tzinfo is None))
         or not set(payload) <= {"automation_key", "generation", "target_run_at", "is_hop"}
     ):
         return jsonify({"success": False, "error": "Invalid automation payload."}), 400
@@ -362,6 +371,7 @@ def automation_run() -> ResponseReturnValue:
             automation_key,
             generation,
             is_hop=is_hop,
+            target_run_at=target_run_at,
         )
         return jsonify({"success": True, **outcome}), 200
     except Exception as error:

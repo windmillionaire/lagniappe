@@ -95,6 +95,10 @@ class DeferredJobService(DeferredJobDispatch, DeferredJobRecovery, DeferredJobRu
                 ) from error
             return None
 
+    def ensure_recovery(self) -> None:
+        """Resume scheduler synchronization if a start stopped just after commit."""
+        self._sync_reconciler(required=True)
+
     def _fail_unclaimed_start(
         self,
         job,
@@ -163,7 +167,7 @@ class DeferredJobService(DeferredJobDispatch, DeferredJobRecovery, DeferredJobRu
             existing.status in ACTIVE_STATUSES
             or getattr(existing, "dispatch_state", None) == "delivery_pending"
         ):
-            self._sync_reconciler(required=True)
+            self.ensure_recovery()
         link_job(existing)
         return existing, existing.notification
 
