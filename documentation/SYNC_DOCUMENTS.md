@@ -20,26 +20,21 @@ height. Do not infer initial sync readiness from the Page/Project asset list:
 cached parent HTML and Redis working state can outlive or precede the durable
 document asset. Even an apparently empty document must resolve its sync state.
 
-A document subscription contains entity key, `sync_id`, Redis generation,
-revision, and presence digest. Only an active visible document subscribes.
-Deactivation checkpoints local work, detaches the subscription, and closes
-presence.
+An active visible document subscribes with its entity key, `sync_id`, Redis
+generation, and revision. Deactivation checkpoints local work and detaches
+the subscription. Opening and closing a document do not publish reader lists.
 
 ## Redis working state
 
-Redis uses isolated keys per document:
+Each document has one isolated `Sync.DOCUMENTS:{sync_id}` key containing its
+generation, revision, base revision, checkpoint, bounded deltas, author
+projections, and asset fingerprint.
 
-| Key | Contents |
-| --- | --- |
-| `Sync.DOCUMENTS:{sync_id}` | Generation, revision, base revision, checkpoint, bounded deltas, author projections, and asset fingerprint. |
-| `Sync.PRESENCE:{sync_id}` | Client IDs viewing that document. |
-| `Sync.CLIENTS` | Expiring client-to-User display projections. |
-
-Document state expires after five minutes. Presence fields expire after one
-minute and are refreshed by the active two-second poll. An existing document
-poll reads the state and refreshes its TTL with one Redis `GETEX`; it does not
-download a durable snapshot, enter an optimistic transaction, or rewrite the
-full document. Authorization and document identity are checked on every poll.
+Document state expires after five minutes. An active document polls every
+two seconds. A warm poll reads the state and refreshes its TTL with one
+Redis `GETEX`. It skips the durable snapshot download, optimistic transaction,
+and document rewrite. Authorization and document identity are checked on
+every poll.
 When working state is absent, the poll loads the durable YDoc (or legacy HTML
 fallback) once, then enters the normal isolated transaction to initialize a new
 generation. A generation created concurrently while loading or initializing
@@ -53,9 +48,8 @@ delta receives a monotonic revision. Polling returns:
 
 - a full snapshot plus every retained delta after its base revision when
   generation differs or the cursor predates compaction (an old generation's
-  numeric cursor must not filter the replacement generation's deltas);
-- only newer deltas otherwise; and
-- a presence list only when its digest changed.
+  numeric cursor must not filter the replacement generation's deltas), or
+- only newer deltas otherwise.
 
 Each delta records an author hash, and a response includes only the minimal
 name projection needed for temporary highlight attribution. Author data is
@@ -242,13 +236,6 @@ This makes changed documents visible to collection polling without turning
 each live checkpoint into a form-edit conflict. Offline records retain the same
 intent.
 
-## Presence closure
-
-`closed_documents` removes presence on deactivation, blur, hide, navigation,
-and teardown. The browser detaches the subscription and waits for an active poll
-before closing so a late poll cannot recreate presence. Field expiration cleans
-up clients that close without running teardown.
-
 ## Mentions
 
 New mention occurrences travel in the accepted document checkpoint. After the
@@ -265,7 +252,6 @@ See [BACKEND_COMMUNICATIONS.md](BACKEND_COMMUNICATIONS.md#mentions).
 - Treat Yjs deltas as commutative but checkpoints as revision-qualified.
 - Keep Redis state isolated per document and recoverable from durable assets.
 - Remove IndexedDB only after checkpoint acceptance.
-- Keep presence expiring and separate from document content.
 - Advance parent/list fingerprints at the document lifecycle boundary.
 - Test generation reset, stale checkpoint, simultaneous edits, compaction,
-  offline replay, and presence closure.
+  offline replay, and author attribution.

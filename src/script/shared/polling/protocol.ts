@@ -114,7 +114,7 @@ const integerRevision = (value: unknown, path: string) => {
 	return value;
 };
 
-export const documentId = (raw: unknown, path: string) => {
+const documentId = (raw: unknown, path: string) => {
 	const value = boundedString(raw, path, MAX_KEY_LENGTH);
 	if (!value.endsWith(":document")) {
 		throw new PollContractError(path, "unsupported");
@@ -178,12 +178,6 @@ export const normalizedDescriptor = (
 				generation: boundedString(
 					raw.generation,
 					`${path}.generation`,
-					MAX_STATE_TOKEN_LENGTH,
-					{ nullable: true },
-				),
-				presence_digest: boundedString(
-					raw.presence_digest,
-					`${path}.presence_digest`,
 					MAX_STATE_TOKEN_LENGTH,
 					{ nullable: true },
 				),
@@ -275,27 +269,10 @@ export const normalizedRequest = (value: unknown): PollRequest => {
 		identifiers.add(normalized.id);
 		return normalized;
 	});
-	if (!Array.isArray(raw.closed_documents)) {
-		throw new PollContractError("request.closed_documents", "type");
-	}
-	if (raw.closed_documents.length > MAX_SUBSCRIPTIONS_PER_REQUEST) {
-		throw new PollContractError("request.closed_documents", "limit");
-	}
-	const closedIds = new Set<string>();
-	const closed_documents = raw.closed_documents.map((syncId, index) => {
-		const path = `request.closed_documents[${index}]`;
-		const normalized = documentId(syncId, path);
-		if (closedIds.has(normalized)) {
-			throw new PollContractError(path, "duplicate");
-		}
-		closedIds.add(normalized);
-		return normalized;
-	});
 	const requestBody: PollRequest = {
 		version: POLL_PROTOCOL_VERSION,
 		client_id,
 		subscriptions,
-		closed_documents,
 	};
 	if (Object.hasOwn(raw, "notification_state")) {
 		requestBody.notification_state = normalizedNotificationState(
@@ -372,13 +349,6 @@ export const normalizedResult = (
 		);
 		if (payloadRevision !== revision) {
 			throw new PollContractError(`${path}.payload.revision`, "state");
-		}
-		if (Object.hasOwn(payload, "presence_digest")) {
-			boundedString(
-				payload.presence_digest,
-				`${path}.payload.presence_digest`,
-				MAX_STATE_TOKEN_LENGTH,
-			);
 		}
 	}
 	if (payload && descriptor.type === "operation") {

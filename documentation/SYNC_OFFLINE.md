@@ -1,6 +1,6 @@
 # Form and Offline Synchronization
 
-Ordinary forms do not send field patches or register collaborative presence.
+Ordinary forms submit explicit saves and do not send field patches.
 They use durable entity revisions for external-edit detection and explicit
 IndexedDB commands for opted-in offline submissions.
 

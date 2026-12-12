@@ -479,16 +479,6 @@ export class CollaborativeDocument extends Widget<
 				this.pendingMentions.set(mention.occurrence_id, mention);
 			}
 		}
-		if (
-			this.userManager &&
-			this.remote &&
-			"users" in this.remote &&
-			this.remote.users
-		) {
-			const userHash = this.remote.user?.hash;
-			const others = this.remote.users.filter((u) => u.hash !== userHash);
-			this.userManager.setUsers(others);
-		}
 
 		if (!this.remote) {
 			if (this.offlineRecord?.ydoc) {

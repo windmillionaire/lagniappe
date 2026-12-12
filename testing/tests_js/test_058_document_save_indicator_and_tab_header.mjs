@@ -224,7 +224,6 @@ test("test_sync_manager_parent_touch_on_blur_does_not_stick_in_saving_state", as
 			clientId: "client-1",
 			get: () => null,
 			update() {},
-			closeDocuments: async () => {},
 		},
 	};
 

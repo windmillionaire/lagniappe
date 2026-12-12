@@ -14,7 +14,6 @@ class _DocumentPipeline:
         self.redis = redis
         self.key = None
         self.pending = None
-        self.queued = []
 
     def __enter__(self):
         return self
@@ -37,58 +36,7 @@ class _DocumentPipeline:
         assert key == self.key
         self.pending = (key, value, ex)
 
-    def getex(self, key, *, ex):
-        self.queued.append(("getex", key, ex))
-
-    def sadd(self, key, value):
-        self.queued.append(("sadd", key, value))
-
-    def expire(self, key, seconds):
-        self.queued.append(("expire", key, seconds))
-
-    def hset(self, key, field, value):
-        self.queued.append(("hset", key, field, value))
-
-    def hexpire(self, key, seconds, field):
-        self.queued.append(("hexpire", key, seconds, field))
-
-    def smembers(self, key):
-        self.queued.append(("smembers", key))
-
     def execute(self):
-        self.redis.pipeline_executions += 1
-        if self.queued:
-            results = []
-            for command in self.queued:
-                name = command[0]
-                if name == "getex":
-                    _, key, ex = command
-                    results.append(self.redis.getex(key, ex=ex))
-                elif name == "sadd":
-                    _, key, value = command
-                    members = self.redis.sets_by_key.setdefault(key, set())
-                    raw = value.encode("utf-8") if isinstance(value, str) else value
-                    members.add(raw)
-                    results.append(1)
-                elif name == "expire":
-                    _, key, seconds = command
-                    self.redis.expirations[key] = seconds
-                    results.append(True)
-                elif name == "hset":
-                    _, key, field, value = command
-                    mapping = self.redis.hashes.setdefault(key, {})
-                    mapping[field] = (
-                        value.encode("utf-8") if isinstance(value, str) else value
-                    )
-                    results.append(1)
-                elif name == "hexpire":
-                    _, key, seconds, field = command
-                    self.redis.field_expirations[(key, field)] = seconds
-                    results.append([1])
-                elif name == "smembers":
-                    _, key = command
-                    results.append(set(self.redis.sets_by_key.get(key, set())))
-            return results
         if (
             self.redis.conflict_state is not None
             and not self.redis.conflict_injected
@@ -113,24 +61,13 @@ class _DocumentRedis:
         self.conflict_injected = False
         self.conflict_state = None
         self.expirations = {}
-        self.field_expirations = {}
         self.getex_calls = []
-        self.hashes = {}
-        self.hmget_calls = []
-        self.pipeline_executions = 0
         self.sets = []
-        self.sets_by_key = {}
         self.values = {}
         self.watched = []
 
     def pipeline(self):
         return _DocumentPipeline(self)
-
-    def hmget(self, key, fields):
-        fields = list(fields)
-        self.hmget_calls.append((key, fields))
-        mapping = self.hashes.get(key, {})
-        return [mapping.get(field) for field in fields]
 
     def getex(self, key, *, ex):
         self.getex_calls.append((key, ex))
@@ -185,12 +122,11 @@ def test_existing_document_poll_refreshes_ttl_without_full_write(monkeypatch):
     redis.values[document_key] = json.dumps(state)
     monkeypatch.setattr(documents.cache, "_redis", redis)
     seed = Mock(side_effect=AssertionError("Warm polls must not load Storage."))
+    monkeypatch.setattr(redis, "pipeline", Mock(side_effect=AssertionError("Unexpected pipeline")))
 
     payload = documents.poll_document(
         "page:document",
         seed=seed,
-        client_id="client-1",
-        user={"hash": "user-1"},
     )
 
     assert payload["generation"] == state["generation"]
@@ -223,8 +159,6 @@ def test_document_poll_does_not_overwrite_a_concurrent_update(monkeypatch):
     first_payload = documents.poll_document(
         "page:document",
         seed={"ydoc": "stale-seed"},
-        client_id="client-1",
-        user={"hash": "user-1"},
     )
     next_state = documents._read_document_state(
         "page:document",
@@ -248,8 +182,6 @@ def test_missing_document_poll_initializes_from_durable_seed(monkeypatch):
     payload = documents.poll_document(
         "page:document",
         seed={"ydoc": "durable-snapshot", "fingerprint": "durable-fingerprint"},
-        client_id="client-1",
-        user={"hash": "user-1"},
     )
 
     stored = documents._decode(redis.values[document_key])
@@ -280,8 +212,6 @@ def test_document_poll_initialization_conflict_keeps_winning_generation(monkeypa
     payload = documents.poll_document(
         "page:document",
         seed=seed,
-        client_id="client-1",
-        user={"hash": "user-1"},
     )
 
     stored = documents._decode(redis.values[document_key])
@@ -313,18 +243,16 @@ def test_document_poll_lazy_seed_recovers_after_eviction(monkeypatch, durable_se
     document_key = documents.Sync.DOCUMENTS.key("page:document")
     monkeypatch.setattr(documents.cache, "_redis", redis)
     seed = Mock(return_value=durable_seed)
-    request = dict(seed=seed, client_id="client-1", user={"hash": "user-1"})
 
-    initial = documents.poll_document("page:document", **request)
+    initial = documents.poll_document("page:document", seed=seed)
     assert initial["mode"] == "snapshot"
     assert initial["ydoc"] == durable_seed.get("ydoc")
     assert initial["markup"] == durable_seed.get("markup")
     seed.assert_called_once_with()
 
     warm = documents.poll_document(
-        "page:document", **request,
+        "page:document", seed=seed,
         generation=initial["generation"], revision=initial["revision"],
-        presence_digest=initial["presence_digest"],
     )
     assert warm["mode"] == "delta"
     assert warm["updates"] == []
@@ -333,7 +261,7 @@ def test_document_poll_lazy_seed_recovers_after_eviction(monkeypatch, durable_se
 
     del redis.values[document_key]
     recovered = documents.poll_document(
-        "page:document", **request, generation=initial["generation"], revision=99,
+        "page:document", seed=seed, generation=initial["generation"], revision=99,
     )
     assert seed.call_count == 2
     assert recovered["generation"] != initial["generation"]
@@ -361,7 +289,7 @@ def test_document_poll_preserves_generation_created_while_loading_seed(monkeypat
         return {"ydoc": "stale-snapshot"}
 
     payload = documents.poll_document(
-        "page:document", seed=load_seed, client_id="client-1", user={},
+        "page:document", seed=load_seed,
     )
 
     assert payload["generation"] == winning_state["generation"]
@@ -376,87 +304,15 @@ def test_document_poll_seed_failure_leaves_cache_uninitialized(monkeypatch):
     redis = _DocumentRedis()
     monkeypatch.setattr(documents.cache, "_redis", redis)
     seed = Mock(side_effect=[RuntimeError("Storage unavailable"), {"ydoc": "saved"}])
-    request = dict(seed=seed, client_id="client-1", user={})
 
     with pytest.raises(RuntimeError, match="Storage unavailable"):
-        documents.poll_document("page:document", **request)
+        documents.poll_document("page:document", seed=seed)
     assert redis.values == {}
     assert redis.watched == []
 
-    recovered = documents.poll_document("page:document", **request)
+    recovered = documents.poll_document("page:document", seed=seed)
     assert recovered["ydoc"] == "saved"
     assert recovered["mode"] == "snapshot"
-
-
-class _PresenceRegistrationPipeline:
-    def __init__(self):
-        self.commands = []
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_args):
-        return False
-
-    def getex(self, key, ex=None):
-        self.commands.append(("getex", key, ex))
-
-    def sadd(self, key, value):
-        self.commands.append(("sadd", key, value))
-
-    def expire(self, key, seconds):
-        self.commands.append(("expire", key, seconds))
-
-    def hset(self, key, field, value):
-        self.commands.append(("hset", key, field, value))
-
-    def hexpire(self, key, seconds, field):
-        self.commands.append(("hexpire", key, seconds, field))
-
-    def smembers(self, key):
-        self.commands.append(("smembers", key))
-
-    def execute(self):
-        state = json.dumps(documents._new_state({"ydoc": "snap"})).encode("utf-8")
-        return [state, 1, True, 1, [1], {b"client-1"}]
-
-
-@pytest.mark.unit
-def test_presence_uses_expiring_client_hash_fields(monkeypatch):
-    pipeline = _PresenceRegistrationPipeline()
-    user = {"hash": "user-1", "name": "Example User"}
-    monkeypatch.setattr(documents.cache, "pipeline", lambda: pipeline)
-    monkeypatch.setattr(
-        documents.cache,
-        "hmget",
-        lambda key, fields: [
-            json.dumps({**user, "client_id": "client-1"}).encode("utf-8")
-        ],
-    )
-
-    _state, users, digest = documents._poll_state_and_presence(
-        "page:document",
-        {"ydoc": "snap"},
-        "client-1",
-        user,
-    )
-
-    assert (
-        "hexpire",
-        documents.Sync.CLIENTS.value,
-        documents.PRESENCE_TTL_SECONDS,
-        "client-1",
-    ) in pipeline.commands
-    assert users == [{**user, "client_id": "client-1"}]
-    assert ("sadd", documents.Sync.PRESENCE.key("page:document"), "client-1") in pipeline.commands
-    stored_user = next(command[3] for command in pipeline.commands if command[0] == "hset")
-    assert json.loads(stored_user) == {**user, "client_id": "client-1"}
-    assert (
-        documents._poll_state_and_presence(
-            "page:document", {"ydoc": "snap"}, "client-1", user
-        )[2]
-        == digest
-    )
 
 
 @pytest.fixture
@@ -475,15 +331,6 @@ def document_state(monkeypatch):
         "_read_document_state",
         lambda _sync_id, _seed: state,
     )
-    monkeypatch.setattr(
-        documents,
-        "_poll_state_and_presence",
-        lambda _sync_id, _seed, _client_id, _user: (
-            state,
-            [{"client_id": "client-1", "hash": "user-1"}],
-            "presence-1",
-        ),
-    )
     return state
 
 
@@ -496,11 +343,12 @@ def test_checkpoint_only_retry_reaches_current_peer_once(document_state):
     )
     assert ack["checkpoint_accepted"] and ack["revision"] == 1
     peer = documents.poll_document(
-        "page:document", seed={}, **cursor, client_id="peer", user={"hash": "peer"}
+        "page:document", seed={}, **cursor
     )
     assert peer["mode"] == "snapshot"
     assert peer["ydoc"] == "retry"
     assert peer["user_hash"] == "author"
+    assert peer["authors"] == {"author": author}
     repeated = documents.apply_document_update(
         "page:document", seed={}, generation=ack["generation"], revision=1, ydoc="retry"
     )
@@ -512,13 +360,11 @@ def test_revisioned_document_poll_returns_snapshot_then_deltas(document_state):
     initial = documents.poll_document(
         "page:document",
         seed={},
-        client_id="client-1",
-        user={"hash": "user-1"},
     )
     assert initial["mode"] == "snapshot"
     assert initial["ydoc"] == "snapshot-0"
     assert "user_hash" not in initial
-    assert initial["users"][0]["client_id"] == "client-1"
+    assert {"users", "user", "presence_digest"}.isdisjoint(initial)
 
     acknowledgement = documents.apply_document_update(
         "page:document",
@@ -533,11 +379,8 @@ def test_revisioned_document_poll_returns_snapshot_then_deltas(document_state):
     changed = documents.poll_document(
         "page:document",
         seed={},
-        client_id="client-1",
-        user={"hash": "user-1"},
         generation=document_state["generation"],
         revision=0,
-        presence_digest="presence-1",
     )
     assert changed["mode"] == "delta"
     assert changed["updates"] == [
@@ -562,11 +405,8 @@ def test_revisioned_document_poll_returns_snapshot_then_deltas(document_state):
     compacted = documents.poll_document(
         "page:document",
         seed={},
-        client_id="client-1",
-        user={"hash": "user-1"},
         generation=document_state["generation"],
         revision=1,
-        presence_digest="presence-1",
     )
     assert compacted["mode"] == "snapshot"
     assert compacted["ydoc"] == "snapshot-2"
@@ -596,11 +436,8 @@ def test_revisioned_document_poll_returns_snapshot_then_deltas(document_state):
     mixed_authors = documents.poll_document(
         "page:document",
         seed={},
-        client_id="client-1",
-        user={"hash": "user-1"},
         generation=document_state["generation"],
         revision=2,
-        presence_digest="presence-1",
     )
     assert mixed_authors["mode"] == "snapshot"
     assert "user_hash" not in mixed_authors
@@ -621,7 +458,7 @@ def test_document_generation_change_returns_all_retained_deltas(document_state, 
         )
 
     recovered = documents.poll_document(
-        "page:document", seed={}, client_id="returning-client", user={},
+        "page:document", seed={},
         generation=old_generation, revision=old_revision,
     )
 
@@ -635,7 +472,7 @@ def test_document_generation_change_returns_all_retained_deltas(document_state, 
     ]
     assert recovered["authors"] == {"author": {"hash": "author", "name": "Author"}}
     current = documents.poll_document(
-        "page:document", seed={}, client_id="returning-client", user={},
+        "page:document", seed={},
         generation=recovered["generation"], revision=recovered["revision"],
     )
     assert current["mode"] == "delta"
@@ -682,96 +519,6 @@ def test_revisioned_document_asset_refresh_keeps_live_generation(document_state)
     assert document_state["generation"] == generation
     assert document_state["fingerprint"] == "fingerprint-1"
     assert document_state["updates"] == [{"revision": 1, "update": "delta"}]
-
-
-class _PresencePipeline:
-    def __init__(self):
-        self.commands = []
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_args):
-        return False
-
-    def srem(self, key, value):
-        self.commands.append(("srem", key, value))
-
-    def hdel(self, key, value):
-        self.commands.append(("hdel", key, value))
-
-    def execute(self):
-        return [True] * len(self.commands)
-
-
-@pytest.mark.unit
-def test_revisioned_presence_close_removes_client(monkeypatch):
-    pipeline = _PresencePipeline()
-    monkeypatch.setattr(documents.cache, "pipeline", lambda: pipeline)
-
-    documents.close_presence(
-        "client-1",
-        ["page:document", "page:document", "project:document"],
-    )
-
-    assert pipeline.commands == [
-        ("srem", documents.Sync.PRESENCE.key("page:document"), "client-1"),
-        ("srem", documents.Sync.PRESENCE.key("project:document"), "client-1"),
-        ("hdel", documents.Sync.CLIENTS.value, "client-1"),
-    ]
-
-
-@pytest.mark.unit
-def test_warm_solo_document_poll_uses_single_pipeline_and_no_hmget(monkeypatch):
-    redis = _DocumentRedis()
-    state = documents._new_state(
-        {"ydoc": "snapshot-0", "fingerprint": "fingerprint-0"}
-    )
-    document_key = documents.Sync.DOCUMENTS.key("page:document")
-    redis.values[document_key] = json.dumps(state)
-    monkeypatch.setattr(documents.cache, "_redis", redis)
-    seed = Mock(side_effect=AssertionError("Warm poll must not load Storage."))
-
-    solo = documents.poll_document(
-        "page:document",
-        seed=seed,
-        client_id="client-1",
-        user={"hash": "user-1", "name": "Alice"},
-        generation=state["generation"],
-        revision=0,
-    )
-
-    assert redis.pipeline_executions == 1
-    assert redis.hmget_calls == []
-    assert solo["users"] == [{"client_id": "client-1", "hash": "user-1", "name": "Alice"}]
-    seed.assert_not_called()
-
-    # Add a second collaborator and confirm hmget fetches only other_ids.
-    presence_key = documents.Sync.PRESENCE.key("page:document")
-    redis.sets_by_key[presence_key].add(b"client-2")
-    redis.hashes[documents.Sync.CLIENTS.value]["client-2"] = json.dumps(
-        {"client_id": "client-2", "hash": "user-2", "name": "Bob"},
-        separators=(",", ":"),
-        sort_keys=True,
-    ).encode("utf-8")
-
-    collab = documents.poll_document(
-        "page:document",
-        seed=seed,
-        client_id="client-1",
-        user={"hash": "user-1", "name": "Alice"},
-        generation=state["generation"],
-        revision=0,
-        presence_digest=solo["presence_digest"],
-    )
-
-    assert redis.pipeline_executions == 2
-    assert redis.hmget_calls == [(documents.Sync.CLIENTS.value, ["client-2"])]
-    assert collab["users"] == [
-        {"client_id": "client-1", "hash": "user-1", "name": "Alice"},
-        {"client_id": "client-2", "hash": "user-2", "name": "Bob"},
-    ]
-    assert collab["presence_digest"] != solo["presence_digest"]
 
 
 @pytest.mark.unit

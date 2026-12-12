@@ -45,7 +45,6 @@ class Projects(ResourceEnumMixin, Enum):
     test_sync_document_collaboration = Project(
         definition=pd.sync_document_collaboration
     )
-    test_sync_document_presence = Project(definition=pd.sync_document_presence)
     test_sync_document_contract = Project(definition=pd.sync_document_contract)
     test_offline_document_replay = Project(definition=pd.offline_document_replay)
     test_offline_document_retry = Project(definition=pd.offline_document_retry)

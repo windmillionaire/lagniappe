@@ -110,11 +110,6 @@ sync_document_collaboration = ProjectDefinition(
     description="Project used for two-user document sync tests.",
 )
 
-sync_document_presence = ProjectDefinition(
-    name="Sync Document Presence Project",
-    description="Project used for document sync presence tests.",
-)
-
 sync_document_contract = ProjectDefinition(
     name="Sync Document Contract Project",
     description="Project used for browser-visible document sync request tests.",

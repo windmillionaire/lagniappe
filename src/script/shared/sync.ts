@@ -173,7 +173,6 @@ export class SyncManager {
 			sync_id: widget.syncId,
 			generation: protocol?.generation ?? null,
 			revision: protocol?.revision ?? 0,
-			presence_digest: protocol?.presence_digest ?? null,
 		};
 	}
 
@@ -190,7 +189,6 @@ export class SyncManager {
 		this._cursors.set(syncId, {
 			generation: source.generation ?? null,
 			revision: source.revision ?? 0,
-			presence_digest: source.presence_digest ?? null,
 		});
 	}
 
@@ -406,8 +404,7 @@ export class SyncManager {
 	}
 
 	/**
-	 * Keep document presence and its fast polling cadence scoped to the active,
-	 * visible document widget.
+	 * Poll only the active, visible document widget.
 	 *
 	 */
 	async reconcileSubscriptions() {
@@ -428,7 +425,6 @@ export class SyncManager {
 				this._subscriptions.get(syncId)?.();
 				this._subscriptions.delete(syncId);
 			}
-			await this.view.PollingCoordinator?.closeDocuments(closing);
 		}
 		for (const widget of active.values()) this._subscribe(widget);
 	}
@@ -436,7 +432,7 @@ export class SyncManager {
 	/**
 	 * Pull the latest server state for a visible collaborative document right
 	 * away—even if its periodic poll is already in flight or the browser window
-	 * is visibly unfocused (where live presence/polling was deregistered).
+	 * is visibly unfocused.
 	 */
 	async pull(syncId: string): Promise<boolean> {
 		if (!syncId || !this.view.online) return false;
@@ -465,13 +461,9 @@ export class SyncManager {
 				version: POLL_PROTOCOL_VERSION,
 				client_id: clientId,
 				subscriptions: [descriptor],
-				closed_documents: [],
 			},
 			{ replaceErrorPage: false },
 		);
-		if (this.view.hidden && !this._subscriptions.has(syncId)) {
-			void this.view.PollingCoordinator?.closeDocuments([syncId]);
-		}
 		if (!response?.ok || !Array.isArray(response.results)) return false;
 		const result = response.results.find((item) => item?.id === id);
 		if (result?.status !== "changed" || !result.payload) return false;
@@ -481,9 +473,6 @@ export class SyncManager {
 		this._rememberCursor(syncId, {
 			generation: payload.generation,
 			revision: payload.revision,
-			...(Object.hasOwn(payload, "presence_digest")
-				? { presence_digest: payload.presence_digest ?? null }
-				: {}),
 		});
 		await widget.readCache?.accept(payload);
 		return true;
@@ -501,7 +490,6 @@ export class SyncManager {
 		for (const syncId of syncIds) this._rememberCursor(syncId);
 		for (const unsubscribe of this._subscriptions.values()) unsubscribe();
 		this._subscriptions.clear();
-		await this.view.PollingCoordinator?.closeDocuments(syncIds);
 	}
 
 	async _waitForWidgetInitialized(widget: SyncWidget) {
@@ -526,7 +514,6 @@ export class SyncManager {
 				sync_id: offline.sync_id,
 				generation: offline.generation ?? null,
 				revision: offline.revision ?? 0,
-				presence_digest: null,
 			},
 			{ mode: "periodic", initial: "immediate" },
 		);
@@ -631,11 +618,6 @@ export class SyncManager {
 			for (const widget of headless.values()) {
 				widget.destroy();
 			}
-			await this.view.PollingCoordinator?.closeDocuments(
-				Array.from(headless.keys()).filter(
-					(id) => !this._subscriptions.has(id),
-				),
-			);
 		}
 	}
 

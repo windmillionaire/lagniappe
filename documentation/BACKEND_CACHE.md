@@ -1,7 +1,7 @@
 # Backend Cache
 
 Redis accelerates search, saved filters, notification state, deferred-operation
-polling, collaborative documents, rate limits, and short-lived presence. It is
+polling, collaborative documents, rate limits, and short-lived site activity. It is
 never the sole authority for entity content, permissions, notifications, or
 background jobs.
 
@@ -292,8 +292,7 @@ minutes.
 
 Documents are the high-churn Redis-owned working-state exception. One isolated
 document key stores a generation, monotonic revision, compact checkpoint,
-bounded deltas, author projections, and durable asset fingerprint. Presence
-uses separate expiring document and client keys.
+bounded deltas, author projections, and durable asset fingerprint.
 
 Redis loss starts a new generation from the durable document asset. Accepted
 checkpoints persist the asset and history through the entity mutation layer.
@@ -310,7 +309,7 @@ code separated by projection:
 - `notification_state.py` owns the notification wire codec;
 - `notifications.py` owns Redis notification transactions;
 - `operations.py` owns deferred-status hints; and
-- `documents.py` owns document working state and presence.
+- `documents.py` owns document working state and revision authors.
 
 Ingress state is durable and is not represented as Redis authority.
 

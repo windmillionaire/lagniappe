@@ -8,7 +8,7 @@ Use the focused guides for stateful consumers:
 
 | Guide | Covers |
 | --- | --- |
-| [SYNC_DOCUMENTS.md](SYNC_DOCUMENTS.md) | Collaborative Yjs state, Redis revisions, presence, checkpoints, mentions, and offline replay. |
+| [SYNC_DOCUMENTS.md](SYNC_DOCUMENTS.md) | Collaborative Yjs state, Redis revisions, checkpoints, mentions, and offline replay. |
 | [SYNC_OFFLINE.md](SYNC_OFFLINE.md) | Committed form edits, offline mutation replay, deferred form locks, and service-worker boundaries. |
 | [FRONTEND_VIEWS_RECONCILIATION.md](FRONTEND_VIEWS_RECONCILIATION.md) | How mounted forms, collections, operations, and Notifications consume invalidations. |
 
@@ -126,7 +126,6 @@ The version 1 request is exact:
       "revision": "known-fingerprint"
     }
   ],
-  "closed_documents": [],
   "notification_state": {
     "generation": "known-generation",
     "revision": 12,
@@ -135,7 +134,7 @@ The version 1 request is exact:
 }
 ```
 
-`version`, `client_id`, `subscriptions`, and `closed_documents` are required.
+`version`, `client_id`, and `subscriptions` are required.
 Descriptors require unique `id`, `type`, and `revision` fields plus the exact
 type fields:
 
@@ -146,13 +145,17 @@ type fields:
 | `form-lock` | `key` | Opaque string. |
 | `ingress` | `key` | Null or opaque string. |
 | `operation` | job `key` | Nonnegative JavaScript-safe integer. |
-| `document` | `key`, `sync_id`, nullable `generation`, nullable `presence_digest` | Nonnegative JavaScript-safe integer. |
+| `document` | `key`, `sync_id`, nullable `generation` | Nonnegative JavaScript-safe integer. |
 
 Notification state is either a cold seed with null cursors and `seed: true`,
 or a warm nonblank generation and nonnegative revision with `seed: false`.
 Omitting it means the caller does not need notification state.
 
 The browser validates descriptors before registration and request creation.
+For compatibility the server accepts and validates older v1 tabs' `closed_documents`
+and document `presence_digest` fields, then discards both. Serve the updated
+poll handler before distributing clients that omit these fields.
+
 The server repeats validation because the HTTP boundary is untrusted. Invalid
 requests receive a safe `422 invalid_poll_contract` with a field path and
 reason category; rejected values are not echoed or reported.
@@ -184,7 +187,7 @@ subscription.
 | `form-lock` | Lock state and operation identity. |
 | `operation` | Owner-safe job status/destination. |
 | `ingress` | `refresh: true`. |
-| `document` | Generation, revision, snapshot/deltas, and presence. |
+| `document` | Generation, revision, snapshot/deltas, and referenced edit authors. |
 
 ## Collection revisions
 

@@ -8,7 +8,6 @@ import { ENDPOINTS } from "../endpoints.ts";
 import { captureError } from "../errors.ts";
 import { request } from "../request.ts";
 import {
-	documentId,
 	isFieldMap,
 	MAX_CLIENT_ID_LENGTH,
 	MAX_SUBSCRIPTIONS_PER_REQUEST,
@@ -448,62 +447,6 @@ export class PollingCoordinator {
 		return this.trigger();
 	}
 
-	async closeDocuments(syncIds: string[]) {
-		if (!Array.isArray(syncIds)) {
-			this._captureContract(
-				new PollContractError("closed_documents", "type"),
-				"polling-request-contract",
-			);
-			return;
-		}
-		const closed = [];
-		const identifiers = new Set<string>();
-		for (const [index, raw] of syncIds.entries()) {
-			try {
-				const syncId = documentId(raw, `closed_documents[${index}]`);
-				if (!identifiers.has(syncId)) closed.push(syncId);
-				identifiers.add(syncId);
-			} catch (error) {
-				this._captureContract(error, "polling-request-contract");
-			}
-		}
-		if (!closed.length || !this.view.online) return;
-		const pending =
-			this._dispatchDepth > 0 ? this._transportPromise : this.activePoll;
-		if (pending) await pending;
-		let response = null;
-		for (
-			let offset = 0;
-			offset < closed.length;
-			offset += MAX_SUBSCRIPTIONS_PER_REQUEST
-		) {
-			const body = normalizedRequest({
-				version: POLL_PROTOCOL_VERSION,
-				client_id: this.clientId,
-				subscriptions: [],
-				closed_documents: closed.slice(
-					offset,
-					offset + MAX_SUBSCRIPTIONS_PER_REQUEST,
-				),
-			});
-			response = await request.post<PollResponse>(ENDPOINTS.poll, body, {
-				keepalive: true,
-				priority: "low",
-				replaceErrorPage: false,
-			});
-			if (response?.status === 422) {
-				this._captureContract(
-					new PollContractError(
-						response.path || "request",
-						response.reason || "state",
-					),
-					"polling-request-rejected",
-				);
-			}
-		}
-		return response;
-	}
-
 	_interval(
 		subscription: PollSubscription,
 		result: Pick<PollResult, "status" | "poll_after_ms">,
@@ -596,15 +539,11 @@ export class PollingCoordinator {
 		const patch: {
 			revision?: string | number;
 			generation?: string;
-			presence_digest?: string;
 		} = {};
 		if (result.revision !== undefined) patch.revision = result.revision;
 		if (subscription.descriptor.type === "document" && result.payload) {
 			const document = result.payload as DocumentPollPayload;
 			patch.generation = document.generation;
-			if (Object.hasOwn(document, "presence_digest")) {
-				patch.presence_digest = document.presence_digest;
-			}
 		}
 		subscription.descriptor = normalizedDescriptor(
 			{ ...subscription.descriptor, ...patch },
@@ -706,7 +645,6 @@ export class PollingCoordinator {
 				version: POLL_PROTOCOL_VERSION,
 				client_id: this.clientId,
 				subscriptions: due.map(({ descriptor }) => ({ ...descriptor })),
-				closed_documents: [],
 				...(notificationState ? { notification_state: notificationState } : {}),
 			});
 			seededNotification = notificationState?.seed === true;

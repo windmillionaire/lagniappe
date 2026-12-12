@@ -18,7 +18,6 @@ def poll_request(subscriptions=None, **overrides):
         "version": 1,
         "client_id": "poll-contract-test",
         "subscriptions": subscriptions or [],
-        "closed_documents": [],
     }
     request.update(overrides)
     return request
@@ -63,14 +62,12 @@ def test_poll_contract_accepts_each_descriptor_type():
             "sync_id": "one:document",
             "generation": None,
             "revision": 0,
-            "presence_digest": None,
         },
     ]
 
     parsed = parse_poll_request(
         poll_request(
             descriptors,
-            closed_documents=["closed:document"],
             notification_state={
                 "generation": "notification-generation",
                 "revision": 4,
@@ -81,7 +78,6 @@ def test_poll_contract_accepts_each_descriptor_type():
 
     assert parsed.client_id == "poll-contract-test"
     assert parsed.subscriptions == tuple(descriptors)
-    assert parsed.closed_documents == ("closed:document",)
     assert parsed.notification_state == {
         "generation": "notification-generation",
         "revision": 4,
@@ -99,13 +95,27 @@ def test_poll_contract_accepts_each_descriptor_type():
     assert cold.notification_state["seed"] is True
 
 
+def test_older_v1_document_fields_are_validated_and_discarded():
+    document = {
+        "id": "doc", "type": "document", "key": "one", "sync_id": "one:document",
+        "generation": "current", "revision": 1,
+    }
+    legacy = parse_poll_request(poll_request(
+        [{**document, "presence_digest": "old-digest"}], closed_documents=["two:document"],
+    ))
+    assert legacy == parse_poll_request(poll_request([document]))
+    assert parse_poll_request(poll_request(closed_documents=["two:document"])) == (
+        parse_poll_request(poll_request())
+    )
+
+
 @pytest.mark.parametrize(
     ("payload", "path", "reason"),
     [
         (None, "request", "type"),
         (
-            {"version": 1, "client_id": "client", "subscriptions": []},
-            "closed_documents",
+            {"version": 1, "client_id": "client"},
+            "subscriptions",
             "missing",
         ),
         (
@@ -190,7 +200,6 @@ def test_poll_contract_accepts_each_descriptor_type():
                         "sync_id": "one:document",
                         "generation": None,
                         "revision": False,
-                        "presence_digest": None,
                     }
                 ]
             ),
@@ -207,11 +216,12 @@ def test_poll_contract_accepts_each_descriptor_type():
                         "sync_id": "one:document",
                         "generation": None,
                         "revision": 0,
+                        "presence_digest": 42,
                     }
                 ]
             ),
             "subscriptions[0].presence_digest",
-            "missing",
+            "type",
         ),
         (
             poll_request(
@@ -223,7 +233,6 @@ def test_poll_contract_accepts_each_descriptor_type():
                         "sync_id": "one:document",
                         "generation": None,
                         "revision": 0,
-                        "presence_digest": None,
                         "fingerprint": "unused",
                     }
                 ]

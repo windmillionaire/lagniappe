@@ -8,7 +8,7 @@ keywords:
   - autosave
   - named versions
   - mention
-  - presence
+  - edit highlights
   - expand document
   - conflict
 related:

@@ -78,15 +78,8 @@ def test_untouched_document_does_not_save_or_touch_project(get_admin, get_user):
     editor = project.editor
     assert editor.get_text() == ""
 
-    with expect_successful_response(
-        user.page,
-        method="POST",
-        path="/l/poll",
-        request_payload_contains=(
-            f'"closed_documents":["{document_sync_id}"]'
-        ),
-    ):
-        _ = Tabs(user).tasks
+    _ = Tabs(user).tasks
+    expect(editor.editor).to_be_hidden()
 
     after = Entities.fetch_one(project.key, request=Fetch.direct()).modified
     assert after == before

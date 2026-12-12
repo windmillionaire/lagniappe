@@ -15,7 +15,7 @@ interface DocumentIdentity {
 
 export type DocumentCursor = Pick<
 	PollDescriptor<"document">,
-	"generation" | "revision" | "presence_digest"
+	"generation" | "revision"
 >;
 
 export interface SyncMention {
@@ -34,7 +34,6 @@ export interface DocumentUpdateContent {
 interface DocumentUpdate extends DocumentIdentity, DocumentUpdateContent {
 	generation?: string | null;
 	revision?: number | null;
-	presence_digest?: string | null;
 	touch_parent?: boolean;
 }
 
@@ -130,12 +129,7 @@ export interface SyncView {
 	PollingCoordinator?:
 		| (Pick<
 				PollingCoordinator,
-				| "get"
-				| "update"
-				| "subscribe"
-				| "trigger"
-				| "closeDocuments"
-				| "clientId"
+				"get" | "update" | "subscribe" | "trigger" | "clientId"
 		  > &
 				Partial<Pick<PollingCoordinator, "enqueue">>)
 		| null;

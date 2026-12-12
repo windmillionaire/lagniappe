@@ -12,8 +12,8 @@ Widget (CollaborativeDocument or IndependentDocument)
   │     └── Collaboration (Yjs -- collaborative mode only)
   ├── Toolbar
   │     ├── Tool buttons (OPTION_REGISTRY)
-  │     ├── Menu dropdowns (FORM_REGISTRY)
-  │     └── UserManager (collaborative mode only)
+  │     └── Menu dropdowns (FORM_REGISTRY)
+  ├── UserManager (collaborative mode only)
   └── Container (<div data-role="editor">)
 ```
 
@@ -287,8 +287,7 @@ or modal owners.
 1. Creates a container div with toolbar styles
 2. Loads primary tool buttons from `TOOLBAR_TOOLS` config (via `OPTION_REGISTRY`)
 3. Loads dropdown menus from `TOOLBAR_MENUS` config
-4. Creates a `UserManager` (for collaborative mode)
-5. Binds delegated submit handler, editor click/key listeners, and document capture-click dismissal for toolbar forms
+4. Binds delegated submit handler, editor click/key listeners, and document capture-click dismissal for toolbar forms
 
 `Ctrl-K` / `Cmd-K` opens the link form while focus is inside the editor, and `Ctrl-F` / `Cmd-F` (or `Ctrl-H` / `Cmd-Alt-F`) opens the lazy-loaded in-editor Find & Replace bar. Clicking or tapping outside the toolbar closes non-persistent forms (`addLink`, `addImage`, `addYouTube`, `generateText`, `pinVersion`); the toolbar checks `Core.isDragging` before closing so drag-selection does not immediately dismiss the form. Forms that stay open alongside editor interaction (`setColor`, `setFontFamily`, `setImage`, `findReplace`) opt out via `usedWithEditor = true`. Trailing toolbar utility buttons (`[data-role="toolbar-utilities"]`) expose Find & Replace, Document Outline (`options/documentOutline.ts`, auto-hidden when a document has no headings, anchored as a popover in normal mode and docked in the left gutter during wide Focus Mode), and Toggle Focus; Find & Replace and Document Outline live in the lazy `editor-dialogs` chunk.
 
@@ -327,14 +326,10 @@ On transactions (coalesced via `requestAnimationFrame`), the toolbar reads the c
 
 ## UserManager (`users.ts`)
 
-Tracks active and known collaborators in a collaborative document to assign stable colors and author labels for `FlashRemoteChanges` without rendering a toolbar presence menu.
-
-**User colors** are assigned from a predefined palette (`USER_COLORS` from
-config). Colors are stable for the mounted document session, including after a
-collaborator leaves live presence.
-
-**`setUsers(users)`** is called by `CollaborativeDocument.sync()` after
-the document poll returns a changed co-viewer list so collaborators keep stable in-memory color assignments before edits arrive.
+The collaborative document creates its own `UserManager`. The first named edit
+from each author assigns a color from `USER_COLORS`. The color stays stable
+for the mounted session. Authors are identified by hash, so two writers with
+the same display name can have different colors.
 
 **`remoteUpdate(userHash, user)`** is called by
 `CollaborativeDocument.sync()` when a remote revision arrives. Ordinary deltas

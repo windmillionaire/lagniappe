@@ -22,7 +22,6 @@ test("test_sync_manager_uses_polling_subscriptions", async (t) => {
 	const requestCalls = [];
 	const offlineWrites = [];
 	const deletedSyncIds = [];
-	const closed = [];
 	let checkpointAccepted = true;
 	let headlessFactory = async () => null;
 	let offlineRecords = [];
@@ -69,9 +68,6 @@ test("test_sync_manager_uses_polling_subscriptions", async (t) => {
 				await subscription.onResult?.(result);
 			}
 			return [result];
-		},
-		async closeDocuments(ids) {
-			closed.push(...ids);
 		},
 	};
 	const offline = {
@@ -401,14 +397,12 @@ test("test_sync_manager_uses_polling_subscriptions", async (t) => {
 	assert.deepEqual(
 		{
 			subscribed: subscriptions.has("document:entity:document"),
-			closed: closed.at(-1),
 			touchParent: deactivationTouch?.touch_parent,
 			ydoc: deactivationTouch?.ydoc,
 			pending: manager._pendingParentTouches.has("entity:document"),
 		},
 		{
 			subscribed: false,
-			closed: "entity:document",
 			touchParent: true,
 			ydoc: undefined,
 			pending: false,
@@ -428,11 +422,7 @@ test("test_sync_manager_uses_polling_subscriptions", async (t) => {
 	});
 	const descriptorBeforeDeregister = { ...subscription.descriptor };
 	await manager.deregister();
-	assert.deepEqual(
-		closed,
-		["entity:document", "entity:document"],
-		"closes presence",
-	);
+	assert.equal(subscriptions.has("document:entity:document"), false);
 	const offlineCheckpoint = offlineWrites.at(-1);
 	assert.deepEqual(
 		{
@@ -549,7 +539,6 @@ test("test_sync_manager_uses_polling_subscriptions", async (t) => {
 			touchParent: replayRequest?.touch_parent,
 			deleted: deletedSyncIds.includes("replay:document"),
 			replayDestroyed,
-			closed: closed.at(-1),
 		},
 		{
 			merged: true,
@@ -560,7 +549,6 @@ test("test_sync_manager_uses_polling_subscriptions", async (t) => {
 			touchParent: true,
 			deleted: true,
 			replayDestroyed: true,
-			closed: "replay:document",
 		},
 		"fetches, merges, checkpoints, and clears headless replay",
 	);
@@ -703,7 +691,6 @@ test("test_online_startup_replays_the_mounted_document_before_initial_hydration"
 				},
 			];
 		},
-		closeDocuments: t.mock.fn(),
 	};
 	const component = { key: "page", widgets: {}, visible: true };
 	const view = {
@@ -744,11 +731,7 @@ test("test_online_startup_replays_the_mounted_document_before_initial_hydration"
 			mounted.snapshot,
 			"an identical draft still has a checkpoint for replay",
 		);
-		assert.ok(
-			!coordinator.closeDocuments.mock.calls.some(({ arguments: [ids] }) =>
-				ids.includes(syncId),
-			),
-		);
+		assert.ok(descriptors.has(`document:${syncId}`));
 	} finally {
 		mounted.destroy();
 		manager.destroy();
@@ -1061,7 +1044,6 @@ test("test_sync_manager_skips_offline_db_open_and_reuses_empty_snapshot", async 
 					},
 				},
 			],
-			closeDocuments: async () => {},
 		},
 	};
 	const manager = new SyncManager(view).init();

@@ -46,11 +46,9 @@ class Keys(Enum):
 
 
 class Sync(Enum):
-    """Redis key templates for revisioned documents and expiring presence."""
+    """Redis key templates for revisioned documents."""
 
     DOCUMENTS = f"{CONFIG.PREFIX}SYNC:DOCUMENTS:{{}}"
-    PRESENCE = f"{CONFIG.PREFIX}SYNC:PRESENCE:{{}}"
-    CLIENTS = f"{CONFIG.PREFIX}SYNC:CLIENTS"
 
     def key(self, key: str) -> str:
         return self.value.format(key)

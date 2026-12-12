@@ -80,7 +80,7 @@ def _entity_result(descriptor, entity, *, ingress=False):
     return revision_result(descriptor, revision, payload)
 
 
-def _document_result(descriptor, entity, client_id):
+def _document_result(descriptor, entity):
     if not entity or not entity.allowed(Action.VIEW, user=authenticated_user()):
         return poll_result(descriptor, "unavailable")
     document = entity.sync_ids.get("document")
@@ -90,16 +90,12 @@ def _document_result(descriptor, entity, client_id):
     payload = cache.poll_document(
         descriptor["sync_id"],
         seed=lambda: entity.state(descriptor["sync_id"]),
-        client_id=client_id,
-        user=authenticated_user().details,
         generation=descriptor["generation"],
         revision=descriptor["revision"],
-        presence_digest=descriptor["presence_digest"],
     )
-    changed = bool(
+    changed = (
         descriptor["generation"] != payload["generation"]
         or descriptor["revision"] != payload["revision"]
-        or "users" in payload
     )
     return poll_result(
         descriptor,
@@ -127,12 +123,8 @@ def poll() -> ResponseReturnValue:
             },
             status=422,
         )
-    client_id = parsed.client_id
     descriptors = parsed.subscriptions
-    closed_documents = parsed.closed_documents
     notification_request = parsed.notification_state
-    if closed_documents:
-        cache.close_presence(client_id, closed_documents)
 
     entity_keys = [
         descriptor["key"] for descriptor in descriptors
@@ -276,7 +268,6 @@ def poll() -> ResponseReturnValue:
                 result = _document_result(
                     descriptor,
                     entities.get(descriptor["key"]),
-                    client_id,
                 )
         except Exception as error:
             exceptions.capture(

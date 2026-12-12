@@ -1,9 +1,8 @@
-"""Revisioned Redis state for collaborative documents and presence."""
+"""Revisioned Redis state for collaborative documents."""
 
-from collections.abc import Callable, Iterable, Generator, Mapping
-from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict, cast
+from collections.abc import Callable, Generator, Mapping
+from typing import Literal, NotRequired, TypedDict, cast
 
-import hashlib
 import json
 import uuid
 from contextlib import contextmanager, suppress
@@ -13,9 +12,6 @@ from redis.exceptions import LockError
 
 from .core import cache
 from .keys import Sync
-
-if TYPE_CHECKING:
-    from redis.client import Pipeline
 
 
 class _UnsetType:
@@ -40,16 +36,6 @@ class DocumentDelta(TypedDict):
 class DocumentAuthor(TypedDict):
     hash: str
     name: str
-
-
-class DocumentReader(TypedDict):
-    id: str
-    hash: NotRequired[str]
-    name: NotRequired[str]
-
-
-class PresentReader(DocumentReader):
-    client_id: str
 
 
 class DocumentState(TypedDict):
@@ -83,13 +69,9 @@ class DocumentPoll(TypedDict):
     markup: NotRequired[str | None]
     user_hash: NotRequired[str]
     authors: NotRequired[dict[str, DocumentAuthor]]
-    users: NotRequired[list[PresentReader]]
-    user: NotRequired[DocumentReader]
-    presence_digest: NotRequired[str]
 
 
 DOCUMENT_TTL_SECONDS = 300
-PRESENCE_TTL_SECONDS = 60
 CHECKPOINT_DELTA_COUNT = 64
 MAX_TRANSACTION_ATTEMPTS = 8
 
@@ -286,87 +268,15 @@ def _read_document_state(
     return state
 
 
-def _presence_payload(client_id: str, user: Mapping[str, object]) -> str:
-    return json.dumps(
-        {**dict(user or {}), "client_id": client_id},
-        separators=(",", ":"),
-        sort_keys=True,
-    )
-
-
-def _queue_presence_commands(
-    pipe: Pipeline, sync_id: str, client_id: str, self_payload: str
-) -> None:
-    presence_key = Sync.PRESENCE.key(sync_id)
-    pipe.sadd(presence_key, client_id)
-    pipe.expire(presence_key, DOCUMENT_TTL_SECONDS)
-    pipe.hset(Sync.CLIENTS.value, client_id, self_payload)
-    pipe.hexpire(Sync.CLIENTS.value, PRESENCE_TTL_SECONDS, client_id)
-    pipe.smembers(presence_key)
-
-
-def _finalize_presence(
-    client_id: str,
-    self_payload: str,
-    raw_members: Iterable[bytes | str],
-) -> tuple[list[PresentReader], str]:
-    client_ids = sorted(
-        value.decode("utf-8") if isinstance(value, bytes) else str(value)
-        for value in raw_members
-    )
-    other_ids = [member for member in client_ids if member != client_id]
-    raw_others = cache.hmget(Sync.CLIENTS.value, other_ids) if other_ids else []
-    users = [json.loads(value) for value in raw_others if value]
-    if client_id in client_ids:
-        users.append(json.loads(self_payload))
-    users.sort(key=lambda value: value.get("client_id", ""))
-    digest = hashlib.sha256(
-        json.dumps(users, separators=(",", ":"), sort_keys=True).encode("utf-8")
-    ).hexdigest()
-    return users, digest
-
-
-def _poll_state_and_presence(
-    sync_id: str,
-    seed: DocumentSeed | Callable[[], DocumentSeed],
-    client_id: str,
-    user: Mapping[str, object],
-) -> tuple[DocumentState, list[PresentReader], str]:
-    document_key = Sync.DOCUMENTS.key(sync_id)
-    self_payload = _presence_payload(client_id, user)
-    with cache.pipeline() as pipe:
-        pipe.getex(document_key, ex=DOCUMENT_TTL_SECONDS)
-        _queue_presence_commands(pipe, sync_id, client_id, self_payload)
-        results = pipe.execute()
-
-    state = cast(DocumentState | None, _decode(results[0]))
-    if state is None:
-        # Load durable assets outside WATCH, once even if initialization retries.
-        # _mutate rechecks Redis so a concurrent generation wins over this seed.
-        resolved_seed = seed if isinstance(seed, Mapping) else seed()
-        state, _result = _mutate(sync_id, resolved_seed, lambda current: None)
-
-    users, digest = _finalize_presence(client_id, self_payload, results[-1])
-    return state, users, digest
-
-
 def poll_document(
     sync_id: str,
     *,
     seed: DocumentSeed | Callable[[], DocumentSeed],
-    client_id: str,
-    user: Mapping[str, object],
     generation: str | None = None,
     revision: int | None = None,
-    presence_digest: str | None = None,
 ) -> DocumentPoll:
     """Return changes after ``revision``; ``seed`` may be a lazy fallback factory."""
-    state, users, current_presence_digest = _poll_state_and_presence(
-        sync_id,
-        seed,
-        client_id,
-        user,
-    )
+    state = _read_document_state(sync_id, seed)
     known_revision = int(revision or 0)
     generation_matches = generation == state["generation"]
     requires_snapshot = (
@@ -407,14 +317,6 @@ def poll_document(
     }
     if projected_authors:
         payload["authors"] = projected_authors
-    if presence_digest != current_presence_digest:
-        payload.update(
-            {
-                "users": users,
-                "user": cast(DocumentReader, dict(user or {})),
-                "presence_digest": current_presence_digest,
-            }
-        )
     return payload
 
 
@@ -513,17 +415,6 @@ def update_document_asset(sync_id: str, *, seed: DocumentSeed) -> DocumentState:
 
     state, _result = _mutate(sync_id, seed, transform)
     return state
-
-
-def close_presence(client_id: str, sync_ids: Iterable[str] | None) -> None:
-    """Remove a browser client from the supplied collaborative documents."""
-    if not client_id:
-        return
-    with cache.pipeline() as pipe:
-        for sync_id in dict.fromkeys(sync_ids or ()):
-            pipe.srem(Sync.PRESENCE.key(sync_id), client_id)
-        pipe.hdel(Sync.CLIENTS.value, client_id)
-        pipe.execute()
 
 
 def clear_document(sync_id: str) -> None:

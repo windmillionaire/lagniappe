@@ -7,7 +7,6 @@ run directly against Flask ``test_client()`` without Chromium or live cloud I/O.
 
 from __future__ import annotations
 
-import builtins
 from datetime import datetime, UTC
 import importlib
 import json
@@ -127,8 +126,6 @@ class _InMemoryDocumentRedis:
 
     def __init__(self) -> None:
         self.strings: dict[str, str] = {}
-        self.sets: dict[str, set[str]] = {}
-        self.hashes: dict[str, dict[str, str]] = {}
 
     def get(self, key: str) -> str | None:
         return self.strings.get(key)
@@ -140,67 +137,8 @@ class _InMemoryDocumentRedis:
         self.strings[key] = value
         return True
 
-    def delete(self, *keys: str) -> int:
-        removed = 0
-        for key in keys:
-            found = False
-            if key in self.strings:
-                self.strings.pop(key, None)
-                found = True
-            if key in self.sets:
-                self.sets.pop(key, None)
-                found = True
-            if key in self.hashes:
-                self.hashes.pop(key, None)
-                found = True
-            if found:
-                removed += 1
-        return removed
-
-    def sadd(self, key: str, *members: str) -> int:
-        bucket = self.sets.setdefault(key, set())
-        before = len(bucket)
-        bucket.update(members)
-        return len(bucket) - before
-
-    def srem(self, key: str, *members: str) -> int:
-        bucket = self.sets.get(key)
-        if not bucket:
-            return 0
-        before = len(bucket)
-        bucket.difference_update(members)
-        return before - len(bucket)
-
-    def smembers(self, key: str) -> builtins.set[str]:
-        return set(self.sets.get(key, set()))
-
-    def expire(self, key: str, seconds: int) -> bool:
-        return key in self.strings or key in self.sets or key in self.hashes
-
-    def hset(self, key: str, field: str, value: str) -> int:
-        bucket = self.hashes.setdefault(key, {})
-        existed = field in bucket
-        bucket[field] = value
-        return 0 if existed else 1
-
-    def hexpire(self, key: str, seconds: int, *fields: str) -> list[int]:
-        bucket = self.hashes.get(key, {})
-        return [1 if field in bucket else -2 for field in fields]
-
-    def hdel(self, key: str, *fields: str) -> int:
-        bucket = self.hashes.get(key)
-        if not bucket:
-            return 0
-        removed = 0
-        for field in fields:
-            if field in bucket:
-                bucket.pop(field, None)
-                removed += 1
-        return removed
-
-    def hmget(self, key: str, fields: list[str]) -> list[str | None]:
-        bucket = self.hashes.get(key, {})
-        return [bucket.get(field) for field in fields]
+    def delete(self, key: str) -> None:
+        self.strings.pop(key, None)
 
     def pipeline(self) -> _InMemoryDocumentPipeline:
         return _InMemoryDocumentPipeline(self)
@@ -231,40 +169,8 @@ class _InMemoryDocumentPipeline:
         self._commands.append(("get", (key,), {}))
         return None
 
-    def getex(self, key: str, ex: int | None = None) -> _InMemoryDocumentPipeline:
-        self._commands.append(("getex", (key,), {"ex": ex}))
-        return self
-
     def set(self, key: str, value: str, ex: int | None = None) -> _InMemoryDocumentPipeline:
         self._commands.append(("set", (key, value), {"ex": ex}))
-        return self
-
-    def sadd(self, key: str, *members: str) -> _InMemoryDocumentPipeline:
-        self._commands.append(("sadd", (key, *members), {}))
-        return self
-
-    def srem(self, key: str, *members: str) -> _InMemoryDocumentPipeline:
-        self._commands.append(("srem", (key, *members), {}))
-        return self
-
-    def smembers(self, key: str) -> _InMemoryDocumentPipeline:
-        self._commands.append(("smembers", (key,), {}))
-        return self
-
-    def expire(self, key: str, seconds: int) -> _InMemoryDocumentPipeline:
-        self._commands.append(("expire", (key, seconds), {}))
-        return self
-
-    def hset(self, key: str, field: str, value: str) -> _InMemoryDocumentPipeline:
-        self._commands.append(("hset", (key, field, value), {}))
-        return self
-
-    def hexpire(self, key: str, seconds: int, *fields: str) -> _InMemoryDocumentPipeline:
-        self._commands.append(("hexpire", (key, seconds, *fields), {}))
-        return self
-
-    def hdel(self, key: str, *fields: str) -> _InMemoryDocumentPipeline:
-        self._commands.append(("hdel", (key, *fields), {}))
         return self
 
     def execute(self) -> list[object]:
@@ -1159,7 +1065,6 @@ def _poll(client, token: str, subscriptions: list[dict[str, object]]):
             "version": 1,
             "client_id": "poll-contract-test",
             "subscriptions": subscriptions,
-            "closed_documents": [],
         },
         headers={"X-CSRFToken": token, "X-Lagniappe-Request": "true"},
     )
@@ -1331,7 +1236,6 @@ def test_poll_endpoint_batches_entity_channel_permissions_and_validation_errors(
                 "sync_id": target_page.sync_ids["document"]["id"],
                 "generation": None,
                 "revision": "not-an-integer",
-                "presence_digest": None,
             }
         ],
     )
@@ -1437,7 +1341,6 @@ def test_poll_preserves_validation_anonymous_redirect_missing_entity_and_stale_s
     payload = {
         "version": 1,
         "client_id": "poll-batching-check",
-        "closed_documents": [],
         "subscriptions": [
             {
                 "id": "page",
@@ -1587,17 +1490,11 @@ def test_document_poll_loads_storage_only_on_cache_miss(
 ):
     """Cold document polls seed once from Storage; warm polls stay in cache until evicted."""
     store = _InMemoryDocumentRedis()
-    cache_shim = SimpleNamespace(
-        redis=store,
-        pipeline=store.pipeline,
-        hmget=store.hmget,
-    )
-    monkeypatch.setattr(documents, "cache", cache_shim)
+    monkeypatch.setattr(documents, "cache", SimpleNamespace(redis=store))
 
     identity = f"test-poll-{uuid4().hex}"
     sync_id = f"{identity}:document"
-    client_id = f"{identity}:client"
-    viewer = SimpleNamespace(details={"hash": identity, "name": "Poll viewer"})
+    viewer = object()
     monkeypatch.setattr(poll_routes, "authenticated_user", lambda: viewer)
 
     stored_assets: dict[str, dict[str, str]] = {
@@ -1623,58 +1520,48 @@ def test_document_poll_loads_storage_only_on_cache_miss(
         "sync_id": sync_id,
         "generation": None,
         "revision": 0,
-        "presence_digest": None,
     }
     document_key = documents.Sync.DOCUMENTS.key(sync_id)
-    presence_key = documents.Sync.PRESENCE.key(sync_id)
-    try:
-        cold = poll_routes._document_result(descriptor, fresh_entity(), client_id)
-        assert cold["status"] == "changed"
-        snapshot = cold["payload"]
-        assert snapshot["mode"] == "snapshot"
-        assert snapshot["ydoc"] == (None if legacy_html else "saved-ydoc")
-        assert snapshot["markup"] == (
-            "<p>Saved legacy document</p>" if legacy_html else None
-        )
-        get_text.assert_called_once_with(
-            "saved.html" if legacy_html else "saved.ydoc",
-            "private",
-        )
+    cold = poll_routes._document_result(descriptor, fresh_entity())
+    assert cold["status"] == "changed"
+    snapshot = cold["payload"]
+    assert {"users", "user", "presence_digest"}.isdisjoint(snapshot)
+    assert snapshot["mode"] == "snapshot"
+    assert snapshot["ydoc"] == (None if legacy_html else "saved-ydoc")
+    assert snapshot["markup"] == (
+        "<p>Saved legacy document</p>" if legacy_html else None
+    )
+    get_text.assert_called_once_with(
+        "saved.html" if legacy_html else "saved.ydoc",
+        "private",
+    )
 
-        descriptor.update(
-            {
-                key: snapshot[key]
-                for key in ("generation", "revision", "presence_digest")
-            }
-        )
-        get_text.reset_mock()
-        for _ in range(3):
-            entity = fresh_entity()
-            warm = poll_routes._document_result(descriptor, entity, client_id)
-            assert warm == {
-                "id": descriptor["id"],
-                "type": "document",
-                "status": "unchanged",
-                "revision": 0,
-                "poll_after_ms": 2_000,
-            }
-            entity.allowed.assert_called_once_with(Action.VIEW, user=viewer)
-        get_text.assert_not_called()
+    descriptor.update(generation=snapshot["generation"], revision=snapshot["revision"])
+    get_text.reset_mock()
+    for _ in range(3):
+        entity = fresh_entity()
+        warm = poll_routes._document_result(descriptor, entity)
+        assert warm == {
+            "id": descriptor["id"],
+            "type": "document",
+            "status": "unchanged",
+            "revision": 0,
+            "poll_after_ms": 2_000,
+        }
+        entity.allowed.assert_called_once_with(Action.VIEW, user=viewer)
+    get_text.assert_not_called()
 
-        store.delete(document_key)
-        recovered = poll_routes._document_result(descriptor, fresh_entity(), client_id)
-        assert recovered["status"] == "changed"
-        assert recovered["payload"]["generation"] != snapshot["generation"]
-        assert recovered["payload"]["mode"] == "snapshot"
-        assert recovered["payload"]["ydoc"] == snapshot["ydoc"]
-        assert recovered["payload"]["markup"] == snapshot["markup"]
-        get_text.assert_called_once_with(
-            "saved.html" if legacy_html else "saved.ydoc",
-            "private",
-        )
-    finally:
-        documents.close_presence(client_id, [sync_id])
-        store.delete(document_key, presence_key)
+    store.delete(document_key)
+    recovered = poll_routes._document_result(descriptor, fresh_entity())
+    assert recovered["status"] == "changed"
+    assert recovered["payload"]["generation"] != snapshot["generation"]
+    assert recovered["payload"]["mode"] == "snapshot"
+    assert recovered["payload"]["ydoc"] == snapshot["ydoc"]
+    assert recovered["payload"]["markup"] == snapshot["markup"]
+    get_text.assert_called_once_with(
+        "saved.html" if legacy_html else "saved.ydoc",
+        "private",
+    )
 
 
 @pytest.mark.parametrize(
@@ -1714,13 +1601,11 @@ def test_document_poll_rejects_unavailable_documents_before_loading_state(
         "sync_id": "page:document",
         "generation": None,
         "revision": 0,
-        "presence_digest": None,
     }
 
     result = poll_routes._document_result(
         descriptor,
         None if unavailable == "missing" else entity,
-        "client",
     )
 
     assert result == {
