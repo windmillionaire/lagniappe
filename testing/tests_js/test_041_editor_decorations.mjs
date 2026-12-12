@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { getSchema } from "@tiptap/core";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { StarterKit } from "@tiptap/starter-kit";
+import * as Y from "yjs";
 import { SelectionHighlight } from "../../src/script/elements/editor/extensions/highlight.ts";
 import {
 	FLASH_FADE_DURATION_MS,
@@ -12,6 +13,97 @@ import {
 	setTrackedRangeInTransaction,
 	TrackedRanges,
 } from "../../src/script/elements/editor/extensions/trackedRanges.ts";
+import { createBrowser } from "../utility/js/environment.mjs";
+
+test("test_same_paragraph_yjs_updates_keep_each_surviving_author_highlight", async (t) => {
+	createBrowser(t, { html: '<div lp-sync="page:document"></div>' });
+	const { CollaborativeDocument } = await import(
+		"../../src/script/elements/editor/collaborative.ts"
+	);
+	const { waitForAttribute } = await import(
+		"../../src/script/shared/utilities.ts"
+	);
+	const target = document.querySelector("[lp-sync]");
+	const reader = new CollaborativeDocument({
+		target,
+		key: "page",
+		kind: "page",
+		readonly: true,
+		headless: true,
+	});
+	const writer = new Y.Doc();
+	try {
+		reader.init();
+		await waitForAttribute(reader.container, "initialized");
+
+		const paragraph = new Y.XmlElement("paragraph");
+		writer.getXmlFragment("default").push([paragraph]);
+		const text = new Y.XmlText("Start");
+		paragraph.push([text]);
+		const encode = (vector) =>
+			Buffer.from(Y.encodeStateAsUpdate(writer, vector)).toString("base64");
+		reader.remote = { mode: "snapshot", ydoc: encode(), updates: [] };
+		await reader.sync();
+		const edit = (user_hash, change) => {
+			const before = Y.encodeStateVector(writer);
+			change();
+			return { user_hash, update: encode(before) };
+		};
+		const apply = async (...updates) => {
+			reader.remote = {
+				mode: "delta",
+				updates,
+				authors: {
+					a: { hash: "a", name: "Ada" },
+					b: { hash: "b", name: "Bea" },
+				},
+			};
+			await reader.sync();
+		};
+		const highlights = () =>
+			[...target.querySelectorAll(".remote-change-flash")].map((node) => [
+				node.textContent,
+				node.dataset.editorAuthor,
+				node.title,
+			]);
+		await apply(
+			edit("a", () => text.insert(text.length, " red")),
+			edit("b", () => text.insert(text.length, " blue")),
+		);
+		assert.equal(reader.editor.getText(), "Start red blue");
+		assert.deepEqual(highlights(), [
+			[" red", "Ada", "Edited by Ada"],
+			[" blue", "Bea", "Edited by Bea"],
+		]);
+
+		await apply(edit("b", () => text.insert(7, "X")));
+		assert.deepEqual(highlights(), [
+			[" r", "Ada", "Edited by Ada"],
+			["X", "Bea", "Edited by Bea"],
+			["ed", undefined, "Edited by Ada"],
+			[" blue", "Bea", "Edited by Bea"],
+		]);
+		await apply(edit("b", () => text.delete(5, 3)));
+		assert.deepEqual(highlights(), [
+			["ed", "Ada", "Edited by Ada"],
+			[" blue", "Bea", "Edited by Bea"],
+		]);
+		await apply(
+			edit("a", () => {
+				text.delete(7, 5);
+				text.insert(7, " gold");
+			}),
+		);
+		// Both versions have a space before the word. Only the word changed.
+		assert.deepEqual(highlights(), [
+			["ed", "Ada", "Edited by Ada"],
+			["gold", "Ada", "Edited by Ada"],
+		]);
+	} finally {
+		writer.destroy();
+		reader.destroy();
+	}
+});
 
 test("test_selection_highlight_decorations_and_range_mapping", () => {
 	const schema = getSchema([StarterKit]);

@@ -345,4 +345,10 @@ each temporary highlight displays an absolutely positioned author badge and
 also exposes `Edited by {name}` as a native-tooltip fallback; neither changes
 editor layout.
 
+Yjs can replace a whole paragraph for a small edit. For each remote step,
+`FlashRemoteChanges` compares the before and after content in ProseMirror
+positions. Existing highlights keep their unchanged portions and original
+timers. If a new edit splits a highlight, only its first surviving fragment
+shows the author's badge.
+
 **`getUserColor(hash)`** returns the color assigned to a user, used by `FlashRemoteChanges` to color remote edit highlights.
