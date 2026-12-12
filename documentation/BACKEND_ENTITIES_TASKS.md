@@ -172,6 +172,12 @@ Task move and combine are dedicated services and routes, separate from ordinary
 Task settings. That separation permits the actions on completed Tasks while
 their settings and submission remain readonly.
 
+History follows the Task across moves. A snapshot's `page` records where the
+completion occurred and can refer to a Page that has since been deleted.
+Deleting a Page selects its current Tasks and loads history by Task ancestor.
+This preserves earlier snapshots when the former Page is deleted and removes
+all snapshots when the Task itself is deleted.
+
 Combine accepts Tasks from the same Page. Selected Tasks must have the same
 model-task key; Tasks without a model can combine only with other unmodeled
 Tasks. The caller needs delete permission for every selected Task.

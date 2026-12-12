@@ -503,14 +503,12 @@ def page_tasks(page: _Keyed) -> list[Entity]:
 
 
 def page_tasks_with_history(page: _Keyed) -> list[Entity]:
-    """Fetch Task and TaskHistory rows whose owning ``page`` is this Page."""
+    """Fetch tasks currently owned by the page and their complete history."""
     f = Filter().eq("type", "task").eq("page", page.key)
     tasks = Query(KINDS.instances).filter(f).fetch_all()
-
-    h = Filter().eq("type", "task_history").eq("page", page.key)
-    history = Query(KINDS.history).filter(h).fetch_all()
-
-    return tasks + history
+    # A snapshot records the page at completion. Its task ancestor owns it
+    # even after the task moves to another page.
+    return tasks + [row for task in tasks for row in task_history(task)]
 
 
 def user_task_count(page: _Keyed) -> int:

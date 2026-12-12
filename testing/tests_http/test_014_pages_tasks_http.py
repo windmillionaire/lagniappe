@@ -30,7 +30,7 @@ from google.cloud.datastore import query as datastore_query
 import pytest
 
 from lagniappe import CONFIG
-from lagniappe.core.definitions import Action, Fetch
+from lagniappe.core.definitions import Action, Fetch, FetchReason
 from lagniappe.core.entities import Entities
 from lagniappe.core.mutations import executor as mutation_executor
 from lagniappe.core.properties.user_groups import get_view_hashes
@@ -746,6 +746,59 @@ def test_home_completion_retry_preserves_the_next_occurrence(offline_env, monkey
     # Even after the receipt is replaced, the old fingerprint fences a late retry.
     assert client.put(path, data=data, headers=headers).status_code == 409
     assert len(database_get.task_history(task)) == 2
+
+
+@pytest.mark.parametrize("delete_target", ["destination", "task"])
+def test_moved_task_history_follows_task_through_page_deletion(offline_env, delete_target):
+    """The original page on a snapshot is historical, even after that page is deleted."""
+    owner, source, task, _ = _task_list_fixture(offline_env, email="moved-history@example.test")
+    destination = Entities.PAGE.create(
+        {"name": "Destination", "model": source.model, "categories": []}
+    )
+    destination.save()
+    before_move = task.create_history_entry(completed_on=datetime.now(UTC))
+    task.save()
+    snapshot = offline_env.ds.get(before_move.key)
+    assert snapshot is not None and snapshot["page"] == source.key
+
+    stayed = Entities.TASK.create({"page": source, "name": "Stays on source"})
+    stayed_history = stayed.create_history_entry(completed_on=datetime.now(UTC))
+    stayed.save()
+    assert offline_env.ds.get(stayed_history.key) is not None
+
+    client = offline_env.client_for(owner)
+    headers = offline_env.csrf_headers(client)
+    move = client.put(
+        f"/tasks/{task.urlsafe_key}/move", data={"page": destination.urlsafe_key}, headers=headers
+    )
+    assert move.status_code == 200, move.get_data(as_text=True)
+    moved = Entities.fetch_one(
+        task.key, request=Fetch.nested(because=FetchReason.TASK_SAVE_REQUIREMENTS)
+    )
+    assert isinstance(moved, Entities.TASK) and moved.db["page"] == destination.key
+    after_move = moved.create_history_entry(completed_on=datetime.now(UTC))
+    moved.save()
+
+    deleted = client.delete(f"/pages/{source.urlsafe_key}/delete", headers=headers)
+    assert deleted.status_code == 200, deleted.get_data(as_text=True)
+    for key in (source.key, stayed.key, stayed_history.key):
+        assert offline_env.ds.get(key) is None
+    assert offline_env.ds.get(before_move.key) == snapshot
+    assert {row.key for row in database_get.task_history(moved)} == {before_move.key, after_move.key}
+    history = client.get(f"/tasks/{task.urlsafe_key}/history")
+    assert history.status_code == 200, history.get_data(as_text=True)
+    assert "2 completions" in history.get_data(as_text=True)
+
+    path = (
+        f"/pages/{destination.urlsafe_key}/delete"
+        if delete_target == "destination"
+        else f"/tasks/{task.urlsafe_key}/delete"
+    )
+    deleted = client.delete(path, headers=headers)
+    assert deleted.status_code == 200, deleted.get_data(as_text=True)
+    assert (offline_env.ds.get(destination.key) is None) == (delete_target == "destination")
+    for key in (task.key, before_move.key, after_move.key):
+        assert offline_env.ds.get(key) is None
 
 
 def test_task_update_rejects_get_requests(offline_env):

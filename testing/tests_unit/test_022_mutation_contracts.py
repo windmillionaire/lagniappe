@@ -1027,11 +1027,7 @@ def test_delete_collector_page_tasks_touches_surviving_owners_and_deletes_moved_
     )
     monkeypatch.setattr(
         "lagniappe.core.mutations.delete.database_get.page_tasks_with_history",
-        lambda _page: [RawRow(task)],
-    )
-    monkeypatch.setattr(
-        "lagniappe.core.mutations.delete.database_get.task_history",
-        lambda target: [RawRow(moved_history)] if target.key == task.key else [],
+        lambda _page: [RawRow(task), RawRow(moved_history)],
     )
     monkeypatch.setattr(
         Entities,
