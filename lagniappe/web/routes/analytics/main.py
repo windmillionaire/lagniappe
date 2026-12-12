@@ -97,6 +97,7 @@ _COUNTRY_NAMES = {
     "US": "United States",
     "ZA": "South Africa",
 }
+VIEW_ACTIONS = ("view", "public_view")
 ACTION_LABELS = {
     "view": "View",
     "public_view": "Public View",
@@ -387,6 +388,11 @@ def _country_label(code: str) -> str:
     return _COUNTRY_NAMES.get(code, code)
 
 
+def _event_action(event: Mapping[str, object]) -> str:
+    """Use the same default for incoming events and legacy rows without an action."""
+    return _bounded_str(event.get("action"), 32) or "view"
+
+
 def _event_datetime(event: Mapping[str, object]) -> datetime | None:
     raw = event.get("created")
     if isinstance(raw, datetime):
@@ -397,7 +403,12 @@ def _event_datetime(event: Mapping[str, object]) -> datetime | None:
 def _build_timeline(
     events, period: str, now: datetime
 ) -> tuple[list[dict[str, object]], int]:
-    events = [event for event in events if event.get("action") in {"view", "public_view"}]
+    views = []
+    for event in events:
+        action = _event_action(event)
+        if action in VIEW_ACTIONS and (created := _event_datetime(event)) is not None:
+            views.append((created, action))
+
     buckets: list[tuple[str, str, str]] = []
     counts: Counter[str] = Counter()
     public_counts: Counter[str] = Counter()
@@ -408,13 +419,10 @@ def _build_timeline(
             key = f"{day_prefix} {hour:02d}"
             axis = f"{hour:02d}h" if hour % 6 == 0 or hour == 23 else ""
             buckets.append((key, axis, f"{hour:02d}:00 UTC"))
-        for event in events:
-            created = _event_datetime(event)
-            if created is None:
-                continue
+        for created, action in views:
             key = created.strftime("%Y-%m-%d %H")
             counts[key] += 1
-            if event.get("action") == "public_view":
+            if action == "public_view":
                 public_counts[key] += 1
     elif period in {"7d", "30d"}:
         days = _PERIOD_DAYS[period]
@@ -425,20 +433,13 @@ def _build_timeline(
             show_axis = days == 7 or offset in {0, 9, 19, days - 1}
             axis = day.strftime("%b %d") if show_axis else ""
             buckets.append((key, axis, day.strftime("%b %d, %Y")))
-        for event in events:
-            created = _event_datetime(event)
-            if created is None:
-                continue
+        for created, action in views:
             key = created.date().isoformat()
             counts[key] += 1
-            if event.get("action") == "public_view":
+            if action == "public_view":
                 public_counts[key] += 1
     else:
-        dated = [
-            (created.date(), event)
-            for event in events
-            if (created := _event_datetime(event)) is not None
-        ]
+        dated = [(created.date(), action) for created, action in views]
         if not dated:
             return [], 0
         min_day = min(day for day, _ in dated)
@@ -450,10 +451,10 @@ def _build_timeline(
                 key = day.isoformat()
                 show_axis = span_days <= 10 or offset in {0, span_days // 2, span_days - 1}
                 buckets.append((key, day.strftime("%b %d") if show_axis else "", day.strftime("%b %d, %Y")))
-            for day, event in dated:
+            for day, action in dated:
                 key = day.isoformat()
                 counts[key] += 1
-                if event.get("action") == "public_view":
+                if action == "public_view":
                     public_counts[key] += 1
         else:
             step = math.ceil(span_days / 24)
@@ -472,11 +473,11 @@ def _build_timeline(
                     else start_b.strftime("%b %d, %Y")
                 )
                 buckets.append((key, axis, title))
-            for day, event in dated:
+            for day, action in dated:
                 bucket_index = min((day - min_day).days // step, len(bucket_starts) - 1)
                 key = bucket_starts[bucket_index].isoformat()
                 counts[key] += 1
-                if event.get("action") == "public_view":
+                if action == "public_view":
                     public_counts[key] += 1
 
     peak = max((counts[key] for key, _, _ in buckets), default=0)
@@ -524,7 +525,7 @@ def _route_icon(prefix):
 
 
 def _activity_key(event):
-    action = event.get("action") or "view"
+    action = _event_action(event)
     identity = (
         event.get("entity_key")
         or event.get("entity_hash")
@@ -548,7 +549,7 @@ def _activity_details(events, limit=DETAIL_LIMIT):
     for event in events:
         key = _activity_key(event)
         if key not in grouped:
-            action = event.get("action") or "view"
+            action, _ = key
             grouped[key] = {
                 "action": action,
                 "action_label": _action_label(action),
@@ -614,7 +615,7 @@ def _save_event(data):
 
     record: dict[str, object] = {
         "created": created,
-        "action": _bounded_str(data.get("action"), 32) or "view",
+        "action": _event_action(data),
         "route_prefix": _bounded_str(data.get("route_prefix"), 64)
         or _route_prefix(path),
         "path": path,
@@ -787,7 +788,7 @@ def _dashboard(
     limited = resolved_total > len(events) or (
         exact_total is None and len(events) >= QUERY_LIMIT
     )
-    action_counts = Counter(event.get("action") or "view" for event in events)
+    action_counts: Counter[str] = Counter()
     known_users = {
         event.get("user_hash") or event.get("user_email")
         for event in events
@@ -814,12 +815,13 @@ def _dashboard(
     view_event_count = 0
 
     for event in events:
-        action = event.get("action") or "view"
+        action = _event_action(event)
+        action_counts[action] += 1
         created = None if limited else _event_datetime(event)
         if period == "all" and created is not None:
             first_day = min(first_day, created.date())
 
-        if action != "login":
+        if action in VIEW_ACTIONS:
             view_event_count += 1
             path = event.get("path") or "/"
             label = event.get("page_title") or path or "Untitled"
@@ -830,7 +832,7 @@ def _dashboard(
                 or event.get("user_hash")
                 or event.get("user_email")
             )
-            if visitor_id and created is not None and action in {"view", "public_view"}:
+            if visitor_id and created is not None:
                 # Older records can have a stable user identifier instead of a daily hash.
                 visitor_day = (created.date(), str(visitor_id))
                 visitor_days.add(visitor_day)
@@ -1170,9 +1172,9 @@ def track() -> ResponseReturnValue:
         abort(404)
 
     data = request.get_json(silent=True) or {}
-    action = data.get("action") or "view"
+    action = _event_action(data)
     user = load_session_user_root()
-    if action in ("view", "public_view") and getattr(
+    if action in VIEW_ACTIONS and getattr(
         user, "is_admin", getattr(user, "is_owner", False)
     ):
         return responses.ok()

@@ -647,6 +647,51 @@ def test_analytics_timeline_uses_query_calendar_days_and_only_views(period, days
     assert sum(row["count"] for row in timeline) == 2
 
 
+def test_analytics_non_view_actions_only_contribute_to_activity():
+    now = datetime(2026, 12, 11, 12, tzinfo=UTC)
+    events = [
+        {
+            "action": action,
+            "created": now,
+            "route_prefix": "pages",
+            "path": "/pages/edited",
+            "visitor_hash": "editor",
+            "referrer": "https://external.example/",
+            "read_seconds": 92,
+            "scroll_depth": 80,
+            "ttfb_ms": 200,
+            "lcp_ms": 500,
+            "toc_clicks": 2,
+            "outbound_clicks": 1,
+        }
+        for action in ("create", "update", "delete")
+    ]
+    dashboard = analytics_routes._dashboard(events, period="today", now=now)
+    assert dashboard["total"] == 3
+    assert [(g["prefix"], g["count"]) for g in dashboard["groups"]] == [("pages", 3)]
+    assert dashboard["page_views"] == dashboard["public_views"] == 0
+    assert dashboard["timeline_max"] == 0
+    assert dashboard["avg_daily_visitors"] == 0
+    assert dashboard["top_pages"] == []
+    assert dashboard["top_referrers"] == []
+    assert dashboard["engagement"]["samples"] == 0
+    assert dashboard["engagement"]["toc_clicks"] == 0
+    assert dashboard["engagement"]["outbound_clicks"] == 0
+    assert dashboard["performance"]["samples"] == 0
+
+
+def test_analytics_legacy_views_match_summary_timeline_and_rankings():
+    now = datetime(2026, 12, 11, 12, tzinfo=UTC)
+    page = {"created": now, "path": "/pages/example"}
+    events = [page, {**page, "action": ""}, {**page, "action": "public_view"}]
+    dashboard = analytics_routes._dashboard(events, period="today", now=now)
+    assert dashboard["page_views"] == 2
+    assert dashboard["public_views"] == 1
+    assert dashboard["timeline"][12]["count"] == 3
+    assert dashboard["timeline"][12]["public_count"] == 1
+    assert dashboard["top_pages"][0]["count"] == 3
+
+
 @pytest.mark.parametrize("period,days", [("today", 1), ("7d", 7), ("30d", 30)])
 def test_analytics_daily_hashes_count_once_per_day_and_page(period, days):
     now = datetime(2026, 12, 11, 12, tzinfo=UTC)
