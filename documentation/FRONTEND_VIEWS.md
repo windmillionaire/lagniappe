@@ -106,6 +106,10 @@ fetches 100-row chunks; `Load all` drains the remaining chunks) instead of
 auto-draining every row on page open. `TableSorting` controls appear
 immediately; activating a column sort or restoring saved sort state while more
 rows remain drains the remaining chunks on demand before sorting all rows.
+Each column indexes all loaded data rows, including those hidden by another
+filter. Active filters and ordering operate on the remaining visible rows.
+Before replacing a column's index, restore the rows it hid so the current
+filters can evaluate them again.
 `FilterBar` Clear snapshots preserve the loaded rows and pending continuation
 cursor for zero-round-trip restores, while collection refresh falls back to the
 first batch when a table is still partially loaded. Task, Form, and User

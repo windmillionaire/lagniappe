@@ -20,6 +20,12 @@ interface SavedSortState {
 	sorts?: Record<string, SortState | null>;
 }
 
+// Restore only rows hidden by this sort before discarding its cache. A row
+// can survive a refresh in place or return from a detached table snapshot.
+function restoreHiddenRows(sort: Sort) {
+	for (const row of sort.hiddenRows ?? []) row.dataset.visible = "true";
+}
+
 interface TableSortingAttributes {
 	view: {
 		elt: HTMLElement;
@@ -78,12 +84,18 @@ export class TableSorting extends Widget<
 		return this.component.elt.querySelector("tbody");
 	}
 
+	// Lazy column indexes must include rows temporarily hidden by other filters.
+	get loadedRows() {
+		return (
+			this.body?.querySelectorAll<Row>(
+				':scope > tr:not([data-role="loading"], [data-role="empty"], [lp-load])',
+			) ?? []
+		);
+	}
+
 	get rows() {
-		return Array.from(this.body?.querySelectorAll("tr") ?? []).filter(
-			(row) =>
-				row.dataset.visible !== "false" &&
-				row.dataset.role !== "loading" &&
-				!row.hasAttribute("lp-load"),
+		return Array.from(this.loadedRows).filter(
+			(row) => row.dataset.visible !== "false",
 		);
 	}
 
@@ -271,6 +283,7 @@ export class TableSorting extends Widget<
 	refreshRows() {
 		if (this._destroyed || !this.initialized) return;
 
+		this.sorts.forEach(restoreHiddenRows);
 		const saved = {
 			lastReorderColumn: this.lastReorderColumn,
 			sorts: Object.fromEntries(
@@ -321,6 +334,7 @@ export class TableSorting extends Widget<
 			const savedState = sort.state;
 			const wasVisible =
 				this.containers.get(column)?.dataset.visible === "true";
+			restoreHiddenRows(sort);
 			sort.clear();
 			this.containers.get(column)?.remove();
 			this.containers.delete(column);
@@ -344,8 +358,7 @@ export class TableSorting extends Widget<
 	_categoricalColumnsWithValues(columns: Set<string>) {
 		const nonEmpty = new Set<string>();
 		if (!columns.size) return nonEmpty;
-		const rows = this.body?.querySelectorAll("tr") ?? [];
-		for (const row of rows) {
+		for (const row of this.loadedRows) {
 			const cells = row.cells?.length
 				? Array.from(row.cells)
 				: Array.from(
@@ -1007,7 +1020,7 @@ class RadioSort {
 
 		const rowValues = new WeakMap<Row, unknown>();
 		this.rowValues = rowValues;
-		this.orchestrator.rows.forEach((row) => {
+		this.orchestrator.loadedRows.forEach((row) => {
 			const cell = row.querySelector<HTMLTableCellElement>(
 				`td[data-column="${this.column}"][data-sort-value]`,
 			);
@@ -1077,7 +1090,7 @@ class RadioSort {
 
 		const visible: Row[] = [];
 		const hidden: Row[] = [];
-		this.orchestrator.rows.forEach((row) => {
+		rows.forEach((row) => {
 			const value = rowValues.get(row);
 			if (value === undefined || value === null || value === "")
 				hidden.push(row);
@@ -1181,7 +1194,7 @@ class CheckboxSort {
 		this.rowValues = new WeakMap<Row, string[]>();
 		const options: Record<string, string> = {};
 
-		for (const row of this.orchestrator.body?.querySelectorAll("tr") ?? []) {
+		for (const row of this.orchestrator.loadedRows) {
 			const cell = row.querySelector<HTMLTableCellElement>(
 				`td[data-column="${this.column}"][data-sort-value]`,
 			);

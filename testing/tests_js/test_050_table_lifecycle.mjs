@@ -17,7 +17,7 @@ function deferred() {
 	return { promise, resolve, reject };
 }
 
-async function sortedRowKeys(t, type, values) {
+async function setupSorting(t, headers, rows) {
 	createBrowser(t);
 	const { TableSorting } = await esmock.strict(
 		"../../src/script/widgets/tables/sorting.ts",
@@ -30,13 +30,7 @@ async function sortedRowKeys(t, type, values) {
 			},
 		},
 	);
-	const rows = values
-		.map(
-			(v, i) =>
-				`<tr data-key="${i}"><td data-column="val" data-sort-value='${JSON.stringify(v)}'>${v}</td></tr>`,
-		)
-		.join("");
-	document.body.innerHTML = `<main><table><thead><tr><th data-column="val" data-ordering="${type}"><button data-toggle="filter">Sort</button></th></tr><tr data-widget="TableSorting"></tr></thead><tbody>${rows}</tbody></table></main>`;
+	document.body.innerHTML = `<main><table><thead><tr>${headers}</tr><tr data-widget="TableSorting"></tr></thead><tbody>${rows}</tbody></table></main>`;
 	const view = {
 		elt: document.querySelector("main"),
 		hash: "sort-probe",
@@ -54,15 +48,34 @@ async function sortedRowKeys(t, type, values) {
 	});
 	t.after(() => sorting.destroy());
 	sorting.init();
-	view.elt.dispatchEvent(
-		new CustomEvent("toggle-column-filter", { detail: { column: "val" } }),
+	function toggle(column) {
+		const button = document.querySelector(`th[data-column="${column}"] button`);
+		view.elt.dispatchEvent(
+			new CustomEvent("toggle-column-filter", { detail: { column, button } }),
+		);
+	}
+	function visibleKeys() {
+		return Array.from(document.querySelectorAll("tbody tr[data-key]"))
+			.filter((row) => row.dataset.visible !== "false")
+			.map((row) => row.dataset.key);
+	}
+	return { sorting, toggle, visibleKeys };
+}
+
+async function sortedRowKeys(t, type, values) {
+	const { toggle, visibleKeys } = await setupSorting(
+		t,
+		`<th data-column="val" data-ordering="${type}"><button data-toggle="filter">Sort</button></th>`,
+		values
+			.map(
+				(v, i) =>
+					`<tr data-key="${i}"><td data-column="val" data-sort-value='${JSON.stringify(v)}'>${v}</td></tr>`,
+			)
+			.join(""),
 	);
-	const asc = document.querySelector('input[value="asc"]');
-	asc.checked = true;
-	asc.dispatchEvent(new window.Event("change", { bubbles: true }));
-	return Array.from(document.querySelectorAll("tbody tr"))
-		.filter((row) => row.dataset.visible !== "false")
-		.map((row) => row.dataset.key);
+	toggle("val");
+	document.querySelector('input[value="asc"]').click();
+	return visibleKeys();
 }
 
 test("test_sort_keeps_numeric_zero", async (t) => {
@@ -82,6 +95,60 @@ test("test_sort_orders_serialized_time", async (t) => {
 		]),
 		["2", "1", "0"],
 	);
+});
+
+async function filteredDueDates(t, preopen = false) {
+	const controls = await setupSorting(
+		t,
+		`<th data-column="assigned_to" data-ordering="categorical"><button data-toggle="filter">Assignee</button></th>
+		<th data-column="due_date" data-ordering="date"><button data-toggle="filter">Due date</button></th>`,
+		`<tr data-key="late"><td data-column="assigned_to" data-sort-value='{"a":"A"}'></td><td data-column="due_date" data-sort-value="30"></td></tr>
+		<tr data-key="early"><td data-column="assigned_to" data-sort-value='{"b":"B"}'></td><td data-column="due_date" data-sort-value="10"></td></tr>
+		<tr data-key="middle"><td data-column="assigned_to" data-sort-value='{"a":"A"}'></td><td data-column="due_date" data-sort-value="20"></td></tr>
+		<tr data-key="undated"><td data-column="assigned_to" data-sort-value='{"b":"B"}'></td><td data-column="due_date"></td></tr>`,
+	);
+	const { toggle, visibleKeys } = controls;
+	if (preopen) toggle("due_date");
+	toggle("assigned_to");
+	document.querySelector('input[name="a"]').click();
+	assert.deepEqual(visibleKeys(), ["late", "middle"]);
+	toggle("due_date");
+	document.querySelector('input[value="asc"]').click();
+	assert.deepEqual(visibleKeys(), ["middle", "late"]);
+	return controls;
+}
+
+test("test_clear_filter_restores_rows_when_date_sort_first_opens_while_filtered", async (t) => {
+	const { toggle, visibleKeys } = await filteredDueDates(t);
+	toggle("assigned_to");
+	assert.deepEqual(visibleKeys(), ["early", "middle", "late"]);
+	toggle("due_date");
+	assert.deepEqual(visibleKeys().sort(), [
+		"early",
+		"late",
+		"middle",
+		"undated",
+	]);
+});
+
+test("test_clear_filter_restores_rows_after_sort_cache_refresh", async (t) => {
+	const { sorting, toggle, visibleKeys } = await filteredDueDates(t, true);
+	sorting.refreshRows();
+	assert.deepEqual(visibleKeys(), ["middle", "late"]);
+	toggle("assigned_to");
+	assert.deepEqual(visibleKeys(), ["early", "middle", "late"]);
+});
+
+test("test_clear_filter_restores_rows_after_categorical_cell_edit", async (t) => {
+	const { sorting, toggle, visibleKeys } = await filteredDueDates(t, true);
+	const cell = document.querySelector(
+		'tr[data-key="middle"] td[data-column="assigned_to"]',
+	);
+	cell.dataset.sortValue = '{"b":"B"}';
+	sorting.updateCell(cell);
+	assert.deepEqual(visibleKeys(), ["late"]);
+	toggle("assigned_to");
+	assert.deepEqual(visibleKeys(), ["early", "middle", "late"]);
 });
 
 function rowHtml(key, name = "Original") {
