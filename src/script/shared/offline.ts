@@ -295,12 +295,13 @@ export function deleteSyncRecord(
 	return withTransaction(SYNC_STORE, "readwrite", async (tx) => {
 		const store = tx.objectStore(SYNC_STORE);
 		// A delayed reply belongs only to the draft read at replay start.
-		if (
-			expected &&
-			!matchesReplay(await promisify(store.get(sync_id)), expected)
-		)
-			return;
+		if (expected) {
+			const current = await promisify<unknown>(store.get(sync_id));
+			if (current === undefined) return true;
+			if (!matchesReplay(current, expected)) return false;
+		}
 		await promisify(store.delete(sync_id));
+		return true;
 	});
 }
 

@@ -47,7 +47,7 @@ export interface PersistedSyncRecord extends DocumentUpdate {
 	timestamp?: number;
 }
 
-interface SyncAcknowledgement {
+export interface SyncAcknowledgement {
 	sync_id: string;
 	generation: string | null;
 	revision: number;
@@ -142,8 +142,11 @@ export interface SyncView {
 }
 
 export interface SyncSendOptions {
-	headless?: ReadonlyMap<string, SyncWidget>;
-	replayRecords?: ReadonlyMap<string, PersistedSyncRecord>;
+	replay?: {
+		generation: number;
+		records: ReadonlyMap<string, PersistedSyncRecord>;
+		headless: ReadonlyMap<string, SyncWidget>;
+	};
 	keepalive?: boolean;
 	touchSyncIds?: Iterable<string>;
 }

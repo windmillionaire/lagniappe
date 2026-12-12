@@ -75,7 +75,10 @@ test("test_sync_manager_uses_polling_subscriptions", async (t) => {
 		},
 	};
 	const offline = {
-		deleteSyncRecord: async (syncId) => deletedSyncIds.push(syncId),
+		deleteSyncRecord: async (syncId) => {
+			deletedSyncIds.push(syncId);
+			return true;
+		},
 		deleteSyncRecords: async () => undefined,
 		getAllSyncRecords: async () => offlineRecords,
 		getSyncRecord: async () => pendingRead,
@@ -776,8 +779,8 @@ test("test_document_replay_keeps_content_until_its_own_checkpoint_is_persisted",
 		cursor: { generation: "g", revision: 0 },
 		payload: null,
 	});
-	const replay = async () => manager._reconcile([await read()]);
-	assert.equal(await replay(), false);
+	const replay = async () => manager._reconcile([await read()], 0);
+	await replay();
 	assert.equal(
 		widget.sync.mock.callCount(),
 		1,
@@ -798,8 +801,13 @@ test("test_document_replay_keeps_content_until_its_own_checkpoint_is_persisted",
 		"a parent touch alone cannot acknowledge content",
 	);
 	for (persisted of [false, true]) {
+		manager._offlineReplayAttempts.set(draft.sync_id, 0);
 		newer = { ...draft, ydoc: persisted ? "newest" : "newer" };
 		await replay();
+		assert.ok(
+			manager._replayBlocked(draft.sync_id),
+			"the newer draft is still pending",
+		);
 		assert.equal(
 			(await read()).ydoc,
 			newer.ydoc,
@@ -808,7 +816,13 @@ test("test_document_replay_keeps_content_until_its_own_checkpoint_is_persisted",
 	}
 	newer = null;
 	widget.replayData = { ydoc: "newest", html: "" };
+	manager._offlineReplayAttempts.set(draft.sync_id, 1);
 	await replay();
+	assert.equal(
+		manager._offlineReplayAttempts.get(draft.sync_id),
+		1,
+		"an old reply cannot release a new attempt",
+	);
 	assert.equal(
 		await read(),
 		null,
@@ -822,12 +836,139 @@ test("test_document_replay_keeps_content_until_its_own_checkpoint_is_persisted",
 	};
 	await storage.updateSyncRecord(touch);
 	persisted = false;
-	await replay();
+	manager.view.connectivityGeneration = 2;
+	await manager.register();
+	assert.equal(manager._replayBlocked(draft.sync_id), false);
 	assert.equal(
 		await read(),
 		null,
 		"a pure lifecycle touch needs no checkpoint",
 	);
+});
+
+async function checkIndependentReplay(t, failure) {
+	createBrowser(t, { html: '<meta name="offline-owner" content="owner">' });
+	installIndexedDB(t);
+	const storage = await import("../../src/script/shared/offline.ts");
+	const drafts = ["a", "b"].map((key) => ({
+		key,
+		sync_id: `${key}:document`,
+		ydoc: key,
+		html: key,
+		save: true,
+	}));
+	for (const draft of drafts) await storage.updateSyncRecord(draft);
+	const [first, second] = drafts;
+	const widgets = drafts.map(({ key, sync_id, ydoc, html }) => ({
+		key,
+		syncId: sync_id,
+		initialized: true,
+		sync: async () => {},
+		waitForRender: async () => {},
+		replayData: { ydoc, html },
+		saveData: null,
+	}));
+	const sent = [];
+	let recovered = false;
+	const captureError = t.mock.fn();
+	widgets[1].sync = async () => {
+		if (!recovered && failure === "merge-error")
+			throw new Error("Merge failed");
+	};
+	widgets[1].commitSavedBaseline = () => {
+		if (!recovered && failure === "baseline-error")
+			throw new Error("Baseline failed");
+	};
+	const post = async (_url, { updates }) => {
+		sent.push(updates.map(({ ydoc }) => ydoc));
+		const receipts = [];
+		for (const update of updates) {
+			const pending = !recovered && update.sync_id === second.sync_id;
+			if (pending && failure === "missing") continue;
+			const saved = !pending || failure !== "rejected";
+			receipts.push({
+				sync_id: update.sync_id,
+				generation: "server",
+				revision: sent.length,
+				checkpoint_accepted: saved,
+				checkpoint_persisted: saved,
+				entity_touched: saved,
+			});
+		}
+		// Process the failing baseline before the successful document.
+		if (failure === "baseline-error") receipts.reverse();
+		return { ok: true, updates: receipts };
+	};
+	const { SyncManager } = await esmock.strict(
+		"../../src/script/shared/sync.ts",
+		{
+			"../../src/script/shared/request.ts": { request: { post } },
+			"../../src/script/shared/errors.ts": { captureError },
+		},
+	);
+	const view = {
+		online: true,
+		connectivityGeneration: 1,
+		components: { page: { widgets } },
+	};
+	const manager = new SyncManager(view);
+	manager._pollOfflineState = async ({ sync_id }) => {
+		if (!recovered && sync_id === second.sync_id && failure === "unavailable")
+			return null;
+		return { cursor: { generation: "server", revision: 0 }, payload: null };
+	};
+	await manager.register();
+	assert.equal(
+		captureError.mock.callCount(),
+		failure.endsWith("-error") ? 1 : 0,
+	);
+	assert.equal(await storage.getSyncRecord(first.sync_id), null);
+	assert.equal((await storage.getSyncRecord(second.sync_id)).ydoc, "b");
+	await manager.register();
+	assert.equal(
+		sent.length,
+		1,
+		"the same reconnect cannot retry an unresolved draft",
+	);
+	for (const widget of widgets) {
+		widget.saveData = { ydoc: `${widget.key}-edited`, html: "edited" };
+	}
+	await manager.sendUpdates(true);
+	assert.deepEqual(
+		sent[1],
+		["a-edited"],
+		"only the acknowledged editor can save again",
+	);
+
+	recovered = true;
+	view.connectivityGeneration++;
+	await manager.register();
+	assert.deepEqual(
+		sent[2],
+		["b"],
+		"the next reconnect retries only the remaining draft",
+	);
+	assert.deepEqual(await storage.getAllSyncRecords(), []);
+}
+
+test("test_unavailable_document_does_not_block_edits_to_a_saved_document", async (t) => {
+	await checkIndependentReplay(t, "unavailable");
+});
+
+test("test_rejected_checkpoint_stays_queued_after_another_document_saves", async (t) => {
+	await checkIndependentReplay(t, "rejected");
+});
+
+test("test_missing_checkpoint_receipt_keeps_only_that_document_blocked", async (t) => {
+	await checkIndependentReplay(t, "missing");
+});
+
+test("test_failed_merge_does_not_prevent_other_documents_from_saving", async (t) => {
+	await checkIndependentReplay(t, "merge-error");
+});
+
+test("test_failed_baseline_does_not_discard_later_checkpoint_receipts", async (t) => {
+	await checkIndependentReplay(t, "baseline-error");
 });
 
 test("test_sync_manager_skips_offline_db_open_and_reuses_empty_snapshot", async (t) => {

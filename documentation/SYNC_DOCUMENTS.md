@@ -218,6 +218,12 @@ touch is pending. An identical merged YDoc still needs a checkpoint receipt.
 Replay compares the queued record in the same IndexedDB transaction as a
 delete or retry write so a late response cannot displace a newer draft.
 
+Each document can resume ordinary saves as soon as its own checkpoint is
+persisted and its queued record clears. A touch-only request needs only a
+confirmed parent touch. Missing or rejected acknowledgements leave just the
+affected drafts queued until the next reconnect. A late reply cannot release
+a newer replay attempt.
+
 If another writer wins between poll and save, the delta is still appended but
 the checkpoint is rejected, leaving the compact record for another pass.
 

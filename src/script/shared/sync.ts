@@ -4,6 +4,7 @@ import type {
 	DocumentCursor,
 	DocumentPollPayload,
 	PersistedSyncRecord,
+	SyncAcknowledgement,
 	SyncComponent,
 	SyncResponse,
 	SyncSendOptions,
@@ -13,6 +14,7 @@ import type {
 } from "../types/sync.d.ts";
 import { CoalescingRunner } from "./coalescingRunner.ts";
 import { ENDPOINTS } from "./endpoints.ts";
+import { captureError } from "./errors.ts";
 import {
 	deleteSyncRecord,
 	deleteSyncRecords,
@@ -274,9 +276,18 @@ export class SyncManager {
 		await updateSyncRecord(record, expected);
 	}
 
-	async _deleteSyncRecord(syncId: string, expected?: PersistedSyncRecord) {
+	async _acknowledgeSave(syncId: string, replay?: SyncSendOptions["replay"]) {
 		this._offlineSnapshot = null;
-		await deleteSyncRecord(syncId, expected);
+		const cleared = await deleteSyncRecord(syncId, replay?.records.get(syncId));
+		// Only this draft's receipt can release its editor. A newer draft or
+		// another reconnect may have taken over during the request.
+		if (
+			cleared &&
+			replay &&
+			this._offlineReplayAttempts.get(syncId) === replay.generation
+		) {
+			this._offlineReplayAttempts.delete(syncId);
+		}
 	}
 
 	async _deleteSyncRecords(syncIds: readonly string[]) {
@@ -375,14 +386,7 @@ export class SyncManager {
 			for (const { sync_id } of offline) {
 				this._offlineReplayAttempts.set(sync_id, generation);
 			}
-			const completed = await this._reconcile(offline);
-			if (completed) {
-				for (const { sync_id } of offline) {
-					if (this._offlineReplayAttempts.get(sync_id) === generation) {
-						this._offlineReplayAttempts.delete(sync_id);
-					}
-				}
-			}
+			await this._reconcile(offline, generation);
 		} else if (this.view.online) {
 			const remaining = allOffline.filter(({ sync_id }) =>
 				sync_id?.endsWith(":document"),
@@ -544,83 +548,77 @@ export class SyncManager {
 		}
 	}
 
-	async _reconcile(offlineRecords: PersistedSyncRecord[]) {
+	async _prepareReplay(
+		offline: PersistedSyncRecord,
+		headless: Map<string, SyncWidget>,
+	): Promise<SyncUpdate | null> {
+		if (isParentTouch(offline)) {
+			return {
+				key: offline.key,
+				sync_id: offline.sync_id,
+				fingerprint: offline.fingerprint,
+				generation: offline.generation ?? null,
+				revision: Number(offline.revision) || 0,
+				save: true,
+				touch_parent: true,
+			};
+		}
+		// Only a complete local YDoc can be merged with a delta response.
+		if (!offline.ydoc) return null;
+		let widget: SyncWidget | null = this.widgets[offline.sync_id];
+		// A mounted editor may itself be waiting for this.ready in state().
+		if (!widget?.initialized) {
+			widget = await loadReplayWidget({
+				sync_id: offline.sync_id,
+				offline,
+			});
+			if (!widget) return null;
+			headless.set(offline.sync_id, widget);
+			await widget.init();
+			await this._waitForWidgetInitialized(widget);
+		}
+
+		const current = await this._pollOfflineState(offline);
+		if (!current) return null;
+		widget.remote = current.payload;
+		widget.offlineRecord = offline;
+		if ((await widget.sync()) === false) return null;
+		if (!headless.has(offline.sync_id))
+			this._rememberCursor(offline.sync_id, current.cursor);
+		await widget.waitForRender();
+
+		const saveData = widget.replayData;
+		if (!saveData?.ydoc || typeof saveData.html !== "string") return null;
+		return {
+			key: widget.component?.key ?? widget.key ?? offline.key,
+			sync_id: offline.sync_id,
+			fingerprint: widget.fingerprint ?? offline.fingerprint,
+			...current.cursor,
+			...saveData,
+			save: true,
+			touch_parent: true,
+		};
+	}
+
+	async _reconcile(offlineRecords: PersistedSyncRecord[], generation: number) {
 		const replays: SyncUpdate[] = [];
 		const headless = new Map<string, SyncWidget>();
-		let unresolved = false;
+		const records = new Map<string, PersistedSyncRecord>();
 		try {
 			for (const offline of offlineRecords) {
-				if (isParentTouch(offline)) {
-					replays.push({
-						key: offline.key,
-						sync_id: offline.sync_id,
-						fingerprint: offline.fingerprint,
-						generation: offline.generation ?? null,
-						revision: Number(offline.revision) || 0,
-						save: true,
-						touch_parent: true,
-					});
-					continue;
+				try {
+					const update = await this._prepareReplay(offline, headless);
+					if (!update) continue;
+					records.set(offline.sync_id, offline);
+					replays.push(update);
+				} catch (error) {
+					captureError(error, null, { context: "document-replay" });
 				}
-				// Only a complete local YDoc can be merged with a delta response.
-				if (!offline.ydoc) {
-					unresolved = true;
-					continue;
-				}
-				let widget: SyncWidget | null = this.widgets[offline.sync_id];
-				// A mounted editor may itself be waiting for this.ready in state().
-				if (!widget?.initialized) {
-					widget = await loadReplayWidget({
-						sync_id: offline.sync_id,
-						offline,
-					});
-					if (!widget) {
-						unresolved = true;
-						continue;
-					}
-					headless.set(offline.sync_id, widget);
-					await widget.init();
-					await this._waitForWidgetInitialized(widget);
-				}
-
-				const current = await this._pollOfflineState(offline);
-				if (!current) {
-					unresolved = true;
-					continue;
-				}
-				widget.remote = current.payload;
-				widget.offlineRecord = offline;
-				if ((await widget.sync()) === false) {
-					unresolved = true;
-					continue;
-				}
-				if (!headless.has(offline.sync_id))
-					this._rememberCursor(offline.sync_id, current.cursor);
-				await widget.waitForRender();
-
-				const saveData = widget.replayData;
-				if (!saveData?.ydoc || typeof saveData.html !== "string") {
-					unresolved = true;
-					continue;
-				}
-				replays.push({
-					key: widget.component?.key ?? widget.key ?? offline.key,
-					sync_id: offline.sync_id,
-					fingerprint: widget.fingerprint ?? offline.fingerprint,
-					...current.cursor,
-					...saveData,
-					save: true,
-					touch_parent: true,
-				});
 			}
-			if (!replays.length) return !unresolved;
-			const response = await this.sendUpdates(false, replays, {
-				headless,
-				replayRecords: new Map(
-					offlineRecords.map((record) => [record.sync_id, record]),
-				),
+			if (!replays.length) return;
+			await this.sendUpdates(false, replays, {
+				replay: { generation, headless, records },
 			});
-			return !unresolved && response?.ok === true;
 		} finally {
 			for (const widget of headless.values()) {
 				widget.destroy();
@@ -670,18 +668,68 @@ export class SyncManager {
 		return batch;
 	}
 
+	async _applyAcknowledgement(
+		update: SyncUpdate,
+		acknowledgement: SyncAcknowledgement,
+		widget: SyncWidget | undefined,
+		replay?: SyncSendOptions["replay"],
+	) {
+		const syncId = update.sync_id;
+		const queued = replay?.records.get(syncId);
+		// A headless checkpoint says nothing about the mounted editor's
+		// baseline. Its first poll still needs the complete snapshot.
+		if (
+			!replay?.headless.has(syncId) &&
+			(acknowledgement.checkpoint_accepted || acknowledgement.cursor_accepted)
+		) {
+			const cursor = {
+				generation: acknowledgement.generation,
+				revision: acknowledgement.revision,
+			};
+			this.view.PollingCoordinator?.update(`document:${syncId}`, cursor);
+			this._rememberCursor(syncId, cursor);
+		}
+		if (acknowledgement.checkpoint_accepted) {
+			this._checkpointRetries.delete(syncId);
+			this._checkpointPollFirst.delete(syncId);
+		}
+		if (acknowledgement.checkpoint_persisted && update.save && update.ydoc) {
+			await widget?.readCache?.accept({
+				mode: "snapshot",
+				ydoc: update.ydoc,
+				fingerprint: widget.fingerprint,
+			});
+			if (widget?.commitSavedBaseline) {
+				widget.commitSavedBaseline(update.ydoc, update.mentions || []);
+			} else if (widget) {
+				widget.snapshot = update.ydoc;
+			}
+			if (acknowledgement.entity_touched) {
+				this._pendingParentTouches.delete(syncId);
+			} else {
+				this._pendingParentTouches.add(syncId);
+			}
+			await this._acknowledgeSave(syncId, replay);
+		} else if (acknowledgement.entity_touched && isParentTouch(update)) {
+			this._pendingParentTouches.delete(syncId);
+			if (queued) await this._acknowledgeSave(syncId, replay);
+		} else if (update.save) {
+			this._checkpointRetries.add(syncId);
+			this._checkpointPollFirst.add(syncId);
+			await this._writeSyncRecord(update, queued);
+			if (update.ydoc) widget?.setSaveState?.("error");
+		}
+	}
+
 	async _sendUpdatesNow(
 		save = false,
 		updates: SyncUpdate[] | null = null,
-		{
-			keepalive = false,
-			touchSyncIds = [],
-			headless,
-			replayRecords,
-		}: SyncSendOptions = {},
+		{ keepalive = false, touchSyncIds = [], replay }: SyncSendOptions = {},
 	) {
 		const batch = updates ?? this._collect(save, { touchSyncIds });
 		if (!batch.length) return null;
+		const headless = replay?.headless;
+		const replayRecords = replay?.records;
 		const target = (syncId: string) =>
 			headless?.get(syncId) ?? this.widgets[syncId];
 		const isContentSave = (update: SyncUpdate) =>
@@ -726,58 +774,23 @@ export class SyncManager {
 		for (const acknowledgement of response?.updates ?? []) {
 			const update = submitted.get(acknowledgement.sync_id);
 			if (!update) continue;
-			const queued = replayRecords?.get(update.sync_id);
-			// A headless checkpoint says nothing about the mounted editor's
-			// baseline. Its first poll still needs the complete snapshot.
-			if (
-				!headless?.has(update.sync_id) &&
-				(acknowledgement.checkpoint_accepted || acknowledgement.cursor_accepted)
-			) {
-				const cursor = {
-					generation: acknowledgement.generation,
-					revision: acknowledgement.revision,
-				};
-				this.view.PollingCoordinator?.update(
-					`document:${acknowledgement.sync_id}`,
-					cursor,
+			const widget = target(update.sync_id);
+			try {
+				await this._applyAcknowledgement(
+					update,
+					acknowledgement,
+					widget,
+					replay,
 				);
-				this._rememberCursor(acknowledgement.sync_id, cursor);
-			}
-			if (acknowledgement.checkpoint_accepted) {
-				this._checkpointRetries.delete(acknowledgement.sync_id);
-				this._checkpointPollFirst.delete(acknowledgement.sync_id);
-			}
-			if (acknowledgement.checkpoint_persisted && update.save && update.ydoc) {
-				savingIds.delete(acknowledgement.sync_id);
-				const widget = target(acknowledgement.sync_id);
-				await widget?.readCache?.accept({
-					mode: "snapshot",
-					ydoc: update.ydoc,
-					fingerprint: widget.fingerprint,
+			} catch (error) {
+				if (!replay) throw error;
+				// Keep this draft queued and process the other receipts.
+				captureError(error, null, {
+					context: "document-replay-acknowledgement",
 				});
-				if (widget?.commitSavedBaseline) {
-					widget.commitSavedBaseline(update.ydoc, update.mentions || []);
-				} else if (widget) {
-					widget.snapshot = update.ydoc;
-				}
-				if (acknowledgement.entity_touched) {
-					this._pendingParentTouches.delete(acknowledgement.sync_id);
-				} else {
-					this._pendingParentTouches.add(acknowledgement.sync_id);
-				}
-				await this._deleteSyncRecord(update.sync_id, queued);
-			} else if (acknowledgement.entity_touched && isParentTouch(update)) {
-				this._pendingParentTouches.delete(acknowledgement.sync_id);
-				if (queued) await this._deleteSyncRecord(update.sync_id, queued);
-			} else if (update.save) {
-				this._checkpointRetries.add(acknowledgement.sync_id);
-				this._checkpointPollFirst.add(acknowledgement.sync_id);
-				await this._writeSyncRecord(update, queued);
-				if (isContentSave(update)) {
-					savingIds.delete(acknowledgement.sync_id);
-					target(acknowledgement.sync_id)?.setSaveState?.("error");
-				}
+				if (isContentSave(update)) widget?.setSaveState?.("error");
 			}
+			savingIds.delete(update.sync_id);
 		}
 		for (const syncId of savingIds) {
 			target(syncId)?.setSaveState?.(!response ? "error" : "dirty");
