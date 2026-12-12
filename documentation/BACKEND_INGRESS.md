@@ -16,10 +16,10 @@ Every supported ingress row has `ingress_format = 1` and two JSON documents:
 - `execution`: run status, committed cursor, total rows, dispatch sequence, and
   any execution error.
 
-Parsed rows and indexed result slots remain private JSON assets. A result slot
-is written before its row transaction, but readers expose only slots below the
-committed cursor. A failed or stale attempt can therefore overwrite an
-uncommitted slot without publishing it.
+Parsed rows remain a private JSON asset. The cursor counts processed rows,
+including validation failures. Only the cursor transaction publishes each
+result, together with its generated entities. Progress does not depend on Redis
+or on counting the entities that still exist.
 
 Missing, malformed, or unsupported formats are rejected with an instruction to
 upload the CSV again.
@@ -56,8 +56,8 @@ Flask routes, and workers. Their implementations are grouped by responsibility.
 - `mapping.py` contains `IngressMapping`, which maps columns to form fields and page matches.
 - `planner.py` contains `IngressMutationPlanner`, which converts one row into a
   serializable result and deterministic entity mutations.
-- `service.py` contains `IngressService`, which advances the wizard, writes
-  result slots, commits row plans, and manages stop, failure, and restart.
+- `service.py` contains `IngressService`, which advances the wizard, stages
+  results, commits row plans, and manages stop, failure, and restart.
 
 Task imports expose separate special mappings for page name, task name,
 completion date, and due date. Multiple source columns may map to one field;
@@ -102,6 +102,35 @@ rows. The importer must not save a partial task with an emptied checklist.
 Ordinary checklist text still imports as one unchecked item; blank input
 remains a valid empty checklist. This does not change other field types'
 existing non-fatal diagnostic policies.
+
+## Result storage
+
+`file_assets.Results` keeps the unfinished block in the unindexed
+`result_tail` JSON field of the ingress. Each row updates that field in the
+existing transaction. A full block of 25 rows, an encoded block reaching
+64 KiB, or the final row triggers an upload to a private, isolated JSON asset.
+Large workflow and asset metadata can lower the pending byte limit to leave
+room for other properties in the Datastore entity.
+The same transaction then publishes its descriptor and drops the pending list.
+Stopped and failed imports retain the last committed list for restart.
+
+Parts are named by their ending cursor. Every 25th part combines the preceding
+24 parts with the new rows into one group. Each part is read for consolidation
+at most once on a successful run. Earlier groups stay unchanged. This limits
+the number of objects a progress view reads while keeping cumulative result
+uploads linear. Superseded paths are retired by post-commit mutation effects.
+An explicitly rejected worker can remove only its own upload generation.
+After an ambiguous exception, cleanup waits for evidence that the row did not
+commit. A process killed between upload and commit can leave an unreferenced
+object, but readers never discover results by listing storage.
+
+Readers combine the original single `results` asset, groups and parts in
+cursor order, then the pending list. Resuming an older import records
+`execution.result_prefix` at its original cursor so any speculative legacy
+slots stay hidden. Explicit pruning or deletion replaces the remaining list
+with one asset and retires the blocks. Completion history, warnings and
+rejected rows keep their original order. Avoid including the raw ingress in
+error context because pending results can contain CSV data.
 
 ## Routes and workers
 

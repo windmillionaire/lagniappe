@@ -32,6 +32,7 @@ from lagniappe.core.mutations import (
     plan_mutation,
     prepare_durable_writes,
 )
+from lagniappe.core.tools.database import assets as storage
 from lagniappe.core.tools.database import ingress as ingress_database
 from lagniappe.core.tools.database import utility as database_utility
 from lagniappe.core.tools.files import constants as file_constants
@@ -46,6 +47,7 @@ if TYPE_CHECKING:
     from werkzeug.datastructures import FileStorage
 
     from lagniappe.core.definitions import MutationOutcome
+    from lagniappe.core.definitions.asset import JSONAsset
     from lagniappe.core.entities.category import Category, CategoryData
     from lagniappe.core.entities.entity import Entity
     from lagniappe.core.entities.form import Form
@@ -67,6 +69,7 @@ class Execution(TypedDict, total=False):
     status: str
     total_rows: int
     dispatch_sequence: int
+    result_prefix: int
     error: str
     lease_token: str
     lease_expires: str
@@ -614,9 +617,11 @@ class IngressService:
 
         emitted = []
         failure_cursor = self.cursor
+        block = None
         try:
             batch_limit = max(1, int(limit))
             for batch_index in range(batch_limit):
+                block = None
                 cursor = self.cursor
                 failure_cursor = cursor
                 if cursor >= self.total:
@@ -628,12 +633,10 @@ class IngressService:
                     service=self,
                 )
                 mutation = planner.plan(row)
-                slots = list(self.entity.properties.results.slots)
-                while len(slots) <= cursor:
-                    slots.append(None)
-                slots[cursor] = mutation.result
-                self.entity.properties.results.save_slots(slots)
                 complete = cursor + 1 >= self.total
+                block = self.entity.properties.results.stage(
+                    mutation.result, cursor, complete=complete,
+                )
                 dispatch_next = not complete and batch_index == batch_limit - 1
                 committed = self._commit_row(
                     mutation,
@@ -643,6 +646,8 @@ class IngressService:
                     dispatch_next=dispatch_next,
                 )
                 if not committed.get("committed"):
+                    if block:
+                        self._discard_rejected_block(block)
                     return IngressBatchResult(
                         state=self.run_status,
                         processed=self.cursor,
@@ -680,7 +685,25 @@ class IngressService:
             )
         except Exception as error:
             self.fail_run(error, expected_cursor=failure_cursor, now=now)
+            # A lost acknowledgement can look like a failed write. Only discard
+            # the upload when the guarded failure left this row uncommitted.
+            if (
+                block
+                and self.cursor == failure_cursor
+                and self.run_status == IngressRunStatus.FAILED.value
+            ):
+                self._discard_rejected_block(block)
             raise
+
+    @staticmethod
+    def _discard_rejected_block(block: JSONAsset) -> None:
+        """Only a definite rejection allows deleting this attempt's generation."""
+        if not block.generation:
+            return
+        try:
+            storage.delete_file_generation(block.path, "private", block.generation)
+        except Exception as error:
+            exceptions.capture(error, context={"operation": "ingress_result_cleanup"})
 
     def _commit_row(
         self,

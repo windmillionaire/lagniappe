@@ -292,7 +292,7 @@ def ingress() -> ResponseReturnValue:
                     context={
                         "operation": "ingress_followup_dispatch",
                         "payload": payload,
-                        "file": file.db,
+                        "ingress": file_key,
                     },
                 )
                 return jsonify({"success": False, "retry": True}), 503
@@ -302,7 +302,7 @@ def ingress() -> ResponseReturnValue:
             context={
                 "operation": "ingress",
                 "payload": payload,
-                "file": file.db if file else None,
+                "ingress": file_key,
             },
         )
         return jsonify({"success": False, "error": str(e)}), 200

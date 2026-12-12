@@ -48,7 +48,7 @@ class Ingress(AssetMixin, Entity):
 
     @property
     def exclude_from_index(self) -> frozenset[str]:
-        return frozenset({"workflow", "execution", "assets"})
+        return frozenset({"workflow", "execution", "assets", "result_tail"})
 
     @property
     def required(self) -> list[str]:

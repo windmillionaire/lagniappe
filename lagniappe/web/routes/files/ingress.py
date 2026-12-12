@@ -216,7 +216,7 @@ def ingress_import(
             context={
                 "operation": "ingress_import_start",
                 "payload": payload,
-                "file": service.entity.db,
+                "ingress": service.entity.urlsafe_key,
             },
         )
         return responses.ingress_progress(file)
